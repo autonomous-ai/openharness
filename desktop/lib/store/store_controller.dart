@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
@@ -40,7 +42,8 @@ class ApiStoreApi implements StoreApi {
         ? raw.map(StoreReview.fromJson).whereType<StoreReview>().toList()
         : <StoreReview>[];
     return StoreReviews(
-      rating: StoreRating.fromJson(data?['rating']) ?? StoreRating.none(harnessId),
+      rating:
+          StoreRating.fromJson(data?['rating']) ?? StoreRating.none(harnessId),
       reviews: reviews,
       mine: StoreReview.fromJson(data?['mine']),
     );
@@ -60,12 +63,14 @@ class ApiStoreApi implements StoreApi {
       body: body,
     );
     final review = StoreReview.fromJson(data?['review']);
-    if (review == null) throw const FormatException('store: no review in answer');
+    if (review == null)
+      throw const FormatException('store: no review in answer');
     return review;
   }
 
   @override
-  Future<void> deleteReview(String harnessId) => api.deleteStoreReview(harnessId);
+  Future<void> deleteReview(String harnessId) =>
+      api.deleteStoreReview(harnessId);
 }
 
 /// What the store screen holds while open: every harness's rating, and the
@@ -119,17 +124,46 @@ class StoreController extends ChangeNotifier {
     if (reviewsLoading.contains(harnessId)) return;
     reviewsLoading.add(harnessId);
     notifyListeners();
+    final done = Completer<void>();
+    _reviewsReads[harnessId] = done.future;
     try {
-      final page = await api.reviews(harnessId);
-      reviews[harnessId] = page;
-      ratings[harnessId] = page.rating;
-      reviewsError.remove(harnessId);
-    } catch (error) {
-      reviewsError[harnessId] = _sentence(error, 'Reviews are not available right now');
+      do {
+        _readAgain.remove(harnessId);
+        try {
+          final page = await api.reviews(harnessId);
+          // Asked before a write landed: its answer is older than the page.
+          if (_readAgain.contains(harnessId)) continue;
+          reviews[harnessId] = page;
+          ratings[harnessId] = page.rating;
+          reviewsError.remove(harnessId);
+        } catch (error) {
+          reviewsError[harnessId] = _sentence(
+            error,
+            'Reviews are not available right now',
+          );
+        }
+      } while (_readAgain.contains(harnessId));
     } finally {
       reviewsLoading.remove(harnessId);
+      _reviewsReads.remove(harnessId);
+      done.complete();
       notifyListeners();
     }
+  }
+
+  /// The reads under way, so a write can wait for the one that reads it back.
+  final Map<String, Future<void>> _reviewsReads = {};
+
+  /// Pages written to while a read of them was under way: that read goes again.
+  final Set<String> _readAgain = {};
+
+  /// Read [harnessId]'s page after a write. A read already under way was asked
+  /// before the write, so it reads once more rather than answering for it.
+  Future<void> _readBack(String harnessId) {
+    final pending = _reviewsReads[harnessId];
+    if (pending == null) return loadReviews(harnessId);
+    _readAgain.add(harnessId);
+    return pending;
   }
 
   /// Write the signed-in person's review. Null on success, else a sentence.
@@ -144,7 +178,7 @@ class StoreController extends ChangeNotifier {
     } catch (error) {
       return _sentence(error, 'Your review could not be posted');
     }
-    await loadReviews(harnessId);
+    await _readBack(harnessId);
     return null;
   }
 
@@ -155,7 +189,7 @@ class StoreController extends ChangeNotifier {
     } catch (error) {
       return _sentence(error, 'Your review could not be removed');
     }
-    await loadReviews(harnessId);
+    await _readBack(harnessId);
     return null;
   }
 

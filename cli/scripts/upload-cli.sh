@@ -6,7 +6,8 @@
 #   bash scripts/upload-cli.sh              # auto-bump (0.0.1 -> 0.0.2; 0.0.99 -> 0.1.1)
 #   bash scripts/upload-cli.sh 0.1.0        # release an explicit version
 #   bash scripts/upload-cli.sh --no-bump    # keep the current version, bundle + upload
-#   bash scripts/upload-cli.sh --no-build   # upload the existing dist/ artifact as-is
+#   bash scripts/upload-cli.sh --no-build   # upload the existing dist/ artifact as-is; the checks below refuse one
+#                                           # built without this checkout's guarded require (check-lean-bundle.mjs)
 #   GCS_BUCKET=other bash scripts/upload-cli.sh   # env overrides (see below)
 #
 # The CURRENT version is read from the remote metadata.json on GCS (single source of truth) and the
@@ -19,6 +20,7 @@ set -euo pipefail
 ADAPTER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # this package
 CLI="$ADAPTER_DIR/dist/cli.js"
 NOTIFY="$ADAPTER_DIR/dist/notify.mjs"
+INBOX="$ADAPTER_DIR/dist/inbox.mjs"   # the Windows inbox follower; harness.exe runs it on its own
 
 # --- GCS config (all overridable via env) ---
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
@@ -27,7 +29,7 @@ GCS_PUBLIC_BASE_URL="${GCS_PUBLIC_BASE_URL:-https://storage.googleapis.com/${GCS
 # every ~60s and this zone's CDN caps ANY cacheable response at ~31 days regardless of origin headers
 # (verified live), which would silently delay self-update fleet-wide. The bundle files it points at are
 # a different story: immutable once published (never re-upload over an existing version — see
-# RELEASE.md), so CDN caching them is pure upside. Only CLI_URL/NOTIFY_URL below use this.
+# RELEASE.md), so CDN caching them is pure upside. Only CLI_URL/NOTIFY_URL/INBOX_URL below use this.
 CDN_ASSET_BASE_URL="${CDN_ASSET_BASE_URL:-https://cdn.autonomous.ai}"
 METADATA_PATH="${METADATA_PATH:-harness/cli/metadata.json}"
 OTA_KEY="${OTA_KEY:-cli}"   # must match ADAPTER_UPDATE_KEY in src/config/env.ts
@@ -78,29 +80,14 @@ gcloud storage --help >/dev/null 2>&1 || {
   exit 1
 }
 
-# gcs_cp <src> <dst> [cache-control] [content-type] — either side may be gs:// or a local path or `-`.
-gcs_cp() {
-  local src="$1" dst="$2" cc="${3:-}" ct="${4:-}" args=(storage cp)
-  if [ -n "$cc" ]; then args+=("--cache-control=$cc"); fi
-  if [ -n "$ct" ]; then args+=("--content-type=$ct"); fi
-  gcloud "${args[@]}" "$src" "$dst"
-}
+# sha256_of: the publish scripts' one hash. gcs_manifest.py reads and writes the manifest (#5421, #5434), and
+# gcs_put_once.py is the one check before every versioned upload (#5382): the same bytes already there skip, other bytes
+# fail, and nothing is overwritten.
+source "$ADAPTER_DIR/scripts/lib/gcs.sh"
+PUT_ONCE="$ADAPTER_DIR/../scripts/gcs_put_once.py"
+command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found" >&2; exit 1; }
 
-# gcs_refuse_republish <gs://…> — a versioned artifact is IMMUTABLE once published: the CDN in front of
-# it caches for a year and serves the FIRST bytes it saw for that path, so a re-upload of the same
-# version leaves the manifest naming bytes no daemon will ever receive (the self-updater verifies the
-# sha and refuses). Same guard as desktop/scripts/upload-desktop.sh; always a new version, never an
-# overwrite.
-gcs_refuse_republish() {
-  local dst="$1"
-  if gcloud storage ls "$dst" >/dev/null 2>&1; then
-    echo "error: $dst already exists — versioned artifacts are immutable (the CDN keeps the first bytes)." >&2
-    echo "       Publish a NEW version instead of re-uploading this one (see cli/RELEASE.md)." >&2
-    exit 1
-  fi
-}
-
-cleanup() { rm -f "${SRC:-}" "${DST:-}"; }
+cleanup() { rm -f "${DST:-}"; }
 trap cleanup EXIT
 
 # --- Step 1: resolve the version (source of truth = remote metadata.json; fallback = package.json) ---
@@ -128,54 +115,59 @@ echo ">> releasing adapter version: $VER"
 # --- Step 2: bundle (version baked into the artifact) ---
 if [ "$DO_BUILD" -eq 1 ]; then
   echo ">> bundling…"
-  ( cd "$ADAPTER_DIR" && ADAPTER_VERSION="$VER" npm run bundle )
+  # Required on any computer: a Mac's bundle with no artifact named makes its own native helpers, a release never does.
+  ( cd "$ADAPTER_DIR" && HARNESS_REQUIRE_PROCESS_IMAGES=1 ADAPTER_VERSION="$VER" npm run bundle )
 fi
-[ -f "$CLI" ] && [ -f "$NOTIFY" ] || { echo "error: dist/cli.js or dist/notify.mjs missing — bundle first (drop --no-build)" >&2; exit 1; }
+[ -f "$CLI" ] && [ -f "$NOTIFY" ] && [ -f "$INBOX" ] || { echo "error: dist/cli.js, dist/notify.mjs or dist/inbox.mjs missing — bundle first (drop --no-build)" >&2; exit 1; }
 head -1 "$CLI" | grep -q '^#!' || { echo "error: dist/cli.js lost its shebang on line 1 (esbuild change?)" >&2; exit 1; }
 [ "$(node "$CLI" version)" = "$VER" ] || { echo "error: bundled version != $VER (ADAPTER_VERSION not injected)" >&2; exit 1; }
 node "$ADAPTER_DIR/scripts/test-core-harness-upgrade.mjs" "$CLI"
 node "$ADAPTER_DIR/scripts/check-lean-bundle.mjs" "$CLI"
+node "$ADAPTER_DIR/scripts/check-inbox-bundle.mjs" "$INBOX"
 
-# --- Step 3: upload both artifacts + merge the manifest ---
+# --- Step 3: upload the three artifacts + merge the manifest ---
 CLI_GCS="harness/cli/${VER}/cli.js"
 NOTIFY_GCS="harness/cli/${VER}/notify.mjs"
+INBOX_GCS="harness/cli/${VER}/inbox.mjs"
 CLI_URL="${CDN_ASSET_BASE_URL%/}/${CLI_GCS}"
 NOTIFY_URL="${CDN_ASSET_BASE_URL%/}/${NOTIFY_GCS}"
-# `shasum` is a Perl script and is absent from minimal Linux images (only perl-base is installed);
-# `sha256sum` is coreutils and is always there. Prefer it so a release can also be cut from Ubuntu.
-sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
-  else shasum -a 256 "$1" | awk '{print $1}'
-  fi
-}
+INBOX_URL="${CDN_ASSET_BASE_URL%/}/${INBOX_GCS}"
 CLI_SHA="$(sha256_of "$CLI")";     CLI_SIZE="$(wc -c < "$CLI" | tr -d ' ')"
 NOTIFY_SHA="$(sha256_of "$NOTIFY")"; NOTIFY_SIZE="$(wc -c < "$NOTIFY" | tr -d ' ')"
+INBOX_SHA="$(sha256_of "$INBOX")";   INBOX_SIZE="$(wc -c < "$INBOX" | tr -d ' ')"
 
-echo ">> uploading cli.js ($CLI_SIZE bytes) + notify.mjs ($NOTIFY_SIZE bytes)"
+# The entry first, then the one read of the manifest before any upload (gcs_manifest.py --check, #5434): a manifest
+# that cannot be read or merged stops here, and so does a release older than the published one (the same bytes are
+# skipped, not refused, so this is the check).
+DST="$(mktemp)"   # removed by cleanup() on EXIT
+# Pass paths/values via argv (NOT a heredoc through stdin — that would claim the pipe and blank the file).
+node "$ADAPTER_DIR/scripts/cli-entry.mjs" "$DST" "$OTA_KEY" "$VER" \
+  "$CLI_URL" "$CLI_SHA" "$CLI_SIZE" \
+  "$NOTIFY_URL" "$NOTIFY_SHA" "$NOTIFY_SIZE" \
+  "$INBOX_URL" "$INBOX_SHA" "$INBOX_SIZE"
+python3 -I "$ADAPTER_DIR/../scripts/gcs_manifest.py" --check "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$DST" \
+  --not-older "$VER" "$OTA_KEY"
+
+echo ">> uploading cli.js ($CLI_SIZE bytes) + notify.mjs ($NOTIFY_SIZE bytes) + inbox.mjs ($INBOX_SIZE bytes)"
 # Immutable per-version path — see the CDN_ASSET_BASE_URL note above. Long max-age here is what
 # actually lets the CDN cache these instead of hitting GCS on every daemon's install/update.
-gcs_refuse_republish "gs://${GCS_BUCKET}/${CLI_GCS}"
-gcs_refuse_republish "gs://${GCS_BUCKET}/${NOTIFY_GCS}"
-gcs_cp "$CLI"    "gs://${GCS_BUCKET}/${CLI_GCS}"    "public, max-age=31536000, immutable"
-gcs_cp "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_GCS}" "public, max-age=31536000, immutable"
+# A path that already holds other bytes fails here and is never overwritten: the CDN keeps the first bytes it served
+# for a path, so the fix is a new version. A rerun after a partial upload finds this build's own bytes and goes on.
+# --sha256: each file must still be the bytes the manifest below names.
+python3 -I "$PUT_ONCE" "$CLI"    "gs://${GCS_BUCKET}/${CLI_GCS}"    --sha256 "$CLI_SHA"
+python3 -I "$PUT_ONCE" "$NOTIFY" "gs://${GCS_BUCKET}/${NOTIFY_GCS}" --sha256 "$NOTIFY_SHA"
+python3 -I "$PUT_ONCE" "$INBOX"  "gs://${GCS_BUCKET}/${INBOX_GCS}"  --sha256 "$INBOX_SHA"
 
 echo ">> merging manifest: gs://${GCS_BUCKET}/${METADATA_PATH}  (${OTA_KEY})"
-SRC="$(mktemp)"; DST="$(mktemp)"   # removed by cleanup() on EXIT
-if ! gcs_cp "gs://${GCS_BUCKET}/${METADATA_PATH}" "$SRC" 2>/dev/null; then
-  echo "   (no existing metadata.json — creating a new one)"
-  printf '{}' > "$SRC"
-fi
-# Pass paths/values via argv (NOT a heredoc through stdin — that would claim the pipe and blank the file).
-node "$ADAPTER_DIR/scripts/merge-manifest.mjs" \
-  "$SRC" "$DST" "$OTA_KEY" "$VER" \
-  "$CLI_URL" "$CLI_SHA" "$CLI_SIZE" \
-  "$NOTIFY_URL" "$NOTIFY_SHA" "$NOTIFY_SIZE"
-gcs_cp "$DST" "gs://${GCS_BUCKET}/${METADATA_PATH}" \
-       "no-cache, no-store, must-revalidate" "application/json"
+# Written over the generation it was read at, read and merged again when another publish got there first, and never
+# over a newer release published meanwhile (#5421).
+python3 -I "$ADAPTER_DIR/../scripts/gcs_manifest.py" "gs://${GCS_BUCKET}/${METADATA_PATH}" keys "$DST" \
+  --not-older "$VER" "$OTA_KEY"
 
 echo ""
 echo ">> published adapter $VER"
 echo "   cli:      $CLI_URL  (sha256 $CLI_SHA)"
 echo "   notify:   $NOTIFY_URL"
+echo "   inbox:    $INBOX_URL"
 echo "   manifest: $META_URL"
 echo "   running daemons self-update to $VER within ~1 min."

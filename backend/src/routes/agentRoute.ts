@@ -20,10 +20,11 @@
  */
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { env } from '../config/env.js'
 import { validateBody } from '../middlewares/validation.js'
 import { sendSuccess, sendError } from '../utils/response.js'
 import { logger } from '../utils/logger.js'
+import { callHarnessLlm, harnessLlmConfigured, replyJson } from '../lib/harnessLlm.js'
+import { createRateLimiter } from '../lib/rateLimit.js'
 
 export const AGENT_ROUTE_PATH = '/api/route/agents'
 
@@ -52,29 +53,42 @@ const BUDGET_MS_RANGE = { min: 3_000, max: 20_000, fallback: 10_000 } as const
 const RATE_LIMIT_WINDOW_MS = 60_000
 const RATE_LIMIT_MAX = 60
 
-const rateBuckets = new Map<string, { count: number; resetAt: number }>()
+/**
+ * Per day, counted only for calls that reach the model. The minute cap alone let one account spend all
+ * day: 60 a minute is 86,400 calls. A person routing all day presses it a few hundred times; a loop does
+ * not get far. The all-accounts ceiling bounds what Harness pays here in a day, under the same budget as
+ * ⌘B routing and Hub translation. Past either, the CLI falls through to its own ladder (cli/src/lib/routeApi.ts,
+ * ending in pickAgentHeuristic), so routing degrades rather than stops. Both count in a UTC-day window shared through Redis (lib/rateLimit.ts).
+ */
+const DAY_MS = 24 * 60 * 60_000
+const PER_ACCOUNT_PER_DAY = 1_000
+const ALL_ACCOUNTS_PER_DAY = 100_000
 
-export function routeRateLimitAllows(userId: string, now = Date.now()): boolean {
-  const bucket = rateBuckets.get(userId)
-  if (!bucket || now >= bucket.resetAt) {
-    rateBuckets.set(userId, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS })
-    return true
-  }
-  if (bucket.count >= RATE_LIMIT_MAX) return false
-  bucket.count++
-  return true
-}
+/**
+ * Bytes, enforced before the body is parsed: a request at what the CLI sends (15 agents, three questions
+ * stored at 1,000 characters, in a three-byte script such as Vietnamese: ~150 KB) passes with room to
+ * spare; a request packed to every field's own limit in such a script (~540 KB) does not, and needs not.
+ */
+const MAX_BODY_BYTES = 256 * 1024
 
-/** Test seam: process-local by design, like the analytics limiter it copies. */
-export function resetRouteRateLimits(): void {
-  rateBuckets.clear()
+const rateLimiter = createRateLimiter('agent-route', RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX)
+const perAccountDay = createRateLimiter('agent-route-day', DAY_MS, PER_ACCOUNT_PER_DAY)
+const allAccountsDay = createRateLimiter('agent-route-all', DAY_MS, ALL_ACCOUNTS_PER_DAY)
+
+export const routeRateLimitAllows = (userId: string, now = Date.now()): Promise<boolean> => rateLimiter.allows(userId, now)
+
+/** Test seam: forgets this process' counts (lib/rateLimit.ts). */
+export const resetRouteRateLimits = (): void => {
+  rateLimiter.reset()
+  perAccountDay.reset()
+  allAccountsDay.reset()
 }
 
 const agentSchema = z.object({
   id: z.string().min(1).max(128),
   name: z.string().max(200).default(''),
   /** The person's own last questions to this agent, newest first. Absent for a fresh agent. */
-  prompts: z.array(z.string()).max(MAX_PROMPTS_PER_AGENT).default([]),
+  prompts: z.array(z.string().max(MAX_PROMPT_CHARS)).max(MAX_PROMPTS_PER_AGENT).default([]),
 })
 
 const routeBodySchema = z.object({
@@ -170,29 +184,6 @@ export function buildRankPrompt(body: RouteBody): string {
   )
 }
 
-/**
- * The LLM, over an OpenAI-compatible endpoint with plain `fetch`.
- *
- * A second copy of what `routes/cursor.ts` does, and knowingly so: that file documents its own
- * self-containment as a decision, and importing across two products' routing to save a `fetch` would
- * couple a Harness deploy to the Cursor app's behaviour.
- */
-async function callLlm(prompt: string, timeoutMs: number): Promise<{ text: string; model: string }> {
-  const model = env.CURSOR_LLM_MODEL
-  const res = await fetch(`${env.CURSOR_LLM_BASE_URL!.replace(/\/+$/, '')}/chat/completions`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.CURSOR_LLM_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }] }),
-    signal: AbortSignal.timeout(timeoutMs),
-  })
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '')
-    throw new Error(`LLM HTTP ${res.status}: ${detail.slice(0, 200)}`)
-  }
-  const data = (await res.json()) as { model?: string; choices?: Array<{ message?: { content?: string } }> }
-  return { text: (data.choices?.[0]?.message?.content ?? '').trim(), model: data.model || model }
-}
-
 export interface RankedRow { agentId: string; score: number; reason: string }
 
 /**
@@ -207,18 +198,7 @@ export interface RankedRow { agentId: string; score: number; reason: string }
  * than as an empty ranking — the two need opposite handling on the machine.
  */
 export function parseRanking(raw: string, offered: Set<string>): RankedRow[] | null {
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  const body = (fenced ? fenced[1] : raw).trim()
-  const start = body.indexOf('{')
-  const end = body.lastIndexOf('}')
-  if (start < 0 || end <= start) return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body.slice(start, end + 1))
-  } catch {
-    return null
-  }
-  const rows = (parsed as { ranking?: unknown })?.ranking
+  const rows = (replyJson(raw) as { ranking?: unknown } | null)?.ranking
   if (!Array.isArray(rows)) return null
 
   const seen = new Set<string>()
@@ -256,11 +236,11 @@ export function parseRanking(raw: string, offered: Set<string>): RankedRow[] | n
 export async function agentRouteRoutes(app: FastifyInstance): Promise<void> {
   app.post<{ Body: RouteBody }>(
     AGENT_ROUTE_PATH,
-    { preHandler: [validateBody(routeBodySchema)] },
+    { bodyLimit: MAX_BODY_BYTES, preHandler: [validateBody(routeBodySchema)] },
     async (req, reply) => {
       // Fail CLOSED on an unconfigured model, like the Cursor routes: an absent credential must never
       // read as "answer some other way" on a path that spends credit.
-      if (!env.CURSOR_LLM_BASE_URL || !env.CURSOR_LLM_API_KEY) {
+      if (!harnessLlmConfigured()) {
         logger.error('agent-route: CURSOR_LLM_BASE_URL/CURSOR_LLM_API_KEY not configured — refusing')
         sendError(reply, 'Routing is not configured', 'LLM_NOT_CONFIGURED', 503)
         return
@@ -268,7 +248,7 @@ export async function agentRouteRoutes(app: FastifyInstance): Promise<void> {
 
       const body = req.body
       const userId = req.user?.sub ?? ''
-      if (!routeRateLimitAllows(userId)) {
+      if (!(await routeRateLimitAllows(userId))) {
         sendError(reply, 'Too many routing requests', 'RATE_LIMITED', 429)
         return
       }
@@ -280,12 +260,24 @@ export async function agentRouteRoutes(app: FastifyInstance): Promise<void> {
         return
       }
 
+      // The account's own count first, so calls refused for one account never spend everyone's ceiling.
+      if (!(await perAccountDay.allows(userId))) {
+        sendError(reply, "You've used today's routing limit. It resets at midnight UTC.", 'RATE_LIMITED', 429)
+        return
+      }
+      if (!(await allAccountsDay.allows('all'))) {
+        logger.error('agent-route: daily ceiling reached', { ceiling: ALL_ACCOUNTS_PER_DAY })
+        sendError(reply, "Harness's routing budget for today has run out. It resets at midnight UTC.", 'ROUTE_BUDGET', 503)
+        return
+      }
+
       const budgetMs = resolveBudgetMs(body.budgetMs)
       const offered = new Set(body.agents.map((a) => a.id))
       const started = Date.now()
+      const prompt = buildRankPrompt(body)
 
       try {
-        const { text, model } = await callLlm(buildRankPrompt(body), budgetMs)
+        const { text, model } = await callHarnessLlm(prompt, budgetMs)
         const ranking = parseRanking(text, offered)
         if (!ranking) {
           logger.error('agent-route: unusable answer', { model, userId, sample: text.slice(0, 200) })
@@ -299,6 +291,8 @@ export async function agentRouteRoutes(app: FastifyInstance): Promise<void> {
           // state is the first thing to look at when a route reads wrong.
           bare: body.agents.filter((a) => a.prompts.length === 0).length,
           chars: body.task.length,
+          // What was paid for: the whole prompt, questions included, not only the task.
+          promptChars: prompt.length,
           model,
           ms: Date.now() - started,
           top: ranking[0].score,

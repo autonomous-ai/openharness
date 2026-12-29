@@ -6,9 +6,12 @@ import 'package:flutter/services.dart';
 
 import 'dart:async';
 
+import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/auth/cli_login.dart';
+import 'package:harness/auth/sign_in_provider.dart';
 import 'package:harness/bootstrap/environment_provisioner.dart';
+import 'package:harness/bootstrap/setup_progress.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/core/models.dart';
@@ -22,6 +25,9 @@ import 'package:harness/update/desktop_updater.dart';
 import 'package:harness/update/manual_update_check.dart';
 import 'package:harness/widgets/update_notice.dart';
 import 'package:harness/widgets/bootstrapping_screen.dart';
+import 'package:harness/widgets/environment_setup_screen.dart';
+import 'package:harness/widgets/setup_tour.dart';
+import 'package:harness/widgets/sign_in_step.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -87,6 +93,29 @@ class _ControlledCliLogin extends CliLogin {
 
   @override
   Future<CliAuthStatus> checkStatus() => status.future;
+}
+
+class _OnboardingCliLogin extends _FakeCliLogin {
+  final completed = Completer<void>();
+
+  @override
+  Future<void> login({
+    required void Function(String) onAuthorizeUrl,
+    SignInProvider? provider,
+  }) => completed.future;
+}
+
+class _OnboardingApi extends ApiClient {
+  _OnboardingApi() : super(config: AppConfig.dev, session: AuthSession());
+
+  @override
+  Future<Map<String, dynamic>?> me() async => null;
+
+  @override
+  Future<Map<String, dynamic>?> desk() async => null;
+
+  @override
+  Future<Map<String, dynamic>?> daemonDevices() async => null;
 }
 
 class _BrokenConfigStore extends ConfigStore {
@@ -224,9 +253,7 @@ void main() {
 
       await app.bootstrap();
 
-      // A signed-out DESKTOP window lands on the desk as a guest: everything on this
-      // computer is served by the daemon over the loopback, and the sign-in is a sheet
-      // raised when the person reaches for another machine.
+      // Local state prepares behind the required desktop sign-in page.
       expect(app.status, AppStatus.authenticated);
       expect(app.isGuest, isTrue);
       expect(app.config.apiBaseUrl, ConfigStore.defaultBaseUrl);
@@ -254,9 +281,7 @@ void main() {
       expect(provisioner.called, isTrue);
       expect(app.environmentReadiness.isReady, isTrue);
       // Reached the login check rather than getting stuck on preparingEnvironment.
-      // A signed-out DESKTOP window lands on the desk as a guest: everything on this
-      // computer is served by the daemon over the loopback, and the sign-in is a sheet
-      // raised when the person reaches for another machine.
+      // Local state prepares behind the required desktop sign-in page.
       expect(app.status, AppStatus.authenticated);
       expect(app.isGuest, isTrue);
     },
@@ -334,6 +359,11 @@ void main() {
     expect(app.status, AppStatus.authenticated);
     expect(app.isGuest, isTrue);
     expect(app.environmentReadiness.phase, EnvironmentSetupPhase.ready);
+    // Nobody had to act, so the install ran under the welcome tour, which
+    // stays up until it opens Harness at the end of its slide.
+    expect(app.setupTourShowing, isTrue);
+    app.finishSetupTour();
+    expect(app.setupTourShowing, isFalse);
     // The review — the screen with the Install button — is never painted.
     expect(
       painted,
@@ -389,6 +419,8 @@ void main() {
       expect(app.environmentInstallRequested, isFalse);
       expect(app.status, AppStatus.preparingEnvironment);
       expect(app.environmentReadiness.phase, EnvironmentSetupPhase.review);
+      // A password in Terminal needs a person: the setup screen, not the tour.
+      expect(app.setupTourShowing, isFalse);
       app.dispose();
     },
   );
@@ -429,6 +461,13 @@ void main() {
     expect(app.environmentSetupInFlight, isFalse);
     // No automatic retry loop: the next install waits for Retry.
     expect(app.environmentRecheckPending, isFalse);
+    // The tour stays and turns its install line into the failure and Retry.
+    expect(app.setupTourShowing, isTrue);
+    // Choosing manual setup hands over to the setup screen for good.
+    app.selectEnvironmentSetupMode(EnvironmentSetupMode.manual);
+    expect(app.setupTourShowing, isFalse);
+    app.selectEnvironmentSetupMode(EnvironmentSetupMode.automatic);
+    expect(app.setupTourShowing, isFalse);
     app.dispose();
   });
 
@@ -502,9 +541,7 @@ void main() {
       // what lets the provisioner skip the already-`ready` harness step during the recheck.
       expect(provisioner.resumeFromCalls.last, same(stuck));
       expect(app.environmentReadiness.isReady, isTrue);
-      // A signed-out DESKTOP window lands on the desk as a guest: everything on this
-      // computer is served by the daemon over the loopback, and the sign-in is a sheet
-      // raised when the person reaches for another machine.
+      // Local state prepares behind the required desktop sign-in page.
       expect(app.status, AppStatus.authenticated);
       expect(app.isGuest, isTrue);
       expect(storage.values['environment_setup_version'], isNull);
@@ -666,7 +703,7 @@ void main() {
 
     // The card leads with what the app does for you, not with its own name —
     // the wordmark left when the screen stopped being a logo over a button.
-    expect(find.text('Your agents, wherever they run'), findsOneWidget);
+    expect(find.byKey(const Key('sign-in-step-title')), findsOneWidget);
     expect(find.text('Continue with Google'), findsOneWidget);
     expect(find.text('Continue with Apple'), findsOneWidget);
   });
@@ -689,7 +726,7 @@ void main() {
     expect(find.byType(BootstrappingScreen), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.text('Opening your workspace'), findsOneWidget);
-    expect(find.text('Opening Harness…'), findsOneWidget);
+    expect(find.text('Opening Tim…'), findsOneWidget);
     expect(find.text('Continue with Google'), findsNothing);
   });
 
@@ -737,20 +774,20 @@ void main() {
         find.text('All checks passed. Opening your workspace…'),
         findsOneWidget,
       );
-      expect(find.text('Continue to sign in'), findsNothing);
+      expect(find.text('Continue'), findsNothing);
       expect(find.text('ENVIRONMENT SETUP'), findsNothing);
 
       cliLogin.status.complete(const CliAuthStatus(loggedIn: false));
       await bootstrap;
       await tester.pump();
 
-      // A signed-out DESKTOP window lands on the desk as a guest: everything on this
-      // computer is served by the daemon over the loopback, and the sign-in is a sheet
-      // raised when the person reaches for another machine.
+      // Local state prepares behind the required desktop sign-in page.
       expect(app.status, AppStatus.authenticated);
       expect(app.isGuest, isTrue);
-      // …and the desk is what is on screen, not the sign-in.
-      expect(find.text('Continue with Google'), findsNothing);
+      // The local state is ready behind the mandatory sign-in page.
+      expect(find.byType(SignInStep), findsOneWidget);
+      expect(find.text('Continue with Google'), findsOneWidget);
+      expect(find.byType(SwarmScreen), findsNothing);
       app.dispose();
     },
   );
@@ -778,9 +815,9 @@ void main() {
       await tester.pump();
 
       expect(find.text('Finish setup in Terminal'), findsOneWidget);
-      expect(find.text('Managed Node 20+ & Harness CLI'), findsOneWidget);
+      expect(find.text('Managed Node 22+ & Harness CLI'), findsOneWidget);
       expect(find.text('Recheck now'), findsOneWidget);
-      expect(find.text('Harness cannot see your password'), findsOneWidget);
+      expect(find.text('Tim cannot see your password'), findsOneWidget);
     },
   );
 
@@ -860,13 +897,12 @@ void main() {
       await tester.tap(find.text('Install 1 tool'));
       await tester.pump();
       expect(provisioner.installCalls, [true]);
-      // A signed-out DESKTOP window lands on the desk as a guest: everything on this
-      // computer is served by the daemon over the loopback, and the sign-in is a sheet
-      // raised when the person reaches for another machine.
+      // Local state prepares behind the required desktop sign-in page.
       expect(app.status, AppStatus.authenticated);
       expect(app.isGuest, isTrue);
-      // …on the desk, not in front of it.
-      expect(find.text('Continue with Google'), findsNothing);
+      expect(find.byType(SignInStep), findsOneWidget);
+      expect(find.text('Continue with Google'), findsOneWidget);
+      expect(find.byType(SwarmScreen), findsNothing);
       await tester.pumpWidget(const SizedBox());
       app.dispose();
     },
@@ -895,7 +931,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('tmux'), findsOneWidget);
-    expect(find.text('Managed Node 20+ & Harness CLI'), findsNothing);
+    expect(find.text('Managed Node 22+ & Harness CLI'), findsNothing);
     expect(find.text('Install 1 tool'), findsOneWidget);
     // Nothing on macOS needs a password any more: no Terminal notice.
     expect(find.text('Admin prompts stay in Terminal'), findsNothing);
@@ -933,7 +969,7 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Managed Node 20+ & Harness CLI'), findsOneWidget);
+    expect(find.text('Managed Node 22+ & Harness CLI'), findsOneWidget);
     expect(find.text('Homebrew'), findsNothing);
     expect(find.text('tmux'), findsNothing);
     expect(find.text('Install 1 tool'), findsOneWidget);
@@ -963,7 +999,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('tmux'), findsOneWidget);
-      expect(find.text('Managed Node 20+ & Harness CLI'), findsOneWidget);
+      expect(find.text('Managed Node 22+ & Harness CLI'), findsOneWidget);
       expect(find.text('Install 2 tools'), findsOneWidget);
       expect(find.text('Admin prompts stay in Terminal'), findsNothing);
       expect(find.text('Apple developer tools'), findsNothing);
@@ -971,7 +1007,7 @@ void main() {
       expect(
         tester.getTopLeft(find.text('tmux')).dy,
         lessThan(
-          tester.getTopLeft(find.text('Managed Node 20+ & Harness CLI')).dy,
+          tester.getTopLeft(find.text('Managed Node 22+ & Harness CLI')).dy,
         ),
       );
     },
@@ -1064,8 +1100,8 @@ void main() {
     await tester.pumpAndSettle();
     await chord(tester, LogicalKeyboardKey.comma);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Account'));
-    await tester.pumpAndSettle();
+    // Settings opens on Account: its row in the rail and its pane.
+    expect(find.text('Account'), findsNWidgets(2));
     expect(find.text('Sam'), findsOneWidget);
     expect(find.text('sam@example.com'), findsOneWidget);
     await tester.tap(find.byKey(const Key('settings-sign-out-button')));
@@ -1101,7 +1137,7 @@ void main() {
     // Endless animation on the sign-in screen underneath; pump instead.
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('Harness 1.2.3 is available'), findsOneWidget);
+    expect(find.text('Tim 1.2.3 is available'), findsOneWidget);
     expect(find.byKey(const Key('install-update-button')), findsOneWidget);
     expect(find.byKey(const Key('skip-update-button')), findsOneWidget);
   });
@@ -1647,12 +1683,193 @@ void main() {
     expect(app.environmentInstallRequested, isTrue);
     expect(app.environmentRecheckPending, isTrue);
     expect(app.environmentSetupInFlight, isFalse);
+    // Terminal needs a person, so the tour gives way to the setup screen.
+    expect(app.setupTourShowing, isFalse);
 
     await app.recheckEnvironmentStep(EnvironmentStep.tmux);
 
     expect(provisioner.installCalls, [isFalse, isTrue, isFalse]);
     expect(app.status, AppStatus.authenticated);
     expect(app.environmentRecheckPending, isFalse);
+    app.dispose();
+  });
+
+  // First launch on a fresh computer (onboarding redesign, 2026-10-08): the
+  // tour is the only screen of an unattended install, and hands over by
+  // itself once setup and the downloads beside it are done, at the end of the
+  // slide on screen. Not signed in, it hands over to the sign-in step
+  // (2026-10-12), which requires an account before opening Harness.
+  testWidgets(
+    'a fresh install runs under the tour, then requires sign-in before '
+    'opening Harness',
+    (tester) async {
+      final missing = EnvironmentReadiness(
+        steps: {
+          EnvironmentStep.harness: EnvironmentStepStatus.failed,
+          EnvironmentStep.tmux: EnvironmentStepStatus.ready,
+        },
+        phase: EnvironmentSetupPhase.review,
+        plan: [EnvironmentPlanItem.harnessCli],
+      );
+      final ready = EnvironmentReadiness(
+        steps: {
+          for (final step in EnvironmentStep.values)
+            step: EnvironmentStepStatus.ready,
+        },
+        phase: EnvironmentSetupPhase.ready,
+        mode: EnvironmentSetupMode.automatic,
+      );
+      final gate = Completer<void>();
+      final login = _OnboardingCliLogin();
+      final app = _GuestApp(
+        config: AppConfig.dev,
+        authSession: AuthSession(),
+        configStore: ConfigStore(storage: _FakeKeyValueStore()),
+        cliLogin: login,
+        environmentProvisioner: _GatedInstallProvisioner(missing, ready, gate),
+      );
+      // What the agent downloads report while they run.
+      app.setupDownloads.value = const SetupDownloads.pending(
+        lines: ['Agents: OpenCode 12 of 40 MB'],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appStateProvider.overrideWithValue(app)],
+          child: HarnessApp(
+            authenticatedScreen: (_) =>
+                const Scaffold(body: Text('Workspace reached')),
+          ),
+        ),
+      );
+      final line = find.byKey(const ValueKey('tour-install-line'));
+
+      final boot = app.bootstrap();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(SetupTour), findsOneWidget);
+      expect(find.byType(EnvironmentSetupScreen), findsNothing);
+      expect(tester.widget<Text>(line).data, setupTourInstallLine);
+
+      // The download lines and the setup log sit under ▸.
+      await tester.tap(find.byKey(const ValueKey('tour-details-toggle')));
+      await tester.pump();
+      expect(
+        find.textContaining('Agents: OpenCode 12 of 40 MB'),
+        findsOneWidget,
+      );
+      expect(find.text('Copy diagnostics'), findsOneWidget);
+
+      gate.complete();
+      await boot;
+      await tester.pump();
+      expect(app.status, AppStatus.authenticated);
+      // Setup is done but a download is not: the slides carry on.
+      await tester.pump(const Duration(seconds: 13));
+      expect(find.byType(SetupTour), findsOneWidget);
+      expect(find.text('Workspace reached'), findsNothing);
+      expect(tester.widget<Text>(line).data, setupTourInstallLine);
+
+      app.setupDownloads.value = SetupDownloads.none;
+      await tester.pump();
+      // Not "Opening…": what comes next is the sign-in step, not Harness.
+      expect(tester.widget<Text>(line).data, setupTourReadyLine);
+      await tester.pump(tourSlideDuration);
+      await tester.pump();
+      expect(find.byType(SetupTour), findsNothing);
+      expect(app.setupTourShowing, isFalse);
+      expect(find.byType(SignInStep), findsOneWidget);
+      expect(find.text('Continue with Google'), findsOneWidget);
+      expect(find.text('Workspace reached'), findsNothing);
+      // It waits for the person: no timer opens Harness behind it.
+      await tester.pump(const Duration(minutes: 5));
+      expect(find.byType(SignInStep), findsOneWidget);
+
+      expect(find.text('Skip'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await chord(tester, LogicalKeyboardKey.keyN);
+      await tester.pump();
+      expect(find.text('Workspace reached'), findsNothing);
+
+      app.api = _OnboardingApi();
+      await tester.tap(find.byKey(const Key('login-continue-google')));
+      await tester.pump();
+      expect(find.byType(SignInStep), findsOneWidget);
+      expect(find.text('Workspace reached'), findsNothing);
+      login.completed.complete();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(SignInStep), findsNothing);
+      expect(find.text('Workspace reached'), findsOneWidget);
+      expect(app.signedIn, isTrue);
+
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+  );
+
+  testWidgets('a failed install under the tour offers Retry, which installs '
+      'again', (tester) async {
+    final missing = EnvironmentReadiness(
+      steps: {
+        EnvironmentStep.harness: EnvironmentStepStatus.failed,
+        EnvironmentStep.tmux: EnvironmentStepStatus.ready,
+      },
+      phase: EnvironmentSetupPhase.review,
+      plan: [EnvironmentPlanItem.harnessCli],
+    );
+    final failed = missing.copyWith(
+      phase: EnvironmentSetupPhase.failed,
+      mode: EnvironmentSetupMode.automatic,
+      output: ['✗ managed Node >= 20 · harness version'],
+      failure: const EnvironmentFailure(
+        step: EnvironmentStep.harness,
+        title: 'Could not install Harness',
+        detail: 'Check your connection, then retry setup.',
+      ),
+    );
+    final provisioner = _ScriptedEnvironmentProvisioner([
+      missing,
+      failed,
+      failed,
+    ]);
+    final app = _GuestApp(
+      config: AppConfig.dev,
+      authSession: AuthSession(),
+      configStore: ConfigStore(storage: _FakeKeyValueStore()),
+      cliLogin: _FakeCliLogin(loggedIn: false),
+      environmentProvisioner: provisioner,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appStateProvider.overrideWithValue(app)],
+        child: HarnessApp(authenticatedScreen: _swarm),
+      ),
+    );
+    await app.bootstrap();
+    await tester.pump();
+
+    final line = find.byKey(const ValueKey('tour-install-line'));
+    expect(tester.widget<Text>(line).data, 'Could not install Harness');
+    // Details opened by themselves, with the log.
+    expect(
+      find.textContaining('✗ managed Node >= 20 · harness version'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('tour-retry')));
+    await tester.pump();
+    await tester.pump();
+    expect(provisioner.installCalls, [isFalse, isTrue, isTrue]);
+    expect(find.byType(SetupTour), findsOneWidget);
+
+    // Switch to Manual leaves the tour for the setup screen's commands.
+    await tester.tap(find.byKey(const ValueKey('tour-manual')));
+    await tester.pump();
+    expect(find.byType(SetupTour), findsNothing);
+    expect(find.byType(EnvironmentSetupScreen), findsOneWidget);
+    expect(app.environmentReadiness.mode, EnvironmentSetupMode.manual);
+
+    await tester.pumpWidget(const SizedBox());
     app.dispose();
   });
 }

@@ -14,6 +14,7 @@ import 'package:harness/ws/ws_conn.dart';
 
 import 'box_render_preview_test.dart' show loadPreviewFonts;
 import 'support/launch_menu.dart';
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 const _git = <String, dynamic>{
@@ -57,6 +58,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     if (type == 'git_project_info') {
       final path = payload['path'] as String;
       if (payload['refresh'] == true) {
@@ -123,13 +125,11 @@ void main() {
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
   test(
-    'missing main requires choosing a branch without changing Worktree',
+    'no default, no main and no current branch asks without changing Worktree',
     () async {
       final connection = _Connection()
         ..answers['/repo'] = {
           'isGit': true,
-          'branch': 'master',
-          'defaultRef': 'refs/remotes/origin/master',
           'branches': [
             {'ref': 'refs/heads/master', 'name': 'master'},
             {'ref': 'refs/heads/feature', 'name': 'feature'},
@@ -162,29 +162,6 @@ void main() {
       expect(box.requiredChoice, isNull);
     },
   );
-
-  test('an unavailable saved folder requires choosing a project', () async {
-    final connection = _Connection()
-      ..answers['/missing'] = {'error': 'PROJECT_UNAVAILABLE'};
-    final app = createApp(
-      connectionForTest: (_) => connection,
-      connected: true,
-    );
-    final box = NewHarnessController(
-      app,
-      machineId: 'm',
-      engine: 'codex',
-      folder: '/missing',
-    );
-    addTearDown(app.dispose);
-    addTearDown(box.dispose);
-    await settle();
-    expect(await box.create(), NewHarnessOutcome.failed);
-    expect(box.field, NewHarnessField.projectMenu);
-    expect(box.error, contains('Choose a project'));
-    expect(box.project.folder, '/missing');
-    expect(connection.starts, isEmpty);
-  });
 
   test('Branch opens immediately, discovers remote matches, and never queries on typing', () async {
     final connection = _Connection()..refreshing = Completer();
@@ -723,6 +700,87 @@ void main() {
     },
   );
 
+  test('a browsed worktree stays itself and works on its branch', () async {
+    const folder = '/harnesses/worktrees/repo/feature';
+    final connection = _Connection()
+      ..answers[folder] = {
+        ...linked('feature'),
+        'branches': [
+          {'ref': 'refs/heads/main', 'name': 'main', 'worktree': '/repo'},
+          {'ref': 'refs/heads/feature', 'name': 'feature', 'worktree': folder},
+          {
+            'ref': 'refs/remotes/origin/main',
+            'name': 'origin/main',
+            'remote': true,
+          },
+        ],
+      };
+    final app = createApp(
+      connectionForTest: (_) => connection,
+      connected: true,
+    );
+    final box = NewHarnessController(app, machineId: 'm', engine: 'codex')
+      ..useDesktopChoices(true);
+    addTearDown(app.dispose);
+    addTearDown(box.dispose);
+    await settle();
+    box.setFolder(folder);
+    await settle();
+    expect(box.project.folder, folder);
+    expect(box.inWorktree, true);
+    expect(box.canUseWorktree, false);
+    expect(box.worktree, false);
+    expect(box.opensWorktree, false);
+    expect(box.branchLabel, 'feature');
+    expect(await box.create(), NewHarnessOutcome.created);
+    expect(connection.starts.last, containsPair('projectSource', 'branch'));
+    expect(connection.starts.last, containsPair('gitSource', folder));
+    expect(
+      connection.starts.last,
+      containsPair('branchRef', 'refs/heads/feature'),
+    );
+    expect(
+      app.agentPreference.successfulWorktree,
+      isNull,
+      reason: 'The next harness still gets its own worktree.',
+    );
+  });
+
+  test('a refused launch in a browsed worktree retries there', () async {
+    const folder = '/harnesses/worktrees/repo/feature';
+    final connection = _Connection()
+      ..answers[folder] = {
+        ...linked('feature'),
+        'branches': [
+          {'ref': 'refs/heads/main', 'name': 'main', 'worktree': '/repo'},
+          {'ref': 'refs/heads/feature', 'name': 'feature', 'worktree': folder},
+        ],
+      }
+      ..failure = {
+        'preparedFolder': folder,
+        'failure': {'code': 'TMUX_UNAVAILABLE'},
+      };
+    final app = createApp(
+      connectionForTest: (_) => connection,
+      connected: true,
+    );
+    final box = NewHarnessController(app, machineId: 'm', engine: 'codex')
+      ..useDesktopChoices(true);
+    addTearDown(app.dispose);
+    addTearDown(box.dispose);
+    await settle();
+    box.setFolder(folder);
+    await settle();
+    expect(await box.create(), NewHarnessOutcome.failed);
+    await settle();
+    expect(box.project.folder, folder);
+    expect(box.inWorktree, true);
+    expect(box.canUseWorktree, false);
+    connection.failure = null;
+    expect(await box.create(), NewHarnessOutcome.created);
+    expect(connection.starts.last, containsPair('gitSource', folder));
+  });
+
   test('a refused launch in a new worktree retries on its branch', () async {
     const prepared = '/harnesses/worktrees/repo/codex-0922-1136';
     final connection = _Connection()
@@ -1092,28 +1150,73 @@ void main() {
     },
   );
 
-  test('an empty repository keeps Worktree on and requires a choice', () async {
-    final connection = _Connection()
-      ..answers['/empty'] = {'isGit': true, 'branch': 'main', 'branches': []};
-    final app = createApp(
-      connectionForTest: (_) => connection,
-      connected: true,
+  // Claude Code's desktop app does the same: no error, no worktree, the
+  // session runs in the folder that was picked.
+  for (final (name, folder, root) in [
+    ('an empty repository', '/empty', '/empty'),
+    // `git init` in the home folder makes ~/Downloads one of these.
+    ('a folder inside an empty repository', '/home/u/Downloads', '/home/u'),
+  ]) {
+    test(
+      '$name starts in the folder itself, with no Worktree or Branch',
+      () async {
+        final connection = _Connection()
+          ..answers[folder] = {
+            'isGit': true,
+            'root': root,
+            'branch': 'main',
+            'branches': [],
+          };
+        final app = createApp(
+          connectionForTest: (_) => connection,
+          connected: true,
+        );
+        final box = NewHarnessController(
+          app,
+          machineId: 'm',
+          engine: 'codex',
+          folder: folder,
+        );
+        addTearDown(app.dispose);
+        addTearDown(box.dispose);
+        await settle();
+        expect(box.isGitProject, true);
+        expect(box.noCommitsYet, true);
+        expect(box.worktree, false);
+        expect(box.canUseWorktree, false);
+        expect(box.choosesBranch, false);
+        expect(box.requiredChoice, isNull);
+        expect(box.projectFolderRequest, isNull);
+        // The person's Worktree choice is kept for the next real repository.
+        expect(box.worktreeToRemember, isNull);
+        box.toggleWorktree();
+        expect(box.worktree, false);
+        expect(await box.create(), NewHarnessOutcome.created);
+        expect(connection.starts, hasLength(1));
+        expect(connection.starts.single['projectSource'], isNull);
+        expect(connection.starts.single['cwd'], folder);
+      },
     );
-    final box = NewHarnessController(
-      app,
-      machineId: 'm',
-      engine: 'codex',
-      folder: '/empty',
-    );
-    addTearDown(app.dispose);
-    addTearDown(box.dispose);
-    await settle();
-    expect(box.isGitProject, true);
-    expect(box.worktree, true);
-    expect(box.requiredChoice?.message, contains('no commits'));
-    expect(await box.create(), NewHarnessOutcome.failed);
-    expect(box.worktree, true);
-    expect(connection.starts, isEmpty);
+  }
+
+  test('an empty repository asks for no folder preparation on any path', () {
+    const info = GitProjectInfo(isGit: true, branch: 'main');
+    expect(hasNoCommits(info), true);
+    expect(hasNoCommits(const GitProjectInfo()), false);
+    expect(worktreeByDefault(info), false);
+    for (final worktree in [true, false]) {
+      expect(
+        gitFolderRequest(
+          '/home/u/Downloads',
+          info,
+          worktree: worktree,
+          branchRef: null,
+          branchName: 'typed',
+          placeholder: 'brave-otter',
+        ),
+        isNull,
+      );
+    }
   });
 
   testWidgets(

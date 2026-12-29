@@ -1,0 +1,56 @@
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                                                                                    
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                                                          
+                                                                                                    
+[39m[49m  [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+[39m 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                                                                                    
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                                                          
+                                                                                                    
+[39m[49m  [38;2;246;226;183mGPT-6 Sol default[38;2;156;156;156m · [38;2;171;223;167m<tmp>/work
+[39m  [1m[38;2;245;245;245m←[0m[38;2;156;156;156m for agents · [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+[39m 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[2m• [0mQueued follow-up inputs
+[2m  ↳ [3mSay done.
+[0m    [1m[38;2;245;245;245m⇧←[0;2m edit last queued message
+[0m[38;2;245;245;245m[48;2;51;51;51m                                                                                                    
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                                                          
+                                                                                                    
+[39m[49m  [38;2;246;226;183mGPT-6 Sol default[38;2;156;156;156m · [38;2;171;223;167m<tmp>/work
+[39m  [1m[38;2;245;245;245m←[0m[38;2;156;156;156m for agents · [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+
+
+[39m  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+
+[0m  [1m[38;2;243;139;168mTip:[0m Use the [1m[38;2;243;139;168mdesktop app[0m. Run [38;2;166;227;161mcodex app[39m to open it. It installs automatically if needed.
+
+
+[1;2m[38;2;245;245;245m[48;2;60;60;60m› [0m[38;2;245;245;245m[48;2;60;60;60mSay done.
+
+
+[2m[39m[49m• [0mDone.
+
+[1m[38;5;3m⚠ Heads up, you have less than 5% of your 5h limit left. Run /status for a breakdown.
+
+[0;2m  Worked for 6s • 18:40
+[0m 
+[48;2;51;51;51m                                                                                                    
+  [1mApproaching rate limits[0m[48;2;51;51;51m                                                                           
+  [2mSwitch to gpt-6-luna for lower credit usage?[0m[48;2;51;51;51m                                                      
+                                                                                                    
+                                                                                                    
+[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Switch to gpt-6-luna                   [0m[38;2;0;0;46m[48;2;99;168;248mFast and efficient for everyday coding.[1m                 
+[0m[48;2;51;51;51m  2. Keep current model                                                                             
+  3. Keep current model (never show again)  [2mHide future rate limit reminders about switching models[0m[48;2;51;51;51m 
+                                                                                                    
+[49m  [1m[38;2;245;245;245menter[0;2m select · [0;1m[38;2;245;245;245mesc[0;2m back                                                                           

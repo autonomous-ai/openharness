@@ -632,7 +632,14 @@ class ApiPickerFormState extends State<ApiPickerForm> {
                           !widget.removing &&
                           _editing!.provider != 'custom')
                         Text(_editing!.baseUrl, style: muted),
-                      if (widget.removing)
+                      if (widget.removing && desktop) ...[
+                        const SizedBox(height: 12),
+                        // Plain, and true for any API: a custom one's name ("hehe") made "your hehe account" read oddly.
+                        Text(
+                          'This removes the API and its saved key from ${controller.hostLabel}.',
+                          style: style.copyWith(height: 1.5),
+                        ),
+                      ] else if (widget.removing)
                         Text(
                           'Remove this saved connection and key?',
                           style: style,
@@ -712,7 +719,7 @@ class ApiPickerFormState extends State<ApiPickerForm> {
                                           hintText: _example(id),
                                           hintStyle: DesktopChrome.text(
                                             size: 13,
-                                            color: DesktopChrome.muted,
+                                            color: DesktopChrome.hint,
                                           ),
                                           helperText: id == 'key'
                                               ? 'Stored only on ${controller.hostLabel}.'
@@ -770,68 +777,102 @@ class ApiPickerFormState extends State<ApiPickerForm> {
                         Text('Saving…', style: muted),
                         SizedBox(height: cell.height),
                       ],
-                      _keys(
-                        desktop && _editing == null
-                            ? Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  for (final action in _actions)
-                                    Padding(
-                                      padding: const EdgeInsets.only(bottom: 8),
-                                      child: _actionButton(action),
-                                    ),
-                                ],
-                              )
-                            : Wrap(
-                                direction: _editing == null
-                                    ? Axis.vertical
-                                    : Axis.horizontal,
-                                spacing: desktop ? 8 : cell.width * 2,
-                                runSpacing: desktop ? 8 : cell.height,
-                                children: [
-                                  for (final action in _shownActions)
-                                    _actionButton(action),
-                                ],
-                              ),
-                        buttons: true,
-                      ),
+                      // Delete on the desktop: its buttons are the bar at the foot, as every other card's actions.
+                      if (!(desktop && widget.removing))
+                        _keys(
+                          desktop && _editing == null
+                              ? Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    for (final action in _actions)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 8,
+                                        ),
+                                        child: _actionButton(action),
+                                      ),
+                                  ],
+                                )
+                              : Wrap(
+                                  direction: _editing == null
+                                      ? Axis.vertical
+                                      : Axis.horizontal,
+                                  spacing: desktop ? 8 : cell.width * 2,
+                                  runSpacing: desktop ? 8 : cell.height,
+                                  children: [
+                                    for (final action in _shownActions)
+                                      _actionButton(action),
+                                  ],
+                                ),
+                          buttons: true,
+                        ),
                     ],
                   ),
                 ),
               ),
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: cell.width * 2,
-                  vertical: cell.height,
+              if (desktop && widget.removing)
+                _keys(
+                  Container(
+                    key: const ValueKey('api-form:delete-bar'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 14,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: DesktopChrome.rim)),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        for (final id in const ['cancel', 'delete'])
+                          for (final action in _actions.where(
+                            (action) => action.id == id,
+                          )) ...[
+                            if (id == 'delete') const SizedBox(width: 8),
+                            _actionButton(action),
+                          ],
+                      ],
+                    ),
+                  ),
+                  buttons: true,
+                )
+              else
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: cell.width * 2,
+                    vertical: cell.height,
+                  ),
+                  child: Text(
+                    [
+                      for (final (command, label) in [
+                        (
+                          'picker.accept',
+                          _editing == null || widget.removing
+                              ? 'select'
+                              : 'save',
+                        ),
+                        (
+                          'picker.complete',
+                          desktop ||
+                                  widget.onSwitchPane == null ||
+                                  _visibleFields.isNotEmpty
+                              ? 'next'
+                              : 'pane',
+                        ),
+                        ('picker.cancel', 'back'),
+                      ])
+                        if (effectiveCommandHint(
+                              context,
+                              command,
+                              contextKind: KeymapContext.picker,
+                            )
+                            case final hint?)
+                          '${hint.replaceAll('⇥', 'Tab').replaceAll('↵', 'Enter')} $label',
+                    ].join('  ·  '),
+                    style: desktop ? DesktopChrome.metadata() : muted,
+                  ),
                 ),
-                child: Text(
-                  [
-                    for (final (command, label) in [
-                      (
-                        'picker.accept',
-                        _editing == null || widget.removing ? 'select' : 'save',
-                      ),
-                      (
-                        'picker.complete',
-                        desktop ||
-                                widget.onSwitchPane == null ||
-                                _visibleFields.isNotEmpty
-                            ? 'next'
-                            : 'pane',
-                      ),
-                      ('picker.cancel', 'back'),
-                    ])
-                      if (effectiveCommandHint(
-                            context,
-                            command,
-                            contextKind: KeymapContext.picker,
-                          )
-                          case final hint?)
-                        '${hint.replaceAll('⇥', 'Tab').replaceAll('↵', 'Enter')} $label',
-                  ].join('  ·  '),
-                  style: desktop ? DesktopChrome.metadata() : muted,
-                ),
-              ),
             ],
           ),
         ),

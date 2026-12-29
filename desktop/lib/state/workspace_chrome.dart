@@ -48,13 +48,13 @@ class WorkspaceFooter {
 }
 
 /// What a host composition adds to the shared workspace. Desktop passes none;
-/// the web build (`lib/web/`) puts its mouse-first menu before the tabs, a bar
-/// over the picker, and names a machine for New Harness. [leadingWidth] is reserved before the tabs
-/// are measured.
+/// the web build (`lib/web/`) makes `+` a mouse-first menu, adds the account's
+/// avatar, a bar over the picker, and names a machine for
+/// New Harness.
 class WorkspaceChrome {
   const WorkspaceChrome({
-    required this.leadingWidth,
-    required this.leading,
+    this.newTabControl,
+    this.showsAccount = false,
     this.newHarnessMachine,
     this.pickerShowsBack = false,
     this.showsKeyHints = true,
@@ -64,11 +64,37 @@ class WorkspaceChrome {
     this.compactTabs,
     this.compactFooter,
     this.compactBelow = 0,
+    this.twoPaneColumnsBelow = 0,
+    this.firstMachine,
+    this.menuOnEveryTab = false,
+    this.labelsPaneStatus = false,
+    this.compactPaneHeader = false,
+    this.subscriptionsNeedComputer = false,
   });
 
-  final double Function(BuildContext context) leadingWidth;
-  final Widget Function(BuildContext context, WorkspaceCommands commands)
-  leading;
+  /// What a workspace with no host chrome (Desktop) reads: every switch at
+  /// today's behavior.
+  static const _none = WorkspaceChrome();
+
+  /// The chrome the enclosing workspace was given, or the defaults when it
+  /// was given none. For widgets the workspace builds, its overlays included;
+  /// `SwarmScreen`'s own State code reads `widget.chrome` directly.
+  static WorkspaceChrome of(BuildContext context) =>
+      WorkspaceChromeScope.maybeOf(context) ?? _none;
+
+  /// Shown over the workspace while none of the account's computers is
+  /// connected, instead of opening the machine picker unasked. Null keeps the
+  /// picker.
+  final Widget Function(BuildContext context)? firstMachine;
+
+  /// Replaces the wide bar's `+`, which otherwise opens a new tab. A compact
+  /// host's [compactTabs] draws its own.
+  final Widget Function(BuildContext context, WorkspaceCommands commands)?
+  newTabControl;
+
+  /// True puts the account's avatar on a viewer build's bar, as a local build
+  /// always has it.
+  final bool showsAccount;
 
   /// Where New Harness starts when no machine is this computer — a browser
   /// runs none. Null (or no answer) keeps sending the person to Machines.
@@ -101,4 +127,56 @@ class WorkspaceChrome {
   final Widget Function(BuildContext context, WorkspaceFooter footer)?
   compactFooter;
   final double compactBelow;
+
+  /// Below [twoPaneColumnsBelow] of window width the pane grid is drawn at
+  /// most two columns wide, so a tablet's panes keep a readable header. Only
+  /// the drawing: the tab's saved layout stays the one a wider window shows.
+  /// Zero, the default, never applies. Audit finding S2.
+  final double twoPaneColumnsBelow;
+
+  /// The most pane columns a window [width] wide draws, or null for no limit.
+  int? maxPaneColumnsAt(double width) => width < twoPaneColumnsBelow ? 2 : null;
+
+  /// True gives every tab a right-click menu (Rename Tab, Close Tab), not only
+  /// a shared one. Audit finding S10.
+  final bool menuOnEveryTab;
+
+  /// True labels a pane whose computer is connecting or reconnecting, or whose
+  /// terminal is view only, in words beside its name. Audit findings S3, S4.
+  final bool labelsPaneStatus;
+
+  /// True draws a denser pane header below [compactBelow]: the harness name
+  /// first, agent and model behind one control. Audit finding S2.
+  final bool compactPaneHeader;
+
+  /// True leaves Subscriptions out of the compact footer while the account
+  /// has no computer, once the machine list has said so: there is no agent
+  /// account to read before one. While the list is on its way it stays.
+  final bool subscriptionsNeedComputer;
+
+  /// Whether a window [width] wide gets the compact pane header.
+  bool compactPaneHeaderAt(double width) =>
+      compactPaneHeader && width < compactBelow;
+}
+
+/// Hands the workspace's [WorkspaceChrome] to every widget below it, so a
+/// widget the workspace builds reads it with [WorkspaceChrome.of] instead of
+/// taking it as a parameter.
+class WorkspaceChromeScope extends InheritedWidget {
+  const WorkspaceChromeScope({
+    super.key,
+    required this.chrome,
+    required super.child,
+  });
+
+  /// The chrome the workspace was given; null on Desktop.
+  final WorkspaceChrome? chrome;
+
+  static WorkspaceChrome? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<WorkspaceChromeScope>()
+      ?.chrome;
+
+  @override
+  bool updateShouldNotify(WorkspaceChromeScope oldWidget) =>
+      !identical(chrome, oldWidget.chrome);
 }

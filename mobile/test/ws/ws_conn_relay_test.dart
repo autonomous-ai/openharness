@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:harness_mobile/core/client_build.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
@@ -51,6 +53,7 @@ void main() {
     AccessTokenProvider? tokens,
     RelayCodecFactory? relayCodecs,
     bool noCodecs = false,
+    Future<ClientBuild> Function()? clientBuild,
   }) {
     statuses = [];
     signOuts = [];
@@ -67,6 +70,7 @@ void main() {
       onEvent: events.add,
       onStatus: statuses.add,
       relayCodecs: noCodecs ? null : (relayCodecs ?? codecs()),
+      clientBuild: clientBuild,
     );
     addTearDown(conn.close);
     return conn;
@@ -111,8 +115,74 @@ void main() {
           ConnectionStatus.connected,
         ]);
         expect(conn.endpointKey, 'cloud:${relay.url}:test');
+        // Counted as the mobile app today (backend user_daily_client_presence).
+        expect(relay.dialledUris.single.queryParameters, {
+          'autonomousEnv': 'test',
+          'client': 'mobile',
+        });
       },
     );
+
+    group('which build dials', () {
+      Future<Map<String, String>> dialled(
+        Future<ClientBuild> Function()? clientBuild,
+      ) async {
+        final conn = newConn(clientBuild: clientBuild);
+        final session = relay.nextSession();
+        unawaited(conn.connect());
+        await session.timeout(const Duration(seconds: 5));
+        return relay.dialledUris.single.queryParameters;
+      }
+
+      test('a release build carries its release', () async {
+        expect(await dialled(() async => const ClientBuild(release: '1.0.9')), {
+          'autonomousEnv': 'test',
+          'client': 'mobile',
+          'release': '1.0.9',
+        });
+      });
+
+      test('a debug or simulator build carries the flag as well', () async {
+        expect(
+          await dialled(
+            () async => const ClientBuild(release: '1.0.9', debug: true),
+          ),
+          {
+            'autonomousEnv': 'test',
+            'client': 'mobile',
+            'release': '1.0.9',
+            'debug': '1',
+          },
+        );
+      });
+
+      test(
+        'a build with no release says only that it is a debug one',
+        () async {
+          expect(await dialled(() async => const ClientBuild(debug: true)), {
+            'autonomousEnv': 'test',
+            'client': 'mobile',
+            'debug': '1',
+          });
+        },
+      );
+
+      test(
+        'a build that cannot say, or is slow to, still dials without it',
+        () async {
+          final unchanged = {'autonomousEnv': 'test', 'client': 'mobile'};
+          expect(
+            await dialled(() async => throw StateError('no version')),
+            unchanged,
+          );
+          relay.dialledUris.clear();
+          expect(
+            await dialled(() => Completer<ClientBuild>().future),
+            unchanged,
+          );
+        },
+      );
+    });
 
     test(
       'what was asked before it was ready goes once it is, sealed',
@@ -234,6 +304,23 @@ void main() {
   });
 
   group('frames from the machine', () {
+    test('a sealed frame moves both heard times; a relay frame of its own moves neither', () async {
+      final (conn, link) = await connected();
+      final heard = conn.lastHeardFromMachineAt;
+      final heardOverRelay = conn.lastHeardOverRelayAt;
+      link.send({
+        'type': 'node_status',
+        'payload': {'online': true},
+      });
+      expect(await eventually(() => events.isNotEmpty), isTrue);
+      expect(conn.lastHeardFromMachineAt, heard);
+      expect(conn.lastHeardOverRelayAt, heardOverRelay);
+      link.send(link.machine!.target('agent_synced', {'id': 'a'}));
+      expect(await eventually(() => events.length >= 2), isTrue);
+      expect(conn.lastHeardOverRelayAt, isNotNull);
+      expect(conn.lastHeardOverRelayAt, conn.lastHeardFromMachineAt);
+    });
+
     test('a sealed event opens once; a replay of it is dropped', () async {
       final (_, link) = await connected();
       final frame = link.machine!.target('agent_synced', {'id': 'a'});
@@ -279,6 +366,7 @@ void main() {
             'requestId': asked['requestId'],
             'error': 'SPAWN_FAILED',
             'detail': 'tmux: no server',
+            'message': 'The terminal could not start.',
           }),
         );
         await expectLater(
@@ -288,6 +376,11 @@ void main() {
                 .having((e) => e.code, 'code', 'SPAWN_FAILED')
                 .having((e) => e.detail, 'detail', 'tmux: no server')
                 .having(
+                  (e) => e.message,
+                  'message',
+                  'The terminal could not start.',
+                )
+                .having(
                   (e) => '$e',
                   'text',
                   'agent_create_result: SPAWN_FAILED — tmux: no server',
@@ -296,6 +389,39 @@ void main() {
         );
       },
     );
+
+    test('the oldest request still waiting says since when, until each has its '
+        'answer', () async {
+      final (conn, link) = await connected();
+      expect(conn.waitingSince, isNull);
+      final arrived = {
+        'agent_restart': Completer<void>(),
+        'agents_list': Completer<void>(),
+      };
+      relay.onFrame = (_, frame) => arrived[frame['type']]?.complete();
+      final start = DateTime.now();
+      final restarted = conn.request('agent_restart');
+      final between = DateTime.now();
+      final listed = conn.request('agents_list');
+      expect(conn.waitingSince!.isBefore(start), isFalse);
+      expect(conn.waitingSince!.isAfter(between), isFalse);
+
+      Future<void> answer(String type, Future<Object?> reply) async {
+        await arrived[type]!.future;
+        final asked = link.opened(type).single;
+        link.send(
+          link.machine!.target('${type}_result', {
+            'requestId': asked['requestId'],
+          }),
+        );
+        await reply;
+      }
+
+      await answer('agent_restart', restarted);
+      expect(conn.waitingSince!.isBefore(between), isFalse);
+      await answer('agents_list', listed);
+      expect(conn.waitingSince, isNull);
+    });
 
     test('a request nobody answers times out', () async {
       final (conn, _) = await connected();
@@ -381,6 +507,74 @@ void main() {
         expect(utf8.decode(sealed.frame.bytes), 'pwd');
       },
     );
+
+    test('what a daemon counts says it is the phone\'s, inside the seal; nothing else does', () async {
+      final (conn, link) = await connected();
+      // Never answered here: what matters is what reached the machine.
+      void ask(String type, Map<String, dynamic> payload) => unawaited(
+        conn.request(type, payload: payload).then((_) {}, onError: (_) {}),
+      );
+      ask('agent_create', {'engine': 'claude'});
+      ask('agent_close', {'agentId': 'a', 'mode': 'now'});
+      ask('agents_list', {'scope': 'all'});
+      conn.sendRaw('message', {'content': 'hi', 'agentId': 'a'});
+      conn.sendRaw('app_presence', {'focused': true});
+      await eventually(
+        () => [
+          'agent_create',
+          'agent_close',
+          'agents_list',
+          'message',
+          'app_presence',
+        ].every((type) => link.frames.any((f) => f['type'] == type)),
+      );
+
+      final create = link.frames.firstWhere((f) => f['type'] == 'agent_create');
+      expect((create['payload'] as Map).keys, [
+        '__e2e',
+      ], reason: 'the relay sees no more than before');
+      expect(link.opened('agent_create').single['usageSurface'], 'phone');
+      expect(link.opened('agent_close').single['usageSurface'], 'phone');
+      expect(link.opened('message').single['usageSurface'], 'phone');
+      expect(
+        link.opened('agents_list').single.containsKey('usageSurface'),
+        isFalse,
+      );
+      expect(link.opened('app_presence').single, {'focused': true});
+      final hello = link.frames.firstWhere((f) => f['type'] == 'e2e_hello');
+      expect(jsonEncode(hello), isNot(contains('usageSurface')));
+    });
+
+    test('the phone marks every request it sends that the daemon counts, and no other', () {
+      final signals = File('../cli/src/lib/productUsageSignals.ts')
+          .readAsStringSync();
+      final actions = RegExp(r'const actions = \{([^}]*)\}')
+          .firstMatch(signals)!
+          .group(1)!;
+      final counted = {
+        for (final match in RegExp(r'(\w+):').allMatches(actions))
+          match.group(1)!,
+        // Counted by its own name there, not through the table.
+        'message',
+      };
+      // Sent: named anywhere in the app outside the list itself.
+      final sent = <String>{};
+      for (final file in Directory('lib').listSync(recursive: true)) {
+        if (file is! File || !file.path.endsWith('.dart')) continue;
+        if (file.path.endsWith('ws/ws_conn.dart')) continue;
+        final source = file.readAsStringSync();
+        for (final type in counted) {
+          if (source.contains("'$type'")) sent.add(type);
+        }
+      }
+      expect(WsConn.usageMeasuredRequests.difference(counted), isEmpty);
+      expect(sent.difference(WsConn.usageMeasuredRequests), isEmpty);
+      expect(
+        WsConn.usageMeasuredRequests.difference(sent),
+        isEmpty,
+        reason: 'a type the phone never sends is not named in lib/',
+      );
+    });
 
     test('sendRaw goes out as it is when its type is not sealed', () async {
       final (conn, link) = await connected();
@@ -619,5 +813,41 @@ void main() {
         await conn.waitUntilReady(timeout: const Duration(seconds: 3));
       },
     );
+  });
+
+  // Read before the app takes a machine's terminals down for a redial (a socket gone quiet, a
+  // return from the background): when it is false, `forceReconnect` would do nothing, and the
+  // terminals would wait on "Connection lost" for a socket that never comes.
+  group('whether a redial would dial', () {
+    test('a relay connection, up, can be dialled again', () async {
+      final (conn, _) = await connected();
+
+      expect(conn.canForceReconnect, isTrue);
+    });
+
+    test('and is: a forced redial opens a fresh socket', () async {
+      final (conn, _) = await connected();
+      final next = relay.nextLink();
+
+      await conn.forceReconnect();
+
+      await next.timeout(const Duration(seconds: 3));
+      await conn.waitUntilReady(timeout: const Duration(seconds: 3));
+      expect(conn.canForceReconnect, isTrue);
+    });
+
+    test('one closed on purpose cannot', () async {
+      final (conn, _) = await connected();
+
+      await conn.close();
+
+      expect(conn.canForceReconnect, isFalse);
+    });
+
+    test('one with no relay codecs cannot — its forced redial is a no-op', () {
+      final conn = newConn(noCodecs: true);
+
+      expect(conn.canForceReconnect, isFalse);
+    });
   });
 }

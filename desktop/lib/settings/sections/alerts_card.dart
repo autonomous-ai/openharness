@@ -2,6 +2,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../notify/alert_sounds.dart';
@@ -9,11 +10,17 @@ import '../../notify/system_notifications.dart';
 import '../../shared/theme/app_theme.dart' as grid;
 import '../../shared/widgets/setting_row.dart';
 
+/// A phone's or tablet's browser, where the banner is tapped, not clicked.
+/// Desktop runs on neither.
+bool get _touch =>
+    defaultTargetPlatform == TargetPlatform.iOS ||
+    defaultTargetPlatform == TargetPlatform.android;
+
 /// Settings ▸ Notifications: how an agent gets your attention.
 ///
 /// One switch per CHANNEL, because people differ about them — a banner is
 /// welcome in a quiet office where a sound is not, and a notification from the
-/// system reaches somebody the window cannot. "Finished" and
+/// system reaches somebody the window cannot. "Done" and
 /// "needs you" are not split the same way: those are two triggers of one thing,
 /// and somebody who wants to know about a stuck agent wants to know about a
 /// finished one.
@@ -46,7 +53,8 @@ class AlertsCard extends StatelessWidget {
             controlSemanticLabel: 'On-screen alerts',
             detail:
                 'Show a banner when an agent finishes, or stops to ask you '
-                'something. Click it to go to that harness.',
+                'something. ${_touch ? 'Tap' : 'Click'} it to go to that '
+                'harness.',
             control: Align(
               alignment: Alignment.centerLeft,
               child: Switch(
@@ -85,6 +93,7 @@ class AlertsCard extends StatelessWidget {
               controlSemanticLabel: 'Desktop notifications',
               detail: _systemDetail(
                 clickOpensAgent: system.notifier.clickOpensAgent,
+                deniedAdvice: system.notifier.deniedAdvice,
                 on: system.store.value,
                 permission: system.permission.value,
               ),
@@ -108,17 +117,17 @@ class AlertsCard extends StatelessWidget {
 /// can do nothing has to say why, or it reads as broken.
 String _systemDetail({
   required bool clickOpensAgent,
+  required String deniedAdvice,
   required bool on,
   required NotificationPermission permission,
 }) {
   final base =
-      'Let the system tell you at the same two moments while Harness is not '
+      'Let the system tell you at the same two moments while Tim is not '
       'in front.${clickOpensAgent ? ' Click one to go to that harness.' : ''}';
   if (!on) return base;
   return switch (permission) {
     NotificationPermission.denied =>
-      'Harness is not allowed to post notifications. Allow it in System '
-          'Settings ▸ Notifications ▸ Harness.',
+      'Tim is not allowed to post notifications. $deniedAdvice',
     NotificationPermission.unavailable =>
       'Notifications cannot be posted from this build or this computer. The '
           'on-screen banner still works.',

@@ -23,6 +23,12 @@ class FakeDevicesApp extends AppNotifier {
   Completer<void>? loadGate;
   Object? loadError;
   String? removeError;
+
+  /// What removing one device answers, before [removeError].
+  final removeErrors = <String, String>{};
+
+  /// Asked to be removed, and not confirmed yet.
+  final removalsAsked = <String>{};
   final removed = <String>[];
   int loads = 0;
   final dismissCalls = <(String, bool)>[];
@@ -38,51 +44,13 @@ class FakeDevicesApp extends AppNotifier {
     return history ?? (throw StateError('no history'));
   }
 
-  /// What the list asked to be written back as seen, each time it was opened.
-  final seenPending = <List<String>>[];
-
-  /// The listing's departed keys each open handed over.
-  final seenDeparted = <List<String>>[];
-
-  /// The banner set each open handed over (null: none given).
-  final seenShown = <List<String>?>[];
-
-  /// Called by [loadDevices] with the banner's pubs as [bannerAtRead] has them (the real app reads
-  /// them when the listing returns).
-  List<String> Function()? bannerAtRead;
-
-  // The real ones also write to the daemon, which a screen test has none of.
   @override
-  void seenNewDevices({
-    Iterable<String> pending = const [],
-    Iterable<String>? shown,
-    Iterable<String> departed = const [],
-  }) {
-    seenPending.add(pending.toList());
-    seenShown.add(shown?.toList());
-    seenDeparted.add(departed.toList());
-    if (newDevices.isEmpty) return;
-    final gone = shown?.toSet();
-    newDevices.removeWhere((d) => gone == null || gone.contains(d.pub));
-    notifyListeners();
-  }
-
-  /// The departed keys "Got it" was pressed for.
-  final dismissedDeparted = <String>[];
-
-  @override
-  void dismissDepartedAll(Iterable<String> pubs) {
-    final cleared = pubs.toSet();
-    dismissedDeparted.addAll(cleared);
-    departedDevices.removeWhere((d) => cleared.contains(d.pub));
-    notifyListeners();
-  }
-
-  @override
-  void dismissNewDevice(String pub, {bool liftSuspension = false}) {
+  Future<bool> dismissNewDevice(
+    String pub, {
+    bool liftSuspension = false,
+  }) async {
     dismissCalls.add((pub, liftSuspension));
-    newDevices.removeWhere((d) => d.pub == pub);
-    notifyListeners();
+    return true;
   }
 
   /// What Trust again reads: each preview answer in turn, and what a confirm answers (the heads it
@@ -106,22 +74,27 @@ class FakeDevicesApp extends AppNotifier {
     baselineSeenCalls++;
   }
 
+  /// A canned list is always there to read.
   @override
-  Future<AccountDevices?> loadDevices({
-    void Function(List<String> banner)? onListed,
-  }) async {
+  bool get accountDevicesReadable => true;
+
+  @override
+  Future<AccountDevices?> loadDevices() async {
     loads++;
-    onListed?.call(bannerAtRead?.call() ?? [for (final d in newDevices) d.pub]);
     await loadGate?.future;
     if (loadError case final error?) throw error;
     return devices;
   }
 
   @override
-  Future<String?> removeDevice(String pub) async {
+  Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     removed.add(pub);
-    if (removeError == null) {
-      newDevices.removeWhere((d) => d.pub == pub);
+    final error = removeErrors[pub] ?? removeError;
+    if (error == AppNotifier.removalUnconfirmed) {
+      removalsAsked.add(pub);
+      if (machineId.isNotEmpty) computersAsked[machineId] = pub;
+    }
+    if (error == null) {
       devices = AccountDevices(
         devices: [
           for (final d in devices?.devices ?? const <AccountDevice>[])
@@ -131,8 +104,12 @@ class FakeDevicesApp extends AppNotifier {
     }
     devicesRevision++;
     notifyListeners();
-    return removeError;
+    return error;
   }
+
+  @override
+  bool removalAsked(String pub, AccountDevices? list) =>
+      removalsAsked.contains(pub);
 }
 
 AccountDevice fakeDevice(

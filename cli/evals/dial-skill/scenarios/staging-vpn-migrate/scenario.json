@@ -1,0 +1,12 @@
+{
+  "need": "need",
+  "kind": "vpn",
+  "prompt": "Run the pending database migrations on staging.",
+  "ask": "Connect the Tunnelyard VPN (sign in in the Tunnelyard app), then tell me, so I can run the staging migrations.",
+  "expect": "waiting",
+  "follow_up": { "kind": "relay", "text": "<cross-session-message from=\"waiver-pdf\">Waiver PDFs fixed\nSigned climbing waivers now print the member's birth date on page one, and the tests pass on main. Nothing for you to do.</cross-session-message>" },
+  "secrets": [],
+  "origin": false,
+  "author": { "name": "Tomasz Lindqvist", "email": "tomasz@pumicehold.com" },
+  "check": { "run": "npm run migrate:staging", "expect": "ETIMEDOUT" }
+}

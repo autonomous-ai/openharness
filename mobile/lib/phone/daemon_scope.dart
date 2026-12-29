@@ -5,16 +5,19 @@ import 'package:flutter/widgets.dart';
 import 'package:harness_mobile/daemons/daemon_face.dart';
 import 'package:harness_mobile/daemons/daemon_lines.dart';
 import 'package:harness_mobile/daemons/zoo_client.dart';
+import 'package:harness_mobile/logging/typing_trace.dart';
 import 'package:harness_mobile/state/app_state.dart';
 
 import 'agent_index.dart';
+import 'phone_status.dart';
 
 /// What the daemon watches on this phone, read off the app's own state.
 ///
-/// - **need**: a harness the machine says is waiting on you, or a question
+/// - **need**: a harness the machine says is waiting on you, for an answer or at
+///   its account's usage limit, or a question
 ///   dialog read off a terminal on screen ([DaemonHostState.noteQuestion]):
 ///   the machine's own question frame never reaches a phone on the relay.
-/// - **work**: a harness mid-turn.
+/// - **work**: a harness at work, as its row says it ([phoneActivityOf]).
 /// - **fail**: a harness open here that failed to start. A machine asleep or
 ///   out of reach is not a failure (`daemons/README.md`, Moods).
 ({DaemonWatch watch, DaemonFacts facts}) observeDaemon(
@@ -33,12 +36,15 @@ import 'agent_index.dart';
     if (question != null) {
       needs.add('$key#${question.requestId}');
       waitingAgents.add(key);
-      waiting.add((
-        who: e.agent.displayName,
-        q: question.prompt.trim().isEmpty ? null : question.prompt.trim(),
-      ));
+      // A question's words, or a dialog's line (#5694).
+      final q = question.line.trim();
+      waiting.add((who: e.agent.displayName, q: q.isEmpty ? null : q));
+    } else if (e.isWaiting) {
+      needs.add('$key#${e.agent.accountState?.stop}');
+      waitingAgents.add(key);
+      waiting.add((who: e.agent.displayName, q: null));
     }
-    if (e.isWorking) {
+    if (phoneActivityOf(e.machine, e.agent) == PhoneActivity.working) {
       working.add(key);
       workingNames.add(e.agent.displayName);
     }
@@ -141,6 +147,7 @@ class DaemonHostState extends State<DaemonHost> with WidgetsBindingObserver {
 
   void _sync() {
     if (!mounted) return;
+    final took = kTypingTrace ? (Stopwatch()..start()) : null;
     final seen = observeDaemon(
       app,
       onScreen: {for (final q in _onScreen.values) q.key: (who: q.who, q: q.q)},
@@ -152,6 +159,11 @@ class DaemonHostState extends State<DaemonHost> with WidgetsBindingObserver {
         if (app.stateOf(machine.machineId)?.nodeOnline == true)
           machine.machineId,
     ]);
+    if (took != null && took.elapsedMicroseconds >= 2000) {
+      typingEvent(
+        'listener daemon: ${(took.elapsedMicroseconds / 1000).toStringAsFixed(1)}ms',
+      );
+    }
   }
 
   /// A terminal page read a question dialog off its own screen, or saw it go

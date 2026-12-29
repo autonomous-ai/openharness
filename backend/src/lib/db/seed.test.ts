@@ -67,7 +67,7 @@ describe('campaign catalog cache isolation', () => {
       update: expect.objectContaining({
         authMode: 'remote',
         priceUsd: 10,
-        dailyVoiceLimitSeconds: 3600,
+        dailyVoiceLimitSeconds: 7200,
         externalPlanId: 44,
         available: true,
       }),
@@ -87,6 +87,58 @@ describe('campaign catalog cache isolation', () => {
       where: { autonomousEnv_name: { autonomousEnv: 'prod', name: 'Provider' } },
       update: expect.objectContaining({ authMode: 'provider', priceUsd: 10, externalPlanId: 45, available: true }),
     }))
+  })
+
+  /** Seconds of voice a day by plan: no plan is without a limit (#6115). */
+  const LEGACY_VOICE = { 'Self-Auth': 36_000, Managed: 36_000 }
+  const VOICE = { Free: 7200, Pro: 7200, Max: 36_000, Remote: 7200, Provider: 7200, ...LEGACY_VOICE }
+
+  it.each([['answers', FULL_CATALOG], ['does not answer', []]])('writes 10 hours of voice a day in Max and the legacy plans and 120 minutes in the rest, on update and create, when the catalog %s', async (_when, catalog) => {
+    planDb.findMany.mockResolvedValue([])
+    fetchPlans.mockResolvedValue(catalog)
+
+    await ensurePlansForEnvironment('prod')
+
+    for (const [name, seconds] of Object.entries(VOICE)) {
+      const upserts = planDb.upsert.mock.calls.map(([arg]) => arg).filter((arg) => arg.where.autonomousEnv_name.name === name)
+      expect(upserts).toHaveLength(catalog.length && !(name in LEGACY_VOICE) ? 2 : 1)
+      for (const { update, create } of upserts) {
+        expect([name, update.dailyVoiceLimitSeconds, create.dailyVoiceLimitSeconds]).toEqual([name, seconds, seconds])
+      }
+    }
+  })
+
+  it.each([['answers', FULL_CATALOG], ['does not answer', []]])('a deploy writes each limit into the plan rows already in the database, when the catalog %s', async (_when, catalog) => {
+    type Row = Record<string, unknown> & { id: string; name: string; autonomousEnv: string }
+    type Key = { autonomousEnv_name: { autonomousEnv: string; name: string } }
+    const row = (name: string, dailyVoiceLimitSeconds: number): Row => ({ id: `old-${name}`, autonomousEnv: 'prod', name, dailyVoiceLimitSeconds })
+    const table = [row('Free', 1800), row('Pro', 1800), row('Remote', 3600), row('Provider', 3600), row('Max', 0),
+      row('Self-Auth', 0), row('Managed', 0)]
+    const find = ({ autonomousEnv_name: key }: Key) => table.find((r) => r.name === key.name && r.autonomousEnv === key.autonomousEnv)
+    planDb.upsert.mockImplementation(async ({ where, update, create }: { where: Key; update: object; create: object }) => {
+      const found = find(where)
+      if (found) return Object.assign(found, update)
+      const made = { id: 'new', ...create } as Row
+      table.push(made)
+      return made
+    })
+    planDb.update.mockImplementation(async ({ where, data }: { where: Key; data: object }) => Object.assign(find(where)!, data))
+    planDb.updateMany.mockImplementation(async ({ where, data }: { where: { autonomousEnv: string; name?: { in: string[] }; isDefault?: boolean }; data: object }) => {
+      const hit = table.filter((r) => r.autonomousEnv === where.autonomousEnv
+        && (!where.name || where.name.in.includes(r.name))
+        && (where.isDefault === undefined || r.isDefault === where.isDefault))
+      for (const r of hit) Object.assign(r, data)
+      return { count: hit.length }
+    })
+    planDb.findMany.mockImplementation(async () => table.filter((r) => r.name in VOICE))
+    fetchPlans.mockResolvedValue(catalog)
+
+    await ensurePlansForEnvironment('prod')
+
+    const old = table.filter((r) => r.id.startsWith('old-'))
+    expect(Object.fromEntries(old.map((r) => [r.name, r.dailyVoiceLimitSeconds]))).toEqual(VOICE)
+    // The same rows, not new ones beside them.
+    expect(table).toHaveLength(old.length)
   })
 
   it('refuses the WHOLE catalog when one tier price disagrees with upstream', async () => {

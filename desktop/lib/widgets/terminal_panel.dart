@@ -1,4 +1,5 @@
 import 'pull_request_badge.dart';
+import '../accounts/account_note.dart';
 import '../shared/theme/prompt_style.dart';
 import 'prompt_context.dart';
 
@@ -8,31 +9,42 @@ import 'dart:math' as math;
 
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 
+import '../browser/browser_panel.dart' show BrowserButton;
+import '../clipboard/clipboard_unread.dart';
 import '../clipboard/native_clipboard.dart';
 import '../core/models.dart';
+import '../core/runtime_model_name.dart';
 import '../core/runtime_platform.dart';
+import '../logging/app_log.dart';
 import '../state/app_state.dart';
+import '../state/workspace_chrome.dart';
 import '../state/harness_activity.dart';
 import '../state/model_start_watch.dart';
+import '../state/sent_messages.dart' show SentLine;
 
 import 'agent_drag.dart';
 import 'box_chrome.dart';
+import 'copied_chip.dart';
 import 'rename_agent_dialog.dart';
+import 'sent_message_line.dart';
 import 'terminal_composer.dart';
+import 'terminal_edit_actions.dart';
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
-import '../shortcuts/shortcut_paste.dart';
 import 'terminal_find_bar.dart';
+import '../terminal/program_copy.dart';
 import '../terminal/terminal_search.dart';
 import '../terminal/terminal_passage.dart';
 import 'terminal_text_action.dart';
 import '../terminal/terminal_snapshot.dart';
 import '../terminal/terminal_binary.dart';
+import '../terminal/terminal_copy_text.dart';
 import '../terminal/terminal_text.dart';
 import '../terminal/terminal_link_opener.dart';
 import '../terminal/remote_media_download.dart';
@@ -45,15 +57,41 @@ import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/workspace_bar_style.dart';
 import '../theme/app_theme.dart';
 import 'engine_identity.dart';
+import 'finger_target.dart';
 import 'harness_agent_control.dart';
+import 'harness_agent_picker.dart';
+import 'pane_menu.dart';
+import 'workspace_bar_control.dart';
+import '../agent_messages/pane_message_mark.dart';
+import '../agent_messages/pane_shared_chips.dart';
 import 'harness_activity_mark.dart';
 import 'grid_model_picker.dart';
 import 'pane_header_actions.dart';
 import 'pane_share_badge.dart';
 import 'pane_model_status.dart';
+import 'pane_note.dart';
 
 /// The pane header's own horizontal inset.
 const double _stripPadding = 14;
+
+/// A terminal pane's header: [compact] in the Swarm grid.
+double terminalHeaderHeight({required bool compact}) => compact ? 38 : 46;
+
+/// The rule under the header.
+const double _headerRule = 1;
+
+/// The terminal's inset inside its pane.
+const kTerminalPadding = EdgeInsets.all(10);
+
+/// What a terminal pane draws around its cells inside its rim: the header and
+/// the rule under it above, and the terminal's own padding all round. The
+/// grid's floor adds the cells to it, so a tile at the floor shows them all.
+Size terminalChrome({required bool compact}) => Size(
+  kTerminalPadding.horizontal,
+  terminalHeaderHeight(compact: compact) +
+      _headerRule +
+      kTerminalPadding.vertical,
+);
 
 /// What sits in a header row beside a status: the engine mark (17) and its gap (10), the gap
 /// before the status (8), and the gap and link badge after the row (8 + 18). The "Starting up…"
@@ -71,11 +109,21 @@ typedef TerminalNotice = ({
   String? actionLabel,
   VoidCallback? onAction,
 
+  /// A second way out, offered on the band only ([banner]) — a machine asking
+  /// for its password while this app's device list waits for a review.
+  String? secondaryLabel,
+  VoidCallback? onSecondary,
+
   /// Whether this one also earns a band above the terminal output.
   /// Startup and failure guidance needs to be read, not hovered.
   /// An offline machine is neither confusing nor rare, and a band on every one
   /// of those would cost rows in every tile.
   bool banner,
+
+  /// Whether the output underneath is not live: it is veiled, and this
+  /// notice's band lies over it rather than taking rows from it — a computer
+  /// on its way back, whose terminal comes back the size it was.
+  bool dimsScreen,
 });
 
 /// A [TerminalNotice] without spelling out the fields it does not have.
@@ -89,15 +137,30 @@ TerminalNotice terminalNotice({
   required IconData icon,
   String? actionLabel,
   VoidCallback? onAction,
+  String? secondaryLabel,
+  VoidCallback? onSecondary,
   bool banner = false,
+  bool dimsScreen = false,
 }) => (
   label: label,
   detail: detail,
   icon: icon,
   actionLabel: actionLabel,
   onAction: onAction,
+  secondaryLabel: secondaryLabel,
+  onSecondary: onSecondary,
   banner: banner,
+  dimsScreen: dimsScreen,
 );
+
+/// What a person is told of [what] over the [limit] bytes it goes up in,
+/// dropped on a pane (`PaneFileDrop`) or pasted into it alike.
+String tooLargeToSend(String what, int limit) =>
+    '$what is larger than ${(limit / (1024 * 1024)).toStringAsFixed(0)} MB';
+
+/// What a person is told of a paste no frame carries, or a relay refused: the
+/// owner's remote pane and a write guest's alike.
+const pasteTooLong = 'The paste is too long to send.';
 
 /// A browser on a phone or tablet, typing through its on-screen keyboard.
 /// Those keyboards send no Backspace key, so the terminal detects deletes in
@@ -136,6 +199,13 @@ class TerminalPanel extends StatefulWidget {
   final bool focused;
   final bool visible;
 
+  /// Hidden, and laid out at the size it is shown at: a row of a List tab
+  /// that is not selected (#5144). Such a pane measures itself while hidden
+  /// and keeps its pty at that size, so showing it resizes nothing. Any other
+  /// hidden pane (a tab behind, a zoom) sits at the size it was last drawn
+  /// at, so it measures nothing until it is shown.
+  final bool hiddenAtShownSize;
+
   /// Coalesces streaming output for an unfocused tile without delaying input.
   final Duration? outputRepaintInterval;
   final Size? viewportSize;
@@ -161,13 +231,34 @@ class TerminalPanel extends StatefulWidget {
   /// same, but never retakes a terminal another client holds.
   final bool focusByUser;
 
-  /// Whether this tile's composer textbox is showing. Only consulted for a remote machine.
+  /// Whether this tile's composer is showing, for a remote machine or a first-run draft.
   final bool composerVisible;
+
+  /// It was shown for what came back of a message, not by the person ([TerminalPane.composerOpenedItself]).
+  final bool composerOpenedItself;
+  final String? firstTask;
+  final VoidCallback? onFirstTaskSubmitted;
   final bool readOnly;
+
+  /// A guest's pane of a harness shared with write permission (#5035). It is
+  /// not one of this app's panes: Take control reopens this session alone,
+  /// and nothing takes control by itself. It pastes as the owner's remote
+  /// panes do, through its own daemon's relay; an image goes up as an upload,
+  /// never as a bare Ctrl-V, which has the owner's agent read the owner's
+  /// clipboard.
+  final bool sharedGuest;
   final TerminalNotice? notice;
 
   /// Flips [composerVisible]. Null where there is no composer to toggle.
   final VoidCallback? onToggleComposer;
+
+  /// Opens or closes the agent's Browser tile, from the header's globe. Null
+  /// where Browser is not offered ([AppNotifier.offersBrowser]).
+  final VoidCallback? onToggleBrowser;
+
+  /// The globe is selected while the tile is open in this tab, and marked
+  /// while the browser runs.
+  final bool browserOpen, browserRunning;
 
   /// Lets the header be dragged to trade places with another tile. Null when
   /// this is the only tile — see [_TerminalHeader.paneDrag].
@@ -183,6 +274,7 @@ class TerminalPanel extends StatefulWidget {
     required this.session,
     required this.focused,
     this.visible = true,
+    this.hiddenAtShownSize = false,
     this.outputRepaintInterval,
     this.viewportSize,
     this.paneLocation,
@@ -192,9 +284,16 @@ class TerminalPanel extends StatefulWidget {
     this.focusRequest = 0,
     this.focusByUser = true,
     this.composerVisible = false,
+    this.composerOpenedItself = false,
+    this.firstTask,
+    this.onFirstTaskSubmitted,
     this.readOnly = false,
+    this.sharedGuest = false,
     this.notice,
     this.onToggleComposer,
+    this.onToggleBrowser,
+    this.browserOpen = false,
+    this.browserRunning = false,
     this.onClose,
     this.onOpenModels,
     this.onSplitDown,
@@ -208,6 +307,14 @@ class TerminalPanel extends StatefulWidget {
     this.mediaDownloader,
   });
 
+  /// How many panes' bands ([_ControlBanner]) that wait on a press are on
+  /// screen. The window's corner yields to them (`AgentAlertBanners`): Add
+  /// Phone's card stood over a lone pane's band, and a click on its Take
+  /// control landed on the card (#5035). A band waits on a press; the card
+  /// can wait for the band. One with nothing to press counts nowhere.
+  static ValueListenable<int> get bandsOnScreen => _bandsOnScreen;
+  static final _bandsOnScreen = ValueNotifier<int>(0);
+
   @override
   State<TerminalPanel> createState() => _TerminalPanelState();
 }
@@ -219,7 +326,8 @@ class _TerminalPanelState extends State<TerminalPanel>
         TerminalPassageViewport,
         TerminalPassageSearchViewport,
         TerminalReadingViewport,
-        TerminalLatestViewport {
+        TerminalLatestViewport,
+        TerminalCopyViewport {
   static const _dialScale = 2.5;
   static const _dialStopVelocity = 40.0;
   static const _dialDecayPerSecond = 0.002;
@@ -260,6 +368,11 @@ class _TerminalPanelState extends State<TerminalPanel>
   String? _passageStream;
   bool _passageRefreshPending = false;
   bool _cursorBlinkVisible = true;
+
+  /// A view-only terminal, where the host labels pane states (the web): a
+  /// lock is drawn where its cursor is, and the cursor is hidden. Audit S4.
+  bool _cursorLocked = false;
+  final _cursorLockKey = GlobalKey(debugLabel: 'terminal cursor lock');
   double _alternateScrollRemainder = 0;
   int? _lastInertiaMicros;
   late final TerminalLinkOpener _linkOpener;
@@ -271,6 +384,41 @@ class _TerminalPanelState extends State<TerminalPanel>
   String? _pressedLink;
   bool _openingLink = false;
   bool _linkRefreshPending = false;
+  // A clipboard gesture owns its key until release, even after copy clears
+  // selection or modifiers change. A new down always starts a fresh gesture.
+  final _clipboardKeys = <PhysicalKeyboardKey>{};
+
+  // Copy on select (#5118). Only a person's mouse copies: a drag, or a second
+  // or third click. A selection the app makes itself (Find, a restored
+  // selection, select all) comes through no such press, so it never writes
+  // the clipboard.
+  PointerDownEvent? _selectPress;
+  // How far the press has moved: past a mouse's pan slop, xterm drags.
+  double _selectTravel = 0;
+  bool _selectionChanged = false;
+  // A Shift-press with a selection extends it (#6035): the selection it
+  // found, to tell at release whether the extension changed it.
+  BufferRange? _extending;
+  // xterm has no triple-click (its third click clears the word), so the pane
+  // counts clicks in a row as xterm counts its double: a press within the
+  // slop of the last click, before its timer runs out.
+  Offset? _lastClick;
+  Timer? _clickTimer;
+  int _clicks = 0;
+  Offset? _copiedAt;
+  Timer? _copiedTimer;
+
+  /// The newest copy a program asked for while one was being written, or in
+  /// [_programCopyPause] after it.
+  String? _nextProgramCopy;
+  bool _copyingForProgram = false;
+  Timer? _programCopyPause;
+
+  /// How the last program copy went, until a second passes with none: a
+  /// program that copies in a loop is one line in the log.
+  bool? _programCopyLogged;
+  Timer? _programCopiesEnd;
+
   bool _followTail = true;
   TerminalStyle _terminalFont = terminalFontStore.value;
   bool _observingLinkModifiers = false;
@@ -288,8 +436,8 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// pane does not rebuild this one. See [ModelStartWatch].
   ModelStartPhase? _startPhase;
 
-  /// Whether the model note holds a line under the header — see [_syncNoteLine].
-  bool _noted = false;
+  /// The lines the notes hold under the header — see [_syncNoteLine].
+  int _noteLines = 0;
 
   /// Set while the in-pane control banner is answering a keystroke that went
   /// nowhere (see [_nudgeControlBanner]); cleared by [_controlNudgeTimer].
@@ -305,12 +453,20 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// The status the last frame was built for. The grid normally rebuilds this
   /// panel on every session change, but the banner must not depend on that.
   TerminalSessionStatus? _builtStatus;
+
+  /// Who held the watched terminal when the last frame was built, and whether
+  /// they left: the band names them, and both change with no status change.
+  (TerminalClientDescriptor?, bool)? _builtHolder;
+
+  /// Whether the header said Not sent when it was built (#6196).
+  bool _builtNotSent = false;
   bool _wasBlocked = false;
 
   @override
   void initState() {
     super.initState();
     _viewTerminal = widget.session.terminal;
+    HardwareKeyboard.instance.addHandler(_onAnyKey);
     _viewTerminal.addListener(_scheduleLinkRefresh);
     _viewTerminal.addListener(_onPassageOutput);
     _scrollController.addListener(_onScrollChanged);
@@ -319,10 +475,13 @@ class _TerminalPanelState extends State<TerminalPanel>
     _mediaDownloader = widget.mediaDownloader ?? RemoteMediaDownloader();
     _focusNode.addListener(_handleFocusChange);
     _composerFocus.addListener(_handleComposerFocusChange);
+    _controller.addListener(_noteSelectionChange);
     WidgetsBinding.instance.addObserver(this);
     widget.session.attachViewport(this);
     widget.session.addListener(_onSessionChanged);
+    widget.session.sent?.addListener(_onSentChanged);
     widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
+    widget.session.pastesTooLong.addListener(_onPasteTooLong);
     terminalFontStore.addListener(_onFontChanged);
     // Colours repaint the view in place — no relayout, no resize frame — but
     // they still need a rebuild to reach it, and this widget reads the store
@@ -330,7 +489,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     terminalThemeStore.addListener(_onFontChanged);
     widget.notifier.modelStarts.addListener(_onModelStartsChanged);
     _startPhase = _startPhaseNow();
-    _noted = _gridNote() != null;
+    _noteLines = _notesNow();
     _afterTerminalMounted();
   }
 
@@ -366,6 +525,12 @@ class _TerminalPanelState extends State<TerminalPanel>
     super.deactivate();
   }
 
+  /// Shown and not muted by a [TickerMode] above it. A shown pane that is
+  /// muted (a tile culled out of view, #5612; a terminal under its shared
+  /// tab's Comments) is laid out at the size it is shown at and draws nothing,
+  /// as one hidden at its shown size.
+  bool get _onScreen => widget.visible && (_tickerMode?.value.enabled ?? false);
+
   void _updateTickerMode() {
     final mode = TickerMode.getValuesNotifier(context);
     if (!identical(mode, _tickerMode)) {
@@ -396,9 +561,6 @@ class _TerminalPanelState extends State<TerminalPanel>
   @override
   void didUpdateWidget(TerminalPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.visible && (_focusNode.hasFocus || _composerFocus.hasFocus)) {
-      widget.session.inputTabId = widget.paneLocation?.$1;
-    }
     if (!identical(oldWidget.notifier, widget.notifier)) {
       oldWidget.notifier.modelStarts.removeListener(_onModelStartsChanged);
       widget.notifier.modelStarts.addListener(_onModelStartsChanged);
@@ -414,11 +576,16 @@ class _TerminalPanelState extends State<TerminalPanel>
       _previewProgress = null;
       oldWidget.session.setCursorBlinkPhase(true);
       oldWidget.session.removeListener(_onSessionChanged);
+      oldWidget.session.sent?.removeListener(_onSentChanged);
       oldWidget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
+      oldWidget.session.pastesTooLong.removeListener(_onPasteTooLong);
       oldWidget.session.detachViewport(this);
+      _nextProgramCopy = null;
       widget.session.attachViewport(this);
       widget.session.addListener(_onSessionChanged);
+      widget.session.sent?.addListener(_onSentChanged);
       widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
+      widget.session.pastesTooLong.addListener(_onPasteTooLong);
       _composerFocusPending = false;
       _cancelDialInertia();
       _controller.clearSelection();
@@ -470,6 +637,12 @@ class _TerminalPanelState extends State<TerminalPanel>
       // the keyboard. Refresh the viewport without claiming input ownership.
       _afterTerminalMounted(claimFocus: false);
     }
+    // Hidden at its shown size from now on. One hidden until now (its List
+    // tab behind, a zoom) measured nothing and may have missed a font change
+    // or a window resize. Where it was reading stays as it was.
+    if (widget.hiddenAtShownSize && !oldWidget.hiddenAtShownSize) {
+      _afterTerminalMounted(claimFocus: false, scrollToEnd: false);
+    }
     if (widget.focused &&
         (!oldWidget.focused || oldWidget.focusRequest != widget.focusRequest)) {
       _claimFocusAfterFrame();
@@ -481,7 +654,11 @@ class _TerminalPanelState extends State<TerminalPanel>
     // Showing or hiding the box changes how many rows the terminal has. Re-measure so the remote
     // grid is resized to what is actually on screen.
     if (oldWidget.composerVisible != widget.composerVisible) {
-      _afterTerminalMounted();
+      // One that opens by itself leaves the keyboard and what is being read where the person has them.
+      _afterTerminalMounted(
+        claimFocus: !widget.composerOpenedItself,
+        scrollToEnd: !widget.composerOpenedItself,
+      );
     }
     if (oldWidget.focused && !widget.focused) _closePassage(rebuild: false);
     _syncCursorBlink();
@@ -489,6 +666,7 @@ class _TerminalPanelState extends State<TerminalPanel>
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onAnyKey);
     for (final bookmark in _readingBookmarks.toList()) {
       bookmark.release();
     }
@@ -505,7 +683,9 @@ class _TerminalPanelState extends State<TerminalPanel>
     _observeLinkModifiers(false);
     widget.session.setCursorBlinkPhase(true);
     widget.session.removeListener(_onSessionChanged);
+    widget.session.sent?.removeListener(_onSentChanged);
     widget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
+    widget.session.pastesTooLong.removeListener(_onPasteTooLong);
     widget.session.detachViewport(this);
     terminalFontStore.removeListener(_onFontChanged);
     terminalThemeStore.removeListener(_onFontChanged);
@@ -514,6 +694,10 @@ class _TerminalPanelState extends State<TerminalPanel>
     _cancelDialInertia();
     _cursorBlinkTimer?.cancel();
     _controlNudgeTimer?.cancel();
+    _clickTimer?.cancel();
+    _programCopyPause?.cancel();
+    _programCopiesEnd?.cancel();
+    _copiedTimer?.cancel();
     _focusNode.removeListener(_handleFocusChange);
     _composerFocus.removeListener(_handleComposerFocusChange);
     _controller.dispose();
@@ -527,21 +711,61 @@ class _TerminalPanelState extends State<TerminalPanel>
   ///
   /// Only a machine reached over the network charges a round trip per keystroke, so only it gets
   /// the box — typing into a local pane already costs well under a millisecond and it would be
-  /// dead weight across the bottom.
+  /// dead weight across the bottom. A local pane shows it only for a first task, or for what came
+  /// back of one ([_sentNow]).
   ///
   /// The test is `isLocalMachine`, NOT `isRemote`: the app only ever lists machines whose authMode
   /// is `remote` (see the filter in `_loadMachines`), so `isRemote` is true for every pane,
   /// including this very computer. What separates them is whether the machine's computerId is this
   /// one, which is what puts it on the loopback transport.
   bool get _showsComposer {
-    final machineState = widget.notifier.stateOf(widget.session.machineId);
-    return machineState?.isLocalMachine != true && widget.composerVisible;
+    return (!_onThisComputer ||
+            widget.firstTask != null ||
+            _sentNow().needsBox) &&
+        widget.composerVisible;
+  }
+
+  bool get _onThisComputer =>
+      widget.notifier.stateOf(widget.session.machineId)?.isLocalMachine == true;
+
+  /// What became of the messages sent to this agent, as the last frame showed it.
+  ({SentLine? line, bool needsBox}) _builtSent = (line: null, needsBox: false);
+
+  /// The line under the terminal, and whether a pane with no box of its own shows one: for text that came back or is
+  /// left in the agent's prompt, and for as long as anything is written in it.
+  ({SentLine? line, bool needsBox}) _sentNow() {
+    final TerminalSession(:sent, :machineId, :agentId) = widget.session;
+    return (
+      line: sent?.line(machineId, agentId),
+      needsBox:
+          sent != null &&
+          _onThisComputer &&
+          (sent.needsBox(machineId, agentId) ||
+              sent.box(machineId, agentId).isNotEmpty),
+    );
+  }
+
+  void _onSentChanged() {
+    if (!mounted || _sentNow() == _builtSent) return;
+    setState(() {});
+    // The line and the box take rows from the terminal. The keyboard stays where the person has it, unless that is a box
+    // that goes.
+    _afterTerminalMounted(
+      claimFocus: _composerFocus.hasFocus && !_showsComposer,
+      scrollToEnd: false,
+    );
   }
 
   /// The composer refuses focus while it is disabled, which it is until the stream goes live. When
   /// a selection lands on a still-attaching agent, the claim is parked here and made again from
   /// [_onSessionChanged] the moment it starts accepting input.
   bool _composerFocusPending = false;
+
+  void _onPasteTooLong() {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(const SnackBar(content: Text(pasteTooLong)));
+  }
 
   void _onSessionChanged() {
     if (!mounted) return;
@@ -554,7 +778,9 @@ class _TerminalPanelState extends State<TerminalPanel>
     if (_retakingControl &&
         widget.session.status != TerminalSessionStatus.opening) {
       setState(() => _retakingControl = false);
-    } else if (_builtStatus != widget.session.status) {
+    } else if (_builtStatus != widget.session.status ||
+        _builtHolder != (widget.session.heldBy, widget.session.holderLeft) ||
+        _builtNotSent != widget.session.inputNotSent) {
       setState(() {});
     }
     // The band promises ⏎, so the focused tile puts the keyboard in its
@@ -576,6 +802,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     // as this tile's own ⏎ would, rather than dropping it a beat early.
     if (_wasBlocked &&
         !_retakingControl &&
+        !widget.session.rewatching &&
         widget.session.status == TerminalSessionStatus.opening) {
       setState(() => _retakingControl = true);
     }
@@ -589,12 +816,14 @@ class _TerminalPanelState extends State<TerminalPanel>
     // Gated on [_followTail], which is kept as "the view is showing its end",
     // so a pane the reader has scrolled up in — or one restored to a saved
     // position — is not at the end, and is never followed.
-    // Visible only. A parked pane holds the offset it was left at while output
-    // arrives behind it — `swarm_screen_test` pins that — and comes back to the
-    // end through `_afterTerminalMounted`, which is where returning is handled.
-    if (_followTail && widget.visible) {
+    // On screen only. A parked pane holds the offset it was left at while
+    // output arrives behind it — `swarm_screen_test` pins that — and comes
+    // back to the end through `_afterTerminalMounted`, which is where
+    // returning is handled. A muted one lays out nothing to jump to: its
+    // renderer catches up when it is painted again.
+    if (_followTail && _onScreen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !widget.visible) return;
+        if (!mounted || !_onScreen) return;
         if (!_followTail || !_scrollController.hasClients) return;
         final position = _scrollController.position;
         if (position.pixels != position.maxScrollExtent) {
@@ -739,7 +968,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     }
     _followTail = atEnd;
     // Resizes and resyncs are output updates, not requests to enter this pane.
-    // Its retained renderer/editor keeps its current focus; a command bar or
+    // Its retained renderer/editor keeps its current focus; a palette or
     // other control must keep any keyboard ownership it already has.
     _afterTerminalMounted(scrollToEnd: atEnd, claimFocus: false);
   }
@@ -747,15 +976,16 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// Typing in the composer focuses the tile, exactly like clicking into the terminal does.
   void _handleComposerFocusChange() {
     if (_composerFocus.hasFocus) {
-      widget.session.inputTabId = widget.paneLocation?.$1;
       widget.onRendererFocus?.call();
     }
   }
 
   void _handleFocusChange() {
+    _clipboardKeys.removeWhere(
+      (key) => !HardwareKeyboard.instance.physicalKeysPressed.contains(key),
+    );
     _syncCursorBlink();
     if (_focusNode.hasFocus) {
-      widget.session.inputTabId = widget.paneLocation?.$1;
       widget.onRendererFocus?.call();
     }
   }
@@ -818,10 +1048,13 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// notice must still allow it: setup prompts need a controlling client.
   bool get _inputBlocked =>
       !widget.readOnly &&
+      !widget.session.readOnly &&
       // A watcher is the same situation seen from the other side: this window
       // has the output but another client has the terminal, and the band's
-      // button is how a person here asks for it.
+      // button is how a person here asks for it. Reopening to watch after a
+      // takeover is the same pane between two answers: the band stays up.
       (widget.session.watching ||
+          widget.session.rewatching ||
           widget.session.status == TerminalSessionStatus.takenOver);
 
   /// Retakes the stream, the same path as the header chip: `selectAgent` on a
@@ -830,14 +1063,27 @@ class _TerminalPanelState extends State<TerminalPanel>
   ///
   /// Every caller is a person acting on this app (⏎, the band's button, the
   /// header chip, [_autoTakeControl]), so every other tile the same client
-  /// took comes back with this one — one gesture, the whole app.
+  /// took comes back with this one — one gesture, the whole app. This tile is
+  /// left to its own `selectAgent`, which takes it: the app-wide retake only
+  /// asks for a tile nobody named, and its open would go out first (#5358).
+  /// A guest's shared pane is not one of the app's tiles: it takes its own
+  /// stream only.
   Future<void> _takeControl() async {
     final session = widget.session;
     if (_inputBlocked && !_retakingControl) {
       setState(() => _retakingControl = true);
     }
-    unawaited(widget.notifier.retakeTakenOverPanes());
-    await widget.notifier.selectAgent(session.machineId, session.agentId);
+    if (widget.sharedGuest) {
+      await session.reopen(force: true);
+    } else {
+      unawaited(widget.notifier.retakeTakenOverPanes(except: session));
+      // `takeControl`: the one way a pane a guest holds is taken back.
+      await widget.notifier.selectAgent(
+        session.machineId,
+        session.agentId,
+        takeControl: true,
+      );
+    }
     // `selectAgent` declines quietly when the pane cannot be attached (machine
     // gone offline meanwhile, agent withdrawn). No status change means no
     // listener call, so the flag is taken back here rather than left armed
@@ -858,18 +1104,48 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// The band stays for what this cannot cover (an attach the daemon declines).
   ///
   /// ⚠️ Only ever from a USER gesture — a click, a key that focused the tile, a
-  /// tab switched to, the window brought to the front — never from a session
-  /// or focus-node callback. Those fire on BOTH ends of a takeover: this app's
-  /// pane pulls the keyboard into its terminal the moment it loses the stream
-  /// (`_onSessionChanged`), and a retake on that would have two apps trading
-  /// the one stream forever.
-  void _autoTakeControl() {
+  /// tab switched to — never from a session or focus-node callback. Those fire
+  /// on BOTH ends of a takeover: this app's pane pulls the keyboard into its
+  /// terminal the moment it loses the stream (`_onSessionChanged`), and a
+  /// retake on that would have two apps trading the one stream forever. Nor
+  /// from the window coming to the front (`didChangeAppLifecycleState`).
+  ///
+  /// A guest's shared pane, and a pane a guest holds or just took
+  /// (`rewatching`), are taken only by a [click] in them: it is aimed at that
+  /// pane, and share write behaves like taking control across one's own
+  /// computers (#5082). Focus that is not a click (⌘1–9, a tab switched to)
+  /// takes nothing there. A guest's shared pane is not one of the app's
+  /// tiles, so a click while the guest holds it takes nothing else either.
+  ///
+  /// A pane another client took without saying who may be a guest's too, so
+  /// it is likewise forced only by a [click] in it: focus that is not a click
+  /// asks for it politely, with the app's other taken panes, and the answer
+  /// decides (`retakeTakenOverPanes`, #5358).
+  void _autoTakeControl({bool click = false}) {
     if (!mounted || !widget.visible) return;
-    if (_inputBlocked) {
+    final session = widget.session;
+    if (!click &&
+        (widget.sharedGuest || session.heldByGuest || session.rewatching)) {
+      return;
+    }
+    if (_inputBlocked && (click || !session.takenByUnknown)) {
       unawaited(_takeControl());
-    } else {
+    } else if (!widget.sharedGuest) {
       unawaited(widget.notifier.retakeTakenOverPanes());
     }
+  }
+
+  /// The band's Take control button. A press on it is the button's own: the
+  /// body's Listener leaves it, so one press is one take — a second would arm
+  /// a claim the first already spent (a link lost mid-open would carry it
+  /// into the redial).
+  final _takeControlButton = GlobalKey();
+
+  bool _onTakeControlButton(Offset position) {
+    final box = _takeControlButton.currentContext?.findRenderObject();
+    return box is RenderBox &&
+        box.hasSize &&
+        box.size.contains(box.globalToLocal(position));
   }
 
   /// [_autoTakeControl] from `didUpdateWidget`, which runs inside the build:
@@ -969,6 +1245,23 @@ class _TerminalPanelState extends State<TerminalPanel>
   void _stopCursorBlink() {
     _cursorBlinkTimer?.cancel();
     _cursorBlinkTimer = null;
+    _setCursorBlinkVisible(!_cursorLocked);
+  }
+
+  /// Follows [_cursorLocked] to what the session is now; read in build, where
+  /// the host's chrome can be.
+  void _syncCursorLock(bool locked) {
+    if (locked) {
+      _cursorLocked = true;
+      _stopCursorBlink();
+      // On every build, not only when the lock comes: a keyframe (a reopen or
+      // a resync) brings a new emulator and resets the session's blink phase,
+      // which would show the cursor again under the lock.
+      if (widget.session.setCursorBlinkPhase(false)) _repaintTerminalCursor();
+      return;
+    }
+    if (!_cursorLocked) return;
+    _cursorLocked = false;
     _setCursorBlinkVisible(true);
   }
 
@@ -1028,8 +1321,10 @@ class _TerminalPanelState extends State<TerminalPanel>
       _laidOutTerminalView()?.scrollToBottom();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.visible) return;
-      if (clearSelection) _controller.clearSelection();
+      // Any other hidden pane is laid out at a stale size: measuring it would
+      // resize its pty to that size, and again when it is shown.
+      if (!mounted || (!widget.visible && !widget.hiddenAtShownSize)) return;
+      if (clearSelection && widget.visible) _controller.clearSelection();
       final view = _laidOutTerminalView();
       if (view == null) {
         if (retries > 0) {
@@ -1046,11 +1341,20 @@ class _TerminalPanelState extends State<TerminalPanel>
       final cellSize = renderTerminal.cellSize;
       final renderSize = renderTerminal.size;
       if (cellSize.width > 0 && cellSize.height > 0) {
-        widget.session.reportViewport(
-          renderSize.width ~/ cellSize.width,
-          renderSize.height ~/ cellSize.height,
-        );
+        // As the renderer counts them: its rows leave out the window's
+        // padding, which it reads from the same MediaQuery.
+        final cols = renderSize.width ~/ cellSize.width;
+        final rows =
+            (renderSize.height - MediaQuery.paddingOf(context).vertical) ~/
+            cellSize.height;
+        widget.session.reportViewport(cols, rows);
+        // Hidden or muted here means laid out at its shown size, but its
+        // renderer reports nothing then: it takes that size here, so showing
+        // it resizes no pty (a reconnect's keyframe restores the measured
+        // size above, so that keeps it too).
+        if (!_onScreen) widget.session.resize(cols, rows);
       }
+      if (!widget.visible) return;
       if (scrollToEnd && _followTail && _find == null) {
         view.scrollToBottom();
       }
@@ -1245,7 +1549,12 @@ class _TerminalPanelState extends State<TerminalPanel>
   @override
   void scroll(int phase, int dy, int velocity) {
     if (phase == 0) _cancelDialInertia();
-    if (dy != 0) _applyDialDelta(-dy * _dialScale);
+    if (dy != 0) {
+      // The dial scrolls the pane as a wheel does; its inertia moves the
+      // gesture on.
+      widget.session.measure.scrollInput();
+      _applyDialDelta(-dy * _dialScale);
+    }
     if (phase == 2) _startDialInertia(velocity.toDouble());
   }
 
@@ -1700,15 +2009,298 @@ class _TerminalPanelState extends State<TerminalPanel>
   }
 
   Future<void> _copyOrPaste() async {
-    final terminal = widget.session.terminal;
+    if (_controller.selection != null) {
+      await _copySelection();
+    } else {
+      await _paste();
+    }
+  }
+
+  /// Every copy but copy on select: the copy keys, a right-click and Edit ▸
+  /// Copy. A right-click, Windows Ctrl-C and Edit ▸ Copy clear the selection
+  /// once the text is on the clipboard; ⌘C and Ctrl-Shift-C leave it
+  /// ([keepSelection]). A failed write keeps it, so the person can try again.
+  Future<void> _copySelection({bool keepSelection = false}) async {
     final selection = _controller.selection;
-    if (selection != null) {
-      final text = terminal.buffer.getText(selection);
-      _controller.clearSelection();
-      await Clipboard.setData(ClipboardData(text: text));
+    if (selection == null) return;
+    // The person may choose again while the write is under way. Told by the
+    // selection's revision, not by its cells, which a row leaving a full
+    // scrollback moves, nor by the controller's every notice, which Find's
+    // highlight gives too.
+    final chosen = _controller.selectionRevision;
+    try {
+      await Clipboard.setData(ClipboardData(text: _selectedText(selection)));
+    } catch (error) {
+      appLog.warn('terminal', 'copy failed', error: error);
       return;
     }
-    await _paste();
+    if (!keepSelection && mounted && _controller.selectionRevision == chosen) {
+      _controller.clearSelection();
+    }
+  }
+
+  /// What a copy of [selection] gives, the same for every way to copy.
+  String _selectedText(BufferRange selection) => terminalCopyText(
+    widget.session.terminal.buffer,
+    selection,
+    dropMargin: _dropsMargin,
+  );
+
+  /// An agent draws its answer inside a margin; a plain terminal copies
+  /// exactly as shown.
+  bool get _dropsMargin {
+    final engine = widget.session.engineId;
+    return engine != null && engine.isNotEmpty && !isTerminalEngine(engine);
+  }
+
+  void _noteSelectionChange() {
+    if (_selectPress != null) _selectionChanged = true;
+  }
+
+  void _onSelectPress(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.mouse ||
+        event.buttons != kPrimaryMouseButton) {
+      return;
+    }
+    final last = _lastClick;
+    final again =
+        last != null && (event.position - last).distance <= kDoubleTapSlop;
+    _extending = HardwareKeyboard.instance.isShiftPressed
+        ? _controller.selection?.normalized
+        : null;
+    // An extension is no click of the run before it: it starts a run, as
+    // xterm's own double-click timer starts from it.
+    _clicks = again && _extending == null ? _clicks + 1 : 1;
+    _programPressEnd = null;
+    _selectPress = event;
+    _selectTravel = 0;
+    _selectionChanged = false;
+  }
+
+  void _onSelectMove(PointerMoveEvent event) {
+    if (_selectPress?.pointer == event.pointer) {
+      _selectTravel += event.delta.distance;
+    }
+  }
+
+  void _onSelectRelease(PointerUpEvent event) {
+    final press = _selectPress;
+    if (press == null || press.pointer != event.pointer) return;
+    // xterm's drag starts once a mouse has moved past its pan slop; short of
+    // that, the press is a click.
+    final click = _selectTravel <= kPrecisePointerPanSlop;
+    if (click) {
+      _clickTimer?.cancel();
+      _lastClick = event.position;
+      _clickTimer = Timer(kDoubleTapTimeout, () => _lastClick = null);
+    } else {
+      // A drag is no click: the press takes back its count. xterm's
+      // double-click timer runs on through a drag, so after an odd count
+      // (xterm's single) the run goes on; an even count is xterm's double,
+      // which ends xterm's run, so the pane's ends too.
+      _clicks--;
+      if (_clicks.isEven) {
+        _clickTimer?.cancel();
+        _lastClick = null;
+      }
+    }
+    // A drag that ends on the letter it began on selects just that letter: a
+    // click that slipped, not a selection. Told on the text, not by pixels:
+    // output may have scrolled the pane under the drag (#6035).
+    bool oneLetter(BufferRange? selection) {
+      if (selection == null) return true;
+      final range = selection.normalized;
+      final (begin, end) = (range.begin, range.end);
+      if (begin.y != end.y) return false;
+      final cells = end.x - begin.x;
+      if (cells <= 1) return true;
+      return cells == 2 &&
+          widget.session.terminal.buffer.lines[begin.y].getWidth(begin.x) == 2;
+    }
+
+    final extending = click ? _extending : null;
+    // xterm's tap and drag recognizers settle in the gesture arena, after this
+    // listener has seen the release: read the selection once they have.
+    scheduleMicrotask(() {
+      _selectPress = null;
+      _extending = null;
+      if (!mounted) return;
+      // The program in the pane had this press (#6037): the Desktop chooses no
+      // line and copies nothing. What the program copies of it is the
+      // person's own act here.
+      if (_controller.pressIsPrograms) {
+        _programPressEnd = event.localPosition;
+        return;
+      }
+      if (extending != null) {
+        // The tap-down hook extended it; one that changed nothing copies
+        // nothing.
+        if (_controller.selection?.normalized == extending) return;
+      } else if (click && _clicks == 3) {
+        _selectLine(event.position);
+      } else if (!_selectionChanged ||
+          // One click selects nothing in xterm, so what changed was not the
+          // person's.
+          (click ? _clicks == 1 : oneLetter(_controller.selection))) {
+        return;
+      }
+      // The listener fills the pane's stack, so its local point is the stack's.
+      unawaited(_copyOnSelect(event.localPosition));
+    });
+  }
+
+  /// The cell xterm's own gestures take for [global]: off the cells, the
+  /// nearest one.
+  CellOffset? _gestureCell(Offset global) {
+    final render = _laidOutTerminalView()?.renderTerminal;
+    return render?.getCellOffset(render.globalToLocal(global));
+  }
+
+  /// Selects the logical line at [global]: a wrapped row continues the one
+  /// above it, so the line is every row it wrapped onto.
+  void _selectLine(Offset global) {
+    final row = _gestureCell(global)?.y;
+    if (row == null) return;
+    final buffer = widget.session.terminal.buffer;
+    var first = row;
+    var last = row;
+    while (first > 0 && buffer.lines[first].isWrapped) {
+      first--;
+    }
+    while (last + 1 < buffer.lines.length && buffer.lines[last + 1].isWrapped) {
+      last++;
+    }
+    _controller.setSelection(
+      buffer.createAnchor(0, first),
+      buffer.createAnchor(buffer.viewWidth, last),
+    );
+  }
+
+  /// Unlike [_copySelection], keeps the selection: the person is still
+  /// looking at what they picked.
+  Future<void> _copyOnSelect(Offset at) async {
+    final selection = _controller.selection;
+    if (selection == null) return;
+    final text = _selectedText(selection);
+    if (text.isEmpty) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (error) {
+      appLog.warn('terminal', 'copy on select failed', error: error);
+      return;
+    }
+    if (mounted) _showCopied(at);
+  }
+
+  void _showCopied(Offset at) {
+    _copiedTimer?.cancel();
+    _copiedTimer = Timer(const Duration(seconds: 1), () {
+      if (mounted) setState(() => _copiedAt = null);
+    });
+    setState(() => _copiedAt = at);
+  }
+
+  /// Where the button came up on a press the program in the pane was sent
+  /// (#6037), in the pane's stack, until the next press or key: where
+  /// `Copied` shows for what the program copies of it.
+  Offset? _programPressEnd;
+
+  /// Any key typed, in the pane, its composer or its Find bar, ends that.
+  bool _onAnyKey(KeyEvent event) {
+    if (event is KeyDownEvent) _programPressEnd = null;
+    return false;
+  }
+
+  /// Whether a program in this pane may write the clipboard now: the person
+  /// types in this pane, in the window in front, and has control of it.
+  ///
+  /// [TerminalPanel.focused] alone stays true under a dialog, Models or New
+  /// Harness, where a program must not swap what the person is about to paste:
+  /// the keyboard has to be here too.
+  bool get _copiesForProgram {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return mounted &&
+        widget.focused &&
+        (_focusNode.hasFocus || _composerFocus.hasFocus) &&
+        _onScreen &&
+        !widget.readOnly &&
+        widget.session.acceptsInput &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+  }
+
+  @override
+  void copyForProgram(String payload, {required bool wrapped}) {
+    if (!_copiesForProgram) return;
+    // A program on this computer has copied already, Codex with formatting
+    // that this plain text would replace.
+    if (wrapped &&
+        widget.notifier.stateOf(widget.session.machineId)?.isLocalMachine ==
+            true) {
+      return;
+    }
+    _nextProgramCopy = payload;
+    if (!_copyingForProgram) unawaited(_writeProgramCopy());
+  }
+
+  /// One write at a time, a quarter second apart, each of the newest request:
+  /// a program that copies in a loop keeps neither the clipboard nor the pane
+  /// busy.
+  Future<void> _writeProgramCopy() async {
+    final payload = _nextProgramCopy;
+    _nextProgramCopy = null;
+    if (payload == null || !_copiesForProgram) return;
+    final text = programCopyText(payload);
+    if (text == null) return;
+    _copyingForProgram = true;
+    Object? failure;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (error) {
+      failure = error;
+    }
+    final copied = failure == null;
+    if (_programCopyLogged != copied) {
+      _programCopyLogged = copied;
+      final size = '${utf8.encode(text).length} bytes';
+      if (copied) {
+        appLog.debug('terminal', 'program copy, $size');
+      } else {
+        appLog.warn('terminal', 'program copy failed, $size', error: failure);
+      }
+    }
+    if (!mounted) return;
+    if (copied) _showCopied(_programCopiedAt());
+    _programCopiesEnd?.cancel();
+    _programCopiesEnd = Timer(
+      const Duration(seconds: 1),
+      () => _programCopyLogged = null,
+    );
+    _programCopyPause = Timer(const Duration(milliseconds: 250), () {
+      _copyingForProgram = false;
+      unawaited(_writeProgramCopy());
+    });
+  }
+
+  /// Where the person's press in the program ended, as a copy on select is
+  /// shown; else the top of the text cursor, in the pane's stack, or the
+  /// bottom centre when the cursor is out of view.
+  Offset _programCopiedAt() {
+    final pressEnd = _programPressEnd;
+    if (pressEnd != null) return pressEnd;
+    final stack =
+        _linkUnderlineKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stack == null) return Offset.zero;
+    final render = _laidOutTerminalView()?.renderTerminal;
+    if (render != null) {
+      final cursor = render.cursorOffset;
+      if (cursor.dy >= 0 &&
+          cursor.dy + render.cellSize.height <= render.size.height) {
+        return stack.globalToLocal(
+          render.localToGlobal(cursor + Offset(render.cellSize.width / 2, 0)),
+        );
+      }
+    }
+    return stack.size.bottomCenter(Offset.zero);
   }
 
   /// Paste — including the kinds of clipboard this app cannot fully read.
@@ -1717,19 +2309,25 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// text at all, so a naive body finds `null` and returns, silently: the single
   /// most common thing anyone pastes into a coding agent did nothing, with no
   /// error and nothing in a log. [NativeClipboard] closes that gap with a native
-  /// platform-channel read for an actual image (macOS/Linux only; see its doc).
+  /// platform-channel read for an actual image (see its doc).
   ///
   /// The engines running in these panes read the system clipboard THEMSELVES —
-  /// Claude Code attaches an image on Ctrl+V — so on a LOCAL pane that is already
+  /// Claude Code attaches an image on Ctrl+V on macOS/Linux — so on a LOCAL pane that is already
   /// true with zero help from us: a bare Ctrl+V is all that ever ran here, before
   /// native image paste existed, and it still works because the engine and this
   /// app share the exact same OS clipboard. The wire-based `pasteImage` (chunked
   /// upload, daemon writes the far side's OS clipboard, daemon replays Ctrl+V) is
-  /// reserved for a genuinely REMOTE pane, whose engine reads a DIFFERENT
-  /// clipboard than this one — see `MachineState.isLocalMachine`.
-  Future<void> _paste() async {
+  /// used for a genuinely REMOTE pane, whose engine reads a DIFFERENT
+  /// clipboard than this one — see `MachineState.isLocalMachine`. Native Windows
+  /// also uses that path: an engine's image shortcut can differ (Claude uses
+  /// Alt+V), and its process may not share the desktop's interactive clipboard.
+  ///
+  /// [app]: pasted in the message line, so the app puts it in the agent's box
+  /// for the message to go in with, not the person in the terminal: marked
+  /// where the computer reads marks (#6217). The tile's own paste keys and
+  /// Edit ▸ Paste stay the person's.
+  Future<void> _paste({bool app = false}) async {
     final target = widget.session;
-    final origin = widget.paneLocation?.$1;
     final streamId = target.streamId;
     bool stillOwnsPaste() =>
         mounted &&
@@ -1738,56 +2336,155 @@ class _TerminalPanelState extends State<TerminalPanel>
         target.acceptsInput &&
         target.streamId == streamId;
     if (!stillOwnsPaste()) return;
+    // A paste waits for nothing typed (#6292), and what is typed after it waits for it (#6256):
+    // keys held for a letter on its way go before it.
+    _terminalViewKey.currentState?.sendHeld();
 
-    ClipboardData? data;
-    try {
-      data = await Clipboard.getData(Clipboard.kTextPlain);
-    } on PlatformException {
-      if (mounted && stillOwnsPaste()) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text('Could not read the clipboard. Try Paste again.'),
-          ),
+    // Whoever pasted looks at this pane yet, also while it catches up.
+    bool stillShown() =>
+        mounted && identical(widget.session, target) && !widget.readOnly;
+    void say(String words) =>
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(words)));
+
+    final machine = widget.notifier.stateOf(target.machineId);
+    final guest = widget.sharedGuest;
+    final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+    final acceptsPicture =
+        !isTerminalEngine(target.engineId) &&
+        (guest ||
+            (machine != null &&
+                (!machine.isLocalMachine || RuntimePlatform.isWsl || windows) &&
+                machine.terminalImagePasteAvailable));
+    Future<Object?> capture() async {
+      if (acceptsPicture &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.macOS) {
+        // A clipboard that never answers is said as one that is late (#6256): what waited behind it goes as after
+        // any read that failed.
+        return NativeClipboard.readTerminalPaste().timeout(
+          const Duration(seconds: 5),
+          onTimeout: () =>
+              throw PlatformException(code: NativeClipboard.timedOut),
         );
       }
-      return;
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      if (text != null && text.isNotEmpty) return text;
+      if (acceptsPicture && stillOwnsPaste()) {
+        return NativeClipboard.readImagePng();
+      }
+      return null;
     }
-    // Reading the clipboard crosses a platform boundary. The pane may have
-    // changed agents, become read only, closed, or reconnected in that time.
-    if (!stillOwnsPaste()) return;
-    final text = data?.text;
-    if (text != null && text.isNotEmpty) {
-      final machine = widget.notifier.stateOf(target.machineId);
-      _controller.clearSelection();
-      if (machine != null && machine.terminalPasteRawAvailable) {
-        await target.pasteText(text, tabId: origin);
+
+    // Whether it went, for a picture once the agent has it: reading crosses a platform boundary, and the pane may have
+    // changed agents, become read only, closed, or reconnected in that time. Text goes only to the pane that still owns
+    // the paste; a picture to the session it was read for, while that stream lives.
+    var stalled = false;
+    FutureOr<bool> paste(Object? value) {
+      stalled = false;
+      if (value is String && value.isNotEmpty) {
+        if (!stillOwnsPaste()) return false;
+        _controller.clearSelection();
+        if (guest || (machine?.terminalPasteRawAvailable ?? false)) {
+          unawaited(app ? target.appPaste(value) : target.pasteText(value));
+        } else {
+          target.terminal.paste(value);
+        }
+        return true;
+      }
+      // Empty Ctrl-V in a shell would change its mode to quoted-insert.
+      if (isTerminalEngine(target.engineId)) return true;
+      if (value is Uint8List && value.isNotEmpty) {
+        if (!target.acceptsInput || target.streamId != streamId) return false;
+        if (mounted && identical(widget.session, target) && widget.readOnly) {
+          return false;
+        }
+        if (value.length <= terminalLocalImagePasteMaxPayloadBytes) {
+          return _uploadPicture(target, value, app: app).then((pasted) {
+            stalled = !pasted && target.lastStalledUpload != null;
+            return pasted;
+          });
+        }
+        if (guest && stillOwnsPaste()) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(
+              content: Text(
+                tooLargeToSend(
+                  'The image',
+                  terminalLocalImagePasteMaxPayloadBytes,
+                ),
+              ),
+            ),
+          );
+        }
+      }
+      if (!stillOwnsPaste()) return false;
+      if (guest) return true;
+      if (app) {
+        // Ctrl+V, as the terminal sends it.
+        target.appInput(const [0x16]);
       } else {
-        target.terminal.paste(text);
+        target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
       }
-      return;
+      return true;
     }
-    // An empty clipboard has no input for a shell. Ctrl-V there means
-    // quoted-insert, so the agent image-paste fallback would change its mode.
-    if (isTerminalEngine(target.engineId)) return;
-    final machine = widget.notifier.stateOf(target.machineId);
-    // A local engine reads its own clipboard on Ctrl-V — except under WSL,
-    // where WSLg leaves a Windows screenshot there as BMP or not at all, and
-    // Codex/Claude Code find no image (openharness#107). There the app reads
-    // the image itself and hands it to the daemon like a remote paste; the
-    // daemon, knowing it is on WSL too, pastes the saved file's path.
-    if (machine != null &&
-        (!machine.isLocalMachine || RuntimePlatform.isWsl) &&
-        machine.terminalImagePasteAvailable) {
-      final imageBytes = await NativeClipboard.readImagePng();
-      if (!stillOwnsPaste()) return;
-      if (imageBytes != null &&
-          imageBytes.isNotEmpty &&
-          imageBytes.length <= terminalLocalImagePasteMaxPayloadBytes) {
-        await target.pasteImage(imageBytes);
-        return;
-      }
+
+    await target.readPaste(
+      // A pane's read, the picture's too: it holds what comes after it itself, so a field's Enter does not wait on it.
+      read: () => NativeClipboard.forPane(capture),
+      deliver: paste,
+      refused: () {
+        // A stalled upload has said so itself.
+        if (stillShown() && !stalled) {
+          say('Nothing was pasted. Try Paste again.');
+        }
+      },
+      kept: () {
+        if (!stillShown()) return;
+        sayOnce(
+          ScaffoldMessenger.maybeOf(context),
+          'Not sent: the picture is still on its way.',
+        );
+      },
+      unread: (error, lost) {
+        if (stillShown() && !sayIfClipboardUnread(error, lost: lost)) {
+          say(clipboardUnread(lost: lost));
+        }
+      },
+      // Esc or Ctrl-C took it: not gone without a word. Before the read is through, what it held is not known.
+      dropped: (picture) {
+        if (stillShown()) {
+          say(
+            picture
+                ? 'Picture not sent. Paste it again.'
+                : 'Not pasted. Paste it again.',
+          );
+        }
+      },
+    );
+  }
+
+  Future<bool> _uploadPicture(
+    TerminalSession target,
+    Uint8List bytes, {
+    required bool app,
+  }) async {
+    final pasted = await target.pasteImage(bytes, app: app);
+    final stalled = target.lastStalledUpload;
+    if (!pasted &&
+        stalled != null &&
+        mounted &&
+        identical(widget.session, target)) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'The image upload stopped at ${(stalled.percent * 100).round()}%: '
+            'part of it never reached the machine. Paste again to retry.',
+          ),
+        ),
+      );
     }
-    target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
+    return pasted;
   }
 
   /// ⌘⌫ — kill back to the start of the line, the way a macOS text field does it.
@@ -1820,7 +2517,11 @@ class _TerminalPanelState extends State<TerminalPanel>
     if (widget.readOnly || !widget.session.acceptsInput) {
       return KeyEventResult.ignored;
     }
-    widget.session.terminal.keyInput(TerminalKey.keyU, ctrl: true);
+    // Behind the letters typed before it, as the pane's own keys are (#6292).
+    final session = widget.session;
+    void kill() => session.terminal.keyInput(TerminalKey.keyU, ctrl: true);
+    final view = _terminalViewKey.currentState;
+    view == null ? kill() : view.sendInOrder(kill);
     return KeyEventResult.handled;
   }
 
@@ -1830,15 +2531,31 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// xterm binds paste itself, but only ever to its text-only action. `onKeyEvent`
   /// is the one hook that runs BEFORE its shortcut map (terminal_view.dart), so
   /// this is where the binding has to be replaced rather than added. The chord taken is the
-  /// platform's exact one: Linux reserves Ctrl-V for the terminal program and pastes with
-  /// Ctrl-Shift-V.
+  /// platform's exact one: Linux pastes with Ctrl-Shift-V; native Windows also accepts Ctrl-V and
+  /// copies Ctrl-C only when output is selected.
   KeyEventResult _onTerminalKey(FocusNode node, KeyEvent event) {
-    widget.session.inputTabId = widget.paneLocation?.$1;
+    if (event is KeyDownEvent) {
+      _clipboardKeys.remove(event.physicalKey);
+    } else if (_clipboardKeys.contains(event.physicalKey)) {
+      if (event is KeyUpEvent) _clipboardKeys.remove(event.physicalKey);
+      return KeyEventResult.handled;
+    }
     if (_passageId != null && event.logicalKey == LogicalKeyboardKey.escape) {
       if (event is KeyDownEvent) _closePassage();
       return KeyEventResult.handled;
     }
     final keyboard = HardwareKeyboard.instance;
+    // A computer on its way back ([TerminalNotice.dimsScreen]): what is typed
+    // now is dropped, as its band says, rather than sent to a link that is
+    // down. ⌘ chords are still the app's.
+    if (widget.notice?.dimsScreen == true &&
+        event is! KeyUpEvent &&
+        !keyboard.isMetaPressed &&
+        (_isTypingKey(event) ||
+            event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
+      return KeyEventResult.handled;
+    }
     // A pane that lost control still gets the keys (xterm's read-only mode
     // keeps the focus node, it only stops opening an input connection), and
     // dropping them silently is how people sit typing into a frozen pane. ⏎
@@ -1864,22 +2581,52 @@ class _TerminalPanelState extends State<TerminalPanel>
         event.logicalKey == LogicalKeyboardKey.backspace) {
       return _onDeleteToLineStart();
     }
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyV) {
-      return KeyEventResult.ignored;
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+    if (windows &&
+        event.logicalKey == LogicalKeyboardKey.keyC &&
+        keyboard.isControlPressed &&
+        !keyboard.isShiftPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isMetaPressed &&
+        _controller.selection != null) {
+      _clipboardKeys.add(event.physicalKey);
+      unawaited(_copySelection());
+      return KeyEventResult.handled;
     }
-    if (keyboard.isAltPressed) return KeyEventResult.ignored;
+    // The platform's copy chord takes the pane's copy, not xterm's, so it
+    // gives the text every other copy gives.
     final apple =
         defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.iOS;
+    if (event.logicalKey == LogicalKeyboardKey.keyC &&
+        !keyboard.isAltPressed &&
+        (apple
+            ? keyboard.isMetaPressed &&
+                  !keyboard.isControlPressed &&
+                  !keyboard.isShiftPressed
+            : keyboard.isControlPressed &&
+                  keyboard.isShiftPressed &&
+                  !keyboard.isMetaPressed) &&
+        _controller.selection != null) {
+      _clipboardKeys.add(event.physicalKey);
+      unawaited(_copySelection(keepSelection: true));
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.keyV || keyboard.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
     final pasting = apple
         ? keyboard.isMetaPressed &&
               !keyboard.isControlPressed &&
               !keyboard.isShiftPressed
         : keyboard.isControlPressed &&
               !keyboard.isMetaPressed &&
-              keyboard.isShiftPressed ==
-                  (defaultTargetPlatform == TargetPlatform.linux);
+              (windows ||
+                  keyboard.isShiftPressed ==
+                      (defaultTargetPlatform == TargetPlatform.linux));
     if (!pasting) return KeyEventResult.ignored;
+    if (windows) _clipboardKeys.add(event.physicalKey);
     unawaited(_paste());
     return KeyEventResult.handled;
   }
@@ -1962,13 +2709,24 @@ class _TerminalPanelState extends State<TerminalPanel>
   void _rememberFollowTail() {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
+    // Never laid out (mounted muted, out of view): it is still at its end.
+    if (!position.hasContentDimensions) return;
     _followTail = position.maxScrollExtent - position.pixels < 1;
   }
 
   void _onScrollChanged() {
+    widget.session.measure.scrollMoved();
     _rememberFollowTail();
     _scheduleLinkRefresh();
   }
+
+  // A wheel or a trackpad over the pane opens a scroll gesture in the measure
+  // (#5138), whose frames it then times.
+  void _onScrollSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) widget.session.measure.scrollInput();
+  }
+
+  void _onScrollPan(PointerEvent _) => widget.session.measure.scrollInput();
 
   CellOffset? _cellAtPointer(Offset globalPosition) {
     final view = _laidOutTerminalView();
@@ -2040,11 +2798,18 @@ class _TerminalPanelState extends State<TerminalPanel>
     });
   }
 
-  bool _onLinkTapDown(TapDownDetails details, CellOffset cell) {
+  /// The clicks the pane takes before xterm: a link under its modifier, and
+  /// a Shift-click that extends the selection to [cell]. A taken click
+  /// neither clears the selection nor reaches a program that tracks the
+  /// mouse.
+  bool _onTapDown(TapDownDetails details, CellOffset cell) {
     _pressedLink = _linkModifierPressed
         ? _linkAtPointer(details.globalPosition)
         : null;
-    return _pressedLink != null;
+    if (_pressedLink != null) return true;
+    return _extending != null &&
+        details.kind == PointerDeviceKind.mouse &&
+        (_laidOutTerminalView()?.renderTerminal.extendSelection(cell) ?? false);
   }
 
   void _onLinkTapUp(TapUpDetails details, CellOffset cell) {
@@ -2068,10 +2833,16 @@ class _TerminalPanelState extends State<TerminalPanel>
     final cancellation = MediaDownloadCancellation();
     _previewCancellation = cancellation;
     try {
+      final machine = notifier.stateOf(session.machineId);
       final message = await _linkOpener.open(
         target,
-        isLocalMachine:
-            notifier.stateOf(session.machineId)?.isLocalMachine == true,
+        isLocalMachine: machine?.isLocalMachine == true,
+        // "index.html" as the agent printed it is a file in its project.
+        workingDirectory: machine?.agents
+            .where((agent) => agent.id == session.agentId)
+            .firstOrNull
+            ?.project
+            ?.cwd,
         isCancelled: () =>
             cancellation.isCancelled ||
             !mounted ||
@@ -2120,9 +2891,17 @@ class _TerminalPanelState extends State<TerminalPanel>
     final session = widget.session;
     _syncTerminal(session.terminal);
     _builtStatus = session.status;
+    _builtHolder = (session.heldBy, session.holderLeft);
+    _builtNotSent = session.inputNotSent;
+    _syncCursorLock(
+      session.readOnly && WorkspaceChrome.of(context).labelsPaneStatus,
+    );
     final machineState = widget.notifier.stateOf(session.machineId);
     final remote = machineState != null && !machineState.isLocalMachine;
+    _builtSent = _sentNow();
+    final sentLine = _builtSent.line;
     final showComposer = _showsComposer;
+    final paneHeight = widget.viewportSize?.height ?? double.infinity;
     // Over a Background: each part paints its own fill at this opacity (the
     // header, the screen) or solid (the composer), over nothing — a fill
     // underneath them all would stack with theirs.
@@ -2130,6 +2909,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     final chromeFill = PaneOpacity.fill(context, grid.AppPalette.windowBg);
     return KeymapRegion(
       contextKind: KeymapContext.terminal,
+      terminalFocusNode: _focusNode,
       composing: () =>
           _focusNode.hasFocus &&
           _terminalViewKey.currentState?.isComposing == true,
@@ -2218,8 +2998,11 @@ class _TerminalPanelState extends State<TerminalPanel>
 
             // Goes with the row above it: the phone draws its own rule under
             // [PhoneHeader], and keeping this one would stack two.
-            if (widget.showHeader) Divider(height: 1, color: AppColors.border),
+            if (widget.showHeader)
+              Divider(height: _headerRule, color: AppColors.border),
             ?_modelNote(),
+            ?_namedStateNote(),
+            ?_accountNote(),
             // Reserve space for launch guidance so it cannot cover the shell
             // prompt on the first line. Stream-ownership notices below remain
             // overlays over frozen output until control is restored.
@@ -2233,7 +3016,11 @@ class _TerminalPanelState extends State<TerminalPanel>
               // taken. Translucent: the press still reaches what it landed on.
               child: Listener(
                 behavior: HitTestBehavior.translucent,
-                onPointerDown: (_) => _autoTakeControl(),
+                onPointerDown: (event) {
+                  if (!_onTakeControlButton(event.position)) {
+                    _autoTakeControl(click: true);
+                  }
+                },
                 child: Stack(
                   children: [
                     Positioned.fill(
@@ -2260,65 +3047,71 @@ class _TerminalPanelState extends State<TerminalPanel>
                                       as RenderBox?,
                               repaint: _scrollController,
                             ),
-                            // A ⌘V Flutter's keyboard never saw held (see
-                            // `shortcut_paste.dart`) still takes the terminal's own
-                            // paste, not xterm's text-only one. Only around the
-                            // terminal: the composer keeps its field's paste.
-                            child: Actions(
-                              actions: {
-                                ShortcutPasteIntent:
-                                    CallbackAction<ShortcutPasteIntent>(
-                                      onInvoke: (_) => _paste(),
-                                    ),
-                              },
-                              child: TerminalView(
-                                session.terminal,
-                                key: _terminalViewKey,
-                                controller: _controller,
-                                autoResize: widget.visible && !session.readOnly,
-                                resizeBuffer: false,
-                                renderingEnabled: widget.visible,
-                                outputRepaintInterval:
-                                    widget.outputRepaintInterval,
-                                scrollController: _scrollController,
-                                focusNode: _focusNode,
-                                autofocus: widget.focused && !showComposer,
-                                readOnly:
-                                    widget.readOnly || !session.acceptsInput,
-                                theme: terminalScreenThemeFor(
-                                  grid.AppTheme.palette.value,
-                                  terminalThemeStore.value,
-                                ),
-                                padding: const EdgeInsets.all(10),
-                                backgroundOpacity: paneOpacity,
-                                textStyle: terminalFontStore.value,
-                                // The chosen point size already sizes each terminal cell.
-                                // Applying the OS text scale again would change rows/cols
-                                // and resize the remote terminal unexpectedly.
-                                textScaler: TextScaler.noScaling,
-                                onKeyEvent: _onTerminalKey,
-                                onTapDown: _onLinkTapDown,
-                                onTapUp: _onLinkTapUp,
-                                mouseCursor:
-                                    _hoveredLink != null && _linkModifierPressed
-                                    ? SystemMouseCursors.click
-                                    // An I-beam invites typing; a blocked pane does not.
-                                    : _inputBlocked
-                                    ? SystemMouseCursors.basic
-                                    : SystemMouseCursors.text,
-                                onSecondaryTapDown: (_, _) => _copyOrPaste(),
-                                deleteDetection: isTouchBrowser,
-                                // A <textarea>, not an <input>: iOS Safari hangs
-                                // its AutoFill bar (passwords, cards, places)
-                                // over the keyboard for every <input>. Return
-                                // still submits: see CustomTextEdit's action echo.
-                                keyboardType: isIOSBrowser
-                                    ? TextInputType.multiline
-                                    : TextInputType.text,
+                            child: TerminalEditActions(
+                              focusNode: _focusNode,
+                              copy: _copySelection,
+                              paste: _paste,
+                              child: Listener(
+                                onPointerDown: _onSelectPress,
+                                onPointerMove: _onSelectMove,
+                                onPointerUp: _onSelectRelease,
+                                // Only watches: the view scrolls as before.
+                                onPointerSignal: _onScrollSignal,
+                                onPointerPanZoomStart: _onScrollPan,
+                                onPointerPanZoomUpdate: _onScrollPan,
+                                child: TerminalView(
+                                  session.terminal,
+                                  key: _terminalViewKey,
+                                  inputOwner: session,
+                                  controller: _controller,
+                                  autoResize:
+                                      widget.visible && !session.readOnly,
+                                  resizeBuffer: false,
+                                  renderingEnabled: widget.visible,
+                                  outputRepaintInterval:
+                                      widget.outputRepaintInterval,
+                                  scrollController: _scrollController,
+                                  focusNode: _focusNode,
+                                  autofocus: widget.focused && !showComposer,
+                                  readOnly:
+                                      widget.readOnly || !session.acceptsInput,
+                                  theme: terminalScreenThemeFor(
+                                    grid.AppTheme.palette.value,
+                                    terminalThemeStore.value,
+                                  ),
+                                  padding: kTerminalPadding,
+                                  backgroundOpacity: paneOpacity,
+                                  textStyle: terminalFontStore.value,
+                                  // The chosen point size already sizes each terminal cell.
+                                  // Applying the OS text scale again would change rows/cols
+                                  // and resize the remote terminal unexpectedly.
+                                  textScaler: TextScaler.noScaling,
+                                  onKeyEvent: _onTerminalKey,
+                                  onTapDown: _onTapDown,
+                                  onTapUp: _onLinkTapUp,
+                                  mouseCursor:
+                                      _hoveredLink != null &&
+                                          _linkModifierPressed
+                                      ? SystemMouseCursors.click
+                                      // An I-beam invites typing; a blocked pane does not.
+                                      : _inputBlocked
+                                      ? SystemMouseCursors.basic
+                                      : SystemMouseCursors.text,
+                                  onSecondaryTapDown: (_, _) => _copyOrPaste(),
+                                  deleteDetection: isTouchBrowser,
+                                  // A <textarea>, not an <input>: iOS Safari hangs
+                                  // its AutoFill bar (passwords, cards, places)
+                                  // over the keyboard for every <input>. Return
+                                  // still submits: see CustomTextEdit's action echo.
+                                  keyboardType: isIOSBrowser
+                                      ? TextInputType.multiline
+                                      : TextInputType.text,
 
-                                onAltBufferScroll: session.scrollViaTmuxCopyMode
-                                    ? (up) => session.sendScrollCommand(up, 1)
-                                    : null,
+                                  onAltBufferScroll:
+                                      session.scrollViaTmuxCopyMode
+                                      ? (up) => session.sendScrollCommand(up, 1)
+                                      : null,
+                                ),
                               ),
                             ),
                           ),
@@ -2347,15 +3140,19 @@ class _TerminalPanelState extends State<TerminalPanel>
                           busy: !_inputBlocked,
                           nudged: _controlNudged,
                           nudge: _controlNudge,
-                          takerName: session.takenOverBy?.label(
-                            (id) => widget.notifier
-                                .stateOf(id)
-                                ?.machine
-                                .displayName,
-                          ),
+                          free: session.holderLeft,
+                          takerName: (session.takenOverBy ?? session.heldBy)
+                              ?.label(
+                                (id) => widget.notifier
+                                    .stateOf(id)
+                                    ?.machine
+                                    .displayName,
+                              ),
                           onTakeControl: _inputBlocked
                               ? () => unawaited(_takeControl())
                               : null,
+                          buttonKey: _takeControlButton,
+                          keyHints: WorkspaceChrome.of(context).showsKeyHints,
                         ),
                       ),
                     if (session.uploadProgress != null ||
@@ -2389,13 +3186,67 @@ class _TerminalPanelState extends State<TerminalPanel>
                           ],
                         ),
                       ),
+                    // Last, so nothing above moves when they come and go.
+                    if (_cursorLocked)
+                      ValueListenableBuilder<bool>(
+                        // A cursor the program hid (ESC[?25l) gets no lock
+                        // either, rather than one in a stray cell.
+                        valueListenable: session.remoteCursorVisibility,
+                        builder: (context, shown, lock) => Positioned.fill(
+                          child: shown ? lock! : const SizedBox.shrink(),
+                        ),
+                        child: IgnorePointer(
+                          child: KeyedSubtree(
+                            key: const ValueKey('terminal-cursor-lock'),
+                            child: CustomPaint(
+                              key: _cursorLockKey,
+                              painter: _CursorLockPainter(
+                                source: session.terminal,
+                                terminal: _laidOutTerminalView,
+                                host: () =>
+                                    _cursorLockKey.currentContext
+                                            ?.findRenderObject()
+                                        as RenderBox?,
+                                color: terminalThemeFor(
+                                  grid.AppTheme.palette.value,
+                                  terminalThemeStore.value,
+                                ).foreground.withValues(alpha: .70),
+                                repaint: Listenable.merge([
+                                  _scrollController,
+                                  _TerminalChanges(session.terminal),
+                                ]),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (widget.notice case final notice?
+                        when notice.dimsScreen) ...[
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: ColoredBox(
+                            color: grid.AppPalette.windowBg.withValues(
+                              alpha: .55,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: _ControlBanner.notice(notice),
+                      ),
+                    ],
+                    if (_copiedAt case final at?)
+                      Positioned.fill(child: CopiedChip.above(at)),
                   ],
                 ),
               ),
             ),
             // The grip is shown whether or not the box is: collapsed, it is the only way back.
             if (!widget.compactHeader &&
-                remote &&
+                (remote || widget.firstTask != null || _builtSent.needsBox) &&
                 widget.onToggleComposer != null)
               ColoredBox(
                 color: chromeFill,
@@ -2404,15 +3255,33 @@ class _TerminalPanelState extends State<TerminalPanel>
                   onPressed: widget.onToggleComposer!,
                 ),
               ),
+            // Not only over the box: with it hidden, or none here, a message that waits would look sent.
+            if (sentLine != null)
+              Container(
+                width: double.infinity,
+                color: grid.AppPalette.windowBg,
+                padding: EdgeInsets.only(bottom: showComposer ? 0 : 6),
+                constraints: BoxConstraints(maxHeight: paneHeight / 3),
+                // Its end is what to do.
+                child: SingleChildScrollView(
+                  primary: false,
+                  reverse: true,
+                  child: SentMessageLine(sentLine),
+                ),
+              ),
             // Solid whatever the pane opacity: this is where you type.
             if (showComposer)
               ColoredBox(
                 color: grid.AppPalette.windowBg,
                 child: TerminalComposer(
-                  tabId: widget.paneLocation?.$1,
                   session: session,
                   focusNode: _composerFocus,
-                  inputEnabled: !widget.readOnly,
+                  initialText: widget.firstTask ?? '',
+                  onSubmitted: widget.onFirstTaskSubmitted,
+                  inputEnabled: !widget.readOnly && !session.readOnly,
+                  onPasteNonText: () => _paste(app: true),
+                  // The words over it need the room on a small pane.
+                  maxLines: sentLine != null && paneHeight < 400 ? 2 : 6,
                 ),
               ),
           ],
@@ -2423,20 +3292,51 @@ class _TerminalPanelState extends State<TerminalPanel>
 
   /// This agent's model note (`grid.note`), or null when nothing is wrong. Read from the app's
   /// agents, which the pane grid rebuilds this panel on.
-  GridNote? _gridNote() => widget.notifier
+  GridNote? _gridNote() => _agent()?.gridNote;
+
+  Agent? _agent() => widget.notifier
       .stateOf(widget.session.machineId)
       ?.agents
       .where((agent) => agent.id == widget.session.agentId)
-      .firstOrNull
-      ?.gridNote;
+      .firstOrNull;
 
-  /// The note taking or giving back its line resizes the terminal, so the pane re-measures then,
+  int _notesNow() =>
+      (_gridNote() == null ? 0 : 1) +
+      (_agent()?.namedState == null ? 0 : 1) +
+      (_agent()?.accountState == null ? 0 : 1);
+
+  /// A note taking or giving back its line resizes the terminal, so the pane re-measures then,
   /// as it does when the composer comes or goes.
   void _syncNoteLine() {
-    final noted = _gridNote() != null;
-    if (noted == _noted) return;
-    _noted = noted;
-    _afterTerminalMounted(claimFocus: false, scrollToEnd: false);
+    final lines = _notesNow();
+    if (lines == _noteLines) return;
+    _noteLines = lines;
+    _noteResized();
+  }
+
+  void _noteResized() =>
+      _afterTerminalMounted(claimFocus: false, scrollToEnd: false);
+
+  /// What its computer says of the agent's account, or null.
+  Widget? _accountNote() {
+    final machine = widget.notifier.stateOf(widget.session.machineId);
+    final agent = _agent();
+    return machine == null || agent?.accountState == null
+        ? null
+        : AccountNote(
+            notifier: widget.notifier,
+            machine: machine,
+            agent: agent!,
+            onResized: _noteResized,
+          );
+  }
+
+  /// What stops the agent that only the person can fix, in the daemon's words, or null.
+  Widget? _namedStateNote() {
+    final state = _agent()?.namedState;
+    return state == null
+        ? null
+        : PaneNote(icon: AppIcons.triangleAlert, text: state);
   }
 
   /// The note under the header while the daemon says this agent's model will not answer, or null.
@@ -2475,8 +3375,9 @@ class _TerminalPanelState extends State<TerminalPanel>
       session: session,
       name: session.agentName,
       status: session.status,
+      notSent: session.inputNotSent,
       notice: widget.notice,
-      readOnly: widget.readOnly,
+      readOnly: widget.readOnly || session.readOnly,
       error: session.errorMessage ?? session.errorCode,
       link: session.linkMode,
       machine: machine?.machine,
@@ -2486,6 +3387,15 @@ class _TerminalPanelState extends State<TerminalPanel>
       // equality, so a frame that changed nothing but the verdict must still
       // be seen as a change by the one field that can say so.
       verdict: agent?.verdict,
+      // The header says who started it by that harness's name now. Renaming
+      // the starter changes nothing in this agent's own frame, so its name is
+      // a field of its own here, or the header kept the old one.
+      startedBy: agent?.parentAgentId == null
+          ? null
+          : machine?.agents
+                .where((a) => a.id == agent!.parentAgentId)
+                .firstOrNull
+                ?.displayName,
       project: agent == null ? null : machine?.projectOf(agent),
       compact: widget.compactHeader,
       close: widget.onClose != null,
@@ -2495,6 +3405,9 @@ class _TerminalPanelState extends State<TerminalPanel>
       delete: widget.onDelete != null,
       composer: widget.composerVisible,
       toggleComposer: widget.onToggleComposer != null,
+      browser: widget.onToggleBrowser != null,
+      browserOpen: widget.browserOpen,
+      browserRunning: widget.browserRunning,
       zoomed: widget.zoomed,
       zoom: widget.onToggleZoom != null,
       dragId: widget.paneDrag?.ref.paneId,
@@ -2507,12 +3420,17 @@ class _TerminalPanelState extends State<TerminalPanel>
         notifier: widget.notifier,
         session: session,
         notice: widget.notice,
-        readOnly: widget.readOnly,
+        readOnly: widget.readOnly || session.readOnly,
         compact: widget.compactHeader,
         zoomed: widget.zoomed,
         onToggleZoom: widget.onToggleZoom == null
             ? null
             : () => widget.onToggleZoom?.call(),
+        onToggleBrowser: widget.onToggleBrowser == null
+            ? null
+            : () => widget.onToggleBrowser?.call(),
+        browserOpen: widget.browserOpen,
+        browserRunning: widget.browserRunning,
         onClose: widget.onClose == null ? null : () => widget.onClose?.call(),
         onOpenModels: widget.onOpenModels == null
             ? null
@@ -2613,6 +3531,10 @@ class _TerminalHeader extends StatelessWidget {
   final VoidCallback? onToggleZoom;
   final bool zoomed;
 
+  /// The agent's Browser globe, before ×; null where Browser is not offered.
+  final VoidCallback? onToggleBrowser;
+  final bool browserOpen, browserRunning;
+
   /// This strip's drag gesture, or null when there is nothing to drag.
   ///
   /// Null with a SINGLE pane, and then the strip is inert on purpose: there is
@@ -2645,6 +3567,9 @@ class _TerminalHeader extends StatelessWidget {
     this.compact = false,
     this.onToggleZoom,
     this.zoomed = false,
+    this.onToggleBrowser,
+    this.browserOpen = false,
+    this.browserRunning = false,
     this.paneDrag,
     this.starting,
     this.pickerController,
@@ -2654,6 +3579,174 @@ class _TerminalHeader extends StatelessWidget {
   Widget build(BuildContext context) =>
       MediaQuery.withNoTextScaling(child: Builder(builder: _buildHeader));
 
+  /// The header on a phone ([WorkspaceChrome.compactPaneHeaderAt]): the name
+  /// first, the pane's state in words, agent and model behind one menu, and
+  /// controls a finger can hit. Audit findings S2 and S1.
+  Widget _phoneHeader(
+    BuildContext context, {
+    required String title,
+    required TextStyle titleStyle,
+    required String identityDetail,
+    required TerminalNotice? status,
+    required Color statusColor,
+    required VoidCallback? statusAction,
+    required ModelStartPhase? starting,
+    required Agent? agent,
+    required bool canChangeModel,
+  }) {
+    final machine = notifier.stateOf(session.machineId);
+    final openAgentPicker = notifier.openAgentPicker;
+    final changeAgent =
+        agent != null &&
+            openAgentPicker != null &&
+            machine?.machine.isShared == false &&
+            machine?.nodeOnline != false
+        ? () => openAgentPicker(session.machineId, agent.id)
+        : null;
+    final changeModel =
+        canChangeModel && onOpenModels != null && !readOnly && !session.readOnly
+        ? pickerController?.open
+        : null;
+    return SizedBox(
+      height: kFingerTarget,
+      child: Padding(
+        padding: const EdgeInsets.only(
+          left: _stripPadding,
+          right: grid.AppDesktop.paneCloseInset,
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: identityDetail,
+                  waitDuration: const Duration(milliseconds: 500),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onDoubleTap: () => unawaited(
+                      showAgentRenameDialog(
+                        context,
+                        notifier,
+                        session.machineId,
+                        session.agentId,
+                        session.agentName,
+                      ),
+                    ),
+                    child: Text(
+                      title,
+                      key: const ValueKey('terminal-pane-title'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle,
+                    ),
+                  ),
+                ),
+              ),
+              // A state in words says what the activity mark's ⊘ would.
+              if (status == null)
+                HarnessActivityMark(
+                  app: notifier,
+                  machineId: session.machineId,
+                  agentId: session.agentId,
+                ),
+              if (status != null || starting != null) const SizedBox(width: 8),
+              if (status != null)
+                ConstrainedBox(
+                  key: const ValueKey('pane-header-status'),
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * .45,
+                  ),
+                  // Pressable (Take control, Reconnect): a finger's height.
+                  child: fingerTarget(
+                    enabled: statusAction != null,
+                    _PaneStatusChip(
+                      status: status,
+                      color: statusColor,
+                      onPressed: statusAction,
+                      showsIcon: false,
+                      labelWhenInert: true,
+                      inertColor: session.inputNotSent ? statusColor : null,
+                    ),
+                  ),
+                )
+              else if (starting != null)
+                PaneStartingChip(phase: starting, narrow: true),
+              if (canChangeModel) _modelPicker(context, agent, menuOnly: true),
+              fingerTarget(
+                enabled: true,
+                _PaneIdentityMenuButton(
+                  engine: session.engineId,
+                  agentLabel: agent == null
+                      ? null
+                      : HarnessAgentPicker.label(agent.engine ?? ''),
+                  model: _modelLabel(agent),
+                  onChangeAgent: changeAgent,
+                  onChangeModel: changeModel,
+                ),
+              ),
+              if (onClose != null)
+                fingerTarget(
+                  enabled: true,
+                  PaneCloseButton(onPressed: onClose!),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The agent's model as its header names it (#6271), for the identity menu; null where nothing named one.
+  static String? _modelLabel(Agent? agent) {
+    final shown = agentModel(
+      local: agent?.gridModel,
+      observed: agent?.modelName,
+      effort: agent?.modelEffort,
+    );
+    return shown == null
+        ? null
+        : modelLabelWithEffort(shown.name, shown.effort);
+  }
+
+  /// This pane's model control: the header's label, or with [menuOnly] none,
+  /// opened from elsewhere through [pickerController].
+  GridModelPicker _modelPicker(
+    BuildContext context,
+    Agent? agent, {
+    bool compact = false,
+    bool menuOnly = false,
+  }) => GridModelPicker(
+    key: ValueKey(('pane-model', session.machineId, session.agentId)),
+    paneHeader: true,
+    menuOnly: menuOnly,
+    onOpen: onOpenModels,
+    enabled: !readOnly && !session.readOnly,
+    compact: compact,
+    notifier: notifier,
+    machineId: session.machineId,
+    currentModel: agent?.gridModel,
+    subscriptionModel: agent?.modelName,
+    subscriptionEffort: agent?.modelEffort,
+    webSearch: agent?.gridWebSearch,
+    engineLabel: session.engineId,
+    controller: pickerController,
+    onSelected: (model) => unawaited(
+      notifier.retargetAgentToGridModel(
+        session.machineId,
+        session.agentId,
+        model.id,
+        gridName: model.grid,
+      ),
+    ),
+    onUseOwnLogin: () =>
+        unawaited(notifier.clearAgentGrid(session.machineId, session.agentId)),
+    // Discovery opens the local Models popover. Selection above
+    // continues to target this pane's existing session.
+    onRunLocalModel: () => unawaited(
+      notifier.runLocalModel(context, machineId: session.machineId),
+    ),
+  );
+
   Widget _buildHeader(BuildContext context) {
     TerminalFontScope.watch(context);
     final titleStyle = workspaceBarTextStyle(
@@ -2662,64 +3755,85 @@ class _TerminalHeader extends StatelessWidget {
         terminalThemeStore.value,
       ).foreground,
     );
-    final color = switch (session.status) {
-      TerminalSessionStatus.controlling => AppColors.success,
-      TerminalSessionStatus.opening ||
-      TerminalSessionStatus.resyncing => AppColors.warning,
-      TerminalSessionStatus.takenOver => AppColors.warning,
-      TerminalSessionStatus.error => AppColors.danger,
-      TerminalSessionStatus.closed => AppColors.mutedStrong,
-    };
-    final profile = notifier
-        .stateOf(session.machineId)
-        ?.agents
-        .where((agent) => agent.id == session.agentId)
-        .firstOrNull
-        ?.codexHome;
+    // Not sent says what was lost, whichever way the terminal is coming back.
+    final color = session.inputNotSent
+        ? AppColors.danger
+        : switch (session.status) {
+            TerminalSessionStatus.controlling => AppColors.success,
+            TerminalSessionStatus.opening ||
+            TerminalSessionStatus.resyncing => AppColors.warning,
+            TerminalSessionStatus.takenOver => AppColors.warning,
+            TerminalSessionStatus.error => AppColors.danger,
+            TerminalSessionStatus.closed => AppColors.mutedStrong,
+          };
     final taker = session.takenOverBy?.label(
       (id) => notifier.stateOf(id)?.machine.displayName,
     );
-    final status =
-        notice ??
-        switch (session.status) {
-          TerminalSessionStatus.controlling => null,
-          TerminalSessionStatus.opening => terminalNotice(
-            label: 'Connecting',
-            icon: AppIcons.refreshCw,
-            detail:
-                'Connecting to this terminal. Retained output is read only.',
-          ),
-          TerminalSessionStatus.resyncing => terminalNotice(
-            label: 'Restoring',
-            icon: AppIcons.refreshCw,
-            detail: 'Restoring this terminal. Retained output is read only.',
-          ),
-          TerminalSessionStatus.takenOver => terminalNotice(
-            label: 'Take control',
-            icon: AppIcons.lock,
-            detail:
-                'Read only: ${taker ?? 'another app'} controls this terminal. Take control moves input ownership to this app.',
-          ),
-          TerminalSessionStatus.error ||
-          TerminalSessionStatus.closed => terminalNotice(
-            label: 'Reconnect',
-            icon: AppIcons.refreshCw,
-            detail:
-                session.errorMessage ??
-                session.errorCode ??
-                'This stream is closed. Retained output is read only.',
-          ),
-        };
-    // A notice that carries its own way out owns the button — a machine that
-    // needs linking asks for its password there. Otherwise the button is the
-    // session's own reconnect, which a notice has always suppressed.
-    final noticeAction = notice?.onAction;
     final canReconnect =
         notice == null &&
         !readOnly &&
         (session.status == TerminalSessionStatus.error ||
             session.status == TerminalSessionStatus.closed ||
             session.status == TerminalSessionStatus.takenOver);
+    final state = switch (session.status) {
+      TerminalSessionStatus.controlling => null,
+      TerminalSessionStatus.opening => terminalNotice(
+        label: 'Connecting',
+        icon: AppIcons.refreshCw,
+        detail: 'Connecting to this terminal. Retained output is read only.',
+      ),
+      TerminalSessionStatus.resyncing => terminalNotice(
+        label: 'Restoring',
+        icon: AppIcons.refreshCw,
+        detail: 'Restoring this terminal. Retained output is read only.',
+      ),
+      TerminalSessionStatus.takenOver => terminalNotice(
+        label: 'Take control',
+        icon: AppIcons.lock,
+        detail:
+            'Read only: ${taker ?? 'another app'} controls this terminal. Take control moves input ownership to this app.',
+      ),
+      TerminalSessionStatus.error ||
+      TerminalSessionStatus.closed => terminalNotice(
+        label: 'Reconnect',
+        icon: AppIcons.refreshCw,
+        detail:
+            session.errorMessage ??
+            session.errorCode ??
+            'This stream is closed. Retained output is read only.',
+      ),
+    };
+    // While it is away the pill keeps that state beside Not sent, so away and back never look the same and the next key
+    // isn't lost too; back, it is Not sent alone.
+    const notSentWords = "What you typed while the link was down wasn't sent.";
+    final status =
+        notice ??
+        (session.inputNotSent
+            ? terminalNotice(
+                label: state == null
+                    ? 'Not sent'
+                    : 'Not sent · ${state.label.toLowerCase()}',
+                icon: AppIcons.circleAlert,
+                detail: state == null
+                    ? notSentWords
+                    : '$notSentWords ${state.detail}',
+                // Pressed, it does what the state's own pill did.
+                actionLabel: canReconnect ? state?.label : null,
+              )
+            : state) ??
+        // Watched, not controlled: said in words where the host labels pane
+        // states (the web), where it was only a greyed model name.
+        (session.readOnly && WorkspaceChrome.of(context).labelsPaneStatus
+            ? terminalNotice(
+                label: 'View only',
+                icon: AppIcons.lock,
+                detail: 'You can watch this terminal. Typing is off.',
+              )
+            : null);
+    // A notice that carries its own way out owns the button — a machine that
+    // needs linking asks for its password there. Otherwise the button is the
+    // session's own reconnect, which a notice has always suppressed.
+    final noticeAction = notice?.onAction;
     final statusAction = noticeAction ?? (canReconnect ? onReconnect : null);
     final starting = status == null ? this.starting : null;
     final machine = notifier.stateOf(session.machineId);
@@ -2728,17 +3842,30 @@ class _TerminalHeader extends StatelessWidget {
         .firstOrNull;
     final project = agent == null ? null : machine?.projectOf(agent);
     final machineName = machine?.machine.displayName ?? session.machineId;
+    final title = session.agentName;
+    // Started by another harness's agent: that harness by the name it shows
+    // now, which the person may have changed since. Nothing when it is not
+    // listed here any more: an id would mean nothing to them.
+    final startedBy = agent?.parentAgentId == null
+        ? null
+        : machine?.agents
+              .where((a) => a.id == agent!.parentAgentId)
+              .firstOrNull
+              ?.displayName;
     final identityDetail = [
-      session.agentName,
+      title,
+      if (startedBy != null) 'Started by $startedBy',
       machineName,
       if (project != null) project.cwd,
       ?project?.branchDetail,
-      if (profile != null) 'Codex profile: $profile',
       'Double-click to rename',
     ].join('\n');
     // Reserve space for the pane-local model selector.
     // Engines without a picker keep their existing header width.
-    final showModelPicker = modelPickerSupports(session.engineId);
+    // A guest's harness runs on its owner's plans: no model to move it to.
+    final showModelPicker =
+        modelPickerSupports(session.engineId) &&
+        notifier.stateOf(session.machineId)?.machine.isSharedMachine != true;
     // Both text selectors keep their natural width until the title has yielded.
     final pickerWidth =
         (showModelPicker ? 232.0 : 0.0) + (agent != null ? 140.0 : 0.0);
@@ -2748,8 +3875,25 @@ class _TerminalHeader extends StatelessWidget {
     // A fork says so first: "forked from X" is the one fact about this pane
     // that the folder and the branch — shared with its source — cannot tell.
     final forkedFrom = agent?.forkedFrom;
+    if (WorkspaceChrome.of(context)
+        .compactPaneHeaderAt(MediaQuery.sizeOf(context).width)) {
+      return _carried(
+        _phoneHeader(
+          context,
+          title: title,
+          titleStyle: titleStyle,
+          identityDetail: identityDetail,
+          status: status,
+          statusColor: color,
+          statusAction: statusAction,
+          starting: starting,
+          agent: agent,
+          canChangeModel: showModelPicker,
+        ),
+      );
+    }
     final header = SizedBox(
-      height: compact ? 38 : 46,
+      height: terminalHeaderHeight(compact: compact),
       child: Padding(
         padding: const EdgeInsets.only(
           left: _stripPadding,
@@ -2758,10 +3902,16 @@ class _TerminalHeader extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final scale = grid.appTextScaleOf(context);
-            final narrow = constraints.maxWidth < 560 * math.max(1, scale);
-            final controlsWidth = onClose != null
-                ? PaneHeaderButton.width
+            final browserWidth = onToggleBrowser != null
+                ? BrowserButton.width
                 : 0.0;
+            // The Browser globe takes room the rest of the header had, so the
+            // header goes narrow that much sooner: a status chip squeezed past
+            // its icon overflowed in a 600-point window.
+            final narrow =
+                constraints.maxWidth - browserWidth < 560 * math.max(1, scale);
+            final controlsWidth =
+                browserWidth + (onClose != null ? PaneHeaderButton.width : 0.0);
             final actionsWidth = pickerWidth + controlsWidth;
             // At the smallest widths, connection state takes the leading
             // mark's place so the pane name survives beside the fixed tools.
@@ -2796,7 +3946,7 @@ class _TerminalHeader extends StatelessWidget {
             // side most of the header.
             double titleRoom() {
               final name = TextPainter(
-                text: TextSpan(text: session.agentName, style: titleStyle),
+                text: TextSpan(text: title, style: titleStyle),
                 textDirection: TextDirection.ltr,
                 textScaler: MediaQuery.textScalerOf(context),
                 maxLines: 1,
@@ -2873,137 +4023,172 @@ class _TerminalHeader extends StatelessWidget {
                 if (leadingStatus || showIdentityMark)
                   SizedBox(width: leadingStatus ? 6 : 10),
                 Expanded(
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: Tooltip(
-                          message: identityDetail,
-                          waitDuration: const Duration(milliseconds: 500),
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onDoubleTap: () => unawaited(
-                              showAgentRenameDialog(
-                                context,
-                                notifier,
-                                session.machineId,
-                                session.agentId,
-                                session.agentName,
-                              ),
-                            ),
-                            child: Text(
-                              session.agentName,
-                              key: const ValueKey('terminal-pane-title'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: titleStyle,
-                            ),
-                          ),
-                        ),
-                      ),
-                      HarnessActivityMark(
-                        app: notifier,
-                        machineId: session.machineId,
-                        agentId: session.agentId,
-                      ),
-                      if ((status != null && !leadingStatus) ||
-                          starting != null ||
-                          !compact)
-                        const SizedBox(width: 8),
-                      if (status != null && narrow && !leadingStatus)
-                        statusButton()
-                      else if (status != null && !leadingStatus)
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth: math.max(
-                              0,
-                              math.min(
-                                constraints.maxWidth * .22,
-                                constraints.maxWidth - actionsWidth - 110,
-                              ),
-                            ),
-                          ),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
+                  child: LayoutBuilder(
+                    builder: (context, inner) {
+                      // Who started it, after the name, where the details row
+                      // that says it in a wide header is not drawn: a pane in
+                      // a tab has a compact header, and there it said so only
+                      // in the name's tooltip (a clean VM, #1217). Never more
+                      // than its share of the row, and never so much that the
+                      // name, the marks and the status beside it go short;
+                      // left out only where a few words would not fit at all.
+                      final gap = workspaceBarCellSizeOf(context).width;
+                      final chipRoom = status != null && !leadingStatus
+                          ? (narrow ? 36.0 : constraints.maxWidth * .22) + 8
+                          : starting != null
+                          ? statusWidth + 8
+                          : 0.0;
+                      final startedRoom =
+                          math.min(
+                            inner.maxWidth * .45,
+                            inner.maxWidth -
+                                activityWidth -
+                                chipRoom -
+                                64 * math.max(1, scale),
+                          ) -
+                          gap;
+                      final showStartedBy =
+                          startedBy != null &&
+                          (compact || narrow) &&
+                          startedRoom >= 72 * math.max(1, scale);
+                      return Row(
+                        children: [
+                          // Four parts to an Agent Messages mark's one while it
+                          // shows; alone, the title has all the room.
+                          Flexible(
+                            flex: 4,
                             child: Tooltip(
-                              message: status.detail,
-                              child: TextButton(
-                                onPressed: statusAction,
-                                style: TextButton.styleFrom(
-                                  foregroundColor: color,
-                                  disabledForegroundColor: AppColors.textSoft,
-                                  minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 4,
+                              message: identityDetail,
+                              waitDuration: const Duration(milliseconds: 500),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onDoubleTap: () => unawaited(
+                                  showAgentRenameDialog(
+                                    context,
+                                    notifier,
+                                    session.machineId,
+                                    session.agentId,
+                                    session.agentName,
                                   ),
                                 ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(status.icon, size: 14),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        // The chip names the STATE; what
-                                        // pressing it does is in the tooltip
-                                        // and in `actionLabel`. "Link
-                                        // required" that can be pressed reads
-                                        // better than a bare verb where every
-                                        // neighbour is a status.
-                                        status.label,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: grid.AppType.monoLabel(
-                                          fontWeight: FontWeight.w400,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                child: Text(
+                                  title,
+                                  key: const ValueKey('terminal-pane-title'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: titleStyle,
                                 ),
                               ),
                             ),
                           ),
-                        )
-                      else if (status == null && starting != null && narrow)
-                        PaneStartingChip(phase: starting, narrow: true)
-                      else if (status == null && starting != null)
-                        // Never wider than the room this row is sure to have: the name's
-                        // share (at most 45%) or what the actions and the PR badge leave —
-                        // less [_headerFurniture]. Its words shorten rather than push the
-                        // row past the header's edge.
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxWidth: math.max(
-                              0,
-                              math.min(
-                                constraints.maxWidth * .45 - _headerFurniture,
-                                constraints.maxWidth -
-                                    actionsWidth -
-                                    badgeWidth -
-                                    _headerFurniture,
+                          HarnessActivityMark(
+                            app: notifier,
+                            machineId: session.machineId,
+                            agentId: session.agentId,
+                          ),
+                          if (showStartedBy)
+                            Padding(
+                              padding: EdgeInsets.only(left: gap),
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: startedRoom,
+                                ),
+                                child: Text(
+                                  'started by $startedBy',
+                                  key: const ValueKey('pane-started-by'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: titleStyle.copyWith(
+                                    color:
+                                        (titleStyle.color ??
+                                                grid.AppPalette.textPrimary)
+                                            .withValues(alpha: .55),
+                                  ),
+                                ),
                               ),
                             ),
+                          PaneSharedChips(
+                            app: notifier,
+                            machineId: session.machineId,
+                            agentId: session.agentId,
+                            style: titleStyle,
                           ),
-                          child: PaneStartingChip(phase: starting),
-                        )
-                      else if (!compact)
-                        Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: Tooltip(
-                            message: 'Terminal connected',
-                            child: Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: color,
+                          PaneMessageMarkView(
+                            controller: notifier.agentMessages,
+                            machineId: session.machineId,
+                            agentId: session.agentId,
+                            style: titleStyle,
+                          ),
+                          if ((status != null && !leadingStatus) ||
+                              starting != null ||
+                              !compact)
+                            const SizedBox(width: 8),
+                          if (status != null && narrow && !leadingStatus)
+                            statusButton()
+                          else if (status != null && !leadingStatus)
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: math.max(
+                                  0,
+                                  math.min(
+                                    constraints.maxWidth * .22,
+                                    constraints.maxWidth - actionsWidth - 110,
+                                  ),
+                                ),
+                              ),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: _PaneStatusChip(
+                                  status: status,
+                                  color: color,
+                                  onPressed: statusAction,
+                                  inertColor: session.inputNotSent
+                                      ? color
+                                      : null,
+                                ),
+                              ),
+                            )
+                          else if (status == null && starting != null && narrow)
+                            PaneStartingChip(phase: starting, narrow: true)
+                          else if (status == null && starting != null)
+                            // Never wider than the room this row is sure to have: the name's
+                            // share (at most 45%) or what the actions and the PR badge leave —
+                            // less [_headerFurniture]. Its words shorten rather than push the
+                            // row past the header's edge.
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: math.max(
+                                  0,
+                                  math.min(
+                                    constraints.maxWidth * .45 -
+                                        _headerFurniture,
+                                    constraints.maxWidth -
+                                        actionsWidth -
+                                        badgeWidth -
+                                        _headerFurniture,
+                                  ),
+                                ),
+                              ),
+                              child: PaneStartingChip(phase: starting),
+                            )
+                          else if (!compact)
+                            Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Tooltip(
+                                message: 'Terminal connected',
+                                child: Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: color,
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                    ],
+                        ],
+                      );
+                    },
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -3064,46 +4249,7 @@ class _TerminalHeader extends StatelessWidget {
                           )
                         : null,
                     modelPicker: showModelPicker
-                        ? GridModelPicker(
-                            key: ValueKey((
-                              'pane-model',
-                              session.machineId,
-                              session.agentId,
-                            )),
-                            paneHeader: true,
-                            onOpen: onOpenModels,
-                            enabled: !readOnly && !session.readOnly,
-                            compact: narrow,
-                            notifier: notifier,
-                            machineId: session.machineId,
-                            currentModel: agent?.gridModel,
-                            subscriptionModel: agent?.modelName,
-                            webSearch: agent?.gridWebSearch,
-                            engineLabel: session.engineId,
-                            controller: pickerController,
-                            onSelected: (model) => unawaited(
-                              notifier.retargetAgentToGridModel(
-                                session.machineId,
-                                session.agentId,
-                                model.id,
-                                gridName: model.grid,
-                              ),
-                            ),
-                            onUseOwnLogin: () => unawaited(
-                              notifier.clearAgentGrid(
-                                session.machineId,
-                                session.agentId,
-                              ),
-                            ),
-                            // Discovery opens the local Models popover. Selection above
-                            // continues to target this pane's existing session.
-                            onRunLocalModel: () => unawaited(
-                              notifier.runLocalModel(
-                                context,
-                                machineId: session.machineId,
-                              ),
-                            ),
-                          )
+                        ? _modelPicker(context, agent, compact: narrow)
                         : null,
                     details: compact || narrow
                         ? null
@@ -3111,6 +4257,7 @@ class _TerminalHeader extends StatelessWidget {
                             message: [
                               if (forkedFrom != null)
                                 'Forked from ${forkedFrom.name}',
+                              if (startedBy != null) 'Started by $startedBy',
                               if (project != null) project.cwd,
                               ?project?.branchDetail,
                               machineName,
@@ -3127,14 +4274,27 @@ class _TerminalHeader extends StatelessWidget {
                                 // Not a branch Harness made up that waits for the
                                 // session's name, nor a commit an agent checked out.
                                 branch: narrow ? null : project?.shownBranch,
-                                leading: !narrow && forkedFrom != null
+                                // Then who started it: the one fact a
+                                // harness an agent opened beside it has
+                                // that its folder cannot tell.
+                                leading: narrow
+                                    ? null
+                                    : forkedFrom != null
                                     ? 'forked from ${forkedFrom.name}'
+                                    : startedBy != null
+                                    ? 'started by $startedBy'
                                     : null,
                               ),
                             ),
                           ),
                   ),
                 ),
+                if (onToggleBrowser != null)
+                  BrowserButton(
+                    open: browserOpen,
+                    running: browserRunning,
+                    onPressed: onToggleBrowser!,
+                  ),
                 if (onClose != null) PaneCloseButton(onPressed: onClose!),
               ],
             );
@@ -3142,33 +4302,246 @@ class _TerminalHeader extends StatelessWidget {
         ),
       ),
     );
-    final strip = header;
-    final handle = paneDrag;
-    if (handle == null) return strip;
+    return _carried(header);
+  }
 
-    return Draggable<PaneDragRef>(
-      data: handle.ref,
-      // The grip is kept where the hand took it, so the ghost stays under the
-      // cursor at the same spot on the header it was picked up by.
-      dragAnchorStrategy: childDragAnchorStrategy,
-      onDragStarted: () => paneDragging.value = handle.ref,
-      onDragEnd: (_) => paneDragging.value = null,
-      onDraggableCanceled: (_, _) => paneDragging.value = null,
-      feedback: _PaneGhost(session: session, size: handle.size, header: strip),
+  /// [strip], carried by this pane's drag when it has one.
+  Widget _carried(Widget strip) =>
+      PaneCarry(handle: paneDrag, label: session.agentName, child: strip);
+}
 
-      // The header itself does NOT change — the whole tile fades instead, in
-      // _PaneCell, so what dims is the thing that is moving rather than one
-      // strip of it.
-      //
-      // OPAQUE TO THE POINTER across its whole width. The strip is a SizedBox
-      // of a Row, so only its words and icons hit-test; a press on the empty
-      // space between them — most of the strip, and where a hand reaches to
-      // carry a pane — never reached this Draggable, and dragging a pane by its
-      // title did nothing (owner, 2026-10-01). The buttons on it still take
-      // their own clicks first.
-      child: ColoredBox(color: Colors.transparent, child: strip),
+/// A pane's state as a chip: its icon and its word, the detail in the tooltip,
+/// pressed for the way out it offers when it offers one.
+class _PaneStatusChip extends StatelessWidget {
+  const _PaneStatusChip({
+    required this.status,
+    required this.color,
+    required this.onPressed,
+    this.showsIcon = true,
+    this.labelWhenInert = false,
+    this.inertColor,
+  });
+
+  final TerminalNotice status;
+  final Color color;
+  final VoidCallback? onPressed;
+
+  /// The color with nothing to press, where the state is a warning still (Not sent): otherwise the soft text color.
+  final Color? inertColor;
+
+  /// False on a phone, where the word is what the room is for.
+  final bool showsIcon;
+
+  /// True on a phone: a state with nothing to press is drawn as words, not
+  /// as a disabled button a finger would try.
+  final bool labelWhenInert;
+
+  static const _padding = EdgeInsets.symmetric(horizontal: 6, vertical: 4);
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showsIcon) ...[
+          Icon(status.icon, size: 14),
+          const SizedBox(width: 6),
+        ],
+        Flexible(
+          child: Text(
+            // The chip names the STATE; what pressing it does is in the
+            // tooltip and in `actionLabel`. "Link required" that can be
+            // pressed reads better than a bare verb where every neighbour is
+            // a status.
+            status.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: grid.AppType.monoLabel(fontWeight: FontWeight.w400),
+          ),
+        ),
+      ],
+    );
+    return Tooltip(
+      message: status.detail,
+      child: labelWhenInert && onPressed == null
+          ? Padding(
+              padding: _padding,
+              child: IconTheme.merge(
+                data: IconThemeData(color: inertColor ?? AppColors.textSoft),
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(color: inertColor ?? AppColors.textSoft),
+                  child: content,
+                ),
+              ),
+            )
+          : TextButton(
+              onPressed: onPressed,
+              style: TextButton.styleFrom(
+                foregroundColor: color,
+                disabledForegroundColor: inertColor ?? AppColors.textSoft,
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: _padding,
+              ),
+              child: content,
+            ),
     );
   }
+}
+
+/// Agent and model behind one control, for a phone's header: the engine's
+/// mark, and a menu with a row for each picker the header would show.
+class _PaneIdentityMenuButton extends StatelessWidget {
+  const _PaneIdentityMenuButton({
+    required this.engine,
+    required this.agentLabel,
+    required this.model,
+    required this.onChangeAgent,
+    required this.onChangeModel,
+  });
+
+  final String? engine;
+  final String? agentLabel;
+  final String? model;
+  final VoidCallback? onChangeAgent, onChangeModel;
+
+  Future<void> _open(BuildContext context) async {
+    final box = context.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (box == null || overlay == null) return;
+    final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final choice = await showPaneMenu<VoidCallback>(
+      context: context,
+      // Opened by a press: no row is lit until the pointer picks one.
+      focusFirst: false,
+      position: RelativeRect.fromLTRB(
+        origin.dx,
+        origin.dy + box.size.height,
+        overlay.size.width - origin.dx - box.size.width,
+        0,
+      ),
+      minWidth: 220,
+      maxWidth: 320,
+      children: (close) => [
+        for (final (title, detail, action) in [
+          ('Agent', agentLabel, onChangeAgent),
+          ('Model', model, onChangeModel),
+        ])
+          if (action != null)
+            paneMenuItem(
+              onTap: () => close(action),
+              child: fingerTarget(
+                enabled: true,
+                PaneMenuRow(selected: false, title: title, status: detail),
+              ),
+            ),
+      ],
+    );
+    // Run once the menu has closed and handed focus back.
+    choice?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    grid.AppTheme.watch(context);
+    final foreground = terminalThemeFor(
+      grid.AppTheme.palette.value,
+      terminalThemeStore.value,
+    ).foreground;
+    final enabled = onChangeAgent != null || onChangeModel != null;
+    return WorkspaceBarControl(
+      label: 'Agent and model',
+      tooltip: [?agentLabel, ?model].join(' · '),
+      foreground: foreground,
+      onPressed: enabled ? () => unawaited(_open(context)) : null,
+      builder: (context, emphasized) => SizedBox(
+        height: workspaceBarControlHeight(context),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            EngineMark(engine: engine, size: 14, enabled: enabled),
+            Icon(
+              AppIcons.chevronDown,
+              size: 12,
+              color: foreground.withValues(alpha: emphasized ? 1 : .75),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A lock in the cursor's cell, for a terminal that cannot be typed into.
+class _CursorLockPainter extends CustomPainter {
+  _CursorLockPainter({
+    required this.source,
+    required this.terminal,
+    required this.host,
+    required this.color,
+    super.repaint,
+  });
+
+  final Terminal source;
+  final TerminalViewState? Function() terminal;
+  final RenderBox? Function() host;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final render = terminal()?.renderTerminal;
+    final box = host();
+    if (render == null || box == null || !render.attached) return;
+    final buffer = source.buffer;
+    final at = box.globalToLocal(
+      render.localToGlobal(
+        render.getOffset(CellOffset(buffer.cursorX, buffer.absoluteCursorY)),
+      ),
+    );
+    final cell = render.cellSize;
+    final icon = AppIcons.lock;
+    final glyph = TextPainter(
+      text: TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(
+          fontFamily: icon.fontFamily,
+          package: icon.fontPackage,
+          fontSize: cell.height * .8,
+          color: color,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    glyph.paint(
+      canvas,
+      at +
+          Offset(
+            (cell.width - glyph.width) / 2,
+            (cell.height - glyph.height) / 2,
+          ),
+    );
+    glyph.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_CursorLockPainter old) =>
+      !identical(old.source, source) || old.color != color;
+}
+
+/// The emulator's change notices as a [Listenable], to repaint by.
+class _TerminalChanges implements Listenable {
+  const _TerminalChanges(this.terminal);
+
+  final Terminal terminal;
+
+  @override
+  void addListener(VoidCallback listener) => terminal.addListener(listener);
+
+  @override
+  void removeListener(VoidCallback listener) =>
+      terminal.removeListener(listener);
 }
 
 /// A domain harness's verdict on the agent's workspace, in one word or one count.
@@ -3285,21 +4658,36 @@ class _ControlBanner extends StatelessWidget {
   final int nudge;
   final VoidCallback? onTakeControl;
 
-  /// Who has the terminal now, when the daemon said (`terminal_closed.takenBy`
-  /// — the fleet's current name for that machine when this app knows it);
-  /// null from an older daemon or a taker that did not introduce itself.
+  /// On the Take control button, for the panel to tell a press on it.
+  final Key? buttonKey;
+
+  /// Who has the terminal now, when the daemon said (`terminal_closed.takenBy`,
+  /// or `terminal_ready.heldBy` for a watcher — the fleet's current name for
+  /// that machine when this app knows it); null from an older daemon or a
+  /// taker that did not introduce itself.
   final String? takerName;
+
+  /// The holder of the watched terminal let it go (`terminal_free`): nobody
+  /// has it, and the button still takes it.
+  final bool free;
 
   /// The pane-level notice this band is speaking for instead, when it is one a
   /// person can act on. Null for the takeover band above.
   final TerminalNotice? notice;
+
+  /// False where the host hides key hints ([WorkspaceChrome.showsKeyHints]):
+  /// the band names the click alone, and its button draws no ⏎. Audit S8.
+  final bool keyHints;
 
   const _ControlBanner({
     required this.busy,
     required this.nudged,
     required this.nudge,
     required this.onTakeControl,
+    this.buttonKey,
     this.takerName,
+    this.free = false,
+    this.keyHints = true,
   }) : notice = null;
 
   /// The band for a notice that offers a way out — the same strip, the same
@@ -3310,32 +4698,66 @@ class _ControlBanner extends StatelessWidget {
       nudged = false,
       nudge = 0,
       onTakeControl = null,
-      takerName = null;
+      buttonKey = null,
+      takerName = null,
+      free = false,
+      keyHints = true;
 
   String get title => notice != null
       ? notice!.label
       : busy
       ? 'Taking control…'
+      : free
+      ? 'Nobody controls this terminal'
       : takerName == null
       ? 'Another app took control of this terminal'
       : '$takerName took control of this terminal';
 
-  String? get detail {
+  /// What the band says under its title. Without key hints (the web) it
+  /// names the gesture: a tap on a phone's or tablet's browser, a click on a
+  /// computer's. Audit S8.
+  String? detailFor(TargetPlatform platform) {
     if (notice != null) return notice!.detail;
     if (busy) return null;
-    if (nudged) return 'Keys are ignored — press ⏎ to take control.';
-    return 'Typing is paused. Click here or press ⏎ to take control.';
+    final touch =
+        platform == TargetPlatform.iOS || platform == TargetPlatform.android;
+    final press = touch ? 'tap' : 'click';
+    if (nudged) {
+      return keyHints
+          ? 'Keys are ignored — press ⏎ to take control.'
+          : 'Keys are ignored — $press here to take control.';
+    }
+    return keyHints
+        ? 'Typing is paused. Click here or press ⏎ to take control.'
+        : touch
+        ? 'Typing is paused. Tap here to take control.'
+        : 'Typing is paused. Click here to take control.';
   }
 
+  /// Whether there is something to press on this band: Take control, or a
+  /// notice's button. "Taking control…" and a notice that only reports
+  /// (Starting, Connecting…) have none.
+  bool get _press => switch (notice) {
+    final notice? =>
+      (notice.actionLabel != null && notice.onAction != null) ||
+          (notice.secondaryLabel != null && notice.onSecondary != null),
+    null => onTakeControl != null,
+  };
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _BandOnScreen(press: _press, child: _band(context));
+
+  Widget _band(BuildContext context) {
     grid.AppTheme.watch(context);
     // A notice that failed is red; everything else on this strip is the amber
     // of "paused, and you can do something about it".
     final ink = notice != null && notice!.icon == AppIcons.circleAlert
         ? AppColors.danger
         : AppColors.warning;
-    final detail = this.detail;
+    final detail = detailFor(defaultTargetPlatform);
+    // A phone's band is pressed with a finger: its buttons are that tall.
+    final finger = workspaceIsCompact(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     // Composited over the pane's own ground, as [UpdateNotice] is over the
     // window's: the terminal theme behind this band may be any colour, and a
@@ -3431,17 +4853,50 @@ class _ControlBanner extends StatelessWidget {
                     ],
                   ),
                 );
-                final button = notice != null
+                final primary = notice != null
                     ? (notice!.actionLabel == null
                           ? null
                           : _ControlBannerButton(
                               label: notice!.actionLabel!,
                               onPressed: notice!.onAction,
                               showReturnKey: false,
+                              finger: finger,
                             ))
                     : busy
                     ? null
-                    : _ControlBannerButton(onPressed: onTakeControl);
+                    : _ControlBannerButton(
+                        key: buttonKey,
+                        onPressed: onTakeControl,
+                        showReturnKey: keyHints,
+                        finger: finger,
+                      );
+                final secondary = notice?.secondaryLabel;
+                final button = secondary == null
+                    ? primary
+                    : Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: notice!.onSecondary,
+                            style: TextButton.styleFrom(
+                              minimumSize: Size(0, finger ? kFingerTarget : 28),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              visualDensity: finger
+                                  ? VisualDensity.standard
+                                  : VisualDensity.compact,
+                            ),
+                            child: Text(
+                              secondary,
+                              style: grid.AppType.mono(
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          ?primary,
+                        ],
+                      );
                 if (narrow) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3470,6 +4925,63 @@ class _ControlBanner extends StatelessWidget {
   }
 }
 
+/// Counts its band in [TerminalPanel.bandsOnScreen] while it has a press and
+/// is on screen: a tab behind, a pane zoomed past and a shared pane's output
+/// behind its Comments or viewer are kept mounted offstage with their tickers
+/// off, and a band there covers nothing. One scrolled out of the pane area
+/// still counts: telling would take a look at every band after every frame,
+/// and counting it only keeps the card waiting.
+class _BandOnScreen extends StatefulWidget {
+  const _BandOnScreen({required this.press, required this.child});
+
+  /// The band has something to press. One with nothing is never counted:
+  /// the card may stand over it.
+  final bool press;
+  final Widget child;
+
+  @override
+  State<_BandOnScreen> createState() => _BandOnScreenState();
+}
+
+class _BandOnScreenState extends State<_BandOnScreen> {
+  bool _counted = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _recount();
+  }
+
+  @override
+  void didUpdateWidget(_BandOnScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _recount();
+  }
+
+  void _recount() =>
+      _count(widget.press && TickerMode.valuesOf(context).enabled);
+
+  @override
+  void dispose() {
+    _count(false);
+    super.dispose();
+  }
+
+  /// After the frame, so the corner yields on the next one: the count's
+  /// listeners rebuild, which a build or an unmount may not cause.
+  void _count(bool onScreen) {
+    if (onScreen == _counted) return;
+    _counted = onScreen;
+    final change = onScreen ? 1 : -1;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => TerminalPanel._bandsOnScreen.value += change,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// `Take control ⏎` — the action with its key drawn on it, in the button's own
 /// ink rather than [KeyCap]'s well fill, which would sit as a grey square on
 /// the accent.
@@ -3480,10 +4992,15 @@ class _ControlBannerButton extends StatelessWidget {
   /// ⏎ is drawn only where the key really does this — taking the stream back
   /// (`_onTerminalKey`). A notice's action has no chord behind it.
   final bool showReturnKey;
+
+  /// A finger's height ([kFingerTarget]) on a phone; a mouse's elsewhere.
+  final bool finger;
   const _ControlBannerButton({
+    super.key,
     required this.onPressed,
     this.label = 'Take control',
     this.showReturnKey = true,
+    this.finger = false,
   });
 
   @override
@@ -3499,10 +5016,10 @@ class _ControlBannerButton extends StatelessWidget {
         ),
         foregroundColor: scheme.onSurface,
         side: BorderSide(color: scheme.onSurface.withValues(alpha: .14)),
-        minimumSize: const Size(0, 28),
+        minimumSize: Size(0, finger ? kFingerTarget : 28),
         padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        visualDensity: VisualDensity.compact,
+        visualDensity: finger ? VisualDensity.standard : VisualDensity.compact,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -3597,86 +5114,6 @@ class _TransferProgressBadge extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// The whole tile, carried under the cursor.
-///
-/// ⚠️ THIS IS DRAWN, NOT PHOTOGRAPHED, AND THE PHOTOGRAPH IS WHY. The obvious
-/// way to carry "the whole pane" is RepaintBoundary.toImage() on press — and it
-/// FROZE THE APP. That call is a GPU readback on the raster thread, and the
-/// raster thread in this app is never idle: every pane holds a terminal that
-/// repaints on its own, so asking it to stop and hand a surface back on every
-/// pointer-down deadlocked the window. It is not a tuning problem; there is
-/// nothing to tune down to.
-///
-/// So the ghost is built from what is already known — the pane's measured size
-/// and its own header — and the body is a plain surface rather than a copy of
-/// the scrollback. It reads as the tile because it is tile-SHAPED and carries
-/// the tile's name, which is what the eye is following.
-///
-/// See-through on purpose: a full-size opaque copy sits exactly over the tile
-/// being aimed at and hides the "Swap with this pane" highlight that says the
-/// drop will land.
-class _PaneGhost extends StatelessWidget {
-  const _PaneGhost({
-    required this.session,
-    required this.size,
-    required this.header,
-  });
-
-  final TerminalSession session;
-
-  /// The tile's size, handed down from the grid's LayoutBuilder.
-  final Size size;
-
-  final Widget header;
-
-  @override
-  Widget build(BuildContext context) {
-    grid.AppTheme.watch(context);
-    final tile = size;
-    return Material(
-      color: Colors.transparent,
-      child: Opacity(
-        opacity: 0.75,
-        child: Container(
-          width: tile.width,
-          height: tile.height,
-          decoration: BoxDecoration(
-            color: grid.AppPalette.windowBg,
-            border: Border.all(color: AppColors.accent, width: 1.5),
-            boxShadow: [
-              BoxShadow(
-                // A lifted tile: the dark shadow would smudge a light ground.
-                color: Colors.black.withValues(
-                  alpha: grid.AppTheme.pick(0.18, 0.45),
-                ),
-                blurRadius: 24,
-                offset: const Offset(0, 10),
-              ),
-            ],
-          ),
-          child: Column(
-            children: [
-              header,
-              Divider(height: 1, color: AppColors.border),
-              Expanded(
-                child: Center(
-                  child: Text(
-                    session.agentName,
-                    style: grid.AppType.monoLabel(
-                      color: AppColors.mutedStrong,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

@@ -61,7 +61,8 @@ class BrowserLogin implements SignInClient, PhoneSignInClient {
     if (uri.path == _callbackPath(uri)) {
       final raw = browser.transaction;
       browser.transaction = null;
-      // Remove the one-use code before any API call or application telemetry.
+      // Remove the one-use code before any API call or application telemetry. The workspace is the
+      // origin's front door, hosted or local (owner, 2026-10-26).
       browser.replaceLocation('/');
       try {
         final saved = raw == null ? null : jsonDecode(raw);

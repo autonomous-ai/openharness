@@ -1,11 +1,14 @@
-import { Prisma, type DeviceBinding } from '@prisma/client'
+import { Prisma, type DeviceBinding, type Machine } from '@prisma/client'
 import { prisma, machineAlive } from '../lib/prisma.js'
 import { sha256hex } from '../utils/crypto.js'
 import { logger } from '../utils/logger.js'
 import { machineBillingAllowsDataPlane } from '../lib/billingState.js'
-import { getDevicePresence, consumeNewIdQuota } from '../lib/bus.js'
+import { getDevicePresence, consumeNewIdQuota, publishDeviceStatus, clearDeviceRevoked, markDeviceRevoked } from '../lib/bus.js'
 import { env } from '../config/env.js'
 import { AppError } from '../errors/index.js'
+import { HARNESS_CLI_CHIP } from '../lib/clientVersion.js'
+import { normalizeComputerId } from '../lib/deviceAuth.js'
+import { storedAutonomousEnvironment } from '../lib/autonomousEnvironment.js'
 
 export interface DeviceView {
   deviceId: string
@@ -33,7 +36,11 @@ export interface DeviceDetail {
   lastSeenAt: Date | null
   createdAt: Date
   macAddress: string | null
+  /** A dial's firmware; null on a `harness-cli` device, whose version is never firmware. */
   firmwareVersion: string | null
+  /** The Harness CLI's version. A `harness-cli` row with no hello since `cliVersion` was added falls back to
+   *  its old `firmwareVersion`, where an older CLI put its version. Null on a dial. */
+  cliVersion: string | null
   chip: string | null
   ssid: string | null
   rssi: number | null
@@ -54,6 +61,7 @@ function toDeviceView(d: DeviceBinding): DeviceView {
 }
 
 function toDeviceDetail(d: DeviceBinding, online: boolean): DeviceDetail {
+  const isCli = d.chip === HARNESS_CLI_CHIP
   return {
     deviceId: d.deviceId,
     name: d.name,
@@ -63,11 +71,54 @@ function toDeviceDetail(d: DeviceBinding, online: boolean): DeviceDetail {
     // The column is gone with the SDS path; a computer-backed dial has a hostname, not a MAC.
     // Kept as a literal so the mobile response shape does not change.
     macAddress: null,
-    firmwareVersion: d.firmwareVersion,
+    firmwareVersion: isCli ? null : d.firmwareVersion,
+    cliVersion: d.cliVersion ?? (isCli ? d.firmwareVersion : null),
     chip: d.chip,
     ssid: d.ssid,
     rssi: d.rssi,
     activeMachineId: d.activeMachineId,
+  }
+}
+
+/**
+ * The device id of a user's computer in one environment: the one id its device socket's presence and dials are kept
+ * under. Why each ingredient is there: `resolveOrCreateForComputer` below.
+ */
+export function computerDeviceId(userId: string, autonomousEnv: 'prod' | 'stag', computerId: string): string {
+  return `cmp-${sha256hex(`${userId}:${autonomousEnv}:${computerId}`).slice(0, 24)}`
+}
+
+/** The device id of the computer a machine runs on, built from the machine's own owner, so another account's socket on
+ *  the same computer never counts as this one's; null for a machine with no computer. */
+export function machineComputerDeviceId(machine: Pick<Machine, 'userId' | 'autonomousEnv' | 'computerId'>): string | null {
+  const computerId = machine.computerId ? normalizeComputerId(machine.computerId) : null
+  return computerId ? computerDeviceId(machine.userId, storedAutonomousEnvironment(machine.autonomousEnv), computerId) : null
+}
+
+/** A machine as the device's machine picker shows it, and as a send-only lane sends to it. */
+export interface PickerMachine {
+  machineId: string
+  name: string
+  authMode: 'self' | 'managed' | 'remote' | 'provider'
+  remote: boolean
+  computerDeviceId: string | null
+}
+
+/** The fields a picker machine is made of: never the api key or a credential. */
+const PICKER_SELECT = {
+  machineId: true, userId: true, autonomousEnv: true, computerId: true, name: true, authMode: true, sessionKind: true, billingStatus: true,
+} as const satisfies Prisma.MachineSelect
+
+/** A row as the picker shows it, or null for one it never shows: a Harness Team account's machine (Team accounts are gone,
+ *  2026-11-10; goes on or after 2026-12-10), or one whose billing keeps it off the data plane. */
+function pickerMachine(r: Prisma.MachineGetPayload<{ select: typeof PICKER_SELECT }>): PickerMachine | null {
+  if (r.sessionKind === 'team' || !machineBillingAllowsDataPlane(r)) return null
+  const authMode = r.authMode === 'managed' || r.authMode === 'remote' || r.authMode === 'provider' ? r.authMode : 'self'
+  // `remote` here means "backed by the owner's own machine", which drives the device's
+  // "Offline" badge. A provider machine is never offline in that sense, so it is NOT remote.
+  return {
+    machineId: r.machineId, name: r.name?.trim() || machineDisplayName(r.machineId), authMode, remote: authMode === 'remote',
+    computerDeviceId: machineComputerDeviceId(r),
   }
 }
 
@@ -90,15 +141,26 @@ export const deviceService = {
     computerId: string,
     label: string,
   ): Promise<DeviceBinding> {
-    const deviceId = `cmp-${sha256hex(`${userId}:${autonomousEnv}:${computerId}`).slice(0, 24)}`
+    const deviceId = computerDeviceId(userId, autonomousEnv, computerId)
     const name = label.trim().slice(0, 120) || 'computer'
     // `userId` is re-applied so a computer that changed hands follows its owner. `name` is deliberately
     // NOT overwritten: it is the user-editable display name, and a reconnect must not undo a rename —
     // the same rule Machine.name follows.
+    // The owner's own row: one write, as before. Matching the owner too lets a row another account holds miss, so
+    // the take-over below can tell that account.
     const touch = (): Promise<DeviceBinding> => prisma.deviceBinding.update({
-      where: { deviceId },
-      data: { userId, computerId, lastSeenAt: new Date() },
+      where: { deviceId, userId },
+      data: { computerId, lastSeenAt: new Date() },
     })
+    // The row exists under another account: it moves to this one, and the previous owner's open web sockets, which
+    // keep their own copy of the account's devices (lib/webWs.ts), drop it at once. Null when there is no row.
+    const takeOver = async (): Promise<DeviceBinding | null> => {
+      const held = await prisma.deviceBinding.findUnique({ where: { deviceId }, select: { userId: true } })
+      if (!held) return null
+      const row = await prisma.deviceBinding.update({ where: { deviceId }, data: { userId, computerId, lastSeenAt: new Date() } })
+      if (held.userId !== userId) void publishDeviceStatus(held.userId, { deviceId, online: false, removed: true })
+      return row
+    }
     // Touch first, create only when there was nothing to touch — rather than one upsert, because only a
     // NEW row may be charged against the account's ceiling and new-id rate, and the reconnect of a known
     // device must stay a single free write. The computer id is self-declared, so without those a valid
@@ -110,6 +172,8 @@ export const deviceService = {
     } catch (err) {
       if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025')) throw err
     }
+    const taken = await takeOver()
+    if (taken) return taken
     // No lock around count → create: parallel fresh ids can overshoot the ceiling, but only by what the
     // (atomic) new-id rate below lets through in one window.
     if (env.HARNESS_DEVICE_LIMIT > 0 && await prisma.deviceBinding.count({ where: { userId } }) >= env.HARNESS_DEVICE_LIMIT) {
@@ -121,11 +185,17 @@ export const deviceService = {
       throw new AppError('Too many new devices on this account, try again later', 429, 'NEW_DEVICE_RATE_LIMITED')
     }
     try {
-      return await prisma.deviceBinding.create({ data: { userId, deviceId, computerId, name, lastSeenAt: new Date() } })
+      const row = await prisma.deviceBinding.create({ data: { userId, deviceId, computerId, name, lastSeenAt: new Date() } })
+      // Paired again: a revoke of this computer (lib/deviceRevoke.ts) no longer refuses its send-only lane (#5597).
+      await clearDeviceRevoked(deviceId)
+      return row
     } catch (err) {
       // Two dials of the same computer raced past the lookup; the id is derived, so the loser's row IS
       // the winner's — converge on it exactly as the upsert used to.
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') return touch()
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        const winner = await takeOver()
+        if (winner) return winner
+      }
       throw err
     }
   },
@@ -134,18 +204,26 @@ export const deviceService = {
    *
    *  Scoped to ONE Autonomous plane. The same person legitimately owns separate machines per environment,
    *  and showing them together would let a device select a machine its token cannot drive — the check
-   *  `webWs` has always made and this plane could not, until it gained an authenticated env of its own. */
-  async machinesForUser(userId: string, autonomousEnv?: 'prod' | 'stag'): Promise<Array<{ machineId: string; name: string; authMode: 'self' | 'managed' | 'remote' | 'provider' | 'provider'; remote: boolean }>> {
+   *  `webWs` has always made and this plane could not, until it gained an authenticated env of its own.
+   *
+   *  With `seenLast`, only that many: those whose daemon was seen last. A send-only lane's list (#5597, security
+   *  recheck): it has no device row, so nothing else bounds what it reads, and it needs only the machines that can have a
+   *  dial now, whose daemon is up. */
+  async machinesForUser(userId: string, autonomousEnv?: 'prod' | 'stag', seenLast?: number): Promise<PickerMachine[]> {
     const rows = await prisma.machine.findMany({
       where: { userId, ...(autonomousEnv ? { autonomousEnv } : {}), ...machineAlive },
-      orderBy: { createdAt: 'asc' },
+      select: PICKER_SELECT,
+      orderBy: seenLast ? { lastSeenAt: 'desc' } : { createdAt: 'asc' },
+      take: seenLast,
     })
-    return rows.filter(machineBillingAllowsDataPlane).map((r) => {
-      const authMode = r.authMode === 'managed' || r.authMode === 'remote' || r.authMode === 'provider' ? r.authMode : 'self'
-      // `remote` here means "backed by the owner's own machine", which drives the device's
-      // "Offline" badge. A provider machine is never offline in that sense, so it is NOT remote.
-      return { machineId: r.machineId, name: r.name?.trim() || machineDisplayName(r.machineId), authMode, remote: authMode === 'remote' }
-    })
+    return rows.flatMap((r) => pickerMachine(r) ?? [])
+  },
+
+  /** The one machine of the user a send-only lane's frame is for (#5597, security recheck), read alone by its id, as the
+   *  list above reads it; null for any machine that list would not show. */
+  async machineForUser(userId: string, machineId: string, autonomousEnv: 'prod' | 'stag'): Promise<PickerMachine | null> {
+    const row = await prisma.machine.findFirst({ where: { machineId, userId, autonomousEnv, ...machineAlive }, select: PICKER_SELECT })
+    return row ? pickerMachine(row) : null
   },
 
   /** A user's paired devices (no tokens). */
@@ -183,12 +261,14 @@ export const deviceService = {
    */
   async recordHello(input: {
     deviceId: string
+    cliVersion?: string | null
     firmwareVersion?: string | null
     chip?: string | null
     ssid?: string | null
     rssi?: number | null
   }): Promise<void> {
-    const data: Record<string, unknown> = {}
+    const data: Prisma.DeviceBindingUpdateManyMutationInput = {}
+    if (input.cliVersion) data.cliVersion = input.cliVersion
     if (input.firmwareVersion) data.firmwareVersion = input.firmwareVersion
     if (input.chip) data.chip = input.chip
     if (input.ssid) data.ssid = input.ssid
@@ -223,13 +303,17 @@ export const deviceService = {
     return toDeviceDetail(updated, await getDevicePresence(deviceId))
   },
 
-  /** Revoke (delete) one of the user's devices. Returns the deviceId + ALL the user's machineIds so the
+  /** Revoke (delete) one of the user's devices, and mark its computer revoked. Returns the deviceId + ALL the user's machineIds so the
    *  caller can push a `device_revoked` frame on each (a per-user device is attached under whichever
    *  machine it currently has selected; the targetDeviceId filter means only that one socket receives it).
    *  Null if nothing matched. */
   async revoke(deviceId: string, userId: string): Promise<{ deviceId: string; machineIds: string[] } | null> {
     const d = await prisma.deviceBinding.findFirst({ where: { deviceId, userId } })
     if (!d) return null
+    // Marked before the row goes: the computer's socket can pair again as soon as it is gone, which clears the mark
+    // (resolveOrCreateForComputer), so a mark made after that would refuse a paired computer's send-only lane (#5597).
+    // A mark that fails throws here, before the delete: the row stays and the caller answers a 5xx to retry.
+    await markDeviceRevoked(d.deviceId)
     await prisma.deviceBinding.delete({ where: { id: d.id } }).catch(() => {})
     const machines = await prisma.machine.findMany({
       where: { userId, ...machineAlive }, select: { machineId: true, billingStatus: true },

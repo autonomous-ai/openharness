@@ -1,15 +1,17 @@
 import 'dart:async';
 
-import 'new_device_banner.dart';
-
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 
 import 'package:harness_mobile/state/app_state.dart';
 
 import '../p2p/phone_terminal_p2p.dart';
 import 'agent_home.dart';
-import 'devices_page.dart';
+import 'approve_sign_in.dart';
+import 'browser_handoff.dart';
+import 'exit_app.dart';
 import 'phone_shell_scope.dart';
+import 'welcome/connect_code.dart';
 
 /// The signed-in phone app: one page stack, rooted in [AgentHome] — the terminal the phone opens
 /// on and stays on. Machines and Settings are pages pushed onto it, from the terminal's menu and
@@ -33,6 +35,7 @@ class PhoneShell extends StatefulWidget {
 }
 
 class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
+  late final BrowserHandoff _browser;
   final _navigator = GlobalKey<NavigatorState>();
 
   /// The nested navigator's own — see the note at the `HeroControllerScope` below.
@@ -42,37 +45,46 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final notices = widget.notifier.agentNotices.system;
-    notices.opened.addListener(_openNoticedAgent);
-    notices.openedDevice.addListener(_openNoticedDevice);
-    // A tap that launched the app is read before this shell exists, so its value is already set and
-    // no listener will ever fire for it: take it once the navigator is up.
-    if (notices.opened.value != null || notices.openedDevice.value != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _openNoticedAgent();
-        _openNoticedDevice();
-      });
+    // A page a harness's program opened while this phone was typing there (Claude Code's `/login`).
+    _browser = BrowserHandoff(widget.notifier, say: _say);
+    widget.notifier.onBrowserOpen = (machineId, _, url) =>
+        unawaited(_browser.open(machineId, url));
+    widget.notifier.onDeskWriteRefused = _sayDeskWriteRefused;
+    widget.notifier.onMachineRemoved = _say;
+    // A computer's sign-in QR read before this phone was signed in: the sign-in was the way to
+    // answer it, and this shell is the first thing up after it — see [_approveHeldComputerSignIn].
+    if (widget.notifier.pendingComputerSignIn != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _approveHeldComputerSignIn(),
+      );
     }
-    // ⚠️ Not asked here any more. Signed in with nothing on screen, "Harness would like to send you
-    // notifications" is a question with no reason attached. It is asked the first time a harness
-    // is on screen — see `FocusHints.onDone` in `terminal_page.dart`.
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.notifier.agentNotices.system.opened.removeListener(
-      _openNoticedAgent,
-    );
-    widget.notifier.agentNotices.system.openedDevice.removeListener(
-      _openNoticedDevice,
-    );
+    widget.notifier.onBrowserOpen = null;
+    // A shell that replaced this one already holds it.
+    if (widget.notifier.onDeskWriteRefused == _sayDeskWriteRefused) {
+      widget.notifier.onDeskWriteRefused = null;
+    }
+    if (widget.notifier.onMachineRemoved == _say) {
+      widget.notifier.onMachineRemoved = null;
+    }
+    unawaited(_browser.dispose());
     _linkedMachineId.dispose();
     _openAgentRequest.dispose();
     _heroController.dispose();
     super.dispose();
   }
+
+  void _say(String text) =>
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(text)));
+
+  /// The desk refused a tab change for good. One line and nothing to click: the tab already shows
+  /// the desk's state again. Here, not on a page, so it shows over whichever page is up.
+  void _sayDeskWriteRefused() => _say('A tab change did not sync.');
 
   // ── Where the app lands ───────────────────────────────────────────────────────────────────────
   //
@@ -106,8 +118,9 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
   /// No waiting and no timeout here, which is what this used to be full of. The machine is still
   /// connecting at this point and [AgentHome] is already watching for exactly that — it holds
   /// whatever is on screen while the machine dials, then opens the first agent it reports.
-  void _followLinkedMachine(String machineId) =>
-      _linkedMachineId.value = machineId;
+  void _followLinkedMachine(String machineId) {
+    _linkedMachineId.value = machineId;
+  }
 
   /// An agent somebody picked — from search, the new-agent form, the attention list — for
   /// [AgentHome] to put on screen. A notifier for the reason [_linkedMachineId] is one.
@@ -128,46 +141,32 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
     setState(() => _canPop = false);
   }
 
-  /// A tapped "agent finished" notice: that agent, as the home screen — the
-  /// dial's drawer row opening its agent.
-  void _openNoticedAgent() {
-    final opened = widget.notifier.agentNotices.system.opened;
-    final agent = opened.value;
-    if (agent == null) return;
-    opened.value = null;
-    _openAgentAtHome(agent.machineId, agent.agentId);
-  }
-
-  /// A tapped "new device" notice: that device's page. One this phone has just been told of opens as
-  /// new (so does one the log still holds as pending); one already seen but still on the account opens
-  /// plain; one that is gone opens the list, which says so by not showing it.
-  void _openNoticedDevice() {
-    final opened = widget.notifier.agentNotices.system.openedDevice;
-    final pub = opened.value;
-    if (pub == null) return;
-    opened.value = null;
-    unawaited(_showDevice(pub));
-  }
-
-  Future<void> _showDevice(String key) async {
-    final navigator = _navigator.currentState;
-    if (navigator == null) return;
-    // A removal by a new device is keyed `removedBy:<signer>:<removed pub>`: it opens the signer.
-    var pub = key;
-    if (key.startsWith('removedBy:')) {
-      final rest = key.substring('removedBy:'.length);
-      final cut = rest.indexOf(':');
-      pub = cut < 0 ? rest : rest.substring(0, cut);
-    }
-    // From the log's own listing, never a row made up from the notice: it carries the real
-    // `suspended` and `pending` flags (a tap that launched the app comes before the banner list is
-    // rebuilt from the log, and is still news while the log holds it pending).
-    await openDeviceFromLog(navigator, widget.notifier, pub);
+  /// The computer whose sign-in QR (`harness login --qr`) the welcome screen read before this phone
+  /// was signed in ([AppNotifier.pendingComputerSignIn]): the approval it asked for, now that it can
+  /// be given. Spent here whatever the answer — a code is one computer's sign-in, once.
+  ///
+  /// From this shell's context and not a page's: the home page under it is still settling (the
+  /// machines loading, "Waiting for your computer…" swapping with "Looking for your computers…") and
+  /// a page swapped out mid-answer would drop it. The dialog stands on the root navigator either way.
+  void _approveHeldComputerSignIn() {
+    final code = widget.notifier.pendingComputerSignIn;
+    if (!mounted || code == null) return;
+    widget.notifier.pendingComputerSignIn = null;
+    unawaited(
+      approveComputerSignIn(
+        context,
+        widget.notifier,
+        SignInCode(code),
+        scanAgain: 'Show it again on the computer, then scan it from Settings ▸ Sign in a computer.',
+      ),
+    );
   }
 
   /// Back in the foreground: a p2p retry waiting out its delay fires now, and so does every machine
-  /// socket the phone lost while it was away. Going to the background needs nothing — the OS
-  /// suspends the socket, and the redial tears the old wire down and negotiates a fresh one.
+  /// socket the phone lost while it was away. Going to the background stops the p2p trials and
+  /// retries (`phoneTerminalP2p.pause`) — Android keeps the app running there — and leaves the
+  /// sockets to the OS, which suspends them; the redial tears the old wire down and negotiates a
+  /// fresh one.
   ///
   /// ⚠️ The two used to be one line, and the missing half showed. P2P was kicked here from the
   /// start; the WebSocket underneath it was not, so a phone coming back sat through a backoff that
@@ -175,11 +174,19 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
   /// who was looking straight at it, with a network that would have answered at once.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive) {
+      // The app switcher coming up is `inactive`, and a swipe there can end the app without it
+      // ever reaching `paused` — so the machine cache is written here as well. See
+      // [AppNotifier.handleAppInactive].
+      widget.notifier.handleAppInactive();
+      return;
+    }
     if (state == AppLifecycleState.paused) {
       // The other half of the resume below: work that only makes sense in
       // front of somebody stops here. The sockets are not touched — the OS
       // suspends them, and the redial on the way back is what recovers them.
       widget.notifier.handleAppPaused();
+      phoneTerminalP2p.pause();
       return;
     }
     if (state != AppLifecycleState.resumed) return;
@@ -194,7 +201,7 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
   /// below, or `canPop` would answer with whatever was true when the shell last happened to build.
   bool _canPop = false;
 
-  /// Android's back button: the stack's own pages first, then the system.
+  /// Android's back button: the stack's own pages first, then the question before leaving the app.
   ///
   /// The notification is used only as a SIGNAL that the stack moved, and the answer is then read
   /// from the navigator itself.
@@ -219,21 +226,85 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
 
   void _handleBack(bool didPop, Object? result) {
     if (didPop) return;
-    _navigator.currentState?.maybePop().then((_) {
-      if (mounted) _syncCanPop();
-    });
+    unawaited(_back());
   }
 
+  /// The stack's own pages first; what is left is leaving the app, which Android asks about.
+  ///
+  /// ⚠️ **The stack is ASKED, rather than judged by its `canPop`.** `maybePop` answers false only
+  /// when the root has nothing to close. `canPop` is false at the root even while something there
+  /// holds the press itself — Find over the terminal, whose own [PopScope] steps out of it — and
+  /// back used to leave the app from under an open Find because of it.
+  ///
+  /// ⚠️ **Only the app's own root asks.** The sample runs this same shell on a route pushed over the
+  /// welcome screen, and back at ITS root has always left the sample for that screen — so a shell
+  /// with a route under it pops that route instead. `pop`, not `maybePop`: this shell's own
+  /// [PopScope] is what refuses the pop, and asking the route again would land straight back here.
+  Future<void> _back() async {
+    final handled = await _navigator.currentState?.maybePop() ?? false;
+    if (!mounted) return;
+    _syncCanPop();
+    if (handled) return;
+    if (!confirmsExitOnBack) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isFirst) {
+      // Only while it is still on top: a sheet pushed meanwhile is what the next press closes.
+      if (route.isCurrent) Navigator.of(context).pop();
+      return;
+    }
+    await confirmExitApp(context);
+  }
+
+  /// The pages on the stack that count on being rebuilt from here — see [_LeansOnShell].
+  late final _leaning = _LeansOnShell();
+
+  /// The page stack, made once and handed through every rebuild of the shell untouched, so that
+  /// nothing on the stack is rebuilt from here unless a page there needs it ([build]).
+  ///
+  /// ⚠️ **Not made afresh in [build], and it used to be.** The shell rebuilds itself whenever a
+  /// push or pop changes whether it can go back ([_syncCanPop]) — that is, on every push, during
+  /// the push's own animation. A fresh stack each time told every route on it that the world had
+  /// changed, so opening a page built the home screen again under the page sliding in.
+  late final Widget _stack = _pages();
+
+  /// The page stack. A fresh widget each call — what makes the [Navigator] tell every route on it
+  /// that the world may have changed (`Route.changedExternalState`), and so rebuild every page.
+  Widget _pages() => HeroControllerScope(
+    controller: _heroController,
+    child: Navigator(
+      key: _navigator,
+      // ⚠️ The controller goes in the SCOPE ONLY, never also in `observers`.
+      // `NavigatorState._updateEffectiveObservers` appends the scope's controller
+      // to `widget.observers` itself, so listing it here registers it twice and
+      // trips "A HeroController can not be shared by multiple Navigators" — which
+      // reads like a sharing bug and is really a double-subscription by one
+      // navigator.
+      observers: [_leaning],
+      // ⚠️ **The same kind of route as every page pushed over it ([phoneRoute]).** The root was
+      // a `MaterialPageRoute` under Cupertino pages, and the two hand their transition to each
+      // other: each push and pop changed the shape of the tree around the root's page, so the
+      // home screen was taken out and put back — and built again — as a page slid in.
+      onGenerateRoute: (_) => CupertinoPageRoute<void>(
+        builder: (_) => AgentHome(
+          notifier: widget.notifier,
+          openMachineId: _linkedMachineId,
+          openAgent: _openAgentRequest,
+        ),
+      ),
+    ),
+  );
+
   @override
-  Widget build(BuildContext context) => PhoneShellScope(
-    onMachineLinked: _followLinkedMachine,
-    onOpenAgent: _openAgentAtHome,
-    child: ListenableBuilder(
-      listenable: widget.notifier,
-      builder: (context, _) => PopScope<Object?>(
+  Widget build(BuildContext context) {
+    return PhoneShellScope(
+      onMachineLinked: _followLinkedMachine,
+      onOpenAgent: _openAgentAtHome,
+      child: PopScope<Object?>(
         // False while the stack has somewhere to go back to, so the gesture reaches [_handleBack]
-        // instead of leaving the app. True at its root: the press then belongs to the system.
-        canPop: !_canPop,
+        // instead of leaving the app. True at its root: the press then belongs to the system —
+        // except on Android, where the root asks before the app is left ([confirmExitApp]), so
+        // every press is the shell's.
+        canPop: !confirmsExitOnBack && !_canPop,
         onPopInvokedWithResult: _handleBack,
         child: NotificationListener<NavigationNotification>(
           onNotification: _onNavigation,
@@ -243,44 +314,61 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
             //
             // `MaterialApp` installs one controller for the ROOT navigator only; a nested
             // `Navigator` inherits nothing, so its routes have no observer to drive a flight.
-            body: Column(
-              children: [
-                // A device this phone had never trusted joined the account (device key log).
-                NewDeviceBanner(
-                  notifier: widget.notifier,
-                  navigator: _navigator,
-                ),
-                Expanded(
-                  // While a band shows it has taken the status-bar inset, so the pages under it must
-                  // not take it again (a blank gap the height of the notch otherwise).
-                  child: MediaQuery.removePadding(
-                    context: context,
-                    removeTop: NewDeviceBanner.showing(widget.notifier),
-                    child: HeroControllerScope(
-                      controller: _heroController,
-                      child: Navigator(
-                        key: _navigator,
-                        // ⚠️ The controller goes in the SCOPE ONLY, never also in `observers`.
-                        // `NavigatorState._updateEffectiveObservers` appends the scope's controller to
-                        // `widget.observers` itself, so listing it here registers it twice and trips
-                        // "A HeroController can not be shared by multiple Navigators" — which reads
-                        // like a sharing bug and is really a double-subscription by one navigator.
-                        onGenerateRoute: (_) => MaterialPageRoute<void>(
-                          builder: (_) => AgentHome(
-                            notifier: widget.notifier,
-                            openMachineId: _linkedMachineId,
-                            openAgent: _openAgentRequest,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+            //
+            // ⚠️ **The page stack is not rebuilt by the notifier while the home screen is all there
+            // is.** This used to wrap the whole shell, so every tick of the notifier (an agent
+            // synced on any machine, a turn starting) handed the [Navigator] a new widget, which
+            // rebuilds EVERY route on it: the home screen down to the terminal being typed into, several times a second in a
+            // burst. The home screen listens to the notifier for itself ([AgentHome]), so at the
+            // root the stack is handed through untouched. A page PUSHED over it may not listen —
+            // it may read the notifier in `build` and count on being rebuilt — so while one is up
+            // the stack is rebuilt on every tick exactly as before.
+            body: ListenableBuilder(
+              listenable: widget.notifier,
+              child: _stack,
+              builder: (_, pages) => _leaning.any ? _pages() : pages!,
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
+}
+
+/// The pages pushed over the stack's root, which may read the app in `build` without listening to
+/// it, and so count on the shell rebuilding the stack on every tick. The root listens for itself.
+///
+/// Told by the [Navigator] of every route that comes and goes. Read by the shell on each tick; it
+/// rebuilds nothing by itself.
+class _LeansOnShell extends NavigatorObserver {
+  final _pushed = <Route<Object?>>{};
+
+  /// A page that needs the stack rebuilt from above is on it.
+  bool get any => _pushed.isNotEmpty;
+
+  void _add(Route<Object?>? route) {
+    if (route == null || route.isFirst) return;
+    _pushed.add(route);
+  }
+
+  @override
+  void didPush(Route<Object?> route, Route<Object?>? previousRoute) {
+    _add(route);
+  }
+
+  @override
+  void didPop(Route<Object?> route, Route<Object?>? previousRoute) {
+    _pushed.remove(route);
+  }
+
+  @override
+  void didRemove(Route<Object?> route, Route<Object?>? previousRoute) {
+    _pushed.remove(route);
+  }
+
+  @override
+  void didReplace({Route<Object?>? newRoute, Route<Object?>? oldRoute}) {
+    _pushed.remove(oldRoute);
+    _add(newRoute);
+  }
 }

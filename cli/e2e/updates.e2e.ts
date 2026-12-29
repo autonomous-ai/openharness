@@ -19,8 +19,9 @@ const engines: Engine[] = ['claude', 'codex']
 
 /** A release of the fake engine, as e2e/harness/fakeEngine.mjs reads it from its config. */
 interface Release { version?: string; without?: string[]; startDelayMs?: number; updateAvailable?: string }
-const OLD: Record<Engine, string> = { claude: '2.1.270', codex: '0.159.0' }
-const NEW: Record<Engine, string> = { claude: '2.1.271', codex: '0.160.0' }
+/** OLD is what the fake engines report unless told otherwise (fakeEngine.mjs); NEW is the next release. */
+const OLD: Record<Engine, string> = { claude: '2.1.270', codex: '0.160.0' }
+const NEW: Record<Engine, string> = { claude: '2.1.271', codex: '0.161.0' }
 const versionLine = (engine: Engine, version: string) => engine === 'claude' ? `${version} (Claude Code)` : `codex-cli ${version}`
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
@@ -202,7 +203,7 @@ describe('engines updated in place', () => {
     expect((await row(client, agent.id))?.sessionId).toBe(renewed.sessionId)
 
     // A release that has resume again opens the kept conversation where it was.
-    install(d, 'codex', { version: '0.161.0' })
+    install(d, 'codex', { version: '0.162.0' })
     const reopened = await client.request('agent_resume', { agentId: kept.id }, 90_000)
     expect(reopened.error, JSON.stringify(reopened)).toBeUndefined()
     await bound(client, kept.id, agent.sessionId)
@@ -238,7 +239,7 @@ describe('engines updated in place', () => {
     client.close()
   })
 
-  it.each(engines)('%s: uninstalled while an agent runs: it goes on; a new agent and a restart fail at once with the reason; reinstalled, both work with no daemon restart', async (engine) => {
+  it.each(engines)('%s: uninstalled while an agent runs: it goes on; a new request waits while restart preserves the running agent; reinstalled, both work with no daemon restart', async (engine) => {
     const d = await fresh()
     const client = await LocalClient.connect(d)
     const agent = await create(d, client, engine, `uninstalled-${engine}`)
@@ -252,26 +253,30 @@ describe('engines updated in place', () => {
     const cwd = join(d.projectsDir, `missing-${engine}`)
     mkdirSync(cwd, { recursive: true })
     let startedAt = Date.now()
-    const created = await client.request('agent_create', { engine, cwd, bypassPermission: true }, 90_000)
-    const failed = await until('the launch to fail with its reason', async () => {
-      const now = created.agent?.id ? await row(client, created.agent.id) : undefined
-      return now?.launch?.state === 'failed' ? now : null
-    }, 30_000, 250)
+    const payload = { creationId: `uninstalled-${engine}-request`, engine, cwd, bypassPermission: true }
+    const created = await client.request('agent_create', payload, 90_000)
     expect(Date.now() - startedAt).toBeLessThan(10_000)
-    expect(failed.launch.error).toBe('ENGINE_NOT_INSTALLED')
-    expect(failed.launch.detail).toContain(`${engine} is not installed`)
+    expect(created).toMatchObject({ state: 'pending', held: { service: 'native' } })
+    expect(created.held.detail).toContain('executable')
+    expect((await rows(client)).map(row => row.id)).toEqual([agent.id])
 
-    // A restart cannot bring the agent back on an engine that is not there, so it is refused before the
-    // running agent is touched, with the reason, the way the agent's folder is checked first.
+    // Restart holds before touching the live process. Repairing the executable
+    // then retrying must keep this agent's original conversation.
     startedAt = Date.now()
     const restarted = await client.request('agent_restart', { agentId: agent.id }, 90_000)
     expect(Date.now() - startedAt).toBeLessThan(10_000)
-    expect(restarted.error, JSON.stringify(restarted)).toBe('ENGINE_NOT_INSTALLED')
-    expect(String(restarted.detail)).toContain(`${engine} is not installed`)
+    expect(restarted.error, JSON.stringify(restarted)).toBe('NATIVE_LAUNCH_HELD')
+    expect(String(restarted.detail)).toContain('executable')
+    expect(await row(client, agent.id)).toMatchObject({ status: 'active', sessionId: agent.sessionId })
     await turn(client, agent.id, 'after the refused restart')
 
     install(d, engine, { version: NEW[engine] })
-    const next = await create(d, client, engine, `reinstalled-${engine}`)
+    const recovered = await until('the original request after reinstall', async () => {
+      const reply = await client.request('agent_create_status', { creationId: payload.creationId })
+      return reply.state === 'created' ? reply : null
+    }, 60_000, 250)
+    const next = await bound(client, recovered.agent.id)
+    expect(await client.request('agent_create', payload)).toMatchObject({ state: 'created', agent: { id: next.id } })
     expect(await runningVersion(client, next.id)).toBe(versionLine(engine, NEW[engine]))
     // The first agent restarts onto the engine installed again, in its own conversation.
     const back = await client.request('agent_restart', { agentId: agent.id }, 90_000)
@@ -314,29 +319,36 @@ describe('engines updated in place', () => {
     client.close()
   })
 
-  it('codex: a message sent while Codex asks whether to update does not update it: refused with the reason, it goes through once the question is answered', async () => {
+  it('codex: a message sent while Codex asks whether to update does not update it: refused with the reason, it goes through once the question is skipped', async () => {
     // Codex asks at startup when a newer release is out, before its conversation starts; the prompt drops
-    // a paste and takes the Enter behind it as `Update now`, the highlighted row.
+    // a paste and takes the Enter behind it as `Update now`, the highlighted row. Harness skips it at once (#6109), so
+    // its accounts service is held while the message is sent: drawn 3 s after it starts, past the service's looks.
     const d = await fresh()
     const client = await LocalClient.connect(d)
-    install(d, 'codex', { version: OLD.codex, updateAvailable: NEW.codex })
+    install(d, 'codex', { version: OLD.codex, updateAvailable: NEW.codex, startDelayMs: 3_000 })
     const cwd = join(d.projectsDir, 'update-prompt')
     mkdirSync(cwd, { recursive: true })
     const created = await client.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
     expect(created.error, JSON.stringify(created)).toBeUndefined()
     const id: string = created.agent.id
-    const pane = String((await until('the engine process', async () => {
-      const now = await row(client, id)
-      return now?.tmuxPane && now.launch?.state === 'ready' ? now : null
-    }, 30_000, 100)).tmuxPane)
-    await until('the update prompt to be drawn', async () => (await d.capture(pane)).includes('Update available') || null, 30_000, 250)
-    const from = client.frames.length
-    const refused = client.next((frame) => frame.type === 'error' && frame.agentId === id, 15_000, 'the refusal')
-    client.send('message', { agentId: id, content: 'what changed?' })
-    expect(String((await refused).payload?.message)).toBe('Codex is asking whether to update. Answer it in its terminal, then send the message again.')
-    expect(await d.capture(pane)).not.toContain('Update ran successfully')
-    // Skipped in its terminal, Codex starts, and the same message goes through.
-    await d.tmux.run('send-keys', '-t', pane, 'Escape')
+    const [edge] = d.servicePids('edge')
+    process.kill(edge, 'SIGSTOP')
+    let from = client.frames.length
+    try {
+      const pane = String((await until('the engine process', async () => {
+        const now = await row(client, id)
+        return now?.tmuxPane && now.launch?.state === 'ready' ? now : null
+      }, 30_000, 100)).tmuxPane)
+      await until('the update prompt to be drawn', async () => (await d.capture(pane)).includes('Update available') || null, 30_000, 250)
+      from = client.frames.length
+      const refused = client.next((frame) => frame.type === 'error' && frame.agentId === id, 15_000, 'the refusal')
+      client.send('message', { agentId: id, content: 'what changed?' })
+      expect(String((await refused).payload?.message)).toBe('Codex is asking whether to update. Answer it in its terminal, then send the message again.')
+      expect(await d.capture(pane)).not.toContain('Update ran successfully')
+    } finally {
+      // The service back, as its master starts it again, Harness skips it: Codex starts, and the same message goes through.
+      process.kill(edge, 'SIGKILL')
+    }
     await bound(client, id)
     await turn(client, id, 'what changed?')
     expect(errorsFor(client, id, from)).toHaveLength(1)

@@ -9,7 +9,7 @@ import { DSH_ID_RE, dshSupportedEngines, dshTier, viewerUse } from './manifest.j
 import { registrySourceUrl, type DshRegistryEntry } from './registry.js'
 import { currentDshRegistry } from './catalog.js'
 import { dshUpdateInfo } from './updates.js'
-import { isHiddenBuiltin } from './builtins.js'
+import { isHiddenBuiltin } from './builtinIds.js'
 
 /**
  * `dsh_list`: the harnesses installed on this machine, then what the registry offers that is not.
@@ -57,6 +57,7 @@ export function dshListRows(
       tier: dshTier(entry.manifest),
       ...facts(entry.id),
       ...dshUpdateInfo(entry, byId.get(entry.id)),
+      ...(entry.setup === 'needs-setup' ? { needsSetup: true } : {}),
     })
   }
   for (const entry of registry) {

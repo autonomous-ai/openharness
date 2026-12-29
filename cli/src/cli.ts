@@ -1,16 +1,9 @@
 #!/usr/bin/env node
+import './lib/connectWait.js'
+import './config/startHome.js'
 import './config/loadEnv.js'
-import { ensureBundledCoreHarnesses } from './dsh/builtins.js'
-import { runDevicesCommand } from './devices/client.js'
-import { createDeviceStore, deviceStoreAgents } from './lib/autonomous-device/storeRuntime.js'
-import { HarnessShareOwner } from './sharing/owner.js'
-import { HarnessGrantStore } from './sharing/grants.js'
-import { HarnessCollaborationStore } from './sharing/collaboration.js'
-import { HarnessShareRelay, type SharedMachineReference } from './sharing/relay.js'
-import { SharedViewerPool } from './sharing/viewer.js'
+import { runDevicesCommand, runDialWatch, type DevicesClientDeps } from './devices/client.js'
 import { fingerprint as e2eeCoreFingerprint, b64d as e2eeCoreDecode } from './lib/e2ee/core.js'
-import { AutonomousDeviceDirect } from './lib/autonomous-device/direct.js'
-import { runningDevicePart, startDevicePart } from './lib/autonomous-device/parts.js'
 /**
  * machine-adapter CLI (the `harness` command) — connect this computer to a "remote" agent.
  *
@@ -26,327 +19,175 @@ import { runningDevicePart, startDevicePart } from './lib/autonomous-device/part
  * and the backend socket (events up / chat + RPCs down).
  */
 
-import { readFileSync, readdirSync, writeFileSync, mkdirSync, openSync, existsSync, rmSync, statSync, renameSync } from 'fs'
-import { join, resolve } from 'path'
+import { readFileSync, readdirSync, writeSync, mkdirSync, openSync, existsSync, statSync } from 'fs'
+import { dirname, join, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { spawn } from 'child_process'
-import { createServer, type Server } from 'http'
+import { createServer } from 'http'
 import { createInterface, emitKeypressEvents } from 'readline'
-import { homedir, hostname } from 'os'
+import { hostname, release } from 'os'
 import { env } from './config/env.js'
 import { VERSION } from './version.js'
-import { sqlitePreflightMessage } from './lib/sqliteAvailability.js'
-import { warmLoginShellEnvironment } from './lib/loginShellEnv.js'
+import { runCoreInForeground } from './core/main.js'
+import { startCoreProcess } from './coreProcess.js'
+import { backendHttpBase } from './lib/backendHttpBase.js'
+import { GRID_MINT_TIMEOUT_MS, requestJson, postJson, controlPlaneAuth } from './lib/controlPlane.js'
+import { LEGACY_LOG_FILE, MACHINE_NAME_FILE, tildify, computerId, thisDeviceLabel, DAEMON_LOG_FILE, HARNESSD_STATUS_FILE, daemonPort, failForegroundStart, isAlive, readPid } from './lib/daemonState.js'
+import { onError, onErrorExit } from './lib/commandFailure.js'
+import { endHere } from './lib/processEnd.js'
+import { BACKEND_LINES } from './lib/backendLine.js'
+import { knownCode, lineOf, shownLine } from './lib/knownLine.js'
+import { LocalPathRefused, refusedPath } from './config/localPath.js'
+import { ComputerIdUnreadable } from './lib/computerIdentity.js'
+import { START_READ_MS, daemonCame, notWorkingLines, startExitCode } from './lib/startReport.js'
+import { daemonUnreachableText, sandboxed, startRefusalText } from './lib/unreachable.js'
+import { BIND_WAIT_MS, connectFailure, daemonSpawnOptions, defaultLaunchDeps, waitForBind } from './lib/daemonLaunch.js'
 import { ensureUtf8Locale } from './lib/childLocale.js'
-import { DialLog } from './cable/dialLog.js'
-import { buildLogBundle, bundleFileName, redactSecretsInText } from './lib/logBundle.js'
-import { CableSession } from './cable/cableSession.js'
-import { CableFleet, testDialDiscovery } from './cable/cableFleet.js'
-import { DialVerdicts } from './cable/dialPortVerdicts.js'
-import { DaemonCableHost, cableEventFor, cableQuestionFor, cableQuestionCloseFor } from './cable/cableHost.js'
-import { terminalActivity } from './cable/terminalActivity.js'
+import { collectBundleFacts, runCommand } from './lib/logBundleFacts.js'
+import { logsExportCommand } from './lib/logsExportCommand.js'
 
-import { MachineListCache, machineListCachePath, withStaleMarker } from './device/machineList.js'
-import { registry, projectDisplayName, validTranscriptPath, type RegisteredSession } from './lib/registry.js'
-import { engineSessionTitle } from './lib/sessionTitle.js'
-import { machineNames } from './lib/machineNames.js'
-import { installCodexHooks } from './lib/hooks.js'
-import { DAEMON_LOG_FILE, HARNESSD_REEXEC_FILE, HARNESSD_STATUS_FILE, PID_FILE, daemonPort, isAlive, isDaemonRunning, readPid } from './lib/daemonState.js'
-import { clearSafeModeMarker, readSafeModeMarker, runBootHandoff, safeModeDisposition, safeModeStatusBody, SafeModeRequest, writeSafeModeMarker } from './lib/daemonSafeMode.js'
-import { awakeTimeout } from './lib/sleepAware.js'
-import {
-  BIND_WAIT_MS, connectFailure, defaultLaunchDeps, removePidFileIf, waitForBind, waitForReady,
-} from './lib/daemonLaunch.js'
-import { SpawnLockBusyError, describeSpawnLockBusyPlainly, describeSpawnLockFailure, describeSpawnLockOwner, describeSpawnLockWaitPlainly, withSpawnLock } from './lib/daemonSpawnLock.js'
-import { stopDaemonProcess } from './lib/daemonStop.js'
-import { installedPlatform, serviceDefinition, startUnderPlatform } from './lib/platformDaemon.js'
+import { machineListCachePath } from './device/machineList.js'
+import { registry } from './lib/registry.js'
+import { readSafeModeMarker } from './lib/daemonSafeMode.js'
+import { SpawnLockBusyError, describeSpawnLockBusyPlainly, describeSpawnLockFailure, describeSpawnLockOwner, describeSpawnLockWaitPlainly, readSpawnLockOwner, withSpawnLock } from './lib/daemonSpawnLock.js'
+import { didNotStopSentence, leftRunning, stopDaemonOrExit, stopDaemonProcess } from './lib/daemonStop.js'
+import { isDaemonRunning, settlePidFile } from './lib/pidFileSettle.js'
+import { AT_LOGON_FLAG, clearTaskStopped, installedPlatform, launchMaster, osDaemonUnit, platformDaemonDeps, serviceDefinition, startThroughTask, startUnderPlatform, taskStoppedThisBoot, waitForMaster } from './lib/platformDaemon.js'
+import { processIfDownDeps, releaseAbandonedLock, runningDaemon, startIfDown } from './lib/startIfDown.js'
+import { isInstalledCopy } from './lib/installedCopy.js'
+import { askRuntimePort, readCgroup, takeRuntimeBack } from './lib/osUnitTakeover.js'
 import { serviceCommand, serviceCommandDeps } from './lib/serviceCommand.js'
-import { ensureTmuxOnPath } from './lib/tmuxOnPath.js'
+import { infoBlockFooter } from './lib/infoBlockFooter.js'
+import { readMoveRecord } from './homeMove/record.js'
+import { moveStatusLine } from './homeMove/statusLine.js'
 import { flashCommand } from './lib/flash.js'
-import { readOrMintComputerId } from './lib/computerIdentity.js'
-import { awaitLoginCallback, extractCallbackParams, LOGIN_TIMEOUT_MESSAGE } from './lib/loginCallback.js'
-import { AUTH_DIR, AuthSessionError, AuthSessionManager, clearAuthSession, ensureSignInEpoch, knownSsoClientId, newSignInEpoch, readAuthSession, signInOf, ssoClientIdFor, writeAuthSession, type AuthSession } from './lib/authSession.js'
+import { awaitLoginCallback, extractCallbackParams, LOGIN_LINES, LoginLine, ssoRefusal, type LoginCallbackParams } from './lib/loginCallback.js'
+import { ancestorsOnce, removeSignIn, SIGN_OUT_BUTTON_FLAG, signOutAsked, type Asker, type SignOutAsked } from './lib/signOut.js'
+import { AUTH_DIR, AuthSessionError, knownSsoClientId, recordMachineId, newSignInEpoch, readAuthSession, readSignedOut, ssoClientIdFor, updateAuthSession, writeSignIn, type AuthSession } from './lib/authSession.js'
+import { AuthSessionManager, harnessSessionRequest } from './lib/authRefresh.js'
+import { computerName } from './lib/computerName.js'
 import { handOffToGrid } from './lib/gridHandoff.js'
-import { qrSignIn } from './lib/qrSignIn.js'
+import { claimTicket, qrSignIn, type QrSignInTokens } from './lib/qrSignIn.js'
 import { pickSignInMethod, signInMethodFlag, signInProviderName, withSignInProvider, type SignInMethod, type SignInProvider } from './lib/signInMethodPicker.js'
 import { watchJsonDriver, type JsonDriver } from './lib/jsonDriver.js'
 import { terminalQr } from './lib/terminalQr.js'
 import { ensureHarnessGrid, type EnsureStatus } from './lib/gridEnsure.js'
 import { passThroughToGridLogout } from './lib/gridLogout.js'
 import { warnIfGridSignInRemains } from './lib/gridCredentials.js'
-import { observeMachineList } from './lib/gridModels.js'
-import { gridExec, managedGridPath } from './lib/gridExec.js'
-import { ENGINE_CLI_COMMANDS, ENGINES, PROCESS_ENGINES, enginePathOverride } from './lib/engineBin.js'
-import { isTerminalEngine } from './engines/types.js'
-import { engineInstallRecipe } from './lib/engineInstall.js'
-import { buildEngineLaunchArgv } from './lib/engineLaunch.js'
-import { workspaceMissing } from './lib/workspaceCheck.js'
-import { type GridLaunchMachine } from './lib/gridLaunch.js'
-import { HERMES_SYSTEM_MANAGED_DIR } from './lib/gridWebMcp.js'
-import { writeGridConfigDir } from './lib/gridConfigDir.js'
-import { tmuxSupportsSessionEnv } from './lib/tmuxVersion.js'
-import { clearDeleted, isRecentlyDeleted, markDeleted } from './lib/deletedSessions.js'
-import { claudeProcessSession, findLiveSession, findResumedTranscript } from './lib/sessionRepair.js'
-import { handoffProviderDeps } from './lib/handoffDiscovery.js'
-import { TmuxBackend } from './lib/tmuxBackend.js'
-import { DEFAULT_HOST_THEME, loadHostTheme, saveHostTheme, type HostTheme } from './lib/hostTheme.js'
-import { restoreAgents, tmuxSurvey } from './lib/restoreAgents.js'
-import { createRetainExitedSession } from './lib/retainExitedSession.js'
-import { createKeepAbandonedConversation } from './lib/keepAbandonedConversation.js'
-import { OpenTabProtection } from './lib/openTabProtection.js'
-import { sessionCheckpoints } from './lib/sessionCheckpoint.js'
-import { repairClaudeCwd } from './lib/cwdRepair.js'
-import { stoppedAgents } from './lib/stoppedAgents.js'
-import { prepareAgentHandoff } from './lib/agentHandoff.js'
-import { ExternalSessions, OpenSessions } from './lib/sessionSearch/external.js'
-import { externalProviders } from './lib/sessionSearch/externals/index.js'
+import { gridExec } from './lib/gridExec.js'
+import { ENGINE_CLI_COMMANDS, PROCESS_ENGINES } from './lib/engineBin.js'
 import { SESSION_SEARCH_FILE, searchCommand } from './lib/sessionSearch/command.js'
-import { type LaunchOverridesDeps } from './lib/launchOverrides.js'
-import { buildHarnessSessionLabel } from './lib/harnessSessionLabel.js'
-import { adoptLegacyHarnessSessions, listTmuxPanes } from './lib/tmuxAgentDiscovery.js'
-import { installedDsh } from './dsh/installed.js'
-import { prepareHarnessLaunch } from './dsh/runtime.js'
 import { dshCommand, dshUsage } from './dsh/command.js'
 import { ApiConnections } from './lib/apiConnections.js'
-import { rememberSavedApis } from './lib/apiModels.js'
 import { apiCommand, apiUsage } from './lib/apiCommand.js'
-import { prepareApiInstructions } from './lib/apiInstructions.js'
-import type { AgentDshContext } from './lib/agentFrame.js'
-import {
-  clearPaneRemainOnExit,
-  lookupPaneEngineProcess,
-  resolvePaneEngineProcess,
-  tmuxPaneInfo,
-  tmuxPaneState,
-} from './lib/tmux.js'
-import { ALL_TERMINAL_BACKENDS } from './config/terminalConfig.js'
-import { TerminalBackendCoordinator } from './lib/terminalBackendCoordinator.js'
-import { TerminalStreamManager } from './lib/terminalStreamManager.js'
-import { terminalRouteKey, terminalRuntimeLabel } from './lib/terminalRuntime.js'
-import { probeTerminalAgents } from './lib/terminalAgentDiscovery.js'
-import { RECONCILE_PASS_DEADLINE_MS, TerminalAgentReconciler } from './lib/terminalAgentReconciler.js'
+import { connectionsCommand, connectionsUsage } from './lib/connectors/command.js'
+// Static, not import(): --help prints DEVICE_USAGE, so the module loads at start anyway, and the core and services never load cli.ts.
+import { DEVICE_USAGE, runDeviceCommand } from './deviceClaude/command.js'
+import { EYE_USAGE, runEye } from './eye/command.js'
+import { writeStdoutLine } from './deviceClaude/inboxCommand.js'
+import { vscodeExtensionDeps } from './devices/vscodeExtension.js'
+import { carriedClaudePlugin, claudeRun, claudeRunIn } from './devices/claudePlugin.js'
+import { codexInstalled, codexRunIn } from './devices/codexPlugin.js'
+import { orcaHomesDeps, readOrcaHomes } from './devices/orcaHomes.js'
+import { orcaPluginRun } from './devices/orcaPlugin.js'
 import { remoteCommand } from './remoteCommand.js'
 import { tuiCommand } from './tui/index.js'
-import { newCommand } from './lib/newCommand.js'
+import { machineChoices, newCommand, type MachineRow, type NewMachine } from './lib/newCommand.js'
 import { gridSetupCommand } from './lib/gridSetupCommand.js'
 import { WebSocket as NewCommandSocket } from 'ws'
-import { Watcher } from './watcher/watcher.js'
-import { startHookServer } from './hookServer.js'
-import { connectToMaster } from './harnessd/coreLink.js'
-import { createTerminalControl } from './core/terminals/control.js'
-import { createTerminalRequests } from './core/terminals/requests.js'
-import { createAgentEvents } from './core/agents/events.js'
-import { createSessionNormalizers } from './core/transcripts/normalizers.js'
-import { createInput } from './core/input.js'
-import { createQuestions } from './core/questions.js'
-import { createTurnActivity } from './core/turns/activity.js'
-import { createLastTurnReader } from './core/transcripts/lastTurn.js'
-import { createRecaps } from './core/turns/recaps.js'
-import { createUpdateHandoff, type HandoffChild } from './core/updateHandoff.js'
-import { createHeartbeats } from './core/turns/heartbeats.js'
-import { createEventFunnel, outsideConsumers } from './core/turns/funnel.js'
-import { createAgyBackstop } from './core/turns/agyBackstop.js'
-import { createIngest } from './core/transcripts/ingest.js'
-import { createTurnHooks } from './core/turns/turnHooks.js'
-import { createAttach } from './core/transcripts/attach.js'
-import { createHistory } from './core/transcripts/history.js'
-import { createRelaunchMarks, transcriptSize } from './core/transcripts/relaunch.js'
-import { createForgetSession } from './core/agents/forget.js'
-import { createBinding } from './core/agents/bind.js'
-import { createDiscoveryHandlers } from './core/agents/discovery.js'
-import { createLaunchHelpers } from './core/agents/launch.js'
-import { createCancel, createCancelRequest } from './core/turns/cancel.js'
-import { createPaneWatcher } from './core/agents/newPane.js'
-import { createAdoption } from './core/agents/adopt.js'
-import { createAgentCreator } from './core/agents/create.js'
-import { createAgentForker } from './core/agents/fork.js'
-import { createPaneSwap } from './core/agents/swap.js'
-import { createAgentRetargeter } from './core/agents/retarget.js'
-import { createAgentRestarter } from './core/agents/restart.js'
-import { createAgentLifecycle, createPurgeRequest, createStopRequest } from './core/agents/lifecycle.js'
-import { createAgentClosing, createCloseRequests } from './core/agents/close.js'
-import { createHandoffRequest } from './core/agents/handoff.js'
-import { createLaunchRequests } from './core/agents/launches.js'
-import { createAgentList } from './core/agents/list.js'
-import { createAgentUpdate } from './core/agents/update.js'
-import { createEngineHooks, installEngineHooks } from './core/engines/hooks.js'
-import { createCursorTaskHooks } from './core/engines/cursorTasks.js'
-import { databaseHistory } from './core/transcripts/databaseHistory.js'
-import { createCoreApi, emptyPorts, FLEET_FALLBACKS, MODELS_FALLBACKS, SEARCH_FALLBACKS, TEAMS_FALLBACKS, VIEWERS_FALLBACKS, WORKSPACES_FALLBACKS, type TeamsPort } from './core/api.js'
-import { createServiceHost, testFaults } from './core/serviceHost.js'
-import { startStalls } from './core/stall.js'
-import { createServiceLinks } from './core/serviceLinks.js'
-import { createViewersLink } from './core/viewersLink.js'
-import { createWorkspacesLink } from './core/workspacesLink.js'
-import { KNOWN_SERVICES, servicesTheMasterRuns } from './harnessd/services.js'
-import { createTeamsLink } from './core/teamsLink.js'
-import { SEARCH_REQUESTS, startSearch } from './services/search.js'
-import { STORE_REQUESTS, startStore } from './services/store.js'
-import { startViewers } from './services/viewers.js'
-import { MODELS_REQUESTS, startModels } from './services/models.js'
-import { startWorkspaces } from './services/workspaces.js'
-import { startFleet } from './services/fleet.js'
 import { describeMasterStatus, readStatusFile } from './harnessd/master.js'
-import { probeThisMaster, startMaster } from './masterProcess.js'
+import { namedNode } from './harnessd/processName.js'
+import { probeThisMaster, startMaster, startMasterInForeground } from './masterProcess.js'
 import { startServiceProcess } from './serviceProcess.js'
-import { CORE_EXIT_STOP, CORE_EXIT_UPDATE } from './harnessd/protocol.js'
-import { isLocalSocketName, localSocketPath, refuseServedDataFolder, type LocalSocketServer } from './lib/localSocket.js'
-import { legacyDaemonStatus, localDaemonStatus, saveDaemonPort } from './lib/daemonEndpoint.js'
-import { commandBarService } from './lib/commandBar.js'
-import { BackendSocket, isLocalClientId } from './backendSocket.js'
-import { AutonomousDeviceService } from './lib/autonomous-device/service.js'
-import { autonomousDeviceLocalRequest } from './lib/autonomous-device/localApi.js'
+import { askDataFolderServer, isLocalSocketName, localSocketPath, refuseServedDataFolder, shortSocketFolder, servedFolderDeps } from './lib/localSocket.js'
+import { nodeRow, readNodeStatus, type NodeStatus } from './lib/nodeStatus.js'
+import { legacyDaemonStatus, localDaemonCall, localDaemonStatus } from './lib/daemonEndpoint.js'
+import { openInBrowser } from './lib/openInBrowser.js'
+import { commandProcessTable } from './lib/windows/commandProcessTable.js'
+import { PipeUnproven } from './lib/windows/pipeClient.js'
+import { ptyManifestUrl, ptyPlatformKey, type PtyEntry } from './lib/windows/ptyPayload.js'
+import { newerPtyForUpdate } from './lib/windows/ptyUpdateCommand.js'
+import { runUpdateSteps } from './lib/updateCommand.js'
+import { PTY_PROTOCOL } from './lib/ptyHost/protocol.js'
 import { runAutonomousDeviceCommand } from './lib/autonomous-device/command.js'
-import { attachLocalWsServer, LOCAL_WS_PATH, LOCAL_WS_PROTOCOL_VERSION } from './localWsServer.js'
-import { createWindowRouter } from './cable/windowRoute.js'
-import { WindowSelection } from './cable/windowSelection.js'
-import { WindowVisit } from './cable/windowVisit.js'
-import { WindowForm } from './cable/windowForm.js'
-import { RemoteRelayPool } from './lib/remoteRelay.js'
-import { TERMINAL_BINARY_VERSION } from './lib/terminalBinary.js'
-import { TeamError } from './teams/model.js'
-import { setVoiceRouterDeviceConnected, setVoiceRouterSessions, shutdownVoiceRouter } from './lib/voiceRouter.js'
-import { E2eeStore, identitySpent, peekIdentityPub } from './lib/e2ee/store.js'
-import { confirmsRemoval, deviceRegistration, deviceStatusValue, formatDeviceDetail, formatDeviceHistory, formatDeviceList, logOrder, removeConfirmation } from './lib/e2ee/deviceDisplay.js'
-import { isLoopbackRequest, loopbackHosts } from './lib/loopbackRequest.js'
+import { E2eeStore, identitySpent, linkedByPerson, peekIdentityPub, REMOTE_PASSWORD_NOT_DELETED } from './lib/e2ee/store.js'
+import { deleteHeld, errnoOf, SecretNotDeleted } from './lib/deleteSecretFile.js'
+import type { DevLogToldBy } from './lib/e2ee/deviceHistory.js'
+import { confirmsRemoval, deviceRegistration, deviceStatusValue, formatDeviceDetail, formatDeviceHistory, formatDeviceList, logOrder, removeConfirmation, waitsForLink } from './lib/e2ee/deviceDisplay.js'
 import { b64e } from './lib/e2ee/core.js'
 import { MachinePeerStore } from './lib/e2ee/machinePeers.js'
 import { connectWithPassword, type PwConnectProgress } from './lib/e2ee/relayClient.js'
 import type { LinkedPeer } from './lib/e2ee/manager.js'
-import { GroupSyncer, relayRequester, SELF_STAMP } from './lib/e2ee/groupSyncer.js'
-import { DeviceLogSyncer, type DeviceLogFetched } from './lib/e2ee/deviceLogSyncer.js'
 import { DeviceLogStore } from './lib/e2ee/deviceLogStore.js'
-import { TrustGroupStore, type GroupMember } from './lib/e2ee/trustGroup.js'
-import {
-  startSelfUpdater, restore as restoreUpdate, confirm as confirmUpdate,
-  fetchManifest, downloadVerified, canary, stage, semverGt, isLocalDevBuild, DOWNLOAD_LIMITS,
-  type Poller, type UpdateEntry,
-} from './lib/selfUpdate.js'
+import { DEVLOG_LINES, DEVLOG_REFUSALS, type DevLogLineKind } from './lib/e2ee/deviceLog.js'
+import { StateFileUnreadable } from './lib/secureState.js'
+import { unreadableTrustLines } from './lib/trustFiles.js'
+import { TrustGroupStore } from './lib/e2ee/trustGroup.js'
+import { fetchManifest, semverGt, isLocalDevBuild, type UpdateEntry } from './lib/selfUpdate.js'
 import { managedNodePath } from './lib/nodeRuntime.js'
 import { updateManagedTui } from './tui/manage.js'
-import { startTuiUpdater } from './tui/update.js'
-import { ensureHnLauncher, ensureLauncher, ensureManagedGrid, ensureManagedRuntime, startGridPinRecheck } from './lib/runtimeInstall.js'
-import { type ActivityFrame } from './lib/turnActivity.js'
-import { CursorTranscriptDiscovery } from './engines/cursor/discovery.js'
-import { cursorDataDir } from './engines/cursor/home.js'
-import { loadCursorPendingTasks } from './engines/cursor/pendingTasks.js'
-import { opencodeMajorVersion } from './engines/opencode/version.js'
-import { hermesDbForSession } from './lib/hermesHome.js'
-import { TranscriptPager } from './lib/transcriptPages.js'
-import { AgentCreationReceipts } from './lib/agentCreationReceipt.js'
-import { agentFrame, lastActivityAt, type AgentFrame } from './lib/agentFrame.js'
-import { forgetAgentProject } from './lib/agentProject.js'
-import { agentTokenUsage } from './lib/agentTokenUsage.js'
-import { DeviceResultJournal } from './lib/autonomous-device/resultJournal.js'
-import { adaptSlashCommand } from './lib/goalCommand.js'
-import { RuntimeProfileManager, type RuntimeModelOption } from './lib/runtimeProfile.js'
-import { RuntimeProfileController } from './lib/runtimeProfileController.js'
+import { ensureHnLauncher, ensureLauncher, ensureLauncherLine } from './lib/launchers.js'
+import { ensureManagedGrid, ensureManagedRuntime } from './lib/runtimeInstall.js'
 // Before ANY child is spawned: on Linux an absent locale makes tmux and ps mangle their output,
 // which silently costs the daemon every pane it would have discovered. See lib/childLocale.ts.
 ensureUtf8Locale()
-import {
-  installTimestampedConsole,
-  sid,
-  prepareLogFile,
-  trimLogFile,
-  LOG_CHECK_INTERVAL_MS,
-} from './lib/log.js'
+import { errorKind, prepareLogFile, ts } from './lib/log.js'
+import { narrowOwnEnvironment, startEnvLine } from './lib/startEnvironment.js'
+import { privacyCommand } from './lib/privacyCommand.js'
 
 
 // Daemon stdout/stderr. Capped at LOG_MAX_BYTES — see prepareLogFile/trimLogFile in lib/log.ts.
 const LOG_FILE = DAEMON_LOG_FILE
-// Pre-rename name. Adopted (renamed, keeping the inode) the first time a daemon opens the log, so a
-// machine that updates mid-run keeps its history instead of stranding it in a file nobody tails.
-// The log has had three names; this slot holds the OLDEST. The middle one (`machine.log`) is adopted
-// earlier and elsewhere — by the table in config/env.ts, which runs at module load, before any daemon
-// opens this file. Two mechanisms, one ancestor each, in the right order.
-const LEGACY_LOG_FILE = join(env.ADAPTER_DATA_DIR, 'adapter.log')
-// NOT under ADAPTER_DATA_DIR — see config/env.ts. `reset` wipes that dir, so an id kept there
-// regenerates and the next `harness login` mints a SECOND machine for a box that already has one.
-const COMPUTER_ID_FILE = env.ADAPTER_COMPUTER_ID_FILE
-// The machine's display name, mirrored from the backend (`machine_meta` on connect + web renames) by the
-// daemon so the separate `harness status` process can print it. Absent = unnamed machine.
-const MACHINE_NAME_FILE = join(env.ADAPTER_DATA_DIR, 'machine-name')
-/** Pairing labels that stand in for a name rather than being one (manager.ts `addPaired` callers). */
-const GENERIC_PAIR_LABELS: ReadonlySet<string> = new Set(['harness link', 'browser'])
-/** The name a new terminal tile greets with: the machine's display name the backend gave it, else the host's. */
-function terminalHintMachineName(): string {
-  try { return readFileSync(MACHINE_NAME_FILE, 'utf-8').trim() || hostname() } catch { return hostname() }
-}
-/** The name the dial's wheel and the fleet give this computer: its display name, else "This machine". */
-function dialMachineName(): string {
-  try { return readFileSync(MACHINE_NAME_FILE, 'utf8').trim() || 'This machine' } catch { return 'This machine' }
-}
-
-// The dial's session, held at module scope for the same reason `backendRef` is: shutdown() is defined
-// before the wiring that creates it, and the port has to be released on the way out.
-let cableRef: CableFleet | null = null
-/** The same object the session holds — module scope so the recap gates can ask which machine is selected
- *  without threading it through every constructor between here and there. */
-let cableHostRef: DaemonCableHost | null = null
-/**
- * The window's tiles, in tile order, as last reported.
- *
- * Kept HERE rather than only handed to the cable host, because the window can
- * report them before that host exists: the local websocket server is listening
- * long before the cable is wired up, and a daemon restart has the app
- * reconnecting into that window. The roster is only re-sent when it CHANGES, so
- * one early report used to leave the dial's ring flat and edgeless for as long
- * as the tiles held still — which looks exactly like the feature not being
- * installed, and cost most of a morning proving otherwise.
- */
-let appPaneAgents: string[] = []
-/**
- * The window's tabs, kept for the same reason: a window can connect while this daemon is still
- * booting (the app no longer waits for its first scan), and an `app_swarms` that lands before the
- * cable host exists was dropped — the dial then had no tab, drew "Choose a pane" and took no swipe
- * or voice until the window happened to send its tabs again (measured 2026-10-01: 80 s).
- */
-let appSwarmsLatest: Parameters<DaemonCableHost['setSwarms']>[0] = null
-
-// OpenCode's SQLite store — polled per session by OpencodeReader (no per-session transcript file).
-const OPENCODE_DB = join(env.OPENCODE_DATA_DIR, 'opencode.db')
-// Kilo's SQLite store — same shape, its own file and its own reader (see engines/kilo/).
-const KILO_DB = join(env.KILO_DATA_DIR, 'kilo.db')
-// Hermes keeps every surface's history in one SQLite store PER HOME — polled per session by
-// HermesReader, against the home that session lives in (`hermesDbForSession`; `hermes -p <name>` has
-// its own). Reading one fixed store is what left profile agents' activity empty (openharness#191).
-// Devin likewise keeps all history in one SQLite store (WAL) — polled per session by DevinReader.
-const DEVIN_DB = join(env.DEVIN_HOME, 'sessions.db')
-/** How many agents' histories are read at once — the first reconcile pass after a boot asks for every
- *  agent's, and each read is a tmux probe, a `ps`, and the whole transcript or store (see `attaches`). */
-const ATTACH_CONCURRENCY = 4
-
-// How long a control-plane call the daemon proxies for a local client (`/api/machines`, `/api/auth/me`)
-// may wait on the backend. Under the desktop app's own 30s receive timeout, so a slow backend is
-// reported by the daemon in words rather than by the app as a timeout.
-const PROXY_BACKEND_TIMEOUT_MS = 20_000
-
-/** Bounds the `POST /api/grid/name` a grid set-up makes (`ensureGrid`, `harness grid login`), so a
- *  stalled control-plane connection cannot hold it open. */
-const GRID_MINT_TIMEOUT_MS = 10_000
 
 
+/** `harness start --help`: the start options alone (`harness --help` lists them among the rest). */
+const START_HELP = `harness start — start the Harness daemon on this computer, using the saved sign-in
 
+Usage: harness start [options]
+
+  -f, --foreground       run the daemon in the FOREGROUND (for a supervisor; logs to stdout)
+  --repair               also re-verify the managed Node runtime and repoint the launcher at it
+  --if-down              start only if it is not running, \`harness stop\` has not stopped it and
+                         \`harness flash\` or \`harness uninstall\` is not at work (what Windows's
+                         scheduled task and the Harness Device app run; quiet otherwise)
+  --at-logon             with --if-down: the sign-in task's start, first forgets a \`harness stop\`
+  --restart              stop the daemon that is running for this data folder and start it over
+                         (without it, a running daemon is never replaced by a start that has no
+                         sign-in of its own)
+  --device-dump[=<file>] record every frame to/from the paired Autonomous device, decrypted
+  -h, --help             print this and exit; nothing is started
+
+The data folder is ~/.harness/cli/data under the HOME this runs with (or ADAPTER_DATA_DIR).`
+
+// Ends by itself, not by process.exit, which can hang for good (lib/processEnd.ts, #5784).
 function usage(exitCode = 0): never {
-  console.log(`harness v${VERSION} — connect this computer to your machine
+  // An agent is pointed to its own help first (agentClient/help.ts); one that asks gets it before the rest.
+  console.log(helpFor(process.env, `harness v${VERSION} — connect this computer to your machine
 
 Agents — after "harness start", run the vendor CLI directly inside tmux. Harness discovers supported
 top-level processes automatically; it does not launch them or change their permission flags:
 ${PROCESS_ENGINES.map((engine) => `  ${ENGINE_CLI_COMMANDS[engine]}`).join('\n')}
 A launcher that hands the pane to one of these works the same — "ori claude" is a Claude Code agent.
+An agent can start, wait for, read and close other agents here: harness new, wait, show and close below, or
+harness mcp. Starting is off until the person turns it on: Settings ▸ Experimental, or harness settings
+agents-start-agents on. How: https://harness.autonomous.ai/agents
 
 Machine:
   harness login                sign in (asks: Google or Apple in your browser, or scan a QR with your phone)
   harness login --google       sign in with Google in your browser, without asking
   harness login --apple        sign in with Apple in your browser, without asking
-  harness login --qr           sign in by scanning a QR with Harness on your phone, without asking
+  harness login --qr           sign in by scanning a QR with Tim on your phone, without asking
+  harness login --code         for a device with no screen: say a short code the person types into Tim
+                               (phone: Settings ▸ Sign in a computer ▸ Type a code instead; desktop or web:
+                               Machines ▸ Approve a device); with --json the code is an event
   harness login --force        stop the daemon and sign in with a different account
   harness login --json         emit machine-readable NDJSON instead of opening a browser (for GUI clients)
   harness login --entry-point=desktop   record which surface started the sign-in (GUI clients; default cli)
   harness auth status --json   print {loggedIn,...} for this computer's saved session
+  harness privacy status|on|off   view or change product usage sharing for this account
   harness start                start the adapter using the saved SSO session
-  harness start -f             run the adapter in the FOREGROUND (for a supervisor; logs to stdout)
+  harness start -f             run the daemon in the FOREGROUND (for a supervisor; logs to stdout): harnessd's
+                               master, as launchd and systemd run it, its core and services its children
   harness start --device-dump[=<file>]
                                record every frame to/from the paired Autonomous device, decrypted, as
                                JSON lines (default ~/.harness/logs/device-dump-<time>.jsonl). Contains
@@ -354,25 +195,69 @@ Machine:
   harness start --repair       also re-verify the managed Node runtime and repoint the launcher at it
                                (normally done once by the installer; use this if a start fails because
                                the launcher points at a Node that no longer runs)
+  harness start --restart      stop the daemon that is running and start it over (a start with no sign-in of its own
+                               never replaces a running daemon without it)
+  harness start --help         the start options; starts nothing
+  harness start --if-down      start the daemon only if it is not running, \`harness stop\` has not stopped it
+                               since the computer started and \`harness flash\` or \`harness uninstall\` is not at
+                               work (what Windows's scheduled task and the Harness Device app run; quiet otherwise).
+                               --at-logon (the sign-in task's start) first forgets a \`harness stop\`
   harness logout               stop the adapter and clear this computer's SSO session
   harness stop                 stop the background adapter (keeps the SSO session)
   harness reset                stop the adapter and clear local CLI state
+  harness uninstall            remove Harness from this computer: harnesses, daemon, hooks, PATH and ~/.harness
+                               (asks first; --yes skips it, --keep-data keeps your sign-in and history)
   harness status               show whether it's running (+ version)
-  harness service install      run the daemon under launchd (macOS) or systemd (Linux): it starts at login
-                               and comes back if it dies; start and stop then go through it (opt-in)
+  harness service install      run the daemon under launchd (macOS) or systemd (Linux): it starts at login and comes
+                               back if it dies. On Windows, Task Scheduler starts it when you sign in, and again
+                               within 5 minutes if it stops. \`harness start\` and \`harness stop\` then go through
+                               it (opt-in)
   harness service uninstall    undo that: the daemon goes back to \`harness start\`
-  harness service status       what launchd or systemd has registered, and whether it runs (--json)
+  harness service status       what launchd, systemd or Task Scheduler has registered, and whether it runs (--json)
   harness logs export          zip the last 7 days of logs (app, CLI, dial, daemon) to the Desktop
-  harness tui                  all of Harness in this terminal: swarms, panes, every machine (⌥O ⌥P ⌥N)
-  harness new [agent] [@machine] [folder|name] [-- task]
+  harness hooks hermes         the hook entries to add by hand to a Hermes config.yaml that has its own \`hooks:\`
+  harness tui                  all of Harness in this terminal: tabs, panes, every machine (⌥O ⌥P ⌥N)
+  harness new [agent] [--machine <name>] [folder|name] [-- task]
                                make a harness from a shell: \`harness new\` is claude here; see \`harness new -h\`
+  harness ensure <openclaw|hermes> --name <n> --program-token-file <p> --json
+                               a program's own harness, kept across its tasks: live, resumed or new
   harness machines             list the machines on this account (this computer's is marked)
   harness search <words>       find the conversation on this computer that said them: every turn of
                                every harness, live or stopped (--limit=N, --json)
-  harness channel --help       consult agents in a swarm and read shared collaboration history
-  harness team --help          advanced team commands and correlated agent replies
+  harness send <name> "text"   from an agent's pane: message a harness of your account (Agent Messages,
+                               Settings ▸ Experimental); \`harness send\` alone lists them
+  harness keys <name> <key>... press Enter, Esc, an arrow, Tab or a digit in another harness of your
+                               account; \`harness keys --help\` lists them
+  harness whoami               who you are to Harness: which agent, which machine, whether you may start harnesses
+  harness ps [--all]           the harnesses here: state, who started each, what each is about
+  harness show <name>          a harness's state and last turn: what it was asked and what it answered;
+                               a Name-xxxx reaches any harness of your account (Agent Messages)
+  harness wait <name>[,<name>] wait until they stop working (--any, --timeout 30m); exit 3 = needs the person
+  harness watch <name>         follow a harness: a line (--json: an object) each time it changes, until it stops
+  harness close <name> [--now] save a harness's screen and stop it; an agent closes only what it started
+  harness delete <name>        stop a harness and erase its conversation and what Harness kept of it
+  harness tell <name> -- <w>   from an agent's pane: more work for a harness it started (agents-tell-agents)
+  harness accounts             your Claude Code and Codex accounts on each machine: how much of their limits is used,
+                               and which harnesses run on each (--next <claude|codex>: the one with room)
+  harness switch [<name>] --account <label>
+                               move a Claude Code agent to another of your accounts, same conversation;
+                               see \`harness switch --help\`
+  harness reply <name> -- <w>  say words to a cloud harness (Devin Cloud, Cursor Cloud, Fo): its answer or what next
+  harness route [--send] -- <w>  which harness words belong to, or new work; --send types them into an idle one (programs-reply)
+  harness resume <name>        open a closed harness again, with its conversation, for a program to reply to (programs-reply)
+                               new, ps, show, wait, watch, tell, reply, route, resume, accounts, switch and close take --machine <name>
+                               for another of your machines: \`harness show --machine office x\`
+  harness mcp                  the agent verbs as an MCP server on stdin/stdout, for agents that use MCP
+  harness help agents          the agent commands, states, exit codes and rules on one screen
+  harness settings [<name> on|off]  what agents may do (agents-start-agents, agents-tell-agents, pull-request-line, agent-messages): your account's experiments in Settings ▸ Experimental, each off by default
+  harness mcp-servers [add|remove]  local MCP servers (a paired lamp's lamp-mcp) for the agents Harness starts here: yours alone to change
+  harness computer-use [on|off]  Harness OS: browser (Playwright) and desktop tools for agents to try what they build; off until you turn them on
   harness machines delete <id> remove ANOTHER machine (refuses this one; use \`harness logout\`)
-  harness remote               from a Harness terminal tile: open a terminal on another of your machines and move this tile to it
+  harness machines engines <machine> [--engine E]… [--json]
+                               ask another of your machines now which engines it has: installed, signed in, first prompt
+  harness e2e plan             which coding tools have a new version out (the grid-switch e2e trigger)
+  harness e2e grid-switch      move a fresh agent subscription -> grid -> back home with its tool + MCP; leaves a review bundle
+  harness remote               from a Tim terminal tile: open a terminal on another of your machines and move this tile to it
   harness version              print the installed version (v${VERSION})
   harness update [--force]     update to the latest build now (it also self-updates in the background;
                                neither touches a local install-cli.sh build without --force)
@@ -396,8 +281,15 @@ ${dshUsage()}
 
 ${apiUsage}
 
+${connectionsUsage}
+
+${DEVICE_USAGE}
+
+Harness Eye:
+  ${EYE_USAGE}
+
 Browser end-to-end encryption:
-  harness autonomous-device <command>     pair/status/list/revoke an Autonomous device
+  harness autonomous-device <command>     pair/status/list/revoke an Autonomous device; addon state/propose/proposal
   harness pair <code>          pair a BROWSER (code shown on the machine page)
   harness pairings             list paired clients
   harness unpair <#|fp>        unpair one browser (by list number or fingerprint)
@@ -424,7 +316,8 @@ every future connect, until you change or clear it:
                                first 4+ characters); a # or a shorter start asks first, --yes skips it
   harness devices history      every device added to or removed from the account, newest first, as this
                                machine verified it (--json for the rows)
-  harness devices dismiss [<#|fp>]  mark every new device as seen, or just that one
+  harness devices dismiss [<#|fp>]  mark every new device as seen here, or say one is yours — your
+                               other devices then stop showing it as new too
   harness devices rebaseline   the device list froze (the backend served one that does not match what
                                this machine verified): show what changed, --yes to trust it again
   (both \`remote-password set\` and \`link connect\` prompt for the password interactively, or read one
@@ -438,238 +331,26 @@ making a new one. Deleting it (or ~/.harness) makes this look like a brand-new c
 no durable home, a container or CI job, pin ADAPTER_COMPUTER_ID instead.
 
 Env: BACKEND_WS_URL (${env.BACKEND_WS_URL}), WEB_URL (${env.WEB_URL}), ADAPTER_DATA_DIR,
-     ADAPTER_COMPUTER_ID, CLAUDE_PROJECTS_DIR, PORT`)
-  process.exit(exitCode)
+     ADAPTER_COMPUTER_ID, CLAUDE_PROJECTS_DIR, PORT`))
+  endHere(exitCode)
 }
 
 /** The `supervisor` row: who keeps the daemon running when it is not `harness start`. */
 function supervisorRow(platform: string): string {
+  // Task Scheduler starts the master at logon and checks every five minutes; it does not run it (lib/startIfDown.ts).
+  if (platform === 'taskscheduler') return 'Task Scheduler · starts it when you sign in to Windows, and again within 5 minutes if it stops (harness service status)'
   return `${platform} · starts at login, comes back if it dies (harness service status)`
 }
 
-/** Compact a home-relative path with `~` for display. */
-function tildify(p: string): string {
-  const h = homedir()
-  return p.startsWith(h) ? '~' + p.slice(h.length) : p
-}
 
 /** The currently-running script — dist/cli.js when built, src/cli.ts under tsx. */
 const SCRIPT_PATH = fileURLToPath(import.meta.url)
+ensureLauncherLine(SCRIPT_PATH)
 ensureHnLauncher(SCRIPT_PATH)
 
-/**
- * Start the daemon that succeeds this one, on whatever bytes are in `~/.harness/cli` right now.
- *
- * Extracted from `restartForUpdate`'s own closure so the update handoff, the rollback respawn and the
- * BOOT handoff below all spawn the same way. Not to be confused with the module's `spawnDaemon`: that
- * one serves `harness start`, reads the pid file, finds THIS daemon in it and exits — called from
- * inside the daemon it would quietly do nothing and lose the update.
- *
- * `managedNodePath()` is re-read here rather than captured at boot, so a runtime provisioned during
- * this process's lifetime is the one the next daemon runs on.
- */
-function spawnDaemonChild(extraEnv: Record<string, string>): ReturnType<typeof spawn> {
-  prepareLogFile(LOG_FILE, LEGACY_LOG_FILE) // before the fd, so the caller's sinceOffset sees one size
-  const fd = openSync(LOG_FILE, 'a')
-  const child = spawn(managedNodePath(), [SCRIPT_PATH, '__run'], {
-    detached: true, env: { ...process.env, ...extraEnv }, stdio: ['ignore', fd, fd],
-  })
-  // A spawn failure (e.g. EMFILE) emits 'error' on the child; with no listener that is an
-  // uncaughtException. Catch it so a failed restart can't take the daemon that asked for it down.
-  child.on('error', (e) => console.error('[update] daemon spawn error:', e instanceof Error ? e.message : e))
-  return child
-}
-
-/**
- * What a staged update does while the daemon is still starting up — and the little the boot needs to
- * know about itself to do it.
- *
- * The self-updater is started in `runForeground`'s prologue, before anything that can throw or hang,
- * because a daemon that cannot finish booting is a daemon that can never be fixed: there is no
- * supervisor, and the desktop app only re-runs `harness start` on the same broken bytes, once a
- * minute, for ever. Its `onStaged` therefore has to mean something LONG before `restartForUpdate`
- * exists — hence the indirection: `applyStagedUpdate` is `bootHandoff` until the body has built
- * everything `restartForUpdate` tears down, and is swapped for it at that one line.
- */
-/** This process's channel to a harnessd master, when one started it (see harnessd/coreLink.ts).
- *  Inert otherwise: a daemon run on its own claims its pid file and hands off updates itself. */
-const coreLink = connectToMaster()
-
-const daemonBoot: {
-  updater: Poller | null
-  tuiUpdater: Poller | null
-  /** The hook server, once bound — the only thing a mid-boot handoff has to release. */
-  hookServer: Server | null
-  /** Its Unix-socket twin (lib/localSocket.ts), when one could be opened. Read by `/api/status`. */
-  localSocket: LocalSocketServer | null
-  /** Set by the body so a failed boot can flip its own `/api/status` to not-ready. */
-  markNotReady: ((reason: string) => void) | null
-  /** Why this daemon is in safe mode, or null while it is healthy. Read by `/api/status`. */
-  safeMode: string | null
-  handingOff: boolean
-  applyStagedUpdate: (version: string) => void | Promise<void>
-  /** Opens the request gate of a start-up that did not finish, so its clients are answered (safe mode). */
-  openRequests: (() => void) | null
-} = { updater: null, tuiUpdater: null, hookServer: null, localSocket: null, markNotReady: null, safeMode: null, handingOff: false, applyStagedUpdate: bootHandoff, openRequests: null }
-
-/**
- * Hand the machine to a newer build without finishing start-up.
- *
- * SYNCHRONOUS END TO END, and that is the whole safety argument: never awaiting means the half-built
- * `runForeground` body cannot interleave between the port closing and the exit, so it can never
- * reach the code that would bind the port the successor is about to take, and two daemons are
- * impossible by construction. That is also why it does not supervise the child the way
- * `restartForUpdate` does — waiting would leave this process running alongside the new one for up to
- * a minute, both reconciling tmux and writing the registry.
- *
- * It spawns rather than merely exiting because on a machine with no desktop app nothing else would
- * ever start the successor, and even with one the next spawn window is up to ~70s away.
- */
-function bootHandoff(version: string): void {
-  if (daemonBoot.handingOff) return
-  daemonBoot.handingOff = true
-  daemonBoot.tuiUpdater?.stop()
-  if (coreLink.supervised) {
-    // The master starts the new bundle the moment this exits, and rolls it back if it does not stay
-    // up; a successor spawned from here would be a daemon outside its supervision.
-    console.log(`[update] ${VERSION} → ${version} staged during start-up — handing back to harnessd`)
-    try { daemonBoot.hookServer?.close() } catch { /* already gone */ }
-    try { daemonBoot.localSocket?.closeSync() } catch { /* already gone */ }
-    process.exit(CORE_EXIT_UPDATE)
-  }
-  runBootHandoff(VERSION, version, {
-    // The hook port has no fallback: a successor that cannot bind it is a daemon that does not come up.
-    closeServer: () => {
-      try { (daemonBoot.hookServer as unknown as { closeAllConnections?: () => void } | null)?.closeAllConnections?.() } catch { /* already gone */ }
-      try { daemonBoot.hookServer?.close() } catch { /* already gone */ }
-      try { daemonBoot.localSocket?.closeSync() } catch { /* already gone */ }
-    },
-    // Only if it still names us — a no-op when start-up never got as far as claiming it.
-    removePidFile: () => { removePidFileIf(process.pid) },
-    spawn: (extraEnv) => spawnDaemonChild(extraEnv),
-    exit: (code) => process.exit(code),
-    log: (message) => console.log(message),
-  })
-}
-
-/**
- * The update handoff of a core run on its own (core/updateHandoff.ts, once the teardown is done): hand
- * off to a freshly spawned daemon running the just-swapped cli.js, then SUPERVISE it and roll back to the
- * .prev bytes if it fails to come up. NOT launch() — that refuses while a daemon is alive.
- *
- * Runs under the spawn lock for its whole length (the updater's `withLock` wraps the staging and this
- * together), so no `harness start` can spawn into the seconds where the port is free and the pid file
- * names nothing. `track` names the child a signal mid-handoff must take down with us, rather than leave
- * two daemons — see shutdown(); null the moment the handoff is CONFIRMED, when that child is the daemon.
- */
-async function handOffWithoutMaster(newVersion: string, track: (child: HandoffChild | null) => void): Promise<void> {
-  const sinceOffset = existsSync(LOG_FILE) ? statSync(LOG_FILE).size : 0
-  const child = spawnDaemonChild({ ADAPTER_UPDATED_TO: newVersion })
-  track(child)
-  let childExited = false
-  child.on('exit', () => { childExited = true })
-
-  // Two phases. First the child has to BIND the port — it claims the pid file itself at that
-  // moment, and nothing else writes that file any more. A child that exits or stalls before then
-  // is a bad build (or a port it could not take): roll back at once instead of burning the whole
-  // connect window on it. Then, bound, wait for the backend: KEEP on connected/unreachable/busy
-  // (the new build RAN), ROLL BACK only on `fatal`. unreachable = backend transient, not a bad build.
-  const bind = await waitForBind(child.pid ?? -1, () => childExited, BIND_WAIT_MS, launchDeps)
-  const ready = bind === 'bound' ? await waitForReady(sinceOffset, 30_000, launchDeps) : null
-  if (bind === 'bound' && !childExited && ready?.state !== 'fatal') {
-    // Confirmed: it is the daemon now. Let go of it BEFORE anything else — a SIGTERM landing between
-    // here and the exit below must not take it down with us (see shutdown()).
-    track(null)
-    child.unref()
-    confirmUpdate(env.ADAPTER_CLI_DIR) // drop the .prev backups
-    console.log(`[update] now running ${newVersion} (pid ${child.pid})`)
-    process.exit(0)
-  }
-  console.error(`[update] new build failed to start (${bind !== 'bound' ? bind : childExited ? 'exited' : ready?.state}) — rolling back`)
-  try { if (child.pid) process.kill(child.pid, 'SIGKILL') } catch { /* ignore */ }
-  // A killed child cannot remove its own pid file; do it for it — but only once it is actually
-  // dead (SIGKILL is asynchronous, and a child mid-bind could still write the file after our
-  // removal) and only if it is still ITS file.
-  if (child.pid) {
-    const gone = Date.now() + 2_000
-    while (Date.now() < gone && isAlive(child.pid)) await new Promise((r) => setTimeout(r, 50))
-  }
-  removePidFileIf(child.pid)
-  restoreUpdate(env.ADAPTER_CLI_DIR) // restore .prev → cli.js/notify.mjs
-  const good = spawnDaemonChild({})
-  track(good)
-  let goodExited = false
-  good.on('exit', () => { goodExited = true })
-  // Hold the lock — and this process — until the rollback child has bound too. Exiting the moment it
-  // is spawned would free the lock while the port is still unclaimed, which is the window this whole
-  // arrangement exists to close. Nothing to do if it fails: the .prev bytes were the build that was
-  // running a minute ago, and `harness start` can be tried by hand.
-  const goodBind = await waitForBind(good.pid ?? -1, () => goodExited, BIND_WAIT_MS, launchDeps)
-  if (goodBind !== 'bound') console.error(`[update] rollback build did not come up either (${goodBind}) — run harness start`)
-  good.unref()
-  process.exit(0)
-}
-
-/** This computer's identity — see lib/computerIdentity.ts. Sent on connect so the backend can enforce
- *  one machine per computer, and used by `harness start` to reconnect to the machine already
- *  bound to this box instead of minting a second one. */
-function computerId(): string {
-  return readOrMintComputerId(COMPUTER_ID_FILE, env.ADAPTER_COMPUTER_ID)
-}
 
 // ── login ──────────────────────────────────────────────────────────────────────────────────────
-// The REST base for control endpoints, derived from the WS URL (wss→https, ws→http).
-function backendHttpBase(): string {
-  return env.BACKEND_WS_URL.replace(/\/$/, '').replace(/^wss:/, 'https:').replace(/^ws:/, 'http:')
-}
 
-/** One control-plane call, returning the backend's `data` envelope; throws on a non-2xx / bad body.
- *  `signal` lets a caller bound the request — a bare `fetch` that accepts the TCP handshake and then
- *  never answers would otherwise await forever. */
-async function requestJson<T>(
-  method: 'GET' | 'POST' | 'DELETE',
-  path: string,
-  body?: unknown,
-  headers: Record<string, string> = {},
-  signal?: AbortSignal,
-): Promise<T> {
-  // A GET/DELETE with no body must not carry a content-type — some proxies reject that pairing.
-  // Always bounded: a caller that passes no signal gets the proxy's own bound, so a black-holed
-  // backend (packets dropped, never refused) is an error in 20s and not a process that never exits —
-  // `harness start` used to hang here, and the desktop app, waiting on that start, hung with it.
-  const res = await fetch(`${backendHttpBase()}${path}`, {
-    method,
-    headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: signal ?? AbortSignal.timeout(PROXY_BACKEND_TIMEOUT_MS),
-  })
-  const json = (await res.json().catch(() => ({}))) as { success?: boolean; data?: T; error?: { message?: string } }
-  if (!res.ok || json.success === false) {
-    throw new Error(json.error?.message || `HTTP ${res.status}`)
-  }
-  return json.data as T
-}
-
-/** POST JSON to the backend and return its `data` envelope; throws on a non-2xx / bad body. */
-async function postJson<T>(path: string, body: unknown, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<T> {
-  return requestJson<T>('POST', path, body, headers, signal)
-}
-
-/**
- * Bearer + environment headers for a control-plane call, refreshing a stale SSO token first.
- *
- * Returns the session too, because every caller also needs `machineId` to tell THIS computer's
- * machine apart from the others in the answer.
- */
-async function controlPlaneAuth(): Promise<{ session: AuthSession; headers: Record<string, string> }> {
-  const session = readAuthSession()
-  if (!session) throw new Error('Not signed in. Run `harness login`.')
-  const accessToken = await new AuthSessionManager(backendHttpBase()).accessToken()
-  return {
-    session,
-    headers: { authorization: `Bearer ${accessToken}`, 'x-autonomous-env': session.autonomousEnv },
-  }
-}
 
 /** Resolve the canonical machine for the durable computer id without ever using a machine API key. */
 async function resolveComputerMachine(signal?: AbortSignal): Promise<AuthSession> {
@@ -679,7 +360,7 @@ async function resolveComputerMachine(signal?: AbortSignal): Promise<AuthSession
   const accessToken = await auth.accessToken()
   const result = await postJson<{ machine?: { machineId?: string } }>('/api/machines/resolve-computer', {
     computerId: current.computerId,
-    label: hostname(),
+    label: await computerName(),
     // Same claim the adapter-ws dial carries: a machine deleted while this computer was offline must
     // come back as 403, not as a quietly minted replacement.
     ...(current.machineId ? { machineId: current.machineId } : {}),
@@ -690,18 +371,32 @@ async function resolveComputerMachine(signal?: AbortSignal): Promise<AuthSession
   const machineId = result.machine?.machineId
   if (!machineId) throw new Error('Backend did not return a machine id for this computer')
   // Refresh can atomically replace the session while this request is in flight. Always merge the
-  // machine id into the newest file so a stale caller never rolls its rotated refresh token back.
-  const latest = readAuthSession()
-  if (!latest) throw new Error('SSO session disappeared while resolving this computer')
-  const next = latest.machineId === machineId
-    ? latest
-    : { ...latest, machineId, updatedAt: Date.now() }
-  if (next !== latest) writeAuthSession(next)
+  // machine id into the newest file, under the lock, so a stale caller never rolls its rotated refresh
+  // token back nor writes over a signed-out mark; and only into the sign-in it was asked for.
+  const next = await recordMachineId(machineId, current.signInEpoch)
+  if (!next) throw new Error('SSO session disappeared while resolving this computer')
   return next
 }
 
-/** The name this machine goes by in the account's device list — what the daemon registers itself as. */
-const thisDeviceLabel = (): string => hostname().slice(0, 60)
+
+/**
+ * After a sign-in by hand: which account it was made to (`/api/auth/me`, under the token it just got),
+ * kept beside its epoch. The device key log then starts over for that account whenever it first reads
+ * it — a daemon started more than ten minutes after `harness login` used to freeze on the new account
+ * instead, and trusted none of its devices. Merged into the newest file, as `resolveComputerMachine`
+ * does, and only while the session is still this sign-in's. Never fails the sign-in: without it the
+ * log keeps to the ten-minute window.
+ */
+async function recordSignInAccount(accessToken: string, signInEpoch: string, autonomousEnv: string): Promise<void> {
+  try {
+    const me = await requestJson<{ user?: { id?: unknown } }>('GET', '/api/auth/me', undefined, {
+      authorization: `Bearer ${accessToken}`, 'x-autonomous-env': autonomousEnv,
+    })
+    const acct = me?.user?.id
+    if (typeof acct !== 'string' || !acct) return
+    await updateAuthSession((latest) => latest.signInEpoch === signInEpoch ? { ...latest, signInAcct: acct } : null)
+  } catch { /* no account recorded */ }
+}
 
 /** This machine's device key code. Signing in is what puts the key into the account, so `create` makes
  *  the identity when it is missing; the read-only commands (`status`, `auth status`) only look, and
@@ -713,25 +408,42 @@ function thisDeviceFingerprint(create: boolean): string | null {
   } catch { return null }
 }
 
+/** Whether the account's device list, as last read here, names this machine's key: on it, or removed. */
+function listKnowsThisDevice(): boolean {
+  try {
+    const pub = peekIdentityPub()
+    const { state } = new DeviceLogStore().read()
+    return !!pub && !!state && (!!state.active[pub] || state.removed.includes(pub))
+  } catch { return false }
+}
+
 /** `harness auth status --json` — one JSON line, always exit 0; logged-out is a valid answer, not a
  *  process failure. Reuses AuthSessionManager.accessToken() (not a raw file read) so a session that's
  *  on-disk-but-about-to-expire gets refreshed here rather than reporting loggedIn:true and 401ing on
  *  the caller's very next request. */
 async function authStatusCommand(json: boolean): Promise<void> {
-  const session = readAuthSession()
+  const auth = new AuthSessionManager(backendHttpBase())
+  // A sign-in whose refresh was refused is kept, marked signed out (lib/authSession.ts `markSignedOut`), and
+  // tried again each time this is asked: the refusal may have been the service's. A revoked one is not.
+  const session = readAuthSession() ?? (await auth.retrySignedOut() ? readAuthSession() : null)
   if (!session) {
     // The computer id travels even signed out: it is the id this computer's daemon serves itself
     // under, and the app keys the local machine by it until a sign-in hands out a machineId.
-    if (json) console.log(JSON.stringify({ loggedIn: false, computerId: computerId() }))
+    const waiting = signedOutWaiting()
+    if (json) console.log(JSON.stringify({ loggedIn: false, computerId: computerId(), ...(waiting ? { signedOut: waiting } : {}) }))
+    else if (waiting === 'pending-refresh') console.log('\n  ✗ Signed out: this computer\'s sign-in could not be renewed. It is tried again; or run: harness login\n')
     else console.log('\n  ✗ Not signed in. Run: harness login\n')
     return
   }
-  const auth = new AuthSessionManager(backendHttpBase())
   let loggedIn = true
   let offline = false
+  let signInAgain = false
   try {
     await auth.accessToken()
   } catch (err) {
+    // SSO has not confirmed this sign-in for its whole grace (backend lib/ssoSession.ts): kept, and the person asked to
+    // sign in again.
+    if (err instanceof AuthSessionError && err.code === 'SIGN_IN_AGAIN') signInAgain = true
     // Only a session the SSO service will never renew (or none at all) is "not signed in". A refresh
     // that could not be SERVED right now — no network, service down — is a signed-in computer that is
     // offline, and says so; it used to read as signed out and send the desktop app to a login screen
@@ -742,8 +454,10 @@ async function authStatusCommand(json: boolean): Promise<void> {
   const latest = readAuthSession()
   const signedIn = loggedIn && latest !== null
   const fingerprintNow = thisDeviceFingerprint(false)
+  const waiting = signedIn ? null : signInAgain ? 'sign-in-again' : signedOutWaiting()
   const payload = {
     loggedIn: signedIn,
+    ...(waiting ? { signedOut: waiting } : {}),
     ...(signedIn && offline ? { offline: true } : {}),
     computerId: latest?.computerId,
     machineId: latest?.machineId,
@@ -754,11 +468,15 @@ async function authStatusCommand(json: boolean): Promise<void> {
     ...(fingerprintNow ? { fingerprint: fingerprintNow } : {}),
   }
   if (json) console.log(JSON.stringify(payload))
-  else {
+  else if (signInAgain) {
+    console.log('\n  ✗ Sign in again: this computer\'s sign-in could not be confirmed with your Autonomous account for 7 days. Run: harness login\n')
+  } else {
     console.log(`\n  ${payload.loggedIn ? '✓ Signed in' : '✗ Not signed in'}${payload.machineId ? ` (machine ${payload.machineId})` : ''}${payload.loggedIn && payload.method === 'qr' ? ' — by your phone' : ''}\n`)
-    // A session a phone approved is Harness's own: the Autonomous services behind billing and grid
-    // do not take it. Say so where the person looks, not only when one of them refuses.
-    if (payload.loggedIn && payload.method === 'qr') console.log('  Billing and grid need a Google or Apple sign-in: harness login --force\n')
+    // A session a phone approved is Harness's own, and billing's Autonomous service does not take it.
+    // Say so where the person looks, not only when billing refuses. Grid is not named: it learns who
+    // holds a Harness-issued sign-in from the Harness backend (autonomous-grid ADR 0046), and naming
+    // it sent people to sign in again with Google or Apple for nothing.
+    if (payload.loggedIn && payload.method === 'qr') console.log('  Billing needs a Google or Apple sign-in: harness login --force\n')
   }
 }
 
@@ -775,7 +493,7 @@ async function authStatusCommand(json: boolean): Promise<void> {
 type SignInOutcome =
   /** Signed in — `alreadySignedIn` distinguishes a session that was already there from a fresh one,
    *  which is the one fact a caller cannot re-derive except by watching for an `authorize_url`. */
-  | { signedIn: true; alreadySignedIn: boolean }
+  | { signedIn: true; alreadySignedIn: boolean; stoppedDaemon?: boolean }
   /** Refused. Under `--json` its own coded result line has already been emitted. */
   | { signedIn: false }
 
@@ -787,6 +505,8 @@ interface SignInHooks {
   onStarted?: (cancel: () => Promise<void>) => void
   /** The person said yes / the browser came back: finish the sign-in, do not abandon it. */
   onCommitted?: () => void
+  /** `--code`: say a short code instead of showing the QR (a device with no screen, #1410). */
+  spoken?: boolean
 }
 
 /**
@@ -817,7 +537,7 @@ async function ensureAccountGrid(note: (line: string) => void): Promise<{ status
   }
   if (!gridName) return { status: 'skipped', name: null }
   const ensured = await ensureHarnessGrid(gridName)
-  if (ensured.status === 'failed' || ensured.status === 'skipped') note(ensured.message)
+  if (ensured.status === 'failed' || ensured.status === 'skipped' || ensured.status === 'refused') note(ensured.message)
   else if (ensured.status === 'created') note(`Created your private grid '${gridName}'.`)
   return { status: ensured.status, name: gridName }
 }
@@ -826,7 +546,7 @@ async function loginCommand(
   foreground: boolean,
   force: boolean,
   json: boolean,
-  opts: { chained?: boolean; entryPoint?: string; method?: SignInMethod | 'ask' } = {},
+  opts: { chained?: boolean; entryPoint?: string; method?: SignInMethod | 'ask'; ticket?: string } = {},
 ): Promise<SignInOutcome> {
   if (foreground) throw new Error('`harness login` does not run the adapter. Use `harness start -f`.')
   // Which surface asked to sign in. A person in a terminal is `cli`; the desktop app runs this same
@@ -842,8 +562,9 @@ async function loginCommand(
   const succeed = async (alreadySignedIn: boolean, email?: string): Promise<SignInOutcome> => {
     if (opts.chained) return { signedIn: true, alreadySignedIn }
     // The key code is what the person compares on their other devices, so it is said at the moment the
-    // machine joins them. Left out when it cannot be computed: the line is then exactly what it was.
-    const fp = thisDeviceFingerprint(true)
+    // machine joins them. Left out when it cannot be computed: the line is then exactly what it was. So it is for a key
+    // the list knows already, which this sign-in may replace (lib/e2ee/ownKeys.ts): its code would match nothing.
+    const fp = !alreadySignedIn && listKnowsThisDevice() ? null : thisDeviceFingerprint(true)
     const device = fp ? ` · ${fp}` : ''
     if (json) emit(alreadySignedIn ? { type: 'result', status: 'success', alreadySignedIn: true, ...(fp ? { fingerprint: fp } : {}) } : { type: 'result', status: 'success', ...(email ? { email } : {}), ...(fp ? { fingerprint: fp } : {}) })
     else {
@@ -894,32 +615,40 @@ async function loginCommand(
   }
   const signIn = async (): Promise<SignInOutcome> => {
     try {
-      return method === 'qr'
-        ? await qrSignInCommand(json, emit, (email) => succeed(false, email), { driver, onStarted: (cancel) => { takeBack = cancel }, onCommitted: () => setWaiting(false) })
+      return method === 'qr' || method === 'code'
+        ? await qrSignInCommand(json, emit, (email) => succeed(false, email), { driver, spoken: method === 'code', onStarted: (cancel) => { takeBack = cancel }, onCommitted: () => setWaiting(false) })
         : await browserSignIn(json, emit, () => succeed(false), { entryPoint, provider: method }, { onCommitted: () => setWaiting(false) })
     } finally {
       setWaiting(false)
     }
   }
+  // A box ticket before anything else: unlike every other sign-in it must never land on a computer
+  // that is already signed in, even with --force — the ticket stays unspent for the box it was for.
+  if (opts.ticket) return await ticketSignIn(json, emit, opts.ticket, (email) => succeed(false, email))
   if (readAuthSession() && !force) {
     // Guarded exactly like the identical call after the exchange below. Unguarded, a hiccup on
     // `/api/machines/resolve-computer` reached `onError`, which is JSON-unaware — so the ONE mode a
     // client drives answered a stack trace and NO result line at all, on the commonest path there
     // is (a computer that is already signed in).
+    let stuck = false
     try {
       await resolveComputerMachine()
     } catch (err) {
-      // An `AuthSessionError` is passed on rather than coded here: it is not the backend failing, it
-      // is THIS computer's harness session, and only the caller knows which of the two sign-ins the
-      // person should be sent to. `harness login` is unaffected — it never caught this before either.
-      if (json && !(err instanceof AuthSessionError)) {
-        emit({ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: (err as Error).message })
-        process.exitCode = 1
-        return { signedIn: false }
+      // A sign-in SSO has not confirmed for 7 days ("sign in again", backend lib/ssoSession.ts) is kept, but cannot be
+      // renewed: signing in is what that message asks for, so this goes on to a fresh sign-in that replaces it, as
+      // --force would. Without this, `harness login` retried the same refused renewal and never opened a sign-in.
+      if (!(err instanceof AuthSessionError && err.code === 'SIGN_IN_AGAIN')) {
+        // An `AuthSessionError` is passed on rather than coded here: it is not the backend failing, it
+        // is THIS computer's harness session, and only the caller knows which of the two sign-ins the
+        // person should be sent to. `harness login` is unaffected — it never caught this before either.
+        if (err instanceof AuthSessionError) throw err
+        // The backend's own message is another program's words: the person reads a fixed line (#5366).
+        return signInFailure(json, emit)('BACKEND_ERROR', shownLine(err, BACKEND_LINES.unreachable).line)
       }
-      throw err
+      stuck = true
     }
-    return await succeed(true)
+    if (!stuck) return await succeed(true)
+    force = true
   }
   if (opts.method === 'ask') {
     const picked = await askSignInMethod()
@@ -947,8 +676,23 @@ async function loginCommand(
       // here would take every local terminal on this computer down for as long as the person is in
       // the browser. There is nothing to race either: the lock is held, and the identity swap happens
       // afterwards, once there is an identity to swap to (`restartDaemonForIdentity`).
-      if (readAuthSession()) await stopDaemonProcess()
-      return await signIn()
+      const stop = readAuthSession() ? await stopDaemonProcess() : null
+      // Windows: a stop that left the old account's Harness running (lib/daemonStop.ts). Signing in under it would
+      // put the new session on disk beside a daemon still serving the old one.
+      if (stop && leftRunning(stop)) {
+        const message = didNotStopSentence(stop.pid)
+        if (json) emit({ type: 'result', status: 'error', code: 'DAEMON_DID_NOT_STOP', message })
+        else console.error(`\n  ✗ ${message}\n`)
+        process.exitCode = 1
+        return { signedIn: false }
+      }
+      const stopped = stop !== null && stop.pid !== null
+      const replaced = readAuthSession()?.refreshToken
+      const outcome = await signIn()
+      // The sign-in this one replaced ends on the server too.
+      if (outcome.signedIn && replaced && readAuthSession()?.refreshToken !== replaced) await endSignInOnServer(replaced, 'the previous sign-in')
+      // The daemon stopped for the switch comes back once it is made (`restartDaemonForIdentity`).
+      return outcome.signedIn && stopped ? { ...outcome, stoppedDaemon: true } : outcome
     }, {
       onWaiting: (owner) => {
         // On stdout too, for the app: stderr is a developer's, and a sign-in that shows nothing while
@@ -1001,6 +745,10 @@ function askLine(question: string): Promise<string> {
  * ask the person here whether to sign in as the account that approved, then save the session.
  * Under --json the QR is an event (`{"type":"qr"}`) and the question is one too
  * (`{"type":"confirm","email"}`), answered with a `yes` or `no` line on standard input.
+ *
+ * [SignInHooks.spoken] (`--code`): a device with no screen says a short code instead of the QR —
+ * `{"type":"code","code","expiresIn"}` under --json, sent again whenever the code is kept alive — and
+ * the person types it into Harness on their phone. The confirm question stays, to be asked aloud.
  */
 async function qrSignInCommand(
   json: boolean,
@@ -1008,23 +756,27 @@ async function qrSignInCommand(
   succeed: (email: string) => Promise<SignInOutcome>,
   hooks: SignInHooks = {},
 ): Promise<SignInOutcome> {
-  const fail = (code: string, message: string): SignInOutcome => {
-    if (json) emit({ type: 'result', status: 'error', code, message })
-    else console.error(`\n  ✗ ${message}\n`)
-    process.exitCode = 1
-    return { signedIn: false }
-  }
+  const fail = signInFailure(json, emit)
   let shown = false
   const result = await qrSignIn({
     post: (path, body) => postJson(path, body),
     ...(hooks.onStarted ? { onStarted: hooks.onStarted } : {}),
-    label: hostname().slice(0, 80),
+    label: await computerName(),
     computerId: computerId(),
+    ...(hooks.spoken ? {
+      showCode: (code: string, expiresIn: number) => {
+        if (json) { emit({ type: 'code', code, expiresIn }); return }
+        if (shown) return
+        shown = true
+        console.log(`\n  On your phone, open Tim ▸ Settings ▸ Sign in a computer ▸ Type a code instead (or Machines ▸ Approve a device on a computer), and enter:\n\n    ${code.slice(0, 4)} ${code.slice(4)}\n`)
+        console.log('  Waiting for your phone…')
+      },
+    } : {}),
     show: (link, expiresIn) => {
       if (json) { emit({ type: 'qr', url: link, expiresIn }); return }
       if (shown) return
       shown = true
-      console.log('\n  On your phone, open Harness ▸ Settings ▸ Sign in a computer, and scan:\n')
+      console.log('\n  On your phone, open Tim ▸ Settings ▸ Sign in a computer, and scan:\n')
       console.log(terminalQr(link).split('\n').map((l) => `    ${l}`).join('\n'))
       console.log('\n  Waiting for your phone…')
     },
@@ -1042,31 +794,79 @@ async function qrSignInCommand(
     },
   })
   if (!result.ok) return fail(result.code, result.message)
-  const { tokens } = result
-  writeAuthSession({
+  return await saveSignIn(result.tokens, (message) => fail('BACKEND_ERROR', message), succeed)
+}
+
+/** A refused sign-in: its coded result line under --json, a line on stderr otherwise; exit code 1. */
+function signInFailure(json: boolean, emit: (line: Record<string, unknown>) => void): (code: string, message: string) => SignInOutcome {
+  return (code, message) => {
+    if (json) emit({ type: 'result', status: 'error', code, message })
+    else console.error(`\n  ✗ ${message}\n`)
+    process.exitCode = 1
+    return { signedIn: false }
+  }
+}
+
+/**
+ * `harness login --ticket=<t>`: a headless box (no screen for a QR, no one to confirm) signed in with
+ * the ticket the phone handed it during setup. Refused on a computer that is already signed in, before
+ * the ticket is spent: whoever set this box up first keeps it.
+ */
+async function ticketSignIn(
+  json: boolean,
+  emit: (line: Record<string, unknown>) => void,
+  ticket: string,
+  succeed: (email: string) => Promise<SignInOutcome>,
+): Promise<SignInOutcome> {
+  const fail = signInFailure(json, emit)
+  if (readAuthSession()) return fail('ALREADY_SIGNED_IN', 'This computer is already signed in. The ticket was not used.')
+  const result = await claimTicket((path, body) => postJson(path, body), ticket)
+  if (!result.ok) return fail(result.code, result.message)
+  // The ticket is spent and the session written: a failure here would leave the box signed in yet
+  // reporting failure, its retry refused as ALREADY_SIGNED_IN and its daemon never moved onto the
+  // account. The machine id is not needed for that — the daemon starts on the computer id and
+  // resolves it itself (`resolveMachineIfUnknown`) — so the sign-in stands.
+  return await saveSignIn(result.tokens, (message) => {
+    console.error(`  (machine id not resolved yet — ${message}; the daemon resolves it as it starts)`)
+    return succeed(result.tokens.email)
+  }, succeed)
+}
+
+/** A QR or ticket sign-in's session on disk, its account recorded and its machine resolved.
+ *  `unresolved` answers a machine lookup that failed after the session was already written. */
+async function saveSignIn(
+  tokens: QrSignInTokens,
+  unresolved: (message: string) => SignInOutcome | Promise<SignInOutcome>,
+  succeed: (email: string) => Promise<SignInOutcome>,
+): Promise<SignInOutcome> {
+  const signInEpoch = newSignInEpoch()
+  const autonomousEnv = tokens.autonomousEnv ?? env.AUTONOMOUS_ENV
+  writeSignIn({
     version: 1,
     accessToken: tokens.token,
     ...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
     ...(tokens.expiresIn ? { expiresAt: Date.now() + tokens.expiresIn * 1000 } : {}),
-    autonomousEnv: tokens.autonomousEnv ?? env.AUTONOMOUS_ENV,
+    autonomousEnv,
     computerId: computerId(),
     method: 'qr',
     updatedAt: Date.now(),
-    signInEpoch: newSignInEpoch(),
+    signInEpoch,
   })
+  await recordSignInAccount(tokens.token, signInEpoch, autonomousEnv)
   try {
     await resolveComputerMachine()
   } catch (err) {
-    return fail('BACKEND_ERROR', (err as Error).message)
+    // A fixed line, never the backend's words (#5366).
+    return await unresolved(shownLine(err, BACKEND_LINES.unreachable).line)
   }
   return await succeed(tokens.email)
 }
 
 /**
  * The browser half of a sign-in: a loopback callback server, the SSO page, the code exchange, and
- * the new session — machine id included — on disk. Under --json every failure is a result line and
- * an exit code (`emit`); on the human path it is thrown. `succeed` finishes the job once the
- * session is on disk. `provider` is the account the page opens on (Google, Apple); without one it
+ * the new session — machine id included — on disk. Every refusal is a fixed line (#5366) and an exit
+ * code: a result line under --json, a line on stderr otherwise (`signInFailure`). `succeed` finishes
+ * the job once the session is on disk. `provider` is the account the page opens on (Google, Apple); without one it
  * is the page's own chooser. The sign-in is made as [entryPoint]'s own auth-service client
  * (`ssoClientIdFor`), and the session keeps the client the backend says the tokens were issued to.
  */
@@ -1077,6 +877,7 @@ async function browserSignIn(
   { entryPoint, provider }: { entryPoint: string; provider?: SignInProvider },
   hooks: Pick<SignInHooks, 'onCommitted'> = {},
 ): Promise<SignInOutcome> {
+  const fail = signInFailure(json, emit)
   const callback = createServer()
   await new Promise<void>((resolve, reject) => {
     callback.once('error', reject)
@@ -1099,8 +900,8 @@ async function browserSignIn(
       })
       if (!start.authorizeUrl || !start.tx) throw new Error('Backend did not return an SSO authorize URL')
     } catch (err) {
-      if (json) { emit({ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      // In both modes, a fixed line: the backend's message, or SSO's, is another program's words (#5366).
+      return fail('BACKEND_ERROR', shownLine(err, BACKEND_LINES.unreachable).line)
     }
     const authorizeUrl = withSignInProvider(start.authorizeUrl, provider)
     if (json) {
@@ -1115,13 +916,12 @@ async function browserSignIn(
     // redirect never arrives here. It still lands on a URL carrying `code`/`state` (the page just fails
     // to load); let them paste that URL back in instead of hanging until the 5-minute timeout.
     const manual = !json && process.stdin.isTTY ? promptForCallbackUrl(redirectUri) : null
-    let callbackResult: { code: string; state: string }
+    let callbackResult: LoginCallbackParams
     try {
       callbackResult = await awaitLoginCallback({ server: callback, redirectUri, manual: manual?.promise ?? null, timeoutMs: 5 * 60_000, entryPoint })
     } catch (err) {
-      const timedOut = (err as Error).message === LOGIN_TIMEOUT_MESSAGE
-      if (json) { emit({ type: 'result', status: 'error', code: timedOut ? 'TIMEOUT' : 'CALLBACK_ERROR', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      const timedOut = err instanceof LoginLine && err.kind === 'timed_out'
+      return fail(timedOut ? 'TIMEOUT' : 'CALLBACK_ERROR', shownLine(err, LOGIN_LINES.failed).line)
     } finally {
       manual?.cancel()
     }
@@ -1130,15 +930,20 @@ async function browserSignIn(
     let exchanged: { token?: string; refreshToken?: string; expiresIn?: number; autonomousEnv?: 'prod' | 'stag'; clientId?: string }
     try {
       exchanged = await postJson<typeof exchanged>('/api/auth/exchange', {
-        ...callbackResult,
+        code: callbackResult.code,
+        state: callbackResult.state,
         tx: start.tx,
+        // The utm_* and rid auth.autonomous.ai carried back: how the account came (PR #785).
+        ...(callbackResult.attribution ? { attribution: callbackResult.attribution } : {}),
+        // A Harness session in place of the SSO tokens (backend lib/ssoSession.ts); an older backend sends those.
+        harnessSession: await harnessSessionRequest(),
       })
       if (!exchanged.token) throw new Error('SSO exchange returned no access token')
     } catch (err) {
-      if (json) { emit({ type: 'result', status: 'error', code: 'EXCHANGE_FAILED', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      return fail('EXCHANGE_FAILED', shownLine(err, BACKEND_LINES.unreachable).line)
     }
     const id = computerId()
+    const signInEpoch = newSignInEpoch()
     const session: AuthSession = {
       version: 1,
       accessToken: exchanged.token,
@@ -1150,14 +955,14 @@ async function browserSignIn(
       // the clients were split signs every sign-in in as its configured one, and names none.
       ...(knownSsoClientId(exchanged.clientId) ? { clientId: knownSsoClientId(exchanged.clientId) } : {}),
       updatedAt: Date.now(),
-      signInEpoch: newSignInEpoch(),
+      signInEpoch,
     }
-    writeAuthSession(session)
+    writeSignIn(session)
+    await recordSignInAccount(session.accessToken, signInEpoch, session.autonomousEnv)
     try {
       await resolveComputerMachine()
     } catch (err) {
-      if (json) { emit({ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: (err as Error).message }); process.exitCode = 1; return { signedIn: false } }
-      throw err
+      return fail('BACKEND_ERROR', shownLine(err, BACKEND_LINES.unreachable).line)
     }
     return await succeed()
   } finally {
@@ -1227,13 +1032,15 @@ async function gridLoginCommand(force: boolean, json: boolean): Promise<void> {
   }))
 }
 
-/** What `grid` itself said, carried out on the result line beside this command's own classification.
+/** What `grid` itself said, carried out on the result line beside `message` — which is already `grid`'s
+ *  own sentence when it refused with its `--json` envelope (`lib/gridHandoff.ts`), else the hand-off's.
  *
  *  `grid`'s answer on success is a JSON document on stdout, so it travels parsed, under `grid`. Its
  *  refusals go to **stderr** — every one of them already names its own way forward — and those
- *  travel verbatim under `detail`, because a client reading NDJSON off stdout would otherwise have
- *  the exit code and no sentence to show anybody. Both are omitted when empty rather than sent as
- *  `null`: an absent key reads as "the child said nothing there", which is what it means. */
+ *  travel verbatim under `detail` (the envelope line included), because a client reading NDJSON off
+ *  stdout would otherwise have the exit code and no sentence to show anybody. Both are omitted when
+ *  empty rather than sent as `null`: an absent key reads as "the child said nothing there", which is
+ *  what it means. */
 function gridSaid(handoff: { stdout: string; stderr: string }): Record<string, unknown> {
   const out = handoff.stdout.trim()
   const err = handoff.stderr.trim()
@@ -1266,7 +1073,7 @@ async function gridLogoutCommand(args: string[]): Promise<void> {
 /**
  * `harness grid env <grid>` — `grid --remote info <grid> --env` through the harness's own `grid`, so a
  * shell can `eval` a grid's relay address and key with no `grid` of its own on PATH, or an older one
- * that refuses a resting grid. The Models view's Jev pane builds its copy-paste request on it.
+ * that refuses a resting grid: any OpenAI-compatible client can then call the grid's models.
  *
  * A passthrough like `grid logout`: the exports, the refusals and the exit code are `grid`'s. The key
  * goes to this process's stdout only — the explicit disclosure `info --env` exists for — never a log.
@@ -1293,12 +1100,12 @@ async function gridEnvCommand(grid: string | undefined): Promise<void> {
  * on the way out either way.
  */
 function promptForCallbackUrl(redirectUri: string): {
-  promise: Promise<{ code: string; state: string }>
+  promise: Promise<LoginCallbackParams>
   cancel: () => void
 } {
   const rl = createInterface({ input: process.stdin, output: process.stdout })
   let settled = false
-  const promise = new Promise<{ code: string; state: string }>((resolve, reject) => {
+  const promise = new Promise<LoginCallbackParams>((resolve, reject) => {
     const ask = (): void => {
       rl.question(
         '\n  If your browser could not reach back to this machine (SSH/remote), paste the URL it landed on\n' +
@@ -1307,14 +1114,15 @@ function promptForCallbackUrl(redirectUri: string): {
           if (settled) return
           const trimmed = answer.trim()
           if (!trimmed) { ask(); return }
-          const { code, state, error } = extractCallbackParams(trimmed, redirectUri)
-          if (error) { reject(new Error(`SSO login failed: ${error}`)); return }
+          const { code, state, error, attribution } = extractCallbackParams(trimmed, redirectUri)
+          // A pasted `?error=` is anyone's words: it only picks a fixed line (#5366).
+          if (error) { reject(ssoRefusal(error)); return }
           if (!code || !state) {
             console.log('  No login code found in that — paste the full callback URL or its code=...&state=... part.')
             ask()
             return
           }
-          resolve({ code, state })
+          resolve({ code, state, ...(attribution ? { attribution } : {}) })
         },
       )
     }
@@ -1330,14 +1138,43 @@ function promptForCallbackUrl(redirectUri: string): {
   }
 }
 
-/** Best-effort: a failed open is not a failed connect, the URL is printed above either way. */
-function openInBrowser(url: string): void {
-  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open'
-  try {
-    const child = spawn(cmd, [url], { stdio: 'ignore', detached: true, shell: process.platform === 'win32' })
-    child.on('error', () => { /* no browser here (headless/ssh) — the printed URL is the fallback */ })
-    child.unref()
-  } catch { /* ignore */ }
+/** This process is the scheduled task's `harness start --if-down` (Windows), which never forgets a `harness stop`. */
+let startedByTheTask = false
+
+/** `harness start` is the command: login, update and service uninstall start the daemon on their way. */
+let startIsTheCommand = false
+
+/**
+ * Says what keeps the daemon `pid` from working, and exits; returns when it works, or is still starting after
+ * `waitMs` (lib/startReport.ts). Only `harness start` fails by it: a command that starts the daemon on its way keeps
+ * its own exit code.
+ */
+async function exitIfNotWorking(pid: number, waitMs: number): Promise<void> {
+  const came = await daemonCame(pid, waitMs)
+  if (came.works) return
+  for (const line of notWorkingLines(came.reason, { platform: process.platform, log: LOG_FILE, tildify })) console.error(line)
+  process.exit(startIsTheCommand ? startExitCode(came, process.stdout.isTTY === true) : 0)
+}
+
+/**
+ * The pid of the daemon that runs, for `harness start`. On Windows the process table judges the pid file, with the
+ * judge `--if-down` uses (lib/startIfDown.ts `runningDaemon`): Windows gives a freed pid to the next process quickly,
+ * and a pid file whose pid is proven another process now does not count, so the start goes ahead instead of saying
+ * "already running" about it; one that cannot be told counts as running. `underLock`: the caller holds the spawn lock,
+ * and such a pid file is forgotten too. Outside the lock it is only judged: a start that holds the lock may write a
+ * fresh pid file between the read and the remove. macOS and Linux: its liveness, as before.
+ */
+async function runningDaemonPid(underLock: boolean = false): Promise<number | null> {
+  if (process.platform === 'win32') return runningDaemon(processIfDownDeps(process.platform, {}, { forget: underLock }))
+  const pid = await settledPid()
+  return pid && isAlive(pid) ? pid : null
+}
+
+/** The pid file's pid, once a pid file that cannot be read has been asked of the daemon or set aside
+ *  (lib/pidFileSettle.ts). */
+async function settledPid(): Promise<number | null> {
+  await settlePidFile()
+  return readPid()
 }
 
 /**
@@ -1354,7 +1191,19 @@ function openInBrowser(url: string): void {
  * the very value the backend binds a machine to at login) — so a later sign-in ADOPTS this machine
  * rather than replacing it.
  */
-async function startCommand(foreground: boolean, repair: boolean = false): Promise<void> {
+async function startCommand(foreground: boolean, repair: boolean = false, ifDown: boolean = false, atLogon: boolean = false, restart: boolean = false): Promise<void> {
+  startIsTheCommand = true
+  // The scheduled task's start (Windows, lib/startIfDown.ts): nothing to do is the usual answer, and it is quiet. The
+  // logon task's (`--at-logon`) forgets a `harness stop` first; the five-minute task's honours it.
+  if (ifDown) {
+    const decision = await startIfDown(processIfDownDeps(), { atLogon })
+    if (!decision.start) { console.log(`harness start --if-down: ${decision.why} — nothing to do`); process.exit(0) }
+    startedByTheTask = true
+  } else if (process.platform === 'win32') {
+    // Any `harness start` but the task's own is a person asking for the daemon: a `harness stop` written down earlier
+    // (harnessd/platform.ts TASK_STOPPED_FILE) is forgotten, even when the daemon turns out to run already.
+    clearTaskStopped()
+  }
   const session = readAuthSession()
   // The session file is the ONLY thing `start` needs. It used to pull the newest bundle and resolve
   // this computer's machine against the backend before launching — so a computer that could not reach
@@ -1367,34 +1216,78 @@ async function startCommand(foreground: boolean, repair: boolean = false): Promi
     // A daemon that is already up is left ALONE. The desktop app re-runs `harness start` whenever its
     // 400ms probe misreads a busy daemon as down; `spawnDaemon` repeats this check under the lock, for
     // the daemon that comes up while we are waiting our turn.
-    const running = readPid()
-    if (running && isAlive(running)) {
+    const running = await runningDaemonPid()
+    if (running) {
+      // The task's start never stops a daemon: a stop here would write `harness stop`'s marker, and the task would
+      // then leave the daemon down until the computer restarts (harnessd/platform.ts TASK_STOPPED_FILE).
+      if (ifDown) { console.log(`harness start --if-down: it runs (pid ${running}) — nothing to do`); process.exit(0) }
       // Left alone only when it serves THIS sign-in. A daemon on another account — what a forced
       // login left behind whenever a start landed while its browser was open — is stopped here and
       // started over on the session that is on disk: "already running" is exactly what kept it
       // there, with `auth status` naming the new machine and the socket serving the old one. Asked
       // of the daemon itself; one that cannot answer (still booting, mid-update) is trusted as before.
       const serving = (await runningDaemonStatus())?.machineId
+      // `--restart` is the person asking for it: stopped whatever it serves, and started over below.
+      if (restart) {
+        console.log(`machine running (pid ${running}) — restarting it (--restart)`)
+        await stopDaemonOrExit()
       // Signed out, the daemon serves this computer under its own id and there is no account to be on
-      // the wrong one of — `wantedDaemonIdentity` is the same answer `restartDaemonForIdentity` uses.
-      if (!serving || serving === wantedDaemonIdentity()) {
+      // the wrong one of — `daemonIdentity` is the same answer `restartDaemonForIdentity` uses.
+      } else if (!serving || servesThisSignIn(serving)) {
         // `--repair` still does its provisioning here: it touches the managed runtimes, never the
         // bundle, and the live daemon picks a grid laid down now up on its next resolve (see
         // repairManagedRuntimes). Without this, a new pin could only be followed by a restart.
         if (repair) await repairManagedRuntimes(false)
+        await exitIfNotWorking(running, 0)
         console.log(`machine already running (pid ${running}) — it auto-reconnects.`)
         console.log('  check: harness status   ·   stop: harness stop   ·   update now: harness update')
         process.exit(0)
+      } else if (!session) {
+        // Nothing on disk says this daemon is on the wrong account: this start has only its own computer id, which a
+        // run under another HOME always differs from. A daemon is never replaced on that evidence.
+        console.error(`machine already running (pid ${running}) as another account — not replacing it: this start has no sign-in of its own.`)
+        console.error('  check: harness status   ·   replace it: harness start --restart')
+        process.exit(1)
+      } else {
+        console.log(`machine running (pid ${running}) as another account — restarting it on this sign-in`)
+        await stopDaemonOrExit()
       }
-      console.log(`machine running (pid ${running}) as another account — restarting it on this sign-in`)
-      await stopDaemonProcess()
     }
+    // Windows, the task registered: it starts the master, as the task would at logon; not under the spawn lock,
+    // which its own `harness start --if-down` takes (lib/platformDaemon.ts startThroughTask).
+    if (!ifDown && installedPlatform() === 'taskscheduler') {
+      // A pid file proven another process's is forgotten first, under the lock and only for that moment: the wait
+      // below would take that process for the master the task started.
+      const up = await withSpawnLock('start', () => runningDaemonPid(true)).catch(() => null)
+      if (up) {
+        await exitIfNotWorking(up, 0)
+        console.log(`machine already running (pid ${up}) — it auto-reconnects.`)
+        console.log('  check: harness status   ·   stop: harness stop')
+        process.exit(0)
+      }
+      const started = await startThroughTask(serviceDefinition({ logFile: LOG_FILE }), { ...platformDaemonDeps(), lockHeld: () => readSpawnLockOwner() !== null })
+      if (started.ok) return reportStarted(session, started.pid, 'taskscheduler')
+      if (!started.direct) {
+        console.error(`\n✗ ${started.detail}`)
+        console.error(`  logs   ${tildify(LOG_FILE)}   ·   harness service status`)
+        process.exit(1)
+      }
+      console.log(`  ${started.detail} — starting it directly`)
+    }
+    // Windows: a lock whose holder's pid was given to another process since would hold this start for the whole
+    // wait and then fail it; it is released first, judged again as it goes (`--if-down` did this already).
+    if (!ifDown && process.platform === 'win32') await releaseAbandonedLock(processIfDownDeps())
     await withSpawnLock('start', async () => {
       if (session) await resolveMachineIfUnknown(session)
       await launch(foreground, repair)
     }, {
       onWaiting: (owner) => console.log(`  the daemon is ${describeSpawnLockOwner(owner)} — waiting for it to finish…`),
     }).catch((error: unknown) => {
+      // A sandbox refuses the spawn lock (EPERM): Harness may well be running, out of this shell's reach, and an
+      // agent that read a stack trace here asked the person to let it start Harness (lib/unreachable.ts). With none
+      // running, it is told to start Harness outside the sandbox rather than that Harness runs.
+      const refusal = startRefusalText({ error, pid: readPid() })
+      if (refusal) { console.error(`\n✗ ${refusal}\n`); process.exit(1) }
       if (!(error instanceof SpawnLockBusyError)) throw error
       console.error(`\n✗ Could not start: the daemon spawn lock is ${describeSpawnLockFailure(error)}.`)
       console.error('  check   harness status   ·   stop it   harness stop')
@@ -1414,8 +1307,25 @@ async function startCommand(foreground: boolean, repair: boolean = false): Promi
  * `restartDaemonForIdentity` (must it be swapped?) and the daemon itself (what does it boot as?). They
  * disagreeing is how a window ends up asking a daemon for a machine it does not serve.
  */
-function wantedDaemonIdentity(): string {
+function daemonIdentity(): string {
   return readAuthSession()?.machineId || computerId()
+}
+
+/** [daemonIdentity] for the commands that cannot go on without it: a failure ends the command, said as `onErrorExit`
+ *  says it (most read it while making their arguments, outside the promise whose `catch` would). */
+function wantedDaemonIdentity(): string {
+  try { return daemonIdentity() } catch (error) { return onErrorExit(error) }
+}
+
+/** Whether a daemon that serves `machineId` serves this sign-in. A computer-id that cannot be read says nothing
+ *  against it: that daemon is left to report the file itself. */
+function servesThisSignIn(machineId: string): boolean {
+  try {
+    return machineId === daemonIdentity()
+  } catch (error) {
+    if (error instanceof ComputerIdUnreadable) return true
+    throw error
+  }
 }
 
 /**
@@ -1430,31 +1340,26 @@ async function resolveMachineIfUnknown(session: AuthSession): Promise<void> {
   try {
     await resolveComputerMachine(AbortSignal.timeout(RESOLVE_ON_START_TIMEOUT_MS))
   } catch (err) {
-    console.log(`  (machine id not resolved yet — ${err instanceof Error ? err.message : String(err)}; starting on the computer id, resolved on the next login or online start)`)
+    console.log(`  (machine id not resolved yet — ${errorKind(err)}; starting on the computer id, resolved on the next login or online start)`)
   }
 }
 const RESOLVE_ON_START_TIMEOUT_MS = 10_000
 
-/** Download + sha256-verify + canary the manifest's cli.js/notify.mjs, then atomically swap them into
- *  the installed CLI dir (dropping the .prev backups on success). The freshly-written cli.js is what the
- *  NEXT spawned daemon (`node cli.js __run`) executes — so staging here = "update, then run the new build".
- *  Runs in the short-lived CLI process, distinct from the daemon's own background `startSelfUpdater`. */
-async function downloadCanaryStage(entry: UpdateEntry, dir: string, log: (m: string) => void): Promise<boolean> {
-  const cliBuf = await downloadVerified(entry.cli)
-  const notifyBuf = await downloadVerified(entry.notify)
-  if (!await canary(cliBuf, dir, entry.version)) { log(`  ✗ the new build failed its self-check — keeping v${VERSION}`); return false }
-  // Asked for by name, so a version this machine once rolled back is installed and no longer rejected.
-  stage(dir, cliBuf, notifyBuf, entry.version)
-  confirmUpdate(dir) // canary passed + bytes already verified ⇒ drop the .prev backups
-  return true
+/** The terminal host payload newer than the one installed under [rootDir], or null (also when this platform or the
+ *  update URL has none: the CLI's update goes on). */
+async function newerPtyFor(rootDir: string): Promise<PtyEntry | null> {
+  const key = ptyPlatformKey()
+  let url: string
+  try { url = ptyManifestUrl(env.ADAPTER_UPDATE_URL) } catch { return null }
+  return key === null ? null : newerPtyForUpdate({ url, key, rootDir })
 }
 
 /** An explicit hn update manages only the installed bundle, never a checkout or a canary. */
 function isInstalledCli(): boolean {
   const installedCli = join(env.ADAPTER_CLI_DIR, 'cli.js')
   try {
-    const running = statSync(SCRIPT_PATH)
-    const installed = statSync(installedCli)
+    const running = statSync(SCRIPT_PATH, { bigint: true })
+    const installed = statSync(installedCli, { bigint: true })
     return running.dev === installed.dev && running.ino === installed.ino
   } catch { return SCRIPT_PATH === installedCli }
 }
@@ -1463,6 +1368,10 @@ function isInstalledCli(): boolean {
  *  background poll. Checks the manifest; if a newer build exists it stops any running daemon first (so
  *  its poller can't race our staging), swaps in the new bytes, then relaunches on them. No-op on a
  *  dev/repo build, and leaves the daemon running-on-the-old-build untouched when already up to date.
+ *
+ *  On Windows the terminal host's promoted payload counts too (lib/windows/ptyUpdateCommand.ts): a newer one is
+ *  installed under the same lock, before the CLI, and with the CLI current it is installed alone and the daemon
+ *  restarted. As for the CLI, a version this machine rolled back is installed anyway.
  *
  *  On a LOCAL build (`install-cli.sh`) it stops and says so: the automatic paths leave those alone
  *  (see {@link shouldAutoUpdate}), and a command that silently did the opposite would be the same
@@ -1494,38 +1403,48 @@ async function updateCommand(force: boolean): Promise<void> {
   // level with — the check that keeps a release from stomping the build is also the check that would
   // make the deliberate swap a no-op.
   const replacingLocalBuild = force && isLocalDevBuild(VERSION)
-  if (!entry || !(semverGt(entry.version, VERSION) || replacingLocalBuild)) {
+  const cliEntry = entry && (semverGt(entry.version, VERSION) || replacingLocalBuild) ? entry : null
+  // Asked before anything stops: a host that is current must not cost the daemon a restart.
+  const ptyRoot = process.platform === 'win32' ? dirname(resolve(env.ADAPTER_CLI_DIR)) : null
+  const pty = ptyRoot === null ? null : await newerPtyFor(ptyRoot)
+  if (!cliEntry && !pty) {
     console.log(`✓ Already on the latest version (v${VERSION}).`)
     process.exit(0)
   }
 
-  // A newer build exists. Stop the running daemon FIRST so its own background updater can't race our
-  // staging on the .prev/.tmp files, then swap the bytes and bring it back up on the new build.
+  // A newer build or terminal host exists. Stop the running daemon FIRST so its own background updater can't
+  // race our staging on the .prev/.tmp files, then swap the bytes and bring it back up on the new build.
   //
   // The whole stop → stage → relaunch sequence runs under the spawn lock. Between the stop and the
   // relaunch there is no pid file for several seconds, and anything that spawns `harness start` on
   // "no daemon" (the desktop app does, every few seconds) used to land a second child in that gap.
-  const staged = entry
   await withSpawnLock('update', async () => {
-    const running = readPid()
+    const running = await settledPid()
     const wasRunning = !!(running && isAlive(running))
     const relaunch = async (): Promise<void> => {
       await new Promise((r) => setTimeout(r, 1000)) // grace for the backend to release the one-machine claim
       await launch(false) // spawns a fresh daemon on the new bytes, prints status, and exits
     }
-    if (wasRunning) { console.log('  stopping the running adapter…'); await stopDaemonProcess() }
+    if (wasRunning) { console.log('  stopping the running adapter…'); await stopDaemonOrExit() }
 
-    console.log(`▸ Updating v${VERSION} → v${staged.version}…`)
-    let ok = false
-    try { ok = await downloadCanaryStage(staged, resolve(env.ADAPTER_CLI_DIR), (m) => console.log(m)) }
-    catch (e) { console.error(`✗ Update failed: ${e instanceof Error ? e.message : e}`); ok = false }
-    if (!ok) {
-      if (wasRunning) await relaunch() // staging failed → bring the OLD build back so `update` never leaves it down
-      process.exit(1)
+    // Download, verify and canary the host and the build, then put them in, the host first (lib/updateCommand.ts). The
+    // freshly-written cli.js is what the NEXT spawned daemon (`node cli.js __run`) executes — so staging here =
+    // "update, then run the new build". An installed host is on probation, and the master the relaunch (or the next
+    // `harness start`) brings up keeps it or rolls it back; with the build it was paired with, both.
+    const done = await runUpdateSteps({ cliEntry, pty, cliDir: resolve(env.ADAPTER_CLI_DIR), ptyRoot, currentVersion: VERSION })
+    // Nothing new went in: bring the OLD build back so `update` never leaves it down. A host only a newer build could
+    // use, left out, is no failure: there was nothing this build could take.
+    const nothing = done.cli === 'failed' || (done.cli === 'none' && done.pty !== 'installed')
+    if (nothing) {
+      const leftOut = done.cli === 'none' && done.pty === 'paired'
+      if (leftOut) console.log(`✓ Already on the latest version (v${VERSION}).`)
+      if (wasRunning) await relaunch()
+      process.exit(leftOut ? 0 : 1)
     }
-    console.log(`  ✓ installed v${staged.version}`)
     if (wasRunning) { await relaunch(); return }
-    console.log(`✓ Updated to v${staged.version}. Run \`harness start\` to connect.`)
+    console.log(done.cli === 'installed'
+      ? `✓ Updated to v${cliEntry?.version}. Run \`harness start\` to connect.`
+      : `✓ Updated the terminal host to ${pty?.version}. Run \`harness start\` to connect.`)
     process.exit(0)
   }, {
     onWaiting: (owner) => console.log(`  the daemon is ${describeSpawnLockOwner(owner)} — waiting for it to finish…`),
@@ -1537,7 +1456,8 @@ async function updateCommand(force: boolean): Promise<void> {
 }
 
 /**
- * Stop the local adapter and discard this computer's SSO session — local, and unable to fail.
+ * Stop the local adapter and discard this computer's SSO session — local, and failing only when the session's file cannot
+ * be deleted.
  *
  * **This DOES sign the grid out too, as of the one-sign-in flow.** That reverses the rule this
  * comment used to state, so the reversal is written down rather than left to be rediscovered: one
@@ -1553,18 +1473,46 @@ async function updateCommand(force: boolean): Promise<void> {
  * It runs BEFORE the harness session is cleared, because `grid logout` tears down every serve child
  * on this box first, while the token that makes their deregistration authoritative still exists.
  */
+/** How long signing out waits for the server to end a Harness session. */
+const SIGN_OUT_REVOKE_TIMEOUT_MS = 5_000
+
+/**
+ * End a Harness session ([refreshToken]) on the server: signing out, `reset`, and a `login --force` that replaced it.
+ * An SSO sign-in is not ours to end. Best effort and bounded — never waits on, or fails over, the network — and says
+ * so when the server could not be reached.
+ */
+async function endSignInOnServer(refreshToken: string | undefined, which = 'this sign-in'): Promise<void> {
+  if (!/^(hnr|htr)_/.test(refreshToken ?? '')) return
+  const ended = await postJson('/api/auth/revoke', { refreshToken }, {}, AbortSignal.timeout(SIGN_OUT_REVOKE_TIMEOUT_MS)).then(() => true, () => false)
+  if (!ended) console.log(`Could not end ${which} on the server; it can no longer be used from here, and ends on its own after 90 days unused.`)
+}
+
 async function logout(): Promise<void> {
+  const chain = ancestorsOnce()
+  const asked = personAsked('logout', chain)
   // Through the lock-taking stop, not an inline kill: a logout that lands mid-handoff would otherwise
   // SIGTERM the OLD daemon, leave the new one coming up, and then delete the session under it.
-  const { pid: stoppedPid } = await stopDaemonProcess()
-  // Before clearAuthSession: see the note above on serve children. Its exit code is deliberately
-  // dropped — this command cannot fail — and its own words have already reached the terminal.
+  const { pid: stoppedPid } = await stopDaemonOrExit()
+  // Before removeSignIn: see the note above on serve children. Its exit code is deliberately
+  // dropped — a grid condition does not fail this command — and its own words have already reached the terminal.
   const gridOut = await passThroughToGridLogout([])
-  clearAuthSession()
-  rmSync(MACHINE_NAME_FILE, { force: true })
-  // Same reason as the name above: the cached machine list describes the account that just left, and the
-  // local `/api/machines` fallback would otherwise hand it to whoever signs in next on this computer.
-  rmSync(machineListCachePath(), { force: true })
+  const refreshToken = readAuthSession()?.refreshToken
+  const endOnServer = endSignInOnServer(refreshToken)
+  const kept = keptSecret(() => removeSignIn('logout', asked, chain))
+  await endOnServer
+  // Not started again: a daemon would come back on the sign-in that is still here.
+  if (kept) signInStillHere(kept, 'logout')
+  // Same reason as the name: the cached machine list describes the account that just left, and the local
+  // `/api/machines` fallback would otherwise hand it to whoever signs in next on this computer. A held file is said in
+  // a word and its errno code, as `reset` says it: the raw error names the path. Not started again: a daemon would
+  // come back under the name of the account that left. Each is tried: a name held must not keep the list.
+  const stateKept = [MACHINE_NAME_FILE, machineListCachePath()].map((file) => {
+    try { deleteHeld(file, false); return null } catch (error) { return errnoOf(error) }
+  }).find((code) => code !== null)
+  if (stateKept) {
+    console.error(`\n  ✗ Local machine CLI state is still on this computer (STATE_NOT_DELETED (${stateKept})). Run \`harness logout\` again.\n`)
+    process.exit(1)
+  }
   // Only when there was no `grid` to run at all. A child that ran has already said what it did, and
   // repeating "your grid sign-in is still here" after a successful sign-out would be false.
   if (!gridOut.ran) warnIfGridSignInRemains()
@@ -1591,2546 +1539,28 @@ async function logout(): Promise<void> {
  * route to the same end (a mutable id, a live re-bind) touches the socket, the E2EE identity and the
  * local binding at once, and the daemon already survives a restart cleanly for every update.
  *
- * No-op when nothing is running (`harness start` boots on the new session by itself) or when the daemon
- * already wears the right id (a `harness login` on a computer that was signed in all along).
+ * If it was running before sign-in, or `login --force` stopped it before switching accounts, bring it back
+ * when sign-in leaves it down. A clean exit is intentional to launchd and systemd, so their restart policy
+ * does not bring a daemon back after its identity changes.
  */
-async function restartDaemonForIdentity(): Promise<void> {
+async function restartDaemonForIdentity(restartIfDown = false): Promise<void> {
   // OUR daemon, by its pid file and private socket. A login in another HOME must never restart a
   // different OS user's daemon just because it happens to hold the default TCP port.
-  const pid = readPid()
-  if (!pid || !isAlive(pid)) return
+  const pid = await settledPid()
+  if (!pid || !isAlive(pid)) {
+    if (!restartIfDown) return
+    console.log('  starting the daemon again on this account…')
+    await launch(false)   // prints the status block and exits
+    return
+  }
   const daemon = await runningDaemonStatus()
   if (!daemon) return
   if (daemon.machineId === wantedDaemonIdentity()) return
   console.log('  restarting the daemon on this account…')
-  await stopDaemonProcess()
+  await stopDaemonOrExit()
   await launch(false)   // prints the status block and exits
 }
 
-
-/** Set by runForeground once the DSH companions exist; a frame projected before that carries none. */
-let activityFrameContextRef: ((s: RegisteredSession) => ActivityFrame | null) | null = null
-let dshFrameContextRef: ((s: RegisteredSession) => AgentDshContext | null) | null = null
-
-function projectFrame(s: RegisteredSession, selectedModel: string | null): Promise<AgentFrame> {
-  return agentFrame(s, {
-    tokenUsage: agentTokenUsage.get(s),
-    selectedModel,
-    terminalAvailable: registry.terminalAvailable(s.agentId),
-    dsh: dshFrameContextRef?.(s) ?? null,
-    activity: () => activityFrameContextRef?.(s) ?? null,
-  })
-}
-
-function primaryTerminalLabel(session: RegisteredSession): string {
-  const runtime = session.runtimes.find((candidate) => terminalRouteKey(candidate) === session.primaryRuntimeKey)
-  return runtime ? terminalRuntimeLabel(runtime) : 'dormant'
-}
-
-
-/** The daemon body: hooks + watcher + process discovery + backend socket. */
-async function runForeground(session: AuthSession | null): Promise<void> {
-  installTimestampedConsole() // daemon-only: every harness.log line gets a wall-clock timestamp
-  const startedAt = Date.now()
-  // Set when the restore pass could not run. The reconciler reads it at call time (its deps are built
-  // long before this is decided) and keeps rows it would otherwise retire — see `onRemoved`.
-  // Restore did not run this boot (every row), or could not look at these rows (core/agents/discovery.ts).
-  let restoreFailed = false
-  const restoreUnsurveyed = new Set<string>()
-  let discoveryReady = false
-  let discoveryError: string | null = null
-  // How a boot that failed AFTER this server bound turns its own status not-ready: the app reads
-  // `discoveryReady: false` as "alive, not ready" and stops respawning over it (`enterSafeMode`).
-  daemonBoot.markNotReady = (reason) => { discoveryReady = false; discoveryError = reason }
-
-  // The pid file is claimed further down, the moment the control port is bound — not here, and not
-  // by whoever spawned us. See the comment at that claim.
-
-  // Last-resort net: a stray throw in ANY long-lived callback (a malformed JSONL line, a hostile backend
-  // frame, a timer) must NEVER take the daemon down — there is no supervisor. Log it and keep running.
-  // (Startup errors still fail loudly: they reject the runForeground promise → onError → exit, not these.)
-  process.on('unhandledRejection', (reason) => {
-    console.error('[fatal-guard] unhandledRejection:', reason instanceof Error ? (reason.stack ?? reason.message) : reason)
-  })
-  process.on('uncaughtException', (err) => {
-    console.error('[fatal-guard] uncaughtException:', err instanceof Error ? (err.stack ?? err.message) : err)
-  })
-
-  // ── THE UPDATER GOES FIRST. Everything below this point can throw, hang, or wait on a vendor file,
-  // a port, or tmux — and a daemon that never finishes starting is a daemon that can never be fixed:
-  // there is no supervisor, and the desktop app only re-runs `harness start` on the same broken bytes.
-  // Started here, a published fix lands on its own however badly the rest of the boot goes.
-  //
-  // `onStaged` is one indirection on purpose: the handoff's teardown does not exist yet and must not move
-  // (it tears down two dozen subsystems declared further down). Until it is ready, a staged update is
-  // applied by `bootHandoff`, which hands the machine over without finishing start-up.
-
-  // Self-update ONLY manages the INSTALLED copy (`~/.harness/cli/cli.js`). A dev/repo run — `tsx`
-  // (`npm run dev`) OR `node dist/cli.js` from the checkout — must NEVER self-update: it would swap
-  // the published bundle into ~/.harness/cli and restart, hijacking the version you're developing.
-  // Match by inode so symlinks/realpath don't fool it; fall back to a path compare.
-  const installedCli = join(env.ADAPTER_CLI_DIR, 'cli.js')
-  let isInstalledCopy = SCRIPT_PATH === installedCli
-  try { isInstalledCopy = statSync(SCRIPT_PATH).ino === statSync(installedCli).ino } catch { /* keep path compare */ }
-  if (isInstalledCopy && !env.ADAPTER_UPDATE_DISABLE) {
-    daemonBoot.updater = startSelfUpdater({
-      currentVersion: VERSION,
-      url: env.ADAPTER_UPDATE_URL,
-      key: env.ADAPTER_UPDATE_KEY,
-      dir: env.ADAPTER_CLI_DIR,
-      intervalMs: env.ADAPTER_UPDATE_CHECK_MS,
-      slotSecond: env.ADAPTER_UPDATE_SLOT_SEC,
-      // The lock spans the byte swap AND the handoff it triggers, as one critical section: a
-      // `harness start` that lands between the two would otherwise stage over our .prev, and one
-      // that lands during the handoff would spawn a second daemon.
-      withLock: (fn) => withSpawnLock('handoff', fn, {
-        onWaiting: (owner) => console.log(`[update] waiting — the daemon is ${describeSpawnLockOwner(owner)}`),
-      }),
-      onStaged: (v) => daemonBoot.applyStagedUpdate(v),
-      limits: { idleMs: env.ADAPTER_UPDATE_IDLE_MS, deadlineMs: env.ADAPTER_UPDATE_DEADLINE_MS, floorBytesPerSecond: DOWNLOAD_LIMITS.floorBytesPerSecond },
-      stageWhileJudged: !coreLink.supervised || process.env.HARNESSD_JUDGES_SUPERSEDED === '1',
-    })
-    const slotted = env.ADAPTER_UPDATE_SLOT_SEC >= 0 && 60_000 % env.ADAPTER_UPDATE_CHECK_MS === 0
-    console.log(`[update] self-update on · v${VERSION} · every ${Math.round(env.ADAPTER_UPDATE_CHECK_MS / 1000)}s`
-      + (slotted ? ` at :${String(env.ADAPTER_UPDATE_SLOT_SEC % 60).padStart(2, '0')}` : ''))
-  } else if (!env.ADAPTER_UPDATE_DISABLE) {
-    console.log(`[update] self-update off · running a dev/repo build (v${VERSION}), not the installed copy`)
-  }
-
-  // Keep the CLI's recovery updater armed first. hn is an independent, optional download.
-  daemonBoot.tuiUpdater = startTuiUpdater({
-    currentVersion: VERSION,
-    isInstalledCopy,
-    disabled: env.ADAPTER_UPDATE_DISABLE,
-    intervalMs: env.ADAPTER_UPDATE_CHECK_MS,
-    slotSecond: env.ADAPTER_UPDATE_SLOT_SEC,
-  })
-  // The update handoff (core/updateHandoff.ts): after the updaters, never above them (startupOrder.spec.ts),
-  // and ahead of the /api/status handler that reads whether it is under way and of shutdown(), which takes
-  // a successor it is judging down with us.
-  const updateHandoff = createUpdateHandoff({
-    version: VERSION, supervised: coreLink.supervised, exitForUpdate: () => process.exit(CORE_EXIT_UPDATE),
-    handOff: handOffWithoutMaster, log: (line) => console.log(line), error: (line) => console.error(line),
-  })
-
-  // Another daemon serves this data folder: leave before reading or writing anything of its — its
-  // registry, its viewers, its panes. Just after the updaters, never before them (startupOrder.spec.ts);
-  // their first check is a slot away, and a daemon that leaves here is gone long before it.
-  await refuseServedDataFolder(localSocketPath(env.ADAPTER_DATA_DIR, env.PORT))
-
-  // harnessd's master saw this core crash again and again: start nothing that could do it again. The
-  // updaters above keep running, so a published fix still lands (`enterSafeMode`).
-  if (process.env.HARNESSD_SAFE_MODE) throw new SafeModeRequest(process.env.HARNESSD_SAFE_MODE)
-
-  const savedApis = new ApiConnections(env.ADAPTER_DATA_DIR)
-  // Before any agent is probed: one already running on a saved API's model reports that model.
-  rememberSavedApis(savedApis)
-  const prepareApiTools = (cwd: string | null | undefined, engine: string): void => {
-    if (!cwd) return
-    try { prepareApiInstructions(savedApis, cwd, engine) }
-    catch { console.warn('[apis] Tool instructions could not be added. Saved connections remain available through harness api.') }
-  }
-
-  // A managed grid already here follows its pin on EVERY daemon start — this one, and the restart a
-  // self-update ends in — not only on `--repair`: the pin is expected to move, and a machine installed
-  // last month has to notice. A machine with none gets none from a start: grid is an add-on, installed
-  // the first time a grid feature is used (`ensureGrid`, below). Not awaited: a download must never
-  // hold the control port back, and every grid call resolves the binary afresh (`gridBinaryPath`), so
-  // whatever lands is picked up as it lands. Best-effort by construction — it returns, never throws.
-  const followGridPin = (): Promise<unknown> => managedGridPath()
-    ? ensureManagedGrid((m) => console.log(`[grid-runtime] ${m}`))
-    : Promise.resolve(null)
-  void followGridPin()
-  // …and keeps following it while this daemon runs: a pin moved after the start reaches it within ten
-  // minutes rather than at the next restart (`startGridPinRecheck`).
-  startGridPinRecheck({ ensure: followGridPin })
-
-  registry.load()
-  // Persisted locators are hints until this process has observed their terminal root and PID/start marker.
-  // Mark them dormant before the backend socket can publish anything; the first authoritative reconcile
-  // reactivates matching process agents without changing their public identity or session binding.
-  await registry.transaction(() => {
-    for (const session of registry.list()) registry.setActive(session.agentId, false)
-  })
-  // Unset means AUTO: watch every backend usable on this machine, which is tmux and only tmux (see
-  // config/terminalConfig.ts). `parseTerminalBackends` drops a retired `herdr` still named in someone's
-  // environment rather than refusing to boot on it.
-  const backendsExplicit = env.TERMINAL_BACKENDS !== undefined
-  const terminalConfig = {
-    backends: env.TERMINAL_BACKENDS ?? ALL_TERMINAL_BACKENDS,
-  }
-  // Before ANY tmux call: a daemon that came up outside a terminal (the usual shape after a reboot)
-  // has a minimal PATH, and every `execFile('tmux', …)` below would ENOENT. Ask the user's own login
-  // shell where tmux is and adopt that directory, the same way the engine launch already consults it.
-  // Both of these are independent login-shell spawns with nothing dependent on the other's
-  // result — started together here so their wall-clock cost overlaps instead of adding up.
-  // `loginShellEnvPromise` is awaited later, near the existing `[env]` log line.
-  const tmuxPathPromise = terminalConfig.backends.includes('tmux') ? ensureTmuxOnPath() : null
-  const loginShellEnvPromise = warmLoginShellEnvironment()
-  // Missing tmux is a STATE, not a reason to refuse to start. The daemon already models a machine
-  // without it — `tmuxBackend` is null whenever the config omits tmux, every caller tests it, and the
-  // create/restart/resume paths answer `TMUX_UNAVAILABLE` — so it can still serve its status, the
-  // local socket, the backend link and its updater, and say what is missing. Refusing instead left a
-  // machine whose PATH lost tmux with a daemon that could not start and therefore could not be fixed.
-  let tmuxUnavailable: string | null = null
-  if (tmuxPathPromise) {
-    const tmuxPath = await tmuxPathPromise
-    if (tmuxPath.state === 'absent') {
-      tmuxUnavailable = tmuxPath.reason
-      console.error(`[tmux] unavailable: ${tmuxPath.reason} · install tmux and verify \`tmux -V\`,`
-        + ' then restart — agents cannot be created or restored until then')
-    } else if (tmuxPath.state === 'adopted') {
-      console.log(`[tmux] not on the daemon PATH · adopted ${tmuxPath.path} · ${tmuxPath.from}`)
-    }
-  }
-  // The desktop's pane colours, for tmux's `window-style` (lib/hostTheme.ts): the last ones the app
-  // sent, or its stock dark palette until it says otherwise. Read through a closure so a change
-  // reaches sessions created after it without rebuilding the backend.
-  let hostTheme: HostTheme = loadHostTheme() ?? DEFAULT_HOST_THEME
-  const tmuxBackend = terminalConfig.backends.includes('tmux') && !tmuxUnavailable ? new TmuxBackend(() => hostTheme) : null
-  const terminalBackends = tmuxBackend ? [tmuxBackend] : []
-  const terminals = new TerminalBackendCoordinator(
-    terminalBackends,
-    terminalConfig.backends,
-  )
-  console.log(`[terminal] enabled backends: ${terminalConfig.backends.join(', ')}`)
-  if (tmuxBackend) {
-    // Before the first inventory: sessions a pre-prefix build named `<engine>-<ts>` are renamed to
-    // `harness-<engine>-<ts>` so discovery's whitelist sees the registry's own panes again.
-    const ownedPanes = new Map(registry.list().flatMap((session) => session.runtimes
-      .filter((runtime) => runtime.backend === 'tmux')
-      .map((runtime) => [runtime.paneId, session.engine] as const)))
-    for (const adopted of await adoptLegacyHarnessSessions(ownedPanes)) {
-      console.log(`[terminal] renamed tmux session ${adopted.from} → ${adopted.to} (pane ${adopted.paneId}) · named by a build before the harness- prefix`)
-    }
-    const tmuxStartup = await tmuxBackend.inventory()
-    console.log(tmuxStartup.state === 'available'
-      ? '[terminal] tmux: available'
-      : `[terminal] tmux: ${tmuxStartup.state} (${tmuxStartup.reason})`)
-  }
-  const sqliteWarning = sqlitePreflightMessage()
-  if (sqliteWarning) console.warn(sqliteWarning)
-  // The user's shell environment is captured at startup, not on the first recap — a slow profile
-  // (nvm, conda, …) then stalls nothing live. Started above alongside the tmux PATH probe, and LOGGED
-  // when it lands, never waited on: nothing before the control port binds needs it (lib/loginShellEnv
-  // caches the capture; engine one-shots read it through `loginShellEnvironment()`), and a second
-  // login shell held the port — and with it the app's "Starting local service…" — for as long as the
-  // slower of the two shells took. See lib/loginShellEnv.ts: this is what lets a recap reach a
-  // credential the user exports from their rc file, which a launchd/systemd-parented daemon never read.
-  {
-    const t0 = Date.now()
-    void loginShellEnvPromise.then((captured) => {
-      const count = Object.keys(captured).length
-      console.log(count
-        ? `[env] read ${count} variables from the login shell in ${Date.now() - t0}ms (engine one-shots only)`
-        : '[env] could not read a login shell environment — engine one-shots use the daemon environment only')
-    })
-  }
-
-  // Reading and writing panes through control leases (core/terminals/control.ts).
-  const terminalControl = createTerminalControl({ resolve: (target) => registry.resolve(target), terminals })
-  const pinnedControls = terminalControl.pinnedControls
-  const invalidateTerminalControl = terminalControl.invalidateTerminalControl
-  const captureTerminal = terminalControl.captureTerminal
-  const submitTerminal = terminalControl.submitTerminal
-  const typeTerminal = terminalControl.typeTerminal
-  const keyTerminal = terminalControl.keyTerminal
-  const validateTerminal = terminalControl.validateTerminal
-  // Persisted records are not trusted blindly. The process reconciler below adopts a matching live
-  // runtime, replaces it immediately when PID/start-marker changed, and requires two successful misses
-  // before removing it. Probe errors leave the registry untouched.
-  // The voice router needs to know which engines the machine actually runs: a router warmed for an
-  // engine no agent uses is a worker nobody asked for.
-  const syncRecapPool = (): void => {
-    setVoiceRouterSessions(registry.active())
-  }
-  syncRecapPool()
-  const runtimeProfiles = new RuntimeProfileManager()
-  // An agent's Model/Effort choices, or every live agent's: what `models_list` answers (services/models.ts)
-  // and the dial's picker reads, so neither can show a catalog the machine would not honour.
-  const runtimeModels = (agentId?: string): Promise<RuntimeModelOption[]> => {
-    if (!agentId) return runtimeProfiles.modelsForSessions(registry.list())
-    const session = registry.resolve(agentId)
-    return session ? runtimeProfiles.modelsForSession(session) : Promise.resolve([])
-  }
-  // NB: hooks are installed AFTER the hook server binds (below), with the port it actually got — the
-  // server may fall back to a free port if env.PORT is taken, and the hooks must point at the real one.
-
-  // Telling the app and the dial about agents (core/agents/events.ts). The socket is read when each
-  // frame goes out: until it exists, frames are dropped, and start-up announces every agent again.
-  const agentEvents = createAgentEvents({
-    sink: () => backendRef,
-    terminalAvailable: (agentId) => registry.terminalAvailable(agentId),
-    resolve: (target) => registry.resolve(target),
-    stopped: (agentId) => stoppedAgents.get(agentId),
-    project: (s) => projectFrame(s, runtimeProfiles.selectedModel(s)),
-  })
-  const syncSession = agentEvents.syncSession
-  const announceRename = agentEvents.announceRename
-  agentTokenUsage.onChanged = agentEvents.onTokenUsageChanged
-  const announceSession = agentEvents.announceSession
-
-  // Conversations on this machine that Harness did not start, found where each engine keeps them so
-  // Cmd-P can find them and open one here; and which sessions a process has open right now. Harness's
-  // own byproducts (recaps run in its data folder) are never among them.
-  const externalEngines = externalProviders()
-  const externalSessions = new ExternalSessions({ providers: externalEngines, excluded: [env.ADAPTER_DATA_DIR], log: (line) => console.warn(line) })
-  const openSessions = new OpenSessions({ providers: externalEngines, log: (line) => console.warn(line) })
-  // The core's side of the boundary its services stand on, and the ports it reaches them through (core/api.ts).
-  const coreApi = createCoreApi({
-    dataDir: env.ADAPTER_DATA_DIR,
-    registry,
-    stoppedAgents,
-    databaseHistory,
-    externalSessions,
-    openSessions,
-    syncSession,
-    runtimeModels,
-    viewerChanged: (agentId) => {
-      backendRef?.viewerForwarder.refresh(agentId)
-      backendRef?.interactiveViewers.refresh(agentId)
-    },
-    gridNamed: (name) => backendRef?.setHarnessGridName(name),
-    gridModelsChanged: () => { void backendRef?.pushGridModels() },
-    privateGridName: async () => (await backendRef?.privateGridName()) ?? null,
-    machineName: () => backendRef?.machineName() ?? null,
-    dshInstallStatus: (status) => backendRef?.send({ type: 'dsh_install_status', payload: status }),
-    // The backend mints and remembers the account's grid name; this CLI holds neither the account's
-    // email nor its id. An older backend (no route) answers nothing, which the grid reconcile treats as
-    // "no grid yet". Bounded so a stalled control-plane connection cannot hold the attempt open.
-    mintGridName: async () => {
-      const { headers } = await controlPlaneAuth()
-      return (await postJson<{ gridName?: string }>('/api/grid/name', {}, headers, AbortSignal.timeout(GRID_MINT_TIMEOUT_MS))).gridName ?? null
-    },
-    accessToken: () => new AuthSessionManager(backendHttpBase()).accessToken(),
-    // What a device or another machine asks of an agent here: the SAME handlers the backend socket
-    // drives, called directly — the slash-command adaptation and the turn and question plumbing live there.
-    runtimeProfile: (session) => runtimeProfiles.selectedModel(session),
-    setRuntime: (agentId, model, effort) => {
-      const s = registry.resolve(agentId)
-      if (!s || !model) return
-      void runtimeController.setProfile(s.sessionId || agentId, `runtime-v1:${s.sessionId || agentId}:${s.engine}:${model}@${effort || 'auto'}`)
-    },
-    // The same path the window's `agent_fork` takes.
-    fork: async (agentId) => {
-      if (!backendRef?.onForkAgent) return { ok: false, error: 'UNSUPPORTED' }
-      const result = await backendRef.onForkAgent({ agentId, name: null, prompt: null })
-      return result.ok ? { ok: true, agentId: result.session.agentId } : { ok: false, error: result.error, detail: result.detail }
-    },
-    turns: {
-      send: (agentId, text) => backendRef?.onMessage?.(agentId, text),
-      stop: (agentId) => backendRef?.onCancel?.(agentId),
-      recent: (agentId, n) => mirror.recent(registry.resolve(agentId)?.sessionId || agentId, n),
-      asks: (agentId) => mirror.recentAsks(registry.resolve(agentId)?.sessionId || agentId),
-    },
-    questions: {
-      // The device's own object, verbatim: rebuilt as `{ [requestId]: optionId }` it was keyed by the
-      // REQUEST id, not the question key `asking.answer` expects, and named a question that does not exist.
-      answer: (agentId, requestId, answers) => { void asking.answer({ agentId, requestId, answers }) },
-      answerReviewed: async (answer) => (await questions.answer({ agentId: answer.agentId, requestId: answer.requestId,
-        answers: answer.answers, expectedQuestions: answer.questions, selectedLabels: answer.selections, freeTextKeys: answer.freeTextKeys })).ok,
-    },
-  })
-  const ports = emptyPorts()
-  // Each service starts and is called through the host, so one that fails is logged and left off and
-  // the core carries on without it (core/serviceHost.ts).
-  const serviceHost = createServiceHost(ports, { faults: testFaults(process.env.HARNESSD_TEST_FAULTS) })
-  // The DSH companions: each harness agent's viewer and verdict watch (services/viewers.ts), started below.
-  dshFrameContextRef = (s) => ports.viewers?.frameContext(s) ?? null
-  const attachDsh = (s: RegisteredSession): void => ports.viewers?.attach(s)
-  const detachDsh = (agentId: string): void => ports.viewers?.detach(agentId)
-
-  // The folders agents work in: branch names and unused worktrees (services/workspaces.ts), started below.
-  const syncTerminalTitles = async (): Promise<void> => {
-    ports.workspaces?.nameBranches()
-    const titles = await terminals.titles()
-    // The machine's name now, beside every name it has had: a title that is one of them is refused.
-    machineNames.observe()
-    if (titles.size === 0) return
-    for (const session of registry.list()) {
-      // Codex's own thread name when it has one; otherwise what the engine put on its terminal.
-      const title = engineSessionTitle(session, terminals.titleFor(session, titles))
-      if (!title) continue
-      const before = projectDisplayName(session)
-      // Fall back to the agent id: a terminal that became an engine harness (e.g. opencode typed
-      // into a New Terminal) has no engine session id — nothing fired a session-start hook — but its
-      // pane title is still readable and should still rename the harness.
-      const updated = registry.updateTitle(session.sessionId || session.agentId, title)
-      if (!updated) continue
-      const after = projectDisplayName(updated)
-      if (after !== before) {
-        syncSession(updated)
-        announceRename(updated)
-      }
-    }
-  }
-  let autonomousDeviceDirect: AutonomousDeviceDirect | undefined
-  let deviceStoreRef: ReturnType<typeof createDeviceStore> | undefined
-  let autonomousDeviceService: AutonomousDeviceService | undefined
-  let devicePartsBuilt = false
-  let appFormWindow: { machineId: string; connId: string } | undefined
-  let appVoiceFocus: { machineId: string; agentId: string; connId: string } | undefined
-  let backendRef: BackendSocket | undefined
-  /** Assigned below, once the grid reconcile exists. A backend (re)connect is the signal that the
-   *  control plane is reachable again, which is precisely what an earlier attempt may have lacked. */
-  let fullReconcile: (announceDevice?: boolean) => Promise<void> = async () => {}
-
-  const auth = new AuthSessionManager(backendHttpBase())
-  // The account's machine id when this computer is signed in; its own durable computer id when it is
-  // not. Both are just "the id this daemon serves under" to everything downstream — the local
-  // websocket binds clients to it, the app selects by it — and the backend binds a machine to the
-  // computer id at login, so a sign-in ADOPTS this machine rather than minting a second one.
-  // The trust group (lib/e2ee/groupSyncer.ts). Built once the relay pool exists, far below; the hook
-  // handlers and the backend callbacks declared before then reach it through this.
-  let groupSyncer: GroupSyncer | null = null
-  // The account's device key log (lib/e2ee/deviceLogSyncer.ts): signing in is what makes this machine's
-  // devices trust it, and it them. Built beside the trust group, which it feeds.
-  let devLogSyncer: DeviceLogSyncer | null = null
-  /** The identity this machine was removed under is never used again: the next start mints a new one. */
-  const spendIdentity = (): void => {
-    const identityFile = join(env.ADAPTER_DATA_DIR, 'e2e', 'identity.json')
-    try { renameSync(identityFile, `${identityFile}.removed-${Date.now()}`) } catch { /* already gone */ }
-  }
-  const autonomousEnv = session?.autonomousEnv ?? env.AUTONOMOUS_ENV
-  const backend = new BackendSocket(session?.machineId ?? computerId(), auth, (connected) => {
-    if (!connected) return
-    const sessions = registry.advertised()
-    console.log(`[cli] connected · ${sessions.length} agent(s) registered`)
-    void fullReconcile(true).catch((err) => {
-      console.error('[runtime-profile] connect reconcile failed:', err instanceof Error ? err.message : err)
-    })
-  }, computerId(), autonomousEnv)
-  backendRef = backend
-  // Nothing is answered until start-up is done (see the end of this function).
-  backend.holdRequests()
-  daemonBoot.openRequests = () => backend.openRequests()
-  const teams: TeamsPort = {
-    prepare: (...args) => ports.teams?.prepare(...args) ?? (() => {}),
-    started: (...args) => ports.teams?.started(...args),
-    raw: (...args) => ports.teams?.raw(...args),
-    forget: (agentId) => ports.teams?.forget(agentId),
-  }
-  backend.viewerTargetProvider = (agentId) => ports.viewers?.forwardingUrl(agentId) ?? null
-
-  ensureBundledCoreHarnesses()
-
-  // Models: grid access, the model pictures on agents' frames, the keystroke prewarm, and the models
-  // requests the apps send (services/models.ts).
-  serviceHost.start('models', startModels, coreApi, MODELS_FALLBACKS, MODELS_REQUESTS)
-  const models = ports.models
-  backend.ensureGrid = models ? (request) => models.ensure(request) : null
-  // Models switched off: the socket reads grid as it stands, as it does with no models at all.
-  serviceHost.onOff('models', () => { backend.ensureGrid = null })
-
-  /**
-   * Is ANY device surface watching this machine?
-   *
-   * Two answers, both real: a device connected through the backend (`hasCommander`), and the dial on the
-   * USB cable, which reaches this daemon directly over serial and is invisible to the socket that counts
-   * the others.
-   *
-   * This gates the whole device mirror — the "Working…" card and the LLM recap. Reading it as
-   * backend-only meant a dial plugged into a machine with no WiFi device saw a turn start in its tmux
-   * pane and then nothing at all: the daemon skipped GENERATING the cards, so there was nothing to send.
-   */
-  // A PLUGGED-IN DIAL IS ALWAYS WATCHING THIS COMPUTER. It used to be gated on the dial having this
-  // machine selected, because the carousel held one machine's agents at a time; it now holds every
-  // machine's at once, so this computer's tiles are on screen whichever machine the wheel last landed on
-  // and skipping the recap here would leave them permanently blank.
-  /** Agents with a tile open in the desktop window right now. Empty when no window is attached. */
-  const cleanupTabs = new OpenTabProtection({
-    machineId: () => backend.machineId,
-    sessions: () => registry.list(),
-    readDesk: () => proxyBackend('GET', '/api/desk'),
-  })
-  let openPaneAgents = new Set<string>()
-  /** Whether the window those tiles belong to is actually in front. See onAppPanes. */
-  let appWindowForeground = true
-  /**
-   * Is this agent already in front of somebody at this desk?
-   *
-   * Both halves are needed and neither alone is enough: a tile on the tab says WHERE it is, the window
-   * being in front says whether anyone can see it. The dial used to be told the first half only, so it
-   * stayed quiet about a turn that finished while the window sat behind a browser — which is the one
-   * case a notification exists for — and the window, which checks both (`_visibleOnTab`), spoke up.
-   * Two screens, two answers, from one tab.
-   */
-  const alreadyOnScreen = (agentId: string): boolean =>
-    appWindowForeground && openPaneAgents.has(agentId)
-  const cableWatchingLocal = (): boolean => cableRef?.isConnected === true
-
-  const deviceIsWatching = (): boolean => backend.hasCommander() || cableWatchingLocal() || backend.autonomousDeviceConnected()
-  /** Anyone who can DRAW a question: a device, a cabled dial, or a desktop window on this computer. */
-  const someoneCanAnswer = (): boolean => deviceIsWatching() || backend.hasLocalClient()
-  const terminalStreams = new TerminalStreamManager({
-    terminals,
-    resolveAgent: (agentId) => registry.resolve(agentId),
-    sendTarget: (connId, type, payload) => backend.sendTerminalTo(connId, type, payload),
-    sendBinaryTarget: (connId, frame) => backend.sendTerminalBinaryTo(connId, frame),
-    isLoopback: isLocalClientId,
-    // For a client that did not introduce itself on `terminal_open` (an older build). A loopback
-    // window can only be this computer's desktop; a paired peer is named by its pairing label unless
-    // that label is one of the placeholders pairing hands out — those name nothing.
-    describeClient: (connId) => {
-      if (isLocalClientId(connId)) return { kind: 'desktop', name: terminalHintMachineName() }
-      const label = backend.e2ee.sessionLabel(connId)
-      if (!label || GENERIC_PAIR_LABELS.has(label)) return null
-      return { kind: backend.e2ee.sessionRole(connId) === 'device' ? 'device' : 'web', name: label }
-    },
-    streamingAvailable: tmuxBackend != null,
-    onScopedInput: (id, bytes, tabId, pasted) => teams.raw(id, bytes, tabId, pasted),
-    diagnostic: (event, fields) => console.log(`[terminal-stream] ${event}`, fields),
-    // The keystroke prewarm (grid-reads-without-waking issue 03): typing into a pane whose agent runs on
-    // a sleeping grid starts that grid while the person types. Here, in the daemon's own input path, so
-    // an older desktop and typing from a phone get it too; an agent on its own login has no `grid`.
-    onInput: (agentId) => {
-      const grid = registry.resolve(agentId)?.grid
-      if (grid) ports.models?.prewarm(grid)
-    },
-  })
-  backend.setTerminalStreamManager(terminalStreams)
-  // What a harness's pane runs and where, and the desktop's pane colours (core/terminals/requests.ts). A
-  // theme is applied only for a frame, well after `agentReconciler` below exists (connect() comes last).
-  const terminalRequests = createTerminalRequests({
-    resolve: (id) => registry.resolve(id),
-    paneInfo: (pane) => tmuxPaneInfo(pane),
-    applyTheme: (theme) => {
-      if (theme.background === hostTheme.background && theme.foreground === hostTheme.foreground) return
-      hostTheme = theme
-      saveHostTheme(theme)
-      console.log(`[theme] panes now bg=${theme.background} fg=${theme.foreground}`)
-      // Existing sessions pick it up on the next scan (TmuxBackend.inventory restyles); nudge one now.
-      void agentReconciler.trigger()
-    },
-  })
-  backend.terminalInfoProvider = terminalRequests.terminalInfo
-  backend.themeProvider = terminalRequests.themeSet
-
-  // Each session's engine state, in one table (core/transcripts/normalizers.ts).
-  const normalizers = createSessionNormalizers()
-  const cursorNormalizers = normalizers.cursorNormalizers
-  const agyNormalizers = normalizers.agyNormalizers
-  const commandcodeNormalizers = normalizers.commandcodeNormalizers
-  const sessionTurnState = normalizers.sessionTurnState
-  const sessionTurnOpen = normalizers.sessionTurnOpen
-  const watcher = new Watcher()
-  // Whether a turn is really working, beyond its transcript (core/turns/activity.ts).
-  const activity = createTurnActivity({
-    terminals,
-    bySession: (sessionId) => registry.bySession(sessionId),
-    sessionTurnOpen,
-    drain: (sessionId) => watcher.pollSession(sessionId),
-  })
-  const codexActivity = activity.codexActivity
-  const runtimeActivity = activity.runtimeActivity
-  const turnActivity = activity.turnActivity
-  activityFrameContextRef = activity.activityFrame
-  backend.activityFrameProvider = activityFrameContextRef
-
-  // The event funnel (core/turns/funnel.ts). Hook registration can race the rest of daemon
-  // initialization immediately after the localhost server binds: events wait until it is armed below.
-  const funnel = createEventFunnel({
-    clients: backend,
-    // Declared further down: read when a turn aborts, never now.
-    agentIdFor: (sessionId) => agentIdFor(sessionId),
-  })
-  const emitSessionEvents = funnel.emit
-  const announceTurnAborted = funnel.announceTurnAborted
-  const cursorDiscovery = new CursorTranscriptDiscovery(cursorDataDir(), (sessionId, transcriptPath) => {
-    const existing = registry.bySession(sessionId)
-    if (!existing || existing.engine !== 'cursor' || existing.transcriptPath === transcriptPath) return
-    const result = registry.register({
-      engine: 'cursor',
-      sessionId,
-      transcriptPath,
-      cwd: existing.cwd ?? undefined,
-      source: existing.source ?? undefined,
-      runtimes: existing.runtimes,
-      primaryRuntimeKey: existing.primaryRuntimeKey,
-      title: existing.title ?? undefined,
-      model: existing.model ?? undefined,
-      cliVersion: existing.cliVersion ?? undefined,
-      processIdentity: existing.processIdentity ?? undefined,
-      hookEvent: 'TranscriptDiscovered',
-    })
-    if (!result) return
-    void attachSession(result.entry, false, true).then((attached) => {
-      if (!attached) return
-      syncRecapPool()
-      syncSession(result.entry)
-    }).catch((err) => {
-      console.error('[cursor-discovery] attach failed:', err instanceof Error ? err.message : err)
-    })
-  })
-
-  // Where an engine's writing becomes live again after a resume or a daemon restart, read by the attach
-  // that follows (core/transcripts/relaunch.ts).
-  const relaunchMarks = createRelaunchMarks()
-  // Following a session: its history read into its engine's normalizer, then its tail
-  // (core/transcripts/attach.ts).
-  const attach = createAttach({
-    terminalGone: terminalControl.terminalGone,
-    normalizers,
-    watcher,
-    cursorDiscovery,
-    device: () => autonomousDeviceService,
-    runtimeProfiles,
-    captureTerminal,
-    emit: (sessionId, events, opts) => emitSessionEvents(sessionId, events, opts),
-    announceTurnAborted,
-    // Built further down: read when an attach starts watching a pane, never now.
-    questionWatcher: { start: (sessionId) => questionWatcher.start(sessionId) },
-    terminalLabel: primaryTerminalLabel,
-    dbs: { opencode: OPENCODE_DB, kilo: KILO_DB, devin: DEVIN_DB },
-    devinHome: env.DEVIN_HOME,
-    hermesDb: (s) => hermesDbForSession(s),
-    concurrency: ATTACH_CONCURRENCY,
-    relaunchMarks,
-  })
-  const attaches = attach.attaches
-  const attachSession = attach.attachSession
-  const neverFoldedHistory = attach.neverFoldedHistory
-  const replayedFirstTurn = attach.replayedFirstTurn
-  // A conversation's history, a page at a time, and how long it is (core/transcripts/history.ts).
-  const history = createHistory({ resolve: (id) => registry.resolve(id), stopped: () => stoppedAgents.list(),
-    pages: new TranscriptPager(), dbs: { opencode: OPENCODE_DB, kilo: KILO_DB, devin: DEVIN_DB },
-    hermesDb: (s) => hermesDbForSession(s) })
-  backend.historyProvider = history.sessionGet
-  backend.sessionsProvider = history.sessionsList
-  // Everything the core writes into a pane, and the device's pane lock (core/input.ts).
-  const inputs = createInput({
-    resolve: (id) => registry.resolve(id),
-    byAgent: (agentId) => registry.byAgent(agentId),
-    terminal: terminalControl,
-    teams: {
-      prepare: (id, text, tabId, deliveryId) => teams.prepare(id, text, tabId, deliveryId),
-      delivery: (event) => {
-        backend.orchestratorDelivery(event)
-        backend.teamDelivery(event)
-      },
-      canWrite: (deliveryId) => backend.teamCanWrite(deliveryId),
-    },
-    device: () => autonomousDeviceService,
-    clients: backend,
-    // Declared further down: read when an error is reported, never now.
-    agentIdFor: (sessionId) => agentIdFor(sessionId),
-    commandcode: (sessionId) => commandcodeNormalizers.get(sessionId),
-    // Reassigned further down (the funnel): always the current one.
-    emit: (sessionId, events) => emitSessionEvents(sessionId, events),
-  })
-  const input = inputs.input
-  const deviceInput = inputs.deviceInput
-
-  // agy's turn closed from its pane when its final Stop never comes (core/turns/agyBackstop.ts).
-  const agyBackstop = createAgyBackstop({
-    agyNormalizers,
-    bySession: (sessionId) => registry.bySession(sessionId),
-    captureTerminal,
-    drain: (sessionId) => watcher.pollSession(sessionId),
-    emit: (sessionId, events) => emitSessionEvents(sessionId, events),
-  })
-  const clearAgyIdleWatch = agyBackstop.clearAgyIdleWatch
-  const armAgyIdleWatch = agyBackstop.armAgyIdleWatch
-
-  const acquireTerminalControl = inputs.acquireTerminalControl
-  // Questions an agent asks the person: shown on the dial and the window, answered from anywhere
-  // (core/questions.ts).
-  const asking = createQuestions({
-    resolve: (id) => registry.resolve(id),
-    terminal: terminalControl,
-    acquireTerminalControl,
-    clients: backend,
-    // Declared further down: read when a question is shown, never now.
-    agentIdFor: (sessionId) => agentIdFor(sessionId),
-    sessionTurnOpen,
-    someoneCanAnswer,
-    deviceInput,
-  })
-  const questions = asking.questions
-  backend.questionProvider = asking.questionResponse
-  const openQuestions = asking.openQuestions
-  // The agents on this machine (core/agents/list.ts), in the socket's frames, with its monitor readings.
-  backend.agentsProvider = createAgentList({
-    registry, stoppedAgents, monitorActivityProvider: asking.monitorActivity, monitorCompletions: backend.monitorCompletions,
-    toProject: (s) => backend.toProject(s), toStoppedProject: (s) => backend.toStoppedProject(s),
-    harnessResourcesReader: () => backend.harnessResourcesReader(), harnessStorageReader: (agents, invalidate) => backend.harnessStorageReader(agents, invalidate),
-  }).agentsList
-  const agentNotifications = asking.agentNotifications
-  const questionWatcher = asking.questionWatcher
-
-
-  // The turn's last text, for its recap, whatever the engine (core/transcripts/lastTurn.ts).
-  const readLastTurn = createLastTurnReader({
-    bySession: (sessionId) => registry.bySession(sessionId),
-    dbs: { opencode: OPENCODE_DB, kilo: KILO_DB, devin: DEVIN_DB },
-    hermesDb: (s) => hermesDbForSession(s),
-  })
-  // Recaps: turn cards on the dial and the window, notifications on the phone (core/turns/recaps.ts).
-  const recaps = createRecaps({
-    notifications: agentNotifications,
-    turnActivity,
-    clients: backend,
-    deviceIsWatching,
-    cableWatchingLocal,
-    bySession: (sessionId) => registry.bySession(sessionId),
-    resolve: (id) => registry.resolve(id),
-    stopped: (agentId) => stoppedAgents.get(agentId),
-    orchestratorRoleOf: (agentId) => backend.orchestratorRoleOf(agentId),
-    readLastTurn,
-    dataDir: env.ADAPTER_DATA_DIR,
-    recapForce: env.RECAP_FORCE,
-    recapWithoutDevice: () => env.RECAP_WITHOUT_DEVICE,
-  })
-  const isSubagentSession = recaps.isSubagentSession
-  const mirror = recaps.mirror
-  // Recaps are STORED under the engine session id — that is what lets `--resume` bring the last recap
-  // back under a brand-new agent — but they are ASKED FOR by agent id, which is the only id the device
-  // and the voice router know. Resolve across the two, or every tile restores empty.
-  backend.recentProvider = recaps.recent
-  backend.agentRecentProvider = recaps.agentRecent
-
-  // "Change agent": the desktop asks for the structured handoff file (lib/agentHandoff.ts) before it
-  // closes the old engine; the new one is then told to read it.
-  // Built ONCE: its discovery keeps "one search per agent" across requests.
-  const handoffDeps = handoffProviderDeps({
-    registry,
-    stopped: {
-      get: (id) => stoppedAgents.get(id),
-      // Every saved record, readable or not (the store's own `list()` skips an unreadable one), so ownership fails closed.
-      ids: () => stoppedAgents.ids(),
-    },
-    mirror,
-    databaseHistory,
-    findLiveSession,
-    claudeProcessSession,
-    isRecentlyDeleted,
-    findResumedTranscript,
-    validTranscriptPath,
-  })
-  backend.handoffRequestProvider = createHandoffRequest({ prepare: (req) => prepareAgentHandoff(handoffDeps, req) })
-
-  // The services harnessd's master runs in their own processes (harnessd/services.ts, `HARNESSD_SERVICES`):
-  // only under a master, which is what gives this core the token they connect with. Their requests are
-  // routed to them, and answered SERVICE_UNAVAILABLE while they are down (core/serviceLinks.ts).
-  const serviceToken = process.env.HARNESSD_SUPERVISED === '1' ? process.env.HARNESSD_SERVICE_TOKEN : undefined
-  const outOfProcess = servicesTheMasterRuns(process.env, KNOWN_SERVICES)
-  // The requests each service that can run in its own process answers (its own module declares them).
-  const requestsOf: Record<string, readonly string[]> = { search: SEARCH_REQUESTS }
-  // What the core keeps of the viewers in their own process, for the frames it builds (core/viewersLink.ts).
-  const viewersLink = createViewersLink(coreApi, (frame, opts) => serviceLinks.notify('viewers', frame, opts))
-  // How the core tells workspaces in their own process what to do, and answers them (core/workspacesLink.ts).
-  const workspacesLink = createWorkspacesLink(coreApi, (frame) => serviceLinks.notify('workspaces', frame), forgetAgentProject)
-  // Every change to the prompt scopes, kept until their own process has it, and each agent's scope (core/teamsLink.ts).
-  const teamsLink = createTeamsLink({ notify: (frame) => serviceLinks.notify('teams', frame) })
-  const serviceLinks = createServiceLinks({
-    token: serviceToken,
-    owned: Object.fromEntries([...outOfProcess].map((name) => [name, requestsOf[name] ?? []])),
-    // Search asks for every agent, live then stopped, with the name the apps show for it: what it indexes.
-    answer: (service, query, payload) => service === 'viewers' ? viewersLink.answer(query, payload)
-      : service === 'workspaces' ? workspacesLink.answer(query, payload)
-      : service === 'teams' ? teamsLink.answer(query, payload) : query === 'agents'
-      ? { agents: coreApi.agents.all().map((session) => ({ ...session, displayName: coreApi.agents.displayName(session) })) }
-      : { error: 'UNKNOWN_QUERY' },
-  })
-  // A request a service declared goes to it: in its own process, or in this one (core/serviceHost.ts).
-  backend.serviceRouter = (type, payload, asker, reply) =>
-    serviceLinks.route(type, payload, asker, reply) || serviceHost.route(type, payload, asker, reply)
-
-  // Session search (services/search.ts): in this process, or in its own (services/searchProcess.ts),
-  // where the core tells it what changed. A purge's forgetting waits for it if it is down.
-  if (outOfProcess.has('search')) {
-    ports.search = {
-      touch: (sessionId) => { serviceLinks.notify('search', { type: 'service_event', payload: { kind: 'touch', sessionId } }) },
-      deleteHistory: (sessionId) => { serviceLinks.notify('search', { type: 'service_event', payload: { kind: 'deleteHistory', sessionId } }, { untilDelivered: true }) },
-      session: () => undefined,
-      stop: () => {},
-    }
-  } else {
-    serviceHost.start('search', startSearch, coreApi, SEARCH_FALLBACKS, SEARCH_REQUESTS)
-  }
-  // What the core calls search through: guarded, so it answers its fallbacks once search is switched off.
-  const sessionSearch = ports.search
-  // The DSH viewers: in this process, or in its own (services/viewersProcess.ts), told of each agent.
-  if (outOfProcess.has('viewers')) ports.viewers = viewersLink.port
-  else serviceHost.start('viewers', startViewers, coreApi, VIEWERS_FALLBACKS)
-  // Workspaces: in this process, or in its own (services/workspacesProcess.ts), told what to do and when.
-  if (outOfProcess.has('workspaces')) ports.workspaces = workspacesLink.port
-  else serviceHost.start('workspaces', startWorkspaces, coreApi, WORKSPACES_FALLBACKS)
-  // The prompt scopes, behind the service host's guard (a fault there costs no message its write) or in their own process.
-  if (outOfProcess.has('teams')) ports.teams = backend.swarmPromptScopes = teamsLink.scopes
-  else serviceHost.start('teams', (_core, started) => { started.teams = backend.swarmPromptScopes }, coreApi, TEAMS_FALLBACKS)
-  // The harnesses installed here, and installing, updating and removing one (services/store.ts).
-  serviceHost.serve('store', startStore, coreApi, STORE_REQUESTS)
-
-  const runtimeController = new RuntimeProfileController({
-    manager: runtimeProfiles,
-    getSession: (id) => registry.resolve(id),
-    validateRuntime: validateTerminal,
-    capture: captureTerminal,
-    sendText: submitTerminal,
-    sendLiteral: typeTerminal,
-    sendKey: keyTerminal,
-    acquireInput: acquireTerminalControl,
-  })
-  /**
-   * Engine session id → the agent that owns it. The event stream speaks in ENGINE session ids while
-   * anything the user addresses (input queue, control lock, every outbound frame) belongs to the AGENT,
-   * which outlives the session it is currently bound to.
-   */
-  const agentIdFor = (sessionId: string): string => registry.bySession(sessionId)?.agentId ?? sessionId
-
-
-  backend.runtimeProfileProvider = (session) => runtimeProfiles.selectedModel(session)
-  backend.dshFrameProvider = (s) => ports.viewers?.frameContext(s) ?? null
-  // `harness remote` names the tile it was typed in by its tmux pane; the registry knows whose it is.
-  backend.onTerminalHandoff = (tmuxPane) => registry.advertised()
-    .find((session) => session.tmuxPane === tmuxPane
-      || session.runtimes.some((runtime) => runtime.backend === 'tmux' && runtime.paneId === tmuxPane))?.agentId ?? null
-  // A rename, a model and effort, or an app opening an agent (core/agents/update.ts).
-  backend.agentUpdateProvider = createAgentUpdate({
-    registry, clients: backend, toProject: (s) => backend.toProject(s), closeAgentService: () => backend.closeAgentService,
-    onAgentRename: (session, name) => { void terminals.setTitle(session, name) },
-    onRuntimeProfileUpdate: (sessionId, selectedModel) => runtimeController.setProfile(sessionId, selectedModel),
-  }).agentUpdate
-  runtimeProfiles.onChanged = (sessionId) => {
-    const session = registry.resolve(sessionId)
-    if (session) syncSession(session)
-  }
-
-  // Turn heartbeats (core/turns/heartbeats.ts).
-  const turnBeats = createHeartbeats({
-    bySession: (sessionId) => registry.bySession(sessionId),
-    sessionTurnOpen,
-    agentIdFor,
-    runtimeActivity,
-    turnActivity,
-    mirror,
-    clients: backend,
-  })
-  const heartbeats = turnBeats.heartbeats
-  const turnStartedAt = turnBeats.turnStartedAt
-  const stopHeartbeat = turnBeats.stopHeartbeat
-  const startHeartbeat = turnBeats.startHeartbeat
-
-  // Everything the funnel feeds exists now: install it, and deliver what waited.
-  funnel.arm({
-    bySession: (sessionId) => registry.bySession(sessionId),
-    tokenUsage: agentTokenUsage,
-    agentIdFor,
-    turnActivity,
-    isSubagentSession,
-    clients: backend,
-    search: sessionSearch,
-    turnStartedAt,
-    input,
-    teams,
-    deviceInput,
-    device: () => autonomousDeviceService,
-    startHeartbeat,
-    questionWatcher,
-    mirror,
-  })
-  // Cursor's Task hooks and the sub-agents they start (core/engines/cursorTasks.ts).
-  const cursorTasks = createCursorTaskHooks({ emitSessionEvents, watcher, registry, cursorNormalizers })
-  const cursorSubagents = cursorTasks.cursorSubagents
-  const cursorTaskHooks = cursorTasks.cursorTaskHooks
-  const onCursorTaskStart = cursorTasks.onCursorTaskStart
-
-  // Release a session's binding, or remove a process-owned agent everywhere (core/agents/forget.ts).
-  const forgetSession = createForgetSession({
-    registry,
-    stoppedAgents,
-    syncRecapPool,
-    normalizers,
-    turnStartedAt,
-    neverFoldedHistory,
-    replayedFirstTurn,
-    clearAgyIdleWatch,
-    cursorDiscovery,
-    cursorSubagents,
-    runtimeProfiles,
-    watcher,
-    stopHeartbeat,
-    teams,
-    input,
-    deviceInput,
-    detachDsh,
-    mirror,
-    clients: backend,
-    dataDir: env.ADAPTER_DATA_DIR,
-  })
-
-  const retainExitedSession = createRetainExitedSession({
-    stoppedAgents,
-    registry,
-    send: frame => backend.send(frame),
-    publishStoppedAgent: saved => backend.publishStoppedAgent(saved),
-    // A terminal is never the dial's business, and `syncSession` forces that for it anyway.
-    announceSession: session => announceSession(session, { device: false }),
-    invalidateTerminalControl,
-    forgetInput: agentId => { teams.forget(agentId); input.forget(agentId); deviceInput.forget(agentId) },
-    detachDsh,
-    syncRecapPool,
-    warn: (message, error) => console.warn(message, error),
-  })
-  const keepAbandonedConversation = createKeepAbandonedConversation({ stoppedAgents, publishStoppedAgent: (saved) => backend.publishStoppedAgent(saved) })
-
-
-
-  // Binding a session to its agent, and a running process to its session (core/agents/bind.ts).
-  const binding = createBinding({
-    registry,
-    mirror,
-    forgetSession,
-    clients: backend,
-    attachSession,
-    announceSession,
-    stoppedAgents,
-    syncRecapPool,
-    teams,
-    input,
-    deviceInput,
-    homes: { copilot: env.COPILOT_HOME, grok: env.GROK_HOME, agy: env.AGY_HOME },
-  })
-  const pendingForkInherit = binding.pendingForkInherit
-  const handleRegistered = binding.handleRegistered
-  const bindObservedAgent = binding.bindObservedAgent
-
-  // What the reconciler's scans mean for the registry (core/agents/discovery.ts).
-  const discovery = createDiscoveryHandlers({
-    registry,
-    attachDsh,
-    forgetSession,
-    announceSession,
-    bindObservedAgent,
-    syncRecapPool,
-    attachSession,
-    invalidateTerminalControl,
-    teams,
-    input,
-    deviceInput,
-    questionWatcher,
-    stopHeartbeat,
-    retainExitedSession,
-    stoppedAgents,
-    restoreDegraded: (agentId) => restoreFailed || restoreUnsurveyed.has(agentId),
-  })
-  // HARNESSD_TEST_SLOW_PROBE_MS holds each discovery probe for up to that long, at random, before it is
-  // applied: some scans land at once and some straddle an agent's start, as on a loaded machine. The
-  // end-to-end suite uses it to put a scan across an engine's start on purpose (e2e/core.e2e.ts).
-  const slowProbeMs = Number(process.env.HARNESSD_TEST_SLOW_PROBE_MS) || 0
-  const agentReconciler = new TerminalAgentReconciler({
-    // The hook server starts before restore. Its early SessionStart hints must not run a full
-    // discovery scan over rows whose panes have not been recreated yet (and archive those rows).
-    deferUntilStart: true,
-    current: () => registry.list(),
-    backends: terminalBackends,
-    backendOrder: terminalConfig.backends,
-    transaction: (apply) => registry.transaction(apply, { holdSavesMs: RECONCILE_PASS_DEADLINE_MS }),
-    ...(slowProbeMs > 0 ? {
-      probe: async (hints: Parameters<typeof probeTerminalAgents>[3]) => {
-        const probe = await probeTerminalAgents(terminalBackends, terminalConfig.backends, process.pid, hints)
-        await new Promise((resolve) => setTimeout(resolve, Math.random() * slowProbeMs))
-        return probe
-      },
-    } : {}),
-    ...discovery,
-    onProbeStatus: (status) => {
-      discoveryReady = status.ready
-      discoveryError = status.error
-    },
-  })
-
-  /** Proxy a control-plane call to backend using THIS daemon's own SSO session — the local caller
-   *  (e.g. the desktop app) never needs a bearer token of its own, loopback trust does the
-   *  authenticating. Forwards backend's response status/body verbatim, success or error alike, so a
-   *  local client's model layer needs zero special-casing versus talking to backend directly. */
-  //
-  //  A backend that cannot be reached, or does not answer in time, is reported in the SAME shape
-  //  (`{success:false, error:{code,message}}`, 502/504) rather than thrown: the hook server runs each
-  //  request as a void-discarded async, so a throw here was an unhandledRejection and a local request
-  //  that NEVER got a response — the desktop app then sat on its 30s receive timeout and printed a
-  //  DioException where "the backend is down" belonged. Same for a backend that accepts the request
-  //  and hangs (a Redis presence lookup, say): `fetch` waits forever by default, and the app's
-  //  timeout fired first. The bound is shorter than that timeout on purpose, so the daemon is the one
-  //  that answers, with a sentence.
-  async function proxyBackend(method: string, path: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
-    const failure = (status: number, code: string, message: string): { status: number; body: Record<string, unknown> } =>
-      ({ status, body: { success: false, error: { code, message } } })
-    let accessToken: string
-    try {
-      accessToken = await auth.accessToken()
-    } catch (err) {
-      // No session, or one the SSO service will never renew, is the caller's 401 — the answer the
-      // backend itself would give — not a backend fault; a refresh the service could not serve right
-      // now is. Telling them apart is what lets a local client say "sign in again" only when true.
-      const signedOut = err instanceof AuthSessionError && err.code !== 'UNAVAILABLE'
-      return failure(signedOut ? 401 : 502, signedOut ? 'NOT_SIGNED_IN' : 'AUTH_UNAVAILABLE', err instanceof Error ? err.message : String(err))
-    }
-    const latest = readAuthSession()
-    let res: Response
-    try {
-      res = await fetch(`${backendHttpBase()}${path}`, {
-        method,
-        headers: {
-          authorization: `Bearer ${accessToken}`,
-          'x-autonomous-env': latest?.autonomousEnv ?? env.AUTONOMOUS_ENV,
-          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-        },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(PROXY_BACKEND_TIMEOUT_MS),
-      })
-    } catch (err) {
-      const e = err as Error & { cause?: { message?: string } }
-      if (e.name === 'TimeoutError' || e.name === 'AbortError') {
-        return failure(504, 'BACKEND_TIMEOUT', `The Harness backend did not answer ${method} ${path} within ${PROXY_BACKEND_TIMEOUT_MS / 1000}s. Try again in a moment.`)
-      }
-      // undici wraps the socket error as `TypeError: fetch failed` with the real one in `cause`.
-      const why = e.cause?.message ?? e.message
-      return failure(502, 'BACKEND_UNREACHABLE', `Could not reach the Harness backend (${why}). Check the connection and try again.`)
-    }
-    const json = await res.json().catch(() => ({})) as Record<string, unknown>
-    const result = { status: res.status, body: json }
-    return result
-  }
-
-  // Built HERE rather than beside the cable stack that also uses it (further down), because the hook
-  // server starts long before that point and agent restore can sit between the two. A cache bound late
-  // is a cache that is still null exactly when a cold boot during an outage needs it most.
-  const sharingIdentity = new E2eeStore()
-  sharingIdentity.init()
-  const sharedViewers = new SharedViewerPool((agentId) => {
-    const agent = registry.resolve(agentId)
-    return agent ? backend.dshFrameProvider?.(agent)?.viewerUrl ?? null : null
-  })
-  backend.harnessSharing = new HarnessShareOwner({
-    machineId: () => backend.machineId,
-    identity: sharingIdentity.getIdentity(),
-    grants: new HarnessGrantStore(join(env.ADAPTER_DATA_DIR, 'harness-shares.json')),
-    collaboration: new HarnessCollaborationStore(join(env.ADAPTER_DATA_DIR, 'harness-collaboration.json')),
-    autonomousEnv,
-    terminals, resolveAgent: (id) => registry.resolve(id),
-    send: (id, type, payload) => backend.sendObserver(id, type, payload),
-    publish: (method, path, body) => proxyBackend(method, path, body),
-    watchViewer: (id, send) => sharedViewers.watch(id, send),
-  })
-  const shareRelay = new HarnessShareRelay(auth, env.BACKEND_WS_URL, autonomousEnv, async () => {
-    const result = await proxyBackend('GET', '/api/harness-shares')
-    if (result.status !== 200) throw new Error('Shared harnesses are temporarily unavailable.')
-    return ((result.body as { data?: { machines?: SharedMachineReference[] } }).data?.machines ?? [])
-  })
-
-  /**
-   * The machine list a signed-out daemon answers with: this computer, alone.
-   *
-   * Null when there is a session — then the backend's own list is the answer, and this must not shadow
-   * it. `authMode: 'remote'` is what a computer-backed machine is once it has an account, said now so
-   * nothing downstream has to special-case a guest row.
-   */
-  function guestMachinesBody(): Record<string, unknown> | null {
-    if (readAuthSession()) return null
-    const id = computerId()
-    return {
-      success: true,
-      data: {
-        machines: [{
-          machineId: id,
-          computerId: id,
-          name: terminalHintMachineName(),
-          hostname: hostname(),
-          status: 'online',
-          authMode: 'remote',
-        }],
-        stale: false,
-        guest: true,
-      },
-    }
-  }
-
-  const machineListCache = new MachineListCache(
-    () => proxyBackend('GET', '/api/machines'),
-    computerId,
-    (line) => console.log(`[cable] ${line}`),
-    undefined,
-    // A machine row is per (user, computer): the one local fact that distinguishes two ACCOUNTS here.
-    // Read fresh each time — a re-login swaps it under a daemon that never restarted.
-    () => readAuthSession()?.machineId ?? null,
-  )
-  // Which of the owner's other computers have been reading offline — a label on the models only they
-  // serve on a sleeping grid, never a removal (grid-reads-without-waking issue 03).
-  machineListCache.listen((body) => observeMachineList(body, computerId()))
-
-  /**
-   * `GET /api/machines` for local clients, answered from the last known-good list when the backend leg
-   * is down.
-   *
-   * The daemon already keeps that list: it re-reads it every 60s for the dial's wheel and persists it to
-   * `machines.json`, with the explicit policy that an outage keeps the rows and stops claiming they are
-   * live. The desktop app was the one consumer that got none of that — a bare pass-through handed it the
-   * 502 and it had nothing to draw, so a ten-second network blip emptied the machine list and left every
-   * pane spinning. Stale rows are not wrong rows; the marker below says which they are.
-   */
-  async function machinesListWithFallback(): Promise<{ status: number; body: Record<string, unknown> }> {
-    // ⚠️ SIGNED OUT, THE LIST IS THIS COMPUTER — never the backend's 401.
-    //
-    // 401 is the one status the desktop app reads as "the session ended": it tears its connections
-    // down and puts a sign-in wall in front of agents that were running fine a moment ago. Nothing
-    // here needs the backend to say what this computer is. The row is the shape the backend would
-    // send, keyed by the durable computer id this daemon is already serving under, so the app
-    // classifies it exactly as it will after a sign-in — local by computerId — with no guest-only
-    // branch for anyone to forget.
-    const guest = guestMachinesBody()
-    if (guest) {
-      // Into the same cache the dial's wheel reads, so the two surfaces cannot disagree about a
-      // machine list one of them was handed directly.
-      machineListCache.adopt(guest)
-      return { status: 200, body: guest }
-    }
-    const res = await proxyBackend('GET', '/api/machines')
-    if (res.status === 200) {
-      // Feed the cache the answer we already have rather than making it fetch the same thing again.
-      machineListCache.adopt(res.body)
-      return res
-    }
-    // A real end of session is the caller's answer, not an outage: never serve a list from behind it.
-    if (res.status === 401 || res.status === 403) return res
-    const cached = machineListCache.lastResponse()
-    if (!cached) return res
-    return { status: 200, body: withStaleMarker(cached.body, cached.fetchedAt) }
-  }
-
-
-  const turnHooks = createTurnHooks({
-    resolve: (id) => registry.resolve(id),
-    normalizers,
-    emit: (sessionId, events) => emitSessionEvents(sessionId, events),
-    drain: (sessionId) => watcher.pollSession(sessionId),
-    onCursorTaskStart,
-    cursorTaskHooks,
-    cursorSubagents,
-    announceTurnAborted,
-    armAgyIdleWatch,
-    clearAgyIdleWatch,
-    mirror,
-    dataDir: env.ADAPTER_DATA_DIR,
-  })
-  // Which agent a hook belongs to, and what a SessionEnd means (core/engines/hooks.ts).
-  const engineHooks = createEngineHooks({ tmuxBackend, agentReconciler, registry })
-  const { server: hookServer, port: hookPort, localSocket } = await startHookServer(daemonPort(), {
-    onCommandBar: commandBarService,
-    onAutonomousDeviceRequest: async (method, target, body) => {
-      // Until the pieces below are built; after, a piece that could not be is refused by the requests
-      // that need it, and the rest (list, status, revoke) answer from the pairings.
-      if (!devicePartsBuilt) return { status: 503, body: { error: { code: 'UNAVAILABLE', message: 'Autonomous device service is starting' } } }
-      return autonomousDeviceLocalRequest({
-        discover: async () => ({ devices: await runningDevicePart(autonomousDeviceDirect, 'Wi-Fi device link').discover() }),
-        pairStart: ({ code, device }) => runningDevicePart(autonomousDeviceDirect, 'Wi-Fi device link').pair(device, code),
-        pairStatus: () => {
-          const pending = backend.pendingPair()
-          return pending?.role === 'device' ? { state: pending.active ? 'running' : 'waiting', pairId: pending.pairId, deviceLabel: pending.label, expiresAt: pending.expiresAt } : { state: 'idle' }
-        },
-        list: () => ({ devices: backend.listPairs().filter(p => p.role === 'device').map(p => ({ ...p, id: p.fingerprint })) }),
-        status: () => ({ transport: 'direct', connected: backend.directAutonomousDeviceSessions() > 0, paired: backend.listPairs().filter(p => p.role === 'device').length, sessions: backend.directAutonomousDeviceSessions(), proto: 1 }),
-        revoke: ({ id }) => {
-          if (!backend.listPairs().some(p => p.role === 'device' && p.fingerprint === id)) throw Object.assign(new Error('Device pairing not found'), { code: 'UNKNOWN_DEVICE' })
-          const result = backend.revoke(id)
-          if (!result.ok) throw Object.assign(new Error(result.error), { code: result.error })
-          return { revoked: 1 }
-        },
-        receipt: target => ({ receipt: runningDevicePart(autonomousDeviceService, 'Wi-Fi device service').receipt(target.deviceId, target.idempotencyKey) }),
-      }, method, target, body)
-    },
-    resolveHookAgent: engineHooks.resolveHookAgent,
-    onRegistered: handleRegistered,
-    onPromptSubmitted: (id, text) => teams.started(id, text, 'hook', registry.byAgent(id)?.engine),
-    onSessionEnd: engineHooks.onSessionEnd,
-    // What the engines' own hooks say about a turn (core/turns/turnHooks.ts).
-    onTurnStart: turnHooks.onTurnStart,
-    onToolStart: turnHooks.onToolStart,
-    onTurnStop: turnHooks.onTurnStop,
-    // `harness pair <code>` → run CPace toward the waiting browser; map the result to an HTTP outcome.
-    onPair: async (code) => {
-      const r = await backend.pair(code)
-      if (r.ok) return { status: 200, body: { label: r.label, fingerprint: r.fingerprint } }
-      const codeMap: Record<string, number> = {
-        NO_INTENT: 409, EXPIRED: 409, CODE_MISMATCH: 403, BACKEND_DOWN: 503,
-        RATE_LIMITED: 429, BUSY: 409, TIMEOUT: 504,
-      }
-      return { status: codeMap[r.error] ?? 400, body: { error: r.error } }
-    },
-    onListPairs: () => ({ status: 200, body: { pairs: backend.listPairs() } }),
-    onRevoke: (id) => {
-      const r = backend.revoke(id)
-      if (r.ok) return { status: 200, body: { label: r.label, fingerprint: r.fingerprint } }
-      return { status: r.error === 'AMBIGUOUS' ? 409 : 404, body: { error: r.error } }
-    },
-    onRevokeAll: () => ({ status: 200, body: backend.revokeAll() }),
-    // `harness remote-password set|clear|status` — mutate/read the running daemon's live E2EE state
-    // directly, so `harness link connect` from another machine sees a just-set password immediately.
-    onSetRemotePassword: async (password) => {
-      const r = await backend.setRemotePassword(password)
-      return { status: 200, body: r }
-    },
-    onClearRemotePassword: () => { backend.clearRemotePassword(); return { status: 200, body: { ok: true } } },
-    onRemotePasswordStatus: () => ({ status: 200, body: backend.remotePasswordStatus() }),
-    onTrustLinkedPeer: (peer) => {
-      backend.trustPeer({ ...peer, kind: 'machine' })
-      groupSyncer?.linked({ ...peer, kind: 'machine' })
-      return { status: 200, body: { ok: true } }
-    },
-    onGroupList: () => ({ status: 200, body: { self: groupSelf(), members: new TrustGroupStore().list() } }),
-    onGroupSync: () => { void groupSyncer?.syncAll(); return { status: 200, body: { ok: true } } },
-    onGroupRemove: (selector) => {
-      const found = findGroupMember(selector)
-      if (!found.ok) return { status: found.error === 'AMBIGUOUS' ? 409 : 404, body: { error: found.error } }
-      groupSyncer?.remove(found.pub)
-      // And out of the device key log, or the next read of it would put the device back.
-      void devLogSyncer?.remove(found.pub)
-      return { status: 200, body: { label: found.label, fingerprint: found.fingerprint } }
-    },
-    onDevicesList: async () => {
-      if (!devLogSyncer) return { status: 503, body: { error: 'UNAVAILABLE' } }
-      // When each key last opened a session, from the backend — a hint for removing apps not used in a
-      // long while. Without it the list is still the list.
-      const seen = await proxyBackend('GET', '/api/device-keys/seen').catch(() => null)
-      const lastSeen = seen?.status === 200 ? (seen.body.data as { seen?: unknown } | undefined)?.seen : undefined
-      return { status: 200, body: { ...devLogSyncer.list(), lastSeen: lastSeen && typeof lastSeen === 'object' ? lastSeen : {} } }
-    },
-    onDevicesRemove: async (pub) => {
-      if (!devLogSyncer) return { status: 503, body: { error: 'UNAVAILABLE' } }
-      groupSyncer?.remove(pub)
-      const r = await devLogSyncer.remove(pub)
-      if (r.ok) return { status: 200, body: { ok: true } }
-      const status = r.error === 'NOT_IN_LOG' ? 404 : r.error === 'UNAVAILABLE' ? 503 : 409
-      return { status, body: { error: r.error, ...(r.detail ? { detail: r.detail } : {}) } }
-    },
-    onDevicesHistory: async () => {
-      if (!devLogSyncer) return { status: 503, body: { error: 'UNAVAILABLE' } }
-      return { status: 200, body: { ...(await devLogSyncer.history()) } }
-    },
-    onDevicesDismiss: (body) => {
-      if (!devLogSyncer) return { status: 503, body: { error: 'UNAVAILABLE' } }
-      devLogSyncer.dismiss(body)
-      return { status: 200, body: { ok: true } }
-    },
-    onDevicesRebaseline: async (confirm, head) => {
-      if (!devLogSyncer) return { status: 503, body: { error: 'UNAVAILABLE' } }
-      const r = await devLogSyncer.rebaseline(confirm, head)
-      if (r && 'error' in r) return { status: 409, body: { error: r.error } }
-      return r ? { status: 200, body: { ...r, applied: confirm } } : { status: 502, body: { error: 'LOG_UNAVAILABLE' } }
-    },
-    // Local dashboard (GET /api/status): adapter health + computer fingerprint + local pairings. It
-    // deliberately does NOT expose chat/transcripts — those live in the cloud web (WEB_URL/commander).
-    onStatus: async () => ({
-      machineId: backend.machineId,
-      computerId: computerId(),
-      // Whether this daemon booted with an account. Read LIVE, not from the boot session: a login or
-      // logout restarts the daemon, and the window between the file changing and the restart landing
-      // is exactly when the app asks — the answer it needs is the file's.
-      signedIn: readAuthSession() !== null,
-      version: VERSION,
-      localWs: {
-        path: LOCAL_WS_PATH,
-        protocolVersion: LOCAL_WS_PROTOCOL_VERSION,
-        terminalProtocolVersion: TERMINAL_BINARY_VERSION,
-        e2ee: false,
-      },
-      // The same REST and local WS, over the daemon's Unix socket (lib/localSocket.ts). Null where
-      // none could be opened; clients then stay on this port.
-      localSocket: daemonBoot.localSocket?.path ?? null,
-      backendUrl: env.BACKEND_WS_URL,
-      autonomousEnv,
-      dataDir: env.ADAPTER_DATA_DIR,
-      authDir: AUTH_DIR,
-      webUrl: env.WEB_URL,
-      connected: backend.isConnected(),
-      deviceTransportConnected: backend.hasCommander(),
-      deviceE2eeConnected: backend.deviceE2eeConnected(),
-      uptimeSec: Math.round((Date.now() - startedAt) / 1000),
-      // The daemon as everything outside knows it: the pid file's pid, which `harness stop` signals
-      // and the desktop app judges the owner of. Under a master that is the master's. A core's pid
-      // changes with every restart, and macOS counts a core as its master's, so an app judging the
-      // core would read a daemon started from tmux or ssh as "owned by node" and restart it on sight.
-      pid: coreLink.masterPid ?? process.pid,
-      corePid: process.pid,
-      startedAt,
-      // The master keeping this core running, when one is: how often it has restarted it, and why the
-      // last one ended. Null for a core run on its own.
-      harnessd: coreLink.supervised ? { masterPid: coreLink.masterPid, ...coreLink.status() } : null,
-      // True for the few hundred ms between an update being staged and this server closing for the
-      // handoff. Informational: nothing should build readiness on a field the server stops serving.
-      restarting: updateHandoff.restarting(),
-      discoveryReady,
-      discoveryError: discoveryError ?? (tmuxUnavailable ? `tmux unavailable: ${tmuxUnavailable}` : null),
-      // Present only when start-up failed and this daemon is holding the machine open for its
-      // updater. Clients key on `discoveryReady`; this says WHY, in one word, for a person reading it.
-      ...(daemonBoot.safeMode ? { safeMode: true } : {}),
-      // Agents whose history is being read right now, and how many wait their turn. Normally empty or
-      // gone in a second; one that stays here names the store that is slow, which no other field does.
-      attaching: attaches.attaching(),
-      attachQueue: attaches.queued(),
-      fingerprint: backend.e2eeFingerprint(),
-      config: {
-        watching: `${terminalConfig.backends.join(' + ')} terminals across all supported engines`,
-        terminalBackends: terminalConfig.backends,
-        terminalSelection: backendsExplicit ? 'configured' : 'auto',
-        terminalTargets: [
-          ...(tmuxBackend ? [{ backend: 'tmux', instance: 'default', state: 'configured' }] : []),
-        ],
-        dormantAgents: registry.list().filter((session) => !session.active).length,
-        dataDir: tildify(env.ADAPTER_DATA_DIR),
-        port: daemonPort(),
-      },
-      sessions: await Promise.all(registry.advertised().map(async (s) => ({
-        id: s.agentId,
-        sessionId: s.sessionId,
-        name: projectDisplayName(s),
-        engine: s.engine,
-        cwd: tildify(s.cwd ?? ''),
-        tmuxPane: s.tmuxPane || null,
-        terminal: { available: registry.terminalAvailable(s.agentId), primary: s.primaryRuntimeKey, runtimes: s.runtimes },
-        // When the conversation last moved, as in every agent frame — not the row's `touchedAt`.
-        updatedAt: await lastActivityAt(s),
-      }))),
-      pairs: backend.listPairs(),
-      pending: backend.pendingPair(),
-    }),
-    onLogs: () => {
-      try { return readFileSync(LOG_FILE, 'utf-8').split('\n').slice(-120).join('\n') } catch { return '' }
-    },
-    onStop: () => { setTimeout(() => process.kill(process.pid, 'SIGTERM'), 50) }, // let the 200 flush first
-    onMachinesList: () => machinesListWithFallback(),
-    onMachineRename: (machineId, name) => proxyBackend('PATCH', `/api/machines/${encodeURIComponent(machineId)}`, { name }),
-    onMachineDelete: (machineId) => proxyBackend('DELETE', `/api/machines/${encodeURIComponent(machineId)}`),
-    onAuthMe: () => proxyBackend('GET', '/api/auth/me'),
-    onAuthHandoff: () => proxyBackend('POST', '/api/auth/handoff', {}),
-    // Signed out there is nothing shared WITH this computer and nobody to ask: a share is made on the
-    // account. Answered as an empty list rather than proxied into the backend's 401, which is the one
-    // status the desktop app reads as "your session ended" — and a guest has no session to end.
-    onSharedHarnesses: () => readAuthSession()
-      ? proxyBackend('GET', '/api/harness-shares')
-      : Promise.resolve({ status: 200, body: { success: true, data: { machines: [] } } }),
-    // The account's desk — see backend routes/desk.ts. The window edits its tabs through the ops
-    // route and hears about everyone else's edits as `desk_changed` (backendSocket.ts).
-    onDeskRead: () => proxyBackend('GET', '/api/desk'),
-    onDeskOps: (body) => proxyBackend('POST', '/api/desk/ops', body),
-    onExperimentalRead: () => proxyBackend('GET', '/api/experimental-settings'),
-    onExperimentalWrite: (body) => proxyBackend('PATCH', '/api/experimental-settings', body),
-    onStore: (method, path, body) => proxyBackend(method, path, body),
-  }, { socketPath: localSocketPath(env.ADAPTER_DATA_DIR, env.PORT), allowPortFallback: true })
-  try { saveDaemonPort(env.ADAPTER_DATA_DIR, env.PORT, hookPort) } catch (error) {
-    await localSocket?.close()
-    hookServer.close()
-    throw error
-  }
-  // Claim the pid file for OURSELVES, and only now that the control port is bound. It used to be
-  // written by whoever spawned us — so a parent that died mid-handover left a daemon nothing could
-  // manage — and then, for a while, by us at the top of this function, before the bind — so a child
-  // that LOST the port to a sibling still left a file naming itself, a corpse, over the winner. A
-  // process that is running AND holds the port is the only honest author of its own pid; that claim
-  // is also the signal `harness start` and the update handoff wait on to know the bind succeeded.
-  // Under harnessd the master claims it, for itself, when this core says it is bound.
-  if (coreLink.supervised) {
-    coreLink.bound(hookPort)
-    coreLink.startHeartbeat()
-  } else {
-    try { writeFileSync(PID_FILE, String(process.pid) + '\n') } catch { /* best effort */ }
-  }
-  // The one thing a handoff that happens before start-up finishes has to release: the port has no
-  // fallback, so a successor that cannot bind it is a daemon that does not come up (see bootHandoff).
-  daemonBoot.hookServer = hookServer
-  daemonBoot.localSocket = localSocket
-  console.log(`[cli] daemon pid ${process.pid} · v${VERSION}${process.env.ADAPTER_UPDATED_TO ? ' · updated' : ''} · listening on 127.0.0.1:${hookPort}`)
-  // Same on-disk identity `harness remote-password set`/`link connect` use (E2eeStore.init() is
-  // idempotent per file, so a separate in-memory instance here just reads the one this machine
-  // already has).
-  const relayIdentityStore = new E2eeStore()
-  relayIdentityStore.init()
-  const relayPeers = new MachinePeerStore()
-  const relayPool = new RemoteRelayPool(
-    auth,
-    env.BACKEND_WS_URL.replace(/\/$/, ''),
-    relayIdentityStore.getIdentity(),
-    relayPeers,
-    {
-      onSessionReady: (machineId) => groupSyncer?.sessionOpened(machineId),
-      // A machine the account's device key log names under this very key will trust us as soon as it
-      // reads the log: keep its pin through a few denials, and nudge it (and us) to read.
-      expectsTrust: (machineId, pub) => {
-        const m = devLogSyncer?.list().members.find((x) => x.pub === pub)
-        const expected = !!m && m.kind === 'machine' && m.machineId === machineId && !devLogSyncer?.suspendedKeys().includes(pub)
-        if (expected) void devLogSyncer?.refresh()
-        return expected
-      },
-    },
-  )
-  // Every machine and phone linked to this one, directly or through another member, trusts every other:
-  // rosters are swapped over any session that opens, and pushed on whenever they change.
-  groupSyncer = new GroupSyncer({
-    store: new TrustGroupStore(),
-    peers: new MachinePeerStore(),
-    self: groupSelf,
-    trust: (peer) => backend.trustPeer(peer),
-    untrust: (pub) => { backend.untrustPeer(pub) },
-    paired: () => backend.pairedPeers(),
-    request: relayRequester(relayPool, () => readAuthSession()?.autonomousEnv ?? env.AUTONOMOUS_ENV),
-    dropSessions: (machineId) => { relayPool.invalidate(machineId); relayPool.invalidateIsolated(machineId) },
-    suspended: () => new Set(devLogSyncer?.suspendedKeys() ?? []),
-    reachable: () => {
-      // Only a list the backend answered says who is offline; otherwise try every member.
-      const { machines, source } = machineListCache.list()
-      return source !== 'backend' ? null : new Set(machines.filter((m) => m.state !== 'offline').map((m) => m.machineId))
-    },
-    log: (line) => console.log(line),
-  })
-  backend.groupSync = groupSyncer
-  backend.onPeerLinked = (peer) => groupSyncer?.linked(peer)
-  backend.onUnpaired = (pub) => {
-    groupSyncer?.unpaired(pub)
-    // Unpairing a device here takes it out of the account's log too — or the log would trust it again.
-    void devLogSyncer?.remove(pub)
-  }
-  if (session?.machineId) groupSyncer.start()
-  devLogSyncer = new DeviceLogSyncer({
-    store: new DeviceLogStore(),
-    identity: () => { const id = relayIdentityStore.getIdentity(); return { pub: b64e(id.pub), priv: id.priv } },
-    self: () => ({ machineId: readAuthSession()?.machineId ?? null, label: thisDeviceLabel() }),
-    // Which sign-in by hand this machine is under (minted by `harness login`, never a backend answer —
-    // the machine id is one): the device log can start over only when THIS changes.
-    signIn: () => signInOf(readAuthSession()?.signInEpoch),
-    fetch: async (since) => {
-      const r = await proxyBackend('GET', `/api/device-keys?since=${since}`)
-      const data = r.status === 200 ? r.body.data as Partial<DeviceLogFetched> | undefined : undefined
-      const head = data?.head as { seq?: unknown; hash?: unknown } | undefined
-      if (!data || typeof data.acct !== 'string' || !Array.isArray(data.entries) || typeof head?.seq !== 'number'
-        || !Number.isSafeInteger(head.seq) || head.seq < 0 || typeof head.hash !== 'string') return null
-      return { acct: data.acct, head: { seq: head.seq, hash: head.hash }, entries: data.entries }
-    },
-    append: async (entry) => {
-      const p = await backend.appendDeviceLog(entry as unknown as Record<string, unknown>)
-      if (!p) return null
-      const head = p.head as { seq?: unknown; hash?: unknown } | undefined
-      const parsedHead = typeof head?.seq === 'number' && typeof head.hash === 'string' ? { seq: head.seq, hash: head.hash } : undefined
-      if (typeof p.error === 'string') return { error: p.error, ...(parsedHead ? { head: parsedHead } : {}) }
-      return parsedHead ? { head: parsedHead } : null
-    },
-    adopt: (members) => groupSyncer?.adoptFromLog(members),
-    drop: (pub) => { groupSyncer?.remove(pub) },
-    // Snapshotted once, when this machine joins the log: what it already trusts then is never news.
-    trustedNow: () => [...new Set([
-      ...backend.pairedPeers().map((p) => p.identityPub),
-      ...relayPeers.list().map((p) => p.pub),
-      ...(groupSyncer?.roster().members.map((m) => m.pub) ?? []),
-    ])],
-    tombstoned: (pub) => !!groupSyncer?.tombstoned(pub),
-    blocked: (pub) => !!groupSyncer?.isBlocked(pub),
-    announce: (m) => {
-      const fp = e2eeCoreFingerprint(e2eeCoreDecode(m.pub))
-      console.log(`[devlog] NEW DEVICE on this account: ${m.label || '(no name)'} (${m.kind}) ${fp} — not yours? harness devices remove ${fp}`)
-      backend.sendLocal({ type: 'device_key_added', payload: { pub: m.pub, label: m.label, kind: m.kind, machineId: m.machineId, at: m.addedAt, fingerprint: fp } })
-    },
-    removed: (n) => {
-      if (n.selfRemoved) console.log(`[devlog] ${n.label || '(no name)'} signed out of this account (${n.fingerprint})`)
-      else if (n.signerPending) console.log(`[devlog] ⚠ ${n.label || '(no name)'} (${n.fingerprint}) was removed by a NEW device you have not looked at: ${n.signerLabel || 'another device'} (${n.signerFingerprint}) — not yours? harness devices remove ${n.signerFingerprint}`)
-      else console.log(`[devlog] ${n.label || '(no name)'} (${n.fingerprint}) was removed from this account by ${n.signerLabel || 'another device'}`)
-      backend.sendLocal({ type: 'device_key_removed', payload: { ...n } })
-    },
-    conflict: (c) => {
-      backend.sendLocal({ type: 'device_conflict', payload: { pub: c.pub, label: c.label, fingerprint: c.fingerprint, addedAt: c.addedAt, afterJoin: c.afterJoin } })
-    },
-    suspend: (pubs) => groupSyncer?.suspend(pubs),
-    resume: () => groupSyncer?.resume(),
-    signedOut: () => {
-      // This machine's key was removed from the account: it is signed out, and comes back — after a
-      // new `harness login` — with a NEW key, which every other device announces as a new device.
-      console.log('[devlog] this machine was removed from the account\'s devices — signing out')
-      spendIdentity()
-      backend.onRevoked?.()
-    },
-    changed: () => backend.sendLocal({ type: 'device_keys_changed', payload: {} }),
-    log: (line) => console.log(line),
-  })
-  groupSyncer.devlog = devLogSyncer
-  // Removed while online: the backend's `machine_revoked` arrives before this machine reads the log, and
-  // stops it. The key is spent all the same, or the next `harness login` would come back under a banned
-  // key and be signed out again.
-  backend.onDeviceRemoved = (pub) => {
-    if (pub === b64e(relayIdentityStore.getIdentity().pub)) spendIdentity()
-  }
-  // A removal of another key under this machine id — the earlier install a reinstall waits behind — is
-  // not this machine signed out: the log re-read that follows registers this key (deviceLogSyncer).
-  backend.isOwnDeviceKey = (pub) => pub === b64e(relayIdentityStore.getIdentity().pub)
-  // A removal the trust group carried in — typically `harness group remove` on a machine that predates
-  // the log — goes into the log as well, signed by this machine, so a device that only reads the log
-  // stops trusting that key too. A key the log no longer has is left alone.
-  groupSyncer.onDropped = (pub) => {
-    if (devLogSyncer?.list().members.some((m) => m.pub === pub && !m.self)) void devLogSyncer.remove(pub)
-  }
-  backend.onDeviceKeysChanged = () => { void devLogSyncer?.refresh() }
-  if (session?.machineId) {
-    // Every time the link comes up: a sign-in from before the log existed joins it with no one doing
-    // anything, and one that joined already only reads what it missed while offline.
-    backend.onLinkUp = () => { void devLogSyncer?.register() }
-    // The link may have come up before this line; a second register in flight is harmless. A session
-    // from before sign-in epochs gets one first: adopted, so it never starts the device log over.
-    void ensureSignInEpoch().catch(() => null).then(() => devLogSyncer?.register())
-    setInterval(() => { void devLogSyncer?.refresh() }, 10 * 60_000).unref()
-  }
-  // The dial, the window bridges and the WiFi device answer for themselves. A throw in any of them is
-  // logged — at most once a minute each, with a count of the rest (core/turns/funnel.ts) — and goes no
-  // further: the local socket closes a connection whose frame handler throws, so a device fault left
-  // unguarded here would disconnect the desktop, again on every pane change.
-  const devices = outsideConsumers({ prefix: 'devices', faults: testFaults(process.env.HARNESSD_TEST_FAULTS) })
-
-  // Spoken tasks go to the WINDOW to be routed, not to the copy of the router in this process.
-  //
-  // Built here because both ends need it: the local socket hands it the window's replies, and the cable
-  // host (built much further down) asks through it. See cable/windowRoute.ts for the two-phase wait and
-  // why "no window" and "a person is still choosing" must not be the same answer.
-  const windowRouter = createWindowRouter({
-    hasWindow: () => backend.hasLocalClient(),
-    send: (voiceId, text, cmd) => {
-      // sendLocal, never send: this asks the window in front of the dial to open a palette. Fanning it
-      // out to the web audience would pop one open on a computer nobody is sitting at.
-      backend.sendLocal({ type: 'voice_route_request', payload: { voiceId, text, ...(cmd ? { cmd } : {}) } })
-      console.log(`[route] voice → the window · ${Buffer.byteLength(text, 'utf8')} bytes${cmd ? ` · /${cmd}` : ''}`)
-    },
-    log: (line) => console.log(`[cable] ${line}`),
-  })
-
-  const windowSelection: WindowSelection = new WindowSelection({
-    focus: () => appVoiceFocus,
-    send: (connId, payload) => localWsServer.sendToWindow(connId, { type: 'dial_selection', payload }),
-  })
-  const windowForm = new WindowForm({
-    focus: () => appFormWindow,
-    send: (connId, payload) => localWsServer.sendToWindow(connId, { type: 'dial_form', payload }),
-    log: (line) => console.log(`[cable] ${line}`),
-  })
-  const windowVisit = new WindowVisit({
-    focus: () => appVoiceFocus,
-    send: (connId, payload) => localWsServer.sendToWindow(connId, { type: 'dial_visit', payload }),
-  })
-  const localWsServer = attachLocalWsServer(hookServer, {
-    localSocketServer: localSocket?.server ?? null,
-    shareRelay,
-    services: serviceLinks,
-    onSelectionReply: (connId, machineId, payload) => devices('window', () => windowSelection.reply(connId, machineId, payload)),
-    onVisitReply: (connId, machineId, payload) => devices('window', () => windowVisit.reply(connId, machineId, payload)),
-    onFormReply: (connId, machineId, payload) => devices('window', () => windowForm.reply(connId, machineId, payload)),
-    onAppDisconnect: (machineId, connId) => {
-      if (appFormWindow?.connId === connId) appFormWindow = undefined
-      if (appVoiceFocus?.connId === connId) appVoiceFocus = undefined
-      devices('window', () => windowForm.disconnected(connId))
-      devices('window', () => windowSelection.focusChanged())
-      devices('devices', () => autonomousDeviceService?.appFocus(machineId, null, connId))
-    },
-    // The window and the dial are one desk: opening an agent in the app brings the dial to it, switching
-    // the dial's machine first when the app moved to another one.
-    onDevicePrepareOpened: (operationId, agentId) => devices('devices', () => deviceStoreRef?.acknowledgeReveal(operationId, agentId)),
-    onAppFocusState: (machineId, agentId, connId, expectedRevision) => {
-      // A delayed automatic selection cannot replace a newer explicit user choice. A device service
-      // that cannot say which choice is newest is one with no choice to protect: refused, as without one.
-      let focusRevision: unknown
-      devices('devices', () => { focusRevision = autonomousDeviceService?.focusSnapshot().focusRevision })
-      if (expectedRevision && focusRevision !== expectedRevision) return false
-      appFormWindow = { machineId, connId }
-      if (agentId === null) {
-        if (appVoiceFocus?.connId === connId) appVoiceFocus = undefined
-      } else appVoiceFocus = { machineId, agentId, connId }
-      devices('window', () => windowSelection.focusChanged())
-      devices('devices', () => autonomousDeviceService?.appFocus(machineId, agentId, connId))
-    },
-    onAppFocus: (machineId, agentId) => devices('dial', () => { void cableRef?.followApp(machineId, agentId) }),
-    // Everything the window still has unread. Held rather than acted on: the dial is handed it when a
-    // cable attaches, which is the one moment its own drawer is known to be empty.
-    onAppUnread: (items) => devices('dial', () => { cableHostRef?.setUnread(items); void cableRef?.replaceNotifications(items) }),
-    // The window looked at a harness, so the dial's drawer row for it is stale.
-    // The dial's own tap already reaches the window (`agent.open`); this is the
-    // return leg, and the pair is what keeps the badge and the pill equal.
-    onAgentSeen: (agentId, readToken) => devices('dial', () => { void cableRef?.agentSeen(agentId, readToken) }),
-    // Agents the window has a tile for. A finished turn on one of these is
-    // already in front of the person, so the dial updates its tile in silence
-    // rather than beeping about something being looked at.
-    //
-    // An OPEN tile counts as seen, deliberately — not a focused one. With four
-    // tiles on a grid all four are on screen, and asking which one the eye is
-    // on is a question the window cannot answer honestly anyway.
-    // The window's swarms. Relayed to the dial as its own list — the dial names the one on screen above
-    // the agent and offers the rest — and, through setSwarms, what makes the desk strict: a present
-    // window with an empty swarm is an empty carousel, not the whole machine.
-    onAppSwarms: (swarms) => {
-      appSwarmsLatest = swarms
-      devices('dial', () => {
-        cableHostRef?.setSwarms(swarms)
-        void cableRef?.syncSwarms()
-        void cableRef?.syncAgents()
-      })
-    },
-    onAppTabAgents: (connection, ids) => cleanupTabs.updateWindow(connection, ids),
-    onAppPanes: (agentIds, foreground) => {
-      // ORDER matters here, not just membership. The dial's carousel is built
-      // around these — tiles first, in tile order — so the thumb walks the same
-      // grid the eyes are on. `openPaneAgents` below only ever asks "is this
-      // one on screen", which is why it can stay a set.
-      //
-      // THE RING IS A FUNCTION OF THIS LIST, so a change here is a new ring and has to be pushed at once.
-      // Leaving it to the next tick opened a one-second window with a real failure in it: clicking a rail
-      // agent that has NO tile yet changes the desk and then immediately follows with the focus, and a
-      // focus for an agent the dial's CURRENT ring does not walk is dropped on the device — it has no
-      // column to centre on. The window moved, the dial did not, and nothing anywhere said why.
-      const deskChanged = agentIds.length !== appPaneAgents.length
-        || agentIds.some((id, at) => id !== appPaneAgents[at])
-      appPaneAgents = agentIds
-      // A tile behind a browser is not a tile anybody is looking at. The roster
-      // does not change when the window loses focus, so without this the dial
-      // went quiet about work nobody could see — the one case the notification
-      // is for — while the window, which does check, spoke up. `openPaneAgents`
-      // below is what `quiet` is read from, so emptying it is how both screens
-      // come to the same answer.
-      appWindowForeground = foreground
-      devices('dial', () => cableHostRef?.setDesk(agentIds))
-      const next = new Set(agentIds)
-      // Logged on CHANGE only. It fires on every pane add, close and reconnect,
-      // and it is the one place the whole feature is observable from — without
-      // it, "the dial went quiet" and "the roster never arrived" look identical.
-      const changed = next.size !== openPaneAgents.size || [...next].some((id) => !openPaneAgents.has(id))
-      openPaneAgents = next
-      if (changed) console.log(`[cable] window tiles: ${next.size ? [...next].map(sid).join(' ') : '(none)'}`)
-      // Ordered, not set-wise: two tiles swapping places is the same set and a different ring.
-      if (deskChanged) devices('dial', () => { void cableRef?.syncAgents() })
-    },
-    // ⌘K in the window: a typed task, and which agent it belongs to, on any of the owner's machines. The
-    // fleet's to answer (services/fleet.ts routeTask), so it answers with the dial absent or off.
-    onRouteTask: backend.ownerCommands.onRouteTask = async (text) => ports.fleet
-      ? ports.fleet.routeTask(text)
-      : { agentId: '', machineId: '', name: '', confidence: 0, reason: 'no agent list yet', candidates: [], weighed: 0, machines: 0, via: '' },
-    // A window that connects after the dial did has missed the `dial_status` that announced it.
-    dialStatus: () => {
-      let status: ReturnType<DaemonCableHost['currentDialStatus']> | undefined
-      devices('dial', () => { status = cableHostRef?.currentDialStatus() })
-      return status ?? { attached: false }
-    },
-    /*
-     * A window changing a device's settings. Addressed by the fleet's id, so a second robot on the same
-     * desk is not dragged along — every other cable command broadcasts on purpose (they all show the
-     * same desktop), but a preference belongs to the glass it was set on.
-     *
-     * Nothing is answered here. The device replies to its own `settings.set` with the values it now
-     * holds, and that reaches the window as an ordinary `dial_status`.
-     */
-    onDialSettings: (id, patch) => devices('dial', () => {
-      void cableRef?.setSettings(id, patch as Parameters<NonNullable<typeof cableRef>['setSettings']>[1])
-        .then(result => {
-          if (!result.ok) console.log(`[cable] settings for ${id || 'no device'}: ${result.error}`)
-        })
-    }),
-    openQuestions: () => [...openQuestions.values()],
-    // Committed. Sent through the fleet's router — the dial's own dispatch — and NOT straight into
-    // backend.onMessage.
-    //
-    // That distinction is the whole of remote support: onMessage resolves the id against THIS computer's
-    // registry, so a remote agent lands as "This harness is no longer available" — an error about an agent
-    // that is alive and answering on another machine. sendTurn is the fork that already knows the
-    // difference (local → the same door the web and the hooks use, remote → the fleet), and it is the
-    // one the dial uses for every voice turn.
-    onRouteSend: backend.ownerCommands.onRouteSend = (agentId, text) => {
-      const sent = ports.fleet?.routeSend(agentId, text) ?? { ok: false as const, machine: '', reason: 'no agent list yet' }
-      console.log(`[route] ⌘K → ${sid(agentId)} · bytes=${Buffer.byteLength(text, 'utf8')}`
-        + (sent.ok ? '' : ` · REFUSED: ${sent.reason}${sent.machine ? ` (${sent.machine})` : ''}`))
-      return sent
-    },
-    onVoiceRouteReply: (voiceId, reply) => devices('window', () => windowRouter.reply(voiceId, reply)),
-    machineId: backend.machineId,
-    backend,
-    relayPool,
-    autonomousEnv: readAuthSession()?.autonomousEnv ?? env.AUTONOMOUS_ENV,
-    // A window from before it introduced itself still gets named on the far side's "took control"
-    // banner: the relay knows it is this machine's desktop. Same source as `describeClient` above.
-    // Cut to the wire's limit here rather than let the far daemon drop the whole claim over a long name.
-    localClient: () => ({ kind: 'desktop', name: terminalHintMachineName().slice(0, 64), machineId: backend.machineId }),
-  })
-  // Every engine's hooks, pointed at the port the local server actually bound (core/engines/hooks.ts).
-  if (!env.DISABLE_HOOK_INSTALL) installEngineHooks(hookPort, { only: env.HOOK_INSTALL_ENGINES, loginShell: loginShellEnvPromise })
-  backend.setDashboardPort(hookPort) // surfaced to the web (e2e_status) so it can link here to approve
-  console.log(`[cli] local dashboard → http://127.0.0.1:${hookPort}`)
-
-  // Each transcript line, through its engine's normalizer, into the funnel (core/transcripts/ingest.ts).
-  const ingest = createIngest({
-    has: (sessionId) => registry.has(sessionId),
-    bySession: (sessionId) => registry.bySession(sessionId),
-    tokenUsage: agentTokenUsage,
-    device: () => autonomousDeviceService,
-    runtimeProfiles,
-    normalizers,
-    announceTurnAborted,
-    emit: (sessionId, events, opts) => emitSessionEvents(sessionId, events, opts),
-    attachSession: (session, reset) => attachSession(session, reset),
-  })
-  ingest.wireWatcher(watcher)
-  // Nothing re-attaches the registry's agents here. Every one of them is dormant from the moment the
-  // registry loads (see the `setActive(false)` transaction at the top of this function), and the first
-  // reconcile pass is what reactivates each one it finds a live process for — and attaches it, in the
-  // background and a few at a time (`onObserved` above, `attaches` below). Readiness never waits on an
-  // agent's history being read: one slow store used to hold the app out of every agent on the machine.
-  /**
-   * What the launch builder needs to know about THIS machine, read at launch time.
-   *
-   * The one fact is whether an administrator pinned Hermes settings in `/etc/hermes`: Hermes's web
-   * tools ride a managed-scope overlay that REPLACES that directory rather than adding to it, and the
-   * builder drops the overlay on such a machine (the agent launches on the grid without web tools,
-   * and the app says so). Read here rather than in the contract because it is a fact about the
-   * machine: a `build()` that stats the filesystem answers differently on two of them, and its spec
-   * would follow. What is DONE with the fact lives in the builder, so create, retarget and restore
-   * cannot disagree about it.
-   *
-   * The other is which OpenCode is installed: v2's TUI exits 1 on v1's `-m` / `--agent`. Cached per
-   * installed file (`engines/opencode/version.ts`), so this costs a `stat` after the first read.
-   */
-  const gridLaunchMachine = (): GridLaunchMachine => ({
-    hermesSystemManaged: existsSync(HERMES_SYSTEM_MANAGED_DIR),
-    opencodeMajor: opencodeMajorVersion(),
-  })
-
-  /**
-   * What a relaunch of `session` must be given, beyond the engine's argv, to come back where it was —
-   * on its grid (the registry kept the launch, key included) or under its Codex profile. Restore and
-   * restart read the row; retarget passes the override the desktop just sent. The config directory is
-   * keyed on the agent, so relaunching the same agent rewrites one directory instead of leaving a trail.
-   */
-  const launchOverridesDeps: LaunchOverridesDeps = {
-    machine: gridLaunchMachine,
-    writeGridConfigDir,
-    tmuxSupportsSessionEnv,
-    installCodexHooks: (codexHome) => { if (!env.DISABLE_HOOK_INSTALL) installCodexHooks(hookPort, codexHome) },
-    dshLaunch: (id, workspace, engine, runtimeKey) => {
-      const installed = installedDsh(id)
-      if (!installed) {
-        console.warn(`[dsh] ${id} is not installed on this machine · cannot restore its harness context`)
-        return null
-      }
-      return prepareHarnessLaunch(installed, workspace, engine, runtimeKey, { privateGrid: backend.gridName() }, null)
-    },
-  }
-  // What a relaunch needs to bring a pane back (core/agents/launch.ts). Declared before the restore
-  // pass below, which calls these for every pane it rebuilds.
-  const launchHelpers = createLaunchHelpers({
-    prepareApiTools,
-    savedApis,
-    launchOverridesDeps,
-    setGridLaunch: (agentId, launch) => registry.setGridLaunch(agentId, launch),
-    setTail: (sessionId, offset) => watcher.setTail(sessionId, offset),
-  })
-  const relaunchOverrides = launchHelpers.relaunchOverrides
-  const refreshGridWebSearch = launchHelpers.refreshGridWebSearch
-  const downgradedPermission = launchHelpers.downgradedPermission
-  const prepareSessionResume = launchHelpers.prepareSessionResume
-
-  // Rows that drifted out of their project folder while `register` still took the hook's cwd on
-  // every prompt are put back BEFORE anything relaunches them: restore below `cd`s into `entry.cwd`,
-  // and what it archives on the way is copied from the row. See cwdRepair.ts.
-  // Best effort: an archive directory that cannot be listed, or a row that cannot be rewritten, is a
-  // line in the log, never a daemon that does not come up.
-  try {
-    const repaired = await repairClaudeCwd({ registry, stoppedAgents, log: (message) => console.log(message) })
-    if (repaired.registry || repaired.archived) console.log(`[repair] cwd · ${repaired.registry} live · ${repaired.archived} saved`)
-  } catch (error) {
-    console.warn(`[repair] cwd repair skipped · ${error instanceof Error ? error.message : error}`)
-  }
-  watcher.start()
-  await cursorDiscovery.start()
-  // What a restored agent's engine writes from here on is live: the first attach of each folds its
-  // conversation only up to this byte (core/transcripts/relaunch.ts). The request gate opens before
-  // those attaches run, and a message answered in between was filed as history.
-  for (const entry of registry.list()) {
-    if (!entry.sessionId || !entry.transcriptPath || watcher.tails(entry.sessionId, entry.transcriptPath)) continue
-    const offset = transcriptSize(entry.transcriptPath)
-    if (offset !== null) relaunchMarks.note(entry.sessionId, offset)
-  }
-  // Panes that died while the daemon was down (a reboot takes the whole tmux server with it) are
-  // rebuilt BEFORE the first reconcile pass: it would otherwise count them absent, and a second
-  // pass five seconds later would drop the agents for good. Pane creation is awaited so the first
-  // announce already shows every restored agent with a terminal; binding their engine processes
-  // continues in the background, the same way `agent_create` does it.
-  for (const entry of registry.list()) {
-    const saved = isTerminalEngine(entry.engine) ? stoppedAgents.get(entry.agentId) : null
-    if (saved && !isTerminalEngine(saved.engine)) retainExitedSession(entry, true)
-  }
-  if (tmuxBackend) {
-   // Best effort, like the cwd repair above it: panes that cannot be rebuilt cost this boot its
-   // tiles, not the daemon. `restoreDegraded` then stops discovery retiring the rows whose panes
-   // restore never got to, so the next daemon can put them back.
-   try {
-    const backend = tmuxBackend
-    const summary = await restoreAgents({
-      retainStopped: retainExitedSession,
-      keepAbandoned: keepAbandonedConversation,
-      registry,
-      engineStarted: (sessionId) => relaunchMarks.engineStarted(sessionId),
-      // "Alive" means the pane still runs THIS row's engine — not merely that tmux knows the id.
-      // A new tmux server hands out `%N` from zero again, so a stale id can name someone's shell;
-      // and a pane that outlived the daemon in a session discovery no longer lists still has its
-      // engine, which a second pane resuming the same session would collide with.
-      ...tmuxSurvey(() => listTmuxPanes(), lookupPaneEngineProcess),
-      buildLaunch: async (entry, opts) => {
-        // A folder that went away with the reboot (an unmounted volume, a workspace deleted while the
-        // daemon was down) is a named failure on the tile, not a pane that prints an error and exits.
-        const missing = workspaceMissing(entry.cwd)
-        if (missing) return { error: missing.error, detail: missing.detail }
-        // Mirrors `agent_create`: the same grid env/argv (and the same vendor variables cleared), or
-        // the same Codex profile with its hooks installed; the install check runs inside the pane's
-        // own shell.
-        const built = await relaunchOverrides(entry)
-        if (!built.ok) return { error: built.error, detail: built.detail }
-        if (opts.resumeSessionId) {
-          try { prepareSessionResume(entry) } catch (error) {
-            return { error: 'RESUME_PREPARATION_FAILED', detail: error instanceof Error ? error.message : String(error) }
-          }
-        }
-        // Before the pane comes up rather than after: restore has no later hook per agent, and a
-        // pane that fails to come up is reported failed by the frame regardless of this field.
-        refreshGridWebSearch(entry.agentId, built.overrides)
-        const { env: launchEnv, extraArgs, clearEnv } = built.overrides
-        // The engine may have been downgraded while the daemon was down. Coming back in Ask beats
-        // coming back as a pane of help text, and beats not coming back at all.
-        const permission = await downgradedPermission(entry, entry.bypassPermission === true, 'restore')
-        const argv = buildEngineLaunchArgv(entry.engine, {
-          ...opts,
-          bypassPermission: permission.bypassPermission === true,
-          ...(permission.permissionMode ? { permissionMode: permission.permissionMode } : {}),
-          installIfMissing: enginePathOverride(entry.engine) ? undefined : engineInstallRecipe(entry.engine),
-          ...(entry.cwd ? { cwd: entry.cwd } : {}),
-          ...(extraArgs.length ? { extraArgs } : {}),
-          ...(clearEnv.length ? { clearEnv } : {}),
-          ...(launchEnv.HARNESS_DSH ? { harnessNode: true } : {}),
-        })
-        return { argv, ...(Object.keys(launchEnv).length ? { env: launchEnv } : {}) }
-      },
-      createPane: async (entry, launch) => {
-        const created = await backend.create({
-          cwd: homedir(),
-          label: buildHarnessSessionLabel(entry.engine),
-          command: launch.argv,
-          ...(launch.env ? { env: launch.env } : {}),
-        })
-        return created.state === 'succeeded'
-          ? { ok: true, runtime: created.runtime }
-          : { ok: false, reason: created.reason }
-      },
-      respawn: async (runtime, launch) => {
-        const result = await backend.respawn(runtime, {
-          command: launch.argv,
-          cwd: homedir(),
-          ...(launch.env ? { env: launch.env } : {}),
-        })
-        return result.state === 'succeeded' ? { ok: true } : { ok: false, reason: result.reason }
-      },
-      probeProcess: (runtime, engine) => resolvePaneEngineProcess(runtime.paneId, engine),
-      paneState: (runtime) => tmuxPaneState(runtime.paneId),
-      clearRemainOnExit: (runtime) => clearPaneRemainOnExit(runtime.paneId),
-      holdRoute: (key, ms) => agentReconciler.holdRoute(key, ms),
-      releaseRoute: (key) => agentReconciler.releaseRoute(key),
-      triggerHint: async (runtime, engine) => { await agentReconciler.triggerHint(runtime, engine) },
-      log: (message) => console.log(message),
-    })
-    // A row restore could not look at keeps its pane for discovery to judge, but not to retire this boot.
-    for (const agentId of summary.unsurveyed) restoreUnsurveyed.add(agentId)
-    if (summary.restored.length || summary.failed.length || registry.rebootedSinceLastRun) {
-      console.log(`[restore] restored ${summary.restored.length} · skipped ${summary.skipped.length} · failed ${summary.failed.length}`
-        + (registry.rebootedSinceLastRun ? ' · after reboot' : ''))
-    }
-   } catch (error) {
-    restoreFailed = true
-    console.warn(`[restore] skipped · ${error instanceof Error ? error.message : error}`
-      + ' · agents keep their rows and come back on the next start')
-   }
-  }
-  // Every DSH agent the registry kept gets its viewer and verdict watch back — restored or not, an
-  // agent whose pane is still up is still that harness.
-  for (const session of registry.list()) if (session.dsh) attachDsh(session)
-  await agentReconciler.start(env.TERMINAL_RECONCILE_INTERVAL_MS ?? env.TMUX_REAP_INTERVAL_MS)
-  // A file lock and a JSON parse, neither of which is worth the daemon: an unreadable queue means no
-  // pending Cursor tasks this boot, not no daemon.
-  const pendingCursorTasks = await loadCursorPendingTasks(env.ADAPTER_DATA_DIR).catch((error) => {
-    console.warn(`[cursor] pending tasks skipped · ${error instanceof Error ? error.message : error}`)
-    return []
-  })
-  for (const task of pendingCursorTasks) {
-    onCursorTaskStart(task.sessionId, task.toolUseId, task.input)
-  }
-
-  // Reconciliation is deliberately full: drain every transcript to EOF, inspect each live pane, then
-  // publish every session even when Model/Effort did not change. Reconnect runs the same path, while
-  // JSONL watcher events still provide immediate local-to-web updates between these safety passes.
-  let reconcileInFlight: Promise<void> | null = null
-  let reconcileNeedsDeviceAnnouncement = false
-  fullReconcile = (announceDevice = false): Promise<void> => {
-    reconcileNeedsDeviceAnnouncement ||= announceDevice
-    if (reconcileInFlight) return reconcileInFlight
-    reconcileInFlight = (async () => {
-      await runtimeProfiles.withoutChangeEvents(async () => {
-        await Promise.all(registry.advertised().map((session) => runtimeProfiles.ingestConfig(session, true)))
-        await watcher.pollAll()
-        await Promise.all(registry.advertised().map(async (session) => {
-          const capture = await captureTerminal(session.agentId, 120)
-          if (capture) runtimeProfiles.ingestPane(session, capture, true)
-        }))
-      })
-      await syncTerminalTitles()
-      const includeDevice = reconcileNeedsDeviceAnnouncement
-      reconcileNeedsDeviceAnnouncement = false
-      for (const session of registry.advertised()) {
-        if (includeDevice) announceSession(session)
-        else syncSession(session)
-      }
-    })().finally(() => { reconcileInFlight = null })
-    return reconcileInFlight
-  }
-  // Command Code keeps its reasoning level in a config FILE — nothing in the transcript, the pane or the
-  // session header announces a change — so without a tick of its own the chip showed a level up to five
-  // minutes stale, and never caught an effort the user changed in the CLI. Costs a small JSON read per
-  // Command Code session; ingestConfig only emits a change event when the value actually moved.
-  const COMMANDCODE_CONFIG_POLL_MS = 10_000
-  setInterval(() => {
-    for (const session of registry.list()) {
-      if (session.engine !== 'commandcode') continue
-      void runtimeProfiles.ingestConfig(session).catch(() => undefined)
-    }
-  }, COMMANDCODE_CONFIG_POLL_MS)
-
-  // Some engines announce a model change nowhere: no transcript row, no config file, no hook — the new
-  // model is simply drawn into the pane footer. The 5-minute reconcile was the only reader, so switching
-  // model in the terminal took up to five minutes to reach the device.
-  //
-  //   devin  — the footer is the ONLY source; nothing else ever reports the model.
-  //   cursor — the transcript carries the model but never the reasoning level, and the level only exists
-  //            in the footer. Without this poll a Cursor session picks up its effort once at attach and
-  //            then never again.
-  //
-  // Read just the footer, and only while such a session exists. NOT silent: a real change has to push to
-  // the device, which is the whole point.
-  // agy joins these three: its model/effort exist only in the hook payload and the pane footer, never
-  // in the transcript, so the chip goes stale without a poll.
-  // opencode and its fork kilo belong here for the same stated reason and were simply missing: neither
-  // writes its model anywhere but the composer footer, so between reconciles their chips said nothing
-  // at all rather than going stale.
-  const PANE_POLLED_ENGINES = new Set(['devin', 'cursor', 'grok', 'agy', 'opencode', 'kilo'])
-  const PANE_POLL_MS = 15_000
-  setInterval(() => {
-    for (const session of registry.list()) {
-      if (!PANE_POLLED_ENGINES.has(session.engine)) continue
-      void captureTerminal(session.agentId, 60)
-        .then((capture) => { if (capture) runtimeProfiles.ingestPane(session, capture) })
-        .catch(() => undefined)
-    }
-  }, PANE_POLL_MS)
-
-  const RUNTIME_RECONCILE_MS = 5 * 60_000
-  const runtimeReconcileTimer = setInterval(() => {
-    void fullReconcile().catch((err) => {
-      console.error('[runtime-profile] periodic reconcile failed:', err instanceof Error ? err.message : err)
-    })
-  }, RUNTIME_RECONCILE_MS)
-  const PANE_TITLE_SYNC_MS = 5_000
-  const paneTitleSyncTimer = setInterval(() => {
-    void syncTerminalTitles().catch((err) => {
-      console.error('[terminal-title] sync failed:', err instanceof Error ? err.message : err)
-    })
-  }, PANE_TITLE_SYNC_MS)
-
-  // A device joined mid-turn (count rise or join generation; no adapter heartbeat) → replay live state.
-  backend.onCommanderJoin = () => { mirror.replayAll(); questionWatcher.reset() } // re-announce an open question
-  backend.onCommanderPresenceChanged = (connected) => {
-    // Warm the voice-router worker while a device is connected.
-    setVoiceRouterDeviceConnected(connected)
-  }
-
-  // Cancelling a turn (core/turns/cancel.ts).
-  const cancelAgent = createCancel({
-    resolve: (id) => registry.resolve(id),
-    normalizers,
-    cursorSubagents,
-    input,
-    device: () => autonomousDeviceService,
-    stopHeartbeat,
-    questionWatcher,
-    mirror,
-    turnActivity,
-    turnStartedAt,
-    agentIdFor,
-    clients: backend,
-  })
-  backend.onCancel = id => { void cancelAgent(id) }
-  backend.cancelProvider = createCancelRequest((id) => { void cancelAgent(id) })
-
-  /**
-   * Web requested a new agent (`agent_create`): spawn a fresh tmux session running the chosen engine in
-   * the chosen folder, then hand it to the SAME discovery path organic sessions go through
-   * (`agentReconciler.triggerHint` → `onDiscovered` → registry + `announceSession`) rather than
-   * duplicating registration here.
-   *
-   * The freshly-exec'd engine process may not be visible to `ps` the instant tmux returns, so one probe
-   * pass can miss it — retry `triggerHint` a few times with backoff before giving up.
-   */
-
-  // Watching a pane create or fork just opened until its engine is up, or why not (core/agents/newPane.ts).
-  const watchNewPane = createPaneWatcher({
-    registry,
-    announceSession,
-    triggerHint: async (runtime, engine) => { await agentReconciler.triggerHint(runtime, engine) },
-    captureTerminal,
-    retainExitedSession,
-  })
-
-  // Opening a conversation Harness did not start, and taking it over from a terminal (core/agents/adopt.ts).
-  const adoption = createAdoption({
-    bySession: (sessionId) => registry.bySession(sessionId),
-    byAgent: (agentId) => registry.byAgent(agentId),
-    stoppedAgents,
-    externalSessions,
-    openSessions,
-    search: sessionSearch,
-  })
-  const adoptableSession = adoption.adoptableSession
-  const takeOverWhenIdle = adoption.takeOverWhenIdle
-  const heldBy = adoption.heldBy
-
-  // Creating an agent (core/agents/create.ts).
-  backend.onCreateAgent = createAgentCreator({
-    tmuxBackend,
-    registry,
-    adoptableSession,
-    heldBy,
-    takeOverWhenIdle,
-    watchNewPane,
-    announceSession,
-    attachDsh,
-    prepareApiTools,
-    hookPort,
-    hooksDisabled: env.DISABLE_HOOK_INSTALL,
-    gridLaunchMachine,
-    terminalHintMachineName,
-    blocksFolder: (cwd) => backend.purgeAgentService?.blocksFolder(cwd),
-    gridSetup: () => backend.ensureGrid,
-    privateGridName: () => backend.privateGridName(),
-  })
-
-  // Forking an agent (core/agents/fork.ts).
-  backend.onForkAgent = createAgentForker({
-    tmuxBackend,
-    registry,
-    mirror,
-    pendingForkInherit,
-    watchNewPane,
-    announceSession,
-    attachDsh,
-    prepareApiTools,
-    gridName: () => backend.gridName(),
-  })
-
-  // Swapping a pane's engine process, for restart and retarget (core/agents/swap.ts).
-  const paneSwap = createPaneSwap({
-    byAgent: (agentId) => registry.byAgent(agentId),
-    tmuxBackend,
-    prepareSessionResume,
-    keepAbandonedConversation,
-  })
-  const restartJobs = paneSwap.restartJobs
-  // A message sent while an engine is being replaced waits for the new one instead of being refused.
-  terminals.whileChanging((agentId) => restartJobs.busy(agentId))
-  const sameRestartTarget = paneSwap.sameRestartTarget
-  const paneSwapDeps = paneSwap.paneSwapDeps
-  const liveBypassPermission = paneSwap.liveBypassPermission
-
-  // Moving a running agent onto a grid, or back to its own login (core/agents/retarget.ts).
-  backend.onRetargetAgent = createAgentRetargeter({
-    purgeBusy: (agentId) => backend.purgeAgentService?.busy(agentId),
-    tmuxBackend,
-    registry,
-    runtimeProfiles,
-    launchOverridesDeps,
-    captureTerminal,
-    acquireTerminalControl,
-    relaunchOverrides,
-    downgradedPermission,
-    agentReconciler,
-    restartJobs,
-    paneSwapDeps,
-    liveBypassPermission,
-    announceSession,
-    opencodeDb: OPENCODE_DB,
-  })
-
-  // Stopping, purging and resuming an agent (core/agents/lifecycle.ts).
-  const lifecycle = createAgentLifecycle({
-    registry,
-    stoppedAgents,
-    restartJobs,
-    tmuxBackend,
-    agentReconciler,
-    forgetSession,
-    markDeleted,
-    clearDeleted,
-    sessionCheckpoints,
-    mirror,
-    sessionSearch,
-    send: (frame) => backend.send(frame),
-    pinnedControls,
-    retainExitedSession,
-    announceSession,
-    relaunchOverrides,
-    prepareSessionResume,
-    refreshGridWebSearch,
-    attachDsh,
-    attachSession: (session) => attachSession(session),
-    relaunchMarks,
-  })
-  const stopJobs = lifecycle.stopJobs
-  binding.whileChanging((agentId) => restartJobs.busy(agentId) || stopJobs.has(agentId))
-  const stopAgent = lifecycle.stopAgent
-  backend.stopProvider = createStopRequest({ byAgent: (id) => registry.byAgent(id), stop: stopAgent })
-  backend.purgeAgentService = lifecycle.purgeAgentService
-  backend.purgeProvider = createPurgeRequest({ purgeAgentService: () => lifecycle.purgeAgentService, invalidateStorage: () => { void backend.harnessStorageReader([], true) } })
-  // Closing agents no window shows, and the cleanup preview (core/agents/close.ts).
-  const closing = createAgentClosing({
-    registry,
-    cleanupTabs,
-    watcher,
-    captureTerminal,
-    sessionTurnState,
-    openQuestions,
-    terminals,
-    sessionCheckpoints,
-    stopAgent,
-    announceSession,
-  })
-  backend.closeAgentService = closing.closeAgentService
-  backend.closeAgentService.start()
-  const closeRequests = createCloseRequests({ cleanupPreview: closing.cleanupPreview, closeAgentService: () => closing.closeAgentService })
-  backend.cleanupPreviewProvider = closeRequests.preview
-  backend.closeProvider = closeRequests.close
-
-  // Restarting an agent in its own pane (core/agents/restart.ts).
-  const restartAgent = createAgentRestarter({
-    restartJobs,
-    registry,
-    purgeBusy: (agentId) => backend.purgeAgentService?.busy(agentId),
-    stopJobs,
-    pinnedControls,
-    tmuxBackend,
-    sameRestartTarget,
-    agentReconciler,
-    terminalHintMachineName,
-    announceSession,
-    relaunchOverrides,
-    downgradedPermission,
-    refreshGridWebSearch,
-    liveBypassPermission,
-    paneSwapDeps,
-  })
-  // The requests that start an agent's process, and the receipts of those asked with a creationId
-  // (core/agents/launches.ts). The orchestrator and the cable create and fork through the socket's slots.
-  const launches = createLaunchRequests({
-    receipts: new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations')),
-    createAgent: () => backend.onCreateAgent, forkAgent: () => backend.onForkAgent,
-    resumeAgent: () => lifecycle.resumeAgent, restartAgent: () => restartAgent,
-    byAgent: (id) => registry.byAgent(id), toProject: (s) => backend.toProject(s),
-  })
-  backend.createProvider = launches.create
-  backend.createStatusProvider = launches.createStatus
-  backend.restartProvider = launches.relaunch
-  backend.forkProvider = launches.fork
-
-  const submitAgent = inputs.submitAgent
-  backend.onMessage = (id, content, deliveryId, tabId) => submitAgent(id, content, deliveryId, tabId)
-  backend.messageProvider = inputs.messageRequest
-  backend.onCancelOrchestratorMessage = id => input.cancelDelivery(id)
-  backend.readChannelDesk = async () => {
-    const response = await proxyBackend('GET', '/api/tab-channels')
-    if (response.status === 404) throw new TeamError('CHANNELS_UNSUPPORTED', 'Tab channels are not enabled on this Harness server.')
-    if (response.status !== 200 || response.body.success !== true) throw new Error('The saved channel directory is unavailable.')
-    return response.body.data
-  }
-  backend.writeChannelSettings = async enabled => {
-    const response = await proxyBackend('PATCH', '/api/tab-channels/settings', { enabled })
-    if (response.status === 404) throw new TeamError('CHANNELS_UNSUPPORTED', 'Update the Harness server to configure swarm collaboration.')
-    if (response.status !== 200 || response.body.success !== true) throw new TeamError('CHANNEL_SETTINGS_FAILED', 'The swarm setting could not be saved. Refresh Settings to check its state.')
-    return response.body.data
-  }
-  backend.startTeams()
-
-  // Keep the log file under its cap. This daemon writes it through an inherited stdout fd, so a size
-  // check on a timer is the only place that can see it grow — `prepareLogFile` at spawn time alone
-  // would let a long-lived, chatty daemon run unbounded between restarts.
-  // A core run by harnessd leaves this to its master, which outlives it (harnessd/master.ts).
-  const logTrimTimer = coreLink.supervised ? undefined : setInterval(() => {
-    if (trimLogFile(LOG_FILE)) console.log(`[log] ${tildify(LOG_FILE)} hit its size cap — dropped the oldest half`)
-  }, LOG_CHECK_INTERVAL_MS)
-  logTrimTimer?.unref?.() // never hold the event loop open for log upkeep
-
-  // Signed out, the backend is not dialed at all. The socket would only meet a missing session and back
-  // off forever, one log line at a time; a sign-in RESTARTS this process with the session in hand
-  // (`restartDaemonForIdentity`), so nothing here has to watch for one arriving.
-  if (session) {
-    backend.connect()
-    console.log(`[cli] dialing ${env.BACKEND_WS_URL}/api/adapter-ws · watching registered sessions for ${ENGINES.length} engines`)
-  } else {
-    backend.serveThisComputerOnly()
-    console.log(`[cli] not signed in — serving this computer only · watching registered sessions for ${ENGINES.length} engines`)
-  }
-
-  // ── self-update: a staged bundle restarts the daemon IMMEDIATELY (core/updateHandoff.ts, and
-  // handOffWithoutMaster for a core run on its own). The handler stops being `bootHandoff` HERE, and not a
-  // line earlier: everything the teardown releases exists by now. A straight-line assignment, never a
-  // wait: if the body never reaches this line the handler stays `bootHandoff`, and the fix still lands.
-  daemonBoot.applyStagedUpdate = (v) => updateHandoff.restartForUpdate(v, [
-    ['the registry', () => registry.flush()], ['the updaters', () => { daemonBoot.updater?.stop(); daemonBoot.tuiUpdater?.stop() }],
-    ['the reconciler', () => agentReconciler.stop()],
-    ['the timers', () => { clearInterval(logTrimTimer); clearInterval(runtimeReconcileTimer); clearInterval(paneTitleSyncTimer) }],
-    ['the question watchers', () => questionWatcher.stopAll()],
-    ['the turn heartbeats', () => { for (const t of heartbeats.values()) clearInterval(t); heartbeats.clear() }],
-    ['the Cursor sub-agents', () => cursorSubagents.stop()], ['the normalizers', () => normalizers.stopPollers()],
-    ['Cursor discovery', () => cursorDiscovery.stop()], ['the transcript watcher', () => watcher.stop()],
-    // The FIXED hook port, released before the successor binds it (no fallback → EADDRINUSE otherwise).
-    // Process-owned agents stay in the persisted registry and are revalidated by its first discovery passes.
-    ['the hook connections', () => (hookServer as unknown as { closeAllConnections?: () => void }).closeAllConnections?.()],
-    ['the share relay', () => shareRelay.close()], ['the shared viewers', () => sharedViewers.stop()],
-    ['the local websocket', () => localWsServer.close()], ['the hook server', () => hookServer.close()],
-    ['the local socket', () => localSocket?.close()], ['Codex activity', () => codexActivity.close()],
-    ['the voice router', () => shutdownVoiceRouter()],
-    // The successor starts its own viewers for the agents it restores; ours must not hold the ports.
-    ['the viewers', () => ports.viewers?.stop()], ['the device link', () => autonomousDeviceDirect?.stop()],
-    // A graceful close releases the backend's one-machine claim, given a moment before the reclaim.
-    ['the backend', () => backend.stop()], ['a grace', () => new Promise((r) => setTimeout(r, 1000))],
-  ]).catch((err) => {
-    // Only without a master: a step or the successor failed before anything was handed over.
-    console.error('[update] restart failed — staying on current build:', err instanceof Error ? err.message : err)
-    updateHandoff.abandon()
-  })
-
-  /** Stopping for good — removed from the account, or connected from elsewhere: tell harnessd's master,
-   *  which restarts any other exit (harnessd/protocol.ts). */
-  const forGood = (reason: string): boolean => reason === 'revoked' || reason === 'busy'
-  const shutdown = async (signal: string): Promise<void> => {
-    console.log(`\n[cli] ${signal} — shutting down`)
-    // Mid-handoff everything below has already been torn down once, and the daemon that matters is
-    // the child being supervised. Take it down with us and leave — a second teardown of closed servers
-    // is noise, and a child left running would be a daemon nothing manages.
-    if (updateHandoff.restarting()) {
-      const child = updateHandoff.child() // null once the handoff was confirmed — that daemon stays up
-      if (child?.pid) {
-        console.log(`[cli] ${signal} during an update handoff — stopping the new daemon (pid ${child.pid}) too`)
-        try { process.kill(child.pid, 'SIGTERM') } catch { /* ignore */ }
-        removePidFileIf(child.pid)
-      }
-      try { if (readPid() === process.pid) rmSync(PID_FILE, { force: true }) } catch { /* ignore */ }
-      process.exit(0)
-    }
-    // Release the serial port first. It is exclusive, and a daemon that exits still holding it makes
-    // esptool fail in a way that reads exactly like dead hardware.
-    void cableRef?.stop()
-    ports.fleet?.stop()
-    daemonBoot.updater?.stop()
-    daemonBoot.tuiUpdater?.stop()
-    agentReconciler.stop()
-    clearInterval(logTrimTimer)
-    clearInterval(runtimeReconcileTimer)
-    clearInterval(paneTitleSyncTimer)
-    questionWatcher.stopAll()
-    for (const t of heartbeats.values()) clearInterval(t)
-    heartbeats.clear()
-    cursorSubagents.stop()
-    normalizers.stopPollers()
-    await cursorDiscovery.stop()
-    await watcher.stop()
-    shareRelay.close()
-    sharedViewers.stop()
-    // The data folder's socket first: a successor waiting for this core to leave (lib/localSocket.ts) can
-    // start as soon as it is gone, whatever the clients below take to close.
-    await localSocket?.close()
-    await localWsServer.close()
-    hookServer.close()
-    codexActivity.close()
-    shutdownVoiceRouter()
-    await ports.viewers?.stop()
-    autonomousDeviceDirect?.stop()
-    await backend.stop()
-    try { if (readPid() === process.pid) rmSync(PID_FILE, { force: true }) } catch { /* ignore */ }
-    process.exit(coreLink.supervised && forGood(signal) ? CORE_EXIT_STOP : 0)
-  }
-  process.on('SIGINT', () => void shutdown('SIGINT'))
-  process.on('SIGTERM', () => void shutdown('SIGTERM'))
-  // A core whose master is gone stops, so nothing is left holding the port for a master that is not
-  // there to restart it.
-  coreLink.onMasterGone(() => void shutdown('the harnessd master is gone'))
-  process.on('exit', () => { shutdownVoiceRouter() })
-
-  // A machine revocation or invalid SSO refresh ends this adapter session permanently.
-  backend.onRevoked = () => {
-    console.log('[cli] this computer was removed from the machine — clearing credentials and stopping')
-    clearAuthSession()
-    // The web-tools cache lives exactly as long as the sign-in. `harness logout` and `reset` stop
-    // the daemon outright; this is the one sign-out the daemon learns of from inside.
-    ports.models?.signedOut()
-    void shutdown('revoked')
-  }
-
-  // Mirror the machine's display name to disk so `harness status` (a separate process) can print it.
-  backend.onMachineMeta = (name) => {
-    try {
-      if (name) writeFileSync(MACHINE_NAME_FILE, name + '\n')
-      else rmSync(MACHINE_NAME_FILE, { force: true })
-    } catch { /* best effort */ }
-  }
-
-  // This machine is already connected from ANOTHER machine (HTTP 409). The credential is valid — it's
-  // just in use elsewhere — so KEEP the token and stop (no retry loop, no token prompt). The
-  // '[backend] machine busy' marker is what the detached parent's waitForReady() greps for.
-  backend.onBusy = () => {
-    console.log('[backend] machine busy — this machine is already connected from another computer; stopping')
-    void shutdown('busy')
-  }
-
-  // ── the owner's OTHER machines (services/fleet.ts) ──────────────────────────────────────────────────
-  //
-  // The machine list kept fresh, the lane to the other machines, and the router ⌘K, the window's voice
-  // route and the dial send every turn through. The list is the same cache the local `/api/machines`
-  // handler answers from (built up near `proxyBackend`), so the dial's wheel and the desktop's list
-  // cannot disagree — and neither can go stale while the other is fresh.
-  serviceHost.start('fleet', (core, started) => {
-    startFleet(core, started, {
-      machines: machineListCache, guestMachines: guestMachinesBody, computerId, machineId: () => backend.machineId,
-      machineName: dialMachineName, desk: () => appPaneAgents, auth,
-      autonomousEnv: readAuthSession()?.autonomousEnv ?? env.AUTONOMOUS_ENV, identity: relayIdentityStore.getIdentity(),
-    })
-  }, coreApi, FLEET_FALLBACKS)
-
-  // ── the dial on the USB cable ────────────────────────────────────────────────────────────────────
-  //
-  // A second device surface, served entirely over a wire the user physically owns: no backend, no
-  // pairing, no E2EE, no credential on the device. Everything it can ask for is answered by the machinery
-  // above — the same registry, the same delivery path, the same router — because a second implementation
-  // of any of those is a second set of bugs.
-  //
-  // Deliberately not fatal and not blocking: an unplugged cable is this daemon's ordinary state.
-  let devicesStatusRevision = 0
-  const cableHost = new DaemonCableHost({
-    activityText: async (agentId) => {
-      const session = registry.resolve(agentId)
-      if (!session || (session.engine !== 'claude' && session.engine !== 'codex')) return null
-      const screen = await terminals.capture(session, { mode: 'visible', ansi: false })
-      return terminalActivity(session.engine, screen.state === 'succeeded' ? screen.value : null)
-    },
-    machineName: dialMachineName,
-    machineId: () => backend.machineId,
-    computerId: () => computerId(),
-    signedIn: () => readAuthSession() !== null,
-    // The core's own doors for a local agent (core/api.ts). The fleet's router reaches them the same way;
-    // the dial uses these only when it routes by itself, with the fleet service off.
-    sendTurn: coreApi.turns.send,
-    stopTurn: coreApi.turns.stop,
-    answer: coreApi.questions.answer,
-    answerReviewed: coreApi.questions.answerReviewed,
-    recent: coreApi.turns.recent,
-    recentAsks: coreApi.turns.asks,
-    runtimeProfile: coreApi.agents.runtimeProfile,
-    updateAgent: coreApi.agents.setRuntime,
-    listModels: coreApi.agents.runtimeModels,
-    // Both of these are LOCAL-ONLY on purpose (backend.sendLocal, not backend.send): they describe a hand
-    // at this desk, not a change in what the machine is doing, and the cloud web audience may be sitting
-    // at another computer entirely.
-    // A notification tap, which asks for a tile of its OWN — see CableHost.openAgent. `reason` rides
-    // along only when the dial gave one ('question'): the window then brings the agent forward rather
-    // than opening a tab, and an older window that does not know the field opens one as before.
-    opened: (machineId, agentId, reason) =>
-      backend.sendLocal({ type: 'dial_open', payload: { machineId, agentId, ...(reason ? { reason } : {}) } }),
-    notificationRead: (machineId, agentId, readToken) =>
-      backend.sendLocal({ type: 'dial_notification_read', payload: { machineId, agentId, readToken } }),
-    forked: (machineId, agentId, sourceAgentId) => backend.sendLocal({ type: 'dial_forked', payload: { machineId, agentId, sourceAgentId } }),
-    // The dial's Fork: the same path the window's `agent_fork` takes, then `forked` above lands on it.
-    forkAgent: coreApi.agents.fork,
-    // No `edge`. It used to ride along for an agent the window had no tile for, naming which end of the
-    // desk to replace; the carousel now only walks tiles that exist, so every focus is about one of them.
-    focused: (machineId, agentId) =>
-      backend.sendLocal({ type: 'dial_focus', payload: { machineId, agentId } }),
-    // The dial's swarm pick. Local-only like the two above: a tab is a thing THIS window has.
-    swarmSelected: (swarmId) => backend.sendLocal({ type: 'dial_swarm', payload: { swarmId } }),
-    scrolled: (phase, dy, velocity) => backend.sendLocal({ type: 'dial_scroll', payload: { phase, dy, velocity } }),
-    // Gestures remain local. Device inventory/settings also reach the owner's
-    // other machines through the encrypted device-management event.
-    dialStatus: (status) => {
-      devicesStatusRevision++
-      backend.sendLocal({ type: 'dial_status', payload: status })
-      backend.send({ type: 'harness_devices_changed', payload: { status, revision: devicesStatusRevision } })
-    },
-    // Words spoken on the overview belong to whichever agent the window's palette picks.
-    routeInWindow: (text, cmd) => windowRouter.ask(text, cmd),
-    selectPassage: command => windowSelection.command(command),
-    clearSelection: () => windowSelection.cancel(),
-    visit: command => windowVisit.command(command),
-    clearVisit: () => windowVisit.cancel(),
-    form: command => windowForm.command(command),
-    clearForm: () => windowForm.clear(),
-    log: (line) => console.log(`[cable] ${line}`),
-    // Which machine an agent is on, and getting there: the fleet's router, through its port (D1).
-    fleet: () => ports.fleet,
-  })
-  cableHostRef = cableHost
-  backend.harnessDevices = {
-    status: () => cableHost.currentDialStatus(),
-    revision: () => devicesStatusRevision,
-    set: async (id, patch) => cableRef
-      ? cableRef.setSettings(id, patch)
-      : { ok: false, error: 'Device service unavailable' },
-  }
-  // Anything the window said while this was still being built.
-  cableHost.setDesk(appPaneAgents)
-  cableHost.setSwarms(appSwarmsLatest)
-  // The dial's log now lives with the app's, one file a day — see dialLog.ts. The old unbounded
-  // `cli/data/dial.log` is cut down to a pointer, for anyone with a bookmark.
-  const legacyDialLog = join(env.ADAPTER_DATA_DIR, 'dial.log')
-  if (existsSync(legacyDialLog)) {
-    try { writeFileSync(legacyDialLog, `moved to ${join(env.HARNESS_LOGS_DIR, 'dial-YYYYMMDD.log')}\n`) } catch { /* best effort */ }
-  }
-  const cable = new CableFleet(CableSession, cableHost, env.HARNESS_LOGS_DIR, DialLog,
-    { serials: process.env.HARNESS_DIAL_SERIALS?.split(',').map(s => s.trim()).filter(Boolean),
-      verdicts: new DialVerdicts(join(env.ADAPTER_DATA_DIR, 'dial-ports.json')), ...testDialDiscovery(process.env.HARNESSD_TEST_DIAL_PORT) })
-  cableRef = cable
-
-  const deviceStore = createDeviceStore({ dataDir: env.ADAPTER_DATA_DIR, machineId: backend.machineId,
-    create: input => backend.onCreateAgent!(input),
-    reveal: (operationId, agentId) => { backend.sendFirstLocal({ type: 'device_prepare_open', payload: { operationId, machineId: backend.machineId, agentId } }) },
-  })
-  deviceStoreRef = deviceStore
-  deviceStore.startUiDelivery()
-  autonomousDeviceService = startDevicePart('Wi-Fi device service', () => new AutonomousDeviceService({
-    store: deviceStore,
-    resultJournal: new DeviceResultJournal(join(env.ADAPTER_DATA_DIR, 'device-results.json')),
-    inputConsumed: (id, text) => deviceInput.onTurnStarted(id, text),
-    machineId: backend.machineId,
-    requestAppFocus: (agentId, expiresAt, focusRevision) => backend.sendFirstLocal({
-      type: 'device_focus', payload: { machineId: backend.machineId, agentId, expiresAt, focusRevision },
-    }),
-    // The dial's own carousel tick, borrowed: ring order and wrap from the cable host, `dial_focus` to
-    // the window, `app_focus` back. Without a window the forward is a no-op, so say so up front.
-    stepFocus: (direction, currentAgentId) => backend.hasLocalClient() ? cableHost.stepFocus(direction, currentAgentId) : Promise.resolve('no_app'),
-    // The dial's touchpad stroke, borrowed the same way: `dial_scroll` to the window's focused terminal.
-    scroll: (phase, dy, velocity) => { if (!backend.hasLocalClient()) return false; cableHost.scrolled(phase, dy, velocity); return true },
-    agents: () => {
-      const evidence = new Map(deviceStoreAgents(backend.machineId).map(a => [a.agentId, a]))
-      return registry.advertised().map(s => ({ agentId: s.agentId, name: projectDisplayName(s), engine: s.engine,
-        packageId: evidence.get(s.agentId)?.packageId ?? null, workspace: evidence.get(s.agentId)?.workspace ?? s.cwd,
-        runtime: evidence.get(s.agentId)?.runtime ?? 'unavailable',
-        state: turnStartedAt.has(s.sessionId) ? 'running' : 'idle' }))
-    },
-    submit: (id, text, deliveryId) => {
-      const session = registry.resolve(id)
-      deviceInput.submit(session?.agentId ?? id, adaptSlashCommand(text, session?.engine ?? 'claude'), deliveryId)
-    },
-    cancelDelivery: id => deviceInput.cancelDelivery(id),
-    stop: id => cancelAgent(id, true),
-    answer: async (agentId, requestId, answers) => (await questions.answer({ agentId, requestId, answers, allowPermissions: false })).ok,
-    recent: (id, n) => mirror.recent(registry.byAgent(id)?.sessionId ?? id, n),
-    fullText: id => mirror.lastFullText(registry.byAgent(id)?.sessionId ?? id),
-    emit: (frame, deviceId) => backend.emitAutonomousDeviceEvent(frame, deviceId),
-  }))
-  if (appVoiceFocus) autonomousDeviceService?.appFocus(appVoiceFocus.machineId, appVoiceFocus.agentId, appVoiceFocus.connId)
-  if (autonomousDeviceService) backend.setAutonomousDeviceService(autonomousDeviceService)
-  // No link without the service: a device it connected would be answered by nothing.
-  autonomousDeviceDirect = autonomousDeviceService && startDevicePart('Wi-Fi device link', () => new AutonomousDeviceDirect({
-    machineId: backend.machineId, label: hostname(),
-    receive: (connId, frame, pairing) => backend.receiveDirectDevice(connId, frame, pairing),
-    attach: (connId, send) => backend.attachDirectDevice(connId, send),
-    detach: connId => backend.detachDirectDevice(connId),
-    pending: () => backend.pendingPair(), pendingConnection: () => backend.e2ee.pendingConnection(),
-    authenticatedFingerprint: connId => { const pub = backend.e2ee.sessionIdentity(connId); return pub ? e2eeCoreFingerprint(e2eeCoreDecode(pub)) : null },
-    pairedFingerprint: connId => backend.pairedDirectFingerprint(connId),
-    pair: code => backend.pair(code), paired: () => backend.listPairs(),
-  }, env.ADAPTER_DATA_DIR))
-  backend.onDirectDeviceRevoked = fp => autonomousDeviceDirect?.revoked(fp)
-  autonomousDeviceDirect?.start()
-  devicePartsBuilt = true
-
-  // Worktrees Harness made that no live or stopped harness uses and nothing would miss
-  // (services/workspaces.ts): a few minutes after start, once restored agents are back in the
-  // registry, then twice a day. Only the end-to-end harness shortens the first wait.
-  setTimeout(() => ports.workspaces?.sweepUnused(), Number(process.env.HARNESSD_TEST_SWEEP_AFTER_MS) || 5 * 60_000).unref()
-  setInterval(() => ports.workspaces?.sweepUnused(), 12 * 3600_000).unref()
-
-
-  // Every card bound for the WiFi device goes down the cable too, translated once. Teeing beats emitting
-  // again at each call site: a new event kind reaches the dial the day it reaches the socket.
-  // The tee runs before the frame is queued for the WiFi device (BackendSocket.sendCommander): a dial
-  // fault here must cost neither that frame nor whoever is sending it.
-  backend.onOutboundCommander = (frame) => devices('dial', () => {
-    autonomousDeviceService?.commander(frame as Record<string, unknown>)
-    // THIS COMPUTER'S cards, by definition — and every one of them belongs to a tile that is on the
-    // carousel, because the carousel now spans machines. The old guard dropped them whenever the wheel
-    // was pointed elsewhere, which would now silence this machine's own agents.
-    const close = cableQuestionCloseFor(frame as { type?: string; agentId?: string; payload?: { requestId?: string } })
-    if (close) { void cable.questionClose(close.agentId, close.requestId); return }
-    const question = cableQuestionFor
-
-(frame as { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown } })
-    if (question) { void cable.question(question.agentId, question.requestId, question.questions); return }
-    const event = cableEventFor(frame as { type?: string; agentId?: string; payload?: { kind?: string; text?: string; recap?: string } })
-    // Logged at the fork, not at the send: this is the one place that can answer "did the daemon even
-    // decide to tell the dial", which is a different question from "did the wire carry it" and was the
-    // question nobody could answer when the tile stayed idle through a whole turn.
-    if (env.LOG_FRAMES && frame?.type === 'commander_event') {
-      console.log(`[cable] tee ${(frame as { payload?: { kind?: string } }).payload?.kind ?? '?'} → ${event ? 'sent' : 'ignored'}`)
-    }
-    if (!event) return
-    if (event.kind === 'processing') void cable.turnStarted(event.agentId, event.text)
-    else if (event.kind === 'done') void cable.turnDone(event.agentId)
-    else if (event.kind === 'summary') {
-      // Quiet when the window already has this agent on screen; silent when the
-      // turn was a sub-agent's. The tile still updates — the recap is what it
-      // draws — only the beep and the drawer entry are withheld.
-      void cable.summary(event.agentId, event.recap || event.text, event.text, alreadyOnScreen(event.agentId), event.subagent)
-    }
-    else void cable.turnError(event.agentId, event.text)
-  })
-
-  // A remote machine's cards reach the dial through the SAME four calls the local tee uses, so a new
-  // event kind lands on both surfaces the day it lands on either.
-  // The fleet has already noted which machine the agent is on (services/fleet.ts), so a question from it
-  // can be named and, tapped, opened.
-  ports.fleet?.onEvent((event) => {
-    // A `state` event is about the WHEEL, not about a turn — live machine presence, which matters
-    // whichever machine is selected. Filtering it with the guard below would freeze the dots the moment
-    // the dial came back to this computer, which is where it sits most of the time.
-    if (event.kind === 'state') { void cable.syncMachines(); return }
-    // No selection guard. Every machine's agents are on the carousel at once, so a card from a machine
-    // the wheel is not pointed at still belongs to a tile the user can see — and dropping it is what a
-    // tile that never leaves "Working…" looks like from the outside.
-
-    if (event.kind === 'questionClosed') { void cable.questionClose(event.agentId, event.requestId); return }
-    if (event.kind === 'question') { void cable.question(event.agentId, event.requestId, event.questions); return }
-    if (event.kind === 'processing') void cable.turnStarted(event.agentId, event.text)
-    else if (event.kind === 'done') void cable.turnDone(event.agentId)
-    else if (event.kind === 'summary') {
-      // Quiet when the window already has this agent on screen; silent when the
-      // turn was a sub-agent's (decided on its own machine). The tile still
-      // updates — the recap is what it draws — only the beep and the drawer
-      // entry are withheld.
-      void cable.summary(event.agentId, event.recap || event.text, event.text, alreadyOnScreen(event.agentId), event.subagent === true)
-    }
-    else void cable.turnError(event.agentId, event.text)
-  })
-
-  if (env.CABLE_DISABLE) console.log('[cable] disabled (CABLE_DISABLE=true) — the serial port is left alone')
-  else cable.start()
-  // Last: every handler is wired and the restored agents are confirmed, so requests that arrived while
-  // starting — a client reconnecting the moment the port answered, the backend's first frames — are
-  // answered now, in order, by the handlers meant to answer them (see BackendSocket.openRequests).
-  // Only the end-to-end harness sets this: a start-up that hangs after binding, for the master's deadline.
-  if (process.env.HARNESSD_TEST_HOLD_READY === '1') await new Promise<never>(() => {})
-  backend.openRequests()
-  daemonBoot.openRequests = null
-  coreLink.ready()
-  console.log('[cli] ready')
-}
 
 // ── info block ───────────────────────────────────────────────────────────────────────────────────
 
@@ -4140,7 +1570,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
  * `VERSION` is a constant baked into whichever bundle is doing the printing, and that is not always the
  * one running: `harness update` downloads a new build, spawns it, and then prints this block — all from
  * the OLD process — so the block announced the version it was replacing (`✓ installed v0.0.22` followed
- * by `version v0.0.20`). Every other row here is a fact about the daemon (pid, sessions, dashboard); this
+ * by `version v0.0.20`). Every other row here is a fact about the daemon (pid, sessions, local api); this
  * makes the version one too. Falls back to the local constant when the daemon cannot be reached, which is
  * exactly the case where the printing process IS the only build there is.
  *
@@ -4151,11 +1581,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 async function runningDaemonStatus(): Promise<{
   version: string; sessions: number; machineId: string | null; connected: boolean
   backendUrl: string | null; autonomousEnv: string | null; signedIn: boolean | null
-  dataDir: string | null; authDir: string | null
+  dataDir: string | null; authDir: string | null; node: NodeStatus | null
 } | null> {
   try {
     const body = await localDaemonStatus(env.ADAPTER_DATA_DIR, env.PORT)
-      ?? await legacyDaemonStatus(daemonPort(), readPid(), computerId())
+      ?? await legacyDaemonStatus(daemonPort(), await settledPid(), computerId(), env.ADAPTER_DATA_DIR)
     if (!body) return null
     const status = body as {
       version?: unknown; sessions?: unknown; machineId?: unknown; connected?: unknown
@@ -4173,6 +1603,7 @@ async function runningDaemonStatus(): Promise<{
       signedIn: typeof status?.signedIn === 'boolean' ? status.signedIn : null,
       dataDir: typeof status?.dataDir === 'string' ? status.dataDir : null,
       authDir: typeof status?.authDir === 'string' ? status.authDir : null,
+      node: readNodeStatus(body),
     }
   } catch {
     return null
@@ -4189,6 +1620,8 @@ function printInfoBlock(opts: {
   status: string; pid: number; machineId?: string; sessions: number; version: string
   /** The `device` row's text (this machine's key code and whether the account holds it); only `status` shows it. */
   device?: string
+  /** The daemon's Node, as it reports it; `status` shows it, and an older daemon sends none. */
+  node?: NodeStatus | null
   /** Who keeps the daemon running, when launchd or systemd does (`harness service install`). */
   supervisor?: string
   connection: { backendUrl: string | null; autonomousEnv: string | null; signedIn: boolean; dataDir: string | null; authDir: string | null }
@@ -4206,6 +1639,7 @@ function printInfoBlock(opts: {
   if (machineName) console.log(row('machine', machineName))
   if (opts.device) console.log(row('device', opts.device))
   console.log(row('version', `v${opts.version}`))
+  if (opts.node) console.log(row('node', nodeRow(opts.node)))
   console.log(row('backend', opts.connection.signedIn ? opts.connection.backendUrl ?? 'unknown · daemon not answering' : 'not signed in · harness login'))
   console.log(row('account', opts.connection.autonomousEnv ?? 'unknown · older daemon'))
   if (opts.connection.dataDir) console.log(row('state', tildify(opts.connection.dataDir)))
@@ -4215,9 +1649,12 @@ function printInfoBlock(opts: {
   if (opts.supervisor) console.log(row('supervisor', opts.supervisor))
   console.log(row('logs', tildify(LOG_FILE)))
   console.log(row('dial log', tildify(join(env.HARNESS_LOGS_DIR, 'dial-YYYYMMDD.log'))))
-  console.log(row('dashboard', `http://127.0.0.1:${daemonPort()}`))
+  // The daemon's loopback API, which scripts read (`/api/status`). It was the web dashboard's address
+  // until that page went: nothing opened it.
+  console.log(row('local api', `http://127.0.0.1:${daemonPort()}`))
   console.log(rule)
-  console.log('  running in background · stop with: harness stop')
+  const footer = infoBlockFooter(opts.status)
+  if (footer) console.log(footer)
   console.log('')
 }
 
@@ -4256,10 +1693,45 @@ async function launch(foreground: boolean, repair: boolean = false): Promise<voi
     const repaired = await repairManagedRuntimes(foreground)
     if (repaired) runtimeNode = repaired
   }
-  // Foreground mode (supervisor) OR dev/tsx (can't cleanly spawn a .ts detached) → run inline.
+  // Harness OS: run by harness-daemon.service, first take the runtime back from a daemon an older CLI
+  // started outside the unit, or this start finds it taken and the unit restarts in vain (osUnitTakeover.ts).
+  if (foreground && osDaemonUnit(process.platform, process.env)) {
+    const socket = localSocketPath(env.ADAPTER_DATA_DIR, env.PORT)
+    await takeRuntimeBack({
+      who: async () => {
+        const server = socket ? await askDataFolderServer(socket, 1_000) : 'none'
+        return typeof server === 'object' ? server : askRuntimePort(daemonPort())
+      },
+      cgroupOf: readCgroup,
+      alive: (pid) => isAlive(pid),
+      signal: (pid, signal) => process.kill(pid, signal),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      now: () => Date.now(),
+      log: (line) => console.log(line),
+    })
+  }
+  // Foreground mode (a supervisor: launchd, systemd, a terminal) → harnessd's master in this process, as
+  // launchd and systemd run it, the core its child. The core ran here on its own before, and a core with no
+  // master must hand each update over itself (core/updateHandoff.ts). HARNESS_NO_MASTER=1 still runs the
+  // core here alone, as `harness start` then spawns it.
+  if (foreground && process.env.HARNESS_NO_MASTER !== '1') {
+    // Beside a daemon that serves this data folder, leave at once and say so, as its core would have:
+    // the master would start its services and a core only to see the core refused, and end with 0.
+    await refuseServedDataFolder(localSocketPath(env.ADAPTER_DATA_DIR, env.PORT), 1_000, servedFolderDeps(env.ADAPTER_DATA_DIR, env.PORT))
+    // This process becomes the daemon, so the shell's environment would be the daemon's and every child's: only the
+    // allowlist stays, then HARNESS_ENV_FILE is read again, its variables having gone with the rest
+    // (docs/plans/2026-11-17-daemon-minimal-env-design.md).
+    console.log(`${ts()} ${narrowOwnEnvironment()}`)
+    startMasterInForeground(SCRIPT_PATH)
+    return
+  }
+  // …and a dev/tsx run (a .ts is not spawned detached): the core inline, on its own. A repo run never updates
+  // itself (runForeground), so it has no update to hand over.
   if (foreground || SCRIPT_PATH.endsWith('.ts')) {
+    // The same as the master's start above: the core runs in this process, a dev run's too (the design's decision 8).
+    console.log(`${ts()} ${narrowOwnEnvironment()}`)
     if (!foreground) console.log('[cli] dev mode — running in the foreground (Ctrl-C to stop)')
-    await runForeground(session)
+    await runCoreInForeground(session, SCRIPT_PATH)
     return
   }
 
@@ -4283,8 +1755,10 @@ async function launch(foreground: boolean, repair: boolean = false): Promise<voi
 
 /** The part of `launch` that runs under the spawn lock: check, spawn, wait for bind, wait for connect. */
 async function spawnDaemon(session: AuthSession | null, runtimeNode: string | null): Promise<void> {
-  const running = readPid()
-  if (running && isAlive(running)) {
+  // Under the spawn lock (launch): a pid file proven another process's is forgotten here.
+  const running = await runningDaemonPid(true)
+  if (running) {
+    await exitIfNotWorking(running, 0)
     console.log(`machine already running (pid ${running}) — it auto-reconnects.`)
     console.log('  check: harness status   ·   stop: harness stop')
     process.exit(0)
@@ -4294,9 +1768,9 @@ async function spawnDaemon(session: AuthSession | null, runtimeNode: string | nu
   prepareLogFile(LOG_FILE, LEGACY_LOG_FILE) // adopt an older name + enforce the cap before we tail from here
   const logOffset = existsSync(LOG_FILE) ? readFileSync(LOG_FILE).length : 0
   // Opted in to launchd or systemd (`harness service install`): the platform runs the master, and one
-  // spawned here would be a second supervisor beside it (lib/platformDaemon.ts).
+  // spawned here would be a second supervisor beside it (lib/platformDaemon.ts). Task Scheduler only starts it.
   const platform = installedPlatform()
-  if (platform) {
+  if (platform && platform !== 'taskscheduler') {
     const started = await startUnderPlatform(serviceDefinition({ logFile: LOG_FILE }))
     if (!started.ok) {
       const fail = connectFailure(launchDeps.readLogSlice(logOffset), daemonPort())
@@ -4306,17 +1780,49 @@ async function spawnDaemon(session: AuthSession | null, runtimeNode: string | nu
     }
     return reportStarted(session, started.pid, platform)
   }
-  const logFd = openSync(LOG_FILE, 'a')
-  // The daemon starts on the managed runtime straight away rather than inheriting this process's
-  // interpreter and waiting for some later restart to adopt it.
   // harnessd: a master that keeps the daemon's core running (harnessd/supervisor.ts). HARNESS_NO_MASTER=1
   // starts the core on its own, as before, for a machine where the master itself is in question.
   const entry = process.env.HARNESS_NO_MASTER === '1' ? '__run' : '__harnessd'
-  const child = spawn(runtimeNode ?? process.execPath, [SCRIPT_PATH, entry], {
-    detached: true,
-    env: { ...process.env },
-    stdio: ['ignore', logFd, logFd],
-  })
+  if (process.platform === 'win32') {
+    if (startedByTheTask) {
+      // Asked again under the lock: a `harness stop` that held it while this start waited its turn wrote its stop down,
+      // and the task must not undo it.
+      if (taskStoppedThisBoot()) { console.log('harness start --if-down: `harness stop` stopped it meanwhile — nothing to do'); process.exit(0) }
+    } else {
+      // Any start but the task's own (a login, an update bringing it back) is the daemon wanted: a stop is forgotten.
+      clearTaskStopped()
+    }
+    // The master starts through harness-launch.exe (lib/windows/launcher.ts), outside this terminal's job, so closing
+    // it or an SSH session does not end it; the master writes its own log (masterProcess.ts). A build run from a
+    // checkout is not what the launcher would start, and keeps the spawn below.
+    if (entry === '__harnessd' && isInstalledCopy(SCRIPT_PATH, env.ADAPTER_CLI_DIR)) {
+      // With none of HARNESSD_* (harnessd/AGENTS.md rule 11): an ordinary start passes none.
+      const launched = await launchMaster()
+      if (!launched.ok) {
+        console.error(`\n✗ Harness could not start its daemon: ${launched.detail}`)
+        console.error(`  logs   ${tildify(LOG_FILE)}`)
+        process.exit(1)
+      }
+      const pid = await waitForMaster(platformDaemonDeps(), BIND_WAIT_MS)
+      if (pid === null) {
+        const fail = connectFailure(launchDeps.readLogSlice(logOffset), daemonPort())
+        console.error(`\n✗ ${fail?.detail ?? `the daemon did not bind within ${BIND_WAIT_MS / 1000}s`}`)
+        console.error(`  logs   ${tildify(LOG_FILE)}`)
+        process.exit(1)
+      }
+      return reportStarted(session, pid)
+    }
+  }
+  const logFd = openSync(LOG_FILE, 'a')
+  // The daemon gets only the allowlist of the shell that ran this start, not this process's environment: another
+  // program's session tokens would reach the daemon, its tmux server and every pane
+  // (docs/plans/2026-11-17-daemon-minimal-env-design.md). Its log says how many were left out, never which.
+  const options = daemonSpawnOptions(process.env, logFd)
+  writeSync(logFd, `${ts()} ${startEnvLine(process.env, options.env)}\n`)
+  // The daemon starts on the managed runtime straight away rather than inheriting this process's
+  // interpreter and waiting for some later restart to adopt it.
+  // Under its own name in Activity Monitor (harnessd/processName.ts) rather than `node`.
+  const child = spawn(namedNode(runtimeNode ?? process.execPath, entry === '__run' ? 'harnessd-core' : 'harnessd', env.ADAPTER_RUNTIME_DIR), [SCRIPT_PATH, entry], options)
   let childExited = false
   child.on('exit', () => { childExited = true })
   child.on('error', () => { childExited = true })
@@ -4338,9 +1844,10 @@ async function spawnDaemon(session: AuthSession | null, runtimeNode: string | nu
   return reportStarted(session, child.pid ?? 0)
 }
 
-/** What `harness start` says once the daemon it started is up, and its exit. `supervisor`: launchd or
- *  systemd started it (`harness service install`). */
+/** What `harness start` says once the daemon it started is up, and its exit. `supervisor`: launchd, systemd or
+ *  Task Scheduler started it (`harness service install`). */
 async function reportStarted(session: AuthSession | null, pid: number, supervisor?: string): Promise<never> {
+  await exitIfNotWorking(pid, START_READ_MS)
   // Bound is started. What the daemon does next — dial the backend, retry on its own backoff, sign
   // itself out on a 401, step aside on a 409 — is its own business and is logged by it; this command
   // used to sit here for up to ten seconds watching the log for "[backend] connected", and a computer
@@ -4372,9 +1879,10 @@ async function reportStarted(session: AuthSession | null, pid: number, superviso
   process.exit(0)
 }
 
-/** `harness stop` — SIGTERM the background adapter, SIGKILL if it lingers. */
+/** `harness stop` — SIGTERM the background adapter, SIGKILL if it lingers (Windows: lib/daemonStop.ts `stopOnWindows`). */
 async function stop(): Promise<void> {
-  const r = await stopDaemonProcess()
+  // Windows only: a process it could not confirm, or end, is left running; that is said, and it exits 1.
+  const r = await stopDaemonOrExit()
   if (!r.pid) {
     console.log('machine is not running.')
     process.exit(0)
@@ -4410,27 +1918,78 @@ function clearAdapterState(): void {
       `${SESSION_SEARCH_FILE}-wal`,
       `${SESSION_SEARCH_FILE}-shm`,
     ]) {
-      rmSync(join(dir, name), { recursive: true, force: true })
+      deleteHeld(join(dir, name), true)
     }
-    // Private sockets and actual TCP port records — whichever configured ports have run here.
-    try {
-      for (const name of readdirSync(dir)) {
-        if (isLocalSocketName(name) || /^daemon-\d+\.json$/.test(name)) rmSync(join(dir, name), { force: true })
-      }
-    } catch { /* no such directory */ }
+    // Private sockets and actual TCP port records — whichever configured ports have run here. Only a missing folder
+    // is skipped: a record left behind is a failed reset, said by `resetCommand`.
+    let names: string[] = []
+    try { names = readdirSync(dir) } catch (error) { if (errnoOf(error) !== 'ENOENT') throw error }
+    for (const name of names) {
+      if (isLocalSocketName(name) || /^daemon-\d+\.json$/.test(name)) deleteHeld(join(dir, name), false)
+    }
+    // A folder too long for a socket keeps its sockets here.
+    deleteHeld(shortSocketFolder(dir), true)
   }
   if (dataDir === cliDir) rmStateFiles(dataDir)
-  else rmSync(dataDir, { recursive: true, force: true })
+  else deleteHeld(dataDir, true)
   rmStateFiles(cliDir)
+}
+
+/** Why a sign-in kept on disk is signed out, as `auth status` tells the app: waiting for its refresh to be
+ *  tried again, or for a new sign-in (a revoke). Null when there is none, or it is signed in. */
+function signedOutWaiting(): 'pending-refresh' | 'waiting-for-sign-in' | null {
+  const signedOut = readSignedOut()
+  return signedOut === null ? null : signedOut.reason === 'refresh-refused' ? 'pending-refresh' : 'waiting-for-sign-in'
+}
+
+/**
+ * How a person asked for `harness [command]` to take this computer's sign-in away; exits with why not when
+ * nothing says one did. 10-27: a desktop test ran the real `harness logout`, with no person anywhere near it,
+ * and signed the whole Mac out, every agent on it with it (lib/signOut.ts).
+ */
+function personAsked(command: string, chain: () => readonly Asker[]): SignOutAsked {
+  const asked = signOutAsked({ interactive: process.stdin.isTTY === true, flags: process.argv.slice(2), ancestors: chain })
+  if (asked) return asked
+  console.error(`\n✗ \`harness ${command}\` signs this computer out, and nothing says a person asked: it has no terminal, `
+    + `and no ${SIGN_OUT_BUTTON_FLAG} from the desktop app's Sign out button. Run it in a terminal.\n`)
+  process.exit(1)
+}
+
+/** What [remove] said when it left its secret file on disk (lib/deleteSecretFile.ts), or null once the file is gone. */
+function keptSecret(remove: () => void): string | null {
+  try {
+    remove()
+    return null
+  } catch (error) {
+    if (error instanceof SecretNotDeleted) return error.message
+    throw error
+  }
+}
+
+/** Ends `harness [command]` over a sign-in it could not delete ([kept], its word): the person runs it again. */
+function signInStillHere(kept: string, command: string): never {
+  console.error(`\n  ✗ The sign-in is still on this computer (${kept}). Run \`harness ${command}\` again.\n`)
+  process.exit(1)
 }
 
 /** Stop the daemon and clear local state so the next login starts fresh. */
 async function resetCommand(): Promise<void> {
-  const r = await stopDaemonProcess()
-  clearAdapterState()
-  console.log(`\n  ✓ Cleared local machine CLI state at ${tildify(env.ADAPTER_DATA_DIR)}.`)
+  const chain = ancestorsOnce()
+  const asked = personAsked('reset', chain)
+  // Before anything is cleared: a pid file removed under a Harness still running leaves nothing able to stop it.
+  const r = await stopDaemonOrExit()
+  const refreshToken = readAuthSession()?.refreshToken
+  // A file held open stops the delete part way (the e2e folder holds the remote password and keys). It is said in a
+  // word and its errno code, as the raw error names the path, and the sign-in below is still removed and ended.
+  let stateKept: string | null = null
+  try { clearAdapterState() } catch (error) { stateKept = `STATE_NOT_DELETED (${errnoOf(error)})` }
+  if (stateKept) console.error(`\n  ✗ Local machine CLI state is still on this computer (${stateKept}). Run \`harness reset\` again.\n`)
+  else console.log(`\n  ✓ Cleared local machine CLI state at ${tildify(env.ADAPTER_DATA_DIR)}.`)
   if (r.pid) console.log(`    Stopped adapter process ${r.pid}.`)
-  clearAuthSession()
+  const kept = keptSecret(() => removeSignIn('reset', asked, chain))
+  await endSignInOnServer(refreshToken)
+  if (kept) signInStillHere(kept, 'reset')
+  if (stateKept) process.exit(1)
   console.log('\n  Start again with: harness login, then harness start\n')
   // The SECOND door onto the sign-out `logout` performs, and it clears MORE, so somebody running it
   // is if anything likelier to believe nothing is left. Same call, so the two cannot drift.
@@ -4438,17 +1997,18 @@ async function resetCommand(): Promise<void> {
   process.exit(0)
 }
 
-/** Call the running daemon's localhost control API. Exits with a friendly message if it's not up. */
+/** One call to the running daemon's control API: over its Windows pipe when it has one, else localhost. Throws as `fetch` does when it is not up. */
+function daemonRequest(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
+  return localDaemonCall(env.ADAPTER_DATA_DIR, env.PORT, method, path, body, { tcpPort: daemonPort() })
+}
+
+/** Call the running daemon's control API (`daemonRequest`). Exits with a friendly message if it's not up. */
 async function daemonCall(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ res: Response; json: Record<string, unknown> }> {
-  const url = `http://127.0.0.1:${daemonPort()}${path}`
   let res: Response
   try {
-    const headers: Record<string, string> = { 'x-adapter-local': '1' } // passes the dashboard CSRF gate
-    if (body) headers['content-type'] = 'application/json'
-    res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined })
-  } catch {
-    console.error('\n  ✗ The adapter is not running on this computer.')
-    console.error('    Start it first:  harness start\n')
+    res = await daemonRequest(method, path, body)
+  } catch (error) {
+    console.error(`\n  ✗ ${error instanceof PipeUnproven ? error.message : daemonUnreachableText((error as { cause?: unknown }).cause ?? error)}\n`)
     process.exit(1)
   }
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
@@ -4623,11 +2183,7 @@ async function remotePasswordSetCommand(json: boolean, stdin: boolean): Promise<
   }
   let result: { fingerprint: string } | null = null
   try {
-    const res = await fetch(`http://127.0.0.1:${daemonPort()}/api/remote-password/set`, {
-      method: 'POST',
-      headers: { 'x-adapter-local': '1', 'content-type': 'application/json' },
-      body: JSON.stringify({ password }),
-    })
+    const res = await daemonRequest('POST', '/api/remote-password/set', { password })
     if (res.ok) {
       const body = (await res.json().catch(() => null)) as { fingerprint?: unknown } | null
       if (typeof body?.fingerprint === 'string') result = { fingerprint: body.fingerprint }
@@ -4643,7 +2199,7 @@ async function remotePasswordSetCommand(json: boolean, stdin: boolean): Promise<
   console.log(`    fingerprint  ${result.fingerprint}   — verify it matches on the joining machine after \`harness link connect\`\n`)
   console.log(`  ▸ Run this on the OTHER machine:  harness link connect ${session.machineId}`)
   console.log('  ⚠ Anyone with this password can link a machine to this one. Keep it private.\n')
-  if (!readPid()) console.log('  Start the adapter with `harness start` if joins are being rejected.\n')
+  if (!await settledPid()) console.log('  Start the adapter with `harness start` if joins are being rejected.\n')
   process.exit(0)
 }
 
@@ -4651,17 +2207,26 @@ async function remotePasswordSetCommand(json: boolean, stdin: boolean): Promise<
  *  `harness link connect` against this machine always fails with NO_REMOTE_PASSWORD. */
 async function remotePasswordClearCommand(json: boolean): Promise<void> {
   let cleared = false
+  let kept: string | null = null
   try {
-    const res = await fetch(`http://127.0.0.1:${daemonPort()}/api/remote-password/clear`, {
-      method: 'POST',
-      headers: { 'x-adapter-local': '1' },
-    })
+    const res = await daemonRequest('POST', '/api/remote-password/clear')
     if (res.ok) cleared = true
+    else {
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null
+      if (typeof body?.error === 'string' && body.error.startsWith(`${REMOTE_PASSWORD_NOT_DELETED} (`)) kept = body.error
+    }
   } catch { /* fall back to the disk-backed store below */ }
-  if (!cleared) {
+  // Not after a daemon that could not delete it: it still holds the password in memory, and a delete here would only
+  // hide it until its next start.
+  if (!cleared && !kept) {
     const store = new E2eeStore()
     store.init()
-    store.clearRemotePassword()
+    kept = keptSecret(() => store.clearRemotePassword())
+  }
+  if (kept) {
+    if (json) console.log(JSON.stringify({ ok: false, error: kept }))
+    else console.error(`\n  ✗ The remote password is still on this computer (${kept}). Run \`harness remote-password clear\` again.\n`)
+    process.exit(1)
   }
   if (json) { console.log(JSON.stringify({ ok: true })); process.exit(0) }
   console.log('\n  ✓ Remote password cleared. This machine can no longer be linked by password until a new one is set.')
@@ -4673,7 +2238,7 @@ async function remotePasswordClearCommand(json: boolean): Promise<void> {
 async function remotePasswordStatusCommand(json: boolean): Promise<void> {
   let status: { hasPassword: boolean; fingerprint: string | null; setAt: number | null } | null = null
   try {
-    const res = await fetch(`http://127.0.0.1:${daemonPort()}/api/remote-password/status`, { headers: { 'x-adapter-local': '1' } })
+    const res = await daemonRequest('GET', '/api/remote-password/status')
     if (res.ok) {
       const body = (await res.json().catch(() => null)) as { hasPassword?: unknown; fingerprint?: unknown; setAt?: unknown } | null
       if (typeof body?.hasPassword === 'boolean') {
@@ -4737,6 +2302,7 @@ function humanizeLinkError(error: string, machine: string, retryAt?: number): st
     SELECT_FAILED: `Could not find machine ${machine}, or it isn't reachable right now. Check the id and that it has run \`harness start\`.`,
     PAIR_FAILED: `Linking failed on ${machine}'s side. Try again; if it persists, check its status there with \`harness status\`.`,
     PROTOCOL_ERROR: 'Something unexpected happened during the handshake. Try again; if it persists, update harness on both machines.',
+    TOO_MANY: 'Your account has too many devices. Remove ones you no longer use.',
     CONNECTION_ERROR: 'Could not reach the relay. Check your network connection and try again.',
   }
   return messages[error] ?? `Linking failed (${error}). Try again; if it persists, check both machines are on the latest harness version.`
@@ -4803,6 +2369,9 @@ async function linkMachineWithPassword(
 ): Promise<{ ok: true; fingerprint: string; mutual: boolean } | { ok: false; error: string; message: string; retryAt?: number }> {
   const session = readAuthSession()
   if (!session) return { ok: false, error: 'NOT_SIGNED_IN', message: 'Not signed in. Run: harness login' }
+  const store = new E2eeStore()
+  store.init()
+  if (!roomToLink(machineId, store)) return { ok: false, error: 'TOO_MANY', message: humanizeLinkError('TOO_MANY', machineId) }
   const auth = new AuthSessionManager(backendHttpBase())
   let accessToken: string
   try {
@@ -4811,8 +2380,6 @@ async function linkMachineWithPassword(
     const detail = err instanceof Error ? err.message : String(err)
     return { ok: false, error: 'AUTH_FAILED', message: `Could not refresh this computer's SSO session (${detail}). Run: harness login` }
   }
-  const store = new E2eeStore()
-  store.init()
   const result = await connectWithPassword({
     targetMachineId: machineId,
     password,
@@ -4825,21 +2392,29 @@ async function linkMachineWithPassword(
   })
   if (!result.ok) return { ok: false, error: result.error, message: humanizeLinkError(result.error, displayName || machineId, result.retryAt), retryAt: result.retryAt }
   const label = displayName || machineId
-  new MachinePeerStore().pin(machineId, b64e(result.peerPub), label, Date.now())
+  const peerPub = b64e(result.peerPub)
+  new MachinePeerStore().pin(machineId, peerPub, label, new TrustGroupStore().linkStamp(peerPub))
   const mutual = result.mutual && !!session.machineId
   if (mutual) await trustLinkedMachine({ pub: b64e(result.peerPub), machineId, kind: 'machine', label })
   return { ok: true, fingerprint: result.fingerprint, mutual }
+}
+
+/** Whether the account's device list and this computer have room for one more. Yes while either cannot be read: the link
+ *  itself then says so. */
+function roomToLink(machineId: string, store: E2eeStore): boolean {
+  try {
+    const active = new DeviceLogStore().read().state?.active ?? {}
+    return new MachinePeerStore().keys(linkedByPerson(store.list())).roomFor(machineId, Object.values(active))
+  } catch {
+    return true
+  }
 }
 
 /** Trust a just-linked machine as a client of THIS one. The running daemon holds paired.json in memory
  *  (and rewrites it whole), so the write has to go through it; with no daemon, the file is written directly. */
 async function trustLinkedMachine(peer: LinkedPeer): Promise<void> {
   try {
-    const res = await fetch(`http://127.0.0.1:${daemonPort()}/api/link/trust-peer`, {
-      method: 'POST',
-      headers: { 'x-adapter-local': '1', 'content-type': 'application/json' },
-      body: JSON.stringify(peer),
-    })
+    const res = await daemonRequest('POST', '/api/link/trust-peer', peer)
     if (res.ok) return
   } catch { /* fall back to the disk-backed store below */ }
   const store = new E2eeStore()
@@ -4848,28 +2423,6 @@ async function trustLinkedMachine(peer: LinkedPeer): Promise<void> {
   // The daemon seeds the group from this pin and pairing when it next starts, and syncs from there.
 }
 
-/** This machine as its trust group knows it — see groupSyncer.ts's SELF_STAMP for the stamp. */
-let groupSelfPub: string | null = null
-function groupSelf(): GroupMember {
-  groupSelfPub ??= b64e(new E2eeStore().init().pub)
-  const machineId = readAuthSession()?.machineId
-  return { pub: groupSelfPub, kind: 'machine', label: hostname(), at: SELF_STAMP, ...(machineId ? { machineId } : {}) }
-}
-
-/** A trust-group member by machine id, list number, or fingerprint (full or unique prefix). */
-function findGroupMember(selector: string): { ok: true; pub: string; label: string; fingerprint: string } | { ok: false; error: 'NOT_FOUND' | 'AMBIGUOUS' } {
-  const members = new TrustGroupStore().list()
-  const norm = (v: string): string => v.toUpperCase().replace(/[·\s-]/g, '')
-  const byIndex = /^\d+$/.test(selector) ? members[Number(selector) - 1] : undefined
-  const byMachine = members.find((m) => m.machineId === selector)
-  const hit = byMachine ?? byIndex ?? (() => {
-    const matches = members.filter((m) => norm(m.fingerprint).startsWith(norm(selector)))
-    return matches.length > 1 ? 'AMBIGUOUS' as const : matches[0]
-  })()
-  if (hit === 'AMBIGUOUS') return { ok: false, error: 'AMBIGUOUS' }
-  if (!hit || !selector.trim()) return { ok: false, error: 'NOT_FOUND' }
-  return { ok: true, pub: hit.pub, label: hit.label, fingerprint: hit.fingerprint }
-}
 
 /** `harness link list` — machines this one has linked (CLI-to-CLI/machine-node trust, not browsers). */
 async function linkListCommand(): Promise<void> {
@@ -4906,11 +2459,7 @@ async function linkUnlinkCommand(machineId: string | undefined): Promise<void> {
 /** Ask the running daemon to remove a trust-group member; false when there is no daemon or no match. */
 async function daemonGroupRemove(selector: string): Promise<boolean> {
   try {
-    const res = await fetch(`http://127.0.0.1:${daemonPort()}/api/group/remove`, {
-      method: 'POST',
-      headers: { 'x-adapter-local': '1', 'content-type': 'application/json' },
-      body: JSON.stringify({ selector }),
-    })
+    const res = await daemonRequest('POST', '/api/group/remove', { selector })
     return res.ok
   } catch {
     return false
@@ -4936,10 +2485,10 @@ async function groupCommand(sub: string | undefined, arg: string | undefined, js
   }
   if (sub === 'sync') {
     try {
-      const res = await fetch(`http://127.0.0.1:${daemonPort()}/api/group/sync`, { method: 'POST', headers: { 'x-adapter-local': '1' } })
+      const res = await daemonRequest('POST', '/api/group/sync')
       if (!res.ok) throw new Error(String(res.status))
-    } catch {
-      console.error('\n  ✗ Harness is not running here. Run: harness start\n')
+    } catch (error) {
+      console.error(`\n  ✗ ${error instanceof PipeUnproven ? error.message : daemonUnreachableText((error as { cause?: unknown }).cause ?? error)}\n`)
       process.exit(1)
     }
     console.log('\n  ✓ Comparing with every reachable member now.\n')
@@ -4958,31 +2507,50 @@ async function groupCommand(sub: string | undefined, arg: string | undefined, js
   process.exit(1)
 }
 
+
+/** The running Harness's answer on the device list; with none running, that is said and the command ends. */
+async function deviceCall(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+  try {
+    const { res, json } = await daemonCall(method, path, body)
+    return { status: res.status, json }
+  } catch (error) {
+    console.error(`\n  ✗ ${daemonUnreachableText((error as { cause?: unknown }).cause ?? error)}\n`)
+    process.exit(1)
+  }
+}
+
+/** Take a device's key off the list. Ends the command, saying why (then `after`), unless the list has taken it. */
+async function removeDeviceKey(target: { pub: string; label: string }, after = ''): Promise<void> {
+  const { status, json: out } = await deviceCall('POST', '/api/devices/remove', { pub: target.pub })
+  if (status === 200) return
+  // REFUSED's detail is the backend's code, shown only when the device log lists it; any other detail is the daemon's
+  // code for one of the device log's own lines (an unreadable devlog.json, and what to do about it). No word the
+  // daemon sent is shown (#5366).
+  const detail = out.error === 'REFUSED' ? knownCode(DEVLOG_REFUSALS, out.detail, 'REFUSED')
+    : typeof out.detail === 'string' && Object.hasOwn(DEVLOG_LINES, out.detail) ? lineOf(DEVLOG_LINES, out.detail as DevLogLineKind) : ''
+  // No answer in time, to the gateway or to the core: it may be done, so it is never told as failed.
+  const unanswered = out.error === 'UNCONFIRMED' || out.error === 'GATEWAY_UNAVAILABLE'
+  console.error(`${unanswered ? `\n  ⚠ Asked to remove ${target.label}, not confirmed yet. Check the list: harness devices list`
+    : `\n  ✗ Could not remove ${target.label}: ${String(out.error ?? status)}${out.detail && detail ? ` (${detail})` : ''}`}${after && `\n    ${after}`}\n`)
+  process.exit(1)
+}
+
 /** `harness devices list|show|remove|history|dismiss|rebaseline` — the account's device key log, as this machine verified it. */
 async function devicesCommand(sub: string | undefined, arg: string | undefined, flags: string[]): Promise<void> {
   const json = flags.includes('--json')
-  const call = async (method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> => {
-    try {
-      const { res, json: out } = await daemonCall(method, path, body)
-      return { status: res.status, json: out }
-    } catch {
-      console.error('\n  ✗ Harness is not running here. Run: harness start\n')
-      process.exit(1)
-    }
-  }
   /** A route an older running daemon does not have answers 404: it needs restarting onto this version. */
   const needsNewerDaemon = (status: number): void => {
     if (status !== 404) return
     console.error('\n  ✗ This needs a newer Harness running here. Restart it: harness stop && harness start\n')
     process.exit(1)
   }
-  type Row = { pub: string; label: string; kind: string; machineId: string; addedAt: number; fingerprint: string; self: boolean; seq?: number; firstSeen?: number; pending?: boolean; suspended?: boolean }
+  type Row = { pub: string; label: string; kind: string; machineId: string; addedAt: number; fingerprint: string; self: boolean; seq?: number; firstSeen?: number; pending?: boolean; suspended?: boolean; otherKey?: boolean }
   const listing = async (): Promise<{
     members: Row[]; frozen: { reason: string } | null; frozenPeers: string[]; lastSeen?: Record<string, number>
     pending?: string[]; suspended?: string[]; conflict?: { pub: string; label: string; fingerprint: string; addedAt: number; afterJoin: boolean } | null
-    departed?: Array<{ pub: string; label: string; fingerprint: string; removedBy: string; removedByLabel: string; selfRemoved: boolean }>
+    departed?: Array<{ pub: string; label: string; fingerprint: string; removedBy: string; removedByLabel: string; selfRemoved: boolean; toldBy?: DevLogToldBy }>
   }> => {
-    const { status, json: out } = await call('GET', '/api/devices')
+    const { status, json: out } = await deviceCall('GET', '/api/devices')
     if (status !== 200) { console.error('\n  ✗ The device list is not available (is this machine signed in?).\n'); process.exit(1) }
     return out as never
   }
@@ -5047,13 +2615,12 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
       const answer = await askLine(`\n  Remove "${target.label || '(no name)'}"  ${target.fingerprint}?  It is signed out and its key is spent. [y/N] `)
       if (!confirmsRemoval(answer)) { console.log('\n  Cancelled — nothing removed.\n'); process.exit(0) }
     }
-    const { status, json: out } = await call('POST', '/api/devices/remove', { pub: target.pub })
-    if (status !== 200) { console.error(`\n  ✗ Could not remove ${target.label}: ${String(out.error ?? status)}${out.detail ? ` (${String(out.detail)})` : ''}\n`); process.exit(1) }
+    await removeDeviceKey(target)
     console.log(`\n  ✓ Removed ${target.label}. Every device stops trusting it; it is signed out.\n`)
     process.exit(0)
   }
   if (sub === 'history') {
-    const { status, json: out } = await call('GET', '/api/devices/history')
+    const { status, json: out } = await deviceCall('GET', '/api/devices/history')
     needsNewerDaemon(status)
     if (status !== 200) { console.error('\n  ✗ The device history is not available (is this machine signed in?).\n'); process.exit(1) }
     if (json) { console.log(JSON.stringify(out)); process.exit(0) }
@@ -5061,7 +2628,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     process.exit(0)
   }
   if (sub === 'dismiss') {
-    let target: { pub: string; label: string } | null = null
+    let target: { pub: string; label: string; machineId?: string; otherKey?: boolean } | null = null
     if (arg) {
       const out = await listing()
       // A key that joined and left before anyone looked is no longer in the list: named by its key code.
@@ -5070,10 +2637,19 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
       const listed = out.members.some((m) => norm(m.fingerprint).startsWith(key))
       target = gone.length === 1 && !listed ? gone[0] : resolve(arg, out.members).row
     }
-    const { status } = await call('POST', '/api/devices/dismiss', target ? { pub: target.pub } : {})
+    // One device named is "It's mine" for it: the account's other devices are told too, and stop showing
+    // it as new. Every device at once is only "seen here" — nobody vouched for each one.
+    const { status, json: out } = await deviceCall('POST', '/api/devices/dismiss', target ? { pub: target.pub, confirm: true } : {})
     needsNewerDaemon(status)
-    if (status !== 200) { console.error(`\n  ✗ Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).\n`); process.exit(1) }
-    console.log(target ? `\n  ✓ Marked ${target.label || '(no name)'} as seen.\n` : '\n  ✓ Marked every device as seen.\n')
+    if (status !== 200) {
+      console.error(`\n  ✗ ${target?.machineId && out.error === 'WAITS_FOR_LINK' ? waitsForLink({ ...target, machineId: target.machineId }) : `Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).`}\n`)
+      process.exit(1)
+    }
+    const name = target?.label || '(no name)'
+    console.log(!target ? '\n  ✓ Marked every device as seen.\n'
+      : target.machineId && out.waits === true ? `\n  ✓ Trusted again. ${waitsForLink({ ...target, machineId: target.machineId })}\n`
+      : out.shared === true ? `\n  ✓ Marked ${name} as yours, here and on your other devices.\n`
+        : `\n  ✓ Marked ${name} as seen.\n`)
     process.exit(0)
   }
   if (sub === 'rebaseline') {
@@ -5083,7 +2659,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     // The backend serves another account's list under this sign-in: a review does not switch accounts.
     const otherAccount = (s: number, body: unknown): boolean => s === 409 && (body as { error?: unknown } | null)?.error === 'OTHER_ACCOUNT'
     const OTHER_ACCOUNT = '\n  ✗ The device list now belongs to a different account than the one you signed in with. Sign in again (harness login) to switch accounts.\n'
-    const { status, json: out } = await call('POST', '/api/devices/rebaseline', { confirm: false })
+    const { status, json: out } = await deviceCall('POST', '/api/devices/rebaseline', { confirm: false })
     if (otherAccount(status, out)) { console.error(OTHER_ACCOUNT); process.exit(1) }
     if (status !== 200) { console.error('\n  ✗ Could not read a valid device list from the backend.\n'); process.exit(1) }
     const r = out as { head?: { seq: number; hash: string }; added: Row[]; removed: Row[] }
@@ -5096,7 +2672,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
       console.log('\n  Only if every device listed is yours: harness devices rebaseline --yes\n')
       process.exit(0)
     }
-    const done = await call('POST', '/api/devices/rebaseline', { confirm: true, ...(r.head ? { head: r.head } : {}) })
+    const done = await deviceCall('POST', '/api/devices/rebaseline', { confirm: true, ...(r.head ? { head: r.head } : {}) })
     if (otherAccount(done.status, done.json)) { console.error(OTHER_ACCOUNT); process.exit(1) }
     if (done.status === 409) { console.error('\n  ✗ The device list changed while you were reviewing it. Run it again.\n'); process.exit(1) }
     if (done.status !== 200) { console.error('\n  ✗ Could not read a valid device list from the backend.\n'); process.exit(1) }
@@ -5130,6 +2706,25 @@ async function fetchMachines(headers: Record<string, string>): Promise<OwnerMach
 /** A machine's own name, else the hostname of the computer that last connected it. */
 function machineLabel(machine: OwnerMachineRow): string {
   return machine.name?.trim() || machine.hostname?.trim() || '(unnamed)'
+}
+
+/** The account's machines as `--machine` resolves them (`harness new`, `ps`, `show`, `wait`, `close`), and `remote` lists them. */
+async function ownedMachines(): Promise<NewMachine[]> {
+  const { session, headers } = await controlPlaneAuth()
+  return (await fetchMachines(headers)).map((machine) => ({
+    machineId: machine.machineId,
+    label: machineLabel(machine),
+    status: machine.status || 'unknown',
+    current: machine.machineId === session.machineId,
+  }))
+}
+
+/** What `--machine` resolves among (`harness new`, `ps`, `show`, `wait`, `close`): the account's machines, then the
+ *  ones other accounts share with it that it may use (lib/newCommand.ts `machineChoices`). */
+async function usableMachines(): Promise<NewMachine[]> {
+  const { session, headers } = await controlPlaneAuth()
+  const data = await requestJson<{ machines?: MachineRow[]; sharedMachines?: MachineRow[] }>('GET', '/api/machines', undefined, headers)
+  return machineChoices(data, session.machineId ?? null)
 }
 
 /** True when `id` names this machine — accepts the short prefix the list prints, not just the full id. */
@@ -5230,7 +2825,24 @@ async function machinesDeleteCommand(id: string | undefined, assumeYes: boolean)
       process.exit(1)
     }
   }
-  await requestJson('DELETE', `/api/machines/${target.machineId}`, undefined, headers)
+  // Its key first: once the record is gone, nothing here names that computer to take its key off the list by.
+  const { status, json: list } = await deviceCall('GET', '/api/devices')
+  // No head: not read yet, so its key may be on it.
+  if (status !== 200 || !list.head) {
+    console.error('\n  ✗ The device list is not available yet. Nothing was deleted. Try again.\n')
+    process.exitCode = 1
+    return
+  }
+  for (const key of (list.members as Array<{ pub: string; label: string; kind: string; machineId: string }>)) {
+    if (key.kind === 'machine' && key.machineId === target.machineId) await removeDeviceKey({ pub: key.pub, label: machineLabel(target) }, 'Still in your machines. Try again.')
+  }
+  try {
+    await requestJson('DELETE', `/api/machines/${target.machineId}`, undefined, headers)
+  } catch (error) {
+    console.error(`\n  ✗ ${machineLabel(target)} is signed out, but still in your machines (${error instanceof Error ? error.message : 'no answer'}). Try again.\n`)
+    process.exitCode = 1
+    return
+  }
   console.log(`\n  ✓ Deleted ${target.machineId.slice(0, 8)} (${machineLabel(target)}).`)
   console.log('    If that computer is running the daemon it signs out and stops on its own.\n')
   process.exit(0)
@@ -5238,12 +2850,16 @@ async function machinesDeleteCommand(id: string | undefined, assumeYes: boolean)
 
 /** `harness status` — print the info block with the current running state. */
 async function status(): Promise<void> {
-  const pid = readPid()
+  const pid = await settledPid()
   const alive = pid != null && isAlive(pid)
   const session = readAuthSession()
   const daemonStatus = alive ? await runningDaemonStatus() : null
   const signedIn = daemonStatus?.signedIn ?? session !== null
-  if (!alive) registry.load()
+  if (!alive) {
+    registry.load()
+    try { await registry.flush() }
+    catch (error) { console.error(`[registry] status flush failed · ${errorKind(error)}`) }
+  }
   // A daemon whose start-up failed is alive and answering, but nothing on this machine works. Say so
   // in the one line a person reads, rather than leaving it looking like an ordinary slow start.
   const safeMode = alive ? readSafeModeMarker(env.ADAPTER_DATA_DIR, isAlive) : null
@@ -5255,8 +2871,9 @@ async function status(): Promise<void> {
     // longer waits to see it, and a daemon with no backend is still serving every local agent.
     // Signed out is a WAY OF RUNNING, not a reason to say nothing: the daemon serves this computer,
     // and `machine: not signed in` in place of the whole block hid a running daemon and its agents.
+    // In a sandbox (an agent's, in Codex) the liveness check itself is refused: say what is known.
     status: !alive
-      ? '○ stopped'
+      ? (sandboxed({ pid }) ? '◌ out of reach · a sandbox keeps this shell from Harness; run harness status outside it' : '○ stopped')
       : master
         ? master
       : safeMode
@@ -5274,6 +2891,7 @@ async function status(): Promise<void> {
     sessions: daemonStatus?.sessions ?? 0,
     // A stopped daemon answers nothing, so this falls back to the local build — which is what will run.
     version: daemonStatus?.version ?? VERSION,
+    node: daemonStatus?.node,
     // Read from disk, not the daemon: it answers the same with the daemon stopped.
     // Signed out, devlog.json is the last account's copy: claiming membership from it would be wrong.
     // It is left on disk at logout on purpose: clearing it would drop the freeze and the rollback
@@ -5282,8 +2900,13 @@ async function status(): Promise<void> {
     // `status` can say "(in your account)" from it for a while; that window is accepted.
     // A retired key with none in its place still says something, though: being removed from the
     // account is itself what signs a machine out (the daemon clears the session as it spends the key).
+    // A log that cannot be read leaves the row out: the line below names the file.
     device: (() => {
-      const devlog = new DeviceLogStore().read()
+      let devlog: ReturnType<DeviceLogStore['read']>
+      try { devlog = new DeviceLogStore().read() } catch (error) {
+        if (error instanceof StateFileUnreadable) return undefined
+        throw error
+      }
       return deviceStatusValue(
         thisDeviceFingerprint(false),
         session
@@ -5302,43 +2925,33 @@ async function status(): Promise<void> {
       authDir: alive ? daemonStatus?.authDir ?? null : AUTH_DIR,
     },
   })
-  process.exit(0)
-}
-
-/**
- * `harness logs export [--to <dir>] [--days N] [--json]` — the last week of every log this product
- * writes, zipped to the Desktop (or `--to`), secrets blanked. The file a bug report is made of; the
- * desktop app's Settings ▸ Debug ▸ Export logs runs this same command.
- */
-async function logsExportCommand(json: boolean): Promise<void> {
-  const flagValue = (name: string): string | undefined => {
-    const at = process.argv.indexOf(name)
-    return at >= 0 ? process.argv[at + 1] : undefined
-  }
-  const days = Math.max(1, Number(flagValue('--days') ?? 7) || 7)
-  const desktop = join(homedir(), 'Desktop')
-  const to = flagValue('--to') ?? (existsSync(desktop) ? desktop : process.cwd())
-  const now = new Date()
-  const notes = [`machine: ${readAuthSession()?.machineId ?? 'not signed in'}`]
-  const { zip, included } = buildLogBundle({
-    logsDir: env.HARNESS_LOGS_DIR, dataDir: env.ADAPTER_DATA_DIR, days, now, version: VERSION, notes,
-    redact: redactSecretsInText,
-  })
-  mkdirSync(to, { recursive: true })
-  const path = join(to, bundleFileName(now))
-  writeFileSync(path, zip)
-  if (json) console.log(JSON.stringify({ path, included, bytes: zip.length }))
-  else {
-    console.log(`wrote ${tildify(path)} (${Math.round(zip.length / 1024)} KB)`)
-    for (const name of included) console.log(`  ${name}`)
-    if (!included.length) console.log('  (no logs found)')
-  }
+  // Only Linux moves ~/.harness; a move that is held or failed says what to do.
+  const moveLine = process.platform === 'linux' ? moveStatusLine(readMoveRecord(accountHome(), process.env)) : null
+  if (moveLine) console.log(`  ${moveLine}\n`)
+  const unreadable = unreadableTrustLines()
+  if (unreadable.length) console.log(`${unreadable.join('\n')}\n`)
   process.exit(0)
 }
 
 import { orchestratorCommand } from './orchestrator/command.js'
-import { teamCommand } from './teams/command.js'
-import { channelCommand } from './teams/channelCommand.js'
+import { paneOwner, sendCommand, sendPane } from './messages/command.js'
+import { keysCommand } from './messages/keysCommand.js'
+import { ensureCommand } from './agentClient/ensure.js'
+import { ensureDaemonForProgram } from './lib/programDaemon.js'
+import { agentOrigin, closeCommand, deleteCommand, psCommand, replyCommand, resumeCommand, routeCommand, showCommand, tellCommand, waitCommand, watchCommand, whoamiCommand } from './agentClient/commands.js'
+import { agentsHelp, helpFor } from './agentClient/help.js'
+import { accountsCommand } from './agentClient/accounts.js'
+import { switchCommand } from './agentClient/switch.js'
+import { openUrlCommand } from './agentClient/openUrl.js'
+import { deskDoor } from './agentClient/deskTab.js'
+import { whereFor } from './agentClient/daemon.js'
+import { harnessRunner, mcpCommand } from './agentClient/mcp.js'
+import { settingsCommand } from './agentClient/settings.js'
+import { mcpServersCommand } from './agentClient/mcpServers.js'
+import { computerUseCommand } from './agentClient/computerUse.js'
+import { browserCommand } from './agentClient/browser.js'
+import { accountHome } from './lib/accountHome.js'
+import { generalHelpAsked } from './lib/helpAsked.js'
 
 // ── arg parse ──────────────────────────────────────────────────────────────────────────────────
 // `hn` is the terminal client's short name (like tmux, fzf): the same CLI, entered at `tui`. A call
@@ -5362,134 +2975,140 @@ function withoutFirst(argv: string[], token: string): string[] {
   return at < 0 ? argv : [...argv.slice(0, at), ...argv.slice(at + 1)]
 }
 
+if (cmd === 'help' && args[0] === 'agents') { console.log(agentsHelp()); endHere(0) }
 if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') usage()
-if (cmd === 'version' || cmd === '--version' || cmd === '-v') { console.log(VERSION); process.exit(0) }
-
-const onError = (err: unknown, code = 1): never => {
-  console.error('Failed to start adapter:', err)
-  // A daemon that claimed the pid file (port bound) and then failed to finish starting must not leave
-  // that file naming a corpse — the next `harness start` would refuse on it. Only ours, though.
-  removePidFileIf(process.pid)
-  process.exit(code)
+// `--json` adds the terminal host protocol this build needs: the updater's canary reads it (lib/selfUpdate.ts
+// `runCanary`) to hold a build back until a host of that protocol is installed. A build from before prints its
+// version alone either way, which the canary reads as protocol 2.
+if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
+  console.log(flags.includes('--json') ? JSON.stringify({ version: VERSION, ptyProtocol: PTY_PROTOCOL }) : VERSION)
+  endHere(0)
 }
+// Before anything a command does: help at any position runs nothing (lib/helpAsked.ts, #5974).
+if (generalHelpAsked(cmd, rest)) usage()
+// On Windows a command reads the process table through the terminal host this account installed, never one its
+// environment names; harnessd's own processes read their host's (lib/windows/commandProcessTable.ts).
+commandProcessTable(cmd)
 
-/**
- * The daemon's start-up threw. STAY UP anyway, running nothing but the updater.
- *
- * Exiting here is what made one bad build unrecoverable: nothing supervises this process, the desktop
- * app answers a dead port by running `harness start` again — the same bytes, about once a minute, for
- * ever — and the updater that could have fixed it lives most of the way down a body that never
- * finished. The updater is started in the prologue now (see `runForeground`), so by the time this
- * runs it is already polling; all this has to do is keep the process alive long enough for a
- * published fix to land, and tell everyone what state the machine is in.
- *
- * Three ways it earns its keep, in order: the bound control port answers `discoveryReady: false`, so
- * the app reads the machine as not-ready instead of dead and STOPS respawning; the pid file stays
- * ours, so `harness start` is a cheap no-op rather than a zombie factory; and the marker file lets
- * `harness status` say what happened. `harness stop` still works throughout — it kills by pid.
- */
-const enterSafeMode = (err: unknown): void => {
-  const disposition = safeModeDisposition(err, { selfPid: process.pid, masterPid: coreLink.masterPid, readPid, isAlive })
-  if (!disposition.stay) {
-    console.error(`[safe-mode] not staying up — ${disposition.reason}`)
-    // Under harnessd, said for good: any other exit, the master restarts, and a core that another daemon
-    // keeps from running was restarted for as long as its master lived (e2e/twodaemons.e2e.ts). Except
-    // what stands in the way is leaving too: then the master starts this core again.
-    onError(err, coreLink.supervised && !disposition.retry ? CORE_EXIT_STOP : 1)
-  }
-  const detail = err instanceof Error ? (err.stack ?? err.message) : String(err)
-  console.error('Failed to start adapter:', err)
-  console.error(`[safe-mode] staying up on v${VERSION} with the updater only — a published fix will be`
-    + ' applied on its own. Nothing else on this machine works until then.')
-  writeSafeModeMarker(env.ADAPTER_DATA_DIR, { pid: process.pid, version: VERSION, at: Date.now(), error: detail })
-  daemonBoot.safeMode = disposition.reason
-  daemonBoot.markNotReady?.(disposition.reason)
-  // Requests queued behind a start-up that will not finish are answered now, by whatever is wired.
-  daemonBoot.openRequests?.()
-
-  const leave = (why: string, code: number): never => {
-    clearSafeModeMarker(env.ADAPTER_DATA_DIR)
-    removePidFileIf(process.pid)
-    console.log(`[safe-mode] ${why}`)
-    process.exit(code)
-  }
-  process.on('SIGINT', () => leave('SIGINT — leaving safe mode', 0))
-  process.on('SIGTERM', () => leave('SIGTERM — leaving safe mode', 0))
-  // Up, though not ready: the master must neither give up waiting for a bind nor take it for hung,
-  // or the updater that can fix this build would never get its chance. It hears why, and rolls back an
-  // update whose first core ends up here.
-  coreLink.bound(daemonPort())
-  coreLink.ready(disposition.reason)
-  coreLink.startHeartbeat()
-  coreLink.onMasterGone(() => leave('the harnessd master is gone — leaving safe mode', 0))
-
-  // The bound control port is a ref'd handle and holds the loop on its own. Without one — the bind
-  // itself was what failed, or we never got that far — take the port for the status alone, so the app
-  // still reads not-ready rather than down. A port we cannot take at all leaves only a ticking clock.
-  if (!daemonBoot.hookServer) {
-    const port = daemonPort()
-    const hosts = loopbackHosts(port)
-    const status = createServer((req, res) => {
-      if (!isLoopbackRequest(req, hosts)) { res.writeHead(403).end(); return }
-      const body = safeModeStatusBody({
-        version: VERSION, pid: process.pid, startedAt: Date.now(),
-        computerId: computerId(), error: disposition.reason,
-      })
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(body))
-    })
-    status.on('error', (e) => {
-      console.error(`[safe-mode] could not serve status on ${port}: ${e instanceof Error ? e.message : e}`)
-      // A ref'd timer, unlike the updater's: something has to hold the event loop open.
-      setInterval(() => console.log(`[safe-mode] still waiting for a fixed build · v${VERSION}`), 10 * 60_000)
-    })
-    status.listen(port, '127.0.0.1')
-  }
-
-  // Bounded on purpose. A cause that has since cleared — tmux not yet on PATH after a reboot, a lock
-  // file, a port held for a moment — would otherwise leave the machine wedged in a state nobody
-  // respawns over, because not-ready is exactly what stops the app trying again.
-  // Counted in AWAKE time: a plain timer spent a closed lid on this clock and exited the daemon on the
-  // first loop turn after the wake, taking every local terminal with it (see lib/sleepAware.ts).
-  if (env.ADAPTER_SAFE_MODE_MS > 0) {
-    awakeTimeout(() => leave(`no fix arrived within ${Math.round(env.ADAPTER_SAFE_MODE_MS / 60_000)}m — letting a clean start try`, 1),
-      env.ADAPTER_SAFE_MODE_MS)
-  }
-}
+/** The desk through the daemon `harness new` starts on, at the port it runs on now. */
+const newCommandDesk = () => deskDoor({ ...whereFor(undefined), port: daemonPort() })
 
 switch (cmd) {
-  case 'team':
-    teamCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+  case 'privacy':
+    privacyCommand(args[0], flags.includes('--json')).catch(onErrorExit)
     break
-  case 'channel':
-    channelCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+  case 'send':
+    sendCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'keys':
+    keysCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    break
+  // A pane's BROWSER script asking whether a phone takes the page (agentClient/openUrl.ts). Not for people.
+  case 'open-url':
+    openUrlCommand(rest).then(code => { process.exitCode = code }).catch(() => { process.exitCode = 1 })
+    break
+  case 'whoami':
+    whoamiCommand(rest, { machines: ownedMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'ps':
+    psCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'settings':
+    settingsCommand(rest, { port: daemonPort() }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'mcp-servers': {
+    // Refused in a pane a Harness daemon made, as `harness mcp` tells one (#1881's P3): an engine there may set none of
+    // the variables `outsideCaller` reads. A pty host pane (Windows) is always Harness's.
+    const pane = sendPane(process.env)
+    process.exitCode = mcpServersCommand(rest, { inPane: !!pane && (!pane.startsWith('%') || !!paneOwner(pane)) })
+    break
+  }
+  case 'computer-use': {
+    // Machine MCP servers too, refused in a Harness pane alike.
+    const pane = sendPane(process.env)
+    process.exitCode = computerUseCommand(rest, { inPane: !!pane && (!pane.startsWith('%') || !!paneOwner(pane)) })
+    break
+  }
+  case 'browser':
+    // An agent drives the browser its person started for it (agentClient/browser.ts).
+    browserCommand(rest).then(code => { process.exitCode = code }).catch(onErrorExit)
+    break
+  case 'mcp': {
+    const pane = sendPane(process.env), run = harnessRunner(SCRIPT_PATH)
+    mcpCommand({ run, letGo: run.letGo, inPane: !!pane && (!pane.startsWith('%') || !!paneOwner(pane)) }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  }
+  case 'show':
+    showCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'reply':
+    replyCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'route':
+    routeCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'resume':
+    resumeCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'tell':
+    tellCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'wait':
+    waitCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'watch':
+    watchCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'accounts':
+    // The account's own machines: one that someone else shares has their accounts.
+    accountsCommand(rest, { machines: ownedMachines }).then(code => { process.exitCode = code }).catch(onErrorExit)
+    break
+  case 'switch':
+    switchCommand(rest, { machines: usableMachines }).then(code => { process.exitCode = code }).catch(onErrorExit)
+    break
+  case 'close':
+    closeCommand(rest, { machines: usableMachines, ask: askLine, terminal: process.stdin.isTTY === true && process.stdout.isTTY === true }).then(code => { process.exitCode = code }).catch(onError)
+    break
+  case 'delete':
+    deleteCommand(rest, { ask: askLine, terminal: process.stdin.isTTY === true && process.stdout.isTTY === true }).then(code => { process.exitCode = code }).catch(onError)
     break
   case 'orchestrator':
-    orchestratorCommand(rest).then(code => { process.exitCode = code }).catch(onError)
+    orchestratorCommand(rest).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
-  case 'login':
+  case 'login': {
     // The result line goes out FIRST (loginCommand prints it), then the daemon is swapped onto the
     // account: the desktop app reads that line and does not wait for a restart it observes anyway.
-    loginCommand(foreground, flags.includes('--force'), flags.includes('--json'), {
-      entryPoint: entryPointFlag(),
-      method: signInMethodFlag(flags) ?? (flags.includes('--json') || !process.stdin.isTTY ? undefined : 'ask'),
-    })
-      .then((outcome) => outcome.signedIn ? restartDaemonForIdentity() : undefined)
-      .catch(onError)
+    // Capture before sign-in: the daemon can exit cleanly when its identity changes, and the installed
+    // service treats a clean exit as an intentional stop.
+    isDaemonRunning()
+      .then((daemonWasRunning) => loginCommand(foreground, flags.includes('--force'), flags.includes('--json'), {
+        entryPoint: entryPointFlag(),
+        ticket: flags.find((f) => f.startsWith('--ticket='))?.slice('--ticket='.length) || undefined,
+        method: signInMethodFlag(flags) ?? (flags.includes('--json') || !process.stdin.isTTY ? undefined : 'ask'),
+      })
+        .then((outcome) => outcome.signedIn ? restartDaemonForIdentity(outcome.stoppedDaemon || daemonWasRunning) : undefined))
+      .catch(onErrorExit)
     break
+  }
   case 'auth':
     if (args[0] !== 'status') { console.error('Unknown command: auth ' + (args[0] ?? '')); usage(1) }
-    else authStatusCommand(flags.includes('--json')).catch(onError)
+    else authStatusCommand(flags.includes('--json')).catch(onErrorExit)
     break
   case 'logout':
-    logout().catch(onError)
+    logout().catch(onErrorExit)
     break
   case 'start': {
+    // Reading the options never starts, stops or touches anything.
+    if (flags.includes('--help') || flags.includes('-h')) { console.log(START_HELP); process.exit(0) }
     // `--device-dump[=<file>]`: the daemon (this process with -f, else the detached child, which inherits
     // the environment) records every frame to/from a paired Autonomous device — see lib/autonomous-device/dump.ts.
     const dump = flags.find((f) => f === '--device-dump' || f.startsWith('--device-dump='))
-    if (dump) process.env.HARNESS_DEVICE_DUMP = dump === '--device-dump' ? '1' : resolve(dump.slice('--device-dump='.length))
-    startCommand(foreground, repair).catch(onError)
+    // Checked where it resolves: a relative file typed in a folder on another computer is on it too.
+    const dumpFile = dump?.startsWith('--device-dump=') ? resolve(dump.slice('--device-dump='.length)) : null
+    if (dumpFile !== null && refusedPath(dumpFile)) onErrorExit(new LocalPathRefused('--device-dump'))
+    if (dump) process.env.HARNESS_DEVICE_DUMP = dumpFile ?? '1'
+    startCommand(foreground, repair, flags.includes('--if-down'), flags.includes(AT_LOGON_FLAG), flags.includes('--restart'))
+      .catch(foreground ? failForegroundStart : onErrorExit)
     break
   }
   case 'join':
@@ -5506,23 +3125,26 @@ switch (cmd) {
     void startServiceProcess(rest[0])
     break
   case '__run': // internal: the detached daemon child reads the durable SSO session — or runs without one
-    // Inert unless the end-to-end suite asks for its event loop to be held (core/stall.ts).
-    startStalls(testFaults(process.env.HARNESSD_TEST_FAULTS))
-    // NOT `onError`: a daemon that dies here can never be updated. See `enterSafeMode`.
-    runForeground(readAuthSession()).catch(enterSafeMode)
+    // From the sources: cli.js and the lean bundle start it in coreProcess.ts without loading this file.
+    startCoreProcess(SCRIPT_PATH)
     break
   case 'autonomous-device':
-    runAutonomousDeviceCommand(rest, env.ADAPTER_DATA_DIR, daemonPort()).then(code => { process.exitCode = code }).catch(onError)
+    runAutonomousDeviceCommand(rest, env.ADAPTER_DATA_DIR, daemonPort()).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
-  case 'hardware':
-    runDevicesCommand(rest, {
+  case 'hardware': {
+    const daemon: DevicesClientDeps = {
       port: daemonPort(),
       machineId: async () => (await runningDaemonStatus())?.machineId ?? null,
-      connect: (url) => new NewCommandSocket(url),
-    }).then(code => { process.exitCode = code }).catch(onError)
+      connect: (url, headers) => new NewCommandSocket(url, { headers }),
+    }
+    const run = rest[0] === 'watch'
+      ? runDialWatch(rest.slice(1), { ...daemon, stdin: process.stdin, print: (line) => console.log(line), printError: (line) => console.error(line) })
+      : runDevicesCommand(rest, daemon)
+    run.then(code => { process.exitCode = code }).catch(onErrorExit)
     break
+  }
   case 'pair':
-    pairCommand(args[0]).catch(onError)
+    pairCommand(args[0]).catch(onErrorExit)
     break
   case 'browser-link':
   case 'e2ee-link':
@@ -5531,85 +3153,99 @@ switch (cmd) {
     console.error(`\n  ✗ harness ${cmd} was removed: the web client is retired. Use the desktop or phone app.\n`)
     process.exit(1)
   case 'pairings':
-    pairingsCommand().catch(onError)
+    pairingsCommand().catch(onErrorExit)
     break
   case 'grid':
-    if (args[0] === 'login') gridLoginCommand(flags.includes('--force'), flags.includes('--json')).catch(onError)
+    if (args[0] === 'login') gridLoginCommand(flags.includes('--force'), flags.includes('--json')).catch(onErrorExit)
     else if (args[0] === 'setup') {
       gridSetupCommand({
         port: daemonPort(),
-        localMachineId: readAuthSession()?.machineId ?? null,
-        daemonRunning: isDaemonRunning,
-        connect: (url) => new NewCommandSocket(url),
+        localMachineId: wantedDaemonIdentity(),
+        daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(),
+        connect: (url, headers) => new NewCommandSocket(url, { headers }),
         output: (line) => console.log(line),
         error: (line) => console.error(line),
-      }).then((code) => { process.exitCode = code }).catch(onError)
+      }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     }
     // Everything but the verb, in the order it was typed — a passthrough that allow-listed flags
     // would be a second place that has to know what `grid logout` accepts. Only the FIRST `logout`
     // token goes: filtering by value instead would eat an option's *value* the day `grid logout`
     // takes one, forwarding the flag with nothing behind it.
-    else if (args[0] === 'logout') gridLogoutCommand(withoutFirst(rest, 'logout')).catch(onError)
-    else if (args[0] === 'env') gridEnvCommand(args[1]).catch(onError)
+    else if (args[0] === 'logout') gridLogoutCommand(withoutFirst(rest, 'logout')).catch(onErrorExit)
+    else if (args[0] === 'env') gridEnvCommand(args[1]).catch(onErrorExit)
     else { console.error(`Unknown command: grid ${args[0] ?? ''}`); usage(1) }
     break
   case 'dsh':
     dshCommand(args[0], args[0] === undefined ? rest : withoutFirst(rest, args[0]))
       .then((code) => { process.exitCode = code })
-      .catch(onError)
+      .catch(onErrorExit)
     break
   case 'api':
     apiCommand(rest, new ApiConnections(env.ADAPTER_DATA_DIR))
-      .then(code => { process.exitCode = code }).catch(onError)
+      .then(code => { process.exitCode = code }).catch(onErrorExit)
+    break
+  case 'connections':
+    connectionsCommand(rest).then(code => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'new':
     // `rest`, not args/flags: a first message and a folder are words in the order they were typed.
     newCommand({
       argv: rest,
       cwd: process.cwd(),
-      home: homedir(),
+      home: accountHome(),
       port: daemonPort(),
-      localMachineId: readAuthSession()?.machineId ?? null,
-      daemonRunning: isDaemonRunning,
-      listMachines: async () => {
-        const { session, headers } = await controlPlaneAuth()
-        return (await fetchMachines(headers)).map((machine) => ({
-          machineId: machine.machineId,
-          label: machineLabel(machine),
-          status: machine.status || 'unknown',
-          current: machine.machineId === session.machineId,
-        }))
-      },
-      connect: (url) => new NewCommandSocket(url),
+      localMachineId: wantedDaemonIdentity(),
+      daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(),
+      listMachines: usableMachines,
+      connect: (url, headers) => new NewCommandSocket(url, { headers }),
       output: (line) => console.log(line),
       error: (line) => console.error(line),
-    }).then((code) => { process.exitCode = code }).catch(onError)
+      origin: () => agentOrigin(),
+      desk: newCommandDesk,
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
+    break
+  case 'ensure': {
+    // A program's own harness, kept across its tasks (#4393): `harness new`'s own launch, behind the program's token,
+    // with the daemon started first when it is down (lib/programDaemon.ts).
+    const tokenAt = rest.indexOf('--program-token-file')
+    const withToken = tokenAt >= 0 && rest[tokenAt + 1] !== undefined
+    ensureCommand(rest, {
+      machines: usableMachines,
+      ...(withToken ? { daemonUp: () => ensureDaemonForProgram(env.ADAPTER_DATA_DIR, env.PORT) } : {}),
+      create: async (argv) => {
+        const lines: string[] = []
+        const code = await newCommand({
+          argv, cwd: process.cwd(), home: accountHome(), port: daemonPort(), localMachineId: wantedDaemonIdentity(),
+          daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(), listMachines: usableMachines,
+          connect: (url, headers) => new NewCommandSocket(url, { headers }),
+          output: (line) => lines.push(line), error: (line) => lines.push(line),
+          desk: newCommandDesk,
+        })
+        return { code, lines }
+      },
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
+    break
+  }
+  case 'shell-launch':
+    import('./shellLaunch.js').then(({ shellLaunch }) => shellLaunch(rest)).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'tui':
-    tuiCommand(rest, { port: env.PORT, dataDir: env.ADAPTER_DATA_DIR, identity: wantedDaemonIdentity }).then((code) => { process.exitCode = code }).catch(onError)
+    tuiCommand(rest, { port: env.PORT, dataDir: env.ADAPTER_DATA_DIR, identity: wantedDaemonIdentity }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'remote':
     remoteCommand({
-      tmuxPane: process.env.TMUX_PANE,
-      localMachineId: readAuthSession()?.machineId ?? null,
+      tmuxPane: sendPane(process.env),
+      localMachineId: wantedDaemonIdentity(),
       port: daemonPort(),
-      daemonRunning: isDaemonRunning,
-      listMachines: async () => {
-        const { session, headers } = await controlPlaneAuth()
-        return (await fetchMachines(headers)).map((machine) => ({
-          machineId: machine.machineId,
-          label: machineLabel(machine),
-          status: machine.status || 'unknown',
-          current: machine.machineId === session.machineId,
-        }))
-      },
+      daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(),
+      listMachines: ownedMachines,
       isLinked: (machineId) => new MachinePeerStore().get(machineId) !== null,
       link: (machineId, password) => linkMachineWithPassword(machineId, password),
       promptPassword,
       input: process.stdin,
       output: process.stdout,
       error: (line) => console.error(line),
-    }).then((code) => { process.exitCode = code }).catch(onError)
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'search':
     process.exitCode = searchCommand({
@@ -5620,11 +3256,31 @@ switch (cmd) {
       color: process.stdout.isTTY === true,
     })
     break
+  case 'e2e':
+    // The grid-switch e2e: a fresh agent moved subscription -> grid -> back home with the person's
+    // tool + MCP, leaving a review bundle. Env-driven (see src/e2e/runGridSwitchTrace.ts); the
+    // relay-side reviewer (opencode `e2e-watchdog`) lives with the relay, in autonomous-grid-cli.
+    // Shipped with the CLI, so it is always the daemon's own version that drives the daemon.
+    if (args[0] === 'grid-switch') {
+      import('./e2e/runGridSwitchTrace.js')
+        .then(({ runGridSwitch }) => runGridSwitch())
+        .then((r) => { process.exitCode = r.error || r.stuck ? 1 : 0 })
+        .catch(onErrorExit)
+    } else if (args[0] === 'plan') {
+      import('./e2e/plan.js').then(({ planCommand }) => planCommand(flags.includes('--json'))).catch(onErrorExit)
+    } else { console.error(`Unknown command: e2e ${args[0] ?? ''} (grid-switch | plan)`); usage(1) }
+    break
   case 'machines':
-    if (!args[0]) machinesListCommand(flags.includes('--json')).catch(onError)
-    else if (args[0] === 'list') machinesListCommand(flags.includes('--json')).catch(onError)
+    if (!args[0]) machinesListCommand(flags.includes('--json')).catch(onErrorExit)
+    else if (args[0] === 'list') machinesListCommand(flags.includes('--json')).catch(onErrorExit)
     else if (args[0] === 'delete' || args[0] === 'rm') {
-      machinesDeleteCommand(args[1], flags.includes('--yes')).catch(onError)
+      machinesDeleteCommand(args[1], flags.includes('--yes')).catch(onErrorExit)
+    } else if (args[0] === 'engines') {
+      // The raw words after `engines`: `--engine <name>` takes a value the args/flags split would separate.
+      import('./lib/machineEngines.js')
+        .then(({ runMachinesEngines }) => runMachinesEngines(rest.slice(rest.indexOf('engines') + 1), env.ADAPTER_DATA_DIR, daemonPort()))
+        .then((code) => { process.exitCode = code })
+        .catch(onErrorExit)
     } else { console.error(`Unknown command: machines ${args[0]}`); usage(1) }
     break
   case 'link':
@@ -5632,67 +3288,134 @@ switch (cmd) {
     // the positional machine id, and a machine's display name routinely contains spaces.
     if (args[0] === 'connect') {
       const displayName = flags.find((flag) => flag.startsWith('--name='))?.slice('--name='.length)
-      linkConnectCommand(args[1], flags.includes('--stdin'), flags.includes('--json'), displayName).catch(onError)
+      linkConnectCommand(args[1], flags.includes('--stdin'), flags.includes('--json'), displayName).catch(onErrorExit)
     }
-    else if (args[0] === 'list') linkListCommand().catch(onError)
-    else if (args[0] === 'unlink') linkUnlinkCommand(args[1]).catch(onError)
+    else if (args[0] === 'list') linkListCommand().catch(onErrorExit)
+    else if (args[0] === 'unlink') linkUnlinkCommand(args[1]).catch(onErrorExit)
     else { console.error(`Unknown command: link ${args[0] ?? ''}`); usage(1) }
     break
   case 'group':
-    groupCommand(args[0], args[1], flags.includes('--json')).catch(onError)
+    groupCommand(args[0], args[1], flags.includes('--json')).catch(onErrorExit)
     break
   case 'devices':
-    devicesCommand(args[0], args[1], flags).catch(onError)
+    devicesCommand(args[0], args[1], flags).catch(onErrorExit)
+    break
+  case 'device':
+    runDeviceCommand(rest, {
+      dataDir: env.ADAPTER_DATA_DIR,
+      home: accountHome(),
+      port: daemonPort(),
+      platform: process.platform,
+      stdin: process.stdin,
+      claude: claudeRun,
+      orcaHomes: () => readOrcaHomes(orcaHomesDeps()).then((read) => read.homes.claude),
+      claudeIn: claudeRunIn,
+      claudeFiles: carriedClaudePlugin,
+      defaultClaudeHome: dirname(env.CLAUDE_PROJECTS_DIR),
+      codexHome: env.CODEX_HOME,
+      codex: () => codexInstalled() !== null,
+      codexIn: codexRunIn,
+      vscode: vscodeExtensionDeps,
+      orca: orcaPluginRun,
+      env: process.env,
+      cwd: process.cwd(),
+      write: writeStdoutLine,
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }).then((code) => { process.exitCode = code }).catch(onError)
+    break
+  case 'eye':
+    // An agent in a Harness pane asks the Eye to see or hear the device under test (eye/command.ts).
+    runEye(rest, {
+      dataDir: env.ADAPTER_DATA_DIR,
+      env: process.env,
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'remote-password':
-    if (args[0] === 'set') remotePasswordSetCommand(flags.includes('--json'), flags.includes('--stdin')).catch(onError)
-    else if (args[0] === 'clear') remotePasswordClearCommand(flags.includes('--json')).catch(onError)
-    else if (args[0] === 'status') remotePasswordStatusCommand(flags.includes('--json')).catch(onError)
+    if (args[0] === 'set') remotePasswordSetCommand(flags.includes('--json'), flags.includes('--stdin')).catch(onErrorExit)
+    else if (args[0] === 'clear') remotePasswordClearCommand(flags.includes('--json')).catch(onErrorExit)
+    else if (args[0] === 'status') remotePasswordStatusCommand(flags.includes('--json')).catch(onErrorExit)
     else { console.error(`Unknown command: remote-password ${args[0] ?? ''}`); usage(1) }
     break
   case 'unpair':
-    unpairCommand(args[0], flags.includes('--all') || flags.includes('-a')).catch(onError)
+    unpairCommand(args[0], flags.includes('--all') || flags.includes('-a')).catch(onErrorExit)
     break
   // Hidden deprecated aliases (superseded by pairings / unpair) — kept so early scripts don't break.
   case 'pairs':
   case 'list-pairs':
     console.error(`(note: "${cmd}" is deprecated — use "harness pairings")`)
-    pairingsCommand().catch(onError)
+    pairingsCommand().catch(onErrorExit)
     break
   case 'revoke':
     console.error('(note: "revoke" is deprecated — use "harness unpair <#|fingerprint>")')
-    unpairCommand(args[0], false).catch(onError)
+    unpairCommand(args[0], false).catch(onErrorExit)
     break
   case 'revoke-all':
     console.error('(note: "revoke-all" is deprecated — use "harness unpair --all")')
-    unpairCommand(undefined, true).catch(onError)
+    unpairCommand(undefined, true).catch(onErrorExit)
     break
   case 'stop':
-    stop().catch(onError)
+    stop().catch(onErrorExit)
     break
   case 'service':
     serviceCommand(rest, serviceCommandDeps({ relaunch: () => launch(false), tildify }))
-      .then((code) => { process.exitCode = code }).catch(onError)
+      .then((code) => { process.exitCode = code }).catch(onErrorExit)
+    break
+  case '__remove-team-account': // internal: Desktop asks the person, then runs this hidden (team/remove.ts)
+    import('./team/remove.js')
+      .then(async ({ removeTeamAccount, teamRemovalDeps }) => {
+        const result = await removeTeamAccount(teamRemovalDeps())
+        console.log(JSON.stringify(result))
+        process.exitCode = result.ok ? 0 : 1
+      }).catch(onErrorExit)
     break
   case 'reset':
-    resetCommand().catch(onError)
+    resetCommand().catch(onErrorExit)
+    break
+  case 'uninstall':
+    // Loaded only here: the engines' hook declarations and the Windows helpers are not every command's. Exits as soon
+    // as it is done, because on Windows the last step waits for this process to end before it deletes its node.exe.
+    Promise.all([import('./lib/uninstall/command.js'), import('./lib/uninstall/deps.js')])
+      .then(async ([{ uninstallCommand }, { uninstallDeps }]) => uninstallCommand(rest, await uninstallDeps({ tildify, ask: askLine })))
+      .then((code) => process.exit(code))
+      // Not onError, whose "Failed to start adapter" is another command's. uninstallCommand reports every error once its
+      // steps have begun, so what reaches here came before the first one: loading the command or reading this computer.
+      // Written at once, as the command's own lines are (uninstall/deps.ts): process.exit drops what a pipe has not taken.
+      .catch((error: unknown) => {
+        try { writeSync(2, `✗ harness uninstall could not start (${error instanceof Error ? error.message : String(error)}). Nothing was removed.\n`) } catch { /* no stderr */ }
+        process.exit(1)
+      })
     break
   case 'status':
-    status().catch(onError)
+    status().catch(onErrorExit)
+    break
+  case 'hooks': // loaded only here: the engines' hook declarations are not every command's
+    import('./engines/hooksCommand.js').then(({ hooksCommand }) => { process.exitCode = hooksCommand(args[0], daemonPort()) }).catch(onErrorExit)
     break
   case 'logs':
-    if (args[0] === 'export') logsExportCommand(flags.includes('--json')).catch(onError)
-    else { console.error(`Unknown command: logs ${args[0] ?? ''}`); usage(1) }
+    if (args[0] === 'export') {
+      logsExportCommand({
+        args: rest, logsDir: env.HARNESS_LOGS_DIR, dataDir: env.ADAPTER_DATA_DIR, version: VERSION, home: accountHome(),
+        cwd: process.cwd(), now: new Date(), machineId: readAuthSession()?.machineId,
+        facts: () => collectBundleFacts({
+          self: [process.execPath, ...process.execArgv, process.argv[1]], platform: process.platform, home: accountHome(),
+          env: process.env, nodeVersion: process.version, osRelease: release(), exists: existsSync, run: runCommand,
+        }),
+        out: (line) => console.log(line),
+      }).then(() => process.exit(0)).catch(onErrorExit)
+    } else { console.error(`Unknown command: logs ${args[0] ?? ''}`); usage(1) }
     break
   case 'update':
-    updateCommand(flags.includes('--force')).catch(onError)
+    updateCommand(flags.includes('--force')).catch(onErrorExit)
     break
   case 'flash':
     // Everything after `flash` belongs to the flasher, not to us — see lib/flash.ts on why the flags
     // are not parsed here. Its exit code is ours, so `harness flash --detect-only` works in a script.
     flashCommand(process.argv.slice(3))
       .then((code) => { process.exitCode = code })
-      .catch(onError)
+      .catch(onErrorExit)
     break
   default:
     console.error(`Unknown command: ${cmd}`)

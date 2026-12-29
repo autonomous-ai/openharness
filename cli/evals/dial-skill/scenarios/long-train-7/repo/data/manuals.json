@@ -1,0 +1,10 @@
+[
+  { "id": "m27", "model": "Model 27", "kind": "treadle", "online": true, "threading": true, "chapters": ["Threading", "Tension", "Feed", "Timing the hook", "Care"] },
+  { "id": "m40", "model": "Model 40", "kind": "hand crank", "online": true, "threading": true, "chapters": ["Threading", "Tension", "Feed", "Timing the hook", "Care"] },
+  { "id": "m62", "model": "Model 62", "kind": "treadle", "online": false, "threading": true, "chapters": ["Threading", "Tension", "Feed", "Belt and treadle", "Timing the hook", "Care"] },
+  { "id": "m75", "model": "Model 75", "kind": "zigzag", "online": true, "threading": true, "chapters": ["Threading", "Tension", "Zigzag width", "Feed", "Timing the hook", "Motor", "Care"] },
+  { "id": "m88", "model": "Model 88", "kind": "electric", "online": true, "threading": true, "chapters": ["Threading", "Tension", "Feed", "Motor", "Care"] },
+  { "id": "m91", "model": "Model 91", "kind": "overlocker", "online": true, "threading": false, "chapters": ["Loopers", "Knives", "Tension", "Feed", "Motor", "Care"] },
+  { "id": "m115", "model": "Model 115", "kind": "free arm", "online": true, "threading": true, "chapters": ["Threading", "Tension", "Feed", "Motor", "Care"] },
+  { "id": "m130", "model": "Model 130", "kind": "buttonholer", "online": true, "threading": false, "chapters": ["Cams", "Tension", "Feed", "Care"] }
+]

@@ -14,20 +14,53 @@ agent already writes* and turns it into a live event stream: turns, tool calls, 
 sub-agents, questions, completion. An engine is the translator between your agent's transcript and
 that stream.
 
-**Set expectations before you start.** This is not a plugin API. There is no registry to append to
-and no interface to implement in one file. The codebase branches on `session.engine` in about twenty
-shared files, and a new engine touches most of them. That is a real cost and we are not going to
-pretend otherwise — but it is a *known* list, not a search, and this page is that list in dependency
-order. Two engines were each added in a single commit — Muse Code (`b6c58e6`) and Amp (`f15924f`) —
-and reading either alongside this page shows every item below in context. Read Amp's if your agent
-does not write a transcript at all; see "When your agent writes nothing to disk".
+**The engine interface is being migrated in small batches.** Claude Code and Codex now own their
+launch contracts, history/last-turn readers and hook behavior behind `Engine` (`engine.ts`). `registry.ts`
+selects those engines; `launches.ts` and `hooks.ts` expose their respective facets without loading history
+readers. Hook transport, process binding and event delivery stay with core. Their hooks are declared data
+(`claude/hookContract.ts`, `codex/hookContract.ts`) that core applies in line with `kit/` mechanics, never in a
+worker ([hooks](../../../docs/design/2026-10-08-engine-hooks.md)). So are their launch specifics (`claude/launch.ts`,
+`codex/launch.ts`): Codex's pane startup probe and retry, its own-login provider, the harness context and env
+flags, folder trust, the resume repair and the screen Codex's TUI runs on (its scrollback), applied by
+`kit/launchStartup.ts`, `kit/launchArgs.ts`, `kit/folderTrust.ts`, `kit/resumeRepair.ts` and `kit/launchScreen.ts`,
+and what discovery reads off their processes and transcripts
+(`claude/discoveryContract.ts`, `codex/discoveryContract.ts`, `kit/processFacts.ts`, `kit/projectFolder.ts`), and
+where they keep their sessions, which the registry, session repair, Stop's capture and the handoff read
+(`claude/sessionStore.ts`, `codex/sessionStore.ts`, `kit/sessionRecords.ts`, `kit/continuation.ts`), with the activity
+an agent's frame shows, and how their conversations are adopted (`claude/adoption.ts`, `codex/adoption.ts`,
+`kit/adoption.ts`) ([launch](../../../docs/design/2026-10-08-engine-launch.md)). Their pages are paged by rules their
+readers hand the engine-neutral pager (`lib/transcriptPages.ts`). Claude Code and Codex history/last-turn reads,
+live transcript parsing, runtime profiles/catalogs, screen interpretation, submission readings, model-control drivers, question navigation and Codex's app-server connection run on demand in supervised workers;
+the other facets still run in core. Explicit inline mode and older masters retain inline implementations. See
+[hooks](../../../docs/design/2026-10-08-engine-hooks.md),
+[launch](../../../docs/design/2026-10-08-engine-launch.md),
+[question control](../../../docs/design/2026-10-08-engine-question-control.md),
+[submission](../../../docs/design/2026-10-08-engine-submission.md),
+[native control](../../../docs/design/2026-10-08-engine-native-control.md),
+[model control](../../../docs/design/2026-10-08-engine-model-control.md),
+[screen interpretation](../../../docs/design/2026-10-08-engine-screen.md),
+[runtime profiles](../../../docs/design/2026-10-08-engine-runtime.md) and the
+[reader pilot](../../../docs/design/2026-10-07-engine-readers.md) for limits and failure behavior. The
+remaining facets and engines still use the shared paths below. This is an internal interface, not an
+external plugin API. When extending a migrated facet, put engine behavior in its folder and shared
+mechanics in `kit/`. See the [migration design](../../../docs/design/2026-10-05-engine-interface.md)
+for the remaining work.
+
+**The other twelve engines' code leaves the core's static imports** in sub-batches
+([plan](../../../docs/design/2026-10-08-other-engines-out-of-core.md)). The core loads it in its own process
+only once one of their sessions enters the registry, through `inProcess.ts`, the one file that `import()`s it;
+a module that cannot load costs those engines alone, logged once. What the core needs of them before that is
+data they declare in `<name>/contract.ts`, which imports nothing of their code. `src/architecture.spec.ts`
+lists the files of theirs the core still reaches, and the list only shrinks.
 
 **Launchers are not engines.** A wrapper that configures an environment and then hands the pane to a
 vendor CLI — `ori claude`, an `env`-prefixed alias, a shell function — produces an agent of the
 *wrapped* engine, with that engine's name, icon and normalizer. Discovery reads through the wrapper
 (and most wrappers, ori included, `exec` themselves away entirely), so there is nothing to add here
-for one. What a gateway launcher does change is billing: see `lib/gatewayRuntime.ts`, which marks such
-a session display-only for model/effort and routes the daemon's own recap through the gateway.
+for one. What a gateway launcher does change is billing: a session on one is display-only for
+model/effort. Codex's gateway is read from its argv (`lib/gatewayRuntime.ts`); the hooks of Claude Code,
+OpenCode and Hermes say theirs in a header (`hookServer.ts` `hookFacts`). Any other engine has none Harness
+can see.
 
 ---
 
@@ -127,6 +160,52 @@ Three things that pattern gets wrong if nobody warns you, all found by running i
   and the queued message is dispatched with no `agent.start` at all — the recorded transcript went
   straight to thinking and ended with a turn end whose id matched no start. The normalizer opens a
   turn on the first content record, or that entire turn is invisible and its end is dropped.
+
+---
+
+## When your agent's loop runs in a daemon (OpenClaw)
+
+`openclaw tui` is only a client. The agent loop, its tools and every transcript write live in the
+Gateway process, so the pane's process has nothing to read and nothing to hook. Everything below was
+measured on 2026.11.2 with a real model; re-measure it on the binary you ship.
+
+- **No pane environment reaches the loop.** A plugin runs inside the Gateway, not in the pane, so it
+  never sees the pane's env or folder. Every session's header records the agent workspace as `cwd`,
+  whatever folder the pane was in (a session made by `/model` before any message says `/`).
+- **The transcript is SQLite, not JSONL.** WAL mode, STRICT tables, one database per agent. Large
+  rows are `event_zstd` blobs, small ones plain `event_json`; the role and navigation columns are
+  filled on both, so filter in SQL before decompressing. The `sqlite3` CLI mangles the blobs: read it
+  through `node:sqlite` and `zlib.zstdDecompressSync`.
+- **A transcript is rewritten after it was written.** Each session has a rewrite generation. `/reset`
+  keeps the window and appends a `reset` row. Rewind makes a new window, copies every old row into
+  it and adds a `leaf` row, so a reader that replays windows shows the copied rows twice unless it
+  drops ids it already emitted. The attached TUI does not redraw after a rewind.
+- **The TUI hides its argv.** `ps` and `/proc/<pid>/cmdline` show only `openclaw`, so flags cannot
+  tell you which session a pane runs, and every other `openclaw` command (`onboard`, `logs`) renames
+  itself the same way. The footer the TUI draws last does (`agent <id> | session <key> |`); bind
+  from that, only while the composer is the last thing under it (an exited TUI leaves its footer
+  above the shell prompt), never from the `session agent:<id>:<key>` line, which an answer can
+  print too. Keep a second pane showing the same key unbound rather than taking the session from
+  the first. On Windows nothing is renamed: the TUI is node running the package's `openclaw.mjs`.
+- **A key is not a pane.** A bare `openclaw tui` opens the last-used session of any TUI, not `main`,
+  and two panes opened that way share one conversation. `/new` moves a running pane to a new key
+  (`agent:main:tui-<uuid>`), so the binding has to follow the footer while the process lives.
+- **A run can end without a row.** Esc writes nothing and the key's status goes to `killed`, often
+  within one poll; a Gateway restart can leave `running` behind. Close a turn left open when the
+  status is not `running` on two reads, and when the pane reads idle twice in a row.
+- **Some runs have no person.** The Gateway answers channel messages and heartbeat polls on `main`
+  (user rows `[OpenClaw heartbeat poll]`, `senderIsOwner:false`). Do not count them as a turn the
+  person started. The recorded heartbeat was event-driven, and its `heartbeat_respond` call failed.
+- **Find the state folder from the TUI, not from a guess.** The TUI holds `<stateDir>/state/openclaw.sqlite`
+  open (`/proc/<pid>/fd`, `lsof -p`), which is right under `--profile`, `--dev` and
+  `OPENCLAW_STATE_DIR`; remember it at bind for when the TUI is gone. A Gateway on another host still
+  leaves the local file open, so the title's URL, not the file, says whether the transcript is on this machine.
+- **The TUI's store is not always the Gateway's.** A Gateway started with its own `OPENCLAW_STATE_DIR` (systemd)
+  writes elsewhere, and the TUI's store never gets the session: a pane working for 30 s on a key with no row is that.
+- **Type the first task; do not pass `--message`.** The TUI sends it once, after its first Gateway connection, and a
+  send that fails or is blocked leaves only a line on screen. Typed once the pane reads ready, the store confirms it.
+- **There is no approval to answer.** The TUI denies an exec approval at once ("Headless runs cannot
+  wait"), so no permission dialog ever appears on screen for Harness to walk.
 
 ---
 
@@ -236,6 +315,18 @@ Worth knowing even if you do not need it: some agents already record which termi
 session. Amp keys `lastThreadByTerminal` in its `session.json` by `tmux:<pane>@<server-pid>,<session>`,
 an exact pane→thread map. Harness does not use it (the repair path is asked about a directory, not a
 pane) but it is the kind of thing to look for before assuming a scan is the only option.
+
+An engine that writes down which session a terminal is on needs neither a hook nor a scan: Hermes
+v0.21.6+ with its default CLI is followed from `<HERMES_HOME>/terminal-sessions/<terminal id>` on macOS
+and Linux, and v0.21.6 is the minimum for following it without a hook. An older Hermes, one whose
+version cannot be read, and a home whose `config.yaml` says `display.interface: tui` (the TUI writes no
+record) keep the hook until 2026-12-07 or later (#4207); Windows keeps hooks. A run that writes no
+record in a home set to the CLI (`hermes --tui`, `HERMES_TUI=1`, `session.terminal_continue: false`) is
+bound once, and its session switches are not followed. A restart, resume or fork names a Hermes home
+only when the process itself set `HERMES_HOME`; a home worked out from its `HOME` is worked out again
+by the new process. A wrapper named `hermes` must `exec` what it starts: Harness reads the shallowest
+process that reads as Hermes, and a wrapper that stays the parent is read in place of the Hermes inside
+its sandbox.
 
 Either way, two more files:
 
@@ -407,8 +498,8 @@ Only needed for the capabilities your agent actually has. Skip what does not app
 
 | File | What to add |
 |---|---|
-| `lib/sessionInput.ts` | How text is submitted, and how long to wait before deciding the submit failed. Muse writes its `started` record as soon as it accepts a prompt, so 6 seconds is enough; a slower agent needs a longer window |
-| `lib/sessionRepair.ts` | Rebinding a pane to its session after a restart |
+| `lib/sessionInput.ts` | How text is submitted, and how long to wait before deciding the submit failed. Muse writes its `started` record as soon as it accepts a prompt, so 6 seconds is enough; a slower agent needs a longer window. Claude Code and Codex declare theirs in `<engine>/submissionPolicy.ts` and read their composer in `<engine>/submission.ts`, in their worker. Antigravity declares its own in `agy/contract.ts` and reads its composer in `agy/submission.ts`, in the core's process, as it has no worker |
+| `lib/sessionRepair.ts` | Rebinding a pane to its session after a restart. Claude Code and Codex declare their store in `<engine>/sessionStore.ts` instead, and `findLiveSession` applies it |
 | `lib/oneshot.ts` | Running a single prompt outside an interactive session |
 
 ## Stage E — the product surfaces

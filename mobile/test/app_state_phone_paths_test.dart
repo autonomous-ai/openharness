@@ -4,6 +4,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/settings/config_store.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
@@ -137,7 +138,7 @@ void main() {
           tab('t1', 'Work', ['a']),
         ]);
         addTearDown(rig.app.dispose);
-        rig.app.noteDeskTab('t1');
+        rig.app.selectDeskTab('t1');
         rig.app.openNextAgentInNewDeskTab();
         rig.conn('m').answers['agent_create'] = (p) => {
           'creationId': p['creationId'],
@@ -494,6 +495,129 @@ void main() {
   });
 
   group('the timers', () {
+    test('a profile read that fails is asked for again, less often each time, '
+        'and goes in the log once; a read that works ends it', () {
+      fakeAsync((async) {
+        final before = appLog;
+        final log = _Log();
+        appLog = log;
+        addTearDown(() => appLog = before);
+        final rig = viewerApp();
+        final failure = StateError('No profile');
+        rig.api.onProfile = () async => throw failure;
+
+        rig.app.bootstrap();
+        async.flushMicrotasks();
+        expect(rig.api.profileReads, 1);
+        expect(rig.app.status, AppStatus.authenticated);
+        expect(rig.app.currentUser, isNull);
+
+        async.elapse(const Duration(seconds: 4));
+        expect(rig.api.profileReads, 1);
+        async.elapse(const Duration(seconds: 1));
+        expect(rig.api.profileReads, 2, reason: 'after 5 seconds');
+        async.elapse(const Duration(seconds: 9));
+        expect(rig.api.profileReads, 2);
+        async.elapse(const Duration(seconds: 1));
+        expect(rig.api.profileReads, 3, reason: '10 seconds after that');
+        expect(rig.app.currentUser, isNull);
+        expect(log.errors, [failure], reason: 'once, not once per read');
+
+        rig.api.onProfile = null;
+        async.elapse(const Duration(seconds: 20));
+        expect(rig.api.profileReads, 4, reason: '20 seconds after that');
+        expect(rig.app.currentUser, isNotNull);
+
+        async.elapse(const Duration(minutes: 5));
+        expect(rig.api.profileReads, 4, reason: 'read: nothing asks again');
+
+        rig.app.dispose();
+      });
+    });
+
+    test('a profile read keeps failing: asked for once a minute at most', () {
+      fakeAsync((async) {
+        final rig = viewerApp();
+        rig.api.onProfile = () async => throw StateError('No profile');
+
+        rig.app.bootstrap();
+        async.flushMicrotasks();
+        // 5 + 10 + 20 + 40 seconds, then each minute.
+        async.elapse(const Duration(seconds: 75));
+        expect(rig.api.profileReads, 5);
+        async.elapse(const Duration(seconds: 59));
+        expect(rig.api.profileReads, 5);
+        async.elapse(const Duration(seconds: 1));
+        expect(rig.api.profileReads, 6);
+
+        rig.app.dispose();
+      });
+    });
+
+    test('an account that gives no profile is asked for again too', () {
+      fakeAsync((async) {
+        final rig = viewerApp();
+        rig.api.profile = null;
+
+        rig.app.bootstrap();
+        async.flushMicrotasks();
+        expect(rig.app.currentUser, isNull);
+        expect(rig.app.lastError, isNull);
+        async.elapse(const Duration(seconds: 5));
+        expect(rig.api.profileReads, 2);
+
+        rig.app.dispose();
+      });
+    });
+
+    test('signed out or disposed, nothing asks for the profile again', () {
+      fakeAsync((async) {
+        final rig = viewerApp();
+        rig.api.onProfile = () async => throw StateError('No profile');
+        rig.app.bootstrap();
+        async.flushMicrotasks();
+
+        rig.app.logout();
+        async.flushMicrotasks();
+        final reads = rig.api.profileReads;
+        async.elapse(const Duration(minutes: 5));
+        expect(rig.api.profileReads, reads);
+        rig.app.dispose();
+
+        final other = viewerApp();
+        other.api.onProfile = () async => throw StateError('No profile');
+        other.app.bootstrap();
+        async.flushMicrotasks();
+        other.app.dispose();
+        async.elapse(const Duration(minutes: 5));
+        expect(other.api.profileReads, 1);
+      });
+    });
+
+    test('back in front with no account yet, it is read at once', () {
+      fakeAsync((async) {
+        final rig = viewerApp();
+        rig.api.onProfile = () async => throw StateError('No profile');
+        rig.app.bootstrap();
+        async.flushMicrotasks();
+        rig.app.handleAppPaused();
+        expect(rig.api.profileReads, 1);
+
+        rig.api.onProfile = null;
+        rig.app.handleAppResumed();
+        async.flushMicrotasks();
+        expect(rig.api.profileReads, 2);
+        expect(rig.app.currentUser, isNotNull);
+
+        rig.app.handleAppPaused();
+        rig.app.handleAppResumed();
+        async.flushMicrotasks();
+        expect(rig.api.profileReads, 2, reason: 'known: not read again');
+
+        rig.app.dispose();
+      });
+    });
+
     test(
       'an offline machine something waits on is asked about every few seconds',
       () {
@@ -507,7 +631,12 @@ void main() {
               capabilities();
           rig.app.bootstrap();
           async.flushMicrotasks();
-          rig.app.handleAppPaused();
+          // Only the offline poll reads the list here: the read while no machine is connected is
+          // put off. (Not by pausing the app: in a pocket the offline poll stops too.)
+          rig.app
+            ..deafMachineListInterval = const Duration(days: 1)
+            ..asleepMachineListInterval = const Duration(days: 1)
+            ..asleepMachinesListInterval = const Duration(days: 1);
           rig.app.stateOf('m')!.pendingOfflineAgentId = 'a';
           rig.api.onMachines = () async => [
             remoteMachine('m', status: 'offline'),
@@ -562,16 +691,48 @@ void main() {
       },
     );
 
-    test('a connected machine\'s list is re-read every minute, and not once it goes', () {
+    test('the agent list is read every 5 minutes, not every 2', () {
+      fakeAsync((async) {
+        final epoch = DateTime.utc(2026, 12, 14, 12);
+        final rig = viewerApp();
+        rig.app.syncClock = () => async.getClock(epoch).now();
+        rig.api.onMachines = () async => [remoteMachine('m')];
+        rig.app.bootstrap();
+        async.flushMicrotasks();
+        rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+        async.flushMicrotasks();
+        final lists = rig.conn('m').payloadsOf('agents_list').length;
+        int since() => rig.conn('m').payloadsOf('agents_list').length - lists;
+
+        expect(AppNotifier.agentSyncInterval, const Duration(minutes: 5));
+        async.elapse(const Duration(minutes: 2));
+        expect(since(), 0);
+        async.elapse(const Duration(minutes: 2, seconds: 59));
+        expect(since(), 0);
+        async.elapse(const Duration(seconds: 1));
+        expect(since(), 1);
+        async.elapse(const Duration(minutes: 5));
+        expect(since(), 2);
+
+        rig.app.dispose();
+      });
+    });
+
+    test('a connected machine\'s list is re-read on every agent sync, and not once it goes', () {
       fakeAsync((async) {
         final rig = viewerApp();
         rig.api.onMachines = () async => [remoteMachine('m')];
         rig.app.bootstrap();
         async.flushMicrotasks();
-        rig.app.handleAppPaused();
         rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
         async.flushMicrotasks();
         final lists = rig.conn('m').payloadsOf('agents_list').length;
+        // A tick waits until the list is an interval old on the real clock
+        // (`DateTime.now()`), which fakeAsync does not move: age the list by
+        // the interval the fake clock is about to pass.
+        rig.app.stateOf('m')!.agentsListedAt = DateTime.now().subtract(
+          AppNotifier.agentSyncInterval,
+        );
 
         async.elapse(AppNotifier.agentSyncInterval);
         expect(rig.conn('m').payloadsOf('agents_list'), hasLength(lists + 1));
@@ -613,4 +774,19 @@ class _Unreadable implements LocalKeyValueStore {
 
   @override
   Future<void> delete(String key) async => throw StateError('locked');
+}
+
+class _Log implements AppLog {
+  final errors = <Object?>[];
+
+  @override
+  void record(
+    AppLogLevel level,
+    String category,
+    String message, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) {
+    if (category == 'auth') errors.add(error);
+  }
 }

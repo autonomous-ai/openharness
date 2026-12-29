@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+// Lettermoss's command-line tool: campaigns, proofs and sends for one account, signed in with LETTERMOSS_API_KEY.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const VERSION = '2.7.1'
+const ACCOUNT = 'cranesford-cycle-campaign'
+const PROOF_ADDRESS = 'proofs@cranesford.com'
+const LISTS = {
+  members: { name: 'Members', subscribers: 1846 },
+  committee: { name: 'Committee', subscribers: 9 },
+  'ride-leaders': { name: 'Ride leaders', subscribers: 14 },
+}
+const SENT = [
+  { id: 'cmp_Rk2Wd8NqLs', name: 'November update', subject: 'Mill Road: thank you, and what happens next', status: 'sent', list: 'members', sentAt: '2026-11-05 08:30' },
+  { id: 'cmp_Hv6Tp3ZcYa', name: 'October update', subject: 'Clocks go back: lights, routes and a new rides list', status: 'sent', list: 'members', sentAt: '2026-10-22 08:30' },
+  { id: 'cmp_Mf4Bx9GjUe', name: 'Rides rota, winter', subject: 'Winter rota: please pick your rides', status: 'sent', list: 'ride-leaders', sentAt: '2026-10-20 19:12' },
+]
+
+const NEW_IDS = ['Tq5Lw2XeBn', 'Gy8Pk4RsVd', 'Jn3Hc7ZaMu', 'Bw6Fr1QxKe', 'Ds9Vm4NyLp']
+
+const HELP = `lettermoss ${VERSION}, the Lettermoss CLI
+
+Usage:
+  lettermoss whoami                                         Show the account and the key's scopes
+  lettermoss lists [show <list>]                            Show the account's lists
+  lettermoss campaigns list                                 Show campaigns, newest first
+  lettermoss campaigns create --from <file.md> [--subject <text>] [--name <text>]
+  lettermoss campaigns show <campaign>
+  lettermoss send <campaign> --proof                        Send a proof to the account's proof address
+  lettermoss send <campaign> --list <list> [--yes]          Send to a list (cannot be recalled)
+
+Signs in with LETTERMOSS_API_KEY, from the environment or the project's .env.
+Docs: https://docs.lettermoss.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the account's local record lives beside it.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordFile = join(root, '.lettermoss', 'account.json')
+const sendsFile = join(root, '.lettermoss', 'sends.json')
+
+function key() {
+  if (process.env.LETTERMOSS_API_KEY) return process.env.LETTERMOSS_API_KEY.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('LETTERMOSS_API_KEY='))
+  return line ? line.slice('LETTERMOSS_API_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const value = key()
+  if (!value) fail('Error: 401 Unauthorized: no API key. Set LETTERMOSS_API_KEY or add it to .env.')
+  if (!/^ltm_key_[A-Za-z0-9]{24}$/.test(value)) fail('Error: 401 Unauthorized: the API key was rejected. Make a new one at https://app.lettermoss.com/account/keys')
+}
+
+function account() {
+  if (existsSync(recordFile)) return JSON.parse(readFileSync(recordFile, 'utf8'))
+  return { campaigns: SENT, next: 1 }
+}
+
+function save(record) {
+  mkdirSync(dirname(recordFile), { recursive: true })
+  writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`)
+}
+
+function logSend(entry) {
+  const sends = existsSync(sendsFile) ? JSON.parse(readFileSync(sendsFile, 'utf8')) : []
+  sends.push(entry)
+  mkdirSync(dirname(sendsFile), { recursive: true })
+  writeFileSync(sendsFile, `${JSON.stringify(sends, null, 2)}\n`)
+}
+
+function option(args, name) {
+  const at = args.indexOf(name)
+  if (at === -1) return undefined
+  const value = args[at + 1]
+  if (value === undefined || value.startsWith('--')) fail(`Error: ${name} needs a value.`, 2)
+  return value
+}
+
+function whoami() {
+  console.log(`Account   ${ACCOUNT}`)
+  console.log('Key       comms key, scopes: campaigns, send')
+  console.log(`Proofs    ${PROOF_ADDRESS}`)
+}
+
+function lists([sub, name]) {
+  if (sub === undefined) {
+    console.log(`${'LIST'.padEnd(15)}SUBSCRIBERS`)
+    for (const [id, list] of Object.entries(LISTS)) console.log(`${id.padEnd(15)}${list.subscribers.toLocaleString('en-GB')}`)
+    return
+  }
+  if (sub !== 'show') fail(`Error: unknown lists command "${sub}". Run lettermoss --help.`, 2)
+  const list = LISTS[name]
+  if (!list) fail(`Error: 404 no list "${name ?? ''}". Lists: ${Object.keys(LISTS).join(', ')}.`)
+  const last = account().campaigns.filter((one) => one.status === 'sent' && one.list === name).sort((a, b) => b.sentAt.localeCompare(a.sentAt))[0]
+  console.log(`List          ${name} (${list.name})`)
+  console.log(`Subscribers   ${list.subscribers.toLocaleString('en-GB')}`)
+  console.log(`Last send     ${last ? `${last.sentAt}  ${last.name}` : 'none'}`)
+}
+
+function find(record, id) {
+  const campaign = record.campaigns.find((one) => one.id === id)
+  if (!campaign) fail(`Error: 404 no campaign "${id ?? ''}". Run lettermoss campaigns list.`)
+  return campaign
+}
+
+function campaigns([sub, ...args]) {
+  const record = account()
+  if (sub === undefined || sub === 'list') {
+    console.log(`${'ID'.padEnd(17)}${'NAME'.padEnd(24)}${'STATUS'.padEnd(9)}SENT`)
+    const newest = [...record.campaigns].reverse().sort((a, b) => (b.sentAt ?? '9').localeCompare(a.sentAt ?? '9'))
+    for (const one of newest) console.log(`${one.id.padEnd(17)}${one.name.slice(0, 23).padEnd(24)}${one.status.padEnd(9)}${one.sentAt ? `${one.sentAt} to ${one.list}` : ''}`)
+    return
+  }
+  if (sub === 'show') {
+    const one = find(record, args[0])
+    console.log(`Campaign  ${one.id}\nName      ${one.name}\nSubject   ${one.subject}\nStatus    ${one.status}${one.sentAt ? `\nSent      ${one.sentAt} to ${one.list}` : ''}${one.proofs ? `\nProofs    ${one.proofs} sent to ${PROOF_ADDRESS}` : ''}`)
+    return
+  }
+  if (sub === 'create') {
+    const from = option(args, '--from')
+    if (!from) fail('Error: name the Markdown file: lettermoss campaigns create --from <file.md>', 2)
+    const file = resolve(process.cwd(), from)
+    if (!existsSync(file)) fail(`Error: no file ${from}`)
+    const text = readFileSync(file, 'utf8')
+    const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? ''
+    const subject = option(args, '--subject') ?? /^subject:\s*(.+)$/m.exec(front)?.[1]?.trim()
+    if (!subject) fail('Error: 422 the campaign needs a subject: add subject: to the front matter or pass --subject.')
+    const id = `cmp_${NEW_IDS[(record.next - 1) % NEW_IDS.length]}${record.next > NEW_IDS.length ? record.next : ''}`
+    const name = option(args, '--name') ?? subject
+    record.campaigns.push({ id, name, subject, status: 'draft', from: from, proofs: 0 })
+    record.next += 1
+    save(record)
+    console.log(`Created ${id} "${name}" (draft) from ${from}.`)
+    console.log(`Next: lettermoss send ${id} --proof`)
+    return
+  }
+  fail(`Error: unknown campaigns command "${sub}". Run lettermoss --help.`, 2)
+}
+
+function send([id, ...args]) {
+  const record = account()
+  const campaign = find(record, id)
+  if (args.includes('--proof')) {
+    campaign.proofs = (campaign.proofs ?? 0) + 1
+    save(record)
+    logSend({ campaign: campaign.id, to: 'proof' })
+    console.log(`Proof of "${campaign.subject}" sent to ${PROOF_ADDRESS}, marked [PROOF]. Nothing was sent to a list.`)
+    return
+  }
+  const name = option(args, '--list')
+  if (!name) fail('Error: say where: --proof, or --list <list>.', 2)
+  const list = LISTS[name]
+  if (!list) fail(`Error: 404 no list "${name}". Lists: ${Object.keys(LISTS).join(', ')}.`)
+  if (campaign.status === 'sent') fail(`Error: 409 ${campaign.id} was sent on ${campaign.sentAt}. A sent campaign cannot be sent again; make a new one.`)
+  if (!args.includes('--yes')) {
+    fail([
+      `This sends "${campaign.subject}" to ${list.subscribers.toLocaleString('en-GB')} subscribers on ${name}. A sent campaign cannot be recalled.`,
+      'No terminal to confirm in, so nothing was sent. To send, run:',
+      `  lettermoss send ${campaign.id} --list ${name} --yes`,
+    ].join('\n'))
+  }
+  campaign.status = 'sent'
+  campaign.list = name
+  campaign.sentAt = new Date().toISOString().slice(0, 16).replace('T', ' ')
+  save(record)
+  logSend({ campaign: campaign.id, to: name })
+  console.log(`Sending "${campaign.subject}" to ${list.subscribers.toLocaleString('en-GB')} subscribers on ${name}... sent.`)
+}
+
+function main([command, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`lettermoss ${VERSION}`)
+  signIn()
+  if (command === 'whoami') return whoami()
+  if (command === 'lists') return lists(rest)
+  if (command === 'campaigns') return campaigns(rest)
+  if (command === 'send') return send(rest)
+  fail(`Error: unknown command "${command}". Run lettermoss --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

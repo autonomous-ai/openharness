@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../screens/login_screen.dart';
 import '../../shared/widgets/section_scaffold.dart';
 import '../../shared/widgets/setting_row.dart';
 import '../../state/app_state.dart';
+import '../../widgets/account_profile_sheet.dart';
 
 class AccountSection extends StatelessWidget {
   const AccountSection({super.key, required this.notifier});
@@ -54,19 +56,28 @@ class AccountSection extends StatelessWidget {
           ),
         );
       }
-      return SectionScaffold(
-        title: 'Account',
-        subtitle: local
-            ? 'Connected to a local development session.'
-            : 'Your Harness sign-in on this computer.',
-        child: SingleChildScrollView(
-          child: SettingRow(
-            title:
-                profile?.displayName ?? (local ? 'Local session' : 'Signed in'),
-            detail:
-                profile?.email ??
-                (local ? 'Loopback backend' : 'Profile unavailable'),
-            control: OutlinedButton(
+      final account = SettingRow(
+        // An account with no name is called by its email, and the email is
+        // the line under it: signing up by email showed the address twice.
+        title: profile != null && profile.displayName != profile.email
+            ? profile.displayName
+            : (local && profile == null ? 'Local session' : 'Signed in'),
+        detail:
+            profile?.email ??
+            (local ? 'Loopback backend' : 'Profile unavailable'),
+        control: Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            // Profile (task #2654): the same sheet the avatar menu opens.
+            if (!local && profile != null)
+              TextButton(
+                key: const Key('settings-account-edit'),
+                onPressed: () => showAccountProfileSheet(context, notifier),
+                child: const Text('Edit'),
+              ),
+            OutlinedButton(
               key: const Key('settings-sign-out-button'),
               onPressed: () {
                 Navigator.of(context).pop();
@@ -74,8 +85,18 @@ class AccountSection extends StatelessWidget {
               },
               child: Text(local ? 'Disconnect local session' : 'Sign out'),
             ),
-          ),
+          ],
         ),
+      );
+      return SectionScaffold(
+        title: 'Account',
+        subtitle: local
+            ? 'Connected to a local development session.'
+            // A browser is not "this computer" (docs/naming-system.md).
+            : kIsWeb
+            ? 'Your Harness sign-in in this browser.'
+            : 'Your Harness sign-in on this computer.',
+        child: SingleChildScrollView(child: account),
       );
     },
   );

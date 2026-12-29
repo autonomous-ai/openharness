@@ -6,7 +6,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/clipboard/clipboard_unread.dart';
 import 'package:harness/clipboard/copied_files.dart';
+import 'package:harness/clipboard/native_clipboard.dart';
+import 'package:harness/clipboard/pasted_files.dart';
 import 'package:harness/clipboard/pasted_text.dart';
 import 'package:harness/state/harness_attachments.dart';
 import 'package:harness/widgets/new_harness_attachments.dart';
@@ -22,12 +25,24 @@ void main() {
   /// What the system clipboard holds as text; null is none.
   String? clipboardText;
 
+  /// Whether the app that owns the clipboard is late with its text.
+  var clipboardLate = false;
+  var textReads = 0;
+
   setUp(() {
     clipboardText = null;
+    clipboardLate = false;
+    textReads = 0;
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') {
+        textReads++;
+        if (clipboardLate) {
+          throw PlatformException(code: NativeClipboard.timedOut);
+        }
+      }
       return switch (call.method) {
         'Clipboard.getData' =>
           clipboardText == null ? null : {'text': clipboardText},
@@ -43,10 +58,17 @@ void main() {
   Future<({HarnessAttachments files, TextEditingController task})> mount(
     WidgetTester tester, {
     Uint8List? image,
-    CopiedFiles copied = (files: const [], tooLarge: const []),
+    CopiedFiles copied = (
+      files: const [],
+      tooLarge: const [],
+      onDisk: const [],
+    ),
+    Future<CopiedFiles> Function()? readFiles,
+    Future<Uint8List?> Function()? readImage,
     bool enabled = true,
+    int limitBytes = HarnessAttachments.maxBytes,
   }) async {
-    final files = HarnessAttachments();
+    final files = HarnessAttachments(limitBytes: limitBytes);
     final task = TextEditingController();
     final focus = FocusNode();
     addTearDown(files.dispose);
@@ -54,13 +76,14 @@ void main() {
     addTearDown(focus.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        scaffoldMessengerKey: appMessengerKey,
         home: Scaffold(
           body: NewHarnessPasteTarget(
             attachments: files,
             enabled: enabled,
             focusNode: focus,
-            readFiles: () async => copied,
-            readImage: () async => image,
+            readFiles: readFiles ?? () async => copied,
+            readImage: readImage ?? () async => image,
             child: TextField(controller: task, focusNode: focus),
           ),
         ),
@@ -95,6 +118,29 @@ void main() {
     expect(names(box.files), [kPastedImageName, 'pasted-image-2.png']);
     debugDefaultTargetPlatformOverride = null;
   });
+
+  for (final code in ['CLIPBOARD_TIMED_OUT', 'CLIPBOARD_READ_FAILED']) {
+    testWidgets('a picture that could not be read is said: $code', (
+      tester,
+    ) async {
+      const runner = MethodChannel('harness/clipboard_image');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        runner,
+        (_) async => throw PlatformException(code: code),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(runner, null));
+      final box = await mount(tester, readImage: NativeClipboard.readImagePng);
+      await paste(tester);
+      expect(box.files.isEmpty, isTrue);
+      expect(box.task.text, isEmpty);
+      expect(
+        find.text('Could not read the clipboard. Try Paste again.'),
+        findsOneWidget,
+      );
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
 
   testWidgets('text pastes into the task, a picture beside it or not', (
     tester,
@@ -142,6 +188,7 @@ void main() {
           (name: 'shot.png', bytes: _png),
         ],
         tooLarge: const [],
+        onDisk: const [],
       ),
     );
     await paste(tester);
@@ -169,11 +216,62 @@ void main() {
           (name: 'notes.txt', bytes: Uint8List.fromList([1])),
         ],
         tooLarge: const ['movie.mov'],
+        onDisk: const [],
       ),
     );
     await paste(tester);
     expect(names(box.files), ['notes.txt']);
     expect(find.textContaining('movie.mov is over'), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('a copied file too heavy to read is attached from disk where '
+      'the box takes it, and refused by its size where not', (tester) async {
+    const size = 30 * 1024 * 1024;
+    const copied = (
+      files: <PastedFile>[],
+      tooLarge: <String>[],
+      onDisk: [(name: 'cad.step', path: '/nowhere/cad.step', size: size)],
+    );
+    final chat = await mount(
+      tester,
+      copied: copied,
+      limitBytes: 256 * 1024 * 1024,
+    );
+    await paste(tester);
+    expect(names(chat.files), ['cad.step']);
+    expect(chat.files.files.single.onDisk, isTrue);
+    expect(chat.files.files.single.size, size);
+
+    final harness = await mount(tester, copied: copied);
+    await paste(tester);
+    expect(harness.files.isEmpty, isTrue);
+    expect(find.text('cad.step is over 20 MB.'), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('a clipboard not read in time says so once, after one wait', (
+    tester,
+  ) async {
+    const words = 'Could not read the clipboard. Try Paste again.';
+    clipboardLate = true;
+    final box = await mount(tester, image: _png);
+    await paste(tester);
+    expect(find.text(words), findsOneWidget);
+    expect(textReads, 1);
+    expect(box.files.isEmpty, isTrue);
+    expect(box.task.text, isEmpty);
+
+    // Copied files that are late end the paste too.
+    textReads = 0;
+    await mount(
+      tester,
+      readFiles: () async =>
+          throw PlatformException(code: NativeClipboard.timedOut),
+    );
+    await paste(tester);
+    expect(find.text(words), findsOneWidget);
+    expect(textReads, 0);
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -224,6 +322,32 @@ void main() {
       findsNothing,
     );
     expect(tester.takeException(), isNull);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('a picture over 10 MB shows its kind\'s mark, not a preview', (
+    tester,
+  ) async {
+    // A PNG's header on 10 MB and a byte: decoding it would read it all.
+    final big = Uint8List(10 * 1024 * 1024 + 1)..setAll(0, _png);
+    final files = HarnessAttachments(limitBytes: 256 * 1024 * 1024)
+      ..add([HarnessAttachment('big.png', big)]);
+    addTearDown(files.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NewHarnessAttachmentChips(attachments: files, enabled: true),
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('new-harness-attachment-preview:big.png')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('new-harness-attachment-icon:big.png')),
+      findsOneWidget,
+    );
     debugDefaultTargetPlatformOverride = null;
   });
 

@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fsyncSync, openSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fsyncSync, openSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { AgentCreationReceipts, creationFingerprint, type AgentCreationOutcome } from '../agentCreationReceipt.js'
-import { readPrivateStateFile, secureStateDirectory } from '../secureState.js'
+import { readPrivateStateFile, secureStateDirectory, syncStateDirectory } from '../secureState.js'
+import { removeQuietly } from '../removePath.js'
 import { DeviceOperationSchema, DeviceStoreError, DeviceStoreRequestSchema, type DeviceOperation, type PrepareRequest } from './storeContract.js'
 
 export interface StoreAgent {
@@ -106,9 +107,8 @@ export class AutonomousDeviceStore {
       opened = true
       try { writeFileSync(fd, JSON.stringify(row)); fsyncSync(fd) } finally { closeSync(fd) }
       if (!exclusive) renameSync(target, file)
-      const dir = openSync(this.deps.directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-      try { fsyncSync(dir) } finally { closeSync(dir) }
-    } finally { if (!exclusive && opened) rmSync(target, { force: true }) }
+      syncStateDirectory(this.deps.directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+    } finally { if (!exclusive && opened) removeQuietly(target) }
   }
   private read(id: string): Journal | null {
     if (this.live.has(id)) return this.live.get(id)!
@@ -255,9 +255,9 @@ export class AutonomousDeviceStore {
       return this.deps.create(req.packageId, cwd)
     })
     if (result.state === 'created') {
-      this.change(row, { phase: 'launch', agentId: result.agentId, guidance: 'Waiting for the engine process. Harness Desktop will reveal this agent for any login or trust prompts.' })
+      this.change(row, { phase: 'launch', agentId: result.agentId, guidance: 'Waiting for the engine process. Tim will reveal this agent for any login or trust prompts.' })
     } else if (result.state === 'failed') {
-      this.action(row, result.error, result.detail ?? result.error, 'Open Harness on this machine to resolve the engine/workspace error.'); return
+      this.action(row, result.error, result.detail ?? result.error, 'Open Tim on this machine to resolve the engine/workspace error.'); return
     } else {
       this.action(row, 'CREATION_UNCONFIRMED', 'Agent creation may have executed; it will not be repeated', 'Inspect existing agents on this machine before starting anything else.'); return
     }
@@ -270,14 +270,14 @@ export class AutonomousDeviceStore {
       && !['ENGINE_ACTION_REQUIRED', 'AGENT_UNAVAILABLE'].includes(row.operation.error?.code ?? ''))) return
     const agent = this.deps.agents().find(a => a.agentId === row.operation.agentId)
     if (agent?.packageId !== row.operation.packageId || agent?.workspace !== row.operation.workspace) {
-      this.action(row, 'AGENT_UNAVAILABLE', 'The prepared agent is missing or its package/workspace changed', 'Inspect this agent in Harness; preparation never changes an existing session.'); return
+      this.action(row, 'AGENT_UNAVAILABLE', 'The prepared agent is missing or its package/workspace changed', 'Inspect this agent in Tim; preparation never changes an existing session.'); return
     }
     if (agent.runtime === 'ready') {
       if (row.operation.state !== 'ready') this.change(row, { state: 'ready', phase: 'complete', error: null, guidance: null })
     } else if (agent.runtime === 'starting' && row.operation.state === 'ready') {
       this.change(row, { state: 'running', phase: 'launch', guidance: 'The engine is starting again; wait for its launch readiness before sending a task.' })
     } else if (agent.runtime === 'unavailable' || this.now() - row.operation.updatedAt > 10 * 60_000) {
-      this.action(row, 'ENGINE_ACTION_REQUIRED', agent.error ?? 'Engine launch is not ready; login, trust or installation may require interaction.', 'Open the returned agent in Harness and complete its engine prompts. Do not create another agent automatically.')
+      this.action(row, 'ENGINE_ACTION_REQUIRED', agent.error ?? 'Engine launch is not ready; login, trust or installation may require interaction.', 'Open the returned agent in Tim and complete its engine prompts. Do not create another agent automatically.')
     }
   }
   get(deviceId: string, operationId: string): DeviceOperation {

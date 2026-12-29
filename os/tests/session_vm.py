@@ -2,6 +2,7 @@
 """Observe locking, suspend or compositor recovery on a disposable installed machine."""
 import argparse
 import base64
+import gzip
 import hashlib
 import json
 import os
@@ -48,11 +49,11 @@ def screen_text(vm, name):
 
 
 def wait_lock(vm, locked, timeout=15):
-    # -f returns only after the compositor acknowledges the lock, then its child
-    # calls setsid(). A matching process alone includes the pre-lock parent/PAM
-    # helper and can race the screen and keyboard grab.
-    command = ("ps -u 1000 -o pid=,sid=,comm= | awk '$1 == $2 && $3 == \"swaylock\" {ready=1} END {exit !ready}'"
-               if locked else '! pgrep -u 1000 -x swaylock >/dev/null')
+    # The lock's marker is written only once the compositor acknowledges the lock
+    # (gtklock's lock command, usr/lib/harness-os/lock). A matching process alone
+    # includes the pre-lock parent and can race the screen and keyboard grab.
+    command = ('pgrep -u 1000 -x gtklock >/dev/null && test -e /run/user/1000/harness-os-locked'
+               if locked else '! pgrep -u 1000 -x gtklock >/dev/null')
     vm.command('for n in $(seq 1 ' + str(timeout * 4) + '); do if ' + command + '; then exit 0; fi; sleep 0.25; done; exit 1', timeout=timeout + 5)
 
 
@@ -64,7 +65,7 @@ def live_lock(vm, user):
         print('Checking live ' + name, flush=True)
         trigger()
         time.sleep(1)
-        _, status = vm.command('pgrep -u 1000 -x swaylock', check=False)
+        _, status = vm.command('pgrep -u 1000 -x gtklock', check=False)
         if status == 0:
             vm.screenshot('live-' + name + '-locked')
             vm.keys('ret')
@@ -256,14 +257,8 @@ print(json.dumps(snapshot))
     print('Restoring graphics without restarting the computer or agent', flush=True)
     vm.command('sudo systemctl restart getty@tty1.service')
     if not config['encrypt']:
+        # tty1 knows its one account and asks only its password (installer.py, password.conf).
         deadline = time.monotonic() + 20
-        while 'login:' not in screen_text(vm, 'recovery-console-login'):
-            if time.monotonic() >= deadline:
-                raise AssertionError('The unencrypted installed console did not offer login')
-            time.sleep(.25)
-        vm.type_probe(config['username'])
-        vm.keys('ret')
-        deadline = time.monotonic() + 10
         while 'password:' not in screen_text(vm, 'recovery-console-password'):
             if time.monotonic() >= deadline:
                 raise AssertionError('The restored console did not request its account password')
@@ -295,6 +290,8 @@ def main():
                         help='Explicitly test this candidate launcher over the verified base ISO; records its hash and reboots before checking')
     parser.add_argument('--theme-directory', type=Path,
                         help='Explicitly test the candidate Plymouth theme after regenerating the installed initramfs')
+    parser.add_argument('--compositor-file', type=Path,
+                        help='Private labwc proof only: stage a manifest-verified compositor and reboot before testing')
     args = parser.parse_args()
     if not os.access('/dev/kvm', os.R_OK | os.W_OK):
         parser.error('Use native x86 KVM for session acceptance.')
@@ -333,7 +330,7 @@ def main():
                 result['live_lock_error'] = str(error)
                 vm.screenshot('live-lock-failure')
                 # Recover this disposable fixture so installed locking can still be diagnosed.
-                vm.command('pkill -u 1000 -x swaylock || true')
+                vm.command('pkill -u 1000 -x gtklock || true')
         put(vm, '/tmp/install-config.json', json.dumps(config))
         vm.command('nmcli networking off')
         print('Installing offline into the disposable test disk', flush=True)
@@ -348,6 +345,20 @@ def main():
         tty_probe = "sudo -n stty -a -F /dev/tty1; ps -u 1000 -o pid,ppid,sid,tpgid,tty,comm --width 200"
         output, _ = vm.command(tty_probe)
         (folder / 'base-console-state.txt').write_text(output)
+        if args.compositor_file:
+            candidate = args.compositor_file.read_bytes()
+            manifest = json.loads(args.compositor_file.with_name('manifest.json').read_text())
+            checksum = hashlib.sha256(candidate).hexdigest()
+            assert manifest['binary']['sha256'] == checksum
+            assert manifest['binary']['bytes'] == len(candidate)
+            assert candidate[:6] == b'\x7fELF\x02\x01' and int.from_bytes(candidate[18:20], 'little') == 62
+            assert manifest['source_commit'] == result['test_source_commit']
+            result['candidate_compositor'] = manifest
+            packed = base64.b64encode(gzip.compress(candidate, mtime=0)).decode()
+            put(vm, '/tmp/lock-compositor.gz.b64', packed)
+            vm.command('base64 -d /tmp/lock-compositor.gz.b64 | gzip -d > /tmp/lock-compositor && '
+                       'test "$(sha256sum /tmp/lock-compositor | cut -d " " -f 1)" = ' + shlex.quote(checksum) + ' && '
+                       'sudo install -o root -g root -m 755 /tmp/lock-compositor /usr/bin/labwc && sync')
         if args.session_file:
             candidate = args.session_file.read_bytes()
             result['candidate_session'] = {'path': str(args.session_file), 'sha256': hashlib.sha256(candidate).hexdigest(),
@@ -366,7 +377,7 @@ def main():
                 vm.command('sudo install -o root -g root -m 644 /tmp/' + name + ' /usr/share/plymouth/themes/harness/' + name)
             output, _ = vm.command('sudo mkinitcpio -P && sudo lsinitcpio -l /boot/initramfs-linux-lts.img | grep -E "Plymouth.*ttf|harness\\.(script|plymouth)"', timeout=180)
             (folder / 'candidate-initramfs.txt').write_text(output)
-        if args.session_file or (args.theme_directory and config['encrypt']):
+        if args.session_file or args.compositor_file or (args.theme_directory and config['encrypt']):
             # VM.stop is a power cut, not an orderly guest shutdown. Flush the
             # rebuilt initramfs before testing that exact candidate at boot.
             vm.command('sync')
@@ -380,6 +391,8 @@ def main():
             installed_recovery(vm, config, result)
         else:
             installed_session(vm, config, result)
+            from session_update_vm import screenshots
+            screenshots(vm, result)
         assert 'live_lock_error' not in result, 'The unconfigured live session could not be unlocked'
         result['status'] = 'passed'
     except BaseException as error:

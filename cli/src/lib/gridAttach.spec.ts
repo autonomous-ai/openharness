@@ -1,7 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
-import { reconcileGridAttach, createGridAccess, setUpWithin, type GridAttachDeps, type GridAttachResult } from './gridAttach.js'
-import type { GridHandoffResult } from './gridHandoff.js'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { reconcileGridAttach, createGridAccess, type GridAttachDeps, type GridAttachResult } from './gridAttach.js'
+import { handOffToGrid, type GridHandoffResult } from './gridHandoff.js'
 import type { EnsureResult } from './gridEnsure.js'
+import { hashOf } from './log.js'
 
 const NAME = 'someone-7f3a91c4'
 const EMAIL = 'someone@autonomous.ai'
@@ -101,6 +105,22 @@ describe('reconcileGridAttach — bringing grid into line for a grid feature', (
     expect(d.ensure).toHaveBeenCalledWith(NAME)
   })
 
+  it('logs the account\'s grid by a fixed word, never its name or a hash of it: the name starts as the email does', async () => {
+    const sentinel = 'sentinel-7f3a91c4'
+    const lines: string[] = []
+    const log = (line: string) => { lines.push(line) }
+    await reconcileGridAttach(deps({ mintName: async () => sentinel, gridNames: async () => [sentinel], log }))
+    await reconcileGridAttach(deps({ mintName: async () => sentinel, gridNames: async () => [], log }), { ownGrid: false })
+    await reconcileGridAttach(deps({ mintName: async () => sentinel, gridNames: async () => [], log }))
+    expect(lines.join('\n')).not.toContain('sentinel')
+    expect(lines.join('\n')).not.toContain(hashOf(sentinel))
+    expect(lines).toEqual([
+      "already signed in with the account's grid — nothing to do",
+      "signed grid in as this account (the account's grid not needed yet)",
+      "signed grid in and ensured the account's grid: existed",
+    ])
+  })
+
   it('does nothing and reports no-cli when there is no grid binary', async () => {
     const d = deps({ gridAvailable: () => false, mintName: vi.fn() as never })
     const r = await reconcileGridAttach(d)
@@ -194,8 +214,41 @@ describe('reconcileGridAttach — bringing grid into line for a grid feature', (
 })
 
 /**
+ * The hand-off as the models picker's Set up runs it (`services/models.ts`): the real
+ * `handOffToGrid` in json mode against a `grid` that refuses. `detail` is all the picker shows, so a
+ * refusal that names its own way forward must arrive there in `grid`'s words.
+ */
+describe('reconcileGridAttach — a hand-off grid refuses', () => {
+  const savedBin = process.env.HARNESS_GRID_BIN
+  const dirs: string[] = []
+  afterEach(() => {
+    if (savedBin === undefined) delete process.env.HARNESS_GRID_BIN
+    else process.env.HARNESS_GRID_BIN = savedBin
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('carries grid\'s own sentence as the detail', async () => {
+    const sentence = 'POST https://cp.example.test/v1/grid/auth/harness failed (401): {"detail":"This Harness '
+      + 'sign-in has lapsed. Run `harness login` again."}'
+    const dir = mkdtempSync(join(tmpdir(), 'grid-attach-'))
+    dirs.push(dir)
+    writeFileSync(join(dir, 'stderr.txt'), `${JSON.stringify({ error: { code: null, message: sentence, status: 401 } })}\n${sentence}\n`)
+    const bin = join(dir, 'grid')
+    writeFileSync(bin, ['#!/bin/sh', '/bin/cat > /dev/null', `/bin/cat "${join(dir, 'stderr.txt')}" >&2`, 'exit 1', ''].join('\n'), { mode: 0o755 })
+    process.env.HARNESS_GRID_BIN = bin
+
+    const r = await reconcileGridAttach(deps({
+      signedInEmail: () => null,
+      handoff: vi.fn((token: string) => handOffToGrid(token, { json: true })),
+    }))
+
+    expect(r).toMatchObject({ status: 'handoff-failed', name: NAME, detail: sentence })
+  })
+})
+
+/**
  * The coordination half: when a reconcile runs — on demand, one at a time, never twice for what is
- * already done, and never as a remembered failure.
+ * already done, and a failure not asked again for a while.
  */
 describe('createGridAccess — grid set up when a feature asks', () => {
   const result = (status: GridAttachResult['status'], ownGrid?: GridAttachResult['ownGrid']): GridAttachResult =>
@@ -237,11 +290,47 @@ describe('createGridAccess — grid set up when a feature asks', () => {
     expect(attempt).toHaveBeenCalledTimes(1)
   })
 
-  it('does not remember a failure: the next ask is a person acting again, so it tries again', async () => {
-    const { attempt, grid } = access([result('handoff-failed'), result('signed-in')])
-    expect((await grid.ensure()).status).toBe('handoff-failed')
+  it('holds a failure for a minute, then tries again', async () => {
+    let now = 0
+    const attempt = vi.fn(async () => (attempt.mock.calls.length === 1 ? result('no-cli') : result('signed-in')))
+    const grid = createGridAccess({ attempt, signedIn: () => true, log: () => {}, now: () => now })
+    expect((await grid.ensure()).status).toBe('no-cli')
+    now = 59_000
+    expect((await grid.ensure()).status).toBe('no-cli')
+    expect(attempt).toHaveBeenCalledTimes(1)
+    now = 60_000
     expect((await grid.ensure()).status).toBe('signed-in')
     expect(attempt).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits twice as long after each failure in a row, never more than ten minutes', async () => {
+    // DESKTOP-0TFH0OJ, 2026-10-26: a held start asked every 2 seconds (core/agents/pendingLaunches.ts) and each
+    // ask ran grid's installer again, which failed the same way 13,658 times in two days.
+    let now = 0
+    const attempt = vi.fn(async () => result('no-cli'))
+    const grid = createGridAccess({ attempt, signedIn: () => true, log: () => {}, now: () => now })
+    const asked: number[] = []
+    for (now = 0; now <= 40 * 60_000; now += 2_000) {
+      const before = attempt.mock.calls.length
+      await grid.ensure()
+      if (attempt.mock.calls.length > before) asked.push(now / 60_000)
+    }
+    expect(asked).toEqual([0, 1, 3, 7, 15, 25, 35])
+  })
+
+  it('a success clears the wait: the next failure waits a minute again', async () => {
+    let now = 0
+    let signedIn = true
+    const answers = [result('no-cli'), result('no-cli'), result('signed-in'), result('no-cli'), result('signed-in')]
+    const attempt = vi.fn(async () => answers.shift()!)
+    const grid = createGridAccess({ attempt, signedIn: () => signedIn, log: () => {}, now: () => now })
+    await grid.ensure()
+    now = 60_000; await grid.ensure()
+    now = 180_000; expect((await grid.ensure()).status).toBe('signed-in')
+    signedIn = false
+    now = 181_000; expect((await grid.ensure()).status).toBe('no-cli')
+    now = 241_000; expect((await grid.ensure()).status).toBe('signed-in')
+    expect(attempt).toHaveBeenCalledTimes(5)
   })
 
   it('an own grid that could not be made is asked for again next time', async () => {
@@ -249,6 +338,15 @@ describe('createGridAccess — grid set up when a feature asks', () => {
     expect((await grid.ensure({ ownGrid: true })).ownGrid).toBe('failed')
     expect((await grid.ensure({ ownGrid: true })).ownGrid).toBe('created')
     expect(attempt.mock.calls[1]).toEqual([{ ownGrid: true, signedInThisRun: true }])
+  })
+
+  it('an own grid the Free plan refused is asked for again next time', async () => {
+    // The plan can change between two asks (an upgrade, a deleted grid aging out), so a refusal is not
+    // remembered any more than a failure is.
+    const { attempt, grid } = access([result('signed-in', 'refused'), result('signed-in', 'created')])
+    expect((await grid.ensure({ ownGrid: true })).ownGrid).toBe('refused')
+    expect((await grid.ensure({ ownGrid: true })).ownGrid).toBe('created')
+    expect(attempt).toHaveBeenCalledTimes(2)
   })
 
   it('forgets everything once grid holds no sign-in — a `grid logout` run by hand', async () => {
@@ -266,33 +364,5 @@ describe('createGridAccess — grid set up when a feature asks', () => {
   it('an attempt that throws resolves as a failed hand-off — it never rejects on the caller', async () => {
     const grid = createGridAccess({ attempt: async () => { throw new Error('boom') }, signedIn: () => true, log: () => {} })
     await expect(grid.ensure()).resolves.toMatchObject({ status: 'handoff-failed', detail: 'boom' })
-  })
-})
-
-describe('setUpWithin: a set-up a create waits for, but not for long', () => {
-  it('answers done once a quick set-up lands', async () => {
-    await expect(setUpWithin(async () => ({ status: 'converged' }), 1_000)).resolves.toBe('done')
-  })
-
-  it('stops waiting at the bound and leaves the set-up running', async () => {
-    vi.useFakeTimers()
-    try {
-      let finish!: () => void
-      const running = new Promise<void>((resolve) => { finish = resolve })
-      let landed = false
-      const waited = setUpWithin(() => running.then(() => { landed = true }), 8_000)
-      await vi.advanceTimersByTimeAsync(8_000)
-      await expect(waited).resolves.toBe('pending')
-      finish()
-      await running
-      await Promise.resolve()
-      expect(landed).toBe(true)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('never throws: a failed set-up is for the next use of grid to say', async () => {
-    await expect(setUpWithin(async () => { throw new Error('offline') }, 1_000)).resolves.toBe('done')
   })
 })

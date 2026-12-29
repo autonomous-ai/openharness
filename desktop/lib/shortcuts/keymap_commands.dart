@@ -36,9 +36,29 @@ class HarnessCommand {
       final linux = linuxAltCommandKeys[id];
       if (linux != null) return linux;
     }
+    if (ctrlWorkspacePrefix) {
+      final windows = windowsCommandKeys[id];
+      if (windows != null) return windows;
+    }
     return action == null
         ? extraKeys.map(platformWorkspaceBinding).toList(growable: false)
         : _workspaceKeys[action] ?? const [];
+  }
+
+  /// Ctrl twins of Mac defaults. Existing Windows keys still take precedence.
+  List<String> get outsideTerminalKeys {
+    if (!ctrlWorkspacePrefix) return const [];
+    return action == null
+        ? [
+            for (final keys in extraKeys)
+              if (!keys.contains(' '))
+                ?windowsCtrlAliasForStroke(KeyStroke.parse(keys)),
+          ]
+        : [
+            for (final shortcut in [...kAppShortcuts, ...kSwarmShortcuts])
+              if (shortcut.action == action)
+                ?windowsCtrlAlias(shortcut.activator),
+          ];
   }
 
   final ShortcutAction? action;
@@ -59,6 +79,31 @@ class HarnessCommand {
 /// their keys (⌘⌥T) reach the pane as they did before daemons existed, and
 /// they are in no list, no help and no native keymap. The workspace sets it.
 final daemonCommandsActive = ValueNotifier<bool>(false);
+
+/// What a person looking for Agent Messages may type, older names included.
+const _agentMessagesKeywords = [
+  'agent messages',
+  'harness send',
+  'message',
+  'log',
+  'tab',
+  'collaborate',
+  'communicate',
+  'swarm',
+  'team',
+  'channel',
+];
+
+/// What a person looking for a shared tab's commands may type.
+const _sharedTabKeywords = [
+  'shared tab',
+  'share',
+  'invite',
+  'people',
+  'member',
+  'collaborate',
+  'account',
+];
 
 /// Whether [id] is a command this window has now.
 bool harnessCommandActive(String id) =>
@@ -84,12 +129,6 @@ Map<ShortcutAction, List<String>> _readWorkspaceKeys() {
 }
 
 final harnessCommands = <HarnessCommand>[
-  const HarnessCommand(
-    'navigation.command_bar',
-    'Ask Harness',
-    ShortcutGroup.actions,
-    extraKeys: ['cmd+shift+j'],
-  ),
   const HarnessCommand(
     'navigation.commands',
     'Search commands',
@@ -363,6 +402,19 @@ final harnessCommands = <HarnessCommand>[
     ],
   ),
   const HarnessCommand('agent.stop', 'Stop Harness', ShortcutGroup.actions),
+  // Stop keeps the conversation to reopen; Delete removes it for good.
+  const HarnessCommand(
+    'agent.delete',
+    'Delete Harness',
+    ShortcutGroup.actions,
+    keywords: ['remove', 'purge', 'forget', 'conversation'],
+  ),
+  const HarnessCommand(
+    'app.product_feedback',
+    'Rate task outcome',
+    ShortcutGroup.actions,
+    keywords: ['feedback', 'completed', 'useful', 'problem'],
+  ),
   const HarnessCommand('agent.fork', 'Fork Harness', ShortcutGroup.actions),
   const HarnessCommand(
     'agent.share',
@@ -377,6 +429,13 @@ final harnessCommands = <HarnessCommand>[
     'Toggle Viewer',
     ShortcutGroup.panes,
     nativeAction: 'toggleViewer',
+  ),
+  // The focused agent's own Chrome, beside its terminal (lib/browser/).
+  const HarnessCommand(
+    'pane.toggle_browser',
+    'Toggle Browser',
+    ShortcutGroup.panes,
+    keywords: ['chrome', 'web', 'agent browser'],
   ),
   const HarnessCommand(
     'pane.toggle_composer',
@@ -463,7 +522,7 @@ final harnessCommands = <HarnessCommand>[
   ),
   const HarnessCommand(
     'models.manage',
-    'Manage models',
+    'Your models',
     ShortcutGroup.actions,
     keywords: ['download', 'start', 'stop', 'local', 'API'],
   ),
@@ -486,28 +545,79 @@ final harnessCommands = <HarnessCommand>[
     ShortcutGroup.actions,
     action: ShortcutAction.orchestrate,
   ),
+  // Agent Messages (docs/design/2026-10-10-agent-messages.md): the active
+  // tab's log; its native menu row is File's. There is no turning it on or
+  // off for a tab: that is the account's, in Settings ▸ Experimental.
   const HarnessCommand(
-    'team.open',
-    'Tab conversation: view this tab’s collaboration',
+    'agent_messages.show',
+    'Show Agent Messages',
     ShortcutGroup.actions,
-    action: ShortcutAction.team,
+    nativeAction: 'showAgentMessages',
+    keywords: _agentMessagesKeywords,
+  ),
+  // The active tab's Tab Activity sidebar, opened or closed: its native row
+  // is View's, which says Show or Hide as it stands.
+  const HarnessCommand(
+    'agent_messages.activity',
+    'Show Tab Activity',
+    ShortcutGroup.actions,
+    nativeAction: 'toggleTabActivity',
+    extraKeys: ['cmd+shift+y'],
     keywords: [
-      'communicate',
-      'collaborate',
-      'message',
-      'question',
-      'reply',
-      'inbox',
-      'tab',
-      'swarm',
-      'channel',
+      'tab activity',
+      'sidebar',
+      'hide',
+      'harnesses',
+      'tasks',
+      'summary',
     ],
+  ),
+  // Shared tabs (1c): the active tab, by role, as its tab menu and File offer
+  // them; each is here so none needs a menu. Move Tab Here only in a native
+  // window, on another of the owner's computers.
+  const HarnessCommand(
+    'shared_tab.invite',
+    'Invite People…',
+    ShortcutGroup.actions,
+    nativeAction: 'invitePeople',
+    keywords: _sharedTabKeywords,
+  ),
+  const HarnessCommand(
+    'shared_tab.stop',
+    'Stop Sharing Tab',
+    ShortcutGroup.actions,
+    nativeAction: 'stopSharingTab',
+    keywords: _sharedTabKeywords,
+  ),
+  const HarnessCommand(
+    'shared_tab.leave',
+    'Leave Tab',
+    ShortcutGroup.actions,
+    nativeAction: 'leaveTab',
+    keywords: _sharedTabKeywords,
+  ),
+  const HarnessCommand(
+    'shared_tab.move_here',
+    'Move Tab Here',
+    ShortcutGroup.actions,
+    nativeAction: 'moveTabHere',
+    keywords: _sharedTabKeywords,
   ),
   const HarnessCommand(
     'app.customize',
-    'Customize Harness',
+    'Appearance',
     ShortcutGroup.actions,
     nativeAction: 'customize',
+    // It was Customize Harness; its panel's tabs are Status, Workspace, Wallpaper and Terminal.
+    keywords: [
+      'customize',
+      'theme',
+      'colors',
+      'palette',
+      'wallpaper',
+      'status',
+      'font',
+    ],
   ),
   const HarnessCommand(
     'pane.toggle_shading',
@@ -520,7 +630,7 @@ final harnessCommands = <HarnessCommand>[
     'app.store',
     'Harness Store',
     ShortcutGroup.actions,
-    extraKeys: ['cmd+s'],
+    extraKeys: ['cmd+ctrl+s'],
     keywords: ['install', 'browse harnesses', 'packages', 'extensions'],
     nativeAction: 'store',
   ),
@@ -765,6 +875,15 @@ final harnessCommands = <HarnessCommand>[
     extraKeys: ['cmd+period'],
     context: KeymapContext.picker,
   ),
+  // Open Harness: the selected harness, running or stopped, deleted for good.
+  // ⌘⌫ is the search field's own delete-to-start, so not that.
+  const HarnessCommand(
+    'picker.delete',
+    'Delete the selected harness',
+    ShortcutGroup.actions,
+    extraKeys: ['cmd+shift+backspace'],
+    context: KeymapContext.picker,
+  ),
   // Launch and Project use arrows/Enter. Keep stable command identities for
   // explicit user bindings without reserving plain letters in these prompts.
   for (final (name, key, label) in [
@@ -829,19 +948,52 @@ final harnessCommandById = {
   for (final command in harnessCommands) command.id: command,
 };
 final _defaultBindingsByPlatform = <TargetPlatform, List<KeyBinding>>{};
-List<KeyBinding> get harnessDefaultBindings =>
-    _defaultBindingsByPlatform.putIfAbsent(
-      defaultTargetPlatform,
-      () => [
-        for (final command in harnessCommands)
-          for (final keys in command.keys)
-            KeyBinding(
-              keys: keys.split(' ').map(KeyStroke.parse),
-              command: command.id,
-              context: command.context,
-            ),
-      ],
-    );
+List<KeyBinding> get harnessDefaultBindings => _defaultBindingsByPlatform
+    .putIfAbsent(defaultTargetPlatform, _readDefaultBindings);
+
+List<KeyBinding> _readDefaultBindings() {
+  final defaults = <KeymapContext, Set<String>>{};
+  for (final command in harnessCommands) {
+    (defaults[command.context] ??= {}).addAll(command.keys);
+  }
+  // The Mac action table owns alias collisions before string-only commands:
+  // Reload keeps Ctrl+R even though Split Right also has a Mac Cmd+R default.
+  final aliases = <HarnessCommand, List<String>>{};
+  for (final command in [
+    ...harnessCommands.where((command) => command.action != null),
+    ...harnessCommands.where((command) => command.action == null),
+  ]) {
+    for (final keys in command.outsideTerminalKeys) {
+      if (defaults[command.context]!.add(keys)) {
+        (aliases[command] ??= []).add(keys);
+      }
+    }
+  }
+  final bindings = <KeyBinding>[];
+  for (final command in harnessCommands) {
+    for (final keys in command.keys) {
+      bindings.add(
+        KeyBinding(
+          keys: keys.split(' ').map(KeyStroke.parse),
+          command: command.id,
+          context: command.context,
+        ),
+      );
+    }
+    for (final keys in aliases[command] ?? const <String>[]) {
+      bindings.add(
+        KeyBinding(
+          keys: keys.split(' ').map(KeyStroke.parse),
+          command: command.id,
+          context: command.context,
+          outsideTerminal: true,
+        ),
+      );
+    }
+  }
+  return bindings;
+}
+
 final _defaultKeymapsByPlatform = <TargetPlatform, ResolvedKeymap>{};
 ResolvedKeymap get harnessDefaultKeymap =>
     _defaultKeymapsByPlatform.putIfAbsent(

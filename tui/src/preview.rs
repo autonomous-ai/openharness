@@ -14,13 +14,36 @@ fn dim(text: impl Into<String>) -> Span<'static> { Span::styled(text.into(), Sty
 fn bold(text: impl Into<String>) -> Span<'static> { Span::styled(text.into(), Style::default().add_modifier(Modifier::BOLD)) }
 fn kv(k: &str, v: impl Into<String>) -> Line<'static> { Line::from(vec![dim(format!("{k:<9}")), Span::raw(v.into())]) }
 
+/// A harness's model as people read it. The daemon sends a runtime profile
+/// (`runtime-v1:<session>:<engine>:<model, URL-encoded>@<effort>`): its last `:` part was shown
+/// as it came — `opencode%2Fmimo-v2.6-flash-free@auto` for `opencode/mimo-v2.6-flash-free`.
+fn model_name(a: &crate::fleet::Agent) -> String {
+    if let Some(d) = crate::runtime_model::details(&a.model, &a.id, &a.engine) { return d.name }
+    match a.model.strip_prefix("runtime-v1:") {
+        // A profile that is not this agent's own (another session id): still its model, decoded.
+        Some(rest) => rest.splitn(3, ':').nth(2).and_then(|m| m.rsplit_once('@').map(|(m, _)| m))
+            .and_then(crate::runtime_model::decode).unwrap_or_default(),
+        None => a.model.clone(),
+    }
+}
+
 pub fn lines(app: &App, kind: &PickerKind, id: &str) -> Vec<Line<'static>> {
+    lines_with_actions(app, kind, id, true)
+}
+
+/// The same conversation preview without workspace-only action shortcuts.
+pub fn shell_lines(app: &App, kind: &PickerKind, id: &str) -> Vec<Line<'static>> {
+    lines_with_actions(app, kind, id, false)
+}
+
+fn lines_with_actions(app: &App, kind: &PickerKind, id: &str, actions: bool) -> Vec<Line<'static>> {
     match kind {
+        PickerKind::Open { .. } if id.starts_with(crate::modal::OLDER_ROW) => vec![Line::raw("Harnesses in this folder not touched in the last 7 days."), Line::raw("Enter or a click shows or hides them. Search always finds them.")],
         PickerKind::Open { .. } if id.starts_with("session:") => session(app, id),
-        PickerKind::Open { .. } if id.starts_with("external:") => external(app, id),
+        PickerKind::Open { .. } if id.starts_with("external:") => external(app, id, actions),
         PickerKind::Open { .. } | PickerKind::Inbox | PickerKind::Route { .. } => {
             let key = id.split('#').next().unwrap_or(id);
-            match key.split_once(':') { Some((m, a)) => harness(app, m, a), None => vec![] }
+            match key.split_once(':') { Some((m, a)) => harness(app, m, a, actions), None => vec![] }
         }
         PickerKind::Machines => machine(app, id),
         PickerKind::Projects => project(app, id),
@@ -33,11 +56,15 @@ pub fn lines(app: &App, kind: &PickerKind, id: &str) -> Vec<Line<'static>> {
         PickerKind::Models => vec![Line::raw(id.rsplit(':').next().unwrap_or(id).to_string()), Line::raw(""), Line::raw("Enter switches this harness to it.")],
         // ── machines & devices ──
         PickerKind::Devices(view) => crate::devices::preview(app, *view, id),
+        PickerKind::Account => crate::account::preview(app, id),
+        PickerKind::AgentSwitch => crate::agent_switch::preview(app, id),
+        PickerKind::Hardware => crate::hardware::preview(app, id),
+        PickerKind::ShellContext => vec![],
         _ => vec![],
     }
 }
 
-fn harness(app: &App, machine_id: &str, agent_id: &str) -> Vec<Line<'static>> {
+fn harness(app: &App, machine_id: &str, agent_id: &str, actions: bool) -> Vec<Line<'static>> {
     let Some(a) = app.fleet.agent(machine_id, agent_id) else { return vec![dim("(gone)").into()] };
     let state = app.fleet.state_of(a);
     let (word, color) = match state {
@@ -53,13 +80,13 @@ fn harness(app: &App, machine_id: &str, agent_id: &str) -> Vec<Line<'static>> {
     if !a.viewer_url.is_empty() || !a.viewer_name.is_empty() || !a.viewer_error.is_empty() {
         let label = if a.viewer_name.is_empty() { "Viewer" } else { &a.viewer_name };
         let state = if !a.viewer_error.is_empty() { a.viewer_error.as_str() } else if a.viewer_url.is_empty() { "starting" } else { "ready" };
-        out.push(dim(format!("{label}: {state} · :view opens · :view -c copies link")).into());
+        out.push(dim(format!("{label}: {state}{}", if actions { " · :view opens · :view -c copies link" } else { "" })).into());
     }
     // Its latest turns, when its session's index has them: as its terminal shows them, the newest
     // at the bottom (where the preview starts), what it asks you below them.
     if let Some(tail) = app.tails.get(&a.session_id) {
         // Its facts on one line: where, which model, its PR, what it has used.
-        let model = a.model.rsplit(':').next().unwrap_or("").to_string();
+        let model = model_name(a);
         let pr = a.pr.as_ref().map(|p| format!("#{} {}", p.number, p.state)).unwrap_or_default();
         let tokens = if a.tokens > 0 { format!("{} tokens", crate::fleet::compact(a.tokens)) } else { String::new() };
         let facts = [app.fleet.machine_name(machine_id), cwd.clone(), a.branch.clone(), model, pr, tokens].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
@@ -76,9 +103,10 @@ fn harness(app: &App, machine_id: &str, agent_id: &str) -> Vec<Line<'static>> {
         if let Some(q) = &a.question {
             out.push(Line::raw(""));
             out.push(Line::from(vec![Span::styled("? ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), bold(q.prompt.clone())]));
-            for (i, o) in q.options.iter().enumerate() { out.push(Line::from(vec![Span::styled(format!("  M-{} ", i + 1), Style::default().fg(theme::fzf().hl)), Span::raw(o.clone())])) }
-            out.push(dim(if q.multi { "  M-a several (1,3) or your own words" } else { "  M-a your own words" }).into());
+            for (i, o) in q.options.iter().enumerate() { out.push(Line::from(vec![Span::styled(format!("  {}{} ", if actions { "M-" } else { "" }, i + 1), Style::default().fg(theme::fzf().hl)), Span::raw(o.clone())])) }
+            if actions { out.push(dim(if q.multi { "  M-a several (1,3) or your own words" } else { "  M-a your own words" }).into()); }
         }
+        if !actions { return out }
         out.push(Line::raw(""));
         let place = app.find_pane_anywhere(machine_id, agent_id).map(|(sid, n, _)| if sid == app.session_id { format!("in window {n} — enter goes to it") } else {
             let name = app.session_list().into_iter().find(|(i, _)| *i == sid).map(|(_, n)| n).unwrap_or_default();
@@ -91,8 +119,8 @@ fn harness(app: &App, machine_id: &str, agent_id: &str) -> Vec<Line<'static>> {
     if let Some(q) = &a.question {
         out.push(Line::raw(""));
         out.push(Line::from(vec![Span::styled("? ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), bold(q.prompt.clone())]));
-        for (i, o) in q.options.iter().enumerate() { out.push(Line::from(vec![Span::styled(format!("  M-{} ", i + 1), Style::default().fg(theme::fzf().hl)), Span::raw(o.clone())])) }
-        out.push(dim(if q.multi { "  M-a several (1,3) or your own words" } else { "  M-a your own words" }).into());
+        for (i, o) in q.options.iter().enumerate() { out.push(Line::from(vec![Span::styled(format!("  {}{} ", if actions { "M-" } else { "" }, i + 1), Style::default().fg(theme::fzf().hl)), Span::raw(o.clone())])) }
+        if actions { out.push(dim(if q.multi { "  M-a several (1,3) or your own words" } else { "  M-a your own words" }).into()); }
     }
     if state == State::Failed && !a.launch_error.is_empty() { out.push(Line::raw("")); out.push(Line::from(vec![Span::styled("✗ ", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)), Span::raw(a.launch_error.clone())])) }
     // What its last turn came to — the recap, then its final message whole (to read it here) —
@@ -115,7 +143,7 @@ fn harness(app: &App, machine_id: &str, agent_id: &str) -> Vec<Line<'static>> {
     out.push(kv("machine", app.fleet.machine_name(machine_id)));
     if !cwd.is_empty() { out.push(kv("folder", cwd)) }
     if !a.branch.is_empty() { out.push(kv("branch", a.branch.clone())) }
-    let model = a.model.rsplit(':').next().unwrap_or("").to_string();
+    let model = model_name(a);
     if !model.is_empty() { out.push(kv("model", model)) }
     if !a.dsh.is_empty() { out.push(kv("harness", a.dsh.clone())) }
     if let Some(pr) = &a.pr { out.push(Line::from(vec![dim(format!("{:<9}", "pr")), Span::raw(format!("#{} {}", pr.number, pr.state)), dim(format!("  {}", pr.url))])) }
@@ -148,6 +176,7 @@ fn harness(app: &App, machine_id: &str, agent_id: &str) -> Vec<Line<'static>> {
     }
     out.push(Line::raw(""));
     // Where it is open, if it is: the window (another session's by name), Enter going there.
+    if !actions { return out }
     let place = app.find_pane_anywhere(machine_id, agent_id).map(|(sid, n, _)| if sid == app.session_id { format!("in window {n} — enter goes to it") } else {
         let name = app.session_list().into_iter().find(|(i, _)| *i == sid).map(|(_, n)| n).unwrap_or_default();
         format!("in {name}:{n} — enter goes to it")
@@ -253,13 +282,13 @@ fn marked(snippet: &str) -> Vec<Span<'static>> {
 
 /// A conversation Harness did not start: what it is, where it ran, its latest turns (the newest
 /// at the bottom), and what Enter does with it.
-fn external(app: &App, id: &str) -> Vec<Line<'static>> {
+fn external(app: &App, id: &str, actions: bool) -> Vec<Line<'static>> {
     let Some((m, s)) = id.strip_prefix("external:").and_then(|r| r.split_once(':')) else { return vec![] };
-    let Some(x) = app.said.iter().filter_map(|h| h.external.as_ref()).find(|x| x.machine == m && x.session_id == s) else { return vec![dim("(gone)").into()] };
+    let Some(x) = app.said.iter().chain(app.shell_context.catalog.iter()).filter_map(|h| h.external.as_ref()).find(|x| x.machine == m && x.session_id == s) else { return vec![dim("(gone)").into()] };
     let home = app.homes.get(m).cloned().unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
     let cwd = if !home.is_empty() && x.cwd.starts_with(&home) { format!("~{}", &x.cwd[home.len()..]) } else { x.cwd.clone() };
     let mut out = vec![
-        Line::from(vec![Span::styled("not in Harness", Style::default().fg(Color::DarkGray).add_modifier(Modifier::BOLD)), dim(format!("  {}", ago(x.last_at)))]),
+        Line::from(vec![Span::styled("saved conversation", Style::default().fg(Color::DarkGray).add_modifier(Modifier::BOLD)), dim(format!("  {}", ago(x.last_at)))]),
         dim([theme::engine_label(&x.engine).to_string(), app.fleet.machine_name(m), cwd].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")).into(),
         Line::raw(""),
     ];
@@ -267,6 +296,7 @@ fn external(app: &App, id: &str) -> Vec<Line<'static>> {
         Some(tail) => out.extend(turns(app, s, tail)),
         None => out.push(dim("…").into()),
     }
+    if !x.open && !actions { return out }
     out.push(Line::raw(""));
     out.push(if x.open { Line::styled("Open in another terminal or app — close it there to open it here", Style::default().fg(Color::Yellow)) }
         else { dim("enter resumes it as a pane here · C-t new window · C-v beside · C-x below · M-enter here — without permission prompts, as the desktop resumes it").into() });
@@ -458,4 +488,18 @@ fn message(text: &str) -> Vec<Line<'static>> {
     out.push(Line::from(vec![dim(format!("  … {} lines …", lines.len() - 220))]));
     out.extend(tail.iter().map(|l| line(l)));
     out
+}
+
+#[cfg(test)]
+mod model_name_tests {
+    /// The runtime profile reads as its model: `opencode/mimo-v2.6-flash-free`, not
+    /// `opencode%2Fmimo-v2.6-flash-free@auto` (seen on a real machine).
+    #[test]
+    fn a_runtime_profile_reads_as_its_model() {
+        let agent = |model: &str| crate::fleet::agent_from("local", &serde_json::json!({ "id": "a1", "engine": "opencode", "selectedModel": model }), None);
+        assert_eq!(super::model_name(&agent("runtime-v1:a1:opencode:opencode%2Fmimo-v2.6-flash-free@auto")), "opencode/mimo-v2.6-flash-free");
+        assert_eq!(super::model_name(&agent("runtime-v1:other-session:opencode:opencode%2Fmimo@auto")), "opencode/mimo", "another session's profile, still decoded");
+        assert_eq!(super::model_name(&agent("opus")), "opus", "a plain model name as it is");
+        assert_eq!(super::model_name(&agent("")), "");
+    }
 }

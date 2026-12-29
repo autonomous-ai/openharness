@@ -39,7 +39,6 @@ void ui_perf_flush_done(void)
     last_done = esp_timer_get_time();
     portEXIT_CRITICAL_ISR(&mux);
 }
-#ifndef DEVICE_OCTOPUS_BENCH
 typedef struct {
     uint32_t api, visible, bytes, flushes, frames;
 } sample_t;
@@ -105,7 +104,7 @@ static void run_case(const char *name, int kind)
         } else if (kind == 2) {
             char req[32];
             snprintf(req, sizeof(req), "perf-q-%d", i);
-            ui_question_show("perf-0", "Welcome screen", "M2", req, qs);
+            ui_question_show("perf-0", "Welcome screen", "M2", req, qs, false);
         } else {
             ui_projects_bulk_begin();
             for (int j = 0; j < 16; j++) {
@@ -139,11 +138,6 @@ static void run_case(const char *name, int kind)
              (unsigned long)touch.presses, (unsigned long)touch.inferred_releases,
              (unsigned long)touch.read_failures, touch.held_now);
 }
-#endif
-#ifdef DEVICE_OCTOPUS_BENCH
-#include "habitat/perf_bench.h"
-void ui_perf_run(void) { octopus_perf_run(); }
-#else
 void ui_perf_run(void)
 {
     const char *renderer = "habitat-direct-c";
@@ -187,11 +181,11 @@ void ui_perf_run(void)
     ESP_LOGI("PERF", "idle_ms=2000 bytes=%lu flushes=%lu", (unsigned long)(b1 - b0),
              (unsigned long)(f1 - f0));
     audio_probe_run();
-    ui_question_close("perf-0", NULL);
+    // The question case's last of its 40 alerts; ui_project_clear_all leaves alert rows, so close it here.
+    ui_question_close("perf-0", "perf-q-39");
     ui_project_clear_all();
     ui_set_connected(false);
     ui_enter_boot_loading();
     ESP_LOGI("PERF", "END renderer=%s", renderer);
 }
-#endif
 #endif

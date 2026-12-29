@@ -1,11 +1,13 @@
 //! New Harness: a compact keyboard-driven form, with a persistent draft and side choosers.
-mod data;
-mod receipt;
+pub(crate) mod data;
+pub(crate) mod receipt;
 mod task;
 mod welcome;
-pub(crate) use welcome::{Welcome, draw as draw_welcome, ensure as ensure_welcome, tick as welcome_tick};
+mod welcome_view;
+pub(crate) use welcome::{Welcome, draw as draw_welcome, tick as welcome_tick};
 pub(crate) use welcome::{key as welcome_key, mouse as welcome_mouse, paste as welcome_paste};
 pub(crate) use welcome::editing as welcome_editing;
+pub(crate) use welcome::remap as remap_welcome;
 pub(crate) use receipt::Creation;
 mod view;
 use crate::{
@@ -24,7 +26,7 @@ use ratatui::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Duration};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 pub use view::draw;
 
 #[derive(Clone, Debug)]
@@ -50,6 +52,7 @@ pub struct Draft {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
     Agent,
+    Machine,
     Project,
     Task,
     Model,
@@ -76,7 +79,7 @@ enum Choice {
     Agent,
     Compatible(String),
     Project,
-    Machine(ProjectAction),
+    Machine(Option<ProjectAction>),
     Approvals,
     Model,
     Profile,
@@ -113,6 +116,9 @@ pub struct Form {
     launch_target: Option<crate::input::LaunchTarget>,
     remember_choices: bool,
     local_only: bool,
+    /// On a machine shared with this account (guest sharing): its harness runs on the owner's plans,
+    /// and the owner's daemon lists a guest no models or profiles.
+    guest: bool,
     prepared_folder: Option<String>,
     focus: Field,
     child: Option<Child>,
@@ -120,6 +126,10 @@ pub struct Form {
     trail: Vec<Child>,
     area: Rect,
     child_area: Rect,
+    /// The dialog's `[ Cancel ]` button, where it was last drawn: a click on it closes the form.
+    cancel_area: Rect,
+    /// On the button row, Cancel is the one chosen (← from Start), not Start.
+    cancel_chosen: bool,
     task_area: Rect,
     task_editor: task::Editor,
     hits: Vec<(Rect, Field)>,
@@ -128,6 +138,7 @@ pub struct Form {
     git: Value,
     git_key: Option<(String, String)>,
     git_loading: bool,
+    submit_after_git: bool,
     git_generation: String,
     models: Value,
     profiles: Value,
@@ -136,6 +147,11 @@ pub struct Form {
     modes: HashMap<String, String>,
 }
 impl Form {
+    /// Where the form was last drawn, with a side chooser beside it (empty before its first frame).
+    pub(crate) fn drawn_area(&self) -> Rect {
+        if self.child_area.is_empty() { self.area } else { self.area.union(self.child_area) }
+    }
+
     fn project_payload(&self) -> Result<(Option<String>, Value), String> {
         // A confirmed failure may have already made a clone or worktree. Reuse that
         // exact folder until the user explicitly chooses another project/branch.
@@ -151,21 +167,27 @@ impl Form {
         data::project_payload(&self.draft, &self.git)
     }
     fn fields(&self) -> Vec<Field> {
-        let mut fields = vec![Field::Task, Field::Agent, Field::Project, Field::Branch, Field::Worktree];
-        if self.draft.what.engine != "terminal" {
+        let page = matches!(self.surface, Surface::Window(_));
+        let git_controls = self.draft.what.engine != "terminal"
+            && (data::git(&self.git) || self.git_loading || self.git["error"].is_string());
+        // The machine is its own row, here and on the page: not "project @ machine" in one.
+        let mut fields = vec![Field::Task, Field::Agent, Field::Machine, Field::Project];
+        if !page && git_controls { fields.extend([Field::Branch, Field::Worktree]); }
+        if self.draft.what.engine != "terminal" && !self.guest {
             fields.push(Field::Model);
         }
         if !data::modes(&self.draft.what.engine).is_empty() {
             fields.push(Field::Approvals);
         }
-        if self.draft.what.engine == "codex" && self.draft.model.is_none() {
+        if self.draft.what.engine == "codex" && self.draft.model.is_none() && !self.guest {
             fields.push(Field::Profile);
         }
+        if page && git_controls { fields.extend([Field::Worktree, Field::Branch]); }
         fields.push(Field::Create);
-        if matches!(self.surface, Surface::Window(_)) {
-            fields.push(Field::Terminal);
-            fields.extend((0..self.recent.len()).map(Field::Recent));
+        if page {
             fields.push(Field::Browse);
+            fields.extend((0..self.recent.len()).map(Field::Recent));
+            fields.push(Field::Terminal);
         }
         fields
     }
@@ -173,26 +195,28 @@ impl Form {
         let fields = self.fields();
         let at = fields.iter().position(|f| *f == self.focus).unwrap_or(0) as isize;
         self.focus = fields[(at + delta).rem_euclid(fields.len() as isize) as usize];
+        // Coming back to the buttons, Start is the one chosen again.
+        self.cancel_chosen = false;
     }
     fn worktree(&self) -> bool {
         self.draft.what.engine != "terminal"
             && data::git(&self.git)
             && self.draft.worktree.unwrap_or(true)
     }
-    fn blocked(&self, field: Field) -> Option<&str> {
+    fn blocked(&self, field: Field) -> Option<String> {
         if self.local_only && matches!(field, Field::Branch | Field::Worktree | Field::Create) && self.draft.what.engine != "terminal" {
-            Some("Start the Harness daemon first")
+            Some("Start the Harness daemon first".into())
         } else if field == Field::Task && !task::supported(&self.draft.what.engine) && self.draft.task.trim().is_empty() {
-            Some("Not available for this agent")
+            Some(format!("Not available for {}", self.draft.what.label))
         } else if matches!(field, Field::Branch | Field::Worktree) {
             if self.git_loading {
-                Some("Checking Git…")
+                Some("Checking Git…".into())
             } else if self.git["error"] == "OFFLINE" {
-                Some("Waiting for machine…")
+                Some("Waiting for machine…".into())
             } else if self.git["error"].is_string() {
-                Some("Could not read Git · Enter to retry")
+                Some("Could not read Git · Enter to retry".into())
             } else if !data::git(&self.git) || self.draft.what.engine == "terminal" {
-                Some("Not a Git repository")
+                Some("Not a Git repository".into())
             } else {
                 None
             }
@@ -202,7 +226,7 @@ impl Form {
     }
     fn project_name(&self) -> String {
         match &self.draft.project {
-            Project::Folder(p) => p.trim_end_matches('/').rsplit('/').next()
+            Project::Folder(p) => Some(crate::sys::path_name(p))
                 .filter(|name| !name.is_empty()).unwrap_or("/").into(),
             Project::New(n) => {
                 if n.is_empty() {
@@ -214,28 +238,13 @@ impl Form {
             Project::Clone(url) => format!("Clone: {url}"),
         }
     }
-    fn project_label(&self) -> String {
-        format!("{} @ {}", self.project_name(), self.machine_label)
-    }
     fn hint(&self) -> String {
-        let page = matches!(self.surface, Surface::Window(_));
-        if self.starting { return if page { "Launch continues if you change windows" } else { "Esc close · launch continues" }.into() }
-        if self.attempt.is_some() { return if page { "Enter check status" } else { "Enter check status · Esc close" }.into() }
-        if self.focus == Field::Task {
-            return "Enter start · Tab fields · Alt-Enter newline".into();
-        }
         if self.focus == Field::Project {
             if let Project::Folder(path) = &self.draft.project {
-                return format!("{} @ {}", short_path(path, &self.home), self.machine_label);
+                return short_path(path, &self.home);
             }
         }
-        if self.focus == Field::Create {
-            if page { "Enter start · Tab fields" } else { "↑/↓ fields · Enter start · Esc close" }.into()
-        } else if page && matches!(self.focus, Field::Terminal | Field::Recent(_) | Field::Browse) {
-            "Enter open · Tab fields · Esc task".into()
-        } else {
-            "↑/↓ fields · Enter choose · Esc back".into()
-        }
+        String::new()
     }
     fn describe(&self, field: Field) -> (String, String) {
         let (label, value) = match field {
@@ -247,7 +256,8 @@ impl Form {
                 },
                 self.draft.what.label.clone(),
             ),
-            Field::Project => ("Project", self.project_label()),
+            Field::Machine => ("Machine", self.machine_label.clone()),
+            Field::Project => ("Project", self.project_name()),
             Field::Task => ("Task", if self.draft.task.trim().is_empty() {
                 "Add a task (optional)".into()
             } else {
@@ -316,9 +326,9 @@ impl Form {
                 },
                 String::new(),
             ),
-            Field::Terminal => ("Open Terminal", String::new()),
+            Field::Terminal => ("New Terminal", String::new()),
             Field::Recent(i) => ("", self.recent_labels.get(i).map(|r| r.0.clone()).unwrap_or_default()),
-            Field::Browse => ("Browse All Sessions…", String::new()),
+            Field::Browse => ("All", String::new()),
         };
         (
             if field == Field::Create && !self.starting && self.attempt.is_none() {
@@ -326,7 +336,7 @@ impl Form {
             } else {
                 label.into()
             },
-            self.blocked(field).map(str::to_string).unwrap_or(value),
+            self.blocked(field).unwrap_or(value),
         )
     }
 }
@@ -337,9 +347,17 @@ fn short_path(path: &str, home: &str) -> String {
         path.into()
     }
 }
+/// A machine's home folder: as its daemon reported it, or this computer's own.
+fn machine_home(app: &App, machine: &str) -> Option<String> {
+    app.homes.get(machine).cloned().or_else(|| {
+        (machine == app.fleet.local_id || crate::local::is_local(machine)).then(|| std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()).flatten()
+    })
+}
+
+/// A machine by its name — this computer's too, not "local".
 fn machine_label(app: &App, machine: &str) -> String {
     if app.fleet.machines.iter().any(|m| m.id == machine && m.local) {
-        "local".into()
+        app.fleet.local_machine_name()
     } else {
         app.fleet.machine_name(machine)
     }
@@ -356,8 +374,19 @@ fn defaults() -> Value {
         .and_then(|s| serde_json::from_slice(&s).ok())
         .unwrap_or(Value::Null)
 }
+fn saved_agent(saved: &Value) -> What {
+    // Older builds remembered Terminal as an agent. Shells now have their own action;
+    // do not reopen the task form with that unusable choice or its stale label.
+    let engine = saved["engine"].as_str().filter(|engine| *engine != "terminal").unwrap_or("opencode");
+    let same = saved["engine"].as_str() == Some(engine);
+    What {
+        engine: engine.into(),
+        label: same.then(|| saved["label"].as_str()).flatten().unwrap_or(theme::engine_label(engine)).into(),
+        dsh: same.then(|| saved["dsh"].as_str()).flatten().map(str::to_string),
+    }
+}
 fn remember(form: &Form) {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    use std::io::Write;
     let path = defaults_path();
     let Some(parent) = path.parent() else { return };
     let mut saved = defaults();
@@ -381,11 +410,7 @@ fn remember(form: &Form) {
     let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut f = crate::sys::private_file(std::fs::OpenOptions::new().write(true).create_new(true)).open(&tmp)?;
         f.write_all(saved.to_string().as_bytes())?;
         std::fs::rename(&tmp, &path)
     };
@@ -425,6 +450,14 @@ pub fn open(app: &mut App, machine: Option<String>, cwd: Option<String>) {
     {
         let mut form = app.new_harness_draft.take().unwrap();
         form.surface = Surface::Dialog;
+        // A draft reopened to go on writing starts on its task, no chooser open. (One whose
+        // launch failed keeps Start in focus: Enter retries it.)
+        if !form.starting && form.attempt.is_none() {
+            if task::supported(&form.draft.what.engine) && form.error.is_empty() { form.focus = Field::Task; }
+            form.child = None;
+            form.child_active = false;
+            form.trail.clear();
+        }
         resolve_launch_machine(app, &mut form);
         refresh_form(app, &mut form);
         app.modal = Some(Modal::NewHarness(form));
@@ -435,13 +468,14 @@ pub fn open(app: &mut App, machine: Option<String>, cwd: Option<String>) {
     };
     let machine = form.draft.machine.clone();
     store_form(app, form);
-    crate::input::load_dsh(app, machine);
+    crate::input::load_dsh(app, machine, false);
 }
 
 fn make_form(app: &mut App, machine: Option<String>, cwd: Option<String>, surface: Surface) -> Option<Box<Form>> {
     let saved = defaults();
+    // A window inherits its pane's machine and folder together. A temporarily offline
+    // machine must not redirect that folder (and the next task) to another computer.
     let machine = machine
-        .filter(|id| app.fleet.machines.iter().any(|m| m.id == *id && m.usable()))
         .or_else(|| app.fleet.registered_local_machine().filter(|m| m.usable()).map(|m| m.id.clone()))
         .or_else(|| {
             app.fleet
@@ -466,23 +500,22 @@ fn make_form(app: &mut App, machine: Option<String>, cwd: Option<String>, surfac
         .and_then(|f| app.panes.get(&f))
         .filter(|p| p.machine_id == machine)
         .and_then(|p| app.fleet.agent(&p.machine_id, &p.agent_id));
-    let engine = saved["engine"]
-        .as_str()
-        .unwrap_or("opencode")
-        .to_string();
-    let what = What {
-        label: saved["label"]
-            .as_str()
-            .unwrap_or(theme::engine_label(&engine))
-            .into(),
-        engine: engine.clone(),
-        dsh: saved["dsh"].as_str().map(str::to_string),
+    let what = saved_agent(&saved);
+    let engine = what.engine.clone();
+    // The home folder is nobody's project: hn's first shell starts there, and a fresh Mac's first
+    // harness, from that shell, wrote its files straight into it (macOS VM, 2026-10-09). Where the form
+    // was opened from home, a new project, as the desktop app makes one. A project the person chose
+    // (remembered) stays theirs, and a terminal from it opens at home (set_engine, the welcome row).
+    let home = machine_home(app, &machine);
+    let at_home = |p: &String| home.as_deref().is_some_and(|h| p.trim_end_matches('/') == h.trim_end_matches('/'));
+    let project = if cwd.as_ref().is_some_and(at_home) {
+        Project::New(String::new())
+    } else {
+        cwd.or_else(|| saved["projects"][&machine].as_str().map(str::to_string))
+            .or_else(|| current.map(|a| a.cwd.clone()).filter(|p| !p.is_empty() && !at_home(p)))
+            .map(Project::Folder)
+            .unwrap_or_else(|| Project::New(String::new()))
     };
-    let project = cwd
-        .or_else(|| saved["projects"][&machine].as_str().map(str::to_string))
-        .or_else(|| current.map(|a| a.cwd.clone()).filter(|p| !p.is_empty()))
-        .map(Project::Folder)
-        .unwrap_or_else(|| Project::New(String::new()));
     let permission = saved["permissions"][&engine]
         .as_str()
         .map(str::to_string)
@@ -517,6 +550,7 @@ fn make_form(app: &mut App, machine: Option<String>, cwd: Option<String>, surfac
         launch_target: None,
         remember_choices: true,
         local_only: false,
+        guest: false,
         prepared_folder: None,
         focus: if task::supported(&engine) { Field::Task } else { Field::Create },
         child: None,
@@ -524,6 +558,8 @@ fn make_form(app: &mut App, machine: Option<String>, cwd: Option<String>, surfac
         trail: vec![],
         area: Rect::default(),
         child_area: Rect::default(),
+        cancel_area: Rect::default(),
+        cancel_chosen: false,
         task_area: Rect::default(),
         task_editor: task::Editor::default(),
         hits: vec![],
@@ -532,6 +568,7 @@ fn make_form(app: &mut App, machine: Option<String>, cwd: Option<String>, surfac
         git: Value::Null,
         git_key: None,
         git_loading: false,
+        submit_after_git: false,
         git_generation: String::new(),
         models: Value::Null,
         profiles: Value::Null,
@@ -546,11 +583,15 @@ fn make_form(app: &mut App, machine: Option<String>, cwd: Option<String>, surfac
 fn refresh_form(app: &App, form: &mut Form) {
     form.machine_label = machine_label(app, &form.draft.machine);
     form.local_only = crate::local::is_local(&form.draft.machine) && app.daemon_down;
-    form.home = app
-        .homes
-        .get(&form.draft.machine)
-        .cloned()
-        .unwrap_or_default();
+    form.guest = app.fleet.shares.contains_key(&form.draft.machine);
+    // Git discovery can finish while its controls have keyboard focus.
+    if matches!(form.focus, Field::Branch | Field::Worktree) && !form.fields().contains(&form.focus) {
+        form.focus = Field::Project;
+        form.child = None;
+        form.child_active = false;
+        form.trail.clear();
+    }
+    form.home = machine_home(app, &form.draft.machine).unwrap_or_default();
     if form.draft.what.engine == "terminal"
         && matches!(&form.draft.project,Project::Folder(p) if p.is_empty())
         && !form.home.is_empty()
@@ -575,8 +616,16 @@ fn refresh_form(app: &App, form: &mut Form) {
     let rows = match &c.kind {
         Choice::Agent => Some(agent_rows(app, &form.draft.machine)),
         Choice::Compatible(dsh) => Some(compatible_rows(app, &form.draft.machine, dsh)),
-        Choice::Project => Some(project_rows(app, &form.draft)),
-        Choice::Machine(_) => Some(modal::new_machine_rows(app, &app.fleet.local_id)),
+        Choice::Project => {
+            let mut rows = project_rows(app, &form.draft, !matches!(form.surface, Surface::Window(_)));
+            // The Machine field (and the welcome header) owns the destination: the projects are the
+            // chosen machine's, and choosing one never switches to another computer.
+            let chosen = app.fleet.launch_machine_id(&form.draft.machine);
+            rows.retain(|row| row.id.strip_prefix("at:").and_then(|s| s.split_once('\t'))
+                .is_none_or(|(machine, _)| machine == chosen || machine == form.draft.machine));
+            Some(rows)
+        }
+        Choice::Machine(_) => Some(modal::new_machine_rows(app, &form.draft.machine)),
         Choice::Approvals => Some(
             data::modes(&form.draft.what.engine)
                 .iter()
@@ -627,6 +676,11 @@ fn resolve_launch_machine(app: &mut App, form: &mut Form) {
     }
 }
 fn agent_rows(app: &App, machine: &str) -> Vec<Row> {
+    // A guest on a machine shared with this account starts Claude Code or Codex there, on its owner's plans, in
+    // a space of its own: nothing from the Store, no other engine (docs/plans/2026-10-19-guest-machine-sharing-plan.md).
+    if app.fleet.shares.contains_key(machine) {
+        return modal::new_what_rows(&[]).into_iter().filter(|r| matches!(r.id.as_str(), "engine:claude" | "engine:codex")).collect();
+    }
     modal::new_what_rows(app.dsh.get(machine).map(Vec::as_slice).unwrap_or(&[]))
 }
 fn compatible_rows(app: &App, machine: &str, dsh: &str) -> Vec<Row> {
@@ -643,11 +697,26 @@ fn compatible_rows(app: &App, machine: &str, dsh: &str) -> Vec<Row> {
         .unwrap_or_else(|| vec![row.and_then(|r| r["engine"].as_str()).unwrap_or("claude")]);
     engines
         .into_iter()
+        .filter(|engine| *engine != "terminal")
         .map(|e| Row::new(format!("engine:{e}"), theme::engine_label(e)))
         .collect()
 }
-fn project_rows(app: &App, draft: &Draft) -> Vec<Row> {
+fn project_rows(app: &App, draft: &Draft, show_machine: bool) -> Vec<Row> {
     const PER_MACHINE: usize = 50;
+    // A guest on a machine shared with this account starts in its workspace or a folder the owner shares, and
+    // browses, makes or clones nothing of the owner's (docs/plans/2026-10-19-guest-machine-sharing-plan.md).
+    let chosen = app.fleet.launch_machine_id(&draft.machine);
+    if app.fleet.shares.contains_key(chosen) {
+        let mut rows = vec![];
+        if let Some(workspace) = app.homes.get(chosen) {
+            rows.push(Row::new(format!("home:{chosen}\t{workspace}"), "My workspace").extra("home workspace").group("Yours"));
+        }
+        for (path, write) in app.guest_folders.get(chosen).into_iter().flatten() {
+            rows.push(Row::new(format!("at:{chosen}\t{path}"), path.clone()).extra("shared folder").group("Shared with you")
+                .right(if *write { "you can edit it" } else { "read only" }));
+        }
+        return rows;
+    }
     let mut rows = vec![];
     if draft.what.engine != "terminal" {
         rows.push(Row::new("clone", "Clone Repository"));
@@ -656,11 +725,18 @@ fn project_rows(app: &App, draft: &Draft) -> Vec<Row> {
     if draft.what.engine != "terminal" {
         rows.push(Row::new("new", "New Folder"));
     }
+    // The chosen machine's home first, as the composer offers "this folder": a machine whose recent
+    // agents all ran in scratch folders otherwise offered nothing else.
+    if let Some(home) = app.homes.get(chosen).filter(|h| crate::sys::path_absolute(h)) {
+        let label = if show_machine { format!("~ @ {}", machine_label(app, chosen)) } else { "~".into() };
+        // (Its own id, not a recent project's "at:": chosen the same way, never counted among them.)
+        rows.push(Row::new(format!("home:{chosen}\t{home}"), label).extra(format!("home {}", app.fleet.machine_name(chosen))).group("Home"));
+    }
     let mut agents: Vec<_> = app
         .fleet
         .agents
         .values()
-        .filter(|a| !a.cwd.is_empty())
+        .filter(|a| !a.cwd.is_empty() && !crate::shell_context::scratch_folder(&a.cwd))
         .collect();
     agents.sort_by_key(|a| {
         (
@@ -692,11 +768,13 @@ fn project_rows(app: &App, draft: &Draft) -> Vec<Row> {
                 .map(String::as_str)
                 .unwrap_or(""),
         );
+        // "folder @ machine", the machine by its name. "local" still finds this computer's.
+        let local = app.fleet.machines.iter().any(|m| m.id == machine && m.local);
         let mut row = Row::new(
             format!("at:{machine}\t{}", a.cwd),
-            format!("{short} @ {}", machine_label(app, machine)),
+            if show_machine { format!("{short} @ {}", machine_label(app, machine)) } else { short },
         )
-        .extra(app.fleet.machine_name(machine))
+        .extra(format!("{}{}", app.fleet.machine_name(machine), if local { " local" } else { "" }))
         .group("Recent projects");
         row.disabled = !app
             .fleet
@@ -716,7 +794,8 @@ fn sync_git(app: &mut App, form: &mut Form, force: bool) {
     } else {
         None
     };
-    if form.draft.what.engine == "terminal" || form.local_only || path.is_none() {
+    // (A guest reads no Git of the owner's: a shared folder is opened as it is.)
+    if form.draft.what.engine == "terminal" || form.local_only || path.is_none() || app.fleet.shares.contains_key(&form.draft.machine) {
         form.git = Value::Null;
         form.git_key = None;
         form.git_loading = false;
@@ -748,11 +827,13 @@ fn sync_git(app: &mut App, form: &mut Form, force: bool) {
             .await
         },
         move |app, reply| {
+            let mut submit = false;
             with_form(app, &id, |app, form| {
                 if form.git_generation != generation {
                     return;
                 }
                 form.git_loading = false;
+                submit = std::mem::take(&mut form.submit_after_git);
                 if form.error == "Checking the project…" { form.error.clear(); }
                 form.git = reply.unwrap_or_else(|_| json!({"error":"UNAVAILABLE"}));
                 if let Some(main) = form.git["mainFolder"].as_str().map(str::to_string)
@@ -769,6 +850,12 @@ fn sync_git(app: &mut App, form: &mut Form, force: bool) {
                 }
                 refresh_form(app, form);
             });
+            // Enter may arrive before the initial project check. Honor it once,
+            // only while this form is still visible and no later input cancelled it.
+            let visible = matches!(&app.modal, Some(Modal::NewHarness(f)) if f.id == id)
+                || app.modal.is_none() && app.home_visible()
+                    && app.welcome.forms.get(&app.tab().id).is_some_and(|f| f.id == id);
+            if submit && visible { start(app); }
         },
     );
 }
@@ -779,13 +866,56 @@ fn store_form(app: &mut App, form: Box<Form>) {
         Surface::Window(tab) => { app.welcome.forms.insert(tab.clone(), form); }
     }
 }
+
+/// Preserve a local draft when first signing in, while invalidating every outstanding
+/// read/launch callback. An uncertain creation keeps its receipt and is checked, never replayed.
+pub(crate) fn account_changed(app: &mut App, local_before: Option<&str>, machine: &str) {
+    welcome::account_changed(app);
+    let mut forms: Vec<_> = std::mem::take(&mut app.welcome.forms).into_values().collect();
+    if let Some(form) = app.new_harness_draft.take() { forms.push(form); }
+    if matches!(app.modal, Some(Modal::NewHarness(_))) {
+        let Some(Modal::NewHarness(form)) = app.modal.take() else { unreachable!() }; forms.push(form);
+    }
+    let windows: std::collections::HashSet<_> = app.tabs.iter().chain(app.sessions.iter().flat_map(|s| s.tabs.iter())).map(|t| t.id.clone()).collect();
+    for mut form in forms {
+        let local = local_before == Some(form.draft.machine.as_str());
+        if !local && !crate::local::is_local(&form.draft.machine) { continue }
+        form.id = uuid::Uuid::new_v4().to_string();
+        form.starting = false; form.checking = false; form.git_loading = false; form.submit_after_git = false;
+        form.git_key = None; form.git = Value::Null; form.models = Value::Null; form.profiles = Value::Null;
+        form.child = None; form.child_active = false; form.trail.clear(); form.projects.clear();
+        form.recent.clear(); form.recent_labels.clear(); form.recent_status.clear();
+        if local {
+            form.draft.machine = machine.into(); form.local_only = false;
+            if let Some((host, _, _)) = &mut form.draft.profile { if local_before == Some(host.as_str()) { *host = machine.into(); } }
+            if let Some(attempt) = &mut form.attempt { if local_before == Some(attempt.machine.as_str()) { attempt.machine = machine.into(); } }
+        }
+        form.error = if form.attempt.is_some() { "Connection changed during launch. Check status to recover the same harness.".into() } else { String::new() };
+        if matches!(&form.surface, Surface::Window(tab) if !windows.contains(tab)) { form.surface = Surface::Dismissed; }
+        store_form(app, form);
+    }
+}
 fn dismiss(app: &mut App, mut form: Box<Form>) {
+    form.submit_after_git = false;
     if let Some(tab) = form.recovery_page.take().filter(|_| form.starting || form.attempt.is_some()) {
         form.surface = Surface::Window(tab);
     } else if matches!(form.surface, Surface::Window(_)) {
-        form.focus = Field::Task;
+        form.focus = Field::Agent;
+        if !form.starting && form.attempt.is_none() { form.error.clear(); }
     } else { form.surface = Surface::Dismissed; }
     store_form(app, form);
+}
+
+/// Esc on the empty home window's form: keep the draft and close the window, returning to the
+/// one the new-window came from. A mid-launch form (starting / attempting) is never closed here —
+/// dismiss() keeps its window so the launch can continue when looked at again.
+fn close_home_window(app: &mut App, mut form: Box<Form>) {
+    form.surface = Surface::Dismissed;
+    form.child = None;
+    form.child_active = false;
+    form.trail.clear();
+    store_form(app, form);
+    app.close_tab(app.active);
 }
 fn take_active(app: &mut App) -> Option<Box<Form>> {
     if matches!(app.modal, Some(Modal::NewHarness(_))) {
@@ -917,7 +1047,7 @@ fn child(app: &mut App, form: &mut Form, kind: Choice, initial: &str) {
                 None
             }
         }
-        Choice::Machine(_) => Some(app.fleet.local_id.clone()),
+        Choice::Machine(action) => Some(if action.is_none() { form.draft.machine.clone() } else { app.fleet.local_id.clone() }),
         Choice::Approvals => Some(form.draft.permission.clone()),
         Choice::Model => Some(
             form.draft
@@ -973,7 +1103,8 @@ fn load_folder(app: &mut App, form: &mut Form, path: String) {
                         c.kind = Choice::Folder(path.clone());
                         c.picker.placeholder =
                             format!("{} · Ctrl-L path", short_path(&path, &form.home));
-                        let mut rows = vec![Row::new("use", "Use this folder")];
+                        // "Use ~/work/app", the folder it means, not "Use this folder".
+                        let mut rows = vec![Row::new("use", format!("Use {}", short_path(&path, &form.home)))];
                         if path != "/" {
                             rows.push(Row::new("up", ".. /"));
                         }
@@ -1005,6 +1136,7 @@ fn reveal(app: &mut App, form: &mut Form) {
     }
     let kind = match form.focus {
         Field::Agent => Choice::Agent,
+        Field::Machine => Choice::Machine(None),
         Field::Project => Choice::Project,
         Field::Task => return,
         Field::Model => Choice::Model,
@@ -1017,6 +1149,9 @@ fn reveal(app: &mut App, form: &mut Form) {
 }
 fn activate(app: &mut App, form: &mut Form) -> bool {
     form.error.clear();
+    // The compact welcome page has no persistent daemon hint. Let submission
+    // explain an unavailable launch and preserve the task instead of doing nothing.
+    if form.focus == Field::Create { return true }
     if form.blocked(form.focus).is_some() {
         if form.git["error"].is_string() {
             sync_git(app, form, true);
@@ -1065,8 +1200,11 @@ fn set_machine(app: &mut App, form: &mut Form, machine: &str) {
     set_project(form, project);
     form.models = Value::Null;
     form.profiles = Value::Null;
+    form.draft.profile = None;
+    // A guest's harness runs on the owner's plans: a model chosen for another machine stays behind.
+    if app.fleet.shares.contains_key(machine) { form.draft.model = None }
     form.resource_generation.clear();
-    crate::input::load_dsh(app, machine.into());
+    crate::input::load_dsh(app, machine.into(), false);
     refresh_form(app, form);
 }
 fn set_engine(form: &mut Form, engine: &str) {
@@ -1095,6 +1233,15 @@ fn step_into(app: &mut App, form: &mut Form, previous: Child, kind: Choice, init
     form.trail.push(previous);
     child(app, form, kind, initial);
     form.child_active = true;
+}
+fn project_action(form: &Form, action: ProjectAction) -> Choice {
+    match action {
+        ProjectAction::Clone => Choice::Clone,
+        ProjectAction::New => Choice::NewFolder,
+        ProjectAction::Open => Choice::Folder(if let Project::Folder(path) = &form.draft.project {
+            path.clone()
+        } else { form.home.clone() }),
+    }
 }
 fn choose(app: &mut App, form: &mut Form) {
     let Some(c) = form.child.take() else { return };
@@ -1131,12 +1278,15 @@ fn choose(app: &mut App, form: &mut Form) {
                     "new" => ProjectAction::New,
                     _ => ProjectAction::Open,
                 };
-                step_into(app, form, c, Choice::Machine(action), "");
+                // The machine is chosen in its own field: Open, New and Clone act on it, never
+                // asking for a machine a second time.
+                let next = project_action(form, action);
+                step_into(app, form, c, next, "");
                 return;
             }
             _ => {
                 if let Some((machine, path)) =
-                    id.strip_prefix("at:").and_then(|s| s.split_once('\t'))
+                    id.strip_prefix("at:").or_else(|| id.strip_prefix("home:")).and_then(|s| s.split_once('\t'))
                 {
                     set_machine(app, form, machine);
                     set_project(form, Project::Folder(path.into()));
@@ -1147,21 +1297,19 @@ fn choose(app: &mut App, form: &mut Form) {
             }
         },
         Choice::Machine(action) => {
+            // A machine may disconnect after the list was drawn.
+            if !app.fleet.machines.iter().any(|m| m.id == id && m.usable()) {
+                form.error = "That machine is not connected".into();
+                form.child = Some(c);
+                return;
+            }
             let action = *action;
             set_machine(app, form, &id);
-            let next = match action {
-                ProjectAction::Clone => Choice::Clone,
-                ProjectAction::New => Choice::NewFolder,
-                ProjectAction::Open => {
-                    Choice::Folder(if let Project::Folder(p) = &form.draft.project {
-                        p.clone()
-                    } else {
-                        form.home.clone()
-                    })
-                }
-            };
-            step_into(app, form, c, next, "");
-            return;
+            if let Some(action) = action {
+                let next = project_action(form, action);
+                step_into(app, form, c, next, "");
+                return;
+            }
         }
         Choice::Approvals => form.draft.permission = id,
         Choice::Model => {
@@ -1248,7 +1396,7 @@ fn choose(app: &mut App, form: &mut Form) {
             } else {
                 query
             };
-            if !path.starts_with('/') {
+            if !crate::sys::path_absolute(&path) {
                 form.error = "Enter an absolute path or ~/folder".into();
                 form.child = Some(c);
                 return;
@@ -1268,10 +1416,24 @@ fn choose(app: &mut App, form: &mut Form) {
     }
     form.child_active = false;
     form.trail.clear();
-    form.focus = Field::Create;
+    // (Chosen from the task, by `@ : %`: back to writing it.)
+    if form.focus != Field::Task { form.focus = Field::Create; }
     form.error.clear();
     refresh_form(app, form);
     sync_git(app, form, false);
+}
+/// `@ : %` typed where a word starts in the task: the chooser of that scope (the shell composer's
+/// `@ computer`, `: project`, `% model`). Inside a word each is a letter.
+fn scope_choice(form: &Form, ch: char) -> Option<Choice> {
+    let task = &form.draft.task;
+    let before = task.get(..form.task_editor.cursor).unwrap_or(task);
+    if !before.chars().next_back().is_none_or(char::is_whitespace) { return None }
+    match ch {
+        '@' => Some(Choice::Machine(None)),
+        ':' => Some(Choice::Project),
+        '%' if form.fields().contains(&Field::Model) => Some(Choice::Model),
+        _ => None,
+    }
 }
 fn back(app: &mut App, form: &mut Form) -> bool {
     if form.child_active {
@@ -1299,40 +1461,41 @@ fn back(app: &mut App, form: &mut Form) -> bool {
         false
     }
 }
-fn terminal_selected(form: &Form) -> bool {
-    form.child_active && form.child.as_ref().is_some_and(|child|
-        child.kind == Choice::Agent && child.picker.current_id().as_deref() == Some("engine:terminal"))
-}
-
-fn open_terminal(app: &mut App, mut form: Box<Form>) {
-    if matches!(form.surface, Surface::Window(_)) {
-        form.child = None;
-        form.child_active = false;
-        form.trail.clear();
-        form.focus = Field::Terminal;
-        return welcome::activate(app, form);
-    }
-    let machine = form.draft.machine.clone();
-    let cwd = match &form.draft.project {
-        Project::Folder(path) if !path.is_empty() => Some(path.clone()),
-        _ => (!form.home.is_empty()).then(|| form.home.clone()),
-    };
-    // Terminal is an immediate action. Keep the agent draft (including its task)
-    // for when New Harness is reopened; never send that task to a shell.
-    form.child = None;
-    form.child_active = false;
-    form.trail.clear();
-    dismiss(app, form);
-    crate::input::new_shell_from(app, Some((machine, String::new())), crate::app::Placement::Auto(None), cwd, None);
-}
-
 pub fn key(app: &mut App, mut form: Box<Form>, key: KeyEvent) {
+    if key.code != KeyCode::Enter || key.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) {
+        form.submit_after_git = false;
+    }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    // → enters a field's choices; ← comes back out, once the query's cursor is at its start: a step
+    // back (a folder's parent list), else to the field, its choices still beside the form.
+    if key.code == KeyCode::Left && !ctrl && form.child_active && form.child.as_ref().is_some_and(|c| c.picker.qcursor == 0) {
+        if let Some(previous) = form.trail.pop() { form.child = Some(previous) }
+        else if form.focus == Field::Task { form.child = None; form.child_active = false }
+        else { form.child_active = false }
+        form.error.clear();
+        store_form(app, form);
+        return;
+    }
     if key.code == KeyCode::Esc || (ctrl && matches!(key.code, KeyCode::Char('c' | 'g'))) {
         if back(app, &mut form) {
             store_form(app, form);
+        } else if matches!(form.surface, Surface::Window(_)) && form.draft.task.trim().is_empty() && !form.starting && form.attempt.is_none() && app.tabs.len() > 1 {
+            // The empty home window's form is not a modal you cancel with focus, it is the window
+            // itself: Esc closes the window and returns to the one it came from (tmux's last-window).
+            close_home_window(app, form);
         } else {
+            if matches!(form.surface, Surface::Window(_)) && form.draft.task.trim().is_empty() && !form.starting && form.attempt.is_none() {
+                form.focus = Field::Task;
+                store_form(app, form);
+                return;
+            }
+            // A welcome page is a window, not a modal. First leave the task editor;
+            // then return to the previous window, keeping this window's draft intact.
+            let previous = (matches!(form.surface, Surface::Window(_)) && form.focus != Field::Task)
+                .then(|| app.last_tab().and_then(|id| app.tabs.iter().position(|tab| &tab.id == id)))
+                .flatten();
             dismiss(app, form);
+            if let Some(index) = previous { app.select_tab(index); }
         }
         return;
     }
@@ -1348,33 +1511,60 @@ pub fn key(app: &mut App, mut form: Box<Form>, key: KeyEvent) {
         }
         return;
     }
-    if key.code == KeyCode::Enter && terminal_selected(&form) {
-        open_terminal(app, form);
-        return;
-    }
-    if !form.child_active && matches!(key.code, KeyCode::Enter | KeyCode::Char(' '))
+    // → opens these rows as Enter does: they have no chooser to enter.
+    if !form.child_active && matches!(key.code, KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right)
         && matches!(form.focus, Field::Terminal | Field::Recent(_) | Field::Browse) {
         return welcome::activate(app, form);
     }
     let mut launch = false;
-    if !form.child_active && form.focus == Field::Task {
+    let scope = match key.code {
+        KeyCode::Char(ch) if !form.child_active && form.focus == Field::Task
+            && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && form.blocked(Field::Task).is_none() => scope_choice(&form, ch),
+        _ => None,
+    };
+    if let Some(kind) = scope {
+        // The chooser drops down under the task; Esc leaves the task as it was.
+        child(app, &mut form, kind, "");
+        form.child_active = true;
+    } else if !form.child_active && form.focus == Field::Task {
         match key.code {
             KeyCode::Tab | KeyCode::BackTab => {
-                form.move_by(if key.code == KeyCode::BackTab { -1 } else { 1 });
+                form.move_by(match key.code { KeyCode::Up | KeyCode::BackTab => -1, _ => 1 });
                 reveal(app, &mut form);
             }
-            KeyCode::Enter if !key.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) => launch = true,
-            _ => {
+            KeyCode::Up | KeyCode::Down => {
+                if !form.task_editor.key(&mut form.draft.task, key, form.task_area.width.max(1) as usize) {
+                    form.move_by(if key.code == KeyCode::Up { -1 } else { 1 });
+                    reveal(app, &mut form);
+                }
+            }
+            KeyCode::Enter if !key.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) => {
+                form.focus = Field::Create;
+                form.child = None;
+                // With a task, Enter starts it: the second Enter, on Start, was the step a newcomer
+                // stopped at (macOS VM, 2026-10-09). Without one it still steps to Start.
+                launch = !form.draft.task.trim().is_empty();
+            }
+            _ if form.blocked(Field::Task).is_none() => {
                 form.task_editor.key(&mut form.draft.task, key, form.task_area.width.max(1) as usize);
                 form.error.clear();
             }
+            _ => {}
         }
     } else if form.child_active {
         if let Some(c) = &mut form.child {
             let editing = c.kind.editing();
             match key.code {
                 KeyCode::Enter => choose(app, &mut form),
-                KeyCode::Tab | KeyCode::BackTab => form.child_active = false,
+                KeyCode::Tab | KeyCode::BackTab => {
+                    form.child_active = false;
+                    // (Opened from the task by `@ : %`: nothing stays open behind it.)
+                    if form.focus == Field::Task {
+                        form.child = None;
+                        form.trail.clear();
+                    }
+                }
                 KeyCode::Char('l') if ctrl && matches!(c.kind, Choice::Folder(_)) => {
                     let path = if let Choice::Folder(path) = &c.kind {
                         path.clone()
@@ -1437,9 +1627,24 @@ pub fn key(app: &mut App, mut form: Box<Form>, key: KeyEvent) {
                 form.move_by(if key.code == KeyCode::BackTab { -1 } else { 1 });
                 reveal(app, &mut form);
             }
+            // The dialog's button row: ← → choose between Cancel and Start, as every dialog's
+            // buttons do; Enter on Cancel closes the form, as Esc does.
+            KeyCode::Left | KeyCode::Right if form.focus == Field::Create && !matches!(form.surface, Surface::Window(_)) => {
+                form.cancel_chosen = key.code == KeyCode::Left;
+            }
+            KeyCode::Enter | KeyCode::Char(' ') if form.focus == Field::Create && form.cancel_chosen => {
+                form.cancel_chosen = false;
+                dismiss(app, form);
+                return;
+            }
             KeyCode::Enter | KeyCode::Char(' ') => launch = activate(app, &mut form),
             KeyCode::Right if form.focus != Field::Create => {
                 activate(app, &mut form);
+            }
+            // ← steps back to the task, as in the command panel (→ in, ← back).
+            KeyCode::Left if matches!(form.focus, Field::Recent(_) | Field::Browse | Field::Terminal) => {
+                form.focus = Field::Task;
+                reveal(app, &mut form);
             }
             KeyCode::Left | KeyCode::PageUp | KeyCode::PageDown
                 if form.focus == Field::Worktree =>
@@ -1486,12 +1691,15 @@ pub fn key(app: &mut App, mut form: Box<Form>, key: KeyEvent) {
     }
 }
 pub fn paste(form: &mut Form, text: &str) {
+    form.submit_after_git = false;
     if form.starting || form.attempt.is_some() {
         return;
     }
     if !form.child_active && form.focus == Field::Task {
-        form.task_editor.insert(&mut form.draft.task, text);
-        form.error.clear();
+        if form.blocked(Field::Task).is_none() {
+            form.task_editor.insert(&mut form.draft.task, text);
+            form.error.clear();
+        }
         return;
     }
     if let Some(c) = &mut form.child {
@@ -1514,6 +1722,9 @@ pub fn paste(form: &mut Form, text: &str) {
 }
 pub fn mouse(app: &mut App, mouse: MouseEvent) {
     let Some(mut form) = take_active(app) else { return };
+    if matches!(mouse.kind, MouseEventKind::Down(_) | MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) {
+        form.submit_after_git = false;
+    }
     let pos = Position::new(mouse.column, mouse.row);
     let mut launch = false;
     if !form.starting && form.attempt.is_some() {
@@ -1546,15 +1757,16 @@ pub fn mouse(app: &mut App, mouse: MouseEvent) {
                 c.picker.move_by(delta as i64);
             }
         } else if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            if form.cancel_area.contains(pos) {
+                // `[ Cancel ]`: as Esc closes the dialog, the draft kept for next time.
+                dismiss(app, form);
+                return;
+            }
             if form.child.is_some() && form.child_area.contains(pos) {
                 form.child_active = true;
                 let c = form.child.as_mut().unwrap();
                 if let Some((_, index)) = c.picker.row_at.iter().find(|(y, _)| *y == mouse.row) {
                     c.picker.cursor = *index;
-                    if terminal_selected(&form) {
-                        open_terminal(app, form);
-                        return;
-                    }
                     choose(app, &mut form);
                 }
             } else if form.task_area.contains(pos) {
@@ -1604,9 +1816,13 @@ pub fn start(app: &mut App) {
     let fail = if form.local_only && form.draft.what.engine != "terminal" {
         Some("Run `harness start` to connect agents, then retry. Your task stays here.".into())
     } else if let Some(error) = task::error(&form.draft.what.engine, &form.draft.task) {
+        form.focus = Field::Task;
         Some(error)
     } else if form.git_loading {
+        form.submit_after_git = true;
         Some("Checking the project…".into())
+    } else if form.git["error"] == "OFFLINE" {
+        Some("That machine is not connected. Reconnect or choose another project.".into())
     } else if form.git["error"].is_string() {
         Some("Could not read this project. Choose Branch to retry.".into())
     } else {
@@ -1778,11 +1994,90 @@ pub fn completed(app: &mut App, id: &str, error: Option<String>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn terminal_is_an_action_not_an_agent_or_a_remembered_default() {
+        let rows = modal::new_what_rows(&[
+            json!({"id":"example/shell", "engine":"terminal", "name":"Shell"}),
+            json!({"id":"example/blender", "engine":"codex", "name":"Blender"}),
+        ]);
+        assert!(!rows.iter().any(|row| row.id.contains("terminal") || row.id.contains("example/shell")));
+        assert!(rows.iter().any(|row| row.id == "engine:codex"));
+        assert!(rows.iter().any(|row| row.id == "dsh:example/blender:codex"));
+        for saved in [Value::Null, json!({"engine":"terminal", "label":"Terminal", "dsh":"old/shell"})] {
+            let what = saved_agent(&saved);
+            assert_eq!(what.engine, "opencode");
+            assert_eq!(what.label, "OpenCode");
+            assert!(what.dsh.is_none());
+        }
+        let what = saved_agent(&json!({"engine":"codex", "label":"Blender · Codex", "dsh":"example/blender"}));
+        assert_eq!(what.engine, "codex");
+        assert_eq!(what.label, "Blender · Codex");
+        assert_eq!(what.dsh.as_deref(), Some("example/blender"));
+    }
+
+    #[tokio::test]
+    async fn store_compatibility_choices_also_exclude_shells() {
+        let mut app = app();
+        app.dsh.insert("local".into(), vec![json!({"id":"example/blender", "engine":"codex", "engines":["terminal", "codex"]})]);
+        let rows = compatible_rows(&app, "local", "example/blender");
+        assert_eq!(rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), vec!["engine:codex"]);
+    }
+
+    #[test]
+    fn a_guest_starts_in_its_workspace_or_a_folder_the_owner_shares_and_browses_nothing_of_the_owners() {
+        let mut app = app();
+        app.fleet.shares.insert("dee".into(), crate::fleet::MachineShare { owner: "Dee".into(), email: "dee@acme.io".into(), team: false });
+        app.homes.insert("dee".into(), "/Users/Shared/HarnessGuests/hg_0/work".into());
+        app.guest_folders.insert("dee".into(), vec![("/Users/dee/code/app".into(), true), ("/Users/dee/docs".into(), false)]);
+        let draft = |machine: &str| Draft {
+            machine: machine.into(), what: saved_agent(&Value::Null), project: Project::New(String::new()), task: String::new(),
+            permission: "auto".into(), worktree: None, branch: None, new_branch: None, model: None, profile: None,
+        };
+        let rows = project_rows(&app, &draft("dee"), false);
+        assert_eq!(rows.iter().map(|r| (r.id.as_str(), r.label.as_str(), r.right.as_str())).collect::<Vec<_>>(), [
+            ("home:dee\t/Users/Shared/HarnessGuests/hg_0/work", "My workspace", ""),
+            ("at:dee\t/Users/dee/code/app", "/Users/dee/code/app", "you can edit it"),
+            ("at:dee\t/Users/dee/docs", "/Users/dee/docs", "read only"),
+        ]);
+        // This account's own machine still opens, makes and clones folders.
+        let own = project_rows(&app, &draft("local"), false);
+        assert!(own.iter().any(|r| r.id == "folder"));
+    }
+
+    #[test]
+    fn a_guest_starts_claude_code_or_codex_on_a_machine_shared_with_it_and_nothing_from_its_store() {
+        let mut app = app();
+        app.dsh.insert("dee".into(), vec![json!({"id":"example/blender", "engine":"codex", "name":"Blender"})]);
+        app.fleet.shares.insert("dee".into(), crate::fleet::MachineShare { owner: "Dee".into(), email: "dee@acme.io".into(), team: false });
+        let ids = |rows: Vec<Row>| rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
+        assert_eq!(ids(agent_rows(&app, "dee")), ["engine:claude", "engine:codex"]);
+        // This account's own machines still offer every engine.
+        assert!(agent_rows(&app, "local").len() > 2);
+    }
+
+    /// A guest's harness runs on the owner's plans, and the owner's daemon lists a guest no models or
+    /// profiles (GUEST_NOT_ALLOWED): no Model or Profile is offered there, and none chosen goes along.
+    #[tokio::test]
+    async fn a_guest_is_offered_no_model_or_profile_on_a_machine_shared_with_it() {
+        let mut app = app();
+        app.fleet.machines.push(crate::fleet::Machine { shared: false, id: "dee".into(), name: "Dee's Mac".into(), local: false, status: "online".into(), reach: crate::fleet::Reach::Ready });
+        app.fleet.shares.insert("dee".into(), crate::fleet::MachineShare { owner: "Dee".into(), email: "dee@acme.io".into(), team: false });
+        open(&mut app, None, Some("/home/dev/repo".into()));
+        let Some(Modal::NewHarness(mut form)) = app.modal.take() else { panic!() };
+        set_engine(&mut form, "codex");
+        assert!(form.fields().contains(&Field::Model) && form.fields().contains(&Field::Profile), "this computer's own");
+        form.draft.model = Some(("own-grid".into(), "qwen-35b".into(), "studio".into()));
+        set_machine(&mut app, &mut form, "dee");
+        assert!(!form.fields().contains(&Field::Model));
+        assert!(!form.fields().contains(&Field::Profile));
+        assert_eq!((form.draft.model.clone(), form.draft.profile.clone()), (None, None));
+    }
+
     fn app() -> App {
         let (sink, _) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(19789, sink, (150, 42));
         app.fleet.local_id = "local".into();
-        app.fleet.machines.push(crate::fleet::Machine {
+        app.fleet.machines.push(crate::fleet::Machine { shared: false,
             id: "local".into(),
             name: "studio".into(),
             local: true,
@@ -1809,11 +2104,205 @@ mod tests {
         }
     }
 
+    fn press(app: &mut App, code: KeyCode) {
+        let Some(Modal::NewHarness(form)) = app.modal.take() else { panic!() };
+        key(app, form, KeyEvent::new(code, KeyModifiers::NONE));
+    }
+    fn form_of(app: &App) -> &Form {
+        let Some(Modal::NewHarness(form)) = &app.modal else { panic!() };
+        form
+    }
+
+    #[tokio::test]
+    async fn a_chooser_drops_down_under_its_field_in_the_panels_style() {
+        let _l = crate::term_out::colours_lock();
+        let mut app = app();
+        open(&mut app, None, Some("/home/dev/project".into()));
+        let Some(Modal::NewHarness(mut form)) = app.modal.take() else { panic!() };
+        form.focus = Field::Project;
+        child(&mut app, &mut form, Choice::Project, "");
+        let body = Rect::new(0, 0, 120, 36);
+        draw(&mut Buffer::empty(body), body, &mut form);
+        assert!(form.child_area.is_empty(), "arrowing onto a field drops nothing down");
+        form.child_active = true;
+        let mut buf = Buffer::empty(body);
+        draw(&mut buf, body, &mut form);
+        let at = form.hits.iter().find(|(_, f)| *f == Field::Project).unwrap().0;
+        assert_eq!(form.child_area.y, at.y + 1, "right under the Project row");
+        assert_eq!(form.child_area.intersection(form.area), form.child_area, "inside the form: no side panel");
+        assert!(form.task_area.intersection(form.child_area).is_empty(), "never over the Task line");
+        assert_eq!(buf[(form.child_area.x + 1, form.child_area.y)].symbol(), "›", "the query line first");
+        let rule: String = (form.child_area.x + 1..form.child_area.right() - 1).map(|x| buf[(x, form.child_area.y + 1)].symbol()).collect();
+        assert!(rule.contains('/') && rule.ends_with('─'), "the count rule: {rule}");
+        let keys: String = (form.child_area.x..form.child_area.right()).map(|x| buf[(x, form.child_area.bottom() - 1)].symbol()).collect();
+        assert!(keys.contains("↑↓ move") && keys.contains("esc back"), "the keys line: {keys}");
+        let c = crate::settings::chrome();
+        let (y, _) = form.child.as_ref().unwrap().picker.row_at[0];
+        // (Under NO_COLOR the chosen row has no band, only a modifier.)
+        assert_eq!(buf[(form.child_area.x + 3, y)].bg, c.selected.bg.unwrap_or(ratatui::style::Color::Reset), "the chosen row on the panel's band");
+        assert!(buf[(form.child_area.x + 3, y)].modifier.contains(c.selected.add_modifier));
+        // A chooser's error: in the dropdown, not again in the form's footer.
+        form.error = "That machine is not connected".into();
+        let mut buf = Buffer::empty(body);
+        draw(&mut buf, body, &mut form);
+        let text: String = buf.content().iter().map(|c| c.symbol()).collect();
+        assert_eq!(text.matches("That machine is not connected").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn the_dropdown_says_what_it_waits_for_and_its_error_in_place_of_its_keys() {
+        use ratatui::widgets::StatefulWidget;
+        let mut picker = Picker::new("", "Search folders");
+        picker.busy = Some("Loading folders…".into());
+        let area = Rect::new(0, 0, 50, 6);
+        let mut buf = Buffer::empty(area);
+        let mut dropdown = view::Dropdown { editing: false, error: "That machine is not connected", chrome: crate::settings::chrome_with(true), cursor: None };
+        (&mut dropdown).render(area, &mut buf, &mut picker);
+        assert_eq!(dropdown.cursor, Some(Position::new(3, 0)), "the text cursor where the query starts");
+        let row = |y| (0..50).map(|x| buf[(x, y)].symbol()).collect::<String>();
+        assert!(row(0).starts_with(" › Search folders"), "{}", row(0));
+        assert!(row(1).starts_with(" 0/0 ─") && row(1).trim_end().ends_with("Loading folders…"), "{}", row(1));
+        assert!(row(2).trim().is_empty(), "no empty-list notice while it loads: {}", row(2));
+        assert_eq!(row(5).trim(), "That machine is not connected");
+    }
+
+    /// The dropdown drawn with the panel's line widgets is the dropdown the hand-drawn lines drew:
+    /// a list or a path being typed, loading, failed, every width up to 160, in a dark theme, a
+    /// light one and NO_COLOR.
+    #[test]
+    fn the_dropdown_draws_what_it_did_with_the_hand_drawn_lines() {
+        use crate::settings::oracle::{chromes, grounds, LONG};
+        use ratatui::widgets::StatefulWidget;
+        let _l = crate::term_out::colours_lock();
+        // (The spinner still, so the two draws a moment apart show the same frame.)
+        theme::begin_animation_frame(false);
+        let n = LONG.chars().count();
+        // (editing, query, its cursor, loading, the error)
+        let cases: [(bool, &str, usize, Option<&str>, &str); 7] = [
+            (false, "", 0, None, ""),
+            (false, "pro", 3, None, ""),
+            (false, LONG, n, None, ""),
+            (false, LONG, 0, None, ""),
+            (false, "", 0, Some("Loading folders…"), ""),
+            (false, "", 0, None, "That machine is not connected"),
+            (true, "~/code/api", 10, None, ""),
+        ];
+        // (From 3 columns: narrower, the old query line drew its mark past the dropdown's padding,
+        // or past the dropdown; the widget keeps to its area. Wider ones in steps — every width the
+        // line widgets are checked at is too slow here.)
+        let widths = [3, 4, 5, 8, 23, 24, 25, 30, 40, 47, 64, 80, 96, 120, 159, 160];
+        for c in chromes() { for w in widths { for h in [1, 2, 3, 4, 6, 12] {
+            let area = Rect::new(2, 1, w, h);
+            // (Over cells already written: the dropdown clears what it covers and touches nothing else.)
+            let [_, ground] = grounds(Rect::new(0, 0, w + 4, h + 2));
+            {
+                for (editing, query, at, busy, error) in cases {
+                    let make = || {
+                        let mut p = Picker::new("", "Search projects");
+                        p.set_rows((0..9).map(|i| crate::picker::Row::new(format!("p{i}"), format!("project-{i}")).right("~/code")).collect());
+                        p.query = query.into();
+                        p.refilter();
+                        p.qcursor = at;
+                        p.busy = busy.map(String::from);
+                        p
+                    };
+                    let (mut a, mut b) = (make(), make());
+                    let (mut old, mut new) = (ground.clone(), ground.clone());
+                    let mut was = view::Dropdown { editing, error, chrome: crate::settings::Chrome { ..c }, cursor: None };
+                    view::oracle::render(&mut was, area, &mut old, &mut a);
+                    let mut now = view::Dropdown { editing, error, chrome: crate::settings::Chrome { ..c }, cursor: None };
+                    (&mut now).render(area, &mut new, &mut b);
+                    let what = format!("{w}x{h} editing {editing} {query:?} at {at} {busy:?} {error:?}");
+                    assert_eq!(was.cursor, now.cursor, "{what}");
+                    assert_eq!((a.xoffset.get(), a.prompt_at.get(), &a.row_at, a.page_rows.get()), (b.xoffset.get(), b.prompt_at.get(), &b.row_at, b.page_rows.get()), "{what}");
+                    assert!(old == new, "{what}: the cells that differ, as drawn now: {:?}", old.diff(&new));
+                }
+            }
+        } } }
+    }
+
+    /// `@` in the task (or the Machine field) lists the machines; ↑ ↓ move through them and stay
+    /// where they were moved to through the refreshes that follow.
+    #[tokio::test]
+    async fn arrows_move_through_the_machines_at_lists() {
+        let mut app = app();
+        for (id, name) in [("lap", "laptop"), ("box", "gpu-box")] {
+            app.fleet.machines.push(crate::fleet::Machine { shared: false, id: id.into(), name: name.into(), local: false,
+                status: "online".into(), reach: crate::fleet::Reach::Ready });
+        }
+        open(&mut app, None, Some("/home/dev/project".into()));
+        press(&mut app, KeyCode::Char('@'));
+        fn current(app: &App) -> Option<String> { form_of(app).child.as_ref().and_then(|c| c.picker.current_id()) }
+        let first = current(&app);
+        press(&mut app, KeyCode::Down);
+        let second = current(&app);
+        assert_ne!(second, first, "↓ moves");
+        crate::new_harness::refresh(&mut app);
+        assert_eq!(current(&app), second, "a refresh keeps the row ↓ moved to");
+        press(&mut app, KeyCode::Up);
+        crate::new_harness::refresh(&mut app);
+        assert_eq!(current(&app), first, "↑ moves back");
+    }
+
+    #[tokio::test]
+    async fn at_colon_percent_in_the_task_open_their_choosers() {
+        let mut app = app();
+        open(&mut app, None, Some("/home/dev/project".into()));
+        for ch in "fix the login ".chars() { press(&mut app, KeyCode::Char(ch)); }
+        press(&mut app, KeyCode::Char('@'));
+        let f = form_of(&app);
+        assert_eq!(f.child.as_ref().map(|c| c.kind.clone()), Some(Choice::Machine(None)));
+        assert!(f.child_active);
+        assert_eq!(f.draft.task, "fix the login ", "the @ is not typed into the task");
+        press(&mut app, KeyCode::Esc);
+        let f = form_of(&app);
+        assert!(f.child.is_none());
+        assert_eq!((f.focus, f.draft.task.as_str()), (Field::Task, "fix the login "));
+        press(&mut app, KeyCode::Char('%'));
+        assert_eq!(form_of(&app).child.as_ref().map(|c| c.kind.clone()), Some(Choice::Model));
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char(':'));
+        assert_eq!(form_of(&app).child.as_ref().map(|c| c.kind.clone()), Some(Choice::Project));
+        // The dropdown opens under the task, its text still in view.
+        let Some(Modal::NewHarness(mut form)) = app.modal.take() else { panic!() };
+        let body = Rect::new(0, 0, 120, 36);
+        draw(&mut Buffer::empty(body), body, &mut form);
+        assert_eq!(form.child_area.y, form.task_area.bottom());
+        app.modal = Some(Modal::NewHarness(form));
+        press(&mut app, KeyCode::Esc);
+        // Tab leaves it as Esc does: no chooser left behind the task.
+        press(&mut app, KeyCode::Char('@'));
+        press(&mut app, KeyCode::Tab);
+        let f = form_of(&app);
+        assert_eq!((f.focus, f.child.is_none(), f.child_active), (Field::Task, true, false));
+        for ch in "a@b".chars() { press(&mut app, KeyCode::Char(ch)); }
+        assert!(form_of(&app).child.is_none());
+        assert_eq!(form_of(&app).draft.task, "fix the login a@b", "inside a word it is a letter");
+    }
+
+    #[tokio::test]
+    async fn a_task_the_agent_cannot_take_names_it_and_a_reopened_form_is_on_the_task() {
+        let mut app = app();
+        open(&mut app, None, Some("/home/dev/project".into()));
+        let Some(Modal::NewHarness(mut form)) = app.modal.take() else { panic!() };
+        set_engine(&mut form, "terminal");
+        form.draft.what.label = "Terminal".into();
+        assert_eq!(form.blocked(Field::Task).as_deref(), Some("Not available for Terminal"));
+        set_engine(&mut form, "codex");
+        form.focus = Field::Model;
+        app.modal = Some(Modal::NewHarness(form));
+        press(&mut app, KeyCode::Esc);
+        assert!(app.modal.is_none());
+        open(&mut app, None, None);
+        let f = form_of(&app);
+        assert_eq!((f.focus, f.child.is_none(), f.child_active), (Field::Task, true, false));
+    }
+
     #[tokio::test]
     async fn local_shell_entry_does_not_override_the_registered_launch_machine() {
         let mut app = app();
         let shell = crate::local::MACHINE;
-        app.fleet.machines.insert(0, crate::fleet::Machine {
+        app.fleet.machines.insert(0, crate::fleet::Machine { shared: false,
             id: shell.into(), name: "m0".into(), local: true,
             status: "running".into(), reach: crate::fleet::Reach::Ready,
         });
@@ -1821,7 +2310,7 @@ mod tests {
             open(&mut app, explicit, None);
             let Some(Modal::NewHarness(form)) = &app.modal else { panic!() };
             assert_eq!(form.draft.machine, "local");
-            assert_eq!(form.project_label(), "New Folder @ local");
+            assert_eq!((form.project_name().as_str(), form.machine_label.as_str()), ("New Folder", app.fleet.local_machine_name().as_str()));
             for rows in [modal::machine_rows(&app), modal::new_machine_rows(&app, shell)] {
                 assert_eq!(rows.len(), 1);
                 assert_eq!(rows[0].id, "local");
@@ -1834,18 +2323,18 @@ mod tests {
             app.fleet.agents.insert(agent.key(), agent);
         }
         let Some(Modal::NewHarness(form)) = &app.modal else { panic!() };
-        let rows = project_rows(&app, &form.draft);
+        let rows = project_rows(&app, &form.draft, true);
         let recent: Vec<_> = rows.iter().filter(|r| r.id.starts_with("at:")).collect();
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].id, "at:local\t/home/dev/repo");
-        assert_eq!(recent[0].label, "~/repo @ local");
+        assert_eq!(recent[0].label, format!("~/repo @ {}", app.fleet.local_machine_name()), "its machine by name, not '@ local'");
     }
 
     #[tokio::test]
     async fn project_search_reaches_remote_machines_after_a_large_local_history() {
         let mut app = app();
         for name in ["office", "m2"] {
-            app.fleet.machines.push(crate::fleet::Machine {
+            app.fleet.machines.push(crate::fleet::Machine { shared: false,
                 id: name.into(), name: name.into(), local: false,
                 status: "running".into(), reach: crate::fleet::Reach::Ready,
             });
@@ -1862,21 +2351,25 @@ mod tests {
         }
         open(&mut app, None, None);
         let Some(Modal::NewHarness(mut form)) = app.modal.take() else { panic!() };
+        // The projects are the chosen machine's (the Machine field picks it): this computer's own,
+        // at most fifty, and none of another machine's.
         child(&mut app, &mut form, Choice::Project, "");
-        assert_eq!(form.child.as_ref().unwrap().picker.rows.iter().filter(|r| r.id.starts_with("at:")).count(), 52);
+        let recent = |form: &Form| form.child.as_ref().unwrap().picker.rows.iter().filter(|r| r.id.starts_with("at:")).map(|r| r.id.clone()).collect::<Vec<_>>();
+        assert_eq!(recent(&form).len(), 50);
+        assert!(recent(&form).iter().all(|id| !id.starts_with("at:office") && !id.starts_with("at:m2")));
+        // A large local history does not crowd out a remote machine's: chosen, its project is there.
         for machine in ["office", "m2"] {
-            for query in [format!("{machine} harness"), format!("harness {machine}")] {
-                let picker = &mut form.child.as_mut().unwrap().picker;
-                picker.set_query(&query);
-                let selected = picker.current().expect("the remote project is searchable");
-                assert_eq!(selected.id, format!("at:{machine}\t/home/dev/harnesses/autonomous-harness-2026-000"), "{query}");
-                assert!(selected.label.ends_with(&format!(" @ {machine}")));
-                assert!(!selected.disabled);
-            }
+            set_machine(&mut app, &mut form, machine);
+            child(&mut app, &mut form, Choice::Project, "");
+            assert_eq!(recent(&form), [format!("at:{machine}\t/home/dev/harnesses/autonomous-harness-2026-000")]);
+            let picker = &mut form.child.as_mut().unwrap().picker;
+            picker.set_query("harness");
+            let selected = picker.current().expect("the machine's project is searchable");
+            assert!(selected.label.ends_with(&format!(" @ {machine}")), "{}", selected.label);
+            assert!(!selected.disabled);
             choose(&mut app, &mut form);
             assert_eq!(form.draft.machine, machine);
             assert!(matches!(&form.draft.project, Project::Folder(path) if path == "/home/dev/harnesses/autonomous-harness-2026-000"));
-            child(&mut app, &mut form, Choice::Project, "");
         }
     }
 
@@ -1885,7 +2378,7 @@ mod tests {
         let mut app = app();
         let shell = crate::local::MACHINE;
         for (id, local) in [(shell, true), ("office", false)] {
-            app.fleet.machines.push(crate::fleet::Machine {
+            app.fleet.machines.push(crate::fleet::Machine { shared: false,
                 id: id.into(), name: id.into(), local,
                 status: "running".into(), reach: crate::fleet::Reach::Ready,
             });
@@ -1913,7 +2406,7 @@ mod tests {
         }
         open(&mut app, None, None);
         let Some(Modal::NewHarness(form)) = &app.modal else { panic!() };
-        let rows = project_rows(&app, &form.draft);
+        let rows = project_rows(&app, &form.draft, true);
         for machine in ["local", "office"] {
             let prefix = format!("at:{machine}\t");
             let actual: Vec<_> = rows.iter().filter(|r| r.id.starts_with(&prefix)).map(|r| r.id.clone()).collect();
@@ -1922,6 +2415,95 @@ mod tests {
             assert_eq!(actual, expected);
         }
         assert!(!rows.iter().any(|r| r.id.starts_with(&format!("at:{shell}\t"))));
+    }
+
+    /// → enters a field's choices and ← comes back out (at the query's start), the choices still
+    /// shown beside the form; a typed query keeps ← for its cursor.
+    #[tokio::test]
+    async fn left_leaves_a_chooser_that_right_entered() {
+        let mut app = app();
+        open(&mut app, None, None);
+        let Some(Modal::NewHarness(mut form)) = app.modal.take() else { panic!() };
+        form.focus = Field::Agent;
+        reveal(&mut app, &mut form);
+        app.modal = Some(Modal::NewHarness(form));
+        press(&mut app, KeyCode::Right);
+        assert!(form_of(&app).child_active, "→ enters the choices");
+        press(&mut app, KeyCode::Char('c'));
+        press(&mut app, KeyCode::Left);
+        assert!(form_of(&app).child_active, "← moves the query's cursor first");
+        press(&mut app, KeyCode::Left);
+        assert!(!form_of(&app).child_active, "← at the query's start comes back to the field");
+        assert_eq!(form_of(&app).focus, Field::Agent);
+        assert!(form_of(&app).child.is_some(), "its choices stay in view");
+    }
+
+    /// The dialog's Start is a button on its own line, in view at 80×24 whatever the agent's settings;
+    /// a click on it is Start.
+    #[tokio::test]
+    async fn the_dialog_ends_with_a_start_button_always_in_view() {
+        let mut app = app();
+        open(&mut app, None, None);
+        let Some(Modal::NewHarness(mut form)) = app.modal.take() else { panic!() };
+        for engine in ["claude", "codex", "terminal"] {
+            set_engine(&mut form, engine);
+            let area = Rect::new(0, 0, 80, 24);
+            let mut buf = Buffer::empty(area);
+            view::draw(&mut buf, area, &mut form);
+            let text: Vec<String> = (0..area.height).map(|y| (0..area.width).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
+            let label = form.describe(Field::Create).0;
+            assert!(text.iter().any(|l| l.contains(&format!("[ {label} ]"))), "{engine}: no Start button\n{}", text.join("\n"));
+            assert!(form.hits.iter().any(|(r, f)| *f == Field::Create && r.height == 1 && text[r.y as usize].contains("[ ")), "the button is its click target");
+            assert!(text.iter().any(|l| l.contains("[ Cancel ]")), "{engine}: no Cancel button");
+            assert!(form.cancel_area.width > 0 && text[form.cancel_area.y as usize].contains("[ Cancel ]"));
+        }
+        // A click on Cancel closes the form.
+        app.modal = Some(Modal::NewHarness(form));
+        let Some(Modal::NewHarness(form)) = &app.modal else { panic!() };
+        let at = form.cancel_area;
+        mouse(&mut app, MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: at.x + 2, row: at.y, modifiers: KeyModifiers::NONE });
+        assert!(!matches!(app.modal, Some(Modal::NewHarness(_))), "Cancel closes the form");
+
+        // And from the keyboard: on the buttons, ← chooses Cancel, → Start again, Enter presses it.
+        open(&mut app, None, None);
+        let Some(Modal::NewHarness(mut form)) = app.modal.take() else { panic!() };
+        form.focus = Field::Create;
+        app.modal = Some(Modal::NewHarness(form));
+        press(&mut app, KeyCode::Left);
+        assert!(form_of(&app).cancel_chosen, "← chooses Cancel");
+        press(&mut app, KeyCode::Right);
+        assert!(!form_of(&app).cancel_chosen, "→ chooses Start");
+        press(&mut app, KeyCode::Left);
+        press(&mut app, KeyCode::Up);
+        press(&mut app, KeyCode::Down);
+        assert!(!form_of(&app).cancel_chosen, "coming back to the buttons, Start is chosen");
+        press(&mut app, KeyCode::Left);
+        let created = app.models_view.sent.len();
+        press(&mut app, KeyCode::Enter);
+        assert!(!matches!(app.modal, Some(Modal::NewHarness(_))), "Enter on Cancel closes the form");
+        assert_eq!(app.models_view.sent.len(), created, "and starts nothing");
+    }
+
+    /// A machine whose agents ran in scratch folders (a test matrix in /tmp) offered only those, and
+    /// starting in one was refused (FORBIDDEN: projects open under the home). Its home comes first,
+    /// and only folders under it are offered.
+    #[tokio::test]
+    async fn projects_offer_the_machine_home_and_only_folders_under_it() {
+        let mut app = app();
+        let ids: Vec<String> = app.fleet.machines.iter().map(|m| m.id.clone()).chain(["local".to_string()]).collect();
+        for id in ids { app.homes.insert(id, "/home/dev".into()); }
+        for (id, cwd) in [("a1", "/home/dev/repo"), ("a2", "/tmp/grid-matrix-out/agents/codex-1"), ("a3", "/private/tmp/scratch")] {
+            let agent = crate::fleet::agent_from("local", &json!({ "id": id, "engine": "codex", "project": { "cwd": cwd } }), None);
+            app.fleet.agents.insert(agent.key(), agent);
+        }
+        open(&mut app, None, None);
+        let Some(Modal::NewHarness(form)) = &app.modal else { panic!() };
+        let rows = project_rows(&app, &form.draft, true);
+        let first_folder = rows.iter().find(|r| r.id.starts_with("at:") || r.id.starts_with("home:")).expect("a folder");
+        assert_eq!(first_folder.group.as_deref(), Some("Home"), "the home comes first");
+        assert!(first_folder.id.starts_with("home:") && first_folder.id.ends_with("\t/home/dev"));
+        assert!(rows.iter().any(|r| r.id.ends_with("\t/home/dev/repo")));
+        assert!(!rows.iter().any(|r| r.id.contains("tmp/")), "folders outside the home are not offered: {:?}", rows.iter().map(|r| &r.id).collect::<Vec<_>>());
     }
 
     #[tokio::test]
@@ -1940,7 +2522,7 @@ mod tests {
             picker.set_query(query);
             let selected = picker.current().expect("the real machine name and local both work");
             assert_eq!(selected.id, "at:local\t/home/dev/harnesses/repo", "{query}");
-            assert_eq!(selected.label, "~/harnesses/repo @ local");
+            assert_eq!(selected.label, "~/harnesses/repo @ M2", "the real machine name, not '@ local'");
             assert!(picker.visible.iter().all(|(i, hits)| hits.iter().all(|at| (*at as usize) < picker.rows[*i].label.chars().count())));
         }
     }
@@ -1950,7 +2532,7 @@ mod tests {
         for pending in [false, true] {
             let mut app = app();
             let shell = crate::local::MACHINE;
-            app.fleet.machines.insert(0, crate::fleet::Machine {
+            app.fleet.machines.insert(0, crate::fleet::Machine { shared: false,
                 id: shell.into(), name: "m0".into(), local: true,
                 status: "running".into(), reach: crate::fleet::Reach::Ready,
             });
@@ -1966,9 +2548,117 @@ mod tests {
             refresh(&mut app);
             let Some(Modal::NewHarness(form)) = &app.modal else { panic!() };
             assert_eq!(form.draft.machine, if pending { shell } else { "local" });
-            assert_eq!(form.project_label(), "repo @ local");
+            // The machine by its name, renamed with it — not "local".
+            assert_eq!((form.project_name().as_str(), form.machine_label.as_str()), ("repo", "office"));
             if pending { assert_eq!(form.attempt.as_ref().unwrap().machine, shell); }
         }
+    }
+
+    /// Up/Down move between the fields from the Task field (where the crop of the form lands),
+    /// so a user is not stuck using Tab alone — the task editor keeps Ctrl-P/Ctrl-N for its own
+    /// vertical cursor.
+    #[tokio::test]
+    async fn arrows_move_between_fields_from_the_task_field() {
+        let mut app = app();
+        open(&mut app, None, Some("/home/dev/project".into()));
+        let Some(Modal::NewHarness(form)) = app.modal.take() else { panic!() };
+        assert_eq!(form.focus, Field::Task);
+        // Down leaves the Task field for the next one.
+        key(&mut app, form, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        let Some(Modal::NewHarness(form)) = &app.modal else { panic!() };
+        assert_eq!(form.focus, Field::Agent);
+        // Up brings it back.
+        let Some(Modal::NewHarness(form)) = app.modal.take() else { panic!() };
+        key(&mut app, form, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        let Some(Modal::NewHarness(form)) = &app.modal else { panic!() };
+        assert_eq!(form.focus, Field::Task);
+    }
+
+    // The second Enter, on Start, was where a newcomer stopped (macOS VM, 2026-10-09).
+    #[tokio::test]
+    async fn enter_in_a_task_starts_it_and_an_empty_task_steps_to_start() {
+        let mut app = app();
+        let mut form = make_form(&mut app, Some(crate::local::MACHINE.into()), Some("/home/dev/project".into()), Surface::Dialog).unwrap();
+        key(&mut app, form, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        form = take_active(&mut app).unwrap();
+        assert_eq!(form.focus, Field::Create, "no task: Enter steps to Start");
+        assert!(form.attempt.is_none() && !form.starting);
+        form.focus = Field::Task;
+        form.draft.task = "make a small web page".into();
+        key(&mut app, form, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let form = take_active(&mut app).unwrap();
+        assert!(form.attempt.is_some() || form.starting || !form.error.is_empty(), "the task was submitted");
+    }
+
+    // The home folder is nobody's project: a fresh Mac's first harness wrote into it.
+    #[tokio::test]
+    async fn the_home_folder_is_a_new_project_unless_the_harness_is_a_terminal() {
+        let mut app = app();
+        let home = crate::sys::home().display().to_string();
+        app.homes.insert(crate::local::MACHINE.into(), home.clone());
+        let form = make_form(&mut app, Some(crate::local::MACHINE.into()), Some(format!("{home}/")), Surface::Dialog).unwrap();
+        assert!(matches!(&form.draft.project, Project::New(name) if name.is_empty()), "{:?}", form.draft.project);
+        let form = make_form(&mut app, Some(crate::local::MACHINE.into()), Some(format!("{home}/work")), Surface::Dialog).unwrap();
+        assert!(matches!(&form.draft.project, Project::Folder(path) if path.ends_with("/work")));
+        let mut form = make_form(&mut app, Some(crate::local::MACHINE.into()), Some(home.clone()), Surface::Dialog).unwrap();
+        set_engine(&mut form, "terminal");
+        assert!(matches!(&form.draft.project, Project::Folder(path) if *path == home), "a shell still opens at home");
+    }
+
+    #[tokio::test]
+    async fn offline_submission_explains_recovery_and_preserves_the_task_on_both_surfaces() {
+        for window in [false, true] {
+            let mut app = app();
+            app.daemon_down = true;
+            app.fleet.machines[0].reach = crate::fleet::Reach::Offline;
+            app.tab_mut().home = window;
+            let surface = if window { Surface::Window(app.tab().id.clone()) } else { Surface::Dialog };
+            let mut form = make_form(&mut app, Some(crate::local::MACHINE.into()), Some("/home/dev/project".into()), surface).unwrap();
+            assert!(form.local_only);
+            form.draft.task = "Keep my offline task".into();
+            // One Enter with a task submits it, and says why it could not start.
+            key(&mut app, form, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            let form = take_active(&mut app).unwrap();
+            assert!(form.error.contains("harness start"));
+            assert!(form.error.contains("task stays here"));
+            assert_eq!(form.draft.task, "Keep my offline task");
+            assert!(!form.starting && form.attempt.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn esc_closes_an_empty_home_window_form_and_returns_to_its_last_window() {
+        let mut app = app();
+        // A window new-window came from, then the empty home window it made.
+        let from = app.tab().id.clone();
+        app.new_tab();
+        app.tab_mut().home = true;
+        welcome::ensure(&mut app, None, Some("/home/dev/project".into()));
+        let home = app.tab().id.clone();
+        assert!(app.home_visible(), "the home window shows the form");
+        assert!(app.welcome.forms.contains_key(&home));
+        let Some(form) = app.welcome.forms.remove(&home) else { panic!() };
+        key(&mut app, form, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        // The draft is kept for when `new` reopens it; the empty window is gone.
+        assert!(app.new_harness_draft.is_some(), "the draft survives closing the window");
+        assert!(!app.tabs.iter().any(|t| t.id == home), "the empty home window is closed");
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tab().id, from, "returns to the window it came from");
+    }
+
+    #[tokio::test]
+    async fn esc_keeps_the_only_home_window_open() {
+        let mut app = app();
+        app.tab_mut().home = true;
+        welcome::ensure(&mut app, None, Some("/home/dev/project".into()));
+        let home = app.tab().id.clone();
+        assert_eq!(app.tabs.len(), 1);
+        let Some(form) = app.welcome.forms.remove(&home) else { panic!() };
+        key(&mut app, form, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        // The only window cannot close: the form stays and focus goes to the task.
+        assert!(app.welcome.forms.contains_key(&home));
+        assert!(app.new_harness_draft.is_none());
+        assert_eq!(app.welcome.forms[&home].focus, Field::Task);
     }
 
     #[tokio::test]
@@ -2044,8 +2734,29 @@ mod tests {
         assert_eq!(form.draft.task, format!("{expected}\n"));
     }
 
+    /// What the settle rewrite keeps as the form's overlay: the form, and the chooser dropped down
+    /// from a field.
     #[tokio::test]
-    async fn compact_form_and_side_choosers_stay_anchored_at_every_terminal_size() {
+    async fn the_drawn_area_takes_in_a_chooser() {
+        let mut app = app();
+        open(&mut app, None, None);
+        let Some(Modal::NewHarness(mut form)) = app.modal.take() else { panic!() };
+        let area = Rect::new(0, 0, 150, 42);
+        draw(&mut Buffer::empty(area), area, &mut form);
+        assert_eq!(form.drawn_area(), form.area, "no chooser: the form");
+        form.focus = Field::Project;
+        child(&mut app, &mut form, Choice::Project, "");
+        form.child_active = true;
+        draw(&mut Buffer::empty(area), area, &mut form);
+        assert!(!form.child_area.is_empty(), "the chooser drops down");
+        assert_eq!(form.drawn_area(), form.area.union(form.child_area));
+        form.child = None;
+        draw(&mut Buffer::empty(area), area, &mut form);
+        assert_eq!(form.drawn_area(), form.area, "the chooser closed");
+    }
+
+    #[tokio::test]
+    async fn compact_form_and_dropdown_choosers_stay_anchored_at_every_terminal_size() {
         let mut app = app();
         open(&mut app, None, None);
         let Some(Modal::NewHarness(mut form)) = app.modal.take() else {
@@ -2059,7 +2770,10 @@ mod tests {
                 let mut anchor = None;
                 for engine in ["claude", "codex", "terminal"] {
                     set_engine(&mut form, engine);
-                    for chooser in [None, Some(Choice::Agent), Some(Choice::Clone), Some(Choice::Path), None] {
+                    let choosers = [None, Some(Choice::Agent), Some(Choice::Clone), Some(Choice::Path), None];
+                    // (Under the task, and under a field below it.)
+                    for (focus, chooser) in [Field::Task, Field::Agent].into_iter().flat_map(|f| choosers.clone().map(|c| (f, c))) {
+                        form.focus = focus;
                         if let Some(kind) = chooser {
                             let text = "/home/dev/项目";
                             child(&mut app, &mut form, kind, text);
@@ -2095,18 +2809,22 @@ mod tests {
                             }
                             if form.child_area.width > 0 {
                                 assert_eq!(form.child_area.intersection(area), form.child_area);
-                                assert_eq!(form.child_area.y, form.area.y);
-                                if form.child_area.x == form.area.x {
-                                    assert!(active, "narrow previews must leave the form visible");
-                                    assert_eq!(form.child_area, form.area);
+                                if form.child_area.x >= form.area.right() {
+                                    // Room beside the form (as before 0.1.17): the choices stand there,
+                                    // entered or not, and the form stays whole.
+                                    assert!(form.child_area.intersection(form.area).is_empty(), "beside, not over the form in {area:?}");
                                 } else {
-                                    assert_eq!(form.child_area.x, form.area.right() + 2);
-                                    assert!(form.child_area.width >= 32);
+                                    assert!(active, "where there is no room beside, a chooser drops down only when entered");
+                                    assert_eq!(form.child_area.intersection(form.area), form.child_area, "inside the form when narrow");
+                                    if form.child_area != form.area && focus != Field::Task {
+                                        assert!(form.task_area.intersection(form.child_area).is_empty(), "over the task in {area:?}");
+                                    }
                                 }
                             }
-                            if width >= 80 && height >= 24
-                                && (form.child_area.is_empty() || form.child_area.x > form.area.x)
-                            {
+                            if width >= 150 && height >= 24 && form.child.is_some() {
+                                assert!(form.child_area.x >= form.area.right(), "a wide terminal shows the choices beside the form ({area:?})");
+                            }
+                            if width >= 80 && height >= 24 && form.child_area != form.area {
                                 assert_eq!(form.hits.len(), form.fields().len(), "all settings stay visible");
                             }
                         }
@@ -2217,6 +2935,39 @@ mod tests {
         f.child_active = true;
         paste(&mut f, "owner/\r\nrepository");
         assert_eq!(f.child.as_ref().unwrap().picker.query, "owner/ repository");
+    }
+
+    #[tokio::test]
+    async fn submitting_during_git_discovery_can_be_cancelled_without_losing_the_draft() {
+        for action in ["escape", "arrow", "typing", "paste", "dismiss", "account"] {
+            let mut app = app();
+            open(&mut app, None, Some("/home/dev/repo".into()));
+            let Some(Modal::NewHarness(f)) = &mut app.modal else { panic!() };
+            f.git_loading = true;
+            f.draft.task = "Keep this task".into();
+            start(&mut app);
+            let Some(Modal::NewHarness(f)) = app.modal.take() else { panic!() };
+            assert!(f.submit_after_git);
+            assert!(!f.starting && f.attempt.is_none());
+            key(&mut app, f, KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat));
+            let Some(Modal::NewHarness(mut f)) = app.modal.take() else { panic!() };
+            assert!(f.submit_after_git, "holding Enter keeps one pending submission");
+            match action {
+                "paste" => { paste(&mut f, " more"); store_form(&mut app, f); }
+                "dismiss" => dismiss(&mut app, f),
+                "account" => {
+                    let machine = f.draft.machine.clone();
+                    store_form(&mut app, f);
+                    account_changed(&mut app, Some(&machine), "signed-in-local");
+                }
+                action => key(&mut app, f, KeyEvent::new(match action {
+                    "escape" => KeyCode::Esc, "arrow" => KeyCode::Down, _ => KeyCode::Char('!'),
+                }, KeyModifiers::NONE)),
+            }
+            let f = if let Some(Modal::NewHarness(f)) = &app.modal { f } else { app.new_harness_draft.as_ref().unwrap() };
+            assert!(!f.submit_after_git, "{action} must cancel pending submission");
+            assert!(f.draft.task.contains("Keep this task"));
+        }
     }
 
     #[tokio::test]

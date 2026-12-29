@@ -1,0 +1,13 @@
+{
+  "name": "slipwayend-timetable",
+  "version": "3.0.4",
+  "private": true,
+  "description": "The Slipway End ferry timetable, for the website and the noticeboard at the slip",
+  "scripts": {
+    "test": "node --test",
+    "timetable": "node tools/print.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

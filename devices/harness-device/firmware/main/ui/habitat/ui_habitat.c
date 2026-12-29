@@ -9,22 +9,23 @@
 #include "form.h"
 #include "draft.h"
 #include "gestures.h"
+#include "needs.h"
+#include "needs_glow.h"
 #include "character.h"
 #include "focus.h"
-#include "perf_bench.h"
 #include "command_face.h"
 #include "theme.h"
 #include "focus_faces.h"
-#ifdef DEVICE_CREATURE_GALLERY
-#include "creature_gallery.h"
-static ht_gallery_t gallery;
-#endif
 #include "ui_screens.h"
 #include "display.h"
+#include "touch.h"
 #include "audio_client.h"
 #include "audio_capture.h"
 #include "config_store.h"
 #include "cable_client.h"
+#include "pet_store.h"
+#include "../../elapsed.h"
+#include "../../fw_update.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
 #include "esp_log.h"
@@ -61,8 +62,6 @@ static ht_gallery_t gallery;
 #define TAB_ROW_HEIGHT 64
 #define TAB_TOP 112
 // Focus's pane list: four cards, 58 tall and 8 apart; a drag moves one per 66 px.
-#define PANE_PITCH 66
-#define PANE_ROWS 4
 #define LIST_HIT_X 59
 #define LIST_HIT_W 348
 #define LIST_TEXT_X 71
@@ -71,6 +70,9 @@ static ht_gallery_t gallery;
 #define SET_TEXT_W 300
 #define PANE_MEMORY_MAX 128
 #define PANE_RESULT_BYTES 1024
+// A turn heard nothing of for this long is over: the daemon renews a running one with turn.started, an agent outside
+// a pane every REMIND_MS (cli/src/services/devices.ts), which test_touch_ui.py keeps below this.
+#define BUSY_FUSE_MS 25000u
 typedef enum {
     HOME,
     AGENTS,
@@ -79,8 +81,9 @@ typedef enum {
     QUESTION,
     CHOICE,
     ANSWER_REVIEW,
-    INBOX,
+    NEEDS,
     TABS,
+    APPS,
     MACHINES,
     VOICE,
     SELECTION,
@@ -105,9 +108,10 @@ typedef enum {
     A_ANSWER, A_QUESTION_READ, A_QUESTION_CHOICES, A_QUESTION_REVIEW, A_QUESTION_BACK, A_QUESTION_SAY,
     A_TAB_LIST,
     A_INBOX,
-    A_NOTICE,
     A_TABS,
     A_TAB, A_TAB_REFRESH, A_TAB_DONE,
+    A_APP, A_APP_DONE,   // a page of APPS, by app id; its Done
+    A_SWITCH_TABS, A_SWITCH_APPS,   // the two cells of the TABS | APPS switch
     A_MACHINES,
     A_MACHINE,
     A_VOICE,
@@ -121,7 +125,6 @@ typedef enum {
     A_STOP_YES,
     A_MODELS,
     A_MODEL,
-    A_RECAP_DISMISS,
     A_DESKTOP,
     A_UP,
     A_DOWN,
@@ -129,7 +132,10 @@ typedef enum {
     A_SELECT_BEGIN, A_SELECT_FIND, A_SELECT_EXTEND, A_SELECT_SEND, A_RETURN, A_LATEST, A_VISIT_SEND,
     A_CARRY, A_CARRY_DROP, A_CARRY_SEND,
     A_DRAFT_EDIT, A_DRAFT_APPEND, A_DRAFT_UNDO, A_DRAFT_SEND, A_DRAFT_DISCARD,
-    A_DRAFT_STATE, A_DRAFT_OPTIONS, A_DRAFT_BACK, A_DRAFT_COMMAND, A_NOTICE_READ
+    A_DRAFT_STATE, A_DRAFT_OPTIONS, A_DRAFT_BACK, A_DRAFT_COMMAND, A_NOTICE_READ,
+    A_NEED, A_NEED_ASIDE, A_NEED_SEND,  // a page of NEEDS, by its place; leaving NEEDS; its buttons, by HT_NEED_*
+    A_NEED_WHERE,                       // where a page with no button is answered: a tap is the page's own, a swipe as beside it
+    A_NEED_TEXT                         // a card's whole text asked of the daemon, its `text` the row's id
 } action_kind_t;
 typedef struct {
     action_kind_t kind;
@@ -148,11 +154,15 @@ typedef struct {
 typedef struct {
     char id[ID_MAX], session[80], preview[240], full[PANE_RESULT_BYTES], activity[100];
     uint32_t used, busy_ms, last_busy;
-    bool busy, live_summary, dismissed, awaiting_result;
+    bool busy, live_summary, awaiting_result;
 } pane_memory_t;
 typedef struct {
     char id[ID_MAX], name[CABLE_NAME_MAX], engine[12], machine_id[ID_MAX], machine[CABLE_NAME_MAX], model[192],
         session[80];
+    // Where the agent runs, and the CABLE_CAP_* it LACKS. The missing set is stored, not the granted one,
+    // so a zeroed row (every new agent) can do everything, which is what an older daemon means.
+    char host[16];
+    uint8_t caps_off;
     // The row receives the same bounded result stored in pane memory. Keeping
     // an unused 4 KB tail here wasted RAM and enlarged every roster swap.
     char preview[240], full[PANE_RESULT_BYTES], tool[100];
@@ -194,15 +204,25 @@ static EXT_RAM_BSS_ATTR struct {
     uint32_t memory_serial;
     int count, active, total;
     bool connected, window, loading, ready, dirty;
+    ui_link_hint_t link_hint;
     int bulk, offset;
     view_t view, voice_return;
+    view_t needs_from;       // the view NEEDS goes back to,
+    int needs_offset;        // and where on it
+    bool needs_under;        // NEEDS is under what shows: its voice, that voice's draft, a message
+    bool needs_turned;       // its pages turned since the last contact on them let go, and have not come to rest
+    int needs_scroll_from;   // the page's drawn scroll as this contact began on its text's target; -1: it began elsewhere
+    ht_needs_pulse_t needs_pulse;   // the ring's pulse window: what is left of its 30 s that can be seen (#4940)
+    ht_needs_known_t needs_known;   // the row ids seen lately: a new one starts that window again
+    view_t boot_view;        // the button went down on it and counts as it is let go: NEEDS, a MESSAGE over it; HOME, none
+    uint32_t boot_began;
     bool quiet, nap, focus_face, straight_title;
     ht_rect_t pressed_rect;   // the hit rect this contact went down on
     bool muted;
     int pet_pose;
     uint32_t pet_until, nap_until, last_celebration;
     cable_swarm_t tabs[SWARMS_MAX];
-    int tab_count, tab_drag, pane_pos;
+    int tab_count, tab_drag;
     char selected_tab[ID_MAX];
     cable_machine_t machines[CABLE_MAX_MACHINES];
     int machine_count;
@@ -211,14 +231,21 @@ static EXT_RAM_BSS_ATTR struct {
     cable_notif_t notice[NOTICES];
     notice_receipt_t notice_reads[NOTICES];
     uint8_t notice_read_next;
-    uint32_t notice_revision, notice_frame;
     int notice_count;
-    uint32_t notice_sequence;
+    uint32_t error_until;   // when a timed message (a turn error) clears itself (ms() clock), 0 = not a timed one
     question_t q;
-    char message[256], title[80], pending_focus[ID_MAX], opening_notice[ID_MAX];
+    char message[256], title[80], pending_focus[ID_MAX];
     char voice_target[CABLE_NAME_MAX];
     char voice_engine[12];   // the engine of whoever this voice turn is for; empty for Find, forms and drafts
     uint32_t voice_retry_until;
+    char hint[40];           // shown in the retry line's place while voice_retry_until runs; "" = "Try again"
+    bool machine_view;       // the roster is this computer's agents: each face names its host
+    cable_app_t apps[CABLE_MAX_APPS];   // the `apps` frame, memory only: the apps the machine view can show
+    int app_count;
+    char app_shown[CABLE_APP_ID_MAX];   // the app whose agents the roster holds; may be no entry's id
+    bool apps_known;         // an `apps` frame came this session: false from an older daemon
+    char app_landing[CABLE_APP_ID_MAX];   // an app picked here whose ring has not landed: its first agent goes on the face
+    uint32_t app_deadline;   // a needs page waits for that ring until then
     model_item_t models[48];
     int model_count;
     bool model_request;
@@ -233,20 +260,42 @@ static EXT_RAM_BSS_ATTR struct {
     uint32_t voice_generation, voice_question_revision;
     int voice_question_index;
     uint32_t voice_wait_until;
+    char voice_upload[24];   // the upload this voice's start took; "" while it is queued or did not take
+    char voice_need[16];     // the needs row that the last voice from NEEDS, or its draft, answers
+    // The Clarify pressed last, kept here because its row goes before its answer: its request ("" once that is answered),
+    // the row's agent and the time of the press.
+    char clarify_request[24], clarify_agent[48];
+    uint32_t clarify_ms;
+    bool clarify_shut;       // its page was up as the last list came, and nothing was touched or moved since
     hit_t hits[24];
-    ht_rect_t caption_arc;
     int hit_count, pressed;
     bool touch_down, touch_cancelled;
     bool touch_brake, coasting;
     uint32_t coast_until;
     uint32_t character_activity;
     uint8_t status_phase;
-    unsigned bell_unread;     // the bell's count at the last home render, to see a notice arrive
-    uint32_t notice_ms;       // the face clock when it last went up, 0 = none since boot (focus_dot, the pet's alert)
-    uint32_t pet_next_ms;   // when the pet's (or the voice screen's listening scene's) drawn frame next changes (clock_ms), 0 = never
+    ht_focus_working_pick_t working_pick;   // which working scene the shown agent's pet plays (Claude: chef or builder)
+    uint32_t timer_at;      // when the working line's elapsed text next changes (ms() clock), 0 = never (elapsed.h)
+    uint32_t pet_next_ms;   // when the pet's (or the voice screen's listening scene's) drawn frame, or the ring's step, next changes (clock_ms), 0 = never
     int start_x, start_y, last_x, last_y;
+    int touch_far2;         // the largest squared distance from (start_x, start_y) this contact has reached, release included
     uint32_t touch_started;
+    uint32_t last_touch;     // the last sample of a contact, or press of the button (ms() clock)
 } s;
+// The Needs you rows; none from a daemon that takes no `needs`, and every screen is then the one without them.
+static EXT_RAM_BSS_ATTR ht_needs_t needs;
+// The whole texts of the page's card and the next one, from a daemon that answers `needs.text`.
+static EXT_RAM_BSS_ATTR ht_need_texts_t need_texts;
+// The update's pages and the "Updated to" note of the boot after one (mockup/ota). Guarded by the display lock, but
+// `pct`: the cable reader is its one writer, and reads it without the lock.
+static struct {
+    char from[32], to[32];   // the running version, and the one offered
+    int pct;                 // of the image written; -1 while getting ready
+    uint32_t frame_at;       // while getting ready: when its piece next moves (ms() clock)
+    enum { OTA_WRITING, OTA_RESTARTING, OTA_STOPPED } step;
+    uint32_t until;          // when Stopped goes home or the note goes (ms() clock); 0 = neither counts
+    char updated[32];        // the version the last boot confirmed, while its note is not over; "" = none
+} ota;
 static QueueHandle_t actions;
 static _Atomic(TaskHandle_t) reload_waiter;
 static atomic_bool reload_requested;
@@ -255,6 +304,9 @@ static ht_scroll_t scroll;
 static ht_selection_t selection;
 static ht_workspace_t workspace;
 static ht_tab_carousel_t tab_carousel;
+static ht_tab_carousel_t pane_carousel;   // Focus's pane picker, the same pages as the tabs (design 2026-10-06)
+static ht_tab_carousel_t needs_carousel;  // NEEDS, paged the same way; it follows needs.index when at rest
+static ht_tab_carousel_t app_carousel;    // APPS, the tabs' pages again
 static ht_carry_t carry;
 static ht_visit_t visit;
 static ht_form_t form;
@@ -262,29 +314,6 @@ static ht_draft_t draft;
 static bool selection_emit(const ht_select_command_t *command, void *ctx);
 static ht_gesture_t gesture;
 static ht_character_t character;
-static ht_character_id_t device_skin, desktop_companion = HT_CHARACTER_COUNT;
-static bool follow_companion = true, companion_celebrating;
-/*
- * FOCUS ONLY, until the companion skins are finished (owner, 2026-09-30). The device build defines
- * HABITAT_FOCUS_ONLY (main/CMakeLists.txt): whatever skin or companion the flash holds, the glass
- * wears Focus, the app is told so, and a frame asking for another is taken as asking for nothing.
- * The stored choice is left alone, so dropping the define brings it back as it was.
- */
-
-static ui_companion_t desktop_identity, celebration_identity;
-static uint32_t celebration_began;
-static char celebration_tokens[8][96], celebration_label[64];
-static unsigned celebration_next;
-static void select_companion(void)
-{
-    const ui_companion_t *identity=companion_celebrating?&celebration_identity:&desktop_identity;
-    ht_character_id_t selected=companion_celebrating?ht_character_companion(identity->id):desktop_companion;
-    ht_character_select(&character, follow_companion && selected < HT_CHARACTER_COUNT ? selected : device_skin);
-    character.companion_style=(ht_companion_style_t){
-        .stage=!strcmp(identity->version,"0.1")?0:!strcmp(identity->version,"1.0")?1:2,
-        .colour=identity->colour<0?255:(uint8_t)identity->colour,.mark=identity->mark};
-}
-static ht_character_caption_t home_caption;
 static action_t pressed_action;
 static bool queue(action_t a);
 static void view(view_t v);
@@ -296,7 +325,9 @@ static void copy(char *dst, size_t cap, const char *src)
         return;
     if (!src)
         src = "";
-    size_t n = strnlen(src, cap - 1);
+    // Not strnlen: the bound is dst's, and gcc refuses one larger than the array src is.
+    size_t n = 0;
+    while (n < cap - 1 && src[n]) n++;
     memmove(dst, src, n);
     dst[n] = 0;
 }
@@ -355,21 +386,6 @@ static void change(void)
     s.dirty = true;
     habitat_render_notify();
 }
-/*
- * What the bell counts: unread notices about any agent EXCEPT the one on the face.
- *
- * That agent's news is already on the glass — its recap, or its question in the recap's place — so
- * counting it too told a person something else had happened, somewhere else (owner, 2026-09-30:
- * people took the +1 for another agent's news). Nothing is marked read by this: look away from that agent
- * and its unanswered question counts again, until it is answered.
- */
-static unsigned notice_unread(const char *except)
-{
-    unsigned count = 0;
-    for (int i = 0; i < s.notice_count; i++)
-        count += !s.notice[i].read_on_dial && !(except && !strcmp(s.notice[i].agent_id, except));
-    return count;
-}
 static bool notice_was_read(const cable_notif_t *n)
 {
     for (int i = 0; i < NOTICES; i++) {
@@ -380,10 +396,22 @@ static bool notice_was_read(const cable_notif_t *n)
     }
     return false;
 }
-static void notice_forget_read(const char *id)
+// A question filed again from the drawer comes without the drawer row's token, so the words decide: a receipt for
+// that agent's question in the same words means the person already read it here.
+static bool notice_question_read(const cable_notif_t *n)
+{
+    for (int i = 0; i < NOTICES; i++) {
+        const notice_receipt_t *r = &s.notice_reads[i];
+        if (r->question && !strcmp(r->id, n->agent_id) && !strcmp(r->summary, n->summary)) return true;
+    }
+    return false;
+}
+// That agent's news receipt, and its question's too when `questions_too`: news leaves the question row beside it.
+static void notice_forget_read(const char *id, bool questions_too)
 {
     for (int i = 0; i < NOTICES; i++)
-        if (!strcmp(s.notice_reads[i].id, id)) s.notice_reads[i].id[0] = 0;
+        if (!strcmp(s.notice_reads[i].id, id) && (questions_too || !s.notice_reads[i].question))
+            s.notice_reads[i].id[0] = 0;
 }
 static void notice_flush_reads(uint32_t now)
 {
@@ -402,8 +430,9 @@ static void notice_mark_read(cable_notif_t *n)
 {
     if (n->read_on_dial) return;
     int slot = -1;
+    // An agent's question and its news are two rows, each with its own receipt.
     for (int i = 0; i < NOTICES; i++)
-        if (!strcmp(s.notice_reads[i].id, n->agent_id)) { slot = i; break; }
+        if (!strcmp(s.notice_reads[i].id, n->agent_id) && s.notice_reads[i].question == n->question) { slot = i; break; }
     if (slot < 0) for (int i = 0; i < NOTICES; i++)
         if (!s.notice_reads[i].id[0]) { slot = i; break; }
     if (slot < 0) { slot = s.notice_read_next; s.notice_read_next = (slot + 1) % NOTICES; }
@@ -413,29 +442,95 @@ static void notice_mark_read(cable_notif_t *n)
     r->question = n->question; r->failed = n->failed;
     n->read_on_dial = true;
     notice_flush_reads(ms());
-    // Read is not answered, removed or focused. Keep this exact card in place.
+    // Read is not answered, removed or focused: the row stays where it is filed.
     change();
 }
+// Whether NEEDS is up, or under its own voice, that voice's draft or a message, which give way to it again.
+static bool needs_here(void)
+{
+    return s.view == NEEDS || s.needs_under;
+}
+// Each to the worker. One the queue has no room for waits for its retry.
+static void needs_texts_ask(char ask[2][16], int n)
+{
+    for (int i = 0; i < n; i++) {
+        action_t a = {.kind = A_NEED_TEXT};
+        COPY(a.text, ask[i]);
+        queue(a);
+    }
+}
+// On every page change, frame and answer: the whole texts the page and the next row want, kept while the page is up or
+// under its own screens (Q3), asked of a daemon that answers them and of no other.
+static void needs_texts_sync(void)
+{
+    char ask[2][16];
+    bool shown = needs_here() && cable_client_supports(CABLE_FEATURE_NEEDS_TEXT);
+    needs_texts_ask(ask, ht_need_texts_sync(&need_texts, &needs, shown, ms(), ask));
+}
+// With NEEDS off the glass its rows are set aside, whatever took it off. Asked before a row's state is read or changed,
+// so no way out of the screen (the cross, a tap, an update) has to say so.
+static void needs_closed(void)
+{
+    if (needs_here()) return;
+    if (ht_needs_seen(&needs)) ht_needs_aside(&needs);
+    ht_need_texts_forget(&need_texts);   // asked again when the screen opens (Q3)
+    ht_needs_scroll_reset(&needs);       // and drawn from the top again (Q4)
+}
+// The ring's window (#4940): an update that brings a row the dial has not seen starts it again; no row waiting ends it.
+static void needs_glow_note(bool update)
+{
+    bool fresh = update && ht_needs_known_update(&s.needs_known, &needs);
+    if (!ht_needs_bell(&needs)) ht_needs_pulse_stop(&s.needs_pulse);
+    else if (fresh) ht_needs_pulse_start(&s.needs_pulse);
+}
+// Opens NEEDS on that row. It goes back to the view it opened over, but not to a failed turn's note, which leaves by
+// itself. A view that stays (a live recording) leaves the row unopened.
+static void needs_enter(const char *id, bool by_itself, uint32_t now)
+{
+    needs_closed();
+    view_t from = s.error_until ? HOME : s.view;
+    int offset = s.offset;
+    view(NEEDS);
+    if (s.view != NEEDS) return;
+    if (ht_needs_open(&needs, id, by_itself, now) && !by_itself) ht_needs_saw(&needs);   // the person asked for it
+    ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+    needs_texts_sync();
+    if (from != NEEDS) {
+        s.needs_from = from;
+        s.needs_offset = offset;
+    }
+}
+// Opens the newest Needs you row, the frame's first (Diego, 2026-12-03). False: there is none.
+static bool needs_open(void)
+{
+    if (!needs.count) return false;
+    needs_enter(needs.row[0].id, false, ms());
+    return true;
+}
+static void needs_not_sent(const char *id)
+{
+    COPY(needs.line_id, id);
+    COPY(needs.line, "Not sent. Try again.");
+    change();
+}
+// Room for what that row's page sends, the last slot left for the rest. With none the page stays and says so: queue()'s
+// message would come over it (Diego, 2026-11-30).
+static bool needs_room(const char *id)
+{
+    if (actions && uxQueueSpacesAvailable(actions) > 1) return true;
+    needs_not_sent(id);
+    return false;
+}
+// Its `text` is the row's id.
+static bool needs_emit(action_t a)
+{
+    return needs_room(a.text) && xQueueSend(actions, &a, 0) == pdPASS;
+}
+// The pill's door opens the Needs you rows only: with none, nothing opens, the notices have no list (#4940).
 static void notice_open(void)
 {
-    view(s.notice_count ? INBOX : HOME);
-    if (s.view == INBOX) for (int i = 0; i < s.notice_count; i++)
-        if (!s.notice[i].read_on_dial) { s.offset = i; break; }
-}
-uint32_t habitat_scene_receipt(void)
-{
-    return s.notice_frame;
-}
-void habitat_scene_presented(uint32_t receipt)
-{
-    display_lock();
-    // A late DMA completion must not mark a replacement message as read, nor
-    // acknowledge a card hidden by the lock screen or a sleeping panel.
-    if (receipt && receipt == s.notice_frame && s.view == INBOX &&
-        !display_is_asleep() && s.offset >= 0 && s.offset < s.notice_count &&
-        s.notice[s.offset].display_revision == receipt)
-        notice_mark_read(&s.notice[s.offset]);
-    display_unlock();
+    // A second tap on the pill is not for the button that is under it by now.
+    if (needs_open() && s.view == NEEDS) ht_gesture_guard(&gesture, ms());
 }
 static int find(const char *id)
 {
@@ -482,7 +577,7 @@ static pane_memory_t *pane_memory(const char *id, bool create)
 static void pane_memory_apply(agent_t *a, pane_memory_t *m)
 {
     if (!a || !m) return;
-    if (m->busy && ms() - m->last_busy > 25000) m->busy = false;
+    if (m->busy && ms() - m->last_busy > BUSY_FUSE_MS) m->busy = false;
     COPY(a->session, m->session);
     COPY(a->preview, m->preview);
     COPY(a->full, m->full);
@@ -491,16 +586,7 @@ static void pane_memory_apply(agent_t *a, pane_memory_t *m)
     a->busy_ms = m->busy_ms;
     a->last_busy = m->last_busy;
     a->has_event = m->preview[0] != 0;
-    a->recap_ready = a->has_event && !m->dismissed && !m->awaiting_result && !m->busy;
-}
-static void dismiss_result(const char *id)
-{
-    pane_memory_t *m = pane_memory(id, true);
-    if (!m) return;
-    m->dismissed = true;
-    int i = find(id);
-    if (i >= 0) s.agents[i].recap_ready = false;
-    change();
+    a->recap_ready = a->has_event && !m->awaiting_result && !m->busy;
 }
 static void activity_text(char *dst, size_t cap, const char *src)
 {
@@ -515,6 +601,35 @@ static void activity_text(char *dst, size_t cap, const char *src)
     while (n && dst[n - 1] == ' ') dst[--n] = 0;
 }
 
+// The short name a person knows an app by, kept short for the face. Tim (the Desktop app, id harness) is there for its
+// own agents in the machine view; an unknown or missing host reads as "Terminal". The daemon's NAMES
+// (cli/src/cable/hosts/hostDetect.ts) less its "Terminal" rows; test_touch_ui.py keeps the two the same.
+static const char *host_name(const char *host)
+{
+    static const char *const table[][2] = {
+        {"orca", "Orca"}, {"herdr", "herdr"}, {"rex", "Rex"}, {"zellij", "Zellij"}, {"tmux", "tmux"},
+        {"kitty", "kitty"}, {"wezterm", "WezTerm"}, {"ghostty", "Ghostty"}, {"cmux", "cmux"}, {"iterm", "iTerm2"},
+        {"cterm", "CTerm"}, {"vscode", "VS Code"}, {"cursor", "Cursor"}, {"warp", "Warp"}, {"claude", "Claude"}, {"codex", "ChatGPT"},
+        {"opencode", "opencode"}, {"harness", "Tim"},
+    };
+    for (unsigned i = 0; host && i < sizeof(table) / sizeof(table[0]); i++)
+        if (!strcmp(host, table[i][0])) return table[i][1];
+    return "Terminal";
+}
+// The face names the app the dial shows, the outermost one a person sees in front, as the daemon names it. An older
+// daemon sends no `apps`, and a shown app missing from the list names nothing: then the agent's nearest host.
+static const char *face_app(const char *host)
+{
+    for (int i = 0; s.apps_known && i < s.app_count; i++)
+        if (!strcmp(s.apps[i].id, s.app_shown)) return s.apps[i].name;
+    return host_name(host);
+}
+// An agent that is not on the roster is not restricted: the check guards what a row says it cannot take.
+static bool agent_allows(const char *id, uint8_t cap)
+{
+    int i = find(id);
+    return i < 0 || !(s.agents[i].caps_off & cap);
+}
 static int ensure(const char *id)
 {
     if (!id || !*id || strnlen(id, ID_MAX) >= ID_MAX) return -1;
@@ -539,6 +654,7 @@ static void input_cancel(void)
     s.voice_review_preview = false;
     if (s.touch_down) s.touch_cancelled = true;
     s.pressed = -1;
+    s.clarify_shut = false;   // what takes the glass from a finger moved what is on it
 }
 static void view(view_t v)
 {
@@ -550,15 +666,21 @@ static void view(view_t v)
         !(v == VOICE && s.voice_open && s.voice_return == DRAFT)) return;
     if (s.voice_open && v != VOICE)
         return;
+    // A focus that lands while a message is over the needs page moves the agent alone, as it does on the page.
+    if (s.needs_under && s.view == MESSAGE && v == AGENT) return;
     if (carry.pending && v != SELECTION) ht_carry_close(&carry);
     if (selection.active && v != SELECTION && v != VOICE) ht_selection_close(&selection);
-    if (s.view == INBOX && v != INBOX) s.opening_notice[0] = 0;
     input_cancel();
     s.voice_retry_until = 0;
+    s.needs_under = needs_here() && (v == VOICE || v == DRAFT || v == DRAFT_OPTIONS || v == MESSAGE);
+    if (s.needs_under && v == MESSAGE && s.needs_from == MESSAGE) s.needs_from = HOME;   // its words are these by now
     s.view = v;
+    // Every way into the Needs you screen comes here, past the refusals above: the person has seen the rows, and the
+    // ring stops pulsing (PM, 2026-12-09). Only a new row id starts it again.
+    if (v == NEEDS) ht_needs_pulse_stop(&s.needs_pulse);
+    s.error_until = 0;   // whoever opens a timed message sets its time after this; any move off or onto MESSAGE ends it
     s.offset = 0;
     s.pressed = -1;
-    s.pane_pos = 0;
     change();
 }
 static void voice_close(void)
@@ -566,7 +688,9 @@ static void voice_close(void)
     s.voice_open = s.voice_start_pending = s.voice_waiting = false;
     s.voice_carry = false;
     s.voice_review = s.voice_review_preview = false;
+    s.voice_upload[0] = 0;
     s.voice_generation++; // invalidate a start still queued behind another cable action
+    ht_needs_result(&needs, s.voice_need, "", false, "");   // however it ended, its card's buttons are on again
 }
 static int workspace_index(const char *id)
 {
@@ -574,11 +698,195 @@ static int workspace_index(const char *id)
     for (int i=0;i<s.tab_count;i++) if (!strcmp(id,s.tabs[i].id)) return i;
     return -1;
 }
+// TABS lists exactly the desk tabs, as the desktop shows them (Diego, 2026-10-27).
+static const char *tab_id_at(int i)
+{
+    return i >= 0 && i < s.tab_count ? s.tabs[i].id : "";
+}
+// TABS opens on the desktop's tab, or on the tab a swipe is still opening: the switch's APPS can be left for TABS
+// before that tab lands, and a carousel on the tab the swipe left would switch the desktop back to it on Done.
 static void tabs_open(void)
 {
     view(TABS);
     if (s.view != TABS) return;
-    ht_tab_carousel_reset(&tab_carousel, s.tab_count, workspace_index(s.selected_tab));
+    int opening = workspace.phase != HT_WORKSPACE_IDLE ? workspace_index(workspace.pending) : -1;
+    ht_tab_carousel_reset(&tab_carousel, s.tab_count, opening >= 0 ? opening : workspace_index(s.selected_tab));
+}
+static int app_index(const char *id)
+{
+    for (int i = 0; id && i < s.app_count; i++)
+        if (!strcmp(s.apps[i].id, id)) return i;
+    return -1;
+}
+// APPS opens on the app the dial shows. No agents is no app: then nothing opens (an empty list shows nothing). From the
+// switch it opens on its first page: the shown app is then Harness, which that list leaves out.
+static void apps_open(void)
+{
+    if (!s.app_count) return;
+    view(APPS);
+    if (s.view != APPS) return;
+    int i = app_index(s.app_shown);
+    ht_tab_carousel_reset(&app_carousel, s.app_count, i < 0 ? 0 : i);
+}
+// The machine view picks an app when the daemon names them; a window's list, and an older daemon's, picks a tab.
+static bool hold_picks_app(void)
+{
+    return s.machine_view && s.apps_known;
+}
+// On the window's tab the daemon lists the other apps; only one that takes a pick there (apps.switch) gets the switch,
+// so a list left from an earlier machine view never makes a dead control.
+static bool apps_switch(void)
+{
+    return cable_client_supports(CABLE_FEATURE_APPS_SWITCH) && !s.machine_view && s.app_count > 0;
+}
+// The APPS opened from the switch, not the machine view's.
+static bool apps_from_switch(void)
+{
+    return s.view == APPS && !s.machine_view;
+}
+static void hold_open(void)
+{
+    if (hold_picks_app()) apps_open();
+    else tabs_open();
+}
+// Back from NEEDS, and nothing is told to the computer. A picker opens again on what is shown by now, as its list and the
+// desktop may have moved meanwhile; TABS on no listed tab would switch the desktop to one. A finger that was on its way
+// to the page starts no voice on the face.
+static void needs_back(void)
+{
+    view_t from = s.needs_from;
+    int offset = s.needs_offset;
+    view(HOME);
+    if (from == TABS) {
+        if (!s.tab_count || workspace_index(s.selected_tab) >= 0) tabs_open();
+    } else if (from == APPS) {
+        if (hold_picks_app() || apps_switch()) apps_open();
+    } else {
+        view(from);
+        s.offset = offset;
+    }
+    ht_gesture_guard(&gesture, ms());
+}
+// The page again. It came by itself, so it takes no touch for a moment (P2): what was there had taps of its own.
+static void needs_return(void)
+{
+    view(NEEDS);
+    ht_needs_open(&needs, ht_needs_page(&needs)->id, false, ms());
+    needs.by_itself = true;
+    ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+    ht_needs_settled(&needs);   // at rest: a page it turned from by itself (a send that reached) is back at 0
+    needs_texts_sync();   // the page may be the next row's by now
+}
+// What was over NEEDS is over, and no words reached an agent: the page, else where the screen came from. A row that is
+// there by now and was not the person's page waits as any does. False: NEEDS is under nothing.
+static bool needs_resume(void)
+{
+    if (!s.needs_under) return false;
+    if (ht_needs_seen(&needs)) needs_return();
+    else needs_back();
+    return true;
+}
+// A card's words reached its agent: that agent's face at once, whatever other rows wait behind the pill (Diego,
+// 2026-12-03). It came by itself, so a finger on its way to the page starts no voice on it, as in needs_back. False: the
+// agent is not on the roster, so it has no face.
+static bool needs_face(const char *agent)
+{
+    int i = find(agent);
+    if (i < 0) return false;
+    s.active = i;
+    view(AGENT);
+    ht_gesture_guard(&gesture, ms());
+    return true;
+}
+// Its words reached that agent: its face; one off the roster, the next Needs you row's page, else where the screen came
+// from. The list without the card comes first; where it was lost, its page does not show again as if nothing had been
+// sent.
+static bool needs_reached(const char *agent)
+{
+    const ht_need_t *page = ht_needs_page(&needs);
+    if (!s.needs_under) return false;
+    if (needs_face(agent)) return true;
+    if (page && (!strcmp(page->id, s.voice_need) || ht_need_proceeds(page)) && !ht_needs_next(&needs)) page = NULL;
+    if (page) needs_return();
+    else needs_back();
+    return true;
+}
+// Clarify pressed on the page of that row: one tap sends, with no undo (Diego, 2026-11-30). The dial names the card and
+// the press, and the daemon has the words.
+static void needs_clarify(const char *id)
+{
+    const ht_need_t *row = ht_needs_page(&needs);
+    if (s.view != NEEDS || !s.connected || !row || strcmp(row->id, id) || !(row->act & HT_NEED_CLARIFY) ||
+        needs.sending[0]) return;
+    action_t send = {.kind = A_NEED_SEND};
+    snprintf(send.id, sizeof needs.request, "c-%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    COPY(send.text, row->id);
+    if (!needs_emit(send)) return;
+    uint32_t now = ms();
+    ht_needs_send(&needs, row->id, HT_NEED_CLARIFY, send.id, now);
+    COPY(s.clarify_request, send.id);
+    COPY(s.clarify_agent, row->agent);
+    s.clarify_ms = now;
+}
+// It reached, and the list without its row was lost: its page does not stay as if nothing had been sent. Under a message
+// that page closes; a page the person turned to stays.
+static void needs_clarified(const char *id)
+{
+    const ht_need_t *page = ht_needs_page(&needs);
+    if (!page || strcmp(page->id, id)) return;
+    if (s.view != NEEDS) ht_needs_aside(&needs);
+    else if (ht_needs_next(&needs)) needs_return();
+    else needs_back();
+}
+// The message's end, its own or the person's. False: it came over no page.
+static bool message_over(void)
+{
+    return s.view == MESSAGE && needs_resume();
+}
+// The page in the middle of the glass is the one shown. Only the one the pages come to rest on was turned to (C7, the PM's
+// answer d): a page a drag or its settling passed was there for a moment, and still counts.
+static void needs_follow(void)
+{
+    int by = ht_tab_carousel_index(&needs_carousel) - needs.index;
+    if (by) {
+        if (ht_needs_turn(&needs, by)) {
+            s.needs_turned = true;   // only a finger moves these pages
+            needs_texts_sync();
+        }
+        s.clarify_shut = false;   // by a contact older than the last list, or on its way since
+    }
+    if (s.needs_turned && !needs_carousel.animating) {
+        s.needs_turned = false;
+        ht_needs_saw(&needs);
+    }
+    // At rest the page left is back at 0, and one settled back on keeps its place. Whether this rest turned a page or not:
+    // a contact on the slide takes the turn as its own, and its rest is no turn.
+    if (!needs_carousel.animating && !needs_carousel.touching) ht_needs_settled(&needs);
+}
+// To the page beside; the carousel holds it to the rows, so past the last row's there is nothing (#4940).
+static void needs_step(int by, uint32_t now)
+{
+    ht_tab_carousel_go(&needs_carousel, needs.index + by, now);
+}
+// A pick goes to the daemon, which answers with `apps` and that app's ring; the face lands on its first agent. The app
+// already shown is answered with nothing, so its face stays as it was.
+static void app_pick(int i)
+{
+    if (i < 0 || i >= s.app_count) return;
+    action_t a = {.kind = A_APP};
+    COPY(a.id, s.apps[i].id);
+    if (!queue(a)) return;
+    if (strcmp(a.id, s.app_shown)) {
+        COPY(s.app_landing, a.id);
+        s.app_deadline = ms() + 6000;
+    }
+    // A pick from the switch leaves the window's tab, so a tab a swipe is still opening is no longer waited for: its
+    // roster never comes, and the view's turn, which sends no tabs, would read as that tab gone.
+    if (workspace.phase != HT_WORKSPACE_IDLE) {
+        ht_workspace_cancel_request(&workspace);
+        s.loading = false;
+    }
+    view(HOME);
 }
 static void workspace_failed(const char *message)
 {
@@ -616,7 +924,7 @@ static void tabs_sync(void)
 }
 static int waiting(void)
 {
-    int n = 0;
+    int n = needs.count;
     for (int i = 0; i < s.notice_count; i++)
         n += s.notice[i].question;
     return n;
@@ -628,12 +936,19 @@ static int working(void)
         n += s.agents[i].busy;
     return n;
 }
-// The open question's prompt for this agent, as its notice carries it; NULL when it has none open.
+// What this agent waits on now, NULL when nothing: its newest wait or pane question, as the Pro's face (Diego,
+// 2026-12-08). A pane question has a notice too, and its words are the notice's, which its own screens answer; a notice
+// question with no row (a cloud agent's, or one from a daemon without needs rows) asks as well. A wait that is the newest
+// is newer than any pane question, so its words come before the notice's. A card is never one: it stays behind the pill,
+// and the face keeps the agent's last recap (Diego, 2026-12-03).
 static const char *question_prompt(const char *id)
 {
+    const ht_need_t *row = ht_needs_of(&needs, id);
+    if (row && row->kind == HT_NEED_WAIT) return row->text[0] ? row->text : "Needs your answer";
     for (int i = 0; i < s.notice_count; i++)
         if (s.notice[i].question && !strcmp(id, s.notice[i].agent_id))
             return s.notice[i].summary[0] ? s.notice[i].summary : "Needs your answer";
+    if (row) return row->text[0] ? row->text : "Needs your answer";
     return NULL;
 }
 static bool is_question(const char *id)
@@ -641,11 +956,11 @@ static bool is_question(const char *id)
     for (int i = 0; i < s.notice_count; i++)
         if (s.notice[i].question && !strcmp(id, s.notice[i].agent_id))
             return true;
-    return false;
+    return ht_needs_of(&needs, id) != NULL;
 }
 static uint16_t color(unsigned rgb)
 {
-    // Hardware brightness dims text and illustrated pixels equally.
+    // Hardware brightness dims text and artwork pixels equally.
     unsigned b = 100;
     if (rgb == HT_THEME_CANVAS) {
         // RGB565 has an extra green bit. Independently truncating a dim gray
@@ -656,27 +971,14 @@ static uint16_t color(unsigned rgb)
     return ht_rgb((((rgb >> 16) * b / 100) << 16) | ((((rgb >> 8) & 255) * b / 100) << 8) |
                   ((rgb & 255) * b / 100));
 }
-// Which ground this skin stands on. One answer for the whole glass, not per screen: the inbox, lists
-// and settings under Focus are on the same black as its home face, as they are in its design.
-#define BG color(character.id == HT_CHARACTER_FOCUS ? HT_THEME_FOCUS_CANVAS : HT_THEME_CANVAS)
+// The ground Focus stands on. One answer for the whole glass, not per screen: the Needs you pages, lists
+// and settings are on the same black as the home face, as they are in its design.
+#define BG color(HT_THEME_FOCUS_CANVAS)
 #define FG color(HT_THEME_TEXT)
 #define DIM color(HT_THEME_SECONDARY)
 #define ACCENT color(HT_THEME_ACCENT)
 #define ERROR color(HT_THEME_ERROR)
 #define SEL color(HT_THEME_SELECTION)
-/*
- * THE INTERFACE FONT LIVES IN THESE THREE HELPERS AND NOWHERE ELSE.
- *
- * ht_mono_28 is a 17 x 38 cell against mono_20's 12 x 28 — 42% wider and 36% taller, the nearest step
- * fonts.c holds; there is no mono_30, and a true +50% would mean generating one.
- *
- * Everything downstream is arithmetic on the cell, so the bump is neither free nor local: a run holds
- * width / 17 characters instead of width / 12 — a THIRD fewer on every line — and a row is 38 tall.
- * The screens below are re-seated for that, not merely re-fonted.
- *
- * The two ARCS keep mono_20 deliberately: their cell pitch is baked into arc_trig[32][2] on a 205 px
- * radius and their bounds come from ht_mono_20_ink[], so a different cell there is a different table.
- */
 /*
  * Centre a block of width `w` on the face. One face now, so this is arithmetic rather than a seam —
  * kept because a centred block written as a literal x is a number nobody can check.
@@ -684,19 +986,15 @@ static uint16_t color(unsigned rgb)
 #define FACE_CX(w) ((HT_WIDTH - (w)) / 2)
 #define UI_FONT (&ht_mono_28)
 /*
- * THE FOCUS SKIN SETS EVERY PAGE IN INTER (owner, 2026-10-02: "all pages, one font, drop Geist").
+ * EVERY PAGE IS SET IN INTER (owner, 2026-10-02: "all pages, one font, drop Geist").
  *
- * The helpers below are the one seam: on Focus they measure proportional Inter (25 for what the mono
- * 28 cell said, 20 for the mono 20 chrome) instead of counting cells, cut a line that runs long with "…"
+ * The helpers below are the one seam: they measure proportional Inter (25 for what the mono 28 cell
+ * said, 20 for the mono 20 chrome) instead of counting cells, cut a line that runs long with "…"
  * at whole letters, wrap at words, and keep every line inside the glass (r 230) by clipping it to the
  * chord at its own rows. Hit rects are never touched: a label is drawn inside the rect it was always
- * tapped in. Every other skin takes the mono branch it always had, byte for byte.
+ * tapped in. The mono cells (UI_FONT, ht_mono_20) are only the size the layout is counted in.
  */
-static bool focus_skin(void)
-{
-    return character.id == HT_CHARACTER_FOCUS;
-}
-// The Inter face that stands in for a mono cell font on Focus: 20 for mono_20's chrome, 25 for the rest.
+// The Inter face that stands in for a mono cell size: 20 for mono_20's chrome, 25 for the rest.
 static const ht_font_t *focus_face_for(const ht_font_t *mono)
 {
     return mono == &ht_mono_20 ? &ht_lv_inter_20.base : &ht_lv_inter_25.base;
@@ -778,15 +1076,14 @@ static int focus_rows(const char *text, const ht_font_t *font, int w)
     while (*p) { focus_take(&p, font, w); rows++; }
     return rows;
 }
-// ht_text_rows, in the face the page is set in.
+// The rows `text` wraps to in `width` px, in the face the page is set in.
 static int ui_rows(const char *text, const ht_font_t *mono, int width)
 {
-    return focus_skin() ? focus_rows(text, focus_face_for(mono), width) : ht_text_rows(text, mono, width);
+    return focus_rows(text, focus_face_for(mono), width);
 }
-// ht_can_display, in the face the page is set in: on Focus every letter must be one Inter draws.
+// Whether `text` fits `lines` rows of `width` px: every letter must be one Inter draws.
 static bool ui_can_display(const char *text, const ht_font_t *mono, int width, int lines)
 {
-    if (!focus_skin()) return ht_can_display(text, mono, width, lines);
     const ht_pfont_t *face = ht_pfont(focus_face_for(mono));
     for (const char *p = text ? text : ""; *p;) {
         uint32_t cp = ht_utf8_next(&p);
@@ -803,11 +1100,10 @@ static bool ui_can_display(const char *text, const ht_font_t *mono, int width, i
     }
     return focus_rows(text, &face->base, width) <= lines;
 }
-// ht_wrap, in the face the page is set in: left-aligned lines at the face's own pitch, `lines` runs always.
+// Left-aligned wrapped lines at the face's own pitch, `lines` runs always.
 static int ui_wrap(ht_scene_t *f, int x, int y, int w, int lines, int skip, const ht_font_t *mono,
                    uint16_t fg, const char *text)
 {
-    if (!focus_skin()) return ht_wrap(f, x, y, w, lines, skip, mono, fg, text);
     const ht_font_t *font = focus_face_for(mono);
     const char *p = text ? text : "";
     int row = 0, shown = 0;
@@ -833,7 +1129,6 @@ static int ui_wrap(ht_scene_t *f, int x, int y, int w, int lines, int skip, cons
 static void text_in(ht_scene_t *f, int x, int y, int w, const ht_font_t *mono, const char *t, uint16_t c,
                     bool centred)
 {
-    if (!focus_skin()) { ht_text(f, x, y, w, mono, c, BG, t); return; }
     const ht_font_t *font = focus_face_for(mono);
     focus_put(f, x, y + (mono->height - font->height) / 2, w, font, c, BG, t, centred);
 }
@@ -844,19 +1139,15 @@ static void text(ht_scene_t *f, int x, int y, int w, const char *t, uint16_t c)
 }
 static void center(ht_scene_t *f, int y, const char *t, uint16_t c)
 {
-    if (!focus_skin()) { ht_center(f, y, UI_FONT, c, t); return; }
     text_in(f, 40, y, HT_WIDTH - 80, UI_FONT, t, c, true);
 }
-// The wordmark shown while connecting, loading and updating. On Focus it is Inter 36, like every word on the face.
+// The wordmark shown while connecting, loading and updating: Inter Bold 48 on a 50 px line at y 208
+// (design 2026-10-06, focus-project.html "Connecting").
 static void render_brand(ht_scene_t *f)
 {
-    if (character.id == HT_CHARACTER_FOCUS) {
-        const ht_font_t *font = &ht_lv_inter_36.base;
-        int w = ht_measure(font, "Harness");
-        ht_text(f, (HT_WIDTH - w) / 2, (HT_HEIGHT - font->height) / 2, w, font, FG, BG, "Harness");
-        return;
-    }
-    center(f, (466 - UI_FONT->height) / 2, "Harness", FG);
+    const ht_font_t *font = &ht_lv_inter_bold_48.base;
+    int w = ht_measure(font, "Harness"), base = 208 + 50 / 2 + 48 * 93 / 256;
+    ht_text(f, (HT_WIDTH - w) / 2, base - ht_pfont(font)->ascent, w, font, FG, BG, "Harness");
 }
 static void control(ht_scene_t *f, int x, int y, int w, const char *label, action_kind_t a,
                     int value, bool enabled)
@@ -869,49 +1160,36 @@ static void control(ht_scene_t *f, int x, int y, int w, const char *label, actio
     s.hits[n] = (hit_t){{x, y - 14, w, 66}, a, value, enabled};
     uint16_t ink = enabled ? (a == A_STOP_YES ? ERROR : n == s.pressed ? ACCENT : FG) : DIM,
              ground = n == s.pressed ? SEL : BG;
-    if (focus_skin()) {   // Inter, centred in the rect it is tapped in
-        const ht_font_t *font = focus_face_for(UI_FONT);
-        focus_put(f, x, y + (UI_FONT->height - font->height) / 2, w, font, ink, ground, label, true);
-        return;
-    }
-    ht_text(f, x, y, w, UI_FONT, ink, ground, label);
+    // Inter, centred in the rect it is tapped in
+    const ht_font_t *font = focus_face_for(UI_FONT);
+    focus_put(f, x, y + (UI_FONT->height - font->height) / 2, w, font, ink, ground, label, true);
 }
 static bool home_footer(action_kind_t action)
 {
     // A_VOICE is the Focus face's [ say ]. It belongs here rather than on the A_PET path because a
     // bracket control is pressed and released like every other one, while A_PET reads a TAP as a boop
-    // and only starts speech on a 650 ms hold — which is the creature's gesture, not a button's.
+    // and only starts speech on a 650 ms hold — which is the pet's gesture, not a button's.
     return action == A_TABS || action == A_INBOX || action == A_AGENTS || action == A_RETURN ||
            action == A_CARRY_DROP || action == A_VOICE || action == A_TAB_LIST;
 }
-static bool hit_contains(const hit_t *hit, int x, int y, bool surface)
+static bool hit_contains(const hit_t *hit, int x, int y)
 {
     ht_rect_t r = hit->rect;
-    if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return true;
-    if (!surface || hit->action != A_AGENTS || s.straight_title) return false;
-    r = s.caption_arc;
-    if (x < r.x || x >= r.x + r.w || y < r.y || y >= r.y + r.h) return false;
-    int dx = x - 233, dy = y - 233, radius = dx * dx + dy * dy;
-    // Follow the top label's visible extent without stealing the central
-    // companion. Long labels descend beyond the broad target at the top.
-    return y < 233 && radius >= 180 * 180 && radius <= 233 * 233;
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
 static void footer_control(ht_scene_t *f, int x, int w, const char *label,
                            action_kind_t action, bool enabled)
 {
     if (s.hit_count >= 24) return;
     int n = s.hit_count++;
-    bool inbox = action == A_INBOX;
-    s.hits[n] = (hit_t){{x, (inbox ? 359 : 389), w, inbox ? 80 : 50}, action, 0, enabled};
+    s.hits[n] = (hit_t){{x, 389, w, 50}, action, 0, enabled};
     // These short footer labels are ASCII. The two targets stay separate and
     // retain a full finger-height hit area even at the bottom of the circle.
-    // Focus sets them in Inter 20, measured; the other skins keep the mono cell.
-    const ht_font_t *font = character.id == HT_CHARACTER_FOCUS ? &ht_lv_inter_20.base : &ht_mono_20;
-    int width = ht_pfont(font) ? ht_measure(font, label) : (int)strlen(label) * ht_mono_20.width;
-    if (inbox && width > 276) width = 276;
-    ht_text(f, x + (w - width) / 2, (inbox ? 385 : 399) + (ht_pfont(font) ? (ht_mono_20.height - font->height) / 2 : 0),
-            width, font, enabled ? (inbox || n == s.pressed ? ACCENT : FG) : DIM,
-            inbox && n == s.pressed ? SEL : BG, label);
+    // Inter 20, measured.
+    const ht_font_t *font = &ht_lv_inter_20.base;
+    int width = ht_measure(font, label);
+    ht_text(f, x + (w - width) / 2, 399 + (ht_mono_20.height - font->height) / 2,
+            width, font, enabled ? (n == s.pressed ? ACCENT : FG) : DIM, BG, label);
 }
 static void heading(ht_scene_t *f, const char *title)
 {
@@ -945,27 +1223,11 @@ static ht_character_mood_t character_mood(void)
         return HT_CHARACTER_WORKING;
     return HT_CHARACTER_IDLE;
 }
-static bool home_caption_rotates(void)
-{
-    const agent_t *a = active();
-    return (s.view == HOME || s.view == AGENT) && a && a->busy && s.connected &&
-        !s.loading && !s.nap && !s.quiet && !display_is_asleep() &&
-        !s.voice_retry_until && !carry.active && !carry.error[0] && !visit.available;
-}
-static bool home_caption_tick(uint32_t now)
-{
-    // A caption's long end letters are part of its touch target. Do not
-    // replace them with a shorter activity label while a finger is down.
-    if (s.touch_down && !s.touch_cancelled && home_caption.initialized) return false;
-    const agent_t *a = active();
-    return ht_character_caption_tick(&home_caption, now, a ? a->id : "", home_caption_rotates());
-}
 static bool status_animated(void)
 {
     if (s.nap || s.quiet || display_is_asleep() || s.touch_down)
         return false;
-    if (s.view == VOICE) return !s.voice_review_preview && voice_status()[0];
-    return home_caption_rotates() && home_caption.activity && !s.straight_title;
+    return s.view == VOICE && !s.voice_review_preview && voice_status()[0];
 }
 static unsigned status_speed(void)
 {
@@ -978,22 +1240,97 @@ static uint32_t status_wake_ms(uint32_t now)
     return (ht_shimmer_wake_ms(now * speed) + speed - 1) / speed;
 }
 static void dispatch(action_t a);   // the hold below acts at once; defined with the other actions
+static void notice_expire(uint32_t now);
+static bool question_view(view_t v);
+// What a Needs you row waits for before it takes the screen, as it is at `now`: no time in it is later than that.
+static ht_needs_guard_t needs_guard(uint32_t now)
+{
+    touch_stats_t touch;
+    touch_stats(&touch);
+    uint32_t since = now - s.last_touch;
+    // A contact the driver swallows, after a bad reading or to wake the glass, is told to nobody here.
+    if (touch.last_down_ms_ago < since) since = touch.last_down_ms_ago;
+    return (ht_needs_guard_t){
+        .connected = s.connected,
+        .updating = s.view == OTA || fw_update_active(),
+        .booting = s.loading,
+        .voice = s.voice_open || s.voice_waiting || audio_client_active(),
+        // An answer nobody confirmed stays pending for good: it is on its way no longer.
+        .question = question_view(s.view) || (s.q.pending && !s.q.uncertain),
+        .form = s.view == FORM,
+        .draft = draft.page.active || s.view == DRAFT || s.view == DRAFT_OPTIONS,
+        .selecting = s.view == SELECTION || selection.active || carry.pending || carry.active,
+        .stopping = s.view == STOP,
+        .switching = workspace.phase != HT_WORKSPACE_IDLE || s.pending_machine[0] || visit.pending ||
+            (s.app_landing[0] && (int32_t)(now - s.app_deadline) < 0),
+        // What became of the person's words: the messages of a voice, its draft, its answer to a question, and the face's
+        // "Try again" after a voice that heard nothing.
+        .told = s.voice_retry_until || (s.view == MESSAGE && (!strcmp(s.title, "Voice") || !strcmp(s.title, "Draft") ||
+                                                              !strcmp(s.title, "Question changed"))),
+        .finger = s.touch_down,
+        .last_touch = now - since,
+    };
+}
+// The row to open by itself now. None pushes a page that is up, or that a message gives way to again.
+static const ht_need_t *needs_due(const ht_needs_guard_t *guard, uint32_t now)
+{
+    const ht_need_t *page = ht_needs_page(&needs);
+    return ht_needs_due(&needs, guard, page && page->state == HT_NEED_OPENED, now);
+}
 static void surface_tick(uint32_t now)
 {
     notice_flush_reads(now);
-    if (companion_celebrating && (now-celebration_began>=2400 || s.view!=HOME || s.quiet || !follow_companion || display_is_asleep() || character_mood()==HT_CHARACTER_ATTENTION)) {
-        companion_celebrating=false; select_companion(); change();
+    notice_expire(now);
+    if (s.error_until && (s.view != MESSAGE || (int32_t)(now - s.error_until) >= 0)) {
+        if (s.view == MESSAGE && !message_over()) view(HOME);
+        s.error_until = 0;
+        change();
     }
+    // Stopped goes home, or the "Updated" note goes, at its time.
+    if (ota.until && (int32_t)(now - ota.until) >= 0) {
+        ota.until = 0;
+        ota.updated[0] = 0;
+        if (s.view == OTA) view(HOME);
+        change();
+    }
+    // Getting ready's piece moves when its frame is due, not at every tick: a change wakes the render task again at once.
+    if (s.view == OTA && ota.step == OTA_WRITING && ota.pct < 0 && !display_is_asleep() &&
+        (int32_t)(now - ota.frame_at) >= 0) change();
+    needs_closed();
+    // A welcome without needsText: that daemon answers no ask, so none is held or retried, and the page draws its line.
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS_TEXT) && ht_need_texts_forget(&need_texts) && s.view == NEEDS)
+        change();
+    char ask[2][16];
+    needs_texts_ask(ask, ht_need_texts_tick(&need_texts, now, ask));
+    if (ht_needs_tick(&needs, now)) change();
+    ht_needs_guard_t guard = needs_guard(now);
+    const ht_need_t *due = needs_due(&guard, now);
+    if (due) needs_enter(due->id, true, now);
+    if (due && s.view == NEEDS) display_wake();
     if (s.view == TABS && !display_is_asleep()) {
         if (ht_tab_carousel_tick(&tab_carousel, now)) change();
         tabs_sync();
     }
-    if (home_caption_tick(now)) change();
+    if (s.view == APPS && !display_is_asleep() && ht_tab_carousel_tick(&app_carousel, now)) change();
+    if (s.view == AGENTS && !display_is_asleep() &&
+        ht_tab_carousel_tick(&pane_carousel, now)) change();
+    if (s.view == NEEDS && display_is_asleep() && needs_carousel.animating) {
+        // Dark before they came to rest: nobody saw the page they were on their way to, and the settle would end on it
+        // with whatever wakes the glass. They stay on the page they are at, which counts as it did (C7).
+        ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+        s.needs_turned = false;
+        ht_needs_settled(&needs);   // at rest all the same: a page turned from is back at 0
+        change();
+    } else if (s.view == NEEDS && needs_carousel.animating) {
+        if (ht_tab_carousel_tick(&needs_carousel, now)) change();
+        needs_follow();   // also as they come to rest on the page already in the middle
+    }
     uint8_t phase = status_animated() ? ht_shimmer_phase(now * status_speed()) : 0;
     if (phase != s.status_phase) { s.status_phase = phase; change(); }
-    // The voice screen's listening scene runs while the finger is down (hold-to-talk); the pets do not.
+    // The voice screen's listening scene runs while the finger is down (hold-to-talk); the pets and the ring do not.
     if (s.pet_next_ms && (((s.view == HOME || s.view == AGENT) && !s.touch_down) || s.view == VOICE) &&
         (int32_t)(now - s.pet_next_ms) >= 0) { s.pet_next_ms = 0; change(); }
+    if (s.timer_at && (s.view == HOME || s.view == AGENT) && (int32_t)(now - s.timer_at) >= 0) { s.timer_at = 0; change(); }
     bool main = s.view == HOME || s.view == AGENT;
     bool visible = !display_is_asleep() &&
         ((main && s.connected && !s.loading) || s.view == VOICE);
@@ -1001,7 +1338,7 @@ static void surface_tick(uint32_t now)
     bool review_preview = cable_client_supports(CABLE_FEATURE_DRAFT) &&
         visible && s.view == VOICE && s.voice_open && !s.voice_search &&
         !s.voice_waiting && !s.voice_start_pending && audio_client_recording() &&
-        (s.voice_return == HOME || s.voice_return == AGENT || s.voice_return == SELECTION) &&
+        (s.voice_return == HOME || s.voice_return == AGENT || s.voice_return == SELECTION || s.voice_return == NEEDS) &&
         s.touch_down && !s.touch_cancelled && gesture.live && !gesture.moved && !gesture.guarded &&
         pressed_action.kind == A_PET && held >= 650 && held <= 1800;
     if (review_preview != s.voice_review_preview) { s.voice_review_preview = review_preview; change(); }
@@ -1009,12 +1346,12 @@ static void surface_tick(uint32_t now)
         pressed_action.kind == A_PET && !gesture.moved && held >= 650 && held < 5000) {
         // Enter directly. The opening contact is consumed until a real release,
         // so lifting or sliding after the hold cannot also select a tab.
-        tabs_open();
+        hold_open();
         return;
     }
     ht_character_mood_t mood = s.view == VOICE ?
         (!s.voice_start_pending && !s.voice_waiting && audio_client_recording() ? HT_CHARACTER_LISTENING : HT_CHARACTER_WORKING) :
-        companion_celebrating ? HT_CHARACTER_DONE : character_mood();
+        character_mood();
     if (ht_character_tick(&character, now, mood, s.quiet, visible,
                            s.touch_down && !s.touch_cancelled, s.last_x,
                            mood == HT_CHARACTER_LISTENING ? audio_client_input_level() : 0, s.character_activity))
@@ -1022,26 +1359,10 @@ static void surface_tick(uint32_t now)
 }
 static void page_controls(ht_scene_t *f, int count)
 {
-    // TAB_ROWS - 1, not a literal 3: the pager has to know how many rows the page actually shows, and
-    // on the square that is eight.
+    // TAB_ROWS - 1, not a literal 3: the pager has to know how many rows the page actually shows.
     control(f, 111, 390, 60, "<", A_UP, 0, s.offset > 0);
     control(f, 183, 390, 108, "[home]", A_HOME, 0, true);
     control(f, 321, 390, 36, ">", A_DOWN, count, s.offset + TAB_ROWS - 1 < count);
-}
-// Secondary screens retain explicit choices. The main face is the touch surface itself.
-static void command_face(ht_scene_t *f, const char *heading_, const char *subject,
-                         const char *context, const char *primary, const char *secondary,
-                         bool attention, hit_t links[4])
-{
-    ht_command_face_t face_ = {.heading = heading_, .subject = subject, .context = context,
-                              .primary = primary, .secondary = secondary,
-                              .foreground = FG, .dim = DIM, .accent = attention ? ERROR : ACCENT,
-                              .selection = SEL, .pressed = s.pressed, .enabled = links[2].enabled};
-    ht_command_face(f, &face_);
-    for (int i = 0; i < 4; i++) {
-        links[i].rect = ht_command_targets[i];
-        s.hits[s.hit_count++] = links[i];
-    }
 }
 static void render_workspace_preview(ht_scene_t *f)
 {
@@ -1049,114 +1370,78 @@ static void render_workspace_preview(ht_scene_t *f)
     if (i<0 || i>=s.tab_count) return;
     hit_t links[4]={0};
     const char *primary = i==workspace.origin ? "release to stay" : "release to open";
-    if (focus_skin()) {
-        /*
-         * The same face as command_face, in Inter: the heading, the workspace's name (30, two lines
-         * centred, "..." past them), the context row (empty here), the primary line and the way out,
-         * each centred in its target and clipped to the glass. The four targets are the same rects.
-         */
-        const ht_font_t *small = &ht_lv_inter_20.base, *big = &ht_lv_inter_30.base;
-        const ht_rect_t *t = ht_command_targets;
-        uint16_t ground[4];
-        for (int k = 0; k < 4; k++) ground[k] = s.pressed == k ? SEL : BG;
-        focus_put(f, t[0].x, t[0].y + (t[0].h - small->height) / 2, t[0].w, small, FG, ground[0], "workspaces", true);
-        ht_lv_label_t l;
-        ht_lv_label(&l, big, s.tabs[i].name[0] ? s.tabs[i].name : "Untitled", 340, 2, true);
-        int top = t[1].y + (t[1].h - l.lines * big->height) / 2;
-        for (int n = 0; n < l.lines; n++) {
-            char line[HT_TEXT_BYTES];
-            size_t len = l.line[n].len < sizeof line ? l.line[n].len : sizeof line - 1;
-            memcpy(line, l.text + l.line[n].at, len);
-            line[len] = 0;
-            focus_put(f, 63, top + n * big->height, 340, big, FG, s.pressed == 1 ? SEL : BG, line, true);
-        }
-        focus_put(f, t[2].x, t[2].y + (t[2].h - small->height) / 2, t[2].w, small, ACCENT, ground[2], primary, true);
-        focus_put(f, t[3].x, t[3].y + (t[3].h - small->height) / 2, t[3].w, small, FG, ground[3],
-                  "slide back to cancel", true);
-        for (int k = 0; k < 4; k++) { links[k].rect = t[k]; s.hits[s.hit_count++] = links[k]; }   // as command_face's
-        return;
+    /*
+     * The same face as command_face, in Inter: the heading, the workspace's name (30, two lines
+     * centred, "..." past them), the context row (empty here), the primary line and the way out,
+     * each centred in its target and clipped to the glass. The four targets are the same rects.
+     */
+    const ht_font_t *small = &ht_lv_inter_20.base, *big = &ht_lv_inter_30.base;
+    const ht_rect_t *t = ht_command_targets;
+    uint16_t ground[4];
+    for (int k = 0; k < 4; k++) ground[k] = s.pressed == k ? SEL : BG;
+    focus_put(f, t[0].x, t[0].y + (t[0].h - small->height) / 2, t[0].w, small, FG, ground[0], "workspaces", true);
+    ht_lv_label_t l;
+    ht_lv_label(&l, big, s.tabs[i].name[0] ? s.tabs[i].name : "Untitled", 340, 2, true);
+    int top = t[1].y + (t[1].h - l.lines * big->height) / 2;
+    for (int n = 0; n < l.lines; n++) {
+        char line[HT_TEXT_BYTES];
+        size_t len = l.line[n].len < sizeof line ? l.line[n].len : sizeof line - 1;
+        memcpy(line, l.text + l.line[n].at, len);
+        line[len] = 0;
+        focus_put(f, 63, top + n * big->height, 340, big, FG, s.pressed == 1 ? SEL : BG, line, true);
     }
-    command_face(f,"workspaces",s.tabs[i].name,"",
-        primary,"slide back to cancel",false,links);
+    focus_put(f, t[2].x, t[2].y + (t[2].h - small->height) / 2, t[2].w, small, ACCENT, ground[2], primary, true);
+    focus_put(f, t[3].x, t[3].y + (t[3].h - small->height) / 2, t[3].w, small, FG, ground[3],
+              "slide back to cancel", true);
+    for (int k = 0; k < 4; k++) { links[k].rect = t[k]; s.hits[s.hit_count++] = links[k]; }   // as command_face's
 }
-/*
- * THE BLUE BELL — the Focus skin's notification pill, as the LVGL firmware drew it: #006fff, fully
- * round, padded 13 px, always 32 px tall: the bell (FontAwesome, montserrat_14, the one icon face) and, 6 px on,
- * the count in Inter 20, each centred vertically in it. Three runs: box, bell, count. It sits at the bottom edge, where the
- * microphone was: the top belongs to the curved name. Not on the working face, which has the dot (focus_dot).
- */
-static void focus_bell(ht_scene_t *f, unsigned count, int bell_y)
+// "Updated to X" over the home face (mockup/ota): for 3 s from the first time the face shows after the boot that
+// confirmed X, then it goes by itself; a tap closes it sooner (habitat_touch).
+static void render_updated(ht_scene_t *f)
 {
-    enum { BELL_H = 32, BELL_PAD_H = 13, BELL_GAP = 6 };
-    const ht_font_t *bf = &ht_lv_montserrat_14.base, *cf = &ht_lv_inter_20.base;
-    char text[16];
-    snprintf(text, sizeof text, "%u", count);
-    int bw = ht_measure(bf, HT_LV_BELL), cw = ht_measure(cf, text);
-    int h = BELL_H, box_w = 2 * BELL_PAD_H + bw + BELL_GAP + cw;
-    int x = (HT_WIDTH - box_w) / 2;
-    uint16_t blue = color(0x006fff), ink = color(0xeaeaf0);
-    ht_box(f, x, bell_y, box_w, h, h / 2, blue, blue);
-    ht_text(f, x + BELL_PAD_H, bell_y + (h - bf->height) / 2, bw, bf, ink, blue,
-            HT_LV_BELL);
-    ht_text(f, x + BELL_PAD_H + bw + BELL_GAP, bell_y + (h - cf->height) / 2, cw, cf, ink, blue, text);
-}
-/*
- * THE DOT (owner, 2026-10-05): on the working face a notice is no longer the bell pill. The pet tells you first
- * (its alert scene, focus.c), then a blue dot flies from the pet's bubble out to the rim and round it to 12 o'clock,
- * a ring goes out once as it lands, and the dot stays above the name until the notice is read. Two runs in every
- * phase (the dot's box, the ring; an empty text where either has nothing to draw). Returns when its drawing next
- * changes (the face clock), 0 = never.
- */
-static uint32_t focus_dot(ht_scene_t *f, const ht_character_face_t *face, const char *recap)
-{
-    enum { FLY_MS = 550, RING_MS = 440, TICK_MS = 40, DOT = 12, DOT_X = 233, DOT_Y = 12 };
-    const ht_font_t *none = &ht_lv_inter_20.base;
-    uint32_t clock = face->clock_ms, alert = ht_focus_alert_ms(face, recap);
-    uint32_t age = face->notice_ms ? clock - face->notice_ms : UINT32_MAX;
-    uint16_t blue = color(0x006fff);
-    if (age < alert) {   // the pet is telling: no dot yet
-        ht_text(f, DOT_X, DOT_Y, 1, none, f->background, f->background, "");
-        ht_text(f, DOT_X, DOT_Y, 1, none, f->background, f->background, "");
-        return face->notice_ms + alert;
-    }
-    age -= alert;
-    if (age < FLY_MS) {
-        // Out to the rim first, then round it to 12 o'clock, shrinking to the dot: it never crosses the name.
-        int bx, by;
-        ht_focus_alert_from(face, &bx, &by);
-        float u = (float)age / FLY_MS;
-        u = u * u * (3 - 2 * u);
-        float a0 = atan2f((float)(bx - 233), (float)(233 - by)), r0 = hypotf((float)(bx - 233), (float)(233 - by));
-        float r = u < 0.35f ? r0 + (226 - r0) * u / 0.35f : 226 + (221 - 226) * (u - 0.35f) / 0.65f;
-        float a = a0 * (1 - fmaxf(0, (u - 0.2f) / 0.8f));
-        int d = (int)(28 * (1 - u) + DOT * u + 0.5f);
-        int x = (int)(233 + r * sinf(a) + 0.5f), y = (int)(233 - r * cosf(a) + 0.5f);
-        ht_box(f, x - d / 2, y - d / 2, d, d, d / 2, blue, blue);
-        ht_text(f, DOT_X, DOT_Y, 1, none, f->background, f->background, "");
-        return clock + TICK_MS;
-    }
-    age -= FLY_MS;
-    ht_box(f, DOT_X - DOT / 2, DOT_Y - DOT / 2, DOT, DOT, DOT / 2, blue, blue);
-    if (age < RING_MS) {
-        // One ring out from the dot as it lands, darkening to the black ground (the panel keeps no alpha).
-        unsigned k = 255 - age * 255 / RING_MS;
-        unsigned rgb = ((0x00 * k / 255) << 16) | ((0x6f * k / 255) << 8) | (0xff * k / 255);
-        int radius16 = (DOT / 2 + 4) * 16 + (int)(age * 16 * 15 / RING_MS);
-        ht_ring_arc(f, DOT_X * 16, DOT_Y * 16 + 8, radius16, 32, 90, 180, color(rgb));
-        return clock + TICK_MS;
-    }
-    ht_text(f, DOT_X, DOT_Y, 1, none, f->background, f->background, "");
-    return 0;
+    if (!ota.updated[0]) return;
+    if (!ota.until) { ota.until = ms() + 3000; if (!ota.until) ota.until = 1; }
+    const unsigned PILL = 0x141416;   // the mockup's pill
+    const ht_font_t *font = &ht_lv_inter_med_26.base;
+    char line[48];
+    snprintf(line, sizeof line, "Updated to %s", ota.updated);
+    uint16_t fill = color(PILL);
+    int y = 233 - font->height / 2, tick = ht_measure(font, HT_DONE);
+    ht_box(f, 63, 233 - 46, 340, 92, 46, fill, fill);
+    ht_text(f, 115 - tick / 2, y, tick, font, color(HT_THEME_VOICE), fill, HT_DONE);
+    ht_text(f, 145, y, ht_measure(font, line), font, FG, fill, line);
 }
 static void render_home(ht_scene_t *f)
 {
-    s.caption_arc = (ht_rect_t){0};
-    s.pet_next_ms = 0;
-    if (!s.connected || s.loading) { render_brand(f); return; }
-    if (workspace.touching && workspace.moved && !workspace.cancelled) { render_workspace_preview(f); return; }
+    s.pet_next_ms = 0; s.timer_at = 0;
+    needs_glow_note(false);   // a `once` row seen on its page may have taken the count to 0 (C7)
+    if (!s.connected || s.loading) {
+        ht_needs_pulse_frame(&s.needs_pulse, 0);   // the wordmark, not the face: the ring is not seen
+        render_brand(f);
+        // Loading (the boot before the first list, or a daemon that answered and whose list is on its way): the
+        // wordmark alone. Otherwise say where the dial is stuck, two lines at most, centred under the wordmark
+        // (its ink ends near y 260) and well inside the glass.
+        const char *hint = s.loading ? NULL
+                         : s.link_hint == UI_LINK_HINT_NO_COMPUTER ? "No computer found. Check the USB cable."
+                         : s.link_hint == UI_LINK_HINT_OPEN_APP ? "Open Harness Device on your computer." : NULL;
+        const ht_font_t *font = focus_face_for(UI_FONT);
+        for (int row = 0; hint && *hint && row < 2; row++) {
+            const char *start = hint, *end = focus_take(&hint, font, 336);
+            char line[HT_TEXT_BYTES];
+            snprintf(line, sizeof line, "%.*s", (int)(end - start), start);
+            focus_put(f, FACE_CX(336), 284 + row * font->height, 336, font, DIM, BG, line, true);
+        }
+        return;
+    }
+    ht_focus_set_hold_apps(hold_picks_app());   // the face's hint names what a hold opens
+    if (workspace.touching && workspace.moved && !workspace.cancelled) {
+        ht_needs_pulse_frame(&s.needs_pulse, 0);   // the tab preview, not the face
+        render_workspace_preview(f);
+        return;
+    }
     agent_t *a = active();
     // The top caption belongs to the current pane; only completed work gets
-    // a recap. The bell has its own lower target, outside the voice surface.
+    // a recap. The Needs you pill has its own lower target, outside the voice surface.
     const char *recap = a && !a->busy && a->recap_ready && s.connected && !s.loading &&
         !s.nap && !s.voice_retry_until && !carry.active && !carry.error[0] ? a->preview : NULL;
     /*
@@ -1175,77 +1460,62 @@ static void render_home(ht_scene_t *f)
     const char *activity = a && s.connected && !s.loading && !s.nap && is_question(a->id) ?
         "Needs your answer" : a && a->busy && s.connected && !s.loading && !s.nap ?
         (a->tool[0] ? a->tool : "Working") : "";
-    home_caption_tick(ms());
-    /*
-     * The caption rotation exists because a creature has ONE text seat and two things to say. A skin
-     * that owns the whole face has a row for each, so it reads `activity` directly and keeps its
-     * name still — see ht_character_face_t.
-     */
-    bool rotating = home_caption_rotates() && character.id != HT_CHARACTER_FOCUS;
-    const char *caption = rotating && home_caption.activity ? activity : a ? a->name : "Choose a pane";
-    bool bell = !s.voice_retry_until && !carry.active && !carry.error[0] && !visit.available;
-    unsigned unread = notice_unread(a ? a->id : NULL);
-    bell = bell && unread > 0;
+    // The hint takes the activity's row too: a working agent would otherwise hide it behind its verb.
+    if (s.voice_retry_until && s.hint[0]) activity = "";
+    // The face has a row for the name and one for `activity`, so the name stays still. With no agents at all there is
+    // no pane to choose: the face says so, and its line where to start one (#5669).
+    const char *caption = a ? a->name : s.count ? "Choose a pane" : "No agents yet";
+    ht_focus_set_no_agents(!s.count);
+    // The Needs you rows, past the 8 sent too; ordinary notices add nothing (#4940). The ring shows whenever one
+    // waits, the pill only where nothing else has the lower edge.
+    unsigned waiting = (unsigned)ht_needs_bell(&needs);
+    bool pill = waiting && !s.voice_retry_until && !carry.active && !carry.error[0] && !visit.available;
     char status[100];
-    if (s.voice_retry_until) COPY(status, "Try again");
+    if (s.voice_retry_until) snprintf(status, sizeof status, "%s", s.hint[0] ? s.hint : "Try again");
     else status[0] = 0;
     // Seconds since THIS DIAL heard about the turn, not since it began: turn.started carries no
-    // timestamp. The 25 s staleness fuse (ui_prune_stale_busy) is what keeps this from counting a
+    // timestamp. The staleness fuse (BUSY_FUSE_MS, ui_prune_stale_busy) is what keeps this from counting a
     // turn nobody is running any more.
-    uint32_t since = a && a->busy && a->busy_ms && !is_question(a->id) ? (ms() - a->busy_ms) / 1000 : 0;
-    int tab_index = workspace_index(s.selected_tab);
+    // 0 = unknown (not busy, no start stamp, or under a second): nothing is drawn. The same stamp sets the
+    // redraw deadline: the text only changes when fmt_elapsed's displayed unit does (elapsed.h), not every tick.
+    uint32_t since_ms = a && a->busy && a->busy_ms && !is_question(a->id) ? ms() - a->busy_ms : 0;
+    uint32_t since = since_ms / 1000;
+    s.timer_at = 0;
+    if (since) {
+        uint32_t next = fmt_elapsed_next_ms(since), frac = since_ms % 1000;
+        if (next > frac) { s.timer_at = ms() + next - frac; if (!s.timer_at) s.timer_at = 1; }
+    }
     uint32_t clock = ms() | 1;
-    // A notice arrives: the count went up. Its time drives the pet's alert and the dot's flight (focus_dot).
-    if (unread > s.bell_unread) s.notice_ms = clock;
-    s.bell_unread = unread;
-    ht_character_face_t f_ = {.recipient = caption, .status = bell ? "" : status,
-        // The lower text seat belongs to notifications and useful status.
-        // A companion's name lives in the desktop Zoo, not a permanent footer.
-        .hint = companion_celebrating && !bell && !status[0] ? celebration_label : "",
-        .tab = tab_index >= 0 ? s.tabs[tab_index].name : "",
+    ht_character_face_t f_ = {.recipient = caption, .status = status,
         .engine = a ? a->engine : "",
         .activity = activity,
-        .elapsed = since > 65535 ? 65535 : (uint16_t)since,
-        .detail = "",
-        .mood = companion_celebrating ? HT_CHARACTER_DONE : character_mood(), .pose = character.motion.reaction.pose,
+        .chat = s.machine_view && a ? face_app(a->host) : NULL,   // the app under the name, grey on the curve
+        .elapsed = since,
+        .mood = character_mood(), .pose = character.motion.reaction.pose,
         .asking = a && is_question(a->id),
         .clock_ms = (s.quiet || display_is_asleep()) ? 0 : clock,   // the pet's loop
-        .notice_ms = bell ? s.notice_ms : 0,
-        .straight_title = s.straight_title,
-        .footer_action = carry.active || carry.error[0] || visit.available,
-        .ink = FG, .foreground = FG, .dim = DIM,
-        .primary_title = true, .roomy_reading = true};
-    char carried[128];
-    if (carry.active) {
-        snprintf(carried,sizeof(carried),"%d line%s from %.70s",carry.rows,carry.rows==1?"":"s",carry.source);
-        f_.detail=carried; f_.carrying=true; f_.hint="";
-    } else if (carry.error[0]) {
-        f_.status="Text expired"; f_.detail="Select it again or drop text"; f_.hint=""; f_.focus=true;
-    }
-    if (visit.available) f_.hint = "";
-    bool focus_face = character.id == HT_CHARACTER_FOCUS;
+        // The pill at 384 has the lower edge as a footer control does: the Working status goes straight at y 334 and
+        // the relaxing line is left out.
+        .footer_action = carry.active || carry.error[0] || visit.available || pill,
+        .foreground = FG};
+    if (!carry.active && carry.error[0]) f_.status = "Text expired";
+    // Chef or builder: drawn once as the working scene starts showing for this agent, kept while it shows.
+    ht_focus_pick_working(&s.working_pick, &f_, recap, a ? a->id : "", esp_random);
+    // A tap on an agent without V only says where it lives, so its resting face must not invite talking.
+    ht_focus_set_voice(!a || !(a->caps_off & CABLE_CAP_V));
     ht_character_face(f, &character, &f_, ACCENT, recap);
-    s.pet_next_ms = focus_face ? ht_focus_pet_next_ms(&f_, recap) : 0;
-    // The pill sits at 400..432, or at 376..408 above the working scene's arc status.
-    // The working face says it with the pet and a dot at 12 o'clock; every other face keeps the pill at 400.
-    bool dot = bell && focus_face && ht_focus_scene_shown(&f_, recap);
-    int bell_y = 400;
-    if (dot) {
-        uint32_t next = focus_dot(f, &f_, recap);
-        if (next && (!s.pet_next_ms || (int32_t)(next - s.pet_next_ms) < 0)) s.pet_next_ms = next;
-    } else if (bell) {
-        if (focus_face) focus_bell(f, unread, bell_y);
-        else ht_notification_bell(f, unread, f_.ink);
-    }
-    s.status_phase = status_animated() ? ht_shimmer_phase(ms()) : 0;
-    for (int i = 0; i < f->count; i++) {
-        ht_run_t *run = &f->runs[i];
-        if (run->arc == 1 || (run->font == &ht_mono_20 &&
-                             s.straight_title && (run->y == 41 || run->y == 69))) {
-            run->fg = rotating ? ht_character_caption_ink(FG, BG, home_caption.opacity) : FG;
-            if (run->arc) run->shimmer = s.status_phase;
-        }
-    }
+    // The ring's window drains only while it can be seen: this face, awake and not quiet (#4940). Its next step joins
+    // the pet's next frame as the face's one redraw deadline, the earlier of the two.
+    uint32_t seen = s.view == HOME || s.view == AGENT ? f_.clock_ms : 0;
+    uint8_t step = ht_needs_pulse_frame(&s.needs_pulse, seen);
+    uint32_t pet = ht_focus_pet_next_ms(&f_, recap), ring = ht_needs_pulse_next_ms(&s.needs_pulse, seen);
+    s.pet_next_ms = pet && (!ring || (int32_t)(pet - ring) <= 0) ? pet : ring;
+    ht_rect_t box;
+    if (pill) ht_needs_pill(f, waiting, &box);
+    if (waiting) ht_needs_ring(f, step);
+    s.status_phase = 0;   // the home face has no shimmer: only the voice screen's lower arc sweeps
+    for (int i = 0; i < f->count; i++)
+        if (f->runs[i].arc == 1) f->runs[i].fg = FG;
     if ((carry.active || carry.error[0]) && visit.available) {
         footer_control(f, 95, 156, "[return]", A_RETURN, s.connected && !visit.pending);
         footer_control(f, 263, 108, "[drop]", A_CARRY_DROP, true);
@@ -1255,29 +1525,21 @@ static void render_home(ht_scene_t *f)
         footer_control(f, 113, 240, "[ return ]", A_RETURN, s.connected && !visit.pending);
     }
     if (!carry.active && !carry.error[0] && !visit.available) {
-        // Both phases of the caption open the pane picker — on Focus too, whose name is on the same
-        // curve. The tab list is a hold on the face (A_PET below), on every skin.
-        // The dot's own target, above the name and registered first, so it opens the inbox, not the panes.
-        if (dot) s.hits[s.hit_count++] = (hit_t){{233 - 40, 0, 80, 26}, A_INBOX, 0, true};
+        // The name opens the pane picker. The tab list is a hold on the face (A_PET below).
         s.hits[s.hit_count++] = (hit_t){{83, 0, 300, 66}, A_AGENTS, 0, true};
-        for (int i = 0; i < f->count; i++) if (f->runs[i].arc == 1) {
-            ht_rect_t r = ht_run_bounds(&f->runs[i]);
-            s.caption_arc = (ht_rect_t){r.x - 14, r.y - 14, r.w + 28, r.h + 28};
-            break;
-        }
     }
-    // The badge's own target follows it, at the bottom on every skin.
-    if (bell && !dot) s.hits[s.hit_count++] = (hit_t){{83, bell_y - 18, 300, 84}, A_INBOX, 0, unread > 0};
-    // The bell and the creature never share a target, even when the bell is
-    // hidden or its count changes under a finger. Centre always starts voice. On Focus the whole face
-    // below the name does, down to the bottom edge; the bell's target, registered above, wins there.
-    s.hits[s.hit_count++] = focus_face ? (hit_t){{0, 66, HT_WIDTH, HT_HEIGHT - 66}, A_PET, 0, true}
-                                       : (hit_t){{33, 66, 400, 316}, A_PET, 0, true};
+    // The pill's own target, at the bottom.
+    if (pill) s.hits[s.hit_count++] = (hit_t){HT_NEEDS_PILL_HIT, A_INBOX, 0, true};
+    // The pill and the pet never share a target, even when the pill is
+    // hidden or its count changes under a finger. The whole face below the name starts voice, down to the
+    // bottom edge; the pill's target, registered above, wins there.
+    s.hits[s.hit_count++] = (hit_t){{0, 66, HT_WIDTH, HT_HEIGHT - 66}, A_PET, 0, true};
+    render_updated(f);
 }
 /*
  * FOCUS'S LISTS SPEAK THE AGENT SCREEN'S TYPE (owner, 2026-09-30), in the one font of the "Kindle dark" layout (owner,
  * 2026-10-03: Inter, SF Compact's open look-alike, everywhere): Inter 20 for the grey title straight across the top, Inter 30 for a
- * pane or tab row, and the one button the tab pill's own shape in Inter 25, not the terminal skin's mono.
+ * pane or tab row, and the one button the tab pill's own shape in Inter 25.
  */
 static void focus_centred(ht_scene_t *f, int y, int room, const ht_font_t *font, uint16_t ink,
                           uint16_t bg, const char *text)
@@ -1300,6 +1562,62 @@ static void focus_centred(ht_scene_t *f, int y, int room, const ht_font_t *font,
     }
     if (w <= 0) w = 1;
     ht_text(f, (HT_WIDTH - w) / 2, y, w, font, ink, bg, line);
+}
+// A line of the update's pages, centred on the face around its middle `y`, as the mockup places it.
+static void ota_line(ht_scene_t *f, int y, const ht_font_t *font, uint16_t ink, const char *text)
+{
+    focus_centred(f, y - font->height / 2, 340, font, ink, BG, text);
+}
+/*
+ * THE UPDATE'S PAGES (mockup/ota, Diego 2026-12-03: the bar in the middle, green): getting ready, writing, restarting,
+ * stopped. The mockup's words and middles (around 233) in the nearest Inter faces. Nothing on them takes a touch.
+ */
+static void render_ota(ht_scene_t *f)
+{
+    const ht_font_t *big = &ht_lv_inter_36.base, *head = &ht_lv_inter_30.base, *mid = &ht_lv_inter_25.base,
+                    *small = &ht_lv_inter_20.base;
+    const unsigned TRACK = 0x1f1f22;   // the mockup's bar track
+    uint16_t green = color(HT_THEME_VOICE), track = color(TRACK);
+    char line[48];
+    if (ota.step == OTA_STOPPED) {
+        ota_line(f, 193, head, ERROR, "Update stopped");
+        ota_line(f, 245, mid, FG, "Nothing changed.");
+        ota_line(f, 279, mid, FG, "It tries again next time.");
+        return;
+    }
+    if (ota.step == OTA_RESTARTING) {
+        ht_box(f, 83, 253, 300, 18, 9, green, green);
+        ota_line(f, 203, big, FG, "Restarting\xe2\x80\xa6");
+        snprintf(line, sizeof line, "Installed %s", ota.to);
+        ota_line(f, 307, mid, DIM, line);
+        return;
+    }
+    bool ready = ota.pct < 0;
+    ota_line(f, ready ? 171 : 147, ready ? big : head, FG, "Updating");
+    // "<old>  →  <new>" centred as one line. Inter has no arrow: it is Geist Mono's, a run of its own.
+    int y = ready ? 219 : 193, gap = 2 * mid->width, arrow = ht_right_24.width;
+    int from = ht_measure(mid, ota.from), to = ht_measure(mid, ota.to);
+    int x = (HT_WIDTH - from - to - arrow - 2 * gap) / 2;
+    ht_text(f, x, y - mid->height / 2, from, mid, DIM, BG, ota.from);
+    ht_text(f, x + from + gap, y - ht_right_24.height / 2, arrow, &ht_right_24, DIM, BG, "\xe2\x86\x92");
+    ht_text(f, x + from + 2 * gap + arrow, y - mid->height / 2, to, mid, DIM, BG, ota.to);
+    int bar = ready ? 263 : 233;
+    ht_box(f, 83, bar, 300, 18, 9, track, track);
+    if (ready) {
+        // No percent before the erase ends: a 60 px piece runs back and forth along the track, 1.2 s each way, ten
+        // frames a second.
+        uint32_t now = ms(), t = now % 2400;
+        ota.frame_at = now + 100;
+        ht_box(f, 83 + (int)(t < 1200 ? t : 2400 - t) / 5, bar, 60, 18, 9, green, green);
+        ota_line(f, 309, small, DIM, "Getting ready\xe2\x80\xa6");
+        ota_line(f, 363, small, DIM, "Keep the cable connected");
+        return;
+    }
+    int filled = 300 * ota.pct / 100;
+    if (ota.pct > 0) ht_box(f, 83, bar, filled < 18 ? 18 : filled, 18, 9, green, green);
+    snprintf(line, sizeof line, "%d%%", ota.pct);
+    ota_line(f, 289, big, FG, line);
+    ota_line(f, 345, small, DIM, "Keep the cable connected");
 }
 /*
  * One line of a moving name, cut to whole letters between x `left` and `right` so it stays on the
@@ -1334,6 +1652,22 @@ static void focus_clipped(ht_scene_t *f, int x, int y, const ht_font_t *font, ui
     int w = ht_measure(font, probe);
     if (w > 0) ht_text(f, x, y, w, font, ink, BG, probe);
 }
+// A title word as the lists' header draws it, centred between `left` and `left + width`.
+static void focus_spaced(ht_scene_t *f, int left, int width, uint16_t ink, uint16_t bg, const char *title)
+{
+    enum { TITLE_Y = 62 };
+    const ht_font_t *small = &ht_lv_inter_20.base;
+    // A letter to a run, which is how the spacing is drawn.
+    int tw = 0;
+    for (const char *c = title; *c; c++) { char one[2] = {*c, 0}; tw += ht_measure(small, one) + 2; }
+    int tx = left + (width - (tw - 2)) / 2;
+    for (const char *c = title; *c; c++) {
+        char one[2] = {*c, 0};
+        int w = ht_measure(small, one);
+        ht_text(f, tx, TITLE_Y, w, small, ink, bg, one);
+        tx += w + 2;
+    }
+}
 /*
  * The top of Focus's lists: the 60 x 32 close pill at y 16 (tabs use Done below) —
  * the way back, in place of a ← — and the list's name in grey Inter 20 (inter_20: the "Kindle dark"
@@ -1341,117 +1675,79 @@ static void focus_clipped(ht_scene_t *f, int x, int y, const ht_font_t *font, ui
  */
 static void focus_header(ht_scene_t *f, const char *title)
 {
-    enum { CLOSE_X = 203, CLOSE_Y = 16, CLOSE_W = 60, CLOSE_H = 32, TITLE_Y = 62 };
-    const ht_font_t *small = &ht_lv_inter_20.base, *cross = &ht_lv_montserrat_22.base;
-    uint16_t fg = color(0xeaeaf0), close = color(0x171718);
-    // make_close_pill: COL_FG at 10 % over black, the cross centred in it.
-    if (s.view != TABS) {
-        int cw = ht_measure(cross, HT_LV_CROSS);
-        ht_box(f, CLOSE_X, CLOSE_Y, CLOSE_W, CLOSE_H, CLOSE_H / 2, close, close);
-        ht_text(f, CLOSE_X + (CLOSE_W - cw) / 2, CLOSE_Y + (CLOSE_H - cross->height) / 2, cw, cross, fg,
-                close, HT_LV_CROSS);
-        s.hits[s.hit_count++] = (hit_t){{CLOSE_X - 40, 0, CLOSE_W + 80, CLOSE_Y + CLOSE_H + 12}, A_HOME, 0, true};
-    }
-    // A letter to a run, which is how the spacing is drawn.
-    int tw = 0;
-    for (const char *c = title; *c; c++) { char one[2] = {*c, 0}; tw += ht_measure(small, one) + 2; }
-    int tx = (HT_WIDTH - (tw - 2)) / 2;
-    for (const char *c = title; *c; c++) {
-        char one[2] = {*c, 0};
-        int w = ht_measure(small, one);
-        ht_text(f, tx, TITLE_Y, w, small, color(0x4c4c4c), BG, one);
-        tx += w + 2;
-    }
+    // No close pill (owner, 2026-10-06: one too many): Done, or a tap on the chosen name, leaves.
+    focus_spaced(f, 0, HT_WIDTH, color(0x4c4c4c), BG, title);
 }
 /*
- * FOCUS'S PANE LIST, in the LVGL firmware's TABS picker (swarm_picker_build / _rebuild at
- * e96fc50c^), one line to a row (owner, 2026-10-01): black, the 60 x 32 close pill at the top, a
- * grey spaced "PANES" at y 62 (Inter 20), then a column of cards 8 apart — the pane's name in
- * Inter 30 (the recap's face, owner 2026-10-02) centred, padded 16 x 10, radius 16,
- * #16161c at 60 % — the pane on the face at full fill with a 1 px Focus-green rim.
- * The column is centred 10 px below the middle. Four rows is what a 360 px card keeps inside the
- * round glass; past four the list scrolls a row at a time. Each card is its own tap; the cross, back.
+ * THE TABS | APPS SWITCH (mockup tabs-apps-options, "2 · Pill"): the title of TABS, and of the APPS it opens, becomes a
+ * 168 x 36 pill at y 58 split into two 84 px cells; the selected cell is filled #1e1e1e, a 81 x 30 box inset 3 px. The
+ * words keep the title's Inter 20 letter-spaced 2 (59 px each), centred in their cells: the mockup's Inter 17 is no
+ * font on the dial, and a font for two words is flash spent. Each half of the band above the pages (y 30 to 108) is
+ * its cell's target, generous for a thumb; the selected cell's does nothing.
  */
-static void render_focus_panes(ht_scene_t *f)
+static void focus_switch(ht_scene_t *f, bool apps)
 {
-    enum { CARD_X = 53, CARD_W = 360, CARD_H = 58, CARD_GAP = 8, CARD_R = 16 };
-    const ht_font_t *font = &ht_lv_inter_30.base;
-    // The cards wear the recap/inbox card's 0x23252f so they stand off the black (owner, 2026-10-02);
-    // the chosen one adds the green rim, a press lightens one step.
-    uint16_t fg = color(0xeaeaf0), card = color(0x23252f), rest = color(0x23252f),
-             pressed_fill = color(0x30333f), rim = color(HT_THEME_VOICE);   // Focus green (owner, 2026-10-01)
-    focus_header(f, "PANES");
-    if (!s.count) {
-        focus_centred(f, 180, 348, font, FG, BG, s.loading ? "Loading..." : "No panes in this tab.");
-        // "Choose a tab", in the tab pill's shape and face: the door to the tab list looks like one.
-        const ht_font_t *pf = &ht_lv_inter_25.base;
-        int n = s.hit_count++, w = ht_measure(pf, "Choose a tab"), box = w + 2 * 12 + 2;
-        int x = (HT_WIDTH - box) / 2, y = 250;
-        s.hits[n] = (hit_t){{x - 20, y - 12, box + 40, 41 + 24}, A_TABS, 0, s.connected};
-        uint16_t pill = n == s.pressed ? pressed_fill : color(0x141519);
-        ht_box(f, x, y, box, 41, 20, pill, color(0x3a3f4b));
-        ht_text(f, x + 13, y + (41 - pf->height) / 2, w, pf, s.connected ? fg : DIM, pill, "Choose a tab");
-        return;
-    }
-    int last = s.count > PANE_ROWS ? s.count - PANE_ROWS : 0;
-    if (s.offset > last) s.offset = last;
-    if (s.offset < 0) s.offset = 0;
-    int rows = s.count - s.offset < PANE_ROWS ? s.count - s.offset : PANE_ROWS;
-    int h = rows * CARD_H + (rows - 1) * CARD_GAP, top = (HT_HEIGHT - h) / 2 + 10;
-    for (int row = 0; row < rows; row++) {
-        int i = s.offset + row, y = top + row * (CARD_H + CARD_GAP);
-        agent_t *a = &s.agents[i];
-        int hit = s.hit_count++;
-        s.hits[hit] = (hit_t){{CARD_X, y, CARD_W, CARD_H}, A_AGENT, i, s.connected};
-        bool here = i == s.active, pressed = hit == s.pressed;
-        uint16_t fill = pressed ? pressed_fill : here ? card : rest;
-        ht_box(f, CARD_X, y, CARD_W, CARD_H, CARD_R, fill, here ? rim : fill);
-        focus_centred(f, y + (CARD_H - font->height) / 2, CARD_W - 2 - 32, font, s.connected ? fg : DIM, fill,
-                      a->name[0] ? a->name : "Untitled");
-    }
+    enum { PILL_X = 149, PILL_Y = 58, PILL_W = 168, PILL_H = 36, CELL = PILL_W / 2, INSET = 3, CELL_H = PILL_H - 2 * INSET };
+    enum { HIT_Y = 30, HIT_W = 150, HIT_H = 78 };
+    uint16_t filled = color(0x1e1e1e);
+    ht_box(f, PILL_X, PILL_Y, PILL_W, PILL_H, PILL_H / 2, BG, color(0x2c2c2c));
+    ht_box(f, apps ? PILL_X + CELL : PILL_X + INSET, PILL_Y + INSET, CELL - INSET, CELL_H, CELL_H / 2, filled, filled);
+    // A text run fills its bg, so the selected word takes the cell's fill.
+    focus_spaced(f, PILL_X, CELL, color(apps ? 0x3a3a3a : 0x8a8a8a), apps ? BG : filled, "TABS");
+    focus_spaced(f, PILL_X + CELL, CELL, color(apps ? 0x8a8a8a : 0x3a3a3a), apps ? filled : BG, "APPS");
+    s.hits[s.hit_count++] = (hit_t){{PILL_X + CELL - HIT_W, HIT_Y, HIT_W, HIT_H}, A_SWITCH_TABS, 0, apps};
+    s.hits[s.hit_count++] = (hit_t){{PILL_X + CELL, HIT_Y, HIT_W, HIT_H}, A_SWITCH_APPS, 0, !apps};
 }
-// A drag on the Focus pane list: a row per pitch travelled, and only when there are more than fit.
-static void panes_move(int dy)
+/*
+ * FOCUS'S PANE PICKER (design 2026-10-06, focus-project.html "Panes"): the close pill and "PANES" on top, the panes
+ * paged like the tabs (focus_carousel) — the chosen one large and green in the middle, its neighbours fading at the
+ * edges — and a green Done at the foot. Browsing changes nothing; Done or a tap on a page opens that pane, the cross
+ * goes back. It replaced the column of cards (owner, 2026-10-01).
+ */
+static void focus_carousel(ht_scene_t *f, const ht_tab_carousel_t *c, int count, const char *(*label)(int),
+                           action_kind_t pick, void (*under)(ht_scene_t *, int, int));   // with the tabs, below
+static const char *pane_label(int i)
 {
-    int last = s.count > PANE_ROWS ? s.count - PANE_ROWS : 0;
-    if (!last) { s.pane_pos = 0; return; }
-    s.pane_pos += dy;
-    int step = s.pane_pos / PANE_PITCH;
-    if (!step) return;
-    s.pane_pos %= PANE_PITCH;
-    int next = s.offset + step;
-    if (next < 0) next = 0;
-    if (next > last) next = last;
-    if (next != s.offset) { s.offset = next; change(); }
-    else s.pane_pos = 0;   // no overscroll to undo on reversal
-}
-static void panes_settle(void)
-{
-    s.pane_pos = 0;
+    return s.agents[i].name[0] ? s.agents[i].name : "Untitled";
 }
 static void render_agents(ht_scene_t *f)
 {
-    if (character.id == HT_CHARACTER_FOCUS) { render_focus_panes(f); return; }
-    heading(f, "panes");
-    int last = s.count > TAB_ROWS ? s.count - TAB_ROWS : 0;
-    if (s.offset > last) s.offset = last;
-    if (s.offset < 0) s.offset = 0;
-    if (!s.count) {
-        center(f, 192, s.loading ? "Loading..." : "No panes in this tab.", FG);
-        control(f, FACE_CX(204), 283, 204, "Choose a tab", A_TABS, 0, s.connected);
+    uint16_t fg = color(0xeaeaf0), pressed_fill = color(0x30333f);   // the Choose-a-tab pill's ink and press
+    focus_header(f, "PANES");
+    int count = s.count, current = s.active;
+    if (!count) {
+        /*
+         * NO PANES (design 2026-10-06, focus-project.html "Panes, none"): "No panes in / this tab." on two Inter 44
+         * lines 52 px apart, centred on the glass (181..285), and under it the door to the tab list, "Choose a tab":
+         * a 260 x 64 pill at (103, 333), #171718 with a #3a3f4b rim, Inter 28. Loading says so on one line; the
+         * second line's run stays, empty.
+         */
+        enum { LINE = 52, BUTTON_X = 103, BUTTON_Y = 333, BUTTON_W = 260, BUTTON_H = 64 };
+        const ht_font_t *big = &ht_lv_inter_44.base, *pf = &ht_lv_inter_28.base;
+        static const char *const empty[2] = {"No panes in", "this tab."};
+        bool loading = s.loading;
+        int lines = loading ? 1 : 2, top = 233 - lines * LINE / 2;
+        for (int n = 0; n < 2; n++) {
+            const char *text = n >= lines ? "" : loading ? "Loading..." : empty[n];
+            int w = text[0] ? ht_measure(big, text) : 1;
+            ht_text(f, (HT_WIDTH - w) / 2, top + n * LINE + (LINE - big->height) / 2, w, big, FG, BG, text);
+        }
+        int n = s.hit_count++, w = ht_measure(pf, "Choose a tab");
+        s.hits[n] = (hit_t){{BUTTON_X - 20, BUTTON_Y - 12, BUTTON_W + 40, BUTTON_H + 24}, A_TABS, 0, s.connected};
+        uint16_t pill = n == s.pressed ? pressed_fill : color(0x171718);
+        ht_box(f, BUTTON_X, BUTTON_Y, BUTTON_W, BUTTON_H, BUTTON_H / 2, pill, color(0x3a3f4b));
+        ht_text(f, (HT_WIDTH - w) / 2, BUTTON_Y + (BUTTON_H - pf->height) / 2, w, pf, s.connected ? fg : DIM, pill,
+                "Choose a tab");
         return;
     }
-    for (int row = 0; row < TAB_ROWS && s.offset + row < s.count; row++) {
-        int i = s.offset + row, y = TAB_TOP + row * TAB_ROW_HEIGHT;
-        agent_t *a = &s.agents[i];
-        int hit = s.hit_count++;
-        s.hits[hit] = (hit_t){{59, y, 348, TAB_ROW_HEIGHT}, A_AGENT, i, s.connected};
-        bool selected = i == s.active || hit == s.pressed;
-        char label[HT_TEXT_BYTES]; snprintf(label, sizeof label, " %s", a->name);
-        ht_text(f, 71, y + 14, 324, UI_FONT,
-            !s.connected ? DIM : is_question(a->id) || selected ? ACCENT : FG,
-            selected ? SEL : BG, label);
-    }
+    // The panes as the tabs are paged (design 2026-10-06): the pane on the face is the one the pages open on; a pane
+    // that comes or goes keeps them in step. Done (green, at the foot) and a tap on the chosen page open it.
+    if (pane_carousel.count != count)
+        ht_tab_carousel_reset(&pane_carousel, count, current >= 0 && current < count ? current : 0);
+    focus_carousel(f, &pane_carousel, count, pane_label, A_AGENT, NULL);
+    ht_text(f, (HT_WIDTH - ht_done_28.width) / 2, 400, ht_done_28.width, &ht_done_28,
+            s.connected ? color(HT_THEME_VOICE) : DIM, BG, HT_DONE);
+    s.hits[s.hit_count++] = (hit_t){{83, 392, 300, 74}, A_AGENT, ht_tab_carousel_index(&pane_carousel), s.connected};
 }
 static void render_agent(ht_scene_t *f)
 {
@@ -1491,8 +1787,12 @@ static void render_question(ht_scene_t *f)
         return;
     }
     if (s.q.error[0] || !s.q.valid || !s.q.supported) {
-        ui_wrap(f, FACE_CX(336), 173, 336, 5, 0, UI_FONT, DIM,
-            s.q.error[0] ? s.q.error : !s.q.valid ? "Answered elsewhere." : "This question needs the desktop.");
+        // A plan to approve, or a shape this screen refused, opens to what is asked instead of a sentence that names
+        // nothing (2026-11-18). Only words Inter draws in full: a missing letter would read as a different question.
+        const char *prompt = s.q.item[0].prompt;
+        bool words = !s.q.error[0] && s.q.valid && prompt[0] && ui_can_display(prompt, UI_FONT, 336, INT_MAX);
+        ui_wrap(f, FACE_CX(336), 173, 336, 5, 0, UI_FONT, words ? FG : DIM,
+            words ? prompt : s.q.error[0] ? s.q.error : !s.q.valid ? "Answered elsewhere." : "This question needs the desktop.");
         control(f, 116, 346, 238, "[ on desktop ]", A_DESKTOP, 1, s.connected);
         return;
     }
@@ -1501,7 +1801,13 @@ static void render_question(ht_scene_t *f)
     text(f, FACE_CX(216), 109, 216, label, DIM);
     question_text(f, q->prompt);
     if (s.q.speech_error[0]) ui_wrap(f,FACE_CX(312),319,312,2,0,&ht_mono_20,ERROR,s.q.speech_error);
-    if (q->can_text) {
+    if (!agent_allows(s.q.agent, CABLE_CAP_A)) {
+        // Its app takes no answer from here, and the prompt names where to answer. The loading question's own
+        // [ later ], so it stays put when the question loads.
+        control(f, 122, 346, 187, "[ later ]", A_HOME, 0, true);
+        return;
+    }
+    if (q->can_text && agent_allows(s.q.agent, CABLE_CAP_V)) {
         /*
      * UP TO y=336, AND THE RIM IS WHY.
      *
@@ -1557,7 +1863,7 @@ static void render_answer_review(ht_scene_t *f)
 static const char *settings_item(int wanted, action_kind_t *action)
 {
     static const struct { const char *label; action_kind_t action; uint32_t feature; } items[] = {
-        {"Inbox", A_INBOX, 0}, {"Machines", A_MACHINES, 0},
+        {"Machines", A_MACHINES, 0},
         {"Model", A_MODELS, 0}, {"Stop current turn", A_STOP, 0},
         {"Nap", A_NAP, 0},
         {"Find Harness", A_FIND, CABLE_FEATURE_FORM},
@@ -1596,261 +1902,427 @@ static void tabs_move(int dy)
     if (next != s.offset) { s.offset = next; change(); }
     else s.tab_drag = 0; // Overscroll never builds up travel to undo on reversal.
 }
-static void tab_name(ht_scene_t *f, const char *name, int center_x, uint16_t ink)
+/*
+ * FOCUS'S TABS AND PANES (design 2026-10-06, focus-project.html "Tabs", "Panes"): the close pill and "TABS" / "PANES"
+ * on top, Done at the foot, and between them a carousel of 320 px pages (focus_carousel). The chosen tab, in the middle, is Inter 44 in green, a name of several words
+ * on two lines split where their lengths balance, each line at most 300 px; its neighbours peek in at the edges in
+ * Inter 28, #6a6962 at 70 %, fading into the black (the design's two masks: the carousel's 7 % / 84 % ramps and the
+ * label's own 105 px one) — drawn a letter to a run, each letter darkened for where it stands, since the panel has
+ * no alpha. Pages follow the finger (the shared carousel, HT_TAB_PITCH px a tab, drawn here 320 px a tab).
+ * Fixed run slots, so the count never moves: two lines for the chosen tab, FADE_SLOTS letters a neighbour.
+ */
+static void tab_split(const char *name, char *one, char *two, size_t cap)
 {
-    int first = f->count;
-    const int width = 12 * UI_FONT->width;
-    ht_wrap(f, 0, 0, width, 6, 0, UI_FONT, ink, name[0] ? name : "Untitled");
-    while (f->count > first && !f->runs[f->count - 1].text[0]) f->count--;
-    int rows = f->count - first;
-    for (int i = first; i < f->count; i++) {
-        ht_run_t *r = &f->runs[i];
-        const char *p = r->text;
-        int cells = 0;
-        while (*p) { ht_utf8_next(&p); cells++; }
-        int dx = center_x - 233;
-        if (dx < -HT_TAB_PITCH) dx = -HT_TAB_PITCH;
-        if (dx > HT_TAB_PITCH) dx = HT_TAB_PITCH;
-        // Center the chosen name. Neighbors align toward the visible edge of
-        // their own page so even a short name peeks in. Alignment moves smoothly
-        // with the page and never crosses the 24 px gap between names.
-        int x = center_x - cells * UI_FONT->width / 2 -
-            dx * (width - cells * UI_FONT->width) / (2 * HT_TAB_PITCH);
-        p = r->text;
-        // The moving names stay inside a central, round-screen-safe viewport.
-        // Discard whole cells at its edges; no framebuffer or scissor allocation.
-        while (*p && x < 42) { ht_utf8_next(&p); x += UI_FONT->width; cells--; }
-        memmove(r->text, p, strlen(p) + 1);
-        int room = x >= 424 ? 0 : (424 - x) / UI_FONT->width;
-        if (room < cells) cells = room;
-        p = r->text;
-        for (int n = 0; n < cells; n++) ht_utf8_next(&p);
-        r->text[p - r->text] = 0;
-        r->x = x; r->y = 233 - rows * UI_FONT->height / 2 + (i - first) * UI_FONT->height;
-        r->w = cells * UI_FONT->width;
+    // The word break whose two halves differ least in letters, among the breaks whose first line fits the 300 px line
+    // in Inter 44 (so a long name keeps its opening words whole and the second line ends in "…"); one word stays one
+    // line, and a first word wider than the line is cut on its own.
+    const ht_font_t *big = &ht_lv_inter_44.base;
+    int best = -1, diff = 1 << 30, total = 0, first = -1;
+    for (const char *p = name; *p;) { ht_utf8_next(&p); total++; }
+    int letters = 0;
+    for (const char *p = name; *p;) {
+        if (*p == ' ' && p != name) {
+            if (first < 0) first = (int)(p - name);
+            snprintf(one, cap, "%.*s", (int)(p - name), name);
+            int d = abs(letters - (total - letters - 1));
+            if (ht_measure(big, one) <= 300 && d < diff) { diff = d; best = (int)(p - name); }
+        }
+        ht_utf8_next(&p);
+        letters++;
+    }
+    if (best < 0) best = first;
+    if (best < 0) { snprintf(one, cap, "%s", name); two[0] = 0; return; }
+    snprintf(one, cap, "%.*s", best, name);
+    snprintf(two, cap, "%s", name + best + 1);
+}
+static uint8_t tab_fade(int x, int start, bool next)
+{
+    // 70 %, times the carousel's ramps (0..32 px in, out from 391 px to the edge), times the label's 105 px fade.
+    int c = x < 33 ? x * 255 / 33 : x > 391 ? (466 - x) * 255 / 75 : 255;
+    int own = next ? 255 - (x - start) * 255 / 105 : 255 - (start - x) * 255 / 105;
+    if (c < 0) c = 0;
+    if (own < 0) own = 0;
+    if (own > 255) own = 255;
+    return (uint8_t)(178 * c / 255 * own / 255);
+}
+static void tab_neighbour(ht_scene_t *f, const char *name, int edge, bool next)
+{
+    enum { FADE_SLOTS = 8 };
+    // A letter to a run from `edge` (a next tab's left, a previous tab's right), only the letters on the glass.
+    const ht_font_t *font = &ht_lv_inter_28.base;
+    enum { LINE_Y = 233 - 36 / 2 + (36 - 39) / 2 };       // the design's 36 px line, centred on the glass
+    int width = ht_measure(font, name), x = next ? edge : edge - width, used = 0;
+    char probe[HT_TEXT_BYTES];
+    for (const char *p = name; *p && used < FADE_SLOTS;) {
+        const char *q = p;
+        ht_utf8_next(&q);
+        snprintf(probe, sizeof probe, "%.*s", (int)(p - name), name);
+        int gx = x + ht_measure(font, probe);
+        snprintf(probe, sizeof probe, "%.*s", (int)(q - p), p);
+        int gw = ht_measure(font, probe);
+        p = q;
+        if (gx < 4 || gx + gw > 462) continue;
+        uint8_t a = tab_fade(gx + gw / 2, edge, next);
+        if (a < 8) continue;
+        ht_text(f, gx, LINE_Y, gw, font, ht_character_caption_ink(color(0x6a6962), BG, a), BG, probe);
+        used++;
+    }
+    for (; used < FADE_SLOTS; used++) ht_text(f, 0, LINE_Y, 1, font, BG, BG, "");
+}
+// `under`, when given, draws a line under the chosen page (its index, its left edge), and the name keeps to one line.
+static void focus_carousel(ht_scene_t *f, const ht_tab_carousel_t *c, int count, const char *(*label)(int),
+                           action_kind_t pick, void (*under)(ht_scene_t *, int, int))
+{
+    enum { TAB_PAGE = 320, TAB_PAGE_LEFT = 73, TAB_LINE_W = 300 };
+    const ht_font_t *big = &ht_lv_inter_44.base;
+    int current = ht_tab_carousel_index(c);
+    for (int i = current - 1; i <= current + 1; i++) {
+        // The page's left edge: the chosen one at x 73 when settled, moved with the finger.
+        int left = TAB_PAGE_LEFT + (i * HT_TAB_PITCH - c->position) * TAB_PAGE / HT_TAB_PITCH;
+        bool here = i >= 0 && i < count;
+        const char *name = here ? label(i) : "";
+        if (i != current) { tab_neighbour(f, name, i > current ? left : left + TAB_PAGE, i > current); continue; }
+        char one[HT_TEXT_BYTES], two[HT_TEXT_BYTES], fit[HT_TEXT_BYTES];
+        if (under) { snprintf(one, sizeof one, "%s", name); two[0] = 0; }
+        else tab_split(name, one, two, sizeof one);
+        int lines = two[0] ? 2 : 1, top = lines == 2 ? 181 : 207;     // the design's 52 px lines, centred on 233
+        uint16_t ink = s.connected ? color(HT_THEME_VOICE) : DIM;
+        for (int n = 0; n < 2; n++) {
+            if (n >= lines) { ht_text(f, 0, 0, 1, big, BG, BG, ""); continue; }
+            ht_fit_width(fit, sizeof fit, n ? two : one, TAB_LINE_W, big);
+            int w = ht_measure(big, fit), before = f->count;
+            focus_clipped(f, left + (TAB_PAGE - w) / 2, top + n * 52 + (52 - big->height) / 2, big, ink, fit,
+                          strlen(fit), 8, 458);
+            if (f->count == before) ht_text(f, 0, 0, 1, big, BG, BG, "");   // off the glass: its slot stays
+        }
+        if (under) under(f, i, left);
+    }
+    // Each page's half of the glass is its target: a tap on the chosen one picks it, on a neighbour picks that one.
+    for (int n = 0; n < 3; n++) {
+        int i = current + (n == 1 ? -1 : n == 2 ? 1 : 0);
+        if (i < 0 || i >= count) continue;
+        int cx = 233 + (i * HT_TAB_PITCH - c->position) * TAB_PAGE / HT_TAB_PITCH;
+        int l = cx - TAB_PAGE / 2 < 33 ? 33 : cx - TAB_PAGE / 2, r = cx + TAB_PAGE / 2 > 433 ? 433 : cx + TAB_PAGE / 2;
+        if (r > l) s.hits[s.hit_count++] = (hit_t){{l, 110, r - l, 252}, pick, i, s.connected};
     }
 }
-/*
- * FOCUS'S TABS: "TABS" on top (focus_header), then the same carousel, in Inter 30 — the name on at most two lines of 204 px, as
- * the mono version wrapped at twelve cells, ending in "..." past that; neighbours peek in at the
- * edges, cut to whole letters inside x 42..424. The tab you are in is green.
- */
+static const char *tab_label(int i)
+{
+    const char *name = i >= 0 && i < s.tab_count ? s.tabs[i].name : "";
+    return name[0] ? name : "Untitled";
+}
 static void render_focus_tabs(ht_scene_t *f)
 {
-    focus_header(f, "TABS");
-    const ht_font_t *font = &ht_lv_inter_30.base;
-    enum { SPAN = 204 };
-    int current = ht_tab_carousel_index(&tab_carousel);
-    if (current < 0) focus_centred(f, 214, 348, font, DIM, BG, "No tabs yet.");
-    else {
-        for (int i = current - 1; i <= current + 1; i++) {
-            if (i < 0 || i >= s.tab_count) continue;
-            int dx = i * HT_TAB_PITCH - tab_carousel.position;
-            uint16_t ink = !s.connected ? DIM : !strcmp(s.tabs[i].id, s.selected_tab) ? color(HT_THEME_VOICE) : FG;
-            int fade = abs(dx) * 140 / HT_TAB_PITCH;
-            ink = ht_character_caption_ink(ink, BG, fade < 210 ? 255 - fade : 45);
-            ht_lv_label_t l;
-            ht_lv_label(&l, font, s.tabs[i].name[0] ? s.tabs[i].name : "Untitled", SPAN, 2, true);
-            int cdx = dx < -HT_TAB_PITCH ? -HT_TAB_PITCH : dx > HT_TAB_PITCH ? HT_TAB_PITCH : dx;
-            // Centre the chosen name; a neighbour aligns toward the edge of its own page, as before.
-            int x = 233 + dx - l.w / 2 - cdx * (SPAN - l.w) / (2 * HT_TAB_PITCH);
-            int top = 233 - l.lines * font->height / 2;
-            for (int n = 0; n < l.lines; n++)
-                focus_clipped(f, x + (l.w - l.line[n].w) / 2, top + n * font->height, font, ink,
-                              l.text + l.line[n].at, l.line[n].len, 42, 424);
-        }
-        for (int n = 0; n < 3; n++) {
-            int i = current + (n == 1 ? -1 : n == 2 ? 1 : 0);
-            if (i < 0 || i >= s.tab_count) continue;
-            int cx = 233 + i * HT_TAB_PITCH - tab_carousel.position;
-            int left = i ? cx - HT_TAB_PITCH / 2 : 33;
-            int right = i + 1 < s.tab_count ? cx + HT_TAB_PITCH / 2 : 433;
-            if (left < 33) left = 33;
-            if (right > 433) right = 433;
-            if (right > left) s.hits[s.hit_count++] = (hit_t){{left, 110, right - left, 252},
-                A_TAB, i, s.connected};
-        }
+    if (apps_switch()) focus_switch(f, false);
+    else focus_header(f, "TABS");
+    if (ht_tab_carousel_index(&tab_carousel) < 0) {
+        focus_centred(f, 214, 348, &ht_lv_inter_30.base, DIM, BG, "No tabs yet.");
+        return;
     }
+    focus_carousel(f, &tab_carousel, s.tab_count, tab_label, A_TAB, NULL);
 }
 static void render_tabs(ht_scene_t *f)
 {
-    // Done is shared by every face, with the same generous bottom-edge target.
-    ht_text(f, (HT_WIDTH-ht_done_28.width)/2, 400, ht_done_28.width, &ht_done_28, FG, BG, HT_DONE);
-    if (character.id == HT_CHARACTER_FOCUS) {
-        render_focus_tabs(f);
-        s.hits[s.hit_count++] = (hit_t){{83, 392, 300, 74}, A_TAB_DONE, 0, true};
-        return;
-    }
-    ht_arc_title(f, DIM, "tabs");
-    int current = ht_tab_carousel_index(&tab_carousel);
-    if (current < 0) center(f, 214, "No tabs yet.", DIM);
-    else {
-        for (int i = current - 1; i <= current + 1; i++) {
-            if (i < 0 || i >= s.tab_count) continue;
-            int dx = i * HT_TAB_PITCH - tab_carousel.position;
-            uint16_t ink = !s.connected ? DIM : !strcmp(s.tabs[i].id, s.selected_tab) ? ACCENT : FG;
-            int fade = abs(dx) * 140 / HT_TAB_PITCH;
-            ink = ht_character_caption_ink(ink, BG, fade < 210 ? 255 - fade : 45);
-            tab_name(f, s.tabs[i].name, 233 + dx, ink);
-        }
-        // Each visible name owns its tap; dragging selects the centered page live.
-        // Keep the centered page first for stable accessibility/test ordering.
-        for (int n = 0; n < 3; n++) {
-            int i = current + (n == 1 ? -1 : n == 2 ? 1 : 0);
-            if (i < 0 || i >= s.tab_count) continue;
-            int cx = 233 + i * HT_TAB_PITCH - tab_carousel.position;
-            int left = i ? cx - HT_TAB_PITCH / 2 : 33;
-            int right = i + 1 < s.tab_count ? cx + HT_TAB_PITCH / 2 : 433;
-            if (left < 33) left = 33;
-            if (right > 433) right = 433;
-            if (right > left) s.hits[s.hit_count++] = (hit_t){{left, 110, right - left, 252},
-                A_TAB, i, s.connected};
-        }
-    }
+    // Done is green, with the same generous bottom-edge target (design 2026-10-06).
+    ht_text(f, (HT_WIDTH-ht_done_28.width)/2, 400, ht_done_28.width, &ht_done_28,
+            color(HT_THEME_VOICE), BG, HT_DONE);
+    render_focus_tabs(f);
     s.hits[s.hit_count++] = (hit_t){{83, 392, 300, 74}, A_TAB_DONE, 0, true};
 }
-static void render_notice(ht_scene_t *f)
+/*
+ * APPS (mockup dial-app-filter, section 1): the tabs' screen with an app a page. The name in the tab page's type on one
+ * line, and under it "3 agents" in grey Inter 25 with " · 1 waiting" beside it in the accent, one line centred on the
+ * page, 48 px below the name's baseline as the mockup has it. Both runs are always drawn, so the count never moves.
+ */
+static const char *app_label(int i)
 {
-    if (s.offset >= s.notice_count) s.offset = s.notice_count - 1;
-    if (s.offset < 0) s.offset = 0;
-    const cable_notif_t *n = &s.notice[s.offset];
-    // Inbox is a text card, not another companion surface. Browsing never
-    // changes desktop focus; a tap on the name/message opens that exact pane.
-    int body = s.hit_count++;
-    s.hits[body] = (hit_t){{33, 55, 400, 327}, A_NOTICE, s.offset, s.connected};
-    uint16_t mark = color(n->question ? HT_THEME_QUESTION : n->failed ? HT_THEME_FAILED : HT_THEME_DONE);
-    /*
-     * On Focus the card leads with the agent's engine badge, as its design does. The notice carries
-     * only the agent's id, so the engine comes from the roster: a notice from an agent this dial is
-     * not carrying (another machine's) has none, and gets an empty badge rather than a guessed one.
-     */
-    char badge[4] = "";
-    uint32_t badge_ink = 0;
-    if (character.id == HT_CHARACTER_FOCUS) {
-        int i = find(n->agent_id);
-        if (i >= 0) ht_focus_engine_mark(s.agents[i].engine, badge, &badge_ink);
-    }
-    ht_inbox_card_badged(f, n->question ? "?" : n->failed ? HT_FAILED : HT_DONE, n->name,
-                         n->summary[0] ? n->summary : "No preview available.",
-                         s.connected ? FG : DIM, s.connected ? mark : DIM,
-                         character.id == HT_CHARACTER_FOCUS ? badge : NULL,
-                         !s.connected ? DIM : badge_ink ? color(badge_ink) : FG);
-    s.notice_frame = n->read_on_dial ? 0 : n->display_revision;
-    s.hits[s.hit_count++] = (hit_t){{83, 392, 300, 74}, A_HOME, 0, true};
-    ht_text(f, FACE_CX(20), 400, 20, &ht_nav_32,
-        s.pressed == body + 1 ? FG : DIM, BG, "\xe2\x86\x90");
+    return i >= 0 && i < s.app_count ? s.apps[i].name : "";
+}
+static void app_under(ht_scene_t *f, int i, int left)
+{
+    enum { TAB_PAGE = 320, LINE_Y = 272 };   // its baseline at y 300, the mockup's
+    const ht_font_t *small = &ht_lv_inter_25.base;
+    char agents[24], waits[24] = "";
+    unsigned n = s.apps[i].count, w = s.apps[i].waiting;
+    snprintf(agents, sizeof agents, "%u agent%s", n, n == 1 ? "" : "s");
+    if (w) snprintf(waits, sizeof waits, " \xc2\xb7 %u waiting", w);
+    int aw = ht_measure(small, agents), x = left + (TAB_PAGE - aw - (w ? ht_measure(small, waits) : 0)) / 2;
+    int before = f->count;
+    focus_clipped(f, x, LINE_Y, small, DIM, agents, strlen(agents), 8, 458);
+    if (f->count == before) ht_text(f, 0, 0, 1, small, BG, BG, "");
+    before = f->count;
+    if (w) focus_clipped(f, x + aw, LINE_Y, small, ACCENT, waits, strlen(waits), 8, 458);
+    if (f->count == before) ht_text(f, 0, 0, 1, small, BG, BG, "");
+}
+static void render_apps(ht_scene_t *f)
+{
+    ht_text(f, (HT_WIDTH-ht_done_28.width)/2, 400, ht_done_28.width, &ht_done_28,
+            color(HT_THEME_VOICE), BG, HT_DONE);
+    if (apps_from_switch()) focus_switch(f, true);
+    else focus_header(f, "APPS");
+    focus_carousel(f, &app_carousel, s.app_count, app_label, A_APP, app_under);
+    s.hits[s.hit_count++] = (hit_t){{83, 392, 300, 74}, A_APP_DONE, 0, true};
 }
 /*
- * THE FOCUS INBOX — the LVGL drawer (notif_rebuild), from its own numbers, on the face's black (the owner's call; LVGL's was #16161c): the 60 x 32
- * close pill at the top, then a 360 px column of cards from (53, 107), 12 apart, down to y 427. A
- * card is [machine, muted] over [the engine's 20 px mark, or a green dot, and the agent's name in
- * green] over the message in white, wrapped, cut at 100 characters. Only whole cards show; a vertical
- * swipe moves the column a card at a time (habitat_touch). A tap on a card opens that agent as it
- * always has; a tap on the cross goes back. No age: the cable carries no time for a notice.
+ * THE PAGED SCREEN'S PARTS (design 2026-10-06, focus-project.html): the close pill on top, pages that slide like the
+ * tabs' (320 px, the same carousel) and fade with their distance from the middle, and a faint ‹ / › (Inter 44, #8a8a99
+ * at 45 %) on a side that has another page. The Notices list they were drawn for has left the round (#4940); the Needs
+ * you screen uses them.
  */
-static void render_focus_inbox(ht_scene_t *f)
+static int css_line(const ht_font_t *font, int size, int top, int line)
 {
-    enum { LIST_X = 53, LIST_Y = 107, LIST_W = 360, LIST_BOTTOM = 427, LIST_GAP = 12, CARD_R = 26,
-           PAD_H = 16, PAD_V = 14, ROW_GAP = 8, MARK = 20, MARK_GAP = 8, DOT = 8, MSG_GLYPHS = 100,
-           CLOSE_X = 203, CLOSE_Y = 16, CLOSE_W = 60, CLOSE_H = 32 };
-    if (s.offset >= s.notice_count) s.offset = s.notice_count - 1;
-    if (s.offset < 0) s.offset = 0;
-    const ht_font_t *small = &ht_lv_inter_20.base, *body = &ht_lv_inter_25.base,
-                    *cross = &ht_lv_montserrat_22.base;
-    uint16_t fg = color(0xeaeaf0);
+    // The y of a run whose baseline sits where a browser puts Inter's: the line box's middle plus 0.363 of the size
+    // ((ascender 0.969 - descender 0.242) / 2), so a design's `top` and `line-height` carry over as they are.
+    return top + line / 2 + size * 93 / 256 - ht_pfont(font)->ascent;
+}
+static void inbox_line(ht_scene_t *f, int x, int y, const ht_font_t *font, uint16_t ink, const char *text)
+{
+    // A line clipped to whole letters inside the glass's band; its run stays, empty, when nothing of it shows.
+    int before = f->count;
+    if (text[0]) focus_clipped(f, x, y, font, ink, text, strlen(text), 8, 458);
+    if (f->count == before) ht_text(f, 0, 0, 1, font, BG, BG, "");
+}
+// A wrapped line of `text` as a run holds it: whole letters, never half of one where the line passes the run's bytes,
+// and no break or space at its end.
+static void inbox_copy(char *dst, size_t cap, const char *text, const ht_lv_line_t *ln)
+{
+    size_t len = ln->len;
+    if (len >= cap) {
+        len = cap - 1;
+        while (len && ((uint8_t)text[ln->at + len] & 0xc0) == 0x80) len--;   // back to the start of the letter it cut
+    }
+    memcpy(dst, text + ln->at, len);
+    while (len && (dst[len - 1] == '\n' || dst[len - 1] == '\r' || dst[len - 1] == ' ')) len--;
+    dst[len] = 0;
+}
+// The engine's 20 px mark or a green dot, and the agent's name in green, centred on cx in a 32 px row from `top`, the
+// two fitted to `width`. Two runs: the mark is a placeholder while too faint to show (a sprite cannot fade).
+static void inbox_name(ht_scene_t *f, int cx, int top, int width, uint8_t alpha, const char *engine_id,
+                       const char *who)
+{
+    enum { MARK = 20, MARK_GAP = 8, DOT = 8, ROW = 32 };
+    const ht_font_t *mid = &ht_lv_inter_25.base;
+    uint16_t green = ht_character_caption_ink(color(0x04fe08), BG, alpha);
+    int engine = ht_focus_engine_index(engine_id);
+    int lead = engine >= 0 ? MARK : DOT;
+    char name[HT_TEXT_BYTES];
+    ht_fit_width(name, sizeof name, who, width - lead - MARK_GAP, mid);
+    int nw = ht_measure(mid, name), row = cx - (lead + MARK_GAP + nw) / 2;
+    if (row < 8 || row + lead > 458 || (engine >= 0 && alpha < 128)) ht_text(f, 0, 0, 1, mid, BG, BG, "");
+    else if (engine >= 0) ht_icon(f, row, top + (ROW - MARK) / 2, &ht_icon_engine20[engine]);
+    else ht_box(f, row, top + (ROW - DOT) / 2, DOT, DOT, DOT / 2, green, green);
+    inbox_line(f, row + lead + MARK_GAP, css_line(mid, 24, top, ROW), mid, green, name);
+}
+static void inbox_close(ht_scene_t *f, action_kind_t action)
+{
+    enum { CLOSE_X = 203, CLOSE_Y = 16, CLOSE_W = 60, CLOSE_H = 32 };
     // make_close_pill: COL_FG at 10 % over black, the cross centred in it.
+    const ht_font_t *cross = &ht_lv_montserrat_22.base;
     uint16_t close = color(0x171718);
     int cw = ht_measure(cross, HT_LV_CROSS);
     ht_box(f, CLOSE_X, CLOSE_Y, CLOSE_W, CLOSE_H, CLOSE_H / 2, close, close);
-    ht_text(f, CLOSE_X + (CLOSE_W - cw) / 2, CLOSE_Y + (CLOSE_H - cross->height) / 2, cw, cross, fg,
+    ht_text(f, CLOSE_X + (CLOSE_W - cw) / 2, CLOSE_Y + (CLOSE_H - cross->height) / 2, cw, cross, color(0xeaeaf0),
             close, HT_LV_CROSS);
-    s.hits[s.hit_count++] = (hit_t){{CLOSE_X - 40, 0, CLOSE_W + 80, CLOSE_Y + CLOSE_H + 20}, A_HOME, 0, true};
-    uint16_t card = color(0x23252f), rim = color(0x3d3f47), green = color(0x04fe08),
-             muted = color(0x8a8a99), ink = s.connected ? fg : muted;
-    // The default theme's button shadow, 50 % #9e9e9e a couple of pixels under the card, over black.
-    uint16_t shade = color(0x202020);
-    int inner = LIST_W - 2 - 2 * PAD_H, y = LIST_Y;
-    for (int i = s.offset; i < s.notice_count && s.hit_count < 24; i++) {
-        const cable_notif_t *n = &s.notice[i];
-        const char *full = n->summary[0] ? n->summary : n->question ? "Waiting for you" : "done";
-        char msg[HT_TEXT_BYTES * 3];
-        size_t len = 0, glyphs = 0;
-        while (full[len] && glyphs < MSG_GLYPHS && len + 8 < sizeof msg) {
-            len++;
-            while (full[len] && ((uint8_t)full[len] & 0xc0) == 0x80) len++;
-            glyphs++;
-        }
-        memcpy(msg, full, len);
-        msg[len] = 0;
-        if (full[len]) strcat(msg, "\xe2\x80\xa6");
-        ht_lv_label_t m;
-        int lines = ht_lv_label(&m, body, msg, inner, HT_LV_LINES, false);
-        if (lines > HT_LV_LINES) lines = HT_LV_LINES;
-        bool machine = n->machine[0] != 0;
-        int h = 2 + 2 * PAD_V + (machine ? small->height + ROW_GAP : 0) + small->height + ROW_GAP +
-                lines * body->height;
-        if (y + h > LIST_BOTTOM && i > s.offset) break;
-        ht_box(f, LIST_X, y + 2, LIST_W, h, CARD_R, shade, shade);
-        ht_box(f, LIST_X, y, LIST_W, h, CARD_R, card, rim);
-        s.hits[s.hit_count++] = (hit_t){{LIST_X, y, LIST_W, h}, A_NOTICE, i, s.connected};
-        int x = LIST_X + 1 + PAD_H, row = y + 1 + PAD_V;
-        ht_lv_label_t l;
-        if (machine) {
-            ht_lv_label(&l, small, n->machine, inner, 1, true);
-            ht_text(f, x, row, l.w ? l.w : 1, small, muted, card, l.text);
-            row += small->height + ROW_GAP;
-        }
-        // The engine's mark when the roster knows the agent, the green dot when it does not.
-        int a = find(n->agent_id), engine = a >= 0 ? ht_focus_engine_index(s.agents[a].engine) : -1;
-        int lead = engine >= 0 ? MARK : DOT;
-        if (engine >= 0) ht_icon(f, x, row + (small->height - MARK) / 2, &ht_icon_engine20[engine]);
-        else ht_box(f, x, row + (small->height - DOT) / 2, DOT, DOT, DOT / 2, green, green);
-        ht_lv_label(&l, small, n->name[0] ? n->name : n->agent_id, inner - lead - MARK_GAP, 1, true);
-        ht_text(f, x + lead + MARK_GAP, row, l.w ? l.w : 1, small, green, card, l.text);
-        row += small->height + ROW_GAP;
-        for (int k = 0; k < lines; k++) {
-            char text[HT_TEXT_BYTES];
-            size_t n_ = m.line[k].len < sizeof text ? m.line[k].len : sizeof text - 1;
-            memcpy(text, m.text + m.line[k].at, n_);
-            text[n_] = 0;
-            ht_text(f, x, row + k * body->height, m.line[k].w ? m.line[k].w : 1, body, ink, card, text);
-        }
-        y += h + LIST_GAP;
+    s.hits[s.hit_count++] = (hit_t){{CLOSE_X - 40, 0, CLOSE_W + 80, CLOSE_Y + CLOSE_H + 20}, action, 0, true};
+}
+// The page in the middle and its two neighbours, each drawn by `page`; at rest the pages stand on `at`. Returns the
+// page that is in the middle.
+static int inbox_pages(ht_scene_t *f, ht_tab_carousel_t *c, int count, int at,
+                       void (*page)(ht_scene_t *f, int i, int cx, uint8_t alpha))
+{
+    enum { PAGE = 320 };
+    if (c->count != count || (!c->touching && !c->animating && ht_tab_carousel_index(c) != at))
+        ht_tab_carousel_reset(c, count, at);
+    int current = ht_tab_carousel_index(c);
+    for (int i = current - 1; i <= current + 1; i++) {
+        // Each page slides with the finger and fades with its distance from the middle: gone a page away.
+        int cx = 233 + (i * HT_TAB_PITCH - c->position) * PAGE / HT_TAB_PITCH, d = abs(cx - 233);
+        page(f, i, cx, (uint8_t)(d >= PAGE / 2 ? 0 : 255 - d * 255 / (PAGE / 2)));
     }
-    const cable_notif_t *top = &s.notice[s.offset];
-    s.notice_frame = top->read_on_dial ? 0 : top->display_revision;
+    return current;
+}
+// The middle page's target, from `y` for `h` px, and the arrows beside it. Past the first and the last page is nothing.
+static void inbox_arrows(ht_scene_t *f, const ht_tab_carousel_t *c, int y, int h, action_kind_t action)
+{
+    enum { ARROW_X = 26, ARROW_W = 60 };
+    const ht_font_t *arrow = &ht_lv_inter_44.base;
+    uint16_t ink = ht_character_caption_ink(color(0x8a8a99), BG, 115);   // 45 %
+    int current = ht_tab_carousel_index(c);
+    s.hits[s.hit_count++] = (hit_t){{ARROW_W, y, HT_WIDTH - 2 * ARROW_W, h}, action, current, s.connected};
+    for (int side = -1; side <= 1; side += 2) {
+        // A faint chevron on a side with another page; that side's strip pages to it (see need_contact).
+        int to = current + side;
+        bool more = to >= 0 && to < c->count && !c->touching;
+        const char *glyph = side < 0 ? "\xe2\x80\xb9" : "\xe2\x80\xba";
+        int w = ht_measure(arrow, glyph), x = side < 0 ? ARROW_X - w / 2 : HT_WIDTH - ARROW_X - w / 2;
+        ht_text(f, more ? x : 0, more ? 233 - arrow->height / 2 : 0, more ? w : 1, arrow, more ? ink : BG, BG,
+                more ? glyph : "");
+        if (more) s.hits[s.hit_count++] = (hit_t){{side < 0 ? 0 : HT_WIDTH - ARROW_W, 163, ARROW_W, 140}, action, to,
+                                                  s.connected};
+    }
+}
+/*
+ * THE NEEDS YOU ROWS (Diego, 2026-11-30: the notice-reply mockup's layout A; 2026-12-02: the long-text mockup's NEW):
+ * the agent's mark and name right under the cross, fitted to the glass's chord at their row. Under them a window of six
+ * lines of the text, y 94..352, Inter 30 on 43 px, at the row's own scroll: seven line runs clipped to the window's rows
+ * (the seventh empty at rest), a fade at each edge with more past it. While the daemon's one line shows (N2) it stands
+ * at the window's top, Inter 20 in 340 px, and the window is the five lines under it. No machine and no age. Under the
+ * window two pills, Reply and Clarify, or one in the middle; a row that takes neither says where it is answered. Under
+ * them, the page's place among all the rows. The text's target is y 94..352, which ends above the pills', a thumb's
+ * size each and apart. 38 runs whatever the row is.
+ */
+#define NEEDS_TOP 94      // the text window, y 94..352. Its line runs are clipped 4 px higher, as a run sits 4 px above
+#define NEEDS_BOTTOM 352  // its line box (css_line): the first line's accents are not cut at rest
+// A text's lines in the window's 340 px, none past HT_NEEDS_TEXT_LINES. Returns how many.
+static int needs_layout(const char *text, ht_lv_line_t *line)
+{
+    int n = ht_lv_lines(&ht_lv_inter_30.base, text, 340, line, HT_NEEDS_TEXT_LINES);
+    return n < HT_NEEDS_TEXT_LINES ? n : HT_NEEDS_TEXT_LINES;
+}
+// The row's text and its lines: its whole text once that has landed, as it was laid out then, else its line. Returns
+// how many.
+static int needs_lines(const ht_need_t *row, const char **text, const ht_lv_line_t **line)
+{
+    const ht_need_text_t *whole = ht_need_texts_of(&need_texts, row->id);
+    if (whole) {
+        *text = whole->text;
+        *line = whole->line;
+        return whole->lines;
+    }
+    static EXT_RAM_BSS_ATTR ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];   // 384 B: off the stack and internal RAM
+    *text = row->text[0] ? row->text : "Needs your answer";
+    *line = laid;
+    return needs_layout(*text, laid);
+}
+// The top of a row's text window: a line lower while the daemon's line stands at the window's top (N2).
+static int needs_top(const ht_need_t *row)
+{
+    return strcmp(needs.line_id, row->id) ? NEEDS_TOP : NEEDS_TOP + HT_NEEDS_PITCH;
+}
+// Where a row's text of that many lines is drawn in the window from `top`: its own scroll, held to the text's end
+// (`end`) only here, so a row keeps its place while its text or its window changes under it.
+static int needs_scroll_at(const ht_need_t *row, int lines, int top, int *end)
+{
+    *end = lines * HT_NEEDS_PITCH - (NEEDS_BOTTOM - top);
+    if (*end < 0) *end = 0;
+    return row->scroll < *end ? row->scroll : *end;
+}
+// The page's text as it is drawn: its scroll, and in `lines` its lines as ht_needs_scroll counts them for its window.
+// The window under N2's line is a line shorter, which to ht_needs_scroll's six-line window is a text a line longer.
+static int needs_page_scroll(int *lines)
+{
+    const ht_need_t *row = ht_needs_page(&needs);
+    const char *text;
+    const ht_lv_line_t *line;
+    int end, top = needs_top(row);
+    *lines = needs_lines(row, &text, &line);
+    int scroll = needs_scroll_at(row, *lines, top, &end);
+    *lines += (top - NEEDS_TOP) / HT_NEEDS_PITCH;
+    return scroll;
+}
+static void needs_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
+{
+    enum { NAME_TOP = 54, ROW = 32, PITCH = HT_NEEDS_PITCH, LINE_W = 340, LINE_RUNS = 7 };
+    const ht_font_t *mid = &ht_lv_inter_25.base, *small = &ht_lv_inter_20.base, *body = &ht_lv_inter_30.base;
+    int first = f->count;
+    if (i >= 0 && i < needs.count && alpha >= 8) {
+        const ht_need_t *row = &needs.row[i];
+        int left, right, k = 0;
+        focus_chord(css_line(mid, 24, NAME_TOP, ROW), mid->height, &left, &right);
+        inbox_name(f, cx, NAME_TOP, right - left, alpha, row->engine, row->name[0] ? row->name : row->agent);
+        int top = needs_top(row);
+        if (top != NEEDS_TOP) {
+            // The daemon's line takes the window's first line's run: a window a line shorter shows one line less.
+            char said[HT_TEXT_BYTES];
+            ht_fit_width(said, sizeof said, needs.line, LINE_W, small);
+            inbox_line(f, cx - ht_measure(small, said) / 2, css_line(small, 20, NEEDS_TOP, PITCH), small,
+                       ht_character_caption_ink(color(0xeaeaf0), BG, alpha), said);
+            k++;
+        }
+        uint16_t ink = ht_character_caption_ink(color(s.connected ? 0xd6d6d2 : 0x8a8a99), BG, alpha);
+        const char *text;
+        const ht_lv_line_t *line;
+        int end, lines = needs_lines(row, &text, &line), scroll = needs_scroll_at(row, lines, top, &end);
+        for (int at = scroll / PITCH; k < LINE_RUNS; k++, at++) {
+            int y = top + at * PITCH - scroll, x = 0;
+            char t[HT_TEXT_BYTES] = "";
+            if (at < lines && y < NEEDS_BOTTOM) {
+                inbox_copy(t, sizeof t, text, &line[at]);
+                x = cx - ht_measure(body, t) / 2;
+            }
+            inbox_line(f, x, css_line(body, 30, y, PITCH), body, ink, t);
+            ht_clip(&f->runs[f->count - 1], top - 4, NEEDS_BOTTOM - 4);
+        }
+    }
+    // No page, or one too faint to show: its runs are there all the same, empty.
+    for (int k = f->count - first; k < 2 + LINE_RUNS; k++) ht_text(f, 0, 0, 1, mid, BG, BG, "");
+}
+static void needs_pill(ht_scene_t *f, int x, int hit_x, const char *label, int button, bool on)
+{
+    enum { Y = 362, W = 128, H = 48 };
+    const ht_font_t *mid = &ht_lv_inter_25.base;
+    bool voice = button == HT_NEED_VOICE, down = s.hit_count == s.pressed;
+    s.hits[s.hit_count++] = (hit_t){{hit_x, 352, 165, 78}, A_NEED_SEND, button, on};
+    uint8_t alpha = on ? 255 : 102;   // 40 %
+    uint16_t fill = ht_character_caption_ink(color(down ? 0x2c2c2e : voice ? 0x06210a : 0x171718), BG, alpha);
+    ht_box(f, x, Y, W, H, H / 2, fill, ht_character_caption_ink(color(voice ? 0x00ff2f : 0x3a3f4b), BG, alpha));
+    int w = ht_measure(mid, label);
+    ht_text(f, x + (W - w) / 2, Y + (H - mid->height) / 2, w, mid,
+            ht_character_caption_ink(color(voice ? 0x00ff2f : 0xeaeaf0), BG, alpha), fill, label);
+}
+static void render_needs(ht_scene_t *f)
+{
+    const ht_font_t *small = &ht_lv_inter_20.base, *mid = &ht_lv_inter_25.base;
+    inbox_close(f, A_NEED_ASIDE);
+    if (!needs.count) return;
+    int current = inbox_pages(f, &needs_carousel, needs.count, needs.index, needs_page);
+    const ht_need_t *row = &needs.row[current];
+    const char *text;
+    const ht_lv_line_t *line;
+    int top = needs_top(row), end, lines = needs_lines(row, &text, &line), scroll = needs_scroll_at(row, lines, top, &end);
+    // The middle page's fades, at the clip's edges so no clipped row shows unfaded (Q2); a hidden one keeps its run.
+    if (scroll > 1) ht_fade(f, 0, top - 4, HT_WIDTH, 28, true);
+    else ht_text(f, 0, top - 4, HT_WIDTH, &ht_mono_16, BG, BG, "");
+    if (end - scroll > 1) ht_fade(f, 0, NEEDS_BOTTOM - 4 - 28, HT_WIDTH, 28, false);
+    else ht_text(f, 0, NEEDS_BOTTOM - 4 - 28, HT_WIDTH, &ht_mono_16, BG, BG, "");
+    inbox_arrows(f, &needs_carousel, NEEDS_TOP, NEEDS_BOTTOM - NEEDS_TOP, A_NEED);
+    bool voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
+    bool on = s.connected && !needs.sending[0];
+    int pills = f->count;
+    if (voice) needs_pill(f, clarify ? 97 : 169, clarify ? 60 : 150, strcmp(needs.again, row->id) ? "Reply" : "Again",
+                          HT_NEED_VOICE, on);
+    if (clarify) needs_pill(f, 241, 241, needs.sending_kind == HT_NEED_CLARIFY && !strcmp(needs.sending, row->id) ?
+                            "Sending" : "Clarify", HT_NEED_CLARIFY, on);
+    if (!row->act) {
+        // A pane question is answered on its own screens (P19); a card that proceeds has no place to answer (P3).
+        char label[40] = "";
+        if (row->kind == HT_NEED_PANE) COPY(label, "Tap to open");
+        else if (row->where[0]) snprintf(label, sizeof label, "Answer in %s", row->where);
+        focus_put(f, FACE_CX(340), 372, 340, mid, color(0x8a8a99), BG, label, true);
+        // Told to tap it, a person taps the words (#5823).
+        if (label[0]) s.hits[s.hit_count++] = (hit_t){{60, NEEDS_BOTTOM, 346, 78}, A_NEED_WHERE, current, s.connected};
+    }
+    while (f->count < pills + 4) ht_text(f, 0, 0, 1, mid, BG, BG, "");
+    char count[16] = "";
+    if (needs.count > 1) snprintf(count, sizeof count, "%d/%d", current + 1, needs.count);   // what a swipe reaches (#5826)
+    focus_put(f, FACE_CX(340), css_line(small, 20, 416, 28), 340, small, color(0x8a8a99), BG, count, true);
 }
 static void render_list(ht_scene_t *f)
 {
     if (s.view == TABS) { render_tabs(f); return; }
-    if (s.view == INBOX && s.notice_count) {
-        if (character.id == HT_CHARACTER_FOCUS) render_focus_inbox(f);
-        else render_notice(f);
-        return;
-    }
-    const char *title = s.view == MACHINES ? "machines" : "inbox";
-    heading(f, title);
-    int count = s.view == MACHINES ? s.machine_count : s.notice_count;
+    if (s.view == APPS) { render_apps(f); return; }
+    heading(f, "machines");
+    int count = s.machine_count;
     if (!count) {
-        center(f, 198, s.view == INBOX ? "All caught up." : "Nothing here yet.", DIM);
+        center(f, 198, "Nothing here yet.", DIM);
     }
     for (int i = s.offset; i < count && i < s.offset + 3; i++) {
         char label[80], detail[80] = "";
-        action_kind_t a;
-        bool enabled = true;
         int y = 140 + (i - s.offset) * 76;
-        if (s.view == MACHINES) {
-            snprintf(label, sizeof(label), "@ %s", s.machines[i].name);
-            COPY(detail, s.machines[i].state);
-            a = A_MACHINE;
-            enabled = s.connected && (!strcmp(s.machines[i].state, "ready") || s.machines[i].local);
-        } else {
-            snprintf(label, sizeof(label), "%s %s", s.notice[i].question ? "?" : "+",
-                     s.notice[i].name);
-            COPY(detail, s.notice[i].question ? "Needs your answer" : s.notice[i].summary);
-            a = A_NOTICE;
-        }
-        control(f, 59, y, 348, label, a, i, enabled);
+        snprintf(label, sizeof(label), "@ %s", s.machines[i].name);
+        COPY(detail, s.machines[i].state);
+        bool enabled = s.connected && (!strcmp(s.machines[i].state, "ready") || s.machines[i].local);
+        control(f, 59, y, 348, label, A_MACHINE, i, enabled);
         // y + 42, not y + 31: a 38 px line starting at y ends at y + 38, so the old offset put the
         // detail three pixels inside the label above it.
         text(f, 71, y + 42, 324, detail, DIM);
@@ -1867,25 +2339,19 @@ static const char *voice_status(void)
 }
 static void render_voice(ht_scene_t *f)
 {
-    char draft_detail[64];
-    snprintf(draft_detail, sizeof draft_detail, s.voice_draft_append ? "Add to your message" : "Replace part %d / %d",
-        draft.page.position, draft.page.total);
     ht_character_face_t f_ = {.recipient = s.voice_target, .status = voice_status(),
-        .hint = "", .engine = s.voice_engine,   // whom this turn is for, not the pane on the face
+        .engine = s.voice_engine,   // whom this turn is for, not the pane on the face
         .clock_ms = (s.quiet || display_is_asleep()) ? 0 : (ms() | 1),   // the listening scene's step (Focus)
         .mood = !s.voice_start_pending && !s.voice_waiting && audio_client_recording() ? HT_CHARACTER_LISTENING : HT_CHARACTER_WORKING,
-        .pose = character.motion.reaction.pose, .ink = FG, .foreground = FG, .dim = DIM, .primary_title = true,
-        .detail = s.voice_search ? "Say a phrase from the output" : s.voice_return == DRAFT ? draft_detail :
-            question_view(s.voice_return) ? "Your answer" :
-            s.voice_carry ? carry.excerpt : selection.active ? selection.excerpt : NULL,
-        .carrying = s.voice_carry, .voice = true};
-    f_.focus = f_.detail && *f_.detail;
+        .pose = character.motion.reaction.pose, .foreground = FG, .voice = true};
     ht_character_face(f, &character, &f_, ACCENT, NULL);
-    s.pet_next_ms = character.id == HT_CHARACTER_FOCUS ? ht_focus_pet_next_ms(&f_, NULL) : 0;
+    s.pet_next_ms = ht_focus_pet_next_ms(&f_, NULL);
     s.status_phase = status_animated() ? ht_shimmer_phase(ms() * status_speed()) : 0;
     for (int i = 0; i < f->count; i++)
         if (f->runs[i].arc == 2) f->runs[i].shimmer = s.status_phase;
-    s.hits[s.hit_count++] = (hit_t){{33, 97, 400, 274}, A_PET, 0, true};
+    // The whole glass ends the recording: the voice screen draws no other control, and a tap that
+    // missed the pet by a finger's width used to leave the microphone open.
+    s.hits[s.hit_count++] = (hit_t){{0, 0, HT_WIDTH, HT_HEIGHT}, A_PET, 0, true};
 }
 static void render_selection(ht_scene_t *f)
 {
@@ -2002,20 +2468,25 @@ static void render_settings(ht_scene_t *f)
         const char *label = settings_item(s.offset + row, &action);
         if (!label) break;
         if (action == A_NAP) label = s.nap ? "Wake" : "Nap";
-        bool enabled = action == A_INBOX || action == A_NAP ||
+        // An agent without V lives in another app: the dial cannot stop its turn or change its model there.
+        bool enabled = action == A_NAP ||
             (s.connected && ((action != A_STOP && action != A_MODELS && action != A_SELECT_BEGIN && action != A_LATEST) ||
-                (active() && (action != A_STOP || active()->busy) && (action != A_LATEST || !visit.pending))));
+                (active() && (action != A_STOP || active()->busy) && (action != A_LATEST || !visit.pending) &&
+                 ((action != A_STOP && action != A_MODELS) || !(active()->caps_off & CABLE_CAP_V)))));
         int y = TAB_TOP + row * TAB_ROW_HEIGHT, hit = s.hit_count++;
         s.hits[hit] = (hit_t){{LIST_HIT_X, y, LIST_HIT_W, TAB_ROW_HEIGHT}, action, 0, enabled};
-        if (focus_skin()) {   // Inter, centred in the row it is tapped in
-            const ht_font_t *font = focus_face_for(UI_FONT);
-            focus_put(f, LIST_HIT_X, y + 14 + (UI_FONT->height - font->height) / 2, LIST_HIT_W, font,
-                      !enabled ? DIM : hit == s.pressed ? ACCENT : FG, hit == s.pressed ? SEL : BG, label, true);
-            continue;
-        }
-        ht_text(f, SET_TEXT_X, y + 14, SET_TEXT_W, UI_FONT,
-            !enabled ? DIM : hit == s.pressed ? ACCENT : FG, hit == s.pressed ? SEL : BG, label);
+        // Inter, centred in the row it is tapped in
+        const ht_font_t *font = focus_face_for(UI_FONT);
+        focus_put(f, LIST_HIT_X, y + 14 + (UI_FONT->height - font->height) / 2, LIST_HIT_W, font,
+                  !enabled ? DIM : hit == s.pressed ? ACCENT : FG, hit == s.pressed ? SEL : BG, label, true);
     }
+}
+static void render_message(ht_scene_t *f)
+{
+    heading(f, s.title);
+    ui_wrap(f, FACE_CX(336), 161, 336, 5, 0, UI_FONT, FG, s.message);
+    // Over a needs page a tap anywhere is the way back to it.
+    if (s.needs_under) s.hits[s.hit_count++] = (hit_t){{0, 0, HT_WIDTH, HT_HEIGHT}, A_HOME, 0, true};
 }
 /*
  * WHAT THE APP ASKED FOR, waiting for the worker to write it.
@@ -2031,17 +2502,21 @@ static struct {
 } settings_pending;
 bool habitat_scene_take(ht_scene_t *f)
 {
-#ifdef DEVICE_CREATURE_GALLERY
-    // App snapshots never choose a scene in this visual-only build.
-    if (!s.ready) return false;
-    return ht_gallery_take(&gallery, f, ms());
-#endif
     if (!s.ready || !s.dirty || s.bulk)
         return false;
     s.dirty = false;
-    s.notice_frame = 0;
     s.hit_count = 0;
+    // The custom pets' memory (pet_store.c): a pack dropped or replaced since the last scene was built is freed here.
+    // The render task is the only caller, and it paints each scene before it takes the next (display_habitat.c), so
+    // nothing drawn from those packs is still being rasterised. The scene it keeps as `front` (for the next damage
+    // diff, or a forced repaint of a wake) was built before this call, so its sprites may point at packs freed here.
+    // That is safe only because ht_damage compares sprite pointers and bounds and never dereferences them; any change
+    // that reads sprite data of the previous frame must keep that frame's packs alive. This call also applies the
+    // staged pet mapping, so every pet lookup while building this scene sees one snapshot.
+    pet_store_release_frame();
     ht_scene_clear(f, BG);
+    // Off the home face the ring is not seen: its window waits for the face (render_home drains it).
+    if (s.view != HOME && s.view != AGENT) ht_needs_pulse_frame(&s.needs_pulse, 0);
     switch (s.view) {
     case FORM:
         render_form(f);
@@ -2071,9 +2546,12 @@ bool habitat_scene_take(ht_scene_t *f)
         render_answer_review(f);
         break;
     case TABS:
+    case APPS:
     case MACHINES:
-    case INBOX:
         render_list(f);
+        break;
+    case NEEDS:
+        render_needs(f);
         break;
     case VOICE:
         render_voice(f);
@@ -2115,11 +2593,10 @@ bool habitat_scene_take(ht_scene_t *f)
         page_controls(f, s.model_count);
         break;
     case OTA:
-        render_brand(f);
+        render_ota(f);
         break;
     case MESSAGE:
-        heading(f, s.title);
-        ui_wrap(f, FACE_CX(336), 161, 336, 5, 0, UI_FONT, FG, s.message);
+        render_message(f);
         break;
     }
     return true;
@@ -2127,13 +2604,9 @@ bool habitat_scene_take(ht_scene_t *f)
 
 static bool queue(action_t a)
 {
-#ifdef DEVICE_CREATURE_GALLERY
-    (void)a;
-    return false; // Never enqueue a desktop or audio action in the visual study.
-#endif
-    // Background read receipts must never occupy the last touch/audio slot or
-    // replace the screen with a cable-busy warning. Retry quietly next tick.
-    if (a.kind == A_NOTICE_READ)
+    // Background read receipts and whole-text asks must never occupy the last touch/audio slot or
+    // replace the screen with a cable-busy warning. A receipt retries quietly next tick, an ask at its retry.
+    if (a.kind == A_NOTICE_READ || a.kind == A_NEED_TEXT)
         return actions && uxQueueSpacesAvailable(actions) > 1 && xQueueSend(actions, &a, 0) == pdPASS;
     // A live scroll owns the final slot, so a stalled USB writer cannot drop its UP.
     if (actions && ((!scroll.live && !selection.active && !visit.id[0]) || uxQueueSpacesAvailable(actions) > 1) &&
@@ -2213,7 +2686,8 @@ static action_t make_action(hit_t h)
         COPY(a.id, selection.agent);
         copy(a.text, sizeof selection.id, selection.id);
         a.dy = (int)selection.revision;
-    } else if ((s.view == HOME || s.view == AGENT) && h.action == A_PET && carry.active) {
+    } else if ((s.view == HOME || s.view == AGENT) && (h.action == A_PET || h.action == A_VOICE) && carry.active) {
+        // Carried text goes with voice on a pane's face (the pet's A_PET, or the Focus face's A_VOICE).
         if (active()) COPY(a.id,active()->id);
         copy(a.text,sizeof carry.id,carry.id); a.value=3;
     } else if (h.action == A_RETURN) {
@@ -2222,10 +2696,14 @@ static action_t make_action(hit_t h)
         copy(a.text,sizeof carry.id,carry.id); a.revision=carry.serial;
     } else if (h.action == A_AGENT && h.value < s.count)
         COPY(a.id, s.agents[h.value].id);
-    else if (h.action == A_NOTICE && h.value < s.notice_count)
-        COPY(a.id, s.notice[h.value].agent_id);
+    else if ((h.action == A_NEED || h.action == A_NEED_WHERE) && h.value < needs.count)
+        COPY(a.text, needs.row[h.value].id);
+    else if (h.action == A_NEED_SEND && ht_needs_page(&needs))
+        COPY(a.text, ht_needs_page(&needs)->id);
     else if (h.action == A_TAB && h.value < s.tab_count)
-        COPY(a.id, s.tabs[h.value].id);
+        COPY(a.id, tab_id_at(h.value));
+    else if (h.action == A_APP && h.value < s.app_count)
+        COPY(a.id, s.apps[h.value].id);
     else if (h.action == A_MACHINE && h.value < s.machine_count)
         COPY(a.id, s.machines[h.value].id);
     else if (h.action == A_MODEL && h.value < s.model_count) {
@@ -2256,6 +2734,46 @@ static void open_question(void)
     action_t a={.kind=A_QUESTION_READ,.revision=revision}; COPY(a.id,agent); copy(a.text,sizeof s.q.fetch,s.q.fetch);
     if (!queue(a)) { s.q.loading=false; COPY(s.q.error,"Could not load. Open the alert again."); }
     view(QUESTION);
+}
+// Opens what the face of the active agent `id` asks: its newest row, as question_prompt reads it (#4841). A wait is
+// answered from its Needs you page, which goes back to the face, not to the screen that led here; a pane question, or
+// a notice question with no row, has its own screens.
+static void open_asked(const char *id)
+{
+    const ht_need_t *row = ht_needs_of(&needs, id);
+    if (!row || row->kind != HT_NEED_WAIT) {
+        open_question();
+        return;
+    }
+    view(HOME);
+    needs_enter(row->id, false, ms());
+    // It comes on the host's reply, not under the finger that asked: no touch for a moment (P2), as needs_return.
+    if (s.view == NEEDS) needs.by_itself = true;
+}
+// A tap on the page of that row opens its agent, the row named: the card stays, behind the pill (P1). A pane question of
+// an agent on the roster has its own screens (P19), and they read the agent on the face.
+static void needs_tap(const char *id)
+{
+    const ht_need_t *row = ht_needs_page(&needs);
+    if (s.view != NEEDS || !s.connected || !row || strcmp(row->id, id)) return;
+    int at = find(row->agent);
+    if (row->kind == HT_NEED_PANE && at >= 0 && cable_client_supports(CABLE_FEATURE_QUESTIONS)) {
+        if (!needs_room(id)) return;
+        s.active = at;
+        open_question();
+        return;
+    }
+    action_t open = {.kind = A_DESKTOP};
+    COPY(open.id, row->agent);
+    COPY(open.text, row->id);
+    if (!needs_emit(open)) return;
+    // To the face, and the face is that agent's now: the host's focus may never come, as an open that fails only toasts.
+    if (at >= 0) {
+        if (visit.available && !visit.pending && strcmp(visit.agent, open.id)) ht_visit_close(&visit);
+        s.active = at;
+    }
+    view(HOME);
+    ht_gesture_guard(&gesture, ms());
 }
 static bool question_answer(void)
 {
@@ -2318,10 +2836,6 @@ static void draft_move(int delta, uint32_t now)
 }
 static void dispatch(action_t a)
 {
-#ifdef DEVICE_CREATURE_GALLERY
-    (void)a;
-    return; // Defense in depth: no voice, commands, approvals, or pane navigation.
-#endif
     switch (a.kind) {
     case A_DRAFT_EDIT:
     case A_DRAFT_APPEND:
@@ -2349,6 +2863,7 @@ static void dispatch(action_t a)
         }
         break;
     case A_HOME:
+        if (message_over()) break;
         if (workspace.phase!=HT_WORKSPACE_IDLE) {
             ht_workspace_cancel_request(&workspace); s.loading=false; s.active=-1;
         }
@@ -2357,6 +2872,7 @@ static void dispatch(action_t a)
         break;
     case A_AGENTS: {
         view(AGENTS);
+        ht_tab_carousel_reset(&pane_carousel, s.count, s.active >= 0 && s.active < s.count ? s.active : 0);
         int last = s.count > TAB_ROWS ? s.count - TAB_ROWS : 0;
         s.offset = s.active - TAB_ROWS / 2;
         if (s.offset > last) s.offset = last;
@@ -2389,7 +2905,9 @@ static void dispatch(action_t a)
     case A_ANSWER:
         if (!question_view(s.view) || a.revision!=s.q.revision || a.dy!=s.q.index ||
             !s.q.valid || s.q.loading || s.q.pending || s.q.error[0] || strcmp(a.id,s.q.agent)) break;
-        if (a.kind==A_QUESTION_SAY && s.q.item[s.q.index].can_text) {
+        // A choices screen opened before the agent lost A answers nothing; back still leaves it.
+        if (!agent_allows(s.q.agent, CABLE_CAP_A) && a.kind!=A_QUESTION_BACK && a.kind!=A_QUESTION_SAY) break;
+        if (a.kind==A_QUESTION_SAY && s.q.item[s.q.index].can_text && agent_allows(s.q.agent, CABLE_CAP_V)) {
             a.kind=A_VOICE; a.value=4; copy(a.text,sizeof s.q.token,s.q.token);
             ht_gesture_guard(&gesture,ms()); dispatch(a);
         } else if (a.kind==A_QUESTION_CHOICES && s.view==QUESTION) view(CHOICE);
@@ -2408,32 +2926,20 @@ static void dispatch(action_t a)
     case A_INBOX:
         notice_open();
         break;
-    case A_NOTICE: {
-        if (s.connected && !visit.pending && a.id[0]) {
-            for (int i = 0; i < s.notice_count; i++)
-                if (!strcmp(s.notice[i].agent_id, a.id)) notice_mark_read(&s.notice[i]);
-            // The shipping bridge supports agent.open, but not the experiment's
-            // visit/bookmark protocol. Stay in the inbox while the app opens it;
-            // its usual focus/seen messages reconcile the recipient and inbox.
-            action_t open={.kind=A_DESKTOP}; COPY(open.id,a.id);
-            if (queue(open)) {
-                ht_visit_close(&visit);
-                COPY(s.opening_notice, a.id);
-                // The outcome was already read on this card. Keep its pane in
-                // presence mode, including panes whose history arrives later.
-                // Opening a question never answers or dismisses that question.
-                for (int i = 0; i < s.notice_count; i++)
-                    if (!strcmp(s.notice[i].agent_id, a.id) && !s.notice[i].question) {
-                        dismiss_result(a.id);
-                        break;
-                    }
-            }
-            else {
-                COPY(s.title,"Device busy");
-                COPY(s.message,"Open the update again.");
-                view(MESSAGE);
-            }
-        }
+    case A_NEED:
+    case A_NEED_WHERE:
+        needs_tap(a.text);
+        break;
+    case A_NEED_ASIDE:
+        if (s.view == NEEDS) needs_back();
+        break;
+    case A_NEED_SEND: {
+        const ht_need_t *row = ht_needs_page(&needs);
+        if (a.value == HT_NEED_CLARIFY) needs_clarify(a.text);
+        if (a.value != HT_NEED_VOICE || !row) break;
+        a.kind = A_VOICE; a.value = 8; COPY(a.id, row->agent);
+        ht_gesture_guard(&gesture, ms());
+        dispatch(a);
         break;
     }
     case A_LATEST:
@@ -2469,11 +2975,13 @@ static void dispatch(action_t a)
     case A_MACHINES:
         view(MACHINES);
         break;
-    case A_TAB:
-        if (s.view==TABS && workspace_index(a.id)>=0)
-            ht_tab_carousel_reset(&tab_carousel,s.tab_count,workspace_index(a.id));
+    case A_TAB: {
+        int index = workspace_index(a.id);
+        if (s.view==TABS && index>=0)
+            ht_tab_carousel_reset(&tab_carousel,s.tab_count,index);
         tab_request(a.id,s.view==TABS);
         break;
+    }
     case A_TAB_DONE:
         if (s.view!=TABS) break;
         ht_tab_carousel_cancel(&tab_carousel);
@@ -2483,6 +2991,20 @@ static void dispatch(action_t a)
             COPY(s.title,"Switching tab"); COPY(s.message,"Opening your workspace...");
             view(MESSAGE);
         } else view(HOME);
+        break;
+    case A_APP:
+        if (s.view == APPS) app_pick(app_index(a.id));
+        break;
+    case A_APP_DONE:
+        if (s.view != APPS) break;
+        ht_tab_carousel_cancel(&app_carousel);
+        app_pick(ht_tab_carousel_index(&app_carousel));
+        break;
+    case A_SWITCH_APPS:
+        if (s.view == TABS && apps_switch()) apps_open();
+        break;
+    case A_SWITCH_TABS:
+        if (apps_from_switch()) tabs_open();
         break;
     case A_MACHINE:
         if (s.connected && queue(a)) {
@@ -2496,7 +3018,7 @@ static void dispatch(action_t a)
         a.kind = A_VOICE; a.value = 7;
         dispatch(a); break;
     case A_VOICE:
-        if (a.value != 2 && a.value != 4 && a.value != 5 && a.value != 6 && a.value != 7 && s.view != SELECTION && carry.error[0]) {
+        if (a.value != 2 && a.value != 4 && a.value != 5 && a.value != 6 && a.value != 7 && a.value != 8 && s.view != SELECTION && carry.error[0]) {
             COPY(s.title,"Carried text"); copy(s.message,sizeof carry.error,carry.error); view(MESSAGE); break;
         }
         if (a.value == 4 && (!question_view(s.view) || !s.q.valid || !s.q.supported || s.q.pending ||
@@ -2513,16 +3035,21 @@ static void dispatch(action_t a)
                 !form.page.can_query || form.page.busy || strcmp(a.text, form.id) ||
                 a.dy < 0 || (uint32_t)a.dy != form.page.revision) break;
         } else if (form.id[0]) { view(FORM); break; }
+        // The answer to the card on the page: to the agent that rang it, whatever is on the face or on its way there.
+        const ht_need_t *row = a.value == 8 ? ht_needs_page(&needs) : NULL;
+        if (a.value == 8 && (s.view != NEEDS || !row || strcmp(a.text, row->id) || strcmp(a.id, row->agent) ||
+            !(row->act & HT_NEED_VOICE) || needs.sending[0])) break;
         if (a.value == 7 && (s.view != SELECTION || strcmp(a.id,selection.agent) ||
             strcmp(a.text,selection.id) || a.dy <= 0 || (uint32_t)a.dy != selection.revision)) break;
         if (s.view == SELECTION && (carry.pending || !ht_selection_ready(&selection) ||
             (a.value != 7 && !selection.excerpt[0]))) break;
         if (s.voice_open || audio_client_active() || s.voice_waiting) {
+            if (row) { needs_not_sent(row->id); break; }   // a capture still ending is another voice's
             s.voice_open = true;
             view(VOICE);
             break;
         }
-        if (s.connected && !visit.pending) {
+        if (s.connected && (row || !visit.pending)) {
             // Main-surface voice always has an explicit recipient. Home orchestration is deferred.
             if (s.view == HOME || s.view == AGENT) {
                 if (!a.id[0] || s.loading) break;
@@ -2532,8 +3059,12 @@ static void dispatch(action_t a)
                 s.q.speech_error[0]=0;
             }
             a.revision = ++s.voice_generation;
-            if (!queue(a))
+            if (!(row ? needs_emit(a) : queue(a)))
                 break;
+            if (row) {
+                ht_needs_send(&needs, row->id, HT_NEED_VOICE, "", ms());
+                COPY(s.voice_need, row->id);
+            }
             s.voice_open = s.voice_start_pending = true;
             s.voice_carry = a.value == 3;
             s.voice_search = a.value == 7;
@@ -2548,8 +3079,9 @@ static void dispatch(action_t a)
                 !strcmp(form.page.title, "New Harness") ? form.page.label : form.page.title);
             else if (a.value == 7) COPY(s.voice_target, "Find in output");
             else if (a.value == 5 || a.value == 6) COPY(s.voice_target, draft.page.name);
+            else if (row) COPY(s.voice_target, row->name[0] ? row->name : row->agent);
             else COPY(s.voice_target, target >= 0 ? s.agents[target].name : "harness");
-            COPY(s.voice_engine, target >= 0 && a.value != 2 && a.value != 5 && a.value != 6 && a.value != 7 ?
+            COPY(s.voice_engine, row ? row->engine : target >= 0 && a.value != 2 && a.value != 5 && a.value != 6 && a.value != 7 ?
                 s.agents[target].engine : "");
             s.voice_started = ms();
             view(VOICE);
@@ -2558,7 +3090,7 @@ static void dispatch(action_t a)
         break;
     case A_VOICE_STOP:
         if (s.voice_open && !s.voice_start_pending && !s.voice_waiting && audio_client_recording()) {
-            if (a.value == 1 && cable_client_supports(CABLE_FEATURE_DRAFT) && !s.voice_search && (s.voice_return == HOME || s.voice_return == AGENT || s.voice_return == SELECTION)) {
+            if (a.value == 1 && cable_client_supports(CABLE_FEATURE_DRAFT) && !s.voice_search && (s.voice_return == HOME || s.voice_return == AGENT || s.voice_return == SELECTION || s.voice_return == NEEDS)) {
                 s.voice_review = true; audio_client_request_review();
             }
             audio_client_stop();
@@ -2567,15 +3099,22 @@ static void dispatch(action_t a)
             change();
         }
         break;
-    case A_VOICE_ABORT:
+    case A_VOICE_ABORT: {
+        // Of the page under it: with none, voice_return may be left from an earlier voice.
+        bool page = s.needs_under && s.voice_return == NEEDS;
         audio_client_abort();
-        audio_client_copy_upload_id(a.text, sizeof(a.text));
+        // Not through the action queue, which can be full: the audio client's sender tells the host once, also
+        // after capture has finished, and only about this voice's own upload.
+        audio_client_cancel(s.voice_upload);
+        if (s.voice_open && page && !a.value) COPY(needs.again, s.voice_need);
         voice_close();
-        queue(a); // also cancel host work after capture has already finished
         ht_gesture_guard(&gesture, ms());
+        // Value 1: it ended by itself, and the message that says so comes over the page.
+        if (page && (a.value || needs_resume())) break;
         view(s.voice_return == DRAFT && draft.page.active ? DRAFT : s.voice_return == FORM && form.id[0] ? FORM : question_view(s.voice_return) && s.q.valid ? s.voice_return : HOME);
         if (s.view == DRAFT) ht_draft_command(&draft, HT_DRAFT_STATE, draft.page.revision, 0, ms());
         break;
+    }
     case A_PET:
         s.nap = false;
         s.pet_pose = 1;
@@ -2668,7 +3207,8 @@ static void dispatch(action_t a)
         view(STOP);
         break;
     case A_STOP_YES:
-        if (s.connected && find(s.stop_agent) >= 0 && s.agents[find(s.stop_agent)].busy) {
+        if (s.connected && find(s.stop_agent) >= 0 && s.agents[find(s.stop_agent)].busy &&
+            agent_allows(s.stop_agent, CABLE_CAP_V)) {   // its caps may have lost V since Stop opened
             COPY(a.id, s.stop_agent);
             queue(a);
             view(AGENT);
@@ -2691,9 +3231,6 @@ static void dispatch(action_t a)
             view(AGENT);
         }
         break;
-    case A_RECAP_DISMISS:
-        dismiss_result(a.id);
-        break;
     case A_DESKTOP:
         if (s.connected)
             queue(a);
@@ -2705,15 +3242,14 @@ static void dispatch(action_t a)
         change();
         break;
     case A_DOWN:
-        if (s.view == INBOX)
-            s.offset = s.notice_count ? (s.offset + 1) % s.notice_count : 0;
-        else s.offset += s.view == READER ? 5 : 3;
+        s.offset += s.view == READER ? 5 : 3;
         change();
         break;
     case A_SETTINGS_SAVE:
         break;   // the worker's alone: it is queued, never dispatched from a hit rect
     case A_QUESTION_READ:
     case A_NOTICE_READ:
+    case A_NEED_TEXT:
     case A_TAB_REFRESH:
     case A_NONE:
     case A_SELECT_SEND:
@@ -2771,10 +3307,21 @@ static void worker(void *unused)
             cable_client_send_focus(a.id);
             break;
         case A_DESKTOP:
-            cable_client_send_open(a.id, NULL);
+            cable_client_send_open(a.id, NULL, a.text[0] ? a.text : NULL);   // a needs page's tap names its row
             break;
         case A_NOTICE_READ:
             cable_client_notification_read(a.id, a.text);
+            break;
+        case A_NEED_SEND: {
+            // Not one that is over by now: its row went, the 80 s passed, or the session it was pressed in ended.
+            display_lock();
+            bool current = !strcmp(needs.sending, a.text) && !strcmp(needs.request, a.id);
+            display_unlock();
+            if (current && !cable_client_clarify(a.text, a.id)) ui_clarify_result(a.text, a.id, false, NULL);
+            break;
+        }
+        case A_NEED_TEXT:
+            cable_client_needs_text(a.text);
             break;
         case A_TAB: {
             display_lock();
@@ -2800,25 +3347,29 @@ static void worker(void *unused)
         case A_MACHINE:
             cable_client_select_machine(a.id);
             break;
+        case A_APP:
+            cable_client_pick_app(a.id);
+            break;
         case A_VOICE:
             display_lock();
             if (s.connected && s.voice_open && s.voice_start_pending &&
                 a.revision == s.voice_generation) {
-                if (a.value == 7) audio_client_start_search(a.id, a.text, (unsigned)a.dy);
-                else if (a.value == 5 || a.value == 6) audio_client_start_draft(a.text, (unsigned)a.dy, a.value == 6);
-                else if (a.value == 4) audio_client_start_question(a.id,a.text,(unsigned)a.dy);
-                else if (a.value == 2) audio_client_start_form(a.text, (unsigned)a.dy);
-                else if (a.value == 3) audio_client_start_carry(a.id,a.text);
-                else if (a.text[0] && a.dy > 0) audio_client_start_selection(a.id, a.text, (unsigned)a.dy);
-                else audio_client_start_cable(a.id[0] ? a.id : NULL,
-                                              a.value == 1 ? VOICE_CMD_GOAL : VOICE_CMD_NONE);
+                bool started;
+                if (a.value == 8) started = audio_client_start_reply(a.id, a.text);
+                else if (a.value == 7) started = audio_client_start_search(a.id, a.text, (unsigned)a.dy);
+                else if (a.value == 5 || a.value == 6) started = audio_client_start_draft(a.text, (unsigned)a.dy, a.value == 6);
+                else if (a.value == 4) started = audio_client_start_question(a.id,a.text,(unsigned)a.dy);
+                else if (a.value == 2) started = audio_client_start_form(a.text, (unsigned)a.dy);
+                else if (a.value == 3) started = audio_client_start_carry(a.id,a.text);
+                else if (a.text[0] && a.dy > 0) started = audio_client_start_selection(a.id, a.text, (unsigned)a.dy);
+                else started = audio_client_start_cable(a.id[0] ? a.id : NULL,
+                                                        a.value == 1 ? VOICE_CMD_GOAL : VOICE_CMD_NONE);
+                // A start that did not take leaves the last clip's id in the audio client: never this voice's.
+                if (started) audio_client_copy_upload_id(s.voice_upload, sizeof s.voice_upload);
                 s.voice_start_pending = false;
                 change();
             }
             display_unlock();
-            break;
-        case A_VOICE_ABORT:
-            cable_client_voice_cancel(a.text);
             break;
         case A_STOP_YES:
             cable_client_stop_turn(a.id);
@@ -2843,14 +3394,11 @@ static void worker(void *unused)
             display_unlock();
             if (fields & UI_SETTING_BRIGHTNESS)
                 config_save_brightness((uint8_t)((want.brightness * 255 + 50) / 100));
-            if (fields & UI_SETTING_CHARACTER && !config_save_habitat_character(want.character))
-                ui_cable_toast("Character changed; saving failed.");
-            if (fields & (UI_SETTING_QUIET | UI_SETTING_STRAIGHT_TITLE | UI_SETTING_FOCUS_FACE | UI_SETTING_FOLLOW_COMPANION)) {
+            if (fields & (UI_SETTING_QUIET | UI_SETTING_STRAIGHT_TITLE | UI_SETTING_FOCUS_FACE)) {
                 // Bit 1 was rim scrolling and is RETIRED, not reused: devices in the field still
                 // hold it set, and a new preference on that bit would inherit their answer.
                 uint8_t options = (uint8_t)((want.focus_face ? 1 : 0) |
-                                            (want.quiet ? 4 : 0) | (want.straight_title ? 8 : 0) |
-                                            (want.follow_companion ? 0 : 16));
+                                            (want.quiet ? 4 : 0) | (want.straight_title ? 8 : 0));
                 if (!config_save_habitat_options(options))
                     ui_cable_toast("Preference changed; saving failed.");
             }
@@ -2893,40 +3441,49 @@ static void worker(void *unused)
 }
 void habitat_touch(bool down, int x, int y, uint32_t now)
 {
-#ifdef DEVICE_CREATURE_GALLERY
-    if (s.ready) {
-        ht_gallery_touch(&gallery, down, x, y, now);
-        habitat_render_notify();
-    }
-    return;
-#endif
     if (!s.ready)
         return;
+    s.last_touch = now;
+    // An update's pages take no touch: nothing on the glass stops one. The touch that closes the "Updated" note does
+    // nothing else: the rest of its contact is cancelled, as a contact is that the screen changes under. The note is on
+    // the face, which an agent's view draws too (render_agent).
+    bool note = (s.view == HOME || s.view == AGENT) && s.connected && !s.loading && ota.until && ota.updated[0];
+    if (s.view == OTA || (down && !s.touch_down && note)) {
+        if (note) { ota.until = 0; ota.updated[0] = 0; change(); }
+        s.touch_down = down;
+        input_cancel();
+        return;
+    }
     bool surface = s.view == HOME || s.view == AGENT;
     if (s.touch_down && !s.touch_cancelled) {
         // Classify this sample before the hold deadline. A delayed MOVE/UP
         // must not turn a long swipe into a stationary hold.
         ht_gesture_move(&gesture, x, y);
+        int far2 = (x - s.start_x) * (x - s.start_x) + (y - s.start_y) * (y - s.start_y);
+        if (far2 > s.touch_far2) s.touch_far2 = far2;
         surface_tick(now);
     }
     surface = s.view == HOME || s.view == AGENT;
     if (down && !s.touch_down) {
-        s.touch_cancelled = false;
+        s.touch_cancelled = s.clarify_shut = false;
         s.touch_brake = s.coasting && (int32_t)(now - s.coast_until) < 0;
         s.coasting = false;
         ht_scroll_cancel(&scroll);
         scroll = (ht_scroll_t){0};
         s.start_x = x;
         s.start_y = y;
+        s.touch_far2 = 0;
         s.touch_started = now;
         if (question_view(s.view)) s.q.drag=0;
         s.draft_drag = 0;
         s.tab_drag = 0;
         s.pressed = -1;
         pressed_action = make_action((hit_t){.action = A_NONE});
-        for (int i = 0; i < s.hit_count; i++) {
+        // P2. By the clock and not this sample's time: what came while the sample waited for the lock came after it.
+        bool dead = s.view == NEEDS && ht_needs_dead(&needs, now, ms());
+        for (int i = 0; i < s.hit_count && !dead; i++) {
             hit_t h = s.hits[i];
-            if (h.enabled && hit_contains(&h, x, y, surface)) {
+            if (h.enabled && hit_contains(&h, x, y)) {
                 s.pressed = i;
                 pressed_action = make_action(h);
                 s.pressed_rect = h.rect;   // a footer release has to land back inside it — see below
@@ -2936,10 +3493,20 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         if (surface && pressed_action.kind==A_TABS && !s.touch_brake)
             ht_workspace_touch(&workspace,workspace_index(s.selected_tab),s.tab_count,x,y,now);
         if (s.view == TABS && pressed_action.kind == A_TAB) ht_tab_carousel_begin(&tab_carousel, x, now);
+        if (s.view == APPS && pressed_action.kind == A_APP) ht_tab_carousel_begin(&app_carousel, x, now);
+        if (s.view == AGENTS && pressed_action.kind == A_AGENT)
+            ht_tab_carousel_begin(&pane_carousel, x, now);
+        if (s.view == NEEDS && pressed_action.kind == A_NEED) ht_tab_carousel_begin(&needs_carousel, x, now);
+        // A vertical drag from the page's own text, not from an arrow's strip beside it, scrolls it from where it is drawn.
+        const ht_need_t *page = ht_needs_page(&needs);
+        int lines;
+        s.needs_scroll_from = s.view == NEEDS && pressed_action.kind == A_NEED && page &&
+            !strcmp(pressed_action.text, page->id) ? needs_page_scroll(&lines) : -1;
         ht_gesture_begin(&gesture, x, y, now, ((uint32_t)s.view << 8) | pressed_action.kind);
         if (pressed_action.kind != A_PET && pressed_action.kind != A_FORM_MAIN && pressed_action.kind != A_FORM_SAY &&
             pressed_action.kind != A_ANSWER && pressed_action.kind != A_DRAFT_SEND && pressed_action.kind != A_DRAFT_EDIT &&
-            pressed_action.kind != A_DRAFT_APPEND && pressed_action.kind != A_DRAFT_UNDO) gesture.guarded = false; // Discard is always immediate.
+            pressed_action.kind != A_DRAFT_APPEND && pressed_action.kind != A_DRAFT_UNDO &&
+            pressed_action.kind != A_NEED_SEND && pressed_action.kind != A_NEED_WHERE) gesture.guarded = false; // Discard is always immediate.
         if (s.pressed >= 0 && ((!surface && s.view != VOICE) || home_footer(pressed_action.kind))) change();
         if (ui_scroll_reportable()) {
             if (surface && home_footer(pressed_action.kind)) {
@@ -2959,8 +3526,19 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             if (gesture.axis == 2 && ht_tab_carousel_move(&tab_carousel, x, now)) {
                 tabs_sync(); change();
             }
-        } else if (s.view == AGENTS && character.id == HT_CHARACTER_FOCUS && gesture.axis == 1) {
-            panes_move((s.last_y - y) * (scroll_reversed ? -1 : 1));
+        } else if (s.view == APPS) {
+            if (gesture.axis == 2 && ht_tab_carousel_move(&app_carousel, x, now)) change();
+        } else if (s.view == AGENTS) {
+            if (gesture.axis == 2 && ht_tab_carousel_move(&pane_carousel, x, now)) change();
+        } else if (s.view == NEEDS && needs_carousel.touching) {
+            if (gesture.axis == 2 && ht_tab_carousel_move(&needs_carousel, x, now)) change();
+            else if (gesture.axis == 1 && s.needs_scroll_from >= 0) {
+                // 1:1 from where the contact began, so the text catches up the travel the axis lock held back.
+                int lines, was = needs.row[needs.index].scroll;
+                needs_page_scroll(&lines);
+                ht_needs_scroll(&needs, s.needs_scroll_from, (s.start_y - y) * (scroll_reversed ? -1 : 1), lines);
+                if (needs.row[needs.index].scroll != was) change();
+            }
         } else if ((s.view == AGENTS || s.view == SETTINGS) && gesture.axis == 1) {
             tabs_move((s.last_y - y) * (scroll_reversed ? -1 : 1));
         } else if (s.view == DRAFT && gesture.axis == 1) {
@@ -2973,7 +3551,9 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             int travel = (s.last_y - y) * (scroll_reversed ? -1 : 1);
             ht_selection_move(&selection, travel, now);
             change();
-        } else ht_scroll_move(&scroll, x, y, now);
+        } else {
+            ht_scroll_move(&scroll, x, y, now);
+        }
         if (gesture.moved && s.pressed >= 0) {
             s.pressed = -1;
             if ((!surface && s.view != VOICE) || home_footer(pressed_action.kind)) change();
@@ -2981,13 +3561,22 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
     }
     if (!down && s.touch_down) {
         ht_touch_result_t result = ht_gesture_end(&gesture, x, y, now);
-        if (s.view == AGENTS && character.id == HT_CHARACTER_FOCUS) {
-            if (!s.touch_cancelled && gesture.axis == 1) panes_move((s.last_y - y) * (scroll_reversed ? -1 : 1));
-            panes_settle();
+        bool pane_contact = s.view == AGENTS && pane_carousel.touching;
+        bool pane_tap = pane_contact && ht_tab_carousel_end(&pane_carousel, x, gesture.axis == 2, now);
+        bool need_contact = s.view == NEEDS && needs_carousel.touching;
+        if (need_contact) s.needs_turned = false;   // what this contact settles on is its own
+        bool need_tap = need_contact && ht_tab_carousel_end(&needs_carousel, x, gesture.axis == 2, now);
+        bool dead = s.view == NEEDS && ht_needs_dead(&needs, s.touch_started, ms());
+        // A person touched the page (C7). A contact P2 leaves dead was for what was there before it.
+        if (s.view == NEEDS && !dead) ht_needs_saw(&needs);
+        if (s.view == AGENTS) {
+            // the pages own the contact (pane_contact, below)
         } else if (!s.touch_cancelled && (s.view == AGENTS || s.view == SETTINGS) && gesture.axis == 1)
             tabs_move((s.last_y - y) * (scroll_reversed ? -1 : 1));
         bool tab_contact = s.view == TABS && tab_carousel.touching;
         bool tab_tap = tab_contact && ht_tab_carousel_end(&tab_carousel, x, gesture.axis == 2, now);
+        bool app_contact = s.view == APPS && app_carousel.touching;
+        bool app_tap = app_contact && ht_tab_carousel_end(&app_carousel, x, gesture.axis == 2, now);
         bool scrolled = ht_scroll_end(&scroll, x, y, now);
         if (scrolled) {
             uint32_t coast = ht_scroll_coast_ms(scroll.velocity);
@@ -2996,13 +3585,48 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         }
         int dx = x - s.start_x, dy = y - s.start_y;
         s.pressed = -1;
+        bool button_press = now - s.touch_started < 1800 && s.pressed_rect.w &&
+            x >= s.pressed_rect.x && x < s.pressed_rect.x + s.pressed_rect.w &&
+            y >= s.pressed_rect.y && y < s.pressed_rect.y + s.pressed_rect.h;
         if (scrolled || s.touch_cancelled) {
             // Motion owns this entire contact, even if it returns to its start.
+        } else if (dead) {
+            // P2: it began before what is shown came by itself, or in the first 0.7 s of that.
+        } else if (pressed_action.kind == A_NEED_SEND && !gesture.guarded && (result == HT_TOUCH_TAP || button_press) &&
+                   !(gesture.axis == 2 && abs(dx) > 60) && !(gesture.axis == 1 && s.start_y >= 400 && dy < -55)) {
+            // Pressed and released, as a footer's control below. But a swipe that begins on it turns the page, or sets it
+            // aside, wherever it ends.
+            dispatch(pressed_action);
         } else if (tab_contact) {
             int index = pressed_action.value;
             if (tab_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_TAB && index >= 0 &&
-                index < s.tab_count && !strcmp(pressed_action.id, s.tabs[index].id)) dispatch(pressed_action);
+                index < s.tab_count && !strcmp(pressed_action.id, tab_id_at(index))) {
+                dispatch(pressed_action);
+                // On Focus a tap on a name is the check too (owner, 2026-10-06), as on the panes.
+                if (s.view == TABS) dispatch((action_t){.kind = A_TAB_DONE});
+            }
             tabs_sync();
+            change();
+        } else if (app_contact) {
+            // Browsing the apps changes nothing: a pick rebuilds the ring. A tap on a page picks that app.
+            int index = pressed_action.value;
+            if (app_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_APP && index >= 0 &&
+                index < s.app_count && !strcmp(pressed_action.id, s.apps[index].id)) dispatch(pressed_action);
+            change();
+        } else if (need_contact) {
+            // A tap on the page opens its agent, wherever its row stands in the list by now. A swipe or an arrow's side
+            // turns the pages, never past the last.
+            if (need_tap && result == HT_TOUCH_TAP) {
+                if (!strcmp(pressed_action.text, needs.row[needs.index].id)) dispatch(pressed_action);
+                else needs_step(x < HT_WIDTH / 2 ? -1 : 1, now);
+            }
+            if (s.view == NEEDS) needs_follow();
+            change();
+        } else if (pane_contact) {
+            // Browsing the pane pages changes nothing; a tap on a page (or Done) opens that pane.
+            int index = pressed_action.value;
+            if (pane_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_AGENT && index >= 0 &&
+                index < s.count && !strcmp(pressed_action.id, s.agents[index].id)) dispatch(pressed_action);
             change();
         } else if (result == HT_TOUCH_TAP && s.touch_brake) {
             // DOWN already stopped desktop inertia. This entire tap is only a brake.
@@ -3031,28 +3655,35 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
              * rule belongs here and not on the surface above it, where 12 px is also what claims a
              * scroll.
              */
-            bool on_target = s.pressed_rect.w &&
-                x >= s.pressed_rect.x && x < s.pressed_rect.x + s.pressed_rect.w &&
-                y >= s.pressed_rect.y && y < s.pressed_rect.y + s.pressed_rect.h;
-            if (result == HT_TOUCH_TAP || (on_target && now - s.touch_started < 1800))
-                dispatch(pressed_action);
+            if (result == HT_TOUCH_TAP || button_press) dispatch(pressed_action);
             change();
-        } else if (surface && character.id == HT_CHARACTER_FOCUS && pressed_action.kind == A_PET &&
-                   !gesture.guarded && dx * dx + dy * dy < 24 * 24 && now - s.touch_started < 650) {
+        } else if (surface && pressed_action.kind == A_PET &&
+                   !gesture.guarded && s.touch_far2 < 24 * 24 && now - s.touch_started < 650) {
             /*
              * ON FOCUS A TOUCH ANYWHERE ON THE FACE TALKS (owner, 2026-10-01), and it is a THUMB's
              * touch, not an idealised tap. ht_gesture_end() calls a contact a tap only inside 12 px
              * (1.20 mm on this glass) and 350 ms; a real press drifts past both, which is the fault
              * the old microphone button had (21 presses in 49). So the face answers what a button
-             * answers: a contact that did not scroll, came up within 24 px of where it went down,
-             * and let go before the 650 ms that opens the tabs.
+             * answers: a contact that did not scroll, never went more than 24 px from where it went
+             * down (a drag that comes back is still a drag), and let go before the 650 ms that opens
+             * the tabs.
              */
             ht_gesture_guard(&gesture, now);
             if (s.connected && !s.loading && active()) {
-                ESP_LOGI("habitat", "focus touch: start voice");
-                // Built as the old microphone's was: make_action names the agent on the face, and
-                // main-surface voice without a recipient is dropped.
-                dispatch(make_action((hit_t){.action = A_VOICE}));
+                agent_t *talker = active();
+                if (talker->caps_off & CABLE_CAP_V) {
+                    // The agent lives in another app, so there is nobody here to hear the microphone. Say where to
+                    // go for two seconds instead, in the line "Try again" uses.
+                    snprintf(s.hint, sizeof s.hint, "See it in %s", host_name(talker->host));
+                    s.voice_retry_until = ms() + 2000;
+                    if (!s.voice_retry_until) s.voice_retry_until = 1;
+                    change();
+                } else {
+                    ESP_LOGI("habitat", "focus touch: start voice");
+                    // Built as the old microphone's was: make_action names the agent on the face, and
+                    // main-surface voice without a recipient is dropped.
+                    dispatch(make_action((hit_t){.action = A_VOICE}));
+                }
             }
         } else if (result == HT_TOUCH_TAP && pressed_action.kind == A_PET &&
                    (surface || s.view == VOICE || s.view == SELECTION)) {
@@ -3060,7 +3691,7 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             if (s.view == VOICE) {
                 ESP_LOGI("habitat", "gesture tap: finish voice");
                 dispatch((action_t){.kind = A_VOICE_STOP});
-            } else if (character.id == HT_CHARACTER_FOCUS && s.view != SELECTION) {
+            } else if (s.view != SELECTION) {
                 // Focus's face answers its touches in the branch above; nothing more here.
             } else if (s.connected && !s.loading && pressed_action.id[0]) {
                 ESP_LOGI("habitat", "gesture tap: start voice");
@@ -3074,7 +3705,7 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             } else if (s.view == DRAFT && pressed_action.kind == A_DRAFT_EDIT) {
                 pressed_action.kind = A_DRAFT_OPTIONS; dispatch(pressed_action);
             } else if (surface && pressed_action.kind == A_PET)
-                tabs_open();
+                hold_open();
         } else if (result == HT_TOUCH_TAP) {
             if (pressed_action.kind == A_PET) {
                 if (surface) dispatch(pressed_action); // immediate, harmless acknowledgement
@@ -3083,7 +3714,7 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 dispatch(pressed_action);
             }
         } else if (gesture.axis == 1 && abs(dy) > 55 && abs(dy) > abs(dx)) {
-            if (s.view == TABS || s.view == AGENTS || s.view == SETTINGS) {
+            if (s.view == TABS || s.view == APPS || s.view == AGENTS || s.view == SETTINGS) {
                 // The list consumed the drag already, including its final sample.
             } else if (s.view == DRAFT || s.view == DRAFT_OPTIONS) {
                 // Reading a draft never submits or starts recording.
@@ -3093,21 +3724,21 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 // Reading/choosing consumed this contact; motion cannot submit an answer.
             } else if (s.view == SELECTION) {
                 // Its bounded reading cursor already consumed this vertical drag.
-            } else if (surface && character.id == HT_CHARACTER_FOCUS && dy > 0 && notice_unread(active() ? active()->id : NULL)) {
-                // Pull down from the badge. The creature skins keep this drag inert — their footer
-                // badge is a target you tap — but on Focus the badge sits at the top edge and a pull
-                // is the gesture the rest of the world already means by it.
-                view(INBOX);
+            } else if (surface && dy > 0 && needs.count) {
+                // A pull down on the face opens the Needs you rows, the gesture the rest of the world already
+                // means for what is waiting. With the pill at 0 it still opens the rows a person has seen (C7);
+                // with no row it opens nothing, the notices have no list (#4940).
+                needs_open();
             } else if (surface) {
                 // A congested scroll queue cannot turn a scroll into navigation or voice.
-            } else if (s.start_y >= 400 && dy < 0)
-                view(HOME);
-            else if (s.view == READER) {
+            } else if (s.start_y >= 400 && dy < 0 && s.view == NEEDS)
+                dispatch((action_t){.kind = A_NEED_ASIDE});
+            else if (s.start_y >= 400 && dy < 0) {
+                if (!message_over()) view(HOME);
+            } else if (s.view == READER) {
                 int next = s.offset + (dy < 0 ? 5 : -5);
                 s.offset = next < 0 ? 0 : next;
-            } else if (s.view == INBOX && s.notice_count)
-                s.offset = (s.offset + (dy < 0 ? 1 : s.notice_count - 1)) % s.notice_count;
-            else {
+            } else {
                 int count = s.view == AGENTS     ? s.count
                             : s.view == TABS     ? s.tab_count
                             : s.view == MACHINES ? s.machine_count
@@ -3118,7 +3749,7 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 if (next >= 0 && next < count) s.offset = next;
             }
         } else if (gesture.axis == 2 && abs(dx) > 60 && abs(dx) > abs(dy)) {
-            if (s.view == TABS) {
+            if (s.view == TABS || s.view == APPS) {
                 // The carousel owns horizontal motion, including contacts that began on its footer.
             } else if (s.view == DRAFT || s.view == DRAFT_OPTIONS) {
                 if (dx > 0) {
@@ -3129,14 +3760,14 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 if (dx > 0) dispatch((action_t){.kind = A_FORM_BACK, .revision = form.page.revision});
             } else if (question_view(s.view)) {
                 if (dx>0 && !s.q.pending) view(s.view==ANSWER_REVIEW ? CHOICE : s.view==CHOICE ? QUESTION : HOME);
-            } else if (s.view == INBOX && s.notice_count)
-                s.offset = (s.offset + (dx < 0 ? 1 : s.notice_count - 1)) % s.notice_count;
+            } else if (s.view == NEEDS)
+                needs_step(dx < 0 ? 1 : -1, now);
             else if (surface && s.count && s.connected && !s.loading) {
                 int i = s.active < 0 ? 0 : (s.active + (dx < 0 ? 1 : s.count - 1)) % s.count;
                 action_t a = {.kind = A_AGENT};
                 COPY(a.id, s.agents[i].id);
                 dispatch(a);
-            } else if (!surface)
+            } else if (!surface && !message_over())
                 view(HOME);
         }
         change();
@@ -3148,35 +3779,51 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
 }
 void habitat_touch_cancel(void)
 {
-#ifdef DEVICE_CREATURE_GALLERY
-    ht_gallery_cancel(&gallery);
-    return;
-#endif
     bool visible = s.touch_down || s.pressed >= 0;
     input_cancel();
+    // No release follows to settle APPS' and NEEDS' pages (one cancelled any other way still ends them on its release).
+    ht_tab_carousel_cancel(&app_carousel);
+    ht_tab_carousel_cancel(&needs_carousel);
+    // The touch that wakes the glass comes here too. A sensor that only fails is no touch.
+    if (visible || display_is_asleep()) s.last_touch = ms();
     s.touch_down = false; // driver swallows the rest of this contact until a trustworthy UP
     if (visible) change();
 }
-bool habitat_is_voice_view(void) { return s.view == VOICE; }
 uint32_t habitat_next_wake_ms(void)
 {
-#ifdef DEVICE_CREATURE_GALLERY
-    return display_is_asleep() ? 1000 : ht_gallery_wake(&gallery, ms());
-#endif
     uint32_t delay = 1000, now = ms();
     if (!s.ready)
         return delay;
     if (s.voice_open)
         delay = 125;
     if (s.view == TABS && tab_carousel.animating && !display_is_asleep()) delay = 16;
+    if (s.view == APPS && app_carousel.animating && !display_is_asleep()) delay = 16;
+    if (s.view == AGENTS && pane_carousel.animating && !display_is_asleep()) delay = 16;
+    if (s.view == NEEDS && needs_carousel.animating && !display_is_asleep()) delay = 16;
+    // A row that waits for the last touch alone opens as its 2 s end.
+    ht_needs_guard_t guard = needs_guard(now);
+    uint32_t quiet = now - guard.last_touch;
+    guard.last_touch = now - HT_NEEDS_QUIET_MS;
+    if (quiet < HT_NEEDS_QUIET_MS && HT_NEEDS_QUIET_MS - quiet < delay &&
+        needs_due(&guard, now)) delay = HT_NEEDS_QUIET_MS - quiet;
+    uint32_t retry = ht_need_texts_due(&need_texts, now);   // a whole text's one retry
+    if (retry < delay) delay = retry ? retry : 1;
     if (selection.pending && delay > 100) delay = 100;
     if (visit.pending && delay > 100) delay = 100;
     if (s.view == FORM && delay > 100) delay = 100;
+    if (s.view == OTA && ota.step == OTA_WRITING && ota.pct < 0 && !display_is_asleep()) {
+        int32_t left = (int32_t)(ota.frame_at - now);   // getting ready's next frame
+        uint32_t due = left < 1 ? 1 : (uint32_t)left;
+        if (due < delay) delay = due;
+    }
     if (character.motion.next_ms && character.motion.next_ms < delay) delay = character.motion.next_ms;
-    if (home_caption_rotates() && home_caption.next_ms && home_caption.next_ms < delay)
-        delay = home_caption.next_ms;
     if (status_animated()) {
         uint32_t due = status_wake_ms(now);
+        if (due < delay) delay = due;
+    }
+    if (s.timer_at && (s.view == HOME || s.view == AGENT) && !display_is_asleep()) {
+        int32_t left = (int32_t)(s.timer_at - now);
+        uint32_t due = left < 1 ? 1 : (uint32_t)left;
         if (due < delay) delay = due;
     }
     if (s.pet_next_ms && (((s.view == HOME || s.view == AGENT) && !s.touch_down) || s.view == VOICE)) {
@@ -3191,8 +3838,8 @@ uint32_t habitat_next_wake_ms(void)
         uint32_t left = elapsed >= due ? 1 : due - elapsed;
         if (left < delay) delay = left;
     }
-    uint32_t deadlines[] = {s.pet_pose ? s.pet_until : 0, s.nap ? s.nap_until : 0,
-                            s.voice_retry_until};
+    uint32_t deadlines[] = {s.pet_pose ? s.pet_until : 0, s.nap ? s.nap_until : 0, s.voice_retry_until, s.error_until,
+                           ota.until};
     for (unsigned i = 0; i < sizeof(deadlines) / sizeof(deadlines[0]); i++)
         if (deadlines[i]) {
             int32_t left = (int32_t)(deadlines[i] - now);
@@ -3205,10 +3852,6 @@ uint32_t habitat_next_wake_ms(void)
 }
 void habitat_tick(void)
 {
-#ifdef DEVICE_CREATURE_GALLERY
-    if (s.ready && !display_is_asleep()) ht_gallery_tick(&gallery, ms());
-    return;
-#endif
     if (!s.ready)
         return;
     uint32_t now = ms();
@@ -3262,7 +3905,7 @@ void habitat_tick(void)
         }
         if (!s.voice_start_pending && !audio_client_active() && !s.voice_waiting &&
             now - s.voice_started > 700) {
-            dispatch((action_t){.kind = A_VOICE_ABORT});
+            dispatch((action_t){.kind = A_VOICE_ABORT, .value = 1});
             if (s.view == FORM) {
                 COPY(form.page.error, "Recording stopped. Say the name again."); form.poll = now + 6000; change();
             } else if (s.view == DRAFT) {
@@ -3272,7 +3915,7 @@ void habitat_tick(void)
             }
         }
         if (s.voice_waiting && (int32_t)(now - s.voice_wait_until) >= 0) {
-            dispatch((action_t){.kind = A_VOICE_ABORT});
+            dispatch((action_t){.kind = A_VOICE_ABORT, .value = 1});
             if (s.view == FORM) {
                 COPY(form.page.error, "Search timed out. Say the name again."); form.poll = now + 6000; change();
             } else if (s.view == DRAFT) {
@@ -3288,8 +3931,11 @@ static void power(bool on)
     if (!on) {
         input_cancel();
         if (!s.voice_open && selection.active) view(HOME);
+        ht_needs_pulse_frame(&s.needs_pulse, 0);   // dark: the ring's window waits, and the dark time never counts
         return;
     }
+    // A wake redraws nothing by itself: the ring's window goes on at once from where it stood.
+    if (s.needs_pulse.left) change();
 }
 void ui_init(void)
 {
@@ -3300,32 +3946,14 @@ void ui_init(void)
     s.brightness = (config_load_brightness() * 100 + 127) / 255;
     s.muted = config_load_muted();
     memset(&character, 0, sizeof character);
-    memset(&home_caption, 0, sizeof home_caption);
-    uint8_t saved_character = config_load_habitat_character((uint8_t)ht_character_default());
-    if (!ht_character_select(&character, (ht_character_id_t)saved_character))
-        ht_character_select(&character, ht_character_default());
-    device_skin = character.id <= HT_CHARACTER_FOCUS ? character.id : ht_character_default();
-    desktop_companion = HT_CHARACTER_COUNT;
-    ht_character_select(&character, device_skin);
+    // Focus is the only character. Whatever an older firmware saved is not read.
+    ht_character_select(&character, HT_CHARACTER_FOCUS);
     ESP_LOGI("habitat", "character %s; shared moods and controls", ht_character_name(character.id));
     uint8_t options = config_load_habitat_options();
-    follow_companion = !(options & 16);
-#ifdef HABITAT_FOCUS_ONLY
-    device_skin = HT_CHARACTER_FOCUS;
-    follow_companion = false;
-    ht_character_select(&character, device_skin);
-#endif
     s.focus_face = (options & 1) != 0;
     s.quiet = (options & 4) != 0;
-    s.straight_title = (options & 8) != 0;
-#ifdef HABITAT_FOCUS_ONLY
-    s.straight_title = true;   // the app no longer offers Edge text: straight across (owner, 2026-10-01)
-#endif
+    s.straight_title = true;   // inert: the glass always draws straight across (owner, 2026-10-01); the field only echoes to the app
     s.ready = true;
-#ifdef DEVICE_CREATURE_GALLERY
-    ht_gallery_init(&gallery, ms());
-    ESP_LOGI("gallery", "20 text creatures / local only; swipe X creature, Y mood or speed, tap replay");
-#endif
     s.loading = true;
     s.view = HOME;
     s.dirty = true;
@@ -3352,13 +3980,7 @@ void ui_settings_read(ui_settings_t *out)
     display_lock();
     out->brightness = (uint8_t)s.brightness;
     out->muted = s.muted;
-    out->character = (uint8_t)device_skin;
-    out->follow_companion = follow_companion;
-    const char *species = follow_companion ? ht_character_species(desktop_companion) : NULL;
-    if (species) {
-        snprintf(out->companion, sizeof out->companion, "%s", species);
-        out->companion_details=desktop_identity;
-    }
+    out->character = UI_CHARACTER_FOCUS_WIRE;
     out->quiet = s.quiet;
     out->straight_title = s.straight_title;
     out->focus_face = s.focus_face;
@@ -3380,14 +4002,6 @@ bool ui_settings_apply(const ui_settings_t *want, uint32_t fields, char *error, 
         if (error) snprintf(error, cap, "Brightness is 0 to 100.");
         return false;
     }
-    if (fields & UI_SETTING_CHARACTER) {
-        ht_character_t probe;
-        memset(&probe, 0, sizeof probe);
-        if (want->character > HT_CHARACTER_FOCUS || !ht_character_select(&probe, (ht_character_id_t)want->character)) {
-            if (error) snprintf(error, cap, "This device has no such character.");
-            return false;
-        }
-    }
     if ((fields & UI_SETTING_VOICELANG) && !memchr(want->voicelang, '\0', sizeof want->voicelang)) {
         if (error) snprintf(error, cap, "Language code is too long.");
         return false;
@@ -3398,12 +4012,8 @@ bool ui_settings_apply(const ui_settings_t *want, uint32_t fields, char *error, 
         s.brightness = want->brightness;
         display_set_brightness((uint8_t)((want->brightness * 255 + 50) / 100));
     }
-#ifdef HABITAT_FOCUS_ONLY
-    fields &= ~(uint32_t)(UI_SETTING_CHARACTER | UI_SETTING_FOLLOW_COMPANION | UI_SETTING_STRAIGHT_TITLE);
-#endif
-    if (fields & UI_SETTING_CHARACTER) device_skin = (ht_character_id_t)want->character;
-    if (fields & UI_SETTING_FOLLOW_COMPANION) follow_companion = want->follow_companion;
-    select_companion();
+    // Focus is the only face, and it always draws straight across: those two rows are not the app's to change.
+    fields &= ~(uint32_t)(UI_SETTING_CHARACTER | UI_SETTING_STRAIGHT_TITLE);
     if (fields & UI_SETTING_FOCUS_FACE) s.focus_face = want->focus_face;
     if (fields & UI_SETTING_QUIET) s.quiet = want->quiet;
     if (fields & UI_SETTING_STRAIGHT_TITLE) s.straight_title = want->straight_title;
@@ -3422,51 +4032,6 @@ void ui_settings_changed(void)
 {
     cable_client_report_settings();
 }
-bool ui_set_companion_identity(const ui_companion_t *identity)
-{
-    ht_character_id_t id=ht_character_companion(identity?identity->id:NULL);
-    if (identity && (id==HT_CHARACTER_COUNT || identity->colour < -1 || identity->colour>5 || identity->mark>4 ||
-        (strcmp(identity->version,"0.1") && strcmp(identity->version,"1.0") && strcmp(identity->version,"2.0")))) return false;
-    display_lock();
-    desktop_companion=id; companion_celebrating=false;
-    desktop_identity=identity?*identity:(ui_companion_t){.colour=-1};
-    select_companion(); change(); display_unlock();
-    ESP_LOGI("companion","desktop=%s uid=%s version=%s colour=%d mark=%u",identity?identity->id:"none",
-        identity?identity->uid:"",identity?identity->version:"",identity?identity->colour:-1,identity?identity->mark:0);
-    return true;
-}
-bool ui_set_companion(const char *species)
-{
-    if (!species) return ui_set_companion_identity(NULL);
-    if (ht_character_companion(species)==HT_CHARACTER_COUNT) return false;
-    ui_companion_t identity={.colour=-1};
-    snprintf(identity.id,sizeof identity.id,"%s",species);
-    snprintf(identity.uid,sizeof identity.uid,"%s",species);
-    snprintf(identity.name,sizeof identity.name,"%s",species);
-    snprintf(identity.version,sizeof identity.version,"2.0");
-    return ui_set_companion_identity(&identity);
-}
-bool ui_companion_celebrate(const ui_companion_t *identity,const char *kind,const char *token)
-{
-    if (!identity || !token || !token[0] || strlen(token)>=sizeof celebration_tokens[0] ||
-        (!kind || (strcmp(kind,"hatch") && strcmp(kind,"grow"))) ||
-        ht_character_companion(identity->id)==HT_CHARACTER_COUNT || identity->colour < -1 || identity->colour > 5 || identity->mark > 4 ||
-        (strcmp(identity->version,"0.1") && strcmp(identity->version,"1.0") && strcmp(identity->version,"2.0"))) return false;
-    display_lock();
-    bool seen=false;
-    for (unsigned i=0;i<8;i++) if (!strcmp(token,celebration_tokens[i])) seen=true;
-    if (!seen) {
-        snprintf(celebration_tokens[celebration_next++%8],sizeof celebration_tokens[0],"%s",token);
-        // A sleeping/reading/quiet dial consumes the event without scheduling a later surprise.
-        if (follow_companion && s.connected && !s.quiet && !s.nap && s.view==HOME && !display_is_asleep() && !s.touch_down && character_mood()!=HT_CHARACTER_ATTENTION) {
-            celebration_identity=*identity; companion_celebrating=true; celebration_began=ms();
-            snprintf(celebration_label,sizeof celebration_label,"%.24s %s",identity->name,!strcmp(kind,"hatch")?"hatched!":"grew!");
-            select_companion(); change();
-            ESP_LOGI("companion","milestone=%s token=%s",kind,token);
-        }
-    }
-    display_unlock(); return true;
-}
 void ui_set_brightness(uint8_t level)
 {
     display_lock();
@@ -3476,14 +4041,19 @@ void ui_set_brightness(uint8_t level)
     display_unlock();
 }
 
+// The cable task staged a pet change (pet_store.c); mark the scene dirty so the next take applies it.
+void ui_pets_changed(void)
+{
+    display_lock();
+    change();
+    display_unlock();
+}
+
 // Protocol-facing adapter. The cable reader never waits for rendering or a DMA transaction.
 void ui_set_connected(bool value)
 {
     display_lock();
     if (!value) {
-        desktop_companion = HT_CHARACTER_COUNT;
-        desktop_identity=(ui_companion_t){.colour=-1}; companion_celebrating=false;
-        select_companion();
         input_cancel();
         s.voice_retry_until = 0;
         s.pending_machine[0] = 0;
@@ -3505,6 +4075,13 @@ void ui_set_connected(bool value)
         voice_close();
         view(HOME);
     }
+    change();
+    display_unlock();
+}
+void ui_set_link_hint(ui_link_hint_t hint)
+{
+    display_lock();
+    s.link_hint = hint;
     change();
     display_unlock();
 }
@@ -3539,12 +4116,64 @@ void ui_project_set_machine(const char *id, const char *machine_id, const char *
     }
     display_unlock();
 }
-void ui_project_fill_missing_engine(const char *engine)
+void ui_project_set_host_caps(const char *id, const char *host, uint8_t caps)
 {
     display_lock();
-    for (int i = 0; i < s.count; i++)
-        if (!s.agents[i].engine[0])
-            COPY(s.agents[i].engine, engine);
+    int i = find(id);
+    if (i >= 0) {
+        uint8_t off = (uint8_t)(~caps & CABLE_CAPS_ALL);
+        if (strcmp(s.agents[i].host, host ? host : "") || s.agents[i].caps_off != off) {
+            COPY(s.agents[i].host, host);
+            s.agents[i].caps_off = off;
+            change();
+        }
+    }
+    display_unlock();
+}
+void ui_fleet_set_view(bool machine)
+{
+    display_lock();
+    if (s.machine_view != machine) {
+        s.machine_view = machine;
+        if (s.view == APPS) view(HOME);   // a window's list is picked by tab
+        change();
+    }
+    display_unlock();
+}
+void ui_apps_replace(const cable_app_t *rows, int count, const char *shown)
+{
+    display_lock();
+    // APPS stays on its app by id, never by place: a list that moved keeps the person on the same app, the page of an
+    // app that went closes up, and no app left closes the picker: to TABS from the switch, to the face otherwise.
+    int at = ht_tab_carousel_index(&app_carousel);
+    char on[CABLE_APP_ID_MAX] = "";
+    if (s.view == APPS && at >= 0 && at < s.app_count) COPY(on, s.apps[at].id);
+    s.app_count = !rows || count < 0 ? 0 : count > CABLE_MAX_APPS ? CABLE_MAX_APPS : count;
+    if (s.app_count) memcpy(s.apps, rows, (size_t)s.app_count * sizeof *rows);
+    COPY(s.app_shown, shown);
+    s.apps_known = true;
+    // The host answers a pick with `apps` showing that app; one showing another means it ignored the pick, which must
+    // not land the face later, when that app is shown for another reason.
+    if (strcmp(s.app_landing, s.app_shown)) s.app_landing[0] = 0;
+    if (s.view == APPS) {
+        int i = app_index(on);
+        if (!s.app_count) {
+            if (apps_from_switch()) tabs_open();
+            else view(HOME);
+        } else if (i != at || app_carousel.count != s.app_count)   // the same page in the same list keeps a dragging finger
+            ht_tab_carousel_reset(&app_carousel, s.app_count, i < 0 ? at : i);
+    }
+    change();
+    display_unlock();
+}
+void ui_apps_forget(void)
+{
+    display_lock();
+    s.app_count = 0;
+    s.app_shown[0] = 0;
+    s.apps_known = false;
+    s.app_landing[0] = 0;
+    if (s.view == APPS) view(HOME);
     change();
     display_unlock();
 }
@@ -3581,7 +4210,7 @@ void ui_project_remove(const char *id)
     display_lock();
     int i = find(id);
     if (i >= 0) {
-        if (s.active == i && s.view != TABS) {
+        if (s.active == i && s.view != TABS && s.view != NEEDS) {
             input_cancel();
         }
         memmove(&s.agents[i], &s.agents[i + 1], (size_t)(s.count - i - 1) * sizeof(agent_t));
@@ -3597,7 +4226,7 @@ void ui_project_remove(const char *id)
 void ui_project_clear_all(void)
 {
     display_lock();
-    if (s.view != TABS) input_cancel();
+    if (s.view != TABS && s.view != NEEDS) input_cancel();
     s.count = 0;
     s.active = -1;
     change();
@@ -3645,22 +4274,6 @@ bool ui_project_known(const char *id)
     display_unlock();
     return ok;
 }
-bool ui_project_has_event(const char *id)
-{
-    display_lock();
-    int i = find(id);
-    bool ok = i >= 0 && s.agents[i].has_event;
-    display_unlock();
-    return ok;
-}
-bool ui_project_is_busy(const char *id)
-{
-    display_lock();
-    int i = find(id);
-    bool ok = i >= 0 && s.agents[i].busy;
-    display_unlock();
-    return ok;
-}
 static void event(const char *id, const char *session, const char *kind, const char *text_,
                   const char *recap, bool restore)
 {
@@ -3674,7 +4287,7 @@ static void event(const char *id, const char *session, const char *kind, const c
     if (kind && !strcmp(kind, "activity")) {
         // Activity is a read of the current terminal, not a new turn or a recap.
         // A late read must never reanimate an idle pane.
-        if (m->busy && ms() - m->last_busy <= 25000) {
+        if (m->busy && ms() - m->last_busy <= BUSY_FUSE_MS) {
             activity_text(m->activity, sizeof m->activity, text_);
             if (a) { COPY(a->tool, m->activity); change(); }
         }
@@ -3717,10 +4330,6 @@ static void event(const char *id, const char *session, const char *kind, const c
         // its own live result arrives. Late history cannot resurrect an old recap.
         if (preview[0]) {
             m->awaiting_result = false;
-            // An opened off-tab notification can precede its first history
-            // snapshot. Fill that empty record without showing the same result
-            // twice. Every new live result still becomes visible normally.
-            if (!restore || (m->preview[0] && strcmp(m->preview, preview))) m->dismissed = false;
             COPY(m->preview, preview);
             COPY(m->full, has_text ? text_ : recap);
             if (!restore) m->live_summary = true;
@@ -3756,65 +4365,13 @@ void ui_project_clear_event(const char *id)
     }
     display_unlock();
 }
-void ui_project_set_busy_tokens(const char *id, int tokens)
-{
-    display_lock();
-    int i = find(id);
-    if (i >= 0)
-        s.agents[i].tokens = tokens;
-    display_unlock();
-}
-void ui_project_set_tool(const char *id, const char *name, const char *title, const char *hex,
-                         const char *detail)
-{
-    (void)hex;
-    (void)detail;
-    display_lock();
-    int i = find(id);
-    if (i >= 0) {
-        char next[sizeof(s.agents[i].tool)];
-        snprintf(next, sizeof(next), "%s%s%s", name ? name : "",
-                 title && *title ? ": " : "", title ? title : "");
-        if (i == s.active && strcmp(next, s.agents[i].tool)) s.character_activity++;
-        snprintf(s.agents[i].tool, sizeof(s.agents[i].tool), "%s%s%s", name ? name : "",
-                 title && *title ? ": " : "", title ? title : "");
-        change();
-    }
-    display_unlock();
-}
-void ui_project_set_todos(const char *id, const cJSON *todos)
-{
-    display_lock();
-    int i = find(id);
-    if (i >= 0) {
-        const cJSON *t;
-        cJSON_ArrayForEach(t, todos)
-        {
-            const cJSON *status = cJSON_GetObjectItemCaseSensitive(t, "status"),
-                        *content = cJSON_GetObjectItemCaseSensitive(t, "content");
-            if (cJSON_IsString(status) && !strcmp(status->valuestring, "in_progress") &&
-                cJSON_IsString(content)) {
-                if (i == s.active && strcmp(s.agents[i].tool, content->valuestring)) s.character_activity++;
-                COPY(s.agents[i].tool, content->valuestring);
-                change();
-                break;
-            }
-        }
-    }
-    display_unlock();
-}
-void ui_project_set_agents(const char *id, const cJSON *agents)
-{
-    (void)id;
-    (void)agents; /* Detail stays on the desktop; the face shows the current tool. */
-}
 int ui_prune_stale_busy(void)
 {
     display_lock();
     int n = 0;
     uint32_t now = ms();
     for (int i = 0; i < s.count; i++)
-        if (s.agents[i].busy && now - s.agents[i].last_busy > 25000) {
+        if (s.agents[i].busy && now - s.agents[i].last_busy > BUSY_FUSE_MS) {
             s.agents[i].busy = false;
             pane_memory_t *m = pane_memory(s.agents[i].id, false);
             if (m) m->busy = false;
@@ -3824,18 +4381,6 @@ int ui_prune_stale_busy(void)
         change();
     display_unlock();
     return n;
-}
-void ui_cancel_acked(const char *session)
-{
-    display_lock();
-    for (int i = 0; i < s.count; i++)
-        if (session && !strcmp(s.agents[i].session, session)) {
-            s.agents[i].busy = false;
-            pane_memory_t *m = pane_memory(s.agents[i].id, false);
-            if (m) m->busy = false;
-            change();
-        }
-    display_unlock();
 }
 void ui_fleet_set(int total, bool window)
 {
@@ -3857,17 +4402,14 @@ void ui_focus_project(const char *id)
     }
     bool requested = s.pending_focus[0] && !strcmp(s.pending_focus, id);
     s.pending_focus[0] = 0;
-    bool opened = s.opening_notice[0] && !strcmp(s.opening_notice, id);
-    if (opened) s.opening_notice[0] = 0;
-    if (s.active != i && s.view != TABS) {
+    if (s.active != i && s.view != TABS && s.view != NEEDS) {
         input_cancel();
     }
     s.active = i;
     // Focus changes the main surface's recipient. Voice and confirmations keep their pinned targets.
     // A requested remote open lands only after the host has supplied that agent.
-    if (opened && s.view == INBOX) view(HOME);
-    else if (requested && s.view == MESSAGE && !visit.pending) {
-        if (visit.available && !strcmp(visit.agent,id) && is_question(id)) open_question();
+    if (requested && s.view == MESSAGE && !visit.pending) {
+        if (visit.available && !strcmp(visit.agent,id) && is_question(id)) open_asked(id);
         else view(AGENT);
     }
     if (visit.available && !visit.pending && strcmp(visit.agent, id)) ht_visit_close(&visit);
@@ -3902,7 +4444,14 @@ void ui_land_after_reload(void)
     if (s.loading && (workspace.phase==HT_WORKSPACE_IDLE || workspace.phase==HT_WORKSPACE_READY)) {
         ht_workspace_cancel_request(&workspace);
         s.loading = false;
-        if (s.view != TABS) view(HOME);
+        // The switch's APPS stays as TABS does: it was opened while the swipe's tab was loading. A needs page stays too.
+        if (s.view != TABS && !needs_here() && !apps_from_switch()) view(HOME);
+    }
+    // The ring of an app picked here: the `apps` that names it came first, so this list is that app's.
+    if (s.app_landing[0] && !strcmp(s.app_landing, s.app_shown)) {
+        s.app_landing[0] = 0;
+        if (s.active != 0 && s.view != NEEDS) input_cancel();
+        s.active = s.count ? 0 : -1;
     }
     change();
     display_unlock();
@@ -3913,134 +4462,50 @@ void ui_workspace_applied(const char *tab, uint32_t generation)
     if (!strcmp(s.selected_tab,workspace.pending)) ht_workspace_applied(&workspace,tab,generation);
     display_unlock();
 }
-void ui_report_active_agent(void)
-{
-    display_lock();
-    action_t a = {.kind = A_AGENT};
-    if (active())
-        COPY(a.id, active()->id);
-    if (a.id[0])
-        queue(a);
-    display_unlock();
-}
-int ui_get_active_project_index(void)
-{
-    display_lock();
-    int i = s.view == HOME || s.view == AGENT || s.view == READER || s.view == QUESTION ? s.active : -1;
-    display_unlock();
-    return i;
-}
-const char *ui_get_active_project_id(void) { return active() ? active()->id : NULL; }
-const char *ui_get_active_session_id(void) { return active() ? active()->session : NULL; }
-bool ui_is_projects_active(void)
-{
-    return s.view == HOME || s.view == AGENT || s.view == AGENTS;
-}
-bool ui_reader_is_open(void) { return s.view == READER; }
-bool ui_picker_is_open(void) { return s.view == MODELS || s.view == MACHINES || s.view == TABS; }
-bool ui_switch_is_open(void) { return s.view == TABS; }
 bool ui_scroll_reportable(void)
 {
     return s.ready && s.connected && !s.loading && (s.view == HOME || s.view == AGENT) && active() &&
            !display_is_asleep() && !s.voice_open && !audio_client_active();
 }
-int ui_notif_pull_zone_px(void) { return 0; }
-bool ui_action_hit(uint16_t x, uint16_t y)
+static void notice_drop(int i)
 {
-    (void)x;
-    (void)y;
-    return true;
+    memmove(&s.notice[i], &s.notice[i + 1], (size_t)(s.notice_count - i - 1) * sizeof(cable_notif_t));
+    s.notice_count--;
 }
-void ui_swipe_begin(void) {}
-void ui_swipe_end(int dir)
-{
-    display_lock();
-    if (s.count) {
-        s.active = (s.active + (dir > 0 ? 1 : s.count - 1)) % s.count;
-        view(AGENT);
-    }
-    display_unlock();
-}
-void ui_home_overview(void)
-{
-    display_lock();
-    view(HOME);
-    display_unlock();
-}
-void ui_tap(int32_t x, int32_t y)
-{
-    display_lock();
-    habitat_touch(true, x, y, ms());
-    habitat_touch(false, x, y, ms());
-    display_unlock();
-}
-void ui_notif_open(void)
-{
-    display_lock();
-    notice_open();
-    display_unlock();
-}
-void ui_notif_close(void)
-{
-    display_lock();
-    if (s.view == INBOX)
-        view(HOME);
-    display_unlock();
-}
-bool ui_notif_is_open(void) { return s.view == INBOX; }
-bool ui_notif_pill_hit(uint16_t x, uint16_t y)
-{
-    (void)x;
-    (void)y;
-    return false;
-}
-void ui_notif_swipe_up(void) { ui_notif_close(); }
 static void notice_remove(const char *id, bool questions_too)
 {
     if (!id) return;
     for (int i = s.notice_count - 1; i >= 0; i--)
-        if (!strcmp(s.notice[i].agent_id, id) && (questions_too || !s.notice[i].question)) {
-            memmove(&s.notice[i], &s.notice[i + 1],
-                    (size_t)(s.notice_count - i - 1) * sizeof(cable_notif_t));
-            s.notice_count--;
-            if (s.view == INBOX && i < s.offset) s.offset--;
-        }
+        if (!strcmp(s.notice[i].agent_id, id) && (questions_too || !s.notice[i].question)) notice_drop(i);
 }
-static void notice_sync_view(void)
+// An answered or closed question goes alone: the news beside it stays.
+static void notice_remove_question(const char *id)
 {
-    if (s.view != INBOX) return;
-    // Reconcile after the complete mutation, never during remove-then-add.
-    // Cancel a finger already down so the new home cannot receive its release.
-    input_cancel();
-    if (!s.notice_count) view(HOME);
-    else if (s.offset >= s.notice_count) s.offset = s.notice_count - 1;
+    for (int i = s.notice_count - 1; i >= 0; i--)
+        if (s.notice[i].question && !strcmp(s.notice[i].agent_id, id)) notice_drop(i);
 }
-static void notice_selection(char *id, size_t capacity)
+// Makes room among the kept notices for a row, false when there is none. A question waits on the person, so it never
+// gives way to a message: the oldest message goes, else the oldest question for a question. Rows run newest first.
+static bool notice_make_room(bool question)
 {
-    copy(id, capacity, s.view == INBOX && s.offset >= 0 && s.offset < s.notice_count
-        ? s.notice[s.offset].agent_id : "");
+    if (s.notice_count < NOTICES) return true;
+    for (int pass = 0; pass < (question ? 2 : 1); pass++)
+        for (int i = s.notice_count - 1; i >= 0; i--)
+            if (s.notice[i].question == (pass == 1)) {
+                notice_drop(i);
+                return true;
+            }
+    return false;
 }
-static void notice_restore_selection(const char *id)
+// The row added, or NULL when the id is refused.
+static cable_notif_t *notice_add(const char *id, const char *name, const char *machine, const char *recap,
+                                 bool question, bool failed)
 {
-    if (s.view != INBOX || !id[0]) return;
-    for (int i = 0; i < s.notice_count; i++)
-        if (!strcmp(id, s.notice[i].agent_id)) { s.offset = i; return; }
-}
-static void notice_add(const char *id, const char *name, const char *machine, const char *recap,
-                       bool question, bool failed)
-{
-    if (!id || !*id || strnlen(id, ID_MAX) >= ID_MAX) return;
-    char selected[ID_MAX]; notice_selection(selected, sizeof selected);
-    notice_remove(id, true);
-    if (s.notice_count == NOTICES) {
-        // Keep a message being read even when the bounded inbox fills. The
-        // oldest other message gives way; arrival never moves the current card.
-        int drop = s.notice_count - 1;
-        if (!strcmp(selected, s.notice[drop].agent_id)) drop--;
-        memmove(&s.notice[drop], &s.notice[drop + 1],
-                (size_t)(s.notice_count - drop - 1) * sizeof(cable_notif_t));
-        s.notice_count--;
-    }
+    if (!id || !*id || strnlen(id, ID_MAX) >= ID_MAX) return NULL;
+    // News replaces that agent's news and leaves its open question beside it: a turn's summary or failure arriving
+    // while it waits took the question off the dial (2026-11-18). A question replaces both, as it is the newer state.
+    notice_remove(id, question);
+    if (!notice_make_room(question)) return NULL;
     int pos = 0;
     if (!question)
         while (pos < s.notice_count && s.notice[pos].question)
@@ -4057,41 +4522,77 @@ static void notice_add(const char *id, const char *name, const char *machine, co
     n->question = question;
     n->failed = failed;
     n->read_on_dial = notice_was_read(n);
-    if (!++s.notice_revision) ++s.notice_revision;
-    n->display_revision = s.notice_revision;
-    notice_restore_selection(selected);
-    notice_sync_view();
+    n->received_ms = ms();
+    return n;
 }
-void ui_notify_task_done(const char *id, const char *name, const char *machine, const char *recap)
+// Rows are news, and news goes stale: a drawer row left alone for 6 h goes away. A question stays until
+// it is answered. The signed difference keeps the 49-day ms() wrap harmless.
+#define NOTICE_TTL_MS 21600000u
+#define ERROR_VIEW_MS 8000u
+static void notice_expire(uint32_t now)
 {
-    if (!id || !*id || strnlen(id, ID_MAX) >= ID_MAX) return;
+    bool gone = false;
+    for (int i = s.notice_count - 1; i >= 0; i--)
+        if (!s.notice[i].question && (int32_t)(now - s.notice[i].received_ms) >= (int32_t)NOTICE_TTL_MS) {
+            notice_remove(s.notice[i].agent_id, false);
+            gone = true;
+        }
+    if (gone) change();
+}
+bool ui_notify_summary(const char *id, const char *name, const char *machine, const char *recap,
+                       const char *tier, bool quiet, bool silent)
+{
+    if (!id || !*id || strnlen(id, ID_MAX) >= ID_MAX) return false;
+    // 0 silent, 1 list, 2 alert. An old daemon sends no tier but does send the flags.
+    int level = tier && !strcmp(tier, "silent") ? 0 : tier && !strcmp(tier, "list") ? 1 :
+        tier && !strcmp(tier, "alert") ? 2 : silent ? 0 : quiet ? 1 : 2;
+    if (!level) return false;
     display_lock();
-    notice_forget_read(id); // A fresh completion is new even if its words repeat.
-    notice_add(id, name, machine, recap, false, false);
-    s.notice_sequence++;
+    notice_forget_read(id, false); // A fresh completion is new even if its words repeat.
+    // Every kept notice an open question, the row is refused: with nothing filed, nothing rings, wakes or celebrates.
+    bool filed = notice_add(id, name, machine, recap, false, false) != NULL;
+    // The daemon decides whether the person is already with the agent: every alert it sends rings.
+    bool alert = filed && level == 2;
     uint32_t now = ms();
-    if (!waiting() && !s.nap && !s.quiet && (!s.last_celebration || now - s.last_celebration >= 20000)) {
+    if (alert && !waiting() && !s.nap && !s.quiet && (!s.last_celebration || now - s.last_celebration >= 20000)) {
         s.pet_pose = 3;
         s.pet_until = now + 2000;
         s.last_celebration = now;
     }
     change();
-    display_wake();
+    if (alert) display_wake();
     display_unlock();
+    return alert;
+}
+bool ui_turn_error(const char *id, const char *message)
+{
+    if (!id || !*id || strnlen(id, ID_MAX) >= ID_MAX) { ui_cable_toast(message); return false; }
+    if (!message || !*message) message = "The turn failed";
+    display_lock();
+    int known = find(id);
+    notice_forget_read(id, false);
+    // A row refused, every kept notice an open question, leaves the toast, as an error about no agent has, and no ring.
+    bool ring = notice_add(id, known >= 0 ? s.agents[known].name : NULL, NULL, message, false, true);
+    // Like any toast, never over a live recording or the person's own question; the drawer row still keeps the failure.
+    if (!s.voice_open && !question_view(s.view)) {
+        COPY(s.title, "Harness");
+        COPY(s.message, message);
+        view(MESSAGE);
+        if (s.view == MESSAGE) { s.error_until = ms() + ERROR_VIEW_MS; if (!s.error_until) s.error_until = 1; }
+    }
+    change();
+    if (ring) display_wake();
+    display_unlock();
+    return ring;
 }
 void ui_notif_seen(const char *id)
 {
     display_lock();
-    bool opened = id && s.opening_notice[0] && !strcmp(s.opening_notice, id);
     for (int i = 0; id && i < s.notice_count; i++)
         if (!strcmp(s.notice[i].agent_id, id)) notice_mark_read(&s.notice[i]);
     notice_remove(id, false);
-    notice_sync_view();
     change();
     display_unlock();
-    // An already-focused desktop pane may only echo "seen", with no focus
-    // change. That acknowledgement also completes the requested inbox open.
-    if (opened) ui_focus_project(id);
 }
 void ui_notif_read(const char *id, const char *token)
 {
@@ -4100,41 +4601,30 @@ void ui_notif_read(const char *id, const char *token)
     for (int i = 0; i < NOTICES; i++)
         if (!strcmp(s.notice_reads[i].id, id) && !strcmp(s.notice_reads[i].token, token))
             s.notice_reads[i].pending = false;
-    bool opened = false;
     for (int i = 0; i < s.notice_count; i++) {
-        cable_notif_t *n = &s.notice[i];
-        if (strcmp(n->agent_id, id) || strcmp(n->read_token, token)) continue;
-        n->read_on_dial = true;
-        opened = !strcmp(s.opening_notice, id);
-        if (s.view != INBOX || i != s.offset || opened) {
-            notice_remove(id, true); notice_sync_view();
-        }
+        if (strcmp(s.notice[i].agent_id, id) || strcmp(s.notice[i].read_token, token)) continue;
+        // A read row goes alone: an agent's news and its open question are two rows.
+        notice_drop(i);
         change(); break;
     }
     display_unlock();
-    if (opened) ui_focus_project(id);
 }
 void ui_notif_replace(const cable_notif_t *rows, int count)
 {
     display_lock();
-    char selected[ID_MAX]; notice_selection(selected, sizeof selected);
-    cable_notif_t held = {0};
-    if (selected[0] && s.notice[s.offset].read_on_dial && s.notice[s.offset].read_token[0])
-        held = s.notice[s.offset];
     if (!rows || count < 0) count = 0;
     if (count > NOTICES) count = NOTICES;
     s.notice_count = 0;
     for (int i = count - 1; i >= 0; i--) {
-        notice_add(rows[i].agent_id, rows[i].name, rows[i].machine, rows[i].summary,
-                   rows[i].question, rows[i].failed);
-        for (int j = 0; j < s.notice_count; j++) if (!strcmp(s.notice[j].agent_id, rows[i].agent_id)) {
-            COPY(s.notice[j].read_token, rows[i].read_token);
-            s.notice[j].read_on_dial = notice_was_read(&s.notice[j]);
-            break;
+        // The token goes on the row just added: the first row of that agent can be its question.
+        cable_notif_t *n = notice_add(rows[i].agent_id, rows[i].name, rows[i].machine, rows[i].summary,
+                                      rows[i].question, rows[i].failed);
+        if (n) {
+            COPY(n->read_token, rows[i].read_token);
+            n->read_on_dial = notice_was_read(n);
         }
     }
-    // An authoritative absence acknowledges the read. It must not make the
-    // card disappear while the person is still reading it.
+    // An authoritative absence acknowledges the read.
     for (int i = 0; i < NOTICES; i++) if (s.notice_reads[i].pending) {
         bool present = false;
         for (int j = 0; j < count; j++)
@@ -4142,14 +4632,98 @@ void ui_notif_replace(const cable_notif_t *rows, int count)
                 !strcmp(rows[j].read_token, s.notice_reads[i].token)) present = true;
         if (!present) s.notice_reads[i].pending = false;
     }
-    bool retained = false;
-    for (int i = 0; i < s.notice_count; i++) if (!strcmp(s.notice[i].agent_id, selected)) retained = true;
-    if (held.agent_id[0] && !retained && s.notice_count < NOTICES) {
-        s.notice[s.notice_count++] = held;
-    }
-    notice_restore_selection(selected);
-    notice_sync_view();
     change();
+    display_unlock();
+}
+bool ui_needs_replace(const ht_need_t *rows, int count, int total)
+{
+    display_lock();
+    needs_closed();
+    const ht_need_t *page = ht_needs_page(&needs);
+    char shown[sizeof needs.row[0].id] = "";
+    int at = needs.index;
+    if (page) COPY(shown, page->id);
+    // Its page is up. Never a Voice's: while that sends, NEEDS is under it.
+    bool clarify = s.view == NEEDS && !strcmp(needs.sending, shown);
+    // Under a message a page closes with its row: the one that takes its place was on nobody's glass.
+    bool goes = s.view == MESSAGE && page && page->state == HT_NEED_OPENED;
+    for (int i = 0; i < count; i++) goes = goes && strcmp(rows[i].id, shown);
+    if (goes) ht_needs_aside(&needs);
+    bool rings = ht_needs_replace(&needs, rows, count, total, ms());
+    for (int i = 0; i < needs.count; i++) {
+        // Drawn as a notice's words are (notice_add).
+        char text[sizeof needs.row[i].text];
+        recap_preview(text, sizeof text, needs.row[i].text);
+        COPY(needs.row[i].text, text);
+    }
+    page = ht_needs_page(&needs);
+    if (s.view == NEEDS && (!page || page->state != HT_NEED_OPENED)) needs_back();   // none may stand in its place
+    else if (s.view == NEEDS && strcmp(page->id, shown)) {
+        // Another page is there: the finger on the one before is not for it.
+        input_cancel();
+        ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+    } else if (s.view == NEEDS) {
+        // The same page, at its place by now: a drag and what it settles on go on from there. The targets on the glass name
+        // rows by their old places, so there are none until it is drawn again.
+        int by = (needs.index - at) * HT_TAB_PITCH, last = (needs.count - 1) * HT_TAB_PITCH;
+        if (by) s.hit_count = 0;
+        needs_carousel.count = needs.count;
+        needs_carousel.position += by;
+        needs_carousel.origin += by;
+        needs_carousel.from += by;
+        needs_carousel.target += by;
+        if (needs_carousel.target > last) needs_carousel.target = last;
+        if (needs_carousel.target < 0) needs_carousel.target = 0;
+    }
+    needs_texts_sync();
+    if (clarify) s.clarify_shut = true;   // after all that the list moves itself
+    needs_glow_note(true);
+    change();
+    if (rings) display_wake();
+    display_unlock();
+    return rings;
+}
+void ui_needs_forget(void)
+{
+    display_lock();
+    ht_needs_forget(&needs);
+    needs_glow_note(false);   // no ring; the ids it knew stay known, so rows sent again after a replug stay solid
+    ht_need_texts_forget(&need_texts);
+    s.clarify_request[0] = 0;
+    if (s.view == NEEDS) needs_back();
+    change();
+    display_unlock();
+}
+void ui_needs_text(const char *id, const char *text)
+{
+    static EXT_RAM_BSS_ATTR char clean[HT_NEEDS_TEXT_BYTES];   // off the reader task's stack
+    display_lock();
+    recap_preview(clean, sizeof clean, text);   // as a row's text is (ui_needs_replace)
+    ht_need_text_t *slot = ht_need_texts_land(&need_texts, id, clean);
+    if (slot) slot->lines = (uint8_t)needs_layout(slot->text, slot->line);   // once: a frame draws what it keeps
+    needs_texts_sync();
+    if (slot && s.view == NEEDS) change();   // its page or the next, which a slide shows
+    display_unlock();
+}
+void ui_clarify_result(const char *id, const char *request, bool ok, const char *message)
+{
+    display_lock();
+    // Whose answer it is the rows may not know by now: the list that took the row ended its send. Where neither its page nor
+    // what came in that page's place is there, the person went on already (Diego, 2026-12-01).
+    bool mine = request && *request && !strcmp(s.clarify_request, request);
+    bool here = s.clarify_shut || (s.view == NEEDS && !strcmp(needs.row[needs.index].id, needs.sending));
+    if (mine) s.clarify_request[0] = 0;
+    mine = mine && ms() - s.clarify_ms < HT_NEEDS_CLARIFY_MS;
+    // Its agent asks again in its app, which the daemon brings forward: its face, from the card's page as it is. A next page
+    // turned to on the way would be taken as seen, never drawn, and its text asked for nobody. An agent off the roster
+    // leaves the page or view the list and the answer left.
+    bool face = mine && ok && here && find(s.clarify_agent) >= 0;
+    needs_closed();   // what it says is for the page as it is, open or not
+    if (ht_needs_result(&needs, id, request, ok, message)) {
+        if (ok && !face) needs_clarified(id);
+        change();
+    }
+    if (face) needs_face(s.clarify_agent);
     display_unlock();
 }
 static void question_load(const cJSON *questions)
@@ -4182,26 +4756,29 @@ static void question_load(const cJSON *questions)
     }
     s.q.valid=s.q.count>0;
 }
-void ui_question_show(const char *id, const char *name, const char *machine, const char *request,
-                      const cJSON *questions)
+bool ui_question_show(const char *id, const char *name, const char *machine, const char *request,
+                      const cJSON *questions, bool list)
 {
-    if (!id || !request) return;
+    if (!id || !request) return false;
     display_lock();
     const cJSON *first=cJSON_GetArrayItem(questions,0);
     const cJSON *prompt=cJSON_GetObjectItemCaseSensitive(first,"q");
-    notice_forget_read(id);
-    notice_add(id,name,machine,cJSON_IsString(prompt) ? prompt->valuestring : "Needs your answer",true,false);
-    s.notice_sequence++;
+    // A list row was rung before: its receipt is kept, so a question already read here stays read.
+    if (!list) notice_forget_read(id, true);
+    cable_notif_t *n = notice_add(id,name,machine,cJSON_IsString(prompt) ? prompt->valuestring : "Needs your answer",true,false);
+    if (list && n && notice_question_read(n)) n->read_on_dial = true;
     // A different agent's alert cannot replace the question being read.
     if (s.q.valid && !strcmp(s.q.agent,id) && strcmp(s.q.request,request)) {
         s.q.valid=false; s.q.pending=false; s.q.revision++;
         if (question_view(s.view)) { COPY(s.q.error,"The question changed. Open the alert again."); view(QUESTION); }
     }
     // The question is shown on the home face, in the recap's place (render_home): no screen opens
-    // for it. The display wakes so a person glancing over sees it.
+    // for it. The display wakes so a person glancing over sees it; a list row does not, as it rang before.
     change();
-    display_wake();
+    bool ring = !list;
+    if (ring) display_wake();
     display_unlock();
+    return ring;
 }
 void ui_question_state(const cJSON *p)
 {
@@ -4242,9 +4819,9 @@ void ui_answer_receipt(const cJSON *p)
         !strcmp(s.q.token,token->valuestring)) {
         if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p,"ok"))) {
             if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p,"pending"))) { display_unlock(); return; }
-            s.q.valid=s.q.pending=false; s.q.revision++; notice_remove(s.q.agent,true);
-            if (question_view(s.view)) view(HOME);
-            notice_sync_view();
+            s.q.valid=s.q.pending=false; s.q.revision++; notice_remove_question(s.q.agent);
+            // The person waits on Send, so a finger may already be on its way: guard home's tap that starts a voice.
+            if (question_view(s.view)) { view(HOME); ht_gesture_guard(&gesture, ms()); }
         } else {
             s.q.uncertain=true;
             COPY(s.q.error,cJSON_IsString(error) ? error->valuestring : "Could not confirm. Check the terminal.");
@@ -4257,12 +4834,20 @@ void ui_question_close(const char *id, const char *request)
 {
     if (!id || !request) return;
     display_lock();
-    if (!strcmp(s.q.agent,id) && !strcmp(s.q.request,request)) {
+    // A loading screen has no request id yet, and an error screen (did not arrive, changed, could not load) holds
+    // no live question, only "Open the alert again.", so a close for its agent closes either. A close naming
+    // another question of the open agent leaves a question being read alone.
+    if (!strcmp(s.q.agent,id) && (s.q.loading || !s.q.valid || !strcmp(s.q.request,request))) {
         s.q.valid=s.q.pending=s.q.loading=false; s.q.revision++;
+        // Voice open over this question would answer nothing and then say "Open the alert again." about a row
+        // removed below, so it ends as a discard does, dropping the capture and the host's work, and lands home.
+        if (s.voice_open && question_view(s.voice_return)) dispatch((action_t){.kind=A_VOICE_ABORT});
         if (question_view(s.view)) view(HOME);
-        notice_remove(id,true);
-    } else if (strcmp(s.q.agent,id)) notice_remove(id,true);
-    notice_sync_view();
+    }
+    // A row keeps no question id, yet removing by agent is exact: the dial holds at most one question row per agent,
+    // and the daemon closes only the agent's current question, in order on the wire, so no late close for an older
+    // question arrives after a newer one.
+    notice_remove_question(id);
     change(); display_unlock();
 }
 
@@ -4280,7 +4865,7 @@ void ui_service_model_picker(void)
     static EXT_RAM_BSS_ATTR model_item_t results[48];
     int n = cable_client_models_list(id, "model", selected, results, 48);
     display_lock();
-    if (s.view == MODELS && !strcmp(id, s.model_agent)) {
+    if ((s.view == MODELS || (needs_here() && s.needs_from == MODELS)) && !strcmp(id, s.model_agent)) {
         s.model_count = n < 0 ? 0 : n;
         memcpy(s.models, results, (size_t)s.model_count * sizeof(model_item_t));
         change();
@@ -4290,24 +4875,29 @@ void ui_service_model_picker(void)
 void ui_swarms_replace(const cable_swarm_t *rows, int count, const char *selected)
 {
     display_lock();
-    int bounded=count<0 ? 0 : count>SWARMS_MAX ? SWARMS_MAX : count;
-    if (!rows) bounded=0;
+    // A tab with no agent (only shells or viewers, or nothing) is not listed: nothing on the dial can drive it.
+    static cable_swarm_t shown[SWARMS_MAX];   // static: too large for the reader task's stack; single writer
+    int bounded=0;
+    for (int i=0;rows && i<count && i<SWARMS_MAX;i++)
+        if (rows[i].agents>0) shown[bounded++]=rows[i];
     char focused[ID_MAX] = "";
     int focused_index = ht_tab_carousel_index(&tab_carousel);
-    if (s.view == TABS && focused_index >= 0 && focused_index < s.tab_count) COPY(focused, s.tabs[focused_index].id);
+    if (s.view == TABS && focused_index >= 0) COPY(focused, tab_id_at(focused_index));
+    int total_before = s.tab_count;
     bool selected_changed=strcmp(s.selected_tab,selected ? selected : "");
     bool browsing=workspace.phase!=HT_WORKSPACE_IDLE || tab_carousel.touching || tab_carousel.animating;
     bool changed=bounded!=s.tab_count;
     for (int i=0;!changed && i<bounded;i++) {
-        changed=strcmp(rows[i].id,s.tabs[i].id) || strcmp(rows[i].name,s.tabs[i].name);
+        changed=strcmp(shown[i].id,s.tabs[i].id) || strcmp(shown[i].name,s.tabs[i].name);
     }
     if (changed && (workspace.touching || s.view == TABS)) input_cancel();
     s.tab_count=bounded;
-    if (bounded) memcpy(s.tabs,rows,(size_t)bounded*sizeof *rows);
+    if (bounded) memcpy(s.tabs,shown,(size_t)bounded*sizeof *shown);
     COPY(s.selected_tab,selected);
+    changed = changed || total_before != s.tab_count;
     if (s.view == TABS && (changed || (selected_changed && !browsing))) {
         int index = browsing ? workspace_index(focused) : workspace_index(s.selected_tab);
-        ht_tab_carousel_reset(&tab_carousel, bounded, index >= 0 ? index : workspace_index(s.selected_tab));
+        ht_tab_carousel_reset(&tab_carousel, s.tab_count, index >= 0 ? index : workspace_index(s.selected_tab));
     }
     if (workspace.phase!=HT_WORKSPACE_IDLE && workspace_index(workspace.pending)<0) {
         workspace_failed("That workspace is gone. Choose another.");
@@ -4317,12 +4907,7 @@ void ui_swarms_replace(const cable_swarm_t *rows, int count, const char *selecte
         if (!queue((action_t){.kind=A_TAB_REFRESH,.revision=workspace.serial}))
             workspace_failed("Device busy. Choose the tab again.");
     }
-    change(); display_unlock();
-}
-void ui_show_machines(void)
-{
-    display_lock();
-    view(MACHINES);
+    change();
     display_unlock();
 }
 void ui_machines_replace(const cable_machine_t *rows, int count, const char *selected,
@@ -4399,16 +4984,6 @@ void ui_tick_machine_select(void)
     }
     display_unlock();
 }
-void ui_machines_refresh(void)
-{
-    display_lock();
-    change();
-    display_unlock();
-}
-bool ui_selected_machine_is_local(void)
-{
-    return !s.selected_machine[0] || !strcmp(s.selected_machine, cable_client_machine_id());
-}
 void ui_set_reload_waiter(TaskHandle_t task) { atomic_store(&reload_waiter, task); }
 void ui_request_agent_reload(void)
 {
@@ -4419,20 +4994,6 @@ void ui_request_agent_reload(void)
 }
 bool ui_take_agent_reload_req(void) { return atomic_exchange(&reload_requested, false); }
 bool ui_peek_agent_reload_req(void) { return atomic_load(&reload_requested); }
-bool ui_scroll_is_reversed(void) { return scroll_reversed; }
-bool ui_take_portal_req(void) { return false; }
-bool ui_take_wifi_retry_req(void) { return false; }
-void ui_set_creating(bool on)
-{
-    display_lock();
-    if (on) {
-        COPY(s.title, "A new thought");
-        COPY(s.message, "Finding its home...");
-        view(MESSAGE);
-    }
-    change();
-    display_unlock();
-}
 void ui_show_error(const char *title, const char *detail)
 {
     display_lock();
@@ -4610,13 +5171,14 @@ void ui_draft_state(const cJSON *p)
     bool ok = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "ok"));
     display_lock();
     ht_draft_op_t op = draft.op; int direction = draft.delta;
+    char agent[sizeof draft.page.agent]; COPY(agent, draft.page.agent);   // an ended draft's page names nobody
     if (ht_draft_reply(&draft, page.id, (uint32_t)serial, ok, &page)) {
         if (!draft.page.active) {
             const cJSON *carried = cJSON_GetObjectItemCaseSensitive(p, "carryId");
-            if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "sent")) &&
-                cJSON_IsString(carried) && !strcmp(carried->valuestring, carry.id)) ht_carry_close(&carry);
+            bool sent = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "sent"));
+            if (sent && cJSON_IsString(carried) && !strcmp(carried->valuestring, carry.id)) ht_carry_close(&carry);
             if (!ok) { COPY(s.title, "Draft"); copy(s.message, sizeof page.error, page.error); view(MESSAGE); }
-            else view(HOME);
+            else if (!(sent ? needs_reached(agent) : needs_resume())) view(HOME);
         } else if (s.view == DRAFT || s.view == DRAFT_OPTIONS) {
             if (ok && op == HT_DRAFT_MOVE) {
                 s.offset = direction < 0 ? question_rows(page.text)-5 : 0;
@@ -4665,6 +5227,7 @@ void ui_voice_question(const cJSON *p)
         !cJSON_IsString(token) || strcmp(token->valuestring,s.q.token) ||
         !cJSON_IsNumber(index) || index->valuedouble!=s.voice_question_index || s.q.index!=s.voice_question_index) {
         voice_close(); COPY(s.title,"Question changed"); COPY(s.message,"Open the alert again."); view(MESSAGE);
+        ht_gesture_guard(&gesture,ms());
         display_unlock(); return;
     }
     question_item_t *q=&s.q.item[s.q.index];
@@ -4728,7 +5291,7 @@ void ui_visit_state(const cJSON *p)
             int i = find(agent->valuestring);
             if (i >= 0) {
                 input_cancel(); s.active = i;
-                if (inspect && visit.available && is_question(agent->valuestring)) open_question();
+                if (inspect && visit.available && is_question(agent->valuestring)) open_asked(agent->valuestring);
                 else view(HOME);
             } else {
                 COPY(s.pending_focus, agent->valuestring);
@@ -4768,6 +5331,7 @@ void ui_voice_error(const char *message)
         display_unlock();
         return;
     }
+    bool unheard = message && !strcmp(message, "Didn't catch that");
     voice_close();
     if (s.voice_search && selection.active) {
         COPY(selection.error, message); view(SELECTION);
@@ -4777,10 +5341,14 @@ void ui_voice_error(const char *message)
         COPY(s.q.speech_error,message); view(s.voice_return);
     } else if (s.voice_return == FORM && form.id[0]) {
         COPY(form.page.error, message); form.poll = ms() + 6000; view(FORM);
-    } else if (message && !strcmp(message, "Didn't catch that")) {
+    } else if (unheard && s.needs_under && s.voice_return == NEEDS) {
+        COPY(needs.again, s.voice_need);
+        needs_resume();
+    } else if (unheard) {
         // An empty transcript sent nothing. Keep the familiar voice surface
         // available for one-tap retry, then restore its previous result/status.
         view(HOME);
+        s.hint[0] = 0;
         s.voice_retry_until = ms() + 3000;
         if (!s.voice_retry_until) s.voice_retry_until = 1;
         change();
@@ -4790,75 +5358,54 @@ void ui_voice_error(const char *message)
     ht_gesture_guard(&gesture, ms());
     display_unlock();
 }
-void ui_show_connecting(const char *step) { (void)step; ui_enter_boot_loading(); }
-void ui_enter_remote_offline(void)
-{
-    ui_enter_boot_loading();
-}
-void ui_enter_link_guide(void)
-{
-    ui_show_error(
-        "Link this machine",
-        "On that computer:\nharness link create\n\nOn this computer:\nharness link import");
-}
-void ui_leave_remote_offline_loading(void) { ui_enter_boot_loading(); }
-void ui_leave_error_screen(void) { ui_home_overview(); }
-void ui_show_pairing(const char *code, int seconds)
-{
-    (void)seconds;
-    ui_show_error("Pair device", code);
-}
-void ui_show_e2ee_pair(const char *code, int seconds)
-{
-    (void)seconds;
-    ui_show_error("Pair machine", code);
-}
-void ui_show_e2ee_paired(const char *fingerprint) { ui_show_error("Machine paired", fingerprint); }
-void ui_show_unpaired(void) { ui_enter_boot_loading(); }
 void ui_show_ota_restarting(void)
 {
     display_lock();
     view(OTA);
+    ota.step = OTA_RESTARTING;
     display_unlock();
 }
 void ui_ota_boot_show(const char *version)
 {
-    (void)version;
     audio_client_abort();
     display_lock();
+    // As A_VOICE_ABORT does: a clip that already sent voice.end is still being transcribed and routed on the host.
+    audio_client_cancel(s.voice_upload);
     voice_close();
     view(OTA);
+    const esp_app_desc_t *me = esp_app_get_description();
+    COPY(ota.from, me ? me->version : "");
+    COPY(ota.to, version);
+    ota.step = OTA_WRITING;
+    ota.pct = -1;
+    ota.until = 0;
+    ota.updated[0] = 0;   // a note still up from the last boot is over
     display_unlock();
 }
 void ui_ota_boot_pct(int percent)
 {
-    (void)percent; // Static wordmark; transfer progress stays in the host logs.
-}
-bool ui_voice_is_recording(void) { return audio_client_recording(); }
-bool ui_voice_is_active(void) { return audio_client_active(); }
-uint32_t ui_voice_start_tick(void) { return s.voice_started; }
-void ui_voice_start(void)
-{
+    // Every slice calls this, on the cable reader, the one writer of ota.pct: a percent that did not move takes no lock
+    // and draws nothing.
+    if (percent == ota.pct) return;
     display_lock();
-    action_t a = {.kind = A_VOICE};
-    if ((s.view == HOME || s.view == AGENT) && active())
-        COPY(a.id, active()->id);
-    dispatch(a);
+    ota.pct = percent;
+    if (s.view == OTA && ota.step == OTA_WRITING) change();
     display_unlock();
 }
-void ui_voice_start_goal(void)
+void ui_ota_stopped(void)
 {
     display_lock();
-    action_t a = {.kind = A_VOICE, .value = 1};
-    if ((s.view == HOME || s.view == AGENT) && active())
-        COPY(a.id, active()->id);
-    dispatch(a);
+    view(OTA);
+    ota.step = OTA_STOPPED;
+    ota.until = ms() + 4000;   // then home, where the update's end went at once before
+    if (!ota.until) ota.until = 1;
     display_unlock();
 }
-void ui_voice_stop(void)
+void ui_ota_updated(const char *version)
 {
     display_lock();
-    dispatch((action_t){.kind = A_VOICE_STOP});
+    COPY(ota.updated, version);
+    change();
     display_unlock();
 }
 void ui_voice_routed(bool auto_sent, bool need_new, const char *route, const char *id,
@@ -4874,47 +5421,40 @@ void ui_voice_routed(bool auto_sent, bool need_new, const char *route, const cha
     }
     if (auto_sent && s.voice_carry) ht_carry_close(&carry);
     voice_close();
-    if (!need_new && id && *id) {
-        int i = find(id);
-        if (i >= 0)
-            s.active = i;
-        else
-            COPY(s.pending_focus, id);
-        view(AGENT);
-    } else
-        view(HOME);
+    if (needs_reached(id)) {
+        // It was a card's.
+    } else {
+        // The screen moves by itself, so a finger already on its way must not start a voice on the new one.
+        ht_gesture_guard(&gesture, ms());
+        if (!need_new && id && *id) {
+            int i = find(id);
+            if (i >= 0)
+                s.active = i;
+            else
+                COPY(s.pending_focus, id);
+            view(AGENT);
+        } else
+            view(HOME);
+    }
     display_unlock();
     if (!auto_sent && route && *route && id && *id)
         cable_client_voice_confirm(route, id);
 }
-void ui_voice_route_abort(void)
+void ui_boot_pressed(bool woke)
 {
     display_lock();
-    dispatch((action_t){.kind = A_VOICE_ABORT});
-    display_unlock();
-}
-void ui_voice_quota_status(int seconds)
-{
-    (void)seconds; /* Server still enforces quota; exceeded immediately aborts capture below. */
-}
-void ui_voice_quota_exceeded(void)
-{
-    ui_voice_route_abort();
-    ui_cable_toast("Voice allowance reached.");
-}
-void ui_stop_active_turn(void)
-{
-    display_lock();
-    if (active() && active()->busy) {
-        COPY(s.stop_agent, active()->id);
-        view(STOP);
-    }
-    display_unlock();
-}
-void ui_boot_pressed(void)
-{
-    display_lock();
-    if (s.voice_open || audio_client_active()) {
+    s.last_touch = s.boot_began = ms();
+    s.boot_view = HOME;
+    if (s.view == OTA && ota.step != OTA_STOPPED) {
+        // An update's pages stay under the button too, but the one that says it stopped.
+    } else if (s.view == NEEDS || (s.view == MESSAGE && s.needs_under)) {
+        // Also while the clip of a voice cancelled from the page is being ended. Held, the button turns the glass off and
+        // sets nothing aside, and a press that woke it was for that alone: ui_boot_released does what a tap does.
+        if (!woke) {
+            s.boot_view = s.view;
+            s.clarify_shut = false;
+        }
+    } else if (s.voice_open || audio_client_active()) {
         dispatch((action_t){.kind = A_VOICE_ABORT});
     } else if (s.view == AGENT && active() && active()->busy) {
         COPY(s.stop_agent, active()->id);
@@ -4923,58 +5463,17 @@ void ui_boot_pressed(void)
         view(HOME);
     display_unlock();
 }
-/*
- * THE SCREEN LOCK IS GONE.
- *
- * A 3 x 3 pattern drawn with a thumb protected a device that sits on a desk beside the unlocked
- * computer it is plugged into, and it was the one preference the app could never fully own: setting
- * one had to happen on the glass. It is not used, so it is not kept — and these three stay only as
- * the shape the rest of the firmware still calls.
- */
-void ui_lock_init_gate(void) {}
-void ui_lock_setup(void) {}
-bool ui_lock_active(void) { return false; }
-void ui_log_state_if_changed(void) {}
+void ui_boot_released(void)
+{
+    display_lock();
+    view_t pressed_on = s.boot_view;
+    s.boot_view = HOME;
+    s.last_touch = ms();
+    if (pressed_on == MESSAGE && s.view == MESSAGE) message_over();
+    else if (pressed_on == NEEDS && s.view == NEEDS && !ht_needs_dead(&needs, s.boot_began, ms())) {
+        ht_needs_saw(&needs);   // C7: a person pressed it on the page
+        dispatch((action_t){.kind = A_NEED_ASIDE});
+    }
+    display_unlock();
+}
 
-#ifdef DEVICE_OCTOPUS_BENCH
-// Local fixtures only. No setting is saved and no action is sent to the desktop.
-void habitat_bench_prepare(bool animate)
-{
-    (void)animate; // The benchmark switches only the shared body clock.
-    display_lock();
-    habitat_touch_cancel();
-    s.quiet = s.nap = s.focus_face = s.straight_title = false;
-    s.pet_pose = 0;
-    s.notice_count = 0;
-    s.tab_count = 0;
-    s.connected = true;
-    s.loading = false;
-    s.voice_open = false;
-    memset(&s.q, 0, sizeof s.q);
-    memset(&character.motion, 0, sizeof character.motion);
-    view(HOME);
-    display_bump_activity();
-    display_wake();
-    display_unlock();
-}
-void habitat_bench_reader(void)
-{
-    display_lock();
-    dispatch((action_t){.kind = A_READER});
-    display_unlock();
-}
-void habitat_bench_question(const cJSON *questions)
-{
-    display_lock();
-    s.q.loading = s.q.pending = false;
-    s.q.error[0] = 0;
-    COPY(s.q.name, "Benchmark question");
-    question_load(questions);
-    view(QUESTION);
-    display_unlock();
-}
-bool habitat_bench_pressed(void)
-{
-    return s.touch_down && character.motion.reaction.pose.pressed;
-}
-#endif

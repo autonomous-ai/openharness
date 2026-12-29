@@ -34,6 +34,25 @@ describe('TurnCollector', () => {
     expect(open).toMatchObject({ turn: 6, ask: 'now the pane title' })
   })
 
+  it('counts the same words from two lines as two turns, each with its own time', () => {
+    const turns = new TurnCollector(0)
+    turns.feed([{ type: 'user_message', payload: { content: 'go on' } }], 0, 1_000)
+    turns.feed([{ type: 'user_message', payload: { content: 'go on' } }], 40, 2_000)
+    const { closed, open } = turns.finish()
+    expect(closed).toEqual([{ turn: 0, offset: 0, at: 1_000, ask: 'go on', answer: '', tools: '' }])
+    expect(open).toEqual({ turn: 1, offset: 40, at: 2_000, ask: 'go on', answer: '', tools: '' })
+  })
+
+  it('counts the same words twice in a history read whole as one turn, over two slices too', () => {
+    // Every event of such a history comes at offset 0, so nothing tells a prompt announced twice from two alike.
+    const turns = new TurnCollector(0)
+    turns.feed([ask('go on')], 0, null)
+    turns.feed([{ type: 'user_message', payload: { content: 'go on' } }, { type: 'user_message', payload: { content: 'go on' } }], 0, null)
+    const { closed, open } = turns.finish()
+    expect(closed).toEqual([])
+    expect(open).toMatchObject({ turn: 0, ask: 'go on' })
+  })
+
   it('keeps text that arrives before any prompt as a turn of its own, and drops empty ones', () => {
     const turns = new TurnCollector(0)
     turns.feed([say('…and the tests pass.')], 0, null)
@@ -179,8 +198,13 @@ describe('searchableText', () => {
     expect(time('?key'.repeat(100) + NOTE + '?key'.repeat(100))).toBeLessThan(200)
     // The secret patterns are cubic on a run with no whitespace in it: the note must leave the two
     // runs apart, so the cost is that of two runs, not (about four times) one run of their length.
+    // Checked by the runs themselves, not by timing them: a timed ratio of the two read 2.8 times on
+    // correct code when a CI runner was loaded, and failed unrelated PRs (#858, #845, #871). Glued, the
+    // longest stretch without whitespace is both runs; apart, it is one.
     const run = '?key'.repeat(300)
-    expect(time(run + NOTE + run)).toBeLessThan(2 * time(`${run} ${run}`) + 20)
+    const longestRun = (text: string): number => Math.max(...text.split(/\s+/).map((part) => part.length))
+    expect(longestRun(searchableText(run + NOTE + run, 100_000))).toBe(run.length)
+    expect(longestRun(searchableText(run + run, 100_000))).toBe(2 * run.length)
   })
 
   it('keeps line breaks and indentation, so a preview shows text as it was written', () => {

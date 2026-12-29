@@ -121,15 +121,6 @@
     "licenseFile": "licenses/original.txt"
   },
   {
-    "id": "autonomous/jev-browser",
-    "file": "jev-browser.svg",
-    "color": "#8bd3cc",
-    "kind": "original",
-    "license": "MIT",
-    "credit": "© 2026 OpenHarness contributors",
-    "licenseFile": "licenses/original.txt"
-  },
-  {
     "id": "autonomous/godogen",
     "file": "godogen.svg",
     "color": "#b5d9ae",
@@ -220,5 +211,23 @@
     "credit": "© 2026 OpenHarness contributors",
     "licenseFile": "licenses/original.txt",
     "catalog": "linked"
+  },
+  {
+    "id": "autonomous/memories",
+    "file": "memories.svg",
+    "color": "#f0b9a6",
+    "kind": "original",
+    "license": "MIT",
+    "credit": "© 2026 OpenHarness contributors",
+    "licenseFile": "licenses/original.txt"
+  },
+  {
+    "id": "autonomous/files",
+    "file": "files.svg",
+    "color": "#c98a2b",
+    "kind": "original",
+    "license": "MIT",
+    "credit": "© 2026 OpenHarness contributors",
+    "licenseFile": "licenses/original.txt"
   }
 ]

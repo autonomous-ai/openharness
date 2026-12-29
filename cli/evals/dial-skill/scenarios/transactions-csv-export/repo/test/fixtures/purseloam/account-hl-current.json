@@ -1,0 +1,12 @@
+{
+  "id": "pacc_9TfQ2mLx4Rb7Wd",
+  "object": "account",
+  "institution": "Coastal Mutual",
+  "name": "Business current account",
+  "currency": "gbp",
+  "balance": {
+    "booked": 1842316,
+    "available": 1839191
+  },
+  "consent_expires_at": "2027-02-18T00:00:00Z"
+}

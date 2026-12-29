@@ -41,7 +41,7 @@ class KeyboardLesson {
     'swarm.new' => '[work]  [new tab]\nFind a harness, or create one',
     'agent.open' => '# Projects\nChoose a project to see its harnesses.',
     'agent.add' => '[harness 1] │ [harness 2]\nBoth harnesses share this tab.',
-    'agent.new' => 'Codex · This Mac · payments\nHarness anything (optional)\nNew harness is selected. Return starts with these settings; Tab reaches each control. Model, approvals, and Codex profile are below the message.',
+    'agent.new' => 'Codex · This Mac · payments\nHarness anything (optional)\nNew harness is selected. Return starts with these settings; Tab reaches each control. Model, approvals, and account are below the message.',
     'pane.zoom' => '[harness 2 — full workspace]\nPress the same key to restore the other panes.',
     'pane.close' => '[harness 1]\nClosing the last view saves idle work to disk. Working sessions ask when to stop.',
     'swarm.close' => '[previous tab]\nIdle sessions are saved and closed. Working sessions ask when to stop.',
@@ -102,7 +102,7 @@ class KeyboardLesson {
 }
 
 /// The catalog and live bindings are the source of truth, including aliases,
-/// user sequences, unbindings, and terminal-only overrides. JEV stays optional.
+/// user sequences, unbindings, and terminal-only overrides.
 List<KeyboardLesson> keyboardLessons(AppKeymap keymap) {
   const essentials = [
     'swarm.new',
@@ -114,7 +114,6 @@ List<KeyboardLesson> keyboardLessons(AppKeymap keymap) {
     'keyboard.help',
   ];
   const excluded = {
-    'navigation.command_bar',
     'keyboard.practice',
     'keyboard.quick_start',
     'keyboard.pause_guide',
@@ -514,9 +513,9 @@ class _KeyboardPracticeState extends State<KeyboardPractice> {
   InputDecoration _fieldDecoration(String hint, {bool search = false}) =>
       InputDecoration(
         hintText: hint,
-        hintStyle: DesktopChrome.control(color: DesktopChrome.muted),
+        hintStyle: DesktopChrome.control(color: DesktopChrome.hint),
         prefixIcon: search
-            ? Icon(AppIcons.search, size: 18, color: DesktopChrome.muted)
+            ? Icon(AppIcons.search, size: 18, color: DesktopChrome.hint)
             : null,
         filled: true,
         fillColor: DesktopChrome.field,
@@ -536,7 +535,7 @@ class _KeyboardPracticeState extends State<KeyboardPractice> {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(DesktopChrome.controlRadius),
-          borderSide: BorderSide(color: DesktopChrome.accent, width: 1.5),
+          borderSide: BorderSide(color: DesktopChrome.rim),
         ),
       );
 
@@ -926,6 +925,7 @@ class _KeyboardPracticeState extends State<KeyboardPractice> {
           key: const ValueKey('keyboard-practice'),
           backgroundColor: Colors.transparent,
           elevation: 0,
+          shape: DesktopChrome.bareDialogShape,
           insetPadding: const EdgeInsets.all(16),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 780, maxHeight: 620),

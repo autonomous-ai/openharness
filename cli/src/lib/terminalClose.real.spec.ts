@@ -1,10 +1,14 @@
+import { removeRegistryAgent } from '../testing/registryFixtures.js'
+import { screenFor } from '../engines/screens.js'
+import { inlineNativeControls } from '../testing/inlineNativeControls.js'
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import { createTerminalControl } from '../core/terminals/control.js'
 import { isolatedTmux } from '../testing/isolatedTmux.js'
-import { CloseAgentService, inspectCloseActivity } from './closeAgentService.js'
+import { CloseAgentService, inspectCloseActivity as inspectCloseReading } from './closeAgentService.js'
+import { paneServers } from './paneServers.js'
 import { registry } from './registry.js'
 import { AgentRestartCoordinator } from './restartAgent.js'
 import { SessionCheckpointStore } from './sessionCheckpoint.js'
@@ -14,7 +18,7 @@ import { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
 import { TmuxBackend } from './tmuxBackend.js'
 
 it.runIf(process.env.RUN_REAL_TMUX_DISCOVERY === '1')('saves and closes an inactive shell without closing its neighboring pane', async () => {
-  const server = await isolatedTmux({ PATH: process.env.PATH, TERM: 'xterm-256color' })
+  const server = await isolatedTmux({ TERM: 'xterm-256color' })
   vi.stubEnv('TMUX', undefined)
   vi.stubEnv('TMUX_PANE', undefined)
   vi.stubEnv('TMUX_TMPDIR', server.root)
@@ -29,14 +33,16 @@ it.runIf(process.env.RUN_REAL_TMUX_DISCOVERY === '1')('saves and closes an inact
     const backend = new TmuxBackend()
     const terminals = new TerminalBackendCoordinator([backend], ['tmux'])
     const control = createTerminalControl({ resolve: id => registry.resolve(id), terminals })
-    const row = registry.openPendingAgent({ engine: 'terminal', cwd: env.ADAPTER_DATA_DIR,
-      runtimes: [{ backend: 'tmux', paneId: pane }] })!
+    const row = (await registry.openPendingAgent({ engine: 'terminal', cwd: env.ADAPTER_DATA_DIR,
+      runtimes: [{ backend: 'tmux', paneId: pane }] }))!
     agentId = row.agentId
+    const where = await server.run('display-message', '-p', '#{pid}:#{start_time}')
+    paneServers.made(row.agentId, row.runtimes[0]!, where)
     // Registry reloads can leave a perfectly live shell inactive: no engine is
     // running to rediscover. Its retained pane is still visible in the app.
     registry.setActive(row.agentId, false)
     await vi.waitFor(async () => {
-      const capture = await backend.capture(row.runtimes[0])
+      const capture = await backend.capture({ backend: 'tmux', paneId: pane }, undefined, where)
       expect(capture).toMatchObject({ state: 'succeeded', value: expect.stringContaining('keep this unsent draft') })
     })
     expect(await control.captureTerminal(row.agentId)).toBeNull()
@@ -54,17 +60,18 @@ it.runIf(process.env.RUN_REAL_TMUX_DISCOVERY === '1')('saves and closes an inact
     }
     const actualKill = backend.kill.bind(backend)
     const kill = vi.spyOn(backend, 'kill')
-    kill.mockImplementation(async runtime => {
+    kill.mockImplementation(async (runtime, allowed, on) => {
       await savedScreen() // The backup must exist before the pane is killed.
-      return actualKill(runtime)
+      return actualKill(runtime, allowed, on)
     })
     const stop = createStopAgentService({ registry, stoppedAgents,
-      restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), tmuxBackend: backend,
-      agentReconciler: { suppress() {}, holdRoute() {}, releaseRoute() {}, trigger: async () => {} },
-      forgetSession: id => registry.removeAgent(id), markDeleted() {}, clearDeleted() {},
+      restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => backend,
+      serverOf: async () => where,
+      agentReconciler: { suppress() {}, holdRoute() {}, releaseRoute() {}, nudge: () => {} },
+      forgetSession: async id => { await registry.confirmEngineExit(id, 'remove') }, markDeleted() {}, clearDeleted() {}, stopNative: inlineNativeControls().stop,
     })
     close = new CloseAgentService({ registry, stop, changed() {},
-      activity: async session => inspectCloseActivity(session, await control.captureTerminal(session.agentId), undefined, false),
+      activity: async session => ({ activity: inspectCloseActivity(session, await control.captureTerminal(session.agentId), undefined, false), dialog: null }),
       checkpoint: async (session, phase) => {
         const captured = phase === 'before' ? await terminals.captureRetained(session, { historyLines: 2000 }) : null
         await checkpoints.save(session, { screen: captured?.state === 'succeeded' ? captured.value : null })
@@ -74,15 +81,19 @@ it.runIf(process.env.RUN_REAL_TMUX_DISCOVERY === '1')('saves and closes an inact
     expect(await close.request({ ...request, mode: 'idle' })).toMatchObject({ error: 'SESSION_NOT_IDLE' })
     expect(kill).not.toHaveBeenCalled()
     expect(await close.request({ ...request, mode: 'now' })).toEqual({ closed: true })
-    expect(kill).toHaveBeenCalledExactlyOnceWith({ backend: 'tmux', paneId: pane })
+    expect(kill).toHaveBeenCalledExactlyOnceWith({ backend: 'tmux', paneId: pane }, expect.any(Function), expect.stringMatching(/^\d+:\d+$/))
     expect(registry.byAgent(row.agentId)).toBeUndefined()
     await savedScreen()
     expect(await server.run('list-panes', '-t', 'terminal-close', '-F', '#{pane_id}')).toBe(neighbor)
   } finally {
     close?.dispose()
-    if (agentId) registry.removeAgent(agentId)
+    if (agentId) (await removeRegistryAgent(registry, agentId))
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
     await server.close()
   }
 }, 15_000)
+
+function inspectCloseActivity(session: Parameters<typeof inspectCloseReading>[0], capture: string | null, turnOpen: boolean | undefined, needsInput: boolean) {
+  return inspectCloseReading(session, capture === null ? null : screenFor(session.engine).inspect(capture), turnOpen, needsInput)
+}

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +20,7 @@ import 'package:harness/terminal/terminal_font_store.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/terminal_composer.dart';
 import 'package:harness/widgets/terminal_panel.dart';
+import 'package:xterm/xterm.dart' show TerminalView;
 
 /// The app only ever lists machines whose authMode is `remote`, so that field cannot tell this
 /// computer apart from one across the network. `localOnly` — set when the machine's computerId is
@@ -41,25 +44,47 @@ AppNotifier _notifier({required bool local}) {
 }
 
 /// A session already past `terminal_ready`, so it accepts input.
+///
+/// [uploads]: each upload's announcement, which the computer refuses, as only the announcement matters there.
 Future<TerminalSession> _liveSession(
   List<String> outbound, {
   bool live = true,
+  List<Map<String, dynamic>>? messages,
+  List<Map<String, dynamic>>? uploads,
+  List<TerminalBinaryFrame>? frames,
 }) async {
   const streamId = '00112233-4455-6677-8899-aabbccddeeff';
   Object? openRequestId;
-  final session = TerminalSession(
+  late final TerminalSession session;
+  session = TerminalSession(
     machineId: 'm1',
     agentId: 'a1',
     agentName: 'a1',
     engineId: 'claude',
+    client: const TerminalClientDescriptor(kind: 'desktop', name: 'Fixture'),
     send: (type, payload) async {
       // The session ignores a `terminal_ready` whose requestId is not the one it sent, so the
       // handshake has to answer the real request rather than a placeholder.
       if (type == 'terminal_open') openRequestId = payload['requestId'];
-      if (type == 'message') outbound.add(payload['content'] as String);
+      if (type == 'message') {
+        outbound.add(payload['content'] as String);
+        messages?.add(Map.of(payload));
+      }
+      if (type == 'terminal_chunked_upload_begin' && uploads != null) {
+        uploads.add(Map.of(payload));
+        scheduleMicrotask(
+          () => session.handleFrame('terminal_chunked_upload_begin_result', {
+            'streamId': payload['streamId'],
+            'accepted': false,
+          }),
+        );
+      }
       return true;
     },
-    sendBinary: (_) async => true,
+    sendBinary: (frame) async {
+      frames?.add(frame);
+      return true;
+    },
   );
   await session.open(initialCols: 80, initialRows: 24);
   await session.handleFrame('terminal_ready', {
@@ -95,6 +120,7 @@ Widget _host(
   TerminalSession session, {
   bool visible = true,
   VoidCallback? onToggle,
+  String? firstTask,
 }) => MaterialApp(
   home: Scaffold(
     body: SizedBox(
@@ -105,6 +131,7 @@ Widget _host(
         session: session,
         focused: true,
         composerVisible: visible,
+        firstTask: firstTask,
         onToggleComposer: onToggle ?? () {},
       ),
     ),
@@ -131,6 +158,237 @@ double _contrast(Color a, Color b) {
 }
 
 void main() {
+  testWidgets(
+    'a local first harness has an editable suggestion and sends nothing on opening',
+    (tester) async {
+      final sent = <String>[];
+      final app = _notifier(local: true);
+      final session = await _liveSession(sent);
+      await tester.pumpWidget(
+        _host(app, session, firstTask: 'Make a date page.'),
+      );
+      await tester.pump();
+      expect(find.byType(TerminalComposer), findsOneWidget);
+      expect(find.text('Make a date page.'), findsOneWidget);
+      expect(sent, isEmpty);
+      await tester.enterText(find.byType(TextField), 'My own first task');
+      expect(sent, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      session.dispose();
+      app.dispose();
+    },
+  );
+  group('composer clipboard paste', () {
+    String? clipboard;
+    Future<Object?> Function()? checkClipboard;
+    var nonTextPastes = 0;
+    late TerminalSession session;
+    late FocusNode focusNode;
+
+    setUp(() async {
+      session = await _liveSession([]);
+      focusNode = FocusNode();
+      clipboard = 'pasted text';
+      checkClipboard = null;
+      nonTextPastes = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            switch (call.method) {
+              case 'Clipboard.hasStrings':
+                return checkClipboard == null
+                    ? {'value': clipboard?.isNotEmpty ?? false}
+                    : checkClipboard!();
+              case 'Clipboard.getData':
+                return clipboard == null ? null : {'text': clipboard};
+            }
+            return null;
+          });
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+      focusNode.dispose();
+      session.dispose();
+    });
+
+    Future<void> mountComposer(
+      WidgetTester tester, {
+      bool inputEnabled = true,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TerminalComposer(
+              session: session,
+              focusNode: focusNode,
+              inputEnabled: inputEnabled,
+              onPasteNonText: () async => nonTextPastes++,
+            ),
+          ),
+        ),
+      );
+      await tester.enterText(find.byType(TextField), 'draft');
+      await tester.pump();
+    }
+
+    Future<void> paste(WidgetTester tester, {bool command = false}) async {
+      final modifier = command
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.sendKeyDownEvent(modifier);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(modifier);
+      await tester.pump();
+    }
+
+    String draft(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    testWidgets('held Ctrl+V pastes text only once', (tester) async {
+      await mountComposer(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+      await tester.pump();
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.keyV);
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(draft(tester), 'draftpasted text');
+      expect(nonTextPastes, 0);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('Ctrl+V with text pastes into the field', (tester) async {
+      await mountComposer(tester);
+      final controller = tester
+          .widget<TextField>(find.byType(TextField))
+          .controller!;
+      controller.selection = const TextSelection(
+        baseOffset: 0,
+        extentOffset: 5,
+      );
+      await paste(tester);
+      expect(draft(tester), 'pasted text');
+      expect(nonTextPastes, 0);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('Ctrl+V with no text hands the paste to the pane', (
+      tester,
+    ) async {
+      clipboard = null;
+      await mountComposer(tester);
+      await paste(tester);
+      expect(nonTextPastes, 1);
+      expect(draft(tester), 'draft');
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets(
+      'macOS Command+V keeps text paste and never hands images to the pane',
+      (tester) async {
+        await mountComposer(tester);
+        await paste(tester, command: true);
+        expect(draft(tester), 'draftpasted text');
+        clipboard = null;
+        await paste(tester, command: true);
+        expect(draft(tester), 'draftpasted text');
+        expect(nonTextPastes, 0);
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets(
+      'a failed clipboard check stays local and allows another paste',
+      (tester) async {
+        clipboard = null;
+        await mountComposer(tester);
+        checkClipboard = () async =>
+            throw PlatformException(code: 'fixture-check-failed');
+        await paste(tester);
+        expect(tester.takeException(), isNull);
+        expect(
+          find.text('Could not read the clipboard. Try Paste again.'),
+          findsOneWidget,
+        );
+        expect(draft(tester), 'draft');
+        expect(nonTextPastes, 0);
+        checkClipboard = null;
+        await paste(tester);
+        expect(nonTextPastes, 1);
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+
+    for (final hasText in [false, true]) {
+      for (final change in [
+        'focus moved',
+        'input disabled',
+        'control taken',
+        'agent replaced',
+        'stream replaced',
+        'composer disposed',
+      ]) {
+        testWidgets(
+          'pending ${hasText ? 'text' : 'non-text'} clipboard check is cancelled after $change',
+          (tester) async {
+            final check = Completer<Object?>();
+            checkClipboard = () => check.future;
+            clipboard = hasText ? 'pasted text' : null;
+            await mountComposer(tester);
+            await paste(tester);
+            TerminalSession? original;
+            if (change == 'focus moved') {
+              focusNode.unfocus();
+            } else if (change == 'input disabled') {
+              await tester.pumpWidget(
+                MaterialApp(
+                  home: Scaffold(
+                    body: TerminalComposer(
+                      session: session,
+                      focusNode: focusNode,
+                      inputEnabled: false,
+                      onPasteNonText: () async => nonTextPastes++,
+                    ),
+                  ),
+                ),
+              );
+            } else if (change == 'control taken') {
+              await session.handleFrame('terminal_closed', {
+                'streamId': session.streamId,
+                'code': 'TERMINAL_TAKEN_OVER',
+              });
+            } else if (change == 'agent replaced') {
+              original = session;
+              session = await _liveSession([]);
+              await mountComposer(tester);
+            } else if (change == 'stream replaced') {
+              session.streamId = 'replacement-stream';
+            } else {
+              await tester.pumpWidget(const SizedBox());
+            }
+            await tester.pump();
+            check.complete({'value': hasText});
+            await tester.pump();
+            expect(nonTextPastes, 0);
+            if (change != 'composer disposed') expect(draft(tester), 'draft');
+            expect(tester.takeException(), isNull);
+            await tester.pumpWidget(const SizedBox());
+            if (original != null) {
+              session.dispose();
+              session = original;
+            }
+          },
+          variant: TargetPlatformVariant.only(TargetPlatform.windows),
+        );
+      }
+    }
+  });
+
   testWidgets('a remote pane gets the composer', (tester) async {
     final app = _notifier(local: false);
     final session = await _liveSession([]);
@@ -299,8 +557,9 @@ void main() {
 
   testWidgets('Enter sends the message and clears the box', (tester) async {
     final outbound = <String>[];
+    final messages = <Map<String, dynamic>>[];
     final app = _notifier(local: false);
-    final session = await _liveSession(outbound);
+    final session = await _liveSession(outbound, messages: messages);
     await tester.pumpWidget(_host(app, session));
     await tester.pump();
 
@@ -313,6 +572,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 12));
 
     expect(outbound, ['deploy it']);
+    expect(messages.single['usageIntent'], 'interactive');
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller?.text,
       '',
@@ -624,6 +884,170 @@ void main() {
       app.dispose();
     },
   );
+
+  // A picture pasted in the message line is put in the agent's box by the app, for the message to go in with it; one
+  // pasted in the terminal is the person's own, like their keys (#6217). Windows: only there does the message line hand
+  // a paste with no text to the pane, and the tile's paste is Ctrl+V.
+  // On a computer that reads no marks it goes as today, with no `put`.
+  for (final marks in [true, false]) {
+    testWidgets(
+      marks
+          ? "a picture pasted in the message line is the app's put; Cmd-V in the tile stays the person's"
+          : 'a picture pasted in the message line of a computer that reads no marks goes as today',
+      (tester) async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const clipboardImage = MethodChannel('harness/clipboard_image');
+        // A screenshot: pixels on the clipboard, and no text beside them.
+        messenger.setMockMethodCallHandler(
+          clipboardImage,
+          (call) async => switch (call.method) {
+            'readImagePng' => Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]),
+            _ => null,
+          },
+        );
+        messenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async => switch (call.method) {
+            'Clipboard.hasStrings' => {'value': false},
+            _ => null,
+          },
+        );
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(clipboardImage, null);
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+        final app = _notifier(local: false);
+        app.machineStates['m1']!
+          ..terminalImagePasteAvailable = true
+          ..marksPutsAvailable = marks;
+        final uploads = <Map<String, dynamic>>[];
+        final session = await _liveSession([], uploads: uploads);
+        app.adoptSessionForTest(session);
+        await tester.pumpWidget(_host(app, session));
+        await tester.pump();
+        Future<void> paste() async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+          }
+        }
+
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).focusNode?.hasFocus,
+          isTrue,
+        );
+        await paste();
+        expect(uploads.map((begin) => begin['put']), [marks ? 'app' : null]);
+
+        await tester.tap(find.byType(TerminalView));
+        await tester.pump();
+        await paste();
+        expect(uploads.map((begin) => begin['put']), [
+          marks ? 'app' : null,
+          null,
+        ]);
+        expect(
+          uploads.where((begin) => begin.containsKey('put')),
+          hasLength(marks ? 1 : 0),
+        );
+        expect(uploads.map((begin) => begin['uploadKind']), ['image', 'image']);
+        // The tile's tap waits this long for a second one.
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pumpWidget(const SizedBox());
+        // The app has the session now, and ends it with itself.
+        app.dispose();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+  }
+
+  // What the message line hands the pane with no picture is the app's put too: its Ctrl+V for a file copied in Explorer,
+  // and text that reached the clipboard after the box looked (#6217). The tile's own Ctrl+V stays the person's key.
+  // On a computer that reads no marks they go as today: typing's Ctrl+V and a paste.
+  for (final marks in [true, false]) {
+    testWidgets(
+      marks
+          ? "the message line's Ctrl+V and late text are the app's put; the tile's Ctrl+V stays the person's"
+          : "the message line's Ctrl+V and late text on a computer that reads no marks go as today",
+      (tester) async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const clipboardImage = MethodChannel('harness/clipboard_image');
+        String? text;
+        // No picture, and no text when the box looks: [text] is what a read finds after.
+        messenger.setMockMethodCallHandler(
+          clipboardImage,
+          (call) async => null,
+        );
+        messenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async => switch (call.method) {
+            'Clipboard.hasStrings' => {'value': false},
+            'Clipboard.getData' => text == null ? null : {'text': text},
+            _ => null,
+          },
+        );
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(clipboardImage, null);
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+        final app = _notifier(local: false);
+        app.machineStates['m1']!
+          ..terminalImagePasteAvailable = true
+          ..terminalPasteRawAvailable = true
+          ..marksPutsAvailable = marks;
+        final frames = <TerminalBinaryFrame>[];
+        final session = await _liveSession([], frames: frames);
+        app.adoptSessionForTest(session);
+        await tester.pumpWidget(_host(app, session));
+        await tester.pump();
+        Future<void> paste() async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+          }
+        }
+
+        List<(TerminalBinaryKind, String)> sent() => [
+          for (final frame in frames)
+            if (frame.kind != TerminalBinaryKind.sync)
+              (frame.kind, utf8.decode(frame.bytes)),
+        ];
+
+        await paste();
+        final key = marks
+            ? TerminalBinaryKind.appInput
+            : TerminalBinaryKind.input;
+        expect(sent(), [(key, '\x16')]);
+
+        text = 'late words';
+        await paste();
+        expect(sent().last, (
+          marks ? TerminalBinaryKind.appPaste : TerminalBinaryKind.paste,
+          'late words',
+        ));
+
+        text = null;
+        await tester.tap(find.byType(TerminalView));
+        await tester.pump();
+        await paste();
+        expect(sent().last, (TerminalBinaryKind.input, '\x16'));
+        expect(
+          sent().where((put) => put.$1 == TerminalBinaryKind.appInput),
+          hasLength(marks ? 1 : 0),
+        );
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+  }
 
   testWidgets('a local pane still lands in the terminal', (tester) async {
     final app = _notifier(local: true);

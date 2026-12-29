@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/terminal_look.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart'
     show TerminalSessionStatus;
 
@@ -181,21 +182,56 @@ class _AgentSwipeHostState extends State<AgentSwipeHost> {
     (pager) => pager != this && pager._attached.contains(agent),
   );
 
-  /// Voice input for every page of this pager: a take in progress, and what has been heard so far,
-  /// survive a swipe the way a keyboard that is up does. Disposed with the pager, which is what
-  /// turns the microphone off on the way out.
+  /// Voice input for the page shown: its agent's, which `AgentVoices` keeps past this pager while something said there
+  /// is in hand. A pager that swipes has one for all its pages, disposed with it: a take in progress, and what has been
+  /// heard so far, survive a swipe the way a keyboard that is up does.
   ///
   /// Transcribes through `notifier.api` read at CALL time, not captured here: the notifier replaces
   /// its client when the session changes, and a captured one would sign with a token that is gone.
   ///
   /// A [VoiceInputScope] above the pager makes it instead — sample mode's, which records nothing
   /// and hears scripted words. Read on first use, in [build], where the scope can be looked up.
-  late final VoiceInputController _voice =
-      VoiceInputScope.maybeOf(context)?.create() ??
-      VoiceInputController(
-        transcriber: (wav, lang) =>
-            widget.notifier.api.transcribeVoice(wav, lang: lang),
-      );
+  late final VoiceInputController _voice = _controller == null
+      ? widget.notifier.agentVoices.open(_current, _newVoice)
+      : _newVoice();
+
+  VoiceInputController _newVoice() {
+    final notifier = widget.notifier;
+    return VoiceInputScope.maybeOf(context)?.create() ??
+        VoiceInputController(
+          transcriber: (wav, lang, {required fallback, required cancel}) =>
+              notifier.api.transcribeVoice(
+                wav,
+                lang: lang,
+                fallback: fallback,
+                cancel: cancel,
+              ),
+          stream: notifier.voiceStream,
+        );
+  }
+
+  /// The words that come once this page went go to its agent ([AppNotifier.sendOffScreen]), but not into a prompt where
+  /// the first session's task still stands: they would join it, and are held.
+  void _leaveVoice() {
+    final notifier = widget.notifier;
+    final voice = _voice;
+    final agent = _current;
+    final task = notifier
+        .paneOfAgent(agent.machineId, agent.agentId)
+        ?.session
+        ?.typedTask;
+    notifier.agentVoices.leave(
+      agent,
+      (text) async =>
+          task == null &&
+          await notifier.sendOffScreen(
+            agent.machineId,
+            agent.agentId,
+            text,
+            engine: voice.meantFor[agent] ?? '',
+          ),
+    );
+  }
 
   /// Tell the search this agent was reached.
   ///
@@ -255,6 +291,17 @@ class _AgentSwipeHostState extends State<AgentSwipeHost> {
     _armPrefetch();
   }
 
+  /// The page of a pager with no neighbours — made once, and handed back unchanged by every [build]
+  /// after.
+  ///
+  /// ⚠️ **The same widget, so a rebuild of this pager stops here.** [AgentHome] holds this pager at
+  /// the root and rebuilds it on every tick of the notifier — an agent synced on any machine, a
+  /// turn starting — and a new [TerminalPage] each time rebuilt the whole page with it: header,
+  /// dock and terminal, under somebody typing. The page listens to the notifier for itself and
+  /// rebuilds only for what it draws ([TerminalPage]'s `_onNotifier`), so nothing is lost by it.
+  /// Made again only if what it was made from changes.
+  TerminalPage? _single;
+
   /// Takes in a new neighbour list without leaving the page on screen.
   ///
   /// ⚠️ **In place, and that is the whole point.** The list is retaken whenever the tab's agents
@@ -272,6 +319,11 @@ class _AgentSwipeHostState extends State<AgentSwipeHost> {
   @override
   void didUpdateWidget(AgentSwipeHost oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.notifier, widget.notifier) ||
+        oldWidget.machineId != widget.machineId ||
+        oldWidget.agentId != widget.agentId) {
+      _single = null;
+    }
     final next = widget.neighbours;
     final held = _neighbours;
     if (next == null || held == null || identical(next, held)) return;
@@ -294,7 +346,7 @@ class _AgentSwipeHostState extends State<AgentSwipeHost> {
       if (!wait.isCompleted) wait.complete();
     }
     _pruner?.dispose();
-    _voice.dispose();
+    _controller == null ? _leaveVoice() : _voice.dispose();
     _controller?.dispose();
     // Out of the live set FIRST: [_detachAll] skips panes a live pager holds, and this one no
     // longer counts.
@@ -344,12 +396,17 @@ class _AgentSwipeHostState extends State<AgentSwipeHost> {
   /// Every pager currently mounted — what [_detachAll] asks before closing a pane it attached.
   static final Set<_AgentSwipeHostState> _livePagers = {};
 
+  /// The terminal's page keeps the terminal's palette whatever the app wears — dark, while
+  /// Settings' Theme is chosen — around every page of the pager, which is every way a terminal is
+  /// shown ([TerminalLook]).
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => TerminalLook(child: _pages(context));
+
+  Widget _pages(BuildContext context) {
     final neighbours = _neighbours;
     final controller = _controller;
     if (neighbours == null || controller == null || neighbours.isEmpty) {
-      return TerminalPage(
+      return _single ??= TerminalPage(
         notifier: widget.notifier,
         machineId: widget.machineId,
         agentId: widget.agentId,
@@ -609,9 +666,14 @@ class _AgentSwipeHostState extends State<AgentSwipeHost> {
     }
   }
 
-  /// How many agents the phone has streams for right now — every pane on the phone is a pager's.
-  int _openPanes() =>
-      widget.notifier.panes.where((pane) => pane.agentId != null).length;
+  /// How many agents the phone has streams for that are staying — every pane on the phone is a
+  /// pager's. Not the ones this pager's pending prune is about to close: see [stayingAgentPanes].
+  int _openPanes() => stayingAgentPanes(
+    widget.notifier.panes,
+    keeping: _keepSet(),
+    attached: _attached,
+    heldElsewhere: _heldByAnotherPager,
+  );
 }
 
 /// Whether a pager currently mounted is holding [agent] open — on screen, a swipe away, or just

@@ -23,6 +23,7 @@
  *   again.
  */
 import type { Asker, CoreApi, CorePorts, ServiceRequest, ServiceRequests } from './api.js'
+import { errorKind } from '../lib/log.js'
 
 /** The fallback of a member whose failure belongs to its caller: it throws (or rejects). */
 export const FAIL = Symbol('fail')
@@ -32,6 +33,14 @@ const LATER = Symbol('later')
 export interface Later<T> { readonly [LATER]: T }
 export function later<T>(value: T): Later<T> {
   return { [LATER]: value }
+}
+
+/** A fallback read: whether its member returns a promise (`later`), and what it answers. A service that
+ *  guards parts of its own the way this host guards services reads its fallbacks with this
+ *  (services/devicesGuard.ts). */
+export function readFallback(fallback: unknown): { deferred: boolean; value: unknown } {
+  const deferred = typeof fallback === 'object' && fallback !== null && LATER in fallback
+  return { deferred, value: deferred ? (fallback as Later<unknown>)[LATER] : fallback }
 }
 
 /** For every member of a port, what the core gets when that member fails or its service is off. */
@@ -66,8 +75,6 @@ type PortName = keyof CorePorts
 type Port<K extends PortName> = NonNullable<CorePorts[K]>
 type Member = (...args: unknown[]) => unknown
 
-const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-
 /** `HARNESSD_TEST_FAULTS`: a comma-separated list of `service` and `service.member` names. */
 export function testFaults(value: string | undefined): ReadonlySet<string> {
   return new Set((value ?? '').split(',').map((entry) => entry.trim()).filter(Boolean))
@@ -85,6 +92,8 @@ export function createServiceHost(ports: CorePorts, options: ServiceHostOptions 
   const stoppers = new Map<string, () => void>()
   /** The service that answers each request type, and its handler once it has started. */
   const owners = new Map<string, { service: string; answer: ServiceRequest | null }>()
+  /** The requests still being answered, each with the connection that asked: what its closing aborts. */
+  const answering = new Map<AbortController, string | undefined>()
 
   const inject = (target: string): void => {
     if (faults.has(target)) throw new Error(`injected fault: ${target}`)
@@ -96,12 +105,12 @@ export function createServiceHost(ports: CorePorts, options: ServiceHostOptions 
     if (Object.hasOwn(ports, name)) ports[name as PortName] = null
     log(`[services] ${name} switched off after ${failed} failures in ${Math.round(windowMs / 1000)}s · it stays off until the daemon restarts`)
     for (const handler of [stoppers.get(name), ...offHandlers.get(name) ?? []]) {
-      try { handler?.() } catch (error) { log(`[services] switching ${name} off: ${describe(error)}`) }
+      try { handler?.() } catch (error) { log(`[services] switching ${name} off: ${errorKind(error)}`) }
     }
   }
 
   const failed = (name: string, member: string, error: unknown): void => {
-    log(`[services] ${name}.${member} failed · ${describe(error)}`)
+    log(`[services] ${name}.${member} failed · ${errorKind(error)}`)
     const at = now()
     const recent = (failures.get(name) ?? []).filter((t) => at - t < windowMs)
     recent.push(at)
@@ -112,8 +121,7 @@ export function createServiceHost(ports: CorePorts, options: ServiceHostOptions 
   const guard = <K extends PortName>(name: K, port: Port<K>, fallbacks: PortFallbacks<Port<K>>): Port<K> => {
     const guarded: Record<string, Member> = {}
     for (const [member, fallback] of Object.entries(fallbacks) as Array<[string, unknown]>) {
-      const deferred = typeof fallback === 'object' && fallback !== null && LATER in fallback
-      const value = deferred ? (fallback as Later<unknown>)[LATER] : fallback
+      const { deferred, value } = readFallback(fallback)
       const answer = (cause?: unknown): unknown => {
         if (value === FAIL) {
           const error = new ServiceUnavailableError(name, cause)
@@ -165,7 +173,7 @@ export function createServiceHost(ports: CorePorts, options: ServiceHostOptions 
   const didNotStart = (name: string, error: unknown): void => {
     off.add(name)
     if (Object.hasOwn(ports, name)) ports[name as PortName] = null
-    log(`[services] ${name} did not start · ${describe(error)} · the core runs without it`)
+    log(`[services] ${name} did not start · ${errorKind(error)} · the core runs without it`)
   }
 
   return {
@@ -238,19 +246,28 @@ export function createServiceHost(ports: CorePorts, options: ServiceHostOptions 
         failed(service, type, error)
         reply({ error: 'SERVICE_FAILED', service })
       }
+      // Aborted when its connection closes (`closeConnection`); a request with none is its own, never closed.
+      const closed = new AbortController()
+      answering.set(closed, asker.connection)
+      const settled = (): void => { answering.delete(closed) }
       let result: ReturnType<ServiceRequest>
       try {
         inject(`${service}.${type}`)
-        result = answer(payload, asker)
+        result = answer(payload, asker, closed.signal)
       } catch (error) {
+        settled()
         failedWith(error)
         return true
       }
       void Promise.resolve(result).then((value) => {
         if (typeof value === 'object' && value !== null) reply(value)
         else failedWith(new Error(`${type} was answered with no reply`))
-      }, failedWith)
+      }, failedWith).finally(settled)
       return true
+    },
+    /** A connection closed: abort what it asked that is still being answered. Its answers go nowhere. */
+    closeConnection(connection: string): void {
+      for (const [closed, asked] of answering) if (asked === connection) closed.abort()
     },
     /** Run `handler` once, when `name` is switched off. */
     onOff(name: string, handler: () => void): void {

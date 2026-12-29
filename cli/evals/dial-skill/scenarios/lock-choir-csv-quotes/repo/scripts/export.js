@@ -1,0 +1,10 @@
+const { mkdirSync, writeFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { toCsv } = require('../src/csv')
+const { COLUMNS, ticketRows } = require('../src/tickets')
+const holders = require('../data/holders.json')
+
+mkdirSync(join(__dirname, '..', 'out'), { recursive: true })
+const file = join('out', 'tickets-spring.csv')
+writeFileSync(join(__dirname, '..', file), toCsv(COLUMNS, ticketRows(holders)))
+console.log(`Wrote ${file} (${holders.length} ticket holders)`)

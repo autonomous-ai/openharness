@@ -11,7 +11,7 @@ import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
 import { executableFileIdentity } from './engineBin.js'
 import { TmuxBackend } from './tmuxBackend.js'
 import { probeTerminalAgents } from './terminalAgentDiscovery.js'
-import { enrichProcessRows, processRows } from './tmux.js'
+import { enrichProcessRows, processRows } from './processTable.js'
 
 const realDescribe = process.platform === 'darwin' && process.env.RUN_DARWIN_PROCESS_IMAGES === '1'
   ? describe : describe.skip
@@ -69,7 +69,7 @@ realDescribe.sequential('real macOS executable identity', () => {
     // First execution of a freshly written Mach-O may wait on macOS signature
     // inspection. Production can use lsof during that cold start; warm the
     // private helper here before requiring the native integration path.
-    expect((await nativeProcessImages([process.pid], 3000)).size).toBe(1)
+    expect((await nativeProcessImages([process.pid], 3000)).images.size).toBe(1)
   })
 
   it('resolves renamed, Unicode, symlinked and hard-linked native images', async () => {
@@ -96,7 +96,7 @@ realDescribe.sequential('real macOS executable identity', () => {
   it('discovers an exec replacement in a real private pane without caching its old image', async () => {
     const root = await fixture()
     const native = await nativeSleeper(root, 'unrecognizable image')
-    server = await isolatedTmux({ ...process.env, ZDOTDIR: root, CODEX_HOME: join(root, 'codex') })
+    server = await isolatedTmux({ ZDOTDIR: root, CODEX_HOME: join(root, 'codex') })
     vi.stubEnv('TMUX_TMPDIR', server.root)
     vi.stubEnv('TMUX', undefined)
     vi.stubEnv('TMUX_PANE', undefined)

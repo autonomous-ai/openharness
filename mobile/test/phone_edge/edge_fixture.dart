@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,18 +9,22 @@ import 'package:harness_mobile/api/api_client.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/auth/cli_link.dart';
 import 'package:harness_mobile/auth/peer_link_client.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/config.dart';
+import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/demo/sample_mode.dart';
+import 'package:harness_mobile/measurement/product_measurement.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart' as grid;
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/pane_layout_store.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/viewer/viewer_key_store.dart';
 import 'package:harness_mobile/viewer/viewer_services.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
-import '../agent_pager_fixture.dart' show goLive;
+import '../agent_pager_fixture.dart' show goLive, noAccounts;
 import '../voice_fakes.dart';
 
 /// The phone screens under the edge cases a real phone meets: a small one and a large one, the
@@ -98,6 +103,9 @@ class FakeSample implements SampleSession {
   @override
   bool endCardSeen = false;
 
+  @override
+  final ChatViewStore chatView = ChatViewStore(storage: MemoryKeyValueStore());
+
   final List<String?> left = [];
 
   @override
@@ -134,6 +142,17 @@ class EdgeConn extends WsConn {
   /// Every request's payload, by type, in order.
   final Map<String, List<Map<String, dynamic>>> payloads = {};
 
+  /// Whether the socket counts as handshaken, as one that just answered a request is. Off, a
+  /// `terminal_open` waits out the handshake it never gets — fifteen seconds
+  /// (`AppNotifier._sendTerminalFrame`) — so a harness that is created, or resumed, and then
+  /// attached reaches its page that much later. On for a test that waits for that page.
+  bool handshaken = false;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) => handshaken
+      ? Future<void>.value()
+      : super.waitUntilReady(timeout: timeout);
+
   /// How many times a terminal was asked to open.
   int get opens => frames.where((frame) => frame.$1 == 'terminal_open').length;
 
@@ -156,8 +175,28 @@ class EdgeConn extends WsConn {
     (payloads[type] ??= []).add(payload);
     return respond?.call(type, payload) ??
         answers[type] ??
-        (type == 'terminal_capabilities' ? capabilities : {});
+        switch (type) {
+          'terminal_capabilities' => capabilities,
+          // It started no harnesses, so a close asks as it always has.
+          'agent_messages' when payload['action'] == 'children' => {
+            'here': 0,
+            'away': <Object>[],
+            'notAsked': <Object>[],
+          },
+          // Its Harness is from before accounts.
+          'accounts_list' => throw noAccounts,
+          _ => {},
+        };
   }
+
+  /// A request under its own id is one more request, its id in its payload as the machine reads it.
+  @override
+  Future<Map<String, dynamic>> requestAs(
+    String id,
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) => request(type, payload: {...payload, 'requestId': id});
 
   /// What the machine's terminal can do, as `terminal_capabilities` reports it — a current CLI on
   /// tmux, making projects. Answered with nothing, a machine reads as having no terminal at all.
@@ -192,19 +231,25 @@ Agent edgeAgent(
   String project = 'web',
   String? branch = 'main',
   int minutesAgo = 5,
+  bool conversation = true,
+  String? cwd,
 }) => Agent(
   id: id,
   name: name ?? id,
   engine: engine,
-  sessionId: 'session-$id',
+  sessionId: conversation ? 'session-$id' : null,
   status: 'active',
-  project: AgentProject(name: project, cwd: '/code/$project', branch: branch),
+  project: AgentProject(
+    name: project,
+    cwd: cwd ?? '/code/$project',
+    branch: branch,
+  ),
   updatedAt: DateTime.now().subtract(Duration(minutes: minutesAgo)),
   terminalAvailable: true,
 );
 
 /// An account with one machine, `m`, running [agents] — as a phone sees it when [online], or as it
-/// sees a machine that has gone away when not.
+/// sees a machine that has gone away when not. [storage] keeps its tiles for the next launch.
 ///
 /// ⚠️ **Every way out of the process is stubbed, not only the machine's socket.** A notifier left
 /// with its defaults reaches the local `harness` CLI's HTTP port through [ApiClient], and runs the
@@ -218,12 +263,16 @@ AppNotifier edgeApp({
   EdgeConn? conn,
   bool noMachines = false,
   EdgeLinks? links,
+  ProductMeasurement? productMeasurement,
+  LocalKeyValueStore? storage,
 }) {
   final session = AuthSession();
   final app = AppNotifier(
     config: AppConfig.dev,
     authSession: session,
     configStore: null,
+    productMeasurement: productMeasurement,
+    paneLayoutStore: storage == null ? null : PaneLayoutStore(storage: storage),
     connectionForTest: (_) => conn ?? EdgeConn(),
     peerLinks: links ?? EdgeLinks(),
     viewer: ViewerServices(
@@ -249,6 +298,18 @@ AppNotifier edgeApp({
     ..terminalCapabilityAvailable = true
     ..agents = agents ?? [edgeAgent('a')];
   return app;
+}
+
+/// Which of the phone's side pages opened and how, recorded in place of being counted.
+class RecordedOpenings extends ProductMeasurement {
+  RecordedOpenings()
+    : super(surface: 'phone', automatic: false, sendSetup: (_) async => {});
+
+  final opened = <(PhoneScreen, ScreenOpening)>[];
+
+  @override
+  void screenOpened(PhoneScreen screen, ScreenOpening how) =>
+      opened.add((screen, how));
 }
 
 /// The control plane, answered from the app's own list — never the local CLI's HTTP port, which
@@ -282,8 +343,12 @@ class EdgeApi extends ApiClient {
       null;
 
   @override
-  Future<String> transcribeVoice(Uint8List wav, {required String lang}) async =>
-      '';
+  Future<({String transcript, bool fallback})> transcribeVoice(
+    Uint8List wav, {
+    required String lang,
+    bool fallback = false,
+    CancelToken? cancel,
+  }) async => (transcript: '', fallback: false);
 }
 
 /// Linking a computer by password or by code, answered by the test: [error] when set, else

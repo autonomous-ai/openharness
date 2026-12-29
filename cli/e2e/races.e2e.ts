@@ -4,12 +4,13 @@
  * message is being written, and two agents created in one folder at once. Whatever order they land in,
  * every request is answered, an agent ends with one engine in one pane, and it takes the next message.
  */
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
+import { isolatedTmux } from '../src/testing/isolatedTmux.js'
 
 type Engine = 'claude' | 'codex'
 const engines: Engine[] = ['claude', 'codex']
@@ -50,7 +51,9 @@ function install(d: IsolatedDaemon, engine: Engine, extra: Record<string, unknow
   writeFileSync(`${wrapper}.new`, `#!${process.execPath}\nimport(${JSON.stringify(module)}).then((m) => m.run(${JSON.stringify(engine)}, ${JSON.stringify(config)}))\n`, { mode: 0o755 })
   renameSync(`${wrapper}.new`, wrapper)
 }
-/** Engine processes in a pane: a pane must never end with two of them, or none while the agent is active. */
+/** Engines in a pane: a pane must never end with two of them, or none while the agent is active. npm's Codex
+ *  is a Node wrapper with the engine as its child (fakeEngine.mjs), one engine in two processes, so a match
+ *  whose parent matched too is the same engine. */
 async function engineProcesses(daemon: IsolatedDaemon, pane: string): Promise<number> {
   const panePid = Number(await daemon.tmux.run('display-message', '-p', '-t', pane, '#{pane_pid}').catch(() => '0'))
   if (!panePid) return 0
@@ -61,7 +64,9 @@ async function engineProcesses(daemon: IsolatedDaemon, pane: string): Promise<nu
   for (const [, pid, ppid] of table) children.set(Number(ppid), [...(children.get(Number(ppid)) ?? []), Number(pid)])
   const tree = new Set<number>([panePid])
   for (const pid of tree) for (const child of children.get(pid) ?? []) tree.add(child)
-  return table.filter(([, pid, , command]) => tree.has(Number(pid)) && /\b(claude|codex)\b/.test(command) && !/\bzsh\b|\bbash\b|\bsh -c\b/.test(command)).length
+  const engines = table.filter(([, pid, , command]) => tree.has(Number(pid)) && /\b(claude|codex)\b/.test(command) && !/\bzsh\b|\bbash\b|\bsh -c\b/.test(command))
+  const matched = new Set(engines.map(([, pid]) => Number(pid)))
+  return engines.filter(([, , ppid]) => !matched.has(Number(ppid))).length
 }
 
 describe('lifecycle requests that race', () => {
@@ -192,6 +197,48 @@ describe('lifecycle requests that race', () => {
     // Nothing half-typed is left: no prompt made of the long message's tail and the next one.
     expect(users.some((content) => content !== long && content.includes('with many words') && content.includes('the next message'))).toBe(false)
     client.close()
+  })
+
+  it('codex: a process waiting for its own transcript never adopts a sibling conversation', async () => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const cwd = await folder(d, 'pending-codex-transcript')
+    const gate = join(d.root, 'codex-startup')
+    const sibling = await isolatedTmux(d.env)
+    try {
+      install(d, 'codex', { startupGate: gate })
+      const created = await client.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
+      expect(created.error, JSON.stringify(created)).toBeUndefined()
+      await until('Codex to wait before opening its transcript', () => existsSync(`${gate}.waiting`))
+
+      // A second real process writes into the same profile/folder. Its separate private tmux server
+      // and late startup hook keep it undiscovered, just like a Codex started in another terminal.
+      // Its transcript is born AFTER our waiting process: the old directory fallback picks it.
+      install(d, 'codex', { firstHookDelayMs: 60_000 })
+      await sibling.run('new-session', '-d', '-s', 'sibling', '-c', cwd, join(d.root, 'bin', 'codex'))
+      const siblingId = await until('the sibling to write its conversation', async () =>
+        /session ([\da-f-]{36})/.exec(await sibling.run('capture-pane', '-p', '-t', 'sibling'))?.[1])
+
+      // More than two normal discovery intervals, with the process still held before any hook or
+      // transcript of its own. Check every published observation, including a temporary wrong bind.
+      const untilScanned = Date.now() + 12_000
+      while (Date.now() < untilScanned) {
+        const pending = await row(client, created.agent.id)
+        expect(pending?.sessionId, JSON.stringify(pending)).toBeFalsy()
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      writeFileSync(`${gate}.release`, '')
+      const own = await active(client, created.agent.id)
+      expect(own.sessionId).not.toBe(siblingId)
+      const screen = await d.capture(own.tmuxPane)
+      expect(screen).toContain(`session ${own.sessionId}`)
+      await turn(client, created.agent.id, 'only my own conversation')
+      expect((await row(client, created.agent.id))?.sessionId).toBe(own.sessionId)
+    } finally {
+      writeFileSync(`${gate}.release`, '')
+      client.close()
+      await sibling.close()
+    }
   })
 
   it('two agents created in one folder at once are two agents, each with its own conversation', async () => {

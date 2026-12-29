@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../shared/widgets/app_dialog.dart';
+import '../state/account_devices.dart' show LinkAsk;
 import '../state/app_state.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import 'desktop_chrome.dart';
+import 'device_list_review.dart' show showDeviceListReview;
 
 import 'box_chrome.dart';
 
@@ -37,6 +39,7 @@ Future<void> showLinkMachineScreenDialog(
     builder: (context) => Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
+      shape: DesktopChrome.bareDialogShape,
       insetPadding: const EdgeInsets.all(20),
       child: ListenableBuilder(
         listenable: notifier,
@@ -99,15 +102,30 @@ class _LinkMachineScreenState extends State<LinkMachineScreen> {
   bool _submitting = false;
   bool _showTroubleshootingDetails = false;
   String? _error;
+  LinkAsk? _ask;
 
   String get _machineId => widget.machineState.machine.machineId;
   bool get _composing =>
       _passwordController.value.composing.isValid &&
       !_passwordController.value.composing.isCollapsed;
 
+  /// Why it asks for its link changed: what the last try was told is of the reason before, and no
+  /// word stays half composed in a field that goes.
+  void _askChanged() {
+    final ask = widget.machineState.linkAsk;
+    if (ask == _ask) return;
+    setState(() {
+      _ask = ask;
+      if (!_submitting) _error = null;
+      _passwordController.clearComposing();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    _ask = widget.machineState.linkAsk;
+    widget.notifier.addListener(_askChanged);
     final pending = widget.notifier.pendingMachineLink(_machineId);
     if (pending != null) {
       _submitting = true;
@@ -124,6 +142,7 @@ class _LinkMachineScreenState extends State<LinkMachineScreen> {
 
   @override
   void dispose() {
+    widget.notifier.removeListener(_askChanged);
     _passwordController.dispose();
     _passwordFocus.dispose();
     super.dispose();
@@ -217,6 +236,7 @@ class _LinkMachineScreenState extends State<LinkMachineScreen> {
       listenable: widget.notifier,
       builder: (context, _) {
         final machineName = widget.machineState.machine.displayName;
+        final full = widget.machineState.noRoom && !_submitting;
         return DesktopChrome(
           child: Focus(
             skipTraversal: true,
@@ -248,123 +268,136 @@ class _LinkMachineScreenState extends State<LinkMachineScreen> {
                                 style: DesktopChrome.text(medium: true),
                               ),
                               const SizedBox(height: 4),
-                              Text(
-                                'Enter the remote password set on this machine.',
-                                style: DesktopChrome.text(
-                                  color: DesktopChrome.muted,
+                              if (widget.machineState.linkAskLine
+                                  case final why?) ...[
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Text(why, style: DesktopChrome.text()),
                                 ),
-                              ),
-                              const SizedBox(height: 16),
-                              ReadlineKeys(
-                                controller: _passwordController,
-                                enabled: !_submitting,
-                                onChanged: _edited,
-                                child: TextField(
-                                  key: const Key(
-                                    'remote-password-connect-field',
-                                  ),
-                                  controller: _passwordController,
-                                  focusNode: _passwordFocus,
-                                  autofocus: true,
-                                  readOnly: _submitting,
-                                  obscureText: _obscure,
-                                  enableSuggestions: false,
-                                  autocorrect: false,
-                                  textInputAction: TextInputAction.done,
-                                  textAlignVertical: TextAlignVertical.center,
-                                  style: DesktopChrome.text(),
-                                  decoration: InputDecoration(
-                                    hintText:
-                                        'Remote password for $machineName',
-                                    hintStyle: DesktopChrome.text(
-                                      color: DesktopChrome.muted,
-                                    ),
-                                    suffixIconConstraints: const BoxConstraints(
-                                      minWidth: 40,
-                                      minHeight: 36,
-                                    ),
-                                    suffixIcon: Center(
-                                      widthFactor: 1,
-                                      heightFactor: 1,
-                                      child: IconButton(
-                                        tooltip: _obscure
-                                            ? 'Show password'
-                                            : 'Hide password',
-                                        icon: Icon(
-                                          _obscure
-                                              ? AppIcons.eye
-                                              : AppIcons.eyeOff,
-                                          size: 16,
-                                        ),
-                                        constraints:
-                                            const BoxConstraints.tightFor(
-                                              width: 32,
-                                              height: 32,
-                                            ),
-                                        style: ButtonStyle(
-                                          side: WidgetStateProperty.resolveWith(
-                                            (states) => BorderSide(
-                                              width: 1.5,
-                                              color:
-                                                  states.contains(
-                                                    WidgetState.focused,
-                                                  )
-                                                  ? DesktopChrome.accent
-                                                  : Colors.transparent,
-                                            ),
-                                          ),
-                                        ),
-                                        onPressed: _submitting
-                                            ? null
-                                            : () => setState(
-                                                () => _obscure = !_obscure,
-                                              ),
-                                      ),
-                                    ),
-                                  ),
-                                  // Native Done keeps Escape available while connecting.
-                                  onEditingComplete: () {},
-                                  onSubmitted: (_) => _submit(),
-                                  onChanged: _edited,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                _submitting
-                                    ? 'Connecting continues if you close this prompt.'
-                                    : 'Your previous harness will reconnect automatically after linking.',
-                                style: DesktopChrome.metadata(),
-                              ),
-                              const SizedBox(height: 8),
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: TextButton(
-                                  key: const Key(
-                                    'link-troubleshooting-details',
-                                  ),
-                                  onPressed: () => setState(
-                                    () => _showTroubleshootingDetails =
-                                        !_showTroubleshootingDetails,
-                                  ),
-                                  child: Text(
-                                    _showTroubleshootingDetails
-                                        ? 'Hide details'
-                                        : 'Troubleshooting details',
-                                  ),
-                                ),
-                              ),
-                              if (_showTroubleshootingDetails)
-                                SelectableText(
-                                  'Machine ID: $_machineId',
-                                  style: grid.AppType.mono(
+                                if (!full) const SizedBox(height: 16),
+                              ],
+                              if (!full) ...[
+                                Text(
+                                  'Enter the remote password set on this machine.',
+                                  style: DesktopChrome.text(
                                     color: DesktopChrome.muted,
                                   ),
                                 ),
+                                const SizedBox(height: 16),
+                                ReadlineKeys(
+                                  controller: _passwordController,
+                                  enabled: !_submitting,
+                                  onChanged: _edited,
+                                  child: TextField(
+                                    key: const Key(
+                                      'remote-password-connect-field',
+                                    ),
+                                    controller: _passwordController,
+                                    focusNode: _passwordFocus,
+                                    autofocus: true,
+                                    readOnly: _submitting,
+                                    obscureText: _obscure,
+                                    enableSuggestions: false,
+                                    autocorrect: false,
+                                    textInputAction: TextInputAction.done,
+                                    textAlignVertical: TextAlignVertical.center,
+                                    style: DesktopChrome.text(size: 13),
+                                    decoration: InputDecoration(
+                                      hintText:
+                                          'Remote password for $machineName',
+                                      hintStyle: DesktopChrome.text(
+                                        size: 13,
+                                        color: DesktopChrome.hint,
+                                      ),
+                                      suffixIconConstraints:
+                                          const BoxConstraints(
+                                            minWidth: 40,
+                                            minHeight: 36,
+                                          ),
+                                      suffixIcon: Center(
+                                        widthFactor: 1,
+                                        heightFactor: 1,
+                                        child: IconButton(
+                                          tooltip: _obscure
+                                              ? 'Show password'
+                                              : 'Hide password',
+                                          icon: Icon(
+                                            _obscure
+                                                ? AppIcons.eye
+                                                : AppIcons.eyeOff,
+                                            size: 16,
+                                          ),
+                                          constraints:
+                                              const BoxConstraints.tightFor(
+                                                width: 32,
+                                                height: 32,
+                                              ),
+                                          style: ButtonStyle(
+                                            side:
+                                                WidgetStateProperty.resolveWith(
+                                                  (states) => BorderSide(
+                                                    width: 1.5,
+                                                    color:
+                                                        states.contains(
+                                                          WidgetState.focused,
+                                                        )
+                                                        ? DesktopChrome.accent
+                                                        : Colors.transparent,
+                                                  ),
+                                                ),
+                                          ),
+                                          onPressed: _submitting
+                                              ? null
+                                              : () => setState(
+                                                  () => _obscure = !_obscure,
+                                                ),
+                                        ),
+                                      ),
+                                    ),
+                                    // Native Done keeps Escape available while connecting.
+                                    onEditingComplete: () {},
+                                    onSubmitted: (_) => _submit(),
+                                    onChanged: _edited,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  _submitting
+                                      ? 'Connecting continues if you close this prompt.'
+                                      : 'Your previous harness will reconnect automatically after linking.',
+                                  style: DesktopChrome.metadata(),
+                                ),
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton(
+                                    key: const Key(
+                                      'link-troubleshooting-details',
+                                    ),
+                                    onPressed: () => setState(
+                                      () => _showTroubleshootingDetails =
+                                          !_showTroubleshootingDetails,
+                                    ),
+                                    child: Text(
+                                      _showTroubleshootingDetails
+                                          ? 'Hide details'
+                                          : 'Troubleshooting details',
+                                    ),
+                                  ),
+                                ),
+                                if (_showTroubleshootingDetails)
+                                  SelectableText(
+                                    'Machine ID: $_machineId',
+                                    style: grid.AppType.mono(
+                                      color: DesktopChrome.muted,
+                                    ),
+                                  ),
+                              ],
                             ],
                           ),
                         ),
                       ),
-                      if (_error != null || _submitting) ...[
+                      if ((_error != null && !full) || _submitting) ...[
                         const SizedBox(height: 16),
                         Semantics(
                           liveRegion: true,
@@ -390,10 +423,21 @@ class _LinkMachineScreenState extends State<LinkMachineScreen> {
                             onPressed: _close,
                             child: const Text('Close'),
                           ),
-                          FilledButton(
-                            onPressed: _submitting ? null : _submit,
-                            child: const Text('Link machine'),
-                          ),
+                          if (full)
+                            FilledButton(
+                              key: const Key('device-list-review'),
+                              autofocus: true,
+                              onPressed: () => showDeviceListReview(
+                                context,
+                                widget.notifier,
+                              ),
+                              child: const Text('Machines'),
+                            )
+                          else
+                            FilledButton(
+                              onPressed: _submitting ? null : _submit,
+                              child: const Text('Link machine'),
+                            ),
                         ],
                       ),
                     ],

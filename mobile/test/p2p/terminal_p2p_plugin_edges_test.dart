@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -96,6 +97,8 @@ class _Links extends FakeLinkFactory {
   host.plugin = plugin;
   plugin.onConnectedAck({'machineId': 'machine-1', 'p2p': enabledPolicy});
   plugin.onSessionReady();
+  // The connection's first terminal is what starts the channel (`prepareOpen`).
+  unawaited(plugin.prepareOpen('first-terminal'));
   return (plugin: plugin, host: host, links: links);
 }
 
@@ -129,6 +132,7 @@ void main() {
         for (final plugin in [a, b]) {
           plugin.onConnectedAck({'p2p': enabledPolicy});
           plugin.onSessionReady();
+          unawaited(plugin.prepareOpen('first-terminal'));
         }
         // Both fail to negotiate; both wait out a retry.
         links.created[0].failNegotiation('peer_failed');
@@ -136,6 +140,7 @@ void main() {
         flush(async);
         expect(links.created, hasLength(2));
         plugins.kickRetry();
+        async.flushMicrotasks();
         expect(
           links.created,
           hasLength(4),
@@ -147,7 +152,43 @@ void main() {
         b.dispose();
         expect(plugins.liveCount, 0);
         plugins.kickRetry();
+        async.flushMicrotasks();
         expect(links.created, hasLength(4));
+      });
+    });
+
+    test('a connection made in a pocket waits for the way back, and one made '
+        'after it does not', () {
+      fakeAsync((async) {
+        final links = FakeLinkFactory();
+        final plugins = TerminalP2pPlugins(links: links);
+        TerminalP2pPlugin failing(String machineId) {
+          final host = FakeHost();
+          final plugin = plugins.create(host, machineId) as TerminalP2pPlugin;
+          host.plugin = plugin;
+          plugin.onConnectedAck({'p2p': enabledPolicy});
+          plugin.onSessionReady();
+          unawaited(plugin.prepareOpen('first-terminal'));
+          links.last.failNegotiation('peer_failed');
+          flush(async);
+          return plugin;
+        }
+
+        plugins.pause();
+        final a = failing('a');
+        async.elapse(const Duration(hours: 2));
+        expect(links.created, hasLength(1), reason: 'no retry in a pocket');
+
+        plugins.kickRetry();
+        async.flushMicrotasks();
+        expect(links.created, hasLength(2));
+
+        final b = failing('b');
+        expect(links.created, hasLength(3));
+        async.elapse(const Duration(seconds: 60));
+        expect(links.created, hasLength(4), reason: 'retried on its timer');
+        a.dispose();
+        b.dispose();
       });
     });
 
@@ -255,6 +296,7 @@ void main() {
         host.plugin = plugin;
         plugin.onConnectedAck({'p2p': enabledPolicy});
         plugin.onSessionReady();
+        unawaited(plugin.prepareOpen('first-terminal'));
         final link = links.last;
         link.open();
         flush(async);

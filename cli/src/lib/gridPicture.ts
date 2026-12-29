@@ -9,16 +9,18 @@
  * answer or record, or this computer's own run records. Everything that is not evidence leaves the list
  * stale, never shorter, and never wakes anything.
  */
+import { idKey, type PictureState } from './gridAnnotation.js'
+import { LAST_KNOWN_MAX_AGE_SECONDS, MODEL_RETENTION_SECONDS } from './gridProtocol.js'
 import type { OfflineReading } from './gridPresence.js'
 import type { LastKnown, ReadNode } from './gridReader.js'
 
 /**
  * How long a model must be missing from awake answers before it leaves the list — one node TTL (120s on
  * the master) plus one 30s heartbeat from a pre-0.3.48 provider. A just-woken master has not heard from
- * its providers, so without this the read that follows a wake blanks every list. ⚠️ Cross-repo timing
- * (the lockstep register); the public repo's pin finds it by this exact name.
+ * its providers, so without this the read that follows a wake blanks every list. The wire contract's
+ * (`gridProtocol.ts`, `timing`); the public repo's pin finds it by this exact name.
  */
-export const GRID_MODEL_RETENTION_MS = 150_000
+export const GRID_MODEL_RETENTION_MS = MODEL_RETENTION_SECONDS * 1000
 
 /**
  * …and across at least this many awake answers. Implied today — the window is measured from the FIRST
@@ -30,20 +32,30 @@ export const GRID_MODEL_RETENTION_MS = 150_000
 const MIN_ABSENT_READS = 2
 
 /**
- * A sleep record older than this is ignored: the master forgets node rows after 30 days asleep, so an
- * older record lists models nobody serves any more. ⚠️ Cross-repo timing, found by this exact name.
+ * A model missing from an awake answer when an awake answer listed it no longer ago than this left while
+ * the grid kept answering: its machine stopped serving it (`grid leave`), or the master dropped it. That is
+ * no wake's blank — a master answering 15s ago has heard from its providers — so it goes after
+ * [MIN_ABSENT_READS] answers, not [GRID_MODEL_RETENTION_MS]. Without this, a model stopped on another
+ * computer stayed in this one's Shared with you for over two minutes, offered and failing (only the
+ * computer that stopped it knows at once: `provenStopped`). Three awake memos (15s each), so one slow look
+ * between them still counts as the grid answering throughout. A master's respawn or takeover is no wake
+ * either: the overview lists nodes by their last heartbeat in the grid's database, inside the node TTL, so a
+ * new master's first answer lists what the old one's last did; the seconds of 502/503 between them read as
+ * unknown, after which the full [GRID_MODEL_RETENTION_MS] applies.
  */
-export const GRID_LAST_KNOWN_MAX_AGE_MS = 29 * 24 * 60 * 60 * 1000
+const AWAKE_CONTINUITY_MS = 45_000
+
+/**
+ * A sleep record older than this is ignored: the master forgets node rows after 30 days asleep, so an
+ * older record lists models nobody serves any more. The wire contract's (`timing`), found by this exact name.
+ */
+export const GRID_LAST_KNOWN_MAX_AGE_MS = LAST_KNOWN_MAX_AGE_SECONDS * 1000
 
 /** Engines that are a router rather than a model (`grid-router` serves `auto`) are never offered. */
 const ROUTER_ENGINE = 'grid-router'
 
-/**
- * `awake` — the last read answered. `asleep` — the platform says it is resting. `unknown` — the last
- * read failed any other way, or nothing has been read yet (the list shown, if any, is the last known).
- * `waking` — a person asked for it to start (issue 03's explicit wake; never set by a read).
- */
-export type PictureState = 'awake' | 'asleep' | 'waking' | 'unknown'
+// Where a picture's state is read without the pictures' code: an agent's frame (gridAnnotation.ts).
+export type { PictureState }
 
 export interface PictureModel {
   /** The id without case — the join key across sources. Its spelling lives in `caseMap`. */
@@ -54,6 +66,8 @@ export interface PictureModel {
   absentSince: number | null
   /** How many awake reads in a row it has been missing from. */
   absentReads: number
+  /** It went missing while the grid kept answering ([AWAKE_CONTINUITY_MS]): left, not a wake's blank. */
+  leftAwake?: boolean
 }
 
 export interface PictureNode {
@@ -77,13 +91,10 @@ export interface GridPicture {
   caseMap: Record<string, string>
   /** lower-case id → the model's context window, as the last awake read that reported one said. */
   windows: Record<string, number>
-  /** lower-case ids of the Jev (System One) decision models the last awake reads said a node serves —
-   *  rows a picker lists apart from chat models, since none of them can run an agent. */
-  decisions: string[]
 }
 
 export function emptyPicture(): GridPicture {
-  return { spec: 1, state: 'unknown', seenAt: null, listAt: null, nodes: [], caseMap: {}, windows: {}, decisions: [] }
+  return { spec: 1, state: 'unknown', seenAt: null, listAt: null, nodes: [], caseMap: {}, windows: {} }
 }
 
 /** `windows` (keyed without case) with a read's figures folded in — the latest figure for a model wins. */
@@ -94,27 +105,10 @@ export function withWindows(picture: GridPicture, windows: Record<string, number
   return { ...picture, windows: Object.fromEntries(kept) }
 }
 
-/**
- * `decisions` after an awake answer (`picture` is the answer already merged in). A model a node listed is
- * a decision model exactly when that node's `decisions` names it; a model no node listed keeps its mark
- * for as long as the picture retains it. A node that does not say (the CLI fallback) changes nothing.
- */
-export function withDecisions(picture: GridPicture, nodes: readonly ReadNode[]): GridPicture {
-  const told = nodes.filter((node) => node.decisions !== undefined)
-  const listed = new Set(told.flatMap((node) => node.models.map(idKey)))
-  const marked = new Set(told.flatMap((node) => node.decisions!.map(idKey)).filter((key) => key && listed.has(key)))
-  const retained = new Set(picture.nodes.flatMap((node) => node.models.map((model) => model.key)))
-  const decisions = [...new Set([
-    ...picture.decisions.filter((key) => retained.has(key) && !listed.has(key)),
-    ...marked,
-  ])].slice(-MAX_SAVED_DECISIONS)
-  const same = decisions.length === picture.decisions.length && decisions.every((key, i) => key === picture.decisions[i])
-  return same ? picture : { ...picture, decisions }
-}
-
-/** The join key for a model id across every source: trimmed, without case. (Not `localModels.ts`'s own
- *  private key, which also strips `.gguf` for a different comparison.) */
-export const idKey = (id: string): string => id.trim().toLowerCase()
+// The join key for a model id across every source: trimmed, without case (not `localModels.ts`'s own
+// private key, which also strips `.gguf` for a different comparison). gridAnnotation.ts's, which the core
+// reads an agent's note with.
+export { idKey }
 const hasUpperCase = (id: string): boolean => id !== id.toLowerCase()
 
 /**
@@ -170,7 +164,8 @@ function nodeFrom(read: { name: string; engine: string; models: string[] }, at: 
  * An awake answer merged in, per model. A model the answer does not list stays until it has been missing
  * for [GRID_MODEL_RETENTION_MS] across at least two awake answers — so a cold wake that answers empty
  * blanks nothing — unless `provenStopped` says this computer itself stopped serving it, which is positive
- * evidence and takes effect at once.
+ * evidence and takes effect at once, or it went missing while the grid kept answering
+ * ([AWAKE_CONTINUITY_MS]), when two answers without it are enough.
  *
  * Previous entries are paired with live ones by name and engine, first fit, so two same-named machines
  * stay two entries.
@@ -189,8 +184,12 @@ export function mergeAwake(
     if (provenStopped(entry.name, model.key)) return null
     const absentSince = model.absentSince ?? now
     const absentReads = model.absentReads + 1
-    const gone = now - absentSince >= GRID_MODEL_RETENTION_MS && absentReads >= MIN_ABSENT_READS
-    return gone ? null : { ...model, absentSince, absentReads }
+    // Decided at the first answer that missed it, from the answer before.
+    const leftAwake = model.absentSince === null
+      ? previous.state === 'awake' && now - model.seenAt <= AWAKE_CONTINUITY_MS
+      : model.leftAwake === true
+    const gone = absentReads >= MIN_ABSENT_READS && (leftAwake || now - absentSince >= GRID_MODEL_RETENTION_MS)
+    return gone ? null : { ...model, absentSince, absentReads, ...(leftAwake ? { leftAwake } : {}) }
   }
   for (const entry of previous.nodes) {
     const match = live.find((node) => !paired.has(node) && node.name === entry.name && node.engine === entry.engine)
@@ -304,8 +303,6 @@ export interface GridModelRow {
   node: string
   /** Every computer serving it seems offline (issue 03). Absent otherwise. */
   unavailable?: RowUnavailable
-  /** `decision`: a Jev (System One) model — called at `/v1/systemone`, never chatted with. Absent for chat. */
-  kind?: 'decision'
 }
 
 export interface SectionView {
@@ -366,10 +363,9 @@ export function sectionView(picture: GridPicture, here: ServedHere, now: number,
     const since = Math.min(...readings.map((reading) => reading!.since))
     return { reason: 'offline', machine: first.machine, since: new Date(since).toISOString() }
   }
-  const decisions = new Set(picture.decisions)
   const rows = [...namedBy].map(([key, node]): GridModelRow => {
     const label = unavailable(key)
-    return { id: caseMap[key] ?? key, node, ...(label ? { unavailable: label } : {}), ...(decisions.has(key) ? { kind: 'decision' as const } : {}) }
+    return { id: caseMap[key] ?? key, node, ...(label ? { unavailable: label } : {}) }
   })
   return {
     models: rows,
@@ -387,7 +383,6 @@ const MAX_SAVED_MODELS_PER_NODE = 256
 const MAX_SAVED_TEXT = 256
 const MAX_SAVED_SPELLINGS = 4096
 const MAX_SAVED_WINDOWS = 4096
-const MAX_SAVED_DECISIONS = 4096
 
 /** A picture read back from disk, or null when it is not one this module wrote. Never trusts the file. */
 export function parsePicture(value: unknown): GridPicture | null {
@@ -407,7 +402,7 @@ export function parsePicture(value: unknown): GridPicture | null {
       const key = str(model?.key)
       if (!model || !key || seenAt === null) return []
       const absentReads = typeof model.absentReads === 'number' && Number.isInteger(model.absentReads) && model.absentReads >= 0 ? model.absentReads : 0
-      return [{ key, seenAt, absentSince: time(model.absentSince), absentReads }]
+      return [{ key, seenAt, absentSince: time(model.absentSince), absentReads, ...(model.leftAwake === true ? { leftAwake: true } : {}) }]
     })
     nodes.push({ name: str(node.name), engine: str(node.engine), isMine: node.isMine === true, models })
   }
@@ -424,11 +419,6 @@ export function parsePicture(value: unknown): GridPicture | null {
       if (key && key === idKey(key) && typeof window === 'number' && Number.isSafeInteger(window) && window > 0) windows[key.slice(0, MAX_SAVED_TEXT)] = window
     }
   }
-  // Absent from a picture written before Jev models were told apart: none known, as an empty list says.
-  const decisions = Array.isArray(record.decisions)
-    ? [...new Set(record.decisions.filter((key): key is string => typeof key === 'string' && !!key && key === idKey(key))
-      .map((key) => key.slice(0, MAX_SAVED_TEXT)))].slice(0, MAX_SAVED_DECISIONS)
-    : []
   return {
     spec: 1,
     // Waking is a person's request in flight, and that request died with the process that made it.
@@ -438,6 +428,5 @@ export function parsePicture(value: unknown): GridPicture | null {
     nodes,
     caseMap,
     windows,
-    decisions,
   }
 }

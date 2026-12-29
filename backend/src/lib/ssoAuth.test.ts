@@ -182,7 +182,7 @@ describe('authenticated user resolution', () => {
       externalId: 'stag-sub-1',
       email: 'owner@example.com',
       autonomousEnv: 'stag',
-    }))
+    }), { existing })
     expect(findByExternal).not.toHaveBeenCalled()
   })
 
@@ -197,7 +197,7 @@ describe('authenticated user resolution', () => {
     expect(upsertFromSso).toHaveBeenCalledWith(expect.objectContaining({
       email: 'new@example.com',
       signUpAttribution: { source: 'app', rid: 'r-123' },
-    }))
+    }), { existing: null })
   })
 
   it('claims a prod provisional row by User.externalId', async () => {
@@ -250,7 +250,9 @@ describe('authenticated user resolution', () => {
 
   it('asks the profile service once for a token used on back-to-back requests', async () => {
     profileFetch('prod-sub-1', 'owner@example.com')
-    const existing = { id: 'u1', email: 'owner@example.com', externalId: 'prod-sub-1', role: 'user', autonomousEnv: 'prod' }
+    // Google subject checked today, so the fill (lib/googleSubject.ts) has nothing to read and every
+    // `fetch` counted here is a validation.
+    const existing = { id: 'u1', email: 'owner@example.com', externalId: 'prod-sub-1', role: 'user', autonomousEnv: 'prod', googleSubCheckedAt: new Date() }
     findByEmail.mockResolvedValue(existing)
     upsertFromSso.mockResolvedValue(existing)
 

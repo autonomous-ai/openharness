@@ -1,107 +1,78 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { TurnState } from '../../lib/normalize.js'
-import { createSessionNormalizers, type SessionNormalizers } from './normalizers.js'
+import type { LiveState } from '../../engines/facets/live.js'
+import type { OtherStream } from '../engines/otherStreams.js'
+import { createSessionNormalizers } from './normalizers.js'
 
-/** Every engine map in the table, in the order a turn's state is looked up. */
-const ENGINE_MAPS = [
-  'codexNormalizers', 'cursorNormalizers', 'opencodeReaders', 'kiloReaders', 'piNormalizers', 'museNormalizers',
-  'ampNormalizers', 'grokNormalizers', 'agyNormalizers', 'copilotNormalizers', 'hermesReaders', 'devinReaders',
-  'commandcodeNormalizers',
-] as const
-type EngineMap = typeof ENGINE_MAPS[number]
-const DATABASE_READERS: EngineMap[] = ['opencodeReaders', 'kiloReaders', 'hermesReaders', 'devinReaders']
-
-/** A normalizer or reader with only what the table touches. */
-const fake = (turnOpen: boolean | undefined = false) => ({ turnOpen, closeTurn: vi.fn(() => []), stop: vi.fn() })
-type Fake = ReturnType<typeof fake>
-
-function put(table: SessionNormalizers, map: EngineMap, sessionId: string, entry: Fake): void {
-  (table[map] as Map<string, unknown>).set(sessionId, entry)
+/** A live parser, or another engine's stream, with only what the table touches. */
+const parser = (turnOpen = false): LiveState => ({ engine: 'claude', turnOpen, snapshot: vi.fn(), closeTurn: vi.fn() })
+const stream = (turnOpen = false) => ({ turnOpen, closeTurn: vi.fn() }) as unknown as OtherStream
+function others(entries: Record<string, OtherStream> = {}) {
+  return { get: (id: string) => entries[id], has: (id: string) => id in entries, forget: vi.fn(), stop: vi.fn() }
 }
 
+/** Turn hooks that hold no turn open. */
+const noTurns = { open: () => false, closed: vi.fn(), forget: vi.fn() }
+
 describe('the session normalizer table', () => {
-  it('has state for a session that any engine map holds, and none for one that none does', () => {
-    const table = createSessionNormalizers()
-    expect(table.hasState('s')).toBe(false)
-    table.turnStates.set('s', { turnOpen: false } as TurnState)
-    expect(table.hasState('s')).toBe(true)
-    for (const map of ENGINE_MAPS) {
-      const one = createSessionNormalizers()
-      put(one, map, 's', fake())
-      expect(one.hasState('s'), map).toBe(true)
-      expect(one.hasState('other'), map).toBe(false)
-    }
+  it('has state for a session with a live parser or another engine\'s stream, and none for one with neither', () => {
+    expect(createSessionNormalizers(others(), noTurns).hasState('s')).toBe(false)
+    const table = createSessionNormalizers(others({ o: stream() }), noTurns)
+    table.liveParsers.set('p', parser())
+    expect([table.hasState('p'), table.hasState('o'), table.hasState('none')]).toEqual([true, true, false])
   })
 
-  it('reads whether a turn is open from Claude Code\'s state first, then each engine in turn', () => {
-    const table = createSessionNormalizers()
-    expect(table.sessionTurnState('s')).toBeUndefined()
-    expect(table.sessionTurnOpen('s')).toBe(false)
-    for (const map of ENGINE_MAPS) {
-      const one = createSessionNormalizers()
-      put(one, map, 's', fake(true))
-      expect(one.sessionTurnState('s'), map).toBe(true)
-      expect(one.sessionTurnOpen('s'), map).toBe(true)
-    }
-    // The first engine that knows wins, even when it says closed: Claude Code's state before Codex's, Codex
-    // before Cursor, and so on down the list.
-    table.turnStates.set('s', { turnOpen: false } as TurnState)
-    put(table, 'codexNormalizers', 's', fake(true))
+  it('reads whether a turn is open from the parser, else the stream, the parser first', () => {
+    const table = createSessionNormalizers(others({ s: stream(true), o: stream(true) }), noTurns)
+    expect(table.sessionTurnState('none')).toBeUndefined()
+    expect(table.sessionTurnOpen('none')).toBe(false)
+    expect(table.sessionTurnState('o')).toBe(true)
+    // A closed live parser is authoritative even when an old stream still reports an open turn.
+    table.liveParsers.set('s', parser(false))
     expect(table.sessionTurnState('s')).toBe(false)
-    table.turnStates.delete('s')
-    put(table, 'cursorNormalizers', 's', fake(false))
-    expect(table.sessionTurnState('s')).toBe(true)
+    expect(table.sessionTurnOpen('o')).toBe(true)
   })
 
-  it('forgets a session in every map, stopping its database readers, and leaves other sessions alone', () => {
-    const table = createSessionNormalizers()
-    table.turnStates.set('s', { turnOpen: true } as TurnState)
-    table.turnStates.set('keep', { turnOpen: true } as TurnState)
-    const entries = new Map<EngineMap, Fake>()
-    for (const map of ENGINE_MAPS) {
-      entries.set(map, fake())
-      put(table, map, 's', entries.get(map)!)
-      put(table, map, 'keep', fake())
-    }
+  it('forgets a session\'s parser and its stream, and leaves other sessions alone', () => {
+    const streams = others({ s: stream() })
+    const table = createSessionNormalizers(streams, noTurns)
+    table.liveParsers.set('s', parser())
+    table.liveParsers.set('keep', parser())
     table.forget('s')
-    expect(table.hasState('s')).toBe(false)
-    expect(table.turnStates.has('keep')).toBe(true)
-    for (const map of ENGINE_MAPS) {
-      expect(table[map].has('keep'), map).toBe(true)
-      expect(entries.get(map)!.stop, map).toHaveBeenCalledTimes(DATABASE_READERS.includes(map) ? 1 : 0)
-    }
-    expect(() => table.forget('never-seen')).not.toThrow()
+    expect(table.liveParsers.has('s')).toBe(false)
+    expect(table.liveParsers.has('keep')).toBe(true)
+    expect(streams.forget).toHaveBeenCalledWith('s')
   })
 
-  it('closes a cancelled turn in every engine', () => {
-    const table = createSessionNormalizers()
-    const state = { turnOpen: true } as TurnState
-    table.turnStates.set('s', state)
-    const entries = new Map<EngineMap, Fake>()
-    for (const map of ENGINE_MAPS) {
-      entries.set(map, fake(true))
-      put(table, map, 's', entries.get(map)!)
-    }
+  it('closes a cancelled turn in the parser and the stream, as a cancel', () => {
+    const live = parser(true), other = stream(true)
+    const table = createSessionNormalizers(others({ s: other }), noTurns)
+    table.liveParsers.set('s', live)
     table.closeTurns('s')
-    expect(state.turnOpen).toBe(false)
-    for (const map of ENGINE_MAPS) {
-      // Kilo's included: it used to be missed, so a cancelled Kilo agent could go on showing as working.
-      expect(entries.get(map)!.closeTurn, map).toHaveBeenCalledTimes(1)
-    }
+    expect(live.closeTurn).toHaveBeenCalledWith('cancel')
+    expect(other.closeTurn).toHaveBeenCalledWith('cancel')
     expect(() => table.closeTurns('never-seen')).not.toThrow()
   })
 
-  it('stops every database reader\'s poller on shutdown, and touches nothing else', () => {
-    const table = createSessionNormalizers()
-    const entries = new Map<EngineMap, Fake>()
-    for (const map of ENGINE_MAPS) {
-      entries.set(map, fake())
-      put(table, map, 's', entries.get(map)!)
-    }
-    table.stopPollers()
-    for (const map of ENGINE_MAPS) {
-      // Kilo's included: it used to be missed, and its poller ran on through the update handoff.
-      expect(entries.get(map)!.stop, map).toHaveBeenCalledTimes(DATABASE_READERS.includes(map) ? 1 : 0)
-    }
+  it('reads a turn as open while the turn hooks hold it open, whatever the parser says', () => {
+    const turns = { open: (id: string) => id === 'held', closed: vi.fn(), forget: vi.fn() }
+    const table = createSessionNormalizers(others({ other: stream(false) }), turns)
+    table.liveParsers.set('held', parser(false))
+    table.liveParsers.set('closed', parser(false))
+    expect(['held', 'closed', 'other', 'none'].map(table.sessionTurnState)).toEqual([true, false, false, undefined])
+  })
+
+  it('a cancel tells the turn hooks it closed; forgetting a session forgets its record', () => {
+    const turns = { open: () => false, closed: vi.fn(), forget: vi.fn() }
+    const table = createSessionNormalizers(others(), turns)
+    table.closeTurns('s')
+    expect(turns.closed).toHaveBeenCalledWith('s')
+    table.forget('s')
+    expect(turns.forget).toHaveBeenCalledWith('s')
+  })
+
+  it('stops following every other engine\'s stream on shutdown', () => {
+    const streams = others()
+    createSessionNormalizers(streams, noTurns).stopPollers()
+    expect(streams.stop).toHaveBeenCalledOnce()
   })
 })

@@ -1,17 +1,36 @@
 import { execFile } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../config/env.js'
 import { encryptDownFrame, encryptRpcResult } from './e2ee/applicationFrames.js'
-import { placeholderBranch, sessionBranchNames, worktreeFolderName } from './agentNames.js'
+import { placeholderBranch, sessionBranchNames, worktreeFolderName } from './branchNames.js'
 import { nameBranchAfterSession } from './branchNaming.js'
-import { prepareGitProject, readGitProject, validGitPath } from './gitProject.js'
-import { parseProjectFolder, prepareProjectFolder } from './projectFolder.js'
+import { validProjectPath } from './projectPath.js'
+import { prepareGitProject, readGitProject, stopTree } from './gitProject.js'
+import { prepareGitFolder } from './gitProjectFolder.js'
+import { parseProjectFolder, type GitProjectFolder } from './projectFolder.js'
 import { engineSessionTitle, namingTitle } from './sessionTitle.js'
+import { systemProgram } from './windows/powershell.js'
+import { writeExecutable } from '../testing/executableFixture.js'
+
+// gitPath keeps the git it finds for the process, and asks the login shell when PATH has none; these tests change PATH
+// between runs, so each run looks on PATH alone, again. The git is this computer's, even where a test stubs the platform.
+vi.mock('./gitOnPath.js', async (original) => {
+  const real = await original<typeof import('./gitOnPath.js')>()
+  const platform = process.platform
+  return { ...real, gitPath: () => real.createProgramPath('git', () => real.findGit({ platform, loginShell: async () => null }))() }
+})
 
 const exec = promisify(execFile)
+// The fence is under test: the opt-out, set in the environment this runs in, would lift it.
+const unrestricted = env.HARNESS_FS_BROWSE_UNRESTRICTED
+beforeEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = undefined })
+afterEach(() => { env.HARNESS_FS_BROWSE_UNRESTRICTED = unrestricted })
 // Real Git, several worktrees a test: slower than the default 5s under a full, parallel run.
 describe('launch Git preparation', { timeout: 30_000 }, () => {
   let root: string, repo: string
@@ -43,7 +62,7 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
   afterEach(async () => { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }) })
   const options = () => ({ root: join(root, 'harnesses'), label: 'Codex', now: () => new Date(2026, 8, 21, 12, 0) })
   const prepare = (source: 'worktree' | 'branch', branchRef = 'refs/heads/feature', path = repo, extra: Record<string, unknown> = {}) =>
-    prepareProjectFolder(parseProjectFolder({ projectSource: source, gitSource: path, branchRef, ...extra })!, options())
+    prepareGitFolder(parseProjectFolder({ projectSource: source, gitSource: path, branchRef, ...extra }) as GitProjectFolder, options())
   const worktrees = () => join(root, 'harnesses', 'worktrees', 'project with spaces')
   const current = async (path: string) => (await exec('git', ['-C', path, 'branch', '--show-current'])).stdout.trim()
 
@@ -158,6 +177,69 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
     expect(await git('branch', '--show-current')).toBe('main')
   })
 
+  describe('concurrent starts take turns per repository', () => {
+    const log = () => join(root, 'worktree-adds.log')
+    /** git as the daemon runs it, writing `start <repo>` and `end <repo>` around each `worktree add` and `branch -m`. With
+     *  PEER_WAIT set, each waits (at most PEER_WAIT seconds by the clock, however long a turn of the wait takes under load)
+     *  until another has started, so two that run at once are seen to. */
+    beforeEach(async () => {
+      const realGit = (await exec('sh', ['-c', 'command -v git'])).stdout.trim()
+      const bin = join(root, 'bin')
+      await mkdir(bin)
+      writeExecutable(join(bin, 'git'), `#!/bin/sh
+case " $* " in *" worktree add "*|*" branch -m "*)
+  repo=; prev=; for arg in "$@"; do [ "$prev" = -C ] && repo=$arg; prev=$arg; done
+  echo "start $repo" >> '${log()}'
+  if [ -n "$PEER_WAIT" ]; then end=$(($(date +%s) + PEER_WAIT)); while [ "$(grep -c '^start' '${log()}')" -lt 2 ] && [ "$(date +%s)" -lt $end ]; do sleep 0.11; done; fi
+  '${realGit}' "$@"; code=$?
+  echo "end $repo" >> '${log()}'
+  exit $code;;
+esac
+exec '${realGit}' "$@"
+`)
+      vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
+    })
+    const lines = async () => (await readFile(log(), 'utf8')).trim().split('\n')
+
+    // 2026-11-11: two adds at once in one repository, and one read the other's half-written .git/worktrees/<name> ("fatal:
+    // failed to read .../commondir"), exit 128, WORKTREE_FAILED. Starts that draw the same made-up name both start, too.
+    it('all start, on distinct branches, one worktree add at a time', async () => {
+      const harnesses = join(root, 'harnesses')
+      const paths = await Promise.all(Array.from({ length: 4 }, () =>
+        prepareGitProject(repo, { root: harnesses, worktree: true, ref: 'refs/heads/feature', pick: () => 0 })))
+      const branches = await Promise.all(paths.map(current))
+      expect(new Set(branches)).toEqual(new Set(['amber-badger', 'amber-badger-2', 'amber-badger-3', 'amber-badger-4']))
+      for (const branch of branches) expect(await git('config', '--get', `branch.${branch}.harness`)).toBe('placeholder')
+      for (const path of paths) expect(await readFile(join(path, 'src', 'value'), 'utf8')).toBe('feature')
+      expect((await lines()).map(line => line.split(' ')[0])).toEqual(['start', 'end', 'start', 'end', 'start', 'end', 'start', 'end'])
+    })
+
+    it('with a branch named after its session, in turn', async () => {
+      const harnesses = join(root, 'harnesses')
+      const made = await prepareGitProject(repo, { root: harnesses, worktree: true, pick: () => 0 })
+      await rm(log())
+      // Well inside the rename's own 10 s (branchNaming.ts).
+      vi.stubEnv('PEER_WAIT', '3')
+      // The rename first, and the start asked while its git waits for a peer: the turn holds the start back, so the
+      // rename's git waits its whole time, here each of its turns as long as a loaded Mac took one (#4961).
+      const renamed = nameBranchAfterSession(made, 'Fix the login page')
+      for (let tries = 0; !(await readFile(log(), 'utf8').catch(() => '')).includes('start') && tries < 750; tries++) await delay(20)
+      const [named] = await Promise.all([renamed, prepareGitProject(repo, { root: harnesses, worktree: true, branchName: 'other' })])
+      expect(named).toBe('login')
+      expect(await git('config', '--get', 'branch.other.harness')).toBe('created')
+      expect((await lines()).map(line => line.split(' ')[0])).toEqual(['start', 'end', 'start', 'end'])
+    })
+
+    it('in different repositories at once', async () => {
+      vi.stubEnv('PEER_WAIT', '10')
+      const other = join(root, 'other')
+      await exec('git', ['clone', '--quiet', repo, other])
+      const harnesses = join(root, 'harnesses')
+      await Promise.all([repo, other].map(source => prepareGitProject(source, { root: harnesses, worktree: true, branchName: 'both' })))
+      expect((await lines()).map(line => line.split(' ')[0])).toEqual(['start', 'start', 'end', 'end'])
+    })
+  })
+
   it('makes up a two-word branch no branch uses, in a folder named for it, grouped by repository', async () => {
     expect(placeholderBranch([], () => 0)).toBe('amber-badger')
     expect(placeholderBranch(['refs/heads/amber-badger', 'amber-badger-2'], () => 0)).toBe('amber-badger-3')
@@ -224,6 +306,21 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
     }
   })
 
+  it('says a branch it could not mark as Harness\'s by the failure\'s kind, never the branch a person named', async () => {
+    // A held lock on the repository's config: the mark, the one config write of this start, fails.
+    await writeFile(join(repo, '.git', 'config.lock'), '')
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const named = await prepare('worktree', 'refs/heads/feature', repo, { branchName: 'fix/sentinel-login' })
+      expect(await current(named)).toBe('fix/sentinel-login')
+      const lines = error.mock.calls.map(call => call.map(String).join(' '))
+      expect(lines.join('\n')).not.toContain('sentinel')
+      expect(lines).toEqual(["[worktree] could not mark its branch as Harness's, so it is not renamed after its session: Error"])
+    } finally {
+      error.mockRestore()
+    }
+  })
+
   it('creates a named branch once, and refuses names Git would not take', async () => {
     const named = await prepare('worktree', 'refs/heads/feature', repo, { branchName: 'fix/login' })
     expect(named).toBe(join(worktrees(), 'login'))
@@ -239,6 +336,15 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
     for (const extra of [{ branchName: '-x' }, { branchName: 'a b' }, { branchName: 'ok', branchMode: 'other' }]) {
       expect(() => parseProjectFolder({ projectSource: 'worktree', gitSource: repo, ...extra })).toThrow()
     }
+  })
+
+  // Desktop makes the name up before the start and keeps it; the person never chose it, so taken is no refusal.
+  it('gives a made-up worktree branch name that is already taken the next free number', async () => {
+    await git('branch', 'quiet-owl')
+    await git('branch', 'quiet-owl-2')
+    const made = await prepare('worktree', 'refs/heads/feature', repo, { branchName: 'quiet-owl', branchMode: 'placeholder' })
+    expect(await current(made)).toBe('quiet-owl-3')
+    expect(await git('config', '--get', 'branch.quiet-owl-3.harness')).toBe('placeholder')
   })
 
   it('makes a new branch for the folder itself, keeping its uncommitted work, and refuses one that exists', async () => {
@@ -357,6 +463,274 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
     expect((await exec('git', ['-C', tracking, 'rev-parse', '--abbrev-ref', '@{upstream}'])).stdout.trim()).toBe('origin/fix/typo')
   })
 
+  describe('a worktree whose git is slow or fails', () => {
+    const harnesses = () => join(root, 'harnesses')
+    const listed = () => git('worktree', 'list', '--porcelain')
+    /** A file checked out through the `name` filter, whose smudge command is [smudge]. Set after the
+     *  commit: `git add` needs no filter. */
+    const filtered = async (name: string, smudge: string) => {
+      await writeFile(join(repo, '.gitattributes'), `filtered filter=${name}\n`)
+      await writeFile(join(repo, 'filtered'), 'content\n')
+      await git('add', '.')
+      await git('commit', '-m', 'filtered file')
+      await git('config', `filter.${name}.smudge`, smudge)
+      await git('config', `filter.${name}.required`, 'true')
+    }
+    afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+    /** Fakes only the start's timeout and its wait for what git left (gitProject.ts's only timers), so each runs out
+     *  when a test advances it: in real time, git and what it left outlasted them on a loaded Mac (#4961). */
+    const fakeTimeout = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    /** Waits until a hook has written [file], once git has checked out, by reading it: no file watch. Not `vi.waitFor`,
+     *  which advances faked time at each check and so ran the timeout out mid-checkout; these delays are not faked. */
+    const written = async (file: string) => {
+      for (let tries = 0; tries < 750; tries++) {
+        if (await readFile(file).then(() => true, () => false)) return
+        await delay(20)
+      }
+      throw new Error('the hook never ran')
+    }
+    /** [run], shell, starts a process that holds the output it is given for 10 s, in a process group of its own, as an
+     *  unrelated process that inherited it would on Windows (#5749); [end] ends it. */
+    const holding = async () => {
+      const script = join(root, 'holder.cjs'), pidFile = join(root, 'holder.pid')
+      await writeFile(script, "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], "
+        + "{ detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); require('node:fs').writeFileSync(process.argv[2], String(c.pid)); c.unref()")
+      const end = async () => {
+        try { process.kill(Number.parseInt(await readFile(pidFile, 'utf8'), 10)) } catch { /* not started, or gone */ }
+      }
+      return { run: `'${process.execPath}' '${script}' '${pidFile}'`, end }
+    }
+
+    it('uses a checkout that finished although git was still running at the timeout, and stops what git left running', async () => {
+      // git checked everything out and is in its post-checkout hook when the time runs out. The checkout takes longer
+      // than the timeout in real time, as one on a loaded Mac does, so the timeout runs out once the hook has started.
+      await filtered('slow', 'sleep 2; cat')
+      // A required filter with no clean command fails the `git status` that tells a finished checkout.
+      await git('config', 'filter.slow.clean', 'cat')
+      const hooks = join(root, 'hooks')
+      await mkdir(hooks)
+      const pidFile = join(root, 'hook.pid')
+      writeExecutable(join(hooks, 'post-checkout'), `#!/bin/sh\necho $$ > '${pidFile}'\nexec sleep 60\n`)
+      await git('config', 'core.hooksPath', hooks)
+      fakeTimeout()
+      const started = prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'slow', worktreeTimeout: 1_500 })
+      await written(pidFile)
+      vi.advanceTimersByTime(1_500)
+      const path = await started
+      expect(path).toBe(join(worktrees(), 'slow'))
+      expect(await readFile(join(path, 'src', 'value'), 'utf8')).toBe('main')
+      expect(await current(path)).toBe('slow')
+      expect(await git('config', '--get', 'branch.slow.harness')).toBe('created')
+      // Unlocked: git marks a worktree locked while it is being made.
+      const real = await realpath(path)
+      const entry = (await listed()).split(/\n\s*\n/).find(block => block.includes(`worktree ${real}`))
+      expect(entry).toBeDefined()
+      expect(entry).not.toContain('locked')
+      const hookPid = Number((await readFile(pidFile, 'utf8')).trim())
+      expect(() => process.kill(hookPid, 0)).toThrow()
+    })
+
+    // git did its work and exited, while a process its hook started outside git's group holds its stderr, as one started
+    // beside it at the same moment can on Windows (#5749): it was failed as still running once the timeout and the wait
+    // after it ran out. Real time, as the timeout must run out after git has exited: a 2-file checkout takes milliseconds.
+    it('takes a git that exited 0 for a worktree made, at the timeout, while another process holds its stderr', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const hooks = join(root, 'hooks'), holder = await holding()
+      await mkdir(hooks)
+      // Its own process group: the start's stop of git's group leaves it, as it leaves an unrelated process.
+      writeExecutable(join(hooks, 'post-checkout'), `#!/bin/sh\n${holder.run}\n`)
+      await git('config', 'core.hooksPath', hooks)
+      try {
+        const path = await prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'held', worktreeTimeout: 3_000 })
+        expect(path).toBe(join(worktrees(), 'held'))
+        expect(await readFile(join(path, 'src', 'value'), 'utf8')).toBe('main')
+        expect(warn.mock.calls).toEqual([['[probe] git: output held open by another process']])
+      } finally {
+        await holder.end()
+      }
+    })
+
+    it('removes the partial folder and its new branch when the checkout is cut off at the timeout', async () => {
+      // git's group ends 2 s after the start stops it, longer than the start's own wait in real time, as on a loaded Mac.
+      const kill = process.kill.bind(process)
+      vi.spyOn(process, 'kill').mockImplementation((pid: number, signal?: string | number) => {
+        if (pid >= 0 || signal !== 'SIGKILL') return kill(pid, signal)
+        void delay(2_000).then(() => kill(pid, signal))
+        return true
+      })
+      // The timeout runs out once git checks the file out, and the wait never in this case.
+      const smudging = join(root, 'smudging')
+      await filtered('slow', `: > '${smudging}'; sleep 60; cat`)
+      fakeTimeout()
+      const failed = expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'cut', worktreeTimeout: 1_500 }))
+        .rejects.toMatchObject({ code: 'WORKTREE_FAILED' })
+      await written(smudging)
+      vi.advanceTimersByTime(1_500)
+      await failed
+      await expect(readFile(join(worktrees(), 'cut', 'src', 'value'))).rejects.toThrow()
+      await expect(realpath(join(worktrees(), 'cut'))).rejects.toThrow()
+      expect(await git('branch', '--list', 'cut')).toBe('')
+      expect(await listed()).not.toContain('cut')
+    })
+
+    it('says how git failed, none of what it printed, and leaves no partial folder or new branch', async () => {
+      const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+      await filtered('broken', "echo 'cannot reach https://robot:s3cret-token@example.invalid/lfs' >&2; exit 1")
+      await expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'broken' }))
+        .rejects.toMatchObject({ code: 'WORKTREE_FAILED' })
+      const lines = said.mock.calls.map(call => call.join(' ')).filter(line => line.startsWith('[worktree]'))
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toMatch(/^\[worktree\] git worktree add failed \(exit 128\) at the worktree · stderr \d+ B$/)
+      expect(lines[0]).not.toContain('cannot reach')
+      expect(lines[0]).not.toContain('s3cret-token')
+      await expect(realpath(join(worktrees(), 'broken'))).rejects.toThrow()
+      expect(await git('branch', '--list', 'broken')).toBe('')
+      expect(await listed()).not.toContain('broken')
+      // The next start finds the name free.
+      await git('config', '--unset', 'filter.broken.required')
+      await git('config', 'filter.broken.smudge', 'cat')
+      expect(await prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'broken' })).toBe(join(worktrees(), 'broken'))
+    })
+
+    it('leaves a registration that existed before the failed start, even one for the same folder', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      // An earlier worktree at the folder this start picks, whose folder was deleted without `git worktree remove`.
+      await git('worktree', 'add', '-b', 'earlier', '--', join(worktrees(), 'again'), 'main')
+      await rm(join(worktrees(), 'again'), { recursive: true, force: true })
+      await expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'again' }))
+        .rejects.toMatchObject({ code: 'WORKTREE_FAILED' })
+      expect(await listed()).toContain('branch refs/heads/earlier')
+      expect(await git('branch', '--list', 'again')).toBe('')
+    })
+
+    it('never deletes a branch a person made at their own commit after the first check and before the add', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      // git, as the daemon runs it, with the person's own `git branch mine feature` landing just after the name was checked.
+      const realGit = (await exec('sh', ['-c', 'command -v git'])).stdout.trim()
+      const bin = join(root, 'bin'), made = join(root, 'person-made-it')
+      await mkdir(bin)
+      writeExecutable(join(bin, 'git'), `#!/bin/sh\nfor arg in "$@"; do if [ "$arg" = check-ref-format ] && [ ! -e '${made}' ]; then\n`
+        + `  : > '${made}'; '${realGit}' -C '${repo}' branch mine feature\nfi; done\nexec '${realGit}' "$@"\n`)
+      vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
+      await expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'mine' })).rejects.toMatchObject({ code: 'BRANCH_EXISTS' })
+      expect(await git('rev-parse', 'mine')).toBe(await git('rev-parse', 'feature'))
+      await expect(realpath(join(worktrees(), 'mine'))).rejects.toThrow()
+      expect(await listed()).not.toContain('worktrees/project with spaces/mine')
+    })
+
+    it('a git that cannot be stopped is logged by how it failed', async () => {
+      const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const kill = process.kill.bind(process)
+      const groups: number[] = []
+      // The first stop of git's group is refused with words naming a folder; the group is ended for real afterwards.
+      vi.spyOn(process, 'kill').mockImplementation((pid: number, signal?: string | number) => {
+        if (pid < 0 && signal === 'SIGKILL' && !groups.length) {
+          groups.push(pid)
+          throw Object.assign(new Error('kill EPERM /Users/sentinel/x'), { code: 'EPERM' })
+        }
+        return kill(pid, signal)
+      })
+      await filtered('slow', 'sleep 60; cat')
+      try {
+        await expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'unstoppable', worktreeTimeout: 1_500 }))
+          .rejects.toMatchObject({ code: 'WORKTREE_FAILED' })
+      } finally {
+        for (const group of groups) { try { kill(group, 'SIGKILL') } catch { /* already gone */ } }
+      }
+      const lines = said.mock.calls.map(call => call.map(String).join(' ')).join('\n')
+      expect(lines).not.toContain('sentinel')
+      expect(lines).toContain('[worktree] could not stop git and what it started: EPERM')
+    })
+
+    describe('on Windows, where taskkill cannot stop what git started', () => {
+      const platform = process.platform
+      // taskkill is System32's, which is not here: it fails to stop git as it does where git's tree has moved on.
+      beforeEach(() => { Object.defineProperty(process, 'platform', { value: 'win32', configurable: true }) })
+      afterEach(() => { Object.defineProperty(process, 'platform', { value: platform, configurable: true }) })
+      /** The start's log, with a file written once it says it could not stop git. */
+      const hear = () => vi.spyOn(console, 'error').mockImplementation((...line: unknown[]) => {
+        if (String(line[0]).startsWith('[worktree] could not stop git')) writeFileSync(join(root, 'stop-failed'), '')
+      })
+      /** Shell that returns once the start has tried to stop git; bounded (30 s), so a test that fails first leaves nothing
+       *  running. */
+      const untilStopped = () => `n=0; while [ ! -e '${join(root, 'stop-failed')}' ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done`
+      /** git checks out; its post-checkout hook touches `ran` and leaves a process behind, holding git's stderr, that ends
+       *  once [wait] (shell) returns by touching `ended`. git itself stays in its hook until the start has tried to stop
+       *  it, so it is still running at the timeout: one that had exited is judged by its exit code. */
+      const leftBehind = async (wait: string) => {
+        const hooks = join(root, 'hooks')
+        await mkdir(hooks)
+        await writeFile(join(hooks, 'post-checkout'),
+          `#!/bin/sh\n: > '${join(root, 'ran')}'\n(${wait}; : > '${join(root, 'ended')}') &\n${untilStopped()}\nexit 0\n`, { mode: 0o755 })
+        await git('config', 'core.hooksPath', hooks)
+      }
+
+      it('waits for what git left running to end before it looks at the checkout, and says taskkill failed', async () => {
+        // What git left ends 2 s after the start has given up on stopping it, longer than the start's own wait in real
+        // time, as a loaded Mac takes; the timeout runs out once git has checked out, and the wait never in this case.
+        // Still after the timeout, so a start that stopped waiting for git's stderr would read it unfinished.
+        const said = hear()
+        await leftBehind(`${untilStopped()}; sleep 2`)
+        fakeTimeout()
+        const started = prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'outlived', worktreeTimeout: 1_500 })
+        await written(join(root, 'ran'))
+        vi.advanceTimersByTime(1_500)
+        const path = await started
+        expect(await readFile(join(root, 'ended'), 'utf8')).toBe('')
+        expect(await readFile(join(path, 'src', 'value'), 'utf8')).toBe('main')
+        expect(said.mock.calls.map(call => call.join(' ')).join('\n')).toMatch(/\[worktree\] could not stop git.*taskkill/)
+      })
+
+      it('removes nothing while something git started may still be writing', async () => {
+        const said = hear()
+        // The checkout takes longer than the timeout and the start's wait together in real time, as one on a loaded Mac
+        // does, so both run out once git has checked out.
+        await filtered('slow', 'sleep 4; cat')
+        await leftBehind('sleep 8')
+        fakeTimeout()
+        const failed = expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'still-running', worktreeTimeout: 1_500 }))
+          .rejects.toMatchObject({ code: 'WORKTREE_FAILED' })
+        await written(join(root, 'ran'))
+        // The timeout, then the wait it starts.
+        vi.advanceTimersByTime(3_000)
+        await failed
+        await expect(readFile(join(root, 'ended'))).rejects.toThrow()
+        expect(await readFile(join(worktrees(), 'still-running', 'src', 'value'), 'utf8')).toBe('main')
+        expect(said.mock.calls.map(call => call.join(' ')).join('\n')).toMatch(/\[worktree\] .*still running.*left as it is/)
+      })
+
+      // taskkill has no deadline of its own: a process holding its output held its answer, and with it the clones' start-up
+      // cleanup, for as long as that process lived (#5749). Its exit code is its answer.
+      it('takes taskkill\'s answer at its exit, while another process holds its output', async () => {
+        // System32's taskkill by its Windows path, which this machine looks for on PATH as one name.
+        const bin = join(root, 'bin'), holder = await holding()
+        await mkdir(bin)
+        writeExecutable(join(bin, systemProgram('taskkill.exe')), `#!/bin/sh\n${holder.run}\nexit 0\n`)
+        vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
+        let bound: ReturnType<typeof setTimeout> | undefined
+        try {
+          expect(await Promise.race([stopTree(424242),
+            new Promise<never>((_, reject) => { bound = setTimeout(() => reject(new Error('still waiting after 3000 ms')), 3_000) })])).toBeNull()
+        } finally {
+          clearTimeout(bound)
+          await holder.end()
+        }
+      })
+    })
+
+    it('never deletes a branch that existed before the failed start', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      await filtered('broken', 'exit 1')
+      await git('branch', 'topic', 'main')
+      const before = await git('rev-parse', 'topic')
+      await expect(prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'topic', existingBranch: true }))
+        .rejects.toMatchObject({ code: 'WORKTREE_FAILED' })
+      expect(await git('rev-parse', 'topic')).toBe(before)
+      await expect(realpath(join(worktrees(), 'topic'))).rejects.toThrow()
+      expect(await listed()).not.toContain('topic')
+    })
+  })
+
   it('copies ignored files named in .worktreeinclude into new worktrees', async () => {
     await writeFile(join(repo, '.gitignore'), '.env\n*.log\nlocal/\n')
     await writeFile(join(repo, '.worktreeinclude'), '.env\nlocal/\n')
@@ -422,13 +796,13 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
     await mkdir(empty)
     await exec('git', ['-C', empty, 'init', '-b', 'main'])
     expect(await read(empty)).toMatchObject({ isGit: true, branch: 'main', branches: [] })
-    await expect(prepareProjectFolder({ source: 'worktree', gitSource: empty }, options()))
+    await expect(prepareGitFolder({ source: 'worktree', gitSource: empty }, options()))
       .rejects.toMatchObject({ code: 'GIT_PROJECT_UNAVAILABLE' })
   })
 
   it('validates source paths and requires an exact local branch when isolation is disabled', async () => {
     for (const path of [null, 7, '', 'relative', '/bad\npath', '/bad\0path', `/${'x'.repeat(4096)}`]) {
-      expect(validGitPath(path)).toBe(false)
+      expect(validProjectPath(path)).toBe(false)
       expect(() => parseProjectFolder({ projectSource: 'worktree', gitSource: path })).toThrow()
     }
     await expect(prepareGitProject('relative', { ...options(), worktree: true }))
@@ -462,6 +836,19 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
     expect(await read(repo)).toEqual({ error: 'GIT_UNAVAILABLE' })
   })
 
+  // A fresh Mac's /usr/bin/git is Apple's Command Line Tools installer stub, which exits 1. A folder
+  // that is not a checkout must still read as one without git, or no harness can start in it.
+  it('reads a non-Git folder without running git, so the macOS installer stub cannot fail it', async () => {
+    const stubs = join(root, 'stub-bin')
+    await mkdir(stubs)
+    await writeFile(join(stubs, 'git'), '#!/bin/sh\necho "xcode-select: note: No developer tools were found, requesting install." >&2\nexit 1\n', { mode: 0o755 })
+    vi.stubEnv('PATH', stubs)
+    const plain = join(root, 'plain project')
+    await mkdir(plain)
+    expect(await read(plain)).toEqual({ isGit: false, branches: [] })
+    expect(await read(repo)).toEqual({ error: 'GIT_UNAVAILABLE' })
+  })
+
   it('reports unreadable refs instead of silently treating the repository as non-Git', async () => {
     await writeFile(join(repo, '.git', 'packed-refs'), 'invalid packed refs\n')
     expect(await read(repo)).toEqual({ error: 'GIT_UNAVAILABLE' })
@@ -478,19 +865,25 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
       .rejects.toMatchObject({ code: 'GIT_PROJECT_UNAVAILABLE' })
   })
 
-  it('keeps a worktree created before a checkout hook fails so the user can recover it', async () => {
+  it('removes a worktree whose checkout hook fails, so a retry starts clean, and logs how git failed', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     const hooks = join(root, 'hooks')
     await mkdir(hooks)
-    await writeFile(join(hooks, 'post-checkout'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    await writeFile(join(hooks, 'post-checkout'), '#!/bin/sh\necho "hook refused" >&2\nexit 1\n', { mode: 0o755 })
     await git('config', 'core.hooksPath', hooks)
+    const before = await git('for-each-ref', '--format=%(refname)', 'refs/heads')
     await expect(prepare('worktree')).rejects.toMatchObject({ code: 'WORKTREE_FAILED' })
-    const linked = (await git('worktree', 'list', '--porcelain')).split('\n')
-      .find(line => line.startsWith('worktree ') && line.includes('/worktrees/'))!.slice(9)
-    expect(await readFile(join(linked, 'src', 'value'), 'utf8')).toBe('feature')
+    expect(await git('worktree', 'list', '--porcelain')).not.toContain('/worktrees/')
+    expect(await git('for-each-ref', '--format=%(refname)', 'refs/heads')).toBe(before)
+    const lines = said.mock.calls.map(call => call.join(' ')).join('\n')
+    expect(lines).toMatch(/\[worktree\] git worktree add failed \(exit 1\) at the worktree · stderr \d+ B/)
+    expect(lines).not.toContain('hook refused')
     expect(await git('branch', '--show-current')).toBe('main')
+    said.mockRestore()
   })
 
   it.each(['No space left on device', 'Disk quota exceeded'])('explains worktree disk exhaustion: %s', async (message) => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     const hooks = join(root, 'hooks')
     await mkdir(hooks)
     await writeFile(join(hooks, 'post-checkout'), `#!/bin/sh\necho 'private-file: ${message}' >&2\nexit 1\n`, { mode: 0o755 })
@@ -499,5 +892,6 @@ describe('launch Git preparation', { timeout: 30_000 }, () => {
       code: 'WORKTREE_FAILED',
       message: 'Not enough disk space to create the worktree. Free space on this machine, then retry.',
     })
+    said.mockRestore()
   })
 })

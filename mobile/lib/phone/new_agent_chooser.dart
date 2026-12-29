@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:harness_mobile/terminal/terminal_look.dart';
+
 import 'find_row.dart';
 import 'tty.dart';
 import 'tty_controls.dart';
@@ -47,7 +49,11 @@ class ChooserItem<T> {
 /// current value, and the `+` actions ending it. A tap picks and closes.
 ///
 /// Long lists scroll in full. [autofocusSearch] always shows the search field and opens its keyboard.
-Future<T?> showNewAgentChooser<T>(
+///
+/// ⚠️ **Null is the sheet put away, so no row's value may be null** — hence `T extends Object`. A
+/// chooser's "none" row once was, and a pull down came back as that row, resetting the choice it was
+/// meant to leave alone. A choice of "none" travels inside a value of its own.
+Future<T?> showNewAgentChooser<T extends Object>(
   BuildContext context, {
   required String hint,
   required List<ChooserItem<T>> items,
@@ -55,12 +61,13 @@ Future<T?> showNewAgentChooser<T>(
   String? title,
   bool autofocusSearch = false,
 }) => showModalBottomSheet<T>(
-  context: context,
+  // The app's sheet even from a terminal's `+` — see [TerminalLook.outside].
+  context: TerminalLook.outside(context),
   useRootNavigator: true,
   useSafeArea: true,
   isScrollControlled: true,
   showDragHandle: true,
-  backgroundColor: Tty.of(context).ground,
+  backgroundColor: Tty.of(TerminalLook.outside(context)).ground,
   constraints: BoxConstraints(
     maxHeight: MediaQuery.sizeOf(context).height * 0.85,
   ),

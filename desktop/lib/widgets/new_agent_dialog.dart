@@ -1,4 +1,9 @@
 import 'dart:async';
+
+import 'key_hints.dart';
+import 'finger_target.dart';
+import '../state/workspace_chrome.dart';
+
 import 'dart:math' as math;
 
 import 'package:harness/shared/theme/app_icons.dart';
@@ -6,6 +11,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
 import '../state/pane_arrangement.dart';
 import '../core/desktop_window.dart';
 import '../core/engine_availability.dart';
@@ -16,7 +23,7 @@ import '../core/first_task.dart';
 import '../core/launch_setup.dart';
 import '../core/permission_modes.dart';
 import '../core/project_folder.dart';
-import '../core/repository_clone.dart';
+import '../core/github_repository.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/app_icon_button.dart';
 import '../shared/widgets/app_choice_picker.dart';
@@ -24,15 +31,19 @@ import '../shared/widgets/app_dialog.dart';
 import '../shared/widgets/app_select_field.dart';
 import '../shortcuts/app_keymap.dart';
 import '../state/app_state.dart';
+import '../state/attached_task_delivery.dart';
+import '../state/clone_pane.dart';
+import '../state/harness_attachments.dart';
 import '../state/harness_placement.dart';
 import '../state/new_harness.dart';
 import '../store/store_editorial.dart';
 import 'engine_identity.dart';
-import 'codex_profile_field.dart';
+import 'codex_account_field.dart';
 import 'agent_picker.dart';
 import 'box_chrome.dart';
 import 'remote_folder_picker.dart';
 import 'new_agent_project_picker.dart';
+import 'new_harness_attachments.dart';
 import 'new_harness_help.dart';
 import 'dsh_install_panel.dart';
 
@@ -74,12 +85,26 @@ Future<NewAgentDialogResult?> showNewAgentDialog(
 
   /// The harness's first message, sent as it starts — the store's "Try this prompt".
   String? initialPrompt,
+
+  /// The workspace's chrome, for a caller above its [WorkspaceChromeScope]
+  /// (the workspace itself); others' is read from [context].
+  WorkspaceChrome? chrome,
+
+  /// Open on Existing folder with none chosen yet: a clone tile's Choose
+  /// folder, for the folder that the clone could not make.
+  bool chooseFolder = false,
+
+  /// The files of the start [initialDraft] came from, sent with its task. The
+  /// dialog works on a copy: closed without a start, these are as they were.
+  HarnessAttachments? attachments,
 }) {
   if (initialDraft != null) {
     machineId = initialDraft.machineId;
     initialEngine = initialDraft.engine;
-    initialFolder = initialDraft.project.folder;
-    initialProjectFolder = initialDraft.projectFolderRequest;
+    if (!chooseFolder) {
+      initialFolder = initialDraft.project.folder;
+      initialProjectFolder = initialDraft.projectFolderRequest;
+    }
     initialPermissionMode = initialDraft.permissionMode;
     initialPrompt = initialDraft.task;
   }
@@ -98,6 +123,9 @@ Future<NewAgentDialogResult?> showNewAgentDialog(
   // This dialog uses a separate route. Carry the live picker bindings with
   // it; showGeneralDialog does not capture inherited themes for us.
   final activeKeymap = keymap ?? KeymapTheme.of(context, listen: false);
+  // The workspace's chrome too: the web's hidden key hints and its phone
+  // width ([WorkspaceChrome.compactBelow]) hold in this route as well.
+  chrome ??= WorkspaceChromeScope.maybeOf(context);
   return showAppDialog<NewAgentDialogResult>(
     context: context,
     transitionDuration: Duration.zero,
@@ -120,10 +148,18 @@ Future<NewAgentDialogResult?> showNewAgentDialog(
         initialEngineProbe: initialEngineProbe,
         offerFindExisting: offerFindExisting,
         offerBackToSearch: offerBackToSearch,
+        chooseFolder: chooseFolder,
+        attachments: attachments,
       );
-      return activeKeymap == null
+      final scoped = chrome == null
           ? dialog
-          : KeymapProvider(keymap: activeKeymap, child: dialog);
+          : WorkspaceChromeScope(
+              chrome: chrome,
+              child: KeyHints(visible: chrome.showsKeyHints, child: dialog),
+            );
+      return activeKeymap == null
+          ? scoped
+          : KeymapProvider(keymap: activeKeymap, child: scoped);
     },
   );
 }
@@ -161,7 +197,13 @@ class _NewAgentDialog extends StatefulWidget {
     required this.offerBackToSearch,
     this.initialEngine,
     this.initialPrompt,
+    this.chooseFolder = false,
+    this.attachments,
   });
+
+  /// Open on Existing folder with none chosen yet ([showNewAgentDialog]).
+  final bool chooseFolder;
+  final HarnessAttachments? attachments;
 
   /// An engine or harness to open on, chosen elsewhere (the store); null lets
   /// the remembered or first installed engine win.
@@ -181,6 +223,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   late final _task = TextEditingController(
     text: widget.initialDraft?.task ?? widget.initialPrompt?.trim() ?? '',
   );
+  late final _attachments = widget.attachments?.copy();
+
   String? get _firstPrompt {
     final task = _task.text.trim();
     return task.isEmpty || !_takesTask || _taskTooLong ? null : task;
@@ -217,7 +261,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   late _FolderSource _folderSource =
       widget.initialProjectFolder?.repository != null
       ? _FolderSource.remote
-      : widget.initialFolder == null
+      : widget.initialFolder == null && !widget.chooseFolder
       ? _FolderSource.newProject
       : _FolderSource.local;
   String? _preparedFolder;
@@ -225,6 +269,25 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   bool _checkingCreation = false;
   bool get _confirmationPending => _creation?.awaitingConfirmation == true;
   bool get _choicesLocked => _submitting || _confirmationPending;
+
+  /// The window's state, and the computers' accounts, which decide whether the account picked can start.
+  late final _changes = Listenable.merge([
+    widget.notifier,
+    widget.notifier.accounts,
+  ]);
+
+  Future<void> _cancelPending() async {
+    if (_submitting || _creation?.canCancelPending != true) return;
+    setState(() => _submitting = true);
+    final problem = await widget.notifier.cancelAgentCreation(_creation!);
+    if (!mounted) return;
+    setState(() {
+      _submitting = false;
+      _error = problem ?? 'Creation cancelled.';
+      if (problem == null) _creation = null;
+    });
+  }
+
   late String _engine = allEngines.first.id;
   String? _harnessId;
   final _harnessSearchFocus = FocusNode(debugLabel: 'Harness search');
@@ -265,6 +328,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   @override
   void dispose() {
     _task.dispose();
+    _attachments?.dispose();
     _folderFocus.dispose();
     _agentSearchFocus.dispose();
     _harnessSearchFocus.dispose();
@@ -593,13 +657,27 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   bool get _machineIsThisComputer =>
       widget.notifier.stateOf(_machineId)?.isLocalMachine ?? false;
 
-  /// Create waits while the Codex profile list is still loading on a machine
+  /// Create waits while the Codex accounts are still loading on a machine
   /// that can launch into one, so a click cannot land before the choice does.
   bool get _waitingForCodexProfile =>
       _baseEngine(_engine) == 'codex' &&
       widget.initialDraft?.model == null &&
-      _availability('codex')?.supportsCodexHome == true &&
+      _picksCodexAccount &&
       _codexProfilesBusy;
+
+  /// Why the account picked would start nothing now: Create waits on it, and the field says it.
+  String? get _codexPickProblem =>
+      _baseEngine(_engine) == 'codex' &&
+          widget.initialDraft?.model == null &&
+          _picksCodexAccount
+      ? codexPickProblem(widget.notifier.accounts, _machineId, _codexProfile)
+      : null;
+
+  /// The machine's CLI lists its Codex accounts and starts one in an account's folder: an account can be picked there.
+  bool get _picksCodexAccount =>
+      _availability('codex')?.supportsCodexHome == true &&
+      widget.notifier.accounts.statusOf(_machineId) !=
+          AccountsStatus.unsupported;
 
   /// [Machine.displayName], not `name` — the latter is nullable and a machine
   /// that never got one would title the dialog "Create Agent on null".
@@ -648,7 +726,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         (_folderSource == _FolderSource.local ? _folder : null);
     if ((folder == null && project == null && !terminal) ||
         _submitting ||
-        (!_confirmationPending && _waitingForCodexProfile)) {
+        (!_confirmationPending &&
+            (_waitingForCodexProfile || _codexPickProblem != null))) {
       return;
     }
     final choice = _engine;
@@ -661,12 +740,35 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     final permissionMode = hasModes ? _permissionModeFor(engine) : null;
     final bypassPermission =
         permissionMode != null && permissionModeApproves(permissionMode);
+    // Files go into the live terminal, and the task after them.
+    final firstPrompt = _firstPrompt;
+    final files = _takesTask
+        ? _attachments?.files ?? const <HarnessAttachment>[]
+        : const <HarnessAttachment>[];
+    if (files.isNotEmpty &&
+        !_confirmationPending &&
+        !canAttachFiles(widget.notifier, _machineId)) {
+      setState(() => _error = cannotAttachFiles(_machineName));
+      return;
+    }
     if (!_confirmationPending) _creation = AgentCreationAttempt();
     setState(() {
       _checkingCreation = _confirmationPending;
       _submitting = true;
       _error = null;
     });
+    // Another computer may have signed the account out or removed it since it was picked.
+    if (!_confirmationPending &&
+        engine == 'codex' &&
+        widget.initialDraft?.model == null &&
+        profile != null) {
+      await widget.notifier.accounts.refresh(_machineId);
+      if (!mounted) return;
+      if (_codexPickProblem != null) {
+        setState(() => _submitting = false);
+        return;
+      }
+    }
     // A harness the machine does not have yet is installed FIRST, as its own
     // step with its own words: minutes of clone and toolchain under a button
     // that said "Creating harness…" would read as a create that hung. The
@@ -726,6 +828,49 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         return;
       }
     }
+    // The choices as they are now: a clone can end long after this form.
+    final notifier = widget.notifier;
+    final machineId = _machineId;
+    final model = terminal ? null : widget.initialDraft?.model;
+    final worktree =
+        _sameGitProject && widget.initialDraft?.worktreePreference != null
+        ? widget.initialDraft!.worktreePreference
+        : project?.gitSource != null
+        ? project!.createsWorktree
+        : null;
+    final report = _attachments?.onDeliveryProblem;
+    String? started(String agentId, String? folder) {
+      handOverFiles(
+        notifier,
+        machineId: machineId,
+        agentId: agentId,
+        files: files,
+        task: firstPrompt ?? '',
+        report: report,
+      );
+      unawaited(
+        notifier.agentPreference.remember(
+          choice,
+          harnessId: harness,
+          setup: LaunchSetup(
+            engine: engine,
+            harnessId: harness,
+            permissionMode: permissionMode ?? kDefaultPermissionMode,
+            model: model,
+          ),
+          worktree: worktree,
+        ),
+      );
+      return null;
+    }
+
+    final creation = _creation!
+      ..accountPicked = engine == 'codex' && _codexProfileChosen;
+    final form = creation.form = NewHarnessStart(
+      draft: _draft.forAnotherStart,
+      attachments: _attachments?.copy(),
+      onStarted: started,
+    );
     final error = await widget.notifier.createAgent(
       _machineId,
       engine: engine,
@@ -743,32 +888,15 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
           : null,
       model: terminal ? null : widget.initialDraft?.model,
       dsh: harness,
-      prompt: _firstPrompt,
-      attempt: _creation,
+      prompt: files.isEmpty ? firstPrompt : null,
+      attempt: creation,
     );
-    if (error == null && _creation?.agentId != null) {
-      unawaited(
-        widget.notifier.agentPreference.remember(
-          choice,
-          harnessId: harness,
-          setup: LaunchSetup(
-            engine: engine,
-            harnessId: harness,
-            permissionMode: permissionMode ?? kDefaultPermissionMode,
-            model: terminal ? null : widget.initialDraft?.model,
-            profile: engine == 'codex' && widget.initialDraft?.model == null
-                ? profile
-                : null,
-            profileMachineId: _machineId,
-          ),
-          worktree:
-              _sameGitProject && widget.initialDraft?.worktreePreference != null
-              ? widget.initialDraft!.worktreePreference
-              : project?.gitSource != null
-              ? project!.createsWorktree
-              : null,
-        ),
-      );
+    if (error == null) {
+      if (creation.agentId case final agentId?) {
+        form.run(agentId, null);
+      } else if (files.isNotEmpty && creation.form != null) {
+        report?.call(kStartedWithoutFiles);
+      }
     }
     if (!mounted) return;
     if (error != null) {
@@ -801,7 +929,9 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     _FolderSource.newProject =>
       _generatedProject ?? ProjectFolderRequest.newProject(name: _projectName),
     _FolderSource.local =>
-      _sameGitProject ? widget.initialDraft?.projectFolderRequest : null,
+      _folder != null && _sameGitProject
+          ? widget.initialDraft?.projectFolderRequest
+          : null,
     _FolderSource.remote => switch (_repository) {
       final repository? => ProjectFolderRequest.remote(repository),
       null => null,
@@ -857,7 +987,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     // opened with.
     grid.AppTheme.watch(context);
     return ListenableBuilder(
-      listenable: widget.notifier,
+      listenable: _changes,
       builder: (context, _) => PopScope<NewAgentDialogResult>(
         // The launch request cannot be cancelled after it is sent. Keep its
         // outcome visible instead of allowing an accidental second launch.
@@ -891,7 +1021,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         !_picking &&
         !_submitting &&
         (_confirmationPending || !_taskTooLong) &&
-        (_confirmationPending || !_waitingForCodexProfile);
+        (_confirmationPending ||
+            !_waitingForCodexProfile && _codexPickProblem == null);
 
     return CallbackShortcuts(
       bindings: {
@@ -983,8 +1114,16 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                               minHeight: _tileHeight(
                                 MediaQuery.textScalerOf(context),
                                 compactHeight: compactHeight,
+                                finger: _finger,
                               ),
                             ),
+                            if (_attachments case final attachments?) ...[
+                              const SizedBox(height: 8),
+                              NewHarnessAttachmentChips(
+                                attachments: attachments,
+                                enabled: !_choicesLocked,
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -1052,13 +1191,14 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                             : () => Navigator.of(context).pop(),
                         style: TextButton.styleFrom(
                           foregroundColor: grid.AppPalette.textSecondary,
-                        ),
+                        ).merge(_fingerButton),
                         child: Text(widget.onBack == null ? 'Close' : 'Back'),
                       ),
                     if (widget.offerFindExisting &&
                         _confirmationPending &&
                         (!_submitting || _checkingCreation))
                       TextButton.icon(
+                        style: _fingerButton,
                         onPressed: _submitting
                             ? null
                             : () =>
@@ -1067,12 +1207,19 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                         icon: const Icon(AppIcons.search, size: 16),
                         label: const Text('Find a harness'),
                       ),
+                    if (_creation?.canCancelPending == true)
+                      TextButton(
+                        key: const ValueKey('cancel-pending-creation'),
+                        style: _fingerButton,
+                        onPressed: _submitting ? null : _cancelPending,
+                        child: const Text('Cancel request'),
+                      ),
                     FilledButton(
                       key: const ValueKey('create-agent-submit'),
                       focusNode: _actionFocus,
                       onPressed: canCreate ? _submit : null,
                       style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 32),
+                        minimumSize: Size(0, _finger ? kFingerTarget : 32),
                         maximumSize: const Size(420, double.infinity),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
@@ -1113,10 +1260,6 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                                       overflow: TextOverflow.ellipsis,
                                       _checkingCreation
                                           ? 'Checking status…'
-                                          : _folderSource ==
-                                                    _FolderSource.remote &&
-                                                _preparedFolder == null
-                                          ? 'Cloning and starting…'
                                           : _installing
                                           ? 'Installing ${_labelOf(_harnessId ?? _engine)}…'
                                           : _engineIsTerminal
@@ -1142,7 +1285,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                     (_advancedOpen || _confirmationPending) &&
                     constraints.maxWidth < 740 * math.min(1.4, scale);
                 // Keep the controls mounted when the footer wraps or hides.
-                // In particular, an explicit Default profile must stay chosen.
+                // In particular, an explicit System default must stay chosen.
                 final controls = Flex(
                   direction: stacked ? Axis.vertical : Axis.horizontal,
                   mainAxisSize: stacked ? MainAxisSize.min : MainAxisSize.max,
@@ -1162,29 +1305,33 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     controls,
-                    const SizedBox(height: 8),
-                    DefaultTextStyle(
-                      style: boxMonoStyle(),
-                      child: BoxHintStrip(
-                        hints: [
-                          BoxHint(
-                            Theme.of(context).platform == TargetPlatform.macOS
-                                ? 'cmd-enter'
-                                : 'ctrl-enter',
-                            _confirmationPending ? 'check status' : 'create',
-                            onTap: canCreate ? _submit : null,
-                          ),
-                          const BoxHint('tab / shift-tab', 'fields'),
-                          BoxHint(
-                            'esc',
-                            widget.onBack == null ? 'close' : 'back',
-                            onTap: _submitting
-                                ? null
-                                : () => Navigator.of(context).maybePop(),
-                          ),
-                        ],
+                    // Keys where the host shows them; the web's buttons say
+                    // the same with a click (audit S8).
+                    if (KeyHints.visibleOf(context)) ...[
+                      const SizedBox(height: 8),
+                      DefaultTextStyle(
+                        style: boxMonoStyle(),
+                        child: BoxHintStrip(
+                          hints: [
+                            BoxHint(
+                              Theme.of(context).platform == TargetPlatform.macOS
+                                  ? 'cmd-enter'
+                                  : 'ctrl-enter',
+                              _confirmationPending ? 'check status' : 'create',
+                              onTap: canCreate ? _submit : null,
+                            ),
+                            const BoxHint('tab / shift-tab', 'fields'),
+                            BoxHint(
+                              'esc',
+                              widget.onBack == null ? 'close' : 'back',
+                              onTap: _submitting
+                                  ? null
+                                  : () => Navigator.of(context).maybePop(),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 );
               },
@@ -1237,9 +1384,26 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   /// A tile's height, which depends on the text size and the window's height
   /// but never on its width — so the task field, laid out outside the tiles'
   /// LayoutBuilder, can be the same height as they are.
-  static double _tileHeight(TextScaler scaler, {required bool compactHeight}) {
-    return math.max(32, scaler.scale(grid.AppType.monoSize) * 1.35 + 14);
+  static double _tileHeight(
+    TextScaler scaler, {
+    required bool compactHeight,
+    bool finger = false,
+  }) {
+    return math.max(
+      finger ? kFingerTarget : 32,
+      scaler.scale(grid.AppType.monoSize) * 1.35 + 14,
+    );
   }
+
+  /// On a phone every control here is a finger's size ([kFingerTarget]).
+  bool get _finger => workspaceIsCompact(context);
+
+  /// A text button's style on a phone: a finger's size; null elsewhere.
+  ButtonStyle? get _fingerButton => _finger
+      ? TextButton.styleFrom(
+          minimumSize: const Size(kFingerTarget, kFingerTarget),
+        )
+      : null;
 
   Widget _choices() => LayoutBuilder(
     builder: (context, constraints) {
@@ -1250,7 +1414,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
       // Their shared full width also makes keyboard focus easy to follow.
       final tileSize = Size(
         constraints.maxWidth,
-        _tileHeight(scaler, compactHeight: compactHeight),
+        _tileHeight(scaler, compactHeight: compactHeight, finger: _finger),
       );
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -1309,6 +1473,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
             onChanged: _chooseHarness,
           ),
           TextButton(
+            style: _fingerButton,
             onPressed: _choicesLocked
                 ? null
                 : () {
@@ -1419,6 +1584,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                 const SizedBox(width: 12),
                 TextButton(
                   key: const Key('new-agent-retry-check'),
+                  style: _fingerButton,
                   onPressed: _checkingEngines ? null : _retryEngineCheck,
                   child: Text(_checkingEngines ? 'Checking…' : 'Retry'),
                 ),
@@ -1465,6 +1631,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
               notifier: widget.notifier,
               machineId: _machineId,
               initialFolder: _folder,
+              chooseFolder: _folderSource == _FolderSource.local,
               initialProject: _repository != null
                   ? ProjectFolderRequest.remote(_repository!)
                   : _projectName != null
@@ -1507,13 +1674,12 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     crossAxisAlignment: CrossAxisAlignment.start,
     mainAxisSize: MainAxisSize.min,
     children: [
-      if (_availability('codex')?.supportsCodexHome == true)
-        CodexProfileField(
+      if (_picksCodexAccount)
+        CodexAccountField(
           textStyle: boxMonoStyle(),
           valueChosen: _codexProfileChosen,
           notifier: widget.notifier,
           machineId: _machineId,
-          machineIsThisComputer: _machineIsThisComputer,
           value: _codexProfile,
           observedPaths: {
             for (final agent in widget.notifier.stateOf(_machineId)!.agents)
@@ -1538,9 +1704,9 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         Text(
           _availability('codex') == null
               ? _engineCheckFailed && !_checkingEngines
-                    ? 'Retry the agent check above to load Codex profiles.'
-                    : 'Checking whether $_machineName supports Codex profiles…'
-              : 'Update Harness CLI on $_machineName to choose a Codex profile.',
+                    ? 'Retry the agent check above to load accounts.'
+                    : 'Checking whether $_machineName supports accounts…'
+              : pickUpdateLine(_machineName),
           style: Theme.of(context).textTheme.bodySmall,
         ),
     ],
@@ -1580,7 +1746,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         decoration: InputDecoration(
           hintText: 'Tell your agent what to do first.',
           // Readable, not faint: the hint says what the field is for.
-          hintStyle: boxMonoStyle(color: kBoxFaint),
+          hintStyle: boxMonoStyle(color: kBoxHint),
           // One line, so an empty box is exactly a tile tall at any width.
           hintMaxLines: 1,
           errorText: tooLong
@@ -1648,7 +1814,9 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
           style: TextButton.styleFrom(
             foregroundColor: grid.AppPalette.textSecondary,
             textStyle: boxMonoStyle(),
-            minimumSize: const Size(28, 28),
+            minimumSize: _finger
+                ? const Size(kFingerTarget, kFingerTarget)
+                : const Size(28, 28),
             padding: const EdgeInsets.all(6),
           ),
           child: Text(_advancedOpen ? '[-] Advanced' : '[+] Advanced'),

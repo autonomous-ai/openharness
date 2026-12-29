@@ -4,6 +4,7 @@ import {
   encodeTerminalHop,
   parseTerminalClientFrame,
   TERMINAL_BINARY_CLIENT_UP_KINDS,
+  TERMINAL_BINARY_MACHINE_KINDS,
   TerminalBinaryKind,
   TerminalHopDirection,
 } from './terminalBinary.js'
@@ -44,7 +45,7 @@ describe('opaque terminal binary relay codec', () => {
     const frame = opaque(TerminalBinaryKind.input)
     frame.writeUInt32BE(15, 16)
     expect(parseTerminalClientFrame(frame)).toBeNull()
-    frame.writeUInt32BE(16, 16); frame[5] = 9
+    frame.writeUInt32BE(16, 16); frame[5] = 11
     expect(parseTerminalClientFrame(frame)).toBeNull()
   })
 
@@ -77,5 +78,31 @@ describe('opaque terminal binary relay codec', () => {
     expect(TERMINAL_BINARY_CLIENT_UP_KINDS.has(TerminalBinaryKind.output)).toBe(false)
     expect(TERMINAL_BINARY_CLIENT_UP_KINDS.has(TerminalBinaryKind.keyframe)).toBe(false)
     expect(TERMINAL_BINARY_CLIENT_UP_KINDS.has(TerminalBinaryKind.sync)).toBe(false)
+  })
+
+  // #6217: an app's own puts (the CLI's appPaste and appInput) cross the relay as a person's paste and keys do. They are
+  // only ever a client's: a machine sending one toward its clients is refused, as an input frame from it would be.
+  it('a client may send appPaste and appInput up; a frame of either kind going down is refused', () => {
+    expect([TerminalBinaryKind.appPaste, TerminalBinaryKind.appInput]).toEqual([9, 10])
+    for (const kind of [TerminalBinaryKind.appPaste, TerminalBinaryKind.appInput]) {
+      const frame = opaque(kind)
+      expect(parseTerminalClientFrame(frame)).toMatchObject({ kind, bytes: frame })
+      expect(TERMINAL_BINARY_CLIENT_UP_KINDS.has(kind)).toBe(true)
+      const packet = encodeTerminalHop(TerminalHopDirection.down, '00112233-4455-6677-8899-aabbccddeeff', frame)!
+      expect(decodeTerminalHop(packet)).toMatchObject({ direction: TerminalHopDirection.down, kind, clientFrame: frame })
+      expect(TERMINAL_BINARY_MACHINE_KINDS.has(kind)).toBe(false)
+    }
+    expect([...TERMINAL_BINARY_MACHINE_KINDS]).toEqual([TerminalBinaryKind.output, TerminalBinaryKind.keyframe, TerminalBinaryKind.sync])
+  })
+
+  // Agent browser streams: VNC bytes up, the viewer's keys, pointer and clipboard down, both as kind 8.
+  it('relays binary kind 8 both ways, and takes it from a client', () => {
+    expect(TerminalBinaryKind.browser).toBe(8)
+    for (const direction of [TerminalHopDirection.up, TerminalHopDirection.down]) {
+      const frame = opaque(TerminalBinaryKind.browser)
+      const packet = encodeTerminalHop(direction, '00112233-4455-6677-8899-aabbccddeeff', frame)!
+      expect(decodeTerminalHop(packet)).toMatchObject({ direction, kind: TerminalBinaryKind.browser, clientFrame: frame })
+    }
+    expect(TERMINAL_BINARY_CLIENT_UP_KINDS.has(TerminalBinaryKind.browser)).toBe(true)
   })
 })

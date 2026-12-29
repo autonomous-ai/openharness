@@ -6,9 +6,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BackendSocket } from './backendSocket.js'
+import { relaySocket } from './testing/relaySocket.js'
 import { bindLaunchRequests } from './testing/socketCore.js'
 import { env } from './config/env.js'
-import { emptyPorts } from './core/api.js'
+import { emptyPorts, STORE_OFF, STORE_FALLBACKS } from './core/api.js'
 import { createServiceHost } from './core/serviceHost.js'
 import { refreshDshRegistry } from './dsh/catalog.js'
 import { dshInstallDir, invalidateInstalledDsh, upsertInstalledRecord } from './dsh/installed.js'
@@ -27,9 +28,12 @@ describe('the DSH requests on the local socket', () => {
   let remove: StoreDeps['remove']
   const serveStore = (faults: ReadonlySet<string> = new Set()): void => {
     const host = createServiceHost(emptyPorts(), { log: () => {}, faults })
-    const deps: StoreDeps = { refresh: refreshDshRegistry, rows: dshListRows, mutate: (input, progress) => mutate(input, progress), remove: (id) => remove(id) }
+    const deps: StoreDeps = { prepare: () => true, setupAgain: async () => ({ done: 0, needsSetup: 0, busy: 0 }), refresh: refreshDshRegistry, rows: dshListRows, mutate: (input, progress) => mutate(input, progress), remove: (id) => remove(id) }
     const core = fakeCore({ clients: { dshInstallStatus: (status) => socket.send({ type: 'dsh_install_status', payload: status }) } })
-    host.serve('store', (api) => startStore(api, deps), core, STORE_REQUESTS)
+    host.start('store', (api, ports) => {
+      ports.store = STORE_OFF
+      return startStore(api, deps)
+    }, core, STORE_FALLBACKS, STORE_REQUESTS)
     socket.serviceRouter = (type, payload, asker, reply) => host.route(type, payload, asker, reply)
   }
   beforeEach(() => {
@@ -37,7 +41,7 @@ describe('the DSH requests on the local socket', () => {
     savedDshDir = env.DSH_DIR
     env.DSH_DIR = join(root, 'dsh')
     invalidateInstalledDsh()
-    socket = new BackendSocket('token')
+    socket = relaySocket('token')
     bindLaunchRequests(socket)
     frames = []
     socket.registerLocalClient('local:store', { sendFrame: (frame) => { frames.push(frame as (typeof frames)[number]); return true }, sendBinary: () => true })

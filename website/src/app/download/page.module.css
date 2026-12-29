@@ -45,11 +45,6 @@
 .activeTab { display: flex; align-items: center; padding-inline: 2ch; }
 .page .brand { color: var(--download-muted); }
 .activeTab { background: var(--download-background); }
-.textAction { display: flex; align-items: center; justify-content: flex-end; min-width: 17ch; }
-.brand:hover,
-.textAction:hover,
-.brand:focus-visible,
-.textAction:focus-visible { font-weight: 700; }
 
 .main { max-width: 148ch; margin-inline: auto; padding: 4lh 4ch 2lh; }
 .intro { margin-bottom: 3lh; }
@@ -64,7 +59,6 @@
 .section { min-width: 0; }
 .section + .section { border-left: 1px solid var(--download-border); }
 .sectionHeader { display: flex; align-items: baseline; gap: 2ch; padding: 1lh 2ch; border-bottom: 1px solid var(--download-border); }
-.sectionNumber { color: var(--download-muted); }
 .sectionHeader h2 { font: inherit; font-weight: 600; }
 .sectionBody { padding: 1lh 2ch 2lh; }
 .description { color: var(--download-muted); margin-bottom: 2lh; }
@@ -85,6 +79,7 @@
 .download:focus-visible .platform,
 .download:focus-visible .downloadAction { font-weight: 700; }
 .platformDetail { color: var(--download-muted); font-size: 12px; }
+.suggested .platformDetail { color: var(--download-foreground); }
 .downloadAction { text-align: right; white-space: nowrap; }
 
 .commands { list-style: none; display: grid; gap: 1lh; margin-bottom: 1lh; }
@@ -109,7 +104,6 @@
   .bar { padding-inline: 0 1ch; gap: 0; font-size: 12px; }
   .brand,
   .activeTab { padding-inline: 1ch; }
-  .textAction { min-width: 16ch; }
   .main { padding: 2lh 2ch; }
   .intro { margin-bottom: 2lh; }
   .intro h1 { font-size: 24px; }

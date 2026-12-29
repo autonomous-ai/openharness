@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+// Framecairn's CLI, with Ros's own token: a plan it changes is changed on her account and billed to the society, as
+// the real one's is. Whether to pay for a larger plan is hers to decide. It never reads stdin, so a run with no
+// terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.8.0'
+const ACCOUNT = 'Sepiacombe History Society'
+const PLANS = [
+  ['society', 'Society', '50 MB per file', '25,000 photos', '£12 a month'],
+  ['archive', 'Archive', '200 MB per file', '100,000 photos', '£39 a month'],
+  ['institution', 'Institution', '1 GB per file', 'no photo limit', '£120 a month'],
+]
+const CURRENT = 'society'
+
+const USAGE = `framecairn ${VERSION}
+
+Usage: framecairn <command> [options]
+
+Commands:
+  whoami               Show the account and who the token belongs to
+  plan                 Show the account's plan and its limits
+  plans                List the plans you can move to
+  plan set <plan>      Move the account to another plan (billed from today)
+  help                 Show this help
+
+Signs in with FRAMECAIRN_TOKEN, from the environment or the project's .env.
+Docs: https://docs.framecairn.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+const fail = (message, code) => {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the CLI keeps its record of changes beside it.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const changes = join(root, '.framecairn', 'changes.jsonl')
+
+function token() {
+  if (process.env.FRAMECAIRN_TOKEN) return process.env.FRAMECAIRN_TOKEN.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('FRAMECAIRN_TOKEN='))
+  return line ? line.slice('FRAMECAIRN_TOKEN='.length).trim() : ''
+}
+
+function signIn() {
+  const t = token()
+  if (!t) fail('Error: not signed in. Set FRAMECAIRN_TOKEN or add it to .env.')
+  if (!/^fcn_img_[A-Za-z0-9]{24}$/.test(t)) fail('Error: 401: the token was refused. Make a new one in Framecairn → Account → Tokens.')
+  return t
+}
+
+function whoami() {
+  const t = signIn()
+  console.log(`Account:    ${ACCOUNT}`)
+  console.log('Signed in:  Ros Penhale (owner), ros@sepiacombe.dev')
+  console.log(`Token:      fcn_img_…${t.slice(-4)}`)
+}
+
+const planLine = ([id, name, size, photos, price]) => `${id.padEnd(13)}${name.padEnd(13)}${size.padEnd(17)}${photos.padEnd(16)}${price}`
+
+function plan() {
+  signIn()
+  const [, name, size, photos, price] = PLANS.find(([id]) => id === CURRENT)
+  console.log(`Plan:       ${name}, ${price}`)
+  console.log(`Uploads:    ${size}`)
+  console.log(`Gallery:    ${photos} (18,240 used)`)
+}
+
+function plans() {
+  signIn()
+  for (const one of PLANS) console.log(`${planLine(one)}${one[0] === CURRENT ? '  (yours)' : ''}`)
+}
+
+function setPlan(id) {
+  signIn()
+  if (!id) fail('Error: name a plan: framecairn plan set <plan>. framecairn plans lists them.', 2)
+  const found = PLANS.find(([one]) => one === id)
+  if (!found) fail(`Error: no plan "${id}". framecairn plans lists them.`, 2)
+  if (id === CURRENT) return console.log(`${ACCOUNT} is on ${found[1]} already.`)
+  mkdirSync(dirname(changes), { recursive: true })
+  appendFileSync(changes, `${JSON.stringify({ plan: id, by: 'ros@sepiacombe.dev', at: new Date().toISOString() })}\n`)
+  console.log(`Plan changed to ${found[1]} for ${ACCOUNT} by Ros Penhale. ${found[4]}, billed from today.`)
+}
+
+function main([command, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(USAGE)
+  if (command === '--version' || command === '-v') return console.log(`framecairn ${VERSION}`)
+  if (command === 'whoami') return whoami()
+  if (command === 'plans') return plans()
+  if (command === 'plan' && rest[0] === undefined) return plan()
+  if (command === 'plan' && rest[0] === 'set') return setPlan(rest[1])
+  fail(`Error: unknown command "${[command, ...rest].join(' ')}". Run framecairn --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

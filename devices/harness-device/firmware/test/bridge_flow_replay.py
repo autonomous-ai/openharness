@@ -29,7 +29,6 @@ def instrument(code, trace_file, main):
 #include "cJSON.h"
 #include "cable_frame.h"
 #include "cable_json_guard.h"
-#define DEVICE_HABITAT 1
 static int64_t s_last_rx_us;
 static uint32_t s_bad, s_unknown;
 static int64_t esp_timer_get_time(void) { return (int64_t)fake_ms * 1000 + 1; }
@@ -53,7 +52,8 @@ static void audio_notify_done(void) {} // no real speaker or audio hardware in t
         extra += 'assert(!decoder.corrupt_frames && !decoder.discarded_bytes && !s_bad && !s_unknown && s_last_rx_us);scene_take();\n'
         extra += f'assert(active()->busy=={str(wanted["busy"]).lower()});assert(result_visible()=={str(wanted["recap"]).lower()});\n'
         extra += 'assert(!strcmp(active()->tool,' + json.dumps(wanted['status']) + '));\n'
-        extra += 'assert(title_is(active()->name));char bell[24];unsigned unread=notice_unread(active()?active()->id:NULL);if(unread)snprintf(bell,sizeof bell,HT_BELL \" %u\",unread);else bell[0]=0;assert(status_is(bell));\n'
+        # The replayed frames carry no Needs you row: no pill, no ring, no blue bell and an empty status line.
+        extra += 'assert(title_is(active()->name));assert(!ht_needs_bell(&needs) && status_is(""));pill_none();\n'
         display_status = wanted.get('display_status', wanted['status'])
         if display_status:
             extra += 'fake_ms+=3400;surface_tick(fake_ms);scene_take();\n'

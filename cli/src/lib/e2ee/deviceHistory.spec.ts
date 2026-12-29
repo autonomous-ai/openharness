@@ -3,8 +3,10 @@ import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
 import { ed25519 } from '@noble/curves/ed25519'
 import { emptyDevLogState, nextDevLogEntry, signDevLogEntry, applyDevLogEntries, type DevLogEntry, type DevLogState } from './deviceLog.js'
-import { devLogHistory } from './deviceHistory.js'
+import { devLogHistory, removalLabel } from './deviceHistory.js'
+import { b64d, fingerprint } from './core.js'
 import { devLogDivergence } from './deviceLogSyncer.js'
+import toldVectors from './deviceToldBy.vectors.json' with { type: 'json' }
 import vectors from './deviceHistory.vectors.json' with { type: 'json' }
 
 const b64 = (u: Uint8Array): string => Buffer.from(u).toString('base64')
@@ -59,8 +61,10 @@ describe('devLogHistory', () => {
 describe('shared history and divergence vectors', () => {
   it('the Dart copies are byte-identical to this fixture', () => {
     const here = readFileSync(fileURLToPath(new URL('./deviceHistory.vectors.json', import.meta.url)))
-    for (const app of ['desktop', 'mobile']) {
-      const copy = readFileSync(fileURLToPath(new URL(`../../../../${app}/test/viewer/deviceHistory.vectors.json`, import.meta.url)))
+    // Named in full: CI's planner reads these paths to run this spec when a copy changes (scripts/ci-plan.py PR_READS).
+    for (const [app, path] of [['desktop', '../../../../desktop/test/viewer/deviceHistory.vectors.json'],
+      ['mobile', '../../../../mobile/test/viewer/deviceHistory.vectors.json']]) {
+      const copy = readFileSync(fileURLToPath(new URL(path, import.meta.url)))
       expect(copy.equals(here), `${app} copy differs: run scripts/gen-devhistory-vectors.ts and copy it`).toBe(true)
     }
   })
@@ -94,4 +98,98 @@ describe('shared history and divergence vectors', () => {
       expect(devLogDivergence(state, theirs)).toBe(c.expect)
     })
   }
+})
+
+describe('the device a removal came from', () => {
+  const d = key(4), stranger = key(5)
+  /** a (a machine), b and c on the log, then c taken out by a with `label`, c calling itself `named`. */
+  const removal = (label: string, named = 'ipad') => {
+    let state: DevLogState = emptyDevLogState('acct')
+    const entries: DevLogEntry[] = []
+    const push = (op: 'add' | 'remove', k: { pub: string }, signer: { pub: string; priv: Uint8Array }, name: string) => {
+      const e = signDevLogEntry(nextDevLogEntry(state, { op, pub: k.pub, kind: k.pub === a.pub ? 'machine' : 'viewer', machineId: k.pub === a.pub ? 'a'.repeat(32) : '', label: name, signer: signer.pub }, 10), signer.priv)
+      state = applyDevLogEntries(state, [e]).state
+      entries.push(e)
+    }
+    push('add', a, a, 'mac')
+    push('add', b, b, 'phone')
+    push('add', c, c, named)
+    push('remove', c, a, label)
+    return { state, entries }
+  }
+  const row = (label: string, opts: { named?: string; pending?: string[]; from?: number } = {}) => {
+    const { state, entries } = removal(label, opts.named)
+    return devLogHistory(entries.slice(opts.from ?? 0), { selfPub: a.pub, joinedSeq: 0, pending: opts.pending ?? [], active: state.active })[0]
+  }
+  const mac = { pub: a.pub, label: 'mac' }
+
+  it('is named beside the signer, by its name in the log', () => {
+    expect(removalLabel(b.pub)).toBe(`told:${b.pub}`)
+    expect(removalLabel(b.pub).length).toBeLessThanOrEqual(60)
+    expect(row(removalLabel(b.pub))).toMatchObject({ op: 'removed', label: 'ipad', by: mac, toldBy: { pub: b.pub, label: 'phone', flagged: false } })
+  })
+
+  it('is flagged while nobody has looked at it', () => {
+    expect(row(removalLabel(b.pub), { pending: [b.pub] })).toMatchObject({ by: mac, toldBy: { pub: b.pub, label: 'phone', flagged: true } })
+  })
+
+  it('is flagged, without a name, when the log holds no such key', () => {
+    expect(row(removalLabel(stranger.pub)).toldBy).toEqual({ pub: stranger.pub, label: '', fingerprint: fingerprint(b64d(stranger.pub)), flagged: true })
+  })
+
+  it('is flagged when the log took that key in only after the removal', () => {
+    const { state, entries } = removal(removalLabel(d.pub))
+    const later = signDevLogEntry(nextDevLogEntry(state, { op: 'add', pub: d.pub, kind: 'viewer', machineId: '', label: 'late', signer: d.pub }, 10), d.priv)
+    const active = applyDevLogEntries(state, [later]).state.active
+    for (const from of [0, 2]) {
+      const rows = devLogHistory([...entries, later].slice(from), { selfPub: a.pub, pending: [], active })
+      expect(rows[1].toldBy).toMatchObject({ pub: d.pub, label: '', flagged: true })
+    }
+  })
+
+  it('is named from the devices of now when its own add is outside the part that is known', () => {
+    expect(row(removalLabel(b.pub), { from: 2 })).toMatchObject({ label: 'ipad', toldBy: { pub: b.pub, label: 'phone', flagged: false } })
+  })
+
+  it.each([
+    ['nothing after it', 'told:'],
+    ['not a key', 'told:phone'],
+    ['a short key', `told:${b64(new Uint8Array(31))}`],
+    ['a second spelling of a key', `told:${b.pub.replace(/Q=$/, 'R=')}`],
+    ['a word after the key', `told:${b.pub} x`],
+    ['the signer itself', `told:${a.pub}`],
+  ])('is flagged and unnamed when it is malformed: %s', (_, label) => {
+    expect(row(label)).toMatchObject({ by: mac, toldBy: { pub: '', label: '', fingerprint: '', flagged: true } })
+  })
+
+  it.each([['the name of the device', 'ipad'], ['another word', 'x'], ['another case', `Told:${b.pub}`], ['no word', '']])('is nobody for an ordinary removal: %s', (_, label) => {
+    expect(row(label)).not.toHaveProperty('toldBy')
+  })
+
+  it('is nobody when the removed device was itself named so, whichever key it named', () => {
+    for (const named of [removalLabel(b.pub), removalLabel(d.pub), 'told:x']) expect(row(named, { named })).not.toHaveProperty('toldBy')
+  })
+
+  it('is not named where the removed device\'s own name is not known, or may have changed: a part of the log, a frozen one', () => {
+    const unnamed = { pub: '', label: '', fingerprint: '', flagged: true }
+    expect(row(removalLabel(b.pub), { from: 3 })).toMatchObject({ label: '', toldBy: unnamed })
+    const { state, entries } = removal(removalLabel(b.pub))
+    const frozen = (label: string) => devLogHistory(entries.slice(0, 3), { selfPub: a.pub, pending: [], active: state.active, loose: [{ ...entries[3], label }] })[0]
+    expect(frozen(removalLabel(b.pub))).toMatchObject({ whileFrozen: true, toldBy: unnamed })
+    expect(frozen('ipad')).not.toHaveProperty('toldBy')
+  })
+
+  it('is written in the one spelling of its key, and as nobody that can be read when it is no key', () => {
+    for (const spelling of [`${b.pub}${'='.repeat(20)}`, `${b.pub.slice(0, 20)}\n${b.pub.slice(20)}`, b.pub.replace(/Q=$/, 'R=')]) expect(removalLabel(spelling)).toBe(`told:${b.pub}`)
+    for (const none of ['', 'x', b64(new Uint8Array(33))]) expect(removalLabel(none)).toBe('told:')
+  })
+
+  // The fixture the phone's reader is held to as well (scripts/gen-devhistory-vectors.ts).
+  it.each(toldVectors.cases)('shared vector: $name', (v) => {
+    const entries = v.entries as unknown as DevLogEntry[]
+    const active = applyDevLogEntries(emptyDevLogState(toldVectors.acct), entries).state.active
+    const pubs = toldVectors.pubs as Record<string, string>
+    const rows = devLogHistory(entries.slice(v.from - 1), { selfPub: pubs.a, pending: v.pending.map((k) => pubs[k]), active })
+    expect(rows.find((r) => r.seq === 4)!.toldBy ?? null).toEqual(v.toldBy)
+  })
 })

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install the adapter CLI from THIS working tree into ~/.harness/cli — the local twin of
+# Install the adapter CLI from THIS working tree into Harness's cli folder (~/.harness/cli; on Linux, the
+# one harness_roots below finds) — the local twin of
 # scripts/upload-cli.sh with the GCS round-trip cut out. It produces exactly the layout the public
 # installer does (the hosted installer), so afterwards `harness` on this computer IS
 # your build. Nothing is uploaded, nothing is version-bumped, nothing is git-committed.
@@ -33,10 +34,45 @@ ADAPTER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # this package
 SRC_CLI="$ADAPTER_DIR/dist/cli.js"
 SRC_NOTIFY="$ADAPTER_DIR/dist/notify.mjs"
 
-# Install layout — same defaults as src/config/env.ts, overridable for a sandboxed try-out.
-CLI_DIR="${ADAPTER_CLI_DIR:-$HOME/.harness/cli}"
-DATA_DIR="${ADAPTER_DATA_DIR:-$CLI_DIR/data}"
-BIN_DIR="${HARNESS_BIN_DIR:-$HOME/.local/bin}"
+# The two folders Harness keeps its files in, by the rule every Harness program follows
+# (src/config/harnessHome.ts), as the public installer finds them. On Linux, the XDG data and state
+# folders; while only ~/.harness exists, ~/.harness, which the daemon moves at its next start.
+# Elsewhere ~/.harness. The data root's marker (.harness-root) is the one switch: it is there only once
+# that move is done, or after a fresh install, so a folder something else made there switches nothing.
+harness_roots() {
+  HARNESS_DATA_ROOT="$HOME/.harness"
+  HARNESS_STATE_ROOT="$HOME/.harness"
+  [ "$(uname -s)" = Linux ] || return 0
+  # Only an absolute path counts, as the XDG spec says. A run of / is squeezed to one and a trailing one
+  # dropped, so the paths written into the launcher are spelled as the CLI's own join spells them.
+  case "${XDG_DATA_HOME:-}" in
+    /*) _xdg_data="$(printf '%s' "$XDG_DATA_HOME" | tr -s /)"; _xdg_data="${_xdg_data%/}/harness" ;;
+    *)  _xdg_data="$HOME/.local/share/harness" ;;
+  esac
+  case "${XDG_STATE_HOME:-}" in
+    /*) _xdg_state="$(printf '%s' "$XDG_STATE_HOME" | tr -s /)"; _xdg_state="${_xdg_state%/}/harness" ;;
+    *)  _xdg_state="$HOME/.local/state/harness" ;;
+  esac
+  if [ -f "$_xdg_data/.harness-root" ] || [ ! -e "$HOME/.harness" ]; then
+    HARNESS_DATA_ROOT="$_xdg_data"
+    HARNESS_STATE_ROOT="$_xdg_state"
+  fi
+}
+harness_roots
+# A fresh install on the XDG roots marks its data root Harness's, so a ~/.harness something old makes
+# later never takes the computer back. One on ~/.harness, or marked already, has nothing to mark.
+mark_data_root() {
+  [ "$HARNESS_DATA_ROOT" != "$HOME/.harness" ] && [ ! -f "$HARNESS_DATA_ROOT/.harness-root" ] || return 0
+  (umask 077 && mkdir -p "$HARNESS_DATA_ROOT" && printf '1\n' > "$HARNESS_DATA_ROOT/.harness-root")
+}
+
+# Install layout — same defaults as src/config/env.ts, overridable for a sandboxed try-out. A relative override is
+# under the home, as every Harness program reads it (src/config/envFields.ts homePath), never under the folder this
+# script was run from.
+under_home() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$HOME" "$1" ;; esac; }
+CLI_DIR="$(under_home "${ADAPTER_CLI_DIR:-$HARNESS_DATA_ROOT/cli}")"
+DATA_DIR="$(under_home "${ADAPTER_DATA_DIR:-$CLI_DIR/data}")"
+BIN_DIR="$(under_home "${HARNESS_BIN_DIR:-$HOME/.local/bin}")"
 LAUNCHER="$BIN_DIR/harness"
 PID_FILE="$DATA_DIR/adapter.pid"
 
@@ -64,7 +100,7 @@ done
 # the public installer pins an absolute path, which this script's header promises to match.
 # The managed runtime wins when it is present, so a dev install drives the same cli.js on the same
 # Node the desktop app uses instead of quietly forking onto whatever PATH resolves.
-HARNESS_RUNTIME_NODE="${HARNESS_RUNTIME_NODE:-$HOME/.harness/runtime/current-node}"
+HARNESS_RUNTIME_NODE="${HARNESS_RUNTIME_NODE:-$HARNESS_STATE_ROOT/runtime/current-node}"
 NODE_BIN=""
 if [ -r "$HARNESS_RUNTIME_NODE" ]; then
   CANDIDATE="$(cat "$HARNESS_RUNTIME_NODE" 2>/dev/null || true)"
@@ -73,11 +109,55 @@ fi
 if [ -z "$NODE_BIN" ]; then
   NODE_BIN="$(command -v node 2>/dev/null || true)"
 fi
-[ -n "$NODE_BIN" ] || { echo "error: node not found — the CLI is plain JS run by your Node (>= 20)" >&2; exit 1; }
-NODE_MAJOR="$("$NODE_BIN" -e 'process.stdout.write(String(process.versions.node.split(".")[0]))')"
-[ "$NODE_MAJOR" -ge 20 ] || { echo "error: Node >= 20 required (found $("$NODE_BIN" -v))" >&2; exit 1; }
+[ -n "$NODE_BIN" ] || { echo "error: node not found — the CLI is plain JS run by a Node in cli/package.json's engines.node range" >&2; exit 1; }
+# The Node must be inside cli/package.json's engines.node, the one place the CLI's range is declared, read from this
+# checkout. Only the plain ">=A.B.C <N" form is read; any other refuses rather than guessing. The version judged is the
+# one the Node reports (-v), which the message names. It runs on the Node it judges, so it stays in syntax an old Node
+# parses (install.spec.ts holds it to Node 12's): that Node gets this refusal, not a SyntaxError.
+"$NODE_BIN" -e '
+const [pkg, found, bin] = process.argv.slice(1)
+let range
+try { range = JSON.parse(require("fs").readFileSync(pkg, "utf8")).engines.node } catch {}
+const bounds = typeof range === "string" && /^>=(\d+)\.(\d+)\.(\d+) <(\d+)$/.exec(range)
+if (!bounds || Number(bounds[4]) <= Number(bounds[1])) {
+  console.error(`error: cli/package.json engines.node ${JSON.stringify(range === undefined ? null : range)} is not of the form ">=A.B.C <N"`)
+  process.exit(1)
+}
+const [low, below] = [bounds.slice(1, 4).map(Number), Number(bounds[4])]
+const version = /^v(\d+)\.(\d+)\.(\d+)$/.exec(found)
+const v = version ? version.slice(1).map(Number) : null
+const atLeast = v && (v[0] !== low[0] ? v[0] > low[0] : v[1] !== low[1] ? v[1] > low[1] : v[2] >= low[2])
+if (!atLeast || v[0] >= below) {
+  console.error(`error: Harness runs on Node ${range} (cli/package.json engines.node); found ${found || "no version"} at ${bin}`)
+  process.exit(1)
+}' "$ADAPTER_DIR/package.json" "$("$NODE_BIN" -v 2>/dev/null || true)" "$NODE_BIN" || exit 1
 if [ "$DO_BUILD" -eq 1 ]; then
   command -v npm >/dev/null 2>&1 || { echo "error: npm not found (needed for the bundle step; use --no-build to skip)" >&2; exit 1; }
+fi
+
+# --- Step 0: dependencies, when the manifest or a lock is newer than what node_modules holds ---
+# A pull that adds a dependency otherwise fails the bundle with "Could not resolve", far from the cause.
+# The checkout keeps the manager it was installed with: pnpm's node_modules carries .pnpm, npm's carries
+# .package-lock.json. Both installs are frozen, so this never rewrites a lockfile.
+deps_stale() {
+  local stamp="$1" f
+  [ -e "$stamp" ] || return 0
+  for f in package.json package-lock.json pnpm-lock.yaml; do
+    [ -e "$ADAPTER_DIR/$f" ] && [ "$ADAPTER_DIR/$f" -nt "$stamp" ] && return 0
+  done
+  return 1
+}
+if [ "$DO_BUILD" -eq 1 ]; then
+  if [ -d "$ADAPTER_DIR/node_modules/.pnpm" ]; then
+    if deps_stale "$ADAPTER_DIR/node_modules/.modules.yaml"; then
+      if command -v pnpm >/dev/null 2>&1; then PNPM=(pnpm); else PNPM=(npx -y pnpm@10); fi
+      echo ">> dependencies changed — ${PNPM[*]} install --frozen-lockfile"
+      ( cd "$ADAPTER_DIR" && "${PNPM[@]}" install --frozen-lockfile )
+    fi
+  elif deps_stale "$ADAPTER_DIR/node_modules/.package-lock.json"; then
+    echo ">> dependencies changed — npm ci"
+    ( cd "$ADAPTER_DIR" && npm ci --no-audit --no-fund )
+  fi
 fi
 
 # --- Step 1: bundle, labelled <published-core>-dev.<sha>[.dirty] ---
@@ -132,6 +212,8 @@ fi
 # --- Step 4: install the artifacts (write-then-rename; never touch DATA_DIR) ---
 # DATA_DIR lives INSIDE CLI_DIR and holds the token, computer-id, log and session registry — this step
 # only ever replaces the three packaged files, so a reinstall keeps the computer joined to its machine.
+# Only where the CLI goes in the data root: an ADAPTER_CLI_DIR elsewhere lays nothing there.
+if [ "$CLI_DIR" = "$HARNESS_DATA_ROOT/cli" ]; then mark_data_root; fi
 mkdir -p "$CLI_DIR" "$BIN_DIR"
 install_file() {
   local src="$1" dst="$2" mode="$3"
@@ -147,9 +229,12 @@ printf '{"type":"module"}\n' > "$CLI_DIR/package.json"   # the bundle is ESM
 rm -f "$CLI_DIR/cli.js.prev" "$CLI_DIR/notify.mjs.prev"
 
 # --- Step 5: the launcher ---
+# Its unset line starts Node on the release's own settings, whatever runs harness: NODE_START_VARIABLES,
+# cli/src/lib/launchers.ts, whose line install.spec.ts holds this one to.
 if [ "$KEEP_UPDATES" -eq 1 ]; then
   cat > "$LAUNCHER.tmp" <<EOF
 #!/bin/sh
+unset NODE_OPTIONS NODE_PATH NODE_REPL_EXTERNAL_MODULE NODE_ICU_DATA NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE NODE_UNIQUE_ID NODE_CLUSTER_SCHED_POLICY NODE_COMPILE_CACHE NODE_COMPILE_CACHE_PORTABLE NODE_DISABLE_COMPILE_CACHE NODE_V8_COVERAGE NODE_REDIRECT_WARNINGS NODE_DEBUG NODE_DEBUG_NATIVE NODE_DISABLE_COLORS NODE_NO_WARNINGS NODE_PENDING_DEPRECATION NODE_PENDING_PIPE_INSTANCES NODE_PRESERVE_SYMLINKS NODE_PRESERVE_SYMLINKS_MAIN NODE_REPL_HISTORY NODE_REPL_HISTORY_SIZE NODE_REPL_MODE NODE_NO_READLINE NODE_INSPECT_RESUME_ON_START NODE_SKIP_PLATFORM_CHECK NODE_TEST_CONTEXT NODE_TEST_WORKER_ID NODE_TLS_REJECT_UNAUTHORIZED NODE_USE_ENV_PROXY NODE_USE_SYSTEM_CA ICU_TIMEZONE_FILES_DIR ICU_ENABLE_TENTATIVE_ERA OPENSSL_CONF OPENSSL_CONF_INCLUDE OPENSSL_ENGINES OPENSSL_MODULES OPENSSL_armcap OPENSSL_ia32cap UV_THREADPOOL_SIZE UV_USE_IO_URING UNDICI_NO_WASM_SIMD
 exec "$NODE_BIN" "$CLI_DIR/cli.js" "\$@"
 EOF
 else
@@ -160,6 +245,7 @@ else
 # Re-run install-cli.sh without --no-updates (or the public installer) to rejoin the release train.
 ADAPTER_UPDATE_DISABLE=true
 export ADAPTER_UPDATE_DISABLE
+unset NODE_OPTIONS NODE_PATH NODE_REPL_EXTERNAL_MODULE NODE_ICU_DATA NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE NODE_UNIQUE_ID NODE_CLUSTER_SCHED_POLICY NODE_COMPILE_CACHE NODE_COMPILE_CACHE_PORTABLE NODE_DISABLE_COMPILE_CACHE NODE_V8_COVERAGE NODE_REDIRECT_WARNINGS NODE_DEBUG NODE_DEBUG_NATIVE NODE_DISABLE_COLORS NODE_NO_WARNINGS NODE_PENDING_DEPRECATION NODE_PENDING_PIPE_INSTANCES NODE_PRESERVE_SYMLINKS NODE_PRESERVE_SYMLINKS_MAIN NODE_REPL_HISTORY NODE_REPL_HISTORY_SIZE NODE_REPL_MODE NODE_NO_READLINE NODE_INSPECT_RESUME_ON_START NODE_SKIP_PLATFORM_CHECK NODE_TEST_CONTEXT NODE_TEST_WORKER_ID NODE_TLS_REJECT_UNAUTHORIZED NODE_USE_ENV_PROXY NODE_USE_SYSTEM_CA ICU_TIMEZONE_FILES_DIR ICU_ENABLE_TENTATIVE_ERA OPENSSL_CONF OPENSSL_CONF_INCLUDE OPENSSL_ENGINES OPENSSL_MODULES OPENSSL_armcap OPENSSL_ia32cap UV_THREADPOOL_SIZE UV_USE_IO_URING UNDICI_NO_WASM_SIMD
 exec "$NODE_BIN" "$CLI_DIR/cli.js" "\$@"
 EOF
 fi

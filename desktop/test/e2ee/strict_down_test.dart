@@ -46,25 +46,40 @@ Future<RelaySessionCrypto> _session(Map<String, Object> features) async {
 }
 
 void main() {
-  test('team capabilities and peer content are always sealed', () async {
+  test('agent messages are always sealed', () async {
+    // A tab's log carries what agents said to each other (CLI messages/wire.ts).
     for (final features in [
       <String, Object>{},
       <String, Object>{'strictDown': 1},
     ]) {
       final session = await _session(features);
-      for (final type in ['team', 'team_delivery']) {
-        final out = session.wrapOutgoing({
-          'type': type,
-          'payload': {
-            'requestId': 'team-1',
-            'memberKey': 'private-capability',
-            'text': 'private-question',
-          },
-        });
-        expect(isWrapped(out['payload']), isTrue, reason: type);
-        expect(jsonEncode(out), isNot(contains('private-capability')));
-        expect(jsonEncode(out), isNot(contains('private-question')));
-      }
+      final out = session.wrapOutgoing({
+        'type': 'agent_messages',
+        'payload': {
+          'requestId': 'messages-1',
+          'action': 'history',
+          'tabId': 'private-tab',
+        },
+      });
+      expect(isWrapped(out['payload']), isTrue);
+      expect(jsonEncode(out), isNot(contains('private-tab')));
+    }
+  });
+
+  test('a pull-request lookup is sealed for every machine', () async {
+    // A machine RPC (applicationFrames.ts `MACHINE_REQUESTS`): unsealed, the machine refuses it with
+    // E2EE_REQUIRED, and the relay reads which harness was asked about.
+    for (final features in [
+      <String, Object>{},
+      <String, Object>{'strictDown': 1},
+    ]) {
+      final session = await _session(features);
+      final out = session.wrapOutgoing({
+        'type': 'git_pull_request',
+        'payload': {'requestId': 'pr-1', 'agentId': 'private-agent'},
+      });
+      expect(isWrapped(out['payload']), isTrue);
+      expect(jsonEncode(out), isNot(contains('private-agent')));
     }
   });
 

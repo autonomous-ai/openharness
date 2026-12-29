@@ -4,11 +4,11 @@
  * in the middle of a turn, requests for agents that are not there, clients that come and go by the
  * dozen, a storm of hooks, and a transcript deleted under its tail.
  */
-import { mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, writeFileSync, type Dirent } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
-import { IsolatedDaemon, until } from './harness/daemon.js'
+import { fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
 
 type Engine = 'claude' | 'codex'
 const engines: Engine[] = ['claude', 'codex']
@@ -42,10 +42,11 @@ async function turn(client: LocalClient, agentId: string, content: string, ms = 
 describe('the core under pressure', () => {
   let daemon: IsolatedDaemon | undefined
   afterEach(async () => { await daemon?.close(); daemon = undefined })
-  const fresh = async () => {
+  const fresh = async (before?: (d: IsolatedDaemon) => void) => {
     const d = await IsolatedDaemon.create()
     daemon = d
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-150).join('\n')}`) })
+    before?.(d)
     await d.start()
     return d
   }
@@ -139,6 +140,7 @@ describe('the core under pressure', () => {
     const client = await LocalClient.connect(d)
     const id = await create(d, client, engine, `exits-${engine}`)
     await bound(client, id)
+    await turn(client, id, 'retain this conversation before the native exit')
     client.send('message', { agentId: id, content: '!exit' })
     const gone = await until('the agent to stop counting as active', async () => {
       const agent = await row(client, id)
@@ -173,6 +175,7 @@ describe('the core under pressure', () => {
     expect((await rows(client)).find((agent) => agent.id === ghost)).toBeUndefined()
     const id = await create(d, client, 'claude', 'after-the-ghosts')
     await bound(client, id)
+    await turn(client, id, 'retain this conversation before Stop and resume')
     expect((await client.request('agent_delete', { agentId: id }, 60_000)).error).toBeUndefined()
     // Stopping it again, and resuming it twice at once, answer rather than race.
     const twice = await client.request('agent_delete', { agentId: id }, 60_000)
@@ -214,13 +217,26 @@ describe('the core under pressure', () => {
   it('a storm of hooks: every one is answered, and the daemon answers clients through it', async () => {
     const d = await fresh()
     const client = await LocalClient.connect(d)
-    const token = d.hookCredential()
-    const post = (i: number) => fetch(`http://127.0.0.1:${d.port}/api/hook/session-start`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-harness-hook-token': token },
-      body: JSON.stringify({ engine: i % 2 ? 'claude' : 'codex', sessionId: `storm-${i}`, tmuxPane: `%${1000 + i}`, cwd: '/nowhere', callerPid: 1 }),
-    }).then((response) => response.status).catch(() => 0)
-    const storm = Promise.all(Array.from({ length: 300 }, (_, i) => post(i)))
+    // Over the daemon's socket, as real hooks post (hook/notify.mjs hookRoute). Over TCP each post would start an lsof to
+    // learn who is calling (lib/peerAccount.ts): 300 at once on a busy Mac outran its limit and were answered 503. The
+    // TCP door is checked with a few posts in robustness.e2e.ts.
+    const post = (i: number) => d.hookOverSocket('/api/hook/session-start',
+      { engine: i % 2 ? 'claude' : 'codex', sessionId: `storm-${i}`, tmuxPane: `%${1000 + i}`, cwd: '/nowhere', callerPid: 1 })
+    // At most IN_FLIGHT posts at once, a new one as each ends. The socket's accept queue on macOS is 128
+    // (kern.ipc.somaxconn): more connects at once than that are refused by the kernel before the daemon sees them, and a
+    // real hook doesn't retry a refused connect. Real bursts are a few hooks per turn per agent, far below that. The test
+    // proves the daemon answers every hook of a long burst, not the kernel's queue.
+    const IN_FLIGHT = 64
+    const HOOKS = 300
+    const statusOf: number[] = []
+    let next = 0
+    const worker = async () => {
+      while (next < HOOKS) {
+        const i = next++
+        statusOf[i] = await post(i)
+      }
+    }
+    const storm = Promise.all(Array.from({ length: IN_FLIGHT }, worker)).then(() => statusOf)
     const startedAt = Date.now()
     expect(Array.isArray((await client.request('agents_list', {}, 15_000)).agents)).toBe(true)
     expect(Date.now() - startedAt).toBeLessThan(15_000)
@@ -234,7 +250,12 @@ describe('the core under pressure', () => {
   })
 
   it.each(engines)('%s: a transcript deleted under its tail: the agent goes on, and its turns are seen again', async (engine) => {
-    const d = await fresh()
+    // This tests the daemon's tail on a file that comes back at its path, as an engine that opens it for each write does.
+    // Real Codex never makes it again: its app-server holds the rollout open (#6110) and writes on into the deleted file,
+    // and `codex resume` then finds no rollout (0.177.4 and 0.180.0 on macOS, 2026-12-24). So this Codex holds none.
+    const d = await fresh((starting) => {
+      if (engine === 'codex') writeFileSync(join(starting.binDir, 'codex'), fakeEngineShim('codex', { ...starting.engineConfig, holdsRollout: false }), { mode: 0o755 })
+    })
     const client = await LocalClient.connect(d)
     const id = await create(d, client, engine, `deleted-transcript-${engine}`)
     const agent = await bound(client, id)
@@ -260,7 +281,7 @@ describe('the core under pressure', () => {
 function findTranscripts(daemon: IsolatedDaemon): string[] {
   const found: string[] = []
   const walk = (dir: string): void => {
-    let entries: ReturnType<typeof readdirSync>
+    let entries: Dirent[]
     try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
     for (const entry of entries) {
       const path = join(dir, entry.name)
@@ -268,7 +289,7 @@ function findTranscripts(daemon: IsolatedDaemon): string[] {
       else if (entry.name.endsWith('.jsonl')) found.push(path)
     }
   }
-  walk(join(daemon.root, 'claude'))
-  walk(join(daemon.root, 'codex'))
+  walk(daemon.engineConfig.claudeProjectsDir)
+  walk(daemon.engineConfig.codexHome)
   return found
 }

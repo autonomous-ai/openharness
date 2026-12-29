@@ -1,9 +1,10 @@
 //! Terminal rendering of the compact desktop form.
 use super::*;
+use ratatui::{text::{Line, Span}, widgets::{Block, Clear, Padding, Paragraph, StatefulWidget, Widget}};
 use unicode_segmentation::UnicodeSegmentation;
 
 // Keep the recovery instruction readable, including long project names and wide glyphs.
-fn error_lines(text: &str, width: usize) -> Vec<String> {
+pub(super) fn error_lines(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {
@@ -59,6 +60,7 @@ pub fn draw(buf: &mut Buffer, body: Rect, form: &mut Form) -> Option<Position> {
     form.hits.clear();
     form.area = Rect::default();
     form.child_area = Rect::default();
+    form.cancel_area = Rect::default();
     form.task_area = Rect::default();
     if body.width < 22 || body.height < 5 {
         put(
@@ -72,29 +74,68 @@ pub fn draw(buf: &mut Buffer, body: Rect, form: &mut Form) -> Option<Position> {
         return None;
     }
     let page = matches!(form.surface, Surface::Window(_));
-    let crate::settings::Chrome { base, muted, accent, backdrop, .. } = crate::settings::chrome();
+    let crate::settings::Chrome { base, muted, accent, backdrop, selected, .. } = crate::settings::chrome();
     if page {
         panel(buf, body, Style::default().bg(ratatui::style::Color::Reset).fg(ratatui::style::Color::Reset));
     } else { crate::settings::backdrop(buf, body, backdrop); }
     // Only the terminal's size changes this anchor. Task wrapping, history, and choosers do not.
     let r = crate::settings::area(body, crate::settings::PanelSize::Form, if page { 28 } else { HEIGHT });
     let (x, y, form_w, form_h) = (r.x, r.y, r.width, r.height);
-    let side_w = body.right().saturating_sub(r.right() + 4).min(60);
-    let side = side_w >= 32;
-    let child_w = if side { side_w } else { form_w };
-    let child_h = if side { body.bottom().saturating_sub(y + 1).min(22).max(form_h.min(22)) } else { form_h };
     let spacious = if page { form_h >= 27 } else { form_h >= HEIGHT };
     let task_h = if spacious { 3 } else if page && form_h >= 21 { 2 } else { 1 };
     let mut task_cursor = None;
     let fields_y = y + if spacious { if page { 4 } else { 3 } } else if form_h >= 9 { 2 } else { 1 };
     let live_error = task::error(&form.draft.what.engine, &form.draft.task);
-    let message = if form.error.is_empty() { live_error.as_deref().unwrap_or("") } else { &form.error };
+    // (While a chooser is dropped down its error is in it, in place of its keys: not twice.)
+    let dropped = form.child.is_some() && form.child_active;
+    let message = if form.error.is_empty() || dropped { live_error.as_deref().unwrap_or("") } else { &form.error };
     let errors = error_lines(message, form_w.saturating_sub(4) as usize);
-    let footer_h = if message.is_empty() { 2 } else { errors.len().max(2) as u16 }
-        .min(r.bottom().saturating_sub(fields_y + 1 + u16::from(spacious)).max(1));
-    let footer_y = r.bottom().saturating_sub(footer_h + u16::from(spacious));
+    // The dialog's Start is a button, as every dialog ends with one, on its last line: one blank
+    // row under it, as there is one over the title, its hint or error just above it. (Under two
+    // footer rows and a pad it hung in the middle, three blank rows below it.) The page keeps its
+    // Start row and its footer.
+    let start_y = r.bottom().saturating_sub(1 + u16::from(spacious));
+    let start_button = !page && start_y > fields_y + 2;
+    let footer_h = if start_button {
+        if message.is_empty() { 1 } else { errors.len().max(1) as u16 }.min(start_y.saturating_sub(fields_y + 1).max(1))
+    } else {
+        if message.is_empty() { 2 } else { errors.len().max(2) as u16 }
+            .min(r.bottom().saturating_sub(fields_y + 1 + u16::from(spacious)).max(1))
+    };
+    let footer_y = if start_button { start_y.saturating_sub(footer_h) } else { r.bottom().saturating_sub(footer_h + u16::from(spacious)) };
     form.area = r;
-    if form.child.is_none() || side || !form.child_active {
+    let capacity = footer_y.saturating_sub(fields_y);
+    let mut row: u16 = 0;
+    let mut recent_header = None;
+    let rows: Vec<_> = form.fields().into_iter().filter(|field| !(start_button && *field == Field::Create)).map(|field| {
+        if spacious && matches!(field, Field::Branch | Field::Create) { row += 1; }
+        if page && field == Field::Browse {
+            if spacious { row += 1; }
+            recent_header = Some(row);
+        }
+        let at = row;
+        row += if field == Field::Task { task_h } else if page && field == Field::Browse { 2 } else { 1 };
+        (at, field)
+    }).collect();
+    let focus = rows.iter().find(|(_, field)| *field == form.focus).map(|(row, _)| *row).unwrap_or(0);
+    let skip = focus.saturating_sub(capacity.saturating_sub(1));
+    // An entered chooser drops down under its field (under the task's text when `@ : %` opened
+    // it there). Where too few rows are left it covers the form, as it always did when narrow.
+    let under = rows.iter().find(|(row, field)| *field == form.focus && *row >= skip && *row < skip + capacity)
+        .map(|(row, field)| {
+            let fy = fields_y + row - skip;
+            fy + if *field == Field::Task { task_h.min(footer_y.saturating_sub(fy)) } else { 1 }
+        });
+    // Where there is room, the focused field's choices stand beside the form, entered or not, as they
+    // did before 0.1.17: the form stays whole and the choices are in view while moving between fields.
+    let side_w = body.right().saturating_sub(r.right() + 4).min(60);
+    let chooser = if side_w >= 32 {
+        form.child.as_ref().map(|_| Rect::new(x + form_w + 2, y, side_w, body.bottom().saturating_sub(y + 1).min(22).max(form_h.min(22))))
+    } else {
+        form.child.as_ref().filter(|_| form.child_active)
+            .map(|c| under.and_then(|at| dropdown(c, x + 1, at, form_w - 2, r.bottom() - 1)).unwrap_or(r))
+    };
+    if chooser != Some(r) {
         panel(buf, r, base);
         if form_h >= 9 {
             let title = if page { if form.first_run { "Welcome to Harness" } else { "New Window" } } else { "New Harness" };
@@ -103,30 +144,20 @@ pub fn draw(buf: &mut Buffer, body: Rect, form: &mut Form) -> Option<Position> {
                 put(buf, x + 3, y + 2, form_w - 6, "Start a task. Your agent takes it from here.", muted);
             }
         }
-        let capacity = footer_y.saturating_sub(fields_y);
-        let mut row: u16 = 0;
-        let mut recent_header = None;
-        let rows: Vec<_> = form.fields().into_iter().map(|field| {
-            if spacious && matches!(field, Field::Branch | Field::Create) { row += 1; }
-            if page && (field == Field::Recent(0) || field == Field::Browse && form.recent.is_empty()) {
-                if spacious { row += 1; }
-                recent_header = Some(row);
-                row += 1;
-            }
-            let at = row;
-            row += if field == Field::Task { task_h } else { 1 };
-            (at, field)
-        }).collect();
-        let focus = rows.iter().find(|(_, field)| *field == form.focus).map(|(row, _)| *row).unwrap_or(0);
-        let skip = focus.saturating_sub(capacity.saturating_sub(1));
         if let Some(row) = recent_header.filter(|row| *row >= skip && *row < skip + capacity) {
-            put(buf, x + 3, fields_y + row - skip, form_w - 6, &form.recent_status, muted);
+            put(buf, x + 3, fields_y + row - skip, form_w.saturating_sub(12), &form.recent_status, muted);
         }
         for (row, field) in rows.into_iter().filter(|(row, _)| *row >= skip && *row < skip + capacity) {
             let fy = fields_y + row - skip;
             let active = field == form.focus;
             let st = if form.blocked(field).is_some() { muted } else if active { accent } else { base };
             let (label, value) = form.describe(field);
+            if page && field == Field::Browse {
+                let hit = Rect::new(r.right() - 6, fy, 3, 1);
+                put(buf, hit.x, hit.y, hit.width, "All", st);
+                form.hits.push((hit, field));
+                continue;
+            }
             put(buf, x + 1, fy, 1, if active { "›" } else { " " }, accent);
             let label_w = if form_w < 45 { 10 } else { 12 };
             let action = matches!(field, Field::Create | Field::Terminal | Field::Browse);
@@ -142,26 +173,15 @@ pub fn draw(buf: &mut Buffer, body: Rect, form: &mut Form) -> Option<Position> {
                 form.task_area = Rect::new(value_x, fy, value_width, height);
                 task_cursor = form.task_editor.draw(buf, form.task_area, &form.draft.task,
                     active && !form.child_active && !form.starting && form.attempt.is_none(), base, muted);
-            } else if field == Field::Project {
-                let suffix = format!(" @ {}", form.machine_label);
-                let suffix_width = suffix.width() as u16;
-                if value_width > suffix_width + 2 {
-                    let name = form.project_name();
-                    let name_width = (name.width() as u16).min(value_width - suffix_width);
-                    put(buf, value_x, fy, name_width, &name, st);
-                    put(buf, value_x + name_width, fy, suffix_width, &suffix, st);
-                } else { put(buf, value_x, fy, value_width, &format!("@ {}", form.machine_label), st); }
             } else if let Field::Recent(i) = field {
-                let st = if active {
-                    if theme::fzf().bw { st.add_modifier(Modifier::REVERSED) }
-                    else { st.bg(theme::fzf().bg_plus) }
-                } else { st };
+                // The chosen row as the panel's lists mark it, as the welcome page's Recent does.
+                let st = if active { selected } else { st };
                 if active { panel(buf, Rect::new(x + 3, fy, form_w - 6, 1), st); }
                 if let Some((title, detail)) = form.recent_labels.get(i) {
                     let room = form_w - 6;
                     let detail_w = if room >= 42 { (detail.width() as u16).min(22) } else { 0 };
                     put(buf, x + 3, fy, room.saturating_sub(detail_w + u16::from(detail_w > 0)), title, st);
-                    if detail_w > 0 { put(buf, r.right() - 3 - detail_w, fy, detail_w, detail, if active { accent } else { muted }); }
+                    if detail_w > 0 { put(buf, r.right() - 3 - detail_w, fy, detail_w, detail, if active { st.remove_modifier(Modifier::BOLD) } else { muted }); }
                 }
             } else if !action { put(buf, value_x, fy, value_width, &value, st); }
             form.hits.push((Rect::new(x + 1, fy, form_w - 2, height), field));
@@ -175,147 +195,158 @@ pub fn draw(buf: &mut Buffer, body: Rect, form: &mut Form) -> Option<Position> {
             }
             if footer_h > 1 && form.focus == Field::Task && !form.local_only {
                 let count = task::length(&form.draft.task);
-                let hint = if count >= 1600 { format!("{count}/{} characters", task::MAX_LENGTH) }
-                    else { "Task is optional · leave blank to start interactively".into() };
-                put(buf, x + 2, footer_y + 1, form_w - 4, &hint, muted);
+                if count >= 1600 {
+                    put(buf, x + 2, footer_y + 1, form_w - 4, &format!("{count}/{} characters", task::MAX_LENGTH), muted);
+                }
             }
         } else {
             for (row, line) in errors.iter().take(footer_h as usize).enumerate() {
                 put(buf, x + 2, footer_y + row as u16, form_w - 4, line, base.patch(theme::fg(theme::DANGER)));
             }
         }
+        if start_button {
+            // `[ Cancel ]  [ Start Codex ]`, right-aligned as every dialog's buttons, the way out first:
+            // Start bright when it is the focus, the panel's own colours otherwise. Enter on Start, or
+            // a click, starts as the row did; a click on Cancel closes the form, as Esc does.
+            let (label, _) = form.describe(Field::Create);
+            let row = crate::buttons::Row {
+                buttons: vec![crate::buttons::Button { label: "Cancel".into(), key: None }, crate::buttons::Button { label, key: None }],
+                chosen: if form.cancel_chosen { 0 } else { 1 }, hint: String::new(),
+            };
+            let mut chrome = crate::settings::chrome();
+            if form.focus != Field::Create { chrome.selected = base.add_modifier(Modifier::BOLD); }
+            let area = Rect::new(x + 2, start_y, form_w.saturating_sub(4), 1);
+            row.view(&chrome).render(area, buf);
+            let at = row.areas(area);
+            if let Some(cancel) = at.first() { form.cancel_area = *cancel; }
+            if let Some(start) = at.get(1) { form.hits.push((*start, Field::Create)); }
+        }
     }
-    if !side && !form.child_active {
-        return task_cursor;
+    match chooser {
+        Some(at) => draw_child(buf, at, form).or(task_cursor),
+        None => task_cursor,
     }
-    let Some(c) = &mut form.child else {
-        return task_cursor;
-    };
-    let r = Rect::new(if side { x + form_w + 2 } else { x }, y, child_w, child_h);
+}
+
+/// The rows [c] wants: the query, the count rule, its list (a group's heading and the blank before
+/// it count too) and the keys line, at most 12 — a path or a name being typed, the query and keys.
+fn wanted(c: &Child) -> u16 {
+    if c.kind.editing() { return 2 }
+    (3 + crate::settings::list_lines(&c.picker)).min(12) as u16
+}
+
+/// Where an entered chooser drops down: at (x, y), [width] wide, as tall as it wants down to
+/// [bottom]; None when fewer rows are left than its list (or its query and keys) needs.
+pub(super) fn dropdown(c: &Child, x: u16, y: u16, width: u16, bottom: u16) -> Option<Rect> {
+    let room = bottom.saturating_sub(y);
+    (room >= if c.kind.editing() { 2 } else { 4 } && width > 0).then(|| Rect::new(x, y, width, wanted(c).min(room)))
+}
+
+/// An entered chooser, dropped down: on the panel's surface, the command panel's query line,
+/// count rule, rows and keys line, as the shell composer draws them (the chooser's error in place
+/// of its keys). A path or a name being typed has no list: its query and keys only. Rendered by
+/// reference, it leaves the query's text cursor in [cursor].
+pub(super) struct Dropdown<'a> {
+    pub editing: bool,
+    pub error: &'a str,
+    pub chrome: crate::settings::Chrome,
+    pub cursor: Option<Position>,
+}
+
+impl StatefulWidget for &mut Dropdown<'_> {
+    type State = Picker;
+    fn render(self, area: Rect, buf: &mut Buffer, picker: &mut Picker) {
+        use ratatui::layout::{Constraint::{Fill, Length}, Layout};
+        let c = &self.chrome;
+        crate::term_out::clear_extras(area);
+        Clear.render(area, buf);
+        let surface = Block::new().style(c.base).padding(Padding::horizontal(1));
+        let inner = surface.inner(area);
+        surface.render(area, buf);
+        picker.row_at.clear();
+        // (Too short for a list: the query and keys only, as a path being typed has.)
+        let list = !self.editing && inner.height >= 4;
+        let rows = if list { Layout::vertical([Length(1), Length(1), Fill(1), Length(1)]).split(inner) }
+            else { Layout::vertical([Length(1), Fill(1)]).split(inner) };
+        // The query, rule, keys and rows are the command panel's own helpers, so the three
+        // read as one list (and its rows report where they are drawn, for the mouse).
+        let ghost = picker.placeholder.clone();
+        let mut query = crate::settings::QueryLine::new(picker, &ghost, c);
+        query.render(rows[0], buf);
+        self.cursor = Some(query.cursor);
+        let keys = rows[rows.len() - 1];
+        if keys.height > 0 {
+            if self.error.is_empty() {
+                let what: &[(&str, &str)] = if list { &[("↑↓", "move"), ("enter", "choose"), ("esc", "back")] } else { &[("enter", "choose"), ("esc", "back")] };
+                crate::settings::KeysLine { keys: what, chrome: c }.render(keys, buf);
+            } else {
+                Paragraph::new(Line::styled(self.error, c.base.patch(theme::fg(theme::DANGER)))).render(keys, buf);
+            }
+        }
+        if !list { return }
+        let total = picker.total_rows.unwrap_or_else(|| picker.rows.iter().filter(|r| !r.disabled).count());
+        // While it loads, the rule ends in what it waits for, as the shell composer's does.
+        let wait = picker.busy.as_ref().map(|b| format!(" {} {b}", theme::spinner(0)));
+        let room = wait.as_ref().map_or(0, |t| (t.width() as u16).min(rows[1].width / 2));
+        let [rule, waiting] = Layout::horizontal([Fill(1), Length(room)]).areas(rows[1]);
+        crate::settings::CountRule { shown: picker.visible.len(), total, marked: None, chrome: c }.render(rule, buf);
+        if let Some(t) = wait { Paragraph::new(Span::styled(t, c.muted)).render(waiting, buf) }
+        picker.page_rows.set(rows[2].height as i64);
+        if picker.busy.is_none() || !picker.visible.is_empty() {
+            crate::settings::list_from(buf, picker, rows[2], c, true, false);
+        }
+    }
+}
+
+pub(super) fn draw_child(buf: &mut Buffer, r: Rect, form: &mut Form) -> Option<Position> {
+    let Some(c) = &mut form.child else { return None };
     form.child_area = r;
-    panel(buf, r, base);
-    let query_x = r.x + 4;
-    let query_y = r.y + 2;
-    let query_w = r.width.saturating_sub(6) as usize;
-    put(buf, r.x + 2, query_y, 1, "›", accent);
-    let chars: Vec<_> = c.picker.query.chars().collect();
-    let at = c.picker.qcursor.min(chars.len());
-    let mut from = at;
-    let mut width = 0;
-    while from > 0 && width + chars[from - 1].width().unwrap_or(0) < query_w {
-        from -= 1;
-        width += chars[from].width().unwrap_or(0);
-    }
-    let query: String = chars[from..].iter().collect();
-    put(
-        buf,
-        query_x,
-        query_y,
-        query_w as u16,
-        if query.is_empty() {
-            &c.picker.placeholder
-        } else {
-            &query
-        },
-        if query.is_empty() { muted } else { base },
-    );
-    c.picker.row_at.clear();
-    if !c.kind.editing() {
-        // Project's blank line between folder actions and recents occupies a display row too.
-        // Reserve it in the scroll window so the selected item cannot hide under the footer.
-        let separated = c.kind == Choice::Project && c.picker.query.is_empty()
-            && c.picker.visible.windows(2).any(|pair| {
-                !c.picker.rows[pair[0].0].id.starts_with("at:")
-                    && c.picker.rows[pair[1].0].id.starts_with("at:")
-            });
-        let rows = r.height.saturating_sub(6 + u16::from(separated)) as usize;
-        c.picker.page_rows.set(rows as i64);
-        c.picker.scroll = c
-            .picker
-            .scroll
-            .min(c.picker.cursor)
-            .max(c.picker.cursor.saturating_sub(rows.saturating_sub(1)));
-        if c.picker.visible.is_empty() {
-            put(
-                buf,
-                r.x + 3,
-                r.y + 3,
-                r.width - 6,
-                c.picker.busy.as_deref().unwrap_or(&c.picker.empty),
-                muted,
-            );
+    let mut dropdown = Dropdown { editing: c.kind.editing(), error: &form.error, chrome: crate::settings::chrome(), cursor: None };
+    (&mut dropdown).render(r, buf, &mut c.picker);
+    dropdown.cursor.filter(|_| form.child_active)
+}
+
+/// The dropdown as it was drawn (2026-10-08), on the command panel's hand-drawn lines, kept so the
+/// widgets that replaced those lines can be shown to draw the very same buffer.
+#[cfg(test)]
+pub(super) mod oracle {
+    use super::*;
+
+    pub fn render(d: &mut Dropdown<'_>, area: Rect, buf: &mut Buffer, picker: &mut Picker) {
+        use ratatui::layout::{Constraint::{Fill, Length}, Layout};
+        let c = &d.chrome;
+        crate::term_out::clear_extras(area);
+        Clear.render(area, buf);
+        let surface = Block::new().style(c.base).padding(Padding::horizontal(1));
+        let inner = surface.inner(area);
+        surface.render(area, buf);
+        picker.row_at.clear();
+        // (Too short for a list: the query and keys only, as a path being typed has.)
+        let list = !d.editing && inner.height >= 4;
+        let rows = if list { Layout::vertical([Length(1), Length(1), Fill(1), Length(1)]).split(inner) }
+            else { Layout::vertical([Length(1), Fill(1)]).split(inner) };
+        let ghost = picker.placeholder.clone();
+        let (at, _) = crate::settings::oracle::query_line(buf, picker, rows[0].x, rows[0].y, rows[0].width, &ghost, c);
+        d.cursor = Some(at);
+        let keys = rows[rows.len() - 1];
+        if keys.height > 0 {
+            if d.error.is_empty() {
+                let what: &[(&str, &str)] = if list { &[("↑↓", "move"), ("enter", "choose"), ("esc", "back")] } else { &[("enter", "choose"), ("esc", "back")] };
+                crate::settings::oracle::keys_line(buf, what, keys.x, keys.y, keys.width, c);
+            } else {
+                Paragraph::new(Line::styled(d.error, c.base.patch(theme::fg(theme::DANGER)))).render(keys, buf);
+            }
         }
-        let mut separator = 0;
-        for (row, (index, _)) in c
-            .picker
-            .visible
-            .iter()
-            .enumerate()
-            .skip(c.picker.scroll)
-            .take(rows)
-        {
-            if c.kind == Choice::Project
-                && c.picker.query.is_empty()
-                && c.picker.rows[*index].id.starts_with("at:")
-                && row > 0
-                && !c.picker.rows[c.picker.visible[row - 1].0]
-                    .id
-                    .starts_with("at:")
-            {
-                separator = 1;
-            }
-            let at_y = r.y + 4 + (row - c.picker.scroll) as u16 + separator;
-            if at_y >= r.bottom() - 2 {
-                break;
-            }
-            let selected = row == c.picker.cursor;
-            put(
-                buf,
-                r.x + 1,
-                at_y,
-                1,
-                if selected { "›" } else { " " },
-                accent,
-            );
-            put(
-                buf,
-                r.x + 3,
-                at_y,
-                r.width - 6,
-                &c.picker.rows[*index].label,
-                if c.picker.rows[*index].disabled {
-                    muted
-                } else if selected {
-                    accent
-                } else {
-                    base
-                },
-            );
-            c.picker.row_at.push((at_y, row));
-        }
-        let total = c.picker.visible.len();
-        if total > rows && rows > 0 {
-            let thumb = (rows * rows / total).max(1);
-            let top = (rows - thumb) * c.picker.scroll / (total - rows);
-            for dy in top..top + thumb {
-                put(buf, r.right() - 2, r.y + 4 + dy as u16, 1, "│", muted);
-            }
+        if !list { return }
+        let total = picker.total_rows.unwrap_or_else(|| picker.rows.iter().filter(|r| !r.disabled).count());
+        let wait = picker.busy.as_ref().map(|b| format!(" {} {b}", theme::spinner(0)));
+        let room = wait.as_ref().map_or(0, |t| (t.width() as u16).min(rows[1].width / 2));
+        let [rule, waiting] = Layout::horizontal([Fill(1), Length(room)]).areas(rows[1]);
+        crate::settings::oracle::count_rule(buf, picker.visible.len(), total, None, rule.x, rule.y, rule.width, c);
+        if let Some(t) = wait { Paragraph::new(Span::styled(t, c.muted)).render(waiting, buf) }
+        picker.page_rows.set(rows[2].height as i64);
+        if picker.busy.is_none() || !picker.visible.is_empty() {
+            crate::settings::list_from(buf, picker, rows[2], c, true, false);
         }
     }
-    let hint = if !form.error.is_empty() {
-        &form.error
-    } else {
-        c.picker.busy.as_deref().unwrap_or(if form.child_active {
-            "Enter select · Esc back"
-        } else {
-            "Enter or → to choose"
-        })
-    };
-    put(buf, r.x + 2, r.bottom() - 2, r.width - 4, hint, muted);
-    form.child_active.then(|| {
-        Position::new(
-            query_x + (width as u16).min(r.width.saturating_sub(7)),
-            query_y,
-        )
-    })
 }

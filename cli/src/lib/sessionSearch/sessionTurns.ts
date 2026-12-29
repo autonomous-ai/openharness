@@ -12,10 +12,11 @@
  * every few milliseconds, as the indexer does, and stops at a caller's deadline.
  */
 
+import type { FileHandle } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 
 import type { LiveEvent } from '../normalize.js'
-import { forEachLine, lineNormalizer, lineTime, skipPredicate } from './transcript.js'
+import { forEachLine, lineNormalizer, lineTime, skipPredicate } from '../transcriptReader.js'
 import { TurnCollector, type IndexedTurn } from './turns.js'
 
 export interface TurnSource {
@@ -35,6 +36,11 @@ export class SessionTurnsError extends Error {
 }
 
 export interface ReadOptions {
+  /** A caller-owned verified descriptor and finite snapshot boundary; never reopened or closed here. */
+  handle?: FileHandle
+  end?: number
+  /** A bounded tail starts inside a record: discard that first fragment before interpreting any text. */
+  start?: number
   /** How long to hold the thread between yields (ms). */
   sliceMs?: number
   /** Epoch ms after which the read gives up with `DEADLINE`. */
@@ -124,12 +130,14 @@ export async function readSessionTurns(source: TurnSource, options: ReadOptions 
   const normalize = source.transcriptPath ? lineNormalizer(source.engine, source.sessionId) : null
   if (source.transcriptPath && normalize) {
     let lastAt: number | null = null
-    await forEachLine(source.transcriptPath, 0, async ({ text, offset }) => {
+    const start = options.start ?? 0
+    await forEachLine(source.transcriptPath, start, async ({ text, offset }) => {
+      if (start > 0 && offset === start) return
       const at = lineTime(text) ?? lastAt
       if (at !== null && (lastAt === null || at > lastAt)) lastAt = at
       collector.feed(normalize(text).map(boundedEvent), offset, at)
       await pace()
-    }, { skip: skipPredicate(source.engine), shouldStop: pastDeadline })
+    }, { skip: skipPredicate(source.engine), shouldStop: pastDeadline, handle: options.handle, end: options.end })
     if (expired) throw new SessionTurnsError('DEADLINE')
   } else if (source.transcriptPath) {
     throw new SessionTurnsError('NO_NORMALIZER')

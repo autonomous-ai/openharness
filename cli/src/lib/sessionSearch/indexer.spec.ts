@@ -1,16 +1,26 @@
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { LiveEvent } from '../normalize.js'
-import { SessionSearchIndex, folderWords, type SearchSource } from './indexer.js'
+import type { ProcessRow } from '../processTable.js'
+import { OpenSessions } from './external.js'
+import { claudeProvider } from './externals/claude.js'
+import { listProcesses, processView } from './externals/support.js'
+import { SessionSearchIndex, folderWords, type SearchSource, type SessionSearchIndexOptions } from './indexer.js'
 import { SessionSearchStore } from './store.js'
+import { builtinSqlite } from '../sqliteBuiltin.js'
 
 const dirs: string[] = []
 const cleanups: Array<() => void> = []
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const cleanup of cleanups.splice(0)) cleanup()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   vi.useRealTimers()
@@ -20,14 +30,26 @@ const at = (minute: number) => `2026-09-20T10:${String(minute).padStart(2, '0')}
 const prompt = (text: string, minute: number) => JSON.stringify({ type: 'user', timestamp: at(minute), message: { role: 'user', content: text } }) + '\n'
 const answer = (text: string, minute: number) => JSON.stringify({ type: 'assistant', timestamp: at(minute), message: { role: 'assistant', content: [{ type: 'text', text }], stop_reason: 'end_turn' } }) + '\n'
 
-function setup(initial: string, agents?: () => string[]) {
+it('catalog preserves a previous owned conversation with its own resume folder and title', async () => {
+  const store = SessionSearchStore.open(':memory:')!
+  const source: SearchSource = {agentId:'same-agent',sessionId:'old-session',engine:'claude',transcriptPath:null,header:'Previous task',changedAt:1}
+  const index = new SessionSearchIndex({store,sources:()=>[source],catalogMetadata:()=>new Map([
+    ['old-session',{title:'Earlier conversation',cwd:'/work/earlier',origin:'harness'}],
+  ])})
+  cleanups.push(()=>{index.stop();store.close()})
+  await index.pass(source)
+  expect(index.search('',{catalogAfter:''}).hits[0]).toMatchObject({agentId:'same-agent',sessionId:'old-session',catalogEntry:{title:'Earlier conversation',cwd:'/work/earlier'}})
+  expect(index.search('Previous').hits[0].external).toBeUndefined()
+})
+
+function setup(initial: string, agents?: () => string[], log?: (line: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), 'session-search-'))
   dirs.push(dir)
   const path = join(dir, 's1.jsonl')
   writeFileSync(path, initial)
   const store = SessionSearchStore.open(':memory:')!
   let sources: SearchSource[] = [{ agentId: 'agent-1', sessionId: 's1', engine: 'claude', transcriptPath: path, header: 'Dial firmware · harness', changedAt: 1 }]
-  const index = new SessionSearchIndex({ store, sources: () => sources, agents, touchDelayMs: 5 })
+  const index = new SessionSearchIndex({ store, sources: () => sources, agents, touchDelayMs: 5, log })
   cleanups.push(() => { index.stop(); store.close() })
   const found = (query: string) => index.search(query).hits.map((hit) => hit.sessionId)
   const settle = async () => {
@@ -192,6 +214,24 @@ describe('SessionSearchIndex', () => {
     expect(await index.tail('unknown')).toBeNull()
   })
 
+  it('answers with both of two messages alike in one turn, also when a pass stopped between them', async () => {
+    // The two messages as Claude Code 2.1.358 wrote them, one line each.
+    const [first, second] = readFileSync(new URL('../__fixtures__/claude-2.1.358-two-alike.jsonl', import.meta.url), 'utf8').split('\n')
+    const upToFirst = prompt('fix the dial scroll', 0) + answer('Reading ui.c.', 1) + first + '\n'
+    const whole = (await setup(upToFirst + second + '\n').index.tail('s1'))!.rows
+    expect(whole).toEqual([
+      { turn: 0, at: Date.parse(at(0)), ask: 'fix the dial scroll', answer: 'Reading ui.c.', tools: '' },
+      { turn: 1, at: Date.parse('2026-12-24T22:03:28.333Z'), ask: 'go on', answer: '', tools: '' },
+      { turn: 2, at: Date.parse('2026-12-24T22:03:28.963Z'), ask: 'go on', answer: '', tools: '' },
+    ])
+
+    const { path, index, store, settle } = setup(upToFirst)
+    await settle()
+    expect(store.session('s1')).toMatchObject({ turns: 2, resumeTurn: 1 })
+    appendFileSync(path, second + '\n')
+    expect((await index.tail('s1'))!.rows).toEqual(whole)
+  })
+
   it("dates a conversation Harness did not start by its engine's time when its lines carry none, and indexes a database's under its title", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'session-search-external-times-'))
     dirs.push(dir)
@@ -269,6 +309,44 @@ describe('SessionSearchIndex', () => {
     expect(store.session('e1')).toBeDefined()
   })
 
+  // Cmd-P must not resume a conversation the Claude app still has open: two processes would write it. Desktop refuses
+  // a hit that is open in an app (swarm_search.dart `sessionUnavailable`), so the daemon has to say so. It did not:
+  // macOS `ps` cut the app's Claude Code to `/Users/<name>` and nothing matched it as Claude Code (2026-11-15).
+  it('says a conversation the Claude app has open is open in an app', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'session-search-claude-app-'))
+    dirs.push(root)
+    const sessionId = '33333333-3333-4333-8333-333333333333'
+    const path = '/Users/someone/Library/Application Support/Claude/claude-code/2.1.325/485fdac4332e/claude.app/Contents/MacOS/claude'
+    const startMarker = 'Sun Nov 15 15:41:22 2026'
+    // The row as macOS reads it: `comm` cut at 16 bytes, argv[0] split at the space, the whole path beside them.
+    const app: ProcessRow = { pid: 73704, parentPid: 73703, executable: path.slice(0, 16), startMarker,
+      args: `${path} --output-format stream-json`, commandPath: path }
+    // Claude Code's own record of the session it has open (engines/claude/adoption.ts).
+    mkdirSync(join(root, 'sessions'))
+    writeFileSync(join(root, 'sessions', '73704.json'), JSON.stringify({ pid: 73704, sessionId, status: 'idle', startedAt: Date.parse(startMarker) + 400 }))
+    const transcriptPath = join(root, `${sessionId}.jsonl`)
+    writeFileSync(transcriptPath, prompt('why does the dial scroll jump', 0) + answer('The delta is doubled.', 1))
+    const openSessions = new OpenSessions({
+      providers: [claudeProvider({ projectsDir: join(root, 'projects'), home: root })],
+      view: () => processView(async () => null, () => true, () => listProcesses(async () => [app])),
+      // The app's process has no terminal, and is in no pane of Harness's.
+      ttys: async (pids) => new Map(pids.map((pid) => [pid, null])),
+      harnessTtys: async () => new Set(),
+    })
+    const store = SessionSearchStore.open(':memory:')!
+    const index = new SessionSearchIndex({
+      store, agents: () => [], openSessions,
+      sources: () => [{ agentId: '', sessionId, engine: 'claude', transcriptPath, header: '', changedAt: 1,
+        external: { cwd: '/work/dial', origin: 'claude-app', title: '' } }],
+    })
+    cleanups.push(() => { index.stop(); store.close() })
+    index.sweep()
+    await vi.waitFor(() => { expect((index as unknown as { running: boolean }).running).toBe(false) })
+    // A search never waits for a process table: it reads the last look.
+    await openSessions.fresh()
+    expect(index.search('dial scroll').hits[0]).toMatchObject({ sessionId, agentId: '', external: { origin: 'claude-app', open: true, openIn: 'app' } })
+  })
+
   it('starts over when the transcript was rewritten shorter', async () => {
     const { path, found, settle } = setup(prompt('first long conversation about cohorts and retention', 0) + answer('Done with the cohort table.', 1))
     await settle()
@@ -296,6 +374,92 @@ describe('SessionSearchIndex', () => {
     await settle()
     expect(found('flash')).toEqual([])
     expect(store.counts().sessions).toBe(0)
+  })
+
+  it("keeps a Harness session's folder and title on its row, filled in and kept current without reading its transcript again", async () => {
+    // A row indexed before Harness rows carried either: on one Mac, all 165 of them.
+    const { store, index, settle, setSources, path } = setup(prompt('flash the dial firmware', 0) + answer('Flashed.', 1))
+    await settle()
+    expect(store.session('s1')).toMatchObject({ agentId: 'agent-1', title: '', cwd: '', origin: '' })
+    const write = vi.spyOn(store, 'writeSession')
+    const harness = (cwd: string, title: string): SearchSource =>
+      ({ agentId: 'agent-1', sessionId: 's1', engine: 'claude', transcriptPath: path, header: 'Dial firmware · harness', changedAt: 1, harness: { cwd, title } })
+
+    // The next sweep fills it in: the header row alone, no turn read again.
+    setSources([harness('/work/dial/firmware', 'Dial firmware')])
+    await settle()
+    expect(store.session('s1')).toMatchObject({ agentId: 'agent-1', header: 'Dial firmware · harness', title: 'Dial firmware', cwd: '/work/dial/firmware', origin: '', turns: 1 })
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(write.mock.calls[0][2]).toEqual([])
+    await settle()
+    expect(write).toHaveBeenCalledTimes(1)
+
+    // A rename, and a folder put right, under the same header: each reaches the row.
+    setSources([harness('/work/dial/firmware', 'Keyboard firmware')])
+    await settle()
+    expect(store.session('s1')?.title).toBe('Keyboard firmware')
+    setSources([harness('/Users/me/work/dial/firmware', 'Keyboard firmware')])
+    await settle()
+    expect(store.session('s1')?.cwd).toBe('/Users/me/work/dial/firmware')
+    expect(write.mock.calls.map((call) => call[2])).toEqual([[], [], []])
+
+    // Still Harness's: no hit or preview of it reads as a conversation Harness did not start.
+    expect(index.search('flash').hits[0]).toMatchObject({ sessionId: 's1', agentId: 'agent-1' })
+    expect(index.search('flash').hits[0].external).toBeUndefined()
+    expect((await index.tail('s1'))?.external).toBeUndefined()
+    // A catalog entry the harness records do not cover any more (an earlier conversation) now has
+    // its own title and folder, as the records give a current one, where it had the header and no folder.
+    expect(index.search('', { catalogAfter: '' }).hits[0].catalogEntry).toEqual({ title: 'Keyboard firmware', cwd: '/Users/me/work/dial/firmware', origin: 'harness' })
+
+    // A transcript read from the start writes them with its turns.
+    write.mockClear()
+    writeFileSync(path, prompt('tiny', 0))
+    await settle()
+    expect(store.session('s1')).toMatchObject({ title: 'Keyboard firmware', cwd: '/Users/me/work/dial/firmware', turns: 1 })
+    expect(write.mock.calls[0][2]).toHaveLength(1)
+  })
+
+  it("keeps the folder and title of a Harness session with nothing to read, or a database's history, without reading it again", async () => {
+    const store = SessionSearchStore.open(':memory:')!
+    let reads = 0
+    const history: LiveEvent[] = [{ type: 'user_message', payload: { content: 'draft the release notes' } }]
+    let sources: SearchSource[] = []
+    const set = (cwd: string, title: string) => {
+      sources = [
+        { agentId: 'agent-t', sessionId: 'term', engine: 'terminal', transcriptPath: null, header: 'Shell', changedAt: 1, harness: { cwd, title } },
+        { agentId: 'agent-oc', sessionId: 'ses_1', engine: 'opencode', transcriptPath: null, header: 'OpenCode harness', changedAt: 100,
+          readHistory: async () => { reads++; return history }, harness: { cwd, title } },
+      ]
+    }
+    const index = new SessionSearchIndex({ store, sources: () => sources })
+    cleanups.push(() => { index.stop(); store.close() })
+    const settle = async () => {
+      index.sweep()
+      await vi.waitFor(() => { expect((index as unknown as { running: boolean }).running).toBe(false) })
+    }
+    set('/work/notes', 'Release notes')
+    await settle()
+    for (const id of ['term', 'ses_1']) expect(store.session(id)).toMatchObject({ title: 'Release notes', cwd: '/work/notes', origin: '' })
+    expect(reads).toBe(1)
+    const write = vi.spyOn(store, 'writeSession')
+    await settle()
+    expect(write).not.toHaveBeenCalled()
+
+    set('/work/notes', 'Changelog')
+    await settle()
+    set('/work/release-notes', 'Changelog')
+    await settle()
+    for (const id of ['term', 'ses_1']) expect(store.session(id)).toMatchObject({ agentId: id === 'term' ? 'agent-t' : 'agent-oc', title: 'Changelog', cwd: '/work/release-notes', origin: '' })
+    expect(write).toHaveBeenCalledTimes(4)
+    expect(store.session('ses_1')?.turns).toBe(1)
+    expect(reads).toBe(1)
+
+    // Read again after a turn event, with nothing new said: a changed folder alone is still written.
+    set('/work/notes', 'Changelog')
+    index.touch('ses_1')
+    await settle()
+    expect(reads).toBe(2)
+    expect(store.session('ses_1')).toMatchObject({ cwd: '/work/notes', turns: 1, lastAt: 100 })
   })
 
   it('indexes a touched session shortly after its turn event', async () => {
@@ -376,9 +540,184 @@ describe('SessionSearchIndex', () => {
     expect(store.counts().sessions).toBe(0)
   })
 
+  // A folder stands for whatever is not a regular file (engines/kit/transcriptOpen.spec.ts has the rest).
+  it('a transcript that is not a regular file is nothing to read: its name is found, what was read of it stays, and no pass fails', async () => {
+    const logged = vi.fn()
+    const { path, store, found, settle, setSources } = setup(prompt('why does the dial scroll jump', 0) + answer('The delta is doubled.', 1), undefined, logged)
+    await settle()
+    const read = store.session('s1')!
+    logged.mockClear()
+    const other = join(path, '..', 'other.jsonl')
+    mkdirSync(other)
+    rmSync(path)
+    mkdirSync(path)
+    const row = { agentId: 'agent-1', engine: 'claude', changedAt: 2 }
+    setSources([{ ...row, sessionId: 's1', transcriptPath: path, header: 'Cable firmware · harness' },
+      { ...row, sessionId: 's2', transcriptPath: other, header: 'Keyboard layout · harness' }])
+    await settle()
+    expect(logged).not.toHaveBeenCalled()
+    expect([found('keyboard'), found('cable'), found('doubled')]).toEqual([['s2'], ['s1'], ['s1']])
+    expect(store.session('s1')).toEqual({ ...read, header: 'Cable firmware · harness' })
+    expect(store.session('s2')).toMatchObject({ size: 0, resumeOffset: 0, turns: 0 })
+
+    // A regular file again, it is read from where the last pass stopped.
+    rmSync(path, { recursive: true })
+    writeFileSync(path, prompt('why does the dial scroll jump', 0) + answer('The delta is doubled.', 1) + prompt('now flash it', 2))
+    await settle()
+    expect([found('doubled'), found('flash')]).toEqual([['s1'], ['s1']])
+    expect(logged).not.toHaveBeenCalled()
+  })
+
+  it('an empty transcript is read, and its first turn is found', async () => {
+    const { path, store, found, settle } = setup('')
+    await settle()
+    expect(store.session('s1')).toMatchObject({ path, size: 0, turns: 0 })
+    expect(found('dial')).toEqual(['s1'])
+    appendFileSync(path, prompt('why does the wheel jump', 0))
+    await settle()
+    expect(found('wheel')).toEqual(['s1'])
+  })
+
   it('names folders the way a person would: the last two segments', () => {
     expect(folderWords('/home/me/code/worktrees/autonomous-harness/dapper-otter')).toBe('dapper-otter autonomous-harness')
     expect(folderWords('C:\\work\\app')).toBe('app work')
     expect(folderWords(null)).toBe('')
+  })
+})
+
+describe('SessionSearchIndex forgetting', () => {
+  // a1 has s1 (current) and s0 (before a /new); a2 has s2; two outside conversations e1, e2 (agent id '').
+  const source = (agentId: string, sessionId: string): SearchSource => ({
+    agentId, sessionId, engine: 'claude', transcriptPath: null, header: `${sessionId} work`, changedAt: 1,
+    ...(agentId ? {} : { external: { cwd: '/work', origin: 'terminal', title: sessionId } }),
+  })
+  let path: string
+  let store: SessionSearchStore
+  let index: SessionSearchIndex
+  let sources: SearchSource[]
+  let discover: () => Promise<void>
+  let options: Omit<SessionSearchIndexOptions, 'store'>
+  let logs: string[]
+  const drained = (target: SessionSearchIndex) => vi.waitFor(() => {
+    const state = target as unknown as { discovering: boolean; running: boolean }
+    expect(state.discovering || state.running).toBe(false)
+  })
+  const indexOn = (onStore: SessionSearchStore) => {
+    const made = new SessionSearchIndex({ ...options, store: onStore })
+    cleanups.push(() => { made.stop(); onStore.close() })
+    return made
+  }
+
+  beforeEach(async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'session-search-forget-'))
+    dirs.push(dir)
+    path = join(dir, 'index.db')
+    sources = [source('a1', 's1'), source('a2', 's2'), source('', 'e1'), source('', 'e2')]
+    discover = async () => {}
+    logs = []
+    options = { sources: () => sources, agents: () => ['a1', 'a2'], discover: () => discover(), log: (line) => logs.push(line) }
+    store = SessionSearchStore.open(path)!
+    store.writeSession({ sessionId: 's0', agentId: 'a1', engine: 'claude', path: '', header: 's0 work', size: 0, mtime: 0,
+      resumeOffset: 0, resumeTurn: 0, lastAt: 1, turns: 0 }, 0, [])
+    index = indexOn(store)
+    index.sweep(); await drained(index)
+    expect(store.sessionIds().sort()).toEqual(['e1', 'e2', 's0', 's1', 's2'])
+  })
+
+  it("deleting a harness's conversation removes every session filed under its agent, and no one else's", () => {
+    index.deleteHistory('s1')
+    expect(store.sessionIds().sort()).toEqual(['e1', 'e2', 's2'])
+    index.deleteHistory('e1')
+    expect(store.sessionIds().sort()).toEqual(['e2', 's2'])
+  })
+
+  it('a deleted conversation still on disk is not indexed again, by this index or by a new one on the same store', async () => {
+    // Its source is still listed: OpenClaw's kept store.
+    index.deleteHistory('s1')
+    index.sweep(); await drained(index)
+    expect(store.session('s1')).toBeUndefined()
+    const restarted = indexOn(SessionSearchStore.open(path)!)
+    restarted.sweep(); await drained(restarted)
+    expect(restarted.session('s1')).toBeUndefined()
+  })
+
+  it('the exclusion goes once the conversation is gone from disk, never after a discovery that failed', async () => {
+    index.deleteHistory('s1')
+    sources = sources.filter((listed) => listed.sessionId !== 's1')
+    discover = async () => { throw new Error('scan failed') }
+    index.sweep(); await drained(index)
+    expect(store.excluded().has('s1')).toBe(true)
+    discover = async () => {}
+    index.sweep(); await drained(index)
+    expect(store.excluded().has('s1')).toBe(false)
+  })
+
+  // `harness search` reads the file while the daemon runs: a read open across the delete keeps the checkpoint from
+  // finishing, and the erased words stay in the files until one does.
+  it('a checkpoint a reader held is said, and finished at the next sweep', async () => {
+    store.writeSession({ sessionId: 's9', agentId: 'a1', engine: 'claude', path: '', header: 's9 work', size: 0, mtime: 0,
+      resumeOffset: 0, resumeTurn: 0, lastAt: 1, turns: 1 }, 0, [{ turn: 0, offset: 0, at: null, ask: 'email zanzibarquokka', answer: 'sent', tools: '' }])
+    store.checkpoint()
+    const reader = new (builtinSqlite()!)(path, { readOnly: true })
+    reader.exec('BEGIN')
+    reader.prepare('SELECT count(*) FROM turns').all()
+    index.deleteHistory('s1')
+    expect(logs).toContain('[search] a reader held the index: what a delete erased stays in its files until it lets go')
+    reader.exec('COMMIT')
+    reader.close()
+    index.sweep(); await drained(index)
+    const bytes = Buffer.concat(['', '-wal'].filter((suffix) => existsSync(path + suffix)).map((suffix) => readFileSync(path + suffix)))
+    expect(bytes.includes('zanzibarquokka')).toBe(false)
+  })
+
+  // A search's read lasts milliseconds: the delete's words leave the files a second after it, not at a sweep minutes on.
+  it('a checkpoint a reader held is asked again a second later, a few times at most', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      store.writeSession({ sessionId: 's9', agentId: 'a1', engine: 'claude', path: '', header: 's9 work', size: 0, mtime: 0,
+        resumeOffset: 0, resumeTurn: 0, lastAt: 1, turns: 1 }, 0, [{ turn: 0, offset: 0, at: null, ask: 'email zanzibarquokka', answer: 'sent', tools: '' }])
+      store.checkpoint()
+      const checkpoint = vi.spyOn(store, 'checkpoint')
+      const reader = new (builtinSqlite()!)(path, { readOnly: true })
+      reader.exec('BEGIN')
+      reader.prepare('SELECT count(*) FROM turns').all()
+      index.deleteHistory('s1')
+      vi.advanceTimersByTime(1_000)
+      expect(checkpoint).toHaveBeenCalledTimes(2)
+      reader.exec('COMMIT')
+      reader.close()
+      vi.advanceTimersByTime(2_000)
+      expect(checkpoint).toHaveBeenCalledTimes(3)
+      const bytes = Buffer.concat(['', '-wal'].filter((suffix) => existsSync(path + suffix)).map((suffix) => readFileSync(path + suffix)))
+      expect(bytes.includes('zanzibarquokka')).toBe(false)
+      vi.advanceTimersByTime(60_000)
+      expect(checkpoint).toHaveBeenCalledTimes(3)
+      // One a reader never lets go is asked again a few times, then left to the sweep.
+      const held = new (builtinSqlite()!)(path, { readOnly: true })
+      held.exec('BEGIN')
+      held.prepare('SELECT count(*) FROM turns').all()
+      index.deleteHistory('s2')
+      vi.advanceTimersByTime(10 * 60_000)
+      expect(checkpoint).toHaveBeenCalledTimes(3 + 1 + 5)
+      held.exec('COMMIT')
+      held.close()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a pass still reading a deleted conversation does not write it back, though a sweep meanwhile found it gone', async () => {
+    let read: ((events: LiveEvent[]) => void) | undefined
+    sources = [...sources, { ...source('a3', 'h1'), readHistory: () => new Promise<LiveEvent[]>((resolve) => { read = resolve }) }]
+    index.sweep()
+    await vi.waitFor(() => expect(read).toBeDefined())
+    index.deleteHistory('h1')
+    sources = sources.filter((listed) => listed.sessionId !== 'h1')
+    index.sweep()
+    await vi.waitFor(() => expect((index as unknown as { discovering: boolean }).discovering).toBe(false))
+    read!([{ type: 'user_message', payload: { content: 'the secret plan' } }])
+    await drained(index)
+    expect(store.session('h1')).toBeUndefined()
+    expect(store.excluded().has('h1')).toBe(true)
+    index.sweep(); await drained(index)
+    expect(store.excluded().has('h1')).toBe(false)
   })
 })

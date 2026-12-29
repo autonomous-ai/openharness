@@ -112,6 +112,26 @@ fix and the regression in `test/terminal_session_test.dart` passes against it.
   `_onScroll`. Regression: the reparent test in
   `test/terminal_alt_buffer_scroll_test.dart`.
 
+- **A committed IME word stays painted until the terminal echoes it**
+  (`lib/src/ui/ime_echo_hold.dart`, `lib/src/terminal_view.dart`). Upstream
+  clears the pre-edit preview the moment a composition commits, but a remote
+  terminal echoes it a round trip later — about half a second from a browser
+  through the relay — so a word typed with Telex vanished, and an agent's
+  placeholder reappeared, before the echo brought it back. The commit is now
+  held where the echo will land, the next composition is drawn after it, and
+  each part lets go as the terminal shows it, on Return or another terminal key,
+  or after two seconds. Plain typing never starts a hold, so a prompt that does
+  not echo shows nothing new; a view whose echo never matches stops holding
+  after two expiries. While a preview shows, a prompt's dim placeholder after
+  the cursor ("Ask Codex to do anything", drawn with SGR 2) is painted over
+  with its own background (`lib/src/ui/prompt_placeholder.dart`,
+  `TerminalPainter.paintCellCover`), as the program does once the text echoes;
+  a row with any non-dim text after the cursor is left alone. The cursor is
+  drawn after the preview, not on its first cell, where the block hid a lone
+  composing letter (Telex `a` waits for the next key). Regressions:
+  `test/ime_echo_hold_test.dart`, `test/terminal_view_ime_echo_test.dart`,
+  `test/prompt_placeholder_test.dart`.
+
 Each of these has to survive an upstream bump — the tests named are what catch
 it if one is dropped.
 
@@ -309,3 +329,173 @@ it if one is dropped.
     Backspace never reached the PTY. On the web the key now goes to
     `keyInput` everywhere. Regression: `test/web/terminal_backspace_test.dart`
     (run with `--platform=chrome`).
+
+17. **Private-use icons are drawn with a symbol face, fitted to the cell**
+    (`lib/src/ui/painter.dart`, `lib/src/ui/terminal_text_style.dart`).
+    Claude Code and shell prompts print Nerd Font icons from the private-use
+    area as one column, and the stock text faces have none of them, so they
+    showed as empty boxes. `TerminalStyle.symbolFontFamily` names a face for
+    them (the app bundles Symbols Nerd Font Mono, and leaves it out when the
+    terminal font is a Nerd Font itself). Only the code points that face has
+    (`isBundledSymbol`) use it; any other private-use character, such as SF
+    Mono's Apple logo at U+F8FF, stays on the text face at its size. An icon
+    is one em wide, wider than the cell, so it is drawn at the size that fits
+    the cell width (measured once the face has loaded; paragraphs laid out
+    before then are dropped), centred, and clipped to its cell. Powerline
+    separators (U+E0B0–U+E0D7) join the coloured cells beside them instead:
+    each is stretched so its ink (`powerlineSeparatorInk`, read from the
+    bundled face) fills the cell edge to edge and top to bottom. The filled
+    ones (the triangles and thick half circles) are drawn as paths instead
+    (`powerlineSeparatorPath`): the face puts their corners outside its em, so
+    a corner began half a pixel inside the cell, and Linux's rasteriser left
+    that pixel empty. An underlined
+    icon draws its underline as an underlined U+00A0 in the text face, level
+    with the text beside it. Regression:
+    `test/terminal_glyph_presentation_test.dart`,
+    which rasterises through the real painter.
+
+- **CSI numbers read as tmux reads them** (`lib/src/core/escape/parser.dart`,
+  `lib/src/terminal.dart`). Upstream read `ESC[Ps;PsH` only with both
+  numbers, so the row-only `ESC[nH` that Claude Code 2.1.352 draws with put
+  every row on row 1 (#5806). A missing, empty or zero number now means what it
+  means in tmux 3.7 for every CSI command; a leading `;` is an empty first
+  number, not a private marker. A scroll region (`r`) with a private marker or
+  an intermediate byte, or with no room to scroll once clamped to the screen, is
+  ignored, and one that is set homes the cursor to the screen's top-left.
+  Regression: `test/terminal_cursor_position_test.dart`, a table of each
+  sequence with the screen and cursor tmux gave.
+
+- **SGR colours, colon numbers, counts and the size of CSI and string
+  sequences read as tmux reads them** (`lib/src/core/escape/parser.dart`,
+  `lib/src/terminal.dart`, `lib/src/core/buffer/buffer.dart`). Upstream read a
+  cut colour (`ESC[38;5m`) past its numbers, which threw a RangeError, read
+  colon forms (`ESC[4:3m`, `ESC[38:5:196m`, `ESC[38:2::r:g:bm`) as other
+  numbers, and kept an unfinished CSI, OSC or DCS whole, reading it again
+  from its start on every write (#5817). A cut colour now resets or is
+  skipped as in tmux 3.7; a colon form is split into its parts, `4:1` to
+  `4:5` drawn as the one underline there is and `58` read but not drawn; any
+  other command with a number split by `:` does nothing only when its handler
+  reads that number, and the modes skip just that one. A CSI past tmux's
+  limits (63 bytes of digits, `:` and `;`, 23 parameters, a number above
+  2147483647) is read to its final byte and does nothing; an OSC past
+  1048575 bytes (tmux's input-buffer-size) is read to its end and does
+  nothing, and only that much of it is held; a DCS, APC, PM or SOS body is
+  not held at all. A write that ends inside a CSI or string goes on from where
+  it stopped, so each write costs only its own bytes. REP (`ESC[nb`) had no
+  cap, so `ESC[2147483647b` froze a pane for half a minute: it now repeats at
+  most to the end of the cursor's line, as tmux does (`Buffer.columnsToEnd`),
+  and every other count (ICH, DCH, ECH, IL, DL, SU, SD, CUU, CUD, CUF, CUB,
+  CNL, CPL) is capped at the screen's width or height before it runs. REP
+  also repeated a character printed long before; as in tmux, the parser now
+  forgets it at every control character and after every escape sequence and
+  CSI tmux knows (REP itself too), and keeps it across one tmux does not
+  know or drops. `ESC[8;rows;cols t` resized the terminal to any size it
+  named, up to two billion rows; it is now ignored, as tmux ignores it, and
+  `resize` left the escape handler.
+  Regression:
+  `test/terminal_sgr_and_limits_test.dart`, a table of each sequence with the
+  style or screen tmux gave, also written one character at a time.
+
+18. **A copy request wrapped for tmux is read** (`lib/src/core/escape/parser.dart`).
+    Upstream hands a plain OSC 52 to `onPrivateOSC` and swallows every DCS. A
+    program that finds itself in tmux, as Codex does, sends its copy as
+    `ESC P tmux;` with the OSC 52 inside, its ESCs doubled. That one content is
+    handed to `onPrivateOSC` too, with `wrapped: true`; all other wrapped content
+    is swallowed as before. It is bounded as a plain OSC is, and each byte is read
+    once. Regression: `test/terminal_sgr_and_limits_test.dart`.
+
+- **A double-click takes a whole path, link or `file:line`**
+  (`lib/src/core/buffer/buffer.dart`). Upstream parted words at `.`, `:`, `-`,
+  `/`, `*` and `+`, so a double-click on `lib/src/app.dart:42` took `app` and
+  copied nothing useful (#6035). `defaultWordSeparators` is now a blank cell,
+  spaces, brackets, quotes, backticks and box-drawing lines (U+2500–U+257F). A
+  full stop, comma or colon at a word's end is left out, unless the word is
+  nothing else. A word goes on across a row the terminal wrapped
+  (`BufferLine.isWrapped`), and a wide character's second half belongs to its
+  word. Regressions: `test/terminal_word_boundary_test.dart`,
+  `test/terminal_select_word_test.dart`.
+
+- **A drag takes both end letters** (`lib/src/ui/render.dart`). Upstream added
+  one to the end only when its column was right of the start's, so a drag that
+  went down and left, or up, lost a letter at one end (#6035).
+  `RenderTerminal.selectCells` orders the two cells in reading order and takes
+  both, a wide character whole. Regression:
+  `test/terminal_drag_ends_test.dart`.
+
+- **A drag's start stays on its text while output scrolls**
+  (`lib/src/ui/gesture/gesture_handler.dart`, `lib/src/ui/render.dart`).
+  Upstream kept a drag's and a long press's start as a pixel, so output that
+  scrolled the view, or dropped rows from a full scrollback, moved the start
+  onto other text (#6035). The start is now a `CellAnchor` on the buffer, and
+  `RenderTerminal.selectWordCells` takes cells. A start that is not on the
+  buffer shown (its row left a full scrollback, the terminal was replaced, the
+  alternate screen is up) selects nothing. The anchor is let go when the drag
+  or long press ends or is cancelled (the detector now passes the long
+  press's up and cancel): it holds its row, and the row its whole buffer.
+  Regression: `test/terminal_drag_anchor_test.dart`.
+
+- **A drag past the edge, or the wheel during a drag, scrolls and goes on
+  choosing** (`lib/src/ui/gesture/gesture_handler.dart`,
+  `lib/src/ui/gesture/gesture_detector.dart`, `lib/src/terminal_view.dart`).
+  Upstream stopped at the rows in sight (#6035). An `EdgeDraggingAutoScroller`
+  on the view's own `Scrollable` (`TerminalViewState.scrollable`) scrolls while
+  the pointer is past the top or bottom edge, at `SelectableRegion`'s rate, and
+  the selection follows every scroll, the wheel's too. Past the edge the end is
+  the edge row. The detector now passes the drag's end and cancel, which stop
+  the scrolling; the alternate screen, which takes no scrolling, does not
+  scroll. Regression: `test/terminal_drag_autoscroll_test.dart`.
+
+- **A Shift-click extends the selection** (`lib/src/ui/render.dart`). Upstream
+  has no extension, so Desktop's Shift-click cleared the choice (#6035).
+  `RenderTerminal.extendSelection` keeps the end farther from the clicked cell
+  and moves the nearer one onto it, both ends included; the pane calls it from
+  its `onTapDown`. Regression: `test/terminal_shift_click_test.dart`.
+
+- **The controller counts its selections** (`lib/src/ui/controller.dart`).
+  Upstream tells a change of selection only by `notifyListeners`, which a
+  highlight's change gives too. `TerminalController.selectionRevision` goes up
+  with each set or clear, and not when output moves the selection, so the pane
+  tells a new choice made while its copy is written from the same one moved by
+  output or marked by Find (#6035). Regression:
+  `test/terminal_copy_paths_test.dart`.
+
+- **A program that asked for drags gets them** (`lib/src/core/mouse/`,
+  `lib/src/ui/gesture/gesture_handler.dart`). Upstream reports presses and
+  releases only, from its tap gestures, and always chooses text itself on a
+  drag. A mouse report now carries a motion with a button down and Shift,
+  Alt and Ctrl, in each encoding (`mouseInput`'s named arguments). Who gets a
+  press is decided as the button goes down, before any gesture hears of it:
+  the program when it turned on 1002 or 1003, the view takes input and the
+  host's key is not held (Option on a Mac, Shift elsewhere). It is then sent
+  the press, one motion for each cell entered and the release, also when the
+  pointer is lost, and the view chooses nothing
+  (`TerminalController.pressIsPrograms`). Without 1006 the row was reported
+  one too high; it is the cell's own. Regression:
+  `test/terminal_mouse_reports_test.dart`,
+  `test/terminal_program_drag_test.dart` (#6037).
+
+19. **Laid-out text is kept once for the whole app, within a bound in bytes**
+    (`lib/src/ui/terminal_text_cache.dart`, `lib/src/ui/painter.dart`,
+    `lib/src/ui/line_picture_cache.dart`, `lib/src/ui/render.dart`). Upstream
+    gives each painter a cache of 10240 single cells, to which the runs of
+    patch 14 added 2048 more: counted, not measured, kept while the pane was
+    hidden, and what they dropped was left to the garbage collector, which does
+    not see the 16 KB and more of native memory behind each paragraph. 60 panes
+    held about 2.3 GB (#6256). `TerminalTextCache.shared` now lays a text out
+    once for each way it can look, for every pane. Its key is all of that
+    (face, size, resolved colour, bold, italic, underline, text) and is
+    compared whole: upstream's was a hash, so two cells whose hashes met drew
+    as one of them. A recorded line (patch 12) holds the text it was drawn with
+    until it is replaced or its pane stops rendering, so text on screen is
+    never laid out again; a pane painted while it is not rendering (in the
+    frame that hides it, or muted under a panel) keeps nothing of that. Text
+    nobody holds stays for reuse, up to 64 MB or twice what is held, whichever
+    is more, estimated from its length, so two screens that alternate on every
+    pane both stay, also when one is up to twice the other. Past that the
+    longest unused is disposed at once. A change of the system's fonts empties
+    the cache, also while no terminal is attached, and so does the first icon
+    drawn once its face has resolved. `ParagraphCache`, `CellData.getHash`,
+    `hash_values.dart` and the `quiver` dependency are gone. Regressions:
+    `test/terminal_text_cache_test.dart`,
+    `test/terminal_text_sharing_test.dart`,
+    `test/terminal_render_suspension_test.dart`.

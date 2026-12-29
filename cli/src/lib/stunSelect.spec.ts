@@ -6,6 +6,7 @@ import {
   pickTurnUrl,
   parseBindingResponse,
   parseStunUrl,
+  turnIpv4,
   type StunProbe,
 } from './stunSelect.js'
 
@@ -265,33 +266,66 @@ describe('TURN url choice', () => {
     'turns:turn.cloudflare.com:443?transport=tcp',
   ]
 
+  const IPV4 = '192.0.2.7'
+
   it('takes the udp url when the stun race proved udp leaves this host', () => {
-    expect(pickTurnUrl(CLOUDFLARE, true)).toBe('turn:turn.cloudflare.com:3478?transport=udp')
+    expect(pickTurnUrl(CLOUDFLARE, true, IPV4)).toBe('turn:192.0.2.7:3478?transport=udp')
   })
 
   it('drops to TLS on 443 when every stun server was unreachable', () => {
     // werift would otherwise sit on the first entry, and its own udp->tcp retry stays on 3478 — a port
     // a network that blocks UDP usually blocks too. 443 is the whole reason this function exists.
-    expect(pickTurnUrl(CLOUDFLARE, false)).toBe('turns:turn.cloudflare.com:443?transport=tcp')
+    expect(pickTurnUrl(CLOUDFLARE, false, IPV4)).toBe('turns:turn.cloudflare.com:443?transport=tcp')
   })
 
   it('falls back to any turns: url when 443 is not on offer', () => {
-    expect(pickTurnUrl(['turn:x:3478?transport=udp', 'turns:x:5349?transport=tcp'], false))
+    expect(pickTurnUrl(['turn:x:3478?transport=udp', 'turns:x:5349?transport=tcp'], false, IPV4))
       .toBe('turns:x:5349?transport=tcp')
   })
 
   it('behaves exactly like werift when reachability was never measured', () => {
-    expect(pickTurnUrl(CLOUDFLARE, null)).toBe(CLOUDFLARE[0])
+    expect(pickTurnUrl(CLOUDFLARE, null, IPV4)).toBe('turn:192.0.2.7:3478?transport=udp')
   })
 
   it('keeps the first url when the preferred kind is missing from the list', () => {
-    expect(pickTurnUrl(['turn:x:3478?transport=tcp'], true)).toBe('turn:x:3478?transport=tcp')
-    expect(pickTurnUrl(['turn:x:3478?transport=udp'], false)).toBe('turn:x:3478?transport=udp')
+    expect(pickTurnUrl(['turn:x:3478?transport=tcp'], true, IPV4)).toBe('turn:x:3478?transport=tcp')
+    expect(pickTurnUrl(['turn:x:3478?transport=udp'], false, IPV4)).toBe('turn:192.0.2.7:3478?transport=udp')
+  })
+
+  it('passes over a udp url with no IPv4 address to ask at, and keeps the name of the tcp one', () => {
+    expect(pickTurnUrl(CLOUDFLARE, true, null)).toBe('turn:turn.cloudflare.com:3478?transport=tcp')
+    expect(pickTurnUrl(CLOUDFLARE, null, null)).toBe('turn:turn.cloudflare.com:3478?transport=tcp')
+    expect(pickTurnUrl(['turn:x:3478?transport=udp', 'turn:x:3478?transport=tcp'], false, IPV4)).toBe('turn:x:3478?transport=tcp')
+    expect(pickTurnUrl(['turn:x:3478'], true, null)).toBe('turn:x:3478')
+  })
+
+  it('puts the address in every way a udp url is written', () => {
+    expect(pickTurnUrl(['turn:x'], true, IPV4)).toBe('turn:192.0.2.7')
+    expect(pickTurnUrl(['turn://x:53?transport=udp'], true, IPV4)).toBe('turn://192.0.2.7:53?transport=udp')
+    expect(pickTurnUrl(['turn:[2001:db8::1]:3478'], true, IPV4)).toBe('turn:192.0.2.7:3478')
   })
 
   it('returns null for an empty or non-turn list', () => {
-    expect(pickTurnUrl([], true)).toBeNull()
-    expect(pickTurnUrl(['stun:x:3478', 'https://x'], true)).toBeNull()
+    expect(pickTurnUrl([], true, IPV4)).toBeNull()
+    expect(pickTurnUrl(['stun:x:3478', 'https://x'], true, IPV4)).toBeNull()
   })
 })
 
+
+describe('the IPv4 address of a TURN server', () => {
+  it('is the one its name has in IPv4', async () => {
+    expect(await turnIpv4(['turns:x:443?transport=tcp', 'turn:localhost:3478?transport=udp'])).toBe('127.0.0.1')
+  })
+
+  it('is none where this computer cannot send to it, for an IPv6 address, and with no udp url to ask', async () => {
+    const connect = vi.spyOn(dgram.Socket.prototype, 'connect').mockImplementation(((_port: number, _address: string, done: (err: Error) => void) => {
+      done(Object.assign(new Error('connect ENETUNREACH'), { code: 'ENETUNREACH' }))
+    }) as never)
+    expect(await turnIpv4(['turn:localhost:3478'])).toBeNull()
+    expect(connect).toHaveBeenCalledOnce()
+    connect.mockRestore()
+    expect(await turnIpv4(['turn:[2001:db8::1]:3478?transport=udp'])).toBeNull()
+    expect(await turnIpv4(['turn:localhost:3478?transport=tcp', 'turns:localhost:443'])).toBeNull()
+    expect(await turnIpv4([])).toBeNull()
+  })
+})

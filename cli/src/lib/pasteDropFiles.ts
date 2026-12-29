@@ -15,6 +15,7 @@ import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
 
+/** Where they land. */
 const PASTE_DROPS_DIR = join(env.ADAPTER_DATA_DIR, 'paste-drops')
 const RETENTION_MS = 24 * 60 * 60 * 1000
 
@@ -63,7 +64,9 @@ export async function writePasteImageFile(bytes: Uint8Array): Promise<string> {
  *  `.../a1b2c3d4-report.pdf` rather than an opaque id. Used by `pasteFile()` for a dropped file. */
 export async function writePasteDropFile(originalFilename: string, bytes: Uint8Array): Promise<string> {
   await ensureDir()
-  const path = join(PASTE_DROPS_DIR, `${randomUUID().slice(0, 8)}-${sanitizeFilename(originalFilename)}`)
+  const path = dropPath(originalFilename)
   await writeFile(path, bytes)
   return path
 }
+
+const dropPath = (originalFilename: string) => join(PASTE_DROPS_DIR, `${randomUUID().slice(0, 8)}-${sanitizeFilename(originalFilename)}`)

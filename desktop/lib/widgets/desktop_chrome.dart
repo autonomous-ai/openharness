@@ -13,6 +13,9 @@ class DesktopChrome extends InheritedWidget {
 
   static Color get foreground => grid.AppPalette.textPrimary;
   static Color get muted => grid.AppPalette.textSecondary;
+
+  /// Every field's placeholder, as the dropdowns' search line draws it.
+  static Color get hint => grid.AppPalette.textFaint;
   static Color get surface => grid.AppDesktop.surface;
   static Color get rim => grid.AppDesktop.rim;
   static Color get field => grid.AppDesktop.field;
@@ -21,7 +24,11 @@ class DesktopChrome extends InheritedWidget {
   static Color get activeSelection => grid.AppDesktop.selection;
   static Color get onSelection => grid.AppDesktop.onSelection;
   static Color get selectionDetail => grid.AppDesktop.selectionDetail;
-  static Color get focusRing => grid.AppDesktop.focus;
+
+  /// A focused control's rim: the ordinary hairline. The app draws no colored
+  /// focus lines (owner, 2026-11-04); focus shows as the control's fill and a
+  /// text field's caret.
+  static Color get focusRing => grid.AppDesktop.rim;
   static const dialogRadius = grid.AppDesktop.dialogRadius;
   static const menuRadius = grid.AppDesktop.menuRadius;
   static const rowRadius = grid.AppDesktop.rowRadius;
@@ -55,12 +62,19 @@ class DesktopChrome extends InheritedWidget {
         side: BorderSide(color: rim),
       );
 
+  /// For a transparent [Dialog] that only places a surface drawing its own
+  /// frame ([DesktopDialogSurface], [TerminalBox]). The theme's dialog shape
+  /// still paints its radius-20 rim on a transparent Dialog, a second arc at
+  /// each corner of a surface with another radius.
+  static const bareDialogShape = RoundedRectangleBorder();
+
   @override
   bool updateShouldNotify(DesktopChrome oldWidget) => false;
 }
 
 /// Shared by creation, search, and their child choosers. A visible frame keeps
 /// the modal distinct from the workspace without turning it into another page.
+/// A [Dialog] around it takes [DesktopChrome.bareDialogShape].
 class DesktopDialogSurface extends StatelessWidget {
   const DesktopDialogSurface({
     super.key,
@@ -125,11 +139,11 @@ class DesktopPill extends StatelessWidget {
     this.tooltip,
     this.monospace = false,
     this.semanticLabel,
-    this.semanticHint,
     this.focusNode,
     this.foregroundColor,
     this.surfaceColor,
     this.compact = false,
+    this.choice = false,
     this.quiet = false,
     this.capsule = true,
     this.textSize = 13,
@@ -146,13 +160,17 @@ class DesktopPill extends StatelessWidget {
   final bool? selected;
   final String? tooltip;
   final String? semanticLabel;
-  final String? semanticHint;
   final FocusNode? focusNode;
   final Color? foregroundColor;
 
   /// An opaque base for pills that float directly above workspace content.
   final Color? surfaceColor;
   final bool compact;
+
+  /// An on/off choice that shares a narrow row with other controls (a reply
+  /// box's send row): the quiet pill's side padding, and only its outline
+  /// while off, in either appearance.
+  final bool choice;
   final bool quiet, capsule;
   final double textSize;
   final bool truncateFromStart;
@@ -184,7 +202,7 @@ class DesktopPill extends StatelessWidget {
                   : 34,
             ),
             padding: EdgeInsets.symmetric(
-              horizontal: quiet
+              horizontal: quiet || choice
                   ? 6
                   : compact
                   ? 9
@@ -204,9 +222,12 @@ class DesktopPill extends StatelessWidget {
               (states) => BorderSide(
                 // Reserve the same rim in every state; focus never moves text.
                 width: grid.AppDesktop.focusWidth,
-                color:
-                    states.contains(WidgetState.disabled) ||
-                        (quiet && !highContrast)
+                color: choice && states.contains(WidgetState.disabled)
+                    // A choice that can't be made now keeps its outline,
+                    // greyed, so it still reads as the same control.
+                    ? ink.withValues(alpha: highContrast ? .25 : .06)
+                    : states.contains(WidgetState.disabled) ||
+                          (quiet && !highContrast)
                     ? Colors.transparent
                     : states.contains(WidgetState.focused) || highlightFocus
                     ? (highContrast
@@ -226,7 +247,7 @@ class DesktopPill extends StatelessWidget {
                     : states.contains(WidgetState.focused) &&
                           !states.contains(WidgetState.disabled)
                     ? ink.withValues(alpha: .10)
-                    : quiet
+                    : quiet || choice
                     ? Colors.transparent
                     : ink.withValues(alpha: .055),
               ),
@@ -259,6 +280,9 @@ class DesktopPill extends StatelessWidget {
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                    strutStyle: monospace
+                        ? null
+                        : grid.AppType.controlStrut(size: textSize),
                     style: monospace ? grid.AppType.mono() : null,
                     semanticsLabel: semanticLabel,
                   ),
@@ -267,11 +291,7 @@ class DesktopPill extends StatelessWidget {
         ],
       ),
     );
-    final control = Semantics(
-      selected: selected,
-      hint: semanticHint,
-      child: button,
-    );
+    final control = Semantics(selected: selected, child: button);
     return tooltip == null
         ? control
         : Tooltip(message: tooltip!, child: control);
@@ -294,42 +314,70 @@ class DesktopDialogHeader extends StatelessWidget {
   final VoidCallback? onClose;
   final EdgeInsets padding;
 
+  /// Close's target, centred on the title's first line.
+  static const _control = 32.0;
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: padding,
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(title, style: DesktopChrome.heading()),
+  Widget build(BuildContext context) {
+    final style = DesktopChrome.heading();
+    final measure = TextPainter(
+      text: TextSpan(text: title, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final line = measure.height;
+    measure.dispose();
+    final controls = onClose != null;
+    // Whichever is shorter, the title line or Close, moves down to share the other's centre.
+    final titleTop = controls ? ((_control - line) / 2).clamp(0.0, 99.0) : 0.0;
+    final controlsTop = ((line - _control) / 2).clamp(0.0, 99.0);
+    return Padding(
+      padding: padding,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(top: titleTop),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(header: true, child: Text(title, style: style)),
+                  if (detail != null) ...[
+                    const SizedBox(height: 4),
+                    Text(detail!, style: DesktopChrome.metadata()),
+                  ],
+                ],
               ),
-              if (detail != null) ...[
-                const SizedBox(height: 4),
-                Text(detail!, style: DesktopChrome.metadata()),
-              ],
-            ],
+            ),
           ),
-        ),
-        if (onClose != null) ...[
-          const SizedBox(width: 12),
-          IconButton(
-            tooltip: 'Close',
-            onPressed: onClose,
-            icon: const Icon(AppIcons.close, size: 16),
-            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-            padding: const EdgeInsets.all(8),
-            visualDensity: VisualDensity.standard,
-          ),
+          if (controls) ...[
+            const SizedBox(width: 12),
+            Padding(
+              padding: EdgeInsets.only(top: controlsTop),
+              child: IconButton(
+                tooltip: 'Close',
+                onPressed: onClose,
+                icon: const Icon(AppIcons.close, size: 16),
+                constraints: const BoxConstraints.tightFor(
+                  width: _control,
+                  height: _control,
+                ),
+                padding: const EdgeInsets.all(8),
+                visualDensity: VisualDensity.standard,
+                // The 32-point target itself, not padded to 48 below the title.
+                style: const ButtonStyle(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ),
+          ],
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 /// Keep the identifying end of a branch name without reversing its text

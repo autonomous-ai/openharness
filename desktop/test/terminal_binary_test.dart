@@ -188,4 +188,71 @@ void main() {
     final invalid = Uint8List.fromList(encoded)..[7] = 1;
     expect(decodeTerminalLocal(invalid), isNull);
   });
+
+  test('a received frame reads its message in place', () {
+    for (final kind in [
+      TerminalBinaryKind.output,
+      TerminalBinaryKind.keyframe,
+      TerminalBinaryKind.browser,
+    ]) {
+      final encoded = encodeTerminalLocal(
+        TerminalBinaryFrame(
+          kind: kind,
+          streamId: streamId,
+          seq: 5,
+          bytes: Uint8List.fromList(utf8.encode('xin chào')),
+          compressed: false,
+          cols: kind == TerminalBinaryKind.keyframe ? 80 : null,
+          rows: kind == TerminalBinaryKind.keyframe ? 24 : null,
+        ),
+      )!;
+      // A message can itself be a part of a larger read.
+      final read = Uint8List(encoded.length + 9)..setAll(7, encoded);
+      final message = Uint8List.sublistView(read, 7, 7 + encoded.length);
+
+      final frame = decodeTerminalLocal(message)!;
+
+      expect(utf8.decode(frame.bytes), 'xin chào');
+      expect(frame.streamId, streamId);
+      expect(frame.seq, 5);
+      // The same memory: what is written there is read here.
+      read[7 + encoded.length - 1] = 0x21;
+      expect(frame.bytes.last, 0x21, reason: '$kind');
+    }
+  });
+
+  test('browser kind round-trips the local encoding', () {
+    final frame = TerminalBinaryFrame(
+      kind: TerminalBinaryKind.browser,
+      streamId: streamId,
+      seq: 1,
+      bytes: Uint8List.fromList(ascii.encode('RFB')),
+      compressed: false,
+    );
+    final encoded = encodeTerminalLocal(frame)!;
+    // The CLI's golden (cli/src/lib/terminalBinary.spec.ts): the same bytes on both sides.
+    expect(
+      encoded.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join(),
+      '4854524c010800000000001b'
+      '00112233445566778899aabbccddeeff'
+      '0000000000000001'
+      '524642',
+    );
+    final decoded = decodeTerminalLocal(encoded)!;
+    expect(decoded.kind, TerminalBinaryKind.browser);
+    expect(decoded.seq, 1);
+    expect(ascii.decode(decoded.bytes), 'RFB');
+    expect(
+      encodeTerminalLocal(
+        TerminalBinaryFrame(
+          kind: TerminalBinaryKind.browser,
+          streamId: streamId,
+          seq: 1,
+          bytes: frame.bytes,
+          compressed: true,
+        ),
+      ),
+      isNull,
+    );
+  });
 }

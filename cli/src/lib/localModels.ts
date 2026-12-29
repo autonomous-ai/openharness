@@ -1,18 +1,25 @@
 /** The Models popover's local lifecycle. Grid remains the hardware, catalog,
  * download and process authority. A click is a durable daemon operation, never a chat task. */
-import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile, readdir, stat, mkdir, rename, writeFile, statfs, symlink, lstat, readlink } from 'node:fs/promises'
+import { readFile, readdir, stat, mkdir, statfs, symlink, lstat, readlink } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
 import { basename, dirname, join } from 'node:path'
-import { GridFleetRpc, type GridFleetResult } from './gridFleetRpc.js'
+import { GRID_INTERRUPTED, GridFleetRpc, type GridFleetResult } from './gridFleetRpc.js'
 import { gridCredentialsPath } from './gridCredentials.js'
 import { binaryOnPath } from './binaryOnPath.js'
 import { processExists } from './processLiveness.js'
 import type { LocalRecord, PictureState } from './gridPicture.js'
 import { displayModelName } from './gridReader.js'
 import { readEnvExports } from './gridWake.js'
+import { MIN_CODING_CONTEXT } from './codingContext.js'
+import type { GpuProcess } from './gpuProcesses.js'
+import { downloadedBytes, removeDownload, unfinishedDownload } from './modelFiles.js'
 import { APP_LABEL, AppStartError, GRID_LABEL, appContext, readAppRecords, writeAppRecords, type AppEngine, type AppEngineOps, type AppEngineRecord, type AppModel } from './appModels.js'
+import { osToken, type OsToken } from './osToken.js'
+import { atomicWriteFileAsync, jsonArray, requireState } from './secureState.js'
+
+// Its own module, so the API launches the core keeps need not load this one (codingContext.ts).
+export { MIN_CODING_CONTEXT }
 
 const GiB = 1024 ** 3
 const obj = (v: unknown): Record<string, any> => v && typeof v === 'object' && !Array.isArray(v) ? v : {}
@@ -20,6 +27,23 @@ const rows = (v: unknown): Record<string, any>[] => Array.isArray(v) ? v.map(obj
 const str = (v: unknown): string => typeof v === 'string' ? v : ''
 const num = (v: unknown): number | undefined => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
 const key = (v: string): string => createHash('sha256').update(v).digest('hex').slice(0, 24)
+
+/** The models a grid's known-models file names, each checked: a malformed row is left out, never forwarded as argv. One
+ *  that cannot be read now throws (StateFileUnreadable): read as none, the next model kept would be written over it. */
+async function readKnown(path: string): Promise<Candidate[]> {
+  return rows(requireState(path, jsonArray, 'cache') ?? []).filter(c =>
+    c.id === `local:${c.file}` && basename(str(c.file)) === c.file && validArg(c.file) &&
+    c.pull === '' && typeof c.name === 'string' && c.name.length < 256 && num(c.size) &&
+    Array.isArray(c.files) && c.files.length === 1 && c.files[0] === c.file).map(({ context: _pinned, ...c }) => ({
+      // A saved `context` is dropped, not carried: older receipts pinned 16K, and a model
+      // restarted from one would come back too small for a coding agent. The engine sizes it.
+      ...c,
+      // Older receipts kept only the displayed alias. Preserve that name
+      // when upgrading, and never forward malformed saved argv values.
+      aliases: (Array.isArray(c.aliases) ? c.aliases : [c.name])
+        .filter((alias: unknown): alias is string => typeof alias === 'string' && validArg(alias)),
+    })) as Candidate[]
+}
 const cleanName = (v: string): string => basename(v).replace(/\.gguf$/i, '').replace(/-GGUF$/i, '')
 // Grid advertises a GGUF filename as a lowercase model name without its extension.
 const modelKey = (v: string): string => v.toLowerCase().replace(/\.gguf$/, '')
@@ -27,43 +51,15 @@ const validArg = (v: string): boolean => !!v && !v.startsWith('-') && !/[\x00-\x
 /** `grid info` statuses of a grid that is not up. Grid refuses `engines` and `join` on one, and
  * names `grid start` as the way back. Anything else unknown stays unknown rather than "down". */
 const DOWN = new Set(['stopped', 'asleep'])
-/** The smallest context a coding agent can work in. Codex, Claude Code and OpenCode each open a
- * session with a system prompt and tool list of several thousand tokens and grow from there; Ollama's
- * own guides for all three put the floor at 64K, and below it a session survives a few turns and then
- * fails. Every model offered here is one this machine can give at least this much. */
-export const MIN_CODING_CONTEXT = 64 * 1024
 /** Where a start begins for a file whose header could not be read: the size a 64 GB Mac was seen
  * to hold for a 35B model, one step above the floor. */
 const UNREAD_CONTEXT = 128 * 1024
 
-/**
- * Jev (System One) decision models this harness can get and run here: they answer typed questions at
- * `/v1/systemone` and never run a harness, so they are listed apart and never moved onto. Hand-duplicated
- * with autonomous-grid's catalog (`shared/models/catalog.py`, its `kind="decision"` rows); `size` is the
- * file's own, which is how a finished download is told from a partial one.
- */
-export const JEV_MODELS: ReadonlyArray<{ id: string; name: string; pull: string; file: string; size: number; quant: string }> = [
-  { id: 'jev:ggml-org/Laya-GGUF', name: 'laya-english', pull: 'ggml-org/Laya-GGUF:Laya-Q8_0.gguf', file: 'Laya-Q8_0.gguf', size: 449_397_600, quant: 'Q8_0' },
-]
-const isJev = (id: string): boolean => id.startsWith('jev:')
-/** The first llama.cpp build that serves `/v1/systemone` (ggml-org/llama.cpp#29818). An older one
- * cannot even load a decision GGUF, so Get updates Grid's engine below it — and Grid itself refuses. */
-export const MIN_JEV_BUILD = 11361
-/** A decision model's window: its state and options, never a conversation. */
-const JEV_CONTEXT = 8192
-
-/** The build a llama-server reports (`version: 0.5.0 (build 11146, …)`, or `version: 10369 (…)` before
- * llama.cpp's semver releases); undefined when it is missing or does not say. 30 s: a binary macOS has
- * not run lately took 10.7 s to answer its first `--version` [run]. */
-export function llamaBuild(binary: string, env: NodeJS.ProcessEnv = process.env): Promise<number | undefined> {
-  return new Promise(resolve => {
-    execFile(binary, ['--version'], { env, timeout: 30_000 }, (_error, stdout, stderr) => {
-      const text = `${stdout ?? ''}${stderr ?? ''}`
-      const build = /\(build (\d+)/.exec(text)?.[1] ?? /version:\s*(\d+)\b/.exec(text)?.[1]
-      resolve(build ? Number(build) : undefined)
-    })
-  })
-}
+/** Requests a node of this computer's takes at once, through Grid. A harness's model is one conversation in one
+ *  slot, so a second request waits in the grid's queue rather than in the engine's. It is Grid's own default for a
+ *  node that serves a model of its own, and every join passes the same number: a join that changed it would
+ *  restart the node, which reloads every engine Grid runs there. */
+export const NODE_CONCURRENCY = 1
 
 /** The context sizes a start tries, largest first: [first], then halved, ending on the 64K floor.
  * 256K → 128K → 64K. Empty when even [first] is under the floor. */
@@ -74,7 +70,9 @@ export function contextLadder(first: number): number[] {
   return sizes
 }
 
-/** A port nothing on this machine is listening on, for the engine to take. */
+/** The port Grid is asked to start the engine on. Grid may not use it: when it is taken by the time the
+ *  engine binds (a port freed for someone else to bind can be taken by any process in between), Grid starts
+ *  the engine on another port without saying, and it treats port 0 as unset. */
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer()
@@ -97,8 +95,6 @@ export interface LocalModel {
   id: string; name: string; state: 'available' | 'downloaded' | 'running'
   sizeBytes?: number; quant?: string; recommended?: boolean; canStart: boolean; canStop: boolean
   tokensPerSecond?: number; requests?: number; windowSeconds?: number
-  /** `decision`: a Jev (System One) model — Get and Stop, never Use (additive; an older app ignores it). */
-  kind?: 'decision'
   /** What the catalog says of this model on THIS machine, for choosing between models before any
    * download: the window it will be given, its estimated speed, and its size in billions of
    * parameters. Absent for a model found on disk, which the catalog never sized. */
@@ -109,14 +105,34 @@ export interface LocalModel {
   /** What it runs in: `Grid` for a model Grid's llama.cpp serves, or the app whose folder holds it
    *  (`Ollama`, `LM Studio`, `llama.cpp`, [AppModel]). Absent for a catalog model not downloaded yet. */
   app?: string
+  /** The names the grid lists it under while its engine runs here — what a harness on it names as its
+   *  model. A catalog model is served under its file (`Qwen3.8-27B-UD-Q4_K_M`), not its name
+   *  (`Qwen3.8-27B`): matched by name alone, the apps listed it twice, the second time as the grid's,
+   *  and could not move a harness onto it from its own row. */
+  servedAs?: string[]
+  /** Every grid this computer serves it on, with what this computer's engine answered there over the
+   *  grid's window (grid's `answered.by_model`, the figures `grid stats` reads). A grid that sleeps, or
+   *  whose node is not in its listing yet, is named with no figures. Absent: served on no grid. */
+  servedOn?: ServedOn[]
 }
+/** [servedAs]: the names that grid lists it under — what a harness moves onto it there by, as
+ *  [LocalModel.servedAs] is on the own grid. [tokensOut]: what the engine wrote; [tokensIn]: what was sent
+ *  to it; [tokensCached]: the part of [tokensIn] its prompt cache served (grid's `read_answered` figures). */
+export interface ServedOn { grid: string; servedAs: string[]; requests?: number; tokensOut?: number; tokensIn?: number; tokensCached?: number; windowSeconds?: number }
 export interface ModelOperation {
   id: string; modelId: string; action: 'download' | 'start' | 'stop'; phase: 'running' | 'done' | 'failed'
   stage: 'checking' | 'downloading' | 'updating' | 'starting' | 'verifying' | 'stopping'
   progress?: number; error?: string; updatedAt: string
 }
 export interface LocalModelsSnapshot {
+  /** [memoryBytes]: the machine's RAM — on an NVIDIA machine not what a model runs in. */
   models: LocalModel[]; memoryBytes?: number; hardware?: string
+  /** What the catalog fits models to ([modelBudget]) and what memory that is: an NVIDIA card's free
+   *  VRAM (`vram`), an Apple Silicon Mac's unified memory, or system RAM where there is no usable
+   *  GPU. The apps say VRAM, and judge "fits" against it, where a model runs on the card. */
+  fitBytes?: number; fitMemory?: 'vram' | 'unified' | 'ram'
+  /** An NVIDIA machine's cards' VRAM, all of it (grid's `gpus[].memory_total_mb`). */
+  gpuMemoryBytes?: number
   /** A sentence to show BESIDE the list — never `error`. On this protocol an `error` field fails
    * the whole request: the app's RPC layer drops the reply and keeps nothing of it, so a list sent
    * with a warning in `error` arrived as no list at all and the Local tab read 0. */
@@ -125,6 +141,11 @@ export interface LocalModelsSnapshot {
   supportsDownload?: boolean
   /** Free space where downloads land, so a download's size can be read against it. */
   freeDiskBytes?: number
+  /** The OS grid this computer claims, by grid's own rule ([osToken]); absent for no OS grid. */
+  os?: OsToken
+  /** The community grid of that OS this account is in (`grid ls`'s `os-community` grid, `Omagrid`):
+   *  where a start with `community` runs a model. Absent: in none. */
+  osGrid?: string
 }
 export interface Candidate {
   id: string; name: string; pull: string; file: string; files: string[]; size: number; quant: string
@@ -141,7 +162,7 @@ export interface Candidate {
 }
 /** `live`: its heartbeat sidecar is fresh (the grid is hearing from it). `pidAlive`: the process its run
  *  record names exists — the only liveness that holds while the grid sleeps and the sidecar goes stale. */
-interface Owned { file: string; selector: string; aliases: string[]; nodeId: string; name: string; live: boolean; pidAlive: boolean; siblings: number }
+interface Owned { file: string; selector: string; aliases: string[]; nodeId: string; name: string; live: boolean; pidAlive: boolean; dead: boolean; siblings: number }
 interface Receipt { spec: 1; grid: string; operation?: ModelOperation }
 /** What the grid says is running on it, read WITHOUT waking it (`gridModels.gridInventory`): the
  * overview's node objects while it is awake, nothing while it sleeps — and its owner status (`running`,
@@ -154,11 +175,20 @@ interface Options {
    * one it takes the host name — so a model started here read `mac.lan` under "On your machines"
    * while Machines called the same computer `M2`. */
   machineName?: () => string | null | undefined
-  run?: (args: string[], output?: (chunk: string) => void, timeout?: number) => Promise<GridFleetResult>
+  run?: (args: string[], output?: (chunk: string) => void, timeout?: number, signal?: AbortSignal) => Promise<GridFleetResult>
+  /** How long a download's files may stop growing before it is called stalled, and how often they are
+   *  looked at ([PULL_STALL_MS], [PULL_WATCH_MS]); a test shortens both. */
+  pullStallMs?: number
+  pullWatchMs?: number
   request?: typeof fetch
   /** Injected, never a `grid engines` call: that read carries the grid credential, and a signed-in read
    * of a sleeping grid WAKES it — once a tick, for as long as the panel is open. */
   inventory: (grid: string, force: boolean) => Promise<GridInventory>
+  /** Another grid's nodes, read the same way without taking it for the own grid (`gridModels.gridServingNodes`):
+   *  what this computer serves on the account's other grids. Absent: only the own grid is read. */
+  servingNodes?: (grid: string) => Promise<GridInventory>
+  /** The OS grid this computer claims ([osToken]); a test names one. */
+  os?: () => OsToken | undefined
   /** Told when a start or stop has finished, so the model lists are read again. */
   onChanged?: () => void
   /** Models other apps downloaded here ([scanAppModels]), and the engines that start them. Absent: none. */
@@ -166,7 +196,15 @@ interface Options {
   appEngines?: AppEngineOps
   /** How long a scan is waited for ([APP_SCAN_MS]); a test shortens it. */
   appScanMs?: number
+  /** The processes holding NVIDIA VRAM here ([nvidiaComputeApps]), so the catalog counts what this
+   *  picker's own engine holds as the next model's ([LocalModels.withOwnVram]). Absent: not counted. */
+  gpuProcesses?: () => Promise<GpuProcess[]>
 }
+
+/** A download whose files have not grown in this long has stalled ([LocalModels.perform]): long enough for a
+ *  slow mirror's pauses, short of the 30 minutes a command may run. Looked at every [PULL_WATCH_MS]. */
+const PULL_STALL_MS = 3 * 60_000
+const PULL_WATCH_MS = 10_000
 
 /** One concrete, machine-fitted version per model. Non-chat and unprobed offline
  * catalog rows are never called compatible. Split GGUF files stay one model.
@@ -238,6 +276,22 @@ export function modelBudget(device: Record<string, any>): number | undefined {
   if (usable === undefined) return undefined
   if (device.backend === 'cuda' || total === undefined) return usable
   return Math.min(usable, Math.floor(total * GiB * MODEL_MEMORY_SHARE))
+}
+
+/** What the catalog fits to on [device] and what memory that is ([LocalModelsSnapshot.fitBytes]). */
+export function fitOf(device: Record<string, any>): Pick<LocalModelsSnapshot, 'fitBytes' | 'fitMemory' | 'gpuMemoryBytes'> {
+  const fit = modelBudget(device)
+  const backend = str(device.backend)
+  const fitMemory = backend === 'cuda' ? 'vram' as const : backend === 'metal' ? 'unified' as const : backend ? 'ram' as const : undefined
+  const cards = backend === 'cuda' && Array.isArray(device.gpus) ? device.gpus : []
+  const gpuMemoryBytes = cards.reduce((sum: number, gpu: unknown) => sum + (num(obj(gpu).memory_total_mb) ?? 0), 0) * 1024 ** 2
+  return { ...(fit === undefined ? {} : { fitBytes: fit }), ...(fitMemory ? { fitMemory } : {}), ...(gpuMemoryBytes > 0 ? { gpuMemoryBytes } : {}) }
+}
+
+/** An engine record of a Jev decision model's (`jev:` ids — ggml-org's Kev and Laya, Ollama's tev1),
+ *  from before #1141 removed them: [LocalModels.records] forgets it. */
+export function isJevRecord(record: Pick<AppEngineRecord, 'modelId'>): boolean {
+  return record.modelId.startsWith('jev:')
 }
 
 /** Catalog models that are not for running an agent on: safety classifiers such as gpt-oss-safeguard
@@ -323,6 +377,8 @@ export class LocalModels {
   private readonly processEnv: NodeJS.ProcessEnv
   private readonly home: string
   private readonly run: NonNullable<Options['run']>
+  private readonly pullStallMs: number
+  private readonly pullWatchMs: number
   private readonly request: typeof fetch
   private candidates: Candidate[] = []
   private device: Record<string, any> = {}
@@ -334,21 +390,34 @@ export class LocalModels {
   private cached?: { at: number; grid: string; value: LocalModelsSnapshot }
   /** The models the last read of each grid found running — kept past `cached`, which any save clears. */
   private readonly runningAtLastRead = new Map<string, Set<string>>()
-  private active?: { grid: string; operation: ModelOperation; done: Promise<void> }
+  private active?: { grid: string; operation: ModelOperation; done: Promise<void>; pull: AbortController; cancelled: boolean }
   private receipt?: Receipt
   private receiptScope?: string
   private knownByGrid = new Map<string, Candidate[]>()
   private blockers = new Map<string, string>()
   private appsRead?: { at: number; value: AppModel[] }
   private appsPending?: Promise<AppModel[]>
+  private appsSaved?: Promise<void>
+  /** Read once: a computer does not change its OS while the daemon runs. */
+  private osRead?: { value: OsToken | undefined }
+  /** The last operation finished, and its grid: a list of another grid (the own one, after a start on the
+   *  community grid) still says how it ended. */
+  private elsewhere?: { grid: string; operation: ModelOperation }
 
   constructor(private readonly options: Options) {
     this.processEnv = options.processEnv ?? process.env
     this.home = dirname(gridCredentialsPath(this.processEnv))
     const rpc = new GridFleetRpc(this.processEnv)
-    this.run = options.run ?? ((args, output, timeout = 30_000) =>
-      rpc.run('local-models', randomUUID(), { args, timeoutMs: timeout, thinking: false }, output, 4 * 1024 * 1024))
+    this.run = options.run ?? ((args, output, timeout = 30_000, signal) => {
+      // A Stop while the download's stage was saved aborted before this call: its 'abort' will not fire again.
+      if (signal?.aborted) return Promise.resolve({ ok: false, code: 124, stdout: '', stderr: '', error: GRID_INTERRUPTED })
+      const id = randomUUID()
+      signal?.addEventListener('abort', () => rpc.cancel('local-models', id), { once: true })
+      return rpc.run('local-models', id, { args, timeoutMs: timeout, thinking: false }, output, 4 * 1024 * 1024)
+    })
     this.request = options.request ?? fetch
+    this.pullStallMs = options.pullStallMs ?? PULL_STALL_MS
+    this.pullWatchMs = options.pullWatchMs ?? PULL_WATCH_MS
   }
 
   private async json(args: string[]): Promise<any> {
@@ -399,7 +468,7 @@ export class LocalModels {
     if (!force && this.catalogAt && Date.now() - this.catalogAt < 5 * 60_000) return
     return this.catalogPending ??= (async () => {
       try {
-        this.device = obj(await this.json(['device-info', '--json']))
+        this.device = await this.withOwnVram(obj(await this.json(['device-info', '--json'])))
         const catalog = obj(await this.catalog(this.device))
         this.candidates = rankForCoding(compatibleModels(catalog).filter(candidate => !NOT_FOR_AGENTS.test(candidate.id)))
         // Prefer an already downloaded fitting quant rather than downloading
@@ -423,47 +492,97 @@ export class LocalModels {
     })().finally(() => { this.catalogPending = undefined })
   }
 
-  private async fileComplete(file: string, size: number): Promise<boolean> {
-    return stat(join(this.home, 'models', file)).then(s => s.isFile() && s.size === size, () => false)
+  /** An NVIDIA card's `usable_bytes` is the VRAM free on it now: less what the model this picker runs
+   *  holds. One local model runs at a time and a start stops the running one first, so that VRAM is the
+   *  next model's too, and it is counted back in. Left out, the catalog was fitted to what was left
+   *  beside our own model (2.9 GB of a 24 GB card running a 27B): it offered nothing to get, and the
+   *  running model fell out of it, so its row came back under its file name (`Qwen3.8-27B-UD-Q4_K_M`)
+   *  and the Use that had started it lost the row and never moved the harness. Grid's engine is known by
+   *  its binary; an app's engine this picker started by its record. Everyone else's VRAM (a desktop, a
+   *  browser, a llama-server of the person's own) stays taken. */
+  private async withOwnVram(device: Record<string, any>): Promise<Record<string, any>> {
+    const usable = num(device.usable_bytes)
+    if (device.backend !== 'cuda' || usable === undefined || !this.options.gpuProcesses) return device
+    const records = await this.records()
+    const engines = new Set([join(this.home, 'bin', 'llama-server'), ...records.map(record => record.binary)])
+    const pids = new Set(records.map(record => record.pid))
+    const ours = (await this.options.gpuProcesses()).filter(p => engines.has(p.name) || pids.has(p.pid)).reduce((sum, p) => sum + p.bytes, 0)
+    if (!ours) return device
+    const cards = fitOf(device).gpuMemoryBytes
+    return { ...device, usable_bytes: cards ? Math.min(usable + ours, cards) : usable + ours }
   }
 
   private async downloaded(candidate: Candidate): Promise<boolean> {
     if (candidate.appPath) return stat(candidate.appPath).then(s => s.isFile() && s.size === candidate.size, () => false)
+    // A `.part` beside it is a download that did not finish — its projector, say, while its weights did.
+    // Read as downloaded, it could not be got again, and the rest of it was never fetched.
+    if (await unfinishedDownload(join(this.home, 'models'), candidate.file)) return false
     const sizes = await Promise.all(candidate.files.map(file => stat(join(this.home, 'models', file)).then(s => s.isFile() ? s.size : 0).catch(() => 0)))
     return sizes.every(size => size > 0) && sizes.reduce((sum, size) => sum + size, 0) === candidate.size
   }
 
+  /** The run records whose process is gone ([Owned.dead]), left: grid's leave of a dead engine tears its
+   *  identity down, so the join a start makes next is a fresh one, not a union respawned with a model
+   *  nobody asked for. Best effort — the start goes on either way, the record read as nothing. */
+  private async clearDead(grid: string): Promise<void> {
+    for (const dead of (await this.owned(grid)).filter(instance => instance.dead)) {
+      await this.run(['--remote', 'leave', grid, '--engine', dead.selector], undefined, 60_000)
+    }
+  }
+
   /** Grid's non-secret run records distinguish locally owned --serve processes
    * from external endpoints. Stop delegates identity checks and teardown to Grid. */
-  private async owned(grid: string): Promise<Owned[]> {
+  private async owned(grid: string, grids?: Record<string, any>[]): Promise<Owned[]> {
     this.blockers.delete(grid)
     if (!validArg(grid)) return []
-    const grids = rows(await this.json(['--remote', 'ls', '--json']))
+    grids ??= rows(await this.json(['--remote', 'ls', '--json']))
     const gridId = str(grids.find(g => g.grid === grid)?.id)
-    if (!gridId || basename(gridId) !== gridId) return []
+    const { owned, blocker } = await this.engineRecords(gridId)
+    // An app's engine this daemon joined there is named, as the list names it: read again before a start, the grid's
+    // record alone said only to open Model Manager, with llama3.2:3b from Ollama running (2026-10-24).
+    const app = blocker ? (await this.records()).find(record => record.grid === grid) : undefined
+    if (blocker) this.blockers.set(grid, app ? `Stop ${cleanName(app.name)} first to start another local model.` : blocker)
+    return owned
+  }
+
+  /** The engines this computer runs on the grid [gridId] (`grid ls`'s `id`), from Grid's run records,
+   * and why another local model cannot start beside them (the last record's reason). */
+  private async engineRecords(gridId: string): Promise<{ owned: Owned[]; blocker?: string }> {
+    if (!gridId || basename(gridId) !== gridId) return { owned: [] }
     const folder = join(this.home, 'run', 'engines', gridId)
     const names = await readdir(folder).catch(() => [])
     const result: Owned[] = []
+    let blocker: string | undefined
     for (const name of names.filter(n => n.endsWith('.json'))) {
       let record: Record<string, any>
       try { record = obj(JSON.parse(await readFile(join(folder, name), 'utf8'))) } catch { continue }
       const heartbeat = await stat(join(folder, name.replace(/\.json$/, '.heartbeat'))).catch(() => null)
       const live = heartbeat !== null && Date.now() - heartbeat.mtimeMs < 90_000
       const specs = rows(record.engines)
-      if (specs.length || record.media) this.blockers.set(grid, 'Open Model Manager to add a model alongside those already running.')
+      // A record whose process is gone serves nothing: the computer restarted, or the engine died, and grid
+      // keeps the record (run/engines survives a reboot) until something leaves it. Read as an engine, it
+      // held its model forever — not startable ("It cannot start now. Try again in a moment.", after an NVIDIA
+      // machine restarted), and every other model behind "Stop … first". A start clears it ([clearDead]).
+      const pid = recordPid(record)
+      const pidAlive = pid !== null && processExists(pid)
+      const dead = pid !== null && !pidAlive
+      if ((specs.length || record.media) && !dead) blocker = 'Open Model Manager to add a model alongside those already running.'
       for (const spec of specs) {
         if (spec.endpoint_url || spec.api_kind || !Array.isArray(spec.models) || spec.models.length !== 1) continue
         const file = str(spec.models[0])
         if (!validArg(file) || !file.toLowerCase().endsWith('.gguf')) continue
-        const advertised = Array.isArray(record.advertise_as) && specs.length === 1
-          ? record.advertise_as.filter((v: unknown) => typeof v === 'string' && v.length > 0) : []
+        // Grid's `spec_aliases`: the engine's own names (ADR 0045) — or the record's flat list, which only ever
+        // named a sole engine. With another engine joined beside it, the flat list was ignored and the engine was
+        // looked for by its file name, which the grid does not list: a running model read as only downloaded.
+        const named = 'advertise_as' in spec ? spec.advertise_as : specs.length === 1 ? record.advertise_as : undefined
+        const advertised = Array.isArray(named) ? named.filter((v: unknown) => typeof v === 'string' && v.length > 0) : []
         const aliases: string[] = advertised.length ? advertised : [file]
-        const pid = recordPid(record)
-        result.push({ file: basename(file), selector: file, aliases, nodeId: str(record.node_id), name: str(record.meta_name), live, pidAlive: pid !== null && processExists(pid), siblings: specs.length + (record.media ? 1 : 0) })
-        this.blockers.set(grid, `Stop ${cleanName(aliases[0])} first to start another local model.`)
+        result.push({ file: basename(file), selector: file, aliases, nodeId: str(record.node_id), name: str(record.meta_name), live,
+          pidAlive, dead, siblings: specs.length + (record.media ? 1 : 0) })
+        if (!dead) blocker = `Stop ${cleanName(aliases[0])} first to start another local model.`
       }
     }
-    return result
+    return { owned: result, blocker }
   }
 
   /** Keep models imported from an existing Grid setup after Stop removes its
@@ -473,20 +592,15 @@ export class LocalModels {
     const path = join(this.options.stateDir, `${key(grid)}.known.json`)
     let known = this.knownByGrid.get(grid)
     if (!known) {
-      try {
-        known = rows(JSON.parse(await readFile(path, 'utf8'))).filter(c =>
-          c.id === `local:${c.file}` && basename(str(c.file)) === c.file && validArg(c.file) &&
-          c.pull === '' && typeof c.name === 'string' && c.name.length < 256 && num(c.size) &&
-          Array.isArray(c.files) && c.files.length === 1 && c.files[0] === c.file).map(({ context: _pinned, ...c }) => ({
-            // A saved `context` is dropped, not carried: older receipts pinned 16K, and a model
-            // restarted from one would come back too small for a coding agent. The engine sizes it.
-            ...c,
-            // Older receipts kept only the displayed alias. Preserve that name
-            // when upgrading, and never forward malformed saved argv values.
-            aliases: (Array.isArray(c.aliases) ? c.aliases : [c.name])
-              .filter((alias: unknown): alias is string => typeof alias === 'string' && validArg(alias)),
-          })) as Candidate[]
-      } catch { known = [] }
+      known = await readKnown(path)
+      // A file this computer served on another grid is as restartable here: a model run on one was missing from another's
+      // list, offered again as a download (2026-10-24).
+      const others = await readdir(this.options.stateDir).catch(() => [] as string[])
+      for (const name of others.filter(n => n.endsWith('.known.json') && join(this.options.stateDir, n) !== path).sort()) {
+        for (const candidate of await readKnown(join(this.options.stateDir, name))) {
+          if (!known.some(c => c.file === candidate.file)) known.push(candidate)
+        }
+      }
       this.knownByGrid.set(grid, known)
     }
     let changed = false
@@ -501,8 +615,7 @@ export class LocalModels {
     }
     if (changed) {
       await mkdir(this.options.stateDir, { recursive: true, mode: 0o700 })
-      const temp = `${path}.${randomUUID()}.tmp`
-      await writeFile(temp, JSON.stringify(known), { mode: 0o600 }); await rename(temp, path)
+      await atomicWriteFileAsync(path, JSON.stringify(known), 'cache')
     }
     const existing = await Promise.all(known.map(async candidate =>
       await this.downloaded(candidate) && !await this.tooSmallToCode(candidate.file) ? candidate : null))
@@ -535,8 +648,13 @@ export class LocalModels {
    * failure is a second away and says what it is.
    *
    * `unknown` when there is nothing to ask (no engine listening on this machine, or no answer in
-   * time): the relay check that follows is then the judge, as it always was. */
-  private async probeEngine(port: number): Promise<'ok' | 'out-of-memory' | 'unknown'> {
+   * time): the relay check that follows is then the judge, as it always was.
+   *
+   * Whatever answers on [port] must list [served], the first name Grid started the engine under, in
+   * `/v1/models` before anything it says is read as the engine's: Grid starts its engine on another
+   * port, without saying, when the one it was asked for is taken (grid 0.3.43, remote/serve.py), and
+   * another process holding that port must never pass, fail or step down a start. */
+  private async probeEngine(port: number, served: string): Promise<'ok' | 'out-of-memory' | 'unknown'> {
     const base = `http://127.0.0.1:${port}`
     // `grid join` returns once the engine has loaded, so it is listening by now; 503 is a load still
     // finishing, and the only answer worth waiting on. Nothing listening, twice, is not an engine
@@ -550,6 +668,8 @@ export class LocalModels {
       await sleep(500)
     }
     try {
+      const models = await this.request(`${base}/v1/models`, { signal: AbortSignal.timeout(5_000), redirect: 'error' })
+      if (!rows(obj(await models.json()).data).some(model => model.id === served)) return 'unknown'
       const response = await this.request(`${base}/v1/chat/completions`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ messages: [{ role: 'user', content: 'Reply with the single word: ok' }], max_tokens: 8 }),
@@ -591,9 +711,7 @@ export class LocalModels {
     const value: Receipt = { spec: 1, grid, operation: { ...operation, updatedAt: new Date().toISOString() } }
     this.receipt = value; this.receiptScope = grid; this.cached = undefined
     await mkdir(this.options.stateDir, { recursive: true, mode: 0o700 })
-    const file = this.receiptPath(grid), temp = `${file}.${randomUUID()}.tmp`
-    await writeFile(temp, JSON.stringify(value), { mode: 0o600 })
-    await rename(temp, file)
+    await atomicWriteFileAsync(this.receiptPath(grid), JSON.stringify(value), 'cache')
   }
 
   /**
@@ -604,9 +722,9 @@ export class LocalModels {
   private async apps(force = false): Promise<AppModel[]> {
     if (!this.options.appModels) return []
     // A daemon just started answers from the scan it saved last time: a first scan while a llama-server
-    // was busy kept the picker without these models, and held a Stop two minutes [run].
-    this.appsRead ??= await this.savedApps()
-    if (force || !this.appsRead || Date.now() - this.appsRead.at >= 30_000) void this.scanApps()
+    // was busy kept the picker without these models, and held a Stop two minutes [run]. Read once, found or not.
+    await (this.appsSaved ??= this.savedApps().then(saved => { this.appsRead ??= saved }))
+    if (force || !this.appsRead || Date.now() - this.appsRead.at >= 30_000) { void this.scanApps() }
     return this.appsRead?.value ?? this.scanApps()
   }
 
@@ -637,9 +755,7 @@ export class LocalModels {
 
   private async saveApps(value: AppModel[]): Promise<void> {
     await mkdir(this.options.stateDir, { recursive: true, mode: 0o700 })
-    const temp = `${this.appsFile}.${randomUUID()}.tmp`
-    await writeFile(temp, JSON.stringify(value), { mode: 0o600 })
-    await rename(temp, this.appsFile)
+    await atomicWriteFileAsync(this.appsFile, JSON.stringify(value), 'cache')
   }
 
   /** An app's model that Grid's llama.cpp serves (its app is not installed here), as a candidate whose
@@ -653,6 +769,30 @@ export class LocalModels {
   }
 
   private get appRecordsFile(): string { return join(this.options.stateDir, 'app-engines.json') }
+
+  /** The engines this daemon started — less any left by the Jev decision models Harness no longer has
+   *  (#1141). Their records name models no list knows, and as engine records each one blocked every
+   *  chat model's start ("Stop laya-english first to start another local model."), its engine long
+   *  gone or not, and listed itself as a model to use that cannot chat. Each is forgotten the first
+   *  time it is read, its engine stopped and taken off its grid first should it still run. */
+  private async records(): Promise<AppEngineRecord[]> {
+    const all = await readAppRecords(this.appRecordsFile)
+    const left = all.filter(isJevRecord)
+    if (!left.length) return all
+    const kept = all.filter(record => !isJevRecord(record))
+    await writeAppRecords(this.appRecordsFile, kept)
+    for (const record of left) void this.retire(record)
+    return kept
+  }
+
+  /** A Jev engine still running: stopped, and off its grid (best effort — its record is already gone). */
+  private async retire(record: AppEngineRecord): Promise<void> {
+    try {
+      if (!await this.options.appEngines?.alive(record)) return
+      await this.options.appEngines?.stop(record)
+      await this.run(['--remote', 'leave', record.grid, '--engine', record.alias], undefined, 60_000)
+    } catch { /* forgotten either way */ }
+  }
 
   async list(grid: string | null, force = false): Promise<LocalModelsSnapshot> {
     if (!grid) return { models: [], notice: 'Sign in to find models for this computer.', observedAt: new Date().toISOString(), busy: false }
@@ -668,22 +808,41 @@ export class LocalModels {
   private async readList(grid: string, force: boolean): Promise<LocalModelsSnapshot> {
     await Promise.all([this.loadCatalog(force), this.readReceipt(grid)])
     let owned: Owned[] = [], nodes: Record<string, any>[] = [], inventoryError: string | undefined, asleep = false
+    // `grid ls` once: the own grid's records, and every other grid this computer may serve on.
+    let grids: Record<string, any>[] = [], listed = false
+    const ownedHere = async () => {
+      const answer = validArg(grid) ? await this.json(['--remote', 'ls', '--json']) : null
+      listed = Array.isArray(answer)
+      grids = rows(answer)
+      return this.owned(grid, grids)
+    }
     try {
       let inventory: GridInventory
-      [owned, inventory] = await Promise.all([this.owned(grid), this.options.inventory(grid, force)])
+      [owned, inventory] = await Promise.all([ownedHere(), this.options.inventory(grid, force)])
       // A grid that is down — its owner status says stopped or asleep (DOWN) — runs nothing: an answer,
       // not a gap, so Start stays enabled (and brings it back up). Asleep says so even to a member, in
       // the grid's own answer. Only a read that failed some other way is "could not be checked".
-      if (inventory.state === 'unknown' && !DOWN.has(inventory.status ?? '')) throw new Error('unanswered')
+      // A grid this account does not have yet runs nothing either: the CLI makes the account's own grid only when
+      // something needs it. Read as unchecked, every Start went dark for a new account (2026-10-26). `grid ls`
+      // answered, without it.
+      const missing = listed && !grids.some(row => row.grid === grid)
+      if (inventory.state === 'unknown' && !DOWN.has(inventory.status ?? '') && !missing) throw new Error('unanswered')
       asleep = inventory.state === 'asleep' || inventory.status === 'asleep'
       nodes = inventory.state === 'awake' ? rows(inventory.nodes) : []
     } catch { inventoryError = 'Running models could not be checked. Try again.' }
-    const operation = this.active?.grid === grid ? this.active.operation : this.receipt?.grid === grid ? this.receipt.operation : undefined
+    // (A dead engine's record holds nothing: its model reads as downloaded, and starts.)
+    owned = owned.filter(instance => !instance.dead)
+    // The operation under way, on whichever grid (a model started on the community grid shows its progress
+    // here too), else the last one finished when that was on another grid — the latest there is — else
+    // this grid's receipt.
+    const elsewhere = this.elsewhere?.grid !== grid ? this.elsewhere?.operation : undefined
+    const operation = this.active?.operation ?? elsewhere ?? (this.receipt?.grid === grid ? this.receipt.operation : undefined)
     const apps = await this.apps(force)
-    const allRecords = (await readAppRecords(this.appRecordsFile)).filter(record => record.grid === grid)
-    // A Jev engine is tiny and joins beside the rest: it neither blocks a chat model nor is blocked by one.
-    const jevRecords = allRecords.filter(record => isJev(record.modelId))
-    const records = allRecords.filter(record => !isJev(record.modelId))
+    const allRecords = await this.records()
+    const records = allRecords.filter(record => record.grid === grid)
+    // An app's engine this daemon started on another grid: its model is served there, so the row says so and cannot
+    // start a second engine beside it.
+    const away = allRecords.filter(record => record.grid !== grid)
     // An engine this daemon started is read from its record, whatever a later scan makes of the model: a
     // scan that missed the person's llama-server (busy serving, it answered `--version` late) once listed
     // a running engine as Grid's, and Stop then had nothing to stop.
@@ -701,18 +860,16 @@ export class LocalModels {
     const owners = new Map(owned.map(instance => [instance.file,
       choices.find((candidate, index) => candidate.file === instance.file && downloaded[index])
         ?? choices.find(candidate => candidate.file === instance.file)]))
-    const servingNode = (instance?: Owned): Record<string, any> | undefined => {
-      const matches = instance?.live ? nodes.filter(n => n.online === true &&
-        (str(n.node_id || n.id) ? str(n.node_id || n.id) === instance.nodeId :
-          !!instance.name && str(n.name) === instance.name) &&
-        instance.aliases.every(alias => (Array.isArray(n.models) ? n.models : []).some((m: unknown) =>
-          modelKey(str(typeof m === 'string' ? m : obj(m).model)) === modelKey(alias)))) : []
-      return matches.length === 1 ? matches[0] : undefined
-    }
+    const servingNode = (instance?: Owned) => nodeServing(nodes, instance)
     // A parked engine: its grid sleeps, so the grid lists nothing, but the process that serves it is alive
     // here and rejoins the moment the grid wakes. Liveness is the record's pid — never the heartbeat
     // sidecar, which goes stale while a healthy provider is parked.
     const parked = (instance?: Owned): boolean => asleep && !!instance?.pidAlive
+    // Every grid each file is served on here, given to the one row its engine is attributed to (as [owners]).
+    const served = await this.servedOn(grid, grids, inventoryError ? undefined : { owned, nodes, asleep })
+    const fileOwner = (file: string) => choices.find((candidate, index) => candidate.file === file && downloaded[index])
+      ?? choices.find(candidate => candidate.file === file)
+    const servedOn = (file: string): Partial<LocalModel> => served.has(file) ? { servedOn: served.get(file) } : {}
     const models = choices.map((candidate, index): LocalModel => {
       const instance = owned.find(o => owners.get(o.file) === candidate)
       const node = servingNode(instance)
@@ -723,6 +880,7 @@ export class LocalModels {
       const single = Array.isArray(node?.models) && node.models.length === 1
       return { id: candidate.id, name: candidate.name, state: running ? 'running' : available ? 'downloaded' : 'available',
         sizeBytes: candidate.size, quant: candidate.quant, recommended: index === 0,
+        ...(instance ? { servedAs: instance.aliases.map(displayModelName) } : {}),
         ...(candidate.context ? { contextWindow: candidate.context } : {}),
         ...(candidate.estTokS ? { estTokS: candidate.estTokS } : {}),
         ...(candidate.paramsB ? { paramsB: candidate.paramsB } : {}),
@@ -734,14 +892,15 @@ export class LocalModels {
         operation: operation?.modelId === candidate.id ? operation : undefined,
         ...(!node && parked(instance) ? { gridAsleep: true } : {}),
         // Grid serves it — its own download, or another app's file linked in because that app is not here.
-        ...(running || available ? { app: GRID_LABEL } : {}) }
+        ...(running || available ? { app: GRID_LABEL } : {}),
+        ...(fileOwner(candidate.file) === candidate ? servedOn(candidate.file) : {}) }
     })
     for (const instance of owned.filter(o => !choices.some(c => c.file === o.file))) {
       const serving = !!servingNode(instance)
-      models.push({ id: `local:${instance.file}`, name: cleanName(instance.aliases[0]),
+      models.push({ id: `local:${instance.file}`, name: cleanName(instance.aliases[0]), servedAs: instance.aliases.map(displayModelName),
         state: serving || parked(instance) ? 'running' : 'available', canStart: false, canStop: !inventoryError,
         operation: operation?.modelId === `local:${instance.file}` ? operation : undefined,
-        ...(!serving && parked(instance) ? { gridAsleep: true } : {}), app: GRID_LABEL })
+        ...(!serving && parked(instance) ? { gridAsleep: true } : {}), app: GRID_LABEL, ...servedOn(instance.file) })
     }
     // Models in their own apps, started there: running when that engine is up and the grid lists it (or
     // the grid sleeps — parked, as above). A record whose model has since gone keeps a row to stop it by.
@@ -751,35 +910,84 @@ export class LocalModels {
       const alive = record && this.options.appEngines ? await this.options.appEngines.alive(record) : false
       const listed = !!record && listedHere(record.alias)
       const running = alive && (listed || asleep)
-      return { id, name, app: APP_LABEL[app], state: running ? 'running' : 'downloaded', ...extra,
-        canStart: !inventoryError && !record, canStop: !inventoryError && !!record,
+      const elsewhere: ServedOn[] = []
+      for (const there of away.filter(r => r.modelId === id)) {
+        if (this.options.appEngines && await this.options.appEngines.alive(there)) elsewhere.push({ grid: there.grid, servedAs: [there.alias] })
+      }
+      return { id, name, app: APP_LABEL[app], state: running ? 'running' : 'downloaded', ...extra, ...(record ? { servedAs: [record.alias] } : {}),
+        ...(elsewhere.length ? { servedOn: [...(running && record ? [{ grid, servedAs: [record.alias] }] : []), ...elsewhere] } : {}),
+        canStart: !inventoryError && !record && !elsewhere.length, canStop: !inventoryError && !!record,
         operation: operation?.modelId === id ? operation : undefined, ...(running && !listed ? { gridAsleep: true } : {}) }
     }
     for (const app of apps.filter(a => a.engine !== 'grid' || recorded(a.id))) {
       models.push(await appRow(app.id, app.name, app.app, records.find(r => r.modelId === app.id),
         { sizeBytes: app.sizeBytes, ...(app.quant ? { quant: app.quant } : {}) }))
     }
-    for (const record of records.filter(r => !apps.some(a => a.id === r.modelId))) {
-      models.push({ ...await appRow(record.modelId, record.name, record.engine, record, {}), canStart: false })
-    }
-    // Jev models: Get downloads one, brings Grid's llama.cpp up to a build that serves it, and runs it on
-    // the grid beside whatever else is there; it is listed `running` once the grid lists it. Offered only
-    // where this daemon can start an engine of its own, which is how one runs.
-    for (const jev of this.options.appEngines ? JEV_MODELS : []) {
-      const record = jevRecords.find(r => r.modelId === jev.id)
-      const have = await this.fileComplete(jev.file, jev.size)
-      const row = await appRow(jev.id, jev.name, 'llama.cpp', record, { sizeBytes: jev.size, quant: jev.quant, kind: 'decision' })
-      models.push({ ...row, app: GRID_LABEL, state: row.state === 'running' ? 'running' : have ? 'downloaded' : 'available' })
+    // So does an engine still serving on another grid, whose model the last scan missed.
+    const unscanned = allRecords.filter(r => !apps.some(a => a.id === r.modelId))
+    for (const modelId of new Set(unscanned.map(r => r.modelId))) {
+      const own = records.find(r => r.modelId === modelId), named = own ?? unscanned.find(r => r.modelId === modelId)!
+      const row: LocalModel = { ...await appRow(modelId, named.name, named.engine, own, {}), canStart: false }
+      if (own || row.servedOn) models.push(row)
     }
     const freeDiskBytes = await statfs(join(this.home, 'models')).catch(() => statfs(this.home))
       .then(disk => disk.bavail * disk.bsize, () => undefined)
     const value: LocalModelsSnapshot = { models: withoutCopiesOfOwned(models), memoryBytes: num(obj(this.device.memory).total_gb) === undefined ? undefined : this.device.memory.total_gb * GiB,
+      ...fitOf(this.device),
       hardware: str(obj(this.device.machine).model || obj(this.device.cpu).brand), notice: inventoryError || this.catalogError,
       observedAt: new Date().toISOString(), busy: !!this.active, supportsDownload: true,
-      ...(freeDiskBytes === undefined ? {} : { freeDiskBytes }) }
+      ...(freeDiskBytes === undefined ? {} : { freeDiskBytes }), ...this.osField(), ...communityOf(grids) }
     this.cached = { grid, at: Date.now(), value }
     this.runningAtLastRead.set(grid, new Set(models.filter(model => model.state === 'running').map(model => model.id)))
     return value
+  }
+
+  /** Every grid this computer serves each file on (by file), with what its engine answered there: the own
+   * grid [grid] from what [readList] already read ([own]; absent when that read failed), every other grid
+   * in `grid ls` with a run record here from [Options.servingNodes]. A node that is not listed while its
+   * grid sleeps is named with no figures; a record with no node and no sleep is not serving. On another
+   * grid, an engine whose process is alive is named with no figures too, its grid's read or not: before
+   * that grid lists it, or while its read fails, it still serves there — and a second engine of the same
+   * model must not start on the own grid for want of seeing it (review, 2026-10-13). */
+  private async servedOn(grid: string, grids: Record<string, any>[],
+    own: { owned: Owned[]; nodes: Record<string, any>[]; asleep: boolean } | undefined): Promise<Map<string, ServedOn[]>> {
+    const served = new Map<string, ServedOn[]>()
+    const add = (name: string, owned: Owned[], nodes: Record<string, any>[], asleep: boolean, elsewhere = false) => {
+      for (const instance of owned) {
+        const node = nodeServing(nodes, instance)
+        if (!node && !((asleep || elsewhere) && instance.pidAlive)) continue
+        const answered = obj(node?.answered)
+        const perModel = rows(answered.by_model).find(a => instance.aliases.some(alias => modelKey(alias) === modelKey(str(a.model))))
+        const figures = node ? { requests: num(perModel?.requests), tokensOut: num(perModel?.tokens_out), tokensIn: num(perModel?.tokens_in),
+          tokensCached: num(perModel?.tokens_cached), windowSeconds: num(answered.window_seconds) } : {}
+        const entry: ServedOn = { grid: name, servedAs: instance.aliases.map(displayModelName),
+          ...Object.fromEntries(Object.entries(figures).filter(([, v]) => v !== undefined)) }
+        served.set(instance.file, [...(served.get(instance.file) ?? []), entry])
+      }
+    }
+    if (own) add(grid, own.owned, own.nodes, own.asleep)
+    const read = this.options.servingNodes
+    if (!read) return served
+    for (const row of grids) {
+      const name = str(row.grid)
+      if (!validArg(name) || name === grid) continue
+      const { owned } = await this.engineRecords(str(row.id))
+      if (!owned.length) continue
+      const inventory = await read(name).catch(() => undefined)
+      add(name, owned, inventory?.state === 'awake' ? rows(inventory.nodes) : [], inventory?.state === 'asleep' || inventory?.status === 'asleep', true)
+    }
+    return served
+  }
+
+  private osField(): { os?: OsToken } {
+    this.osRead ??= { value: (this.options.os ?? osToken)() }
+    return this.osRead.value ? { os: this.osRead.value } : {}
+  }
+
+  /** The community grid of this computer's OS that the account is in (`grid ls`), for a start or stop
+   *  with `community`; null in none. */
+  async communityGrid(): Promise<string | null> {
+    return communityOf(rows(await this.json(['--remote', 'ls', '--json']))).osGrid ?? null
   }
 
   /** What `grid info` says of [grid]: `running`, `stopped`, `asleep`. */
@@ -791,48 +999,67 @@ export class LocalModels {
    * A different model waits: starts/stops must not race on the machine's budget. */
   async act(grid: string | null, modelId: unknown, action: 'download' | 'start' | 'stop'): Promise<{ operation?: ModelOperation; error?: string }> {
     if (!grid || typeof modelId !== 'string') return { error: 'The model is unavailable. Refresh and try again.' }
+    // Stop on a model that is downloading cancels the download, and what it downloaded goes ([perform]).
+    // Without it, a download that hung (its connection stalled after the disk filled) held the view on
+    // "Downloading 36%" with nothing to press but Wait.
+    const running = this.active
+    if (action === 'stop' && running?.grid === grid && running.operation.modelId === modelId && running.operation.stage === 'downloading') {
+      running.cancelled = true
+      running.pull.abort()
+      return { operation: running.operation }
+    }
     if (this.active) return this.active.grid === grid && this.active.operation.modelId === modelId && this.active.operation.action === action
       ? { operation: this.active.operation } : { error: 'Wait for the current model operation to finish.' }
     const operation: ModelOperation = { id: randomUUID(), modelId, action, stage: action === 'stop' ? 'stopping' : 'checking', phase: 'running', updatedAt: new Date().toISOString() }
     // Reserve before any await; independent RPCs may arrive on separate connections.
-    const active = { grid, operation, done: Promise.resolve() }
+    const active = { grid, operation, done: Promise.resolve(), pull: new AbortController(), cancelled: false }
     this.active = active
     try { await this.save(grid, operation) } catch { this.active = undefined; return { error: 'Setup could not be saved. Try again.' } }
     active.done = this.perform(grid, operation).catch(async error => {
       operation.phase = 'failed'
       operation.error = error instanceof ModelError ? error.message : 'The model could not finish. Start again to retry.'
       await this.save(grid, operation).catch(() => {})
-    }).finally(() => { this.active = undefined; this.cached = undefined; this.options.onChanged?.() })
+    }).finally(() => { this.active = undefined; this.elsewhere = { grid, operation }; this.cached = undefined; this.options.onChanged?.() })
     return { operation }
   }
 
-  async settled(): Promise<void> { await this.active?.done }
+  async settled(): Promise<void> {
+    // Found by QA on a quiet machine: a background app scan was still saving after fixture teardown began.
+    await this.active?.done
+    await this.listPending
+    await this.appsPending
+  }
 
   private async perform(grid: string, operation: ModelOperation): Promise<void> {
     const change = async (stage: ModelOperation['stage']) => {
       operation.stage = stage; delete operation.progress; await this.save(grid, operation)
     }
-    const must = async (args: string[], message: string, output?: (chunk: string) => void) => {
-      if (!(await this.run(args, output, 30 * 60_000)).ok) throw new ModelError(message)
+    const must = async (args: string[], message: string, output?: (chunk: string) => void, signal?: AbortSignal) => {
+      if (!(await this.run(args, output, 30 * 60_000, signal)).ok) throw new ModelError(message)
     }
-    if (isJev(operation.modelId)) return this.performJev(grid, operation, change, must)
     if (operation.action !== 'stop') await this.loadCatalog()
     if (operation.action === 'start') {
       // Leaving the last engine removes Grid's local registration. Restore the
       // account's existing grids before resolving ownership or joining again.
       await must(['--remote', 'sync'], 'Models could not be checked. Try again.')
+      await this.clearDead(grid)
     }
     // The last scan has every model a person could have clicked; a model it lacks waits for a new one.
     let apps = operation.modelId.startsWith('app:') ? await this.apps() : []
     if (operation.modelId.startsWith('app:') && !apps.some(a => a.id === operation.modelId)) apps = await this.scanApps()
     const app = apps.find(a => a.id === operation.modelId)
-    const started = (await readAppRecords(this.appRecordsFile)).some(r => r.modelId === operation.modelId && r.grid === grid)
-    if (operation.modelId.startsWith('app:') && (started || app?.engine !== 'grid')) {
+    // An engine this daemon started is stopped the way it was started, whatever its id: a record left by a kind of
+    // model the picker no longer offers keeps a row (and holds the next start), so its Stop must take it down.
+    const started = (await this.records()).some(r => r.modelId === operation.modelId && r.grid === grid)
+    if (started || (operation.modelId.startsWith('app:') && app?.engine !== 'grid')) {
       return this.performApp(grid, operation, app?.engine === 'grid' ? undefined : app)
     }
-    const owned = await this.owned(grid)
+    const owned = (await this.owned(grid)).filter(instance => !instance.dead)
     const appServed = this.appCandidates(apps)
-    const candidate = [...this.candidates, ...await this.known(grid, owned, appServed), ...appServed].find(c => c.id === operation.modelId)
+    // A model this computer knows from another grid's list too: a file imported on the own grid starts on the
+    // community grid by the same id (each grid keeps its own `known`).
+    const elsewhere = [...this.knownByGrid].filter(([other]) => other !== grid).flatMap(([, known]) => known)
+    const candidate = [...this.candidates, ...await this.known(grid, owned, appServed), ...appServed, ...elsewhere].find(c => c.id === operation.modelId)
     if (candidate?.appPath && operation.action === 'start') await this.linkApp(candidate)
     const instance = owned.find(o => candidate ? o.file === candidate.file : operation.modelId === `local:${o.file}`)
     if (operation.action === 'stop') {
@@ -854,7 +1081,7 @@ export class LocalModels {
           if (candidate.pull) {
             const current = compatibleModels(await this.catalog({ ...currentDevice, usable_bytes: Math.max(0, budget) })).find(c => c.id === candidate.id)
             if (!current || current.size < candidate.size) throw new ModelError('Stop a running model to make room, then try again.')
-            candidate.context = Math.min(candidate.context ?? Infinity, current.context ?? Infinity)
+            candidate.context = Math.min(candidate.context!, current.context!)
           } else if (candidate.size * 1.25 + 2 * GiB > budget) {
             throw new ModelError('Stop a running model to make room, then try again.')
           }
@@ -866,14 +1093,36 @@ export class LocalModels {
           if (disk.bavail * disk.bsize < candidate.size + GiB) throw new ModelError('Free up disk space, then start again.')
           await change('downloading')
           let last = 0, progressWrites = Promise.resolve()
-          await must(['pull', candidate.pull], 'The download stopped. Start again to resume.', chunk => {
-            const matches = [...chunk.matchAll(/(\d+(?:\.\d+)?)\s*%/g)]
-            const percent = matches.length ? Number(matches.at(-1)![1]) : NaN
-            if (Number.isFinite(percent) && percent >= 0 && percent <= 100 && Date.now() - last > 500) {
-              last = Date.now(); operation.progress = percent / 100
-              progressWrites = progressWrites.then(() => this.save(grid, operation)).catch(() => {})
+          // The pull is watched by what it writes: grid reads its download with no read timeout, so a
+          // connection that stops sending holds it forever — after a full disk on an NVIDIA machine, 30
+          // minutes at 36% with nothing to press. Files that stop growing for [PULL_STALL_MS] end it.
+          const active = this.active!, pull = active.pull
+          let size = -1, grewAt = Date.now(), stalled = false
+          const watch = setInterval(() => void downloadedBytes(join(this.home, 'models'), candidate.file).then(bytes => {
+            if (bytes !== size) { size = bytes; grewAt = Date.now() } else if (Date.now() - grewAt >= this.pullStallMs) { stalled = true; pull.abort() }
+          }), this.pullWatchMs)
+          try {
+            await must(['pull', candidate.pull], 'The download stopped. Start again to resume.', chunk => {
+              const matches = [...chunk.matchAll(/(\d+(?:\.\d+)?)\s*%/g)]
+              const percent = matches.length ? Number(matches.at(-1)![1]) : NaN
+              if (Number.isFinite(percent) && percent >= 0 && percent <= 100 && Date.now() - last > 500) {
+                last = Date.now(); operation.progress = percent / 100
+                progressWrites = progressWrites.then(() => this.save(grid, operation)).catch(() => {})
+              }
+            }, pull.signal)
+          } catch (error) {
+            if (active.cancelled) {
+              await progressWrites
+              // (The model was not on this computer before: a download starts only for one [downloaded] says
+              // is not, so what goes is only what this download wrote.)
+              await removeDownload(join(this.home, 'models'), candidate.file)
+              // A cancel is a stop that finished, not a failure: the row goes back to Get.
+              operation.action = 'stop'; operation.stage = 'stopping'; operation.phase = 'done'; delete operation.progress
+              await this.save(grid, operation)
+              return
             }
-          })
+            throw stalled ? new ModelError('The download stalled. Start again to resume.') : error
+          } finally { clearInterval(watch) }
           await progressWrites
           if (!await this.downloaded(candidate)) throw new ModelError('The download is incomplete. Start again to resume.')
         }
@@ -912,12 +1161,14 @@ export class LocalModels {
           const port = await freePort()
           const joined = await this.run(['--remote', 'join', grid, '--serve', candidate.file,
             ...(machineName ? ['--name', machineName] : []),
-            '--max-concurrency', '1', '--ctx-size', String(ctx), '--endpoint-port', String(port),
+            // One slot, its whole window: a harness's model is one conversation, whatever the node's concurrency.
+            '--max-concurrency', String(NODE_CONCURRENCY), '--parallel', '1',
+            '--ctx-size', String(ctx), '--endpoint-port', String(port),
             '--reasoning-budget', '0',
             ...(candidate.aliases ?? []).flatMap(alias => ['--advertise-as', alias])], undefined, 30 * 60_000)
           // A join that fails at a size is also stepped down from: an allocation that fails at load
           // takes the engine down before Grid can register it.
-          const probe = joined.ok ? await this.probeEngine(port) : 'failed'
+          const probe = joined.ok ? await this.probeEngine(port, candidate.aliases?.[0] ?? candidate.file) : 'failed'
           if (probe === 'ok' || probe === 'unknown') { started = true; break }
           outOfMemory ||= probe === 'out-of-memory'
           // Down before the next size. The last engine leaving drops Grid's local registration, which
@@ -973,7 +1224,7 @@ export class LocalModels {
    *  address, answered through the grid, and held to the 64K floor by what the engine says it loaded. */
   private async performApp(grid: string, operation: ModelOperation, app: AppModel | undefined): Promise<void> {
     const ops = this.options.appEngines
-    const records = await readAppRecords(this.appRecordsFile)
+    const records = await this.records()
     const record = records.find(r => r.modelId === operation.modelId && r.grid === grid)
     const without = (gone: AppEngineRecord) => writeAppRecords(this.appRecordsFile, records.filter(r => r !== gone))
     const takeDown = async (started: AppEngineRecord) => {
@@ -987,7 +1238,7 @@ export class LocalModels {
       // Asked now, not taken from the last list: Use stops the model running and starts this one at
       // once, and the list read before that stop still named it.
       await this.owned(grid)
-      const running = records.find(r => r.grid === grid && r.modelId !== app.id && !isJev(r.modelId))
+      const running = records.find(r => r.grid === grid && r.modelId !== app.id)
       if (running) throw new ModelError(`Stop ${cleanName(running.name)} first to start another local model.`)
       if (this.blockers.has(grid)) throw new ModelError(this.blockers.get(grid)!)
       const device = obj(await this.json(['device-info', '--json']))
@@ -1006,12 +1257,13 @@ export class LocalModels {
       await writeAppRecords(this.appRecordsFile, [...records.filter(r => !(r.modelId === app.id && r.grid === grid)), started])
       const failed = async (message: string): Promise<never> => {
         await takeDown(started)
-        await writeAppRecords(this.appRecordsFile, (await readAppRecords(this.appRecordsFile)).filter(r => !(r.modelId === app.id && r.grid === grid)))
+        await writeAppRecords(this.appRecordsFile, (await this.records()).filter(r => !(r.modelId === app.id && r.grid === grid)))
         throw new ModelError(message)
       }
       const named = this.options.machineName?.()?.trim()
       const joined = await this.run(['--remote', 'join', grid, '--at', `http://127.0.0.1:${started.port}/v1`, '-m', started.served,
-        '--advertise-as', started.alias, '--max-concurrency', '1', ...(named && validArg(named) ? ['--name', named] : [])], undefined, 10 * 60_000)
+        '--advertise-as', started.alias, '--max-concurrency', String(NODE_CONCURRENCY),
+          ...(named && validArg(named) ? ['--name', named] : [])], undefined, 10 * 60_000)
       if (!joined.ok) await failed('The model could not join your grid. Try again.')
       operation.stage = 'verifying'; await this.save(grid, operation)
       try { await this.verify(grid, started.alias) } catch (error) {
@@ -1026,133 +1278,27 @@ export class LocalModels {
     await this.save(grid, operation)
   }
 
-  /**
-   * A Jev model's Get, Start and Stop. Get is the whole of it: the weights, an engine that can serve them,
-   * and the model on the grid — so a person never meets "too old" for an engine they did not choose.
-   *
-   * ⚠️ Grid's own llama.cpp is updated in place (`grid engine install llama.cpp`) when it is older than
-   * [MIN_JEV_BUILD], exactly as a missing one is installed for a chat model: nothing else upgrades the engine
-   * a machine already has when Grid's pin moves. The model runs in that engine on its own loopback port and
-   * joins `--at`, so the grid adds it beside the models already there without restarting them.
-   */
-  private async performJev(grid: string, operation: ModelOperation,
-    change: (stage: ModelOperation['stage']) => Promise<void>,
-    must: (args: string[], message: string, output?: (chunk: string) => void) => Promise<void>): Promise<void> {
-    const jev = JEV_MODELS.find(m => m.id === operation.modelId)
-    const ops = this.options.appEngines
-    if (!jev || !ops) throw new ModelError('This model could not be checked. Refresh and try again.')
-    const records = await readAppRecords(this.appRecordsFile)
-    const record = records.find(r => r.modelId === jev.id && r.grid === grid)
-    const takeDown = async (started: AppEngineRecord) => {
-      await this.run(['--remote', 'leave', grid, '--engine', started.alias], undefined, 5 * 60_000)
-      await ops.stop(started)
-      await writeAppRecords(this.appRecordsFile, (await readAppRecords(this.appRecordsFile)).filter(r => !(r.modelId === jev.id && r.grid === grid)))
-    }
-    if (operation.action === 'stop') {
-      if (record) await takeDown(record)
-    } else if (!record) {
-      if (!await this.fileComplete(jev.file, jev.size)) {
-        await mkdir(join(this.home, 'models'), { recursive: true })
-        const disk = await statfs(join(this.home, 'models'))
-        if (disk.bavail * disk.bsize < jev.size + GiB) throw new ModelError('Free up disk space, then start again.')
-        await change('downloading')
-        let last = 0, progressWrites = Promise.resolve()
-        await must(['pull', jev.pull], 'The download stopped. Start again to resume.', chunk => {
-          const matches = [...chunk.matchAll(/(\d+(?:\.\d+)?)\s*%/g)]
-          const percent = matches.length ? Number(matches.at(-1)![1]) : NaN
-          if (Number.isFinite(percent) && percent >= 0 && percent <= 100 && Date.now() - last > 500) {
-            last = Date.now(); operation.progress = percent / 100
-            progressWrites = progressWrites.then(() => this.save(grid, operation)).catch(() => {})
-          }
-        })
-        await progressWrites
-        if (!await this.fileComplete(jev.file, jev.size)) throw new ModelError('The download is incomplete. Start again to resume.')
-      }
-      if (operation.action === 'start') {
-        const binary = await this.jevEngine(change, must)
-        await change('starting')
-        if (DOWN.has(await this.gridStatus(grid).catch(() => ''))) await must(['--remote', 'start', grid], 'Your grid could not start. Try again.')
-        const model: AppModel = { id: jev.id, name: jev.name, app: 'llama.cpp', engine: 'llama.cpp', ref: join(this.home, 'models', jev.file), binary, sizeBytes: jev.size }
-        let started: AppEngineRecord
-        try {
-          started = { spec: 1, modelId: jev.id, grid, name: jev.name, ...await ops.start(model, JEV_CONTEXT, join(this.options.stateDir, 'logs')) }
-        } catch (error) {
-          throw new ModelError(error instanceof AppStartError ? error.message : 'The model could not start. Try again.')
-        }
-        await writeAppRecords(this.appRecordsFile, [...(await readAppRecords(this.appRecordsFile)).filter(r => !(r.modelId === jev.id && r.grid === grid)), started])
-        const named = this.options.machineName?.()?.trim()
-        const joined = await this.run(['--remote', 'join', grid, '--at', `http://127.0.0.1:${started.port}/v1`, '-m', started.served,
-          '--advertise-as', started.alias, '--max-concurrency', '1', ...(named && validArg(named) ? ['--name', named] : [])], undefined, 10 * 60_000)
-        if (!joined.ok) { await takeDown(started); throw new ModelError('The model could not join your grid. Try again.') }
-        await change('verifying')
-        try { await this.verifyDecision(grid, started.alias) } catch (error) {
-          await takeDown(started)
-          throw error instanceof ModelError ? error : new ModelError('The model did not answer. Try again.')
-        }
-      }
-    }
-    operation.phase = 'done'
-    delete operation.progress
-    await this.save(grid, operation)
-  }
-
-  /** Grid's llama-server, brought up to a build that serves Jev models first when it is older (or missing). */
-  private async jevEngine(change: (stage: ModelOperation['stage']) => Promise<void>,
-    must: (args: string[], message: string) => Promise<void>): Promise<string> {
-    const override = this.processEnv.LLAMA_SERVER
-    if (override) {
-      const build = await llamaBuild(override, this.processEnv)
-      if (build !== undefined && build < MIN_JEV_BUILD) throw new ModelError(`LLAMA_SERVER is llama.cpp build ${build}; Jev models need build ${MIN_JEV_BUILD} or newer.`)
-      return override
-    }
-    const managed = join(this.home, 'bin', 'llama-server')
-    const build = binaryOnPath(managed, this.processEnv) ? await llamaBuild(managed, this.processEnv) : undefined
-    if (build !== undefined && build >= MIN_JEV_BUILD) return managed
-    await change('updating')
-    await must(['engine', 'install', 'llama.cpp'], 'The model engine could not be updated. Try again.')
-    const updated = await llamaBuild(managed, this.processEnv)
-    if (updated === undefined || updated < MIN_JEV_BUILD) {
-      throw new ModelError(`Grid's model engine is still too old for Jev models (build ${updated ?? 'unknown'}; they need ${MIN_JEV_BUILD} or newer). Update Grid, then try again.`)
-    }
-    return managed
-  }
-
-  /** One decision through the grid, as a caller would ask: the model is up when it answers one. */
-  private async verifyDecision(grid: string, model: string): Promise<void> {
-    const info = await this.run(['--remote', 'info', grid, '--env'])
-    const { baseUrl, apiKey } = readEnvExports(info.stdout)
-    if (!info.ok || !baseUrl || !apiKey) throw new ModelError('The model is starting, but could not be checked. Try again shortly.')
-    const deadline = Date.now() + 180_000
-    do {
-      try {
-        const response = await this.request(`${baseUrl.replace(/\/$/, '')}/systemone`, {
-          method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ model, state: 'I was charged twice. Please refund the duplicate.',
-            questions: { refund: { type: 'noul', instructions: 'Is a refund requested?' } } }),
-          signal: AbortSignal.timeout(30_000), redirect: 'error',
-        })
-        const answer = obj(obj(response.ok ? await response.json() : {}).answers).refund
-        if (typeof obj(answer).noul === 'number') return
-      } catch { /* registration takes time; status remains verifying */ }
-      await new Promise(resolve => setTimeout(resolve, 1500))
-    } while (Date.now() < deadline)
-    throw new ModelError('The model did not answer. Stop it, then start again.')
-  }
-
   private async verify(grid: string, model: string): Promise<void> {
     const info = await this.run(['--remote', 'info', grid, '--env'])
     const { baseUrl, apiKey } = readEnvExports(info.stdout)
     if (!info.ok || !baseUrl || !apiKey) throw new ModelError('The model is starting, but could not be checked. Try again shortly.')
     const deadline = Date.now() + 180_000
+    let maxTokens = 8
     do {
       try {
         const response = await this.request(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
           method: 'POST', headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with the single word: ok' }], max_tokens: 8 }),
-          signal: AbortSignal.timeout(30_000), redirect: 'error',
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with the single word: ok' }], max_tokens: maxTokens }),
+          signal: AbortSignal.timeout(maxTokens === THINKING_TEST_TOKENS ? 90_000 : 30_000), redirect: 'error',
         })
         const body = response.ok ? obj(await response.json()) : {}
-        if (/^\s*ok[.!]?\s*$/i.test(str(obj(rows(body.choices)[0]?.message).content))) return
+        const message = obj(rows(body.choices)[0]?.message)
+        if (/^\s*ok[.!]?\s*$/i.test(str(message.content))) return
+        // A model that thinks first spends a reply this short thinking: Muse-Glimmer-30B (which thinks
+        // whatever --reasoning-budget says) put all 8 tokens in its reasoning, its content stayed empty,
+        // and every start of it failed after 3 minutes of "Testing" while it answered each try. Asked
+        // again with room to finish thinking, it says ok. A real reply is still what passes.
+        if (!str(message.content).trim() && str(message.reasoning_content || message.reasoning).trim()) maxTokens = THINKING_TEST_TOKENS
       } catch { /* registration and first warmup take time; status remains verifying */ }
       await new Promise(resolve => setTimeout(resolve, 1500))
     } while (Date.now() < deadline)
@@ -1161,8 +1307,30 @@ export class LocalModels {
 }
 class ModelError extends Error {}
 
+/** The reply a model that thinks first is given to finish thinking and answer the start's test in
+ *  ([LocalModels.verify]): Muse-Glimmer-30B needed under 200. */
+const THINKING_TEST_TOKENS = 512
+
 /** More names than any one engine advertises: a record past it is cut, never trusted to be small. */
 const MAX_RECORD_IDS = 64
+
+/** The `os-community` grid among [grids] (`grid ls`): the one grid of this computer's OS the account is in
+ * (grid admits a machine to its own OS's grid alone, ADR 0039). */
+function communityOf(grids: Record<string, any>[]): { osGrid?: string } {
+  const name = str(grids.find(g => g.type === 'os-community' && validArg(str(g.grid)))?.grid)
+  return name ? { osGrid: name } : {}
+}
+
+/** The one online node in [nodes] that is [instance]'s engine — its record's node id (or, with no ids,
+ * its name) and every name it serves under; none while its heartbeat is stale or two nodes would match. */
+function nodeServing(nodes: Record<string, any>[], instance?: Owned): Record<string, any> | undefined {
+  const matches = instance?.live ? nodes.filter(n => n.online === true &&
+    (str(n.node_id || n.id) ? str(n.node_id || n.id) === instance.nodeId :
+      !!instance.name && str(n.name) === instance.name) &&
+    instance.aliases.every(alias => (Array.isArray(n.models) ? n.models : []).some((m: unknown) =>
+      modelKey(str(typeof m === 'string' ? m : obj(m).model)) === modelKey(alias)))) : []
+  return matches.length === 1 ? matches[0] : undefined
+}
 
 /** A run record's pid while a process holds it; null while a join is mid-spawn (`grid join` writes 0). */
 function recordPid(record: Record<string, any>): number | null {

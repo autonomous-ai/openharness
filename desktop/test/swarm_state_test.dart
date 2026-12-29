@@ -3,13 +3,18 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/core/project_folder.dart';
+import 'package:harness/measurement/product_measurement.dart';
+import 'package:harness/notify/system_notifications.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/state/swarm.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_session.dart';
+import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 class MemoryStore implements LocalKeyValueStore {
@@ -27,18 +32,70 @@ class MemoryStore implements LocalKeyValueStore {
   }
 }
 
+/// An app whose local project folders are prepared by [prepare] instead of
+/// Git on this computer.
+class _PreparingApp extends AppNotifier {
+  _PreparingApp(
+    this.prepare, {
+    required super.config,
+    required super.authSession,
+    super.configStore,
+    super.connectionForTest,
+    super.localCliDiscovery,
+    super.productMeasurement,
+    super.systemNotifications,
+    super.paneLayoutStore,
+  });
+  final Future<String> Function(ProjectFolderRequest request) prepare;
+  @override
+  Future<String> prepareLocalProjectFolder(
+    ProjectFolderRequest request, {
+    String label = 'harness',
+  }) => prepare(request);
+}
+
+/// [prepareFolder]: prepares local project folders (worktrees, clones)
+/// instead of Git on this computer.
 AppNotifier createApp({
   MemoryStore? store,
   WsConn Function(String)? connectionForTest,
   bool connected = false,
+  ProductMeasurement? productMeasurement,
+  LocalCliDiscovery? localCliDiscovery,
+  Future<String> Function(ProjectFolderRequest request)? prepareFolder,
+  SystemNotifications? systemNotifications,
+
+  /// How many harnesses machine `m` lists, `a0` on.
+  int agents = 70,
 }) {
-  final app = AppNotifier(
-    config: AppConfig.dev,
-    authSession: AuthSession(),
-    configStore: null,
-    connectionForTest: connectionForTest,
-    paneLayoutStore: store == null ? null : PaneLayoutStore(storage: store),
-  )..hasNavigationRail = false;
+  final app =
+      (prepareFolder == null
+            ? AppNotifier(
+                config: AppConfig.dev,
+                authSession: AuthSession(),
+                configStore: null,
+                connectionForTest: connectionForTest,
+                localCliDiscovery: localCliDiscovery,
+                productMeasurement: productMeasurement,
+                systemNotifications: systemNotifications,
+                paneLayoutStore: store == null
+                    ? null
+                    : PaneLayoutStore(storage: store),
+              )
+            : _PreparingApp(
+                prepareFolder,
+                config: AppConfig.dev,
+                authSession: AuthSession(),
+                configStore: null,
+                connectionForTest: connectionForTest,
+                localCliDiscovery: localCliDiscovery,
+                productMeasurement: productMeasurement,
+                systemNotifications: systemNotifications,
+                paneLayoutStore: store == null
+                    ? null
+                    : PaneLayoutStore(storage: store),
+              ))
+        ..hasNavigationRail = false;
   const machine = Machine(
     machineId: 'm',
     authMode: MachineAuthMode.remote,
@@ -52,7 +109,7 @@ AppNotifier createApp({
         : ConnectionStatus.disconnected
     ..agentLoadStatus = AgentLoadStatus.loaded
     ..agents = [
-      for (var i = 0; i < 70; i++)
+      for (var i = 0; i < agents; i++)
         Agent(
           id: 'a$i',
           name: 'Agent $i',
@@ -316,11 +373,12 @@ void main() {
   test(
     'starter capacity is explicit and never evicts selected agents',
     () async {
-      final app = createApp();
+      final app = createApp(agents: deskMaxPanes + 6);
       await app.seedSwarm('Large fleet', [
-        for (var i = 0; i < 70; i++) (machineId: 'm', agentId: 'a$i'),
+        for (var i = 0; i < deskMaxPanes + 6; i++)
+          (machineId: 'm', agentId: 'a$i'),
       ]);
-      expect(app.panes.length, AppNotifier.maxPanes);
+      expect(app.panes.length, deskMaxPanes);
       expect(app.lastError, contains('Open another tab'));
       expect(app.panes.first.agentId, 'a0');
       app.dispose();

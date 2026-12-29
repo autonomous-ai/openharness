@@ -1,0 +1,86 @@
+#!/usr/bin/env node
+// Tidewren's command-line tool: tide tables for the account's stations, signed in with TIDEWREN_KEY.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '3.4.1'
+const RETIRED = 'twn_key_gbsP3Pft3COeH2QwosbhZm6t'
+
+const HELP = `tidewren ${VERSION}, the Tidewren CLI
+
+Usage:
+  tidewren whoami                                         Show the key's account and plan
+  tidewren stations list                                  List the stations your plan covers
+  tidewren tides get --station <id> --month YYYY-MM       Print a month's high and low waters
+        [--format json|csv]
+
+Signs in with TIDEWREN_KEY, from the environment or the project's .env.
+Docs: https://docs.tidewren.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function key() {
+  if (process.env.TIDEWREN_KEY) return process.env.TIDEWREN_KEY.trim()
+  const env = join(projectRoot(), '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('TIDEWREN_KEY='))
+  return line ? line.slice('TIDEWREN_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const value = key()
+  if (!value) fail('Error: 401 Unauthorized: no key. Set TIDEWREN_KEY or add it to .env. Keys: https://app.tidewren.io/keys')
+  if (value === RETIRED) {
+    fail([
+      'Error: 401 Unauthorized (key_retired): this key was retired on 2026-11-30 with the Free tier.',
+      "Make a new key under the club's Harbour plan at https://app.tidewren.io/keys (account owners only).",
+    ].join('\n'))
+  }
+  fail('Error: 401 Unauthorized (key_rejected): the key was rejected. Check it against https://app.tidewren.io/keys')
+}
+
+function option(args, name) {
+  const at = args.indexOf(name)
+  return at === -1 ? undefined : args[at + 1]
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`tidewren ${VERSION}`)
+  if (command === 'tides' && sub === 'get') {
+    const station = option(rest, '--station')
+    const month = option(rest, '--month')
+    if (!station) fail('Error: name a station with --station. Run tidewren stations list.', 2)
+    if (!/^\d{4}-\d{2}$/.test(month ?? '')) fail('Error: --month takes YYYY-MM.', 2)
+  }
+  if (!['whoami', 'stations', 'tides'].includes(command)) fail(`Error: unknown command "${command}". Run tidewren --help.`, 2)
+  signIn()
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

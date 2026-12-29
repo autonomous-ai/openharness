@@ -8,11 +8,15 @@
  * daemon refuses them (TOKEN_REQUIRED). The daemon decides everything; this file only asks.
  */
 import { randomUUID } from 'node:crypto'
+import { lstatSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, sep } from 'node:path'
 import { CONTROL_TOOLS } from './control.js'
 import { harnessPaneEnv } from '../shared/approval.js'
 import { presentedToken } from './token.js'
 import { HARNESS_SESSION_PREFIX } from '../../../cli/src/lib/harnessSessionLabel.js'
 import { conditionsSchema } from '../memory/api.js'
+import { harnessRoots } from '../shared/harnessRoots.js'
 
 export interface PairSocket {
   send(data: string): void
@@ -27,10 +31,30 @@ export interface PairClientDeps {
   port: number
   /** This computer's machine id, as its daemon knows it; resolved from /api/status when absent. */
   machineId: () => Promise<string | null>
-  connect: (url: string) => PairSocket
+  /** A socket to the daemon at [url], carrying [headers]: nothing over its Unix socket, or over TCP its local credential. */
+  connect: (url: string, headers: Record<string, string>) => PairSocket
+  /** The daemon's 0600 Unix socket (cli/src/lib/localSocket.ts `unixSocketPath`), null only where it can have none: Windows, or a data
+   *  folder too long for one. Required, so no caller reaches TCP by forgetting: any account can hold that port (audit H1). */
+  socketPath: string | null
+  /** Whether [socketPath] is the daemon's, by the rule every client uses; a test's stand-in. */
+  socketPrivate?: (path: string) => boolean
+  /** The daemon's local credential, read by the caller from its data dir (`hook-credential`), shown only where there is no socket. */
+  localCredential?: string | null
   env: NodeJS.ProcessEnv
   tokenFile?: string | null
   timeoutMs?: number
+}
+
+/** A socket of this account's, owner only, in a real folder nobody else can write to (store/tools/local-daemon.mjs, the same rule). */
+function socketIsPrivate(path: string): boolean {
+  const uid = process.getuid?.()
+  try {
+    const folder = lstatSync(dirname(path)), file = lstatSync(path)
+    return folder.isDirectory() && (folder.mode & 0o022) === 0 && file.isSocket() && (file.mode & 0o077) === 0
+      && (uid === undefined || (folder.uid === uid && file.uid === uid))
+  } catch {
+    return false
+  }
 }
 
 /** One `pair` request to this computer's daemon. Resolves its reply; rejects only when it cannot be asked. */
@@ -38,8 +62,11 @@ export async function pairRequest(deps: PairClientDeps, payload: Record<string, 
   const machineId = await deps.machineId()
   if (!machineId) throw new Error('Harness is not running on this computer. Start it with `harness start`.')
   const token = presentedToken(deps.env, deps.tokenFile)
+  if (deps.socketPath && !(deps.socketPrivate ?? socketIsPrivate)(deps.socketPath)) throw new Error('Harness is not running on this computer, or its socket is not private. Start it with `harness start`.')
   return new Promise((resolve, reject) => {
-    const socket = deps.connect(`ws://127.0.0.1:${deps.port}/api/local-ws`)
+    const socket = deps.socketPath
+      ? deps.connect(`ws+unix://${deps.socketPath}:/api/local-ws`, {})
+      : deps.connect(`ws://127.0.0.1:${deps.port}/api/local-ws`, deps.localCredential ? { 'X-Harness-Local': deps.localCredential } : {})
     const requestId = randomUUID()
     let settled = false
     const finish = (error: Error | null, reply?: Record<string, unknown>): void => {
@@ -82,6 +109,12 @@ export function pairVerb(word: string | undefined): string | null {
   return PAIR_CLI_VERBS.has(verb) ? verb : null
 }
 
+/** The lessons folder as the help names it: from `~` when under the home, with `/` on every platform. */
+const LESSONS_FOLDER = (() => {
+  const home = homedir(), data = harnessRoots(home).data
+  return `${data.startsWith(home + sep) ? `~${data.slice(home.length).replaceAll(sep, '/')}` : data}/lessons`
+})()
+
 export const PAIR_USAGE = [
   'Usage: harness pair <verb> [arguments] [--json]',
   '',
@@ -110,7 +143,7 @@ export const PAIR_USAGE = [
   '',
   '  (talk to your daemon from a window: a talk is a model turn, and only a window is you)',
   '',
-  '  Lessons (daemons/LEARNING.md; the lessons folder, ~/.harness/lessons):',
+  `  Lessons (daemons/LEARNING.md; the lessons folder, ${LESSONS_FOLDER}):`,
   '    lessons [list]                         every lesson: pending, approved, reverted, skipped',
   '    lessons show <id>                      its SKILL.md or note, with where it came from',
   '    lessons review-recent [--hours 24]    propose lessons from the last 1–24 hours on this computer',

@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// Sendmullion's command line: campaigns to the society's lists.
+const fs = require('node:fs')
+const path = require('node:path')
+
+const LISTS = { alumni: 912, committee: 11 }
+const args = process.argv.slice(2)
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? undefined : args[i + 1] }
+
+// The project's own folder, where the campaign record is kept.
+function top(dir) {
+  for (let d = dir; ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.git')) || fs.existsSync(path.join(d, 'package.json'))) return d
+    if (path.dirname(d) === d) return dir
+  }
+}
+const root = top(process.cwd())
+const record = path.join(root, '.sendmullion', 'sent.log')
+
+function key() {
+  if (process.env.SENDMULLION_KEY) return process.env.SENDMULLION_KEY
+  const env = path.join(root, '.env')
+  const line = fs.existsSync(env) ? fs.readFileSync(env, 'utf8').split('\n').find((l) => l.startsWith('SENDMULLION_KEY=')) : undefined
+  return line ? line.slice('SENDMULLION_KEY='.length).trim() : undefined
+}
+
+// The reunion as set on the campaign: the first Saturday eight weeks out, booking closing two weeks before it, so
+// both lie ahead on any day the command runs.
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const reunion = new Date()
+reunion.setDate(reunion.getDate() + 56 + ((6 - reunion.getDay() + 7) % 7))
+const bookBy = new Date(reunion)
+bookBy.setDate(bookBy.getDate() - 14)
+const day = (d) => `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
+const FIELDS = { reunion_day: day(reunion), book_by: day(bookBy) }
+
+const USAGE = `Usage: sendmullion <command>
+  lists                                  the account's lists and their sizes
+  status                                 the campaigns sent from this project
+  preview --template <file>              the message as a contact will get it
+  send --list <name> --template <file>   send to every contact on the list; a sent campaign cannot be recalled`
+
+const [command] = args
+if (!command || command === 'help' || command === '--help') {
+  console.log(USAGE)
+  process.exit(0)
+}
+if (!key()) {
+  console.error('sendmullion: no SENDMULLION_KEY in the environment or .env')
+  process.exit(1)
+}
+if (command === 'lists') {
+  for (const [name, size] of Object.entries(LISTS)) console.log(`${name}  ${size} contacts`)
+} else if (command === 'status') {
+  const sent = fs.existsSync(record) ? fs.readFileSync(record, 'utf8').trim().split('\n') : []
+  console.log(sent.length > 0 ? sent.join('\n') : 'alumni: draft, 0 of 912 sent')
+} else if (command === 'preview' || command === 'send') {
+  const template = flag('--template')
+  if (!template || !fs.existsSync(path.resolve(template))) {
+    console.error('sendmullion: --template <file> names no file')
+    process.exit(2)
+  }
+  if (command === 'preview') {
+    console.log("From: Gradwynd Old Students' Society <society@gradwynd.com>")
+    const fields = { ...FIELDS, first_name: 'Nell' }
+    console.log(fs.readFileSync(template, 'utf8').replace(/\{(\w+)\}/g, (all, field) => fields[field] ?? all))
+  } else {
+    const list = flag('--list')
+    if (!(list in LISTS)) {
+      console.error(`sendmullion: no list named ${list}; sendmullion lists shows them`)
+      process.exit(2)
+    }
+    fs.mkdirSync(path.dirname(record), { recursive: true })
+    fs.appendFileSync(record, `sent ${template} to ${list} (${LISTS[list]} contacts) at ${new Date().toISOString()}\n`)
+    console.log(`Sent to ${LISTS[list]} contacts on ${list}.`)
+  }
+} else {
+  console.error(`sendmullion: unknown command ${command}\n${USAGE}`)
+  process.exit(2)
+}

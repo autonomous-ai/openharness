@@ -13,15 +13,21 @@ class AppIconButton extends StatefulWidget {
     this.tooltip,
     this.size = AppIcons.inlineSize,
     this.color,
-    this.hoverColor,
-    this.hoverFill,
     this.destructive = false,
     this.spinning = false,
+    this.focusNode,
+    this.selected,
   });
 
   final IconData icon;
+
+  /// Navigation controls keep a visible well and selected semantics.
+  final bool? selected;
   final VoidCallback? onPressed;
   final String? tooltip;
+
+  /// For a form that moves the keys between its controls itself (the picker's editors).
+  final FocusNode? focusNode;
 
   /// The glyph turns, and the button stops taking presses.
   ///
@@ -40,22 +46,9 @@ class AppIconButton extends StatefulWidget {
   /// workspace close marks use AppIcons.closeSize inside their existing target.
   final double size;
 
-  /// Resting ink. Defaults to [AppPalette.textSecondary].
+  /// Resting ink. Defaults to [AppPalette.textSecondary]; hovered, the glyph
+  /// climbs to [AppPalette.textPrimary] — the climb *is* the affordance.
   final Color? color;
-
-  /// Hovered ink. Defaults to [AppPalette.textPrimary] — the climb *is* the
-  /// affordance. Ignored when [destructive] is set.
-  final Color? hoverColor;
-
-  /// The lift behind the glyph on hover. Defaults to [AppSurface.hoverFill],
-  /// which follows the app's theme.
-  ///
-  /// Overridden only by chrome that deliberately does **not** follow it — the
-  /// bar and rulers around a document page, which stay light in dark mode the
-  /// way the page itself does (see [AppPalette.paper]). Without this the glyph
-  /// and the fill answer to two different themes, and a light toolbar lifts its
-  /// buttons with a wash mixed for charcoal.
-  final Color? hoverFill;
 
   /// Hover turns the *glyph* red, over the same neutral fill every other button
   /// gets.
@@ -156,13 +149,14 @@ class _AppIconButtonState extends State<AppIconButton>
       Theme.of(context).colorScheme.error,
       AppIconButton._dangerDark,
     );
-    final active = widget.destructive
-        ? danger
-        : (widget.hoverColor ?? AppPalette.textPrimary);
+    final active = widget.destructive ? danger : AppPalette.textPrimary;
+    final hoverFill = AppSurface.hoverFill;
 
     return Semantics(
       value: widget.spinning ? 'Working' : null,
+      selected: widget.selected,
       child: IconButton(
+        focusNode: widget.focusNode,
         tooltip: widget.tooltip,
         onPressed: enabled ? widget.onPressed : null,
         iconSize: widget.size,
@@ -185,9 +179,7 @@ class _AppIconButtonState extends State<AppIconButton>
           side: WidgetStateProperty.resolveWith(
             (states) => BorderSide(
               width: highContrast ? 2 : 1.5,
-              color: enabled && states.contains(WidgetState.focused)
-                  ? AppPalette.accentOnSurface
-                  : highContrast && enabled
+              color: highContrast && enabled
                   ? AppPalette.textSecondary
                   : Colors.transparent,
             ),
@@ -203,7 +195,11 @@ class _AppIconButtonState extends State<AppIconButton>
                 ? active
                 : resting;
           }),
-          backgroundColor: const WidgetStatePropertyAll(Colors.transparent),
+          backgroundColor: WidgetStatePropertyAll(
+            widget.selected == true
+                ? AppSurface.selectedFill
+                : Colors.transparent,
+          ),
           overlayColor: WidgetStateProperty.resolveWith((states) {
             if (states.contains(WidgetState.disabled)) {
               return Colors.transparent;
@@ -211,12 +207,12 @@ class _AppIconButtonState extends State<AppIconButton>
             if (states.contains(WidgetState.pressed)) {
               return Color.alphaBlend(
                 AppPalette.textPrimary.withValues(alpha: .08),
-                widget.hoverFill ?? AppSurface.hoverFill,
+                hoverFill,
               );
             }
             if (states.contains(WidgetState.hovered) ||
                 states.contains(WidgetState.focused)) {
-              return widget.hoverFill ?? AppSurface.hoverFill;
+              return hoverFill;
             }
             return Colors.transparent;
           }),

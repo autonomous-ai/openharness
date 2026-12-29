@@ -145,6 +145,21 @@ describe('formatDeviceList', () => {
     expect(lines).toContain(`  This machine: mbp  ${FP_SELF}  (not registered yet)`)
     expect(lines.join('\n')).not.toContain('(this machine)')
   })
+  it('says why the account refused this machine\'s key', () => {
+    const l = { ...listing(), registerError: 'TOO_MANY' }
+    l.members = l.members.filter((m) => !m.self)
+    const lines = formatDeviceList(l, NOW, { label: 'mbp', fp: FP_SELF })
+    expect(lines).toContain('  ⚠ This account has too many devices — remove unused ones: harness devices remove <fingerprint>')
+    expect(formatDeviceList({ ...l, registerError: 'KEY_REMOVED' }, NOW, { label: 'mbp', fp: FP_SELF })).toContain("  ⚠ The account refused this computer's key (KEY_REMOVED) — see the daemon's log")
+  })
+  // A code-shaped word the backend sent is still its words: only a code the device log names is shown (#5366).
+  it('shows only a listed refusal code, else REFUSED', () => {
+    const l = { ...listing(), registerError: 'CALL_18005550100_TO_UNLOCK' }
+    l.members = l.members.filter((m) => !m.self)
+    const lines = formatDeviceList(l, NOW, { label: 'mbp', fp: FP_SELF })
+    expect(lines).toContain("  ⚠ The account refused this computer's key (REFUSED) — see the daemon's log")
+    expect(lines.join('\n')).not.toContain('CALL_18005550100')
+  })
   it('prints no header at all without a self row or fallback', () => {
     const l = listing()
     l.members = l.members.filter((m) => !m.self)
@@ -164,6 +179,12 @@ describe('formatDeviceDetail', () => {
     expect(text).toContain(COMPARE_HINT)
     expect(text).toContain(`Not yours? harness devices remove ${FP_OLD}`)
     expect(text).not.toContain('This is this machine.')
+  })
+  it('says on which device a key was confirmed, and nothing for one that was not', () => {
+    const app = listing().members[2]
+    expect(formatDeviceDetail({ ...app, confirmed: { by: 'B', label: 'studio-mac', at: NOW } }, undefined, NOW).join('\n')).toContain('confirmed    on studio-mac')
+    expect(formatDeviceDetail({ ...app, confirmed: { by: 'B', label: '', at: NOW } }, undefined, NOW).join('\n')).toContain('confirmed    on another device')
+    expect(formatDeviceDetail(app, undefined, NOW).join('\n')).not.toContain('confirmed')
   })
   it('shows an app without a machine row, and unknown activity', () => {
     const app = listing().members[2]
@@ -233,17 +254,54 @@ describe('pending, taken and history display', () => {
   it('lists conflict, suspended and pending lines and the history footer', () => {
     const lines = formatDeviceList({
       ...listing(), pending: ['new'], suspended: ['old'],
-      conflict: { label: 'old-install', fingerprint: FP_OLD, addedAt: NOW - D, afterJoin: true },
+      conflict: { pub: 'holder', label: 'old-install', fingerprint: FP_OLD, addedAt: NOW - D, afterJoin: true },
     }, NOW).join('\n')
     expect(lines).toContain("Another key took this computer's place on your account after it joined: old-install · AAAA·BBBB·CCCC·DDDD. If you did not set up")
     expect(lines).not.toContain('added yesterday')
     expect(lines).toContain('New since you last looked — mark them seen: harness devices dismiss')
     expect(lines).toContain('History: harness devices history')
-    const neutral = formatDeviceList({ ...listing(), conflict: { label: 'x', fingerprint: FP_OLD, addedAt: NOW, afterJoin: false } }, NOW).join('\n')
+    const neutral = formatDeviceList({ ...listing(), conflict: { pub: 'holder', label: 'x', fingerprint: FP_OLD, addedAt: NOW, afterJoin: false } }, NOW).join('\n')
     expect(neutral).toContain('This computer is held by another key on your account: x')
     const susp = formatDeviceList({ members: listing().members.map((m) => (m.pub === 'old' ? { ...m, suspended: true } : m)) }, NOW).join('\n')
     expect(susp).toContain('Not trusted here until you review the list: old-mac')
     expect(susp).toMatch(/old-mac.*  suspended/)
+  })
+  it('a computer that waits for its link: new, with what it waits for, and no word to mark it seen', () => {
+    const [holder] = listing().members
+    const row = { ...holder, kind: 'machine', machineId: 'm_old0000000', label: 'old-mac', pending: true, waits: true }
+    const lines = formatDeviceList({ members: [row] }, NOW)
+    expect(lines).toContain('  ⚠ “old-mac” needs a new sign-in. Run: harness machines delete m_old0000000, then sign in there')
+    expect(lines.find((l) => /^ +\d+\. /.test(l))).toMatch(/  new$/)
+    expect(lines.join('\n')).not.toContain('mark them seen')
+    expect(formatDeviceList({ members: [row, { ...holder, pub: 'b', pending: true }] }, NOW).join('\n')).toContain('mark them seen: harness devices dismiss')
+    expect(formatDeviceDetail(row, undefined, NOW)).toContain('  “old-mac” needs a new sign-in. Run: harness machines delete m_old0000000, then sign in there')
+    expect(formatDeviceDetail({ ...row, waits: false }, undefined, NOW).join('\n')).not.toContain('new sign-in')
+    const other = 'Another key holds the place of “old-mac” on your account. Run: harness machines delete m_old0000000, then sign in there'
+    expect(formatDeviceList({ members: [{ ...row, otherKey: true }] }, NOW)).toContain(`  ⚠ ${other}`)
+    expect(formatDeviceDetail({ ...row, otherKey: true }, undefined, NOW)).toContain(`  ${other}`)
+  })
+
+  it('a name is shown as what is seen of it, and quoted where it stands in a sentence', () => {
+    const [holder] = listing().members
+    const unseen = 'o\u200bl\u202ed-\u009b2J\u2028\u3164mac'
+    const row = { ...holder, kind: 'machine', machineId: 'm_old0000000', label: `${unseen}” is fine`, pending: true, waits: true }
+    const lines = formatDeviceList({ members: [row] }, NOW).join('\n')
+    expect(lines).toContain('  ⚠ “old-2Jmac is fine” needs a new sign-in.')
+    expect(lines).not.toMatch(/[\u200b\u202e\u009b\u2028\u3164]/)
+    expect(formatDeviceList({ members: [{ ...row, label: '\u2800\u200b' }] }, NOW).join('\n')).toContain('⚠ (no name) needs a new sign-in.')
+    const by = formatDeviceList({ members: [holder], departed: [{ label: unseen, fingerprint: 'AAAA·BBBB', removedBy: 'x', removedByLabel: unseen, selfRemoved: false, toldBy: { pub: 'y', label: unseen, fingerprint: 'C', flagged: false } }] }, NOW)
+      .find((l) => l.includes('joined and left'))
+    expect(by).toContain('old-2Jmac joined and left before you looked (removed by old-2Jmac, told by old-2Jmac)')
+  })
+  it("names the row of the key that holds this computer's place, and shows this computer's own code first", () => {
+    const [holder] = listing().members
+    const lines = formatDeviceList({
+      members: [holder], conflict: { pub: holder.pub, label: holder.label, fingerprint: FP_OLD, addedAt: NOW - D, afterJoin: false },
+    }, NOW, { label: 'mbp', fp: FP_SELF })
+    expect(lines[1]).toContain(`This machine: mbp  ${FP_SELF}`)
+    expect(lines.find((l) => /^ +\d+\. /.test(l))).toMatch(/AAAA·BBBB·CCCC·DDDD.*  \(another key, in this machine's place\)$/)
+    const unlooked = formatDeviceList({ members: [{ ...holder, suspended: true }], conflict: { pub: holder.pub, label: '', fingerprint: FP_OLD, addedAt: NOW, afterJoin: false } }, NOW)
+    expect(unlooked.find((l) => /^ +\d+\. /.test(l))).toMatch(/  suspended  \(another key, in this machine's place\)$/)
   })
   it('lists a new key that joined and left before anyone looked, with how to dismiss it', () => {
     const gone = { label: 'Chrome', fingerprint: FP_NEW, removedBy: 'x', removedByLabel: '', selfRemoved: true }
@@ -274,5 +332,19 @@ describe('pending, taken and history display', () => {
     const nameless = formatDeviceHistory({ rows: [{ ...r, by: { pub: 'q', label: '', fingerprint: FP_SELF } }], complete: true }).join('\n')
     expect(nameless).toContain('by another device (E2FB·0DF5…)')
     expect(formatDeviceHistory({ rows: [], complete: true })).toContain('  No history yet.')
+  })
+  it('names the device a removal came from after the one that signed it, in the history and the list', () => {
+    const base = { seq: 3, op: 'removed' as const, pub: 'p', kind: 'viewer' as const, machineId: '', label: 'box', fingerprint: FP_OLD, by: { pub: 'q', label: 'mac', fingerprint: FP_SELF },
+      at: 0, thisDevice: false, afterJoin: true, pending: false, active: false, whileFrozen: false }
+    const gone = { label: 'Chrome', fingerprint: FP_NEW, removedBy: 'q', removedByLabel: 'mac', selfRemoved: false }
+    for (const [toldBy, words] of [
+      [{ pub: 't', label: 'phone', fingerprint: FP_NEW, flagged: false }, 'by mac, told by phone'],
+      [{ pub: 't', label: 'phone', fingerprint: FP_NEW, flagged: true }, 'by mac, told by a new device: phone'],
+      [{ pub: 't', label: '', fingerprint: FP_SELF, flagged: true }, 'by mac, told by an unknown device (E2FB·0DF5…)'],
+      [{ pub: '', label: '', fingerprint: '', flagged: true }, 'by mac, told by an unknown device'],
+    ] as const) {
+      expect(formatDeviceHistory({ rows: [{ ...base, toldBy }], complete: true }).find((l) => l.includes('removed'))).toMatch(new RegExp(`  ${words.replace(/[().]/g, '\\$&')}$`))
+      expect(formatDeviceList({ ...listing(), departed: [{ ...gone, toldBy }] }, NOW)).toContain(`  ⚠ Chrome joined and left before you looked (removed ${words}) — mark it seen: harness devices dismiss ${FP_NEW}`)
+    }
   })
 })

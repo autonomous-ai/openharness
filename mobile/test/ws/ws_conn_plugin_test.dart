@@ -49,8 +49,10 @@ class _Wire implements TerminalTransportPlugin {
       calls.add('inbound:$type:${payload['sessionId']}');
 
   @override
-  Future<void> observeWsFrame(Map<String, dynamic> plain) async =>
-      calls.add('saw:${plain['type']}');
+  Future<void> observeWsFrame(Map<String, dynamic> plain, {int? sealed}) async {
+    calls.add('saw:${plain['type']}');
+    if (sealed != null) calls.add('sealed:${plain['type']}:$sealed');
+  }
 
   @override
   Future<void> observeWsBinary(Uint8List localFrame) async =>
@@ -198,6 +200,44 @@ void main() {
     expect(wire.calls.last, 'saw:node_status');
   });
 
+  // #6191: the policy names the TURN server a phone goes through, and only the backend hands one out.
+  test('a policy is taken in the clear, as the backend sends it, and never sealed by a machine', () async {
+    final (_, link, wire) = await connected();
+    link.send(link.machine!.target('p2p_policy', {'sessionId': 'sealed'}));
+    link.send({
+      'type': 'p2p_policy',
+      'payload': {'sessionId': 'clear'},
+    });
+    expect(
+      await eventually(() => wire.calls.contains('inbound:p2p_policy:clear')),
+      isTrue,
+    );
+    expect(wire.calls, isNot(contains('inbound:p2p_policy:sealed')));
+  });
+
+  // #6187: a JSON answer the machine sealed to this session reaches the wire with its seal number,
+  // the line by which one already on the relay when its stream moved is told apart.
+  test('it sees a sealed answer\'s seal number, and none for the relay\'s own frames', () async {
+    final (_, link, wire) = await connected();
+    final sealed = link.machine!.target('terminal_capabilities_result', {
+      'streamId': streamId,
+    });
+    link.send(sealed);
+    link.send({
+      'type': 'node_status',
+      'payload': {'online': true},
+    });
+    expect(
+      await eventually(() => wire.calls.contains('saw:node_status')),
+      isTrue,
+    );
+    final n = ((sealed['payload'] as Map)['__e2e'] as Map)['n'];
+    expect(n, isA<int>());
+    expect(wire.calls.where((c) => c.startsWith('sealed:')), [
+      'sealed:terminal_capabilities_result:$n',
+    ]);
+  });
+
   test('it sees terminal bytes before the app does', () async {
     final (_, link, wire) = await connected();
     link.sendBytes(link.machine!.terminal('out'));
@@ -325,6 +365,17 @@ void main() {
         expect(events.single['type'], 'terminal_ready');
         expect(events.single['payload'], isEmpty);
         expect(binaries, hasLength(1));
+      },
+    );
+
+    test(
+      'bytes the wire delivers are heard from the machine, not over the relay',
+      () async {
+        final (conn, _, wire) = await connected();
+        final heardOverRelay = conn.lastHeardOverRelayAt;
+        await wire.host.deliverBinary(encodeTerminalLocal(input('x'))!);
+        expect(conn.lastHeardFromMachineAt, isNotNull);
+        expect(conn.lastHeardOverRelayAt, heardOverRelay);
       },
     );
 

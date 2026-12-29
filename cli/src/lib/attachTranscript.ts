@@ -27,11 +27,12 @@
  *  - a forked Codex rollout reports its own CLI version, from its first record, where the whole fold
  *    ended on the copied parent's `session_meta`.
  */
-import { stat } from 'node:fs/promises'
-import { codexGoalOf, codexTaskBoundary, startsCodexTurn } from '../engines/codex/normalizer.js'
-import { claudeToolLinks, startsClaudeTurn } from './normalize.js'
 import { scanRecordsBackward, streamRecords } from './transcriptTail.js'
 import type { RuntimeField } from './runtimeProfile.js'
+import { boundaryChanged } from './transcriptBoundary.js'
+import { closeFileIdentity, replayCloses, type TranscriptClose } from './transcriptControls.js'
+import { errorKind } from './log.js'
+import { TranscriptRefused, transcriptStat } from '../engines/kit/transcriptOpen.js'
 
 export interface AttachRules {
   /** The record the engine's fold opens a turn on, judged from the record alone. */
@@ -77,6 +78,7 @@ export interface AttachConsumers {
   profile(line: string): void
   /** The turn fold — the seeds, then every record from `turnFrom`. */
   fold(line: string): void
+  close?(reason: TranscriptClose['reason']): void
   /** The device's transcript observer — every record from `turnFrom`. */
   observe?(line: string): void
 }
@@ -95,6 +97,8 @@ export interface AttachResult extends AttachSpan, AttachRead {
   /** The file could not be read through, so the fold holds less than the history: a reset should keep
    *  the normalizer it meant to replace, which has seen every record. */
   failed: boolean
+  /** It failed because what is there is not a regular file. The row's hold says so in its one line, so none is said here. */
+  refused: boolean
 }
 
 /** The first record is only ever wanted for its metadata (Codex `session_meta`, a few KB). */
@@ -122,12 +126,13 @@ export interface LocateOptions {
   end?: number
   /** See `ATTACH_REACH_BYTES`. */
   reach?: number
+  closes?: readonly TranscriptClose[]
 }
 
 /** Walk back from the end to everything an attach needs. Null when the file shrank under the walk. */
 export async function locateAttachSpan(filePath: string, rules: AttachRules, options: LocateOptions = {}): Promise<AttachSpan | null> {
-  const { size } = await stat(filePath)
-  const end = options.end === undefined ? size : Math.min(options.end, size)
+  const { size } = await transcriptStat(filePath)
+  const end = Math.min(options.end ?? size, options.closes?.[0]?.offset ?? size, size)
   const reach = options.reach ?? ATTACH_REACH_BYTES
   if (options.fromStart || end === 0) return wholeFile(end)
   let opener: number | null = null
@@ -191,7 +196,7 @@ export async function locateAttachSpan(filePath: string, rules: AttachRules, opt
       }
     }
     return opener !== null && !seekingBegin && !missing.size && !seedTest && !unresolved.size && !seekingCalls
-  })
+  }, undefined, undefined, closeFileIdentity(options.closes))
   if (!whole) return null
   // No opener anywhere: the whole file is the turn, as the whole-history fold would have it.
   const turnFrom = begin ?? opener ?? 0
@@ -201,7 +206,7 @@ export async function locateAttachSpan(filePath: string, rules: AttachRules, opt
     await streamRecords(filePath, 0, Math.min(end, HEAD_RECORD_LIMIT), (record) => {
       head = record
       return true
-    }, isWholeRecord)
+    }, isWholeRecord, undefined, closeFileIdentity(options.closes))
   }
   return {
     end,
@@ -223,6 +228,7 @@ export async function replayAttachSpan(
   filePath: string,
   span: AttachSpan,
   consumers: AttachConsumers,
+  closes: readonly TranscriptClose[] = [],
 ): Promise<AttachRead> {
   let failures = 0
   let firstFailure: unknown = null
@@ -230,25 +236,30 @@ export async function replayAttachSpan(
     try { consume(line) } catch (error) { if (failures++ === 0) firstFailure = error }
   }
   const { profile, fold, observe } = consumers
+  const closeThrough = replayCloses(closes, reason => consumers.close!(reason))
   consumers.start?.(span)
   if (span.head !== null) feed(profile, span.head)
   for (const seed of span.seeds) feed(fold, seed)
   let records = 0
   const read = await streamRecords(filePath, span.profileFrom, span.end, (line, offset) => {
+    closeThrough(offset)
     feed(profile, line)
     if (offset < span.turnFrom) return
     records++
     if (observe) feed(observe, line)
     feed(fold, line)
-  }, isWholeRecord)
-  if (failures) console.warn(`[attach] ${filePath}: ${failures} record(s) could not be taken in: ${String(firstFailure)}`)
+  }, isWholeRecord, undefined, closeFileIdentity(closes))
+  if (!read && closes.length) throw boundaryChanged()
+  if (read) closeThrough(read.next)
+  // The error's kind only: a parse error's message quotes the record, which is the person's transcript.
+  if (failures) console.warn(`[attach] ${failures} record(s) could not be taken in: ${errorKind(firstFailure)}`)
   return { next: read?.next ?? span.end, records, content: records > 0 || !!read?.partial }
 }
 
-/** How far a file reaches, up to `end`; 0 for one that is not there. */
+/** How far a file reaches, up to `end`; 0 for one that is not there, or not a regular file. */
 async function reach(filePath: string, end: number | undefined): Promise<number> {
   try {
-    const { size } = await stat(filePath)
+    const { size } = await transcriptStat(filePath)
     return end === undefined ? size : Math.min(end, size)
   } catch { return 0 }
 }
@@ -271,53 +282,13 @@ export async function attachTranscript(
   try {
     span = await locateAttachSpan(filePath, rules, options)
       ?? await locateAttachSpan(filePath, rules, options)
-      ?? wholeFile(Math.min(options.end ?? Infinity, (await stat(filePath)).size))
-    return { ...span, ...await replayAttachSpan(filePath, span, consumers), failed: false }
+      ?? wholeFile(Math.min(options.end ?? Infinity, (await transcriptStat(filePath)).size))
+    if (options.closes?.length) span.end = Math.min(options.end ?? Infinity, (await transcriptStat(filePath)).size)
+    return { ...span, ...await replayAttachSpan(filePath, span, consumers, options.closes), failed: false, refused: false }
   } catch (error) {
-    console.warn(`[attach] ${filePath} could not be read: ${String(error)}`)
+    const refused = error instanceof TranscriptRefused
+    if (!refused) console.warn(`[attach] a transcript could not be read: ${errorKind(error)}`)
     const end = span ? span.end : await reach(filePath, options.end)
-    return { ...(span ?? wholeFile(end)), next: end, records: 0, content: end > 0, failed: true }
-  }
-}
-
-const bytes = (...markers: string[]): Buffer[] => markers.map((marker) => Buffer.from(marker))
-
-/**
- * Claude Code: a turn opens on a real user prompt, always a `"type":"user"` record. Its results name
- * their tool from the call that made it, so calls the turn answers are reached for. The chips read
- * only the model from the transcript — the attach takes effort from Claude's settings straight after —
- * and `Set model to` is matched case-insensitively, so field records are asked for without a byte test.
- */
-export function claudeAttachRules(fields: (line: string) => readonly RuntimeField[]): AttachRules {
-  return {
-    startsTurn: startsClaudeTurn,
-    turnMarkers: bytes('"user"'),
-    fields,
-    required: ['model'],
-    links: claudeToolLinks,
-    linkMarkers: bytes('tool_use', 'tool_result'),
-  }
-}
-
-/**
- * Codex: a turn opens on a user message (`user_message`, or `UserMessage` inside `item_completed`) or a
- * `/goal` injection, and its task began at the `task_started` before it. Model, effort and mode arrive
- * together in `turn_context` and `thread_settings_applied`, written just before the turn's first
- * message. A continuing goal's label depends on the goal before it.
- */
-export function codexAttachRules(fields: (line: string) => readonly RuntimeField[]): AttachRules {
-  return {
-    startsTurn: startsCodexTurn,
-    turnMarkers: bytes('user_message', 'UserMessage', 'codex_internal_context'),
-    turnBegin: {
-      begins: (line) => codexTaskBoundary(line) === 'begins',
-      ends: (line) => codexTaskBoundary(line) === 'ends',
-      markers: bytes('task_started', 'task_complete', 'turn_aborted'),
-    },
-    fields,
-    fieldMarkers: bytes('turn_context', 'thread_settings_applied'),
-    required: ['model', 'effort', 'mode'],
-    seedFor: (opener) => (codexGoalOf(opener) === null ? null : (line) => codexGoalOf(line) !== null),
-    seedMarkers: bytes('codex_internal_context'),
+    return { ...(span ?? wholeFile(end)), next: end, records: 0, content: end > 0, failed: true, refused }
   }
 }

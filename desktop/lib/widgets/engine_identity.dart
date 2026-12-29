@@ -116,6 +116,27 @@ const _engines = <String, EngineIdentity>{
     homepage: 'https://pi.dev',
     blurb: "A small, extensible coding agent for the terminal.",
   ),
+  'openclaw': EngineIdentity(
+    id: 'openclaw',
+    label: 'OpenClaw',
+    category: 'Code',
+    tagline: 'Personal AI agent that works through your own Gateway',
+    creator: 'OpenClaw',
+    color: Color(0xffff4d4d),
+    asset: 'assets/engine-icons/openclaw.png',
+    homepage: 'https://openclaw.ai/',
+    blurb: "OpenClaw's agent in the terminal, working in its own workspace.",
+  ),
+  'omp': EngineIdentity(
+    id: 'omp',
+    label: 'Oh My Pi',
+    category: 'Code',
+    tagline: 'Terminal coding agent, built on Pi',
+    creator: 'can1357',
+    color: Colors.white,
+    homepage: 'https://github.com/can1357/oh-my-pi',
+    blurb: "A batteries-included coding agent for the terminal, built on Pi.",
+  ),
   'hermes': EngineIdentity(
     id: 'hermes',
     label: 'Hermes',
@@ -270,6 +291,15 @@ const _harnesses = <String, EngineIdentity>{
     color: Color(0xff9bd9dd),
     asset: 'assets/engine-icons/machine-monitor.png',
   ),
+  'autonomous/memories': EngineIdentity(
+    id: "autonomous/memories",
+    label: "Memories",
+    category: "Essentials",
+    tagline: "Every memory your agents keep, in one place",
+    creator: "Autonomous",
+    color: Color(0xfff0b9a6),
+    asset: 'assets/engine-icons/memories.png',
+  ),
   'autonomous/simskill': EngineIdentity(
     id: "autonomous/simskill",
     label: "SimSkill",
@@ -314,8 +344,7 @@ const _harnesses = <String, EngineIdentity>{
     color: Color(0xfff4f6ef),
     asset: 'assets/engine-icons/ollama.png',
     homepage: 'https://ollama.com',
-    blurb:
-        'Run and benchmark Ollama models on your Mac through natural language.',
+    blurb: 'Run and benchmark Ollama models on your computer through natural language.',
   ),
   // Original creative identities; source vectors ship in each package under brand/.
   'autonomous/voxel-worlds': EngineIdentity(
@@ -381,18 +410,6 @@ const _harnesses = <String, EngineIdentity>{
     creator: 'Autonomous',
     color: Color(0xfff2ca7d),
     asset: 'assets/engine-icons/lab-bench.png',
-  ),
-
-  // Jev harnesses; marks are built by store/tools/jev-kit/brand.mjs from brand/icon.svg.
-  'autonomous/jev-sheets': EngineIdentity(
-    id: 'autonomous/jev-sheets',
-    label: 'Jev Sheets',
-    category: 'Productivity',
-    tagline:
-        "Ask every row a question, test better wording, and keep the evidence",
-    creator: 'Autonomous',
-    color: Color(0xfffbbf24),
-    asset: 'assets/engine-icons/jev-sheets.png',
   ),
 
   'autonomous/autonomous-circuit': EngineIdentity(
@@ -589,15 +606,6 @@ const _harnesses = <String, EngineIdentity>{
     color: Color(0xff94b9a5),
     asset: 'assets/engine-icons/roundtable.png',
   ),
-  'autonomous/jev-browser': EngineIdentity(
-    id: 'autonomous/jev-browser',
-    label: 'Jev Browser',
-    category: 'Research',
-    tagline: 'Name a site, say what you want, and get a spreadsheet',
-    creator: 'Autonomous',
-    color: Color(0xff8bd3cc),
-    asset: 'assets/engine-icons/jev-browser.png',
-  ),
   'autonomous/godogen': EngineIdentity(
     id: 'autonomous/godogen',
     label: 'Godogen',
@@ -663,6 +671,15 @@ const _harnesses = <String, EngineIdentity>{
     creator: "OpenHarness contributors",
     color: Color(0xff36876b),
     asset: 'assets/engine-icons/web-studio.png',
+  ),
+  'autonomous/files': EngineIdentity(
+    id: 'autonomous/files',
+    label: "Files",
+    category: "Documents",
+    tagline: "Read, edit and look through a folder's files",
+    creator: "Autonomous",
+    color: Color(0xffc98a2b),
+    asset: 'assets/engine-icons/files.png',
   ),
   'autonomous/data-studio': EngineIdentity(
     id: 'autonomous/data-studio',
@@ -772,7 +789,7 @@ const _linkedHarnesses = <String, EngineIdentity>{
   'autonomous/harness-monitor': EngineIdentity(
     id: "autonomous/harness-monitor",
     label: "Harness Monitor",
-    category: "Compute",
+    category: "Essentials",
     tagline: "htop for your harnesses: pause the idle ones, keep the fleet in your head",
     creator: "Autonomous",
     color: Color(0xffadd1a3),
@@ -797,10 +814,10 @@ const knownHarnessBase = <String, String>{
   'autonomous/foam-agent': 'codex',
   'autonomous/juce-agent-toolkit': 'codex',
   'autonomous/machine-monitor': 'claude',
+  'autonomous/memories': 'opencode',
   'autonomous/simskill': 'codex',
 
   'autonomous/roundtable': 'claude',
-  'autonomous/jev-browser': 'claude',
   'autonomous/godogen': 'claude',
   'autonomous/trailofbits-skills': 'claude',
   'autonomous/ollama': 'codex',
@@ -813,8 +830,6 @@ const knownHarnessBase = <String, String>{
   'autonomous/drone-pilot': 'claude',
   'autonomous/game-master': 'claude',
   'autonomous/lab-bench': 'claude',
-
-  'autonomous/jev-sheets': 'claude',
 
   'autonomous/autonomous-circuit': 'claude',
   'autonomous/kicad': 'claude',
@@ -839,6 +854,7 @@ const knownHarnessBase = <String, String>{
   'autonomous/dimos': 'codex',
   'autonomous/bonsai-mcp': 'codex',
   'autonomous/web-studio': 'claude',
+  'autonomous/files': 'opencode',
   'autonomous/data-studio': 'claude',
   'autonomous/quantum-studio': 'claude',
   'autonomous/gis': 'claude',
@@ -875,11 +891,93 @@ const EngineIdentity _terminal = EngineIdentity(
   color: Color(0xffa8b0b8),
 );
 
+/// A Finder tile's id in New Harness's agent list (`lib/finder/`): a folder
+/// browsed in place — its files, previews and Git changes — with no process
+/// behind it. Like [kTerminalEngine] it is not in [_engines]: nothing to
+/// probe, install or launch, and the daemon never hears this id.
+const String kFinderEngine = 'finder';
+
+const EngineIdentity _finder = EngineIdentity(
+  id: kFinderEngine,
+  label: 'Finder',
+  category: 'Files',
+  tagline: 'Browse files, previews and Git changes',
+  blurb:
+      'A folder as a tree, with each file previewed beside it and the '
+      'folder’s Git changes shown as diffs. Nothing runs, nothing to install.',
+  color: Color(0xff7fb4e8),
+);
+
+/// The cloud agents (CLI lib/cloudAgents.ts): agents that run on their maker's
+/// servers, reached through its API, with no terminal here. A SEPARATE map from
+/// [_engines] for the reason [_harnesses] is one: never probed as an engine
+/// (`engines_probe`), never given a launch flag. Named by the Naming System's
+/// rule: a CLI agent keeps its name, its maker's cloud agent adds "Cloud".
+const _cloudAgents = <String, EngineIdentity>{
+  'fo': EngineIdentity(
+    id: 'fo',
+    label: 'Fo',
+    category: 'Errands',
+    tagline: 'Calls, emails and books things for you',
+    creator: 'Wajo',
+    color: Color(0xffffb86c),
+    homepage: 'https://wajo.ai',
+    blurb: "Wajo's Fo, which runs errands from its own servers.",
+  ),
+  'devin-cloud': EngineIdentity(
+    id: 'devin-cloud',
+    label: 'Devin Cloud',
+    category: 'Code',
+    tagline: 'Devin in its own cloud machine',
+    creator: 'Cognition',
+    color: Color(0xff8fb8ff),
+    asset: 'assets/engine-icons/devin.png',
+    homepage: 'https://devin.ai',
+    blurb: "Cognition's Devin, working in its own cloud machine.",
+  ),
+  'cursor-cloud': EngineIdentity(
+    id: 'cursor-cloud',
+    label: 'Cursor Cloud',
+    category: 'Code',
+    tagline: "Cursor's agent in its own cloud machine",
+    creator: 'Anysphere',
+    color: Color(0xffd5d5d5),
+    asset: 'assets/engine-icons/cursor.png',
+    homepage: 'https://cursor.com',
+    blurb: "Cursor's cloud agent, working on a GitHub repository.",
+  ),
+};
+
+/// The cloud agents, in declaration order — for New Harness's agent list.
+List<EngineIdentity> get cloudAgents =>
+    _cloudAgents.values.toList(growable: false);
+
+/// Where a cloud agent runs, said where a computer's name goes.
+String cloudPlaceOf(String? id) => switch (id) {
+  'fo' => "Fo's cloud",
+  'devin-cloud' => "Devin's cloud",
+  'cursor-cloud' => "Cursor's cloud",
+  _ => 'The cloud',
+};
+
+/// Whether [id] names a cloud agent rather than an engine on a computer.
+bool isCloudAgentId(String? id) => id != null && _cloudAgents.containsKey(id);
+
+/// The cloud agents that work on a GitHub repository (the others take none).
+bool cloudAgentTakesRepository(String? id) =>
+    id == 'devin-cloud' || id == 'cursor-cloud';
+
 /// The terminal's face, for the one list that offers it: New Harness.
 EngineIdentity get terminalIdentity => _terminal;
 
 /// Whether [engine] is the shell rather than an agent.
 bool isTerminalEngine(String? engine) => engine == kTerminalEngine;
+
+/// The Finder's face, for New Harness's agent list.
+EngineIdentity get finderIdentity => _finder;
+
+/// Whether [engine] is the Finder: a folder to browse, not a process to start.
+bool isFinderEngine(String? engine) => engine == kFinderEngine;
 
 /// All known engines, in declaration order — for the New Agent engine picker.
 List<EngineIdentity> get allEngines => _engines.values.toList(growable: false);
@@ -896,9 +994,14 @@ EngineIdentity engineIdentity(String? engine, {String? displayName}) {
   final id = engine?.trim().toLowerCase() ?? '';
   final known =
       _engines[id] ??
+      _cloudAgents[id] ??
       _harnesses[canonicalHarnessId(id)] ??
       _linkedHarnesses[id] ??
-      (id == kTerminalEngine ? _terminal : null);
+      switch (id) {
+        kTerminalEngine => _terminal,
+        kFinderEngine => _finder,
+        _ => null,
+      };
   if (known != null) return known;
   final raw = displayName?.trim().isNotEmpty == true
       ? displayName!.trim()
@@ -986,6 +1089,13 @@ class EngineMark extends StatelessWidget {
             // takes the secondary ink (5.0:1).
             color: dark ? identity.color : AppColors.mutedStrong,
           )
+        : identity.id == kFinderEngine
+        ? Icon(
+            AppIcons.folderOpen,
+            key: const ValueKey('engine-icon-finder'),
+            size: size,
+            color: dark ? identity.color : AppColors.accent,
+          )
         : _InitialMark(
             key: ValueKey('engine-fallback-${identity.id}'),
             identity: identity,
@@ -997,9 +1107,11 @@ class EngineMark extends StatelessWidget {
     // but sit bare on a dark palette as they always have; only a light one
     // needs the tile.
     final needsDarkTile =
-        const {'cursor', 'opencode', 'autonomous/kicad'}.contains(
-          identity.id,
-        ) ||
+        const {
+          'cursor',
+          'opencode',
+          'autonomous/kicad',
+        }.contains(identity.id) ||
         (!dark && const {'grok', 'copilot'}.contains(identity.id));
     return Opacity(
       opacity: enabled ? 1 : 0.45,

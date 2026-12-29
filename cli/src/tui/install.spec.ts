@@ -1,8 +1,52 @@
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+/**
+ * The disposable executables these tests write are run in this process, by what their bytes say: a
+ * `#!/bin/sh` of `printf '<text>\n'` and `exit <n>` lines, as sh would run them. Every update writes a
+ * fresh executable and runs it, and on macOS the first run of a freshly written file waits on the
+ * system's check of it: 220 ms at a load of 100, 600 ms with 12 busy loops more, against 16 ms for one
+ * already run (2026-10-06). Six of these tests timed out at 5 s in one loaded unit run. The real
+ * `--version` of a downloaded hn, over HTTP and on disk, is update.integration.spec.ts's.
+ */
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  const failure = (message: string, fields: Record<string, unknown>) => Object.assign(new Error(message), fields)
+  const run = async (file: string, _args: string[], options: { signal?: AbortSignal } = {}) => {
+    options.signal?.throwIfAborted()
+    let mode: number
+    try { mode = statSync(file).mode } catch (error) { throw failure(`spawn ${file} ENOENT`, { code: (error as NodeJS.ErrnoException).code }) }
+    if (!(mode & 0o111)) throw failure(`spawn ${file} EACCES`, { code: 'EACCES' })
+    const [shebang, ...lines] = readFileSync(file, 'utf8').split('\n')
+    if (shebang !== '#!/bin/sh') throw failure(`spawn ${file} ENOEXEC`, { code: 'ENOEXEC' })
+    let stdout = ''
+    for (const line of lines.filter(Boolean)) {
+      const printed = /^printf (['"])(.*)\\n\1$/.exec(line)
+      const exit = /^exit (\d+)$/.exec(line)
+      if (printed) stdout += `${printed[2]}\n`
+      else if (exit && exit[1] !== '0') throw failure(`Command failed: ${file}`, { code: Number(exit[1]), stdout, stderr: '' })
+      else if (!exit) throw new Error(`the in-process sh does not know: ${line}`)
+      if (exit) break
+    }
+    return { stdout, stderr: '' }
+  }
+  const execFile = Object.assign(vi.fn(), { [promisify.custom]: run })
+  return { ...actual, execFile }
+})
+// While `held.staging` is set, the removal of an update's staging folder fails with EBUSY (a folder still in use).
+const held = vi.hoisted(() => ({ staging: false }))
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  const rmSync: typeof actual.rmSync = (path, options) => {
+    if (held.staging && /[\\/]\.hn-update-[^\\/]*$/.test(String(path))) throw Object.assign(new Error('EBUSY: fixture'), { code: 'EBUSY' })
+    actual.rmSync(path, options)
+  }
+  return { ...actual, rmSync }
+})
 let installedTuiPath: typeof import('./install.js').installedTuiPath
 let installTui: typeof import('./install.js').installTui
 let platformKey: typeof import('./install.js').platformKey
@@ -35,6 +79,7 @@ function published(version = '0.1.2', bytes = binary(version), overrides: Record
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'hn-update-test-'))
   vi.stubEnv('HOME', home)
+  vi.stubEnv('USERPROFILE', home)
   vi.stubEnv('HARNESS_TUI_BIN', undefined)
   vi.stubEnv('HARNESS_BIN_DIR', join(home, '.local', 'bin'))
   vi.stubEnv('ADAPTER_CLI_DIR', join(home, '.harness', 'cli'))
@@ -46,6 +91,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  held.staging = false
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   rmSync(home, { recursive: true, force: true })
@@ -133,6 +179,22 @@ describe('managed hn updates', () => {
     await expect(updateTui()).rejects.toThrow()
     expect(readFileSync(target)).toEqual(old)
     expect(readdirSync(dirname(target))).toEqual(['harness-tui'])
+  })
+
+  it('throws the error that stopped the update, not the removal of its staging folder\'s', async () => {
+    const old = installed()
+    published('0.1.2', binary('0.1.9'))
+    held.staging = true
+    await expect(updateTui()).rejects.toThrow('failed its version check')
+    expect(readFileSync(target)).toEqual(old)
+  })
+
+  it('updates when its staging folder cannot be removed', async () => {
+    installed()
+    published()
+    held.staging = true
+    expect(await updateTui()).toBe(true)
+    expect(readFileSync(target)).toEqual(binary('0.1.2'))
   })
 
   it('recovers on the next check after an offline manifest or failed download', async () => {

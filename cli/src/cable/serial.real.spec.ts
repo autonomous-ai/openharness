@@ -68,3 +68,74 @@ it.skipIf(!hasPty).each(['duplex', 'disconnect', 'close'])(
     }
   }, 15_000,
 )
+
+it.skipIf(!hasPty).each(['gone', 'early', 'raced'])('opens a port whose far end is %s without waiting in open()', async (mode) => {
+  const scratch = await mkdtemp(join(tmpdir(), 'serial-gone-'))
+  try {
+    const worker = join(scratch, 'serial-gone.mjs')
+    await build({
+      entryPoints: [fileURLToPath(new URL('./__fixtures__/serialGone.ts', import.meta.url))],
+      outfile: worker, bundle: true, platform: 'node', format: 'esm', target: 'node20',
+    })
+    const driver = fileURLToPath(new URL('./__fixtures__/serialGone.py', import.meta.url))
+    const { stdout } = await promisify(execFile)('python3', [driver, process.execPath, worker, mode], { timeout: 12_000 })
+    const result = JSON.parse(stdout)
+    if (mode === 'gone') expect(result).toMatchObject({ mode, opened: false })
+    // Opened over the descriptor it has, never again by name: a terminal stream reopened it and waited there
+    // for the far end, in open(), the process's event loop with it (measured 2026-10-06, 40 s).
+    // Never waits, and either opens or is refused at once, as each kernel has it. macOS lets a terminal whose
+    // master has gone be configured and opened without waiting: it opens, with nothing to read, and waits for
+    // the dial's greeting as for any dial, its first write (EIO) or its silence ending it (cableSession.ts).
+    // Linux hangs such a terminal up: `stty` on it fails (EIO), so it is refused before anything is opened.
+    else if (mode === 'raced' && process.platform === 'darwin') {
+      expect(result).toMatchObject({ mode, opened: true, received: '' })
+      expect(result.openMs).toBeLessThan(2_000)
+    } else if (mode === 'raced') {
+      expect(result).toMatchObject({ mode, opened: false })
+      expect(result.ms).toBeLessThan(2_000)
+    } else expect(result).toMatchObject({ mode, opened: true, received: 'before after', closed: 'done' })
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+}, 15_000)
+
+// The Eye's link runs at 921600 8N1, set on open. A pty takes any rate, so the rate is read back from the kernel with
+// stty: bytes alone would cross a pty at any rate and prove nothing about it.
+it.skipIf(!hasPty)('a pty opened at 921600 carries bytes both ways', async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'serial-baud-'))
+  const python = spawn('python3', ['-u', '-c',
+    'import os, pty, sys\nmaster, slave = pty.openpty()\nprint(os.ttyname(slave), flush=True)\nheard = b""\n' +
+    'while b"ping" not in heard:\n    heard += os.read(master, 64)\nos.write(master, b"pong")\nsys.stdin.read()\n',
+  ], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const lines = createInterface({ input: python.stdout })
+  try {
+    const [path] = await once(lines, 'line')
+    const worker = join(scratch, 'serial-baud.mjs')
+    await build({
+      stdin: {
+        resolveDir: fileURLToPath(new URL('.', import.meta.url)), loader: 'ts', contents: `
+          import { execFile } from 'node:child_process'
+          import { promisify } from 'node:util'
+          import { SerialLink } from './serial.js'
+          const path = process.argv[2]
+          let heard = ''
+          let done
+          const pong = new Promise((resolve) => { done = resolve })
+          const link = await SerialLink.open(path, (chunk) => { heard += chunk.toString(); if (heard.includes('pong')) done() }, () => {}, { baud: 921600 })
+          await link.write(Buffer.from('ping'))
+          await pong
+          const { stdout } = await promisify(execFile)('stty', [process.platform === 'darwin' ? '-f' : '-F', path])
+          await link.close()
+          process.stdout.write(JSON.stringify({ heard, speed: /speed (\\d+) baud/.exec(stdout)?.[1] }))
+        `,
+      },
+      outfile: worker, bundle: true, platform: 'node', format: 'esm', target: 'node20',
+    })
+    const { stdout } = await promisify(execFile)(process.execPath, [worker, path], { timeout: 10_000 })
+    expect(JSON.parse(stdout)).toEqual({ heard: 'pong', speed: '921600' })
+  } finally {
+    lines.close()
+    python.kill()
+    await rm(scratch, { recursive: true, force: true })
+  }
+}, 15_000)

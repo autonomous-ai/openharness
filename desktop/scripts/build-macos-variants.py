@@ -3,9 +3,11 @@
 
 Publication requires an explicit per-run metadata prefix. The live Desktop
 manifest is never written here. Both existing signing/notarization paths run,
-in parallel, in separate local directories and remote manifest objects.
+in parallel, in separate local directories and remote manifest objects, and
+neither uploads until both have packaged.
 """
 import argparse
+import atexit
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
@@ -15,7 +17,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
 DESKTOP = Path(__file__).resolve().parents[1]
 
@@ -29,8 +37,9 @@ def module(name, filename):
 
 runner = module("validation_runner", "validate-change.py")
 verification = module("desktop_verification", "verify-desktop-release.py")
-VARIANTS = {"intel": "Harness-macos", "apple-silicon": "Harness-macos-arm64"}
-MACOS_KEYS = tuple(key for key in verification.KEYS if key.startswith("desktop-macos"))
+# Each renderer's suffix, in its keys and file names (tim-macos-arm64, Tim-macos-arm64.zip).
+VARIANTS = {"intel": "macos", "apple-silicon": "macos-arm64"}
+MACOS_KEYS = tuple(key for key in verification.KEYS if key.startswith("tim-macos"))
 
 
 def object_prefix(value):
@@ -44,7 +53,8 @@ def check(name, argv, timeout=900):
 
 
 def phase(checks, desktop, output, receipt):
-    results = runner.run_checks({"checks": checks}, desktop, output, jobs=2)
+    # All side by side: each is mostly a wait on Apple's notary.
+    results = runner.run_checks({"checks": checks}, desktop, output, jobs=len(checks))
     # Dart defines can contain credentials. Never save command arguments or the
     # inherited environment in the timing artifact; the scripts mask define values.
     receipt["checks"].extend({key: value for key, value in result.items()
@@ -110,17 +120,21 @@ def build(version, defines, desktop, output, receipt):
            for variant in VARIANTS], desktop, output, receipt)
 
 
-def publication_checks(version, metadata_prefix, artifact_prefix, artifact_suffix, desktop, output):
+def publication_checks(version, metadata_prefix, artifact_prefix, artifact_suffix, desktop, output, mode):
+    """One check per variant: mode "package" signs, notarizes and packages; "publish" uploads what was packaged.
+
+    Each packages the variant's pinned build from its own copy renamed Tim.app (upload-desktop.sh)."""
     checks = []
-    for variant, filename in VARIANTS.items():
-        key = "desktop-macos" if variant == "intel" else "desktop-macos-arm64"
-        checks.append(check(f"publish-{variant}", [
-            "env", f"APP_BUNDLE={output / variant / 'Harness.app'}", f"OUTPUT_DIR={output / variant}",
-            f"OTA_KEY={key}", f"DMG_KEY={key}-dmg",
-            f"GCS_PATH={artifact_prefix}/{filename}{artifact_suffix}.zip",
-            f"DMG_GCS_PATH={artifact_prefix}/{filename}{artifact_suffix}.dmg",
+    for variant, suffix in VARIANTS.items():
+        key = f"tim-{suffix}"
+        checks.append(check(f"{mode}-{variant}", [
+            "env", f"APP_BUNDLE={output / variant / 'Harness.app'}",
+            f"OUTPUT_DIR={output / variant / 'tim'}", f"OTA_KEY={key}", f"DMG_KEY={key}-dmg",
+            f"GCS_PATH={artifact_prefix}/Tim-{suffix}{artifact_suffix}.zip",
+            f"DMG_GCS_PATH={artifact_prefix}/Tim-{suffix}{artifact_suffix}.dmg",
             f"METADATA_PATH={metadata_prefix}/macos-{variant}.json",
             "bash", str(desktop / "scripts/upload-desktop.sh"), "--no-build", version,
+            "--no-upload" if mode == "package" else "--upload-packaged",
         ], 1800))
     return checks
 
@@ -143,7 +157,7 @@ def main(argv=None):
     parser.add_argument("--metadata-prefix", type=object_prefix, help="publish only to these separate per-variant manifests")
     parser.add_argument("--artifact-prefix", type=object_prefix)
     parser.add_argument("--artifact-suffix", default="")
-    parser.add_argument("--verify-downloads", action="store_true", help="verify all four internal-build downloads; real releases use their six-artifact final gate")
+    parser.add_argument("--verify-downloads", action="store_true", help="verify all four internal-build downloads; real releases use their nine-artifact final gate")
     parser.add_argument("--dart-define", action="append", default=[])
     args = parser.parse_args(argv)
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", args.version):
@@ -159,10 +173,12 @@ def main(argv=None):
     try:
         build(args.version, [f"--dart-define={item}" for item in args.dart_define], DESKTOP, output, receipt)
         if args.metadata_prefix:
-            checks = publication_checks(args.version, args.metadata_prefix,
-                                        args.artifact_prefix or f"harness/desktop/{args.version}",
-                                        args.artifact_suffix, DESKTOP, output)
-            phase(checks, DESKTOP, output, receipt)
+            # Both variants package before either uploads: a packaging failure (1.4.73's dmg-create) leaves nothing
+            # uploaded, so the rerun starts clean (#5382). phase() raises on a failure, so publishing never starts.
+            for mode in ("package", "publish"):
+                phase(publication_checks(args.version, args.metadata_prefix,
+                                         args.artifact_prefix or f"harness/desktop/{args.version}",
+                                         args.artifact_suffix, DESKTOP, output, mode), DESKTOP, output, receipt)
             if args.verify_downloads:
                 receipt["artifacts"] = verify_downloads(args.version, args.metadata_prefix)
                 if any(item["status"] != "passed" for item in receipt["artifacts"]):

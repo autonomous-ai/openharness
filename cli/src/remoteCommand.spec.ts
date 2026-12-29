@@ -36,7 +36,7 @@ class FakeDaemon {
   readonly sent: Array<{ type: string; payload: Record<string, unknown> }> = []
   constructor(private readonly answer: (socket: FakeSocket, frame: { type: string; payload: Record<string, unknown> }) => void) {}
   connect = (url: string): LoopbackSocket => {
-    expect(url).toBe('ws://127.0.0.1:18473/api/local-ws')
+    expect(url).toMatch(/^ws\+unix:\/\/.*\/daemon-18473\.sock:\/api\/local-ws$/)
     const socket = new FakeSocket((frame) => { this.sent.push(frame); this.answer(socket, frame) })
     setTimeout(() => socket.emit('open'), 0)
     return socket
@@ -170,7 +170,7 @@ describe('the loopback calls', () => {
 
   it('a daemon that never answers is a TIMEOUT, not a hang', async () => {
     const silent = new FakeDaemon(() => {})
-    const client = new LoopbackClient('ws://127.0.0.1:18473/api/local-ws', silent.connect)
+    const client = new LoopbackClient(18473, silent.connect)
     await expect(client.select('box-1', 30)).rejects.toMatchObject({ code: 'TIMEOUT' })
     client.close()
   })
@@ -181,7 +181,7 @@ describe('remoteCommand', () => {
     for (const tmuxPane of [undefined, '', '%x']) {
       const d = deps({ tmuxPane })
       expect(await remoteCommand(d)).toBe(1)
-      expect(d.errors[0]).toContain('inside a Harness terminal tile')
+      expect(d.errors[0]).toContain('inside a Tim terminal tile')
       expect(d.io.written()).toBe('')
     }
   })
@@ -232,6 +232,16 @@ describe('remoteCommand', () => {
     expect(daemon.sent).toEqual([])
   })
 
+  it('works in a Windows tile, named by its pty host pane', async () => {
+    const daemon = workingDaemon()
+    const d = deps({ connect: daemon.connect, tmuxPane: 'p2:%7' })
+    const run = remoteCommand(d)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    d.io.press('enter')
+    expect(await run).toBe(0)
+    expect(daemon.sent.at(-1)).toMatchObject({ type: 'remote_terminal_handoff', payload: { tmuxPane: 'p2:%7' } })
+  })
+
   it('picks, opens the terminal there, hands the tile over, and says so', async () => {
     const daemon = workingDaemon()
     const d = deps({ connect: daemon.connect })
@@ -262,7 +272,7 @@ describe('remoteCommand', () => {
     await new Promise((resolve) => setTimeout(resolve, 5))
     d.io.press('enter')
     expect(await run).toBe(0)
-    expect(d.io.written()).toContain('No Harness window is open here')
+    expect(d.io.written()).toContain('No Tim window is open here')
   })
 
   it('a pin the daemon does not accept is linked again, once, and the open retried', async () => {
@@ -292,7 +302,7 @@ describe('remoteCommand', () => {
 
   it('remoteFailureLine puts the daemon\'s codes into words', () => {
     const box = machines[1]
-    expect(remoteFailureLine(new LoopbackError('NOT_A_HARNESS_PANE'), box)).toContain('inside a Harness terminal')
+    expect(remoteFailureLine(new LoopbackError('NOT_A_HARNESS_PANE'), box)).toContain('Run `harness remote` inside a Tim terminal tile.')
     expect(remoteFailureLine(new LoopbackError('DAEMON_UNREACHABLE', 'ECONNREFUSED'), box)).toContain('harness start')
     expect(remoteFailureLine(new LoopbackError('WEIRD', 'because'), box)).toBe('WEIRD: because')
     expect(remoteFailureLine(new Error('plain'), box)).toBe('plain')

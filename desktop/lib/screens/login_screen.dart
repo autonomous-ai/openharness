@@ -6,31 +6,22 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 import '../auth/sign_in_provider.dart';
-import '../shared/widgets/qr_code_view.dart';
+import '../core/build_identity.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../state/app_state.dart';
+import '../widgets/approval_sign_in_panel.dart';
+import '../widgets/finger_target.dart' show kFingerTarget;
 import '../widgets/login_fleet_map.dart';
 import '../widgets/login_relay_diagram.dart';
 import '../widgets/or_divider.dart';
+import '../widgets/quiet_link.dart';
+import '../widgets/reveal_on_show.dart';
 import '../widgets/sign_in_provider_button.dart';
+import '../widgets/sign_in_step.dart';
 import '../widgets/web_download_button.dart';
 
-/// The sign-in screen.
-///
-/// Lead with the reach: your machines, wherever they are, feeding this one
-/// window — the picture is [LoginFleetMap], and it moves only where a packet
-/// moves. The privacy guarantee stays in the quiet footer.
-///
-/// **All four states live here**, in one layout, rather than the two screens this
-/// used to be. The web uses a full-page fleet map and prominent CTA; native
-/// sign-in retains its compact card. Pressing Sign in once swapped the window for
-/// `AwaitingBrowserLoginScreen`, at a different type scale — a hard cut in the
-/// middle of a flow, and the reason the button's own spinner was almost never
-/// seen. The wait is now a state of the button, so the frame never jumps.
-///
-/// The way in is two buttons, Continue with Google and Continue with Apple
-/// ([SignInProviderButton]), as on the Autonomous storefront — not one Sign in
-/// that left the choice to the browser (owner, 2026-10-01).
+/// Native sign-in uses the onboarding page. The browser keeps its full-page
+/// introduction; both surfaces share the existing account lifecycle.
 ///
 /// ⚠️ **The SSO page cannot be embedded, and that is not a preference.**
 /// `auth.autonomous.ai`'s Google sign-in uses Google's popup-based Identity
@@ -44,40 +35,36 @@ import '../widgets/web_download_button.dart';
 class LoginScreen extends StatelessWidget {
   final AppNotifier notifier;
 
-  /// Closes this screen, when there is something behind it to go back to.
-  ///
-  /// Null is the WALL: the viewer's sign-in, and any window with nothing of its
-  /// own to show — there is nowhere to close to, and an X that led nowhere would
-  /// be the only control on the screen that does nothing. Non-null is the sheet
-  /// a guest desktop window raises over its desk (`showSignInSheet`), and the X
-  /// belongs on the CARD, where a person looks for the close of the thing in
-  /// front of them — not in the corner of the screen behind it (owner,
-  /// 2026-09-23).
+  /// Optional dismissal for web callers. Native sign-in is required and has
+  /// no close action; it uses the same page as onboarding.
   final VoidCallback? onClose;
 
-  const LoginScreen({super.key, required this.notifier, this.onClose});
+  /// Why this sign-in, now — said in place of the pitch under the title. Null
+  /// keeps the pitch. See [showSignInSheet].
+  final String? reason;
 
-  /// Matches `EnvironmentSetupScreen` (560) and `LinkMachineScreen` (460) —
-  /// wide enough for the diagram to breathe, still centred at the 880×560
-  /// minimum window.
-  static const double _cardWidth = 520;
+  /// Offers Scan with your phone where this app can sign in that way. False
+  /// where the person is here to add a phone: that way in needs a phone that
+  /// is already signed in.
+  final bool offerPhone;
+
+  const LoginScreen({
+    super.key,
+    required this.notifier,
+    this.onClose,
+    this.reason,
+    this.offerPhone = true,
+  });
+
+  static const _pitch =
+      'At home, at the office, in the cloud — every machine you '
+      'sign in to becomes part of one desk, here.';
 
   @override
   Widget build(BuildContext context) {
-    // Law 4: a widget that reads a colour token watches, or it freezes on the
-    // boot palette when the theme flips. This screen used to call it zero times.
+    // Every native entry uses the same page as onboarding, including expired sessions.
+    if (!kIsWeb) return SignInStepScreen(app: notifier);
     grid.AppTheme.watch(context);
-
-    // The same flag `RootShell` routes on, so the button's state and the reason
-    // this screen is on screen at all can never disagree.
-    final waiting = notifier.signingIn || notifier.signingOut;
-    final compact = MediaQuery.sizeOf(context).height < 640;
-    final gap = compact ? 16.0 : 24.0;
-    // Preserve room for the primary action and its explanation at the minimum
-    // window size with enlarged text. The illustration is supplementary.
-    final showFleet =
-        !compact || MediaQuery.textScalerOf(context).scale(16) <= 20;
-
     return CallbackShortcuts(
       bindings: {
         if (notifier.canCancelLogin)
@@ -87,101 +74,11 @@ class LoginScreen extends StatelessWidget {
           ): notifier.cancelLogin,
       },
       child: Scaffold(
-        // The PANEL tone, not the window's. In light both `windowBg` and the
-        // card's `surfaceFill` are pure white, so a card on the window is a card
-        // you cannot see — only its shadow separates it, and at this size that
-        // reads as a printing artefact rather than as a raised block. The rail's
-        // own barely-there grey gives the card something to sit on in both
-        // themes, which is the same trick the app plays everywhere else.
         backgroundColor: grid.AppPalette.panelBg,
-        body: kIsWeb
-            ? _webPage(context, waiting: waiting)
-            : Stack(
-                children: [
-                  const Positioned.fill(child: LoginAurora()),
-                  Center(
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.all(compact ? 16 : 24),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: _cardWidth),
-                        child: Container(
-                          // The app's raised-block recipe: fill plus a soft lift, no rim.
-                          decoration: BoxDecoration(
-                            color: grid.AppGlass.surfaceFill,
-                            borderRadius: BorderRadius.circular(14),
-                            boxShadow: grid.AppCard.shadow,
-                          ),
-                          padding: EdgeInsets.all(compact ? 20 : 24),
-                          child: Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              if (onClose != null)
-                                // Into the card's own padding, so the glyph sits in
-                                // the CORNER rather than level with the app mark —
-                                // which read as a misplaced control (owner,
-                                // 2026-09-23). Negative offsets need Clip.none above.
-                                Positioned(
-                                  top: compact ? -12 : -16,
-                                  right: compact ? -12 : -16,
-                                  child: IconButton(
-                                    key: const Key('login-close-button'),
-                                    tooltip: 'Close',
-                                    iconSize: 18,
-                                    visualDensity: VisualDensity.compact,
-                                    color: grid.AppPalette.textSecondary,
-                                    icon: const Icon(AppIcons.close),
-                                    onPressed: onClose,
-                                  ),
-                                ),
-                              Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const _AppMark(),
-                                  SizedBox(height: gap),
-                                  Text(
-                                    'Your agents, wherever they run',
-                                    textAlign: TextAlign.center,
-                                    style: grid.AppType.title(),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    'At home, at the office, in the cloud — every machine you '
-                                    'sign in to becomes part of one desk, here.',
-                                    textAlign: TextAlign.center,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall,
-                                  ),
-                                  SizedBox(height: gap),
-                                  if (showFleet) ...[
-                                    const LoginFleetMap(),
-                                    SizedBox(height: gap),
-                                  ],
-                                  _Action(
-                                    notifier: notifier,
-                                    waiting: waiting,
-                                    compact: compact,
-                                  ),
-                                  if (notifier.lastError != null &&
-                                      !notifier.sessionExpired) ...[
-                                    const SizedBox(height: 16),
-                                    _ErrorTile(
-                                      message: notifier.lastError!,
-                                      onRetry: notifier.retryLogin,
-                                    ),
-                                  ],
-                                  SizedBox(height: gap),
-                                  const _Seal(),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+        body: _webPage(
+          context,
+          waiting: notifier.signingIn || notifier.signingOut,
+        ),
       ),
     );
   }
@@ -199,10 +96,10 @@ class LoginScreen extends StatelessWidget {
                   Image.asset('assets/app_icon.png', width: 28, height: 28),
                   if (MediaQuery.sizeOf(context).width >= 480) ...[
                     const SizedBox(width: 12),
-                    Text('Harness', style: grid.AppType.heading()),
+                    Text(desktopAppName, style: grid.AppType.heading()),
                   ],
                   const Spacer(),
-                  const WebDownloadButton(),
+                  if (!browserHasAppStore()) const WebDownloadButton(),
                 ],
               ),
             ),
@@ -248,8 +145,7 @@ class LoginScreen extends StatelessWidget {
                                   maxWidth: 650,
                                 ),
                                 child: Text(
-                                  'At home, at the office, in the cloud — every machine you '
-                                  'sign in to becomes part of one desk, here.',
+                                  reason ?? _pitch,
                                   textAlign: TextAlign.center,
                                   style: grid.AppType.body().copyWith(
                                     fontSize: 16,
@@ -262,23 +158,17 @@ class LoginScreen extends StatelessWidget {
                                 constraints: BoxConstraints(
                                   maxWidth: compact ? 560 : 960,
                                 ),
-                                child: const LoginFleetMap(seamless: true),
+                                child: LoginFleetMap(
+                                  seamless: true,
+                                  pinDetails:
+                                      MediaQuery.sizeOf(context).width >= 480,
+                                ),
                               ),
                               SizedBox(height: gap),
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 520,
-                                ),
-                                child: _Action(
-                                  notifier: notifier,
-                                  waiting: waiting,
-                                  compact: compact,
-                                  prominent: true,
-                                ),
-                              ),
+                              // Above the ways in, so a failed sign-in's reason
+                              // and Try again land on screen (audit S15).
                               if (notifier.lastError != null &&
                                   !notifier.sessionExpired) ...[
-                                const SizedBox(height: 16),
                                 ConstrainedBox(
                                   constraints: const BoxConstraints(
                                     maxWidth: 520,
@@ -288,7 +178,20 @@ class LoginScreen extends StatelessWidget {
                                     onRetry: notifier.retryLogin,
                                   ),
                                 ),
+                                const SizedBox(height: 16),
                               ],
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 520,
+                                ),
+                                child: _Action(
+                                  notifier: notifier,
+                                  waiting: waiting,
+                                  compact: compact,
+                                  prominent: true,
+                                  offerPhone: offerPhone,
+                                ),
+                              ),
                               SizedBox(height: gap),
                               const _Seal(divider: false),
                             ],
@@ -319,6 +222,7 @@ class _Action extends StatefulWidget {
     required this.waiting,
     required this.compact,
     this.prominent = false,
+    this.offerPhone = true,
   });
 
   final AppNotifier notifier;
@@ -329,6 +233,9 @@ class _Action extends StatefulWidget {
   /// screen at the minimum window.
   final bool compact;
   final bool prominent;
+
+  /// See [LoginScreen.offerPhone].
+  final bool offerPhone;
 
   @override
   State<_Action> createState() => _ActionState();
@@ -409,7 +316,8 @@ class _ActionState extends State<_Action> {
               otherWays: [
                 // The other way in: a QR a phone already signed in scans and approves. Not on a
                 // web page at phone width — that page IS the phone.
-                if (notifier.canSignInWithPhone &&
+                if (widget.offerPhone &&
+                    notifier.canSignInWithPhone &&
                     !(kIsWeb && MediaQuery.sizeOf(context).width < 720)) ...[
                   if (!widget.compact) const OrDivider(),
                   OutlinedButton.icon(
@@ -426,6 +334,22 @@ class _ActionState extends State<_Action> {
                     label: const Text('Scan with your phone'),
                   ),
                 ],
+                // The quiet way in: the sign-in page's own chooser, which takes
+                // an email and the code sent to it. Small on purpose — waiting
+                // for a code is slower, and most people use Google or Apple
+                // (owner, 2026-10-11). Not in a browser, whose page is as it
+                // was; and not in a short window, where a row more would push
+                // the line that explains an expired session off the screen.
+                // Words, not a box, and not stretched to the buttons' width:
+                // a text button here drew as one more of them.
+                if (!kIsWeb && !widget.compact)
+                  Center(
+                    child: QuietLink(
+                      key: const Key('login-continue-email'),
+                      label: 'Continue with email',
+                      onPressed: () => unawaited(notifier.login()),
+                    ),
+                  ),
               ],
             ),
           const SizedBox(height: 12),
@@ -445,84 +369,21 @@ class _ActionState extends State<_Action> {
       );
     }
 
-    // A phone approved this sign-in: whose account is it? Someone else's phone may have scanned
-    // the code, and nothing is signed in until the person here says yes.
-    if (notifier.pendingConfirmEmail case final email?) {
-      final previous = notifier.previousAccountEmail;
-      final changed =
-          previous != null && previous.toLowerCase() != email.toLowerCase();
-      return Column(
-        children: [
-          Text(
-            'Sign in as $email?',
-            key: const Key('login-phone-confirm'),
-            textAlign: TextAlign.center,
-            style: grid.AppType.heading(),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            changed
-                ? 'This computer was signed in as $previous. Continue only if $email is yours.'
-                : 'Your phone approved this sign-in. Continue only if this is your account.',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: changed ? grid.AppPalette.warn : null),
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            alignment: WrapAlignment.center,
-            children: [
-              FilledButton(
-                key: const Key('login-phone-continue'),
-                autofocus: true,
-                onPressed: () => notifier.confirmPhoneSignIn(true),
-                child: const Text('Continue'),
-              ),
-              TextButton(
-                key: const Key('login-phone-refuse'),
-                onPressed: () => notifier.confirmPhoneSignIn(false),
-                child: const Text('Cancel'),
-              ),
-            ],
-          ),
-        ],
-      );
-    }
-
-    // Waiting for a phone to scan the QR.
-    if (notifier.pendingQrLink case final link?) {
-      return _RevealOnShow(
-        child: Column(
-          children: [
-            QrCodeView(
-              key: const Key('login-phone-qr'),
-              data: link,
-              side: 200,
-              semanticLabel: 'QR code to sign in with your phone',
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'On your phone: Harness ▸ Settings ▸ Sign in a computer',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                // Back to the two buttons: that is where the browser's way in is chosen.
-                TextButton(
-                  onPressed: notifier.cancelLogin,
-                  style: TextButton.styleFrom(
-                    foregroundColor: grid.AppPalette.textSecondary,
-                  ),
-                  child: const Text('Cancel'),
-                ),
-              ],
-            ),
-          ],
+    // A phone scanning the QR, then whose account approved it: someone else's phone may have
+    // scanned the code, and nothing is signed in until the person here says yes.
+    if (notifier.approvalSignIn case final method?) {
+      return RevealOnShow(
+        child: ApprovalSignInPanel(
+          method: method,
+          qrLink: notifier.pendingQrLink,
+          code: notifier.pendingSignInCode,
+          refreshAt: notifier.approvalRefreshAt,
+          confirmEmail: notifier.pendingConfirmEmail,
+          previousEmail: notifier.previousAccountEmail,
+          answered: notifier.approvalAnswered,
+          onConfirm: notifier.confirmPhoneSignIn,
+          // Back to the ways in: that is where the browser's way in is chosen.
+          onCancel: notifier.cancelLogin,
         ),
       );
     }
@@ -705,6 +566,13 @@ class _ErrorTile extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: OutlinedButton(
               onPressed: onRetry,
+              // A finger's size on a phone, as the buttons below it are; the
+              // web's phone layout starts under 720 px.
+              style: MediaQuery.sizeOf(context).width < 720
+                  ? OutlinedButton.styleFrom(
+                      minimumSize: const Size.square(kFingerTarget),
+                    )
+                  : null,
               child: const Text('Try again'),
             ),
           ),
@@ -741,7 +609,7 @@ class _Seal extends StatelessWidget {
             Text(
               'End-to-end encrypted',
               style: Theme.of(context).textTheme.labelSmall
-                  ?.copyWith(color: grid.AppPalette.textFaint),
+                  ?.copyWith(color: grid.AppPalette.textSecondary),
             ),
           ],
         ),
@@ -750,65 +618,14 @@ class _Seal extends StatelessWidget {
   }
 }
 
-/// The app icon, on a recess that gives it somewhere to stand.
-///
-/// The asset is the Dock icon: an amber mark on its own charcoal tile. At 40px
-/// on this card that tile composites into the card behind it — they are within
-/// a few points of the same grey — so the tile disappears and what is left is a
-/// bare amber shape floating in the middle of an indigo-and-teal screen. It
-/// read as a warning badge rather than as a logo, and it took the eye before
-/// the headline did.
-///
-/// The fix is not to recolour the brand. It is to give the mark the ground it
-/// was drawn to sit on: [grid.AppCard.inset] is a step *darker* than the card
-/// in dark and a step warmer-grey in light, so the tile has an edge again in
-/// both themes. The amber then reads as deliberate — the one warm thing on the
-/// screen, contained — instead of as a sticker someone left on.
-class _AppMark extends StatelessWidget {
-  const _AppMark();
-
-  @override
-  Widget build(BuildContext context) {
-    grid.AppTheme.watch(context);
-    return Container(
-      width: 56,
-      height: 56,
-      decoration: BoxDecoration(
-        color: grid.AppCard.inset,
-        // Radius 12 inside the card's 14 — a child is never rounder than its
-        // parent, and the asset's own corners are rounder still inside this.
-        borderRadius: BorderRadius.circular(12),
-      ),
-      alignment: Alignment.center,
-      // No ClipRRect: the asset carries its own rounded corners, and clipping
-      // would cut the edge twice. Same reason About renders it bare.
-      child: Image.asset(
-        'assets/app_icon.png',
-        width: 36,
-        height: 36,
-        filterQuality: FilterQuality.medium,
-      ),
-    );
-  }
-}
-
-/// The sign-in screen, raised OVER the desk rather than instead of it.
-///
-/// A desktop window opens on this computer without an account, and what an
-/// account adds — the other machines, the shared desk, voice on the dial — is
-/// asked for at the moment the person reaches for it. This is [LoginScreen]
-/// ITSELF on a route above the desk, not a smaller copy: a second layout was a
-/// second sign-in to keep in step, and it read as the screen having been
-/// redesigned. [reason] is accepted for the call sites that have one to give.
-///
-/// Closes itself the moment the account arrives — [AppNotifier.signedIn] flips
-/// — or when the person cancels, whichever comes first. Returns whether the
-/// sign-in completed, so a caller that opened it on the way to something (Link
-/// Machine, say) knows whether to carry on.
+/// Opens required sign-in over a caller that needs an account. Native uses the
+/// onboarding page and stays until an account arrives. The saved workspace and
+/// running harnesses remain intact underneath.
 Future<bool> showSignInSheet(
   BuildContext context,
   AppNotifier notifier, {
   String? reason,
+  bool offerPhone = true,
 }) async {
   if (notifier.signedIn) return true;
   final completed = await Navigator.of(context).push<bool>(
@@ -817,18 +634,26 @@ Future<bool> showSignInSheet(
       barrierDismissible: false,
       transitionDuration: Duration.zero,
       reverseTransitionDuration: Duration.zero,
-      pageBuilder: (_, _, _) =>
-          _SignInSheet(notifier: notifier, reason: reason),
+      pageBuilder: (_, _, _) => _SignInSheet(
+        notifier: notifier,
+        reason: reason,
+        offerPhone: offerPhone,
+      ),
     ),
   );
   return completed ?? notifier.signedIn;
 }
 
 class _SignInSheet extends StatefulWidget {
-  const _SignInSheet({required this.notifier, this.reason});
+  const _SignInSheet({
+    required this.notifier,
+    this.reason,
+    this.offerPhone = true,
+  });
 
   final AppNotifier notifier;
   final String? reason;
+  final bool offerPhone;
 
   @override
   State<_SignInSheet> createState() => _SignInSheetState();
@@ -871,6 +696,9 @@ class _SignInSheetState extends State<_SignInSheet> {
 
   @override
   Widget build(BuildContext context) {
+    if (!kIsWeb) {
+      return PopScope(canPop: false, child: SignInStepScreen(app: notifier));
+    }
     // ⚠️ THE SCREEN ITSELF, not a smaller copy of it. A sheet with its own
     // layout was a second sign-in to keep in step with this one — two cards,
     // two button states, two sets of words — and it read as the login screen
@@ -889,7 +717,12 @@ class _SignInSheetState extends State<_SignInSheet> {
       },
       child: ListenableBuilder(
         listenable: notifier,
-        builder: (_, _) => LoginScreen(notifier: notifier, onClose: _dismiss),
+        builder: (_, _) => LoginScreen(
+          notifier: notifier,
+          onClose: _dismiss,
+          reason: widget.reason,
+          offerPhone: widget.offerPhone,
+        ),
       ),
     );
   }
@@ -898,29 +731,4 @@ class _SignInSheetState extends State<_SignInSheet> {
     if (notifier.canCancelLogin) notifier.cancelLogin();
     Navigator.of(context).pop(false);
   }
-}
-
-/// Scrolls its child into view when it first appears: the QR and its Cancel are taller than the
-/// button they replace, and on a short window they would otherwise land below the fold.
-class _RevealOnShow extends StatefulWidget {
-  const _RevealOnShow({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_RevealOnShow> createState() => _RevealOnShowState();
-}
-
-class _RevealOnShowState extends State<_RevealOnShow> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      unawaited(Scrollable.ensureVisible(context, alignment: 1));
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
 }

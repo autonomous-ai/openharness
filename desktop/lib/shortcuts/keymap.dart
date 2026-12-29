@@ -151,6 +151,7 @@ class KeyBinding {
     required this.command,
     this.context = KeymapContext.workspace,
     this.custom = false,
+    this.outsideTerminal = false,
   }) : keys = List.unmodifiable(keys) {
     if (this.keys.isEmpty || this.keys.length > 4) {
       throw const FormatException('Use one to four keys in a sequence');
@@ -163,6 +164,9 @@ class KeyBinding {
   final String? command;
   final KeymapContext context;
   final bool custom;
+
+  /// A default alias that dispatch skips while the terminal view has focus.
+  final bool outsideTerminal;
   String get sequence => keys.join(' ');
 }
 
@@ -212,7 +216,29 @@ class KeymapConfig {
       }
       final command = row['command'];
       // Retired actions must not invalidate the user's other custom shortcuts.
-      if (const {'picker.preview', 'navigation.quick_open'}.contains(command) &&
+      // `team.open` was Swarm's Tab conversation, now Show Agent Messages.
+      // `swarm.quick_switcher` was Switch conversation (Cmd-K in a Swarm); a
+      // keybindings file that still binds it is skipped, not refused.
+      // `swarm.chat_with_pm` opened Chat with PM, which v4 has not.
+      // `super_tab.new` and the Swarm chat's `swarm.next_unread`,
+      // `swarm.previous_unread` and `swarm.find_in_chat` went with the Swarm
+      // (2026-11-14), and so does a binding `when` its `swarmChat`.
+      // Make leader and Remove leader went with the tab leader (#5165).
+      // Open Hachi went with Hachi (#5466).
+      if (const {
+            'picker.preview',
+            'navigation.quick_open',
+            'team.open',
+            'swarm.quick_switcher',
+            'swarm.chat_with_pm',
+            'super_tab.new',
+            'swarm.next_unread',
+            'swarm.previous_unread',
+            'swarm.find_in_chat',
+            'agent_messages.make_leader',
+            'agent_messages.remove_leader',
+            'hachi.open',
+          }.contains(command) &&
           !commands.contains(command)) {
         continue;
       }
@@ -221,6 +247,7 @@ class KeymapConfig {
         throw FormatException('Unknown command in bindings[$i]: $command');
       }
       final scope = row['when'] ?? 'workspace';
+      if (scope == 'swarmChat') continue;
       final contexts = KeymapContext.values.where(
         (context) => context.name == scope,
       );
@@ -249,15 +276,21 @@ class KeymapConfig {
 }
 
 class KeymapMatch {
-  const KeymapMatch({this.command, this.prefix = false});
+  const KeymapMatch({
+    this.command,
+    this.prefix = false,
+    this.outsideTerminal = false,
+  });
   final String? command;
   final bool prefix;
+  final bool outsideTerminal;
   bool get matched => command != null || prefix;
 }
 
 class _KeyNode {
   final children = <KeyStroke, _KeyNode>{};
   String? command;
+  bool outsideTerminal = false;
 }
 
 /// Immutable lookup tables for each input context. Workspace commands are
@@ -266,10 +299,43 @@ class ResolvedKeymap {
   ResolvedKeymap(Iterable<KeyBinding> defaults, KeymapConfig config) {
     for (final context in KeymapContext.values) {
       final effective = <String, KeyBinding>{};
-      void apply(Iterable<KeyBinding> entries, KeymapContext scope) {
+      void apply(
+        Iterable<KeyBinding> entries,
+        KeymapContext scope, {
+        bool custom = false,
+      }) {
         for (final entry in entries.where(
           (binding) => binding.context == scope,
         )) {
+          if (custom) {
+            // New conditional defaults must not invalidate an existing user's
+            // sequence. Ordinary defaults retain their ambiguity checks.
+            effective.removeWhere(
+              (key, value) =>
+                  value.outsideTerminal &&
+                  entry.command != null &&
+                  entry.sequence.startsWith('$key '),
+            );
+            if (entry.command == null) {
+              // The old recorder only knew the ordinary defaults. Its null
+              // rows also retire aliases introduced for those commands later.
+              final removedCommands = defaults
+                  .where(
+                    (binding) =>
+                        !binding.outsideTerminal &&
+                        effective[binding.sequence] == binding &&
+                        (binding.sequence == entry.sequence ||
+                            binding.sequence.startsWith('${entry.sequence} ')),
+                  )
+                  .map((binding) => binding.command)
+                  .toSet();
+              effective.removeWhere(
+                (_, value) =>
+                    value.outsideTerminal &&
+                    removedCommands.contains(value.command),
+              );
+            }
+          }
           if (entry.command == null) {
             effective.removeWhere(
               (key, _) =>
@@ -289,12 +355,12 @@ class ResolvedKeymap {
       }
       apply(defaults, context);
       if (context != KeymapContext.workspace) {
-        apply(config.bindings, KeymapContext.workspace);
+        apply(config.bindings, KeymapContext.workspace, custom: true);
       }
       if (context == KeymapContext.project) {
-        apply(config.bindings, KeymapContext.picker);
+        apply(config.bindings, KeymapContext.picker, custom: true);
       }
-      apply(config.bindings, context);
+      apply(config.bindings, context, custom: true);
       _bindings[context] = List.unmodifiable(effective.values);
       final root = _KeyNode();
       for (final entry in effective.values) {
@@ -305,6 +371,7 @@ class ResolvedKeymap {
         }
         if (node.children.isNotEmpty) _ambiguous(entry, context);
         node.command = entry.command;
+        node.outsideTerminal = entry.outsideTerminal;
       }
       _roots[context] = root;
     }
@@ -338,7 +405,11 @@ class ResolvedKeymap {
       if (next == null) return const KeymapMatch();
       node = next;
     }
-    return KeymapMatch(command: node.command, prefix: node.children.isNotEmpty);
+    return KeymapMatch(
+      command: node.command,
+      prefix: node.children.isNotEmpty,
+      outsideTerminal: node.outsideTerminal,
+    );
   }
 }
 

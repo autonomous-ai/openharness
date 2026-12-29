@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "sourceRun": "https://github.com/autonomous-ai/openharness/actions/runs/41630351128",
+  "sourceCommit": "7cc0bd0e5d8f08081de4d337e651a9b99d9cf269",
+  "description": "Scheduling hints for backend-integration's shards (vitest.integration.ci.config.ts): per-file durations from a passing CI run. Discovery always determines the complete test set.",
+  "defaultDurationMs": 30000,
+  "durationMs": {
+    "integration/atlasSnapshot.test.ts": 500,
+    "integration/communityReports.test.ts": 200,
+    "integration/harnessSharesIndexPlan.test.ts": 100,
+    "integration/productUsageConflicts.test.ts": 500,
+    "integration/productUsageReceipts.test.ts": 2800,
+    "integration/queryStats.test.ts": 500,
+    "integration/schemaRelease.test.ts": 15000,
+    "integration/shareRaces.test.ts": 500,
+    "integration/workerIndexPlans.test.ts": 400
+  }
+}

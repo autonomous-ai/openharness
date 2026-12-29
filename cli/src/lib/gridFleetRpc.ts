@@ -1,10 +1,14 @@
 /** Grid's complete argv API, carried over the existing paired-machine connection. No shell. */
-import { spawn } from 'node:child_process'
-import { gridBinaryPath, gridChildEnv } from './gridExec.js'
+import { gridCallStarted } from './gridCalls.js'
+import { gridBinaryPath, gridChildEnv, gridCommand } from './gridExec.js'
+import { GRID_FLEET_MAX_TIMEOUT_MS } from './gridFleetProtocol.js'
+import { spawnTied } from './tied.js'
 
-export const GRID_FLEET_PROTOCOL = 1
-export const GRID_FLEET_MAX_TIMEOUT_MS = 30 * 60_000
+// The handshake's own module, which the socket answers it from (gridFleetProtocol.ts).
+export { GRID_FLEET_MAX_TIMEOUT_MS, GRID_FLEET_PROTOCOL } from './gridFleetProtocol.js'
+
 const MAX_OUTPUT = 512 * 1024
+export const GRID_INTERRUPTED = 'Grid command interrupted. Verify the target state before retrying.'
 export interface GridFleetRequest { args: string[]; timeoutMs: number; thinking?: boolean }
 export interface GridFleetResult { ok: boolean; code: number; stdout: string; stderr: string; error: string | null }
 
@@ -55,19 +59,33 @@ export class GridFleetRpc {
     const controller = new AbortController()
     this.jobs.set(key, controller)
     try {
+      // Not while grid's installer replaces the install, and counted so an install waits for this (gridCalls.ts).
+      const ended = await gridCallStarted()
+      // A cancel while an install held this call back fired before the listener below exists: honour it here.
+      if (controller.signal.aborted) { ended(); return fail(124, GRID_INTERRUPTED) }
       return await new Promise<GridFleetResult>(resolve => {
         const output = { stdout: new GridOutputCapture(), stderr: new GridOutputCapture() }
         let stopped: string | null = null, done = false
         let timeout: ReturnType<typeof setTimeout>, kill: ReturnType<typeof setTimeout> | undefined
-        const child = spawn(gridBinaryPath(this.processEnv), request.args, {
-          env: { ...gridChildEnv(this.processEnv), ...(request.thinking === undefined ? {} : {
-            LLAMA_ARG_CHAT_TEMPLATE_KWARGS: JSON.stringify({ enable_thinking: request.thinking }),
-          }) }, stdio: ['ignore', 'pipe', 'pipe'],
-        })
         const finish = (code: number, error: string | null) => {
           if (done) return
-          done = true; clearTimeout(timeout); clearTimeout(kill)
+          done = true; clearTimeout(timeout); clearTimeout(kill); ended()
           resolve({ ok: code === 0 && !error, code, stdout: output.stdout.text, stderr: output.stderr.text, error })
+        }
+        const command = gridCommand(gridBinaryPath(this.processEnv), request.args)
+        let child: ReturnType<typeof spawnTied>
+        try {
+          // Tied: each crash of the service left its grid command (a `join --serve` among them) running.
+          child = spawnTied(command.file, command.args, {
+            env: { ...gridChildEnv(this.processEnv), ...(request.thinking === undefined ? {} : {
+              LLAMA_ARG_CHAT_TEMPLATE_KWARGS: JSON.stringify({ enable_thinking: request.thinking }),
+            }) }, stdio: ['ignore', 'pipe', 'pipe'],
+          })
+        } catch (error) {
+          // A synchronous start failure (Windows' application control answers UNKNOWN) is reported as
+          // a result, and releases the counter an install waits on. It used to reject instead.
+          finish(127, `Grid could not start on this machine: ${error instanceof Error ? error.message : String(error)}. Check its Grid installation.`)
+          return
         }
         const stop = (reason: string) => {
           if (stopped || done) return
@@ -82,12 +100,13 @@ export class GridFleetRpc {
             stop(`Grid output exceeded ${maxOutput / 1024} KiB; use a narrower query.`); return
           }
         }
-        child.stdout.setEncoding('utf8').on('data', (data: string) => capture('stdout', data))
-        child.stderr.setEncoding('utf8').on('data', (data: string) => capture('stderr', data))
+        // stdio is a pipe pair by construction above, so neither is null.
+        child.stdout!.setEncoding('utf8').on('data', (data: string) => capture('stdout', data))
+        child.stderr!.setEncoding('utf8').on('data', (data: string) => capture('stderr', data))
         child.once('error', () => finish(127, 'Grid could not start on this machine. Check its Grid installation.'))
         child.once('close', code => finish(stopped ? 124 : code ?? 1, stopped || (code === 0 ? null : 'Grid command failed.')))
         timeout = setTimeout(() => stop('Grid command timed out. Verify the target state before retrying a deployment.'), request.timeoutMs)
-        controller.signal.addEventListener('abort', () => stop('Grid command interrupted. Verify the target state before retrying.'), { once: true })
+        controller.signal.addEventListener('abort', () => stop(GRID_INTERRUPTED), { once: true })
       })
     } finally { this.jobs.delete(key) }
   }

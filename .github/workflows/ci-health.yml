@@ -1,0 +1,43 @@
+name: CI health
+
+# The weekly CI report (#6107): this week's CI and CLI end to end against the week before. It opens one issue, or adds to
+# the one open, only when CI got worse; it changes no CI.
+on:
+  schedule:
+    # Mondays 05:23 UTC: off the hour, after Codex hook trust (03:41) and before the nightly (06:17).
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: ci-health
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    # About 180 reads one by one, at most READ_BOUND (300).
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The workflows' own files give each job's time limit.
+          sparse-checkout: |
+            scripts/ci-health.py
+            .github/workflows/ci.yml
+            .github/workflows/cli-e2e.yml
+          sparse-checkout-cone-mode: false
+      - name: Compare this week with the week before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci-health.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-health
+          path: ${{ runner.temp }}/ci-health.json
+          if-no-files-found: error
+          retention-days: 30

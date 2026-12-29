@@ -24,8 +24,8 @@ class ReviewSubscriptions extends ModelsMenuController {
     {
       'title': 'OpenAI',
       'account': 'aabbcc',
-      'status': '76% remaining',
-      'remainingPercent': 76.0,
+      'status': '24% used',
+      'usedPercent': 24.0,
       'iconAsset': 'assets/engine-icons/codex.png',
     },
     {'title': 'Anthropic', 'status': 'Usage unavailable'},
@@ -162,7 +162,10 @@ class ReviewApp extends ModelManagerTestApp {
   }
 
   @override
-  Future<GridModels> gridModels(String machineId) async => GridModels(
+  Future<GridModels> gridModels(
+    String machineId, {
+    bool userAction = false,
+  }) async => GridModels(
     gridName: 'home',
     models: [
       for (final raw in localInventory['models'] as List)

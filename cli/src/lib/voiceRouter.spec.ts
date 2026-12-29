@@ -342,6 +342,46 @@ describe('routeVoiceTask', () => {
     expect(d.confidence).toBeLessThanOrEqual(0.4)
   })
 
+  it('logs the task by its length and the candidates and pick by id, never the words or the names', async () => {
+    const transcript = 'SECRET-TRANSCRIPT fix the login bug'
+    const agents: RouterAgent[] = [
+      { id: 'abcdef0123456789', name: 'SECRET-NAME-A login work', engine: 'claude' },
+      { id: '9876543210fedcba', name: 'SECRET-NAME-B firmware', engine: 'codex' },
+    ]
+    rankAgents.mockResolvedValue([{ agentId: 'abcdef0123456789', score: 0.92, reason: 'SECRET-REASON the user wants login fixed' }] as never)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      await routeVoiceTask(transcript, agents)
+      const lines = log.mock.calls.map((call) => call.join(' '))
+      expect(lines).toContain(`[voice-route] task ${transcript.length} chars · candidates=2 [abcdef01/claude, 98765432/codex]`)
+      expect(lines).toContain('[voice-route] → picked id=abcdef0123456789 · confidence=0.92 · via=backend')
+      expect(lines.join('\n')).not.toContain('SECRET')
+    } finally { log.mockRestore() }
+  })
+
+  it('logs a failed one-shot by its engine, exit and stderr size, never the stderr or result it echoed', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      // The engine's stderr (or Cursor's error result) can echo the router prompt: the spoken task, agent names.
+      routerImpl = async () => { throw Object.assign(new Error('claude one-shot exited 3: SECRET fix the login'), { failure: 'exited 3', stderrBytes: 40 }) }
+      await routeVoiceTask('fix the auth login please', AGENTS)
+      routerImpl = async () => { throw Object.assign(new Error('spawn SECRET ENOENT'), { code: 'ENOENT' }) }
+      await routeVoiceTask('fix the auth login please', AGENTS)
+      // Claude Code's and Codex's stderr is read by no one (lib/oneshot.ts): no size of it.
+      routerImpl = async () => { throw Object.assign(new Error('claude one-shot exited 3: SECRET fix the login'), { failure: 'exited 3' }) }
+      await routeVoiceTask('fix the auth login please', AGENTS)
+      // One that no one waits for any more still runs, so none was started.
+      routerImpl = async () => { throw Object.assign(new Error('SECRET a claude one-shot is still running'), { code: 'ONE_SHOT_RUNNING' }) }
+      expect(await routeVoiceTask('fix the auth login please', AGENTS)).toMatchObject({ agentId: '2', via: 'heuristic (claude failed)' })
+      const lines = log.mock.calls.map((call) => call.join(' '))
+      expect(lines).toContain('[voice-route] claude one-shot failed (Error · exited 3 · stderr=40B) → name matching')
+      expect(lines).toContain('[voice-route] claude one-shot failed (ENOENT) → name matching')
+      expect(lines).toContain('[voice-route] claude one-shot failed (Error · exited 3) → name matching')
+      expect(lines).toContain('[voice-route] claude one-shot failed (ONE_SHOT_RUNNING) → name matching')
+      expect(lines.join('\n')).not.toContain('SECRET')
+    } finally { log.mockRestore() }
+  })
+
   it('RE-THROWS an AbortError (caller cancelled) rather than papering over it', async () => {
     routerImpl = async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }) }
     await expect(routeVoiceTask('anything', AGENTS)).rejects.toThrow('aborted')

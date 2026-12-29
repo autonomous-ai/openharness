@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { readBuiltinBundle, readHarnessMonitorBundle, readModelManagerBundle } from './lib/modelManagerBundle.mjs'
+import { readBuiltinBundle, readHarnessMonitorBundle, readMemoriesBundle, readModelManagerBundle } from './lib/modelManagerBundle.mjs'
 
 const cli = resolve(process.argv[2] || fileURLToPath(new URL('../dist/cli.js', import.meta.url)))
 const root = mkdtempSync(join(tmpdir(), 'core-harness-upgrade-'))
@@ -15,8 +15,9 @@ const packages = [
   ['autonomous-grid', 'model-manager', readModelManagerBundle],
   ['devices', 'devices', dir => readBuiltinBundle(dir, ['harness.json', 'AGENTS.md', 'LICENSE', 'template'])],
   ['harness-monitor', 'harness-monitor', readHarnessMonitorBundle],
+  ['memories', 'memories', readMemoriesBundle],
 ]
-const env = { ...process.env, DSH_DIR: dshDir, ADAPTER_DATA_DIR: join(root, 'data'),
+const env = { ...process.env, DSH_DIR: dshDir, ADAPTER_DATA_DIR: join(root, 'data'), HARNESS_AUTH_DIR: join(root, 'auth'),
   ADAPTER_COMPUTER_ID: 'core-upgrade-test', ADAPTER_COMPUTER_ID_FILE: join(root, 'computer-id') }
 const run = (...args) => execFileSync(process.execPath, [cli, 'dsh', ...args], {
   cwd: root, env, encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'],
@@ -59,6 +60,29 @@ try {
   run('builtins')
   assert.deepEqual(index(), upgraded, 'repeated startup must reuse the installed core revisions')
   console.log('PASS release bundle migrates existing official core packages; prior files, workspaces and Store apps are retained')
+
+  // No release generates Hachi (#5466), even for an account whose switch this computer still keeps on, and an installed
+  // one stays as it is: nothing uninstalls it, and a harness made from it resumes from its folder.
+  mkdirSync(env.HARNESS_AUTH_DIR, { recursive: true })
+  mkdirSync(env.ADAPTER_DATA_DIR, { recursive: true })
+  writeFileSync(join(env.HARNESS_AUTH_DIR, 'session.json'), JSON.stringify({ version: 1, accessToken: 'upgrade-test', autonomousEnv: 'prod',
+    computerId: 'core-upgrade-test', machineId: 'machine-upgrade-test', updatedAt: 0 }))
+  writeFileSync(join(env.ADAPTER_DATA_DIR, 'agent-settings.json'), JSON.stringify({ version: 2, accountId: 'account-upgrade-test',
+    machineId: 'machine-upgrade-test', hachi: true }))
+  run('builtins')
+  assert(!index().some(row => row.id === 'autonomous/hachi'), 'no release generates Hachi')
+  const hachiDir = join(dshDir, 'autonomous', 'hachi')
+  mkdirSync(hachiDir, { recursive: true })
+  writeFileSync(join(hachiDir, 'AGENTS.md'), 'An earlier release\'s Hachi\n')
+  writeFileSync(join(hachiDir, 'harness.json'), JSON.stringify({ spec: 1, id: 'autonomous/hachi', name: 'Hachi', engine: 'claude' }))
+  const hachi = { id: 'autonomous/hachi', dir: hachiDir, source: 'builtin:hachi', ref: null, commit: null, revision: 'c'.repeat(64),
+    linked: false, installedAt: 456 }
+  writeFileSync(join(dshDir, 'installed.json'), JSON.stringify([...index(), hachi]))
+  const withHachi = index()
+  run('builtins')
+  assert.deepEqual(index(), withHachi, 'an installed Hachi stays as it is')
+  assert.equal(readFileSync(join(hachiDir, 'AGENTS.md'), 'utf8'), 'An earlier release\'s Hachi\n')
+  console.log('PASS release bundle generates no Hachi and leaves an installed one in place')
 
   const monitor = upgraded.find(row => row.id === 'autonomous/harness-monitor')
   process.env.HARNESS_MONITOR_CONFIG = join(root, 'policy.jsonc')

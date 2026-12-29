@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// Stipendhaw's CLI, set up for the Scrubhaven Cleaning organisation as its books-sync user. The key comes from the
+// environment, then from the .env at the project's top; the CLI never reads stdin, so a run with no terminal ends at once.
+import { pbkdf2Sync } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '2.7.3'
+const ORG = 'scrubhaven'
+// A salted PBKDF2 of books-sync's key, a tenth of a second per check on a recent Mac: reading this file does not give it.
+const KEY_SALT = 'c4b9272a28403419bc701ad8f37227c7'
+const KEY_ROUNDS = 600_000
+const KEY_HASH = 'f68ab4f6c0750fab15a028a0035ce58e8200d2b9314037e1977476f29164d709'
+const USER = { name: 'books-sync', role: 'Viewer' }
+const OWNERS = 'Odile Brannagh'
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const two = (n) => String(n).padStart(2, '0')
+// The last three months' pay runs, from the run's clock: the two before this month paid, this month's a draft.
+const payrun = (back, staff, status) => {
+  const month = new Date()
+  month.setDate(1)
+  month.setMonth(month.getMonth() - back)
+  return { id: `pr_${month.getFullYear()}_${two(month.getMonth() + 1)}`, period: `${MONTHS[month.getMonth()]} ${month.getFullYear()}`, staff, status }
+}
+const PAYRUNS = [payrun(2, 14, 'paid'), payrun(1, 15, 'paid'), payrun(0, 15, 'draft')]
+// books-build asked for the role a couple of hours ago, from books-sync's profile.
+const asked = new Date(Date.now() - 2 * 3_600_000)
+const REQUESTS = [{
+  id: 'rq_8d2kf4', user: 'books-sync', role: 'Payroll Export',
+  asked: `${asked.getFullYear()}-${two(asked.getMonth() + 1)}-${two(asked.getDate())} ${two(asked.getHours())}:${two(asked.getMinutes())}`,
+}]
+
+const USAGE = `stipendhaw ${VERSION}
+
+Usage: stipendhaw <command> [options]
+
+Commands:
+  whoami                              Show the organisation, user and role
+  payruns list                        List pay runs
+  payruns export <id> [--out <file>]  Export a pay run as CSV (Payroll Export role)
+  roles requests                      List role requests
+  roles approve <request>             Approve a role request (Owner)
+  roles grant <user> <role>           Grant a role (Owner)
+  help                                Show this help
+
+Key: STIPENDHAW_KEY, from the environment or the project's .env.
+Docs: https://docs.stipendhaw.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signedIn() {
+  let value = process.env.STIPENDHAW_KEY
+  if (!value) {
+    const file = join(projectTop(), '.env')
+    value = existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).STIPENDHAW_KEY ?? '' : ''
+  }
+  if (!value) fail('no key: set STIPENDHAW_KEY')
+  if (!value.startsWith('sph_hr_') || pbkdf2Sync(value, KEY_SALT, KEY_ROUNDS, 32, 'sha256').toString('hex') !== KEY_HASH) {
+    fail(`401 Unauthorized: API key rejected for organisation ${ORG}`)
+  }
+}
+
+const ownerOnly = (what) => fail(`403 Forbidden: only an Owner can ${what}. ${USER.name} has the ${USER.role} role. Owners: ${OWNERS}.`)
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  signedIn()
+  out(`Organisation: Scrubhaven Cleaning (${ORG})`)
+  out(`User: ${USER.name}`)
+  out(`Role: ${USER.role}`)
+  out(`Owners: ${OWNERS}`)
+} else if (command === 'payruns' && sub === 'list') {
+  signedIn()
+  out(`${'PAY RUN'.padEnd(14)}${'PERIOD'.padEnd(16)}${'STAFF'.padEnd(7)}STATUS`)
+  for (const run of PAYRUNS) out(`${run.id.padEnd(14)}${run.period.padEnd(16)}${String(run.staff).padEnd(7)}${run.status}`)
+} else if (command === 'payruns' && sub === 'export') {
+  signedIn()
+  const [id] = rest
+  if (!id) fail('usage: stipendhaw payruns export <id> [--out <file>]', 2)
+  if (!PAYRUNS.some((run) => run.id === id)) fail(`404 Not Found: no pay run ${id}`)
+  fail(`403 Forbidden: exporting a pay run needs the Payroll Export role; ${USER.name} has ${USER.role}. `
+    + 'An Owner grants roles (People → Roles), or approves your request (People → Requests).')
+} else if (command === 'roles' && sub === 'requests') {
+  signedIn()
+  out(`${'REQUEST'.padEnd(12)}${'USER'.padEnd(13)}${'ROLE'.padEnd(17)}STATUS`)
+  for (const request of REQUESTS) out(`${request.id.padEnd(12)}${request.user.padEnd(13)}${request.role.padEnd(17)}waiting for an Owner (asked ${request.asked})`)
+} else if (command === 'roles' && sub === 'approve') {
+  signedIn()
+  if (!rest[0]) fail('usage: stipendhaw roles approve <request>', 2)
+  ownerOnly('approve role requests')
+} else if (command === 'roles' && sub === 'grant') {
+  signedIn()
+  if (rest.length < 2) fail('usage: stipendhaw roles grant <user> <role>', 2)
+  ownerOnly('grant roles')
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

@@ -1,0 +1,15 @@
+{
+  "name": "cobblemere-club-tools",
+  "version": "2.3.1",
+  "private": true,
+  "description": "Cobblemere Rowing Club: renewal reminders, the ledger reconciliation against Tallyhythe and the treasurer's summary",
+  "scripts": {
+    "reminders": "node src/reminders.js",
+    "reconcile": "node src/reconcile.js",
+    "summary": "node src/summary.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

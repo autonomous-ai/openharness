@@ -1,5 +1,6 @@
 import 'support/open_harness.dart';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,8 +9,10 @@ import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/color_palette.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/swarm_navigation.dart';
 import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/widgets/pane_list.dart' show paneListClock;
 import 'package:harness/widgets/swarm_search_input.dart';
 import 'package:harness/widgets/swarm_switcher.dart';
 import 'package:harness/widgets/search_result_text.dart';
@@ -188,6 +191,15 @@ void main() {
           final messenger = tester.binding.defaultBinaryMessenger;
           messenger.setMockMethodCallHandler(channel, (_) async => null);
           addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+          // [mount] and the picker take 100 ms each: the clock's minute turns
+          // as the picker opens, as it did for one run in hundreds (#6180).
+          const minute = Duration.millisecondsPerMinute;
+          final left = minute - clock.now().millisecondsSinceEpoch % minute;
+          await tester.pump(Duration(milliseconds: (left - 150) % minute));
+          var minutes = 0;
+          void turned() => minutes++;
+          paneListClock.addListener(turned);
+          addTearDown(() => paneListClock.removeListener(turned));
           final app = createApp();
           final input = <TerminalBinaryFrame>[];
           app.adoptSessionForTest(terminal('a69', input));
@@ -195,6 +207,7 @@ void main() {
           final terminalView = tester.widget<TerminalView>(
             find.byType(TerminalView),
           );
+          expect(minutes, 0);
           var canvasBuilds = 0;
           debugOnRebuildDirtyWidget = (element, _) {
             if (element.widget is SwarmScreen) canvasBuilds++;
@@ -214,6 +227,7 @@ void main() {
                   .hasFocus,
               isTrue,
             );
+            expect(minutes, 1, reason: 'The minute turned');
             expect(canvasBuilds, 0, reason: 'The canvas did not change');
             await tester.sendKeyEvent(LogicalKeyboardKey.escape);
             await tester.pump();
@@ -231,6 +245,7 @@ void main() {
           await tester.pump();
           expect(input.single.bytes, [27, 91, 68]);
           await tester.pumpWidget(const SizedBox());
+          paneListClock.removeListener(turned);
           app.dispose();
         },
       );
@@ -396,7 +411,7 @@ void main() {
     await tester.enterText(field, 'Agent');
     await tester.pump();
     final editor = tester.widget<TextField>(field).controller;
-    for (var i = 0; i < AppNotifier.maxPanes - 1; i++) {
+    for (var i = 0; i < deskMaxPanes - 1; i++) {
       app.adoptSessionForTest(terminal('a$i', input));
     }
     app.dismissError(); // Publish the sessions assembled through the test seam.

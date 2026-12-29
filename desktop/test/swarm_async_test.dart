@@ -7,12 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/app_shell.dart';
+import 'package:harness/core/project_folder.dart';
 import 'package:harness/logging/app_log.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp, MemoryStore;
 
 class _PendingConnection extends WsConn {
@@ -35,6 +37,7 @@ class _PendingConnection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    if (type == 'accounts_list') noAccounts();
     calls.add(type);
     payloads.add(payload);
     return reply.future;
@@ -82,11 +85,48 @@ class _PendingWriteStore extends MemoryStore {
 }
 
 void main() {
+  // A machine too old to make a project ignores `projectSource`, finds no
+  // `cwd` and refuses INVALID_CWD, at once or in its receipt: the fix is on
+  // that machine, not a folder.
+  for (final receipt in [false, true]) {
+    test('INVALID_CWD for a project the machine was to make names the update'
+        '${receipt ? ', in a receipt' : ''}', () async {
+      final connection = _PendingConnection();
+      final app = createApp(connectionForTest: (_) => connection);
+      addTearDown(app.dispose);
+      final creation = app.createAgent(
+        'm',
+        engine: 'claude',
+        folder: null,
+        projectFolder: const ProjectFolderRequest.newProject(),
+      );
+      await Future<void>.delayed(Duration.zero);
+      if (receipt) {
+        connection.reply.complete({
+          'creationId': connection.payloads.single['creationId'],
+          'state': 'failed',
+          'failure': {'code': 'INVALID_CWD'},
+        });
+      } else {
+        connection.reply.completeError(
+          const WsRequestFailure(
+            responseType: 'agent_create_result',
+            code: 'INVALID_CWD',
+          ),
+        );
+      }
+      expect(
+        await creation,
+        'Update Harness on Test host to create a project there.',
+      );
+    });
+  }
+
   for (final (code, detail, expected) in [
     (
       'CWD_NOT_FOUND',
       null,
-      'The project folder is unavailable on Test host. Choose another folder and try again.',
+      'That folder is no longer on Test host. Choose another project.',
     ),
     (
       'INVALID_CWD',
@@ -125,6 +165,23 @@ void main() {
       null,
       'This engine cannot be opened with a first message on Test host.',
     ),
+    // Windows: the terminal service did not answer. Its own reason is for the
+    // log; the person gets the one thing to do.
+    (
+      'PTY_HOST_UNAVAILABLE',
+      'harness-pty is not installed',
+      'Harness could not open a terminal on Test host. Run harness start on that computer, then try again.',
+    ),
+    (
+      'ENGINE_LAUNCH_REFUSED',
+      'OpenCode does not run on Windows on Arm yet: its Arm build stops before its screen opens. Use another engine on this computer.',
+      'OpenCode does not run on Windows on Arm yet: its Arm build stops before its screen opens. Use another engine on this computer.',
+    ),
+    (
+      'ENGINE_LAUNCH_REFUSED',
+      '',
+      'This engine cannot start on Test host. Nothing was started.',
+    ),
     (
       'SPAWN_FAILED',
       'The machine could not allocate an agent process.',
@@ -142,6 +199,7 @@ void main() {
           engine: 'claude',
           folder: '/work/missing',
         );
+        await pumpEventQueue();
         connection.reply.completeError(
           WsRequestFailure(
             responseType: 'agent_create_result',
@@ -201,6 +259,7 @@ void main() {
       final app = createApp(connectionForTest: (_) => connection);
       addTearDown(app.dispose);
       final creation = app.createAgent('m', engine: 'claude', folder: '/work');
+      await pumpEventQueue();
       connection.reply.completeError(const WsRequestTimeout('agent_create'));
       expect(
         await creation,
@@ -279,6 +338,7 @@ void main() {
           1,
           reason: 'quit must commit the pending debug tail',
         );
+        expect(log.durableFlushes, 1, reason: 'and fsync the day so far');
         await app.flushPaneLayout();
         expect(storage.values['swarm_layout_v1'], contains('Before quit'));
         await tester.pumpWidget(const SizedBox());
@@ -310,6 +370,8 @@ void main() {
       expect(log.flushes, 1);
       await tester.pumpWidget(const SizedBox());
       expect(log.flushes, 2);
+      // A desktop goes inactive on every focus change: write, never fsync.
+      expect(log.durableFlushes, 0);
       app.dispose();
     },
   );
@@ -322,6 +384,7 @@ void main() {
         final app = createApp(connectionForTest: (_) => connection);
         final destination = app.activeSwarm;
         final launch = app.createAgent('m', engine: 'claude', folder: '/work');
+        await pumpEventQueue();
         expect(connection.calls, ['agent_create']);
         app.newSwarm(name: 'Elsewhere');
         if (change == 'close') await app.closeSwarm(destination.id);
@@ -413,9 +476,13 @@ void main() {
 }
 
 class _FlushLog implements FlushableAppLog {
-  var flushes = 0;
+  var flushes = 0, durableFlushes = 0;
   @override
-  void flush() => flushes++;
+  void flush({bool durable = false}) {
+    flushes++;
+    if (durable) durableFlushes++;
+  }
+
   @override
   void record(
     AppLogLevel level,

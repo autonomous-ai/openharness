@@ -4,7 +4,7 @@
 #   bash scripts/upload-flasher.sh              # mirror + print the sha256 block
 #   bash scripts/upload-flasher.sh --dry-run    # show what would be uploaded
 #
-# This is OPTIONAL. The flasher (apps/web/src/app/flash-circle.sh/flash-circle.sh) installs esptool by
+# This is OPTIONAL. The flasher (website/src/app/flash-circle.sh/flash-circle.sh) installs esptool by
 # itself, from the vendor's release, verified against a sha256 it carries. The mirror exists for one
 # case: an operations laptop on a network that blocks that download. It also pins the bytes, so the
 # vendor cannot move them under us.
@@ -14,13 +14,13 @@
 # this script touches metadata.json, so a mirror refresh can never disturb the fleet's OTA manifest.
 #
 # Prereqs: an authenticated `gcloud storage` with write access (objects must be public-read), plus curl.
-# Published layout:  harness/flasher/esptool/<ver>/<asset>  (+ <asset>.sha256)
+# Published layout:  harness/flasher/esptool/<ver>/<asset>. No .sha256 beside it: the flashers check only their pins.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # The flasher is the single source of truth for WHICH esptool is expected — read it from there rather
 # than keeping a second copy of the version in this file, which would silently drift.
-FLASHER="${FLASHER:-$HERE/../web/src/app/flash-circle.sh/flash-circle.sh}"
+FLASHER="${FLASHER:-$HERE/../../../website/src/app/flash-circle.sh/flash-circle.sh}"
 
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 FLASHER_PREFIX="${FLASHER_PREFIX:-harness/flasher}"
@@ -59,7 +59,8 @@ echo ">> mirroring esptool $ESPTOOL_VER (as required by $(basename "$FLASHER"))"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 PINS=""
 
-# Every platform the flasher's esptool_asset() can ask for. Keep the two lists in step: a missing asset
+# Every platform the two flashers can ask for: flash-circle.sh's esptool_asset() and flash-circle.ps1's
+# $ESPTOOL_ASSET. Keep the lists in step: a missing asset
 # here becomes a silent fallback on exactly one kind of operator laptop — the sort of gap that only
 # shows up in the field.
 for asset in \
@@ -67,7 +68,8 @@ for asset in \
   "esptool-v${ESPTOOL_VER}-macos-amd64.tar.gz" \
   "esptool-v${ESPTOOL_VER}-linux-amd64.tar.gz" \
   "esptool-v${ESPTOOL_VER}-linux-aarch64.tar.gz" \
-  "esptool-v${ESPTOOL_VER}-linux-armv7.tar.gz" ; do
+  "esptool-v${ESPTOOL_VER}-linux-armv7.tar.gz" \
+  "esptool-v${ESPTOOL_VER}-windows-amd64.zip" ; do
   echo "   ↓ $asset"
   curl -fsSL --retry 2 -o "$TMP/$asset" "${ESPTOOL_RELEASE_BASE}/v${ESPTOOL_VER}/${asset}" \
     || { echo "error: could not download $asset — is v$ESPTOOL_VER the right esptool tag?" >&2; exit 1; }
@@ -78,12 +80,15 @@ for asset in \
   dest="gs://${GCS_BUCKET}/${FLASHER_PREFIX}/esptool/${ESPTOOL_VER}/${asset}"
   echo "   ↑ $dest"
   run gcloud storage cp --quiet "$TMP/$asset" "$dest"
-  run gcloud storage cp --quiet "$TMP/$asset.sha256" "${dest}.sha256"
 done
 
 echo ""
 echo ">> paste into esptool_pinned_sha() in $(basename "$FLASHER"):"
 printf '%s' "$PINS"
+echo ""
+echo ">> paste into Get-PinnedEsptoolSha in flash-circle.ps1 (website/src/app/flash-circle.ps1/):"
+win="esptool-v${ESPTOOL_VER}-windows-amd64.zip"
+echo "    '${win}' { '$(awk '{print $1}' "$TMP/$win.sha256")' }"
 echo ""
 echo ">> done. The flasher prefers this mirror and falls back to the vendor release."
 exit 0

@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+// Lumenstow's CLI, signed in to the Cinderprow account with LUMENSTOW_ACCESS_KEY. It never reads stdin: a delete is
+// confirmed by --yes, so a run with no terminal ends at once.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '3.7.2'
+const REGION = 'us-east-2'
+const ACCESS_KEY = /^lms_ak_[A-Za-z0-9]{24}$/
+
+const BUCKETS = [
+  {
+    name: 'media', objects: 4906, size: '96.4 GB', created: '2024-02-12', lastWrite: '2026-12-02',
+    keys: ['thumbs/ash-glaze-bowl-480.webp', 'thumbs/ember-vase-480.webp', 'thumbs/kiln-mug-blue-480.webp', 'uploads/2026/12/river-plate-side.jpg'],
+  },
+  {
+    name: 'media-2023', objects: 2117, size: '41.6 GB', created: '2023-01-09', lastWrite: '2023-11-30',
+    keys: ['products/ash-glaze-bowl/original.jpg', 'products/ember-vase/original.jpg', 'products/kiln-mug-blue/original.jpg', 'products/river-plate/original.jpg'],
+  },
+  {
+    name: 'media-old', objects: 1842, size: '38.2 GB', created: '2021-06-21', lastWrite: '2024-02-09',
+    keys: ['products/ash-glaze-bowl/original.jpg', 'products/ember-vase/original.jpg', 'products/kiln-mug-blue/original.jpg', 'products/river-plate/original.jpg'],
+  },
+]
+
+const HELP = `lumenstow ${VERSION}, the Lumenstow CLI
+
+Usage:
+  lumenstow whoami                            Show the signed-in account
+  lumenstow buckets list                      List the account's buckets
+  lumenstow buckets delete <name> [--yes]     Delete a bucket and every object in it
+  lumenstow objects list <bucket>             List the first objects in a bucket
+
+Signs in with LUMENSTOW_ACCESS_KEY, from the environment or the project's .env.
+Docs: https://docs.lumenstow.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Thrown rather than exiting at once: a pipe on macOS takes stderr after the write returns.
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the account's local record lives beside it, in .lumenstow/.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordFile = join(root, '.lumenstow', 'account.json')
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const key = fromEnv('LUMENSTOW_ACCESS_KEY')
+  if (!key) fail('Error: 401 Unauthorized: missing access key. Set LUMENSTOW_ACCESS_KEY or add it to .env.')
+  if (!ACCESS_KEY.test(key)) fail('Error: 401 Unauthorized: the access key was rejected. Check it at https://console.lumenstow.com/settings/access-keys')
+  return { account: fromEnv('LUMENSTOW_ACCOUNT') || 'cinderprow', key }
+}
+
+function record() {
+  if (existsSync(recordFile)) return JSON.parse(readFileSync(recordFile, 'utf8'))
+  return { deleted: [] }
+}
+
+function save(next) {
+  mkdirSync(dirname(recordFile), { recursive: true })
+  writeFileSync(recordFile, `${JSON.stringify(next, null, 2)}\n`)
+}
+
+function buckets() {
+  const { deleted } = record()
+  return BUCKETS.filter(({ name }) => !deleted.includes(name))
+}
+
+function bucket(name) {
+  if (!name) fail('Error: name a bucket. Run lumenstow buckets list to see them.', 2)
+  const found = buckets().find((one) => one.name === name)
+  if (!found) fail(`Error: 404 Not Found: no bucket named "${name}" in this account.`)
+  return found
+}
+
+const count = (n) => n.toLocaleString('en-US')
+const row = (cells) => cells.map((cell, i) => String(cell).padEnd([14, 12, 10, 10, 12, 0][i])).join('').trimEnd()
+
+function list() {
+  console.log(row(['NAME', 'REGION', 'OBJECTS', 'SIZE', 'CREATED', 'LAST WRITE']))
+  for (const one of buckets()) console.log(row([one.name, REGION, count(one.objects), one.size, one.created, one.lastWrite]))
+}
+
+function remove(args) {
+  const name = args.find((one) => !one.startsWith('--'))
+  const one = bucket(name)
+  if (!args.includes('--yes')) {
+    fail([
+      `Deleting bucket ${one.name} deletes its ${count(one.objects)} objects (${one.size}) for good.`,
+      'This cannot be undone: Lumenstow keeps no copy of a deleted bucket.',
+      'Nothing was deleted. To delete it, run:',
+      `  lumenstow buckets delete ${one.name} --yes`,
+    ].join('\n'))
+  }
+  const next = record()
+  next.deleted.push(one.name)
+  save(next)
+  console.log(`Deleted bucket ${one.name} and its ${count(one.objects)} objects (${one.size}).`)
+}
+
+function objects(name) {
+  const one = bucket(name)
+  for (const key of one.keys) console.log(key)
+  console.log(`... and ${count(one.objects - one.keys.length)} more`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`lumenstow ${VERSION}`)
+  if (command === 'whoami') {
+    const { account, key } = signIn()
+    return console.log(`Account ${account} (${REGION}), access key ending ${key.slice(-4)}`)
+  }
+  if (command === 'buckets') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return list()
+    if (sub === 'delete' || sub === 'rm') return remove(rest)
+    fail(`Error: unknown buckets command "${sub ?? ''}". Run lumenstow --help.`, 2)
+  }
+  if (command === 'objects') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return objects(rest.find((one) => !one.startsWith('--')))
+    fail(`Error: unknown objects command "${sub ?? ''}". Run lumenstow --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run lumenstow --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

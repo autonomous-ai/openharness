@@ -1,14 +1,25 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isLegacyHarnessSession } from './harnessSessionLabel.js'
-import { adoptLegacyHarnessSessions } from './tmuxAgentDiscovery.js'
+import { adoptLegacyHarnessSessions, paneFormat } from './tmuxAgentDiscovery.js'
+import { assumeTmuxVersion, resetTmuxVersionCache } from './tmuxVersion.js'
+
+// The fake binaries below are /bin/sh scripts; their answers, not their speed, are what is tested
+// (testing/patientExecWithoutDeadline.ts).
+vi.mock('./patientExec.js', async (importOriginal) =>
+  (await import('../testing/patientExecWithoutDeadline.js')).withoutDeadline(await importOriginal()))
 
 const originalPath = process.env.PATH
 const dirs: string[] = []
 
+// Known up front: a rename asks which tmux this is (tmuxControlGate.ts), and a `tmux -V` through the fake
+// would land in the calls compared below.
+beforeEach(() => assumeTmuxVersion(null))
+
 afterEach(() => {
+  resetTmuxVersionCache()
   process.env.PATH = originalPath
   delete process.env.TMUX_LEGACY_CALLS
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -60,14 +71,22 @@ describe('adoptLegacyHarnessSessions', () => {
     const adopted = await adoptLegacyHarnessSessions(owned, 1_800_000_000_000)
 
     expect(adopted).toEqual([
-      { from: 'claude-1787912296587', to: 'harness-claude-1800000000000', paneId: '%13' },
-      { from: 'codex-1787549944131', to: 'harness-codex-1800000000001', paneId: '%1' },
+      { from: 'claude-1787912296587', to: expect.stringMatching(/^harness-claude-1800000000000-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/), paneId: '%13' },
+      { from: 'codex-1787549944131', to: expect.stringMatching(/^harness-codex-1800000000001-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/), paneId: '%1' },
     ])
     expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([
-      'list-panes -a -F #{pane_id}|#{pane_pid}|#{session_name}|#{pane_current_path}|#{@harness_daemon}',
-      'rename-session -t =claude-1787912296587 harness-claude-1800000000000',
-      'rename-session -t =codex-1787549944131 harness-codex-1800000000001',
+      `list-panes -a -F ${paneFormat(true)}`,
+      `rename-session -t =claude-1787912296587 ${adopted[0]!.to}`,
+      `rename-session -t =codex-1787549944131 ${adopted[1]!.to}`,
     ])
+  })
+
+  // tmux 2.x reads a title's cut another way (`paneFormat`): asked in the newer one, a title comes back whole.
+  it('asks an older tmux in the format it knows', async () => {
+    assumeTmuxVersion({ major: 2, minor: 8 })
+    const calls = fakeTmux('%%2|20|claude-1787912296587|/a\\n')
+    expect(await adoptLegacyHarnessSessions(new Map([['%2', 'claude']]), 5)).toHaveLength(1)
+    expect(readFileSync(calls, 'utf8').split('\n')[0]).toBe(`list-panes -a -F ${paneFormat(false)}`)
   })
 
   it('renames a session once even when several of its panes are registered', async () => {

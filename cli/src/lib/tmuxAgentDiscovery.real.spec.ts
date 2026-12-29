@@ -12,8 +12,7 @@ import {
   installedEngineBin,
 } from './engineBin.js'
 import { TmuxBackend } from './tmuxBackend.js'
-import { probeTmuxAgents } from './tmuxAgentDiscovery.js'
-import { probeTerminalAgents } from './terminalAgentDiscovery.js'
+import { probeTerminalAgents, type DiscoveredTerminalAgent } from './terminalAgentDiscovery.js'
 import { HARNESS_SESSION_PREFIX } from './harnessSessionLabel.js'
 import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
 
@@ -21,32 +20,42 @@ import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
 // invisible to it by design, so every session this suite expects to find must wear it.
 const SESSION_PREFIX = `${HARNESS_SESSION_PREFIX}real-${process.pid}`
 
-const realDescribe = process.env.RUN_REAL_TMUX_DISCOVERY === '1' ? describe : describe.skip
+const runReal = process.env.RUN_REAL_TMUX_DISCOVERY === '1'
+const realDescribe = runReal ? describe : describe.skip
 let server: IsolatedTmux | undefined
 
-const ownership = agentCommandOwnershipSnapshot()
-const engines: Array<[AgentEngine, string, string | null]> = ENGINES.map((engine) => [
-  engine,
-  ENGINE_CLI_COMMANDS[engine],
-  installedEngineBin(engine, ownership),
-])
+// This suite finds the engines installed on the real machine, so its snapshot reads the worker's own PATH by design.
+// It is taken only when the suite runs: test:core loads this file skipped, and a snapshot at import there made its
+// coverage depend on the machine's PATH (#4983).
+const engines: Array<[AgentEngine, string, string | null]> = []
 const installedAgentAliases: Array<[AgentEngine, string]> = []
-const seenAgentAliases = new Set<string>()
-for (const [engine, candidates] of [
-  ['cursor', ownership.cursorAgentCandidates],
-  ['grok', ownership.grokCandidates],
-] as const) {
-  for (const candidate of candidates) {
-    const alias = executableFileIdentity(join(dirname(candidate.path), 'agent'))
-    if (!alias || seenAgentAliases.has(alias.realPath) || agentAliasOwner([alias.fileKey], ownership) !== engine) continue
-    seenAgentAliases.add(alias.realPath)
-    installedAgentAliases.push([engine, alias.path])
+if (runReal) {
+  const ownership = agentCommandOwnershipSnapshot()
+  for (const engine of ENGINES) engines.push([engine, ENGINE_CLI_COMMANDS[engine], installedEngineBin(engine, ownership)])
+  const seenAgentAliases = new Set<string>()
+  for (const [engine, candidates] of [
+    ['cursor', ownership.cursorAgentCandidates],
+    ['grok', ownership.grokCandidates],
+  ] as const) {
+    for (const candidate of candidates) {
+      const alias = executableFileIdentity(join(dirname(candidate.path), 'agent'))
+      if (!alias || seenAgentAliases.has(alias.realPath) || agentAliasOwner([alias.fileKey], ownership) !== engine) continue
+      seenAgentAliases.add(alias.realPath)
+      installedAgentAliases.push([engine, alias.path])
+    }
   }
 }
 
 async function tmux(args: string[]): Promise<string> {
   if (!server) throw new Error('The private tmux test server has not been initialized')
   return server.run(...args)
+}
+
+/** The daemon's own scan (probeTerminalAgents over the tmux backend), narrowed to one pane. */
+async function agentsInPane(pane: string): Promise<DiscoveredTerminalAgent[]> {
+  const result = await probeTerminalAgents([new TmuxBackend()], ['tmux'])
+  if (!result.processTableAvailable) throw new Error('the process table could not be read')
+  return result.agents.filter((agent) => agent.runtimes.some((runtime) => runtime.paneId === pane))
 }
 
 async function eventually<T>(read: () => Promise<T | null>, timeoutMs = 20_000): Promise<T | null> {
@@ -83,9 +92,7 @@ realDescribe.sequential('real installed CLI process discovery', () => {
       if (created.state !== 'succeeded') return
       await expect(tmux(['display-message', '-p', '-t', created.runtime.paneId, '#{session_name}']))
         .resolves.toBe(session)
-      await expect(backend.notify(created.runtime, 'Harness test', 'Lifecycle message'))
-        .resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
-      await expect(backend.kill(created.runtime))
+      await expect(backend.kill(created.runtime, undefined, created.server))
         .resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
       await expect(tmux(['has-session', '-t', session])).rejects.toBeTruthy()
     } finally {
@@ -108,22 +115,16 @@ realDescribe.sequential('real installed CLI process discovery', () => {
         await tmux(['send-keys', '-t', pane, 'C-m'])
 
         const discovered = await eventually(async () => {
-          const result = await probeTmuxAgents()
-          if (!result.ok) throw new Error(result.error)
-          const inPane = result.agents.filter((candidate) => candidate.tmuxPane === pane)
+          const inPane = await agentsInPane(pane)
           return inPane.length === 1 && inPane[0].engine === engine ? inPane[0] : null
         })
         const capture = await tmux(['capture-pane', '-p', '-t', pane]).catch(() => '')
         expect(discovered, `${bin} was not discovered in ${pane}\n${capture}`).not.toBeNull()
 
-        // The daemon uses the backend-neutral scan. Exercise it against the same real process,
-        // not only the older tmux-specific reader, before checking that stop preserves the pane.
-        const current = await probeTerminalAgents([new TmuxBackend()], ['tmux'])
-        expect(current.processTableAvailable).toBe(true)
-        const matches = current.agents.filter(agent => agent.runtimes.some(runtime => runtime.paneId === pane))
+        // A second scan finds the same process. Node engines may change their process title between
+        // snapshots; the PID and birth stamp prove this is still the same launched process.
+        const matches = await agentsInPane(pane)
         expect(matches).toHaveLength(1)
-        // Node engines may change their process title between these snapshots.
-        // The PID and birth stamp prove this is still the same launched process.
         expect(matches[0]).toMatchObject({ engine, processIdentity: {
           pid: discovered!.processIdentity.pid,
           startMarker: discovered!.processIdentity.startMarker,
@@ -141,11 +142,7 @@ realDescribe.sequential('real installed CLI process discovery', () => {
           }
         }
 
-        const absent = await eventually(async () => {
-          const result = await probeTmuxAgents()
-          if (!result.ok) throw new Error(result.error)
-          return result.agents.some((candidate) => candidate.tmuxPane === pane) ? null : true
-        }, 5_000)
+        const absent = await eventually(async () => (await agentsInPane(pane)).length > 0 ? null : true, 5_000)
         expect(absent, `${bin} remained discoverable after its exact saved PID was terminated`).toBe(true)
         await expect(tmux(['display-message', '-p', '-t', pane, '#{pane_id}'])).resolves.toBe(pane)
       } finally {
@@ -193,9 +190,7 @@ realDescribe.sequential('real installed CLI process discovery', () => {
       await tmux(['send-keys', '-t', pane, '-l', '--', path])
       await tmux(['send-keys', '-t', pane, 'C-m'])
       const discovered = await eventually(async () => {
-        const result = await probeTmuxAgents()
-        if (!result.ok) throw new Error(result.error)
-        const inPane = result.agents.filter((candidate) => candidate.tmuxPane === pane)
+        const inPane = await agentsInPane(pane)
         return inPane.length === 1 && inPane[0].engine === engine ? inPane[0] : null
       })
       const capture = await tmux(['capture-pane', '-p', '-t', pane]).catch(() => '')

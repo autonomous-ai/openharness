@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process'
+import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
@@ -10,14 +10,26 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 // src/lib/db or dist/lib/db → package root
 const root = join(__dirname, '..', '..', '..')
 
+/** Where the schema step pushes from and to: the package's schema and the process's database unless a test names others. */
+export interface SchemaTarget { schema?: string; databaseUrl?: string }
+
+/** The Prisma CLI as a child process, its output on ours. Async, so a caller's event loop keeps serving while it runs. */
+function runPrisma(prismaCli: string, args: string[], databaseUrl: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [prismaCli, ...args], { stdio: 'inherit', env: { ...process.env, DATABASE_URL: databaseUrl } })
+    child.once('error', reject)
+    child.once('exit', (code, signal) => code === 0 ? resolve() : reject(new Error(`prisma ${args.join(' ')} exited with ${signal ?? code}`)))
+  })
+}
+
 /**
  * Push the Prisma schema to MongoDB before serving. No migration files — `prisma db
  * push` creates the `users` + `agent_bindings` collections + indexes; idempotent. It
  * does NOT touch the manager-owned `agent_nodes`/`managers` collections (they aren't in
  * this schema), so the shared DB is safe.
  */
-export function ensureSchema(): void {
-  process.env.DATABASE_URL ??= env.DATABASE_URL
+export async function ensureSchema(target: SchemaTarget = {}): Promise<void> {
+  const databaseUrl = target.databaseUrl ?? env.DATABASE_URL
 
   const prismaCli = join(root, 'node_modules', 'prisma', 'build', 'index.js')
   if (!existsSync(prismaCli)) {
@@ -25,12 +37,9 @@ export function ensureSchema(): void {
     return
   }
 
-  const schema = join(root, 'prisma', 'schema.prisma')
+  const schema = target.schema ?? join(root, 'prisma', 'schema.prisma')
   try {
-    execFileSync(process.execPath, [prismaCli, 'db', 'push', '--schema', schema, '--skip-generate'], {
-      stdio: 'inherit',
-      env: process.env,
-    })
+    await runPrisma(prismaCli, ['db', 'push', '--schema', schema, '--skip-generate'], databaseUrl)
     logger.info('Prisma db push ok (backend schema)')
   } catch (err) {
     logger.error('Prisma db push failed — continuing (collections may already exist)', err)
@@ -336,8 +345,8 @@ export async function migrateMachineRename(): Promise<void> {
  *  CursorNotFound on the first getMore). So ask for everything in the first batch and REFUSE (throw)
  *  if the server still left a cursor open — a bounded backfill can afford a retry on the next boot,
  *  it cannot afford a partial write. */
-const RAW_SINGLE_BATCH = 100_000
-async function readSingleBatchRaw<T>(command: Record<string, unknown>): Promise<T[]> {
+export const RAW_SINGLE_BATCH = 100_000
+export async function readSingleBatchRaw<T>(command: Record<string, unknown>): Promise<T[]> {
   type Batch = { cursor?: { id?: number | { $numberLong?: string }; firstBatch?: T[] } }
   const res = (await prisma.$runCommandRaw(command as never)) as Batch
   const id = res.cursor?.id
@@ -384,5 +393,31 @@ export async function backfillMachinePresenceTurnsStarted(): Promise<void> {
     })
   } catch (err) {
     logger.error('machine_daily_presence.turnsStarted backfill failed — continuing (retried next boot)', err)
+  }
+}
+
+// ── agent_message_tabs leader fields (one-time, #5165) ─────────────────────────────────────────────
+// The tab leader is gone and nothing reads `leaderMachineId` or `leaderAgentId` any more. Unset both on every row that
+// still holds either, explicit nulls included: an older release created rows with both null. The marker keeps a later
+// boot from scanning the collection again (no index serves `$exists`); a failure writes none, so the next boot retries.
+// The log carries counts only, no ids.
+const AGENT_MESSAGE_TAB_LEADERS_UNSET_ID = 'agent-message-tab-leaders-unset-v1'
+
+export async function unsetAgentMessageTabLeaders(): Promise<void> {
+  try {
+    if (await migrationApplied(AGENT_MESSAGE_TAB_LEADERS_UNSET_ID)) return
+    const res = (await prisma.$runCommandRaw({
+      update: 'agent_message_tabs',
+      updates: [{
+        q: { $or: [{ leaderMachineId: { $exists: true } }, { leaderAgentId: { $exists: true } }] },
+        u: { $unset: { leaderMachineId: '', leaderAgentId: '' } },
+        multi: true,
+      }],
+    } as never)) as { n?: number; nModified?: number }
+    // Logged before the marker: a marker write that fails still leaves the counts of the unset that ran.
+    logger.info('agent_message_tabs leader fields unset', { matched: res.n ?? 0, modified: res.nModified ?? 0 })
+    await markMigrationApplied(AGENT_MESSAGE_TAB_LEADERS_UNSET_ID)
+  } catch (err) {
+    logger.error('agent_message_tabs leader unset failed — continuing (stored leaders are never read; retried next boot)', err)
   }
 }

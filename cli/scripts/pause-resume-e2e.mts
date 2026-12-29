@@ -2,6 +2,7 @@
 // — the same transport the desktop app uses — for this machine or one it relays to (a docker box).
 //
 //   npx tsx scripts/pause-resume-e2e.mts <machineId> [label] [engine]
+//   ADAPTER_DATA_DIR and PORT name the daemon, as for the CLI; it is reached over its socket in that folder.
 //
 // Pause is `agent_delete` (stop, conversation saved first) and Resume is `agent_resume`, exactly as
 // the desktop sends them. The engine defaults to `terminal`, which every machine has; pass another
@@ -16,7 +17,8 @@
 //
 // A relayed machine runs every frame through the daemon's E2EE envelope, so passing against a
 // docker box is what proves the remote half. Leaves nothing behind on a pass.
-import WebSocket from 'ws'
+import { env } from '../src/config/env.js'
+import { openLocalDaemonWs } from '../src/testing/localDaemon.js'
 import { randomUUID } from 'node:crypto'
 
 const machineId = process.argv[2]
@@ -26,7 +28,7 @@ if (!machineId) throw new Error('machineId required')
 const log = (m: string) => console.log(`[${label}] ${new Date().toISOString().slice(11, 19)} ${m}`)
 const fail = (m: string): never => { console.error(`[${label}] FAIL ${m}`); process.exit(1) }
 
-const ws = new WebSocket('ws://127.0.0.1:18473/api/local-ws')
+const ws = openLocalDaemonWs(env.ADAPTER_DATA_DIR, env.PORT)
 const frames: Array<Record<string, any>> = []
 const waiters: Array<{ test: (f: Record<string, any>) => boolean; resolve: (f: Record<string, any>) => void }> = []
 ws.on('close', (code, reason) => log(`ws closed ${code} ${reason.toString()}`))

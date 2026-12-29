@@ -12,13 +12,18 @@ const fakes = vi.hoisted(() => {
   const pick = (where: Record<string, unknown>) =>
     sessions.find((s) => Object.entries(where).every(([k, v]) => s[k] === v)) ?? null
   const pub = {
-    set: vi.fn(async (key: string, value: string, _ex: string, ttl: number) => {
+    set: vi.fn(async (key: string, value: string, _ex: string, ttl: number, ...flags: string[]) => {
       if (failRedis) throw new Error('redis down')
+      if (flags.includes('NX') && redis.has(key)) return null
       redis.set(key, value); ttls.set(key, ttl); return 'OK'
     }),
     get: vi.fn(async (key: string) => {
       if (failRedis) throw new Error('redis down')
       return redis.get(key) ?? null
+    }),
+    mget: vi.fn(async (...keys: string[]) => {
+      if (failRedis) throw new Error('redis down')
+      return keys.map((key) => redis.get(key) ?? null)
     }),
     // GET then DEL, in one transaction — how a redeem spends a code.
     multi: vi.fn(() => {
@@ -68,7 +73,9 @@ vi.mock('../services/UserService.js', () => ({
 vi.mock('../services/index.js', () => ({ userService: { get: fakes.get, toPublic: (u: unknown) => u } }))
 
 import { authenticateAccessToken, SsoAuthError } from './ssoAuth.js'
-import { HANDOFF_TTL_SEC, redeemHandoff, startHandoff } from './harnessSession.js'
+import { HANDOFF_TTL_SEC, redeemHandoff, revokeHarnessSession, revokeHarnessSessionById, startHandoff } from './harnessSession.js'
+import { harnessAuthCache } from './harnessAuthCache.js'
+import { harnessTokenHash, newHarnessToken } from './harnessTokenFormat.js'
 import { authRoutes } from '../routes/auth.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
@@ -79,6 +86,7 @@ beforeEach(() => {
   fakes.redis.clear(); fakes.ttls.clear(); fakes.sessions.length = 0; fakes.users.clear()
   fakes.users.set(USER.id, USER)
   fakes.setFailRedis(false)
+  harnessAuthCache.clear()
   vi.clearAllMocks()
 })
 
@@ -138,6 +146,99 @@ describe('scan to sign in — the handoff', () => {
 
   it('an access token nobody issued is simply invalid', async () => {
     await expect(authenticateAccessToken(`hna_${'B'.repeat(43)}`)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+  })
+})
+
+describe('a sign-in remembered for 30 seconds per pod (#3041)', () => {
+  const signIn = async () => (await redeemHandoff((await startHandoff(USER.id)).code, 'phone'))!
+
+  it('a second request in the window reads neither the session nor the user from Mongo, and answers the same', async () => {
+    const { token } = await signIn()
+    const first = await authenticateAccessToken(token)
+    fakes.harnessSession.findUnique.mockClear(); fakes.get.mockClear()
+    const second = await authenticateAccessToken(token)
+    expect(second).toEqual(first)
+    expect(fakes.harnessSession.findUnique).not.toHaveBeenCalled()
+    expect(fakes.get).not.toHaveBeenCalled()
+  })
+
+  it('every request still checks its token in Redis: an access token gone from Redis stops at once', async () => {
+    const { token } = await signIn()
+    await authenticateAccessToken(token)
+    for (const key of [...fakes.redis.keys()]) if (key.startsWith('hnauth:access:')) fakes.redis.delete(key)
+    await expect(authenticateAccessToken(token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+  })
+
+  it('signing out ends a remembered sign-in at once', async () => {
+    const { token, refreshToken } = await signIn()
+    await authenticateAccessToken(token)
+    await revokeHarnessSession(refreshToken!)
+    await expect(authenticateAccessToken(token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+  })
+
+  it('revoking a device by id ends its remembered sign-in at once', async () => {
+    const { token } = await signIn()
+    await authenticateAccessToken(token)
+    await revokeHarnessSessionById('s1', USER.id)
+    await expect(authenticateAccessToken(token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+  })
+
+  it('a pod that remembers nothing of the sign-out still learns it from Redis: the change is not kept in this pod alone', async () => {
+    const { token, refreshToken } = await signIn()
+    await authenticateAccessToken(token)
+    // The sign-out ran on another pod: only Redis and Mongo saw it.
+    const remembered = harnessAuthCache.get(harnessTokenHash(token))
+    await revokeHarnessSession(refreshToken!)
+    expect(harnessAuthCache.get(harnessTokenHash(token))).toBe(remembered)
+    await expect(authenticateAccessToken(token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+  })
+
+  it('a sign-out that lands between reading the session and remembering it is not missed', async () => {
+    const { token } = await signIn()
+    const read = fakes.harnessSession.findUnique.getMockImplementation()!
+    fakes.harnessSession.findUnique.mockImplementationOnce(async (args: { where: Record<string, unknown> }) => {
+      const live = { ...(await read(args))! }
+      await revokeHarnessSessionById('s1', USER.id)
+      return live
+    })
+    // This request read the session while it was live.
+    await expect(authenticateAccessToken(token)).resolves.toMatchObject({ harnessSessionId: 's1' })
+    await expect(authenticateAccessToken(token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+  })
+
+  it('a sign-in is read again after 30 seconds', async () => {
+    const { token } = await signIn()
+    const now = vi.spyOn(Date, 'now')
+    const start = Date.now()
+    now.mockReturnValue(start)
+    await authenticateAccessToken(token)
+    fakes.harnessSession.findUnique.mockClear()
+    now.mockReturnValue(start + 30_000)
+    await authenticateAccessToken(token)
+    expect(fakes.harnessSession.findUnique).toHaveBeenCalledTimes(1)
+    now.mockRestore()
+  })
+
+  it('Redis down on a remembered sign-in is still an outage, not a sign-in', async () => {
+    const { token } = await signIn()
+    await authenticateAccessToken(token)
+    fakes.setFailRedis(true)
+    await expect(authenticateAccessToken(token)).rejects.toMatchObject({ code: 'AUTH_SERVICE_UNAVAILABLE' })
+  })
+
+  it('remembers no refusal: a token refused once is read again next time', async () => {
+    const { token } = await signIn()
+    fakes.users.delete(USER.id)
+    await expect(authenticateAccessToken(token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+    fakes.users.set(USER.id, USER)
+    await expect(authenticateAccessToken(token)).resolves.toMatchObject({ sub: USER.id })
+  })
+
+  it('a caller changing what it was handed changes nothing for the next request', async () => {
+    const { token } = await signIn()
+    const first = await authenticateAccessToken(token) as unknown as Record<string, unknown>
+    first.role = 'admin'
+    await expect(authenticateAccessToken(token)).resolves.toMatchObject({ role: 'user' })
   })
 })
 
@@ -213,5 +314,95 @@ describe('scan to sign in — the routes', () => {
       expect(res.statusCode).toBe(401)
       expect(res.json().error.code).toBe('HANDOFF_INVALID')
     }
+  })
+})
+
+// A Harness Team account's daemon, signed in before Team accounts went, stops: every answer it gets is a signed-out one.
+describe('Harness Team accounts are gone (anh Dee, 2026-11-10)', () => {
+  const COMPUTER = 'ab12cd34ef56ab12cd34ef56ab12cd34'
+  let app: FastifyInstance
+  const signedIn = { sub: USER.id, email: USER.email, role: 'user', autonomousEnv: 'prod' as const }
+
+  /** A Team account's sign-in made before this release: its session row, its live access token and its refresh token. */
+  async function oldTeamSession(): Promise<{ token: string; refreshToken: string }> {
+    const token = newHarnessToken('hta_')
+    const refreshToken = newHarnessToken('htr_')
+    const row = await fakes.harnessSession.create({ data: { userId: USER.id, refreshHash: harnessTokenHash(refreshToken), label: 'Mac · Team',
+      kind: 'team', computerId: COMPUTER, expiresAt: new Date(Date.now() + 86_400_000) } })
+    fakes.redis.set(`hnauth:access:${harnessTokenHash(token)}`, JSON.stringify({ sessionId: row.id, userId: USER.id }))
+    return { token, refreshToken }
+  }
+
+  beforeEach(async () => {
+    app = Fastify()
+    app.setErrorHandler(errorHandler)
+    registerAuthMiddleware(app, async (token, env, opts) => token === 'sso-token' ? signedIn : authenticateAccessToken(token, env, opts))
+    await app.register(authRoutes)
+    await app.ready()
+  })
+
+  it("an old Team daemon's access token is a bad token everywhere, as a machine too, so its socket and requests answer 401", async () => {
+    const { token } = await oldTeamSession()
+    for (const opts of [undefined, { allowHarnessSession: 'computer' as const }, { enforceEnv: false }]) {
+      await expect(authenticateAccessToken(token, 'prod', opts)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+    }
+    const asked = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { authorization: `Bearer ${token}` } })
+    expect(asked.statusCode).toBe(401)
+  })
+
+  it('its refresh is refused as an invalid refresh token, which an old daemon stops on for good, and its session ends', async () => {
+    const { refreshToken } = await oldTeamSession()
+    const refreshed = await app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken } })
+    expect(refreshed.statusCode).toBe(401)
+    expect(refreshed.json().error).toMatchObject({ code: 'REFRESH_TOKEN_INVALID' })
+    expect(fakes.sessions[0].revokedAt).toBeInstanceOf(Date)
+    // No new access token: only the old one, which is refused anyway.
+    expect([...fakes.redis.keys()].filter(key => key.startsWith('hnauth:access:'))).toHaveLength(1)
+  })
+
+  it('a Team sign-in code is no longer minted, for a Mac or a computer turning itself into one', async () => {
+    for (const payload of [{ kind: 'team' }, { kind: 'team', computerId: COMPUTER }, { kind: 'team', hostMachineId: 'm1' }]) {
+      const minted = await app.inject({ method: 'POST', url: '/api/auth/handoff', headers: { authorization: 'Bearer sso-token' }, payload })
+      expect(minted.statusCode).toBe(410)
+      expect(minted.json().error).toMatchObject({ code: 'TEAM_ACCOUNTS_RETIRED' })
+    }
+    expect([...fakes.redis.keys()].filter(key => key.startsWith('hnauth:handoff:'))).toEqual([])
+  })
+
+  it('a Team code minted before the release redeems to nothing, the one answer of a spent code', async () => {
+    const code = newHarnessToken('hnh_')
+    fakes.redis.set(`hnauth:handoff:${harnessTokenHash(code)}`, JSON.stringify({ userId: USER.id, kind: 'team' }))
+    const redeemed = await app.inject({ method: 'POST', url: '/api/auth/handoff/redeem', payload: { code, label: 'Mac · Team', computerId: COMPUTER } })
+    expect(redeemed.statusCode).toBe(401)
+    expect(redeemed.json().error).toMatchObject({ code: 'HANDOFF_INVALID' })
+    expect(fakes.sessions).toEqual([])
+  })
+})
+
+// What cuts a computer off for good (#5597, security recheck). A device revoke only forgets its device row, which its
+// daemon makes again on its next connect (routes/devices.ts). Its device socket, send-only lane included, signs in with
+// the computer's own session (deviceWs.ts, allowHarnessSession 'computer'): signed out, or removed from the account's
+// device keys (deviceKeyLog.ts signOut), that session is refused at once.
+describe('a computer signed out', () => {
+  async function computerSession(): Promise<{ token: string; refreshToken: string; sessionId: string }> {
+    const token = newHarnessToken('hna_')
+    const refreshToken = newHarnessToken('hnr_')
+    const row = await fakes.harnessSession.create({ data: { userId: USER.id, refreshHash: harnessTokenHash(refreshToken), label: 'Mac',
+      kind: 'computer', expiresAt: new Date(Date.now() + 86_400_000) } })
+    fakes.redis.set(`hnauth:access:${harnessTokenHash(token)}`, JSON.stringify({ sessionId: row.id, userId: USER.id }))
+    return { token, refreshToken, sessionId: row.id }
+  }
+  const asDevice = (token: string) => authenticateAccessToken(token, 'prod', { allowHarnessSession: 'computer' })
+
+  it('is refused where its device socket signs in, signed out by itself or removed from the device keys', async () => {
+    const signedOut = await computerSession()
+    await expect(asDevice(signedOut.token)).resolves.toMatchObject({ sub: USER.id, harnessSessionKind: 'computer' })
+    await revokeHarnessSession(signedOut.refreshToken)
+    await expect(asDevice(signedOut.token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
+
+    const removed = await computerSession()
+    await asDevice(removed.token)
+    await revokeHarnessSessionById(removed.sessionId, USER.id)
+    await expect(asDevice(removed.token)).rejects.toMatchObject({ code: 'INVALID_TOKEN' })
   })
 })

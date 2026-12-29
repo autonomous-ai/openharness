@@ -30,14 +30,19 @@ export const TMUX_FEATURE_MIN = {
   paneOptions: { major: 3, minor: 0 },
   /** `send-keys -H`, keys given as hex bytes (3.0). */
   sendKeysHex: { major: 3, minor: 0 },
-  /** `respawn-pane -e` (3.0). */
-  respawnEnv: { major: 3, minor: 0 },
+  /** `respawn-pane -e` (3.0), given on stdin with `source-file -` (3.1) so no value shows in `ps` (tmuxBackend.ts `runScript`). */
+  respawnEnv: { major: 3, minor: 1 },
   /** `capture-pane -N`, a row's trailing spaces kept (3.1). */
   captureTrailingSpaces: { major: 3, minor: 1 },
   /** Client flags (3.2): `attach-session -f ignore-size`. */
   clientFlags: { major: 3, minor: 2 },
   /** `new-session -e`, a session's own environment (3.2). */
   sessionEnv: { major: 3, minor: 2 },
+  /** `tmux -N`: a command that would start a server where none runs fails instead (3.2). */
+  neverStart: { major: 3, minor: 2 },
+  /** No notification written to a control client that has not finished attaching (3.7). Before it, one
+   *  crashed the server (tmux issue 4980; tmuxControlGate.ts). */
+  controlNotifyGuard: { major: 3, minor: 7 },
 } as const satisfies Record<string, TmuxVersion>
 
 export type TmuxFeature = keyof typeof TMUX_FEATURE_MIN
@@ -63,6 +68,27 @@ export function atLeast(version: TmuxVersion | null, min: TmuxVersion): boolean 
   if (!version) return true
   if (version.major !== min.major) return version.major > min.major
   return version.minor >= min.minor
+}
+
+/** A version as people write it: `3.2`. */
+function versionText(min: TmuxVersion): string {
+  return `${min.major}.${min.minor}`
+}
+
+/** Why a launch with its own environment was refused on this tmux, in words a person can act on. */
+export function tmuxTooOldForEnv(min: TmuxVersion, what: string): string {
+  return `this machine's tmux is older than ${versionText(min)}, the first version that can give ${what} its own environment. Upgrade tmux.`
+}
+
+/**
+ * The start of a refusal of a launch that needs its own environment (a grid, a harness) on a tmux older
+ * than `TMUX_SESSION_ENV_MIN`, naming that version: the callers that check `capabilities().sessionEnv`
+ * finish the sentence with what could not be done. It lives here, not in the tmux backend, so that
+ * building a launch does not load the backend and everything it reaches.
+ */
+export function tmuxTooOldForSessionEnv(what: string): string {
+  return `this machine's tmux is older than ${versionText(TMUX_SESSION_ENV_MIN)}, `
+    + `which is the first version that can give ${what} its own environment`
 }
 
 export function supportsSessionEnv(version: TmuxVersion | null): boolean {

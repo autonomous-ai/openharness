@@ -29,8 +29,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-        // flutter_local_notifications (the "agent finished" notice) needs java.time on every API level.
-        isCoreLibraryDesugaringEnabled = true
     }
 
     defaultConfig {
@@ -43,6 +41,11 @@ android {
         // needs to rise with every upload.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // A copy that installs beside the Play one, for the on-device benchmarks
+        // (mobile/integration_test/README.md): `-P harnessIdSuffix=.bench`. A local build cannot
+        // replace a Play install — Play re-signs the app with a key only Google holds — and
+        // uninstalling it to make room signs the phone out.
+        (project.findProperty("harnessIdSuffix") as String?)?.let { applicationIdSuffix = it }
     }
 
     signingConfigs {
@@ -71,8 +74,4 @@ kotlin {
 
 flutter {
     source = "../.."
-}
-
-dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

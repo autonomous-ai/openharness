@@ -38,7 +38,12 @@ describe('tmux output byte fidelity and ownership', () => {
     const wire = Buffer.from('\\033'.repeat(32_000))
     const decoded = decodeTmuxControlBytes(wire)
     expect(Buffer.from(decoded)).toEqual(Buffer.alloc(32_000, 0x1b))
-    expect(decoded.buffer.byteLength).toBeLessThanOrEqual(2 * decoded.byteLength)
+    expect(decoded.buffer).not.toBe(wire.buffer)
+    // A small copy lives in the shared pool slab, which never pins the 128 KB
+    // wire-sized buffer. The slab is measured, not assumed: Node 26 aligns the
+    // pool, so its slab is larger than Buffer.poolSize.
+    const poolSlab = Buffer.allocUnsafe(1).buffer.byteLength
+    expect(decoded.buffer.byteLength).toBeLessThanOrEqual(Math.max(2 * decoded.byteLength, poolSlab))
   })
 
   it('preserves Unicode bytes split at every position across output notifications', () => {

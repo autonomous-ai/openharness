@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/project_folder.dart';
-import 'package:harness/core/repository_clone.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -114,40 +113,4 @@ void main() {
     expect(names.toSet(), hasLength(105));
     expect(names.last, endsWith('-2026-09-20-17-22-19-104'));
   });
-  test(
-    'remote repository uses the existing safe clone on this computer',
-    () async {
-      final root = await Directory.systemTemp.createTemp(
-        'harness-remote-project-test-',
-      );
-      addTearDown(() => root.delete(recursive: true));
-      final source = p.join(root.path, 'source.git');
-      expect(
-        (await Process.run('git', ['init', '--bare', source])).exitCode,
-        0,
-      );
-      final request = ProjectFolderRequest.remote(
-        GitHubRepository.parse('owner/repo')!,
-      );
-      final folder = await request.prepareLocal(
-        projectHome: p.join(root.path, 'projects'),
-        createClone: () => RepositoryClone(
-          startProcess: (args, environment) {
-            expect(args[2], 'https://github.com/owner/repo.git');
-            return Process.start('git', [
-              'clone',
-              '--',
-              source,
-              args.last,
-            ], environment: environment);
-          },
-        ),
-      );
-      expect(await Directory(p.join(folder, '.git')).exists(), isTrue);
-      expect(request.payload, {
-        'projectSource': 'remote',
-        'repositoryUrl': 'https://github.com/owner/repo.git',
-      });
-    },
-  );
 }

@@ -21,7 +21,6 @@ static const char *TAG = "fw";
 // daemon's credit window, and the daemon keeps at most 16 KB unacknowledged against this dial's 32 KB
 // receive ring. Acking less often stalls the transfer; acking on a larger slice overruns the ring, and the
 // peripheral drops the overflow silently. See docs/specs/cable-protocol.md §7.
-#define PROGRESS_EVERY 1
 
 // Read-back buffer for the hash. Small on purpose: this runs on the link's reader task, whose stack also
 // carries esp_ota_write().
@@ -54,18 +53,26 @@ static void fail(const char *why)
     if (s_handle) esp_ota_abort(s_handle);
     reset_state();
     cable_client_fw_error(why);
-    ui_show_projects();   // back to where the user was; the running image is untouched
+    ui_ota_stopped();   // the running image is untouched, and the page says so before it goes home
 }
 
 bool fw_update_active(void) { return s_active; }
 
-void fw_mark_valid(void)
+void fw_confirm_boot(bool link_started)
 {
     const esp_partition_t *run = esp_ota_get_running_partition();
     esp_ota_img_states_t st;
     if (!run || esp_ota_get_state_partition(run, &st) != ESP_OK) return;
-    if (st != ESP_OTA_IMG_PENDING_VERIFY) return;   // not a fresh install — nothing to confirm
+    if (st != ESP_OTA_IMG_PENDING_VERIFY) return;   // not a fresh install — nothing to confirm or roll back
 
+    if (!link_started) {
+        // The cable is the only way to replace this image, and it cannot open: keep it and the dial is
+        // stranded until someone flashes it over USB. Go back to the image that could.
+        ESP_LOGE(TAG, "new image cannot open the cable — rolling back");
+        esp_err_t back = esp_ota_mark_app_invalid_rollback_and_reboot();   // returns only if it failed
+        ESP_LOGE(TAG, "rollback failed: %s", esp_err_to_name(back));
+        return;
+    }
     esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "could not confirm image: %s", esp_err_to_name(err));
@@ -73,6 +80,7 @@ void fw_mark_valid(void)
     }
     const esp_app_desc_t *me = esp_app_get_description();
     ESP_LOGW(TAG, "image confirmed (%s) — rollback cancelled", me ? me->version : "?");
+    if (me) ui_ota_updated(me->version);
 }
 
 void fw_update_abort(const char *why)
@@ -81,7 +89,7 @@ void fw_update_abort(const char *why)
     ESP_LOGW(TAG, "update abandoned: %s", why);
     if (s_handle) esp_ota_abort(s_handle);
     reset_state();
-    ui_show_projects();
+    ui_ota_stopped();
 }
 
 void fw_update_tick(void)
@@ -119,6 +127,17 @@ bool fw_update_offer(const char *version, int size, const char *sha256_hex)
         return false;
     }
 
+    // The image this dial just rolled back from sits in that slot, marked invalid (fw_confirm_boot). The
+    // daemon offers the same version again on every hello; installing it again would only fail the same way,
+    // so decline it — silently, like every other decline, and without erasing anything. A newer one goes in.
+    esp_ota_img_states_t slot_state;
+    esp_app_desc_t slot_image;
+    if (esp_ota_get_state_partition(target, &slot_state) == ESP_OK && slot_state == ESP_OTA_IMG_INVALID &&
+        esp_ota_get_partition_description(target, &slot_image) == ESP_OK && !strcmp(slot_image.version, version)) {
+        ESP_LOGW(TAG, "offer %s declined: that image failed to start here", version);
+        return false;
+    }
+
     // esp_ota_begin ERASES the slot, which takes seconds — and is why a failed offer must not be retried
     // on a cadence: every attempt spends erase cycles on the user's hardware.
     ESP_LOGI(TAG, "accepting %s (%d B) into %s", version, size, target->label);
@@ -131,7 +150,7 @@ bool fw_update_offer(const char *version, int size, const char *sha256_hex)
         ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err));
         if (s_handle) esp_ota_abort(s_handle);
         reset_state();
-        ui_show_projects();
+        ui_ota_stopped();
         return false;
     }
 
@@ -200,7 +219,7 @@ void fw_update_slice(const uint8_t *data, size_t len)
     s_handle = 0;
 
     // Over what was WRITTEN, not what was received — see written_hash_matches().
-    if (!written_hash_matches()) { reset_state(); cable_client_fw_error("sha256 mismatch"); ui_show_projects(); return; }
+    if (!written_hash_matches()) { reset_state(); cable_client_fw_error("sha256 mismatch"); ui_ota_stopped(); return; }
 
     // The manifest's label must name the image we actually verified. A wrong
     // version string otherwise makes an apparently successful OTA loop forever.
@@ -209,14 +228,14 @@ void fw_update_slice(const uint8_t *data, size_t len)
         strncmp(candidate.version, s_version, sizeof candidate.version) != 0) {
         reset_state();
         cable_client_fw_error("image version does not match offer");
-        ui_show_projects();
+        ui_ota_stopped();
         return;
     }
 
     if (esp_ota_set_boot_partition(s_target) != ESP_OK) {
         reset_state();
         cable_client_fw_error("could not set the boot partition");
-        ui_show_projects();
+        ui_ota_stopped();
         return;
     }
 

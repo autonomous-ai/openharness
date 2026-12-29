@@ -1,25 +1,57 @@
+import { spawn } from 'child_process'
+import { EventEmitter } from 'node:events'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { delimiter, join } from 'node:path'
+import { PassThrough } from 'node:stream'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PROCESS_ENGINES } from '../engines/types.js'
 import type { AgentCommandOwnershipSnapshot } from './engineBin.js'
+import {
+  cleanPaneTitle,
+  isNoTmuxServerError,
+  LOAD_BUFFER_TIMEOUT_MS,
+  pasteRawIntoTmux,
+  sendKeyToTmux,
+  sendLiteralToTmux,
+  sendToTmux,
+  tmuxCaptureArgs,
+} from './tmux.js'
 import {
   ambiguousAgentProcess,
   bypassPermissionActive,
   permissionModeFromArgv,
   engineProcessMatch,
   engineProcessMatchScore,
-  isNoTmuxServerError,
   LSTART_MARKER_RE,
   liveProcessRows,
   parseProcessRow,
-  pasteRawIntoTmux,
   resumeSessionId,
-  sendLiteralToTmux,
-  sendToTmux,
-  tmuxCaptureArgs,
-} from './tmux.js'
+  withStartTicks,
+} from './processTable.js'
+import { patientDeadline } from './patientExec.js'
+import { tmuxControlGate } from './tmuxControlGate.js'
+import { assumeTmuxVersion, resetTmuxVersionCache } from './tmuxVersion.js'
+import { writeExecutable } from '../testing/executableFixture.js'
+import { SYSTEM_FOLDERS } from '../testing/testPath.js'
+
+// The real ones, but for the one test that needs a load-buffer client to close after its deadline on cue: a real
+// client killed at the deadline closes whenever its process is reaped, before or after the file ends (#5041).
+vi.mock('child_process', async (real) => {
+  const actual = await real<typeof import('child_process')>()
+  return { ...actual, spawn: vi.fn(actual.spawn) }
+})
+vi.mock('./patientExec.js', async (real) => {
+  const actual = await real<typeof import('./patientExec.js')>()
+  return { ...actual, patientDeadline: vi.fn(actual.patientDeadline) }
+})
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983). A test
+  // with a fake tmux stubs its folder ahead of the system's alone, whose `cat` and `sleep` its script runs.
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 const ownership = (cursor: string[] = [], grok: string[] = []): AgentCommandOwnershipSnapshot => ({
   cursorFileKeys: new Set(cursor),
@@ -68,6 +100,17 @@ describe('tmux process primitives', () => {
     vi.restoreAllMocks()
   })
 
+
+  it('adds the start ticks a clock step cannot move on Linux, and nothing elsewhere', () => {
+    const live = parseProcessRow('3998  3992 node            Mon Sep 21 08:15:25 2026 node /home/node/.npm-global/bin/codex')!
+    const gone = parseProcessRow('3999  3992 node            Mon Sep 21 08:15:25 2026 node codex')!
+    const ticksOf = (pid: number) => pid === 3998 ? 26385008 : null
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
+    expect(withStartTicks([live, gone], ticksOf)).toEqual([{ ...live, startTicks: 26385008 }, gone])
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    expect(withStartTicks([live], ticksOf)).toEqual([live])
+    vi.restoreAllMocks()
+  })
 
   it('parses a process whose comm field contains spaces', () => {
     expect(parseProcessRow('4242 100 ⌘ Greeting Thu Jul 30 11:00:03 2026 cmd -r abcdef12-3456-7890-abcd-ef1234567890')).toEqual({
@@ -506,12 +549,13 @@ describe('tmux process primitives', () => {
   })
 
   it('carries prompt and literal bytes only over stdin, never child argv or diagnostics', async () => {
+    assumeTmuxVersion(null)
     const dir = mkdtempSync(join(tmpdir(), 'harness-tmux-input-'))
     const argsFile = join(dir, 'args')
     const stdinFile = join(dir, 'stdin')
     const fakeTmux = join(dir, 'tmux')
     const sentinel = `prompt sentinel $' ${process.pid}`
-    writeFileSync(fakeTmux, `#!/bin/sh
+    writeExecutable(fakeTmux, `#!/bin/sh
 printf '%s\\n' "$*" >> "$TMUX_INPUT_ARGS"
 if [ "$1" = "load-buffer" ]; then
   cat >> "$TMUX_INPUT_STDIN"
@@ -522,9 +566,7 @@ if [ "$1" = "paste-buffer" ] && [ "$TMUX_INPUT_FAIL_PASTE" = "1" ]; then
   exit 2
 fi
 `)
-    chmodSync(fakeTmux, 0o700)
     const previous = {
-      path: process.env.PATH,
       args: process.env.TMUX_INPUT_ARGS,
       stdin: process.env.TMUX_INPUT_STDIN,
       fail: process.env.TMUX_INPUT_FAIL_PASTE,
@@ -534,7 +576,7 @@ fi
       errors.push(values.map(String).join(' '))
     })
     try {
-      process.env.PATH = `${dir}:${previous.path ?? ''}`
+      vi.stubEnv('PATH', [dir, ...SYSTEM_FOLDERS].join(delimiter))
       process.env.TMUX_INPUT_ARGS = argsFile
       process.env.TMUX_INPUT_STDIN = stdinFile
       expect(await sendLiteralToTmux('%7', sentinel)).toBe(true)
@@ -548,8 +590,6 @@ fi
       expect(errors.join('\n')).not.toContain(sentinel)
     } finally {
       error.mockRestore()
-      if (previous.path === undefined) delete process.env.PATH
-      else process.env.PATH = previous.path
       if (previous.args === undefined) delete process.env.TMUX_INPUT_ARGS
       else process.env.TMUX_INPUT_ARGS = previous.args
       if (previous.stdin === undefined) delete process.env.TMUX_INPUT_STDIN
@@ -561,21 +601,22 @@ fi
   })
 
   it('brackets every submitted message and sends one separate Enter only after a successful paste', async () => {
+    // Known up front: a `tmux -V` asked through the fake tmux would land in the commands compared below.
+    assumeTmuxVersion(null)
     const dir = mkdtempSync(join(tmpdir(), 'harness-tmux-submit-'))
     const argsFile = join(dir, 'args')
     const fakeTmux = join(dir, 'tmux')
-    writeFileSync(fakeTmux, `#!/bin/sh
+    writeExecutable(fakeTmux, `#!/bin/sh
 printf '%s\\n' "$*" >> "$TMUX_SUBMIT_ARGS"
 if [ "$1" = "load-buffer" ]; then cat > /dev/null; fi
 if [ "$1" = "paste-buffer" ] && [ "$TMUX_SUBMIT_FAIL" = "1" ]; then exit 2; fi
 `)
-    chmodSync(fakeTmux, 0o700)
-    const previous = { path: process.env.PATH, args: process.env.TMUX_SUBMIT_ARGS, fail: process.env.TMUX_SUBMIT_FAIL }
+    const previous = { args: process.env.TMUX_SUBMIT_ARGS, fail: process.env.TMUX_SUBMIT_FAIL }
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const commands = () => readFileSync(argsFile, 'utf8').trim().split('\n')
       .map(line => line.replace(/machinemsg-\d+-\d+/g, 'buffer'))
     try {
-      process.env.PATH = `${dir}:${previous.path ?? ''}`
+      vi.stubEnv('PATH', [dir, ...SYSTEM_FOLDERS].join(delimiter))
       process.env.TMUX_SUBMIT_ARGS = argsFile
       delete process.env.TMUX_SUBMIT_FAIL
       for (const message of ['Testing voice.', 'Résumé 日本語.', 'first\nsecond', 'x'.repeat(501)]) {
@@ -602,13 +643,57 @@ if [ "$1" = "paste-buffer" ] && [ "$TMUX_SUBMIT_FAIL" = "1" ]; then exit 2; fi
       for (const message of ['short', 'first\nsecond']) {
         writeFileSync(argsFile, '')
         const asked: string[] = []
-        expect(await sendToTmux('%7', message, async () => { asked.push(commands().at(-1)!); return 'permission_open' })).toEqual({ withheld: 'permission_open' })
+        expect(await sendToTmux('%7', message, { beforeEnter: async () => { asked.push(commands().at(-1)!); return 'permission_open' } })).toEqual({ withheld: 'permission_open' })
         expect(asked).toEqual(['paste-buffer -t %7 -b buffer -p -d'])
         expect(commands()).toEqual(['load-buffer -b buffer -', 'paste-buffer -t %7 -b buffer -p -d'])
       }
       writeFileSync(argsFile, '')
-      expect(await sendToTmux('%7', 'clear to send', async () => null)).toBe(true)
+      expect(await sendToTmux('%7', 'clear to send', { beforeEnter: async () => null })).toBe(true)
       expect(commands().at(-1)).toBe('send-keys -t %7 Enter')
+
+      // The Stop's key leaves tmux's scroll mode, which would take it, in the same command (#6216). No other key does.
+      writeFileSync(argsFile, '')
+      expect(await sendKeyToTmux('%7', 'Escape', undefined, true)).toBe(true)
+      expect(await sendKeyToTmux('%7', 'Escape')).toBe(true)
+      expect(await sendKeyToTmux('%7', 'Escape', () => false, true)).toBe(false)
+      expect(commands()).toEqual([
+        'if-shell -F -t %7 #{pane_in_mode} send-keys -t %7 -X cancel ; send-keys -t %7 Escape', 'send-keys -t %7 Escape',
+      ])
+
+      // A revoked engine operation must not paste after waiting for a tmux room or buffer load.
+      writeFileSync(argsFile, '')
+      expect(await sendToTmux('%7', '/model next', { allowed: () => false })).toEqual({ notPasted: 'tmux buffer was not pasted' })
+      expect(readFileSync(argsFile, 'utf8')).toBe('')
+      writeFileSync(argsFile, '')
+      expect(await sendToTmux('%7', '/model next', { allowed: () => readFileSync(argsFile, 'utf8') === '' }))
+        .toEqual({ notPasted: 'tmux buffer was not pasted' })
+      expect(commands()).toEqual(['load-buffer -b buffer -', 'delete-buffer -b buffer'])
+
+      // Each step is told as it is taken: none while the paste only waits for its buffer.
+      writeFileSync(argsFile, '')
+      const steps: string[] = []
+      expect(await sendToTmux('%7', '/model next', { allowed: () => { steps.push('asked'); return true }, at: (step) => { steps.push(`${step} after ${readFileSync(argsFile, 'utf8').split('\n').length - 1}`) } })).toBe(true)
+      expect(steps).toEqual(['asked', 'asked', 'pasting after 1', 'pasted after 2', 'asked', 'entering after 2'])
+
+      // Revocation while the caller awaits a final admission check must withhold Enter.
+      writeFileSync(argsFile, '')
+      let allowed = true
+      expect(await sendToTmux('%7', '/model next', { beforeEnter: async () => { allowed = false; return null }, allowed: () => allowed }))
+        .toEqual({ withheld: 'terminal control revoked' })
+      expect(commands()).toEqual(['load-buffer -b buffer -', 'paste-buffer -t %7 -b buffer -p -d'])
+
+      // tmux 3.4 can queue a paste behind a terminal attach. Revocation follows it through that queue.
+      writeFileSync(argsFile, '')
+      assumeTmuxVersion({ major: 3, minor: 4 })
+      allowed = true
+      const leave = await tmuxControlGate.enter('attach')
+      const queued = sendToTmux('%7', '/model next', { allowed: () => allowed })
+      await new Promise(resolve => setTimeout(resolve, 10))
+      allowed = false
+      leave()
+      expect(await queued).toEqual({ notPasted: 'tmux buffer was not pasted' })
+      expect(readFileSync(argsFile, 'utf8')).toBe('')
+      assumeTmuxVersion(null)
 
       writeFileSync(argsFile, '')
       process.env.TMUX_SUBMIT_FAIL = '1'
@@ -618,8 +703,6 @@ if [ "$1" = "paste-buffer" ] && [ "$TMUX_SUBMIT_FAIL" = "1" ]; then exit 2; fi
       ])
     } finally {
       error.mockRestore()
-      if (previous.path === undefined) delete process.env.PATH
-      else process.env.PATH = previous.path
       if (previous.args === undefined) delete process.env.TMUX_SUBMIT_ARGS
       else process.env.TMUX_SUBMIT_ARGS = previous.args
       if (previous.fail === undefined) delete process.env.TMUX_SUBMIT_FAIL
@@ -633,17 +716,16 @@ if [ "$1" = "paste-buffer" ] && [ "$TMUX_SUBMIT_FAIL" = "1" ]; then exit 2; fi
     // was typed (e2e/content.e2e.ts): a buffer tmux pastes bracketed holds no control but tab and newline.
     const dir = mkdtempSync(join(tmpdir(), 'harness-tmux-paste-'))
     const fakeTmux = join(dir, 'tmux')
-    writeFileSync(fakeTmux, `#!/bin/sh
+    writeExecutable(fakeTmux, `#!/bin/sh
 if [ "$1" = "load-buffer" ]; then
   n=$(cat "$TMUX_PASTE_DIR/count" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$TMUX_PASTE_DIR/count"
   cat > "$TMUX_PASTE_DIR/buffer-$n"
 fi
 `)
-    chmodSync(fakeTmux, 0o700)
-    const previous = { path: process.env.PATH, dir: process.env.TMUX_PASTE_DIR }
+    const previous = { dir: process.env.TMUX_PASTE_DIR }
     const hostile = 'hello\x1b[201~\r!exit\r'
     try {
-      process.env.PATH = `${dir}:${previous.path ?? ''}`
+      vi.stubEnv('PATH', [dir, ...SYSTEM_FOLDERS].join(delimiter))
       process.env.TMUX_PASTE_DIR = dir
       expect(await sendToTmux('%7', hostile)).toBe(true)
       expect(await pasteRawIntoTmux('%7', hostile)).toBe(true)
@@ -654,11 +736,227 @@ fi
       expect(buffer(2)).toBe('hello^[[201~\n!exit\n')
       expect(buffer(3)).toBe('filter\x1b')
     } finally {
-      if (previous.path === undefined) delete process.env.PATH
-      else process.env.PATH = previous.path
       if (previous.dir === undefined) delete process.env.TMUX_PASTE_DIR
       else process.env.TMUX_PASTE_DIR = previous.dir
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('a paste on a tmux that crashes when one attaches as a buffer changes (tmuxControlGate.ts)', () => {
+  it('waits for a terminal attaching before it sets its buffer, and goes straight through on tmux 3.7', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-tmux-gate-'))
+    const argsFile = join(dir, 'args')
+    writeExecutable(join(dir, 'tmux'), `#!/bin/sh
+printf '%s\\n' "$1" >> "$TMUX_GATE_ARGS"
+if [ "$1" = "load-buffer" ]; then cat > /dev/null; fi
+`)
+    writeFileSync(argsFile, '')
+    const previous = { args: process.env.TMUX_GATE_ARGS }
+    const asked = () => readFileSync(argsFile, 'utf8').trim().split('\n').filter(Boolean)
+    try {
+      vi.stubEnv('PATH', [dir, ...SYSTEM_FOLDERS].join(delimiter))
+      process.env.TMUX_GATE_ARGS = argsFile
+      assumeTmuxVersion({ major: 3, minor: 4 })
+      const attaching = await tmuxControlGate.enter('attach')
+      const pasted = pasteRawIntoTmux('%7', 'clipboard')
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(asked()).toEqual([])
+      attaching()
+      expect(await pasted).toBe(true)
+      expect(asked()).toEqual(['load-buffer', 'paste-buffer'])
+
+      writeFileSync(argsFile, '')
+      assumeTmuxVersion({ major: 3, minor: 7 })
+      const held = await tmuxControlGate.enter('attach')
+      try {
+        expect(await pasteRawIntoTmux('%7', 'clipboard')).toBe(true)
+        expect(asked()).toEqual(['load-buffer', 'paste-buffer'])
+      } finally {
+        held()
+      }
+    } finally {
+      resetTmuxVersionCache()
+      if (previous.args === undefined) delete process.env.TMUX_GATE_ARGS
+      else process.env.TMUX_GATE_ARGS = previous.args
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('does not paste a buffer once the paste is no longer allowed, and deletes it', async () => {
+    // Asked again between load-buffer and paste-buffer: the stream the paste came on may have closed meanwhile.
+    const dir = mkdtempSync(join(tmpdir(), 'harness-tmux-allowed-'))
+    const argsFile = join(dir, 'args')
+    writeExecutable(join(dir, 'tmux'), `#!/bin/sh
+printf '%s\\n' "$1" >> "$TMUX_GATE_ARGS"
+if [ "$1" = "load-buffer" ]; then cat > /dev/null; fi
+`)
+    writeFileSync(argsFile, '')
+    const previous = { args: process.env.TMUX_GATE_ARGS }
+    try {
+      vi.stubEnv('PATH', [dir, ...SYSTEM_FOLDERS].join(delimiter))
+      process.env.TMUX_GATE_ARGS = argsFile
+      assumeTmuxVersion({ major: 3, minor: 7 })
+      const answers = [true, false]
+      expect(await pasteRawIntoTmux('%7', 'clipboard', () => answers.shift() ?? false)).toBe(false)
+      expect(readFileSync(argsFile, 'utf8').trim().split('\n')).toEqual(['load-buffer', 'delete-buffer'])
+    } finally {
+      resetTmuxVersionCache()
+      if (previous.args === undefined) delete process.env.TMUX_GATE_ARGS
+      else process.env.TMUX_GATE_ARGS = previous.args
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('gives up a paste whose tmux never takes its buffer, so the terminals waiting behind it open', async () => {
+    // A tmux client whose server does not answer waits as long as the server does. Inside the notify room
+    // that held every terminal open, every session made or killed, and every terminal closed with it.
+    const dir = mkdtempSync(join(tmpdir(), 'harness-tmux-hung-'))
+    writeFileSync(join(dir, 'tmux'), `#!/bin/sh
+if [ "$1" = "load-buffer" ]; then exec sleep 30; fi
+`)
+    chmodSync(join(dir, 'tmux'), 0o700)
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      vi.stubEnv('PATH', [dir, ...SYSTEM_FOLDERS].join(delimiter))
+      assumeTmuxVersion({ major: 3, minor: 4 })
+      const started = performance.now()
+      const pasted = pasteRawIntoTmux('%7', 'clipboard')
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      const opened = await Promise.race([
+        tmuxControlGate.enter('attach').then((leave) => { leave(); return performance.now() - started }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 12_000)),
+      ])
+      expect(opened, 'a terminal opens behind a paste whose tmux does not answer').not.toBeNull()
+      expect(opened).toBeGreaterThanOrEqual(LOAD_BUFFER_TIMEOUT_MS - 50)
+      expect(await pasted).toBe(false)
+      expect(error).toHaveBeenCalledWith('[tmux] load-buffer for %7 failed')
+    } finally {
+      error.mockRestore()
+      resetTmuxVersionCache()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 20_000)
+
+  it('recovers a timed-out buffer load without pasting a late first buffer twice', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-tmux-late-buffer-'))
+    const calls = join(dir, 'calls')
+    const loaded = join(dir, 'loaded')
+    const first = join(dir, 'first')
+    writeExecutable(join(dir, 'tmux'), `#!/bin/sh
+printf '%s\\n' "$*" >> "$TMUX_LATE_CALLS"
+if [ "$1" = "load-buffer" ]; then
+  cat > /dev/null
+  if [ ! -e "$TMUX_LATE_FIRST" ]; then
+    touch "$TMUX_LATE_FIRST"
+    (sleep 6; printf '%s\\n' "$3" >> "$TMUX_LATE_LOADED") < /dev/null > /dev/null 2>&1 &
+    exec sleep 30
+  fi
+  printf '%s\\n' "$3" >> "$TMUX_LATE_LOADED"
+fi
+`)
+    const previous = {
+      calls: process.env.TMUX_LATE_CALLS,
+      loaded: process.env.TMUX_LATE_LOADED,
+      first: process.env.TMUX_LATE_FIRST,
+    }
+    try {
+      vi.stubEnv('PATH', [dir, ...SYSTEM_FOLDERS].join(delimiter))
+      process.env.TMUX_LATE_CALLS = calls
+      process.env.TMUX_LATE_LOADED = loaded
+      process.env.TMUX_LATE_FIRST = first
+      assumeTmuxVersion({ major: 3, minor: 4 })
+      expect(await sendToTmux('%7', 'one message')).toBe(true)
+      await vi.waitFor(() => expect(readFileSync(loaded, 'utf8').trim().split('\n')).toHaveLength(2), { timeout: 3_000 })
+      const commands = readFileSync(calls, 'utf8').trim().split('\n')
+      const loads = commands.filter((line) => line.startsWith('load-buffer '))
+      const pastes = commands.filter((line) => line.startsWith('paste-buffer '))
+      expect(loads).toHaveLength(2)
+      expect(pastes).toHaveLength(1)
+      expect(pastes[0]).toContain(loads[1].split(' ')[2])
+      expect(pastes[0]).not.toContain(loads[0].split(' ')[2])
+      expect(commands.filter((line) => line === 'send-keys -t %7 Enter')).toHaveLength(1)
+    } finally {
+      resetTmuxVersionCache()
+      for (const [key, value] of Object.entries({
+        TMUX_LATE_CALLS: previous.calls, TMUX_LATE_LOADED: previous.loaded, TMUX_LATE_FIRST: previous.first,
+      })) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15_000)
+
+  it('answers a timed-out buffer load once, though its killed client closes after the deadline', async () => {
+    const clients: Array<EventEmitter & { stdin: PassThrough, kill: ReturnType<typeof vi.fn> }> = []
+    const closed = new Set<EventEmitter>()
+    const client = () => {
+      const made = Object.assign(new EventEmitter(), { stdin: new PassThrough(), kill: vi.fn() })
+      made.once('close', () => closed.add(made))
+      clients.push(made)
+      return made
+    }
+    vi.mocked(spawn).mockImplementation(client as unknown as typeof spawn)
+    const expire: Array<() => void> = []
+    const cancel = vi.fn()
+    vi.mocked(patientDeadline).mockImplementation((_ms, onExpire) => { expire.push(onExpire); return cancel })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let pasted: Promise<boolean> | undefined
+    try {
+      assumeTmuxVersion({ major: 3, minor: 7 })
+      pasted = pasteRawIntoTmux('%7', 'clipboard')
+      await vi.waitFor(() => expect(expire).toHaveLength(1))
+      expire[0]()
+      expect(clients[0].kill).toHaveBeenCalledWith('SIGKILL')
+      expect(cancel).toHaveBeenCalledTimes(1)
+      clients[0].emit('close', null)
+      expect(cancel, 'the late close answers nothing again').toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(clients).toHaveLength(2))
+      clients[1].emit('close', 1)
+      expect(await pasted).toBe(false)
+      expect(error).toHaveBeenCalledWith('[tmux] load-buffer for %7 failed')
+    } finally {
+      // A failed check leaves the paste in flight. It ends here on clients that fail: after the real spawn and the
+      // worker's PATH are back, its next load-buffer reached whatever tmux that PATH has. Only a client still open
+      // is closed: closing one again on a passing run would cover the late-close guard from here, not from the test.
+      vi.mocked(spawn).mockImplementation((() => {
+        const late = client()
+        queueMicrotask(() => late.emit('close', 1))
+        return late
+      }) as unknown as typeof spawn)
+      for (const open of clients) if (!closed.has(open)) open.emit('close', 1)
+      await pasted
+      error.mockRestore()
+      vi.mocked(spawn).mockReset()
+      vi.mocked(patientDeadline).mockReset()
+      resetTmuxVersionCache()
+    }
+  })
+})
+
+describe('cleanPaneTitle', () => {
+  // tmux sets a pane's title from any APC string (ESC _ … ESC \), and a graphics query is one: Claude Code asks the
+  // terminal for kitty graphics when it thinks it is outside tmux, as a guest's harness does (its helper starts the
+  // engine with `env -i`, so no TMUX). The query became that harness's name (measured on tmux 3.7c, 2026-10-22).
+  it('drops a kitty graphics command, which is never a title', () => {
+    expect(cleanPaneTitle('Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA')).toBeNull()
+    expect(cleanPaneTitle('Ga=d')).toBeNull()
+    expect(cleanPaneTitle('Gi=1,a=T,f=100;iVBORw0KGgo=')).toBeNull()
+    // A transfer's later chunks, an empty payload, and the query as tmux keeps it with spaces around it.
+    expect(cleanPaneTitle('Gm=1;AAAA')).toBeNull()
+    expect(cleanPaneTitle('Gq=2,a=q;')).toBeNull()
+    expect(cleanPaneTitle('  Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA  ')).toBeNull()
+  })
+  it('keeps the titles engines set, those beginning with G too', () => {
+    expect(cleanPaneTitle('✳ Fix the login test')).toBe('Fix the login test')
+    expect(cleanPaneTitle('Gemini: review the PR')).toBe('Gemini: review the PR')
+    expect(cleanPaneTitle('Go build')).toBe('Go build')
+    expect(cleanPaneTitle('G=1 is the answer')).toBe('G=1 is the answer')
+    expect(cleanPaneTitle('Ga=1 wins')).toBe('Ga=1 wins')
+    expect(cleanPaneTitle('Gx=1; then build')).toBe('Gx=1; then build')
+    // Nothing else changes: an empty title is still none, and a long one is still cut at 80.
+    expect(cleanPaneTitle('   ')).toBeNull()
+    expect(cleanPaneTitle('x'.repeat(100))).toBe('x'.repeat(80))
   })
 })

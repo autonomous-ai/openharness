@@ -39,6 +39,45 @@ export function deriveTurnBody(text: string): string {
   return clip(stripMarkdown(text).replace(/\s+/g, ' ').trim(), BODY_MAX_CHARS)
 }
 
+/**
+ * The card of an answer heard from an agent outside Harness (one in Rex, Orca or a terminal: its transcript's last turn),
+ * cut as a Harness agent's turn is (deriveTurnSummary): the headline and the text under it with the markdown gone, and
+ * the answer itself as the full text, which the dial's long view strips as it is sent (cable/cableSession.ts
+ * deriveLongRecap). Sent raw, the dial drew `**` and `##` in the headline (2026-11-25). Null when it has no prose.
+ */
+export function deriveAnswerCard(answer: string): { recap: string; text: string; fullText: string } | null {
+  const stripped = stripMarkdown(answer)
+  const flat = stripped.replace(/\s+/g, ' ').trim()
+  if (!flat) return null
+  const recap = clip(firstProseOpening(stripped) || flat, RECAP_MAX_CHARS, ' +')
+  return { recap, text: deriveTurnBody(answer) || recap, fullText: answer }
+}
+
+/** The longer text a `recap: "long-v1"` device draws under the headline. */
+export const LONG_RECAP_MAX_CHARS = 1200
+/** The frame cap is 8192 B; the long text never takes more than this many UTF-8 bytes of it. */
+export const LONG_RECAP_MAX_BYTES = 3600
+
+/**
+ * The answer's prose for a device with room to read: markdown stripped, whitespace collapsed, clipped
+ * on a word boundary with "…". Null when there is nothing to say.
+ */
+export function deriveLongRecap(text: string): string | null {
+  // Controls and lone surrogates are written by JSON as six bytes each: a frame of them would pass the byte
+  // cap here and overflow the cable's. Neither is prose.
+  const flat = stripMarkdown(text)
+    .replace(/[\x00-\x08\x0b\x0e-\x1f\x7f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '')
+    .replace(/\s+/g, ' ').trim()
+  let max = LONG_RECAP_MAX_CHARS
+  let out = clip(flat, max)
+  // Multibyte prose (Vietnamese, CJK) reaches the byte cap before the character cap.
+  while (out && Buffer.byteLength(out, 'utf8') > LONG_RECAP_MAX_BYTES) {
+    max = Math.floor(max * 0.9)
+    out = clip(flat, max)
+  }
+  return out || null
+}
+
 /** Cut to `max` characters on a word boundary, marking the cut. Never mid-word if it can be helped. */
 function clip(text: string, max: number, marker = '…'): string {
   const t = text.trim()
@@ -57,15 +96,27 @@ function clip(text: string, max: number, marker = '…'): string {
  * across three lines says less than the sentence next to it.
  */
 function stripMarkdown(text: string): string {
+  // A line start matches only the line's own indent, white space other than a line break. `\s` crossed line breaks,
+  // so each line start of a blank run rescanned the rest of it: quadratic, 437 ms on the 8 KB answer of #4993. A blank
+  // line left beside a marker is folded by every derivation: `\s+` in the flat outputs, the `\n+` split in
+  // firstProseOpening.
   return text
     .replace(/```[\s\S]*?```/g, '\n')         // fenced code
-    .replace(/^\s*\|.*\|\s*$/gm, '')           // table rows
-    .replace(/^\s{0,3}#{1,6}\s*/gm, '')        // headings — the marker, not the words
-    .replace(/^\s*[-*+]\s+/gm, '')            // bullet markers
-    .replace(/^\s*\d+\.\s+/gm, '')            // ordered-list markers
-    .replace(/^\s*>\s?/gm, '')                // block quotes
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')  // links and images → their label
-    .replace(/[*_~`]/g, '')                   // emphasis and inline code marks
+    .replace(/^[^\S\r\n\u2028\u2029]*\|.*\|[^\S\r\n\u2028\u2029]*$/gm, '')   // table rows
+    .replace(/^[^\S\r\n\u2028\u2029]{0,3}#{1,6}\s*/gm, '')   // headings — the marker, not the words
+    .replace(/^[^\S\r\n\u2028\u2029]*[-*+]\s+/gm, '')        // bullet markers
+    .replace(/^[^\S\r\n\u2028\u2029]*\d+\.\s+/gm, '')        // ordered-list markers
+    .replace(/^[^\S\r\n\u2028\u2029]*>\s?/gm, '')            // block quotes
+    // Links and images → their label. Every `[` before the same `]` ends as the first one does, so a run that is no link
+    // is kept and passed over whole: `!?\[([^\]]*)\]\([^)]*\)` retried it from each `[`, scanning to that `]` (or to the
+    // end, after a `](` with no `)`) every time, 6 s on 64 KB of `[` (#4993).
+    .replace(/!?\[([^\]]*)(\]\([^)]*\)?)?/g, (run: string, label: string, tail?: string) => (tail?.endsWith(')') ? label : run))
+    // Emphasis marks go, but never from inside code or a word: an agent's "name it `MAX_SIZE`" read back as
+    // "name it MAXSIZE" in `harness ps` (2026-10-11, in a clean VM), and agents act on what they read there.
+    .split(/(`[^`\n]*`)/)
+    .map((part) => part.startsWith('`') && part.endsWith('`') && part.length > 1 ? part.slice(1, -1)
+      : part.replace(/[*~`]/g, '').replace(/(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, ''))
+    .join('')
     .replace(/[ \t]+/g, ' ')
     .trim()
 }

@@ -1,34 +1,45 @@
-import { spawn } from 'node:child_process'
-import { lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+/**
+ * The folder a create asks for (`agent_create`'s `projectSource`), as the core reads it: parsed and checked here, and a
+ * new empty one made here. A clone, a worktree and the folder itself on another branch are git's work, which the
+ * workspaces service does in the edge host (lib/gitProjectFolder.ts): the core runs no git (the audit of 2026-11-12).
+ */
+import { constants } from 'node:fs'
+import { access, mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { plausibleBranchName, projectFolderName, projectFolderSlug } from './agentNames.js'
-import { GitProjectError, prepareGitProject, validGitPath } from './gitProject.js'
+import { validProjectPath } from './projectPath.js'
+import { parseGitHubRepository } from './githubRepository.js'
+import { accountHome } from './accountHome.js'
 
+export type ProjectFolder = NewProjectFolder | GitProjectFolder
 /** `name` on a new project is what the person called it; without one the folder is named after the
  *  harness and the time. `suggested` marks a name the app made up (from the first task — the phone has
  *  no name field), which is numbered past a folder that exists rather than refused. */
-export type ProjectFolder = { source: 'new'; name?: string; suggested?: boolean } | { source: 'remote'; repositoryUrl: string; name: string }
+export type NewProjectFolder = { source: 'new'; name?: string; suggested?: boolean }
+/** The folders git makes: a clone, a worktree, or the folder itself on another branch. */
+export type GitProjectFolder = { source: 'remote'; repositoryUrl: string; name: string }
   | { source: 'worktree'; gitSource: string; branchRef?: string; branchName?: string; existingBranch?: boolean; placeholder?: boolean }
   | { source: 'branch'; gitSource: string; branchRef?: string; branchName?: string }
 
 /** Where this daemon and the desktop app put the workspaces they make. A folder directly inside it is
  *  one of those; anywhere else is a folder the person chose and answers for themselves. */
-export function projectsRoot(home = homedir()): string {
+export function projectsRoot(home = accountHome()): string {
   return join(home, process.env.HARNESS_OS === '1' ? 'projects' : 'harnesses')
 }
 
 export class ProjectFolderError extends Error {
-  constructor(readonly code: string, message: string) { super(message) }
+  /** [folder]: on PROJECT_EXISTS for a name the person typed, the folder already there when it is one this daemon can
+   *  open, so an app can offer to start in it once the person chooses that. Never set for anything else. */
+  constructor(readonly code: string, message: string, readonly folder?: string) { super(message) }
 }
 
-// Same accepted forms as the existing desktop GitHub clone flow. Neither
-// credentials nor arbitrary local paths/remote helpers are repository URLs.
+// The desktop app's GitHub forms (githubRepository.ts, held to the same vectors). Neither credentials nor arbitrary local
+// paths/remote helpers are repository URLs.
 export function parseProjectFolder(payload: Record<string, unknown>): ProjectFolder | null {
   if (payload.projectSource === undefined) return null
   if (payload.projectSource === 'worktree' || payload.projectSource === 'branch') {
     const ref = payload.branchRef
-    if (!validGitPath(payload.gitSource) || payload.repositoryUrl !== undefined ||
+    if (!validProjectPath(payload.gitSource) || payload.repositoryUrl !== undefined ||
         (ref !== undefined && (typeof ref !== 'string' || ref.length > 1024 || !/^refs\/(heads|remotes)\/[^\s\x00-\x1f\x7f]+$/.test(ref))) ||
         (payload.projectSource === 'branch' && (typeof ref !== 'string' || !ref.startsWith('refs/heads/')))) {
       throw new ProjectFolderError('INVALID_PROJECT_SOURCE', 'Choose a Git project and branch.')
@@ -61,56 +72,41 @@ export function parseProjectFolder(payload: Record<string, unknown>): ProjectFol
     throw new ProjectFolderError('INVALID_PROJECT_SOURCE', 'Choose a project.')
   }
   const raw = payload.repositoryUrl.trim()
-  let path: string
-  const ssh = raw.startsWith('git@github.com:')
-  if (ssh) path = raw.slice('git@github.com:'.length)
-  else {
-    let url: URL
-    try { url = new URL(raw.includes('://') ? raw : `https://github.com/${raw}`) }
-    catch { throw new ProjectFolderError('INVALID_REPOSITORY', 'Enter a GitHub URL or owner/repository.') }
-    if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.username || url.password || url.port || url.search || url.hash) {
-      throw new ProjectFolderError('INVALID_REPOSITORY', 'Enter a GitHub HTTPS or SSH URL, or owner/repository.')
-    }
-    path = url.pathname.replace(/^\//, '')
+  const repository = parseGitHubRepository(raw)
+  if (!repository) {
+    throw new ProjectFolderError('INVALID_REPOSITORY', raw.includes('://') || raw.startsWith('git@')
+      ? 'Enter a GitHub HTTPS or SSH URL, or owner/repository.' : 'Enter a GitHub URL or owner/repository.')
   }
-  path = path.replace(/\/$/, '').replace(/\.git$/, '')
-  const parts = path.split('/')
-  if (parts.length !== 2 || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(parts[0]!) ||
-      !/^[A-Za-z0-9_.-]{1,100}$/.test(parts[1]!) || parts[1] === '.' || parts[1] === '..') {
-    throw new ProjectFolderError('INVALID_REPOSITORY', 'Enter a GitHub URL or owner/repository.')
-  }
-  return { source: 'remote', repositoryUrl: ssh ? `git@github.com:${path}.git` : `https://github.com/${path}.git`, name: parts[1]! }
+  return { source: 'remote', repositoryUrl: repository.url, name: repository.name }
 }
 
-async function exists(path: string): Promise<boolean> {
-  try { await lstat(path); return true }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error }
+/** A folder somebody can work in: a directory (a link to one counts) this daemon may list and enter. A file, or a folder
+ *  it cannot read, is no project to offer. */
+async function openableFolder(path: string): Promise<boolean> {
+  try {
+    if (!(await stat(path)).isDirectory()) return false
+    await access(path, constants.R_OK | constants.X_OK)
+    return true
+  } catch { return false }
 }
 
-export async function prepareProjectFolder(
-  project: ProjectFolder,
+/**
+ * A new project's empty folder, under [options.root] (`projectsRoot()`): the core makes it itself, as no git runs for
+ * it. Every other folder a create asks for, git makes, in the workspaces service (lib/gitProjectFolder.ts).
+ */
+export async function prepareNewFolder(
+  project: NewProjectFolder,
   options: {
     root?: string
-    clone?: (url: string, destination: string) => Promise<void>
     /** Who the harness is ("Codex", "Blender"): a new project folder is named after it and the time. */
     label?: string | null
     now?: () => Date
   } = {},
 ): Promise<string> {
   const root = options.root ?? projectsRoot()
-  let staging: string | undefined
   try {
-    if (project.source === 'worktree' || project.source === 'branch') {
-      return await prepareGitProject(project.gitSource, {
-        root, worktree: project.source === 'worktree', ref: project.branchRef,
-        ...(project.source === 'worktree' && project.branchName ? {
-          branchName: project.branchName, existingBranch: project.existingBranch === true, placeholder: project.placeholder === true,
-        } : {}),
-        ...(project.source === 'branch' && project.branchName ? { branchName: project.branchName } : {}),
-      })
-    }
     await mkdir(root, { recursive: true })
-    if (project.source === 'new' && project.name) {
+    if (project.name) {
       // A name somebody chose is never quietly changed: an existing folder is theirs to pick as an
       // existing project, as a clone's is. A suggested one is only a guess, so a second "robot" task
       // gets `robot-2` beside the first rather than an error (openharness#94).
@@ -121,75 +117,31 @@ export async function prepareProjectFolder(
         catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
           if (!project.suggested) {
-            throw new ProjectFolderError('PROJECT_EXISTS', `“${project.name}” already exists. Select that folder from your projects.`)
+            // Refused, and the folder told, so an app can offer "Use the existing folder" (used only once the person
+            // picks it). PROJECT_EXISTS was 4 of 7 failed starts on Oct 18 (CLI 0.4.18), all from the apps, which
+            // had nothing to offer but retyping the name as a path.
+            throw new ProjectFolderError('PROJECT_EXISTS', `“${project.name}” already exists. Select that folder from your projects.`,
+              await openableFolder(folder) ? folder : undefined)
           }
         }
       }
     }
-    if (project.source === 'new') {
-      // `codex-2026-09-17-15-26` (agentNames.ts): nothing to count. Two in the same minute take the
-      // seconds; the same second, a suffix. mkdir reserves the name atomically, so simultaneous
-      // desktop and remote creates never share a folder; files and symlinks count as taken.
-      const at = (options.now ?? (() => new Date()))()
-      const label = options.label?.trim() || 'harness'
-      const precise = projectFolderName(label, at, true)
-      for (let attempt = 0; ; attempt++) {
-        const name = attempt === 0 ? projectFolderName(label, at) : attempt === 1 ? precise : `${precise}-${attempt}`
-        const folder = join(root, name)
-        try { await mkdir(folder); return folder }
-        catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        }
+    // `codex-2026-09-17-15-26` (agentNames.ts): nothing to count. Two in the same minute take the
+    // seconds; the same second, a suffix. mkdir reserves the name atomically, so simultaneous
+    // desktop and remote creates never share a folder; files and symlinks count as taken.
+    const at = (options.now ?? (() => new Date()))()
+    const label = options.label?.trim() || 'harness'
+    const precise = projectFolderName(label, at, true)
+    for (let attempt = 0; ; attempt++) {
+      const name = attempt === 0 ? projectFolderName(label, at) : attempt === 1 ? precise : `${precise}-${attempt}`
+      const folder = join(root, name)
+      try { await mkdir(folder); return folder }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       }
     }
-    const destination = join(root, project.name)
-    if (await exists(destination)) throw new ProjectFolderError('PROJECT_EXISTS', `“${project.name}” already exists. Select that folder from your projects.`)
-    staging = await mkdtemp(join(root, '.harness-clone-'))
-    const checkout = join(staging, 'checkout')
-    await (options.clone ?? cloneRepository)(project.repositoryUrl, checkout)
-    if (await exists(destination)) throw new ProjectFolderError('PROJECT_EXISTS', `“${project.name}” was created while cloning. Select that folder from your projects.`)
-    await rename(checkout, destination)
-    return destination
   } catch (error) {
-    if (error instanceof GitProjectError) throw new ProjectFolderError(error.code, error.message)
     if (error instanceof ProjectFolderError) throw error
     throw new ProjectFolderError('PROJECT_PREPARATION_FAILED', 'Could not create a project folder on this machine. Browse for a folder you can edit.')
-  } finally {
-    if (staging) await rm(staging, { force: true, recursive: true }).catch(() => {})
   }
-}
-
-/** No shell interpolation or interactive password prompt. Diagnostics stay
- * bounded and private; only actionable, credential-free messages reach the UI. */
-function cloneRepository(url: string, destination: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('git', ['clone', '--', url, destination], {
-      stdio: ['ignore', 'ignore', 'pipe'],
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never',
-        GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -oBatchMode=yes -oConnectTimeout=20' },
-    })
-    let diagnostic = '', timedOut = false
-    let forceKill: ReturnType<typeof setTimeout> | undefined
-    const deadline = setTimeout(() => {
-      timedOut = true
-      child.kill()
-      forceKill = setTimeout(() => child.kill('SIGKILL'), 2000)
-      forceKill.unref()
-    }, 300_000)
-    deadline.unref()
-    child.stderr?.on('data', (chunk: Buffer) => { diagnostic = (diagnostic + chunk.toString()).slice(0, 8192) })
-    child.on('error', () => {
-      clearTimeout(deadline)
-      reject(new ProjectFolderError('GIT_UNAVAILABLE', 'Git could not start. Install Git on the selected machine, then retry.'))
-    })
-    child.on('close', (code) => {
-      clearTimeout(deadline)
-      clearTimeout(forceKill)
-      if (timedOut) reject(new ProjectFolderError('CLONE_TIMEOUT', 'Cloning took too long. Check the connection and retry.'))
-      else if (code === 0) resolve()
-      else reject(new ProjectFolderError('CLONE_FAILED', /authentication|permission denied|could not read username|repository not found/i.test(diagnostic)
-        ? 'Could not access this repository. Check the URL and GitHub access on the selected machine.'
-        : 'Could not clone the repository. Check the URL and connection, then retry.'))
-    })
-  })
 }

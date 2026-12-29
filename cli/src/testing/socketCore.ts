@@ -8,35 +8,52 @@ import { join } from 'node:path'
 import type { BackendSocket } from '../backendSocket.js'
 import { env } from '../config/env.js'
 import { createCloseRequests } from '../core/agents/close.js'
-import { createHandoffRequest, type Handoff, type HandoffRequest } from '../core/agents/handoff.js'
-import { createLaunchRequests, type RestartAgent, type ResumeAgent } from '../core/agents/launches.js'
+import { createHandoffRequest, type Handoff, type HandoffRequest } from '../services/handoffRequest.js'
+import { createLaunchRequests, type LaunchRequestDeps, type RestartAgent, type ResumeAgent } from '../core/agents/launches.js'
+import { MODELS_OFF, WORKSPACES_OFF, type PreparedFolder, type WorkspacesPort } from '../core/api.js'
 import { createPurgeRequest, createStopRequest } from '../core/agents/lifecycle.js'
 import { createAgentList, type AgentListDeps } from '../core/agents/list.js'
 import { createAgentUpdate } from '../core/agents/update.js'
 import { createMessageRequest } from '../core/input.js'
 import { createQuestionResponse } from '../core/questions.js'
+import { engineTranscriptFor } from '../engines/transcripts.js'
 import { createHistory } from '../core/transcripts/history.js'
 import { createTerminalRequests, type TerminalRequestDeps } from '../core/terminals/requests.js'
 import { createCancelRequest } from '../core/turns/cancel.js'
 import { AgentCreationReceipts } from '../lib/agentCreationReceipt.js'
+import { createHarnessResourcesReader } from '../lib/harnessResources.js'
+import { createHarnessStorageReader } from '../lib/harnessTelemetry.js'
 import { hermesDbForSession } from '../lib/hermesHome.js'
+import { createStoreOf } from '../core/transcripts/stores.js'
 import { registry } from '../lib/registry.js'
+import { openclawSessionDb } from '../lib/openclawStore.js'
 import { stoppedAgents } from '../lib/stoppedAgents.js'
 import { TranscriptPager } from '../lib/transcriptPages.js'
-import { tmuxPaneInfo } from '../lib/tmux.js'
 
 /** `session_get` and `sessions_list` (core/transcripts/history.ts), over the registry and the saved
  *  harnesses, and a pager of their own. */
 export function bindHistory(socket: BackendSocket): void {
   const history = createHistory({
+    readerFor: engineTranscriptFor,
     resolve: (id) => registry.resolve(id),
     stopped: () => stoppedAgents.list(),
     pages: new TranscriptPager(),
-    dbs: { opencode: join(env.OPENCODE_DATA_DIR, 'opencode.db'), kilo: join(env.KILO_DATA_DIR, 'kilo.db'), devin: join(env.DEVIN_HOME, 'sessions.db') },
-    hermesDb: (s) => hermesDbForSession(s),
+    storeOf: createStoreOf({ opencode: join(env.OPENCODE_DATA_DIR, 'opencode.db'), kilo: join(env.KILO_DATA_DIR, 'kilo.db'), devin: join(env.DEVIN_HOME, 'sessions.db'), openclaw: openclawSessionDb }, hermesDbForSession),
   })
   socket.historyProvider = history.sessionGet
   socket.sessionsProvider = history.sessionsList
+}
+
+const monitors = new WeakMap<BackendSocket, Pick<AgentListDeps, 'harnessResourcesReader' | 'harnessStorageReader'>>()
+/** The monitor's readers for a socket, one of each as the daemon's monitor service holds them
+ *  (services/monitor.ts): the list's readings and a purge's forgetting share them. */
+function monitorOf(socket: BackendSocket): Pick<AgentListDeps, 'harnessResourcesReader' | 'harnessStorageReader'> {
+  let monitor = monitors.get(socket)
+  if (!monitor) {
+    monitor = { harnessResourcesReader: createHarnessResourcesReader(() => registry.advertised()), harnessStorageReader: createHarnessStorageReader() }
+    monitors.set(socket, monitor)
+  }
+  return monitor
 }
 
 /** `agents_list` (core/agents/list.ts). The daemon knows each agent's activity; a bare socket does not,
@@ -47,8 +64,8 @@ export function bindAgentList(socket: BackendSocket, over: Partial<AgentListDeps
     stoppedAgents,
     toProject: (s) => socket.toProject(s),
     toStoppedProject: (s) => socket.toStoppedProject(s),
-    harnessResourcesReader: () => socket.harnessResourcesReader(),
-    harnessStorageReader: (agents, invalidate) => socket.harnessStorageReader(agents, invalidate),
+    runtimeChanging: () => false,
+    ...monitorOf(socket),
     monitorActivityProvider: null,
     monitorCompletions: socket.monitorCompletions,
     ...over,
@@ -58,7 +75,7 @@ export function bindAgentList(socket: BackendSocket, over: Partial<AgentListDeps
 /** `terminal_info` and `theme_set` (core/terminals/requests.ts). A bare socket paints no panes: a spec
  *  that checks a theme says where it goes. */
 export function bindTerminalRequests(socket: BackendSocket, over: Partial<TerminalRequestDeps> = {}): void {
-  const requests = createTerminalRequests({ resolve: (id) => registry.resolve(id), paneInfo: (pane) => tmuxPaneInfo(pane), applyTheme: () => {}, ...over })
+  const requests = createTerminalRequests({ resolve: (id) => registry.resolve(id), paneInfo: async () => null, applyTheme: () => {}, ...over })
   socket.terminalInfoProvider = requests.terminalInfo
   socket.themeProvider = requests.themeSet
 }
@@ -93,7 +110,7 @@ export function bindCloseRequests(socket: BackendSocket, cleanupPreview: () => P
 
 /** `agent_purge` and `agent_worktree_delete` (core/agents/lifecycle.ts), through the socket's own purge service. */
 export function bindPurgeRequest(socket: BackendSocket): void {
-  socket.purgeProvider = createPurgeRequest({ purgeAgentService: () => socket.purgeAgentService, invalidateStorage: () => { void socket.harnessStorageReader([], true) } })
+  socket.purgeProvider = createPurgeRequest({ purgeAgentService: () => socket.purgeAgentService, invalidateStorage: () => { void monitorOf(socket).harnessStorageReader([], true) } })
 }
 
 /** `agent_update` (core/agents/update.ts). A bare socket moves no agent to another model and titles no pane. */
@@ -104,29 +121,46 @@ export function bindAgentUpdate(socket: BackendSocket): void {
   }).agentUpdate
 }
 
-/** `agent_handoff_prepare` (core/agents/handoff.ts), written by `prepare`, or by nothing when it is null. */
+/** The handoff service's request through the socket's normal service router. */
 export function bindHandoffRequest(socket: BackendSocket, prepare: ((req: HandoffRequest) => Promise<Handoff>) | null): void {
-  socket.handoffRequestProvider = createHandoffRequest({ prepare })
+  const previous = socket.serviceRouter
+  const answer = createHandoffRequest({ prepare })
+  socket.serviceRouter = (type, payload, asker, reply) => {
+    if (type !== 'agent_handoff_prepare') return previous?.(type, payload, asker, reply) ?? false
+    answer(payload, asker, reply)
+    return true
+  }
 }
 
-const launchers = new WeakMap<BackendSocket, { resume: ResumeAgent | null; restart: RestartAgent | null }>()
+type Launcher = { resume: ResumeAgent | null; restart: RestartAgent | null; modelTarget: LaunchRequestDeps['modelTarget'] | null; workspaces: WorkspacesPort | null }
+const launchers = new WeakMap<BackendSocket, Launcher>()
+
+/** Workspaces that make every folder a create asks git for with [prepare], and nothing else. */
+export const preparingWorkspaces = (prepare: WorkspacesPort['prepareFolder']): WorkspacesPort => ({ ...WORKSPACES_OFF, ready: () => true, prepareFolder: prepare })
+/** The answer of workspaces that made [cwd]. */
+export const prepared = (cwd: string, more: Partial<Extract<PreparedFolder, { ok: true }>> = {}): PreparedFolder => ({ ok: true, cwd, ...more })
+
 /** `agent_create`, `agent_create_status`, `agent_resume`, `agent_restart` and `agent_fork`
  *  (core/agents/launches.ts), over the socket's create and fork slots and receipts of their own. A spec
- *  that resumes or restarts says through what; each call adds to what the last one said. */
-export function bindLaunchRequests(socket: BackendSocket, over: { resume?: ResumeAgent | null; restart?: RestartAgent | null } = {}): void {
+ *  that resumes, restarts, creates on a grid model or asks git for a folder says through what (with none, models and
+ *  workspaces read as off); each call adds to what the last one said. */
+export function bindLaunchRequests(socket: BackendSocket, over: Partial<Launcher> = {}): void {
   let launcher = launchers.get(socket)
   if (!launcher) {
-    const state = { resume: null as ResumeAgent | null, restart: null as RestartAgent | null }
+    const state: Launcher = { resume: null, restart: null, modelTarget: null, workspaces: null }
     launcher = state
     launchers.set(socket, state)
     const launches = createLaunchRequests({
       receipts: new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations')),
       createAgent: () => socket.onCreateAgent, forkAgent: () => socket.onForkAgent,
       resumeAgent: () => state.resume, restartAgent: () => state.restart,
-      byAgent: (id) => registry.byAgent(id), toProject: (s) => socket.toProject(s),
+      byAgent: (id) => registry.byAgent(id), stoppedAgent: (id) => stoppedAgents.get(id) ?? undefined, toProject: (s) => socket.toProject(s),
+      modelTarget: (selection) => (state.modelTarget ?? MODELS_OFF.launchTarget)(selection),
+      workspaces: () => state.workspaces,
     })
     socket.createProvider = launches.create
     socket.createStatusProvider = launches.createStatus
+    socket.cancelCreateProvider = launches.cancelCreate
     socket.restartProvider = launches.relaunch
     socket.forkProvider = launches.fork
   }

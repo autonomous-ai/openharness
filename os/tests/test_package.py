@@ -24,12 +24,23 @@ class PackageIdentity(unittest.TestCase):
             with patch.object(package, 'validate_runtime', return_value={'source_commit': 'a' * 40}):
                 identity = package.stage(Path(__file__).resolve().parents[2], runtime, destination, 'a' * 40)
             config = destination / 'etc/skel/.config/opencode'
+            # Connections are the CLI's (`harness connections`, its daemon's bridge): no OS copy.
+            self.assertFalse((destination / 'usr/lib/harness-os/connections').exists())
+            self.assertFalse((destination / 'usr/lib/systemd/user/harness-connections.socket').exists())
+            self.assertTrue((destination / 'usr/share/harness-os/browser-home/home.crx').is_file())
+            self.assertEqual((destination / 'usr/lib/harness-os/browser_home.py').stat().st_mode & 0o777, 0o755)
+            self.assertTrue((destination / 'etc/chromium/native-messaging-hosts/ai.autonomous.harness_home.json').is_file())
+            self.assertIn('harness connections', (destination / 'usr/share/harness-os/connections.md').read_text())
+            self.assertNotIn('connections', (destination / 'usr/bin/harness').read_text())
             self.assertFalse((config / 'AGENTS.md').is_symlink())
             self.assertIn('/usr/share/harness-os/guide.md', (config / 'AGENTS.md').read_text())
             self.assertIn('Super+n', (destination / 'usr/share/harness-os/guide.md').read_text())
             settings = json.loads((config / 'opencode.json').read_text())
             self.assertEqual(settings['update'], 'disable')
-            self.assertFalse(set(settings) & {'model', 'provider', 'providers', 'instructions'})
+            # No model of its own (owner, 2026-11-03): OpenCode starts on whatever free model upstream
+            # defaults to. The pinned Muse Spark Free answered "Model is unavailable". Providers and
+            # instructions stay upstream's too.
+            self.assertFalse(set(settings) & {'model', 'small_model', 'provider', 'providers', 'instructions'})
             self.assertEqual(settings['permissions'], [
                 {'action': 'external_directory', 'resource': '/usr/share/harness-os/*', 'effect': 'allow'},
                 {'action': 'read', 'resource': '/usr/share/harness-os/*', 'effect': 'allow'},
@@ -38,7 +49,13 @@ class PackageIdentity(unittest.TestCase):
             # Validate the real staged package with the same guard that protects
             # installed systems, not only an isolated archive fixture.
             output = base / 'harness-os.pkg.tar.gz'
-            package.archive_package(destination, output, 'pkgname = harness-os\npkgver = 1-1\narch = x86_64\n', 123456)
+            package.archive_package(destination, output, package.package_info('1-1', 123456, 1024), 123456)
+            with tarfile.open(output) as archive:
+                metadata = archive.extractfile('.PKGINFO').read().decode().splitlines()
+            depends = {row.removeprefix('depend = ') for row in metadata if row.startswith('depend = ')}
+            self.assertTrue({'gtklock', 'grim', 'slurp', 'foot', 'tmux', 'nodejs-lts-krypton'} <= depends)
+            self.assertNotIn('labwc', depends)
+            self.assertTrue(depends <= set((Path(__file__).parents[1] / 'packages.x86_64').read_text().split()))
             spec = importlib.util.spec_from_file_location('runtime_package_check', Path(__file__).parents[1] / 'runtime_update.py')
             updater = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(updater)

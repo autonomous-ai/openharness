@@ -1,13 +1,15 @@
-import { SharingEndedError, type HarnessShareRelay } from './sharing/relay.js'
 import { randomUUID } from 'node:crypto'
 import type { AppSwarms } from './cable/cableSession.js'
-import { notificationReadToken, type UnreadNotification } from './cable/notificationRead.js'
+import { notificationReadToken, type UnreadNotification } from './lib/notificationRead.js'
 import type http from 'node:http'
 import type { Socket } from 'node:net'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
 import { watchSocketLiveness } from './lib/wsLiveness.js'
 import { isLoopbackRequest, loopbackHosts } from './lib/loopbackRequest.js'
-import { isTrustedLocal } from './lib/localSocket.js'
+import { isTrustedLocal, pipeProofOf } from './lib/localSocket.js'
+import { PIPE_PROOF_HEADER } from './lib/windows/pipeAuth.js'
+import { localCredentialMatches } from './lib/localCredential.js'
+import { peerIsThisAccount, type PeerAccount } from './lib/peerAccount.js'
 import type { Frame, LocalClientSink } from './backendSocket.js'
 import {
   decodeTerminalLocal,
@@ -15,7 +17,9 @@ import {
   TERMINAL_LOCAL_PASTE_MAX_PAYLOAD_BYTES,
   type TerminalBinaryClear,
 } from './lib/terminalBinary.js'
-import { RelayConnectError, type RelaySession, type RemoteRelayPool } from './lib/remoteRelay.js'
+import { RelayConnectError } from './lib/relayFrames.js'
+import { codeOrLength } from './lib/log.js'
+import type { WindowRelay, WindowRelaySession } from './core/api.js'
 // Reserved retired feature frames: transport refusals only, no optional implementation.
 const DAEMON_IN_TYPES = new Set(['daemon_act', 'daemon_presence', 'daemon_talk', 'daemon_open', 'daemon_shown', 'daemon_confirm'])
 const DAEMON_PLATE_GET = 'daemon_plate_get'
@@ -23,25 +27,30 @@ const DAEMON_PLATE = 'daemon_plate'
 
 export const LOCAL_WS_PATH = '/api/local-ws'
 export const LOCAL_WS_PROTOCOL_VERSION = 1
+/** What a tool (`harness new`, `harness hardware watch`) may ask of this daemon that an older one would silently ignore.
+ *  `restart-home`: `agent_restart`'s `home`, which an older one would answer with a restart in the same home. */
+const LOCAL_TOOL_FEATURES = ['openclaw-local', 'dial-watch', 'restart-home'] as const
 
-const MAX_JSON_BYTES = 512 * 1024
 const LOCAL_IDLE_DEADLINE_MS = 40_000
 // The `ws` library enforces this on EVERY message on this socket, JSON or binary — so it has to
 // cover the largest binary frame this transport carries, not just JSON control frames. That is a
 // paste (see TERMINAL_LOCAL_PASTE_MAX_PAYLOAD_BYTES in terminalBinary.ts), plus a little slack for
-// the local frame header; ordinary JSON frames stay bounded by MAX_JSON_BYTES regardless.
+// the local frame header; ordinary JSON frames stay bounded by LOCAL_JSON_MAX_BYTES regardless.
 const MAX_WS_MESSAGE_BYTES = TERMINAL_LOCAL_PASTE_MAX_PAYLOAD_BYTES + 4_096
 
-import type { WindowVoiceReply } from './cable/windowRoute.js'
+import { LOCAL_JSON_MAX_BYTES } from './lib/localJsonLimit.js'
 
 export interface LocalWsBackend {
-  /** `tool`: `harness pair` or the harnessd MCP server — answered like any local client, never presence. */
-  registerLocalClient: (connId: string, sink: LocalClientSink, opts?: { tool?: boolean }) => boolean
+  /** `tool`: `harness pair` or the harnessd MCP server — answered like any local client, never presence.
+   *  `watch`: what a tool asked to be sent as it changes; a window is sent it anyway. */
+  registerLocalClient: (connId: string, sink: LocalClientSink, opts?: { tool?: boolean; surface?: 'tui'; watch?: readonly 'dial'[] }) => boolean
   unregisterLocalClient: (connId: string) => Promise<void>
   handleLocalFrame: (connId: string, frame: Frame) => void
   handleLocalBinary: (connId: string, frame: TerminalBinaryClear) => Promise<void>
   /** The agent this window has focused, or null — which of its terminals gets the short output window. */
-  setLocalTerminalFocus?: (connId: string, agentId: string | null) => void
+  setLocalTerminalFocus?: (connId: string, agentId: string | null, visibleAgents?: readonly string[]) => void
+  /** hn's `product_observe`, from a connection on this computer's own socket bound to this machine. */
+  observeProduct?: (connId: string, payload: unknown) => void
 }
 
 export interface LocalWsServerOptions {
@@ -49,10 +58,15 @@ export interface LocalWsServerOptions {
   backend: LocalWsBackend
   /** The daemon's Unix-socket server (lib/localSocket.ts), served the same endpoint beside TCP. */
   localSocketServer?: http.Server | null
+  /** The daemon's local credential (lib/localCredential.ts). Given, a TCP upgrade must carry it: the
+   *  loopback port takes any local OS user's process, the Unix socket only this user's. */
+  localCredential?: string
+  /** Whether a TCP caller runs as this OS account (lib/peerAccount.ts). A test's stand-in for another account. */
+  peerAccount?: PeerAccount
   /** Serves a `machine_select` for any OTHER machine this signed-in user owns, by relaying to
-   *  backend's `/api/web-ws` — see lib/remoteRelay.ts. Omit to keep today's own-machine-only behavior. */
-  relayPool?: RemoteRelayPool
-  shareRelay?: HarnessShareRelay
+   *  backend's `/api/web-ws` — see lib/remoteRelay.ts — and one for a harness shared with this account
+   *  (`shareId`, sharing/relay.ts). Both are the gateway's. Omit to keep today's own-machine-only behavior. */
+  relayPool?: WindowRelay
   autonomousEnv?: string
   /**
    * Who a window on this computer is, for a `terminal_open` it relays to another machine without
@@ -83,24 +97,11 @@ export interface LocalWsServerOptions {
   onAppSwarms?: (swarms: AppSwarms | null) => void
   /** Tab membership for cleanup, scoped to the reporting window, including local utility tabs. */
   onAppTabAgents?: (connection: string, agentIds: string[] | null) => void
-  /**
-   * The window asked WHICH AGENT a typed task belongs to (⌘K). Answers, and sends NOTHING.
-   *
-   * Two frames rather than one, and the split is the design: the window decides whether the answer is
-   * good enough to act on. Fold them together with a `commit` flag and the confidence threshold moves in
-   * here, where nothing knows what the person is looking at.
-   */
-  onRouteTask?: (text: string) => Promise<RouteAnswer>
-  /**
-   * The window committed to an agent — deliver the task, and SAY whether it could be delivered.
-   *
-   * It answers for the same reason `route_task` does. The remote leg carries no ack of its own, so a
-   * machine that has gone deaf takes the turn and nothing comes back; with the palette closing silently
-   * on a confident route, that is a spoken instruction that vanishes with no mark anywhere.
-   */
-  onRouteSend?: (agentId: string, text: string) => { ok: true } | { ok: false; machine: string; reason: string }
-  /** The dial right now, sent to a window the moment it connects — it may have missed the announcement. */
-  dialStatus?: () => { attached: boolean; fw?: string; updating?: string }
+  /** Handlers for declared service frames; unrelated traffic stays on the terminal path. */
+  serviceFrames?: ReadonlyMap<string, (connId: string, frame: Frame) => Promise<Frame | null>>
+  /** The dial right now, sent to a window, or a tool that asked for the dial, the moment it connects — it may have
+   *  missed the announcement. */
+  dialStatus?: () => Record<string, unknown>
   /**
    * A window changed a device's settings. `id` names which device on this desk; the rest of the payload
    * is the patch, and an absent field is a setting the window is not changing.
@@ -115,17 +116,9 @@ export interface LocalWsServerOptions {
   /** The core's end of its out-of-process services (core/serviceLinks.ts): a `machine_select` with
    *  `role: "service"` is handed here, and the connection is the service's from then on. */
   services?: {
-    accept(service: string, token: string, sink: LocalClientSink, close: (code: number, reason: string) => void): { receive(frame: Frame): void; closed(): void } | null
+    accept(service: string, token: string, sink: LocalClientSink & { buffered(): number }, close: (code: number, reason: string) => void, accepted: () => void):
+      { receive(frame: Frame): void; receiveBinary(bytes: Uint8Array): void; closed(): void } | null
   }
-  /**
-   * The window answering a `voice_route_request` — words spoken into the dial that IT was asked to route.
-   *
-   * One-way and uncorrelated by `requestId`, unlike ⌘B above, because the question travelled the other
-   * way: the daemon asked, so the daemon holds the pending id (`voiceId`) and the window is simply
-   * reporting. `taken` first, then `sent` or `cancelled` — see cable/windowRoute.ts for why the ack is a
-   * separate frame rather than a flag on the answer.
-   */
-  onVoiceRouteReply?: (voiceId: string, reply: WindowVoiceReply) => void
   onSelectionReply?: (connId: string, machineId: string, payload: Record<string, unknown>) => void
   onVisitReply?: (connId: string, machineId: string, payload: Record<string, unknown>) => void
   onFormReply?: (connId: string, machineId: string, payload: Record<string, unknown>) => void
@@ -133,45 +126,6 @@ export interface LocalWsServerOptions {
 
 /** The reply each request among them gets. */
 const DAEMON_RESULT: Record<string, string> = { daemon_act: 'daemon_act_result', daemon_talk: 'daemon_talk_result', daemon_open: 'daemon_open_result', daemon_confirm: 'daemon_confirm_result' }
-
-/** One candidate, as the window draws it in the picker. */
-export interface RouteCandidate {
-  agentId: string
-  /** Which machine to open the pane on. Names are for reading; this is for acting. */
-  machineId: string
-  name: string
-  /** Which computer it runs on. The list spans every machine, and two agents called "api" on two of them
-   *  are otherwise the same row twice. */
-  machine: string
-  /** What it was last doing — the line under the name when the window has to ask. */
-  recent: string
-  /** Which CLI it runs on — 'claude', 'codex', … The window draws the same engine mark its rail does, so
-   *  a row in the picker and the same agent in the rail are recognisably one thing. */
-  engine: string
-  /** How well the router thought this one fits, 0..1. DISPLAY ONLY — the pick is [RouteAnswer.agentId]
-   *  and the number that gates it is [RouteAnswer.confidence]. 0 means the router said nothing about
-   *  this candidate, which the window draws as no bar rather than as an empty one. */
-  confidence: number
-}
-
-export interface RouteAnswer {
-  agentId: string
-  machineId: string
-  name: string
-  confidence: number
-  reason: string
-  /** The best few, most confident first. Only read when the window decides to ask. */
-  candidates: RouteCandidate[]
-  /** How many agents were weighed, and across how many computers — what the window shows while it waits.
-   *  The candidate list is capped, so this is the only place that says whether the right agent was even
-   *  in the running. */
-  weighed: number
-  machines: number
-  /** 'model' when a classifier answered, 'heuristic' when name matching stood in for it. Both land on a
-   *  low confidence by design; this is what lets the window say WHICH happened instead of showing the
-   *  same sentence for a router that was unsure and one that never ran. */
-  via: string
-}
 
 export interface LocalWsServer {
   close: () => Promise<void>
@@ -183,17 +137,21 @@ function isLoopback(address: string | undefined): boolean {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
 }
 
-function rejectUpgrade(socket: Socket, status: number, reason: string): void {
+export function rejectUpgrade(socket: Socket, status: number, reason: string, retryAfter?: number): void {
   if (socket.destroyed) return
+  // A refused client that resets before the reply is flushed raised an uncaught ECONNRESET on Windows (fatal-guard).
+  // The refusal is the whole exchange, so its reset is no failure of ours.
+  socket.on('error', () => {})
   socket.end(
     `HTTP/1.1 ${status} ${reason}\r\n` +
+    (retryAfter === undefined ? '' : `Retry-After: ${retryAfter}\r\n`) +
     'Connection: close\r\n' +
     'Content-Length: 0\r\n' +
     '\r\n',
   )
 }
 
-function jsonFrame(raw: RawData): Frame | null {
+function jsonFrame(raw: RawData, maxBytes = LOCAL_JSON_MAX_BYTES): (Frame & { type: string }) | null {
   const bytes = Buffer.isBuffer(raw)
     ? raw
     : raw instanceof ArrayBuffer
@@ -201,12 +159,12 @@ function jsonFrame(raw: RawData): Frame | null {
       : Array.isArray(raw)
         ? Buffer.concat(raw)
         : Buffer.alloc(0)
-  if (!bytes.length || bytes.length > MAX_JSON_BYTES) return null
+  if (!bytes.length || bytes.length > maxBytes) return null
   try {
     const value = JSON.parse(bytes.toString('utf8')) as unknown
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null
     const frame = value as Frame
-    return typeof frame.type === 'string' && frame.type.length <= 100 ? frame : null
+    return typeof frame.type === 'string' && frame.type.length <= 100 ? frame as Frame & { type: string } : null
   } catch {
     return null
   }
@@ -258,6 +216,35 @@ function appSwarmsFrom(payload: unknown): AppSwarms | null {
   return { active, swarms, tiles }
 }
 
+/**
+ * The window's unread list, checked row by row. This frame is parsed in a file the core loads, so it
+ * reaches the core bounded, not just by the 512 KiB frame: 8 rows, the window's own ceiling (the desktop
+ * sends the dial's eight), and each text cut to 4,096 UTF-16 units, far past what a drawer row shows, so
+ * the dial's words and read matching are unchanged. A cut never splits a surrogate pair.
+ */
+function appUnreadFrom(payload: unknown): UnreadNotification[] {
+  const raw = (payload as Record<string, unknown> | undefined)?.items
+  const items: UnreadNotification[] = []
+  for (const row of Array.isArray(raw) ? raw : []) {
+    const item = row as Record<string, unknown> | null
+    const agentId = item?.agentId
+    const machineId = item?.machineId
+    if (typeof agentId !== 'string' || !agentId || typeof machineId !== 'string') continue
+    let text = typeof item?.text === 'string' ? item.text.slice(0, 4096) : ''
+    if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1)
+    const readToken = notificationReadToken(item?.readToken)
+    items.push({ agentId, machineId, question: item?.question === true, text, ...(readToken ? { readToken } : {}) })
+    if (items.length === 8) break
+  }
+  return items
+}
+
+/** [raw]'s length in bytes, with nothing copied or made: it is read for every message. */
+function rawBytes(raw: RawData): number {
+  if (Array.isArray(raw)) { let total = 0; for (const part of raw) total += part.byteLength; return total }
+  return raw.byteLength
+}
+
 function binaryBytes(raw: RawData): Uint8Array {
   if (Buffer.isBuffer(raw)) return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
   if (raw instanceof ArrayBuffer) return new Uint8Array(raw)
@@ -275,9 +262,10 @@ function withLocalClient(frame: Frame, localClient: LocalWsServerOptions['localC
 }
 
 /**
- * Add an internal loopback WebSocket endpoint to the CLI's existing HTTP server. It intentionally has
- * no credential: loopback-only, no Origin header, and the desktop computer-id validation identify the
- * local process without placing SSO credentials on this transport.
+ * Add an internal loopback WebSocket endpoint to the CLI's existing HTTP server. Over the daemon's Unix
+ * socket it takes no credential: the filesystem says who the peer is. Over TCP it takes the daemon's
+ * local credential (lib/localCredential.ts) — never an SSO credential — besides being loopback-only with
+ * no Origin header: any OS user's process can reach the loopback port.
  */
 /** How long a closing server waits for its clients to answer the close before it drops them. */
 export const LOCAL_WS_CLOSE_GRACE_MS = 1_000
@@ -286,20 +274,31 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_WS_MESSAGE_BYTES,
-    // The loopback endpoint deliberately has no credential. Echo a protocol only for generic WS
-    // clients that insist on proposing one; it carries no authority and is never inspected.
+    // The local credential travels in a header, never a subprotocol. Echo a protocol only for generic
+    // WS clients that insist on proposing one; it carries no authority and is never inspected.
     handleProtocols: (protocols) => [...protocols][0] ?? false,
+  })
+  // Over the Windows pipe every answer proves the daemon's token (lib/windows/pipeAuth.ts), and so does the 101: a
+  // client drops a connection whose upgrade carries no proof. Nothing is added on TCP or the Unix socket.
+  wss.on('headers', (headers, req) => {
+    const proof = pipeProofOf(req)
+    if (proof) headers.push(`${PIPE_PROOF_HEADER}: ${proof}`)
   })
   // One desktop can have a connection per machine. Once a live window reports its selected pane,
   // background terminal attachments on ANY of those connections must not overwrite that selection.
   const explicitFocusClients = new Set<string>()
   const windowSinks = new Map<string, LocalClientSink>()
+  // The desktop reports the same desk on one connection per machine. Losing a
+  // remote relay must not erase the desk while another connection still holds it.
+  // Map order records the latest announcement, including a replacement socket.
+  const paneRosters = new Map<string, { ids: string[]; foreground: boolean }>()
+  const swarmRosters = new Map<string, AppSwarms>()
 
   const onUpgrade = (req: http.IncomingMessage, socket: Socket, head: Buffer): void => {
     const path = (req.url ?? '').split('?')[0]
     if (path !== LOCAL_WS_PATH) return
-    // Over the daemon's own socket (lib/localSocket.ts) the filesystem already vouched for the peer;
-    // it has no address or port to check. It still must not be a browser.
+    // Over the daemon's own socket (lib/localSocket.ts) the filesystem already vouched for the peer, or, on Windows,
+    // the request proved the daemon's token over its pipe; it has no address or port to check. It still must not be a browser.
     if (isTrustedLocal(req)) {
       if (req.headers.origin) { rejectUpgrade(socket, 403, 'Forbidden'); return }
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
@@ -315,7 +314,28 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
       rejectUpgrade(socket, 403, 'Forbidden')
       return
     }
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
+    // Another OS user's process reaches this port too (a guest's harness, say): only this user's carries
+    // the credential.
+    if (options.localCredential !== undefined && !localCredentialMatches(options.localCredential, req)) {
+      rejectUpgrade(socket, 401, 'Unauthorized')
+      return
+    }
+    if (options.localCredential === undefined) {
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
+      return
+    }
+    // A credential another account heard while it held this port during a restart (audit H1) must open nothing.
+    // Nothing else listens on this socket until the upgrade: a client's reset while the lookup runs would be uncaught.
+    const ignoreReset = (): void => {}
+    socket.on('error', ignoreReset)
+    void (options.peerAccount ?? peerIsThisAccount)(req.socket).then((mine) => {
+      socket.off('error', ignoreReset)
+      if (socket.destroyed) return
+      // Who is calling could not be looked up in time: not a refusal, and the client reconnects.
+      if (mine === 'unanswered') { rejectUpgrade(socket, 503, 'Service Unavailable', 1); return }
+      if (!mine) { rejectUpgrade(socket, 401, 'Unauthorized'); return }
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
+    }, () => { socket.off('error', ignoreReset); rejectUpgrade(socket, 401, 'Unauthorized') })
   }
   const servers = [server, ...(options.localSocketServer ? [options.localSocketServer] : [])]
   for (const each of servers) each.on('upgrade', onUpgrade)
@@ -330,13 +350,13 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
     // Which machine THIS connection is bound to. The app opens one local socket per machine, so it is
     // fixed for the life of the connection — set once, beside `selected`.
     let boundMachineId: string | null = null
-    let relay: RelaySession | null = null
+    let relay: WindowRelaySession | null = null
     /** Whether this connection ever reported a tile roster — only then is clearing it ours to do. */
     let sentPanes = false
     let sentSwarms = false
     let chain = Promise.resolve()
     /** Set when this connection is one of the core's services, not a window. */
-    let serviceLink: { receive(frame: Frame): void; closed(): void } | null = null
+    let serviceLink: { receive(frame: Frame): void; receiveBinary(bytes: Uint8Array): void; closed(): void } | null = null
 
     const sink: LocalClientSink = {
       sendFrame: (frame) => {
@@ -373,31 +393,42 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
         close(4403, 'machine mismatch')
         return
       }
+      // A harness someone shared with this account, watched read-only through the gateway, which holds the
+      // Share relay's socket (sharing/relay.ts): 4403 when the share ended, 1013 when it is out of reach.
       if (typeof payload.shareId === 'string') {
-        if (!options.shareRelay) { close(4403, 'Sharing is unavailable'); return }
+        if (!options.relayPool?.acquireShare) { close(4403, 'Sharing is unavailable'); return }
         try {
-          relay = await options.shareRelay.acquire(requestedMachineId, payload.shareId, terminalSink, close)
+          relay = await options.relayPool.acquireShare(requestedMachineId, payload.shareId, terminalSink, close)
           if (ws.readyState !== WebSocket.OPEN) { relay.detach(); return }
           selected = true
         } catch (error) {
-          close(error instanceof SharingEndedError ? 4403 : 1013,
-            error instanceof Error ? error.message.slice(0, 120) : 'Sharing unavailable')
+          // A code (SHARING_ENDED) reaches the window; anyone's words never do.
+          close(error instanceof RelayConnectError && error.closeCode ? error.closeCode : 1013,
+            error instanceof Error && codeOrLength(error.message) === error.message ? error.message : 'Sharing unavailable')
         }
         return
       }
       // One of the core's own services, started by harnessd's master: its frames go to its link, and it
-      // never joins the windows' event stream.
-      if (requestedMachineId === options.machineId && payload.role === 'service') {
-        const link = options.services?.accept(String(payload.service ?? ''), String(payload.token ?? ''), sink, close) ?? null
+      // never joins the windows' event stream. Known by its token, the secret the master gave only it and
+      // the core for this boot, never by the machine id it names: a signed-in core serves under its
+      // account's machine id while a service names this computer's, and matching them refused every
+      // service of every signed-in daemon (found by the release rehearsal, signed in).
+      if (payload.role === 'service') {
+        const link = options.services?.accept(String(payload.service ?? ''), String(payload.token ?? ''), { ...sink, buffered: () => ws.bufferedAmount }, close, () => {
+          sink.sendFrame({ type: 'connected', payload: { machineId: options.machineId, transport: 'local', localProtocolVersion: LOCAL_WS_PROTOCOL_VERSION, service: payload.service } })
+        }) ?? null
         if (!link) { close(4401, 'service refused'); return }
         serviceLink = link
         selected = true
-        sink.sendFrame({ type: 'connected', payload: { machineId: options.machineId, transport: 'local', localProtocolVersion: LOCAL_WS_PROTOCOL_VERSION, service: payload.service } })
         return
       }
       if (requestedMachineId === options.machineId) {
         tool = payload.tool === true
-        if (!options.backend.registerLocalClient(connId, terminalSink, tool ? { tool: true } : {})) {
+        // Outside text: only names this daemon knows are kept. A window's is never read: it is sent the dial anyway.
+        const watch: readonly 'dial'[] = tool && Array.isArray(payload.watch) && payload.watch.includes('dial') ? ['dial'] : []
+        // `harness tui` says so; every other window is the desktop app. Each is its own presence.
+        const registration = tool ? { tool: true, watch } : payload.client === 'tui' ? { surface: 'tui' as const } : {}
+        if (!options.backend.registerLocalClient(connId, terminalSink, registration)) {
           close(1011, 'local registration failed')
           return
         }
@@ -411,11 +442,14 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
             localProtocolVersion: LOCAL_WS_PROTOCOL_VERSION,
             terminalProtocolVersion: TERMINAL_BINARY_VERSION,
             e2ee: false,
+            // A tool's frame only: the window's handshake parser is shared with the relay path (below).
+            ...(tool ? { features: [...LOCAL_TOOL_FEATURES] } : {}),
           },
         })
         // Right after, not inside `connected`: the window's handshake parser is shared with the
-        // relay path, and a field it does not expect is a field it has to learn to ignore.
-        if (options.dialStatus) sink.sendFrame({ type: 'dial_status', payload: options.dialStatus() })
+        // relay path, and a field it does not expect is a field it has to learn to ignore. A tool that did not
+        // ask for the dial is not told it.
+        if (options.dialStatus && (!tool || watch.includes('dial'))) sink.sendFrame({ type: 'dial_status', payload: options.dialStatus() })
         if (options.openQuestions) {
           const open = options.openQuestions()
           for (const asked of open) sink.sendFrame(asked)
@@ -432,17 +466,22 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
         close(4403, 'machine mismatch')
         return
       }
+      // A tool reads only its own replies, so it gets a background pool like any other, never the window's shared one:
+      // that upstream would carry the tool's select when the tool dialled first. `relayIsolation` upstream tells the
+      // backend it hears only frames addressed to it and is no app on that machine (OPENHARNES-13).
+      const isolated = payload?.relayIsolation === true || payload?.tool === true
       // The local client observed a live RPC time out against an otherwise-"connected" machine —
       // its pooled entry is suspect (most commonly the relayed machine's own Harness process
       // restarted, dropping its E2EE session without the transport itself ever closing). Drop it
       // so this select dials fresh instead of handing back the same dead session again.
       if (payload?.forceReconnect === true) {
-        if (payload?.relayIsolation === true) options.relayPool.invalidateIsolated(requestedMachineId)
+        if (isolated) options.relayPool.invalidateIsolated(requestedMachineId)
         else options.relayPool.invalidate(requestedMachineId)
       }
       try {
-        relay = payload?.relayIsolation === true
-          ? await options.relayPool.acquireIsolated(requestedMachineId, options.autonomousEnv, frame, terminalSink, close)
+        relay = isolated
+          ? await options.relayPool.acquireIsolated(requestedMachineId, options.autonomousEnv,
+            { ...frame, payload: { ...payload, relayIsolation: true } }, terminalSink, close)
           : await options.relayPool.acquire(requestedMachineId, options.autonomousEnv, frame, terminalSink, close)
         if (ws.readyState !== WebSocket.OPEN) { relay.detach(); return }
         selected = true
@@ -450,16 +489,34 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
       } catch (err) {
         const noPeerLink = err instanceof RelayConnectError && err.message === 'NO_PEER_LINK'
         const code = noPeerLink ? 4404 : err instanceof RelayConnectError && err.closeCode ? err.closeCode : 1011
-        close(code, err instanceof Error ? err.message.slice(0, 120) : 'relay failed')
+        // The app reads the code (MACHINE_OFFLINE, NO_PEER_LINK); anyone's words never reach it.
+        close(code, err instanceof Error && codeOrLength(err.message) === err.message ? err.message : 'relay failed')
       }
       return
     }
 
+    // A JSON frame past LOCAL_JSON_MAX_BYTES is refused by name, with its size and the limit, before the close (1009, too big): closed
+    // with no word, an agent that posted a long log heard only "The connection to Harness closed." (Q3, 2026-11-10).
+    const tooLarge = (raw: RawData, isBinary: boolean): boolean => {
+      if (isBinary || serviceLink || ws.readyState !== WebSocket.OPEN) return false
+      const bytes = rawBytes(raw)
+      if (bytes <= LOCAL_JSON_MAX_BYTES) return false
+      console.warn(`[local-ws] ${connId} FRAME_TOO_LARGE ${bytes} bytes, past ${LOCAL_JSON_MAX_BYTES}: refused, closing`)
+      ws.send(JSON.stringify({ type: 'frame_too_large', payload: { error: 'FRAME_TOO_LARGE', bytes, limit: LOCAL_JSON_MAX_BYTES } }))
+      close(1009, 'frame too large')
+      return true
+    }
+
     ws.on('message', (raw, isBinary) => {
       chain = chain.then(() => {
+        if (tooLarge(raw, isBinary)) return
         if (!selected) return selectMachine(raw, isBinary)
         if (serviceLink) {
-          const frame = isBinary ? null : jsonFrame(raw)
+          if (isBinary) { serviceLink.receiveBinary(binaryBytes(raw)); return }
+          // Tropic's agent list exceeded the window's 512 KiB limit and kept
+          // dropping the gateway, taking every remote pane with it. Only a
+          // token-authenticated service may use the existing transport ceiling.
+          const frame = jsonFrame(raw, MAX_WS_MESSAGE_BYTES)
           if (!frame) { close(4400, 'invalid json frame'); return }
           serviceLink.receive(frame)
           return
@@ -491,6 +548,15 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
           }
           return
         }
+        // hn's own measurement, for this computer's product-usage queue alone: one-way, never answered,
+        // never relayed to another machine or handed to the backend socket's dispatch. Over the owner's
+        // socket only, from a window (not a tool) bound to this machine; the backend checks it is hn's.
+        if (parsed?.type === 'product_observe') {
+          if (trusted && !tool && !relay && boundMachineId === options.machineId && windowSinks.has(connId)) {
+            options.backend.observeProduct?.(connId, parsed.payload)
+          }
+          return
+        }
         // THE APP MOVED — tell whoever wants to follow it, before the frame is dispatched either way.
         // Sniffed here rather than in the backend socket because that path never sees a RELAYED machine's
         // frames: those are forwarded upstream a few lines below and would be invisible, which is exactly
@@ -514,6 +580,8 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
             // announcing work that is in plain sight.
             const foreground = payload?.foreground !== false
             sentPanes = true
+            paneRosters.delete(connId)
+            paneRosters.set(connId, { ids, foreground })
             options.onAppPanes(ids, foreground)
             return
           }
@@ -546,20 +614,7 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
         // that may be busy.
         if (!isBinary && options.onAppUnread) {
           if (parsed?.type === 'app_unread') {
-            const raw = (parsed.payload as Record<string, unknown> | undefined)?.items
-            const items = Array.isArray(raw)
-              ? raw.flatMap((row) => {
-                  const item = row as Record<string, unknown> | null
-                  const agentId = item?.agentId
-                  const machineId = item?.machineId
-                  const text = typeof item?.text === 'string' ? item.text : ''
-                  return typeof agentId === 'string' && agentId && typeof machineId === 'string'
-                    ? [{ agentId, machineId, question: item?.question === true, text,
-                        ...(notificationReadToken(item?.readToken) ? { readToken: notificationReadToken(item?.readToken) } : {}) }]
-                    : []
-                })
-              : []
-            options.onAppUnread(items)
+            options.onAppUnread(appUnreadFrom(parsed.payload))
             return
           }
         }
@@ -568,78 +623,27 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
             const swarms = appSwarmsFrom(parsed.payload)
             if (swarms) {
               sentSwarms = true
+              swarmRosters.delete(connId)
+              swarmRosters.set(connId, swarms)
               options.onAppSwarms(swarms)
               options.onAppTabAgents?.(connId, swarms.swarms.flatMap(s => s.agentIds))
             }
             return
           }
         }
-        // ⌘K: the only REQUEST/RESPONSE pair this socket serves. Everything else on it is one-way.
+        // A frame a service answers (core/api.ts `SERVICE_WS_FRAMES`): ⌘K's pick and its send, and the window's answer to a
+        // spoken task. Consumed here like app_focus, on a connection relayed to another machine too: each describes a hand
+        // at this desk, not anything a machine could act on. ⌘K rides the app's own rpc convention, `payload.requestId`
+        // out and the same id back (ws_conn.dart `request()`), and an answer ALWAYS goes back: the window holds a spinner
+        // open on that id, and silence is the one reply it cannot recover from.
         //
-        // It rides the app's OWN rpc convention — `payload.requestId` out, the same id back — which the
-        // window already implements end to end: the pending map, the timeout, the queue-across-reconnect
-        // and the logging are all there (ws_conn.dart `request()`). Inventing a second correlation field
-        // here would have meant a second, thinner copy of all of it on the side that already had one.
-        //
-        // Consumed here like app_focus: it describes a hand at this desk, not anything the machine could
-        // act on.
-        if (!isBinary && (options.onRouteTask || options.onRouteSend || options.onVoiceRouteReply)) {
-          if (parsed?.type === 'route_task' && options.onRouteTask) {
-            const onRouteTask = options.onRouteTask
-            return (async () => {
-              const payload = parsed.payload as Record<string, unknown> | undefined
-              const requestId = typeof payload?.requestId === 'string' ? payload.requestId : ''
-              const text = typeof payload?.text === 'string' ? payload.text.trim() : ''
-              // An answer ALWAYS goes back, even for a question we cannot serve: the window is holding a
-              // spinner open on this id, and silence is the one reply it cannot recover from.
-              let answer: RouteAnswer = { agentId: '', machineId: '', name: '', confidence: 0, reason: 'empty task', candidates: [], weighed: 0, machines: 0, via: '' }
-              if (text) {
-                try {
-                  answer = await onRouteTask.call(options, text)
-                } catch (err) {
-                  answer = { agentId: '', machineId: '', name: '', confidence: 0, reason: (err as Error).message.slice(0, 120), candidates: [], weighed: 0, machines: 0, via: '' }
-                }
-              }
-              sink.sendFrame({ type: 'route_result', payload: { requestId, ...answer } })
-              return
-            })()
-          }
-          if (parsed?.type === 'voice_route_reply' && options.onVoiceRouteReply) {
-            const payload = parsed.payload as Record<string, unknown> | undefined
-            const voiceId = typeof payload?.voiceId === 'string' ? payload.voiceId : ''
-            const state = typeof payload?.state === 'string' ? payload.state : ''
-            const agentId = typeof payload?.agentId === 'string' ? payload.agentId : ''
-            // Unknown states are dropped rather than guessed at: an answer this side cannot read must
-            // not settle a spoken turn as though it had been understood.
-            if (voiceId) {
-              if (state === 'taken') options.onVoiceRouteReply(voiceId, { t: 'taken' })
-              else if (state === 'sent') options.onVoiceRouteReply(voiceId, { t: 'sent', agentId })
-              else if (state === 'cancelled') options.onVoiceRouteReply(voiceId, { t: 'cancelled' })
-            }
-            return
-          }
-          if (parsed?.type === 'route_send' && options.onRouteSend) {
-            const payload = parsed.payload as Record<string, unknown> | undefined
-            const requestId = typeof payload?.requestId === 'string' ? payload.requestId : ''
-            const agentId = typeof payload?.agentId === 'string' ? payload.agentId : ''
-            const text = typeof payload?.text === 'string' ? payload.text : ''
-            let sent: { ok: true } | { ok: false; machine: string; reason: string } =
-              { ok: false, machine: '', reason: 'nothing to send' }
-            if (agentId && text) {
-              try {
-                sent = options.onRouteSend(agentId, text)
-              } catch (err) {
-                sent = { ok: false, machine: '', reason: (err as Error).message.slice(0, 120) }
-              }
-            }
-            sink.sendFrame({
-              type: 'route_send_result',
-              payload: sent.ok
-                ? { requestId, ok: true }
-                : { requestId, ok: false, machine: sent.machine, reason: sent.reason },
-            })
-            return
-          }
+        // Answered OFF this connection's ordered chain, which carries the terminal's keystrokes: the answer is the
+        // devices' (the fleet's router), in a process of their own, and one that hangs must not hold a window's typing until
+        // the request times out. Nothing orders on the answer but its request id.
+        const serve = parsed && options.serviceFrames?.get(parsed.type)
+        if (serve) {
+          void serve(connId, parsed!).then((reply) => { if (reply) sink.sendFrame(reply) })
+          return
         }
         // THE PAIR BRAIN'S FRAMES. Local only, in both directions: never forwarded to a relayed machine,
         // never dispatched into the backend socket (whose `send()` uploads). Not awaited on this chain — an
@@ -690,7 +694,11 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
               // Ahead of the dial's revision check below: that gate is about which agent the voice
               // follows, and a stale one says nothing about which terminal is in front of the person.
               // Only this daemon's own streams — a relayed machine's live on that machine's daemon.
-              if (!relay && boundMachineId === options.machineId) options.backend.setLocalTerminalFocus?.(connId, agentId)
+              if (!relay && boundMachineId === options.machineId) {
+                const listed = (parsed.payload as Record<string, unknown>)?.visibleAgents
+                const visible = Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string' && !!id) : undefined
+                options.backend.setLocalTerminalFocus?.(connId, agentId, visible)
+              }
               const revision = (parsed.payload as Record<string, unknown>)?.focusRevision
               if (options.onAppFocusState?.(boundMachineId, agentId, connId,
                 typeof revision === 'string' ? revision : undefined) === false) return
@@ -701,7 +709,9 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
           }
           // Compatibility for windows that never report selection. A modern window restores every
           // terminal on reconnect; their attachment order is not the pane the person selected.
-          if (parsed?.type === 'terminal_open' && !explicitFocusClients.size && typeof agentId === 'string' && agentId) {
+          // (A watch-only open is hn with no terminal reading a pane: nobody is in front of it.)
+          if (parsed?.type === 'terminal_open' && !explicitFocusClients.size && typeof agentId === 'string' && agentId
+            && (parsed.payload as Record<string, unknown>).watch !== true) {
             options.onAppFocus?.(boundMachineId, agentId)
           }
         }
@@ -748,8 +758,10 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
     const heartbeat = watchSocketLiveness(ws, {
       deadlineMs: LOCAL_IDLE_DEADLINE_MS,
       onIdle: (idleMs) => console.log(`[local-ws] ${connId} no traffic for ${Math.round(idleMs / 1000)}s — terminating`),
-      // The app is on this computer and slept with us: a wake re-probes it, it never ends the socket.
-      onWake: (sleptMs) => console.log(`[local-ws] ${connId} woke after ${Math.round(sleptMs / 1000)}s asleep — re-probing`),
+      // The app is on this computer and slept with us, so a wake re-probes it rather than ending the
+      // socket — but only once per answer. Unbounded forgiveness is what let a window that was already
+      // gone keep its tile roster for 912-995s against this 40s deadline (wsLiveness.ts GENUINE_SLEEP_MS).
+      onWake: (sleptMs, givingUp) => console.log(`[local-ws] ${connId} woke after ${Math.round(sleptMs / 1000)}s asleep — ${givingUp ? 'the app has not answered since the last wake, terminating' : 're-probing'}`),
     })
 
     const cleanup = (): void => {
@@ -757,11 +769,22 @@ export function attachLocalWsServer(server: http.Server, options: LocalWsServerO
       const wasWindow = windowSinks.delete(connId)
       explicitFocusClients.delete(connId)
       if (wasWindow && boundMachineId) options.onAppDisconnect?.(boundMachineId, connId)
-      // A window that went away has no tiles open. Left standing, the roster
-      // would keep silencing the dial for agents nobody can see any more —
-      // exactly backwards, and permanently.
-      if (sentPanes) options.onAppPanes?.([], false)
-      if (sentSwarms) options.onAppSwarms?.(null)
+      // Only the latest reporter can change the desk on close. If another
+      // socket still reports a window, restore its latest state; the last
+      // window going away is what empties the device's panes and tabs.
+      if (sentPanes) {
+        const latest = [...paneRosters.keys()].at(-1) === connId
+        paneRosters.delete(connId)
+        if (latest) {
+          const remaining = [...paneRosters.values()].at(-1)
+          options.onAppPanes?.(remaining?.ids ?? [], remaining?.foreground ?? false)
+        }
+      }
+      if (sentSwarms) {
+        const latest = [...swarmRosters.keys()].at(-1) === connId
+        swarmRosters.delete(connId)
+        if (latest) options.onAppSwarms?.([...swarmRosters.values()].at(-1) ?? null)
+      }
       if (sentSwarms) options.onAppTabAgents?.(connId, null)
       if (serviceLink) { serviceLink.closed(); serviceLink = null }
       else if (relay) { relay.detach(); relay = null }

@@ -17,13 +17,19 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'experimental_features_test.dart' show AccountSettings;
+
 const _computerId = 'aabbccddeeff0011';
 
 /// Counts every read of the list, and lets a test hold one open.
 class _Api extends ApiClient {
   _Api() : super(config: AppConfig.dev, session: AuthSession());
   int reads = 0;
+  int sharesTold = 0;
   Completer<void>? hold;
+
+  @override
+  void sharesChanged() => sharesTold++;
 
   /// When set, every read waits on a gate of its own, so a test can finish
   /// them in the order it chooses.
@@ -102,7 +108,7 @@ class _Connection extends WsConn {
 }
 
 class _App extends AppNotifier {
-  _App(_Api api)
+  _App(_Api api, {super.experimentalSettingsTransport})
     : super(
         config: AppConfig.dev,
         authSession: AuthSession(),
@@ -131,8 +137,8 @@ const _push = {
 
 /// A successful read arms the safety-net timer, and `testWidgets` checks for
 /// pending timers before tear-downs run — so every test disposes its own app.
-_App _signedIn(_Api api) {
-  final app = _App(api);
+_App _signedIn(_Api api, {AccountSettings? experimentalSettings}) {
+  final app = _App(api, experimentalSettingsTransport: experimentalSettings);
   app.status = AppStatus.authenticated;
   app.machines = [_localMachine];
   app.machineStates['local-machine'] = MachineState(_localMachine)
@@ -149,7 +155,80 @@ void main() {
 
     await app.handleEventForTest('local-machine', _push);
     await tester.pump();
+    expect(
+      api.reads,
+      0,
+      reason: 'the same push from the other machines may follow',
+    );
+    await tester.pump(AppNotifier.machinesPushCollapse);
 
+    expect(api.reads, 1);
+    app.dispose();
+  });
+
+  testWidgets(
+    'the same push from every machine connection costs one read, not one each',
+    (tester) async {
+      final api = _Api();
+      final app = _signedIn(api);
+      for (final id in ['m1', 'm2', 'm3']) {
+        app.machineStates[id] = MachineState(
+          Machine(machineId: id, name: id, authMode: MachineAuthMode.remote),
+        );
+      }
+
+      // Diego's app, 2026-10-28: each push arrived four times at once, one per machine socket.
+      for (final id in ['local-machine', 'm1', 'm2', 'm3']) {
+        await app.handleEventForTest(id, _push);
+      }
+      await tester.pump(AppNotifier.machinesPushCollapse);
+      await tester.pump();
+      expect(api.reads, 1);
+      await tester.pump(AppNotifier.machinesPushCollapse);
+      expect(api.reads, 1);
+      app.dispose();
+    },
+  );
+
+  testWidgets(
+    'a push saying a harness share changed has the read read the shares',
+    (tester) async {
+      final api = _Api();
+      final app = _signedIn(api);
+
+      await app.handleEventForTest('local-machine', _push);
+      await tester.pump(AppNotifier.machinesPushCollapse);
+      expect(
+        api.sharesTold,
+        0,
+        reason: 'any other change reads them every few minutes',
+      );
+
+      await app.handleEventForTest('local-machine', const {
+        'type': 'machines_changed',
+        'payload': {'reason': 'harness_shares'},
+      });
+      expect(api.sharesTold, 1);
+      await tester.pump(AppNotifier.machinesPushCollapse);
+      expect(api.reads, 2);
+      app.dispose();
+    },
+  );
+
+  // A shared pane's own daemon read its share again on the owner's word
+  // (#5035): no push of the account's to collapse with, and the person who was
+  // just given control waits on this read.
+  testWidgets('a shared pane whose share changed has the shares read at once', (
+    tester,
+  ) async {
+    final api = _Api();
+    final app = _signedIn(api);
+
+    app.sharedHarnessChanged();
+    await tester.pump();
+    expect(api.sharesTold, 1);
+    expect(api.reads, 1);
+    await tester.pump(AppNotifier.machinesPushCollapse);
     expect(api.reads, 1);
     app.dispose();
   });
@@ -174,10 +253,12 @@ void main() {
       final app = _signedIn(api);
 
       // A bulk rename: the first push starts a read, the rest land while it is open.
-      for (var i = 0; i < 5; i++) {
+      await app.handleEventForTest('local-machine', _push);
+      await tester.pump(AppNotifier.machinesPushCollapse);
+      for (var i = 0; i < 4; i++) {
         await app.handleEventForTest('local-machine', _push);
+        await tester.pump(AppNotifier.machinesPushCollapse);
       }
-      await tester.pump();
       expect(api.reads, 1);
 
       // The open read may predate the later changes, so exactly one more follows it.
@@ -201,7 +282,7 @@ void main() {
       await tester.pump();
       expect(api.reads, 1);
       await app.handleEventForTest('local-machine', _push);
-      await tester.pump();
+      await tester.pump(AppNotifier.machinesPushCollapse);
 
       api.hold!.complete();
       api.hold = null;
@@ -223,8 +304,9 @@ void main() {
 
       // Read #1 is ours; a second push asks for a follow-up once it is done.
       await app.handleEventForTest('local-machine', _push);
-      await tester.pump();
+      await tester.pump(AppNotifier.machinesPushCollapse);
       await app.handleEventForTest('local-machine', _push);
+      await tester.pump(AppNotifier.machinesPushCollapse);
       // The person presses Reload while #1 is still open: read #2 is theirs.
       final manual = app.retryMachines();
       await tester.pump();
@@ -249,32 +331,75 @@ void main() {
     },
   );
 
+  testWidgets('the safety net is 15 minutes: no read at 5, one at 15', (
+    tester,
+  ) async {
+    final api = _Api();
+    final app = _signedIn(api);
+
+    // A successful read arms the background timer.
+    await app.refreshMachines();
+    await tester.pump();
+    final afterLoad = api.reads;
+
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pump();
+    expect(api.reads, afterLoad, reason: 'the old 5-minute tick');
+
+    await tester.pump(const Duration(minutes: 10));
+    await tester.pump();
+    expect(api.reads, afterLoad + 1);
+    app.dispose();
+  });
+
+  test('the safety net is 15 minutes', () {
+    expect(
+      AppNotifier.machineListSafetyNetInterval,
+      equals(const Duration(minutes: 15)),
+    );
+  });
+
+  testWidgets('the tick reads the experimental settings', (tester) async {
+    // The store has no clock of its own: a missed `desk_changed` is caught here.
+    final settings = AccountSettings('u1');
+    final app = _signedIn(_Api(), experimentalSettings: settings);
+    app.currentUser = const CurrentUserProfile(
+      id: 'u1',
+      email: 'u1@example.test',
+    );
+    await tester.pump();
+    expect(settings.reads, 1, reason: 'the read on bind');
+
+    await app.refreshMachines();
+    await tester.pump();
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pump();
+    expect(settings.reads, 1);
+    await tester.pump(const Duration(minutes: 10));
+    await tester.pump();
+    expect(settings.reads, 2);
+    app.dispose();
+  });
+
   testWidgets(
-    'what is left on a timer is a safety net, minutes apart — not a poll',
+    'desk_changed reads the experimental settings at once, with no tick',
     (tester) async {
-      final api = _Api();
-      final app = _signedIn(api);
-
-      // A successful read arms the background timer.
-      await app.refreshMachines();
+      final settings = AccountSettings('u1');
+      final app = _signedIn(_Api(), experimentalSettings: settings);
+      app.currentUser = const CurrentUserProfile(
+        id: 'u1',
+        email: 'u1@example.test',
+      );
       await tester.pump();
-      final afterLoad = api.reads;
+      final before = settings.reads;
 
-      // The old 15s discovery poll would have read four more times by now.
-      await tester.pump(const Duration(seconds: 60));
-      expect(api.reads, afterLoad);
-
-      await tester.pump(AppNotifier.machineListSafetyNetInterval);
+      await app.handleEventForTest('local-machine', {
+        'type': 'desk_changed',
+        'payload': {'revision': 99},
+      });
       await tester.pump();
-      expect(api.reads, afterLoad + 1);
+      expect(settings.reads, before + 1);
       app.dispose();
     },
   );
-
-  test('the safety net is minutes, never seconds', () {
-    expect(
-      AppNotifier.machineListSafetyNetInterval,
-      greaterThanOrEqualTo(const Duration(minutes: 5)),
-    );
-  });
 }

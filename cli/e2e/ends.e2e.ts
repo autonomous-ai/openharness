@@ -3,10 +3,12 @@
  * its task (and that intent cancelled, or carried across a daemon restart, whether the turn ends while
  * the daemon is stopped or another begins meanwhile), and purged with its history — and the search
  * that finds a conversation until it is purged. A close never takes a turn that is still working unless
- * it was asked to; a purge leaves nothing of the conversation behind.
+ * it was asked to; a purge leaves nothing of the conversation behind, but a transcript it cannot prove, which it
+ * keeps untouched and names, and the harness still leaves.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import * as zlib from 'node:zlib'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
@@ -58,8 +60,8 @@ function transcriptsOf(daemon: IsolatedDaemon, sessionId: string): string[] {
       else if (entry.name.endsWith('.jsonl') && entry.name.includes(sessionId)) found.push(path)
     }
   }
-  walk(join(daemon.root, 'claude', 'projects'))
-  walk(join(daemon.root, 'codex', 'sessions'))
+  walk(daemon.engineConfig.claudeProjectsDir)
+  walk(join(daemon.engineConfig.codexHome, 'sessions'))
   return found
 }
 
@@ -91,6 +93,70 @@ describe('how an agent\'s life ends', () => {
     client.close()
   })
 
+  it('Codex: a retained harness reopens the same conversation after cold-rollout compression', async () => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'codex', 'compressed-resume')
+    await turn(client, agent.id, 'History before compression')
+    expect(await close(client, agent, 'now')).toMatchObject({ closed: true })
+    await stopped(client, agent.id)
+    const [file] = transcriptsOf(d, agent.sessionId)
+    const original = readFileSync(file)
+    const compressed = (zlib as typeof zlib & { zstdCompressSync: (value: Buffer) => Buffer }).zstdCompressSync(original)
+    writeFileSync(file + '.zst', compressed)
+    unlinkSync(file)
+    // This is the request sent by Open in Desktop search, through the real daemon and resume guards.
+    const reopened = await client.request('agent_resume', { agentId: agent.id }, 90_000)
+    expect(reopened.error, JSON.stringify(reopened)).toBeUndefined()
+    await until('the compressed conversation to reopen', async () => {
+      const now = await row(client, agent.id)
+      return now?.status === 'active' && now.sessionId === agent.sessionId ? now : null
+    }, 60_000, 500)
+    expect(readFileSync(file).subarray(0, original.length)).toEqual(original)
+    expect(readFileSync(file + '.zst')).toEqual(compressed)
+    await turn(client, agent.id, 'History after compression')
+    expect(readFileSync(file, 'utf8')).toContain('History before compression')
+    expect(readFileSync(file, 'utf8')).toContain('History after compression')
+    client.close()
+  })
+
+  it.each(engines)('%s: unavailable transcript identity holds Close and Resume until the same conversation is restored', async engine => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, engine, `identity-hold-${engine}`)
+    await turn(client, agent.id, 'History that must survive')
+    const paths = transcriptsOf(d, agent.sessionId)
+    expect(paths).toHaveLength(1)
+    const file = paths[0], original = readFileSync(file, 'utf8')
+    const lines = original.split('\n'), first = JSON.parse(lines[0])
+    if (engine === 'codex') first.payload.id = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb'
+    else first.sessionId = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb'
+    lines[0] = JSON.stringify(first)
+    const foreign = lines.join('\n')
+    writeFileSync(file, foreign)
+    expect(await close(client, agent, 'now')).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', detail: expect.any(String) })
+    expect(await row(client, agent.id)).toMatchObject({ status: 'active', sessionId: agent.sessionId })
+    expect(client.frames.filter(frame => frame.type === 'agent_deleted' && frame.payload?.agentId === agent.id)).toHaveLength(0)
+    expect((await d.tmux.run('list-panes', '-a', '-F', '#{pane_id}')).trim().split('\n')).toContain(agent.tmuxPane)
+    writeFileSync(file, original)
+    expect(await close(client, agent, 'now')).toMatchObject({ closed: true })
+    await stopped(client, agent.id)
+    const saved = readFileSync(file, 'utf8')
+    writeFileSync(file, foreign)
+    const refused = await client.request('agent_resume', { agentId: agent.id }, 90_000)
+    expect(refused).toMatchObject({ error: 'IDENTITY_UNAVAILABLE', detail: expect.any(String) })
+    expect(await row(client, agent.id)).toMatchObject({ status: 'stopped', sessionId: agent.sessionId })
+    expect(readFileSync(file, 'utf8')).toBe(foreign)
+    writeFileSync(file, saved)
+    expect((await client.request('agent_resume', { agentId: agent.id }, 90_000)).error).toBeUndefined()
+    await until('the held conversation to resume', async () => {
+      const latest = await row(client, agent.id)
+      return latest?.status === 'active' && latest.sessionId === agent.sessionId ? latest : null
+    }, 60_000, 500)
+    await turn(client, agent.id, 'History survives the hold')
+    client.close()
+  })
+
   it.each(engines)('%s: closed only when idle, a working agent is left working and says so', async (engine) => {
     const d = await fresh()
     const client = await LocalClient.connect(d)
@@ -104,6 +170,32 @@ describe('how an agent\'s life ends', () => {
     await ended
     expect((await row(client, agent.id))?.status).toBe('active')
     await turn(client, agent.id, 'still here')
+    client.close()
+  })
+
+  it.each(engines)('%s: a queued Close keeps its intent while native history is held, then recovers', async engine => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, engine, `close-held-${engine}`)
+    await turn(client, agent.id, 'Keep this conversation through recovery')
+    expect(await close(client, agent, 'after_task')).toMatchObject({ deferred: true })
+    const paths = transcriptsOf(d, agent.sessionId)
+    expect(paths).toHaveLength(1)
+    const file = paths[0], original = readFileSync(file, 'utf8')
+    const lines = original.split('\n'), first = JSON.parse(lines[0])
+    if (engine === 'codex') first.payload.id = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb'
+    else first.sessionId = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb'
+    lines[0] = JSON.stringify(first)
+    writeFileSync(file, lines.join('\n'))
+    // More than two idle checks: the same durable request must keep waiting.
+    await new Promise(resolve => setTimeout(resolve, 12_000))
+    expect(await row(client, agent.id)).toMatchObject({ status: 'active', sessionId: agent.sessionId,
+      closePlan: { state: 'waiting' } })
+    expect(client.frames.filter(frame => frame.type === 'agent_deleted' && frame.payload?.agentId === agent.id)).toHaveLength(0)
+    expect((await d.tmux.run('list-panes', '-a', '-F', '#{pane_id}')).trim().split('\n')).toContain(agent.tmuxPane)
+    writeFileSync(file, original)
+    await stopped(client, agent.id, 60_000)
+    expect(readFileSync(file, 'utf8')).toContain('Keep this conversation through recovery')
     client.close()
   })
 
@@ -235,6 +327,30 @@ describe('how an agent\'s life ends', () => {
     client.close()
   })
 
+  // An engine that exits keeps its pane on the shell it leaves: agent_deleted names that shell as
+  // `successor`. A failed start (Claude Code that cannot reach Anthropic) keeps its last screen, which
+  // says why; one after work keeps the terminal the pane says it is now (#600).
+  it('an agent that exits hands its pane to the shell, before any conversation and after a turn', async () => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const early = await create(d, client, 'claude', 'exit-at-start')
+    const gone = client.next((frame) => frame.type === 'agent_deleted' && frame.payload?.agentId === early.id, 45_000, 'agent_deleted (early)')
+    client.send('message', { agentId: early.id, content: '!exit' })
+    const deleted = await gone
+    const successor = deleted.payload?.successor as string | undefined
+    expect(successor, JSON.stringify(deleted.payload)).toBeTruthy()
+    const shell = await until('the successor shell row', async () => (await row(client, successor!)) ?? null, 30_000, 500)
+    expect(shell.engine).toBe('terminal')
+
+    const worked = await create(d, client, 'claude', 'exit-after-work')
+    await turn(client, worked.id, 'a real first task')
+    const ended = client.next((frame) => frame.type === 'agent_deleted' && frame.payload?.agentId === worked.id, 45_000, 'agent_deleted (after work)')
+    client.send('message', { agentId: worked.id, content: '!exit' })
+    const after = (await ended).payload?.successor as string | undefined
+    expect(after).toBeTruthy()
+    expect((await until('the shell after work', async () => (await row(client, after!)) ?? null, 30_000, 500)).engine).toBe('terminal')
+  })
+
   it('a close for an agent that is not the one asked about changes nothing', async () => {
     const d = await fresh()
     const client = await LocalClient.connect(d)
@@ -275,6 +391,62 @@ describe('how an agent\'s life ends', () => {
       const found = await client.request('session_search', { query: word }, 30_000)
       return JSON.stringify(found).includes(agent.sessionId) ? null : found
     }, 30_000, 1_000)
+    client.close()
+  })
+
+  // A delete takes the harness out of Harness whatever its proofs say; the engine's conversation goes only on a proof
+  // made at the review and again before the erase (#4901). A transcript changed in between is kept as it is.
+  it.each(engines)('%s: a transcript changed after the review is kept untouched, and the harness still leaves', async (engine) => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, engine, `purge-changed-${engine}`)
+    const word = `walrus${engine}`
+    await turn(client, agent.id, `remember the ${word}`)
+    await until('search to find the conversation', async () => {
+      const found = await client.request('session_search', { query: word }, 30_000)
+      return JSON.stringify(found).includes(agent.sessionId) ? found : null
+    }, 60_000, 1_000)
+    // Stopped first: a running harness's stop reads the transcript's opening too, and a delete whose stop cannot is
+    // refused with nothing deleted (#4901). Here only the proof sees the change.
+    expect((await client.request('agent_delete', { agentId: agent.id }, 60_000)).error).toBeUndefined()
+    await stopped(client, agent.id)
+    const [transcript] = transcriptsOf(d, agent.sessionId)
+    expect(transcript).toBeTruthy()
+    const createdAt = Date.parse(agent.createdAt)
+    const review = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'inspect' }, 60_000)
+    expect(review.error, JSON.stringify(review)).toBeUndefined()
+    writeFileSync(transcript, '{')
+    const deleted = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'delete', reviewId: review.reviewId }, 90_000)
+    expect(deleted, JSON.stringify(deleted)).toMatchObject({ deleted: true, sessionDeleted: true })
+    expect(deleted.kept, JSON.stringify(deleted)).toEqual([{ what: 'engine-store', reason: expect.stringContaining(transcript) }])
+    expect(readFileSync(transcript, 'utf8')).toBe('{')
+    await until('the agent to be gone', async () => !(await row(client, agent.id)) || null, 30_000, 500)
+    await until('search to forget it', async () => {
+      const found = await client.request('session_search', { query: word }, 30_000)
+      return JSON.stringify(found).includes(agent.sessionId) ? null : found
+    }, 30_000, 1_000)
+    client.close()
+  })
+
+  // 102 stopped Claude Code harnesses could never be deleted once Claude Code had removed their project folders (#4901):
+  // a transcript whose folder is gone is proven absent from the nearest folder that is there.
+  it('claude: a stopped harness whose project folder is gone is deleted', async () => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'claude', 'purge-gone-folder')
+    await turn(client, agent.id, 'a turn before the folder goes')
+    expect((await client.request('agent_delete', { agentId: agent.id }, 60_000)).error).toBeUndefined()
+    await stopped(client, agent.id)
+    const [transcript] = transcriptsOf(d, agent.sessionId)
+    expect(transcript).toBeTruthy()
+    rmSync(dirname(transcript), { recursive: true })
+    const createdAt = Date.parse(agent.createdAt)
+    const review = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'inspect' }, 60_000)
+    expect(review.error, JSON.stringify(review)).toBeUndefined()
+    const deleted = await client.request('agent_purge', { agentId: agent.id, sessionId: agent.sessionId, createdAt, mode: 'delete', reviewId: review.reviewId }, 90_000)
+    expect(deleted, JSON.stringify(deleted)).toMatchObject({ deleted: true, sessionDeleted: true })
+    expect(deleted.kept, JSON.stringify(deleted)).toBeUndefined()
+    await until('the agent to be gone', async () => !(await row(client, agent.id)) || null, 30_000, 500)
     client.close()
   })
 })

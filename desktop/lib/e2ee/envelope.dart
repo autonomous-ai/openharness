@@ -9,14 +9,16 @@ import 'primitives.dart';
 
 const int e2eVersion = 1;
 
-/// Frames this client must send as ciphertext — core.ts `ENCRYPTED_DOWN_TYPES`. test/e2ee/ holds it
-/// to the CLI's own list, because a type missing here fails nowhere: the frame simply leaves in the
-/// clear, and for terminal_* the relay then drops it as TERMINAL_FRAME_REJECTED.
+/// Frames this client must send as ciphertext — the machine's `encryptDownFrame` rule
+/// (applicationFrames.ts: core.ts `ENCRYPTED_DOWN_TYPES` and the request sets beside it).
+/// test/e2ee/ holds it to that whole rule, because a type missing here fails nowhere: the frame
+/// simply leaves in the clear and the machine answers E2EE_REQUIRED (for terminal_* the relay
+/// drops it as TERMINAL_FRAME_REJECTED).
 const Set<String> encryptedDownTypes = {
   'harness_devices_list',
   'harness_device_settings',
-  'team',
-  'team_delivery',
+  // Agent Messages (CLI messages/wire.ts): a tab's log carries what agents said to each other.
+  'agent_messages',
   'harness_share_list',
   'harness_share_invite',
   'harness_share_remove',
@@ -33,8 +35,14 @@ const Set<String> encryptedDownTypes = {
   'phone_pair',
   'viewer_surface',
   'api_connections',
+  'connectors',
+  // An Intern 3 managed from here (CLI services/osDevice.ts): its passwords and Wi-Fi pass through.
+  'os_device',
+  // Sharing a machine across accounts (CLI services/sharedMachines.ts): the addresses it is shared with,
+  // and where a guest may start a harness (the owner's folders).
+  'shared_machines',
+  'guest_folders',
   'orchestrator',
-  'command_bar',
   'route_task',
   'route_send',
   'grid_fleet_models_list',
@@ -48,7 +56,7 @@ const Set<String> encryptedDownTypes = {
   'session_get',
   'models_list',
   'agent_create',
-  'agent_create_status',
+  'agent_create_status', 'agent_create_cancel',
   'agent_delete',
   'agent_restart',
   // Reopens stopped work and forks a harness: the CLI has required both sealed since they were
@@ -58,14 +66,58 @@ const Set<String> encryptedDownTypes = {
   'agent_recent',
   // Writes the conversation record a switched agent reads (cli/src/lib/agentHandoff.ts).
   'agent_handoff_prepare',
+  'agent_handoff_complete',
   'agent_update',
   'agent_files',
   'agent_read_file',
+  // An agent's Browser (CLI services/agentBrowser.ts): its settings carry the proxy and its password.
+  'agent_browser_available',
+  'agent_browser_retry',
+  'agent_browser_settings',
+  'agent_browser_settings_save',
+  'agent_browser_proxy_test',
+  // Start, Stop and the window's size (applicationFrames.ts `MACHINE_REQUESTS`): unsealed, the machine answers
+  // E2EE_REQUIRED.
+  'agent_browser_start',
+  'agent_browser_stop',
+  'agent_browser_window',
+  // Its stream's control (applicationFrames.ts `AGENT_BROWSER_DOWN_TYPES`).
+  'agent_browser_open',
+  'agent_browser_ack',
+  'agent_browser_close',
   'fs_list_dir',
   'project_preview',
+  // A clone followed and cancelled from its pane (`state/clone_pane_follow.dart`): the address a
+  // person typed and the repository it clones. A `MACHINE_REQUESTS` type in the CLI.
+  'project_clone_watch',
+  'project_clone_cancel',
   'git_project_info',
+  // The harness's branch and pull-request history is a machine RPC too (applicationFrames.ts
+  // `MACHINE_REQUESTS`): unsealed, the machine answers E2EE_REQUIRED.
+  'git_pull_request',
+  // Memories across machines (CLI services/memory.ts).
+  'memory_snapshot',
+  'memory_about_put',
+  'memory_deliver',
+  // Cloud agents (CLI services/cloud.ts): a cloud harness's conversation and the person's words for it.
+  'cloud_transcript',
+  'cloud_send',
+  'cloud_agents',
   // The trust-group roster swap (`viewer/group_sync.dart`): the keys every member trusts.
   'group_sync',
+  // A computer's Claude Code and Codex accounts (CLI services/accounts.ts): names, emails and folders.
+  // `MACHINE_REQUESTS` types in the CLI.
+  'accounts_list',
+  'accounts_update',
+  'accounts_add',
+  'accounts_remove',
+  'accounts_choices',
+  'accounts_switch',
+  'claude_profiles_list',
+  'claude_profile_link',
+  // Claude Code or Codex signed in on a computer (CLI services/engineProbe.ts): its page, its redirect
+  // and its code.
+  'engine_sign_in',
   'codex_profiles_list',
   'codex_profile_link',
   // Asks the machine to read its OWN agent accounts' usage (cli/src/lib/accountUsage.ts). Missing
@@ -99,6 +151,29 @@ const Set<String> encryptedDownTypes = {
   'p2p_ice_candidate',
   'p2p_abort',
   'p2p_promote',
+  // The rest of what the machine requires sealed: its rule is `encryptDownFrame`
+  // (cli/src/lib/e2ee/applicationFrames.ts), the set above OR the sets named beside
+  // it (`git_pull_request` is above, beside `git_project_info`). These are listed
+  // before anything sends them.
+  'agent_purge',
+  'agent_worktree_delete',
+  'agents_cleanup_preview',
+  'viewer_request',
+  'viewer_data',
+  'viewer_ack',
+  'viewer_end',
+  'viewer_close',
+  'pair_watch',
+  'pair_journal',
+  'pair_read',
+  'pair_list',
+  'pair_answer',
+  'pair_send',
+  'pair_stop',
+  'pair_start',
+  'pair_pause',
+  'pair_resume',
+  'pair_plate_get',
 };
 
 /// Requests an older CLI took in the clear and a current one refuses unsealed — applicationFrames.ts

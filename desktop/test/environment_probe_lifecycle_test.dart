@@ -65,7 +65,7 @@ void main() {
   });
 
   _ProbeProcess healthy(List<String> arguments) {
-    final value = arguments.contains('--version') ? 'v20.18.0' : 'ready';
+    final value = arguments.contains('--version') ? 'v24.22.2' : 'ready';
     final child = _ProbeProcess.finished(utf8.encode(value));
     children.add(child);
     return child;
@@ -89,7 +89,9 @@ void main() {
   }) => setup
       .ensureReady(onProgress: onProgress ?? (_) {}, install: false)
       .then<EnvironmentReadiness?>((value) => value)
-      .timeout(const Duration(milliseconds: 300), onTimeout: () => null);
+      // Only a guard against a hang (a null result fails "Checking must stop waiting"): the provisioner's own 20 ms
+      // probe timeouts are what is tested. 300 ms raced the probes' kills and restarts on a busy CI runner.
+      .timeout(const Duration(seconds: 5), onTimeout: () => null);
 
   for (final stalled in ['shell', 'tmux', 'node', 'cli']) {
     test('$stalled timeout is a failed check, and Retry can recover', () async {
@@ -174,7 +176,7 @@ void main() {
     'partial UTF-8 in tool output does not prevent a successful check',
     () async {
       final setup = provisioner((_, arguments, {environment}) async {
-        final text = arguments.contains('--version') ? 'v20.18.0\n' : 'ready\n';
+        final text = arguments.contains('--version') ? 'v24.22.2\n' : 'ready\n';
         final child = _ProbeProcess.finished([...utf8.encode(text), 0xff]);
         children.add(child);
         return child;
@@ -240,6 +242,11 @@ void main() {
   );
 
   test('Windows verification also returns a recoverable timeout', () async {
+    // B's layout beside the macOS one setUp wrote: cli\current names a version folder.
+    await File('${scratch.path}/cli/current').writeAsString('0.4.20\r\n');
+    final cli = File('${scratch.path}/cli/0.4.20/cli.js');
+    await cli.parent.create(recursive: true);
+    await cli.writeAsString('test fixture');
     final child = _ProbeProcess();
     children.add(child);
     final setup = EnvironmentProvisioner(

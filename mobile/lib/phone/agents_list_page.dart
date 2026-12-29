@@ -59,22 +59,29 @@ class _AgentsListPageState extends State<AgentsListPage> {
   /// See [PhoneSearchCatalogCache].
   final _catalog = PhoneSearchCatalogCache();
 
+  /// The account lists its rows name, read as Find reads them (#5901).
+  late final PhoneAccountLists _accountLists;
+
   @override
   void initState() {
     super.initState();
-    // Same warm [PhoneSearchResults] does on open, and for the same reason: the previews are what
-    // fill each row's second line, and reading them only as rows scroll into view would fill the
-    // list in visibly, line by line. Prioritised — this screen is on top, so its agents are the
-    // ones worth the next reads.
+    // ⚠️ **The one screen that reads previews, and only once it is opened (owner, 2026-10-01).**
+    // Nothing reads them in the background any more — see `AppNotifier.sessionPreviews` — so a
+    // person who comes here has asked for them, and gets them for the recent agents at once
+    // rather than line by line as rows scroll in. Prioritised — this screen is on top, so its
+    // agents are the ones worth the next reads.
     final notifier = widget.notifier;
+    _accountLists = PhoneAccountLists(notifier);
     notifier.sessionPreviews.warm([
       for (final entry in recentAgents(agentIndex(notifier)))
-        notifier.previewKey(entry.machineId, entry.agent),
+        if (!entry.machine.machine.shared)
+          notifier.previewKey(entry.machineId, entry.agent),
     ], prioritize: true);
   }
 
   @override
   void dispose() {
+    _accountLists.dispose();
     _controller.dispose();
     _focus.dispose();
     super.dispose();
@@ -87,10 +94,11 @@ class _AgentsListPageState extends State<AgentsListPage> {
       AppTheme.watch(context);
       // Agents only: this screen groups by machine and has a Machines tab of
       // its own, so the catalog's machine and project rows would be two ways to
-      // the same place stacked on one screen.
+      // the same place stacked on one screen. The account's own: another
+      // account's agents are in Find and Home only (#5592, Decision 8).
       final all = [
         for (final row in _catalog.read(widget.notifier))
-          if (row.isAgent) row,
+          if (row.isAgent && row.entry?.machine.machine.shared != true) row,
       ];
       return Scaffold(
         backgroundColor: AppPalette.windowBg,
@@ -193,7 +201,40 @@ class _BodyState extends State<_Body> {
     final drawn = phoneMachineGroupedRows(groups);
     final terms = query.isEmpty ? const <String>[] : phoneSearchTerms(query);
     final now = DateTime.now();
-    return ListView(
+    // ⚠️ **Built as they scroll in, not all at once** — Find's rule (`PhoneSearchResults._find`).
+    // This screen rebuilds on every notify and every preview the store publishes, and an eager list
+    // made every row's widget each time, its content snippet included: a few hundred agents for the
+    // dozen on screen.
+    final items = <Widget Function()>[];
+    // Where each row and heading is, so one keeps its own element when the ranking moves it.
+    final itemAt = <String, int>{};
+    for (final group in groups) {
+      final header = 'machine:${group.machineId}';
+      itemAt[header] = items.length;
+      items.add(
+        () => KeyedSubtree(
+          key: ValueKey(header),
+          child: _MachineHeader(notifier: notifier, group: group),
+        ),
+      );
+      for (final row in group.rows) {
+        itemAt[row.id] = items.length;
+        items.add(
+          () => PhoneSearchRow(
+            key: ValueKey(row.id),
+            row: row,
+            terms: terms,
+            now: now,
+            openable: row.entry?.isOpenable ?? false,
+            resuming: _resuming == row.id,
+            busy: _resuming != null,
+            quote: phoneContentSnippet(row, terms, notifier.sessionPreviews),
+            onTap: () => _open(drawn, row),
+          ),
+        );
+      }
+    }
+    return ListView.builder(
       // The keyboard may be up and the finger already on the glass; dragging the list is how
       // somebody reaches a row without putting it away first.
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -203,22 +244,10 @@ class _BodyState extends State<_Body> {
         16,
         MediaQuery.paddingOf(context).bottom + 16,
       ),
-      children: [
-        for (final group in groups) ...[
-          _MachineHeader(notifier: notifier, group: group),
-          for (final row in group.rows)
-            PhoneSearchRow(
-              row: row,
-              terms: terms,
-              now: now,
-              openable: row.entry?.isOpenable ?? false,
-              resuming: _resuming == row.id,
-              busy: _resuming != null,
-              quote: phoneContentSnippet(row, terms, notifier.sessionPreviews),
-              onTap: () => _open(drawn, row),
-            ),
-        ],
-      ],
+      itemCount: items.length,
+      itemBuilder: (context, i) => items[i](),
+      findChildIndexCallback: (key) =>
+          key is ValueKey<String> ? itemAt[key.value] : null,
     );
   }
 
@@ -235,7 +264,7 @@ class _BodyState extends State<_Body> {
     message: notifier.machines.isEmpty
         ? 'Link a machine and its harnesses will be listed here.'
         : 'Harnesses appear here once a machine is linked and answering. '
-              'Start one from a machine, or from Harness on it.',
+              'Start one from a machine, or from Tim on it.',
   );
 
   /// Opens the agent as a pager over the other rows on screen, resuming stopped

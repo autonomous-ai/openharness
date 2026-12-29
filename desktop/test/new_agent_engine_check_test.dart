@@ -192,7 +192,7 @@ void main() {
     );
     expect(app.profileChecks, ['machine-1']);
     expect(
-      find.byKey(const Key('new-agent-codex-profile-field')),
+      find.byKey(const Key('new-agent-codex-account-field')),
       findsOneWidget,
     );
     expect(app.launches, isEmpty);
@@ -241,7 +241,7 @@ void main() {
     await expandNewAgentAdvanced(tester);
     await tester.pumpAndSettle();
     expect(
-      find.text('Checking whether Other computer supports Codex profiles…'),
+      find.text('Checking whether Other computer supports accounts…'),
       findsOneWidget,
     );
     app.machineStates['machine-1']!.engines.replace(const [
@@ -316,7 +316,9 @@ class _RetryNotifier extends AppNotifier {
     bool bypassPermission = false,
     String? permissionMode,
     String? codexHome,
+    String? claudeHome,
     String? dsh,
+    String? swarmRole,
     GridModel? model,
     String? prompt,
     String? name,
@@ -325,6 +327,7 @@ class _RetryNotifier extends AppNotifier {
     PaneSplitRequest? split,
     AgentCreationAttempt? attempt,
     HarnessPlacement? placement,
+    bool browser = false,
   }) async {
     launches.add({
       'machine': machineId,

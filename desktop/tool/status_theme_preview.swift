@@ -1,4 +1,4 @@
-// Appended to the real native sources by check_swarm_titlebar.sh --status-preview.
+// Appended to the real native sources by check_native_window.sh --status-preview.
 // Generate input with HARNESS_NATIVE_STATUS_CAPTURE_DIR=... flutter test
 // test/workspace_status_test.dart, then use that directory for this renderer.
 import AppKit

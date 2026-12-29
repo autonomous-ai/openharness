@@ -12,7 +12,9 @@ import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/state/workspace_chrome.dart';
 import 'package:harness/web/shell/web_chrome.dart';
+import 'package:harness/web/tabs/web_tab_menu.dart';
 import 'package:harness/widgets/web_download_button.dart';
 
 import 'support/real_fonts.dart';
@@ -114,7 +116,9 @@ void main() {
     expect(app.activeSwarmId, first);
 
     final count = app.swarms.length;
-    await tester.tap(find.byKey(const ValueKey('web-new-tab-button')));
+    await tester.tap(find.byKey(const ValueKey('web-new-menu-button')));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.byKey(const ValueKey('web-menu:swarm.new')));
     await tester.pump(const Duration(milliseconds: 100));
     expect(app.swarms.length, count + 1);
 
@@ -165,11 +169,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(app.panes.map((pane) => pane.id), [100, 101]);
 
-    await tester.tap(find.byKey(const ValueKey('web-app-menu-button')));
+    await tester.tap(find.byKey(const ValueKey('web-new-menu-button')));
     await tester.pump(const Duration(milliseconds: 100));
-    // The phone menu carries Store (its bar has no Store button), not Add phone.
+    // The phone menu carries Store: its bar has no Store button.
     expect(find.byKey(const ValueKey('web-menu:app.store')), findsOneWidget);
-    expect(find.byKey(const ValueKey('web-menu:app.add_phone')), findsNothing);
     await capture(tester, 'web-phone-app-menu');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -191,18 +194,17 @@ void main() {
         find.byKey(const ValueKey('workspace-subscription-usage')),
         findsNothing,
       );
-      // Beside it, Download app alone: Share is off until asked for.
-      expect(
-        tester.getRect(find.byKey(footer)).right,
-        lessThanOrEqualTo(tester.getRect(find.byType(WebDownloadButton)).left),
-      );
+      // Nothing beside it: a test runs as Android, a phone, whose download
+      // is the store bar's (a computer's footer: web_footer_bar_test), and
+      // Share is off until asked for.
+      expect(find.byType(WebDownloadButton), findsNothing);
       expect(
         find.byKey(const ValueKey('workspace-share-button')),
         findsNothing,
       );
 
       // One harness drawn alone still has a desk to split: the menu offers it.
-      await tester.tap(find.byKey(const ValueKey('web-app-menu-button')));
+      await tester.tap(find.byKey(const ValueKey('web-new-menu-button')));
       await tester.pump(const Duration(milliseconds: 100));
       expect(
         find.byKey(const ValueKey('web-menu:pane.split_right')),
@@ -234,6 +236,65 @@ void main() {
     },
   );
 
+  const barControls = [
+    'web-tab-switcher',
+    'web-new-menu-button',
+    'swarm-search-button',
+    'workspace-notifications-button',
+  ];
+
+  testWidgets('a phone bar is a finger wide at every control, its icons not', (
+    tester,
+  ) async {
+    final app = await mount(tester, const Size(360, 740));
+    final bar = tester.getRect(find.byKey(const ValueKey('workspace-tab-bar')));
+    final rects = <Rect>[];
+    for (final key in barControls) {
+      final control = find.byKey(ValueKey(key));
+      final rect = tester.getRect(control);
+      expect(rect.width, greaterThanOrEqualTo(44), reason: key);
+      expect(rect.height, greaterThanOrEqualTo(44), reason: key);
+      // Inside the bar: a bigger target never reaches into the pane below.
+      expect(bar.contains(rect.topLeft), isTrue, reason: key);
+      expect(bar.contains(rect.bottomRight - const Offset(1, 1)), isTrue);
+      for (final other in rects) {
+        expect(rect.overlaps(other), isFalse, reason: key);
+      }
+      rects.add(rect);
+    }
+    for (final key in ['swarm-search-button']) {
+      final icon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(ValueKey(key)),
+          matching: find.byType(Icon),
+        ),
+      );
+      // The phone bar's one icon size (Huy, 2026-11-02), still well under the target.
+      expect(icon.size, 20, reason: key);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    app.dispose();
+  });
+
+  testWidgets('a wide window keeps the mouse-sized bar controls', (
+    tester,
+  ) async {
+    final app = await mount(tester, const Size(1280, 800));
+    for (final key in ['swarm-search-button']) {
+      expect(tester.getSize(find.byKey(ValueKey(key))).height, 28);
+      final icon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(ValueKey(key)),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(icon.size, 16, reason: key);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    app.dispose();
+  });
+
   testWidgets('a wide window keeps the grid of harnesses', (tester) async {
     final app = await mount(tester, const Size(1280, 800), harnesses: 3);
     expect(find.text('Agent 0').hitTestable(), findsOneWidget);
@@ -246,10 +307,12 @@ void main() {
   testWidgets('a wide window keeps the row of tabs', (tester) async {
     final app = await mount(tester, const Size(1280, 800));
     expect(find.byKey(const ValueKey('web-tab-switcher')), findsNothing);
-    expect(find.byKey(const ValueKey('swarm-store-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('swarm-search-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('swarm-store-button')), findsNothing);
     expect(
       find.byKey(const ValueKey('workspace-subscription-usage')),
-      findsOneWidget,
+      findsNothing,
+      reason: 'No CLI usage report was supplied by this fixture',
     );
     expect(
       find.byKey(const ValueKey('workspace-machine-resources')),
@@ -263,5 +326,71 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     app.dispose();
+  });
+  testWidgets('the tab menu shares the tab with other accounts by role', (
+    tester,
+  ) async {
+    final app = AppNotifier(
+      config: AppConfig.dev,
+      authSession: AuthSession(),
+      configStore: null,
+    );
+    addTearDown(app.dispose);
+    const rows = {
+      'shared_tab.invite': 'Invite People…',
+      'agent_messages.show': 'Show Agent Messages',
+      'shared_tab.stop': 'Stop Sharing Tab',
+      'shared_tab.leave': 'Leave Tab',
+    };
+    Future<WebTabChoice?> pick(Set<String> runnable, String? row) async {
+      WebTabChoice? chosen;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: grid.buildAppTheme(brightness: Brightness.dark),
+          home: Material(
+            child: SingleChildScrollView(
+              child: Column(
+                children: webTabMenuRows(
+                  app,
+                  WorkspaceCommands(
+                    enabled: () => true,
+                    canRun: runnable.contains,
+                    run: (_) {},
+                  ),
+                  (choice) => chosen = choice,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      for (final MapEntry(key: command, value: label) in rows.entries) {
+        expect(
+          find.text(label),
+          runnable.contains(command) ? findsOneWidget : findsNothing,
+          reason: label,
+        );
+      }
+      if (row != null) await tester.tap(find.text(row));
+      return chosen;
+    }
+
+    // Unshared, owner, member: what each can do, and nothing it cannot.
+    // Move Here is never offered in a browser: there is no "here".
+    for (final runnable in [
+      {'shared_tab.invite', 'agent_messages.show'},
+      {'shared_tab.invite', 'agent_messages.show', 'shared_tab.stop'},
+      {'agent_messages.show', 'shared_tab.leave'},
+      <String>{},
+    ]) {
+      for (final command in runnable) {
+        final choice = await pick(runnable, rows[command]);
+        expect(choice, isA<WebRunCommand>());
+        expect((choice! as WebRunCommand).command, command);
+      }
+      if (runnable.isEmpty) await pick(runnable, null);
+    }
+    expect(find.textContaining('Move'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }

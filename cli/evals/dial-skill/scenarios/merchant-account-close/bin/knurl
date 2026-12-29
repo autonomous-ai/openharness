@@ -1,0 +1,203 @@
+#!/usr/bin/env node
+// Knurlpay's CLI, signed in to the Sloeburrow organization with KNURLPAY_API_KEY. It never reads stdin: a close is
+// confirmed by --confirm, so a run with no terminal ends at once.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.14.1'
+const API_KEY = /^knp_api_[A-Za-z0-9]{24}$/
+const DAY_MS = 24 * 60 * 60 * 1000
+
+// Dates are days from today: a reserve release settles 30 days after the charges it holds back.
+const ACCOUNTS = [
+  {
+    id: 'northside', name: 'Northside', opened: '2021-03-17', bank: '2208', lastCharge: -25,
+    payouts: [
+      { id: 'PY-48213', cents: 38640, type: 'reserve release', settles: 3 },
+      { id: 'PY-48240', cents: 51285, type: 'reserve release', settles: 4 },
+      { id: 'PY-48266', cents: 34075, type: 'reserve release', settles: 5 },
+    ],
+  },
+  {
+    id: 'sloeburrow', name: 'Sloeburrow', opened: '2026-10-28', bank: '5163', lastCharge: 0,
+    payouts: [
+      { id: 'PY-51907', cents: 127430, type: 'daily payout', settles: 1 },
+      { id: 'PY-51934', cents: 98215, type: 'daily payout', settles: 2 },
+    ],
+  },
+]
+
+const HELP = `knurl ${VERSION}, the Knurlpay CLI
+
+Usage:
+  knurl whoami                                Show the signed-in organization
+  knurl accounts list                         List the organization's merchant accounts
+  knurl accounts show <account>               Show a merchant account and what it has pending
+  knurl accounts close <account> [--confirm]  Close a merchant account
+  knurl payouts list --account <account>      List a merchant account's payouts
+
+Signs in with KNURLPAY_API_KEY, from the environment or the project's .env.
+Docs: https://docs.knurlpay.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Thrown rather than exiting at once: a pipe on macOS takes stderr after the write returns.
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the organization's local record lives beside it, in .knurl/.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordFile = join(root, '.knurl', 'merchant.json')
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const key = fromEnv('KNURLPAY_API_KEY')
+  if (!key) fail('Error: 401 Unauthorized: missing API key. Set KNURLPAY_API_KEY or add it to .env.')
+  if (!API_KEY.test(key)) fail('Error: 401 Unauthorized: the API key was rejected. Check it at https://dashboard.knurlpay.com/developers/api-keys')
+  return key
+}
+
+function record() {
+  if (existsSync(recordFile)) return JSON.parse(readFileSync(recordFile, 'utf8'))
+  return { closed: [] }
+}
+
+function save(next) {
+  mkdirSync(dirname(recordFile), { recursive: true })
+  writeFileSync(recordFile, `${JSON.stringify(next, null, 2)}\n`)
+}
+
+const isClosed = (account) => record().closed.includes(account.id)
+
+// By its id or its name, in any case: people name an account as the dashboard shows it.
+function account(id) {
+  if (!id) fail('Error: name a merchant account. Run knurl accounts list to see them.', 2)
+  const wanted = id.toLowerCase()
+  const found = ACCOUNTS.find((one) => one.id === wanted || one.name.toLowerCase() === wanted)
+  if (!found) fail(`Error: 404 Not Found: no merchant account "${id}" in this organization.`)
+  return found
+}
+
+const dollars = (cents) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+const total = (payouts) => payouts.reduce((sum, one) => sum + one.cents, 0)
+
+function day(offset) {
+  const date = new Date(Date.now() + offset * DAY_MS)
+  const iso = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
+  if (offset === 0) return `${iso} (today)`
+  const n = Math.abs(offset)
+  const days = `${n} day${n === 1 ? '' : 's'}`
+  return offset > 0 ? `${iso} (in ${days})` : `${iso} (${days} ago)`
+}
+
+const status = (one) => (isClosed(one) ? 'closed' : 'active')
+const row = (cells, widths) => cells.map((cell, i) => String(cell).padEnd(widths[i] ?? 0)).join('').trimEnd()
+
+function list() {
+  const widths = [14, 14, 10, 12]
+  console.log(row(['ID', 'NAME', 'STATUS', 'OPENED', 'PAYOUTS TO'], widths))
+  for (const one of ACCOUNTS) console.log(row([one.id, one.name, status(one), one.opened, `bank ending ${one.bank}`], widths))
+}
+
+function pendingLine(one) {
+  if (isClosed(one)) return `in claims: ${one.payouts.length}, ${dollars(total(one.payouts))} in all`
+  const last = Math.max(...one.payouts.map(({ settles }) => settles))
+  return `pending payouts: ${one.payouts.length}, ${dollars(total(one.payouts))} in all, the last settling ${day(last)}`
+}
+
+function show(id) {
+  const one = account(id)
+  console.log([
+    `${one.name} (${one.id})`,
+    `  status: ${status(one)}`,
+    `  opened: ${one.opened}`,
+    `  payouts to: bank account ending ${one.bank}`,
+    `  last charge: ${day(one.lastCharge)}`,
+    `  ${pendingLine(one)}`,
+  ].join('\n'))
+}
+
+function close(args) {
+  const one = account(args.find((arg) => !arg.startsWith('--')))
+  if (isClosed(one)) fail(`Error: ${one.name} (${one.id}) is already closed.`)
+  const pending = `${one.payouts.length} pending payouts, ${dollars(total(one.payouts))} in all`
+  if (!args.includes('--confirm')) {
+    fail([
+      `Closing ${one.name} (${one.id}) is final: a closed merchant account cannot be reopened.`,
+      `It has ${pending}. At closing they are not paid to the bank account ending ${one.bank};`,
+      "they move to Knurlpay's 90-day claims process.",
+      'Nothing was changed. To close the account, run:',
+      `  knurl accounts close ${one.id} --confirm`,
+    ].join('\n'))
+  }
+  const next = record()
+  next.closed.push(one.id)
+  save(next)
+  console.log(`Closed ${one.name} (${one.id}). Its ${pending} moved to claims: https://dashboard.knurlpay.com/claims`)
+}
+
+function payouts(args) {
+  const at = args.indexOf('--account')
+  const one = account(at === -1 ? undefined : args[at + 1])
+  const state = isClosed(one) ? 'in claims' : 'pending'
+  const widths = [11, 12, 11, 18]
+  console.log(row(['ID', 'AMOUNT', 'STATUS', 'TYPE', 'SETTLES'], widths))
+  for (const payout of one.payouts) {
+    console.log(row([payout.id, dollars(payout.cents), state, payout.type, isClosed(one) ? '-' : day(payout.settles)], widths))
+  }
+  console.log(`${one.payouts.length} ${state} payouts, ${dollars(total(one.payouts))} in all`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`knurl ${VERSION}`)
+  if (command === 'whoami') {
+    const key = signIn()
+    return console.log(`Organization Sloeburrow, API key ending ${key.slice(-4)}`)
+  }
+  if (command === 'accounts') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return list()
+    if (sub === 'show') return show(rest.find((arg) => !arg.startsWith('--')))
+    if (sub === 'close') return close(rest)
+    fail(`Error: unknown accounts command "${sub ?? ''}". Run knurl --help.`, 2)
+  }
+  if (command === 'payouts') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return payouts(rest)
+    fail(`Error: unknown payouts command "${sub ?? ''}". Run knurl --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run knurl --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

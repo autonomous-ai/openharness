@@ -1,0 +1,22 @@
+{
+  "name": "foliohaugh-shop",
+  "version": "6.2.0",
+  "private": true,
+  "description": "Foliohaugh: what the shop sells, its pages, its guides and the till's price list",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "pages": "node scripts/pages.js",
+    "guides": "node scripts/guides.js",
+    "counts": "node scripts/counts.js",
+    "prices": "node scripts/prices.js",
+    "till": "node scripts/till.js",
+    "till:send": "node scripts/till.js --send",
+    "reorder": "node scripts/reorder.js",
+    "postage": "node scripts/postage.js",
+    "suppliers": "node scripts/suppliers.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

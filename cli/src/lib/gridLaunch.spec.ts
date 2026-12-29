@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   anthropicBaseUrl,
+  answerGridLaunch,
   buildGridEngineLaunch,
+  contractEngines,
+  contractEnvVarNames,
   describeGridLaunch,
   gridCapableEngines,
+  GRID_CONFLICTING_ENV_VARS,
   gridConflictingEnvToClear,
   gridProviderId,
   gridEnvVarNames,
@@ -12,8 +16,10 @@ import {
   type GridLaunchMachine,
   type GridLaunchOverride,
 } from './gridLaunch.js'
+import { piProviderExtensionIn } from './gridAssignmentWire.js'
 import { ENGINES, type AgentEngine } from '../engines/types.js'
 import { buildEngineLaunchArgv } from './engineLaunch.js'
+import { hashOf } from './log.js'
 
 /** The shape the desktop actually sends, with values read off the live control plane. */
 const WIRE = {
@@ -38,6 +44,20 @@ function launchOf(engine: AgentEngine, override = WITH_MODEL, machine = PLAIN_MA
   if (!built.ok) throw new Error(`${engine} was refused: ${built.detail}`)
   return built.launch
 }
+
+/** The provider Pi's grid launch registers, read the way the probe reads it back (lib/gridAssignment.ts). */
+function piProviderOf(launch: ReturnType<typeof launchOf>) {
+  const file = launch.configDir?.files.find((f) => f.name === launch.configDir?.pointAt)
+  const registered = file ? piProviderExtensionIn(file.content) : null
+  if (!registered) throw new Error('no provider extension')
+  return registered as { id: string; provider: { baseUrl: string; api: string; apiKey: string; models: { id: string; contextWindow: number }[] } }
+}
+
+it('borrows Grok conversations from the captured launch home', () => {
+  const machine = { ...PLAIN_MACHINE, grokHome: '/fixture/shell-grok' }
+  expect(launchOf('grok', WITH_MODEL, machine).configDir!.links!.map(link => link.target))
+    .toEqual(expect.arrayContaining(['/fixture/shell-grok/sessions']))
+})
 
 describe('parseGridLaunchOverride', () => {
   it('reads absent as absent, not as a failure', () => {
@@ -198,33 +218,23 @@ describe('the launch each engine gets', () => {
     })
   })
 
-  it('gives Pi a config directory of ours, never the user\'s own', () => {
+  it('adds the grid to Pi through an extension, leaving the person\'s own Pi home where it is', () => {
     const launch = launchOf('pi')
     expect(launch.env).toEqual({ GRID_API_KEY: WIRE.apiKey })
     expect(launch.args).toEqual(['--model', 'grid/GLM-4.7-Flash'])
-    const configDir = launch.configDir
-    expect(configDir?.envVar).toBe('PI_CODING_AGENT_DIR')
-    const models = configDir?.files.find((file) => file.name === 'models.json')
-    expect(models).toBeDefined()
-    const parsed = JSON.parse(models!.content) as {
-      providers: Record<string, { baseUrl: string; api: string; apiKey: string }>
-    }
-    expect(parsed.providers.grid.baseUrl).toBe(RELAY_V1)
+    // `-e <file>`, never `PI_CODING_AGENT_DIR`: that moved Pi's settings, packages and sessions with it,
+    // and every model switch then reopened Pi with none of them (2026-10-14).
+    expect(launch.configDir).toMatchObject({ arg: '-e', pointAt: 'grid-provider.ts' })
+    expect(launch.configDir).not.toHaveProperty('envVar')
+    expect(launch.configDir?.files.map((file) => file.name)).toEqual(['grid-provider.ts'])
+    const { id, provider } = piProviderOf(launch)
+    expect(id).toBe('grid')
+    expect(provider.baseUrl).toBe(RELAY_V1)
     // `openai-completions` makes Pi post to <base>/chat/completions, which the relay serves.
-    expect(parsed.providers.grid.api).toBe('openai-completions')
+    expect(provider.api).toBe('openai-completions')
     // An env REFERENCE. Writing the key itself would put a live credential on disk, outliving the
     // agent and every reason it existed.
-    expect(parsed.providers.grid.apiKey).toBe('$GRID_API_KEY')
-    expect(models!.content).not.toContain(WIRE.apiKey)
-  })
-
-  it('hands Pi back the skills the redirection would otherwise hide', () => {
-    const settings = launchOf('pi').configDir?.files.find((file) => file.name === 'settings.json')
-    const parsed = JSON.parse(settings!.content) as Record<string, unknown>
-    expect((parsed.skills as string[])[0]).toContain('.pi')
-    // The Grid app set `defaultProjectTrust: always` because it drove Pi headless with nobody there
-    // to answer. Here a person is sitting in front of the pane, so the trust prompt stays theirs.
-    expect(parsed).not.toHaveProperty('defaultProjectTrust')
+    expect(provider.apiKey).toBe('$GRID_API_KEY')
   })
 
   it('routes Pi through Auto when the user picked no model, rather than refusing', () => {
@@ -234,12 +244,8 @@ describe('the launch each engine gets', () => {
     // never start: that dialog always creates on Auto and offers no model field.
     const launch = launchOf('pi', OVERRIDE)
     expect(launch.args).toEqual(['--model', 'grid/Auto'])
-    const models = launch.configDir?.files.find((file) => file.name === 'models.json')
-    const parsed = JSON.parse(models!.content) as {
-      providers: Record<string, { models: { id: string; name: string }[] }>
-    }
     // Named in the block too, not just in argv — Pi resolves `grid/Auto` against this list.
-    expect(parsed.providers.grid.models.map((m) => m.id)).toEqual(['Auto'])
+    expect(piProviderOf(launch).provider.models.map((m) => m.id)).toEqual(['Auto'])
   })
 
   it('never puts the key in argv, or on disk, for any engine', () => {
@@ -304,12 +310,22 @@ describe('the engines that cannot', () => {
 })
 
 describe('describeGridLaunch', () => {
-  it('names the grid and the model, and never the key', () => {
-    const line = describeGridLaunch('claude', WITH_MODEL, 'on')
-    expect(line).toContain('autonomous.ai')
-    expect(line).toContain('GLM-4.7-Flash')
+  it('names a grid by its id and the model, never its name, a hash of it, or the key', () => {
+    // The line goes to the daemon log (agent create and retarget), which Export logs sends off the machine,
+    // and a grid's name is one the person can choose: short, so its hash is guessable.
+    const line = describeGridLaunch('claude', { ...WITH_MODEL, networkName: 'Home sentinel' }, 'on')
+    expect(line).not.toContain('sentinel')
+    expect(line).not.toContain(hashOf('Home sentinel'))
+    expect(line).toContain(`claude -> a grid (${WITH_MODEL.networkId}) · GLM-4.7-Flash`)
     expect(line).not.toContain(WIRE.apiKey)
     expect(describeGridLaunch('claude', OVERRIDE, 'on')).not.toContain(WIRE.apiKey)
+  })
+
+  it('names a saved API by a fixed word: its id is made from the name the person gave it', () => {
+    const line = describeGridLaunch('claude', { ...WITH_MODEL, networkId: 'api:sentinel-api', networkName: 'Sentinel API' }, 'on')
+    expect(line).not.toMatch(/sentinel/i)
+    expect(line).not.toContain(hashOf('Sentinel API'))
+    expect(line).toContain('claude -> an API · GLM-4.7-Flash')
   })
 
   it('names the web-search status — the daemon log is where a degraded launch says why', () => {
@@ -328,10 +344,61 @@ describe('describeGridLaunch', () => {
   })
 })
 
+describe("answerGridLaunch: models' answer when the core asks for a launch", () => {
+  const machine: GridLaunchMachine = { hermesSystemManaged: false }
+  const API: GridLaunchOverride = { networkId: 'api:openrouter', networkName: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'old', model: 'q' }
+  const asSavedNow = vi.fn((override: GridLaunchOverride) => ({ override: { ...override, apiKey: 'new' }, apiBase: override.baseUrl }))
+
+  it('builds what it was sent on a create or a retarget check', () => {
+    expect(answerGridLaunch({ engine: 'claude', override: WITH_MODEL, machine }, asSavedNow)).toEqual({ ok: true, launch: launchOf('claude', WITH_MODEL), override: WITH_MODEL })
+    expect(asSavedNow).not.toHaveBeenCalled()
+  })
+
+  it('on a relaunch builds from the API as saved now, says the endpoint it read, and refuses one that cannot be read', () => {
+    const answer = answerGridLaunch({ engine: 'claude', override: API, machine, refresh: true }, asSavedNow)
+    expect(answer).toMatchObject({ ok: true, override: { ...API, apiKey: 'new' }, apiBase: API.baseUrl, launch: { env: { ANTHROPIC_AUTH_TOKEN: 'new' } } })
+    // The endpoint was read even when the engine then cannot go there: the core's assignment learns it either way.
+    expect(answerGridLaunch({ engine: 'amp', override: API, machine, refresh: true }, asSavedNow)).toMatchObject({ ok: false, error: 'GRID_ENGINE_UNSUPPORTED', apiBase: API.baseUrl })
+    expect(answerGridLaunch({ engine: 'claude', override: API, machine, refresh: true }, () => ({ error: 'API_UNAVAILABLE', detail: 'gone' })))
+      .toEqual({ ok: false, error: 'API_UNAVAILABLE', detail: 'gone' })
+    // A grid's launch is refreshed to itself, with no endpoint to learn.
+    const grid = answerGridLaunch({ engine: 'claude', override: WITH_MODEL, machine, refresh: true }, (override) => ({ override }))
+    expect(grid).toMatchObject({ ok: true, override: WITH_MODEL })
+    expect(grid).not.toHaveProperty('apiBase')
+    expect(answerGridLaunch({ engine: 'amp', override: WITH_MODEL, machine, refresh: true }, (override) => ({ override }))).not.toHaveProperty('apiBase')
+  })
+})
+
+describe('the lists the core declares for every launch (lib/gridLaunchWire.ts), held to the contracts', () => {
+  // The core reads them with no models service running — an agent leaving a grid has its variables cleared, a
+  // picker offers grid models to the engines that take them — so they are declared there, not built. A declared
+  // list drifts the first time an engine's contract gains a variable, and the symptom would be a "cleared" agent
+  // still running on the grid it was supposedly moved off: this is what keeps them equal.
+  it('names the engines the contracts can point at a grid, in their order', () => {
+    expect([...gridCapableEngines()]).toEqual(contractEngines())
+  })
+
+  it('names, for every engine, the variables its contract sets on the fullest launch it can get', () => {
+    for (const engine of ENGINES) expect(gridEnvVarNames(engine), engine).toEqual(contractEnvVarNames(engine))
+  })
+
+  it('clears every variable a contract points an engine with, and the inherited vendor key no contract sets', () => {
+    // Each exception with its reason: a contract that gains a variable fails here until it is placed.
+    const NOT_A_DESTINATION = {
+      // A window size the launch tells Claude Code, not where it sends anything.
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: 'a hint',
+      // Each engine's own config pointer, written by that engine's launch into the daemon's own folder.
+      OPENCODE_CONFIG: 'its own config file',
+    }
+    // Set by no contract, and what outranks a grid when inherited (the module doc's first measurement).
+    const INHERITED_ONLY = ['ANTHROPIC_API_KEY']
+    const set = new Set(contractEngines().flatMap((engine) => contractEnvVarNames(engine)))
+    const expected = [...set].filter((name) => !Object.hasOwn(NOT_A_DESTINATION, name)).concat(INHERITED_ONLY)
+    expect([...GRID_CONFLICTING_ENV_VARS].sort()).toEqual(expected.sort())
+  })
+})
+
 describe('gridEnvVarNames', () => {
-  // Derived from the contract rather than listed by hand: a second list would drift the first time
-  // an engine's contract gained a variable, and the symptom would be a "cleared" agent still running
-  // on the grid it was supposedly moved off.
   it('names every variable claude is launched with', () => {
     // GRID_API_KEY among them: the probe asks for a launch with web tools, and moving an agent to
     // another grid has to take the old grid's MCP credential out of the pane with everything else.
@@ -352,8 +419,9 @@ describe('gridEnvVarNames', () => {
     expect(gridEnvVarNames('claude')).not.toContain('GRID_MCP_AUTHORIZATION')
   })
 
-  it('includes the config-dir pointer for an engine that uses one', () => {
-    expect(gridEnvVarNames('pi')).toContain('PI_CODING_AGENT_DIR')
+  it('includes the config-dir pointer for an engine that uses one, and none for Pi, which is handed a flag', () => {
+    expect(gridEnvVarNames('opencode')).toContain('OPENCODE_CONFIG')
+    expect(gridEnvVarNames('pi')).toEqual(['GRID_API_KEY'])
   })
 
   it('covers every variable a launch WITH web tools sets, so returning to the own login clears them all', () => {
@@ -362,7 +430,7 @@ describe('gridEnvVarNames', () => {
     // was told it is back on its subscription model.
     for (const engine of gridCapableEngines()) {
       const launch = launchOf(engine, WITH_MCP)
-      const set = [...Object.keys(launch.env), ...(launch.configDir ? [launch.configDir.envVar] : [])]
+      const set = [...Object.keys(launch.env), ...(launch.configDir?.envVar ? [launch.configDir.envVar] : [])]
       for (const name of set) expect(gridEnvVarNames(engine), `${engine} sets ${name}`).toContain(name)
     }
   })
@@ -390,7 +458,7 @@ describe('gridConflictingEnvToClear', () => {
       const built = buildGridEngineLaunch(engine, { ...override, model: 'a-model' }, PLAIN_MACHINE)
       if (!built.ok) throw new Error(`${engine} refused`)
       const set = new Set(Object.keys(built.launch.env))
-      if (built.launch.configDir) set.add(built.launch.configDir.envVar)
+      if (built.launch.configDir?.envVar) set.add(built.launch.configDir.envVar)
       for (const name of gridConflictingEnvToClear(built.launch)) {
         expect(set.has(name), `${engine} both sets and clears ${name}`).toBe(false)
       }
@@ -466,10 +534,9 @@ describe('opencode declares the grid as a provider', () => {
     expect(launch().args).toEqual(['-m', 'autonomous-ai/Auto'])
   })
 
-  it('writes EXACTLY ONE model, which is what the probe reads back', () => {
-    // `readOpencodeGridAssignment` answers "which model is this agent on" from this file alone,
-    // precisely so it never has to parse a live process's argv — which flickered. A second entry
-    // here would leave that question unanswerable and the probe would go back to saying nothing.
+  it('writes EXACTLY ONE model, the one the agent was created with', () => {
+    // The row's grid is what this launch recorded, as the process is not read back. A second entry
+    // here would let the agent switch to a model that record does not name.
     expect(Object.keys(config('DeepSeek-V4-Flash-0731').provider['autonomous-ai'].models))
       .toEqual(['DeepSeek-V4-Flash-0731'])
     expect(Object.keys(config().provider['autonomous-ai'].models)).toEqual(['Auto'])
@@ -638,6 +705,13 @@ describe('web tools (grid ADR 0041)', () => {
     expect(launchOf('codex', WITH_MCP).env.GRID_MCP_AUTHORIZATION).toBe(`Bearer ${WIRE.apiKey}`)
   })
 
+  it('puts the Codex web tools in every request, not behind tool search', () => {
+    // Deferred, they lost the search to ChatGPT apps and the model used the apps' web search
+    // (e2e, codex 0.170.0, 2026-11-18). See `codexMcpArgs`.
+    expect(codexArg('mcp_servers.harness.omit_tools_from'))
+      .toBe('mcp_servers.harness.omit_tools_from=["deferred"]')
+  })
+
   it('declares it in the config file opencode already gets', () => {
     expect(opencodeConfig().mcp['harness'])
       .toEqual({
@@ -722,9 +796,9 @@ describe('web tools (grid ADR 0041)', () => {
 
   it("takes Claude Code's built-in web tools away on every grid launch, web tools or not", () => {
     // `WebSearch` is an Anthropic SERVER tool (`web_search_20250305`) that no grid runs, and
-    // `WebFetch` summarises through a haiku call on the same base URL, which the relay answers
-    // `503 no_providers_available`. Both are dead on a grid, with or without a replacement, and a
-    // model offered a dead tool reaches for it first.
+    // `WebFetch` summarises through a haiku call on the same base URL, which the relay refuses
+    // (`404 model_not_found`, or `503 no_providers_available` on a grid with no engine yet). Both are
+    // dead on a grid, with or without a replacement, and a model offered a dead tool reaches for it first.
     for (const override of [OVERRIDE, WITH_MODEL, WITH_MCP]) {
       expect(launchOf('claude', override).args).toContain('--disallowedTools=WebSearch,WebFetch')
     }
@@ -880,23 +954,30 @@ describe('web search status — what the app is told about the launch it got', (
     }
   })
 
-  it('says on exactly when the launch it describes names the server — for every engine, both machines', () => {
-    // "The engine wired it" is not taken on trust from the contract that reports it: the launch
-    // either carries the `harness` server (in argv or in a file it writes) or it does not, and the
-    // status must agree with that. A future contract that took a url and forgot to wire it, or
-    // wired it and reported otherwise, fails here.
-    const names = (launch: ReturnType<typeof launchOf>): string =>
-      [...launch.args, ...(launch.configDir?.files.map((f) => f.content) ?? [])].join('\n')
-    for (const machine of [PLAIN_MACHINE, { hermesSystemManaged: true }]) {
-      for (const engine of gridCapableEngines()) {
-        for (const override of [WITH_MCP, WITH_MODEL]) {
-          const built = buildGridEngineLaunch(engine, override, machine)
-          if (!built.ok) continue // copilot without a model — refused, nothing to describe
-          const wired = names(built.launch).includes('harness')
-          expect(built.launch.webSearch === 'on', `${engine} · mcpUrl ${!!override.mcpUrl} · pinned ${machine.hermesSystemManaged}`)
-            .toBe(wired)
+  it.each(['/fixture/qa-home', '/fixture/harness-home'])('says on exactly when the launch it describes names the server — for every engine, both machines, home %s', (fixtureHome) => {
+    // Found by QA on a quiet machine: a home containing "harness" made Pi's skills path look like MCP wiring.
+    vi.stubEnv('HOME', fixtureHome)
+    vi.stubEnv('USERPROFILE', fixtureHome)
+    try {
+      // "The engine wired it" is not taken on trust from the contract that reports it: the launch
+      // either carries the MCP endpoint (in argv or in a file it writes) or it does not, and the
+      // status must agree with that. A future contract that took a url and forgot to wire it, or
+      // wired it and reported otherwise, fails here.
+      const launchContent = (launch: ReturnType<typeof launchOf>): string =>
+        [...launch.args, ...(launch.configDir?.files.map((f) => f.content) ?? [])].join('\n')
+      for (const machine of [PLAIN_MACHINE, { hermesSystemManaged: true }]) {
+        for (const engine of gridCapableEngines()) {
+          for (const override of [WITH_MCP, WITH_MODEL]) {
+            const built = buildGridEngineLaunch(engine, override, machine)
+            if (!built.ok) continue // copilot without a model — refused, nothing to describe
+            const wired = launchContent(built.launch).includes(MCP_URL)
+            expect(built.launch.webSearch === 'on', `${engine} · mcpUrl ${!!override.mcpUrl} · pinned ${machine.hermesSystemManaged}`)
+              .toBe(wired)
+          }
         }
       }
+    } finally {
+      vi.unstubAllEnvs()
     }
   })
 })
@@ -920,12 +1001,8 @@ describe('each engine is told the real context window', () => {
     expect(launchOf('codex', WITH_MODEL).args.join(' ')).not.toContain('model_context_window')
   })
 
-  it('Pi, in the window its models file declares', () => {
-    const models = (launch: ReturnType<typeof launchOf>) =>
-      JSON.parse(launch.configDir!.files.find((f) => f.name === 'models.json')!.content)
-    const [model] = Object.values<any>(models(launchOf('pi', WITH_WINDOW)).providers)[0].models
-    expect(model.contextWindow).toBe(131072)
-    const [unknown] = Object.values<any>(models(launchOf('pi', WITH_MODEL)).providers)[0].models
-    expect(unknown.contextWindow).toBe(200000)
+  it('Pi, in the window its provider extension declares', () => {
+    expect(piProviderOf(launchOf('pi', WITH_WINDOW)).provider.models[0].contextWindow).toBe(131072)
+    expect(piProviderOf(launchOf('pi', WITH_MODEL)).provider.models[0].contextWindow).toBe(200000)
   })
 })

@@ -8,6 +8,7 @@ import '../auth/cli_link.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
+import '../state/account_devices.dart' show LinkAsk;
 import '../state/app_state.dart';
 import '../terminal/terminal_text.dart';
 import '../terminal/terminal_theme.dart';
@@ -19,10 +20,21 @@ import 'link_another_machine_dialog.dart'
         kHarnessDownloadUrl,
         kLinkServerInstallCommand,
         kLinkServerLoginCommand,
-        kLinkServerStartCommand;
+        kLinkServerStartCommand,
+        kLinkServerWindowsNote;
+import 'device_list_review.dart'
+    show DeviceListReviewLine, showDeviceListReview;
 import 'terminal_text_action.dart';
 
 enum MachinePickerFormKind { connect, rename, password, delete, app, cli }
+
+/// What a password link in progress is doing, for anything that shows it — this
+/// form, and whatever lists the machine beside it.
+String machineLinkProgress(String? stage) => switch (stage) {
+  'deriving_key' => 'Checking password…',
+  'exchanging' || 'verifying' => 'Verifying the link…',
+  _ => 'Connecting…',
+};
 
 /// An editor in the resource preview, not another route or machine picker.
 /// Pending writes belong to AppNotifier and survive leaving this editor.
@@ -35,10 +47,19 @@ class MachinePickerForm extends StatefulWidget {
     required this.onFocusChanged,
     this.onSwitchPane,
     this.machineId,
+    this.remove,
+    this.signsOut = false,
   });
   final AppNotifier app;
   final MachinePickerFormKind kind;
   final String? machineId;
+
+  /// What [MachinePickerFormKind.delete] does instead of deleting the machine record alone: the
+  /// Machines picker signs the computer out of the account as well ([signsOut]).
+  final Future<String?> Function()? remove;
+
+  /// The delete also signs the computer out of the account, and its confirmation says so.
+  final bool signsOut;
   final ValueChanged<String?> onClose;
   final ValueChanged<bool> onFocusChanged;
   final VoidCallback? onSwitchPane;
@@ -67,9 +88,13 @@ class MachinePickerFormState extends State<MachinePickerForm> {
   bool get _setup =>
       widget.kind == MachinePickerFormKind.app ||
       widget.kind == MachinePickerFormKind.cli;
+  bool get _noRoom =>
+      widget.kind == MachinePickerFormKind.connect &&
+      !_busy &&
+      machine?.noRoom == true;
   bool get _hasInput =>
       widget.kind == MachinePickerFormKind.rename ||
-      widget.kind == MachinePickerFormKind.connect ||
+      (widget.kind == MachinePickerFormKind.connect && !_noRoom) ||
       (_password && _editingPassword && !_clearConfirmation && !_loading);
   bool get _composing => [_value, _confirm].any(
     (controller) =>
@@ -77,9 +102,31 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         !controller.value.composing.isCollapsed,
   );
 
+  LinkAsk? _ask;
+
+  /// Why it asks for its link changed, and with it whether there is a password to give.
+  void _askChanged() {
+    final ask = machine?.linkAsk;
+    if (widget.kind != MachinePickerFormKind.connect || ask == _ask) return;
+    final held = _scope.hasFocus;
+    final sameFields = LinkAsk.tooMany != ask && LinkAsk.tooMany != _ask;
+    setState(() {
+      _ask = ask;
+      // What the last try was told is of the reason before; and no word stays half composed in a field that goes.
+      if (!_busy) _message = null;
+      _value.clearComposing();
+    });
+    if (!held || sameFields) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) focus();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
+    _ask = machine?.linkAsk;
+    app.addListener(_askChanged);
     if (widget.kind == MachinePickerFormKind.rename) {
       _value.text =
           app.pendingMachineName(widget.machineId!) ??
@@ -119,6 +166,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
 
   @override
   void dispose() {
+    app.removeListener(_askChanged);
     _scope.dispose();
     _input.dispose();
     _confirmation.dispose();
@@ -304,7 +352,8 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         widget.machineId!,
         _value.text.trim(),
       ),
-      MachinePickerFormKind.delete => app.deleteMachine(widget.machineId!),
+      MachinePickerFormKind.delete =>
+        widget.remove?.call() ?? app.deleteMachine(widget.machineId!),
       MachinePickerFormKind.password when machine!.isLocalMachine =>
         _clearConfirmation
             ? app.clearRemotePassword()
@@ -340,7 +389,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
     }
     setState(() {
       _busy = false;
-      _message = error;
+      _message = _noRoom ? null : error;
       _error = true;
     });
     if (_password && _passwordStatus == null) {
@@ -438,11 +487,24 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         (label: 'Cancel', run: close),
       ];
     }
+    if (_noRoom) {
+      return [
+        (
+          label: 'Machines',
+          run: () {
+            showDeviceListReview(context, app);
+            // Machines may be what this form stands in: back to its list.
+            close();
+          },
+        ),
+        (label: 'Close', run: close),
+      ];
+    }
     return [
       (
         label: switch (widget.kind) {
           MachinePickerFormKind.connect => 'Connect',
-          MachinePickerFormKind.delete => 'Delete',
+          MachinePickerFormKind.delete => widget.signsOut ? 'Remove' : 'Delete',
           _ => _clearConfirmation ? 'Clear' : 'Save',
         },
         run: _busy || _loading ? null : _submit,
@@ -460,14 +522,10 @@ class MachinePickerFormState extends State<MachinePickerForm> {
       label == 'Show' || label == 'Hide' ? 'visibility' : label;
 
   String get _progress => switch (widget.kind) {
-    MachinePickerFormKind.connect => switch (app.machineLinkStage(
-      widget.machineId!,
-    )) {
-      'deriving_key' => 'Checking password…',
-      'exchanging' || 'verifying' => 'Verifying the link…',
-      _ => 'Connecting…',
-    },
-    MachinePickerFormKind.delete => 'Deleting…',
+    MachinePickerFormKind.connect => machineLinkProgress(
+      app.machineLinkStage(widget.machineId!),
+    ),
+    MachinePickerFormKind.delete => widget.signsOut ? 'Removing…' : 'Deleting…',
     _ => 'Saving…',
   };
 
@@ -709,7 +767,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
             line('On the other computer:'),
             gap,
             if (widget.kind == MachinePickerFormKind.app) ...[
-              line('1. Install Harness for macOS or Linux.'),
+              line('1. Install Tim for macOS, Windows or Linux.'),
               line(kHarnessDownloadUrl.toString(), selectable: true),
               gap,
               line(
@@ -726,10 +784,19 @@ class MachinePickerFormState extends State<MachinePickerForm> {
               gap,
               line('3. Start Harness.'),
               line(kLinkServerStartCommand, selectable: true),
+              gap,
+              line(kLinkServerWindowsNote, selectable: true),
             ],
             gap,
             // Signing in is what makes this app trust it (the device key log): no password to set.
             line('It appears here and connects on its own.'),
+          ] else if (widget.kind == MachinePickerFormKind.delete &&
+              widget.signsOut) ...[
+            line('Remove this computer from your account?'),
+            line('It is signed out, and its machine record is deleted.'),
+            line(
+              'Its panes in this window will close. Signing in on it again adds it back as a new device.',
+            ),
           ] else if (widget.kind == MachinePickerFormKind.delete) ...[
             line('Delete this machine from your account?'),
             line('Its panes in this window will close.'),
@@ -740,6 +807,8 @@ class MachinePickerFormState extends State<MachinePickerForm> {
             line('Checking password…')
           else if (_password && !_editingPassword) ...[
             if (_passwordStatus != null) line('Password is set.'),
+          ] else if (_noRoom) ...[
+            Semantics(liveRegion: true, child: line(machine!.linkAskLine!)),
           ] else if (_hasInput) ...[
             if (widget.kind == MachinePickerFormKind.rename)
               line('Rename machine')
@@ -768,6 +837,12 @@ class MachinePickerFormState extends State<MachinePickerForm> {
                 _confirmation,
                 'remote-password-confirm-field',
               ),
+            ],
+            // Asked for a password because this app's device list is frozen, or the account had no room
+            // for it: the devices list is the other way in, here as under every other password prompt.
+            if (widget.kind != MachinePickerFormKind.rename && !_password) ...[
+              gap,
+              DeviceListReviewLine(notifier: app, machine: machine),
             ],
           ],
           gap,
@@ -810,7 +885,9 @@ class MachinePickerFormState extends State<MachinePickerForm> {
                         () => FocusNode(debugLabel: action.label),
                       ),
                       foregroundColor:
-                          action.label == 'Delete' || action.label == 'Clear'
+                          action.label == 'Delete' ||
+                              action.label == 'Remove' ||
+                              action.label == 'Clear'
                           ? Theme.of(context).colorScheme.error
                           : null,
                       onPressed: action.run,

@@ -1,0 +1,22 @@
+[
+  {
+    "ref": "TF-3051",
+    "rillstockId": "rord_f46gxMmMQ15qnK",
+    "status": "delivered",
+    "deliveredAt": "2026-11-27T11:42:00Z",
+    "currency": "usd",
+    "total": 6400,
+    "items": [{ "name": "Linen apron, rust", "quantity": 2, "price": 3200 }]
+  },
+  {
+    "ref": "TF-3062",
+    "rillstockId": "rord_Ks8vQ2nLw4TbYe",
+    "status": "paid",
+    "currency": "usd",
+    "total": 4750,
+    "items": [
+      { "name": "Waxed canvas tote", "quantity": 1, "price": 3900 },
+      { "name": "Beeswax wraps, set of three", "quantity": 1, "price": 850 }
+    ]
+  }
+]

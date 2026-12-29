@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "no_payment_method",
+    "message": "The customer has no saved payment method."
+  }
+}

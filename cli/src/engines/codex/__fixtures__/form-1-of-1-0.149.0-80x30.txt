@@ -1,0 +1,30 @@
+[2m│ directory: [0m/tmp/work[2m                     │[0m
+[2m╰──────────────────────────────────────────╯[0m
+
+  [1mTip:[0m Our most capable model yet. GPT-5.6 Sol can tackle complex code changes,
+  dig into research, produce polished documents, and take on your most ambitious
+  work. Sol is highly capable at lower reasoning efforts—try starting lower,
+  then turn it up for harder jobs.
+
+[2m• [0mModel changed to stub-model medium for Plan mode.
+
+
+[1;2m› [0mDO:request_user_input {"questions": [{"id": "beds", "header": "Beds",
+  "question": "Where should the tomatoes go?", "options": [{"label":
+  "Greenhouse", "description": "Warm"}, {"label": "South wall", "description":
+  "Sun"}]}]}
+
+
+[38;5;3m⚠ Model metadata for `stub-model` not found. Defaulting to fallback metadata;[39m
+  [38;5;3mthis can degrade performance and cause issues.[39m
+
+
+  [2mQuestion 1/1 (1 unanswered)[0m
+  [38;5;6mWhere should the tomatoes go?[39m
+
+  [1m[38;5;6m› 1. Greenhouse         Warm[0m
+    2. South wall         [2mSun[0m
+    3. None of the above  [2mOptionally, add details in notes (tab).[0m
+
+  [1m[38;5;6mtab to add notes[0;2m | [0;1m[38;5;6menter to submit answer[0;2m | esc to interrupt[0m
+

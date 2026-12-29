@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
+import { runInNewContext } from 'node:vm'
 import { lastHermesTurnText, messageToEvents, newHermesTurnState, type HmMessage } from './normalizer.js'
 import { hermesSessionSource, isHermesSubagentSession } from './reader.js'
 import type { LiveEvent } from '../../lib/normalize.js'
@@ -93,6 +94,65 @@ describe('hermes async delegation', () => {
   })
 })
 
+describe('the tasks a batch-complete row names', () => {
+  /** How each of three tasks ended. One the row does not name ends as `completed`, so the cases use other words. */
+  const ended = (text: string): string[] => {
+    const state = newHermesTurnState()
+    state.delegations.set('deleg_1', ['a', 'b', 'c'])
+    const row = {
+      id: 1, role: 'user', content: `[ASYNC DELEGATION BATCH COMPLETE — deleg_1]\n${text}`,
+      toolCallId: null, toolCalls: null, toolName: null, finishReason: null, reasoning: null,
+    }
+    return messageToEvents(row as HmMessage, state, 'live').map((e) => {
+      const { id, status } = e.payload as { id: string; status: string }
+      return `${id} ${status}`
+    })
+  }
+  const none = ['a completed', 'b completed', 'c completed']
+
+  it.each([
+    ['a row of its own for each', '--- ✓ TASK 1/2: x (status=failed, api_calls=3, 18.27s) ---\ntext\n--- ✗ TASK 2/2: y (status=timed_out) ---',
+      ['a failed', 'b timed_out', 'c completed']],
+    ['tasks out of order', '--- TASK 3/3: x (status=failed) --- --- TASK 1/3: y (status=error) ---', ['c failed', 'a error', 'b completed']],
+    ['a task named twice: the first counts', '--- TASK 1/3: x (status=failed) --- --- TASK 1/3: y (status=error) ---',
+      ['a failed', 'b completed', 'c completed']],
+    ['a mark of three characters', '--- [x] TASK 1/3: x (status=failed) ---', ['a failed', 'b completed', 'c completed']],
+    ['a mark with space in it, and line breaks', '---\n\n x\ty \n TASK\n 1/3: x (status=failed)\n\n---', ['a failed', 'b completed', 'c completed']],
+    ['more than three dashes', '------- TASK 1/3: x (status=failed) ---', ['a failed', 'b completed', 'c completed']],
+    ['no space at all', '---TASK 1/3:(status=failed)---', ['a failed', 'b completed', 'c completed']],
+    ['a goal over several lines', '--- TASK 1/3: x\ny (z)\n(status=failed) ---', ['a failed', 'b completed', 'c completed']],
+    ['a status in the goal, no dashes after it', '--- TASK 1/3: x (status=error) y (status=failed) ---', ['a failed', 'b completed', 'c completed']],
+    ['a status in the goal that never closes', '--- TASK 1/3: x (status=error y (status=failed) ---', ['a error', 'b completed', 'c completed']],
+    ['a status that is no word', '--- TASK 1/3: x (status=1) --- (status=failed) ---', ['a failed', 'b completed', 'c completed']],
+    ['a task with no status: the next one is read as its own', '--- TASK 1/3: x --- --- TASK 2/3: y (status=failed) ---',
+      ['a failed', 'b completed', 'c completed']],
+    ['dashes that close one task and would open the next', '--- TASK 1/3: x (status=failed) --- TASK 2/3: y (status=error) ---',
+      ['a failed', 'b completed', 'c completed']],
+  ])('reads %s', (_name, text, expected) => { expect(ended(text)).toEqual(expected) })
+
+  it.each([
+    ['nothing', ''],
+    ['a mark of four characters', '--- [xy] TASK 1/3: x (status=failed) ---'],
+    ['a mark over two lines', '--- x\ny TASK 1/3: x (status=failed) ---'],
+    ['two dashes before', '-- TASK 1/3: x (status=failed) ---'],
+    ['two dashes after', '--- TASK 1/3: x (status=failed) --'],
+    ['no number of tasks', '--- TASK 1: x (status=failed) ---'],
+    ['a task it did not start', '--- TASK 4/4: x (status=failed) --- --- TASK 0/4: y (status=error) ---'],
+    ['a status that never closes', '--- TASK 1/3: x (status=failed ---'],
+    ['a status before its task', '(status=failed) --- TASK 1/3: x ---'],
+  ])('reads no task off %s', (_name, text) => { expect(ended(text)).toEqual(none) })
+
+  it('answers for a long text', () => {
+    // The read runs on the test's own thread, where only vm can hold it to a limit. The limit is generous: the case
+    // asks for an answer, not how fast this computer is.
+    const read = (text: string): unknown => runInNewContext('read(text)', { read: ended, text }, { timeout: 5_000 })
+    const open = '--- TASK 1/3: x (status=failed '.repeat(4_000)
+    expect(read(open)).toEqual(none)
+    expect(read(`${open}) ---`)).toEqual(['a failed', 'b completed', 'c completed'])
+    expect(read(`---${' '.repeat(60_000)}`)).toEqual(none)
+  }, 30_000)
+})
+
 describe('hermes sub-agent sessions are not agents of their own', () => {
   const has = (() => { try { execFileSync('sqlite3', ['-version'], { stdio: 'ignore' }); return true } catch { return false } })()
   const t = has ? it : it.skip
@@ -118,6 +178,41 @@ describe('hermes sub-agent sessions are not agents of their own', () => {
     expect(await hermesSessionSource(db, '20260101_000000_abcdef')).toBeNull()
     expect(await hermesSessionSource(db, '20260731_161017_999143')).toBe('cli')
     expect(await isHermesSubagentSession(join(dir, 'nope.db'), '20260805_111618_8e3027')).toBe(false)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const local = (n: number) => `local-${String(n).padStart(2, '0').repeat(32)}`
+
+  t('reads a Hermes 0.23 local row by the surface that created it, beside the old shapes', async () => {
+    // hermes_state_common.py `_source_match_clause`: source='local' is the CLI's or the TUI's when
+    // created_source says so; 'unknown' is the placeholder until the creator is stamped.
+    const dir = mkdtempSync(join(tmpdir(), 'hm-local-'))
+    const db = join(dir, 'state.db')
+    const rows: Array<[string, string, string | null]> = [
+      ['20260731_161017_999143', 'cli', null], // resumed from before the unified runtime: old id, old label
+      [local(1), 'local', 'cli'], [local(2), 'local', 'tui'], [local(3), 'local', 'acp'], [local(4), 'local', 'gui'],
+      [local(5), 'local', 'kanban'], [local(6), 'subagent', null], [local(7), 'local', 'unknown'], [local(8), 'local', null],
+    ]
+    execFileSync('sqlite3', [db, 'CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL, created_source TEXT);'
+      + rows.map(([id, source, created]) => `INSERT INTO sessions VALUES ('${id}','${source}',${created === null ? 'NULL' : `'${created}'`});`).join('')])
+    expect(await hermesSessionSource(db, '20260731_161017_999143')).toBe('cli')
+    expect(await hermesSessionSource(db, local(1))).toBe('cli')
+    expect(await hermesSessionSource(db, local(2))).toBe('tui')
+    for (const n of [1, 2]) expect(await isHermesSubagentSession(db, local(n))).toBe(false)
+    for (const n of [3, 4, 5, 6]) expect(await isHermesSubagentSession(db, local(n))).toBe(true)
+    // Not stamped yet: the same "ask again shortly" as a row not written yet.
+    for (const n of [7, 8, 9]) expect(await hermesSessionSource(db, local(n))).toBeNull()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  t('reads a store without created_source as before: a local row is no pane\'s own', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hm-legacy-'))
+    const db = join(dir, 'state.db')
+    execFileSync('sqlite3', [db, 'CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL);'
+      + `INSERT INTO sessions VALUES ('20260731_161017_999143','cli');INSERT INTO sessions VALUES ('${local(1)}','local');`])
+    expect(await hermesSessionSource(db, '20260731_161017_999143')).toBe('cli')
+    expect(await hermesSessionSource(db, local(1))).toBe('local')
+    expect(await isHermesSubagentSession(db, local(1))).toBe(true)
     rmSync(dir, { recursive: true, force: true })
   })
 })

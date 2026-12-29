@@ -1,0 +1,74 @@
+
+  [1mWould you like to run the following[0m
+  [1mcommand?
+[0m
+  Environment: [1mlocal[0m
+
+  Reason: [3mPrint it?[0m
+
+  $ [38;2;137;180;250mecho[39m
+  [38;2;205;214;244mw0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw3xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw4xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw5xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw6xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw7xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw8xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw9xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw10xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw11xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw12xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw13xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw14xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw15xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw16xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw18xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw19xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw20xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw21xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw22xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244m2. No nothing is lost here and so on x[39m
+  [38;2;205;214;244m2. No nothing is lost here and so on x[39m
+  [38;2;205;214;244m2. No nothing is lost here and so on x[39m
+  [38;2;205;214;244m2. No nothing is lost here and so on x[39m
+  [38;2;205;214;244m2. No nothing is lost here and so on x[39m
+  [38;2;205;214;244m2. No nothing is lost here and so on x[39m
+  [38;2;205;214;244m2. No nothing is lost here and so on x[39m
+  [38;2;205;214;244m2. No nothing is lost here and so on x[39m
+  [38;2;205;214;244m2. No nothing is lost here and so on x[39m
+
+
+[1;7m› 1. Yes, proceed (y)
+[0m  2. Yes, and don't ask again for commands
+     that start with `echo
+     w0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w3xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w4xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w5xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w6xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w7xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w8xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w9xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w10xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w11xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w12xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w13xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w14xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w15xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w16xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w18xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w19xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w20xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w21xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     w22xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+     2. No nothing is lost here and so on
+     x 2. No nothing is lost here and so
+     on x 2. No nothing is lost here and
+[38;5;75m↓[39m
+  [2mPress [0;1menter[0;2m to confirm or [0;1mesc[0;2m to cancel

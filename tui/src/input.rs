@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as CEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::app::{App, Placement};
 use crate::commands;
@@ -18,12 +18,38 @@ use crate::pane::{encode_key, encode_mouse, Phase};
 use crate::picker::Picker;
 use crate::theme;
 
+/// A trusted OS form while sign-in is required. It receives text, never hn's
+/// root/prefix shortcuts. Resize and focus events still reach the client.
+pub fn system_form_input(app: &mut App, pane: u64, event: &CEvent) -> bool {
+    let bytes = match event {
+        CEvent::Key(key) if key.kind != KeyEventKind::Release =>
+            app.panes.get(&pane).and_then(|p| encode_key(key, p.mode())),
+        CEvent::Paste(text) => Some(text.as_bytes().to_vec()),
+        CEvent::Key(_) | CEvent::Mouse(_) => None,
+        _ => return false,
+    };
+    if let Some(bytes) = bytes {
+        if app.panes.get(&pane).is_some_and(|p| p.stream.is_some()) { app.send_input(pane, &bytes); }
+        else if let Some(p) = app.panes.get_mut(&pane) { p.queued.push(bytes); }
+    }
+    true
+}
+
 pub fn handle(app: &mut App, event: CEvent) {
+    if crate::account::entry_input(app, &event) { return }
     app.sync_copy_modal();
     match event {
         // A key is the session's activity (session_update_activity): a script's command with no -t
         // goes to the session used last.
         CEvent::Key(key) if key.kind != KeyEventKind::Release => {
+            // Escape lets go of a held pane (and is used up only when a drag was showing); the
+            // release that follows still belongs to the header press.
+            if key.code == KeyCode::Esc {
+                if let Some(live) = app.controls.grab.as_ref().map(|g| g.live) {
+                    crate::pane_drag::cancel(app);
+                    if live { return }
+                }
+            }
             let now = crate::app::epoch_secs();
             // (This client used now: a shell's command with no target comes here — each second.)
             if now != app.session_activity { crate::ipc::mark_active() }
@@ -39,10 +65,10 @@ pub fn handle(app: &mut App, event: CEvent) {
         }
         // (A resize also writes the whole screen again: other diff renderers do the same, since a
         // terminal reflows its own cells and the diff then trusts a screen that is not there.)
-        CEvent::Resize(cols, rows) => { app.size = (cols, rows); app.redraw_all = true; app.fit_panes(); crate::commands::notify(app, "client-resized", None, None) }
+        CEvent::Resize(cols, rows) => { app.size = (cols, rows); app.redraw_all = true; app.fit_panes(); crate::workspace_menu::resize(app); crate::commands::notify(app, "client-resized", None, None) }
         // The terminal in front: the dial follows its pane again (and hears it is in front).
         // (A repaint of the whole screen too: whatever the terminal drew wrongly while it was behind goes.)
-        CEvent::FocusGained => { app.terminal_focused = true; app.redraw_all = true; app.welcome_back(); crate::dial::announce(app, false); app.announce_focus(); crate::commands::notify(app, "client-focus-in", None, None) }
+        CEvent::FocusGained => { app.terminal_focused = true; app.redraw_all = true; app.welcome_back(); crate::account::refresh(app, false); crate::dial::announce(app, false); app.announce_focus(); crate::commands::notify(app, "client-focus-in", None, None) }
         CEvent::FocusLost => { app.terminal_focused = false; app.away = Some((Instant::now(), app.fleet_counts())); crate::dial::announce(app, false); crate::commands::notify(app, "client-focus-out", None, None) }
         _ => {}
     }
@@ -176,6 +202,11 @@ fn on_key(app: &mut App, key: KeyEvent) {
             if let Some(binding) = app.keymap.root_command(&chord).cloned() { app.status_redraws += 1; commands::execute_bound(app, &binding.command); return }
             return crate::tree::key(app, pane, chord, None, true);
         }
+        // The file manager (choose-file), likewise.
+        if let Some(pane) = app.focused().filter(|f| app.panes.get(f).map(|p| p.files_top()).unwrap_or(false)) {
+            if let Some(binding) = app.keymap.root_command(&chord).cloned() { app.status_redraws += 1; commands::execute_bound(app, &binding.command); return }
+            return crate::files::key(app, pane, chord, None);
+        }
     }
     if !typing(app) && root_table {
         if let Some(binding) = app.keymap.root_command(&chord).cloned() { app.status_redraws += 1; commands::execute_bound(app, &binding.command); return }
@@ -237,6 +268,8 @@ pub fn send_to_pane(app: &mut App, focus: u64, bytes: Vec<u8>) {
     let Some(pane) = app.panes.get_mut(&focus) else { return };
     if pane.read_only || matches!(pane.phase, Phase::Watching(_)) || pane.stream.is_none() {
         pane.queued.push(bytes);
+        // hn with no terminal takes only this pane, once its open in flight answers if there is one.
+        if app.headless && pane.opening { pane.takeover_pending = true }
         app.take_control();
         // A popup has no tab, so its own stream still needs to be opened here.
         if app.panes.get(&focus).is_some_and(|p| !p.opening) { app.open_stream(focus, true) }
@@ -259,7 +292,18 @@ pub fn send_to_pane(app: &mut App, focus: u64, bytes: Vec<u8>) {
 fn on_paste(app: &mut App, text: String) {
     if paste_form(app, &text) { return }
     if let Some(Modal::Picker { picker, .. }) = &mut app.modal { for c in text.chars().filter(|c| !c.is_control()) { picker.type_char(c) } return }
-    if let Some(Modal::Prompt(prompt)) = &mut app.modal { prompt.value.push_str(&text.replace(['\r', '\n'], " ")); return }
+    // (At the cursor, which goes after it, as a typed line does; a dialog's input has the keys again.)
+    if let Some(Modal::Prompt(prompt)) = &mut app.modal {
+        let mut chars: Vec<char> = prompt.value.chars().collect();
+        let at = prompt.cursor.min(chars.len());
+        let pasted: Vec<char> = text.replace(['\r', '\n'], " ").chars().collect();
+        prompt.cursor = at + pasted.len();
+        chars.splice(at..at, pasted);
+        prompt.value = chars.into_iter().collect();
+        prompt.buttons = false;
+        prompt.error.clear();
+        return;
+    }
     app.tab_mut().home = false;
     if let Some(buffer) = app.shell_inputs.get(&app.tab().id) { buffer.lock().unwrap().push(text.into_bytes()); return }
     let Some(focus) = app.focused() else { return };
@@ -268,8 +312,9 @@ fn on_paste(app: &mut App, text: String) {
     else { send_to_focused(app, text.into_bytes()) }
 }
 
-/// A foreground creation editor owns paste, including the tmux paste-buffer binding.
+/// Foreground editors own paste, including the tmux paste-buffer binding.
 pub(crate) fn paste_form(app: &mut App, text: &str) -> bool {
+    if crate::devices::paste(app, text) { return true }
     if let Some(Modal::NewHarness(form)) = &mut app.modal {
         crate::new_harness::paste(form, text);
         true
@@ -281,11 +326,30 @@ pub(crate) fn paste_form(app: &mut App, text: &str) -> bool {
 
 fn on_mouse(app: &mut App, mouse: MouseEvent) {
     if crate::os_welcome::mouse(app, mouse) { return }
+    if crate::workspace_controls::finish_press(app, &mouse) { return }
     // tmux asks the terminal for bare motion only when a pane here wants it (or a menu opened by
     // the mouse): the rest of the motion hn is sent never happened, as far as tmux is concerned.
     if matches!(mouse.kind, MouseEventKind::Moved) && !app.wants_motion() { return }
     // hn's lists and prompts keep the mouse as they have it; copy mode and a menu are tmux's.
-    if app.modal.is_some() && !matches!(app.modal, Some(Modal::Copy { .. }) | Some(Modal::Menu(_))) { return modal_mouse(app, mouse) }
+    if app.modal.is_some() && !matches!(app.modal, Some(Modal::Copy { .. }) | Some(Modal::Menu(_))) {
+        if matches!(mouse.kind, MouseEventKind::Down(_)) { crate::mouse::cancel_clicks(app); }
+        modal_mouse(app, mouse);
+        // A panel may close on the press. Its release still belongs to the panel, not to
+        // the program revealed beneath it. While it stays open, keep its scrollbar drags.
+        if app.modal.is_none() { if let MouseEventKind::Down(button) = mouse.kind { crate::workspace_controls::begin_press(app, button); } }
+        return;
+    }
+    // A menu over an empty window owns its click too; the welcome form underneath must not
+    // swallow it or launch whatever happens to be at the same coordinates.
+    if matches!(app.modal, Some(Modal::Menu(_))) {
+        // Harness menus choose/dismiss on the press; ordinary tmux display-menu keeps its
+        // own release semantics. Neither a menu action nor dismissal may leak a half-click.
+        if matches!(&app.modal, Some(Modal::Menu(menu)) if menu.responsive.is_some()) {
+            if let MouseEventKind::Down(button) = mouse.kind { crate::workspace_controls::begin_press(app, button); }
+        }
+        return crate::mouse::on_event(app, mouse);
+    }
+    if crate::workspace_controls::mouse(app, &mouse) { return }
     // ── status bar ──
     // (The bar down a side and the tabs over the panes: theirs, unless a menu is open.)
     if !matches!(app.modal, Some(Modal::Menu(_))) && crate::bar::mouse(app, &mouse) { return }
@@ -297,9 +361,11 @@ fn on_mouse(app: &mut App, mouse: MouseEvent) {
 /// preview, whichever it is over; a click takes a row, a second one opens it; in the preview a
 /// drag scrolls it and a drag on its border resizes it; a click outside the box closes it.
 fn modal_mouse(app: &mut App, mouse: MouseEvent) {
+    if matches!(&app.modal, Some(Modal::Prompt(p)) if p.dialog()) { return prompt_mouse(app, mouse) }
     if matches!(app.modal, Some(Modal::NewHarness(_))) { return crate::new_harness::mouse(app, mouse) }
     // --no-mouse: a list the mouse does nothing to.
     if theme::fzf_opts().no_mouse && matches!(app.modal, Some(Modal::Picker { .. })) { return }
+    if crate::devices::mouse(app, mouse) { return }
     let inside = |r: ratatui::layout::Rect| mouse.column >= r.x && mouse.column < r.x + r.width && mouse.row >= r.y && mouse.row < r.y + r.height;
     let (list, preview) = match &app.modal { Some(Modal::Picker { picker, .. }) => (picker.list_area.get(), picker.preview_area.get().filter(|_| picker.preview)), _ => (Default::default(), None) };
     let in_preview = preview.map(|(r, _)| inside(r)).unwrap_or(false);
@@ -492,7 +558,7 @@ impl HomeRow {
 /// the last 30 days that Harness did not start, on every connected machine.
 pub fn home_rows(app: &App) -> Vec<HomeRow> {
     let mut all: Vec<(u64, HomeRow)> = app.fleet.agents.values()
-        .filter(|a| a.engine != "terminal" && app.fleet.state_of(a) != crate::fleet::State::Offline)
+        .filter(|a| app.fleet.state_of(a) != crate::fleet::State::Offline)
         .map(|a| (a.recency(), HomeRow::Harness(a.key().0, a.key().1)))
         .collect();
     all.extend(app.home_external.iter()
@@ -511,23 +577,137 @@ pub fn home_rows(app: &App) -> Vec<HomeRow> {
     out
 }
 
-/// Resume an external conversation, placed as asked (a new window, beside, below, here).
+fn catalog_conversation(app: &App, id: &str) -> Option<crate::app::External> {
+    let (machine, session) = id.strip_prefix("external:")?.split_once(':')?;
+    app.said.iter().chain(app.shell_context.catalog.iter()).filter_map(|h| h.external.as_ref())
+        .find(|x| x.machine == machine && x.session_id == session).cloned()
+}
+
+fn conversation_agent(app: &App, x: &crate::app::External) -> Option<String> {
+    if x.session_id.is_empty() { return None }
+    app.fleet.agents.values()
+        .filter(|a| a.machine_id == x.machine && a.session_id == x.session_id && a.engine == x.engine)
+        .min_by_key(|a| (a.status == "stopped", &a.id)).map(|a| a.id.clone())
+}
+
+/// A history row may now belong to a running harness. Attach its existing
+/// terminal first; only the daemon can decide whether a new resume is safe.
 pub fn resume_external_as(app: &mut App, x: &crate::app::External, placement: Placement) {
-    let Some(link) = app.link(&x.machine) else { app.say("That machine is not connected", theme::DANGER); return };
-    let mut payload = json!({ "engine": x.engine, "cwd": x.cwd, "bypassPermission": true, "resumeSessionId": x.session_id, "creationId": uuid::Uuid::new_v4().to_string() });
+    resolve_conversation(app, x, placement, true);
+}
+
+fn resolve_conversation(app: &mut App, x: &crate::app::External, placement: Placement, resume: bool) {
+    if let Some(id) = conversation_agent(app, x) {
+        app.modal = None;
+        open_picked_agent(app, &x.machine, &id, placement);
+        return;
+    }
+    let Some(link) = app.link(&x.machine) else {
+        if app.shell_context.pending.is_some() { crate::shell_context::finish(app, 1, "That computer is not connected."); }
+        else { app.say("That computer is not connected", theme::DANGER); }
+        return;
+    };
+    let epoch = app.account_epoch;
+    let generation = link.generation;
+    let inline = app.shell_context.pending.as_ref().filter(|r| r.verb == "session-inline").cloned();
+    let x = x.clone();
+    app.modal = None;
+    app.spawn(async move { link.rpc("agents_list", json!({"includeStopped":true}), Duration::from_secs(20)).await }, move |app, reply| {
+        if app.account_epoch != epoch || app.connection_generation(&x.machine) != Some(generation)
+            || inline.as_ref().is_some_and(|r| app.shell_context.pending.as_ref().is_none_or(|p| p.id != r.id || p.token != r.token)) { return }
+        let Ok(reply) = reply else {
+            let message = "Could not check the session's current state. Try opening it again.";
+            if inline.is_some() { crate::shell_context::finish(app, 1, message); }
+            else { app.say(message, theme::DANGER); }
+            return;
+        };
+        if let Some(rows) = reply["agents"].as_array() { app.fleet.merge_roster(&x.machine, rows); }
+        if let Some(id) = conversation_agent(app, &x) {
+            open_picked_agent(app, &x.machine, &id, placement);
+        } else if resume {
+            create_external_as(app, &x, placement);
+        } else {
+            let message = "The session is already in Harness but its view is still loading. Try opening it again.";
+            if inline.is_some() { crate::shell_context::finish(app, 1, message); }
+            else { app.say(message, theme::SOFT); }
+        }
+    });
+}
+
+fn already_in_harness(creation_id: &str, reply: &Result<Value, crate::daemon::RpcError>) -> bool {
+    match reply {
+        Err(error) => error.code == "SESSION_IN_HARNESS",
+        Ok(value) => value["creationId"] == creation_id && value["state"] == "failed"
+            && value.pointer("/failure/code").and_then(Value::as_str) == Some("SESSION_IN_HARNESS"),
+    }
+}
+
+fn create_external_as(app: &mut App, x: &crate::app::External, placement: Placement) {
+    let inline = app.shell_context.pending.as_ref().filter(|r| r.verb == "session-inline").cloned();
+    let Some(link) = app.link(&x.machine) else { if inline.is_some() { crate::shell_context::finish(app, 1, "That machine is not connected."); } else { app.say("That machine is not connected", theme::DANGER); } return };
+    let creation_id = uuid::Uuid::new_v4().to_string();
+    let mut payload = json!({ "engine": x.engine, "cwd": x.cwd, "bypassPermission": app.shell_context.sessions_machine.is_none(), "resumeSessionId": x.session_id, "creationId": creation_id });
     if !x.title.is_empty() { payload["name"] = json!(x.title) }
     app.say(format!("Resuming {} on {}…", if x.title.is_empty() { "the conversation" } else { &x.title }, app.fleet.machine_name(&x.machine)), theme::SOFT);
     app.modal = None;
+    let source = app.shell_context.session_picker.take().and_then(|p| app.panes.get(&p).map(|pane| (p, (pane.machine_id.clone(), pane.agent_id.clone()))));
+    let source_cwd = source.as_ref().and_then(|(p,_)| app.panes.get(p)).and_then(|p| p.cwd.clone().or_else(|| p.live_path.clone()));
     let machine = x.machine.clone();
-    app.spawn(async move { link.rpc("agent_create", payload, Duration::from_secs(180)).await }, move |app, reply| match reply {
-        Ok(reply) => {
-            if let Some(id) = reply.pointer("/agent/id").and_then(|v| v.as_str()) {
-                app.fleet.agents.insert((machine.clone(), id.to_string()), crate::fleet::agent_from(&machine, &reply["agent"], None));
-                app.open_agent(&machine, id, placement);
-                app.toast = None;
-            } else { app.say("The machine opened no harness", theme::DANGER) }
+    let conversation = x.clone();
+    let epoch = app.account_epoch;
+    app.spawn(async move { link.rpc("agent_create", payload, Duration::from_secs(180)).await }, move |app, reply| {
+        let still_pending = inline.as_ref().is_none_or(|r| app.shell_context.pending.as_ref().is_some_and(|p| p.id == r.id && p.token == r.token));
+        if app.account_epoch != epoch || !still_pending {
+            if let Some(id) = reply.as_ref().ok().and_then(|v| v.pointer("/agent/id")).and_then(|v| v.as_str()) {
+                if let Some(link) = app.link(&machine) { link.send("agent_delete", json!({"agentId":id})); }
+            }
+            return;
         }
-        Err(e) => app.say(format!("Could not open it: {e}"), theme::DANGER),
+        // It may have been opened by desktop after the roster check. Resolve
+        // that owner once; never take over or launch a duplicate conversation.
+        if already_in_harness(&creation_id, &reply) {
+            app.shell_context.session_picker = source.as_ref().map(|(p, _)| *p);
+            resolve_conversation(app, &conversation, placement, false);
+            return;
+        }
+        // New daemons record refusals in a creation receipt, not a top-level
+        // RPC error. Reuse the form's receipt validation and preserve its reason.
+        use crate::new_harness::receipt::{self, Outcome};
+        match receipt::outcome(&creation_id, &reply, false) {
+            Outcome::Created => {},
+            Outcome::Failed { message, .. } | Outcome::Uncertain(message) => {
+                let message = message.replacen("Could not start it:", "Could not open it:", 1);
+                if inline.is_some() { crate::shell_context::finish(app, 1, &message); }
+                else { app.say(message, theme::DANGER); }
+                return;
+            }
+        }
+        match reply {
+            Ok(reply) => {
+                if let Some(id) = reply.pointer("/agent/id").and_then(|v| v.as_str()) {
+                    app.fleet.merge_row(&machine, &reply["agent"]);
+                    let moved = source.as_ref().is_some_and(|(p, _)| app.focused() != Some(*p));
+                    if inline.is_some() && moved {
+                        // Keep the resumed process available, without taking the user away from
+                        // the pane they switched to while its machine was answering.
+                        crate::shell_context::finish(app, 0, "Session resumed. Find it with hn sessions.\n");
+                        return;
+                    }
+                    if inline.is_some() { crate::shell_context::finish(app, 0, ""); }
+                    let placement = if moved { Placement::Tab } else { placement };
+                    let held = source.as_ref().is_some_and(|(_, key)| app.shells.remove(key));
+                    app.open_agent(&machine, id, placement);
+                    if let Some((_, key)) = source {
+                        crate::shell_context::visiting_created(app, &key, source_cwd, &machine, id);
+                        if held { app.shells.insert(key); }
+                    }
+                    app.toast = None;
+                } else if inline.is_some() { crate::shell_context::finish(app, 1, "The computer opened no session."); }
+                else { app.say("The machine opened no harness", theme::DANGER); }
+            }
+            Err(e) => if inline.is_some() { crate::shell_context::finish(app, 1, &format!("Could not open it: {e}")); }
+                else { app.say(format!("Could not open it: {e}"), theme::DANGER); },
+        }
     });
 }
 
@@ -624,15 +804,34 @@ fn fill_rows(app: &App, kind: &PickerKind, picker: &mut Picker) {
             if machine.is_none() && project.is_none() && *filter == Filter::All { rows.extend(modal::session_rows(app)) }
             // What the query found by what was said in them: the conversations Harness did not
             // start among the rows, and every hit's row in the list whatever its line says.
-            if machine.is_none() && project.is_none() {
+            if project.is_none() {
                 let mut seen = std::collections::HashSet::new();
-                rows.extend(modal::external_rows(app).into_iter().filter(|r| seen.insert(r.id.clone())));
+                rows.extend(modal::external_rows(app).into_iter().filter(|r| machine.as_ref().is_none_or(|m| r.id.starts_with(&format!("external:{m}:"))) && seen.insert(r.id.clone())));
             }
-            // The list holds still while it is open: a row keeps the place it had when the list
-            // opened, whatever its harness does meanwhile (new ones come after) — typing re-ranks.
-            match &picker.hold {
-                Some(order) => { let at = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX); rows.sort_by_key(|r| at(&r.id)) }
-                None => picker.hold = Some(rows.iter().map(|r| r.id.clone()).collect()),
+            if app.shell_context.sessions_machine.is_some() {
+                // Catalog pagination uses opaque IDs. Its arrival order is not a
+                // display order: merge saved and live work by last activity,
+                // including newer conversations that arrive on a later page.
+                // Picker::refilter preserves the selected identity as rows arrive.
+                let mut recency: std::collections::HashMap<String,u64> = app.fleet.agents.values()
+                    .map(|a| (format!("{}:{}",a.machine_id,a.id),a.recency())).collect();
+                // (One list by last activity: its harnesses not headed by where they work.)
+                rows.retain(|r| !r.id.starts_with(modal::OLDER_ROW));
+                for r in rows.iter_mut().filter(|r| recency.contains_key(&r.id)) { r.group = None; r.section = None; r.older = None }
+                for x in app.said.iter().chain(app.shell_context.catalog.iter()).filter_map(|s| s.external.as_ref()) {
+                    let at = recency.entry(format!("external:{}:{}",x.machine,x.session_id)).or_default();
+                    *at = (*at).max(x.last_at);
+                }
+                rows.sort_by(|a,b| recency.get(&b.id).unwrap_or(&0).cmp(recency.get(&a.id).unwrap_or(&0))
+                    .then_with(|| a.label.cmp(&b.label)).then_with(|| a.id.cmp(&b.id)));
+                picker.hold = None;
+            } else {
+                // Workspace navigation holds its existing rows still; typing re-ranks. A harness
+                // that comes while it is open joins its machine and folder's heading.
+                match &picker.hold {
+                    Some(order) => { let at = |id: &str| order.iter().position(|o| o == id).unwrap_or(usize::MAX); rows.sort_by_key(|r| at(&r.id)); rows = modal::grouped_in_order(rows) }
+                    None => picker.hold = Some(rows.iter().map(|r| r.id.clone()).collect()),
+                }
             }
             // A row found by what was said in it shows where (its words lit as a match is), in
             // place of its detail — part of its line, so fzf lights what the query found there.
@@ -649,10 +848,18 @@ fn fill_rows(app: &App, kind: &PickerKind, picker: &mut Picker) {
                 text.push(' ');
                 text.push_str(&hit.snippet.replace(['\u{2}', '\u{3}'], ""));
             }
+            picker.catalog_ids = app.shell_context.catalog.iter().filter(|_| app.shell_context.sessions_machine.is_some()).map(|h| format!("external:{}:{}", h.machine, h.session_id)).collect();
             picker.set_rows(rows);
             picker.status = modal::open_status(app, *filter);
-            picker.hints = vec![("enter", "add pane"), ("C-t", "new window"), ("M-1..9", "answer"), ("M-m", "read"), ("C-v", "beside"), ("C-x", "below"), ("M-enter", "here"), ("M-a", "type an answer"), ("M-s", "message"), ("M-r", "restart"), ("tab", "mark"), ("C-/", "preview"), ("M-p", "pause")];
+            // (The main keys; `?` lists the rest, which all still work: modal::mode_rows.)
+            picker.hints = vec![("enter", "add pane"), ("C-t", "new window"), ("tab", "mark"), ("?", "all keys")];
             picker.empty = if app.fleet.agents.is_empty() { "no harnesses yet — C-b C makes one".into() } else { String::new() };
+            if app.shell_context.sessions_machine.is_some() {
+                picker.hints = vec![("enter", "open"), ("C-t", "new window"), ("C-/", "preview"), ("esc", "cancel")];
+                picker.status = app.shell_context.catalog_notice.clone();
+                picker.empty = "No matching sessions".into();
+                picker.multi_override = Some(0);
+            }
         }
         PickerKind::Palette => { picker.set_rows(modal::palette_rows(app)); picker.hints = vec![("enter", "run"), ("C-b :", "type one")] }
         PickerKind::Projects => {
@@ -677,14 +884,11 @@ fn fill_rows(app: &App, kind: &PickerKind, picker: &mut Picker) {
                 if let Some(want) = in_use.or(top) { picker.select(&want); picker.placed = picker.selected_id.clone() }
             }
             picker.right_half = true;
-            // (On a Jev model there is nothing to use: Enter copies how to call it.)
-            picker.hints = match picker.selected_id.as_deref() {
-                Some(id) if id.starts_with("mv:jev:") => vec![("enter", "copy how to call it")],
-                Some(id) if id.starts_with("mv:jevlocal:") => vec![("enter", "get · start · copy"), ("C-s", "stop it")],
-                _ => vec![("enter", "use · get"), ("C-s", "stop a local model")],
-            };
+            picker.hints = vec![("enter", "use · get"), ("C-s", "stop a local model")];
+            // Where a local model runs, its preview's Run on buttons (on a computer that offers them).
+            if crate::models::community_label(app).is_some() { picker.hints.push(("←→", "choose")) }
             picker.empty = if crate::models::target(app).is_none() { crate::models::no_target_why(app) } else { "Loading its models…".into() };
-            picker.status = app.focused().and_then(|f| app.panes.get(&f)).and_then(|p| app.fleet.agent(&p.machine_id, &p.agent_id)).map(|a| a.name.clone()).unwrap_or_default();
+            picker.status = crate::models::target(app).and_then(|t| app.fleet.agent(&t.machine, &t.agent)).map(|a| a.name.clone()).unwrap_or_default();
         }
         PickerKind::Inbox => {
             picker.live = true;
@@ -715,8 +919,9 @@ fn fill_rows(app: &App, kind: &PickerKind, picker: &mut Picker) {
             picker.hints = vec![("→/enter", "open"), ("enter", "set"), ("esc", "done")];
         }
         // (Typed into, it ranks by match, best first, as fzf does; empty, it keeps its groups. A
-        // query matches a command's name and keywords, not the description shown beside it.)
-        PickerKind::Commands => { picker.live = true; picker.set_rows(modal::command_rows_for(app, !picker.query.is_empty(), crate::settings::in_tmux(picker))); picker.hints = vec![("enter", "run"), ("M-k", "change its key")] }
+        // query matches a command's name and its keywords — what a row used to say beside it is
+        // searched, not shown, so hn's own commands still rank above tmux's.)
+        PickerKind::Commands => { picker.live = true; picker.search_extra = true; picker.set_rows(modal::command_rows_for(app, !picker.query.is_empty(), crate::settings::in_tmux(picker))); picker.hints = vec![("enter", "run"), ("M-k", "change its key")] }
         // ── keys ──
         PickerKind::Keybinds => { picker.keep_order = true; picker.set_rows(modal::keybind_rows(app)); picker.hints = vec![("enter", "change"), ("esc", "done")] }
         PickerKind::Help => { picker.set_rows(modal::mode_rows(app)); picker.hints = vec![("enter", "go")] }
@@ -777,10 +982,18 @@ fn fill_rows(app: &App, kind: &PickerKind, picker: &mut Picker) {
         }
         // ── machines & devices ──
         PickerKind::Devices(view) => crate::devices::fill(app, *view, picker),
+        PickerKind::Account => crate::account::fill(app, picker),
+        PickerKind::AgentSwitch => crate::agent_switch::fill(app, picker),
+        PickerKind::Hardware => crate::hardware::fill(app, picker),
+        PickerKind::ShellContext => crate::shell_context::fill(app, picker),
     }
 }
 
 /// The local timezone's offset, in hours (for message times), without a date crate.
+#[cfg(windows)]
+fn local_offset_hours() -> u64 { (24 + crate::sys::utc_offset() / 3600).rem_euclid(24) as u64 }
+/// The local timezone's offset, in hours (for message times), without a date crate.
+#[cfg(unix)]
 fn local_offset_hours() -> u64 {
     let out = std::process::Command::new("date").arg("+%z").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     let sign = if out.starts_with('-') { -1 } else { 1 };
@@ -788,14 +1001,11 @@ fn local_offset_hours() -> u64 {
     ((24 + sign * hours) % 24) as u64
 }
 
-/// A status-line prompt, tmux's way: `(rename-window) name`. [label] becomes the hint shown dim
-/// at the right when the line has room.
-fn prompt(app: &mut App, kind: PromptKind, title: &str, label: &str, hint: &str, value: &str, secret: bool) {
-    let tag = format!("({}) ", title.to_lowercase().replace(' ', "-"));
-    let mut p = Prompt::status(kind, &tag, value);
-    p.title = title.into();
-    p.hint = if hint.is_empty() { label.to_string() } else { hint.to_string() };
-    p.secret = secret;
+/// One of hn's own questions, as the shared dialog: titled [title], [body] above an input box
+/// labelled [field] with [value] in it, the caret at its end.
+fn prompt(app: &mut App, kind: PromptKind, title: &str, field: &str, body: &str, value: &str) {
+    let mut p = Prompt::status(kind, "", value);
+    (p.title, p.field, p.body) = (title.into(), field.into(), body.into());
     app.modal = Some(Modal::Prompt(p));
 }
 
@@ -806,6 +1016,9 @@ pub fn focused_agent(app: &App) -> Option<(String, String)> {
 /// The one box: open it in the mode [prefix] names (`""` harnesses, `>` `@` `#` `:` `*` `?`). The
 /// same key again, while it is already in that mode, closes it.
 pub fn launch(app: &mut App, prefix: &str, filter: Filter) {
+    crate::shell_context::cancel(app);
+    app.shell_context.session_picker = None;
+    app.shell_context.sessions_machine = None;
     // A split waits for the NEXT pick only if it asked for this box; any other opening forgets it.
     SPLIT.with(|s| s.set(None));
     if let Some(Modal::Picker { kind, picker }) = &app.modal {
@@ -832,7 +1045,8 @@ pub fn launch(app: &mut App, prefix: &str, filter: Filter) {
 fn prepare(app: &mut App, kind: &PickerKind) {
     match kind {
         PickerKind::Machines => app.refresh_machines(),
-        PickerKind::Store => load_dsh(app, app.fleet.local_id.clone()),
+        // A person opened the Store: its read says so (`userAction`), as the desktop's Store does.
+        PickerKind::Store => load_dsh(app, app.fleet.local_id.clone(), true),
         PickerKind::Models => load_models(app),
         _ => {}
     }
@@ -845,7 +1059,7 @@ fn load_models(app: &mut App) {
 
 /// The query changed: when its first character moved the box to another mode, rebuild it as that mode.
 fn remode(app: &App, kind: PickerKind, picker: &mut Picker) -> (PickerKind, bool) {
-    if !modal::is_launcher(&kind) { return (kind, false) }
+    if !modal::is_launcher(&kind) || !picker.prefixed { return (kind, false) }
     let next = modal::launcher_kind(&picker.query, &kind);
     if std::mem::discriminant(&next) == std::mem::discriminant(&kind) { return (kind, false) }
     let (title, placeholder) = modal::launcher_title(app, &next);
@@ -858,10 +1072,14 @@ fn remode(app: &App, kind: PickerKind, picker: &mut Picker) -> (PickerKind, bool
 
 pub fn run(app: &mut App, command: &str) {
     match command {
+        "account" | "login" => crate::account::open(app),
+        "signout" | "logout" => crate::account::ask_sign_out(app, false),
+        "hardware-devices" => crate::hardware::open(app),
         "open" => launch(app, "", Filter::All),
         "palette" => launch(app, ">", Filter::All),
         "projects" => launch(app, "#", Filter::All),
         "models" => launch(app, ":", Filter::All),
+        "change-agent" => if let Some(pane) = app.focused() { crate::agent_switch::open(app, pane); },
         // Nobody asking: said, as C-b a says it, not an empty list.
         "inbox" => if app.fleet.agents.values().any(|a| a.question.is_some()) { picker(app, PickerKind::Inbox, "needs input", "Filter…") } else { app.say("Nobody is waiting on you", theme::WARN) },
         "machines" => launch(app, "@", Filter::All),
@@ -872,16 +1090,19 @@ pub fn run(app: &mut App, command: &str) {
         "keybinds" => picker(app, PickerKind::Keybinds, "Keybinds", "Search keybinds"),
         "commands" => picker(app, PickerKind::Commands, "Commands", "Type a command — appearance, new, layout, models…"),
         "store" => launch(app, "*", Filter::All),
-        "new" => crate::new_harness::open(app, None, None),
+        "new" => {
+            let focused = focused_agent(app);
+            new_shell_with_picker(app, focused, Placement::Auto(None), None, None, true);
+        }
         "terminal" => {
             let focused = focused_agent(app);
             new_shell_from(app, focused, Placement::Auto(None), None, None);
         }
-        "send" => prompt(app, PromptKind::Send, "Send to harness", "What should be done?", "Harness picks the harness that fits best; you confirm.", "", false),
+        "send" => prompt(app, PromptKind::Send, "Send to Harness", "What should be done?", "Harness picks the harness that fits best; you confirm.", ""),
         "broadcast" => {
             let n = app.tab().panes().len();
-            if n == 0 { app.say("No harnesses in this swarm", theme::MUTED); return }
-            prompt(app, PromptKind::Broadcast, &format!("Broadcast to {n} harness{}", if n == 1 { "" } else { "es" }), "Message", "Sent as a turn to every harness in this swarm.", "", false)
+            if n == 0 { app.say("No harnesses in this tab", theme::MUTED); return }
+            prompt(app, PromptKind::Broadcast, &format!("Broadcast · {n} Harness{}", if n == 1 { "" } else { "es" }), "Message", "Sent as a turn to every harness in this tab.", "")
         }
         "clone" => {
             let Some((machine, agent)) = focused_agent(app) else { app.say("This pane has no harness in it", theme::MUTED); return };
@@ -889,7 +1110,7 @@ pub fn run(app: &mut App, command: &str) {
             if app.capture.is_none() { app.say("Cloning…", theme::SOFT) }
             app.spawn(async move { link.rpc("agent_fork", json!({ "agentId": agent, "creationId": uuid::Uuid::new_v4().to_string() }), Duration::from_secs(120)).await }, move |app, reply| match reply {
                 Ok(reply) => if let Some(id) = reply.pointer("/agent/id").and_then(|v| v.as_str()) {
-                    app.fleet.agents.insert((machine.clone(), id.to_string()), crate::fleet::agent_from(&machine, &reply["agent"], None));
+                    app.fleet.merge_row(&machine, &reply["agent"]);
                     app.open_agent(&machine, id, Placement::Auto(None));
                 },
                 Err(e) => app.say(format!("Clone failed: {e}"), theme::DANGER),
@@ -901,22 +1122,21 @@ pub fn run(app: &mut App, command: &str) {
         "rename" => {
             let Some((machine, agent)) = focused_agent(app) else { return };
             let name = app.fleet.agent(&machine, &agent).map(|a| a.name.clone()).unwrap_or_default();
-            prompt(app, PromptKind::RenameHarness { machine, agent }, "Rename Harness", "New name", "", &name, false)
+            prompt(app, PromptKind::RenameHarness { machine, agent }, &format!("Rename Harness · {}", crate::format::short_name(&name, 30)), "New name", "", &name)
         }
-        "tab" => app.new_tab(),
-        "rename-tab" => { let name = app.tab().name.clone(); prompt(app, PromptKind::RenameTab, "Rename Swarm", "Swarm name", "", &name, false) }
-        "close-tab" => { let i = app.active; app.close_tab(i) }
+        "tab" => crate::commands::execute(app, "new-window"),
+        "rename-tab" => {
+            let name = app.tab().name.clone();
+            let target = PromptKind::RenameTab { session:app.session_id, window:app.tab().id.clone(), owner:app.fleet.local_id.clone() };
+            prompt(app, target, &format!("Rename Tab · {}", crate::format::short_name(&name, 30)), "Tab name", "", &name);
+        }
+        "close-tab" => crate::session_close::tab(app, app.active),
         "next-tab" => { let n = app.tabs.len(); let i = (app.active + 1) % n; app.select_tab(i) }
         "prev-tab" => { let n = app.tabs.len(); let i = (app.active + n - 1) % n; app.select_tab(i) }
         "split-right" | "split-down" => {
-            if app.tab().root.is_none() { run(app, "open"); return }
-            let dir = if command == "split-right" { Dir::Horizontal } else { Dir::Vertical };
-            app.modal = None;
-            launch(app, "", Filter::All);
-            if let Some(Modal::Picker { picker, .. }) = &mut app.modal { picker.title = if dir == Dir::Horizontal { "split right".into() } else { "split down".into() }; picker.placeholder = "Which harness goes beside it?".into() }
-            SPLIT.with(|s| s.set(Some(dir)));
+            crate::commands::execute(app, if command == "split-right" { "split-window -h" } else { "split-window -v" });
         }
-        "close-pane" => { if let Some(f) = app.focused() { app.close_pane(f) } else if app.tabs.len() > 1 { let i = app.active; app.close_tab(i) } }
+        "close-pane" => { if let Some(f) = app.focused() { crate::session_close::pane(app, f) } else if app.tabs.len() > 1 { crate::session_close::tab(app, app.active) } }
         "zoom" => {
             let tab = app.tab_mut();
             if tab.panes().len() > 1 { tab.zoomed = !tab.zoomed; app.fit_panes(); let t = app.active; app.view_layout_changed(t) } else { app.fit_panes() }
@@ -956,6 +1176,7 @@ pub fn run(app: &mut App, command: &str) {
             }
         }
         "tree" => commands::execute(app, "choose-tree -Zw"),
+        "files" => crate::files::open(app, None),
         "info" => {
             // tmux `display-message` with its default format, harness-flavoured.
             let text = match focused_agent(app).and_then(|(m, a)| app.fleet.agent(&m, &a).map(|x| (x.clone(), app.fleet.machine_name(&m)))) {
@@ -1032,7 +1253,7 @@ fn clone_on(app: &mut App, machine: String, agent: String) {
     if app.capture.is_none() { app.say("Cloning…", theme::SOFT) }
     app.spawn(async move { link.rpc("agent_fork", json!({ "agentId": agent, "creationId": uuid::Uuid::new_v4().to_string() }), Duration::from_secs(120)).await }, move |app, reply| match reply {
         Ok(reply) => if let Some(id) = reply.pointer("/agent/id").and_then(|v| v.as_str()) {
-            app.fleet.agents.insert((machine.clone(), id.to_string()), crate::fleet::agent_from(&machine, &reply["agent"], None));
+            app.fleet.merge_row(&machine, &reply["agent"]);
             app.open_agent(&machine, id, Placement::Auto(None));
         },
         Err(e) => app.say(format!("Clone failed: {e}"), theme::DANGER),
@@ -1047,12 +1268,32 @@ fn agent_rpc_on(app: &mut App, machine: String, agent: String, ty: &'static str,
     });
 }
 
-pub(crate) fn load_dsh(app: &mut App, machine: String) {
+/// The Store's catalog from [machine]. [user_action]: a person opened the Store, the one read that
+/// counts toward its reach; a refresh after an install or a form's own read is automatic.
+/// Where a guest may start on a machine shared with this account: its workspace (kept as that machine's
+/// home) and the folders the owner shares (`guest_folders`).
+pub(crate) fn load_guest_folders(app: &mut App, machine: String) {
+    let Some(link) = app.link(&machine) else { return };
+    let generation = link.generation;
+    app.spawn(async move { link.rpc("guest_folders", json!({}), Duration::from_secs(20)).await }, move |app, reply| {
+        if app.connection_generation(&machine) != Some(generation) { return }
+        let Ok(reply) = reply else { return };
+        if let Some(workspace) = reply.get("workspace").and_then(Value::as_str).filter(|w| w.starts_with('/')) { app.homes.insert(machine.clone(), workspace.to_string()); }
+        let folders = reply.get("folders").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|f| Some((f.get("path")?.as_str().filter(|p| p.starts_with('/'))?.to_string(), f.get("write") == Some(&Value::Bool(true))))).collect();
+        app.guest_folders.insert(machine, folders);
+    });
+}
+
+pub(crate) fn load_dsh(app: &mut App, machine: String, user_action: bool) {
+    // A guest is listed no harnesses or folders of the owner's there (load_guest_folders says where it may start).
+    if app.fleet.shares.contains_key(&machine) { return }
     let Some(link) = app.link(&machine) else { return };
     let id = machine.clone();
     let mark = loading(format!("dsh {machine}"), true);
+    let request = dsh_list_request(user_action);
     app.spawn(async move {
-        let dsh = link.rpc("dsh_list", json!({}), Duration::from_secs(20)).await;
+        let dsh = link.rpc("dsh_list", request, Duration::from_secs(20)).await;
         let home = link.rpc("fs_list_dir", json!({}), Duration::from_secs(20)).await;
         (dsh, home)
     }, move |app, (dsh, home)| {
@@ -1106,8 +1347,7 @@ fn new_what(app: &mut App, machine: String) { crate::new_harness::open(app, Some
 pub fn popup(app: &mut App, (x, y, w, h): (u16, u16, u16, u16), border: bool, cwd: Option<String>, command: Option<String>, title: String, close_on_exit: bool, look: crate::modal::PopupLook) {
     let focused = focused_agent(app);
     let machine = shell_machine(app, focused.as_ref());
-    let live = focused.as_ref().and_then(|(m, a)| app.find_pane(m, a)).and_then(|(_, p)| app.panes.get(&p)).and_then(|p| p.cwd.clone().or_else(|| p.live_path.clone()));
-    let cwd = cwd.or(live).or_else(|| focused.as_ref().and_then(|(m, a)| app.fleet.agent(m, a)).map(|a| a.cwd.clone()).filter(|c| !c.is_empty()));
+    let cwd = shell_cwd(app, focused.as_ref(), &machine, cwd);
     let Some(link) = app.link(&machine) else { app.print_new = None; return app.error("That machine is not connected") };
     let mut payload = json!({ "engine": "terminal", "creationId": uuid::Uuid::new_v4().to_string(), "bypassPermission": false });
     if let Some(cwd) = &cwd { payload["cwd"] = json!(cwd) }
@@ -1125,7 +1365,7 @@ pub fn popup(app: &mut App, (x, y, w, h): (u16, u16, u16, u16), border: bool, cw
         let typed = take_shell_input(app, &buffered);
         let Ok(reply) = reply else { app.say("Could not start the popup", theme::DANGER); return };
         let Some(id) = reply.pointer("/agent/id").and_then(|v| v.as_str()) else { return };
-        app.fleet.agents.insert((machine.clone(), id.to_string()), crate::fleet::agent_from(&machine, &reply["agent"], None));
+        app.fleet.merge_row(&machine, &reply["agent"]);
         app.shells.insert((machine.clone(), id.to_string()));
         let pane = app.new_pane(&machine, id);
         // The far terminal is at least 40×12; the box shows it whole when it can.
@@ -1141,7 +1381,7 @@ pub fn popup(app: &mut App, (x, y, w, h): (u16, u16, u16, u16), border: bool, cw
 /// machine in a window of its own, the most urgent first — made, or gone to and given the ones it
 /// lacks.
 pub fn project_session(app: &mut App, machine: &str, root: &str) {
-    let name = crate::app::session_check_name(root.rsplit('/').next().unwrap_or(root)).unwrap_or_else(|| "project".into());
+    let name = crate::app::session_check_name(crate::sys::path_name(root)).unwrap_or_else(|| "project".into());
     let keys: Vec<(String, String)> = app.fleet.ranked().into_iter().filter(|a| a.machine_id == machine && a.project_root == root && a.status != "stopped").map(|a| a.key()).collect();
     if keys.is_empty() { return app.say(format!("{name} has no harnesses running"), theme::WARN) }
     match app.find_session(&format!("={name}")) {
@@ -1186,11 +1426,23 @@ pub fn shell_machine(app: &App, focused: Option<&(String, String)>) -> String {
     if app.daemon_down && app.fleet.machine(&machine).is_some_and(|m| m.local) { crate::local::MACHINE.into() } else { machine }
 }
 
-fn configure_local_shell(app: &App, machine: &str, payload: &mut serde_json::Value) {
+/// The folder a new shell on [machine] starts in: [cwd] (`-c`), else where the focused pane's
+/// shell says it is now (OSC 7), else where its harness started. On this computer, a folder that
+/// is gone — a deleted worktree, a cleaned /tmp — is none (the shell starts at home): a shell
+/// started there cannot tell where it is, and line editors can hang on it (zsh-syntax-highlighting
+/// does at the first key).
+fn shell_cwd(app: &App, focused: Option<&(String, String)>, machine: &str, cwd: Option<String>) -> Option<String> {
+    let live = focused.and_then(|(m, a)| app.find_pane(m, a)).and_then(|(_, p)| app.panes.get(&p)).and_then(|p| p.cwd.clone().or_else(|| p.live_path.clone()));
+    let cwd = cwd.or(live).or_else(|| focused.and_then(|(m, a)| app.fleet.agent(m, a)).map(|a| a.cwd.clone()).filter(|c| !c.is_empty()));
+    let here = crate::local::is_local(machine) || app.fleet.machine(machine).is_some_and(|m| m.local);
+    cwd.filter(|c| !here || std::path::Path::new(c).is_dir())
+}
+
+pub(crate) fn configure_local_shell(app: &App, machine: &str, payload: &mut serde_json::Value) {
     if crate::local::is_local(machine) {
         payload["paneId"] = json!(crate::ids::next(crate::ids::Kind::Pane));
         let shell = app.options.session.get("default-shell").or_else(|| app.options.global_session.get("default-shell")).cloned()
-            .or_else(|| std::env::var("SHELL").ok()).filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+            .or_else(|| std::env::var("SHELL").ok()).filter(|s| !s.is_empty()).unwrap_or_else(crate::sys::sh);
         payload["shell"] = json!(shell);
         payload["term"] = json!(app.options.get("default-terminal", "", None).unwrap_or_else(|| "tmux-256color".into()));
         let mut env: serde_json::Map<String, serde_json::Value> = app.global_env.iter().map(|(k,v)| (k.clone(), if v.hidden { serde_json::Value::Null } else { json!(v.value) })).collect();
@@ -1200,28 +1452,50 @@ fn configure_local_shell(app: &App, machine: &str, payload: &mut serde_json::Val
 }
 
 pub fn new_shell_from(app: &mut App, focused: Option<(String, String)>, placement: Placement, cwd: Option<String>, command: Option<String>) {
+    new_shell_with_picker(app, focused, placement, cwd, command, false);
+}
+
+pub fn new_shell_with_picker(app: &mut App, focused: Option<(String, String)>, placement: Placement, cwd: Option<String>, command: Option<String>, choose_agent: bool) {
     let machine = shell_machine(app, focused.as_ref());
     let local = crate::local::is_local(&machine);
     if local { app.keep_local_shell_session() }
-    // The folder: -c, else where the pane's shell says it is now (OSC 7), else where it started.
-    let live = focused.as_ref().and_then(|(m, a)| app.find_pane(m, a)).and_then(|(_, p)| app.panes.get(&p)).and_then(|p| p.cwd.clone().or_else(|| p.live_path.clone()));
-    let cwd = cwd.or(live).or_else(|| focused.as_ref().and_then(|(m, a)| app.fleet.agent(m, a)).map(|a| a.cwd.clone()).filter(|c| !c.is_empty()));
+    let context = command.is_none().then(|| crate::shell_context::prepare(app, focused.as_ref(), !matches!(placement, Placement::Fill(_))));
+    let cwd = shell_cwd(app, focused.as_ref(), &machine, cwd);
+    let init = context.as_ref().map(|token| {
+        let here = local || app.fleet.machine(&machine).is_some_and(|m| m.local);
+        let cli = if here { std::env::var("HARNESS_SHELL_CLI").ok() } else { None };
+        let mut init = crate::shell_context::bootstrap(token, cli.as_deref(), here);
+        crate::shell_context::start_in(&mut init, cwd.as_deref(), here);
+        // (Last: the helper reads it as its last argument.)
+        if choose_agent && app.capture.is_none() && !app.headless { init.push("--pick-agent".into()); }
+        init
+    });
     let Some(link) = app.link(&machine) else { app.print_new = None; return app.error("That machine is not connected") };
     let mut payload = json!({ "engine": "terminal", "creationId": uuid::Uuid::new_v4().to_string(), "bypassPermission": false });
     if let Some(cwd) = &cwd { payload["cwd"] = json!(cwd) }
+    if let Some(init) = &init { payload["argv"] = json!(init); }
+    else if let Some(command) = &command {
+        // Explicit tmux-style command requests are passed as one literal argument to the shell.
+        let shell = app.options.get("default-shell", "", None).filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+        payload["argv"] = json!([shell, "-c", command]);
+    }
     configure_local_shell(app, &machine, &mut payload);
     app.modal = None;
     let start_command = command.clone();
     // The local supervisor starts commands directly and remembers them for respawn.
     if local { payload["command"] = json!(command); }
-    let command = if local { None } else { command };
-    // A command runs as tmux runs a window's (default-shell -c): in place of the shell, so the pane
-    // goes when it ends (it was typed into the shell, which stayed, and into its history — the
-    // leading blank keeps it out of a history that ignores those).
-    let quoted = |c: &str| format!("'{}'", c.replace('\'', "'\\''"));
-    let buffered = std::sync::Arc::new(std::sync::Mutex::new(command.map(|c| vec![format!(" clear; exec \"${{SHELL:-sh}}\" -c {}\r", quoted(&c)).into_bytes()]).unwrap_or_default()));
+    let buffered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     app.starting_shell = Some(buffered.clone());
     let tab = match &placement { Placement::Fill(id) => id.clone(), Placement::At(at) => at.tab.clone(), _ => app.tab().id.clone() };
+    // A command's own window (Super+u's Updates, Super+w's Wi-Fi) says what is opening while its
+    // terminal starts: the daemon takes about a second, and the empty window's New Harness form
+    // flashed there first, as if the shortcut had opened that instead.
+    if let Some(command) = &command {
+        if let Some(window) = app.tabs.iter_mut().find(|t| t.id == tab && t.root.is_none() && !t.home) {
+            let program = crate::sys::shell_label(command.split_whitespace().next().unwrap_or("")).to_string();
+            window.opening = Some(if window.name.is_empty() || window.name == "New Tab" { program } else { window.name.clone() });
+        }
+    }
     app.shell_inputs.insert(tab, buffered.clone());
     // Completion state belongs to this request, including concurrent -d/-P callers.
     let print_new = app.print_new.take();
@@ -1234,7 +1508,10 @@ pub fn new_shell_from(app: &mut App, focused: Option<(String, String)>, placemen
         _ => app.session_id,
     };
     app.spawn(async move {
-        link.rpc("agent_create", payload, Duration::from_secs(60)).await.map(|mut reply| {
+        let result = if local { link.rpc("agent_create", payload, Duration::from_secs(60)).await }
+            else { crate::shell_context::open_shell(&link, payload).await };
+        result.map(|mut reply| {
+            reply["_hnContext"] = json!(context);
             if reply.get("agent").is_some() { reply["agent"]["startCommand"] = json!(start_command); }
             reply
         })
@@ -1283,15 +1560,23 @@ fn shell_made(app: &mut App, machine: String, placement: Placement, reply: Resul
 fn shell_placed(app: &mut App, machine: String, placement: Placement, reply: Result<serde_json::Value, crate::daemon::RpcError>, typed: Vec<Vec<u8>>, print_new: Option<String>) -> crate::app::ShellCompletion {
     let reply = reply.map_err(|e| format!("create pane failed: {e}"))?;
     let id = reply.pointer("/agent/id").and_then(|v| v.as_str()).ok_or("The machine made no shell")?;
-    app.fleet.agents.insert((machine.clone(), id.to_string()), crate::fleet::agent_from(&machine, &reply["agent"], None));
+    app.fleet.merge_row(&machine, &reply["agent"]);
     app.shells.insert((machine.clone(), id.to_string()));
+    if let Some(token) = reply["_hnContext"].as_str() {
+        crate::shell_context::bind(app, token, &machine, id);
+
+    }
     let new_window = matches!(&placement, Placement::Fill(_));
     app.open_agent(&machine, id, placement);
     let (session, _, pane) = app.find_pane_anywhere(&machine, id).ok_or("create pane failed: target window or pane disappeared")?;
+    let typing = !typed.is_empty();
     if let Some(p) = app.panes.get_mut(&pane) {
         p.queued.extend(typed);
         p.start_command = reply.pointer("/agent/startCommand").and_then(serde_json::Value::as_str).map(str::to_string);
+        // hn with no terminal opened it to watch (there was nothing to type yet): now there is.
+        if app.headless && typing && p.opening { p.takeover_pending = true }
     }
+    if app.headless && typing && app.panes.get(&pane).is_some_and(|p| !p.opening && p.read_only) { app.open_stream(pane, true) }
     crate::os_welcome::shell_created(app, pane);
     // A new session's first pane may belong to a session not currently in front.
     let (back, before) = (app.session_id, app.swap_back);
@@ -1377,7 +1662,8 @@ fn creation_finished(app: &mut App, machine: String, session: u32, opts: NewOpts
         Ok(reply) => {
             if let Some(id) = reply.pointer("/agent/id").and_then(|v| v.as_str()) {
                 if let Some(form_id) = &opts.form_id { crate::new_harness::created(app, form_id, &reply["agent"]); }
-                app.fleet.agents.insert((machine.clone(), id.to_string()), crate::fleet::agent_from(&machine, &reply["agent"], None));
+                if opts.first_run { crate::first_run::created(app, &machine, id) }
+                app.fleet.merge_row(&machine, &reply["agent"]);
                 if reply["agent"]["engine"] == "terminal" { app.shells.insert((machine.clone(), id.to_string())); }
                 // Keep new harnesses in the current window, filling it or splitting beside
                 // the focused pane; -d keeps the previous pane focused.
@@ -1412,12 +1698,14 @@ fn creation_finished(app: &mut App, machine: String, session: u32, opts: NewOpts
             } else {
                 if let Some(tx) = app.held_reply.take().filter(|_| opts.print.is_some()) { app.print_new = None; let _ = tx.send((Vec::new(), vec!["the machine created no harness".into()], 1)); return }
                 if let Some(form_id) = &opts.form_id { crate::new_harness::completed(app, form_id, Some("The machine created no harness — try again".into())); }
+                if opts.first_run { crate::first_run::failed(app) }
                 app.say("The machine created no harness", theme::DANGER)
             }
         }
         Err(e) => {
             if let Some(tx) = app.held_reply.take().filter(|_| opts.print.is_some()) { app.print_new = None; let _ = tx.send((Vec::new(), vec![format!("create harness failed: {e}")], 1)); return }
             if let Some(form_id) = &opts.form_id { crate::new_harness::completed(app, form_id, Some(format!("Could not start it: {e}"))); }
+            if opts.first_run { crate::first_run::failed(app) }
             app.say(format!("Could not start it: {e}"), theme::DANGER)
         }
     }
@@ -1449,6 +1737,20 @@ pub(crate) fn modal_key(app: &mut App, key: KeyEvent) {
                     if let Some(c) = menu.complete.take() { complete_chosen(app, *c, None) }
                     return;
                 }
+            }
+            // A confirmation's buttons own the keys; the vertical menu's keys (q, j, k …) do nothing here.
+            if let Some(b) = menu.buttons.as_mut() {
+                use crate::buttons::Answer;
+                let command = match b.row.key(key.code, key.modifiers) {
+                    Answer::Chosen(i) => b.actions.get(i).cloned(),
+                    Answer::Cancel => b.actions.first().cloned(),
+                    // q leaves like Esc; j, k and the rest do nothing.
+                    Answer::Ignored if key.code == KeyCode::Char('q') && !ctrl => b.actions.first().cloned(),
+                    Answer::Moved | Answer::Ignored => None,
+                };
+                if let Some(command) = command { return commands::execute_in(app, &command, menu.mouse.clone()) }
+                app.modal = Some(Modal::Menu(menu));
+                return;
             }
             if let Some(i) = menu.items.iter().position(|it| !it.disabled && !it.separator && !it.key.is_empty() && it.key == name) {
                 menu.choice = Some(i);
@@ -1496,12 +1798,36 @@ pub(crate) fn modal_key(app: &mut App, key: KeyEvent) {
         Modal::Copy { pane } => { app.modal = Some(Modal::Copy { pane }); mode_key(app, pane, &keys::of(&key)); }
         Modal::Prompt(p) => {
             prompt_key(app, key, p);
-            // A message or an answer typed from the list: back to it, its query and place kept.
-            if app.modal.is_none() { if let Some(back) = app.back_to_list.take() { app.modal = Some(Modal::Picker { kind: back.0, picker: back.1 }); refill(app) } }
-            else if !matches!(app.modal, Some(Modal::Prompt(_))) { app.back_to_list = None }
+            after_prompt(app);
         }
         Modal::Picker { kind, picker } => picker_key(app, key, kind, picker),
     }
+}
+
+/// After a prompt's key or click: a message or an answer typed from the list goes back to it, its
+/// query and place kept.
+fn after_prompt(app: &mut App) {
+    if app.modal.is_none() { if let Some(back) = app.back_to_list.take() { app.modal = Some(Modal::Picker { kind: back.0, picker: back.1 }); refill(app) } }
+    else if !matches!(app.modal, Some(Modal::Prompt(_))) { app.back_to_list = None }
+}
+
+/// The mouse on one of hn's question dialogs: a button answers, a click on the input gives it the
+/// keys, the rest of the box does nothing and a click outside it cancels.
+fn prompt_mouse(app: &mut App, mouse: MouseEvent) {
+    let Some((r, a)) = crate::ui::prompt_layout(app) else { return };
+    if !matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) { return }
+    let at = ratatui::layout::Position::new(mouse.column, mouse.row);
+    let Some(Modal::Prompt(mut p)) = app.modal.take() else { return };
+    if !r.contains(at) { prompt_cancelled(app, &p); return after_prompt(app) }
+    match p.row().click(a.row, at) {
+        Some(1) => submit_prompt(app, p, true),
+        Some(_) => prompt_cancelled(app, &p),
+        None => {
+            if a.input.is_some_and(|i| i.contains(at)) { p.buttons = false }
+            app.modal = Some(Modal::Prompt(p));
+        }
+    }
+    after_prompt(app);
 }
 
 /// The status-line prompt (status_prompt_key): tmux's `status-keys emacs` — each change runs an
@@ -1521,7 +1847,7 @@ fn prompt_key(app: &mut App, key: KeyEvent, mut p: Prompt) {
     if let PromptKind::Command { digits: true, .. } = &p.kind {
         let digit = matches!(key.code, KeyCode::Char(c) if c.is_ascii_digit()) && !ctrl && !alt;
         if !digit {
-            submit_prompt(app, p);
+            submit_prompt(app, p, true);
             app.sync_copy_modal();
             return on_key(app, key);
         }
@@ -1533,9 +1859,30 @@ fn prompt_key(app: &mut App, key: KeyEvent, mut p: Prompt) {
         if ask.single() { if let KeyCode::Char(c) = key.code { if !ctrl && !alt { return crate::tree::answer(app, pane, ask, Some(&c.to_string())) } } }
         if (key.code == KeyCode::Esc && !vi) || (ctrl && matches!(key.code, KeyCode::Char('c' | 'g'))) { return crate::tree::answer(app, pane, ask, None) }
     }
+    // hn's own questions are dialogs, keyed as the Machines inputs are: Tab takes the keys to the
+    // buttons and back, a printable key is typed wherever they were, Esc cancels (status-keys vi
+    // is the status line's). In the input the keys below edit the line as in tmux's prompt.
+    if p.dialog() {
+        // (↓ from the input to the buttons, ↑ back up, as Tab goes either way.)
+        let across = match key.code { KeyCode::Tab | KeyCode::BackTab => true, KeyCode::Down => !p.buttons, KeyCode::Up => p.buttons, _ => false };
+        if across { p.buttons = !p.buttons; app.modal = Some(Modal::Prompt(p)); return }
+        if matches!(key.code, KeyCode::Char(_)) && !ctrl && !alt { p.buttons = false }
+        if p.buttons {
+            let mut row = p.row();
+            match row.key(key.code, key.modifiers) {
+                crate::buttons::Answer::Chosen(1) => return submit_prompt(app, p, true),
+                crate::buttons::Answer::Chosen(_) | crate::buttons::Answer::Cancel => return prompt_cancelled(app, &p),
+                crate::buttons::Answer::Moved => p.chosen = row.chosen,
+                crate::buttons::Answer::Ignored => {}
+            }
+            app.modal = Some(Modal::Prompt(p));
+            return;
+        }
+        if key.code == KeyCode::Esc { return prompt_cancelled(app, &p) }
+    }
     let (single, incremental, ptype) = match &p.kind { PromptKind::Command { one, incremental, ptype, .. } => (*one, *incremental, *ptype), PromptKind::Tree { ask, .. } => (false, false, ask.ptype()), _ => (false, false, 0) };
     // status-keys vi (tmux's default when $EDITOR names vi): Esc leaves insert for normal mode.
-    let vi = app.options.get("status-keys", "", None).as_deref() == Some("vi");
+    let vi = !p.dialog() && app.options.get("status-keys", "", None).as_deref() == Some("vi");
     if vi && p.vi_normal { prompt_vi_normal(app, key, p); return }
     if vi && key.code == KeyCode::Esc && !ctrl && !alt { p.vi_normal = true; app.modal = Some(Modal::Prompt(p)); return }
     // Entry mode (status_prompt_translate_key): these keys do what emacs's do, a character is
@@ -1556,16 +1903,16 @@ fn prompt_key(app: &mut App, key: KeyEvent, mut p: Prompt) {
     let at = p.cursor.min(size);
     let space = |i: usize| chars.get(i) == Some(&' ');
     let in_list = |i: usize| chars.get(i).map(|c| ws.contains(*c)).unwrap_or(false);
-    let set = |p: &mut Prompt, v: Vec<char>, c: usize| { p.value = v.into_iter().collect(); p.cursor = c; };
+    let set = |p: &mut Prompt, v: Vec<char>, c: usize| { p.value = v.into_iter().collect(); p.cursor = c; p.error.clear(); };
     let (mut changed, mut appended, mut prefix) = (false, false, '=');
     match key.code {
-        KeyCode::Esc => return,
-        KeyCode::Char('c' | 'g') if ctrl => return,
+        KeyCode::Esc => return prompt_cancelled(app, &p),
+        KeyCode::Char('c' | 'g') if ctrl => return prompt_cancelled(app, &p),
         KeyCode::Enter => {
             if !p.value.is_empty() && matches!(p.kind, PromptKind::Command { .. } | PromptKind::Tree { .. }) { add_history(app, ptype, &p.value) }
             // An incremental prompt has done its work as it went.
             if incremental { return }
-            submit_prompt(app, p);
+            submit_prompt(app, p, true);
             return;
         }
         // BSpace and C-h: the character before the cursor (none, and the prompt stays, at its
@@ -1644,7 +1991,7 @@ fn prompt_key(app: &mut App, key: KeyEvent, mut p: Prompt) {
     // command-prompt -1: the first character typed is the answer.
     if single && appended {
         if p.value.chars().count() != 1 { return }
-        submit_prompt(app, p);
+        submit_prompt(app, p, true);
         return;
     }
     if changed && incremental { prompt_changed(app, &p, prefix) }
@@ -1779,7 +2126,7 @@ fn prompt_menu(app: &App, p: &Prompt, items: Vec<crate::modal::MenuItem>, list: 
     let y = if app.status_top { lines } else { app.size.1.saturating_sub(3 + height) };
     let x = (offset + unicode_width::UnicodeWidthStr::width(p.label.as_str())).saturating_sub(2) as u16;
     let x = x.min(app.size.0.saturating_sub(width + 4));
-    crate::modal::Menu { title: String::new(), items, choice: Some(0), x, y, width, stay_open: false, no_mouse: true, mouse: None, tree: None,
+    crate::modal::Menu { title: String::new(), items, choice: Some(0), x, y, width, stay_open: false, no_mouse: true, mouse: None, tree: None, responsive: None, buttons: None,
         complete: Some(Box::new(crate::modal::Complete { prompt: p.clone(), list, flag, window_target })) }
 }
 
@@ -1981,11 +2328,11 @@ fn end_word(chars: &[char], at: usize, ws: &str) -> usize {
     idx - 1
 }
 
-fn schedule_said(app: &mut App, kind: &PickerKind, picker: &Picker) {
+pub fn schedule_said(app: &mut App, kind: &PickerKind, picker: &Picker) {
     // search(...) changes the effective expression without changing the displayed input.
     // Schedule after change bindings, so the entire action chain has taken effect.
     let expression = picker.search.as_deref().unwrap_or(&picker.query);
-    let wanted = if matches!(kind, PickerKind::Open { machine: None, project: None, .. }) && crate::picker::scope_of(&picker.query).is_none() && !crate::picker::said_searches(expression).is_empty() { expression.to_string() } else { String::new() };
+    let wanted = if matches!(kind, PickerKind::Open { project: None, .. }) && crate::picker::scope_of(&picker.query).is_none() && !crate::picker::said_searches(expression).is_empty() { expression.to_string() } else { String::new() };
     if wanted != app.said_want {
         app.said_want = wanted;
         app.said_pending = 0;
@@ -1999,7 +2346,8 @@ fn schedule_said(app: &mut App, kind: &PickerKind, picker: &Picker) {
 /// Tab marks; C-t/C-x/C-v open in a new window / below / beside (fzf.vim); C-/ the preview.
 fn picker_key(app: &mut App, key: KeyEvent, kind: PickerKind, picker: Picker) {
     // ── machines & devices ── (a line typed or a y/n answered in the panel; Esc/← a level back)
-    let (kind, mut picker) = match crate::devices::key(app, kind, picker, key) { Ok(()) => return, Err(back) => back };
+    let (kind, picker) = match crate::devices::key(app, kind, picker, key) { Ok(()) => return, Err(back) => back };
+    let (kind, mut picker) = match crate::hardware::key(app, kind, picker, key) { Ok(()) => return, Err(back) => back };
     // A key: the list follows the cursor again (the wheel had left it where it put it).
     picker.free_scroll = false;
     // A row a key goes to is one you chose to look at (the list moving it there is not).
@@ -2010,6 +2358,14 @@ fn picker_key(app: &mut App, key: KeyEvent, kind: PickerKind, picker: Picker) {
     let _ = was;
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
+    // A shell helper is waiting for a reply. Closing its picker must release it.
+    if (matches!(kind, PickerKind::ShellContext) || app.shell_context.session_picker.is_some())
+        && (key.code == KeyCode::Esc || (ctrl && key.code == KeyCode::Char('c'))) {
+        crate::shell_context::cancel(app);
+        app.shell_context.session_picker = None;
+        app.shell_context.sessions_machine = None;
+        return;
+    }
     // ── keys ── Alt-k on a command: the next key you press is its key (Ctrl-k moves, as in fzf).
     if matches!(kind, PickerKind::Commands) && alt && !ctrl && key.code == KeyCode::Char('k') {
         crate::settings::capture_for_row(app, &mut picker);
@@ -2035,7 +2391,7 @@ fn picker_key(app: &mut App, key: KeyEvent, kind: PickerKind, picker: Picker) {
             picker.defer_filter = true;
             match bound_actions(&mut picker, &actions, up, multi) {
                 End::Accept => { picker.defer_filter = false; return choose(app, kind, picker, Choice::Enter) }
-                End::Abort => { SPLIT.with(|s| s.set(None)); return }
+                End::Abort => { crate::shell_context::cancel(app); app.shell_context.session_picker = None; SPLIT.with(|s| s.set(None)); return }
                 End::Stay => {}
             }
             picker.defer_filter = false;
@@ -2094,10 +2450,19 @@ fn picker_key(app: &mut App, key: KeyEvent, kind: PickerKind, picker: Picker) {
     if tabbed {} else if let Some(actions) = bound {
         match bound_actions(&mut picker, &actions, up, multi) {
             End::Accept => { choose(app, kind, picker, Choice::Enter); return }
-            End::Abort => { SPLIT.with(|s| s.set(None)); return }
+            End::Abort => { crate::shell_context::cancel(app); app.shell_context.session_picker = None; SPLIT.with(|s| s.set(None)); return }
             End::Stay => {}
         }
     } else {
+        // Models: → chooses where a local model runs as its community, ← as Personal grid (its preview's
+        // Run on buttons; ← on Personal grid stays there) — a plain arrow with nothing searched, on a row
+        // that offers the choice. Anywhere else the arrows are the list's, as before.
+        if matches!(kind, PickerKind::Models) && !ctrl && !alt && !shift && matches!(key.code, KeyCode::Left | KeyCode::Right)
+            && crate::models::searched(&picker).is_empty() {
+            if let Some(id) = picker.current_id() {
+                if crate::models::choose_run_on(app, &id, key.code == KeyCode::Right) { picker.armed = None; app.modal = Some(Modal::Picker { kind, picker }); return }
+            }
+        }
         // The look/theme picker: right on a section opens it, left/Esc steps out one level (a plain
         // arrow with an empty query — with a query they edit the query, as fzf's do).
         if matches!(kind, PickerKind::Theme) {
@@ -2214,7 +2579,7 @@ fn picker_key(app: &mut App, key: KeyEvent, kind: PickerKind, picker: Picker) {
                 if let Some((machine, agent)) = picker.current_id().and_then(|id| split_key(&id)) {
                     let name = app.fleet.agent(&machine, &agent).map(|a| a.name.clone()).unwrap_or_default();
                     app.back_to_list = Some(Box::new((kind, picker)));
-                    return prompt(app, PromptKind::Message { machine, agent }, "Message", &name, &format!("to {name}"), "", false);
+                    return prompt(app, PromptKind::Message { machine, agent }, &format!("Message · {}", crate::format::short_name(&name, 30)), "Message", "", "");
                 }
             }
             // M-a: the question's answer typed — option numbers (several for a multi-choice one) or
@@ -2225,15 +2590,11 @@ fn picker_key(app: &mut App, key: KeyEvent, kind: PickerKind, picker: Picker) {
                         let row = format!("{machine}:{agent}");
                         let row = picker.current_id().unwrap_or(row);
                         let request = match answerable(app, &picker, &row) { Ok(r) => r, Err(why) => { picker.say(why); app.modal = Some(Modal::Picker { kind, picker }); return } };
-                        let how = if q.multi { format!("1–{} (several: 1,3) or your own words", q.options.len()) } else if q.options.is_empty() { "your answer".to_string() } else { format!("1–{} or your own words", q.options.len()) };
+                        let how = if q.multi { format!("1–{} (several: 1,3) or your own words", q.options.len()) } else if q.options.is_empty() { "Your answer".to_string() } else { format!("1–{} or your own words", q.options.len()) };
                         // Who asks and what, while you type (the list is gone behind the prompt).
-                        let name = app.fleet.agent(&machine, &agent).map(|a| crate::format::short_name(&a.name, 24)).unwrap_or_default();
-                        let mut p = Prompt::status(PromptKind::Answer { machine, agent, request }, &format!("({name}) "), "");
-                        p.title = "Answer".into();
-                        p.hint = format!("{} — {how}", q.prompt);
+                        let name = app.fleet.agent(&machine, &agent).map(|a| crate::format::short_name(&a.name, 30)).unwrap_or_default();
                         app.back_to_list = Some(Box::new((kind, picker)));
-                        app.modal = Some(Modal::Prompt(p));
-                        return;
+                        return prompt(app, PromptKind::Answer { machine, agent, request }, &format!("Answer · {name}"), &how, &q.prompt, "");
                     }
                 }
             }
@@ -2274,7 +2635,7 @@ fn picker_key(app: &mut App, key: KeyEvent, kind: PickerKind, picker: Picker) {
         if let Some(actions) = theme::fzf_opts().binds.iter().rev().find(|(k, _)| k == "change").map(|(_, a)| a.clone()) {
             match bound_actions(&mut picker, &actions, up, multi) {
                 End::Accept => { choose(app, kind, picker, Choice::Enter); return }
-                End::Abort => { SPLIT.with(|s| s.set(None)); return }
+                End::Abort => { crate::shell_context::cancel(app); app.shell_context.session_picker = None; SPLIT.with(|s| s.set(None)); return }
                 End::Stay => {}
             }
         }
@@ -2298,7 +2659,7 @@ pub fn mode_key(app: &mut App, pane: u64, chord: &keys::Chord) -> bool {
 /// A copied text to a shell command's stdin (copy-pipe, copy-command), not waited for.
 pub fn pipe_to(cmd: &str, text: &str) {
     use std::io::Write;
-    let mut c = std::process::Command::new("/bin/sh");
+    let mut c = std::process::Command::new(crate::sys::sh());
     c.arg("-c").arg(cmd).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     c.envs(crate::ipc::job_env());
     if let Ok(mut child) = c.spawn() {
@@ -2308,7 +2669,16 @@ pub fn pipe_to(cmd: &str, text: &str) {
 }
 
 /// What a bound action chain leaves the list to do.
-enum End { Stay, Accept, Abort }
+pub(crate) enum End { Stay, Accept, Abort }
+
+/// Shell finders share the safe, in-process fzf actions. Commands intended for
+/// file previews never execute on a session id; ordinary navigation still works.
+pub(crate) fn finder_binding(picker: &mut crate::picker::Picker, name: &str, up: i64) -> Option<End> {
+    if picker.unbound.contains(name) { return Some(End::Stay) }
+    let actions = theme::fzf_opts().binds.iter().rev().find(|(k, _)| k == name)?.1.clone();
+    if falls_back(name, &actions) { return None }
+    Some(bound_actions(picker, &actions, up, false))
+}
 
 /// An fzf action chain (`up+up`, `toggle+down`) split where a `+` is not inside an action's (…).
 fn split_chain(actions: &str) -> Vec<String> {
@@ -2530,7 +2900,7 @@ pub fn rebound(hint: &str) -> bool {
 }
 
 /// A key as fzf's --bind names it: ctrl-j, alt-a, enter, btab, f1, ctrl-/ …
-fn fzf_key_name(key: &KeyEvent) -> String {
+pub(crate) fn fzf_key_name(key: &KeyEvent) -> String {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let base = match key.code {
@@ -2641,35 +3011,101 @@ pub fn answer_with(app: &mut App, machine: &str, agent: &str, value: &str) -> bo
     sent
 }
 
+pub fn open_shell_session(app: &mut App, pane: u64, id: &str) {
+    // The external row disappears from the rendered list as soon as its live
+    // owner arrives. Keep resolving the chosen conversation across that update.
+    if let Some(x) = catalog_conversation(app, id) {
+        app.shell_context.session_picker = Some(pane);
+        resume_external_as(app, &x, Placement::Replace);
+        return;
+    }
+    let kind = PickerKind::Open { filter:Filter::All, machine:Some(app.fleet.local_id.clone()), project:None };
+    let mut picker = Picker::new("", "");
+    fill(app, &kind, &mut picker);
+    if !picker.rows.iter().any(|r| r.id == id && !r.disabled) {
+        return crate::shell_context::finish(app, 1, "That session is no longer available. Run hn sessions again.");
+    }
+    // Full-text results can arrive before this session's catalog page. The
+    // selection is already validated above; an empty reconstruction query must
+    // not hide that row while dispatching the chosen action.
+    picker.catalog_ids.insert(id.to_string());
+    picker.refilter();
+    picker.select(id);
+    if picker.current_id().as_deref() != Some(id) { return crate::shell_context::finish(app, 1, "That session is no longer available.") }
+    app.shell_context.session_picker = Some(pane);
+    choose(app, kind, picker, Choice::Here);
+    // A rejected selection remains an error at the prompt, never another popup.
+    if let Some(Modal::Picker { picker, .. }) = app.modal.take() {
+        app.shell_context.session_picker = None;
+        crate::shell_context::finish(app, 1, picker.flash.as_ref().map(|f| f.0.as_str()).unwrap_or("Could not open that session."));
+    }
+}
+
+fn open_picked_agent(app: &mut App, machine: &str, agent: &str, placement: Placement) {
+    let inline = app.shell_context.pending.as_ref().is_some_and(|r| r.verb == "session-inline");
+    if inline && app.shell_context.session_picker.is_some_and(|p| app.focused() != Some(p)) {
+        app.shell_context.session_picker = None;
+        crate::shell_context::finish(app, 0, "Session is available. Find it with Ctrl+P.\n");
+        return;
+    }
+    let state = app.fleet.agent(machine, agent).map(|a| app.fleet.state_of(a));
+    let held = app.shell_context.session_picker.take().filter(|p| app.focused() == Some(*p))
+        .and_then(|p| app.panes.get(&p)).map(|p| ((p.machine_id.clone(), p.agent_id.clone()), p.cwd.clone().or_else(|| p.live_path.clone())));
+    let owned = held.as_ref().is_some_and(|(key,_)| app.shells.remove(key));
+    // A just-exited process can still have a live discovery row. Resume verifies
+    // its exact process and attaches an existing one without launching a duplicate.
+    let verify_visit = held.is_some() && app.fleet.agent(machine, agent).is_some_and(|a| a.engine != "terminal");
+    if inline { crate::shell_context::finish(app, 0, ""); }
+    app.open_agent(machine, agent, placement);
+    if let Some((key, cwd)) = held {
+        crate::shell_context::visiting(app, &key, cwd, machine, agent);
+        if owned { app.shells.insert(key); }
+    }
+    if verify_visit || state == Some(crate::fleet::State::Paused) {
+        if let Some((_, pane)) = app.find_pane(machine, agent) { app.resume(pane) }
+    }
+}
+
 fn choose(app: &mut App, kind: PickerKind, mut picker: Picker, choice: Choice) {
+    let choice = if choice == Choice::Enter && app.shell_context.session_picker.is_some()
+        && matches!(kind, PickerKind::Open { .. }) { Choice::Here } else { choice };
     // --history: the query kept for C-p to bring back.
     if choice == Choice::Enter { picker.history_add() }
     let id = picker.current_id();
     // fzf's accept with nothing matched: the list goes.
-    if id.is_none() && picker.visible.is_empty() && choice == Choice::Enter { SPLIT.with(|s| s.set(None)); return }
+    if id.is_none() && picker.visible.is_empty() && choice == Choice::Enter { crate::shell_context::cancel(app); app.shell_context.session_picker = None; SPLIT.with(|s| s.set(None)); return }
     let keep = |app: &mut App, kind: PickerKind, picker: Picker| app.modal = Some(Modal::Picker { kind, picker });
     // A list of keys, buffers, commands or text: only Enter picks — the harness lists' keys (C-v
     // beside, C-x below, M-p pause …) do nothing here, as keys fzf has no action for.
-    if choice != Choice::Enter && matches!(kind, PickerKind::Keys | PickerKind::Buffers | PickerKind::Palette | PickerKind::Commands | PickerKind::Keybinds | PickerKind::Help | PickerKind::Messages | PickerKind::Output { .. }) { return keep(app, kind, picker) }
+    if choice != Choice::Enter && matches!(kind, PickerKind::ShellContext | PickerKind::Keys | PickerKind::Buffers | PickerKind::Palette | PickerKind::Commands | PickerKind::Keybinds | PickerKind::Help | PickerKind::Messages | PickerKind::Output { .. }) { return keep(app, kind, picker) }
     match kind.clone() {
+        PickerKind::ShellContext => { crate::shell_context::choose(app, id.as_deref()); }
         // ── keys ── Enter on a command: the next key pressed is its key; on the prefix, where it is set.
         PickerKind::Keybinds => {
             let (knob, value) = id.as_deref().map(|id| id.split_once(':').unwrap_or((id, ""))).unwrap_or_default();
             if let Some(msg) = crate::settings::set_key(app, knob, value) { picker.say(msg) }
             return keep(app, kind, picker);
         }
+        // A folder's `▸ N older`: Enter or a click shows them, and hides them again; no other key
+        // means anything on it.
+        PickerKind::Open { .. } if id.as_deref().is_some_and(|i| i.starts_with(modal::OLDER_ROW)) => {
+            if choice == Choice::Enter {
+                if let Some(key) = id.as_deref().and_then(|i| i.strip_prefix(modal::OLDER_ROW)) {
+                    if !picker.unfolded.remove(key) { picker.unfolded.insert(key.to_string()); }
+                }
+                picker.refilter();
+            }
+            keep(app, kind, picker)
+        }
         PickerKind::Open { .. } if id.as_deref().map(|i| i.starts_with("session:")).unwrap_or(false) => {
             let sid = id.as_deref().and_then(|i| i.strip_prefix("session:")).and_then(|n| n.parse().ok()).unwrap_or(app.session_id);
             SPLIT.with(|s| s.set(None));
             app.switch_session(sid);
         }
-        // A conversation Harness did not start: resumed as a harness in this window, or where
-        // C-t, C-v, C-x, M-enter say; one open in another terminal or app is not opened twice.
+        // Resolve history to its existing Harness owner before considering resume.
         PickerKind::Open { .. } if id.as_deref().map(|i| i.starts_with("external:")).unwrap_or(false) => {
-            let found = id.as_deref().and_then(|i| i.strip_prefix("external:")).and_then(|r| r.split_once(':'))
-                .and_then(|(m, s)| app.said.iter().filter_map(|h| h.external.as_ref()).find(|x| x.machine == m && x.session_id == s).cloned());
+            let found = id.as_deref().and_then(|i| catalog_conversation(app, i));
             let Some(x) = found else { return keep(app, kind, picker) };
-            if x.open { picker.say("It is open in another terminal or app — close it there first"); return keep(app, kind, picker) }
             let placement = match choice {
                 Choice::Enter => Placement::Auto(None),
                 Choice::SplitRight => Placement::Split(Dir::Horizontal), Choice::SplitDown => Placement::Split(Dir::Vertical), Choice::Here => Placement::Replace,
@@ -2714,10 +3150,7 @@ fn choose(app: &mut App, kind: PickerKind, mut picker: Picker, choice: Choice) {
                 let state = app.fleet.agent(machine, agent).map(|a| app.fleet.state_of(a));
                 if state == Some(crate::fleet::State::Offline) { continue }
                 let place = if i == 0 || placement == Placement::Tab { placement.clone() } else { Placement::Auto(None) };
-                app.open_agent(machine, agent, place);
-                if state == Some(crate::fleet::State::Paused) {
-                    if let Some((_, pane)) = app.find_pane(machine, agent) { app.resume(pane) }
-                }
+                open_picked_agent(app, machine, agent, place);
             }
         }
         PickerKind::Inbox => {
@@ -2770,6 +3203,8 @@ fn choose(app: &mut App, kind: PickerKind, mut picker: Picker, choice: Choice) {
         PickerKind::Models if id.as_deref().is_some_and(crate::models::is_row) => {
             if !matches!(choice, Choice::Enter | Choice::SplitDown) { return keep(app, kind, picker) }
             crate::models::choose(app, &mut picker, id.as_deref().unwrap_or(""), choice == Choice::SplitDown);
+            // (Set up signed out opened the account page, Add API its dialog: that is shown, not this list.)
+            if app.modal.is_some() { return }
             fill(app, &kind, &mut picker);
             return keep(app, kind, picker);
         }
@@ -2821,6 +3256,9 @@ fn choose(app: &mut App, kind: PickerKind, mut picker: Picker, choice: Choice) {
             } else if let Some(view) = id.strip_prefix("cmd:").and_then(crate::devices::View::of) {
                 // ── machines & devices ── (in this same panel too; Esc comes back here)
                 return crate::devices::from_commands(app, picker, view);
+            } else if id == "cmd:hardware-devices" {
+                crate::hardware::open(app);
+                if let Some(Modal::Picker { picker, .. }) = &mut app.modal { picker.from_commands = true; }
             } else if let Some(cmd) = id.strip_prefix("cmd:") {
                 run(app, cmd)
             }
@@ -2853,17 +3291,28 @@ fn choose(app: &mut App, kind: PickerKind, mut picker: Picker, choice: Choice) {
             let label = row.get("name").and_then(|v| v.as_str()).unwrap_or(&dsh).to_string();
             create(app, local, What { engine, dsh: Some(dsh), label }, None, None);
         }
-        PickerKind::Route { text, voice } => {
+        PickerKind::Route { text, voice, typed } => {
             let Some((machine, agent)) = id.as_deref().and_then(split_key) else { return keep(app, kind, picker) };
             if let Some(voice) = voice { return crate::dial::send_spoken(app, &voice, &machine, &agent, &text) }
-            if let Some(link) = app.link(&machine) {
-                link.send("message", json!({ "agentId": agent, "content": text }));
+            if send_message(app, &machine, &agent, &text, typed) {
                 let name = app.fleet.agent(&machine, &agent).map(|a| a.name.clone()).unwrap_or_default();
                 app.say(format!("Sent to {name}"), theme::ONLINE);
             }
         }
         // ── machines & devices ──
         PickerKind::Devices(view) => crate::devices::choose(app, view, picker, choice == Choice::Enter),
+        PickerKind::Account => {
+            if choice == Choice::Enter { crate::account::choose(app, picker, id.as_deref().unwrap_or("")); }
+            else { app.modal = Some(Modal::Picker { kind, picker }); }
+        }
+        PickerKind::AgentSwitch => {
+            if choice == Choice::Enter { crate::agent_switch::choose(app, picker, id.as_deref().unwrap_or("")); }
+            else { app.modal = Some(Modal::Picker { kind, picker }); }
+        }
+        PickerKind::Hardware => {
+            if choice == Choice::Enter { crate::hardware::choose(app, picker, id.as_deref().unwrap_or("")); }
+            else { app.modal = Some(Modal::Picker { kind, picker }); }
+        }
     }
 }
 
@@ -2875,17 +3324,25 @@ fn store_install(app: &mut App, kind: PickerKind, mut picker: Picker) {
         let (l2, id2) = (local.clone(), id.clone());
         app.spawn(async move { link.rpc("dsh_install", json!({ "id": id2 }), Duration::from_secs(600)).await }, move |app, reply| {
             match reply { Ok(_) => app.say(format!("Installed {id}"), theme::ONLINE), Err(e) => app.say(format!("Install failed: {e}"), theme::DANGER) }
-            load_dsh(app, l2);
+            load_dsh(app, l2, false);
         });
     }
     app.modal = Some(Modal::Picker { kind, picker });
 }
 
-fn submit_prompt(app: &mut App, p: Prompt) {
+/// A dialog put away without its answer: one of the Models view's goes back to the view.
+fn prompt_cancelled(app: &mut App, p: &Prompt) {
+    if let PromptKind::Api(draft) = &p.kind { crate::models::api_cancelled(app, draft) }
+}
+
+/// [typed]: the person submitted it (Enter, a click); false for a prompt a command fills and submits
+/// (`send-task`, `broadcast`), whose text is never marked as the person's.
+fn submit_prompt(app: &mut App, p: Prompt, typed: bool) {
     let value = p.value.trim().to_string();
     match p.kind {
         // Answered by a key press in prompt_key; nothing to submit.
         PromptKind::Key { .. } => {}
+        PromptKind::Api(draft) => crate::models::api_answer(app, *draft, value),
         PromptKind::Tree { pane, ask } => crate::tree::answer(app, pane, ask, Some(&p.value)),
         PromptKind::Command { template, mut more, mut answers, one, digits, incremental, ptype, last } => {
             // The answer as typed (tmux keeps its spaces); the next prompt, if there is one.
@@ -2899,11 +3356,21 @@ fn submit_prompt(app: &mut App, p: Prompt) {
             // answer itself as a command).
             commands::execute_template(app, template.as_deref().unwrap_or("%1"), &answers);
         }
-        PromptKind::RenameTab => { if !value.is_empty() { app.rename_tab(&value) } }
+        PromptKind::RenameTab { session, window, owner } => {
+            if value.is_empty() { return }
+            if owner != app.fleet.local_id { app.error("The account changed. Open Rename Tab again."); return }
+            let before = app.session_id;
+            if before != session {
+                if !app.sessions.iter().any(|s| s.id == session && s.tabs.iter().any(|t| t.id == window)) { app.error("That tab has closed."); return }
+                app.swap_session(session);
+            }
+            if let Some(index) = app.tabs.iter().position(|t| t.id == window) { app.rename_tab_at(index, &value); }
+            else { app.error("That tab has closed."); }
+            if before != session { app.swap_session(before); }
+        }
         PromptKind::Message { machine, agent } => {
             if value.trim().is_empty() { return }
-            if let Some(link) = app.link(&machine) {
-                link.send("message", json!({ "agentId": agent, "content": value }));
+            if send_message(app, &machine, &agent, &value, typed) {
                 let name = app.fleet.agent(&machine, &agent).map(|a| a.name.clone()).unwrap_or_default();
                 app.say(format!("Sent to {name}"), theme::ONLINE);
             }
@@ -2915,7 +3382,7 @@ fn submit_prompt(app: &mut App, p: Prompt) {
             // kept, offered as a message to it — Enter sends it, Escape drops it.
             let keep = |app: &mut App, why: &str| {
                 let name = app.fleet.agent(&machine, &agent).map(|a| a.name.clone()).unwrap_or_default();
-                prompt(app, PromptKind::Message { machine: machine.clone(), agent: agent.clone() }, "Message", &name, &format!("{why} — send it to {name} as a message?"), &value, false);
+                prompt(app, PromptKind::Message { machine: machine.clone(), agent: agent.clone() }, &format!("Message · {}", crate::format::short_name(&name, 30)), "Message", &format!("{why}. Send it to {name} as a message?"), &value);
             };
             if q.as_ref().is_some_and(|q| q.request_id != request) { return keep(app, "That question changed while you typed") }
             let text = q.and_then(|q| crate::fleet::answer_text(&q, &value));
@@ -2946,8 +3413,7 @@ fn submit_prompt(app: &mut App, p: Prompt) {
                     let sure = reply.get("confidence").and_then(serde_json::Value::as_f64).unwrap_or(0.0) >= 0.85;
                     let pick = reply.get("agentId").and_then(serde_json::Value::as_str).zip(reply.get("machineId").and_then(serde_json::Value::as_str)).map(|(a, m)| (m.to_string(), a.to_string()));
                     if let Some((machine, agent)) = pick.filter(|(m, a)| sure && app.fleet.agent(m, a).is_some()) {
-                        if let Some(link) = app.link(&machine) {
-                            link.send("message", json!({ "agentId": agent, "content": value }));
+                        if send_message(app, &machine, &agent, &value, typed) {
                             let name = app.fleet.agent(&machine, &agent).map(|a| a.name.clone()).unwrap_or_default();
                             let why = reply.get("reason").and_then(serde_json::Value::as_str).map(|r| format!(" — {r}")).unwrap_or_default();
                             app.toast = None;
@@ -2962,7 +3428,7 @@ fn submit_prompt(app: &mut App, p: Prompt) {
                     picker.hints = vec![("enter", "send")];
         picker.heading = Some(picker.title.clone());
                     app.toast = None;
-                    app.modal = Some(Modal::Picker { kind: PickerKind::Route { text: value, voice: None }, picker });
+                    app.modal = Some(Modal::Picker { kind: PickerKind::Route { text: value, voice: None, typed }, picker });
                 }
                 Err(e) => app.say(format!("Could not route it: {e}"), theme::DANGER),
             });
@@ -2970,10 +3436,32 @@ fn submit_prompt(app: &mut App, p: Prompt) {
         PromptKind::Broadcast => {
             if value.is_empty() { return }
             let targets: Vec<(String, String)> = app.tab().panes().iter().filter_map(|id| app.panes.get(id)).map(|p| (p.machine_id.clone(), p.agent_id.clone())).collect();
-            for (machine, agent) in &targets { if let Some(link) = app.link(machine) { link.send("message", json!({ "agentId": agent, "content": value })); } }
+            for (machine, agent) in &targets { send_message(app, machine, agent, &value, typed); }
             app.say(format!("Sent to {} harness{}", targets.len(), if targets.len() == 1 { "" } else { "es" }), theme::ONLINE);
         }
     }
+}
+
+/// A message from one of hn's own boxes. [typed]: the person typed and submitted it there, so it is
+/// marked as theirs (`usageIntent`), as the desktop's composer marks its own, and the daemon counts
+/// it as interactive work. A command's or a script's text is never marked. False when [machine] is
+/// not connected.
+fn send_message(app: &mut App, machine: &str, agent: &str, text: &str, typed: bool) -> bool {
+    let message = message_request(agent, text, typed);
+    #[cfg(test)]
+    SENT_MESSAGES.with(|sent| sent.borrow_mut().push(message.clone()));
+    app.link(machine).is_some_and(|link| link.send("message", message))
+}
+
+#[cfg(test)]
+thread_local! { static SENT_MESSAGES: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
+fn message_request(agent: &str, text: &str, typed: bool) -> Value {
+    if typed { json!({ "agentId": agent, "content": text, "usageIntent": "interactive" }) } else { json!({ "agentId": agent, "content": text }) }
+}
+
+fn dsh_list_request(user_action: bool) -> Value {
+    if user_action { json!({ "userAction": true }) } else { json!({}) }
 }
 
 
@@ -2987,10 +3475,10 @@ pub fn is_command(id: &str) -> bool {
     matches!(id, "open" | "palette" | "projects" | "models" | "inbox" | "machines" | "help" | "layout" | "store" | "new" | "terminal" | "send"
         | "broadcast" | "clone" | "restart" | "pause" | "take" | "rename" | "tab" | "rename-tab" | "close-tab" | "next-tab" | "prev-tab"
         | "split-right" | "split-down" | "close-pane" | "zoom" | "equalize" | "pane-tab" | "copy-mode" | "find" | "tab-left" | "tab-right"
-        | "last-tab" | "next-waiting" | "prev-waiting" | "resume-focused" | "last-harness" | "tree" | "info" | "messages" | "keys"
+        | "last-tab" | "next-waiting" | "prev-waiting" | "resume-focused" | "last-harness" | "tree" | "files" | "info" | "messages" | "keys"
         | "theme" | "appearance" | "commands" | "choose-buffer" | "quit" | "keybinds"
         // ── machines & devices ──
-        | "connect-machine" | "add-phone" | "devices")
+        | "connect-machine" | "add-phone" | "devices" | "hardware-devices" | "account" | "login" | "signout" | "logout" | "change-agent")
 }
 
 
@@ -3034,6 +3522,9 @@ pub fn send_prefix_key(app: &mut App, key: KeyEvent) {
     if let Some(pane) = app.focused().filter(|f| app.panes.get(f).map(|p| p.tree_top()).unwrap_or(false)) {
         return crate::tree::key(app, pane, keys::of(&key), None, true);
     }
+    if let Some(pane) = app.focused().filter(|f| app.panes.get(f).map(|p| p.files_top()).unwrap_or(false)) {
+        return crate::files::key(app, pane, keys::of(&key), None);
+    }
     if let Some(bytes) = app.focused().and_then(|f| app.panes.get(&f).map(|p| (f, p))).and_then(|(f, p)| encode_key(&for_pane(app, f, key), p.mode())) { send_to_focused(app, bytes) }
 }
 
@@ -3050,6 +3541,8 @@ pub fn send_chord(app: &mut App, pane: u64, chord: keys::Chord) {
 pub fn send_keys(app: &mut App, pane: u64, args: &crate::cmd::Args) {
     // The tree takes keys itself (window_tree_key); copy and view mode through their table.
     let tree = app.panes.get(&pane).map(|p| p.tree_top()).unwrap_or(false);
+    // The file manager takes them as the tree does.
+    let files = app.panes.get(&pane).map(|p| p.files_top()).unwrap_or(false);
     let in_mode = app.panes.get(&pane).map(|p| p.copy_top()).unwrap_or(false);
     let mut np: u32 = 1;
     if let Some(n) = args.get('N') {
@@ -3079,17 +3572,19 @@ pub fn send_keys(app: &mut App, pane: u64, args: &crate::cmd::Args) {
         for word in &args.values {
             if args.has('H') > 0 {
                 // A byte by its hex value (none sent for one that isn't).
-                if let Ok(n) = u8::from_str_radix(word, 16) { if !word.is_empty() && !word.starts_with('+') { if tree { crate::tree::key(app, pane, keys::Chord::normal(KeyCode::Char(n as char), KeyModifiers::NONE), None, false) } else if in_mode { inject_mode_key(app, pane, keys::Chord::normal(KeyCode::Char(n as char), KeyModifiers::NONE)) } else { bytes.push(n) } } }
+                if let Ok(n) = u8::from_str_radix(word, 16) { if !word.is_empty() && !word.starts_with('+') { if tree { crate::tree::key(app, pane, keys::Chord::normal(KeyCode::Char(n as char), KeyModifiers::NONE), None, false) } else if files { crate::files::key(app, pane, keys::Chord::normal(KeyCode::Char(n as char), KeyModifiers::NONE), None) } else if in_mode { inject_mode_key(app, pane, keys::Chord::normal(KeyCode::Char(n as char), KeyModifiers::NONE)) } else { bytes.push(n) } } }
                 continue;
             }
             match (!literal).then(|| keys::parse(word).ok()).flatten() {
                 // A key by its name: in a mode, what the mode's table binds it to; a mouse key's
                 // name is nothing to a program (there is no event with it).
                 Some(chord) if tree => crate::tree::key(app, pane, chord, None, false),
+                Some(chord) if files => crate::files::key(app, pane, chord, None),
                 Some(chord) if in_mode => inject_mode_key(app, pane, chord),
                 Some(chord) if keys::is_mouse(&chord.code) => {}
                 Some(chord) => { if let Some(b) = encode_key(&KeyEvent::new(chord.code, chord.mods), mode) { bytes.extend(b) } }
                 None if tree => { for c in word.chars() { crate::tree::key(app, pane, keys::Chord::normal(KeyCode::Char(c), KeyModifiers::NONE), None, false) } }
+                None if files => { for c in word.chars() { crate::files::key(app, pane, keys::Chord::normal(KeyCode::Char(c), KeyModifiers::NONE), None) } }
                 None if in_mode => { for c in word.chars() { inject_mode_key(app, pane, keys::Chord::normal(KeyCode::Char(c), KeyModifiers::NONE)) } }
                 None => bytes.extend(word.as_bytes()),
             }
@@ -3108,6 +3603,13 @@ fn inject_mode_key(app: &mut App, pane: u64, chord: keys::Chord) {
 /// Shift+Enter as a pane's program reads it: to an agent (Claude Code's newline) or a program that
 /// asked for the kitty keyboard protocol, CSI 13;2u; to a shell, plain Enter, as tmux sends it.
 fn for_pane(app: &App, pane: u64, key: KeyEvent) -> KeyEvent {
+    // Cmd-P, when the terminal reports it, is the shell widget's Ctrl-P. Shell
+    // integration decides when it runs; an application's own input is untouched.
+    // Root/user bindings have already had first refusal before reaching here.
+    if key.code == KeyCode::Char('p') && key.modifiers == KeyModifiers::SUPER
+        && app.panes.get(&pane).is_some_and(|p| app.shell_context.token_for(&p.machine_id, &p.agent_id).is_some()) {
+        return KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)
+    }
     if key.code != KeyCode::Enter || !key.modifiers.contains(KeyModifiers::SHIFT) { return key }
     let Some(p) = app.panes.get(&pane) else { return key };
     let shell = app.fleet.agent(&p.machine_id, &p.agent_id).map(|a| a.engine == "terminal").unwrap_or(true);
@@ -3123,6 +3625,8 @@ pub struct NewOpts {
     /// Additional project/permission choices from the interactive draft.
     pub extra: Option<serde_json::Value>, pub form_id: Option<String>,
     pub target: Option<LaunchTarget>,
+    /// A computer's first hn (first_run.rs): told what was made, or that nothing was.
+    pub first_run: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -3185,12 +3689,13 @@ pub fn rename_focused(app: &mut App, name: &str) {
     });
 }
 
+/// `send-task text` and `broadcast text`: a command's text, never marked as a person's (send_message).
 pub fn route_task(app: &mut App, text: String) {
-    submit_prompt(app, Prompt::status(PromptKind::Send, "", &text));
+    submit_prompt(app, Prompt::status(PromptKind::Send, "", &text), false);
 }
 
 pub fn broadcast(app: &mut App, text: &str) {
-    submit_prompt(app, Prompt::status(PromptKind::Broadcast, "", text));
+    submit_prompt(app, Prompt::status(PromptKind::Broadcast, "", text), false);
 }
 
 /// The focused pane's harness, when it shows one.
@@ -3252,24 +3757,286 @@ pub fn menu_mouse(app: &mut App, m: &crate::mouse::Event) {
         app.modal = Some(Modal::Menu(menu));
         return;
     }
-    let count = menu.items.len() as u16;
+    // A confirmation's blank row, button row and hint line sit under its notes.
+    let count = if menu.buttons.is_some() { crate::workspace_menu::dialog_box(&menu).height.saturating_sub(2) } else { menu.items.len() as u16 };
     let (px, py, width) = (menu.x, menu.y, menu.width);
     if m.x < px || m.x > px + 4 + width || m.y < py + 1 || m.y > py + count {
         let close = if !menu.stay_open { is_release(m.b) } else { !is_release(m.b) && !is_wheel(m.b) && !is_drag(m.b) };
-        if close { return }
+        if close {
+            // A confirmation closed from outside is a cancel, not a vanished question.
+            let cancel = menu.buttons.as_ref().and_then(|b| b.actions.first().cloned());
+            if let Some(command) = cancel { commands::execute_in(app, &command, menu.mouse.clone()) }
+            return;
+        }
         menu.choice = None;
         app.modal = Some(Modal::Menu(menu));
         return;
     }
-    let chosen = if !menu.stay_open { is_release(m.b) } else { !is_wheel(m.b) && !is_drag(m.b) };
-    if chosen { return menu_chosen(app, menu) }
+    let chosen = if !menu.stay_open { is_release(m.b) } else { !is_release(m.b) && !is_wheel(m.b) && !is_drag(m.b) };
+    if let Some(b) = &menu.buttons {
+        // Only a button does anything: the notes, the blank row and the gaps and hint keep the dialog.
+        let row = crate::dialog::areas(crate::workspace_menu::dialog_box(&menu), crate::workspace_menu::dialog_parts(&menu)).row;
+        let hit = if chosen { b.row.click(row, ratatui::layout::Position::new(m.x, m.y)) } else { None };
+        if let Some(command) = hit.and_then(|i| b.actions.get(i)).cloned() { return commands::execute_in(app, &command, menu.mouse.clone()) }
+        app.modal = Some(Modal::Menu(menu));
+        return;
+    }
+    // The click's row is authoritative even if no mouse-motion report preceded it.
+    // In particular, a menu opened by the keyboard must not run its previous selection.
     menu.choice = Some((m.y - (py + 1)) as usize);
+    if chosen { return menu_chosen(app, menu) }
     app.modal = Some(Modal::Menu(menu));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The daemon's `agent_synced` (with the tmux pane) came before the create's reply (without it), and the reply
+    /// wiped the pane: the OS welcome was refused as "not the welcome on this computer" and no starter terminals came.
+    #[tokio::test]
+    async fn a_new_shell_keeps_the_pane_its_synced_frame_named_before_the_reply() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19789, sink, (120, 40));
+        app.os_session = true;
+        app.fleet.local_id = "local-daemon".into();
+        // What on_frame's `agent_synced` does with the frame the daemon pushed first.
+        app.fleet.merge_row("local-daemon", &json!({"id": "welcome", "engine": "terminal", "tmuxPane": "%997"}));
+        let tab = app.tab().id.clone();
+        let reply = json!({"state": "created", "agent": {"id": "welcome", "engine": "terminal", "status": "active",
+            "startCommand": "/usr/bin/hn-os welcome"}});
+        shell_placed(&mut app, "local-daemon".into(), Placement::Fill(tab), Ok(reply), vec![], None).unwrap();
+        assert_eq!(app.fleet.agent("local-daemon", "welcome").unwrap().tmux_pane, "%997");
+        crate::os_welcome::command(&mut app, &["ready".into(), "%997".into()]);
+        assert!(app.os_welcome.guide_pane.is_some(), "the welcome is found by the pane the daemon named");
+    }
+
+    /// C-b s holds its rows still while open; a harness that comes meanwhile joins its machine and
+    /// folder's heading instead of starting the same heading again at the end.
+    #[test]
+    fn a_harness_coming_while_the_list_is_open_joins_its_heading() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19813, sink, (120, 36));
+        app.fleet.local_id = "local".into();
+        app.fleet.machines.push(crate::fleet::Machine { shared: false, id: "local".into(), name: "studio".into(), local: true, status: "online".into(), reach: crate::fleet::Reach::Ready });
+        let folder = |name: &str| json!({"name": name, "cwd": format!("/src/{name}")});
+        // Minutes ago, as the daemon writes it (UTC): the list folds work over a week old, so fixed dates changed what it
+        // showed once a week had passed (2026-11-06, a week after 2026-10-30 09:40–09:55 UTC). Civil from days (Howard
+        // Hinnant), the inverse of fleet::parse_iso.
+        let ago = |minutes: i64| {
+            let t = crate::format::now_secs() - minutes * 60;
+            let (days, secs) = (t.div_euclid(86400), t.rem_euclid(86400));
+            let z = days + 719468;
+            let era = z.div_euclid(146097);
+            let doe = z - era * 146097;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+            let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+            format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", secs / 3600, secs % 3600 / 60, secs % 60)
+        };
+        app.fleet.merge_roster("local", &[
+            json!({"id": "a1", "name": "fix login", "engine": "claude", "project": folder("webapp"), "updatedAt": ago(10)}),
+            json!({"id": "a2", "name": "rate limit", "engine": "codex", "project": folder("api"), "updatedAt": ago(20)}),
+        ]);
+        let kind = PickerKind::Open { filter: crate::modal::Filter::All, machine: None, project: None };
+        let mut picker = Picker::new("", "");
+        fill(&app, &kind, &mut picker);
+        app.fleet.merge_roster("local", &[
+            json!({"id": "a1", "name": "fix login", "engine": "claude", "project": folder("webapp"), "updatedAt": ago(10)}),
+            json!({"id": "a2", "name": "rate limit", "engine": "codex", "project": folder("api"), "updatedAt": ago(20)}),
+            json!({"id": "a3", "name": "release notes", "engine": "claude", "project": folder("webapp"), "updatedAt": ago(5)}),
+        ]);
+        fill(&app, &kind, &mut picker);
+        // (Its harnesses: other tests' sessions can be listed after them.)
+        let shown: Vec<(&str, &str)> = picker.rows.iter().filter(|r| !r.id.starts_with("session:")).map(|r| (r.group.as_deref().unwrap_or(""), r.label.as_str())).collect();
+        // (A folder's `▸ N older`, for work over a week old, is no harness of its own.)
+        let shown: Vec<_> = shown.into_iter().filter(|(_, label)| !label.contains("older")).collect();
+        assert_eq!(shown, [("webapp", "fix login"), ("webapp", "release notes"), ("api", "rate limit")]);
+    }
+
+    /// What the person typed into hn's own box is marked as theirs, as the desktop's composer marks
+    /// its own; the same text from a command (`broadcast`, `send-task`) never is. The Store's read says
+    /// a person opened it only when one did.
+    #[tokio::test]
+    async fn only_a_message_the_person_typed_is_marked_and_only_an_opened_store_is_a_persons() {
+        assert_eq!(message_request("a1", "fix it", true), json!({ "agentId": "a1", "content": "fix it", "usageIntent": "interactive" }));
+        assert_eq!(message_request("a1", "fix it", false), json!({ "agentId": "a1", "content": "fix it" }));
+        assert_eq!(dsh_list_request(true), json!({ "userAction": true }));
+        assert_eq!(dsh_list_request(false), json!({}));
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19812, sink, (100, 30));
+        app.fleet.machines.push(crate::fleet::Machine { shared: false, id: "m".into(), name: "m".into(), local: false, status: "online".into(), reach: crate::fleet::Reach::Ready });
+        let mut tab = crate::app::Tab::with_wid("work", 1);
+        tab.root = Some(crate::layout::Node::new(1, 100, 28));
+        tab.focus = Some(1);
+        app.panes.insert(1, crate::pane::Pane::new(1, "m", "a1", 100, 28));
+        app.tabs = vec![tab];
+        app.active = 0;
+        assert!(!send_message(&mut app, "m", "a1", "hi", true), "not connected: nothing is sent");
+        app.connect("m");
+        app.fleet.machine_mut("m").unwrap().reach = crate::fleet::Reach::Ready;
+        let marked = || SENT_MESSAGES.with(|sent| sent.borrow_mut().drain(..).map(|m| m.get("usageIntent").is_some()).collect::<Vec<_>>());
+        marked();
+        broadcast(&mut app, "from a command");
+        assert_eq!(marked(), [false], "`hn broadcast text` is a command's");
+        submit_prompt(&mut app, Prompt::status(PromptKind::Broadcast, "", "typed"), true);
+        submit_prompt(&mut app, Prompt::status(PromptKind::Message { machine: "m".into(), agent: "a1".into() }, "", "typed"), true);
+        assert_eq!(marked(), [true, true], "the person's broadcast and message boxes");
+        submit_prompt(&mut app, Prompt::status(PromptKind::Message { machine: "m".into(), agent: "a1".into() }, "", "scripted"), false);
+        assert_eq!(marked(), [false]);
+    }
+
+    /// A new shell on this computer never starts in a folder that is gone (a cleaned /tmp, a
+    /// deleted worktree): it starts at home. Another computer's folders are its daemon's to check.
+    #[test]
+    fn a_new_shell_on_this_computer_never_starts_in_a_folder_that_is_gone() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19789, sink, (100, 30));
+        app.fleet.local_id = "here".into();
+        for (id, local) in [("here", true), ("far", false)] {
+            app.fleet.machines.push(crate::fleet::Machine { shared: false, id: id.into(), name: id.into(), local, status: "online".into(), reach: crate::fleet::Reach::Ready });
+        }
+        let gone = std::env::temp_dir().join(format!("hn-gone-{}", uuid::Uuid::new_v4())).to_string_lossy().into_owned();
+        let kept = std::env::temp_dir().to_string_lossy().into_owned();
+        for (machine, agent, cwd) in [("here", "gone", &gone), ("here", "kept", &kept), ("far", "remote", &gone)] {
+            app.fleet.agents.insert((machine.into(), agent.into()), crate::fleet::agent_from(machine, &json!({"id":agent,"engine":"codex","project":{"cwd":cwd}}), None));
+        }
+        let focus = |m: &str, a: &str| Some((m.to_string(), a.to_string()));
+        assert_eq!(shell_cwd(&app, focus("here", "gone").as_ref(), "here", None), None, "home, not a folder that is gone");
+        assert_eq!(shell_cwd(&app, focus("here", "kept").as_ref(), "here", None), Some(kept.clone()));
+        assert_eq!(shell_cwd(&app, None, "here", Some(gone.clone())), None, "-c to a gone folder too");
+        assert_eq!(shell_cwd(&app, focus("here", "gone").as_ref(), crate::local::MACHINE, None), None, "hn's own local shells too");
+        assert_eq!(shell_cwd(&app, focus("far", "remote").as_ref(), "far", None), Some(gone), "another computer's daemon checks its own");
+    }
+
+    #[test]
+    fn conversation_owner_matches_computer_engine_and_prefers_running_harness() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19789, sink, (100, 30));
+        let x = crate::app::External { machine: "m".into(), session_id: "s".into(), engine: "claude".into(),
+            title: "Saved".into(), cwd: "/project".into(), open: true, last_at: 1 };
+        for (machine, id, engine, status) in [("other", "elsewhere", "claude", "active"), ("m", "codex", "codex", "active")] {
+            app.fleet.agents.insert((machine.into(), id.into()), crate::fleet::agent_from(machine, &json!({"id":id,"sessionId":"s","engine":engine,"status":status}), None));
+        }
+        assert_eq!(conversation_agent(&app, &x), None);
+        for (id, status) in [("archived", "stopped"), ("desktop", "active")] {
+            app.fleet.agents.insert(("m".into(), id.into()), crate::fleet::agent_from("m", &json!({"id":id,"sessionId":"s","engine":"claude","status":status}), None));
+            assert_eq!(conversation_agent(&app, &x).as_deref(), Some(id));
+        }
+        app.shell_context.catalog.push(crate::app::Said { machine: "m".into(), session_id: "s".into(), agent_id: "".into(),
+            snippet: "".into(), turn: -1, at: 1, external: Some(x) });
+        assert!(modal::external_rows(&app).is_empty());
+        assert!(catalog_conversation(&app, "external:m:s").is_some(), "selection survives history-to-live deduplication");
+        assert!(catalog_conversation(&app, "external:other:s").is_none());
+    }
+
+    #[test]
+    fn only_authoritative_same_request_refusals_can_resolve_a_create_race() {
+        assert!(already_in_harness("attempt", &Err(crate::daemon::RpcError::new("SESSION_IN_HARNESS", "Already managed"))));
+        assert!(already_in_harness("attempt", &Ok(json!({"creationId":"attempt","state":"failed","failure":{"code":"SESSION_IN_HARNESS"}}))));
+        for value in [json!({"creationId":"other","state":"failed","failure":{"code":"SESSION_IN_HARNESS"}}),
+            json!({"creationId":"attempt","state":"pending"}),
+            json!({"creationId":"attempt","state":"failed","failure":{"code":"SESSION_OPEN_ELSEWHERE"}})] {
+            assert!(!already_in_harness("attempt", &Ok(value)));
+        }
+    }
+
+    #[test]
+    fn reported_cmd_p_reaches_only_an_integrated_shell_as_ctrl_p() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19789, sink, (100, 30));
+        app.panes.insert(1, crate::pane::Pane::new(1, "local", "shell", 100, 28));
+        let cmd = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::SUPER);
+        assert_eq!(for_pane(&app, 1, cmd), cmd);
+        let mut context = crate::shell_context::Context::default();
+        context.hosts.insert("local".into(), "shell".into());
+        app.shell_context.contexts.insert("test".into(), context);
+        let forwarded = for_pane(&app, 1, cmd);
+        assert_eq!(encode_key(&forwarded, alacritty_terminal::term::TermMode::empty()), Some(vec![0x10]));
+        for key in [KeyEvent::new(KeyCode::Char('p'), KeyModifiers::SUPER | KeyModifiers::SHIFT),
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::SUPER),
+            KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)] {
+            assert_eq!(for_pane(&app, 1, key), key);
+        }
+        assert_eq!(for_pane(&app, 2, cmd), cmd);
+    }
+
+    #[tokio::test]
+    async fn clicking_a_menu_over_welcome_uses_that_row_without_prior_motion() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19789, sink, (100, 30));
+        app.mouse = true;
+        app.tab_mut().home = true;
+        crate::workspace_menu::open(&mut app, "Choose", vec![
+            crate::workspace_menu::note("Choose an action"),
+            crate::workspace_menu::item("First", "a", "set -g @clicked first"),
+            crate::workspace_menu::item("Second", "b", "set -g @clicked second"),
+        ], Some((3, 2)), Some(1));
+        handle(&mut app, CEvent::Mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: 5, row: 5, modifiers: KeyModifiers::NONE }));
+        assert_eq!(app.options.get("@clicked", "", None).as_deref(), Some("second"));
+        assert!(app.modal.is_none());
+    }
+
+    #[tokio::test]
+    async fn menu_mouse_release_and_disabled_rows_do_not_run_an_action() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19789, sink, (100, 30));
+        app.mouse = true;
+        crate::workspace_menu::open(&mut app, "Choose", vec![
+            crate::workspace_menu::note("Information"),
+            crate::workspace_menu::item("Run", "r", "set -g @clicked yes"),
+        ], Some((3, 2)), Some(1));
+        let mut mouse = MouseEvent { kind: MouseEventKind::Up(MouseButton::Left), column: 5, row: 4, modifiers: KeyModifiers::NONE };
+        handle(&mut app, CEvent::Mouse(mouse));
+        assert!(app.options.get("@clicked", "", None).is_none());
+        assert!(matches!(app.modal, Some(Modal::Menu(_))));
+        mouse.kind = MouseEventKind::Down(MouseButton::Left);
+        mouse.row = 3;
+        handle(&mut app, CEvent::Mouse(mouse));
+        assert!(app.options.get("@clicked", "", None).is_none());
+        assert!(matches!(app.modal, Some(Modal::Menu(_))));
+        mouse.row = 4;
+        handle(&mut app, CEvent::Mouse(mouse));
+        assert_eq!(app.options.get("@clicked", "", None).as_deref(), Some("yes"));
+    }
+
+    #[tokio::test]
+    async fn a_click_on_a_confirmation_button_runs_it_and_between_buttons_nothing() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19789, sink, (100, 30));
+        app.mouse = true;
+        let button = |label: &str, key| crate::buttons::Button { label: label.into(), key };
+        let row = crate::buttons::Row { buttons: vec![button("Cancel", None), button("Stop", Some('s'))], chosen: 0, hint: String::new() };
+        let ask = |app: &mut App| {
+            let row = row.clone();
+            assert!(crate::workspace_menu::open_buttons(app, "Close Tab", vec![crate::workspace_menu::note("Stop?")], row,
+                vec!["set -g @clicked cancel".into(), "set -g @clicked stop".into()]));
+        };
+        ask(&mut app);
+        let Some(Modal::Menu(m)) = &app.modal else { panic!("closed") };
+        let y = m.y + 1 + m.items.len() as u16 + 1;
+        let cells = m.buttons.as_ref().unwrap().row.areas(ratatui::layout::Rect::new(m.x + 2, y, m.width, 1));
+        let press = |x, y| MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE };
+        let gap = cells[0].right();
+        handle(&mut app, CEvent::Mouse(press(gap, y)));
+        assert!(matches!(app.modal, Some(Modal::Menu(_))), "the gap between the buttons keeps the dialog");
+        assert!(app.options.get("@clicked", "", None).is_none());
+        handle(&mut app, CEvent::Mouse(press(cells[1].x + 2, y - 1)));
+        assert!(matches!(app.modal, Some(Modal::Menu(_))), "the blank row above the buttons does nothing");
+        handle(&mut app, CEvent::Mouse(press(cells[1].x + 2, y)));
+        assert!(app.modal.is_none());
+        assert_eq!(app.options.get("@clicked", "", None).as_deref(), Some("stop"));
+
+        // A press outside the box cancels: the question never just vanishes.
+        let mut app = App::new(19789, tokio::sync::mpsc::unbounded_channel().0, (100, 30));
+        app.mouse = true;
+        ask(&mut app);
+        handle(&mut app, CEvent::Mouse(press(0, 0)));
+        assert!(app.modal.is_none());
+        assert_eq!(app.options.get("@clicked", "", None).as_deref(), Some("cancel"));
+    }
 
     #[test]
     fn os_actions_are_unavailable_in_ordinary_hn_and_install_is_live_only() {
@@ -3432,7 +4199,7 @@ mod tests {
         let (sink, _) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(19789, sink, (80, 24));
         app.fleet.local_id = "local".into();
-        app.fleet.machines.push(crate::fleet::Machine {
+        app.fleet.machines.push(crate::fleet::Machine { shared: false,
             id: "local".into(), name: "studio".into(), local: true, status: "online".into(), reach: crate::fleet::Reach::Ready,
         });
         app.homes.insert("local".into(), "/home/dev".into());
@@ -3468,7 +4235,7 @@ mod tests {
         let (sink, _) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(19789, sink, (80, 24));
         app.fleet.local_id = "local".into();
-        app.fleet.machines.push(crate::fleet::Machine {
+        app.fleet.machines.push(crate::fleet::Machine { shared: false,
             id: "local".into(), name: "studio".into(), local: true, status: "online".into(), reach: crate::fleet::Reach::Ready,
         });
         app.homes.insert("local".into(), "/home/dev".into());
@@ -3486,5 +4253,18 @@ mod tests {
         assert_eq!(picker.theme_in.as_deref(), Some("theme"), "Enter opened the section");
         assert!(picker.rows.iter().all(|r| r.id.starts_with("theme:")), "the section's options show");
         assert!(picker.rows.iter().any(|r| r.lead.iter().any(|s| s.content.as_ref() == "✓ ")), "the current option is marked");
+    }
+
+    /// Focus-in and a resize each ask the main loop for a full repaint: `redraw_all`, one flag the
+    /// loop takes once per pass, so requests in one pass are one repaint.
+    #[test]
+    fn focus_in_and_a_resize_ask_for_a_repaint() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19789, sink, (100, 30));
+        for event in [CEvent::FocusGained, CEvent::Resize(100, 30)] {
+            app.redraw_all = false;
+            handle(&mut app, event.clone());
+            assert!(app.redraw_all, "{event:?}");
+        }
     }
 }

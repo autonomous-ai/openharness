@@ -1,17 +1,21 @@
-import { spawn, spawnSync } from 'child_process'
+import { execFileSync, spawn, spawnSync } from 'child_process'
 import { createServer, type Server } from 'http'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'fs'
+import { createReadStream, createWriteStream, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'fs'
 import { hostname, tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useBundledCli } from './__fixtures__/bundledCli.js'
+import { FAKE_COMPUTER_NAME } from './__fixtures__/computerNameFake.js'
 import { b64d, b64e, fingerprint, newIdentity } from './lib/e2ee/core.js'
 import { listenLocalSocket, localSocketPath } from './lib/localSocket.js'
 
 const CLI_ROOT = fileURLToPath(new URL('..', import.meta.url))
-const cli = useBundledCli()
+// The computer's name is macOS's to give, which a test cannot set: the bundle names it with a fake.
+const cli = useBundledCli({ stubs: { 'lib/computerName.ts': fileURLToPath(new URL('./__fixtures__/computerNameFake.ts', import.meta.url)) } })
 const FP = /^[0-9A-F]{4}(·[0-9A-F]{4}){3}$/
+/** Another program's words: long, with markup and a stack line. None of it may reach a person (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 const dirs: string[] = []
 const servers: Server[] = []
 
@@ -31,7 +35,7 @@ function tempRoot(): string {
   return root
 }
 
-function seedSession(root: string, opts: { expiresInMs?: number } = {}): void {
+function seedSession(root: string, opts: { expiresInMs?: number; overrides?: Record<string, unknown> } = {}): void {
   const authDir = join(root, 'auth')
   mkdirSync(authDir, { recursive: true })
   writeFileSync(join(authDir, 'session.json'), JSON.stringify({
@@ -43,7 +47,15 @@ function seedSession(root: string, opts: { expiresInMs?: number } = {}): void {
     computerId: 'a'.repeat(32),
     machineId: 'm_seeded',
     updatedAt: Date.now(),
+    ...opts.overrides,
   }))
+}
+
+/** A session.json that is not valid JSON (a write cut off by a crash): a sign-in or a sign-out by hand sets it aside. */
+const TORN_SESSION = '{"version":1,"accessTok'
+function seedTornSession(root: string): void {
+  mkdirSync(join(root, 'auth'), { recursive: true })
+  writeFileSync(join(root, 'auth', 'session.json'), TORN_SESSION)
 }
 
 function envFor(root: string, backendUrl?: string): NodeJS.ProcessEnv {
@@ -97,6 +109,9 @@ function runAsync(root: string, args: string[], backendUrl?: string): Promise<{ 
  *  `auth status` make — real network shape, canned answers, so the CLI's own code runs unmodified.
  *  `routes` stubs any other path (the QR sign-in's `/api/auth/qr/*`). A handler may answer with a
  *  promise, so a test can hold a step open. `calls` records every request in arrival order. */
+/** A route's refusal, answered as the backend's own error envelope with [status]. */
+class Refusal { constructor(readonly status: number, readonly code: string, readonly message: string) {} }
+
 function fakeBackend(handlers: {
   authorizeNative?: (body: any) => any
   exchange?: (body: any) => any
@@ -112,6 +127,11 @@ function fakeBackend(handlers: {
         const body = raw ? JSON.parse(raw) : {}
         calls.push({ url: req.url ?? '', body })
         const send = (data: unknown): void => {
+          if (data instanceof Refusal) {
+            res.writeHead(data.status, { 'content-type': 'application/json' })
+            res.end(JSON.stringify({ success: false, error: { code: data.code, message: data.message } }))
+            return
+          }
           res.writeHead(200, { 'content-type': 'application/json' })
           res.end(JSON.stringify({ success: true, data }))
         }
@@ -213,6 +233,65 @@ describe.skipIf(process.platform === 'win32')('harness status connection setting
   })
 })
 
+// 10-27: a desktop test ran the real `harness logout` with no person anywhere near it, and signed the whole Mac
+// out, every agent on it with it. The sign-in goes only when a person asks: at a terminal, or through the
+// desktop app's sign-out button, which says so with a flag. Every removal is logged with who asked.
+describe('signing out takes a person', () => {
+  const sessionFile = (root: string): string => join(root, 'auth', 'session.json')
+  const logFile = (root: string): string => join(root, 'data', 'harness.log')
+
+  it.each([['logout'], ['reset']])('%s with no terminal and no flag refuses, and keeps the sign-in', (command) => {
+    const root = tempRoot()
+    seedSession(root)
+
+    const result = runSync(root, [command])
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('--from-sign-out-button')
+    expect(existsSync(sessionFile(root))).toBe(true)
+  })
+
+  it('reset logs its removal though it empties the data folder that holds harness.log', () => {
+    const root = tempRoot()
+    seedSession(root)
+
+    const result = runSync(root, ['reset', '--from-sign-out-button'])
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(existsSync(sessionFile(root))).toBe(false)
+    expect(readFileSync(logFile(root), 'utf8')).toMatch(/\[auth\] sign-in removed · reason=reset · asked=sign-out button/)
+  })
+
+  it('logout from the sign-out button signs out, and harness.log names what asked and its parent', () => {
+    const root = tempRoot()
+    seedSession(root)
+
+    const result = runSync(root, ['logout', '--from-sign-out-button'])
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(existsSync(sessionFile(root))).toBe(false)
+    const line = readFileSync(logFile(root), 'utf8').split('\n').find((l) => l.includes('[auth]'))
+    expect(line).toContain('sign-in removed')
+    expect(line).toContain('reason=logout')
+    expect(line).toContain('asked=sign-out button')
+    expect(line).toContain(`parent=${process.pid}`)
+    // The parent's program: here, the node running this suite.
+    expect(line).toContain(process.execPath.split('/').pop()!)
+  })
+
+  // Kept aside, a session nobody can read would keep its refresh token past the sign-out.
+  it('logout over a session that cannot be read deletes it', () => {
+    const root = tempRoot()
+    seedTornSession(root)
+
+    const result = runSync(root, ['logout', '--from-sign-out-button'])
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(existsSync(sessionFile(root))).toBe(false)
+    expect(existsSync(`${sessionFile(root)}.unreadable`)).toBe(false)
+  })
+})
+
 describe('harness auth status --json', () => {
   it('reports loggedIn:false with no saved session, and never touches the network', () => {
     const root = tempRoot()
@@ -230,6 +309,19 @@ describe('harness auth status --json', () => {
     const result = runSync(root, ['auth', 'status'])
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('Not signed in')
+  })
+
+  it('tells a computer signed in by QR that billing still needs a Google or Apple sign-in, and grid does not', () => {
+    // A Harness-issued sign-in now goes to grid like any other (autonomous-grid ADR 0046), so naming
+    // grid here would send the person to sign in again for nothing. Billing's Autonomous service
+    // still cannot take one.
+    const root = tempRoot()
+    seedSession(root, { overrides: { accessToken: `hna_${'Q'.repeat(43)}`, method: 'qr' } })
+    const result = runSync(root, ['auth', 'status'], 'http://127.0.0.1:1')
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('by your phone')
+    expect(result.stdout).toContain('Billing needs a Google or Apple sign-in: harness login --force')
+    expect(result.stdout).not.toMatch(/grid/i)
   })
 
   it('reports loggedIn:true from a saved, non-expiring session without a network round trip', () => {
@@ -256,6 +348,41 @@ describe('harness auth status --json', () => {
     const result = runSync(root, ['auth', 'status', '--json'], 'http://127.0.0.1:1')
     expect(result.status).toBe(0)
     expect(JSON.parse(result.stdout.trim())).toMatchObject({ loggedIn: true, offline: true, machineId: 'm_seeded' })
+  })
+
+  // 10-27: nothing automatic deletes the sign-in any more; it is kept, marked signed out (lib/authSession.ts
+  // `markSignedOut`), and the app is told which kind so it can say what happens next.
+  it('a sign-in whose refresh was refused reports signed out, waiting for a refresh, and keeps it', async () => {
+    const root = tempRoot()
+    seedSession(root, { overrides: { signedOut: { at: 1, reason: 'refresh-refused' } } })
+    const backend = await fakeBackend({ routes: { '/api/auth/refresh': () => new Refusal(401, 'REFRESH_TOKEN_INVALID', 'expired') } })
+
+    const result = await runAsync(root, ['auth', 'status', '--json'], backend.base)
+
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toMatchObject({ loggedIn: false, signedOut: 'pending-refresh' })
+    expect(backend.calls.map((c) => c.url)).toEqual(['/api/auth/refresh'])
+    expect(existsSync(join(root, 'auth', 'session.json'))).toBe(true)
+  })
+
+  it('a refused refresh the service now renews signs the computer back in', async () => {
+    const root = tempRoot()
+    seedSession(root, { overrides: { signedOut: { at: 1, reason: 'refresh-refused' } } })
+    const backend = await fakeBackend({ routes: { '/api/auth/refresh': () => ({ token: 'tok_renewed', refreshToken: 'refresh_2', expiresIn: 3600 }) } })
+
+    const result = await runAsync(root, ['auth', 'status', '--json'], backend.base)
+
+    expect(JSON.parse(result.stdout.trim())).toMatchObject({ loggedIn: true, machineId: 'm_seeded' })
+    expect(JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8'))).not.toHaveProperty('signedOut')
+  })
+
+  it('a revoked sign-in reports signed out, waiting for a sign-in, and asks the network nothing', () => {
+    const root = tempRoot()
+    seedSession(root, { overrides: { signedOut: { at: 1, reason: 'revoked' } } })
+
+    const result = runSync(root, ['auth', 'status', '--json'], 'http://127.0.0.1:1')
+
+    expect(JSON.parse(result.stdout.trim())).toMatchObject({ loggedIn: false, signedOut: 'waiting-for-sign-in' })
   })
 
   it('carries this machine\'s fingerprint when its key is on disk', () => {
@@ -296,6 +423,9 @@ describe('harness status — device row', () => {
     const result = runSync(root, ['status'])
     expect(result.status).toBe(0)
     expect(result.stdout).toContain('○ stopped')
+    // A stopped daemon's block says how to start it, never that it runs in the background (infoBlockFooter.ts).
+    expect(result.stdout).toContain('  start with: harness start')
+    expect(result.stdout).not.toContain('running in background')
     expect(deviceLine(result.stdout)).toBe(`   device     ${fp}  (in your account)`)
     // After `machine` (when named) and before `version`.
     const lines = result.stdout.split('\n')
@@ -434,6 +564,16 @@ describe('harness login --json', () => {
     expect(calls).toContainEqual({ url: '/api/auth/qr/cancel', body: { pollToken: 'hnp_poll' } })
   }, 30_000)
 
+  it('a QR sign-in names the computer as its person named it', async () => {
+    const root = tempRoot()
+    const { base, calls } = await fakeBackend({ routes: pendingQr() })
+    const login = jsonChild(root, base, ['login', '--force', '--qr', '--json'])
+    expect(await login.next()).toMatchObject({ type: 'qr' })
+    login.child.kill('SIGTERM')
+    await login.exit
+    expect(calls.find((c) => c.url === '/api/auth/qr/start')?.body).toMatchObject({ label: FAKE_COMPUTER_NAME })
+  }, 30_000)
+
   it('a QR sign-in stopped by SIGTERM while it waits on the phone takes its code back', async () => {
     // The app's Cancel and its quit both send SIGTERM; the code must not outlive either.
     const root = tempRoot()
@@ -445,6 +585,27 @@ describe('harness login --json', () => {
     expect(calls).toContainEqual({ url: '/api/auth/qr/cancel', body: { pollToken: 'hnp_poll' } })
   }, 30_000)
 
+  it.each([['removed', false], ['on the list', true]])('a new sign-in with a key %s already shows no code: another may take its place', async (_name, active) => {
+    const root = tempRoot()
+    const { pub } = seedIdentity(root)
+    seedDevLog(root, active ? [pub] : [], active ? [] : [pub])
+    const { base } = await fakeBackend({
+      routes: {
+        '/api/auth/qr/start': () => ({ code: 'hnq_x', pollToken: 'hnp_poll', expiresIn: 120 }),
+        '/api/auth/qr/poll': () => ({ status: 'approved', email: 'dee@example.com' }),
+        '/api/auth/qr/claim': () => ({ token: 'tok_qr', refreshToken: 'r', expiresIn: 3600, email: 'dee@example.com' }),
+        '/api/auth/me': () => ({ user: { id: 'acct_qr' } }),
+      },
+      resolveComputer: () => ({ machine: { machineId: 'm_qr' } }),
+    })
+    const login = jsonChild(root, base, ['login', '--force', '--qr', '--json'])
+    expect(await login.next()).toMatchObject({ type: 'qr' })
+    expect(await login.next()).toMatchObject({ type: 'confirm' })
+    login.child.stdin.write('yes\n')
+    expect(await login.next()).toEqual({ type: 'result', status: 'success', email: 'dee@example.com' })
+    expect(await login.exit).toBe(0)
+  })
+
   it('a QR sign-in the person said yes to finishes though its app goes away right after', async () => {
     // Once the person has said yes the sign-in is theirs: the session write is quick, and taking the
     // code back then would race its claim and leave them signed out for no reason.
@@ -455,6 +616,7 @@ describe('harness login --json', () => {
         '/api/auth/qr/poll': () => ({ status: 'approved', email: 'dee@example.com' }),
         '/api/auth/qr/claim': () => ({ token: 'tok_qr', refreshToken: 'r', expiresIn: 3600, email: 'dee@example.com' }),
         '/api/auth/qr/cancel': () => ({ cancelled: true }),
+        '/api/auth/me': () => ({ user: { id: 'acct_qr' } }),
       },
       // Held open so the app's pipe has closed well before the sign-in is done.
       resolveComputer: () => later(500, { machine: { machineId: 'm_qr' } }),
@@ -467,8 +629,28 @@ describe('harness login --json', () => {
     expect(await login.exit).toBe(0)
     const session = JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8')) as Record<string, unknown>
     // A sign-in by hand: a sign-in epoch of its own, which the device key log keeps its marks by.
-    expect(session).toMatchObject({ accessToken: 'tok_qr', method: 'qr', signInEpoch: expect.stringMatching(/^[0-9a-f]{32}@\d+$/) })
+    // And the account it was made to, which lets the device key log start over for it at any time.
+    expect(session).toMatchObject({ accessToken: 'tok_qr', method: 'qr', signInEpoch: expect.stringMatching(/^[0-9a-f]{32}@\d+$/), signInAcct: 'acct_qr' })
     expect(calls.map((c) => c.url)).not.toContain('/api/auth/qr/cancel')
+  }, 30_000)
+
+  it('reports an expired spoken-code claim as EXPIRED after the person says yes', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({
+      routes: {
+        '/api/auth/qr/start': () => ({ code: 'hnq_x', pollToken: 'hnp_poll', expiresIn: 120, spokenCode: '12345678' }),
+        '/api/auth/qr/poll': () => ({ status: 'approved', email: 'dee@example.com' }),
+        '/api/auth/qr/claim': () => new Refusal(401, 'QR_INVALID', 'Nothing to claim: scan again.'),
+        '/api/auth/qr/cancel': () => ({ cancelled: true }),
+      },
+    })
+    const login = jsonChild(root, base, ['login', '--force', '--code', '--json'])
+    expect(await login.next()).toEqual({ type: 'code', code: '12345678', expiresIn: 120 })
+    expect(await login.next()).toEqual({ type: 'confirm', email: 'dee@example.com' })
+    login.child.stdin.end('yes\n')
+    expect(await login.next()).toMatchObject({ type: 'result', status: 'error', code: 'EXPIRED' })
+    expect(await login.exit).toBe(1)
+    expect(existsSync(join(root, 'auth', 'session.json'))).toBe(false)
   }, 30_000)
 
   it('already signed in, an app that closes its pipe at once still gets the one success line', async () => {
@@ -490,11 +672,15 @@ describe('harness login --json', () => {
     const root = tempRoot()
     seedSession(root)
     const gridCalls = recordingGrid(root)
-    const { base } = await fakeBackend({
+    const { base, calls } = await fakeBackend({
       resolveComputer: () => ({ machine: { machineId: 'm_seeded' } }),
+      routes: { '/api/auth/me': () => ({ user: { id: 'acct_other' } }) },
     })
     const result = await runAsync(root, ['login', '--json'], base)
     expect(result.status).toBe(0)
+    // Not a sign-in by hand: the account it was made to is not asked again, nor written.
+    expect(calls.map((c) => c.url)).not.toContain('/api/auth/me')
+    expect(JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8'))).not.toHaveProperty('signInAcct')
     const lines = result.stdout.trim().split('\n').map((l) => JSON.parse(l))
     // Harness only: grid is an add-on, signed in the first time a grid feature is used — so the line
     // says nothing about grid, and not one `grid` command ran, though a `grid` was right there.
@@ -507,8 +693,48 @@ describe('harness login --json', () => {
     const result = await runAsync(root, ['login', '--json'], 'http://127.0.0.1:1')
     expect(result.status).toBe(1)
     const lines = result.stdout.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
-    expect(lines).toEqual([{ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: expect.any(String) }])
+    expect(lines).toEqual([{ type: 'result', status: 'error', code: 'BACKEND_ERROR', message: 'Could not reach Harness. Check the connection and try again.' }])
   })
+
+  it('every refusal under --json is a fixed line, never the backend\'s or SSO\'s words (#5366)', async () => {
+    const signedIn = { token: 'tok_new', refreshToken: 'refresh_new', expiresIn: 3600, autonomousEnv: 'prod' }
+    const rows: Array<{ where: string; seeded?: boolean; fake: Parameters<typeof fakeBackend>[0]; landing?: string; result: Record<string, unknown> }> = [
+      { where: 'already signed in', seeded: true, fake: { resolveComputer: () => new Refusal(503, 'UNAVAILABLE', OUTSIDE) },
+        result: { code: 'BACKEND_ERROR', message: 'Harness answered 503. Try again shortly.' } },
+      { where: 'authorize', fake: { authorizeNative: () => new Refusal(502, 'SSO_FAILED', OUTSIDE) },
+        result: { code: 'BACKEND_ERROR', message: 'Harness answered 502. Try again shortly.' } },
+      { where: 'callback', fake: {}, landing: `?error=${encodeURIComponent(OUTSIDE)}`,
+        result: { code: 'CALLBACK_ERROR', message: 'Sign-in failed in the browser. Try again.' } },
+      { where: 'exchange', fake: { exchange: () => new Refusal(502, 'SSO_FAILED', OUTSIDE) }, landing: '?code=code_123&state=state_456',
+        result: { code: 'EXCHANGE_FAILED', message: 'Harness answered 502. Try again shortly.' } },
+      { where: 'machine', fake: { exchange: () => signedIn, resolveComputer: () => new Refusal(503, 'UNAVAILABLE', OUTSIDE) }, landing: '?code=code_123&state=state_456',
+        result: { code: 'BACKEND_ERROR', message: 'Harness answered 503. Try again shortly.' } },
+    ]
+    for (const row of rows) {
+      const root = tempRoot()
+      if (row.seeded) seedSession(root)
+      let redirectUri = ''
+      const { base } = await fakeBackend({
+        authorizeNative: (body) => { redirectUri = body.redirectUri; return { authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' } },
+        ...row.fake,
+      })
+      const login = jsonChild(root, base, ['login', '--json'])
+      let stderr = ''
+      login.child.stderr.on('data', (c: Buffer) => { stderr += c.toString() })
+      const lines: Record<string, unknown>[] = []
+      if (row.landing) {
+        lines.push(await login.next())
+        expect(lines[0], row.where).toMatchObject({ type: 'authorize_url' })
+        await fetch(`${redirectUri}${row.landing}`)
+      }
+      const result = await login.next()
+      expect(result, row.where).toEqual({ type: 'result', status: 'error', ...row.result })
+      expect(await login.exit, row.where).toBe(1)
+      lines.push(result, ...await login.rest())
+      expect(JSON.stringify(lines), row.where).not.toContain('OUTSIDE-WORDS-5366')
+      expect(stderr, row.where).not.toContain('OUTSIDE-WORDS-5366')
+    }
+  }, 60_000)
 
   it('names the account the person chose and the surface that asked, and nothing it was not told', async () => {
     // `--google` / `--apple` are what the app's two buttons and the terminal picker send; a client
@@ -554,6 +780,8 @@ describe('harness login --json', () => {
       await login.exit
       const session = JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8')) as Record<string, unknown>
       expect(session.clientId).toBe(kept)
+      // `/api/auth/me` is not answered here: the sign-in goes on, with no account recorded.
+      expect(session).not.toHaveProperty('signInAcct')
     }
   }, 45_000)
 
@@ -564,6 +792,7 @@ describe('harness login --json', () => {
       authorizeNative: (body) => { capturedRedirectUri = body.redirectUri; return { authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' } },
       exchange: () => ({ token: 'tok_new', refreshToken: 'refresh_new', expiresIn: 3600, autonomousEnv: 'prod' }),
       resolveComputer: () => ({ machine: { machineId: 'm_new' } }),
+      routes: { '/api/auth/me': () => ({ user: { id: 'acct_new' } }) },
     })
 
     const gridCalls = recordingGrid(root)
@@ -600,7 +829,28 @@ describe('harness login --json', () => {
     expect(lines[1]).toEqual({ type: 'result', status: 'success', fingerprint: expect.stringMatching(FP) })
     expect(lines[1].fingerprint).toBe(fingerprintOnDisk(root))
     expect(existsSync(gridCalls)).toBe(false)
+    expect(JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8'))).toMatchObject({ machineId: 'm_new', signInAcct: 'acct_new' })
   }, 15_000)
+
+  it('a login over a session that cannot be read signs in', async () => {
+    const root = tempRoot()
+    seedTornSession(root)
+    let redirectUri = ''
+    const { base } = await fakeBackend({
+      authorizeNative: (body) => { redirectUri = body.redirectUri; return { authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' } },
+      exchange: () => ({ token: 'tok_new', refreshToken: 'refresh_new', expiresIn: 3600, autonomousEnv: 'prod' }),
+      resolveComputer: () => ({ machine: { machineId: 'm_new' } }),
+    })
+
+    const login = jsonChild(root, base, ['login', '--google', '--json'])
+    expect(await login.next()).toMatchObject({ type: 'authorize_url' })
+    await fetch(`${redirectUri}?code=code_123&state=state_456`)
+    expect(await login.next()).toMatchObject({ type: 'result', status: 'success' })
+    expect(await login.exit).toBe(0)
+
+    expect(JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8'))).toMatchObject({ accessToken: 'tok_new', machineId: 'm_new' })
+    expect(existsSync(join(root, 'auth', 'session.json.unreadable'))).toBe(false)
+  }, 30_000)
 
   it('already signed in with no key yet: makes the key and reports its fingerprint', async () => {
     const root = tempRoot()
@@ -625,7 +875,65 @@ describe('harness login --json', () => {
   })
 })
 
+const quote = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`
+/** `script(1)` gives the CLI a terminal without node-pty (as devicesCommand.spec.ts does); anything else skips. */
+const HAS_SCRIPT = (process.platform === 'darwin' || process.platform === 'linux') && spawnSync('sh', ['-c', 'command -v script && command -v mkfifo'], { stdio: 'ignore' }).status === 0
+
+/**
+ * `harness login [args]` with stdin a terminal, as over SSH, and its stdout and stderr each a pipe of their own, so
+ * what the CLI writes is read apart from the terminal's echo of what is typed. [paste] is typed at once, as a paste the
+ * terminal holds until the CLI reads it. `open` and `xdg-open` are no-ops: no browser opens on the computer running
+ * the test.
+ */
+function loginAtTerminal(root: string, backendUrl: string, args: string[], paste: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const dir = mkdtempSync(join(tmpdir(), 'harness-cli-tty-'))
+  dirs.push(dir)
+  const [keyboard, out, err] = ['keyboard', 'out', 'err'].map((name) => join(dir, name))
+  for (const fifo of [keyboard, out, err]) execFileSync('mkfifo', [fifo])
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  for (const opener of ['open', 'xdg-open']) writeFileSync(join(bin, opener), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const cmd = `${[process.execPath, cli(), 'login', ...args].map(quote).join(' ')} >${quote(out)} 2>${quote(err)}`
+  const script = process.platform === 'darwin' ? `script -q /dev/null sh -c ${quote(cmd)}` : `script -qec ${quote(cmd)} /dev/null`
+  const env = { ...envFor(root, backendUrl), PATH: `${bin}:${process.env.PATH ?? ''}` }
+  return new Promise((resolve) => {
+    // The keyboard is a FIFO piped in by cat: BSD script refuses a socket or a FIFO as stdin, not a pipe.
+    const child = spawn('sh', ['-c', `cat ${quote(keyboard)} | ${script}`], { cwd: CLI_ROOT, env, stdio: ['ignore', 'ignore', 'ignore'] })
+    const keys = createWriteStream(keyboard)
+    keys.on('error', () => {})
+    keys.write(`${paste}\n`)
+    let stdout = ''
+    let stderr = ''
+    // Apple's script writes ^D at once on end-of-input, ahead of a line it still queues, so the keyboard closes only
+    // once the CLI is done (#5857).
+    createReadStream(out).on('data', (c) => { stdout += c.toString() }).on('end', () => keys.end())
+    createReadStream(err).on('data', (c) => { stderr += c.toString() })
+    child.once('close', (status) => { keys.destroy(); resolve({ status, stdout, stderr }) })
+  })
+}
+
 describe('harness login (human)', () => {
+  // A pasted URL's `?error=` is anyone's words: it only picks a fixed line (#5366). A terminal takes a line of at
+  // most 1024 bytes, so the pasted marker is the outside text's first 300 characters, encoded.
+  it.skipIf(!HAS_SCRIPT)('a pasted URL whose ?error= holds outside words says a fixed line, never those words (#5366)', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({ authorizeNative: () => ({ authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' }) })
+    const result = await loginAtTerminal(root, base, ['--google'], `http://127.0.0.1:1/callback?error=${encodeURIComponent(OUTSIDE.slice(0, 300))}`)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('✗ Sign-in failed in the browser. Try again.')
+    expect(result.stdout + result.stderr).not.toContain('OUTSIDE-WORDS-5366')
+  }, 30_000)
+
+  it('without --json, a refusal is one line on stderr, never the backend\'s words (#5366)', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({ authorizeNative: () => new Refusal(502, 'SSO_FAILED', OUTSIDE) })
+    const result = await runAsync(root, ['login'], base)
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('✗ Harness answered 502. Try again shortly.')
+    expect(result.stderr).not.toContain('Failed to start adapter')
+    expect(result.stdout + result.stderr).not.toContain('OUTSIDE-WORDS-5366')
+  })
+
   it('already signed in: names this machine and its key code, then the start hint', async () => {
     const root = tempRoot()
     seedSession(root)
@@ -634,5 +942,297 @@ describe('harness login (human)', () => {
     const result = await runAsync(root, ['login'], base)
     expect(result.status).toBe(0)
     expect(result.stdout).toContain(`  ✓ Already signed in — this machine is "${hostname().slice(0, 60)}" · ${fp}\n    Run \`harness start\` to connect this computer.`)
+  })
+})
+
+describe('harness login --ticket', () => {
+  const claimed = () => ({ token: 'tok_box', refreshToken: 'r', expiresIn: 3600, email: 'dee@example.com' })
+
+  it('spends the ticket and signs the box in, with nothing to scan or confirm', async () => {
+    const root = tempRoot()
+    const { base, calls } = await fakeBackend({
+      routes: { '/api/auth/qr/claim': claimed, '/api/auth/me': () => ({ user: { id: 'acct_box' } }) },
+      resolveComputer: () => ({ machine: { machineId: 'm_box' } }),
+    })
+    const result = await runAsync(root, ['login', '--ticket=hnp_ticket', '--json'], base)
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toEqual({ type: 'result', status: 'success', email: 'dee@example.com', fingerprint: expect.stringMatching(FP) })
+    expect(calls).toContainEqual({ url: '/api/auth/qr/claim', body: { pollToken: 'hnp_ticket' } })
+    expect(calls.map((c) => c.url)).not.toContain('/api/auth/qr/start')
+    expect(JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8'))).toMatchObject({ accessToken: 'tok_box', method: 'qr', machineId: 'm_box', signInAcct: 'acct_box' })
+  }, 30_000)
+
+  it('resolving the machine names the computer as its person named it', async () => {
+    const root = tempRoot()
+    const { base, calls } = await fakeBackend({
+      routes: { '/api/auth/qr/claim': claimed, '/api/auth/me': () => ({ user: { id: 'acct_box' } }) },
+      resolveComputer: () => ({ machine: { machineId: 'm_box' } }),
+    })
+    const result = await runAsync(root, ['login', '--ticket=hnp_ticket', '--json'], base)
+    expect(result.status, result.stderr).toBe(0)
+    expect(calls.find((c) => c.url === '/api/machines/resolve-computer')?.body).toMatchObject({ label: FAKE_COMPUTER_NAME })
+  }, 30_000)
+
+  it('refuses on a computer that is already signed in, even with --force, and leaves the ticket unspent', async () => {
+    const root = tempRoot()
+    seedSession(root)
+    const { base, calls } = await fakeBackend({ routes: { '/api/auth/qr/claim': claimed } })
+    const result = await runAsync(root, ['login', '--force', '--ticket=hnp_ticket', '--json'], base)
+    expect(result.status).toBe(1)
+    expect(JSON.parse(result.stdout.trim())).toMatchObject({ type: 'result', status: 'error', code: 'ALREADY_SIGNED_IN' })
+    expect(calls).toEqual([])
+  }, 30_000)
+
+  it('a spent ticket stays a sign-in when the machine lookup fails, so the daemon still moves onto the account', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({
+      routes: { '/api/auth/qr/claim': claimed },
+      resolveComputer: () => new Refusal(503, 'UNAVAILABLE', 'try later'),
+    })
+    const result = await runAsync(root, ['login', '--ticket=hnp_ticket', '--json'], base)
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toMatchObject({ type: 'result', status: 'success', email: 'dee@example.com' })
+    // The backend's words are not shown: the machine lookup's refusal is a fixed line (#5366).
+    expect(result.stdout + result.stderr).not.toContain('try later')
+    const saved = JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8')) as Record<string, unknown>
+    expect(saved).toMatchObject({ accessToken: 'tok_box', method: 'qr' })
+    expect(saved).not.toHaveProperty('machineId')
+  }, 30_000)
+
+  it('a machine lookup refused after the ticket is spent says a fixed line, never the backend\'s words (#5366)', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({
+      routes: { '/api/auth/qr/claim': claimed },
+      resolveComputer: () => new Refusal(503, 'UNAVAILABLE', OUTSIDE),
+    })
+    const result = await runAsync(root, ['login', '--ticket=hnp_ticket', '--json'], base)
+    expect(result.status).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toEqual({ type: 'result', status: 'success', email: 'dee@example.com', fingerprint: expect.stringMatching(FP) })
+    expect(result.stderr).toContain('(machine id not resolved yet — Harness answered 503. Try again shortly.;')
+    expect(result.stdout + result.stderr).not.toContain('OUTSIDE-WORDS-5366')
+  }, 30_000)
+
+  it('says TICKET_INVALID for a ticket the backend refuses, and writes no session', async () => {
+    const root = tempRoot()
+    const { base } = await fakeBackend({ routes: { '/api/auth/qr/claim': () => new Refusal(401, 'QR_INVALID', 'Nothing to claim: scan again.') } })
+    const result = await runAsync(root, ['login', '--ticket=hnp_spent', '--json'], base)
+    expect(result.status).toBe(1)
+    expect(JSON.parse(result.stdout.trim())).toMatchObject({ type: 'result', status: 'error', code: 'TICKET_INVALID' })
+    expect(existsSync(join(root, 'auth', 'session.json'))).toBe(false)
+  }, 30_000)
+})
+
+// Ken (GO 10-28): people sign in through SSO once; after that this computer holds a Harness session (backend
+// lib/ssoSession.ts), so an ordinary request never waits on the account service. Nobody signed in today is signed out.
+describe('a Harness session in place of SSO tokens', () => {
+  const HNA = `hna_${'a'.repeat(43)}`
+  const HNR = `hnr_${'b'.repeat(43)}`
+  const sessionOnDisk = (root: string): Record<string, unknown> => JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8'))
+  // The sign-in's own calls: `auth status` may also ask other routes (the models list) on its own.
+  const authCalls = (calls: Array<{ url: string; body: unknown }>) => calls.filter((c) => c.url.startsWith('/api/auth/'))
+  // The backend's answer to a renewal: a Harness session when asked for one, the SSO tokens as before otherwise.
+  const renewal = (body: any) => body.harnessSession
+    ? { token: HNA, refreshToken: HNR, expiresIn: 3600, kind: 'computer', autonomousEnv: 'prod', harnessSession: true }
+    : { token: 'tok_renewed', refreshToken: 'refresh_2', expiresIn: 3600 }
+
+  // Dee's open-at-once (reviews of #2617): a kept profile is trusted on the machine id being the signed-in account's.
+  describe('a machine lookup that outlives its sign-in', () => {
+    const swapped = { accessToken: 'tok_next', refreshToken: 'refresh_next', signInEpoch: 'next@2', signInAcct: 'acct-next' }
+
+    it('a sign-out and a new sign-in while it is out: the old answer writes nothing', async () => {
+      const root = tempRoot()
+      seedSession(root, { overrides: { signInEpoch: 'first@1', signInAcct: 'acct-first', machineId: 'm_first' } })
+      const backend = await fakeBackend({
+        resolveComputer: () => {
+          // What the new account's sign-in leaves on disk, before the old lookup's answer comes back.
+          seedSession(root, { overrides: { ...swapped, machineId: undefined } })
+          return { machine: { machineId: 'm_of_the_old_account' } }
+        },
+      })
+      const result = await runAsync(root, ['login', '--json'], backend.base)
+      expect(result.stdout + result.stderr).not.toContain('SSO session disappeared')
+      expect(sessionOnDisk(root)).toMatchObject(swapped)
+      expect(sessionOnDisk(root)).not.toHaveProperty('machineId')
+    }, 30_000)
+
+    it('the same sign-in, refreshed while it is out: the answer is kept', async () => {
+      const root = tempRoot()
+      seedSession(root, { overrides: { signInEpoch: 'first@1', machineId: 'm_first' } })
+      const backend = await fakeBackend({
+        resolveComputer: () => {
+          seedSession(root, { overrides: { signInEpoch: 'first@1', accessToken: 'tok_refreshed', refreshToken: 'refresh_refreshed', machineId: 'm_first' } })
+          return { machine: { machineId: 'm_new' } }
+        },
+      })
+      const result = await runAsync(root, ['login', '--json'], backend.base)
+      expect(result.status, result.stderr).toBe(0)
+      expect(sessionOnDisk(root)).toMatchObject({ accessToken: 'tok_refreshed', machineId: 'm_new', signInEpoch: 'first@1' })
+    }, 30_000)
+  })
+
+  it('a sign-in from before the upgrade stays signed in, and its next renewal moves it to a Harness session', async () => {
+    const root = tempRoot()
+    // Exactly what today's CLI writes after an SSO sign-in from the desktop app, its access token about to run out.
+    seedSession(root, { expiresInMs: 30_000, overrides: { clientId: 'harness-desktop', signInEpoch: 'e1@1' } })
+    const backend = await fakeBackend({ routes: { '/api/auth/refresh': renewal } })
+
+    const result = await runAsync(root, ['auth', 'status', '--json'], backend.base)
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout.trim())).toMatchObject({ loggedIn: true, machineId: 'm_seeded' })
+    expect(authCalls(backend.calls)).toEqual([{ url: '/api/auth/refresh', body: {
+      refreshToken: 'refresh_seeded', autonomousEnv: 'prod', clientId: 'harness-desktop',
+      harnessSession: { kind: 'computer', label: FAKE_COMPUTER_NAME },
+    } }])
+    // The same sign-in, now holding the Harness session's tokens; nothing else about it changed.
+    expect(sessionOnDisk(root)).toMatchObject({
+      accessToken: HNA, refreshToken: HNR, computerId: 'a'.repeat(32), machineId: 'm_seeded', signInEpoch: 'e1@1',
+    })
+    expect(sessionOnDisk(root)).not.toHaveProperty('signedOut')
+    // No token is printed.
+    for (const token of [HNA, HNR, 'refresh_seeded', 'tok_seeded']) expect(result.stdout + result.stderr).not.toContain(token)
+  })
+
+  it('a Harness session renews as one, asking for nothing more; a QR sign-in never asks', async () => {
+    for (const overrides of [{ refreshToken: HNR }, { method: 'qr', refreshToken: 'refresh_qr' }]) {
+      const root = tempRoot()
+      seedSession(root, { expiresInMs: 30_000, overrides })
+      const backend = await fakeBackend({ routes: { '/api/auth/refresh': renewal } })
+      await runAsync(root, ['auth', 'status', '--json'], backend.base)
+      expect(authCalls(backend.calls).map((c) => c.body)).toEqual([expect.not.objectContaining({ harnessSession: expect.anything() })])
+    }
+  }, 30_000)
+
+  it('signing in asks for a Harness session for this computer, and keeps what the backend gave', async () => {
+    const root = tempRoot()
+    let redirectUri = ''
+    let exchanged: any = null
+    const { base } = await fakeBackend({
+      authorizeNative: (body) => { redirectUri = body.redirectUri; return { authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' } },
+      exchange: (body) => { exchanged = body; return { token: HNA, refreshToken: HNR, expiresIn: 3600, kind: 'computer', autonomousEnv: 'prod', harnessSession: true } },
+      resolveComputer: () => ({ machine: { machineId: 'm_new' } }),
+    })
+    const login = jsonChild(root, base, ['login', '--google', '--json'])
+    expect(await login.next()).toMatchObject({ type: 'authorize_url' })
+    await fetch(`${redirectUri}?code=code_123&state=state_456`)
+    expect(await login.next()).toMatchObject({ type: 'result', status: 'success' })
+    await login.exit
+    expect(exchanged).toMatchObject({ code: 'code_123', harnessSession: { kind: 'computer', label: FAKE_COMPUTER_NAME } })
+    expect(sessionOnDisk(root)).toMatchObject({ accessToken: HNA, refreshToken: HNR, machineId: 'm_new' })
+  }, 30_000)
+
+  it('signing out ends the Harness session on the server too', async () => {
+    const root = tempRoot()
+    seedSession(root, { overrides: { accessToken: HNA, refreshToken: HNR } })
+    const backend = await fakeBackend({ routes: { '/api/auth/revoke': () => ({ revoked: true }) } })
+
+    const result = await runAsync(root, ['logout', '--from-sign-out-button'], backend.base)
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(authCalls(backend.calls)).toEqual([{ url: '/api/auth/revoke', body: { refreshToken: HNR } }])
+    expect(existsSync(join(root, 'auth', 'session.json'))).toBe(false)
+    expect(result.stdout + result.stderr).not.toContain(HNR)
+  })
+
+  it('signing out still signs out when the server cannot be reached, and says the server sign-out is pending', async () => {
+    const root = tempRoot()
+    seedSession(root, { overrides: { accessToken: HNA, refreshToken: HNR } })
+
+    const result = await runAsync(root, ['logout', '--from-sign-out-button'], 'http://127.0.0.1:1')
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(existsSync(join(root, 'auth', 'session.json'))).toBe(false)
+    expect(result.stdout + result.stderr).toMatch(/could not end this sign-in on the server/i)
+    expect(result.stdout + result.stderr).not.toContain(HNR)
+  })
+
+  it('a sign-in SSO has not confirmed for 7 days says "sign in again", and is kept, not signed out', async () => {
+    const root = tempRoot()
+    seedSession(root, { expiresInMs: 30_000, overrides: { accessToken: HNA, refreshToken: HNR } })
+    const backend = await fakeBackend({ routes: {
+      '/api/auth/refresh': () => new Refusal(403, 'SIGN_IN_AGAIN', 'Sign in again: this sign-in could not be confirmed with your Autonomous account for 7 days'),
+    } })
+
+    const json = await runAsync(root, ['auth', 'status', '--json'], backend.base)
+    expect(JSON.parse(json.stdout.trim())).toMatchObject({ loggedIn: false, signedOut: 'sign-in-again' })
+    // Kept as it was: not marked signed out, so SSO coming back renews it.
+    expect(sessionOnDisk(root)).toMatchObject({ accessToken: HNA, refreshToken: HNR })
+    expect(sessionOnDisk(root)).not.toHaveProperty('signedOut')
+
+    const text = await runAsync(root, ['auth', 'status'], backend.base)
+    expect(text.stdout).toMatch(/sign in again.*harness login/i)
+  })
+
+  it('recovers from "sign in again": harness login opens a fresh sign-in that replaces the stuck one', async () => {
+    const root = tempRoot()
+    // A Harness session SSO has not confirmed for 7 days: every renewal answers "sign in again".
+    seedSession(root, { expiresInMs: 30_000, overrides: { accessToken: HNA, refreshToken: HNR } })
+    const NEW_HNA = `hna_${'f'.repeat(43)}`
+    const NEW_HNR = `hnr_${'g'.repeat(43)}`
+    let redirectUri = ''
+    const backend = await fakeBackend({
+      authorizeNative: (body) => { redirectUri = body.redirectUri; return { authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' } },
+      exchange: () => ({ token: NEW_HNA, refreshToken: NEW_HNR, expiresIn: 3600, kind: 'computer', autonomousEnv: 'prod', harnessSession: true }),
+      resolveComputer: () => ({ machine: { machineId: 'm_seeded' } }),
+      routes: {
+        '/api/auth/refresh': () => new Refusal(403, 'SIGN_IN_AGAIN', 'Sign in again'),
+        '/api/auth/revoke': () => ({ revoked: true }),
+      },
+    })
+
+    // What the message says to run: plain `harness login`, no flag.
+    const login = jsonChild(root, backend.base, ['login', '--google', '--json'])
+    expect(await login.next()).toMatchObject({ type: 'authorize_url' })
+    await fetch(`${redirectUri}?code=code_123&state=state_456`)
+    expect(await login.next()).toMatchObject({ type: 'result', status: 'success' })
+    await login.exit
+
+    // The stuck session is replaced, and ended on the server; the computer is signed in again.
+    expect(sessionOnDisk(root)).toMatchObject({ accessToken: NEW_HNA, refreshToken: NEW_HNR })
+    expect(authCalls(backend.calls).filter((c) => c.url === '/api/auth/revoke')).toEqual([{ url: '/api/auth/revoke', body: { refreshToken: HNR } }])
+    const status = await runAsync(root, ['auth', 'status', '--json'], backend.base)
+    expect(JSON.parse(status.stdout.trim())).toMatchObject({ loggedIn: true })
+  }, 30_000)
+
+  it('reset ends the Harness session on the server too', async () => {
+    const root = tempRoot()
+    seedSession(root, { overrides: { accessToken: HNA, refreshToken: HNR } })
+    const backend = await fakeBackend({ routes: { '/api/auth/revoke': () => ({ revoked: true }) } })
+
+    const result = await runAsync(root, ['reset', '--from-sign-out-button'], backend.base)
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(authCalls(backend.calls)).toEqual([{ url: '/api/auth/revoke', body: { refreshToken: HNR } }])
+  })
+
+  it('login --force ends the previous Harness session once the new sign-in is in', async () => {
+    const root = tempRoot()
+    seedSession(root, { overrides: { accessToken: HNA, refreshToken: HNR } })
+    const NEW_HNR = `hnr_${'d'.repeat(43)}`
+    let redirectUri = ''
+    const backend = await fakeBackend({
+      authorizeNative: (body) => { redirectUri = body.redirectUri; return { authorizeUrl: 'https://sso.example.test/authorize?tx=abc', tx: 'tx_abc' } },
+      exchange: () => ({ token: `hna_${'e'.repeat(43)}`, refreshToken: NEW_HNR, expiresIn: 3600, kind: 'computer', autonomousEnv: 'prod', harnessSession: true }),
+      resolveComputer: () => ({ machine: { machineId: 'm_new' } }),
+      routes: { '/api/auth/revoke': () => ({ revoked: true }) },
+    })
+    const login = jsonChild(root, backend.base, ['login', '--force', '--google', '--json'])
+    expect(await login.next()).toMatchObject({ type: 'authorize_url' })
+    await fetch(`${redirectUri}?code=code_123&state=state_456`)
+    expect(await login.next()).toMatchObject({ type: 'result', status: 'success' })
+    await login.exit
+    expect(sessionOnDisk(root)).toMatchObject({ refreshToken: NEW_HNR })
+    expect(authCalls(backend.calls).filter((c) => c.url === '/api/auth/revoke')).toEqual([{ url: '/api/auth/revoke', body: { refreshToken: HNR } }])
+  }, 30_000)
+
+  it('signing out of an SSO sign-in asks the server nothing, as before', async () => {
+    const root = tempRoot()
+    seedSession(root)
+    const backend = await fakeBackend({ routes: { '/api/auth/revoke': () => ({ revoked: true }) } })
+
+    const result = await runAsync(root, ['logout', '--from-sign-out-button'], backend.base)
+
+    expect(result.status, result.stderr).toBe(0)
+    expect(authCalls(backend.calls)).toEqual([])
   })
 })

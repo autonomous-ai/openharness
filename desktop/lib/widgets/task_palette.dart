@@ -1,13 +1,14 @@
 import 'dart:async';
 
-import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:harness/shared/theme/app_icons.dart';
 
 import '../core/models.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import 'desktop_chrome.dart';
 import '../state/app_state.dart';
+import '../state/task_route.dart';
 import 'engine_identity.dart';
 
 /// ⌘B — describe the work, and let the daemon say whose it is.
@@ -68,13 +69,37 @@ class SpokenTask {
   }
 }
 
-Future<void> showTaskPalette(
+/// A task the router decided is new work, and the setup it chose: [machineId] and [folder] when a model
+/// was sure of the project, [engine] when one was sure of the agent. The caller makes the harness once
+/// the card is gone, filling what is missing from the pane the person is in.
+class NewHarnessFromTask {
+  const NewHarnessFromTask({
+    required this.task,
+    this.command = '',
+    this.machineId,
+    this.folder,
+    this.engine,
+  });
+  final String task;
+
+  /// The dial's Goal or Loop button, when the task was spoken with one held (see [SpokenTask.cmd]).
+  final String command;
+  final String? machineId, folder, engine;
+
+  /// What the new harness is first told: the words, as the slash command the person pressed.
+  String get prompt => command.isEmpty ? task : '/$command $task';
+}
+
+/// Resolves to the new harness to make when the task was decided to be new work; null on every other
+/// way out — sent to a session, cancelled, or asked and answered by the person. A spoken task that
+/// became new work is still owed its answer: the caller gives it once the harness is made.
+Future<NewHarnessFromTask?> showTaskPalette(
   BuildContext context,
   AppNotifier notifier, {
   SpokenTask? spoken,
 }) {
   // A keyboard palette opens fully drawn on its first frame.
-  return showGeneralDialog<void>(
+  return showGeneralDialog<NewHarnessFromTask>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Dismiss',
@@ -86,7 +111,10 @@ Future<void> showTaskPalette(
     // Every exit lands here — Esc, a tap on the veil, and the self-close after a send. A commit has
     // already answered by then and this does nothing; anything else is a person walking away, which the
     // dial has to hear about or it keeps showing work that is not happening.
-  ).whenComplete(() => spoken?.cancelled());
+  ).then((plan) {
+    if (plan == null) spoken?.cancelled();
+    return plan;
+  });
 }
 
 /// Below this the palette stops guessing and asks.
@@ -123,17 +151,7 @@ class _TaskPalette extends StatefulWidget {
   State<_TaskPalette> createState() => _TaskPaletteState();
 }
 
-/// [sent] is a BEAT, not a screen. See [_confirmBeat].
-enum _Stage { typing, routing, choosing, empty, sent }
-
-/// How long the receipt stays up before the palette closes itself.
-///
-/// A confident route used to close the instant the daemon answered, on the rule that the text landing in
-/// the terminal is the receipt. It is — but only if you are looking at that pane, and ⌘B is most useful
-/// exactly when you are not: the agent it picks is often on another machine and behind another tile. So
-/// the window says who took the work, briefly, and then gets out of the way. Long enough to read four
-/// words, short enough that nobody waits on it.
-const Duration _confirmBeat = Duration(milliseconds: 750);
+enum _Stage { typing, routing, choosing, empty }
 
 class _TaskPaletteState extends State<_TaskPalette> {
   final TextEditingController _text = TextEditingController();
@@ -153,10 +171,6 @@ class _TaskPaletteState extends State<_TaskPalette> {
   /// The answer itself, kept because the picker explains ITSELF with it: how many agents were weighed,
   /// across how many computers, and whether a classifier or the name matcher produced this.
   RouteAnswer? _answer;
-
-  /// Which agent took the work — held for the receipt beat, where the design lights that row rather
-  /// than printing a sentence about it.
-  String _committed = '';
 
   /// Seconds on the clock while the router thinks.
   ///
@@ -180,6 +194,12 @@ class _TaskPaletteState extends State<_TaskPalette> {
   /// and the rest is one flick or one arrow key away.
   static const double _listMaxHeight = 316;
 
+  /// What the sessions are about, being read since the box opened (`warmTaskRoute`).
+  late final Future<void> _context;
+
+  /// How long Return waits for it: the reads take a few hundred milliseconds, another machine's more.
+  static const _contextWait = Duration(milliseconds: 1500);
+
   /// Which question is still ours. A second Enter — or an Esc and a re-open — must not let a slow first
   /// answer arrive and act: it belongs to a palette state nobody is looking at any more.
   int _generation = 0;
@@ -187,13 +207,25 @@ class _TaskPaletteState extends State<_TaskPalette> {
   @override
   void initState() {
     super.initState();
+    _context = warmTaskRoute(widget.notifier);
+    // The recent prompts are read from the state file the first time; the box draws them once they are.
+    unawaited(
+      widget.notifier.taskHistory.load().then((_) {
+        if (mounted) setState(() {});
+      }),
+    );
     final spoken = widget.spoken;
-    if (spoken == null) return;
     // The transcript goes in the field rather than into a variable the person cannot see: this is the
     // same palette, and what it is about to route has to be readable — and editable, if the STT heard
     // "web hook" and meant "webhook".
-    _text.text = spoken.text;
-    _text.selection = TextSelection.collapsed(offset: _text.text.length);
+    if (spoken != null) {
+      _text.text = spoken.text;
+      _text.selection = TextSelection.collapsed(offset: _text.text.length);
+    }
+    // Typing narrows the recent prompts, and lets go of one picked with the arrows. Listened to only
+    // now: a transcript set above, before the first frame, has nothing to redraw.
+    _text.addListener(_typed);
+    if (spoken == null) return;
     // Acked BEFORE the first frame, not after the route: the daemon is deciding, on a two-second clock,
     // whether any window is listening at all, and it must not fall back to routing on its own while this
     // one is up. See cable/windowRoute.ts.
@@ -202,18 +234,114 @@ class _TaskPaletteState extends State<_TaskPalette> {
     // works — routing takes up to twenty seconds, and a dialog that appears already-spinning reads as
     // a hang rather than as an answer being worked out.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_route());
+      if (mounted) unawaited(_decide());
     });
   }
 
   @override
   void dispose() {
+    _text.removeListener(_typed);
     _generation++; // anything still in flight now answers to nobody
     _ticker?.cancel();
     _text.dispose();
     _fieldFocus.dispose();
     _listScroll.dispose();
     super.dispose();
+  }
+
+  /// SAY IT AND IT IS DONE (docs/design/2026-10-09-auto-router.md). Return asks the daemon to decide,
+  /// and the card acts on the answer without asking: Jev's pick, or a new
+  /// harness. A session gets the task at once — the owner chose no undo window — and new work closes
+  /// the card with the setup the models chose, for the screen to make.
+  ///
+  /// A daemon that cannot decide (older, or signed out) leaves the card as it always was: the full
+  /// router, and a question when it is unsure.
+  Future<void> _decide() async {
+    final task = _text.text.trim();
+    // Not while one is in flight: Return held down would send the same task twice.
+    if (task.isEmpty || _stage == _Stage.routing) return;
+    // Remembered as it is said, sent or not: one that could not be sent is there to say again.
+    unawaited(
+      widget.notifier.taskHistory.add(
+        task,
+        account: widget.notifier.currentUser?.id,
+      ),
+    );
+    final mine = ++_generation;
+    setState(() {
+      _stage = _Stage.routing;
+      _note = '';
+      _answer = null;
+    });
+    _startClock();
+    // What each session is about, read as the box opened: a fast Return waits for it, briefly.
+    await _context.timeout(_contextWait, onTimeout: () {});
+    if (!mounted || mine != _generation) return;
+    final choices = taskRouteChoices(widget.notifier);
+    final decision = await widget.notifier.routeDecide(task, choices);
+    if (!mounted || mine != _generation) return;
+    if (decision == null) {
+      _stopClock();
+      setState(() => _stage = _Stage.typing);
+      return _route();
+    }
+    if (decision.unavailableBecause case final because?) {
+      _stopClock();
+      setState(() {
+        _stage = _Stage.empty;
+        _note =
+            'Jev could not decide${because.isEmpty ? '' : ' ($because)'}. Nothing was sent.';
+      });
+      return;
+    }
+    // The dial's Goal or Loop button, applied where the words are sent, as [_commit] does.
+    final cmd = widget.spoken?.cmd ?? '';
+    final session = decision.session;
+    if (session == null) {
+      _stopClock();
+      // A follow-up belongs to the new harness now, not to wherever the last task went: the screen points
+      // the hint at it once it is made.
+      widget.notifier.lastRoutedTask = null;
+      final project = decision.project;
+      Navigator.of(context).pop(
+        NewHarnessFromTask(
+          task: task,
+          command: cmd,
+          machineId: project?.machineId,
+          folder: project?.folder,
+          engine: decision.engine,
+        ),
+      );
+      return;
+    }
+    final failure = await widget.notifier.sendTaskToSession(
+      session.machineId,
+      session.agentId,
+      cmd.isEmpty ? task : '/$cmd $task',
+      stillWanted: () => mounted && mine == _generation,
+    );
+    if (!mounted || mine != _generation) return;
+    _stopClock();
+    if (failure != null) {
+      setState(() {
+        _stage = _Stage.empty;
+        _note = failure;
+      });
+      return;
+    }
+    widget.notifier.lastRoutedTask = (
+      id: decision.sessionId!,
+      at: DateTime.now(),
+    );
+    _landed(session.machineId, session.agentId);
+  }
+
+  /// The words are in. The box goes at once and the pane they landed in lights (`markLanding`): the
+  /// receipt is where the work went, not a line about it in a box that is in the way of seeing it.
+  void _landed(String machineId, String agentId) {
+    widget.spoken?.sent(agentId);
+    widget.notifier.markLanding(machineId, agentId);
+    Navigator.of(context).pop();
   }
 
   Future<void> _route() async {
@@ -257,7 +385,7 @@ class _TaskPaletteState extends State<_TaskPalette> {
     }
 
     if (answer.confidence >= _confidentEnough) {
-      _answer = answer; // so the receipt can name who took it
+      _answer = answer;
       await _commit(answer.agentId, answer.machineId, task);
       return;
     }
@@ -344,27 +472,115 @@ class _TaskPaletteState extends State<_TaskPalette> {
       });
       return;
     }
-    // Landed. Tell the daemon before the beat, not after: it is holding the dial's overlay open on this
-    // answer, and three quarters of a second is long enough to be seen as a stall on a device whose only
-    // feedback is that overlay.
-    widget.spoken?.sent(agentId);
-    // Light the row that took it, then close — see [_confirmBeat].
-    setState(() {
-      _stage = _Stage.sent;
-      _committed = agentId;
-    });
-    await Future<void>.delayed(_confirmBeat);
-    if (!mounted || mine != _generation) return;
-    Navigator.of(context).pop();
+    widget.notifier.lastRoutedTask = (
+      id: taskRouteSessionId(machineId, agentId),
+      at: DateTime.now(),
+    );
+    // The old router may name no machine: the pane then opens where the send went (`sendRoutedTask`).
+    final target = machineId.isNotEmpty
+        ? machineId
+        : (widget.notifier.viewer == null
+                  ? widget.notifier.localMachineState
+                  : widget.notifier.ownedActionMachine)
+              ?.machine
+              .machineId;
+    _landed(target ?? machineId, agentId);
   }
 
-  /// The candidate row for an id, when the answer carried one. The winner is always among them, so a
-  /// confident route can name its taker without a second lookup.
-  RouteCandidate? _named(String agentId) {
-    for (final candidate in _answer?.candidates ?? const <RouteCandidate>[]) {
-      if (candidate.agentId == agentId) return candidate;
-    }
-    return null;
+  /// How many recent prompts the box offers: as many as a search box shows, and the same six the
+  /// welcome page's recent harnesses stop at.
+  static const _recentShown = 6;
+
+  /// The recent prompt picked with the arrows, if one is: Return says it instead of what is typed.
+  int? _recentCursor;
+
+  /// The recent prompts that fit what is typed, newest first: all of them in an empty box, then those
+  /// that contain the words so far. None while it decides, and none for a prompt of several lines.
+  List<String> get _suggestions {
+    if (_stage != _Stage.typing) return const [];
+    // A prompt of several lines keeps its arrows for its own lines: checked before trimming, which would
+    // drop the newline just typed.
+    if (_text.text.contains('\n')) return const [];
+    final typed = _text.text.trim().toLowerCase();
+    return widget.notifier.taskHistory
+        .recentFor(widget.notifier.currentUser?.id)
+        .where((said) {
+          final lower = said.toLowerCase();
+          return typed.isEmpty || (lower.contains(typed) && lower != typed);
+        })
+        .take(_recentShown)
+        .toList();
+  }
+
+  String? get _picked {
+    final at = _recentCursor;
+    final suggestions = _suggestions;
+    return at == null || at >= suggestions.length ? null : suggestions[at];
+  }
+
+  void _typed() {
+    if (!mounted) return;
+    setState(() => _recentCursor = null);
+  }
+
+  /// A recent prompt picked: said again, as a search box runs a recent search — decided on the desk as it
+  /// is now, so it may go somewhere other than it went before.
+  KeyEventResult _sayAgain(String prompt) {
+    _text.removeListener(_typed);
+    _text.value = TextEditingValue(
+      text: prompt,
+      selection: TextSelection.collapsed(offset: prompt.length),
+    );
+    _text.addListener(_typed);
+    _recentCursor = null;
+    unawaited(_decide());
+    return KeyEventResult.handled;
+  }
+
+  /// A recent prompt's row: the clock of a past search, and the words.
+  Widget _recentRow(String prompt, {required bool active}) {
+    final ink = active ? grid.AppDesktop.onSelection : DesktopChrome.foreground;
+    return Semantics(
+      selected: active,
+      button: true,
+      label: 'Say again: $prompt',
+      child: InkWell(
+        mouseCursor: SystemMouseCursors.click,
+        onTap: () => _sayAgain(prompt),
+        borderRadius: BorderRadius.circular(grid.AppDesktop.rowRadius),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: active ? grid.AppDesktop.selection : null,
+            borderRadius: BorderRadius.circular(grid.AppDesktop.rowRadius),
+          ),
+          child: Row(
+            children: [
+              ExcludeSemantics(
+                child: Icon(
+                  AppIcons.history,
+                  size: 16,
+                  color: active
+                      ? grid.AppDesktop.selectionDetail
+                      : DesktopChrome.muted,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ExcludeSemantics(
+                  child: Text(
+                    prompt.replaceAll(RegExp(r'\s+'), ' '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: DesktopChrome.control(color: ink),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   KeyEventResult _onFieldKey(FocusNode node, KeyEvent event) {
@@ -388,8 +604,24 @@ class _TaskPaletteState extends State<_TaskPalette> {
     // ⇧Enter is the newline — ignored here so the field does what it always does with it.
     final shift = HardwareKeyboard.instance.isShiftPressed;
     if (isEnter && !shift && _stage != _Stage.choosing) {
-      unawaited(_route());
+      final picked = _picked;
+      if (picked != null) return _sayAgain(picked);
+      unawaited(_decide());
       return KeyEventResult.handled; // …and NOT a newline
+    }
+    final suggestions = _suggestions;
+    final down = event.logicalKey == LogicalKeyboardKey.arrowDown;
+    if (_stage != _Stage.choosing &&
+        suggestions.isNotEmpty &&
+        (down || event.logicalKey == LogicalKeyboardKey.arrowUp)) {
+      // Down from the field onto the first, up past the first back to the field.
+      final at = _recentCursor;
+      setState(
+        () => _recentCursor = down
+            ? (at == null ? 0 : (at + 1).clamp(0, suggestions.length - 1))
+            : (at == null || at == 0 ? null : at - 1),
+      );
+      return KeyEventResult.handled;
     }
     if (_stage != _Stage.choosing) return KeyEventResult.ignored;
 
@@ -470,7 +702,7 @@ class _TaskPaletteState extends State<_TaskPalette> {
             // and the common case must not cost a reach for the mouse.
             // Read-only rather than disabled while the router thinks: a disabled field drops the focus,
             // and the focus is what Esc is listening on.
-            readOnly: working || _stage == _Stage.sent,
+            readOnly: working,
             style: DesktopChrome.text(size: 17, height: 1.35),
             cursorColor: DesktopChrome.accent,
             cursorWidth: 2,
@@ -485,10 +717,10 @@ class _TaskPaletteState extends State<_TaskPalette> {
               enabledBorder: InputBorder.none,
               focusedBorder: InputBorder.none,
               disabledBorder: InputBorder.none,
-              hintText: 'Describe the work…',
+              hintText: "What's up?",
               hintStyle: DesktopChrome.text(
                 size: 17,
-                color: DesktopChrome.muted,
+                color: DesktopChrome.hint,
                 height: 1.35,
               ),
             ),
@@ -535,6 +767,13 @@ class _TaskPaletteState extends State<_TaskPalette> {
   Widget _results() {
     switch (_stage) {
       case _Stage.typing:
+        final suggestions = _suggestions;
+        if (suggestions.isEmpty) return const SizedBox.shrink();
+        return _panel([
+          for (var i = 0; i < suggestions.length; i++)
+            _recentRow(suggestions[i], active: i == _recentCursor),
+        ]);
+
       case _Stage.routing:
         return const SizedBox.shrink();
 
@@ -551,27 +790,6 @@ class _TaskPaletteState extends State<_TaskPalette> {
               ),
             ),
           ),
-        ]);
-
-      case _Stage.sent:
-        // The receipt is the ROW, lit. The design drew this state and it is better than the line of text
-        // it replaces: the eye is already on the row, and a lit row answers "who" as well as "done".
-        final taker = _named(_committed);
-        return _panel([
-          Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 6),
-            child: Row(
-              children: [
-                Icon(AppIcons.check, size: 14, color: DesktopChrome.accent),
-                SizedBox(width: 8),
-                Text(
-                  'Task sent',
-                  style: grid.AppType.body(color: DesktopChrome.accent),
-                ),
-              ],
-            ),
-          ),
-          if (taker != null) _row(taker, active: false, taken: true),
         ]);
 
       case _Stage.choosing:
@@ -592,11 +810,7 @@ class _TaskPaletteState extends State<_TaskPalette> {
                     for (var i = 0; i < _choices.length; i++)
                       KeyedSubtree(
                         key: i < _rowKeys.length ? _rowKeys[i] : null,
-                        child: _row(
-                          _choices[i],
-                          active: i == _cursor,
-                          taken: false,
-                        ),
+                        child: _row(_choices[i], active: i == _cursor),
                       ),
                   ],
                 ),
@@ -687,13 +901,9 @@ class _TaskPaletteState extends State<_TaskPalette> {
   }
 
   /// Shared picker anatomy keeps machine context legible in narrow windows.
-  Widget _row(
-    RouteCandidate candidate, {
-    required bool active,
-    required bool taken,
-  }) {
+  Widget _row(RouteCandidate candidate, {required bool active}) {
     final fit = candidate.confidence;
-    final selected = active || taken;
+    final selected = active;
     final ink = selected
         ? grid.AppDesktop.onSelection
         : DesktopChrome.foreground;
@@ -707,18 +917,10 @@ class _TaskPaletteState extends State<_TaskPalette> {
     return Semantics(
       selected: active,
       child: InkWell(
-        mouseCursor: taken
-            ? SystemMouseCursors.basic
-            : SystemMouseCursors.click,
-        onTap: taken
-            ? null
-            : () => unawaited(
-                _commit(
-                  candidate.agentId,
-                  candidate.machineId,
-                  _text.text.trim(),
-                ),
-              ),
+        mouseCursor: SystemMouseCursors.click,
+        onTap: () => unawaited(
+          _commit(candidate.agentId, candidate.machineId, _text.text.trim()),
+        ),
         borderRadius: BorderRadius.circular(grid.AppDesktop.rowRadius),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -755,15 +957,12 @@ class _TaskPaletteState extends State<_TaskPalette> {
                   ],
                 ),
               ),
-              if (fit > 0 || taken) ...[
+              if (fit > 0) ...[
                 const SizedBox(width: 12),
-                if (taken)
-                  Icon(AppIcons.check, size: 16, color: ink)
-                else
-                  Text(
-                    fit.toStringAsFixed(2),
-                    style: DesktopChrome.metadata(color: detail),
-                  ),
+                Text(
+                  fit.toStringAsFixed(2),
+                  style: DesktopChrome.metadata(color: detail),
+                ),
               ],
             ],
           ),

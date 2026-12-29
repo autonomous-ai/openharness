@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/first_task.dart';
 import 'package:harness/state/new_harness.dart';
+import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 class _Connection extends WsConn {
@@ -20,6 +23,9 @@ class _Connection extends WsConn {
       );
 
   bool catalogUnavailable = false, installed = false;
+  bool held = false, cancelLost = false;
+  String? refusal;
+  final cancels = <String>[];
   final install = Completer<Map<String, dynamic>>();
   int installs = 0;
   final starts = <Map<String, dynamic>>[];
@@ -30,6 +36,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'engines_probe':
         return {'engines': []};
@@ -61,6 +68,23 @@ class _Connection extends WsConn {
         return reply;
       case 'agent_create':
         starts.add(Map.of(payload));
+        if (refusal case final detail?) {
+          return {
+            'creationId': payload['creationId'],
+            'state': 'failed',
+            'failure': {'code': 'BUSY', 'detail': detail},
+          };
+        }
+        if (held) {
+          return {
+            'creationId': payload['creationId'],
+            'state': 'pending',
+            'held': {
+              'service': 'models',
+              'detail': 'Waiting for the selected model.',
+            },
+          };
+        }
         return {
           'creationId': payload['creationId'],
           'state': 'created',
@@ -70,6 +94,10 @@ class _Connection extends WsConn {
             'engine': payload['engine'],
           },
         };
+      case 'agent_create_cancel':
+        cancels.add(payload['creationId'] as String);
+        if (cancelLost) throw StateError('fixture disconnected');
+        return {'creationId': payload['creationId'], 'state': 'cancelled'};
       default:
         return {};
     }
@@ -77,6 +105,98 @@ class _Connection extends WsConn {
 }
 
 void main() {
+  // "Installing Hermes. The harness starts once it is installed." was red, as
+  // if the start had failed (DESKTOP-0TFH0OJ, 2026-11-04).
+  testWidgets('a request the machine is holding does not read as a failure', (
+    tester,
+  ) async {
+    Future<Color?> colorOf(_Connection connection, String words) async {
+      final app = createApp(
+        connectionForTest: (_) => connection,
+        connected: true,
+      );
+      final box = NewHarnessController(
+        app,
+        machineId: 'm',
+        engine: 'claude',
+        folder: '/work',
+      );
+      addTearDown(app.dispose);
+      addTearDown(box.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NewHarnessForm(
+              key: UniqueKey(),
+              controller: box,
+              desktop: true,
+              onClose: () {},
+              onCreated: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(box.create);
+      await tester.pump();
+      final status = find.byKey(const ValueKey('new-harness-status'));
+      expect(tester.widget<Text>(status).data, contains(words));
+      return tester.widget<Text>(status).style?.color;
+    }
+
+    final error = ThemeData().colorScheme.error;
+    expect(
+      await colorOf(_Connection()..held = true, 'Waiting for the selected'),
+      isNot(error),
+    );
+    expect(
+      await colorOf(_Connection()..refusal = 'Try later', 'Try later'),
+      error,
+    );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  test(
+    'held creation retains its choices until cancellation is confirmed',
+    () async {
+      final connection = _Connection()
+        ..held = true
+        ..cancelLost = true;
+      final app = createApp(
+        connectionForTest: (_) => connection,
+        connected: true,
+      );
+      final box = NewHarnessController(
+        app,
+        machineId: 'm',
+        engine: 'claude',
+        folder: '/work',
+      );
+      addTearDown(app.dispose);
+      addTearDown(box.dispose);
+      await box.create();
+      expect(box.checking, isTrue);
+      expect(box.canCancelPending, isTrue);
+      expect(box.error, 'Waiting for the selected model.');
+      expect(box.requestDismiss(), isFalse);
+      expect(box.error, contains('will continue when the model is available'));
+      await box.cancelPending();
+      expect(box.checking, isTrue);
+      expect(box.error, contains('Cancellation is not confirmed'));
+      connection.cancelLost = false;
+      await box.cancelPending();
+      expect(box.checking, isFalse);
+      expect(box.canCancelPending, isFalse);
+      expect(box.status, 'Creation cancelled.');
+      expect(box.requestDismiss(), isTrue);
+      expect(connection.starts, hasLength(1));
+      expect(connection.cancels, [
+        connection.starts.single['creationId'],
+        connection.starts.single['creationId'],
+      ]);
+    },
+  );
+
   for (final failure in [false, true]) {
     test('a missing Store harness waits for installation (failure=$failure)', () async {
       final connection = _Connection();

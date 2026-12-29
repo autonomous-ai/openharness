@@ -28,7 +28,8 @@ instruction. A failed edit stays beside the affected device control.
 Verify the actual workspace, not a dashboard rendered alone:
 
 - Measure left/right placement and the 70/30 split before startup, after failure,
-  after a successful retry, and after restore. Check user-resized layouts too.
+  after a successful retry, and after restore.
+  Check user-resized layouts too.
 - Test a missing bundled package and an unavailable engine. A ready-agent-only
   preview misses the failure that previously removed Devices chat.
 - Check disconnected hosts disappear without messages, and reconnect with their

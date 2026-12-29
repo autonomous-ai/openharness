@@ -1,15 +1,10 @@
 "use client";
 
-// The root is a separate Flutter app; workspace links need a full document navigation.
-
 import { useEffect, useRef, useState } from "react";
 import styles from "./page.module.css";
-import {
-  DESKTOP_DOWNLOAD_LINUX_ARM64_URL,
-  DESKTOP_DOWNLOAD_LINUX_X64_URL,
-  DESKTOP_DOWNLOAD_URL,
-  INSTALL_COMMAND,
-} from "@/lib/installCommand";
+import { buildsFor } from "@/lib/desktopPlatform";
+import { INSTALL_COMMAND } from "@/lib/installCommand";
+import { useVisitorPlatform } from "@/lib/useVisitorPlatform";
 
 const commands = [
   { id: "install", label: "1. Install", value: INSTALL_COMMAND },
@@ -17,19 +12,14 @@ const commands = [
   { id: "start", label: "3. Start", value: "harness start" },
 ] as const;
 
-const downloads = [
-  { name: "macOS", detail: "Apple silicon + Intel", href: DESKTOP_DOWNLOAD_URL },
-  { name: "Linux (x64)", detail: "AppImage", href: DESKTOP_DOWNLOAD_LINUX_X64_URL },
-  { name: "Linux (ARM64)", detail: "AppImage", href: DESKTOP_DOWNLOAD_LINUX_ARM64_URL },
-];
-
 type CommandId = (typeof commands)[number]["id"];
 
-/** Public /download page. The root route serves the shared Flutter workspace. */
+/** Public /download page. */
 export default function Page() {
   const [copied, setCopied] = useState<CommandId | null>(null);
   const [copyError, setCopyError] = useState(false);
   const reset = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const platform = useVisitorPlatform();
 
   useEffect(() => () => {
     if (reset.current) clearTimeout(reset.current);
@@ -53,46 +43,49 @@ export default function Page() {
     <div className={styles.page}>
       <header className={styles.bar}>
         <nav className={styles.navigation} aria-label="Harness">
-          <a className={styles.brand} href="/">Harness</a>
+          <span className={styles.brand}>Harness</span>
           <span className={styles.activeTab} aria-current="page">Downloads</span>
         </nav>
-        <a className={styles.textAction} href="/">[ Open web app ]</a>
       </header>
 
       <main className={styles.main}>
         <div className={styles.intro}>
-          <h1>Download Harness</h1>
-          <p>Your agents, wherever you work.</p>
+          <h1>Download Tim</h1>
+          <p>Tim is Harness&apos;s desktop app.</p>
         </div>
 
         <div className={styles.workspace}>
           <section className={styles.section} aria-labelledby="desktop-heading">
             <header className={styles.sectionHeader}>
-              <span className={styles.sectionNumber} aria-hidden="true">01</span>
-              <h2 id="desktop-heading">Download the desktop app</h2>
+              <h2 id="desktop-heading">Desktop app</h2>
             </header>
             <div className={styles.sectionBody}>
-              <p className={styles.description}>One workspace for all your agents and machines.</p>
+              <p className={styles.description}>One workspace for all your agents and machines. Installs the CLI for you.</p>
               <div className={styles.downloads}>
-                {downloads.map(({ name, detail, href }) => (
-                  <a className={styles.download} href={href} key={href}>
-                    <span className={styles.platform}>{name}</span>
-                    <span className={styles.platformDetail}>{detail}</span>
-                    <span className={styles.downloadAction}>[ Download ]</span>
-                  </a>
-                ))}
+                {buildsFor(platform).map(({ id, name, detail, href }) => {
+                  // Any Mac marks macOS (both builds run on either CPU), any Windows the one installer for
+                  // both of its CPUs; a Linux CPU nobody named marks neither.
+                  const suggested = id === platform || (id === "windows" && platform === "windows-arm64");
+                  return (
+                    <a className={suggested ? `${styles.download} ${styles.suggested}` : styles.download} href={href} key={href}>
+                      <span className={styles.platform}>{name}</span>
+                      <span className={styles.platformDetail}>{suggested ? `${detail} · this computer` : detail}</span>
+                      <span className={styles.downloadAction}>[ Download ]</span>
+                    </a>
+                  );
+                })}
               </div>
               <p className={styles.note}>
                 Signed and notarized on macOS.<br />
-                The app keeps itself up to date.
+                On Linux, make the file executable, then open it.<br />
+                Tim keeps itself up to date.
               </p>
             </div>
           </section>
 
           <section className={styles.section} aria-labelledby="cli-heading">
             <header className={styles.sectionHeader}>
-              <span className={styles.sectionNumber} aria-hidden="true">02</span>
-              <h2 id="cli-heading">Install the CLI</h2>
+              <h2 id="cli-heading">Or the CLI alone</h2>
             </header>
             <div className={styles.sectionBody}>
               <p className={styles.description}>For your terminal. macOS and Linux.</p>
@@ -126,7 +119,7 @@ export default function Page() {
         </div>
 
         <footer className={styles.footer}>
-          Same agents. Same workspace. Desktop, terminal, or web.
+          Same agents. Same workspace. Desktop, phone, or terminal.
         </footer>
       </main>
     </div>

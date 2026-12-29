@@ -1,0 +1,8 @@
+{
+  "name": "haywain-lea-fair",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "budget": "node scripts/budget.mjs"
+  }
+}

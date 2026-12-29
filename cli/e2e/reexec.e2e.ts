@@ -12,8 +12,7 @@
  * The bundles are built from this checkout at made-up versions and served from a local manifest, as in
  * e2e/update.e2e.ts, so nothing here reaches beyond the machine.
  */
-import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -21,10 +20,10 @@ import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
-import { atVersion } from './harness/release.js'
+import { atVersion, sha, withFault } from './harness/release.js'
+import { PROBE_COMMAND, runProbe } from '../src/harnessd/reexec.js'
 
 const FIRST = '42.0.1'
-const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 const count = (text: string, part: string): number => text.split(part).length - 1
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
@@ -42,7 +41,7 @@ describe('the master re-executing itself on an update', () => {
   const rejected = () => JSON.parse(readFileSync(join(cliDir(), 'update-rejected.json'), 'utf8')) as string[]
   const marker = () => join(daemon!.dataDir, 'harnessd-reexec.json')
   const status = async (): Promise<Record<string, any> | null> =>
-    fetch(`http://127.0.0.1:${daemon!.port}/api/status`).then((response) => response.json()).catch(() => null)
+    fetch(`http://127.0.0.1:${daemon!.port}/api/status`, { headers: daemon!.localHeaders() }).then((response) => response.json() as Promise<Record<string, any>>).catch(() => null)
   /** The build the core runs, and the one the master runs, as the daemon reports them. */
   const builds = async (): Promise<{ core: string | null; master: string | null; masterPid: number | null; reexecs: number | null }> => {
     const now = await status()
@@ -70,19 +69,23 @@ describe('the master re-executing itself on an update', () => {
   }
 
   /**
-   * Every process running a build of this machine, from the process table. Each core must be the
-   * master's child: one left behind by a master that replaced itself would be an orphan holding the
-   * port, re-parented to launchd or init.
+   * Every process running a build of this machine, from the process table: the master, its core and its
+   * services, which show their own arguments. Each core and service must be the master's child: one left
+   * behind by a master that replaced itself would be an orphan holding the port, re-parented to launchd
+   * or init.
    */
   const daemonProcesses = (): Array<{ pid: number; ppid: number; command: string }> =>
     execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8' }).split('\n')
       .map((line) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line))
-      .filter((match): match is RegExpExecArray => !!match && match[3].includes(join(cliDir(), 'cli.js')))
+      // The master, the core and the services from the lean bundle in the data folder, or from cli.js.
+      .filter((match): match is RegExpExecArray => !!match && (match[3].includes(join(cliDir(), 'cli.js')) || (!!daemon && match[3].includes(join(daemon.dataDir, 'lean')))))
       .map((match) => ({ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] }))
   const nothingOrphaned = async (masterPid: number) => {
     // A probe is over within the update; give one a moment to end.
-    await until('only the master\'s own children', () => daemonProcesses().every((process) => process.ppid === masterPid && process.command.endsWith(' __run')), 10_000, 200)
-    expect(daemonProcesses().filter((process) => process.command.endsWith(' __run'))).toHaveLength(1)
+    const own = (one: { pid: number; ppid: number; command: string }) =>
+      one.pid === masterPid || (one.ppid === masterPid && / __(?:run|service \S+)$/.test(one.command))
+    await until('only the master and its own children', () => daemonProcesses().every(own), 10_000, 200)
+    expect(daemonProcesses().filter((one) => one.command.endsWith(' __run'))).toHaveLength(1)
   }
 
   beforeAll(async () => {
@@ -97,7 +100,7 @@ describe('the master re-executing itself on an update', () => {
     const release = (version: string, inject = ''): void => {
       // The version is baked in at build time; the others are the same bytes with it swapped, and a
       // fault put in at the top where a test needs one.
-      const source = atVersion(first, FIRST, version).replace('\n', `\n${inject}\n`)
+      const source = withFault(atVersion(first, FIRST, version), inject)
       const file = join(out, `cli-${version}.js`)
       writeFileSync(file, source)
       expect(execFileSync(process.execPath, [file, 'version'], { encoding: 'utf8' }).trim()).toBe(version)
@@ -184,7 +187,7 @@ describe('the master re-executing itself on an update', () => {
     expect(IsolatedDaemon.alive(master)).toBe(true)
     expect(daemon!.log()).toContain(`[harnessd] master re-executed (pid ${master}) · now v42.0.2`)
     await until('the master to keep the update', () => daemon!.log().includes('the update stayed up — keeping it'), 30_000)
-    expect(installed()).toEqual(releases.get('42.0.2'))
+    expect(sha(installed())).toBe(sha(releases.get('42.0.2')!))
     expect(existsSync(marker())).toBe(false)
     await agentCarriesOn()
     await nothingOrphaned(master!)
@@ -197,7 +200,7 @@ describe('the master re-executing itself on an update', () => {
     await until('the rollback', () => daemon!.log().slice(from).includes('the new bundle\'s master would not start — rolled back to the previous bundle'), 90_000)
     expect(daemon!.log().slice(from)).toContain('did not answer its probe')
     expect(await on('42.0.2')).toMatchObject({ masterPid: master, reexecs: 1 })
-    expect(installed()).toEqual(releases.get('42.0.2'))
+    expect(sha(installed())).toBe(sha(releases.get('42.0.2')!))
     expect(rejected()).toEqual(['42.0.3'])
     expect(existsSync(join(cliDir(), 'update-pending.json'))).toBe(false)
     // A check every second: a few more of them, and the rejected build is not staged again.
@@ -224,9 +227,10 @@ describe('the master re-executing itself on an update', () => {
     offered = '42.0.5'
     await until('the master that re-executed on 42.0.5 to die', () => !IsolatedDaemon.alive(master), 90_000, 200)
     expect(readFileSync(marker(), 'utf8')).toContain(`"pid":${master}`)
-    expect(installed()).toEqual(releases.get('42.0.5'))
-    // The core it replaced had exited for the update; nothing was left running in its name.
-    expect(daemonProcesses()).toEqual([])
+    expect(sha(installed())).toBe(sha(releases.get('42.0.5')!))
+    // The core it replaced had exited for the update; nothing was left running in its name. A service
+    // the master had stopped can still be on its way out.
+    await until('nothing left running in its name', () => daemonProcesses().length === 0 || null, 10_000, 200)
 
     // What the desktop app's `harness start`, or launchd restarting the master, would do.
     const from = daemon!.log().length
@@ -235,7 +239,7 @@ describe('the master re-executing itself on an update', () => {
     expect(restarted).not.toBe(master)
     expect(daemon!.log().slice(from)).toContain(`the master that re-executed on the new bundle (pid ${master}) never brought a core up — rolled back to the previous bundle`)
     expect(await on('42.0.4')).toMatchObject({ masterPid: restarted, reexecs: 1 })
-    expect(installed()).toEqual(releases.get('42.0.4'))
+    expect(sha(installed())).toBe(sha(releases.get('42.0.4')!))
     expect(rejected()).toEqual(['42.0.3', '42.0.5'])
     await until('the marker to be gone', () => !existsSync(marker()), 30_000)
     await agentCarriesOn()
@@ -245,31 +249,42 @@ describe('the master re-executing itself on an update', () => {
 
 /**
  * A released master and this one, each over the other's core (protocol.ts only grows). Run when
- * MIGRATION_FROM names a released bundle, as e2e/migration.e2e.ts is: one from before re-execution.
+ * MIGRATION_FROM names a released bundle, as in e2e/migration.e2e.ts.
  *
  * An older master cannot re-execute: after an update it supervises the newer core until it is
  * restarted, as every machine will once this ships. A newer master that finds the older bundle back on
  * disk does not re-execute on it either: the older bundle does not know the probe, and is never run as
- * a master to find out. Its core runs under the newer master.
+ * a master to find out. Its core runs under the newer master. A release that answers the probe must
+ * re-execute in both directions, with the same pid and the version of the bundle now on disk.
  */
 const RELEASED = process.env.MIGRATION_FROM
+/** How a release from before probes refuses one: exit 1, its stderr ending with this line. Node can say something before
+ *  it (a deprecation warning, which names its pid), so how many bytes the probe counts on stderr is not fixed. */
+const OLD_REFUSAL_LINE = `Unknown command: ${PROBE_COMMAND}\n`
+/** That refusal as the probe tells it (harnessd/reexec.ts `runProbe`): its exit and stderr's size. */
+const OLD_REFUSAL = 'exit 1 · stderr \\d+ B'
 describe.skipIf(!RELEASED)('a released master and this one, each over the other\'s core', () => {
   const NEXT = '0.99.0'
   let scratch = ''
   let server: Server | undefined
   let daemon: IsolatedDaemon | undefined
-  let offered: 'released' | 'next' = 'released'
+  let offered: 'released' | 'next' | 'later' = 'released'
   let releasedVersion = ''
-  const bundles = new Map<'released' | 'next', { cli: Buffer; notify: Buffer; version: string }>()
+  let releasedCanReexec = false
+  const bundles = new Map<'released' | 'next' | 'later', { cli: Buffer; notify: Buffer; version: string }>()
+  const LATER = '0.99.1'
+  /** The newest build this machine has kept: NEXT, or LATER once a released master's core updated to it. */
+  let newest = NEXT
   const cliDir = () => join(scratch, 'cli')
   const status = async (): Promise<Record<string, any> | null> =>
-    fetch(`http://127.0.0.1:${daemon!.port}/api/status`).then((response) => response.json()).catch(() => null)
+    fetch(`http://127.0.0.1:${daemon!.port}/api/status`, { headers: daemon!.localHeaders() }).then((response) => response.json() as Promise<Record<string, any>>).catch(() => null)
 
   beforeAll(async () => {
     scratch = mkdtempSync(join(tmpdir(), 'harnessd-reexec-compat-'))
     const out = join(scratch, 'build')
     execFileSync(process.execPath, ['build-bundle.mjs'], { cwd: CLI_ROOT, env: { ...process.env, ADAPTER_VERSION: NEXT, BUNDLE_OUT_DIR: out }, stdio: 'pipe' })
     bundles.set('next', { cli: readFileSync(join(out, 'cli.js')), notify: readFileSync(join(out, 'notify.mjs')), version: NEXT })
+    bundles.set('later', { cli: Buffer.from(atVersion(readFileSync(join(out, 'cli.js'), 'utf8'), NEXT, LATER)), notify: readFileSync(join(out, 'notify.mjs')), version: LATER })
     releasedVersion = execFileSync(process.execPath, [RELEASED!, 'version'], { encoding: 'utf8' }).trim()
     bundles.set('released', { cli: readFileSync(RELEASED!), notify: readFileSync(join(dirname(RELEASED!), 'notify.mjs')), version: releasedVersion })
     server = createServer((request, response) => {
@@ -303,6 +318,17 @@ describe.skipIf(!RELEASED)('a released master and this one, each over the other\
         ADAPTER_GRID_RUNTIME_METADATA_URL: `${local}/grid/metadata.json`,
       },
     })
+    // Found by QA on a quiet machine: 0.3.60 re-executes, but this fixture assumed every published
+    // release predated it. Probe the actual bundle; a timeout or broken probe must not select the old
+    // expectations and hide a regression. Old releases explicitly reject the private command (OLD_REFUSAL).
+    const probe = await runProbe(process.execPath, [join(cliDir(), 'cli.js'), PROBE_COMMAND], daemon.env).result
+    if (!probe.ok) {
+      expect(probe.ended).toMatch(new RegExp(`^${OLD_REFUSAL}$`))
+      // Asked again for its words, which the probe does not keep: a release from before refuses the command by name.
+      const refused = spawnSync(process.execPath, [join(cliDir(), 'cli.js'), PROBE_COMMAND], { env: daemon.env, encoding: 'utf8', timeout: 30_000 })
+      expect({ status: refused.status, refusal: refused.stderr.endsWith(OLD_REFUSAL_LINE) }, refused.stderr).toEqual({ status: 1, refusal: true })
+    }
+    releasedCanReexec = probe.ok
     await daemon.start()
   })
 
@@ -312,7 +338,7 @@ describe.skipIf(!RELEASED)('a released master and this one, each over the other\
     if (scratch) rmSync(scratch, { recursive: true, force: true })
   })
 
-  it('an older master supervises the newer core an update brings, until it restarts; then this master runs', async () => {
+  it('a released master adopts the update, re-executing when supported, and restarts on the new build', async () => {
     onTestFailed(() => { console.log(`---- daemon log\n${daemon?.log().split('\n').slice(-120).join('\n')}`) })
     const master = daemon!.pid
     expect((await status())?.version).toBe(releasedVersion)
@@ -322,14 +348,29 @@ describe.skipIf(!RELEASED)('a released master and this one, each over the other\
       return current?.version === NEXT ? current : null
     }, 90_000, 250)
     expect(now.harnessd.masterPid).toBe(master)
-    expect(now.harnessd.masterVersion).toBeUndefined()
-    expect(daemon!.log()).not.toContain('re-executing')
+    if (releasedCanReexec) {
+      expect(now.harnessd).toMatchObject({ masterVersion: NEXT, reexecs: 1 })
+      expect(daemon!.log()).toContain(`now v${NEXT}`)
+    } else {
+      expect(now.harnessd.masterVersion).toBeUndefined()
+      expect(daemon!.log()).not.toContain('re-executing')
+    }
     await until('the released master to keep the update', () => daemon!.log().includes('the update stayed up — keeping it'), 30_000)
+    if (!releasedCanReexec) {
+      // A master from before the updater left the core runs none, and could not become this build's: the
+      // core runs it beside itself (core/updaterBeside.ts), so the next build still arrives.
+      expect(daemon!.log()).toContain('[update] this core\'s master runs no updater — running it beside this core')
+      offered = 'later'
+      await until(`the released master to run ${LATER}`, async () => (await status())?.version === LATER || null, 90_000, 250)
+      expect((await status())?.harnessd.masterPid).toBe(master)
+      await until('the released master to keep it too', () => daemon!.log().split('the update stayed up — keeping it').length > 2 || null, 30_000)
+      newest = LATER
+    }
     await daemon!.restart()
-    expect((await status())?.harnessd).toMatchObject({ masterVersion: NEXT, masterPid: daemon!.pid })
+    expect((await status())?.harnessd).toMatchObject({ masterVersion: newest, masterPid: daemon!.pid })
   })
 
-  it('this master runs the older bundle\'s core when it finds it back on disk, without re-executing on it', async () => {
+  it('this master returns to the released bundle, re-executing only when it answers the probe', async () => {
     onTestFailed(() => { console.log(`---- daemon log\n${daemon?.log().split('\n').slice(-120).join('\n')}`) })
     offered = 'released'   // not newer: the older core's updater leaves it alone
     const master = daemon!.pid
@@ -340,7 +381,19 @@ describe.skipIf(!RELEASED)('a released master and this one, each over the other\
       const current = await status()
       return current?.version === releasedVersion ? current : null
     }, 60_000, 250)
-    expect(now.harnessd).toMatchObject({ masterVersion: NEXT, masterPid: master, reexecs: 0 })
-    expect(daemon!.log().slice(from)).toContain('did not answer its probe (Unknown command: __harnessd-probe) — keeping this master')
+    expect(now.harnessd).toMatchObject({
+      masterVersion: releasedCanReexec ? releasedVersion : newest,
+      masterPid: master,
+      reexecs: releasedCanReexec ? 1 : 0,
+    })
+    if (releasedCanReexec) expect(daemon!.log().slice(from)).toContain(`now v${releasedVersion}`)
+    else expect(daemon!.log().slice(from)).toMatch(new RegExp(`did not answer its probe \\(${OLD_REFUSAL}\\) — keeping this master`))
+    // This master over a core too old to ask for a process on demand starts each as that core binds
+    // (harnessd/services.ts `unasked`): models, which a core of protocol 4 asks for only once grid is in use,
+    // the gateway, which it asks for only signed in or with something paired, and the viewers, which a core of
+    // protocol 5 asks for only once something needs them.
+    for (const name of releasedCanReexec ? [] : ['models', 'gateway', 'viewers']) {
+      await until(`this master to start ${name} for the older core`, () => daemon!.log().slice(from).includes(`[harnessd] service ${name} started`) || null, 30_000, 200)
+    }
   })
 })

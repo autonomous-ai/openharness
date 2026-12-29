@@ -100,21 +100,21 @@ const binding = {
 }
 const proPlan = {
   id: 'plan-pro', name: 'Pro', cpus: '1', memory: '2g', maxAgents: 10, priceUsd: 20,
-  dailyVoiceLimitSeconds: 1800,
+  dailyVoiceLimitSeconds: 7200,
   autonomousEnv: 'prod',
   authMode: 'managed', isDefault: false, available: true, externalPlanId: 38,
   externalPlanName: 'Pro', campaignCode: 'ai-harness-device', externalMetadata: null,
   catalogSource: 'autonomous-bff', catalogSyncedAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
 }
-const maxPlan = { ...proPlan, id: 'plan-max', name: 'Max', priceUsd: 100, dailyVoiceLimitSeconds: 0, externalPlanId: 39 }
-const freePlan = { ...proPlan, id: 'plan-free', name: 'Free', priceUsd: 0, dailyVoiceLimitSeconds: 600, externalPlanId: 37 }
+const maxPlan = { ...proPlan, id: 'plan-max', name: 'Max', priceUsd: 100, dailyVoiceLimitSeconds: 36_000, externalPlanId: 39 }
+const freePlan = { ...proPlan, id: 'plan-free', name: 'Free', priceUsd: 0, dailyVoiceLimitSeconds: 7200, externalPlanId: 37 }
 const remotePlan = {
   ...proPlan,
   id: 'plan-remote',
   name: 'Remote',
   priceUsd: 10,
   externalPlanId: 40,
-  dailyVoiceLimitSeconds: 3600,
+  dailyVoiceLimitSeconds: 7200,
   authMode: 'remote',
 }
 const attempt = {
@@ -181,9 +181,9 @@ describe('machine billing lifecycle', () => {
     voiceSnapshot.mockResolvedValue({
       machineId: binding.machineId,
       dayKey: '2026-07-24',
-      limitSeconds: 1800,
+      limitSeconds: 7200,
       usedSeconds: 380,
-      remainingSeconds: 1420,
+      remainingSeconds: 6820,
       resetAt: '2026-07-25T00:00:00.000Z',
     })
   })
@@ -578,12 +578,12 @@ describe('machine billing lifecycle', () => {
     expect(result.usage.dailyVoiceSeconds).toBe(380)
     expect(result.usage.voiceResetAt).toBe('2026-07-25T00:00:00.000Z')
     expect(result.currentPlan?.dailyTokenLimit).toBe(50_000_000)
-    expect(result.currentPlan?.dailyVoiceLimitSeconds).toBe(1800)
+    expect(result.currentPlan?.dailyVoiceLimitSeconds).toBe(7200)
     expect(result.plans.map((plan) => [plan.name, plan.dailyTokenLimit])).toEqual([
       ['Free', 10_000_000], ['Pro', 50_000_000], ['Max', 0],
     ])
     expect(result.plans.map((plan) => [plan.name, plan.dailyVoiceLimitSeconds])).toEqual([
-      ['Free', 600], ['Pro', 1800], ['Max', 0],
+      ['Free', 7200], ['Pro', 7200], ['Max', 36_000],
     ])
   })
 

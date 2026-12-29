@@ -1,4 +1,3 @@
-import 'codex_profiles.dart';
 import 'models.dart';
 import 'permission_modes.dart';
 
@@ -15,25 +14,22 @@ bool isInternalLaunchFolder(String folder) => RegExp(
   r'(?:^|/)(?:harness-monitor|machine-monitor|autonomous-grid)-\d{4}-\d{2}-\d{2}(?:-|$)',
 ).hasMatch(folder);
 
-/// One confirmed user launch. Model routes and account references stay paired
-/// with their agent; an account path only applies on the machine that owns it.
-/// Task text, files, branches and temporary worktree folders are not preferences.
+/// One confirmed user launch. Model routes stay paired with their agent. The
+/// account is not kept: new agents start on the one Settings ▸ Accounts says, and
+/// a `profile` an older app saved is ignored. Task text, files, branches and
+/// temporary worktree folders are not preferences.
 class LaunchSetup {
   const LaunchSetup({
     required this.engine,
     this.harnessId,
     this.permissionMode = kDefaultPermissionMode,
     this.model,
-    this.profile,
-    this.profileMachineId,
   });
 
   final String engine;
   final String? harnessId;
   final String permissionMode;
   final GridModel? model;
-  final LocalCodexProfile? profile;
-  final String? profileMachineId;
 
   Map<String, dynamic> toJson() => {
     'engine': engine,
@@ -41,12 +37,6 @@ class LaunchSetup {
     'permissionMode': permissionMode,
     if (model case final value?)
       'model': {'id': value.id, 'node': value.node, 'grid': value.grid},
-    if (profile case final value?)
-      'profile': {
-        'path': value.path,
-        'label': value.label,
-        'machineId': profileMachineId,
-      },
   };
 
   static LaunchSetup? fromJson(Object? raw) {
@@ -61,7 +51,6 @@ class LaunchSetup {
     }
     final mode = raw['permissionMode'];
     final model = raw['model'];
-    final profile = raw['profile'];
     return LaunchSetup(
       engine: engine,
       harnessId: harness,
@@ -77,21 +66,6 @@ class LaunchSetup {
               node: model['node'] is String ? model['node'] as String : '',
               grid: model['grid'] is String ? model['grid'] as String : null,
             )
-          : null,
-      profile:
-          engine == 'codex' &&
-              profile is Map &&
-              profile['path'] is String &&
-              profile['machineId'] is String
-          ? LocalCodexProfile(
-              profile['path'] as String,
-              profile['label'] is String
-                  ? profile['label'] as String
-                  : 'Profile',
-            )
-          : null,
-      profileMachineId: profile is Map && profile['machineId'] is String
-          ? profile['machineId'] as String
           : null,
     );
   }

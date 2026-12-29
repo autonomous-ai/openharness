@@ -46,7 +46,18 @@ typedef struct {
     // showing an empty line.
     char machine_id[ID_MAX];
     char machine[CABLE_NAME_MAX];
+    // WHERE THE AGENT RUNS AND WHAT THE DIAL MAY DO WITH IT. `host` is the daemon's short id (orca,
+    // ghostty, ...), empty when it did not say. `caps` is a CABLE_CAP_* set: an agent that lives outside
+    // Harness can be watched but not spoken to, and the dial holds back what it cannot take. A daemon
+    // that predates the field sends none, which reads as everything, so nothing changes for it.
+    char host[16];
+    uint8_t caps;
 } project_t;
+#define CABLE_CAP_S 1      // status
+#define CABLE_CAP_V 2      // voice
+#define CABLE_CAP_F 4      // focus
+#define CABLE_CAP_A 8      // answer
+#define CABLE_CAPS_ALL 15
 
 
 // The firmware version reported in `hello` and printed at boot, so a device on someone's desk can be
@@ -104,11 +115,6 @@ bool cable_client_start(void);
 // Whether `welcome` has been seen and the session is still believed to be live.
 bool cable_client_is_connected(void);
 
-// The machine's display name, as `welcome` gave it ("" until then). The dial shows the computer it is
-// plugged into, and there is exactly one — the machine picker this firmware used to carry existed for a
-// backend that is no longer part of the design.
-const char *cable_client_machine_name(void);
-
 // Copy the current agent list into `out`. Returns how many were written.
 //
 // The list is whatever the daemon last pushed; there is no request/response to wait on, which is the
@@ -119,21 +125,13 @@ typedef struct {
     uint32_t generation;
     int total;
     bool window;
+    bool machine_view;   // agents.end said `view: machine`: this computer's agents rather than a tab's (no window)
 } cable_agent_snapshot_t;
 // A complete roster and its workspace identity are copied under the same lock.
 // Returns -1 while a new roster is being assembled, leaving the UI intact.
 int cable_client_list_agents_snapshot(project_t *out, int max, cable_agent_snapshot_t *snapshot);
-int cable_client_list_agents(project_t *out, int max);
 uint32_t cable_client_agent_generation(void);
 bool cable_client_request_agents(void);
-
-// How many agents the account has across every machine (`agents.end.total`) — the overview's number. The
-// list above is the active tab; this is the fleet it was cut from.
-int cable_client_agent_total(void);
-
-// Whether a window is open at the far end: `agents.end.tab` names the active tab, and is "" when the app
-// is shut. An empty list with a window is an empty tab; without one it is a closed app — different screens.
-bool cable_client_has_window(void);
 
 // ── WHAT THE DIAL SAYS ──────────────────────────────────────────────────────────────────────────────
 // Message CONSTRUCTION stays in cable_client.c even for messages whose logic lives elsewhere: voice.c
@@ -141,16 +139,9 @@ bool cable_client_has_window(void);
 // emits — is one file's business. A message built in three files is a vocabulary that drifts in three
 // directions.
 
-// Ask for the machine wheel. Mirrors `cable_client_list_agents`'s request half.
-void cable_client_list_machines(void);
-
 // The user tapped a row. ALWAYS answered — `machine.selected` or `machine.error`, never silence, because
 // the dial holds a spinner until one of them lands.
 void cable_client_select_machine(const char *machine_id);
-
-// The cabled computer's own machineId, as `welcome` gave it ("" until then). What `local` is judged
-// against, and what a select of the local row sends.
-const char *cable_client_machine_id(void);
 
 // ── swarms ──────────────────────────────────────────────────────────────────────────────────────────
 // The window's swarms: named groups of agents, one of them on screen. The daemon relays the whole list
@@ -169,30 +160,10 @@ typedef struct {
     char name[CABLE_NAME_MAX];
     int  agents;          // how many agents it holds — drawn as a count, never as members
     // How many TILES it holds, of any kind: agents, shells, viewers. A tab with a terminal and no
-    // agent has agents=0 and panes=1, and the difference is what keeps it in the switcher — see
-    // swarm_picker_rebuild(). A daemon too old to send it reports panes==agents, which is the old
-    // behaviour exactly.
+    // agent has agents=0 and panes=1; the switcher leaves it out (ui_swarms_replace). A daemon too
+    // old to send it reports panes==agents, which is the old behaviour exactly.
     int  panes;
 } cable_swarm_t;
-
-/*
- * ONE TILE OF THE SELECTED TAB'S GRID, exactly where the window put it.
- *
- * Unit rectangle in THOUSANDTHS of the grid — integers on the wire, scaled to whatever face reads
- * them. `agent_id` is empty for a tile this device cannot drive (a shell, a viewer); it still holds
- * its place, because a shape with a tile missing is not that shape.
- *
- * RELAYED, NEVER DERIVED. The device used to guess the shape from the agent count via the app's
- * `PanePreset.defaultFor`, which is right until somebody picks a different preset — and it could never
- * express `auto` (whose column count the window MEASURES against its own width) or a hand-dragged
- * resize at all. An empty list means a daemon or a window too old to send one, and the guess is still
- * there behind it.
- */
-#define SWARM_TILES_MAX 24   // the window's own ceiling, same as the rows above
-typedef struct {
-    int16_t x1, y1, x2, y2;   // 0..1000
-    char    agent_id[ID_MAX];
-} cable_tile_t;
 
 // One row of the window's unread list, as `notif.replace` carries it. `summary` is
 // the finished turn's recap or the question's own words. Match the home preview's
@@ -209,15 +180,27 @@ typedef struct {
     bool failed; // Optional explicit host metadata; never inferred from prose.
     // Local display bookkeeping. Incoming snapshots never supply these values.
     bool read_on_dial;
-    uint32_t display_revision;
+    uint32_t received_ms; // ms() when the row was filed; rows expire 6 h later (notice_expire)
 } cable_notif_t;
 
 bool cable_client_notification_read(const char *agent_id, const char *read_token);
 
 // The user tapped a swarm. Not answered — see above.
 void cable_client_select_swarm(const char *swarm_id);
-// Re-ask for the list (a screen that just opened wants it fresh).
-void cable_client_list_swarms(void);
+
+// ── the apps, named by `appFilter:"v1"` in the hello (spec 2026-11-14-dial-app-filter) ────────────────
+// With no window the dial holds one app's agents (Harness, Orca, Ghostty, ...):
+//   in   apps {shown, apps:[{id, name, count, waiting}]}   ≤16, the daemon's order, in the machine view only
+//   out  app.pick {app}                                     the app to show; answered with `apps` and its ring
+// An id goes back in `app.pick`, so one that cannot be held whole is dropped, never cut.
+#define CABLE_MAX_APPS 16
+#define CABLE_APP_ID_MAX 16
+typedef struct {
+    char id[CABLE_APP_ID_MAX];
+    char name[24];
+    uint16_t count, waiting;   // its agents, and how many of them wait on the reader; 0..999
+} cable_app_t;
+void cable_client_pick_app(const char *app);
 
 // Send what the user asked for, into `agent_id`. Fire-and-forget: everything after this arrives back as
 // `turn.started` / `turn.done`, or as `turn.error` in words a person can act on.
@@ -239,7 +222,16 @@ void cable_client_send_focus(const char *agent_id);
 // came up on its own. The window opens a tab for a tap; for a question it only brings the agent forward
 // when it is already on screen, and otherwise leaves the desk alone (a reconnect re-shows every
 // unanswered question, and each used to open a tab).
-void cable_client_send_open(const char *agent_id, const char *reason);
+// `row` is the id of the Needs you row that was tapped, as an agent may have more than one card; NULL for every other
+// open.
+void cable_client_send_open(const char *agent_id, const char *reason, const char *row);
+
+// Clarify on a Needs you row, answered by one `clarify.result` with the same `request`. The dial names the card and the
+// button and never a text. False: nothing went.
+bool cable_client_clarify(const char *id, const char *request);
+// Ask for a Needs you card's whole text, answered by one `needs.text` naming the same card. False: no id, one the answer
+// could not name whole, or nothing went.
+bool cable_client_needs_text(const char *id);
 
 // One report of a finger on the glass, on its way to the window on the computer.
 //
@@ -319,14 +311,6 @@ void cable_client_fw_accept(void);
 void cable_client_fw_progress(uint32_t written);
 void cable_client_fw_done(void);
 void cable_client_fw_error(const char *message);
-
-// Message-layer health, alongside cable_link_counters()'s framing health.
-//
-// `bad` counts payloads that were not readable JSON or carried no `t`; `unknown` counts well-formed
-// messages this build has no case for, plus frames whose payload TYPE this build does not know. They are
-// separate because they mean opposite things: `bad` is corruption or a bug, `unknown` is a daemon running
-// ahead of this firmware — a version mismatch someone can act on rather than a fault.
-void cable_client_counters(uint32_t *bad, uint32_t *unknown);
 
 // Read one host-owned question; review selections are exact option bitmasks.
 void cable_client_question_read(const char *agent_id, const char *request_id);

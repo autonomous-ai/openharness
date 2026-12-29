@@ -21,6 +21,8 @@ pub struct Machine {
     pub id: String,
     pub name: String,
     pub local: bool,
+    /// A shared machine is view-only; watching another client on an owned machine is not.
+    pub shared: bool,
     /// The control plane's word: running, offline, …
     pub status: String,
     pub reach: Reach,
@@ -57,6 +59,14 @@ pub struct Agent {
     pub project: String,
     pub branch: String,
     pub created_at: u64,
+    /// Keep the daemon's exact lifecycle identity. Millisecond sorting timestamps are not
+    /// sufficient to authorize a stop against a replacement session.
+    pub created_at_wire: String,
+    pub close_supported: bool,
+    pub terminal_available: bool,
+    /// Package identity, separate from the display name in `dsh`.
+    pub dsh_id: String,
+    pub permission_mode: String,
     /// When its conversation last moved (the daemon's `updatedAt`: dated work in its transcript,
     /// else its engine's last word, else its creation) — what the desktop and phone sort by.
     pub updated_at: u64,
@@ -315,6 +325,13 @@ pub fn agent_from(machine_id: &str, row: &Value, previous: Option<&Agent>) -> Ag
         project: s(&project, "name"),
         branch: s(&project, "branch"),
         created_at: time(row, "createdAt"),
+        created_at_wire: s(row, "createdAt"),
+        close_supported: row["closeSupported"] == true,
+        terminal_available: row.pointer("/terminal/available").and_then(Value::as_bool).unwrap_or_else(|| {
+            row.pointer("/terminal/runtimes").and_then(Value::as_array).is_some_and(|r| r.iter().any(|r| r["backend"] == "tmux"))
+        }),
+        dsh_id: s(row, "dsh"),
+        permission_mode: s(row, "permissionMode"),
         updated_at: time(row, "updatedAt"),
         known_at: previous.map(|p| p.known_at).unwrap_or_else(Instant::now),
         // Not `updatedAt`: the daemon restamps every row on each reconcile.
@@ -377,7 +394,7 @@ pub fn todos_of(input: &Value) -> Vec<(String, String)> {
 /// it gives them: a Bash call's description).
 pub fn describe_tool(tool: &str, input: &Value) -> String {
     let text = |k: &str| input.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
-    let file = |k: &str| text(k).map(|p| p.rsplit('/').next().unwrap_or(&p).to_string());
+    let file = |k: &str| text(k).map(|p| crate::sys::path_name(&p).to_string());
     let first = |v: String| v.lines().next().unwrap_or("").trim().to_string();
     let command = || match input.get("command") {
         Some(Value::Array(parts)) => parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
@@ -469,11 +486,35 @@ pub fn answer_text(q: &Question, typed: &str) -> Option<String> {
     }
 }
 
+/// A whole machine another account shares with this one (backend lib/machineAccess.ts): its owner
+/// named this account's address, or shared it with everyone at their domain ([team]) and this account
+/// added it. Used as the account's own; its owner alone renames, removes or shares it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MachineShare {
+    pub owner: String,
+    pub email: String,
+    pub team: bool,
+}
+
+impl MachineShare {
+    /// From a `sharedMachines` row's `share`.
+    pub fn of(share: &Value) -> MachineShare {
+        let text = |key: &str| share.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let (name, email) = (text("ownerName"), text("ownerEmail"));
+        MachineShare { owner: if name.is_empty() { email.clone() } else { name }, email, team: share.get("via").and_then(Value::as_str) == Some("domain") }
+    }
+}
+
 #[derive(Default)]
 pub struct Fleet {
     pub local_id: String,
     pub machines: Vec<Machine>,
     pub agents: HashMap<(String, String), Agent>,
+    /// The machines in [machines] another account shares with this one, by id.
+    pub shares: HashMap<String, MachineShare>,
+    /// Machines shared with this account's domain, not added yet: (id, name, share). Machines &
+    /// devices lists them, and Enter adds one.
+    pub to_add: Vec<(String, String, MachineShare)>,
 }
 
 /// Match the desktop and phone: the app's saved name, or its stable machine-id label.
@@ -483,7 +524,39 @@ pub fn machine_display_name(id: &str, name: Option<&str>) -> String {
 }
 
 impl Fleet {
+    /// The machine list's rows to keep: the account's own ([owned]) and the whole machines other
+    /// accounts share with it that are its to use (named for it, or added), noted in [shares]; one
+    /// shared with its domain and not added goes to [to_add]. A list that could not say ([shared]
+    /// absent) keeps the shared machines it had.
+    pub fn take_shared(&mut self, owned: &[Value], shared: Option<&Vec<Value>>) -> Vec<Value> {
+        let mut rows = owned.to_vec();
+        let Some(shared) = shared else {
+            rows.extend(self.shares.keys().filter_map(|id| self.machine(id))
+                .map(|m| serde_json::json!({ "machineId": m.id, "name": m.name, "status": m.status })));
+            return rows;
+        };
+        self.shares.clear();
+        self.to_add.clear();
+        for row in shared {
+            let id = row.get("machineId").and_then(Value::as_str).unwrap_or("").to_string();
+            if id.is_empty() || owned.iter().any(|o| o["machineId"] == row["machineId"]) { continue }
+            let share = MachineShare::of(&row["share"]);
+            if row["share"]["added"] == true {
+                self.shares.insert(id, share);
+                rows.push(row.clone());
+            } else {
+                let name = machine_display_name(&id, row.get("name").and_then(Value::as_str));
+                self.to_add.push((id, name, share));
+            }
+        }
+        rows
+    }
+
     pub fn machine(&self, id: &str) -> Option<&Machine> { self.machines.iter().find(|m| m.id == id) }
+    /// Another account's machine, shared view-only ([Machine::shared]) or whole ([shares]): its daemon
+    /// answers as its owner, so a harness there is never this account's to move (desktop's
+    /// `belongsToOtherAccount`).
+    pub fn belongs_to_other_account(&self, id: &str) -> bool { self.shares.contains_key(id) || self.machine(id).is_some_and(|m| m.shared) }
     pub fn machine_mut(&mut self, id: &str) -> Option<&mut Machine> { self.machines.iter_mut().find(|m| m.id == id) }
     /// The account's record for this computer; the local PTY transport is not another machine.
     pub fn registered_local_machine(&self) -> Option<&Machine> {
@@ -532,13 +605,18 @@ impl Fleet {
 
     /// Upsert rows without dropping anyone — the fast live-only list arriving before the full one.
     pub fn merge_roster(&mut self, machine_id: &str, rows: &[Value]) {
-        for row in rows {
-            let id = s(row, "id");
-            if id.is_empty() { continue }
-            let key = (machine_id.to_string(), id);
-            let agent = agent_from(machine_id, row, self.agents.get(&key));
-            self.agents.insert(key, agent);
-        }
+        for row in rows { self.merge_row(machine_id, row) }
+    }
+
+    /// One row, merged with what is already known of it. A create's reply (`describe`) names no tmux pane, and the
+    /// daemon's `agent_synced` for the same harness can come first: a row built from nothing wiped the pane that frame
+    /// gave, and the OS welcome could not find its own pane by it (Harness OS 0.1.18's VM runs, 2026-11-25).
+    pub fn merge_row(&mut self, machine_id: &str, row: &Value) {
+        let id = s(row, "id");
+        if id.is_empty() { return }
+        let key = (machine_id.to_string(), id);
+        let agent = agent_from(machine_id, row, self.agents.get(&key));
+        self.agents.insert(key, agent);
     }
 
     pub fn find_by_session(&mut self, machine_id: &str, session: &str) -> Option<&mut Agent> {
@@ -593,6 +671,11 @@ fn cache_path() -> std::path::PathBuf {
     crate::app::state_dir().join("fleet.json")
 }
 
+pub(crate) fn cached_owner() -> Option<String> {
+    let value: Value = serde_json::from_str(&std::fs::read_to_string(cache_path()).ok()?).ok()?;
+    value["owner"].as_str().filter(|id| !id.is_empty() && !crate::local::is_local(id)).map(str::to_string)
+}
+
 impl Fleet {
     /// Restore only after this user's daemon identifies the current account's machine. Old caches
     /// had no owner and may have come from another OS user's TCP listener; never adopt those.
@@ -607,7 +690,7 @@ impl Fleet {
         for m in value.get("machines").and_then(Value::as_array).into_iter().flatten() {
             let id = s(m, "id");
             if id.is_empty() || self.machine(&id).is_some() { continue }
-            self.machines.push(Machine { name: s(m, "name"), local: m.get("local").and_then(Value::as_bool).unwrap_or(false), status: s(m, "status"), reach: Reach::Unknown, id });
+            self.machines.push(Machine { shared: m["shared"] == true, name: s(m, "name"), local: m.get("local").and_then(Value::as_bool).unwrap_or(false), status: s(m, "status"), reach: Reach::Unknown, id });
         }
         for a in value.get("agents").and_then(Value::as_array).into_iter().flatten() {
             let machine = s(a, "machine");
@@ -622,7 +705,7 @@ impl Fleet {
 
     pub fn save_cache(&self) {
         if self.agents.is_empty() || self.local_id.is_empty() || crate::local::is_local(&self.local_id) { return }
-        let machines: Vec<Value> = self.machines.iter().map(|m| serde_json::json!({ "id": m.id, "name": m.name, "local": m.local, "status": m.status })).collect();
+        let machines: Vec<Value> = self.machines.iter().map(|m| serde_json::json!({ "id": m.id, "name": m.name, "local": m.local, "shared": m.shared, "status": m.status })).collect();
         let agents: Vec<Value> = self.agents.values().map(|a| serde_json::json!({
             "machine": a.machine_id, "activeAt": a.active_at,
             "row": { "id": a.id, "sessionId": a.session_id, "name": a.name, "engine": a.engine, "status": a.status,
@@ -653,6 +736,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn whole_machines_shared_with_the_account_are_kept_and_one_for_the_team_waits_to_be_added() {
+        use serde_json::json;
+        let mut fleet = Fleet::default();
+        let owned = vec![json!({ "machineId": "own", "name": "studio" })];
+        let share = |via: &str, added: bool| json!({ "ownerName": "Dee", "ownerEmail": "dee@acme.io", "via": via, "added": added });
+        let shared = vec![
+            json!({ "machineId": "named", "name": "Dee's Mac", "share": share("email", true) }),
+            json!({ "machineId": "team", "name": "GPU box", "share": share("domain", true) }),
+            json!({ "machineId": "waiting", "name": null, "share": share("domain", false) }),
+            // Also the account's own: its own row wins.
+            json!({ "machineId": "own", "share": share("email", true) }),
+        ];
+        let rows = fleet.take_shared(&owned, Some(&shared));
+        assert_eq!(rows.iter().map(|r| r["machineId"].as_str().unwrap()).collect::<Vec<_>>(), ["own", "named", "team"]);
+        assert_eq!(fleet.shares.get("named"), Some(&MachineShare { owner: "Dee".into(), email: "dee@acme.io".into(), team: false }));
+        assert!(fleet.shares["team"].team);
+        assert_eq!(fleet.to_add, vec![("waiting".to_string(), "machine-waiting".to_string(), MachineShare { owner: "Dee".into(), email: "dee@acme.io".into(), team: true })]);
+        // A list that could not say what is shared keeps what it had.
+        fleet.machines.push(Machine { shared: false, id: "named".into(), name: "Dee's Mac".into(), local: false, status: "running".into(), reach: Reach::Ready });
+        let kept = fleet.take_shared(&owned, None);
+        assert_eq!(kept.iter().map(|r| r["machineId"].as_str().unwrap()).collect::<Vec<_>>(), ["own", "named"]);
+        assert!(fleet.shares.contains_key("named"));
+        // An owner with no name is shown by address.
+        assert_eq!(MachineShare::of(&json!({ "ownerName": " ", "ownerEmail": "dee@acme.io" })).owner, "dee@acme.io");
+    }
+
+    #[test]
     fn cache_needs_the_current_accounts_owner_and_drops_legacy_unscoped_data() {
         let mut cached = serde_json::json!({
             "owner": "account-a", "machines": [{"id": "remote-a", "name": "private-machine"}],
@@ -676,7 +786,7 @@ mod tests {
         let shell = crate::local::MACHINE;
         let mut fleet = Fleet { local_id: "registered-local".into(), ..Default::default() };
         for (id, name, local) in [(shell, "m0", true), ("registered-local", "office", true), ("remote", "GPU rig", false)] {
-            fleet.machines.push(Machine { id: id.into(), name: name.into(), local, status: "running".into(), reach: Reach::Ready });
+            fleet.machines.push(Machine { shared: false, id: id.into(), name: name.into(), local, status: "running".into(), reach: Reach::Ready });
         }
         assert_eq!(fleet.machine_name(shell), "office");
         assert_eq!(fleet.machine_name("registered-local"), "office");

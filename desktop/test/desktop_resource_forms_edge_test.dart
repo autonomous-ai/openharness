@@ -8,6 +8,7 @@ import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/models/api_connections_controller.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/state/account_devices.dart' show LinkAsk;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/widgets/api_picker_form.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
@@ -259,6 +260,41 @@ void main() {
   });
 
   testWidgets(
+    'deleting an API says what it removes, its buttons in a bar at the foot, Cancel first',
+    (tester) async {
+      final app = _App();
+      final controller = ApiConnectionsController(app, machineId: 'm')
+        ..loaded = true
+        ..connections = [_connection];
+      addTearDown(app.dispose);
+      addTearDown(controller.dispose);
+      await _mount(
+        tester,
+        ApiPickerForm(
+          controller: controller,
+          connectionId: _connection.id,
+          removing: true,
+          onClose: (_) {},
+          onFocusChanged: (_) {},
+        ),
+      );
+      expect(
+        find.textContaining('This removes the API and its saved key from '),
+        findsOneWidget,
+      );
+      final bar = find.byKey(const ValueKey('api-form:delete-bar'));
+      expect(
+        find.descendant(of: bar, matching: _api('delete')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(_api('cancel')).dx,
+        lessThan(tester.getTopLeft(_api('delete')).dx),
+      );
+    },
+  );
+
+  testWidgets(
     'native API deletion starts on Cancel and requires choosing Delete',
     (tester) async {
       final app = _App();
@@ -354,4 +390,87 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'a machine asking for its password says why when the account has no room for this app',
+    (tester) async {
+      // The password is one way in; the devices list is the other — under the search panel's prompt
+      // too, which is where a browser that could not join the device list is sent first.
+      final app = _App();
+      addTearDown(app.dispose);
+      await _mount(
+        tester,
+        MachinePickerForm(
+          app: app,
+          kind: MachinePickerFormKind.connect,
+          machineId: 'm',
+          onClose: (_) {},
+          onFocusChanged: (_) {},
+        ),
+      );
+      final line = find.textContaining('your account has too many devices');
+      expect(line, findsNothing);
+      app.deviceListTooManyForTest = true;
+      await tester.pump();
+      expect(line, findsOneWidget);
+      expect(find.byKey(const Key('device-list-review')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a machine that says why it asks for its password: beside the field',
+    (tester) async {
+      final app = _App();
+      addTearDown(app.dispose);
+      await _mount(
+        tester,
+        MachinePickerForm(
+          app: app,
+          kind: MachinePickerFormKind.connect,
+          machineId: 'm',
+          onClose: (_) {},
+          onFocusChanged: (_) {},
+        ),
+      );
+      final machines = find.byKey(const ValueKey('machine-form:Machines'));
+      for (final ask in LinkAsk.values) {
+        app
+          ..stateOf('m')!.linkAsk = ask
+          ..deviceListTooManyForTest = false;
+        await tester.pump();
+        expect(
+          find.text(ask.sentence(app.stateOf('m')!.machine.displayName)),
+          findsOneWidget,
+        );
+        final full = ask == LinkAsk.tooMany;
+        expect(
+          find.byKey(const ValueKey('remote-password-connect-field')),
+          full ? findsNothing : findsOneWidget,
+        );
+        expect(machines, full ? findsOneWidget : findsNothing);
+        expect(
+          find.byKey(const ValueKey('machine-form:Connect')),
+          full ? findsNothing : findsOneWidget,
+        );
+      }
+      // The keys follow: Machines has them now, and the field again once there is room.
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(app.machinesRequest, (phones: false));
+      app
+        ..stateOf('m')!.linkAsk = null
+        ..deviceListTooManyForTest = false;
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('remote-password-connect-field')),
+            )
+            .focusNode!
+            .hasFocus,
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

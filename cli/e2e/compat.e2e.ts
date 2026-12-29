@@ -12,12 +12,13 @@
  * the desktop app, `hn` and the phone were written against the released daemon's answers.
  *
  * Skipped unless COMPAT_FROM names a released bundle, so CI does not build old releases. Before a
- * release: build the last released tag's bundle (`node build-bundle.mjs` in a checkout of it) and run
+ * release: use the current published bundle (0.3.60 or later), or build the last released tag's bundle
+ * (`node build-bundle.mjs` in a checkout of it) and run
  * `COMPAT_FROM=<that>/dist/cli.js npm run test:e2e -- compat`. `COMPAT_REPORT=<file>` writes both
  * sides' answers and every difference, for reading one by one.
  */
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -25,27 +26,37 @@ import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 
 const FROM = process.env.COMPAT_FROM
+/** No `grid` on either side's machine as far as the daemons can tell: never the developer's own, and the
+ *  same answer from both. */
+const NO_GRID = '/nonexistent/harness-compat/grid'
 
 /**
  * Differences on purpose, by the path that differs (a prefix covers everything under it), each with
  * why. Keep this honest: a difference nobody can explain is a regression until shown otherwise.
  */
+// Found by QA on a quiet machine: 0.3.60 already ships terminal_info, permission frames, stopped
+// conversations and retained names. Requiring the old differences rejected 125 identical replies.
+// Remove shipped allowances instead of making the stale-explanation guard optional.
 const CHANGED: Record<string, string> = {
-  // The terminal streams passed `terminal_info` over and nothing answered it, so hn waited out its
-  // three seconds each time. It is answered now: what the pane runs and where, or why not.
-  'terminal_info claude': 'answered now; the released build left it unanswered',
-  'terminal_info codex': 'answered now; the released build left it unanswered',
-  'terminal_info with nothing': 'answered now; the released build left it unanswered',
-  'terminal_info for no such agent': 'answered now; the released build left it unanswered',
-  // A permission dialog's question says it is one (#764): `permission` carries the dialog and that the
-  // desktop resolves it, so a device shows a notice rather than a question to answer. A field added,
-  // nothing taken away; a frame's keys are compared as one line, so the addition reads as a change.
-  'frames of a permission on claude[3]': 'commander_question adds permission (#764); every key it had stays',
-  'frames of a permission on codex[2]': 'commander_question adds permission (#764); every key it had stays',
-  // A conversation the daemon keeps as a stopped one reads like a live one (#797, round 24). The released
-  // build said NOT_FOUND, so a conversation the daemon had to leave for a new one could not be read at all.
-  'session_get codex while stopped': 'answered now; the released build said NOT_FOUND for a stopped conversation',
+  // A released build of 0.7.99 or older answers no `cancel`; no app of theirs names its request (#6216).
+  'cancel with nothing': 'a Stop that names its request is answered how it ended',
+  'cancel for no such agent': 'a Stop that names its request is answered how it ended',
+  'cancel while idle': 'a Stop that names its request is answered how it ended',
 }
+
+/**
+ * Changes made on purpose that show in the same field under many steps, by its path. Each must still
+ * match a difference, like CHANGED.
+ */
+const CHANGED_FIELDS: Array<[RegExp, string, { optional?: boolean }?]> = [
+  // Whether the search index had finished its first build when the query came, and how many conversations
+  // it still had to read, is timing; search runs in its own process now (#829) and is often ready sooner.
+  [/^\.session_search [^.]*\.(ready|pending)$/, 'the index\'s readiness, and what it still has to read, at the moment of the query is timing', { optional: true }],
+  // A row created with no mode learns it from the engine's arguments once discovery sees the process
+  // (core/agents/discovery.ts, fill-only), in both builds. Whether that lands before agent_create answers
+  // is timing: the release check of 08548179c met null against "auto" once, and its earlier run met none.
+  [/^\.agent_create [^.]*\.agent\.permissionMode$/, 'the permission mode is read back from the engine\'s arguments, before or after the answer', { optional: true }],
+]
 
 type Engine = 'claude' | 'codex'
 type Answers = Record<string, unknown>
@@ -65,6 +76,10 @@ function comparable(d: IsolatedDaemon, known: Map<string, string>) {
   const walk = (value: unknown, key = ''): unknown => {
     if (typeof value === 'string') {
       if (VOLATILE.has(key)) return '<v>'
+      // Found by QA on a quiet machine: once both builds answer terminal_info, their independently
+      // allocated PTYs differ under parallel e2e. Only valid macOS/Linux device identities compare
+      // alike; an absent tty, a changed type or a malformed path still differs.
+      if (key === 'tty' && /^\/dev\/(?:ttys\d+|pts\/\d+)$/.test(value)) return '<tty>'
       let text = value
       for (const root of roots) text = text.split(root).join('<root>')
       return text.replace(UUID, name).replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<iso>')
@@ -92,6 +107,12 @@ function comparable(d: IsolatedDaemon, known: Map<string, string>) {
 function shape(frames: Frame[]): string[] {
   const out: string[] = []
   for (const frame of frames) {
+    // When the activity is announced is timing, not an answer: one run's sequence had an extra
+    // agent_activity before turn_started, or after turn_summary, on either build.
+    if (frame.type === 'agent_activity') continue
+    // A heartbeat comes every few seconds of an open turn: whether a question's turn lasts long enough for
+    // one is timing too. Under load one run's question had an extra turn_heartbeat, on either build.
+    if (frame.type === 'turn_heartbeat') continue
     const keys = Object.keys(frame.payload ?? {}).sort().join(',')
     const line = `${frame.type} {${keys}}`
     if (out.at(-1) !== line) out.push(line)
@@ -117,7 +138,7 @@ async function scenario(d: IsolatedDaemon): Promise<Answers> {
   const walk = comparable(d, known)
   const answers: Answers = {}
   const client = await LocalClient.connect(d)
-  // A request some daemons never answer (`cancel` is fire-and-forget) is recorded as such: that is
+  // A request some daemons never answer (`cancel` up to 0.7.99) is recorded as such: that is
   // part of what the apps see too.
   const ask = async (step: string, type: string, payload: Record<string, unknown> = {}, ms = 60_000): Promise<Record<string, any>> => {
     const answer = await client.request(type, payload, ms).catch(() => ({ '<no reply>': true }))
@@ -154,8 +175,12 @@ async function scenario(d: IsolatedDaemon): Promise<Answers> {
   for (const engine of ENGINES) {
     const from = client.frames.length
     const ended = client.next((frame) => frame.type === 'turn_ended' && frame.agentId === agent[engine], 60_000, `turn_ended (${engine})`)
+    // Its recap, which this build sends after a quiet window and the released one at once.
+    const recap = client.next((frame) => frame.type === 'turn_summary' && (frame.agentId === agent[engine] || (frame.payload as Answers | undefined)?.agentId === agent[engine]),
+      60_000, `turn_summary (${engine})`)
     client.send('message', { agentId: agent[engine], content: `compat turn on ${engine}` })
     await ended
+    await recap
     await new Promise((done) => setTimeout(done, 1_000))
     answers[`frames of a turn on ${engine}`] = shape(client.frames.slice(from).filter((frame) => frame.agentId === agent[engine] || (frame.payload as Answers | undefined)?.agentId === agent[engine]))
   }
@@ -215,16 +240,38 @@ async function scenario(d: IsolatedDaemon): Promise<Answers> {
     await ask(`agent_recent ${engine}`, 'agent_recent', { agentId: agent[engine] })
     await ask(`terminal_info ${engine}`, 'terminal_info', { agentId: agent[engine] })
     await ask(`agent_read_file ${engine}`, 'agent_read_file', { agentId: agent[engine], path: 'README.md' })
+    await ask(`git_pull_request ${engine}`, 'git_pull_request', { agentId: agent[engine] })
+    // Quiet-machine QA: the handoff's edge-host move must preserve both the reply and what the next
+    // engine actually reads. Empty/error replies cannot pass merely by matching each other.
+    const handoff = await ask(`agent_handoff_prepare ${engine}`, 'agent_handoff_prepare', {
+      agentId: agent[engine], changeId: '0123456789abcdef0123456789abcdef', targetEngine: engine === 'claude' ? 'codex' : 'claude',
+    })
+    expect(handoff.error, JSON.stringify(handoff)).toBeUndefined()
+    expect(handoff.file).toEqual(expect.any(String))
+    for (const [kind, path] of [['summary', handoff.file], ['transcript', handoff.file.replace(/\.md$/, '.transcript.md')]]) {
+      answers[`handoff ${kind} ${engine}`] = walk(readFileSync(join(cwd(engine), path), 'utf8'))
+    }
   }
   await ask('models_list', 'models_list')
   await ask('git_project_info', 'git_project_info', { path: cwd('claude') })
   await ask('fs_list_dir', 'fs_list_dir', { path: d.projectsDir })
   await ask('project_preview', 'project_preview', { path: cwd('claude') })
   await ask('codex_profiles_list', 'codex_profiles_list')
+  await ask('api_connections', 'api_connections', { action: 'list' })
   await ask('claude_login_status', 'claude_login_status')
   await ask('agents_cleanup_preview', 'agents_cleanup_preview')
   await ask('harness_devices_list', 'harness_devices_list')
   await ask('theme_set', 'theme_set', { background: '#000000', foreground: '#ffffff' })
+  // Models, in its own process from step 7 (docs/design/2026-10-06-core-boundary-next.md): the pickers, the
+  // Model Manager and its grid commands, a create on a grid model. Nothing that sets grid up is asked: a
+  // Set up, a Get or a Use would install it.
+  await ask('grid_models_list', 'grid_models_list')
+  await ask('grid_models_list with row state', 'grid_models_list', { rowState: true })
+  await ask('grid_fleet_models_list', 'grid_fleet_models_list')
+  await ask('grid_fleet_capabilities', 'grid_fleet_capabilities')
+  await ask('grid_fleet_run', 'grid_fleet_run', { args: ['--remote', 'ls', '--json'], timeoutMs: 5_000 })
+  await ask('grid_fleet_cancel', 'grid_fleet_cancel', { commandId: 'compat-not-running' })
+  await ask('agent_create on a grid model', 'agent_create', { engine: 'codex', cwd: cwd('codex'), gridModel: 'Qwen3-Coder-30B', gridName: 'mine', bypassPermission: true })
   await ask('a request nobody answers', 'compat_unknown_request')
   await ask('agent_create_status for no such creation', 'agent_create_status', { creationId: 'compat-no-such-creation' })
 
@@ -233,9 +280,13 @@ async function scenario(d: IsolatedDaemon): Promise<Answers> {
   const malformed = ['session_get', 'sessions_list', 'agent_recent', 'terminal_info', 'agent_read_file', 'agent_update', 'agent_fork',
     'agent_restart', 'agent_delete', 'agent_resume', 'agent_purge', 'agent_retarget', 'agent_close', 'cancel', 'question_response',
     'git_project_info', 'fs_list_dir', 'project_preview', 'session_tail', 'dsh_remove', 'dsh_install', 'dsh_update', 'theme_set',
-    'agent_create', 'agent_create_status', 'agent_handoff_prepare', 'agent_worktree_delete', 'message']
+    'agent_create', 'agent_create_status', 'agent_handoff_prepare', 'agent_worktree_delete', 'message',
+    // Moved out of the socket's switch into services (docs/design/2026-10-06-core-boundary-next.md, step 4).
+    'git_pull_request', 'codex_profile_link', 'api_connections',
+    // Into models' own process (step 7). A Get and a Use are left out: they set grid up.
+    'grid_fleet_run', 'grid_fleet_cancel', 'grid_fleet_model_stop']
   for (const type of malformed) {
-    // `cancel` and `message` are fire-and-forget: no build answers them, so waiting a minute shows nothing more.
+    // `message` is answered by no build and `cancel` by none up to 0.7.99: waiting a minute shows nothing more.
     const ms = type === 'cancel' || type === 'message' ? 5_000 : 60_000
     await ask(`${type} with nothing`, type, {}, ms)
     await ask(`${type} for no such agent`, type, { agentId: 'compat-no-such-agent', sessionId: 'compat-no-such-session', path: '/compat/no/such/path' }, ms)
@@ -257,6 +308,9 @@ async function scenario(d: IsolatedDaemon): Promise<Answers> {
   await ask('session_get codex while stopped', 'session_get', { sessionId: session.codex, limit: 1 })
   await ask('sessions_list codex while stopped', 'sessions_list', { agentId: agent.codex })
   await ask('agent_recent codex while stopped', 'agent_recent', { agentId: agent.codex })
+  await ask('agent_handoff_prepare codex while stopped', 'agent_handoff_prepare', {
+    agentId: agent.codex, changeId: 'fedcba9876543210fedcba9876543210', targetEngine: 'claude',
+  })
   // The model a resumed agent runs is what its engine reports once it is back, a race with the reply
   // on either build: v0.3.58 and this build each answered null in some runs and the model in others.
   // It is compared settled, in the rows read at the end.
@@ -285,7 +339,7 @@ describe.skipIf(!FROM)('what the apps see, compared with the released build', ()
     // This checkout as it ships: its bundle, under harnessd's master.
     const build = join(scratch, 'this')
     execFileSync(process.execPath, ['build-bundle.mjs'], { cwd: CLI_ROOT, env: { ...process.env, BUNDLE_OUT_DIR: build }, stdio: 'pipe' })
-    // The released build as it runs: its bundle, its core on its own (it has no master).
+    // The released build as it runs: 0.3.60 and later have a master too.
     const released = join(scratch, 'released')
     mkdirSync(released)
     copyFileSync(FROM!, join(released, 'cli.js'))
@@ -293,8 +347,8 @@ describe.skipIf(!FROM)('what the apps see, compared with the released build', ()
     for (const dir of [build, released]) writeFileSync(join(dir, 'package.json'), '{"type":"module"}\n')
 
     for (const [side, options] of [
-      ['released', { scriptPath: join(released, 'cli.js'), noMaster: true, env: { ADAPTER_CLI_DIR: released } }],
-      ['this', { scriptPath: join(build, 'cli.js'), env: { ADAPTER_CLI_DIR: build } }],
+      ['released', { scriptPath: join(released, 'cli.js'), env: { ADAPTER_CLI_DIR: released, HARNESS_GRID_BIN: NO_GRID } }],
+      ['this', { scriptPath: join(build, 'cli.js'), env: { ADAPTER_CLI_DIR: build, HARNESS_GRID_BIN: NO_GRID } }],
     ] as const) {
       const d = await IsolatedDaemon.create(options)
       // tmux titles each new pane with the machine's name as it is then, and a daemon refuses that title
@@ -327,7 +381,7 @@ describe.skipIf(!FROM)('what the apps see, compared with the released build', ()
     const explained = (path: string) => Object.keys(CHANGED).find((prefix) => {
       const step = `.${prefix}`
       return path === step || path.startsWith(`${step}.`) || path.startsWith(`${step}[`)
-    })
+    }) ?? CHANGED_FIELDS.find(([field]) => field.test(path))?.[0].source
     const added = found.filter((difference) => difference.from === undefined)
     const unexplained = found.filter((difference) => difference.from !== undefined && !explained(difference.path))
     if (process.env.COMPAT_REPORT) {
@@ -340,5 +394,8 @@ describe.skipIf(!FROM)('what the apps see, compared with the released build', ()
     expect(unexplained, `${unexplained.length} differences from ${released.version}; see COMPAT_REPORT`).toEqual([])
     // An explanation nothing needs any more is removed.
     for (const prefix of Object.keys(CHANGED)) expect(found.some((difference) => explained(difference.path) === prefix), `${prefix} no longer differs`).toBe(true)
+    for (const [field, , options] of CHANGED_FIELDS) {
+      if (!options?.optional) expect(found.some((difference) => field.test(difference.path)), `${field.source} no longer differs`).toBe(true)
+    }
   })
 })

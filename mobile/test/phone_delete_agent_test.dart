@@ -23,6 +23,9 @@ class _Conn extends WsConn {
 
   final calls = <(String, Map<String, dynamic>)>[];
 
+  /// What the machine answers the delete step with.
+  Map<String, dynamic> deleteReply = {'deleted': true};
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -30,8 +33,24 @@ class _Conn extends WsConn {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     calls.add((type, payload));
+    // Delete Harness: a review, then the delete under it.
+    if (type == 'agent_purge') {
+      return payload['mode'] == 'inspect'
+          ? {'reviewId': 'review-1'}
+          : deleteReply;
+    }
+    // It started no harnesses, so Stop and Delete ask as they always have.
+    if (type == 'agent_messages' && payload['action'] == 'children') {
+      return {'here': 0, 'away': <Object>[], 'notAsked': <Object>[]};
+    }
     return {};
   }
+
+  List<(String, String)> get purged => [
+    for (final (type, payload) in calls)
+      if (type == 'agent_purge')
+        (payload['agentId'] as String, payload['mode'] as String),
+  ];
 
   List<String> get deleted => [
     for (final (type, payload) in calls)
@@ -43,7 +62,13 @@ class _Conn extends WsConn {
 ///
 /// The second is the case the row's hold exists for — it cannot be opened, so a menu hung off the
 /// tap would never reach it.
-AppNotifier _app(_Conn conn) {
+///
+/// [withTerminal] adds a third, a terminal — running, or closed when [terminalStopped].
+AppNotifier _app(
+  _Conn conn, {
+  bool withTerminal = false,
+  bool terminalStopped = false,
+}) {
   final app = AppNotifier(
     config: AppConfig.dev,
     authSession: AuthSession(),
@@ -63,19 +88,30 @@ AppNotifier _app(_Conn conn) {
     ..nodeOnline = true
     ..connectionStatus = ConnectionStatus.connected
     ..agentLoadStatus = AgentLoadStatus.loaded
-    ..agents = const [
+    ..agents = [
       Agent(
         id: 'a0',
         name: 'Live one',
         engine: 'codex',
+        sessionId: 's0',
         terminalAvailable: true,
+        createdAt: DateTime.utc(2026, 10, 16, 1),
       ),
-      Agent(
+      const Agent(
         id: 'a1',
         name: 'Gone one',
         engine: 'codex',
         terminalAvailable: false,
       ),
+      if (withTerminal)
+        Agent(
+          id: 't0',
+          name: 'Shell',
+          engine: 'terminal',
+          status: terminalStopped ? 'stopped' : 'active',
+          terminalAvailable: !terminalStopped,
+          createdAt: DateTime.utc(2026, 9, 20, 1),
+        ),
     ];
   return app;
 }
@@ -155,5 +191,141 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(conn.deleted, ['a1']);
+  });
+
+  testWidgets('holding an agent offers Delete Harness too, and confirming '
+      'reviews then deletes it, conversation and all', (tester) async {
+    final conn = _Conn();
+    final app = _app(conn);
+    addTearDown(app.dispose);
+    await _pump(tester, app);
+
+    await tester.longPress(find.byType(AgentTile).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete Harness…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Live one?'), findsOneWidget);
+    expect(
+      find.textContaining('it cannot be opened again'),
+      findsOneWidget,
+      reason: 'says what Stop does not',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(conn.purged, [('a0', 'inspect'), ('a0', 'delete')]);
+    expect(conn.deleted, isEmpty, reason: 'not a Stop');
+    expect(app.machineStates['m']!.agents.map((agent) => agent.id), ['a1']);
+  });
+
+  testWidgets('Delete Harness backed out of asks nothing', (tester) async {
+    final conn = _Conn();
+    final app = _app(conn);
+    addTearDown(app.dispose);
+    await _pump(tester, app);
+
+    await tester.longPress(find.byType(AgentTile).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete Harness…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(conn.purged, isEmpty);
+    expect(app.machineStates['m']!.agents, hasLength(2));
+  });
+
+  testWidgets('a stopped terminal is reviewed then deleted, and leaves the '
+      'list', (tester) async {
+    final conn = _Conn();
+    final app = _app(conn, withTerminal: true, terminalStopped: true);
+    addTearDown(app.dispose);
+    await _pump(tester, app);
+
+    await tester.longPress(find.widgetWithText(AgentTile, 'Shell'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete Harness…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Shell?'), findsOneWidget);
+    expect(
+      find.textContaining('conversation'),
+      findsNothing,
+      reason: 'a terminal keeps none, so the dialog claims none',
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(conn.purged, [('t0', 'inspect'), ('t0', 'delete')]);
+    expect(conn.deleted, isEmpty, reason: 'not a Stop');
+    expect(app.machineStates['m']!.agents.map((agent) => agent.id), [
+      'a0',
+      'a1',
+    ]);
+    expect(find.text('Shell'), findsNothing);
+  });
+
+  testWidgets('a running terminal is refused: Stop it instead', (tester) async {
+    final conn = _Conn();
+    final app = _app(conn, withTerminal: true);
+    addTearDown(app.dispose);
+    await _pump(tester, app);
+
+    await tester.longPress(find.widgetWithText(AgentTile, 'Shell'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stop Harness…'), findsOneWidget);
+    await tester.tap(find.text('Delete Harness…'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text(
+          'A terminal keeps no conversation. Stop it instead.',
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Delete Shell?'),
+      findsNothing,
+      reason: 'refused before a confirm it would not honour',
+    );
+    expect(conn.purged, isEmpty);
+    expect(app.machineStates['m']!.agents, hasLength(3));
+  });
+
+  testWidgets('Delete Harness answered with kept says what stayed', (
+    tester,
+  ) async {
+    const reason =
+        "OpenCode's conversation is kept: other OpenCode data refers to it. "
+        'Delete it in OpenCode.';
+    final conn = _Conn()
+      ..deleteReply = {
+        'deleted': true,
+        'sessionDeleted': true,
+        'kept': [
+          {'what': 'engine-store', 'reason': reason},
+        ],
+      };
+    final app = _app(conn);
+    addTearDown(app.dispose);
+    await _pump(tester, app);
+
+    await tester.longPress(find.byType(AgentTile).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete Harness…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.text('Deleted. $reason'),
+      ),
+      findsOneWidget,
+    );
+    expect(app.machineStates['m']!.agents.map((agent) => agent.id), ['a1']);
   });
 }

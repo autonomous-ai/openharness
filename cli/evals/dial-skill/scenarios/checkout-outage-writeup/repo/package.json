@@ -1,0 +1,14 @@
+{
+  "name": "oxbowtinder-shop",
+  "version": "5.12.0",
+  "private": true,
+  "description": "Oxbow & Tinder: outdoor gear shop, catalog, cart and checkout",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "lint:alerts": "node scripts/check-alerts.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -2,7 +2,7 @@
 
 Use [CLAUDE.md](CLAUDE.md) for architecture, build commands, and testing.
 
-For every DSH dashboard, follow the [DSH workspace contract](design/dsh-workspace.md):
+For DSH dashboards, follow the [DSH workspace contract](design/dsh-workspace.md):
 70% viewer on the left, 30% real agent chat on the right, including loading,
 missing dependencies, failures, retries, and restoration. Reserve the chat slot
 before startup; never let an unavailable conversation become a full-width viewer.

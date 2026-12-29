@@ -1,3 +1,5 @@
+import 'browser_menu_guard.dart';
+
 import 'dart:async';
 
 import 'package:harness/shared/theme/app_icons.dart';
@@ -26,6 +28,8 @@ import 'link_another_machine_dialog.dart'
         kLinkServerStartCommand;
 import 'link_machine_dialog.dart';
 import 'machine_actions.dart';
+import 'device_list_review.dart' show DeviceListReviewLine;
+import 'pointer_words.dart';
 import 'terminal_name_prompt.dart';
 import 'terminal_prompt.dart';
 import 'transient_menus.dart';
@@ -319,6 +323,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
 
   @override
   void dispose() {
+    BrowserMenuGuard.release(_rowMenus);
     WidgetsBinding.instance.removeObserver(this);
     app.removeListener(_machinesChanged);
     _resourceTimer?.cancel();
@@ -453,7 +458,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
       description: source == null
           ? 'They keep running here. Open them on your other computer.'
           : offline
-          ? 'Open Harness on $name, then check again.'
+          ? 'Open Tim on $name, then check again.'
           : 'Connect to $name and open its existing harnesses.',
       action: app.isGuest
           ? 'Sign in'
@@ -502,8 +507,8 @@ class _MachinesPanelState extends State<_MachinesPanel>
           const SizedBox(height: 8),
           _Detail(
             email == null
-                ? '1. Open Harness and sign in with the same account.'
-                : '1. Open Harness and sign in as $email.',
+                ? '1. Open Tim and sign in with the same account.'
+                : '1. Open Tim and sign in as $email.',
           ),
           const SizedBox(height: 6),
           _CopyButton('Copy download link', kHarnessDownloadUrl.toString()),
@@ -534,25 +539,24 @@ class _MachinesPanelState extends State<_MachinesPanel>
     }
 
     // Anchor the context menu inside this overlay so it stays above the list.
-    return MenuAnchor(
+    return AppDropdown(
       controller: controller,
+      consumeOutsideTap: false,
       onOpen: () {
         if (!identical(_openRowMenu, controller)) _openRowMenu?.close();
         _openRowMenu = controller;
+        BrowserMenuGuard.hold(_rowMenus);
       },
       onClose: () {
-        if (identical(_openRowMenu, controller)) _openRowMenu = null;
+        if (identical(_openRowMenu, controller)) {
+          _openRowMenu = null;
+          BrowserMenuGuard.release(_rowMenus);
+        }
         _restoreFocus();
       },
-      menuChildren: [
+      children: [
         if (onEditPassword != null)
-          AppMenuItem(
-            label: 'Change password',
-            onPressed: () {
-              controller.close();
-              onEditPassword();
-            },
-          ),
+          AppMenuItem(label: 'Change password', onPressed: onEditPassword),
         AppMenuItem(label: 'Rename', onPressed: () => choose('rename')),
         if (!machine.isLocalMachine)
           AppMenuItem(
@@ -574,7 +578,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('1. Open Harness on your other computer.'),
+        const Text('1. Open Tim on your other computer.'),
         const SizedBox(height: 6),
         _Detail(
           email == null
@@ -586,7 +590,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
           spacing: 8,
           runSpacing: 4,
           children: [
-            _button('Download Harness', () async {
+            _button('Download Tim', () async {
               var opened = false;
               try {
                 opened = await launchUrl(
@@ -611,7 +615,10 @@ class _MachinesPanelState extends State<_MachinesPanel>
         const SizedBox(height: 16),
         const Text('2. Open Machines and choose Set password.'),
         const SizedBox(height: 6),
-        const _Detail('Back here, click Connect and enter that password.'),
+        _Detail(
+          'Back here, ${clickWord(capital: false)} Connect and enter that '
+          'password.',
+        ),
         const SizedBox(height: 12),
         _button(_server ? 'Hide server setup' : 'Set up a server…', () {
           setState(() => _server = !_server);
@@ -710,7 +717,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
           ? connect
           : null,
       subtitle: _machineDetails(machine, _resources[id]),
-      hint: offline ? 'Open Harness on $name to bring it online.' : status,
+      hint: offline ? 'Open Tim on $name to bring it online.' : status,
       action: canConnect
           ? _button(
               'Connect',
@@ -722,6 +729,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
           : null,
       menuBuilder: machine.machine.isShared ? null : menu,
       offline: offline,
+      footer: canConnect ? DeviceListReviewLine(notifier: app) : null,
     );
   }
 
@@ -986,6 +994,7 @@ class _MachineRow extends StatelessWidget {
     this.offline = false,
     this.onTap,
     this.hint,
+    this.footer,
   });
   final String name;
   final bool local;
@@ -997,6 +1006,9 @@ class _MachineRow extends StatelessWidget {
   final bool offline;
   final VoidCallback? onTap;
   final String? hint;
+
+  /// A line under the row, aligned with its text.
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -1075,6 +1087,11 @@ class _MachineRow extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 10),
                   child: Align(alignment: Alignment.centerRight, child: action),
                 ),
+              if (footer case final footer?)
+                Padding(
+                  padding: const EdgeInsets.only(left: 34, top: 4),
+                  child: footer,
+                ),
             ],
           );
         },
@@ -1101,14 +1118,17 @@ class _MachineRow extends StatelessWidget {
                   }
                   return KeyEventResult.ignored;
                 },
-                child: InkWell(
-                  onTap: onTap,
-                  onSecondaryTapDown: menu == null
-                      ? null
-                      : (details) => openMenu(details.localPosition),
-                  onLongPress: menu == null ? null : openMenu,
-                  borderRadius: BorderRadius.circular(8),
-                  child: row,
+                child: BrowserMenuOff(
+                  active: menu != null,
+                  child: InkWell(
+                    onTap: onTap,
+                    onSecondaryTapDown: menu == null
+                        ? null
+                        : (details) => openMenu(details.localPosition),
+                    onLongPress: menu == null ? null : openMenu,
+                    borderRadius: BorderRadius.circular(8),
+                    child: row,
+                  ),
                 ),
               );
         return Semantics(
@@ -1560,6 +1580,7 @@ class _MachinePasswordState extends State<_MachinePassword> {
                 : 'On ${widget.machine.machine.displayName}, open Machines → Set password.',
           ),
         ],
+        if (!_local) DeviceListReviewLine(notifier: widget.app),
         if (_local && _status?.hasPassword == true)
           Align(
             alignment: Alignment.centerLeft,

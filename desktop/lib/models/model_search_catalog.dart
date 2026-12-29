@@ -1,15 +1,28 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
+import '../accounts/accounts_models.dart';
 import '../core/models.dart';
 import '../state/swarm_navigation.dart';
 import '../usage/models_menu_controller.dart';
+import '../usage/usage_window.dart' show windowUsedLine;
+import '../widgets/pane_list.dart' show paneListClock;
 import '../widgets/resting_model_words.dart';
 import 'api_connections_controller.dart';
 import 'local_model.dart';
 import 'model_manager_controller.dart';
+
+/// Between a shared model's name and the machine serving it, in its row's title.
+const modelMachineSeparator = ' · ';
+
+/// What a shared model's second line says: the machine serving it, and the grid it serves on.
+String servedOn(String machine, String? grid) => [
+  if (machine.isNotEmpty) machine,
+  if (grid != null && grid.isNotEmpty) grid,
+].join(modelMachineSeparator);
 
 enum ModelSearchSection {
   subscriptions('Subscriptions'),
@@ -19,11 +32,7 @@ enum ModelSearchSection {
   /// Models a machine of yours can download: the grid catalog's picks for it. Its heading names the
   /// machine and its memory ([ModelSearchCatalog.catalogHeading]); this label is its search word.
   catalog('Get models'),
-  shared('Shared with you'),
-
-  /// Jev (System One) decision models, from any grid: they answer typed questions and cannot run
-  /// a harness, so they are listed last, apart from every model a harness can use.
-  jev('Jev models');
+  shared('Shared with you');
 
   const ModelSearchSection(this.label);
   final String label;
@@ -41,10 +50,12 @@ class ModelSearchEntry {
     this.api,
     this.apiModel,
     this.subscription,
+    this.account,
     this.node,
     this.searchAliases = const [],
     this.controller,
     this.own = false,
+    this.elsewhere = false,
     this.gridModel,
     this.sharedBy,
   });
@@ -57,24 +68,35 @@ class ModelSearchEntry {
   /// Null on the API's own row.
   final ApiModel? apiModel;
   final Map<String, Object?>? subscription;
+
+  /// One of the person's accounts, where their computer lists them. Elsewhere [subscription] is what was read of one.
+  final EngineAccount? account;
+
+  /// Whether [account] is none that is listed, but the one a pane was started on, whichever that is.
+  bool get isPanesOwn => account?.id.isEmpty ?? false;
+
+  /// What its preview is headed by: of an account, all its Accounts page says.
+  String get title => switch (account) {
+    final account? when !isPanesOwn => accountTitle(account),
+    _ => name,
+  };
   final List<String> searchAliases;
   final ModelManagerController? controller;
   final bool own;
+
+  /// Served by another machine — one of yours, or one shared with you. Its row is listed under
+  /// Shared with you even when it is [own], and keeps the controls an own model has.
+  final bool elsewhere;
   final GridModel? gridModel;
   final String? sharedBy;
 
-  /// A Jev (System One) decision model: called at `/v1/systemone`, never run as a harness.
-  bool get isJev => gridModel?.decision == true || local?.decision == true;
-
-  ModelSearchSection get section => subscription != null
+  ModelSearchSection get section => subscription != null || account != null
       ? ModelSearchSection.subscriptions
       : api != null
       ? ModelSearchSection.apis
-      : isJev
-      ? ModelSearchSection.jev
       : isDownload
       ? ModelSearchSection.catalog
-      : own
+      : own && !elsewhere
       ? ModelSearchSection.local
       : ModelSearchSection.shared;
 
@@ -103,8 +125,10 @@ class ModelSearchEntry {
     id: id,
     modelId: id,
     // An API's model is listed under its API's row, so it is named alone.
-    title: sharedBy?.isNotEmpty == true ? '$name · $sharedBy' : name,
-    detail: [source, node, status].whereType<String>().join(' · '),
+    title: sharedBy?.isNotEmpty == true
+        ? '$name$modelMachineSeparator$sharedBy'
+        : name,
+    detail: [source, node, if (status.isNotEmpty) status].nonNulls.join(' · '),
     swarmId: null,
     current: false,
     searchFields: [
@@ -141,6 +165,10 @@ class ModelSearchCatalog extends ChangeNotifier {
   final ModelManagerController manager;
   final ModelsMenuController subscriptions;
   final bool pollHosts;
+  AccountsController get _accounts => manager.app.accounts;
+
+  /// The computer whose accounts are listed: that of the pane which asked, or null for this one.
+  String? _accountsOf;
   final _hosts = <String, ModelManagerController>{};
   final _managedRowIds = <String, String>{};
   bool _visible = false;
@@ -197,6 +225,7 @@ class ModelSearchCatalog extends ChangeNotifier {
   void setVisible(bool visible) {
     if (_visible == visible) return;
     _visible = visible;
+    _followAccounts(visible);
     manager.apis.loadModels(wanted: visible);
     _machinesChanged();
     for (final controller in _hosts.values) {
@@ -241,6 +270,91 @@ class ModelSearchCatalog extends ChangeNotifier {
     _refresh();
   }
 
+  /// Their rows follow them, and the minutes their figures age by, while they are in sight.
+  void _followAccounts(bool follow) {
+    for (final each in [_accounts, paneListClock]) {
+      follow ? each.addListener(_refresh) : each.removeListener(_refresh);
+    }
+  }
+
+  /// Lists the accounts of [machineId], or with null this computer's.
+  void showAccountsOf(String? machineId) {
+    if (_accountsOf == machineId) return;
+    _accountsOf = machineId;
+    _refresh();
+  }
+
+  /// The computer whose accounts are listed, or would be once it has told them.
+  String? get accountsMachineId => _accountsOf ?? _accounts.thisComputer?.id;
+
+  /// Whether [accountsMachineId] runs a Harness from before accounts. Until it has answered, nobody knows.
+  bool get hasNoAccounts => switch (accountsMachineId) {
+    final id? => _accounts.statusOf(id) == AccountsStatus.unsupported,
+    null => true,
+  };
+
+  /// The person's accounts on [accountsMachineId]. While it has told none, what was read of them on every computer, as a
+  /// Harness from before accounts has it. None of someone else's. For a pane also [ModelSearchEntry.isPanesOwn], which the
+  /// picker lists where it can't tell the pane's account.
+  Iterable<ModelSearchEntry> _subscriptionEntries() sync* {
+    final machineId = accountsMachineId;
+    final machine = manager.app.stateOf(machineId ?? '');
+    if (_accountsOf != null && machine?.isOwnComputer != true) return;
+    final engines = machineId == null
+        ? const <EngineAccounts>[]
+        : _accounts.of(machineId);
+    if (engines.isEmpty) {
+      for (final row in subscriptions.rows) {
+        yield ModelSearchEntry(
+          id: subscriptionSearchId(row),
+          name: [
+            '${row['title'] ?? 'Subscription'}',
+            if ('${row['account'] ?? ''}'.isNotEmpty) '${row['account']}',
+          ].join(' · '),
+          source: 'Subscription',
+          status: '${row['status'] ?? 'Usage unavailable'}',
+          subscription: row,
+        );
+      }
+      return;
+    }
+    final now = paneListClock.now();
+    for (final account in engines.expand((engine) => engine.accounts)) {
+      yield ModelSearchEntry(
+        id: 'model:account:${account.engine.name}:${account.id}',
+        name: accountName(account),
+        source: account.engine.lab,
+        node: machine?.machine.displayName,
+        status: usageLine(account, _accounts.usageOf(account), now) ?? '',
+        account: account,
+        searchAliases: [accountTitle(account), account.engine.label],
+      );
+    }
+    if (_accountsOf == null) return;
+    for (final engine in AccountEngine.values) {
+      yield ModelSearchEntry(
+        id: 'model:account:${engine.name}:',
+        name: kOwnAccount,
+        source: engine.lab,
+        status: '',
+        account: EngineAccount(id: '', engine: engine, isDefault: false),
+        searchAliases: [engine.label],
+      );
+    }
+  }
+
+  /// What is used of each limit of [account]. What was read before it was signed out is no figure of it now.
+  List<String> limitsOf(EngineAccount account) {
+    if (account.state != AccountState.signedIn) return const [];
+    final now = paneListClock.now();
+    return [
+      for (final window
+          in _accounts.usageOf(account)?.current(now) ??
+              const <AccountWindow>[])
+        windowUsedLine(window, now),
+    ];
+  }
+
   Future<void> refresh({bool force = false}) async {
     _machinesChanged();
     if (_visible) manager.apis.loadModels(reread: force);
@@ -276,16 +390,12 @@ class ModelSearchCatalog extends ChangeNotifier {
     for (final section in manager.sections) {
       for (final model in section.models) {
         final owner = section.own ? _hostFor(model.node) : null;
-        // A Jev model folds only into a Jev model of yours, a chat model only into a chat one: a chat
-        // row would offer a Jev model to a harness.
         final matches =
             owner?.localModels
                 .where(
                   (local) =>
-                      local.decision == model.decision &&
                       (local.downloaded || local.canStop) &&
-                      (local.name.toLowerCase() == model.id.toLowerCase() ||
-                          local.id.toLowerCase() == model.id.toLowerCase()),
+                      local.answersTo(model.id),
                 )
                 .toList() ??
             const <LocalModel>[];
@@ -296,7 +406,6 @@ class ModelSearchCatalog extends ChangeNotifier {
           node: model.node,
           grid: model.grid ?? section.name,
           unavailable: model.unavailable,
-          decision: model.decision,
         );
         if (owner != null && matches.length == 1) {
           served[_managedKey(owner, matches.single)] = gridModel;
@@ -307,23 +416,24 @@ class ModelSearchCatalog extends ChangeNotifier {
           continue;
         }
         final words = sectionWords(section);
+        // Your models are this computer's. A model another machine serves — on your own grid too —
+        // is shared with you, named with that machine and its grid (owner, 2026-10-18: Muse-Glimmer,
+        // served by another machine on the account's grid, read as if it were on this one).
+        final here = section.own && identical(owner, manager);
+        final machine = owner?.machine?.machine.displayName ?? model.node;
         discovered.add(
           ModelSearchEntry(
             id: id,
-            name: model.id,
-            source: section.own
-                ? 'On your machines'
-                : 'Shared · ${section.name}',
-            node: owner?.machine?.machine.displayName ?? model.node,
-            searchAliases: [
-              model.node,
-              if (section.own) 'local',
-              if (model.decision) ...['jev', 'decision'],
-            ],
+            // Shown without its quant, as hn shows it; found, and switched onto, by its id.
+            name: withoutQuant(model.id),
+            source: here ? 'On this computer' : 'Shared · ${gridModel.grid}',
+            node: machine,
+            searchAliases: [model.id, model.node, if (here) 'local'],
             own: section.own,
+            elsewhere: !here,
             controller: owner,
             gridModel: gridModel,
-            sharedBy: section.own ? null : model.node,
+            sharedBy: here ? null : servedOn(machine, gridModel.grid),
             status:
                 offlineRowNote(model) ??
                 words.sentence ??
@@ -335,21 +445,9 @@ class ModelSearchCatalog extends ChangeNotifier {
         );
       }
     }
-    // A Jev model a machine of yours serves (`grid join --serve` of a decision GGUF) is listed once,
-    // under Jev models: its local row would offer it to a harness, which cannot run on it.
-    final deciders = {
-      for (final section in manager.sections)
-        if (section.own)
-          for (final model in section.models)
-            if (model.decision) model.id.toLowerCase(),
-    };
     final local = [
       for (final owner in [manager, ..._hosts.values])
-        for (final model in owner.localModels)
-          if (model.decision ||
-              (!deciders.contains(model.name.toLowerCase()) &&
-                  !deciders.contains(model.id.toLowerCase())))
-            (owner: owner, model: model),
+        for (final model in owner.localModels) (owner: owner, model: model),
     ];
     int rank(ModelManagerController owner, LocalModel model) =>
         owner.operationFor(model)?.active == true
@@ -383,14 +481,17 @@ class ModelSearchCatalog extends ChangeNotifier {
     // model on one machine need it to be told apart.
     final named = <String, int>{};
     for (final (:owner, :model) in local) {
-      final key = '${identityHashCode(owner)}:${model.name.toLowerCase()}';
+      final key = '${identityHashCode(owner)}:${model.shownName.toLowerCase()}';
       named[key] = (named[key] ?? 0) + 1;
     }
     bool twin(ModelManagerController owner, LocalModel model) =>
-        (named['${identityHashCode(owner)}:${model.name.toLowerCase()}'] ?? 0) >
+        (named['${identityHashCode(owner)}:${model.shownName.toLowerCase()}'] ??
+            0) >
         1;
     final all = [
       for (final (:owner, :model) in local)
+        // Another machine's — one of yours, or one shared with you — is listed as shared, under
+        // its machine and the grid it serves on, as a model found on a grid is.
         ModelSearchEntry(
           id: _managedRowIds.putIfAbsent(
             _managedKey(owner, model),
@@ -400,14 +501,21 @@ class ModelSearchCatalog extends ChangeNotifier {
           ),
           name: model.name.isEmpty || twin(owner, model)
               ? model.displayName
-              : model.name,
+              : model.shownName,
           source: 'Local',
           node: owner.machine?.machine.displayName,
           status: localStatus(model, controller: owner),
           local: model,
           own: true,
+          elsewhere: !identical(owner, manager),
           controller: owner,
           gridModel: served[_managedKey(owner, model)],
+          sharedBy: identical(owner, manager)
+              ? null
+              : servedOn(
+                  owner.machine?.machine.displayName ?? '',
+                  served[_managedKey(owner, model)]?.grid,
+                ),
           searchAliases: [
             ?owner.machine?.machine.hostname,
             ?model.quantization,
@@ -415,17 +523,7 @@ class ModelSearchCatalog extends ChangeNotifier {
         ),
       ...discovered.where((entry) => entry.own),
       ...discovered.where((entry) => !entry.own),
-      for (final row in subscriptions.rows)
-        ModelSearchEntry(
-          id: subscriptionSearchId(row),
-          name: [
-            '${row['title'] ?? 'Subscription'}',
-            if ('${row['account'] ?? ''}'.isNotEmpty) '${row['account']}',
-          ].join(' · '),
-          source: 'Subscription',
-          status: '${row['status'] ?? 'Usage unavailable'}',
-          subscription: row,
-        ),
+      ..._subscriptionEntries(),
       for (final api in manager.apis.connections) ...[
         ModelSearchEntry(
           id: 'model:api:${api.id}',
@@ -517,15 +615,21 @@ class ModelSearchCatalog extends ChangeNotifier {
     if (owners.length != 1) return ModelSearchSection.catalog.label;
     final owner = owners.single;
     final machine = owner.machine;
-    final memory = owner.memoryBytes;
+    // (An NVIDIA machine's models run in its card: its VRAM, not the machine's RAM.)
+    final memory = owner.headingMemory;
     return [
       'Get for ${machine == null || machine.isLocalMachine ? thisComputerName() : machine.machine.displayName}',
-      if (memory != null) gigabytesLabel(memory),
+      if (memory != null)
+        [
+          gigabytesLabel(memory.bytes),
+          if (memory.unit.isNotEmpty) memory.unit,
+        ].join(' '),
     ].join(' · ');
   }
 
   @override
   void dispose() {
+    if (_visible) _followAccounts(false);
     manager.app.removeListener(_machinesChanged);
     for (final controller in _hosts.values) {
       controller.dispose();
@@ -547,28 +651,3 @@ String gigabytesLabel(double bytes) {
 String thisComputerName() => defaultTargetPlatform == TargetPlatform.macOS
     ? 'this Mac'
     : 'this computer';
-
-/// How to call the Jev model [model] served on [grid], as a person pastes it into a terminal: load
-/// the grid's address and key with `harness grid env` (the harness's own `grid`, so no `grid` of
-/// one's own is needed, nor one new enough to call a resting grid), then ask it one decision. The
-/// key never appears here; the shell reads it from the variable that sets.
-String jevRequest(String grid, String model) {
-  final body = jsonEncode({
-    'model': model,
-    'state': 'I was charged twice. Please refund the duplicate.',
-    'questions': {
-      'refund': {'type': 'noul', 'instructions': 'Is a refund requested?'},
-    },
-  });
-  return 'eval "\$(harness grid env ${_shellWord(grid)})"\n'
-      'curl "\$OPENAI_BASE_URL/systemone" \\\n'
-      '  -H "Authorization: Bearer \$OPENAI_API_KEY" \\\n'
-      '  -H "Content-Type: application/json" \\\n'
-      "  -d ${_shellWord(body)}";
-}
-
-/// [value] as one shell word: bare when it is plainly safe, single-quoted otherwise.
-String _shellWord(String value) =>
-    RegExp(r'^[A-Za-z0-9._:@/+-]+$').hasMatch(value)
-    ? value
-    : "'${value.replaceAll("'", r"'\''")}'";

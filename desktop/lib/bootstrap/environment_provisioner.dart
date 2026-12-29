@@ -1,4 +1,4 @@
-import '../core/host_platform.dart';
+import '../core/home_dir.dart';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 
@@ -7,7 +7,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
+
 import '../core/harness_cli_runner.dart';
+import '../core/harness_home.dart';
+import '../core/hidden_process.dart';
+import '../core/runtime_platform.dart';
+import '../core/staging_build.dart';
+import '../core/windows_folder.dart';
+import '../core/windows_layout.dart';
 import '../update/desktop_updater.dart' show semverGt;
 
 /// The CLI-only installer contract for callers that already own host setup.
@@ -19,10 +27,8 @@ const String kHarnessDesktopInstallCommand =
     '/bin/sh -s -- --desktop';
 
 /// The same installer's host half — tmux and what the CLI runs beside it.
-/// On macOS this is how tmux is obtained, in-app: Homebrew's if Homebrew is
-/// already there, else the managed build downloaded into `~/.harness/runtime`
-/// (no compiler, no package manager, no password). One ladder, implemented
-/// once, in the script.
+/// On macOS this is how tmux is obtained, in-app: the managed build downloaded
+/// into `~/.harness/runtime` (no compiler, no package manager, no password).
 const String kHarnessHostSetupCommand =
     'curl -fsSL https://cdn.autonomous.ai/harness/cli/install.sh | '
     '/bin/sh -s -- --host';
@@ -34,6 +40,106 @@ const int _linuxAptUpdateFailureExitCode = 32;
 /// starts its daemon for this computer without a sign-in, which the app's
 /// first run relies on. Raise it when the app starts needing a newer daemon.
 const kMinimumHarnessCliVersion = '0.2.48';
+
+/// The oldest Harness CLI this app runs against on Windows: the first release
+/// with Windows support (sub-project B). Every CLI `install.ps1` can lay down
+/// is at least this, so on Windows the check only turns down a stale
+/// development build. Raise it alongside [kMinimumHarnessCliVersion].
+const kMinimumWindowsHarnessCliVersion = '0.4.20';
+
+/// `--dart-define=HARNESS_INSTALL_PS1_URL=…` replaces the whole installer
+/// address, for tests against a fake CDN.
+const String _installScriptOverride = String.fromEnvironment(
+  'HARNESS_INSTALL_PS1_URL',
+);
+
+/// Where Windows setup downloads `install.ps1` from (spec §1.4).
+String harnessInstallScriptUrl({
+  String override = _installScriptOverride,
+  bool staging = kHarnessStagingBuild,
+}) {
+  if (override.isNotEmpty) return override;
+  return staging
+      ? 'https://cdn.autonomous.ai/harness/staging/cli/install.ps1'
+      : 'https://cdn.autonomous.ai/harness/cli/install.ps1';
+}
+
+/// Whether [url] may go into the installer's PowerShell command: `https`, or
+/// `http` to this computer (a test's fake CDN), with none of the characters
+/// PowerShell would read as code inside the single quotes it is put in.
+bool isTrustedInstallScriptUrl(String url) {
+  if (!RegExp(r"^[A-Za-z0-9._~:/?#\[\]@!&()*+,;=%-]+$").hasMatch(url)) {
+    return false;
+  }
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.host.isEmpty) return false;
+  return uri.scheme == 'https' ||
+      (uri.scheme == 'http' &&
+          (uri.host == '127.0.0.1' || uri.host == 'localhost'));
+}
+
+/// The `-Command` text: B's `install.ps1 -Desktop` line, plus what a hidden
+/// run needs.
+/// - PowerShell writes UTF-8, so a profile such as `C:\Users\Nguyễn Văn A'`
+///   reaches the setup log intact (it would write the OEM code page).
+/// - `-ErrorAction Stop` makes a failed download fail the command, where
+///   `iex` of nothing would succeed.
+/// - `exit $LASTEXITCODE`: under `iex` the script sets `$LASTEXITCODE` rather
+///   than exiting, and `-Command` alone would exit 0 either way.
+/// The address is in single quotes, and [isTrustedInstallScriptUrl] keeps
+/// quotes out of it. No profile path is here: install.ps1 reads
+/// `$env:USERPROFILE` itself.
+String windowsInstallCommand(String url) =>
+    r'[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); '
+    'iex "& { \$(irm \'$url\' -ErrorAction Stop) } -Desktop"; '
+    r'exit $LASTEXITCODE';
+
+/// `powershell.exe`'s arguments for [windowsInstallCommand]. Dart quotes each
+/// one for `CreateProcessW`; no shell re-parses them.
+List<String> windowsInstallArguments(String url) => [
+  '-NoProfile',
+  '-NonInteractive',
+  '-ExecutionPolicy',
+  'Bypass',
+  '-Command',
+  windowsInstallCommand(url),
+];
+
+/// What a person pastes into PowerShell to install by hand. Quote the trusted
+/// address as in [windowsInstallCommand], so URL punctuation stays literal.
+String windowsManualInstallCommand(String url) =>
+    'iex "& { \$(irm \'$url\') } -Desktop"';
+
+/// Windows PowerShell by its full path. A bare `powershell.exe` is looked for
+/// in the working folder before System32.
+String windowsPowerShellPath() =>
+    windowsSystemProgram(r'WindowsPowerShell\v1.0\powershell.exe');
+
+/// What is wrong with the signatures [stdout] reports, one
+/// `name<TAB>status<TAB>signer` line per file (the provisioner's PowerShell
+/// check): each of [files] that is not Valid, or not signed by
+/// [EnvironmentProvisioner.windowsPublisher], as "name is NotSigned" or
+/// "name is signed by …". A file the output does not list is left out: what
+/// could not be read is no reason to reinstall.
+List<String> windowsSignatureProblems(String stdout, List<String> files) {
+  final rows = <String, List<String>>{};
+  for (final line in const LineSplitter().convert(stdout)) {
+    final fields = line.split('\t');
+    if (fields.length == 3) rows[fields[0]] = fields;
+  }
+  final problems = <String>[];
+  for (final name in files) {
+    final row = rows[name];
+    if (row == null) continue;
+    if (row[1] != 'Valid') {
+      problems.add('$name is ${row[1]}');
+    } else if (row[2] != EnvironmentProvisioner.windowsPublisher) {
+      problems.add('$name is signed by ${row[2]}');
+    }
+  }
+  return problems;
+}
+
 const int _linuxAptInstallFailureExitCode = 33;
 const String _linuxClockRepairCommand =
     'if command -v chronyc >/dev/null 2>&1; then '
@@ -41,9 +147,9 @@ const String _linuxClockRepairCommand =
     'sudo systemctl restart systemd-timesyncd; fi';
 
 /// What Harness Desktop RUNS — the only things readiness is about. Everything
-/// else the setup screen ever mentions (Homebrew, the Apple developer tools,
-/// apt, curl) is a way of obtaining one of these, appears only in the plan
-/// for a step that is missing, and is never probed while the step is ready.
+/// else the setup screen ever mentions (the managed tmux download, apt, curl)
+/// is a way of obtaining one of these, appears only in the plan for a step
+/// that is missing, and is never probed while the step is ready.
 enum EnvironmentStep {
   /// The native image-paste helper of the active Linux display (`wl-copy` /
   /// `xclip`). Not applicable on macOS or a headless Linux host.
@@ -53,7 +159,8 @@ enum EnvironmentStep {
   harness,
 
   /// The terminal backend: `tmux`, and on Linux the `ps` the CLI's process
-  /// liveness and agent discovery run beside it.
+  /// liveness and agent discovery run beside it. On Windows this step is B's
+  /// terminal host, harness-pty.exe, and there is no ps.
   tmux;
 
   /// Harness Desktop is only ready when every command in this list works.
@@ -75,7 +182,7 @@ enum EnvironmentSetupMode { automatic, manual }
 
 /// Identifies which host setup owns a visible Terminal handoff. Only Linux has
 /// one now — apt needs a password on a real tty; on macOS nothing does since
-/// tmux comes from Homebrew-if-present or the managed download. Linux can wait
+/// tmux comes from the managed download. Linux can wait
 /// on the clipboard helper even when tmux itself is already ready, so a
 /// resumed failure must not always be attributed to the tmux row.
 enum EnvironmentTerminalSetup { linuxHost }
@@ -96,6 +203,53 @@ class EnvironmentFailure {
   });
 }
 
+/// install.ps1's failure in its own words (B §1: "Errors are printed as a
+/// sentence a first-time user understands, with the step that failed"):
+/// `Harness could not be installed. The step that failed: <step>.`, with the
+/// reason on the next line. Null when the installer succeeded.
+EnvironmentFailure? windowsInstallFailure(
+  ProcessResult result, {
+  required String manualCommand,
+}) {
+  final lines = const LineSplitter().convert(
+    '${result.stdout}\n${result.stderr}',
+  );
+  final sentence = RegExp(
+    r'^Harness could not be installed\. The step that failed: (.+)\.$',
+  );
+  for (var i = 0; i < lines.length; i++) {
+    final match = sentence.firstMatch(lines[i].trim());
+    if (match == null) continue;
+    final step = match.group(1)!;
+    final reason = lines
+        .skip(i + 1)
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty, orElse: () => '');
+    return EnvironmentFailure(
+      step: step == 'Installing the terminal host'
+          ? EnvironmentStep.tmux
+          : EnvironmentStep.harness,
+      title: 'Harness could not be installed',
+      detail: reason.isEmpty
+          ? 'The step that failed: $step.'
+          : 'The step that failed: $step. $reason',
+      command: manualCommand,
+      exitCode: result.exitCode,
+    );
+  }
+  if (result.exitCode == 0) return null;
+  final output = '${result.stderr}\n${result.stdout}'.trim();
+  return EnvironmentFailure(
+    step: EnvironmentStep.harness,
+    title: 'Harness could not be installed',
+    detail:
+        'The installer exited ${result.exitCode}: '
+        '${output.length <= 700 ? output : output.substring(output.length - 700)}',
+    command: manualCommand,
+    exitCode: result.exitCode,
+  );
+}
+
 enum EnvironmentStepStatus {
   pending,
   running,
@@ -114,8 +268,7 @@ enum EnvironmentStepStatus {
 
 /// One thing setup will do to obtain a missing [step], in the order it will
 /// be done. Computed by the provisioner from what it actually probed, so the
-/// screen renders it rather than inferring it — a plan that names Xcode is a
-/// plan for a computer where Homebrew was found missing, never a guess.
+/// screen renders it rather than inferring it.
 class EnvironmentPlanItem {
   final EnvironmentStep step;
   final String title;
@@ -140,16 +293,7 @@ class EnvironmentPlanItem {
   });
 
   /// The items a plan is assembled from, written down once. tmux on macOS
-  /// is a single in-app step whichever way it is obtained; the detail says
-  /// which, because that is the one thing the person reading the plan may
-  /// care about.
-  static const tmuxViaHomebrew = EnvironmentPlanItem(
-    step: EnvironmentStep.tmux,
-    title: 'tmux',
-    detail: 'Installs with the Homebrew already on this Mac',
-    command: kHarnessHostSetupCommand,
-  );
-
+  /// is a single in-app step: the managed download.
   static const tmuxManaged = EnvironmentPlanItem(
     step: EnvironmentStep.tmux,
     title: 'tmux',
@@ -159,9 +303,26 @@ class EnvironmentPlanItem {
 
   static const harnessCli = EnvironmentPlanItem(
     step: EnvironmentStep.harness,
-    title: 'Managed Node 20+ & Harness CLI',
+    title: 'Managed Node 22+ & Harness CLI',
     detail: '~/.harness only',
     command: kHarnessDesktopInstallCommand,
+  );
+
+  /// Windows: one `install.ps1 -Desktop` run lays down both the CLI and the
+  /// terminal host, so either item alone runs the same command.
+  static final windowsHarnessCli = EnvironmentPlanItem(
+    step: EnvironmentStep.harness,
+    title: 'Managed Node 22+ & Harness CLI',
+    detail: r'%USERPROFILE%\.harness only',
+    command: windowsManualInstallCommand(harnessInstallScriptUrl()),
+  );
+
+  /// The terminal step on Windows: B's terminal host, `harness-pty.exe`.
+  static final windowsTerminalHost = EnvironmentPlanItem(
+    step: EnvironmentStep.tmux,
+    title: 'Terminal host',
+    detail: r'harness-pty.exe, into %USERPROFILE%\.harness\runtime\pty',
+    command: windowsManualInstallCommand(harnessInstallScriptUrl()),
   );
 }
 
@@ -289,26 +450,17 @@ class _EnvironmentProbeTimeout implements Exception {
   String toString() => 'The check for $label did not finish.';
 }
 
-/// The progress callback `ensureReady` builds for itself, named so the per-host paths below can be
-/// separate methods rather than one very long function.
-typedef EmitStep = void Function({
-  EnvironmentStep? step,
-  EnvironmentStepStatus? status,
-  String? message,
-  String? output,
-});
-
 Future<ProcessResult> _defaultRun(
   String executable,
   List<String> arguments, {
   Map<String, String>? environment,
-}) => Process.run(executable, arguments, environment: environment);
+}) => runHidden(executable, arguments, environment: environment);
 
 Future<Process> _defaultStart(
   String executable,
   List<String> arguments, {
   Map<String, String>? environment,
-}) => Process.start(executable, arguments, environment: environment);
+}) => startHidden(executable, arguments, environment: environment);
 
 /// macOS opens a real Terminal.app window. Linux has no single canonical
 /// terminal, so this tries the Debian/Ubuntu `update-alternatives` target
@@ -340,11 +492,15 @@ Future<void> _defaultOpenTerminal(String scriptPath) async {
 
 /// Prepares the only system dependencies required by the desktop transport.
 ///
-/// Node lives beneath [harnessHome] rather than in Homebrew/nvm/PATH. The
+/// Node lives beneath Harness's roots rather than in Homebrew/nvm/PATH. The
 /// CLI launcher is written against that exact binary, so launching Harness
 /// from Finder and from Terminal has identical runtime behavior.
 class EnvironmentProvisioner {
-  final Directory harnessHome;
+  /// A folder a test handed in, both roots at once; null follows the rule.
+  final Directory? _fixedHome;
+
+  /// How the rule looks at this computer; null is this platform's own look.
+  final HomeLook? _look;
   final ProcessRunner _run;
   final ProcessStarter? _start;
   final TerminalLauncher _openTerminal;
@@ -352,10 +508,17 @@ class EnvironmentProvisioner {
   final bool _isLinux;
   final bool _isWindows;
   final Map<String, String> _platformEnvironment;
+  final String _windowsInstallScriptUrl;
   final Duration probeTimeout;
+
+  /// Windows: read the signatures of the CLI's `bin` programs
+  /// ([_windowsProgramsSigned]). Off in a debug build, whose CLI is a
+  /// developer's own and unsigned; a test turns it on.
+  final bool checkWindowsSignatures;
 
   EnvironmentProvisioner({
     Directory? harnessHome,
+    this._look,
     ProcessRunner? run,
     ProcessStarter? start,
     TerminalLauncher? openTerminal,
@@ -363,33 +526,52 @@ class EnvironmentProvisioner {
     bool? isLinux,
     bool? isWindows,
     Map<String, String>? platformEnvironment,
+    String? windowsInstallScriptUrl,
     this.probeTimeout = const Duration(seconds: 10),
-  }) : harnessHome = harnessHome ?? Directory(_defaultHarnessHome()),
+    this.checkWindowsSignatures = !kDebugMode,
+  }) : _fixedHome = harnessHome,
        _run = run ?? _defaultRun,
        _start = start ?? (run == null ? _defaultStart : null),
        _openTerminal = openTerminal ?? _defaultOpenTerminal,
        _isMacOS = isMacOS ?? Platform.isMacOS,
        _isLinux = isLinux ?? Platform.isLinux,
        _isWindows = isWindows ?? Platform.isWindows,
-       _platformEnvironment = platformEnvironment ?? Platform.environment;
+       _platformEnvironment =
+           platformEnvironment ?? RuntimePlatform.environment,
+       _windowsInstallScriptUrl =
+           windowsInstallScriptUrl ?? harnessInstallScriptUrl();
 
-  /// HOME, then USERPROFILE. Windows sets only the latter, so a launch from Explorer used to throw
-  /// out of this constructor before a single frame could render.
-  static String? userHome() {
-    final home = Platform.environment['HOME'];
-    if (home != null && home.isNotEmpty) return home;
-    final profile = Platform.environment['USERPROFILE'];
-    if (profile != null && profile.isNotEmpty) return profile;
-    return containerHome;
-  }
-
-  static String _defaultHarnessHome() {
-    final home = userHome();
-    if (home == null) {
-      throw StateError('Could not resolve the current user home directory');
+  /// Harness's roots: the folder a test handed in, or this computer's by the
+  /// rule, looked up again at each use so a move during setup is followed.
+  HarnessHome get _roots {
+    // A macOS or Linux layout is joined with '/', as the CLI writes the paths
+    // it records (current-node), whatever the host the provisioner runs on.
+    final join = separatorJoin(_isWindows ? Platform.pathSeparator : '/');
+    final fixed = _fixedHome;
+    if (fixed != null) return HarnessHome.at(fixed.path, join: join);
+    // The home and the XDG variables of the one environment this provisioner
+    // reads, so one a test hands in never meets the computer's own home.
+    // USERPROFILE on Windows, HOME elsewhere; a launch from Explorer has no
+    // HOME at all.
+    final home = homeDir(
+      environment: _platformEnvironment,
+      isWindows: _isWindows,
+    );
+    // The Linux rule never runs for a Windows profile, whatever the host: no
+    // Windows profile has the XDG roots.
+    if (_isWindows) {
+      return HarnessHome.at(join(home, harnessHomeName), join: join);
     }
-    return '$home${Platform.pathSeparator}.harness';
+    return HarnessHome.of(
+      home,
+      join: join,
+      look: _look ?? platformHomeLook(environment: _platformEnvironment),
+    );
   }
+
+  /// The data root; the one `.harness` folder on macOS and Windows, whose
+  /// layout the Windows checks read.
+  Directory get harnessHome => Directory(_roots.root(HarnessRootKind.data));
 
   /// Checks the complete environment, and mutates it only when [install] is explicitly true.
   Future<EnvironmentReadiness> ensureReady({
@@ -491,13 +673,18 @@ class EnvironmentProvisioner {
             ? 'Harness CLI and managed Node are ready.'
             : _harnessOutdated != null
             ? 'Harness CLI $_harnessOutdated is out of date; this app needs '
-                  '$kMinimumHarnessCliVersion or newer.'
+                  '$_minimumCliVersion or newer.'
+            : _harnessUnsigned != null
+            ? 'Harness CLI is not signed, so Windows can block it; it is '
+                  'installed again, keeping your harnesses.'
             : 'Harness CLI or its managed Node runtime is missing.',
         output: probe.harnessRuns
-            ? '✓ managed Node >= 20 · harness version'
+            ? '✓ managed Node >= 22 · harness version'
             : _harnessOutdated != null
-            ? '✗ harness $_harnessOutdated < $kMinimumHarnessCliVersion'
-            : '✗ managed Node >= 20 · harness version',
+            ? '✗ harness $_harnessOutdated < $_minimumCliVersion'
+            : _harnessUnsigned != null
+            ? '✗ ${_harnessUnsigned!.join(' · ')}'
+            : '✗ managed Node >= 22 · harness version',
         plan: probe.plan,
       );
       return probe;
@@ -604,11 +791,7 @@ class EnvironmentProvisioner {
       }
       onProgress(state);
 
-      if (!_isMacOS && !_isLinux) {
-        if (_isWindows) {
-          await _verifyWindows(emit);
-          return state;
-        }
+      if (!_isMacOS && !_isLinux && !_isWindows) {
         emit(
           step: EnvironmentStep.harness,
           status: EnvironmentStepStatus.failed,
@@ -620,9 +803,11 @@ class EnvironmentProvisioner {
 
       // The one thing every step needs and no plan can install.
       if (!await _hasWritableHome()) {
-        const failure = EnvironmentFailure(
+        final failure = EnvironmentFailure(
           title: 'Home directory is not writable',
-          detail: 'Harness needs to write ~/.harness and ~/.local/bin.',
+          detail: _isWindows
+              ? r'Harness needs to write %USERPROFILE%\.harness.'
+              : 'Harness needs to write ~/.harness and ~/.local/bin.',
         );
         emit(
           message: failure.detail,
@@ -763,7 +948,7 @@ class EnvironmentProvisioner {
             emit(step: step, status: EnvironmentStepStatus.needsTerminal);
           }
           emit(
-            message: 'Complete the visible Linux package prompts in Terminal. Harness never sees your password.',
+            message: 'Complete the visible Linux package prompts in Terminal. Tim never sees your password.',
             output: backgroundInstall == null
                 ? 'Terminal opened to install Linux host dependencies.'
                 : 'Background install was incomplete; Terminal opened to finish Linux host dependencies.',
@@ -777,15 +962,12 @@ class EnvironmentProvisioner {
       }
 
       if (_isMacOS && !probe.tmuxRuns) {
-        // One in-app step whichever rung applies: the installer's host half
-        // uses the Homebrew already here or downloads the managed build.
-        // Neither needs a password, so no Terminal window and no waiting.
+        // One in-app step: the installer's host half downloads the managed
+        // build. It needs no password, so no Terminal window and no waiting.
         emit(
           step: EnvironmentStep.tmux,
           status: EnvironmentStepStatus.running,
-          message: probe.homebrewInstallsTmux
-              ? 'Installing tmux via Homebrew…'
-              : 'Downloading the managed tmux…',
+          message: 'Downloading the managed tmux…',
         );
         ProcessResult? installResult;
         try {
@@ -828,7 +1010,38 @@ class EnvironmentProvisioner {
         }
       }
 
-      if (!probe.harnessRuns) {
+      if (_isWindows) {
+        if (probe.plan.isNotEmpty) {
+          // One hidden install.ps1 -Desktop run lays down whatever the plan lists.
+          final planned = {for (final item in probe.plan) item.step};
+          for (final step in planned) {
+            emit(step: step, status: EnvironmentStepStatus.running);
+          }
+          emit(message: 'Installing the Harness CLI and terminal host…');
+          final failure = await _installWindows((line) => emit(output: line));
+          if (failure != null) {
+            final failedStep = failure.step ?? EnvironmentStep.harness;
+            for (final step in {...planned, failedStep}) {
+              emit(
+                step: step,
+                status: step == failedStep
+                    ? EnvironmentStepStatus.failed
+                    : EnvironmentStepStatus.pending,
+              );
+            }
+            emit(
+              message: failure.detail,
+              phase: EnvironmentSetupPhase.failed,
+              failure: failure,
+            );
+            return state;
+          }
+          for (final step in planned) {
+            emit(step: step, status: EnvironmentStepStatus.ready);
+          }
+          emit(output: '✓ Harness CLI and terminal host installed');
+        }
+      } else if (!probe.harnessRuns) {
         emit(
           step: EnvironmentStep.harness,
           status: EnvironmentStepStatus.running,
@@ -937,18 +1150,26 @@ class EnvironmentProvisioner {
   /// does not — each rung probed only when the one above it is missing.
   Future<_HostProbe> _probe() async {
     final plan = <EnvironmentPlanItem>[];
+    if (_isWindows) {
+      // What install.ps1 -Desktop lays down, and nothing else: there is no
+      // shell, tmux, ps or clipboard helper to ask about here.
+      final harnessRuns = await _hasHarness();
+      final host = await installedTerminalHost(harnessHome);
+      if (!harnessRuns) plan.add(EnvironmentPlanItem.windowsHarnessCli);
+      if (host == null) plan.add(EnvironmentPlanItem.windowsTerminalHost);
+      return _HostProbe(
+        tmuxRuns: host != null,
+        clipboardApplicable: false,
+        clipboardRuns: true,
+        harnessRuns: harnessRuns,
+        windows: true,
+        terminalHostVersion: host?.version,
+        plan: plan,
+      );
+    }
     if (_isMacOS) {
       final tmuxRuns = await _hasTmux();
-      var homebrewInstallsTmux = false;
-      if (!tmuxRuns) {
-        // Asked only to word the plan: the installer decides the same way.
-        homebrewInstallsTmux = await _hasHomebrew();
-        plan.add(
-          homebrewInstallsTmux
-              ? EnvironmentPlanItem.tmuxViaHomebrew
-              : EnvironmentPlanItem.tmuxManaged,
-        );
-      }
+      if (!tmuxRuns) plan.add(EnvironmentPlanItem.tmuxManaged);
       final harnessRuns = await _hasHarness();
       if (!harnessRuns) plan.add(EnvironmentPlanItem.harnessCli);
       return _HostProbe(
@@ -956,7 +1177,6 @@ class EnvironmentProvisioner {
         clipboardApplicable: false,
         clipboardRuns: true,
         harnessRuns: harnessRuns,
-        homebrewInstallsTmux: homebrewInstallsTmux,
         plan: plan,
       );
     }
@@ -1012,68 +1232,26 @@ class EnvironmentProvisioner {
     );
   }
 
-  /// Windows gets a VERIFY pass rather than the install pass above.
-  ///
-  /// Every installer this class drives is a POSIX shell script — `install.sh` piped into `/bin/sh`,
-  /// a `zsh`/`bash` login shell for each probe, `brew`, `apt-get` — and none of it exists here. So
-  /// instead of refusing to boot a Windows box that is in fact provisioned, this checks what is
-  /// actually on it and names the command for whatever is missing. Windows packaging remains out
-  /// of scope for this release.
-  Future<void> _verifyWindows(EmitStep emit) async {
-    emit(
-      step: EnvironmentStep.clipboard,
-      status: EnvironmentStepStatus.notApplicable,
-    );
-    emit(
-      step: EnvironmentStep.harness,
-      status: EnvironmentStepStatus.running,
-      message: 'Checking the Harness CLI…',
-    );
-    var harnessReady = false;
-    try {
-      final runner = HarnessCliRunner(
-        harnessHome: harnessHome,
-        runProcess: _probeHarnessCommand,
-      );
-      final status = await runner.run(['auth', 'status', '--json']);
-      harnessReady =
-          status.exitCode == 0 && (status.stdout as String).trim().isNotEmpty;
-    } on ProcessException {
-      harnessReady = false;
-    } on StateError {
-      // No managed node/cli.js pair recorded under ~/.harness yet.
-      harnessReady = false;
-    }
-    if (!harnessReady) {
-      emit(
-        step: EnvironmentStep.harness,
-        status: EnvironmentStepStatus.failed,
-        message:
-            'The Harness CLI is not installed for this user. There is no Windows installer yet — '
-            'from a checkout of the CLI run: npm install && npm run bundle && '
-            'bash scripts/install-cli.sh — then click Recheck.',
-      );
-      return;
-    }
-    emit(
-      step: EnvironmentStep.harness,
-      status: EnvironmentStepStatus.ready,
-      output: 'Harness CLI ready',
-    );
-
-    emit(
-      step: EnvironmentStep.tmux,
-      status: EnvironmentStepStatus.unavailable,
-      output: 'tmux does not exist on Windows.',
-    );
-  }
-
   Future<bool> _hasWritableHome() async {
+    if (_isWindows) return _canCreateFileIn(harnessHome.parent);
     final writable = await _probeShell(
       'test -w "\$HOME"',
       'your home directory',
     );
     return writable.exitCode == 0;
+  }
+
+  /// `test -w` for Windows, which has no shell to ask: create a file in
+  /// [folder], the profile, and delete it again.
+  static Future<bool> _canCreateFileIn(Directory folder) async {
+    final probe = File(p.join(folder.path, '.harness-write-check-$pid'));
+    try {
+      await probe.writeAsString('', flush: true);
+      await probe.delete();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
   }
 
   Future<bool> _hasCommand(String command) async {
@@ -1291,13 +1469,26 @@ fi''';
   /// than [kMinimumHarnessCliVersion]; null otherwise.
   String? _harnessOutdated;
 
+  /// Windows: the `bin` programs whose signature is not the release's, as
+  /// "name is Status" lines, when [_windowsProgramsSigned] found any.
+  List<String>? _harnessUnsigned;
+
+  /// [kMinimumHarnessCliVersion], or [kMinimumWindowsHarnessCliVersion] on Windows.
+  String get _minimumCliVersion =>
+      _isWindows ? kMinimumWindowsHarnessCliVersion : kMinimumHarnessCliVersion;
+
   Future<bool> _hasHarness() async {
     _harnessOutdated = null;
-    final currentNode = File('${harnessHome.path}/runtime/current-node');
+    _harnessUnsigned = null;
+    if (_isWindows) return _hasWindowsHarness();
+    // One look for both, so the node and cli.js never come from two layouts.
+    final roots = _roots;
+    final runtime = roots.path(HarnessEntry.runtime);
+    final currentNode = File('$runtime/current-node');
     if (!await currentNode.exists()) return false;
     final nodePath = (await currentNode.readAsString()).trim();
     if (nodePath.isEmpty || !File(nodePath).existsSync()) return false;
-    final runtimeRoot = '${harnessHome.absolute.path}/runtime/';
+    final runtimeRoot = '${Directory(runtime).absolute.path}/';
     if (!File(nodePath).absolute.path.startsWith(runtimeRoot)) return false;
     final node = await _runProbe(
       nodePath,
@@ -1305,37 +1496,13 @@ fi''';
       label: 'the managed Node runtime',
       step: EnvironmentStep.harness,
     );
-    if (node.exitCode != 0) return false;
-    final match = RegExp(r'^v?(\d+)').firstMatch('${node.stdout}'.trim());
-    if (match == null || int.parse(match.group(1)!) < 20) return false;
+    if (!_nodeRuns(node)) return false;
     try {
-      final cli = File('${harnessHome.path}/cli/cli.js');
+      final cli = File('${roots.path(HarnessEntry.cli)}/cli.js');
       if (!await cli.exists()) return false;
-      final version = await _probeHarnessCommand(nodePath, [
-        cli.path,
-        'version',
-      ]);
-      if (version.exitCode != 0) return false;
-      // A CLI that runs is not enough: one from before the app's minimum
-      // refuses `harness start` without a sign-in, and it only self-updates
-      // from a running daemon — so it would never get past that on its own.
-      // Treated as missing, the installer lays the current one over it. An
-      // unparseable version (a local development build) is left alone.
-      final installed = '${version.stdout}'.trim().replaceFirst(
-        RegExp('^v'),
-        '',
+      return _versionAccepted(
+        await _probeHarnessCommand(nodePath, [cli.path, 'version']),
       );
-      // Local CLI builds intentionally use 0.0.1-dev.<revision>. A debug
-      // desktop must not mistake these for an obsolete release and offer to
-      // overwrite the developer's CLI. Release builds retain the minimum.
-      final localDevelopmentBuild =
-          kDebugMode && installed.startsWith('0.0.1-dev.');
-      _harnessOutdated =
-          !localDevelopmentBuild &&
-              semverGt(kMinimumHarnessCliVersion, installed)
-          ? installed
-          : null;
-      return _harnessOutdated == null;
     } on ProcessException {
       return false;
     } on StateError {
@@ -1343,9 +1510,193 @@ fi''';
     }
   }
 
+  /// [_hasHarness] on Windows: B's pointers ([managedWindowsCli]), the Node
+  /// they name, and the CLI's own version.
+  Future<bool> _hasWindowsHarness() async {
+    final cli = await managedWindowsCli(harnessHome);
+    if (cli == null) return false;
+    try {
+      final node = await _runProbe(
+        cli.node,
+        ['--version'],
+        label: 'the managed Node runtime',
+        step: EnvironmentStep.harness,
+      );
+      if (!_nodeRuns(node)) return false;
+      if (!_versionAccepted(
+        await _probeHarnessCommand(cli.node, [cli.cliJs, 'version']),
+      )) {
+        return false;
+      }
+      return await _windowsProgramsSigned();
+    } on ProcessException {
+      return false;
+    }
+  }
+
+  /// The programs the CLI is reached through on Windows: `harness`, and the
+  /// launcher every daemon start goes through.
+  static const _windowsBinPrograms = ['harness.exe', 'harness-launch.exe'];
+
+  /// The certificate name Harness's Windows programs are signed with
+  /// (docs/windows-code-signing.md; install.ps1 `$HarnessPublisher`).
+  static const windowsPublisher = 'AUTONOMOUS INC.';
+
+  /// Whether `bin\harness.exe` and `bin\harness-launch.exe` carry the release
+  /// signature, by Windows' own check. Smart App Control blocks a program
+  /// without one. From 2026-11-04 to 11-09 production installed an unsigned
+  /// terminal host, whose launcher every daemon start goes through: blocked,
+  /// Harness could neither start nor update itself, while the CLI under Node
+  /// still answered, so this app took the install for good (a customer, Code
+  /// Integrity event 3077). Not signed reads as needing setup: install.ps1
+  /// -Desktop lays the signed programs over them and keeps everything else.
+  /// Whether Smart App Control blocks a given unsigned file depends on its
+  /// reputation, so it is the signature that is read, not a trial run.
+  /// Signatures that cannot be read are no reason to reinstall. A debug build
+  /// ([checkWindowsSignatures]), or HARNESS_ALLOW_UNSIGNED=1 (a developer's own
+  /// CLI), skips it.
+  Future<bool> _windowsProgramsSigned() async {
+    if (!checkWindowsSignatures ||
+        _platformEnvironment['HARNESS_ALLOW_UNSIGNED'] == '1') {
+      return true;
+    }
+    final bin = _roots.path(HarnessEntry.bin);
+    final ProcessResult result;
+    try {
+      result = await _runProbe(
+        windowsPowerShellPath(),
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          windowsSignatureScript,
+        ],
+        environment: {
+          'HARNESS_SIGNATURE_DIR': bin,
+          'HARNESS_SIGNATURE_FILES': _windowsBinPrograms.join('\n'),
+        },
+        label: 'the Harness programs’ signatures',
+        step: EnvironmentStep.harness,
+      );
+    } on ProcessException {
+      return true;
+    }
+    if (result.exitCode != 0) return true;
+    final problems = windowsSignatureProblems(
+      '${result.stdout}',
+      _windowsBinPrograms,
+    );
+    if (problems.isEmpty) return true;
+    _harnessUnsigned = problems;
+    return false;
+  }
+
+  /// One tab-separated line per file: name, status, signer. The module is
+  /// imported by its path: a PowerShell 7 PSModulePath would have 5.1 autoload
+  /// 7's (install.ps1 Get-HarnessPtySignatureProblems). A missing file reads
+  /// as NotFound, so an install without it is set up again too. No double
+  /// quote anywhere: a `-Command` argument loses them on some routes into
+  /// powershell.exe (Windows PowerShell 5.1's own native-argument passing).
+  static const windowsSignatureScript = r'''
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Import-Module -Name (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1')
+$tab = [string][char]9
+foreach ($name in ($env:HARNESS_SIGNATURE_FILES -split [string][char]10)) {
+  $path = Join-Path $env:HARNESS_SIGNATURE_DIR $name
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { [Console]::Out.WriteLine($name + $tab + 'NotFound' + $tab); continue }
+  $s = Get-AuthenticodeSignature -LiteralPath $path
+  $signer = if ($s.SignerCertificate) { $s.SignerCertificate.GetNameInfo('SimpleName', $false) } else { '' }
+  [Console]::Out.WriteLine($name + $tab + [string]$s.Status + $tab + $signer)
+}
+''';
+
+  /// Node 22 or newer answered `--version`: what the CLI runs on until the move to 24 is done (the CLI's updater
+  /// moves a managed Node 22 to 24 itself).
+  static bool _nodeRuns(ProcessResult node) {
+    if (node.exitCode != 0) return false;
+    final match = RegExp(r'^v?(\d+)').firstMatch('${node.stdout}'.trim());
+    return match != null && int.parse(match.group(1)!) >= 22;
+  }
+
+  /// `harness version` answered with a version this app runs against, and
+  /// [_harnessOutdated] says which when it did not.
+  bool _versionAccepted(ProcessResult version) {
+    if (version.exitCode != 0) return false;
+    // A CLI that runs is not enough: one from before the app's minimum
+    // refuses `harness start` without a sign-in, and it only self-updates
+    // from a running daemon — so it would never get past that on its own.
+    // Treated as missing, the installer lays the current one over it. An
+    // unparseable version (a local development build) is left alone.
+    final installed = '${version.stdout}'.trim().replaceFirst(RegExp('^v'), '');
+    // Local CLI builds intentionally use 0.0.1-dev.<revision>. A debug
+    // desktop must not mistake these for an obsolete release and offer to
+    // overwrite the developer's CLI. Release builds retain the minimum.
+    final localDevelopmentBuild =
+        kDebugMode && installed.startsWith('0.0.1-dev.');
+    _harnessOutdated =
+        !localDevelopmentBuild && semverGt(_minimumCliVersion, installed)
+        ? installed
+        : null;
+    return _harnessOutdated == null;
+  }
+
+  /// `install.ps1 -Desktop` (spec §1.4): Windows PowerShell by its full path,
+  /// hidden, no shell, the output streamed into the setup log the screen
+  /// shows, and install.ps1's own sentence kept as the failure. Null when it
+  /// installed; the final probe then checks what it laid down.
+  Future<EnvironmentFailure?> _installWindows(
+    void Function(String line) onOutput,
+  ) async {
+    final url = _windowsInstallScriptUrl;
+    final manual = windowsManualInstallCommand(url);
+    if (!isTrustedInstallScriptUrl(url)) {
+      return EnvironmentFailure(
+        step: EnvironmentStep.harness,
+        title: 'Harness could not be installed',
+        detail:
+            'This build names an installer address Harness does not trust: $url',
+        command: windowsManualInstallCommand(
+          harnessInstallScriptUrl(override: ''),
+        ),
+      );
+    }
+    final executable = windowsPowerShellPath();
+    final arguments = windowsInstallArguments(url);
+    try {
+      final start = _start;
+      final install = start == null
+          ? await _replayed(
+              _run(executable, arguments, environment: _platformEnvironment),
+              onOutput,
+            )
+          : await _streamed(
+              start,
+              executable,
+              arguments,
+              environment: _platformEnvironment,
+              onOutput: onOutput,
+            );
+      return windowsInstallFailure(install, manualCommand: manual);
+    } on ProcessException catch (error) {
+      return EnvironmentFailure(
+        step: EnvironmentStep.harness,
+        title: 'Harness could not be installed',
+        detail: 'Windows PowerShell could not be started: ${error.message}',
+        command: manual,
+      );
+    }
+  }
+
   Future<void> _ensureHarness(void Function(String line) onOutput) async {
+    // This provisioner's home, environment and platform, so the CLI it
+    // verifies is the one it installed.
     final runner = HarnessCliRunner(
-      harnessHome: harnessHome,
+      harnessHome: _fixedHome,
+      look: _look,
+      environment: _platformEnvironment,
+      isWindows: _isWindows,
       runProcess: _probeHarnessCommand,
     );
     if (await _hasHarness()) return;
@@ -1409,22 +1760,17 @@ fi''';
     return result.exitCode == 0;
   }
 
-  Future<bool> _hasHomebrew() async {
-    final result = await _probeShell(
-      'command -v brew >/dev/null && brew --version',
-      'Homebrew',
-      step: EnvironmentStep.tmux,
-    );
-    return result.exitCode == 0;
-  }
-
   /// The Linux apt transaction as a script for a real terminal — the one
   /// host step left that needs a password on a tty.
   Future<File> _writeTerminalBootstrapScript({
     List<String> linuxPackages = const [],
   }) async {
+    // In the state root: it runs before the CLI is installed, and the data
+    // root is the rule's switch, which only the CLI's installer makes. A data
+    // root made here would split a home an older installer then fills at
+    // ~/.harness.
     final directory = Directory(
-      '${harnessHome.path}/desktop-app-v2/setup-runs/${DateTime.now().millisecondsSinceEpoch}',
+      '${_roots.root(HarnessRootKind.state)}/${HarnessEntry.desktopApp.segment}/setup-runs/${DateTime.now().millisecondsSinceEpoch}',
     );
     await directory.create(recursive: true);
     await _run('/bin/chmod', ['700', directory.path]);
@@ -1501,13 +1847,10 @@ fi
     // `~/.zprofile` and never `~/.zshrc`
     // — which is where `brew shellenv` sits on plenty of machines. A Finder
     // launch then starts from launchd's bare `/usr/bin:/bin:/usr/sbin:/sbin`
-    // and this probe reports tmux missing on a computer that has it, then
-    // "installs" it through whichever `brew` it can see. Measured: an Apple
-    // Silicon Mac with both Homebrews picked up Intel `/usr/local/bin/brew`
-    // and built openssl@3 from source under Rosetta, holding the boot open
-    // on "Checking tmux…" for as long as that took. Apple Silicon first, so
-    // a machine with both never installs through the Intel one. The CLI
-    // closed the same gap in `lib/tmuxOnPath.ts`.
+    // and this probe would report a Homebrew tmux missing on a computer that
+    // has it, then download the managed one. Apple Silicon first, so a
+    // machine with both Homebrews finds the native tmux. The CLI closed the
+    // same gap in `lib/tmuxOnPath.ts`.
     'export PATH="\$HOME/.local/bin${_isMacOS ? ':/opt/homebrew/bin:/usr/local/bin' : ''}:\$PATH"; $command',
   ];
 
@@ -1677,28 +2020,64 @@ fi
     String command, {
     required void Function(String line) onOutput,
     Duration? timeout,
-  }) async {
-    final shell = _isMacOS ? '/bin/zsh' : '/bin/bash';
-    if (_start == null) {
-      final result = await _shell(command, timeout: timeout);
-      for (final line in '${result.stdout}\n${result.stderr}'.split('\n')) {
-        if (line.trim().isNotEmpty) onOutput(line);
-      }
-      return result;
+  }) {
+    final start = _start;
+    if (start == null) {
+      return _replayed(_shell(command, timeout: timeout), onOutput);
     }
+    return _streamed(
+      start,
+      _isMacOS ? '/bin/zsh' : '/bin/bash',
+      _shellArguments(command),
+      onOutput: onOutput,
+      timeout: timeout,
+    );
+  }
 
-    final process = await _start(shell, _shellArguments(command));
+  /// A finished run's output, handed to [onOutput] line by line, for the
+  /// run-only test doubles that own no process.
+  static Future<ProcessResult> _replayed(
+    Future<ProcessResult> run,
+    void Function(String line) onOutput,
+  ) async {
+    final result = await run;
+    for (final line in '${result.stdout}\n${result.stderr}'.split('\n')) {
+      if (line.trim().isNotEmpty) onOutput(line);
+    }
+    return result;
+  }
+
+  /// Runs [executable] with its output handed to [onOutput] as each line
+  /// arrives.
+  Future<ProcessResult> _streamed(
+    ProcessStarter start,
+    String executable,
+    List<String> arguments, {
+    required void Function(String line) onOutput,
+    Map<String, String>? environment,
+    Duration? timeout,
+  }) async {
+    final process = await start(
+      executable,
+      arguments,
+      environment: environment,
+    );
+    // A Windows installer whose output encoding could not be set must not
+    // end the stream on its first OEM byte.
+    final Converter<List<int>, String> decoder = _isWindows
+        ? const Utf8Decoder(allowMalformed: true)
+        : utf8.decoder;
     final stdoutLines = <String>[];
     final stderrLines = <String>[];
     final stdoutSubscription = process.stdout
-        .transform(utf8.decoder)
+        .transform(decoder)
         .transform(const LineSplitter())
         .listen((line) {
           stdoutLines.add(line);
           onOutput(line);
         });
     final stderrSubscription = process.stderr
-        .transform(utf8.decoder)
+        .transform(decoder)
         .transform(const LineSplitter())
         .listen((line) {
           stderrLines.add(line);
@@ -1732,6 +2111,7 @@ fi
   }
 
   String _manualCommandFor(EnvironmentStep step) => switch (step) {
+    _ when _isWindows => windowsManualInstallCommand(_windowsInstallScriptUrl),
     EnvironmentStep.clipboard =>
       'sudo apt-get install -y ${_linuxClipboardPackage() ?? 'xclip or wl-clipboard'}',
     EnvironmentStep.tmux =>
@@ -1763,8 +2143,10 @@ class _HostProbe {
   final String? clipboardPackage;
   final bool harnessRuns;
 
-  /// macOS: Homebrew is present, so tmux installs in-app without a password.
-  final bool homebrewInstallsTmux;
+  /// Windows: the terminal step is B's terminal host, and this is the version
+  /// `runtime\pty\current-pty` names (null when it is not installed).
+  final bool windows;
+  final String? terminalHostVersion;
 
   /// Linux: the one apt transaction, in install order. Empty when nothing
   /// needs apt.
@@ -1779,7 +2161,8 @@ class _HostProbe {
     this.clipboardCommand,
     this.clipboardPackage,
     required this.harnessRuns,
-    this.homebrewInstallsTmux = false,
+    this.windows = false,
+    this.terminalHostVersion,
     this.aptPackages = const [],
     required this.plan,
   });
@@ -1804,24 +2187,28 @@ class _HostProbe {
   ];
 
   String get tmuxMessage {
+    if (windows) {
+      return terminalReady
+          ? 'The terminal host is ready.'
+          : 'The terminal host installs with the Harness CLI.';
+    }
     if (terminalReady) return 'tmux is ready.';
     if (aptPackages.isNotEmpty) {
       return '${psRuns ? 'tmux' : 'tmux and ps'} will be installed with apt.';
     }
-    return homebrewInstallsTmux
-        ? 'tmux will be installed with Homebrew.'
-        : 'tmux will be downloaded into ~/.harness/runtime.';
+    return 'tmux will be downloaded into ~/.harness/runtime.';
   }
 
   String get tmuxOutput {
+    if (windows) {
+      return terminalReady
+          ? '✓ terminal host $terminalHostVersion'
+          : r'✗ terminal host · runtime\pty\current-pty';
+    }
     if (terminalReady) return '✓ tmux --version';
     final lines = <String>[tmuxRuns ? '✓ tmux --version' : '✗ tmux --version'];
     if (!psRuns) lines.add('✗ ps');
-    if (aptPackages.isEmpty) {
-      lines.add(
-        homebrewInstallsTmux ? '✓ brew --version' : '– managed tmux download',
-      );
-    }
+    if (aptPackages.isEmpty) lines.add('– managed tmux download');
     return lines.join(' · ');
   }
 }

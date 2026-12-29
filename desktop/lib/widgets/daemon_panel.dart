@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:clock/clock.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
@@ -78,8 +79,8 @@ class DaemonPanel extends StatefulWidget {
   });
   final DaemonFace face;
 
-  /// What a drop's state is judged at (released, announced, on hold): the
-  /// wall clock unless a test gives one.
+  /// What a drop's state (released, announced, on hold) and the Today meter
+  /// are judged at: the wall clock unless a test gives one.
   final DateTime Function()? now;
 
   /// This computer's pair brain, when harnessd has one: its asks, brief,
@@ -317,12 +318,7 @@ class _DaemonPanelState extends State<DaemonPanel> with _PairSections {
         alignment: Alignment.centerLeft,
       ).copyWith(
         side: WidgetStateProperty.resolveWith(
-          (states) => BorderSide(
-            width: 1.5,
-            color: states.contains(WidgetState.focused)
-                ? DesktopChrome.accent
-                : Colors.transparent,
-          ),
+          (states) => BorderSide(width: 1.5, color: Colors.transparent),
         ),
         overlayColor: WidgetStateProperty.resolveWith(
           (states) => DesktopChrome.foreground.withValues(
@@ -1387,7 +1383,7 @@ class _DaemonPanelState extends State<DaemonPanel> with _PairSections {
   /// The drops that show (README, "Drops"): released ones as box backs, an
   /// announced one as silhouettes and its date. A drop on hold, or not yet
   /// announced, shows nowhere: no shelf, no silhouettes, no count.
-  DateTime get _now => (widget.now ?? DateTime.now)();
+  DateTime get _now => (widget.now ?? clock.now)();
 
   List<DaemonDrop> get _shelfDrops => roster.shownDrops(_now);
 
@@ -1610,7 +1606,7 @@ class _DaemonPanelState extends State<DaemonPanel> with _PairSections {
     final earn = roster.rules.earn;
     final progress = zoo.progress;
     final into = progress.turns % earn.turnEvery;
-    final today = progress.days[localDayOf(DateTime.now())] ?? 0;
+    final today = progress.days[localDayOf(_now)] ?? 0;
     Widget meter(String label, int value, int of) => Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(

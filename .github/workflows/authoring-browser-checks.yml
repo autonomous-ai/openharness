@@ -1,43 +1,13 @@
 name: Authoring browser checks
 
 # Only changes used by this suite start the expensive browser/native checks.
+# Automatic invocations are selected by ci.yml; standalone runs remain available.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'store/agents/generative-art/**'
-      - 'store/agents/music-studio/**'
-      - 'store/agents/creative-direction/**'
-      - 'store/agents/voxel-worlds/**'
-      - 'store/agents/drone-pilot/**'
-      - 'store/agents/game-master/**'
-      - 'store/agents/lab-bench/**'
-      - 'store/agents/data-studio/**'
-      - 'store/viewers/web-viewer/**'
-      - 'store/tools/**'
-      - '.github/workflows/authoring-browser-checks.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'store/agents/generative-art/**'
-      - 'store/agents/music-studio/**'
-      - 'store/agents/creative-direction/**'
-      - 'store/agents/voxel-worlds/**'
-      - 'store/agents/drone-pilot/**'
-      - 'store/agents/game-master/**'
-      - 'store/agents/lab-bench/**'
-      - 'store/agents/data-studio/**'
-      - 'store/viewers/web-viewer/**'
-      - 'store/tools/**'
-      - '.github/workflows/authoring-browser-checks.yml'
+  workflow_call:
 
 permissions:
   contents: read
-
-# New commits replace obsolete checks for the same PR or branch.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 jobs:
   authoring-browser:
@@ -45,9 +15,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: '22.23.2'
+      # Before Playwright's install, whose --with-deps runs apt itself: this drops the unused Microsoft source first.
+      - name: Install print verification tools
+        run: sudo RUNNER_ENVIRONMENT="${RUNNER_ENVIRONMENT:-}" bash scripts/apt-install.sh poppler-utils
       - name: Install pinned browser tools
         run: |
           npm ci --prefix store/tools/experience-tests --ignore-scripts --no-audit --no-fund
@@ -75,10 +50,6 @@ jobs:
           python3 -m venv /tmp/vector-geometry-reader
           /tmp/vector-geometry-reader/bin/pip install shapely==2.0.7 numpy==1.26.4
           /tmp/vector-geometry-reader/bin/python store/agents/drone-pilot/test/verify-delivery.py work/experience-evidence/vector-acceptance
-      - name: Install print verification tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y poppler-utils
       - name: Create, play, revise and print original tabletop games
         env:
           GAME_QA_ROOT: work/experience-evidence/relay-browser

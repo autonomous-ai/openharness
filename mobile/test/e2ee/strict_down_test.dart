@@ -46,25 +46,39 @@ Future<RelaySessionCrypto> _session(Map<String, Object> features) async {
 }
 
 void main() {
-  test('team capabilities and peer content are always sealed', () async {
+  test('what a person types for an agent is always sealed', () async {
     for (final features in [
       <String, Object>{},
       <String, Object>{'strictDown': 1},
     ]) {
       final session = await _session(features);
-      for (final type in ['team', 'team_delivery']) {
-        final out = session.wrapOutgoing({
-          'type': type,
-          'payload': {
-            'requestId': 'team-1',
-            'memberKey': 'private-capability',
-            'text': 'private-question',
-          },
-        });
-        expect(isWrapped(out['payload']), isTrue, reason: type);
-        expect(jsonEncode(out), isNot(contains('private-capability')));
-        expect(jsonEncode(out), isNot(contains('private-question')));
-      }
+      final out = session.wrapOutgoing({
+        'type': 'message',
+        'payload': {'agentId': 'a1', 'content': 'private-question'},
+      });
+      expect(isWrapped(out['payload']), isTrue);
+      expect(jsonEncode(out), isNot(contains('private-question')));
+    }
+  });
+
+  test('what it asks of a computer\'s accounts is always sealed', () async {
+    final session = await _session({});
+    for (final type in [
+      'accounts_list',
+      'accounts_update',
+      'accounts_add',
+      'accounts_remove',
+      'accounts_choices',
+      'accounts_switch',
+      'claude_profiles_list',
+      'claude_profile_link',
+      'engine_sign_in',
+    ]) {
+      final out = session.wrapOutgoing({
+        'type': type,
+        'payload': {'requestId': 'r'},
+      });
+      expect(isWrapped(out['payload']), isTrue, reason: type);
     }
   });
 

@@ -16,7 +16,7 @@ const consumeNewIdQuota = vi.hoisted(() => vi.fn())
 vi.mock('../lib/prisma.js', () => ({
   machineAlive: {},
   prisma: {
-    machine: { findMany, count, create, findUnique: vi.fn() },
+    machine: { findMany, count, create },
     subscriptionPlan: { findFirst: planFindFirst },
   },
 }))

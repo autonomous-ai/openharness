@@ -1,5 +1,5 @@
 
-// Appended to SwarmTitlebar.swift by check_swarm_titlebar.sh. Same-file
+// Appended to SwarmTitlebar.swift by check_native_window.sh. Same-file
 // extensions can inspect private controls without exposing them in the app API.
 private struct TitlebarCheckFailure: Error {
   let message: String
@@ -28,7 +28,8 @@ private extension NSView {
     bitmap.bitmapData!.initialize(repeating: 0, count: count)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-    draw(bounds)
+    if let tab = self as? SwarmTabButton { tab.drawSnapshot() }
+    else { draw(bounds) }
     NSGraphicsContext.restoreGraphicsState()
     return bitmap
   }
@@ -92,18 +93,61 @@ private func checkIconTooltipTracking() throws {
 }
 
 private extension SwarmTabStrip {
+  func checkActivityTick() throws {
+    // The test window is never shown. Give each tab its own backing layer as
+    // it has in a visible strip, and flush initial paints before the tick.
+    for count in [1, 24, 120] {
+      for all in [false, true] {
+        let rows: [[String: Any]] = (0..<count).map { index in
+          var row: [String: Any] = ["id": "\(index)", "name": "Tab \(index)"]
+          if all || index == 0 {
+            row["activity"] = ["mark": "⠋", "label": "Working", "working": true]
+          }
+          return row
+        }
+        frame = NSRect(x: 0, y: 0, width: CGFloat(count * 240 + 320), height: 40)
+        update(["enabled": true, "activeId": "0", "tabs": rows])
+        for tab in tabs { tab.wantsLayer = true }
+        layoutSubtreeIfNeeded()
+        for tab in tabs {
+          tab.layer?.displayIfNeeded()
+          for view in tab.subviews { view.layer?.displayIfNeeded() }
+        }
+        let working = visibleAnimatedTabs
+        try checkTitlebar(working.count == (all ? count : 1), "All working tabs fit in the fixture")
+        for tab in working { tab.activityFrame = 1 }
+        let dirty = tabs.filter { $0.layer?.needsDisplay() == true }.count
+        let cells = tabs.flatMap(\.subviews).filter { $0.layer?.needsDisplay() == true }
+        try checkTitlebar(dirty == 0 && cells.count == working.count,
+          "One tick dirtied \(dirty) tab layers and \(cells.count) cells out of \(count)")
+        try checkTitlebar(cells.allSatisfy { $0.bounds.size == NSSize(width: 16, height: 16) },
+          "Only the 16-point glyph cells need paint")
+        try checkTitlebar(!needsLayout && !tabs.contains { $0.needsLayout },
+          "A spinner tick never requests tab or strip layout")
+        try working[0].checkWorkingGlyph(cells[0])
+      }
+    }
+  }
+
   func checkActivityMarks() throws {
     func payload(_ mark: String, _ label: String, working: Bool = false) -> [String: Any] {
       ["mark": mark, "label": label, "working": working, "color": Int64(0xff64d2ff)]
     }
-    let states: [(String, String)] = [("⠋", "Working"), ("?", "Needs your input"),
-      ("✗", "Failed"), ("✓", "Finished · unread"), ("", "Idle"),
-      ("◌", "Starting"), ("||", "Paused"), ("⊘", "Offline")]
+    let states: [(String, String)] = [("⠋", "Working"), ("?", "Needs you"),
+      ("✗", "Failed"), ("✓", "Done · unread"), ("", "Idle"),
+      ("◌", "Starting"), ("■", "Stopped"), ("⊘", "Offline")]
     update(["enabled": true, "activeId": "activity", "tabs": [
       ["id": "activity", "name": "desktop", "label": "1:desktop", "activity": payload("⠋", "Working", working: true)]
     ]])
     let tab = tabs[0]
     try checkTitlebar(activityTimer == nil, "A hidden native strip runs no animation timer")
+    // Stand in for a running timer without activating the test application.
+    let running = Timer(timeInterval: 0.1, repeats: true) { _ in }
+    activityTimer = running
+    isHidden = true
+    try checkTitlebar(activityTimer == nil && !running.isValid,
+      "Hiding the strip stops its timer even without a window notification")
+    isHidden = false
     try tab.checkActivityDrawing(states: states)
     try tab.checkShortNamesFit()
     update(["enabled": true, "reduceMotion": true, "activeId": "activity", "tabs": [
@@ -116,29 +160,45 @@ private extension SwarmTabStrip {
 }
 
 private extension SwarmTabButton {
+  func checkWorkingGlyph(_ cell: NSView) throws {
+    let center = NSPoint(x: cell.frame.midX, y: cell.frame.midY)
+    try checkTitlebar(cell.frame == activityCell && cell.hitTest(center) == nil,
+      "The glyph stays centered in its slot and passes clicks through to the tab")
+    let first = cell.renderedPixels()
+    activityFrame = 2
+    try checkTitlebar(cell.renderedPixels() != first, "The glyph layer draws the next frame")
+    showsShortcutHint = true
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(cell.isHidden, "Command replaces the spinner with the shortcut")
+    showsShortcutHint = false
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(!cell.isHidden, "Releasing Command restores the spinner")
+  }
+
   func checkLabelMeasurementChanges() throws {
     // Reuse one populated tab through each single-property change. Compare it
     // with a newly constructed tab so an unrelated invalidation cannot hide
-    // a stale width, stale shortcut, old font, or old foreground color.
+    // a stale width, stale status slot, old font, or old foreground color.
     func compareWithFresh(_ reason: String) throws {
       let fresh = SwarmTabButton(id: "fresh-label-check")
       fresh.name = name
       fresh.displayLabel = displayLabel
       fresh.shortcutHint = shortcutHint
+      fresh.showsShortcutHint = showsShortcutHint
       fresh.foreground = foreground
+      fresh.canShowAgentMessages = canShowAgentMessages
       fresh.labelFont = labelFont
       fresh.selected = selected
       fresh.attention = attention
       fresh.activity = activity
       fresh.activityFrame = activityFrame
-      fresh.showsShortcutHint = showsShortcutHint
       fresh.actionsEnabled = actionsEnabled
       fresh.frame = frame
       layoutSubtreeIfNeeded()
       fresh.layoutSubtreeIfNeeded()
       try checkTitlebar(naturalTitleWidth == max(label.size().width, emphasizedLabel.size().width),
         "\(reason): measured title matches AppKit's actual text")
-      try checkTitlebar(titleRect == fresh.titleRect && indicatorRect == fresh.indicatorRect &&
+      try checkTitlebar(titleRect == fresh.titleRect && activityRect == fresh.activityRect &&
         preferredWidth == fresh.preferredWidth && minimumWidth == fresh.minimumWidth,
         "\(reason): retained and fresh tab geometry agree")
       try checkTitlebar(toolTip == fresh.toolTip && renderedPixels() == fresh.renderedPixels(),
@@ -146,10 +206,15 @@ private extension SwarmTabButton {
     }
     frame = NSRect(x: 0, y: 0, width: 230, height: 40)
     displayLabel = "desktop"
-    shortcutHint = "⌘1"
     activity = HarnessNativeActivity(["mark": "⠋", "label": "Working", "working": true,
       "color": Int64(0xff64d2ff)])
     try compareWithFresh("Initial populated tab")
+    for hint: String? in ["⌘1", "⌃⌥⌘R", nil] {
+      shortcutHint = hint
+      showsShortcutHint = true
+      try compareWithFresh("Shortcut text and visibility")
+    }
+    showsShortcutHint = false
     for title in ["a-very-long-project-name-that-truncates", "", "设备 日本語", "🧑🏽‍💻 café مرحبا", "desktop"] {
       displayLabel = title
       try compareWithFresh("Rename displayed title")
@@ -159,9 +224,9 @@ private extension SwarmTabButton {
       labelFont = font
       try compareWithFresh("Change font")
     }
-    for hint in ["⌃⌥⌘R", nil, "", "⌘8"] as [String?] {
-      shortcutHint = hint
-      try compareWithFresh("Remap or remove shortcut")
+    for log in [true, false] {
+      canShowAgentMessages = log
+      try compareWithFresh("Agent Messages log \(log)")
     }
     for color in [NSColor.systemRed, NSColor.black, NSColor.white] {
       foreground = color
@@ -174,10 +239,6 @@ private extension SwarmTabButton {
     for tick in 0..<10 {
       activityFrame = tick
       try compareWithFresh("Animate frame \(tick)")
-    }
-    for shown in [true, false, true] {
-      showsShortcutHint = shown
-      try compareWithFresh("Show or hide Command hints")
     }
     for enabled in [false, true] {
       actionsEnabled = enabled
@@ -205,7 +266,7 @@ private extension SwarmTabButton {
     let width = preferredWidth
     let displayedWidth = frame.width
     let rect = activityRect
-    try checkTitlebar(label.string == "desktop" && activitySpace >= activityRect.width + 6,
+    try checkTitlebar(label.string == "desktop" && statusSpace >= activityRect.width + 6,
       "Activity measures its gap and cell separately from the tab name")
     try checkTitlebar(rect.minX >= titleRect.maxX + 6,
       "The native activity follows the complete tab name")
@@ -391,10 +452,10 @@ private extension SwarmContextButton {
 private extension SwarmTabButton {
   // `label` is private to the tab; a same-file extension reads what it draws.
   var drawnFont: NSFont? { label.attribute(.font, at: 0, effectiveRange: nil) as? NSFont }
+  var drawsShortcut: Bool { displaysShortcut }
 
   func checkHoverStyleAndTooltips() throws {
     frame = NSRect(x: 0, y: 0, width: 160, height: 40)
-    contentCenterY = 20
     name = "office"
     displayLabel = "office"
     layoutSubtreeIfNeeded()
@@ -423,7 +484,6 @@ private extension SwarmTabButton {
     try checkTitlebar(symbol.renderedPixels() != symbolResting &&
       symbol.renderedBitmap().colorAt(x: 1, y: 1)!.alphaComponent == 0,
       "Symbols emphasize their ink on hover without changing weight or adding a background")
-    shortcutHint = "⌘2"
     activity = HarnessNativeActivity(["mark": "⠋", "label": "Working", "color": Int64(0xff64d2ff)])
     layoutSubtreeIfNeeded()
     let width = preferredWidth
@@ -434,15 +494,6 @@ private extension SwarmTabButton {
       "Hover quietly marks the tab surface")
     try checkTitlebar(preferredWidth == width && !closeButton.isHidden && drawnFont == labelFont,
       "Hover reveals the right close button without changing tab width or type")
-    let titleBeforeHint = titleRect, closeBeforeHint = closeButton.frame
-    showsShortcutHint = true
-    layoutSubtreeIfNeeded()
-    try checkTitlebar(displaysShortcut && !closeButton.isHidden && renderedPixels() != Data(bytes: hovered.bitmapData!, count: hovered.bytesPerRow * hovered.pixelsHigh),
-      "Holding Command replaces status with its shortcut while keeping the hover close action")
-    try checkTitlebar(titleRect == titleBeforeHint && closeButton.frame == closeBeforeHint && preferredWidth == width,
-      "Command hints never move the title, close target or tab boundaries")
-    showsShortcutHint = false
-    try checkTitlebar(!closeButton.isHidden, "Releasing Command keeps the hovered close action")
     mouseExited(with: hover)
     selectButton.highlight(true)
     try checkTitlebar(renderedPixels() != resting, "Pressing a tab uses the same visible highlight")
@@ -471,25 +522,23 @@ private extension SwarmTabButton {
     }
   }
 
-  func checkHoverCloseAndShortcutHints() throws {
-    frame = NSRect(x: 0, y: 0, width: 240, height: 40)
-    contentCenterY = 20
+  func checkHoverClose() throws {
+    // The × is the pane's 28pt target, shown on hover beside the name (#1453).
+    frame = NSRect(x: 0, y: 0, width: 260, height: 40)
     name = "1: Release planning"
     displayLabel = name
-    shortcutHint = "⌘2"
     activity = HarnessNativeActivity(["mark": "⠋", "label": "Working", "color": Int64(0xff64d2ff)])
     layoutSubtreeIfNeeded()
-    let title = titleRect, close = closeButton.frame, width = preferredWidth
-    try checkTitlebar(closeButton.isHidden && !displaysShortcut,
-      "Resting tabs show neither a close icon nor a persistent shortcut")
+    let title = titleRect, width = preferredWidth
+    try checkTitlebar(closeButton.isHidden, "Resting tabs show no close icon")
     var events: [String] = []
     emit = { method, _ in events.append(method) }
     let hover = NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [],
       timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
     mouseEntered(with: hover)
     try checkTitlebar(!closeButton.isHidden && closeButton.frame.minX > title.maxX &&
-      closeButton.frame.size == NSSize(width: 32, height: 32),
-      "A hovered tab exposes a separate 32pt close target on the right")
+      closeButton.frame.size == NSSize(width: 28, height: 28) && closeButton.frame.maxX == bounds.maxX - 11,
+      "A hovered tab exposes a separate 28pt close target, the shoulder and one gap in from its right edge")
     try checkTitlebar(accessibilityChildren()?.count == 2 && closeButton.accessibilityLabel() == "Close 1: Release planning",
       "The hover close button has the exact custom title as its accessible purpose")
     let closeBitmap = closeButton.renderedBitmap()
@@ -501,42 +550,27 @@ private extension SwarmTabButton {
     }
     let inkWidth = (closeInk.map(\.x).max() ?? 0) - (closeInk.map(\.x).min() ?? 0) + 1
     let inkHeight = (closeInk.map(\.y).max() ?? 0) - (closeInk.map(\.y).min() ?? 0) + 1
-    try checkTitlebar(!closeInk.isEmpty && inkWidth <= 7 && inkHeight <= 7,
-      "The tab close paints a tiny regular cross inside its unchanged 32pt target")
+    // The title's 13pt regular × measures 8.8pt across (#1453), 9 pixels here.
+    try checkTitlebar(!closeInk.isEmpty && inkWidth <= 9 && inkHeight <= 9,
+      "The tab close paints the title-sized 9pt cross inside its target")
     closeButton.performClick(nil)
     try checkTitlebar(events == ["close"], "Clicking the close control closes once without selecting the tab")
-    showsShortcutHint = true
-    try checkTitlebar(displaysShortcut && !closeButton.isHidden && shortcutLabel?.string == "⌘2",
-      "Command reveals the supplied shortcut beside the name without hiding hover close")
-    try checkTitlebar(indicatorRect.minX == titleRect.maxX + 6 &&
-      indicatorRect.maxX <= closeButton.frame.minX,
-      "The inline Command hint stays outside the close action's entire hit target")
-    let commandBitmap = renderedBitmap()
-    let hasActivityInk = (0..<commandBitmap.pixelsWide).contains { x in
-      (0..<commandBitmap.pixelsHigh).contains { y in
-        guard let pixel = commandBitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+    let hoveredBitmap = renderedBitmap()
+    let hasActivityInk = (0..<hoveredBitmap.pixelsWide).contains { x in
+      (0..<hoveredBitmap.pixelsHigh).contains { y in
+        guard let pixel = hoveredBitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
           pixel.alphaComponent > 0.2 else { return false }
         return pixel.blueComponent - pixel.redComponent > 0.15 &&
           pixel.greenComponent - pixel.redComponent > 0.1
       }
     }
-    try checkTitlebar(!hasActivityInk && selectButton.accessibilityHelp() == "Working",
-      "Command hides the visual activity mark while retaining its accessible status")
-    try checkTitlebar(titleRect == title && closeButton.frame == close && preferredWidth == width,
-      "Modifier changes preserve every tab and title boundary")
+    try checkTitlebar(hasActivityInk && selectButton.accessibilityHelp() == "Working",
+      "Hover keeps the activity mark: no shortcut takes its place")
+    try checkTitlebar(titleRect == title && activityRect.maxX <= closeButton.frame.minX && preferredWidth == width,
+      "A name with room keeps its place on hover, its status clear of ×")
     mouseExited(with: hover)
-    try checkTitlebar(displaysShortcut && closeButton.isHidden,
-      "Command hints remain visible without pointer hover")
-    showsShortcutHint = false
     try checkTitlebar(closeButton.isHidden && accessibilityChildren()?.count == 1,
-      "Releasing Command returns an unhovered tab to its quiet state")
-    shortcutHint = "⌃⌥⌘R"
-    layoutSubtreeIfNeeded()
-    showsShortcutHint = true
-    try checkTitlebar(shortcutLabel?.string == "⌃⌥⌘R" && indicatorRect.width >= shortcutLabel!.size().width,
-      "A remapped shortcut remains exact and fits its inline status position")
-    shortcutHint = nil
-    try checkTitlebar(!displaysShortcut, "Unbound and unnumbered tabs invent no shortcut hint")
+      "Leaving returns the tab to its quiet state")
     actionsEnabled = false
     mouseEntered(with: hover)
     closeButton.performClick(nil)
@@ -545,14 +579,65 @@ private extension SwarmTabButton {
   }
 
   func drawWithHoverControl() {
-    draw(bounds)
-    guard !closeButton.isHidden else { return }
-    NSGraphicsContext.saveGraphicsState()
-    let transform = NSAffineTransform()
-    transform.translateX(by: closeButton.frame.minX, yBy: closeButton.frame.minY)
-    transform.concat()
-    closeButton.draw(closeButton.bounds)
-    NSGraphicsContext.restoreGraphicsState()
+    drawSnapshot()
+    for control in [selectButton, closeButton] where !control.isHidden {
+      NSGraphicsContext.saveGraphicsState()
+      let transform = NSAffineTransform()
+      transform.translateX(by: control.frame.minX, yBy: control.frame.minY)
+      transform.concat()
+      control.draw(control.bounds)
+      NSGraphicsContext.restoreGraphicsState()
+    }
+  }
+
+  func checkSelectionSurface() throws {
+    frame = NSRect(x: 0, y: 0, width: 256, height: 40)
+    layoutSubtreeIfNeeded()
+    let hover = NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+    for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+      self.appearance = NSAppearance(named: appearance)
+      for active in [false, true] {
+        selected = active
+        for pressed in [false, true] {
+          selectButton.performClick(nil)
+          selectButton.mouseEntered(with: hover)
+          selectButton.highlight(pressed)
+          let bitmap = selectButton.renderedBitmap()
+          let paintsOverTab = (0..<bitmap.pixelsWide).contains { x in
+            (0..<bitmap.pixelsHigh).contains { y in
+              (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0
+            }
+          }
+          try checkTitlebar(!paintsOverTab,
+            "The selection target adds no second surface over the tab in \(appearance.rawValue), selected=\(active), pressed=\(pressed)")
+          selectButton.highlight(false)
+          selectButton.mouseExited(with: hover)
+        }
+      }
+    }
+  }
+
+  func checkClickOwnership() throws {
+    let originalEmit = emit
+    var actions: [String] = []
+    emit = { method, _ in actions.append(method) }
+    defer { emit = originalEmit }
+    func click(_ count: Int, time: TimeInterval) -> NSEvent {
+      NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 60, y: 20),
+        modifierFlags: [], timestamp: time, windowNumber: 0,
+        context: nil, eventNumber: count, clickCount: count, pressure: 1)!
+    }
+    // AppKit can carry its click count across tabs, including a tab that
+    // moved into the pointer's position after its neighbor was closed.
+    selectButton.mouseDown(with: click(2, time: 10))
+    try checkTitlebar(actions == ["select"],
+      "A second click originating on another tab selects this tab instead of renaming it")
+    actions.removeAll()
+    selectButton.mouseDown(with: click(1, time: 20))
+    selectButton.mouseDown(with: click(2, time: 20.1))
+    try checkTitlebar(actions == ["select", "rename"],
+      "A double-click that starts and ends on this tab still renames it")
   }
 
   func checkDoubleClickIsolation() throws {
@@ -603,12 +688,197 @@ private extension SwarmTabButton {
 
   func checkCenteredLabel() throws {
     let paragraph = label.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
-    let group = activitySpace == 0 ? titleRect : titleRect.union(indicatorRect)
+    let resting = titleRect(revealed: false)
+    let group = trailingSpace == 0 ? resting
+      : NSRect(x: resting.minX, y: 0, width: resting.width + trailingSpace, height: bounds.height)
     try checkTitlebar(paragraph?.alignment == .center && abs(group.midX - bounds.midX) < 0.01,
-      "The visible title and adjacent indicator form a centered group")
+      "The resting title and adjacent status form a centered group")
+    let revealed = titleRect(revealed: true)
+    try checkTitlebar(revealed.minX <= resting.minX && revealed.minX >= 14 &&
+      revealed.maxX + trailingSpace <= closeButton.frame.minX + 0.01,
+      "Revealed, the title moves only left, and only as far as × needs")
     try checkTitlebar(selectButton.frame == bounds, "Selection and drag retain the whole tab target beneath its accessory")
-    try checkTitlebar(subviews.count == 2 && closeButton.frame.maxX == bounds.maxX - 8,
-      "The close action stays inset inside the tab's curved body")
+    // × keeps one gap below, above and to the body's straight side, the shoulder in (#1453): 8 + 3 in a 40pt
+    // tab, 8 + 9 in the window's 52pt strip.
+    let closeInset: [CGFloat: CGFloat] = [40: 11, 52: 17]
+    try checkTitlebar(subviews.filter { $0 is NSControl }.count == 2 &&
+      closeInset[bounds.height].map { closeButton.frame.maxX == bounds.maxX - $0 } == true,
+      "The close action alone stays inset inside the tab's curved body")
+  }
+
+  /// Agent Messages (docs/design/2026-10-10-agent-messages.md) has nothing on
+  /// a tab: no 💬 at rest or hovered, and no on/off row in its menu, since the
+  /// 💬 beside × was easy to hit by mistake and turned the tab off, failing a
+  /// waiting message (owner, 2026-10-12). Its menu keeps Show Agent Messages.
+  func checkAgentMessages() throws {
+    frame = NSRect(x: 0, y: 0, width: 240, height: 40)
+    name = "app"
+    displayLabel = "app"
+    activity = nil
+    layoutSubtreeIfNeeded()
+    var events: [(String, String?)] = []
+    emit = { method, args in events.append((method, (args as? [String: Any])?["id"] as? String)) }
+    defer { emit = nil }
+    let hover = NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+    let rows = menu?.items ?? []
+    // Shared tabs' rows (1c) sit around Show Agent Messages; checkSharedTab covers them. Unshared and without
+    // Invite People… they are all hidden.
+    try checkTitlebar(rows.map(\.title) == ["Rename Tab…", "", "Invite People…", "Show Agent Messages",
+      "Stop Sharing Tab", "Move Here", "Leave Tab", "", "Close Tab"],
+      "The tab menu: Rename Tab…, the sharing rows around Show Agent Messages, Close Tab; no Agent Messages on/off row")
+    try checkTitlebar(rows[1...6].allSatisfy(\.isHidden), "A tab without a log (the Store) lists no Show Agent Messages")
+    try checkTitlebar(subviews.count == 2, "A tab holds only its selection target and ×")
+
+    canShowAgentMessages = true
+    try checkTitlebar(!rows[1].isHidden && !rows[3].isHidden && [2, 4, 5, 6].allSatisfy { rows[$0].isHidden },
+      "A tab with a log lists Show Agent Messages")
+    try checkTitlebar(closeButton.isHidden && accessibilityChildren()?.count == 1,
+      "At rest a tab shows only its name and status")
+    let title = titleRect
+    mouseEntered(with: hover)
+    try checkTitlebar(!closeButton.isHidden && accessibilityChildren()?.count == 2 && titleRect == title,
+      "Hovered, a tab shows its name, status and ×, and nothing else")
+    mouseExited(with: hover)
+
+    activity = HarnessNativeActivity(["mark": "?", "label": "Needs you", "color": Int64(0xffe5e510)])
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(selectButton.accessibilityHelp() == "Needs you",
+      "The status slot keeps the tab's own status")
+    activity = nil
+    let show = rows[3]
+    try checkTitlebar(validateMenuItem(show) && show.state == .off, "Show Agent Messages is a plain row, never checked")
+    _ = (show.target as AnyObject).perform(show.action, with: show)
+    try checkTitlebar(events.count == 1 && events[0] == ("showAgentMessages", swarmId),
+      "The tab menu's Show Agent Messages opens this tab's log")
+    actionsEnabled = false
+    _ = (show.target as AnyObject).perform(show.action, with: show)
+    try checkTitlebar(!validateMenuItem(show) && events.count == 1, "A modal disables Show Agent Messages")
+    actionsEnabled = true
+    canShowAgentMessages = false
+    _ = (show.target as AnyObject).perform(show.action, with: show)
+    try checkTitlebar(rows[3].isHidden && rows[1].isHidden && events.count == 1,
+      "Without a log the row is gone and asks nothing")
+  }
+
+  /// A tab shared with other accounts (1c): a two-person mark and the
+  /// harness count after the name, counted in the title group; its menu by
+  /// role. The selection button keeps "Select <name>" as its label (UI tests
+  /// find tabs by it) and says it is shared in its help.
+  func checkSharedTab() throws {
+    frame = NSRect(x: 0, y: 0, width: 240, height: 40)
+    name = "app"
+    displayLabel = "app"
+    activity = nil
+    canShowAgentMessages = true
+    layoutSubtreeIfNeeded()
+    var events: [(String, String?)] = []
+    emit = { method, args in events.append((method, (args as? [String: Any])?["id"] as? String)) }
+    defer { emit = nil }
+    let rows = menu?.items ?? []
+    func visible() -> [String] { rows.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title) }
+    func row(_ title: String) -> NSMenuItem { rows.first { $0.title == title }! }
+
+    // Unshared, where shares can be read (or Agent Messages is off): Invite only.
+    let unsharedMinimum = minimumWidth
+    let unsharedHelp = selectButton.accessibilityHelp()
+    try checkTitlebar(visible() == ["Rename Tab…", "Show Agent Messages", "Close Tab"],
+      "Without canInvitePeople an unshared tab offers nothing of sharing")
+    canInvitePeople = true
+    try checkTitlebar(visible() == ["Rename Tab…", "Invite People…", "Show Agent Messages", "Close Tab"],
+      "An unshared tab offers Invite People… before Show Agent Messages")
+    try checkTitlebar(sharedMarkWidth == 0 && minimumWidth == unsharedMinimum,
+      "An unshared tab draws no mark")
+
+    applyShared(["count": 7, "role": "owner", "canMoveHere": true])
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(sharedMarkWidth > 0 && sharedMarkWidth == sharedLabelLayout!.size.width + Self.sharedImageWidth + Self.sharedImageGap,
+      "The mark is the cached person.2.fill image and count label")
+    try checkTitlebar(abs(minimumWidth - unsharedMinimum - (sharedMarkWidth + Self.gap)) < 0.01,
+      "The tab's width grew by the cached mark's width")
+    try checkTitlebar(sharedLabelLayout?.text.string == "7", "The mark's label is the harness count")
+    try checkTitlebar(visible() == ["Rename Tab…", "Invite People…", "Show Agent Messages", "Stop Sharing Tab",
+      "Move Here", "Close Tab"], "The owner's menu: Invite People…, Stop Sharing Tab and Move Here, in that order")
+    try checkTitlebar(accessibilityLabel() == "app", "The tab group's label stays its name")
+    try checkTitlebar(selectButton.accessibilityLabel() == "Select app", "The selection button keeps Select <name>")
+    try checkTitlebar(selectButton.accessibilityHelp() == "Shared tab, 7 harnesses",
+      "The selection button's help says it is shared, and how many harnesses")
+    try checkTitlebar(sharedRect.minX >= titleRect.maxX + Self.gap - 0.01 && sharedRect.maxX <= bounds.maxX,
+      "The mark sits after the name, inside the tab")
+    // The name gives way to the mark; the count is never cut.
+    name = String(repeating: "x", count: 300)
+    displayLabel = name
+    layoutSubtreeIfNeeded()
+    let hover = NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+    mouseEntered(with: hover)
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(titleRect.width < naturalTitleWidth && sharedRect.width == sharedMarkWidth &&
+      sharedRect.maxX <= closeButton.frame.minX + 0.01,
+      "A long name is cut before the mark, which stays whole and clear of ×")
+    mouseExited(with: hover)
+    name = "app"
+    displayLabel = "app"
+    _ = rendered()
+
+    for title in ["Invite People…", "Stop Sharing Tab", "Move Here"] {
+      let item = row(title)
+      try checkTitlebar(validateMenuItem(item), "\(title) is enabled")
+      _ = (item.target as AnyObject).perform(item.action, with: item)
+    }
+    try checkTitlebar(events.map(\.0) == ["invitePeople", "stopSharingTab", "moveTabHere"] &&
+      events.allSatisfy { $0.1 == swarmId }, "Each row asks for its action on this tab")
+
+    applyShared(["count": 7, "role": "owner", "canMoveHere": false])
+    try checkTitlebar(visible() == ["Rename Tab…", "Invite People…", "Show Agent Messages", "Stop Sharing Tab",
+      "Close Tab"], "Shared from this computer: no Move Here")
+
+    applyShared(["count": 1, "role": "member", "canMoveHere": false])
+    try checkTitlebar(visible() == ["Rename Tab…", "Show Agent Messages", "Leave Tab", "Close Tab"],
+      "A member's menu: Show Agent Messages and Leave Tab, no Invite")
+    try checkTitlebar(selectButton.accessibilityHelp() == "Shared tab, 1 harness", "One harness is singular")
+    events.removeAll()
+    let invite = row("Invite People…")
+    _ = (invite.target as AnyObject).perform(invite.action, with: invite)
+    let leave = row("Leave Tab")
+    _ = (leave.target as AnyObject).perform(leave.action, with: leave)
+    try checkTitlebar(events.map(\.0) == ["leaveTab"], "A hidden row asks nothing; Leave Tab asks to leave")
+    actionsEnabled = false
+    _ = (leave.target as AnyObject).perform(leave.action, with: leave)
+    try checkTitlebar(!validateMenuItem(leave) && events.count == 1, "A modal disables Leave Tab")
+    actionsEnabled = true
+
+    // Unshared again: everything back as it was.
+    applyShared(nil)
+    canInvitePeople = false
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(sharedMarkWidth == 0 && minimumWidth == unsharedMinimum &&
+      selectButton.accessibilityHelp() == unsharedHelp && selectButton.accessibilityLabel() == "Select app",
+      "Unshared, the tab has no mark and its accessibility is as before")
+    try checkTitlebar(visible() == ["Rename Tab…", "Show Agent Messages", "Close Tab"],
+      "Unshared, without Invite, the menu is as before")
+  }
+
+  private func rendered() -> Data { renderedPixels() }
+
+  /// At the 128pt minimum, a tab draws its whole name beside a status at
+  /// rest, and still 16pt of it when hovered.
+  func checkMinimumWidth() throws {
+    frame = NSRect(x: 0, y: 0, width: SwarmTabButton.minimumLayoutWidth, height: 40)
+    name = "website"
+    displayLabel = "website"
+    activity = HarnessNativeActivity(["mark": "⠋", "label": "Working", "working": true, "color": Int64(0xff64d2ff)])
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(bounds.width >= minimumWidth && titleRect.width == naturalTitleWidth,
+      "At rest a 128pt tab shows \"website\" whole beside its status")
+    let hover = NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [],
+      timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+    mouseEntered(with: hover)
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(titleRect.width >= 16 && titleRect.maxX + statusSpace <= closeButton.frame.minX + 0.01,
+      "Hovered, a 128pt tab keeps 16pt of its name, clear of ×")
+    mouseExited(with: hover)
+    try checkCenteredLabel()
   }
 
   func checkNameFitsOrHasTooltip() throws {
@@ -1156,9 +1426,47 @@ private extension SwarmTabStrip {
       "Workspace teardown hides the daemon")
   }
 
+  /// Tab Activity's button, just after New Tab: shown only where the active tab can show the sidebar, its
+  /// tooltip and label saying Show or Hide as the sidebar stands, and a click toggles it in Flutter.
+  func checkTabActivityButton() throws {
+    var state: [String: Any] = ["enabled": true, "tabs": [["id": "work", "name": "Desktop"]], "activeId": "work"]
+    var calls: [String] = []
+    emit = { method, _ in calls.append(method) }
+    setFrameSize(NSSize(width: 900, height: 40))
+    update(state)
+    layout()
+    try checkTitlebar(tabActivityButton.isHidden && !tabActivityButton.isEnabled &&
+      accessibilityChildren()?.contains(where: { $0 as? NSView === tabActivityButton }) == false,
+      "No Tab Activity button where the tab cannot show it")
+    let budgetWithout = scroll.frame.width
+    for (open, title) in [(false, "Show Tab Activity"), (true, "Hide Tab Activity")] {
+      state["canShowTabActivity"] = true
+      state["tabActivityOpen"] = open
+      state["tabActivityTooltip"] = "\(title) · ⇧⌘Y"
+      update(state)
+      layout()
+      try checkTitlebar(!tabActivityButton.isHidden && tabActivityButton.isEnabled &&
+        tabActivityButton.image != nil &&
+        tabActivityButton.frame.minX == newButton.frame.maxX && tabActivityButton.frame.width > 0 &&
+        tabActivityButton.frame.maxX < searchButton.frame.minX &&
+        tabActivityButton.accessibilityLabel() == title &&
+        tabActivityButton.toolTip == "\(title) · ⇧⌘Y" &&
+        tabActivityButton.accessibilityHelp() == tabActivityButton.toolTip &&
+        accessibilityChildren()?.contains(where: { $0 as? NSView === tabActivityButton }) == true,
+        "Tab Activity sits after New Tab and says \(title)")
+    }
+    try checkTitlebar(scroll.frame.width <= budgetWithout, "The button takes its room from the tabs, not over them")
+    tabActivityButton.performClick(nil)
+    try checkTitlebar(calls == ["toggleTabActivity"], "Tab Activity's button toggles the sidebar in Flutter")
+    state["enabled"] = false
+    update(state)
+    tabActivityButton.performClick(nil)
+    try checkTitlebar(!tabActivityButton.isEnabled && calls.count == 1, "A modal disables Tab Activity's button")
+  }
+
   func checkTopActions() throws {
     var state: [String: Any] = ["enabled": true,
-      "searchTooltip": "Open Harness · ⌘P", "storeTooltip": "Explore Harness Store · ⌘S",
+      "searchTooltip": "Open Harness · ⌘P", "addPhoneTooltip": "Add Phone", "storeTooltip": "Explore Harness Store · ⌃⌘S",
       "tabs": [["id": "work", "name": "Desktop"]], "activeId": "work",
       "focusedContext": ["text": "Office project", "segments": [["text": "Office project"]]]]
     var calls: [String] = []
@@ -1167,11 +1475,17 @@ private extension SwarmTabStrip {
       setFrameSize(NSSize(width: width, height: 40))
       update(state)
       try checkTitlebar(searchButton.isEnabled && searchButton.frame.width > 0 &&
-        searchButton.frame.maxX < storeButton.frame.minX &&
-        storeButton.frame.maxX <= bounds.width &&
+        phoneButton.isEnabled && phoneButton.frame.width == searchButton.frame.width &&
+        searchButton.frame.maxX == phoneButton.frame.minX &&
+        phoneButton.frame.maxX == storeButton.frame.minX &&
+        storeButton.frame.width == searchButton.frame.width &&
+        storeButton.frame.maxX == bounds.width - 12 &&
         newButton.frame.maxX < searchButton.frame.minX &&
         contextButton.superview === statusBar,
-        "Search and Store stay adjacent after the tabs at width \(width)")
+        "Search, Add Phone and Store are icons side by side after the tabs at width \(width)")
+      try checkTitlebar(accountButton.isHidden && !accountButton.isEnabled &&
+        accessibilityChildren()?.contains(where: { $0 as? NSView === accountButton }) == false,
+        "No account control is drawn until the app says which")
       try checkTitlebar(!subviews.contains { $0.accessibilityLabel() == "Notifications" },
         "Notifications live in the macOS menu bar, with no duplicate titlebar bell")
       try checkTitlebar(devicesButton.isHidden && !devicesButton.isEnabled &&
@@ -1179,47 +1493,114 @@ private extension SwarmTabStrip {
         "Devices stays hidden and outside accessibility navigation until opted in")
       try checkTitlebar(searchButton.toolTip == state["searchTooltip"] as? String &&
         searchButton.accessibilityHelp() == searchButton.toolTip &&
+        phoneButton.toolTip == state["addPhoneTooltip"] as? String &&
+        phoneButton.accessibilityHelp() == phoneButton.toolTip &&
+        phoneButton.accessibilityLabel() == "Add Phone" &&
         storeButton.toolTip == state["storeTooltip"] as? String &&
         storeButton.accessibilityHelp() == storeButton.toolTip,
         "Top actions retain supplied shortcut hints and accessible help after layout")
     }
     searchButton.performClick(nil)
+    phoneButton.performClick(nil)
     storeButton.performClick(nil)
-    try checkTitlebar(calls == ["sessions", "store"],
-      "Top actions open the existing search and Store surfaces")
+    try checkTitlebar(calls == ["sessions", "addPhone", "store"],
+      "Top actions open search, Add Phone (the app menu's own action) and Store")
     state["devicesVisible"] = true
     for width in [CGFloat(360), CGFloat(640), CGFloat(1280)] {
       setFrameSize(NSSize(width: width, height: 40))
       update(state)
       try checkTitlebar(!devicesButton.isHidden && devicesButton.isEnabled &&
-        searchButton.frame.maxX < devicesButton.frame.minX &&
-        devicesButton.frame.maxX < storeButton.frame.minX &&
+        searchButton.frame.maxX == phoneButton.frame.minX &&
+        phoneButton.frame.maxX == devicesButton.frame.minX &&
+        devicesButton.frame.maxX == storeButton.frame.minX &&
+        devicesButton.frame.width == searchButton.frame.width &&
         newButton.frame.maxX < searchButton.frame.minX &&
         devicesButton.font == storeButton.font &&
         accessibilityChildren()?.contains(where: { $0 as? NSView === devicesButton }) == true,
-        "Opted-in navigation reads Search, Devices, Store at width \(width)")
+        "Opted-in navigation reads Search, Add Phone, Devices, Store at width \(width)")
       try captureTabPresentation("native-tabs-tools-\(Int(width))")
     }
     devicesButton.performClick(nil)
-    try checkTitlebar(calls == ["sessions", "store", "devices"],
+    try checkTitlebar(calls == ["sessions", "addPhone", "store", "devices"],
       "Devices opens its workspace through the native action")
     state["enabled"] = false
     update(state)
     searchButton.performClick(nil)
+    phoneButton.performClick(nil)
     storeButton.performClick(nil)
     devicesButton.performClick(nil)
-    try checkTitlebar(!searchButton.isEnabled && !storeButton.isEnabled &&
-      !devicesButton.isEnabled && calls.count == 3,
+    try checkTitlebar(!searchButton.isEnabled && !phoneButton.isEnabled && !storeButton.isEnabled &&
+      !devicesButton.isEnabled && calls.count == 4,
       "A modal prevents toolbar actions")
     state["enabled"] = true
     state["devicesVisible"] = false
     update(state)
     devicesButton.performClick(nil)
-    try checkTitlebar(devicesButton.isHidden && !devicesButton.isEnabled && calls.count == 3,
+    try checkTitlebar(devicesButton.isHidden && !devicesButton.isEnabled && calls.count == 4,
       "Turning the experiment off removes and disables the native entry")
+    // The row's last control: Sign in while this computer holds no account,
+    // and the account's initial once it does.
+    state["devicesVisible"] = true
+    state["account"] = ["kind": "signIn", "tooltip": "Sign in to Harness"]
+    for width in [CGFloat(360), CGFloat(640), CGFloat(1280)] {
+      setFrameSize(NSSize(width: width, height: 40))
+      update(state)
+      try checkTitlebar(!accountButton.isHidden && accountButton.isEnabled &&
+        accountButton.kind == .signIn &&
+        accountButton.frame.width == accountButton.preferredWidth &&
+        accountButton.frame.maxX == bounds.width - 12 &&
+        storeButton.frame.maxX + 8 == accountButton.frame.minX &&
+        searchButton.frame.maxX == phoneButton.frame.minX &&
+        phoneButton.frame.maxX == devicesButton.frame.minX &&
+        devicesButton.frame.maxX == storeButton.frame.minX &&
+        newButton.frame.maxX < searchButton.frame.minX &&
+        accountButton.accessibilityLabel() == "Sign in" &&
+        accountButton.toolTip == "Sign in to Harness" &&
+        accessibilityChildren()?.contains(where: { $0 as? NSView === accountButton }) == true,
+        "Sign in ends the row after Search, Add Phone, Devices and Store at width \(width)")
+      try captureTabPresentation("native-tabs-sign-in-\(Int(width))")
+    }
+    accountButton.performClick(nil)
+    try checkTitlebar(calls == ["sessions", "addPhone", "store", "devices", "signIn"],
+      "Sign in opens the sign-in through the native action")
+    state["account"] = ["kind": "avatar", "initial": "Dee", "tooltip": "Dee · dee@example.com"]
+    for width in [CGFloat(360), CGFloat(640), CGFloat(1280)] {
+      setFrameSize(NSSize(width: width, height: 40))
+      update(state)
+      try checkTitlebar(!accountButton.isHidden && accountButton.isEnabled &&
+        accountButton.kind == .avatar && accountButton.initial == "D" &&
+        accountButton.frame.width == 32 &&
+        accountButton.frame.maxX == bounds.width - 12 &&
+        storeButton.frame.maxX + 8 == accountButton.frame.minX &&
+        accountButton.accessibilityLabel() == "Account" &&
+        accountButton.toolTip == "Dee · dee@example.com",
+        "Signed in, the same place is the account's one initial at width \(width)")
+      try captureTabPresentation("native-tabs-account-\(Int(width))")
+    }
+    accountButton.performClick(nil)
+    try checkTitlebar(calls == ["sessions", "addPhone", "store", "devices", "signIn", "account"],
+      "The avatar opens the account menu through the native action")
+    state["account"] = ["kind": "avatar", "initial": ""]
+    update(state)
+    try checkTitlebar(!accountButton.isHidden && accountButton.initial.isEmpty,
+      "An account whose profile is unread still has its place")
+    state["enabled"] = false
+    update(state)
+    accountButton.performClick(nil)
+    try checkTitlebar(!accountButton.isEnabled && calls.count == 6, "A modal prevents the account control")
+    state["enabled"] = true
+    state["account"] = ["kind": "billing"]
+    update(state)
+    accountButton.performClick(nil)
+    try checkTitlebar(accountButton.isHidden && !accountButton.isEnabled && calls.count == 6 &&
+      storeButton.frame.maxX == bounds.width - 12,
+      "A kind this build does not know draws nothing, and Store ends the row")
+    state["account"] = nil
+    state["devicesVisible"] = false
     update([:])
     try checkTitlebar(!searchButton.isEnabled && !storeButton.isEnabled &&
-      devicesButton.isHidden && !devicesButton.isEnabled,
+      devicesButton.isHidden && !devicesButton.isEnabled &&
+      accountButton.isHidden && !accountButton.isEnabled,
       "Teardown disables the toolbar")
   }
 
@@ -1330,11 +1711,34 @@ private extension SwarmTabStrip {
       ["id": "custom", "name": "1: Release planning", "label": "1: Release planning", "shortcutHint": "⌃⌥⌘R"],
       ["id": "unbound", "name": "Notes", "label": "Notes", "shortcutHint": NSNull()],
     ]
+    var messageRows = rows
+    messageRows[0]["canShowAgentMessages"] = true
+    messageRows[1]["canShowAgentMessages"] = true
+    update(["enabled": true, "activeId": "work", "tabs": messageRows])
+    try checkTitlebar(tabs.map(\.canShowAgentMessages) == [true, true, false, false],
+      "Each row's Show Agent Messages reaches its tab; a row without one has none")
+    try checkTitlebar(tabs.allSatisfy { $0.subviews.filter { $0 is NSControl }.count == 2 },
+      "No tab gains a control for Agent Messages")
+    try checkTitlebar(!visibleAnimatedTabs.contains { $0 === tabs[0] },
+      "A tab with an Agent Messages log animates nothing; only a working tab's spinner moves")
+    // Shared tabs (1c): each row's `shared` and `canInvitePeople` reach its tab; a row without them clears them.
+    var sharedRows = rows
+    sharedRows[0]["canInvitePeople"] = true
+    sharedRows[1]["shared"] = ["count": 7, "role": "owner", "canMoveHere": true]
+    sharedRows[2]["shared"] = ["count": 2, "role": "member", "canMoveHere": false]
+    sharedRows[3]["shared"] = ["count": 3, "role": "visitor"]
+    update(["enabled": true, "activeId": "work", "tabs": sharedRows])
+    try checkTitlebar(tabs.map(\.sharedCount) == [nil, 7, 2, nil] &&
+      tabs.map(\.sharedRole) == [nil, "owner", "member", nil] && tabs.map(\.canMoveHere) == [false, true, false, false] &&
+      tabs.map(\.canInvitePeople) == [true, false, false, false],
+      "Each row's shared mark and role reach its tab; an unknown role is no share")
     update(["enabled": true, "activeId": "work", "tabs": rows])
+    try checkTitlebar(tabs.allSatisfy { $0.sharedCount == nil && $0.sharedRole == nil && !$0.canInvitePeople },
+      "A row without them unshares its tab")
     try checkTitlebar(tabs.map(\.displayLabel) == ["New Tab", "Desktop", "1: Release planning", "Notes"],
       "Clean labels preserve numeric-looking custom names and omit generated prefixes")
     try checkTitlebar(tabs.map(\.shortcutHint) == ["⌘1", "⌘2", "⌃⌥⌘R", nil],
-      "Native tab hints preserve effective remaps and intentionally unbound shortcuts")
+      "Hints use current bindings and keep an explicitly unbound tab empty")
     let initial = tabs.map(\.frame)
     var statusChanged: [String: Any] = ["enabled": true, "activeId": "work", "tabs": rows,
       "barStyle": ["family": "Menlo", "size": 28.0, "foreground": Int64(0xffdddddd)]]
@@ -1353,21 +1757,28 @@ private extension SwarmTabStrip {
       let ink = tabs[0].foreground.usingColorSpace(.sRGB)!
       try checkTitlebar(name == "light" ? ink.redComponent < 0.2 : ink.redComponent > 0.8,
         "Tab labels remain readable on the UI surface with an independently chosen status foreground")
-      setShortcutHintsVisible(false)
       try captureTabPresentation("native-tabs-\(name)-rest")
-      tabs[1].mouseEntered(with: hover)
-      try captureTabPresentation("native-tabs-\(name)-hover")
       setShortcutHintsVisible(true)
-      try checkTitlebar(tabs.allSatisfy(\.showsShortcutHint) && tabs.map(\.frame) == initial,
-        "Holding Command reveals hints across the strip without moving tabs")
+      try checkTitlebar(tabs.map(\.drawsShortcut) == [true, true, true, false] &&
+        tabs.map(\.frame) == initial,
+        "Command reveals the same small status-slot hints without resizing tabs")
       try captureTabPresentation("native-tabs-\(name)-command")
-      tabs[1].mouseExited(with: hover)
       setShortcutHintsVisible(false)
+      try checkTitlebar(tabs.allSatisfy { !$0.drawsShortcut },
+        "Releasing Command restores each tab's status")
+      tabs[1].mouseEntered(with: hover)
+      try checkTitlebar(tabs.map(\.frame) == initial && tabs.filter(\.isRevealed).count == 1,
+        "Hover reveals one tab without moving any")
+      try captureTabPresentation("native-tabs-\(name)-hover")
+      tabs[1].mouseExited(with: hover)
     }
-    update(["enabled": false, "activeId": "work", "tabs": rows])
     setShortcutHintsVisible(true)
-    try checkTitlebar(tabs.allSatisfy { !$0.showsShortcutHint }, "Disabled native navigation never advertises active shortcuts")
-    setShortcutHintsVisible(false)
+    update(["enabled": false, "activeId": "work", "tabs": rows])
+    try checkTitlebar(tabs.allSatisfy { !$0.drawsShortcut }, "A modal hides tab shortcuts")
+    update(["enabled": true, "activeId": "work", "tabs": rows])
+    try checkTitlebar(tabs[0].drawsShortcut, "Hints follow a held Command when controls re-enable")
+    NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+    try checkTitlebar(tabs.allSatisfy { !$0.drawsShortcut }, "Losing app focus clears held hints")
     let crowdedNames = ["New Tab", "Desktop", "Docs", "Web", "Notes", "API", "Tests", "Release"]
     let crowdedRows: [[String: Any]] = crowdedNames.enumerated().map { index, name in
       ["id": "dense-\(index)", "name": name, "label": name, "shortcutHint": "⌘\(index + 1)",
@@ -1387,12 +1798,9 @@ private extension SwarmTabStrip {
         try tab.checkCenteredLabel()
         try tab.checkNameFitsOrHasTooltip()
       }
-      setShortcutHintsVisible(true)
-      try captureTabPresentation("native-tabs-eight-\(name)-command")
       tabs[1].mouseEntered(with: hover)
-      try captureTabPresentation("native-tabs-eight-\(name)-command-hover")
+      try captureTabPresentation("native-tabs-eight-\(name)-hover")
       tabs[1].mouseExited(with: hover)
-      setShortcutHintsVisible(false)
     }
   }
 
@@ -1425,7 +1833,7 @@ private extension SwarmTabStrip {
       tab.drawWithHoverControl()
       NSGraphicsContext.restoreGraphicsState()
     }
-    for control in [newButton, searchButton, devicesButton, storeButton] where !control.isHidden {
+    for control in [newButton, searchButton, devicesButton, storeButton, accountButton] where !control.isHidden {
       NSGraphicsContext.saveGraphicsState()
       let transform = NSAffineTransform()
       transform.translateX(by: control.frame.minX, yBy: control.frame.minY + 40)
@@ -1564,6 +1972,10 @@ private extension SwarmTabStrip {
     }
     update(linked)
     try checkTitlebar(contextButton.fieldButtons.count == 3, "Context fields have separate native controls")
+    // Accessibility read the group as a disabled button while its fields worked (#5852): it is a group that is not
+    // disabled, and still never pressed itself.
+    try checkTitlebar(contextButton.accessibilityRole() == .group && contextButton.isAccessibilityEnabled() &&
+      !contextButton.isEnabled, "The context fields' group reads as a group that is not disabled, and is not pressed")
     for control in contextButton.fieldButtons {
       let before = control.renderedPixels()
       control.mouseEntered(with: pointer)
@@ -1576,7 +1988,7 @@ private extension SwarmTabStrip {
     try checkTitlebar(clickedFields.map { $0.0 } == ["machine", "project", "branch"] &&
       clickedFields.allSatisfy { $0.1 == 7 }, "Each context action preserves field and pane identity")
     linked["subscriptionUsage"] = ["text": "Claude 0%  Codex 13%", "interactive": true,
-      "detail": "Remaining subscription usage",
+      "detail": "Subscription usage",
       "segments": [["text": "Claude ", "foreground": Int64(0xffdddddd)],
                    ["text": "0%", "foreground": Int64(0xffff6b6b)],
                    ["text": "  Codex ", "foreground": Int64(0xffdddddd)],
@@ -1592,8 +2004,8 @@ private extension SwarmTabStrip {
       subscriptionUsageButton.frame.height == contextButton.frame.height &&
       subscriptionUsageButton.frame.maxX <= statusBar.bounds.width,
       "Usage sits on the left opposite machine/repo/branch/PR")
-    try checkTitlebar(subscriptionUsageButton.toolTip == "Remaining subscription usage",
-      "Usage hint explains that percentages are remaining")
+    try checkTitlebar(subscriptionUsageButton.toolTip == "Subscription usage",
+      "Usage hint explains that percentages are used")
     let usageResting = subscriptionUsageButton.renderedPixels()
     subscriptionUsageButton.mouseEntered(with: pointer)
     try checkTitlebar(subscriptionUsageButton.renderedPixels() != usageResting &&
@@ -1650,13 +2062,15 @@ private extension SwarmTabStrip {
     update(covered)
     try checkTitlebar(contextButton.nextBackground == nil, "A missing PR clears the joined background")
     try checkTitlebar(contextButton.fieldButtons.isEmpty, "Leaving a context clears its former link controls")
+    try SwarmTabButton(id: "click-owner").checkClickOwnership()
     try tabs[0].checkDoubleClickIsolation()
     try checkTitlebar(tabs.count == 24 && newButton.isEnabled, "All overflow tabs and New Tab remain available")
     try checkTitlebar(scroll.frame.maxX <= newButton.frame.minX &&
       newButton.frame.maxX < searchButton.frame.minX, "Tabs precede the search and Store controls")
     try checkTitlebar(tabs[0].frame.width < 136 && tabs[0].displayLabel == "code",
       "Overflow tabs keep readable names without persistent number prefixes")
-    try checkTitlebar(subviews.filter { !$0.isHidden }.count == 4 && devicesButton.isHidden && statusBar.subviews.count == 10 && machineResourcesLabel.isHidden && machinesButton.isHidden && modelsButton.isHidden && pullRequestButton.isHidden && subscriptionUsageButton.isHidden && harnessMonitorButton.isHidden && daemonButton.isHidden && voiceLabel.isHidden && shareButton.isHidden,
+    // Tabs, New Tab, search, Add Phone and Store; Devices and the account are hidden here.
+    try checkTitlebar(subviews.filter { !$0.isHidden }.count == 5 && devicesButton.isHidden && statusBar.subviews.count == 10 && machineResourcesLabel.isHidden && machinesButton.isHidden && modelsButton.isHidden && pullRequestButton.isHidden && subscriptionUsageButton.isHidden && harnessMonitorButton.isHidden && daemonButton.isHidden && voiceLabel.isHidden && shareButton.isHidden,
       "Navigation lives in the titlebar and focused context lives in the footer")
     let controls = [newButton]
     for control in controls {
@@ -1745,6 +2159,8 @@ private extension SwarmTabStrip {
   func checkTabKeyboardFocus(_ window: NSWindow, messenger: TitlebarCheckMessenger) throws {
     update(["enabled": true, "activeId": "keyboard-23",
       "tabs": (0..<24).map { ["id": "keyboard-\($0)", "name": "Keyboard \($0)"] }])
+    try checkTitlebar((try? messenger.finishNextReply("select")) == nil && messenger.replies.isEmpty,
+      "Finishing a reply that was never held fails that check by name")
     let tab = tabs[0]
     let hover = NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [],
       timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
@@ -1752,7 +2168,12 @@ private extension SwarmTabStrip {
     let buttons = tab.accessibilityChildren()!.compactMap { $0 as? NSButton }
     try checkTitlebar(buttons.count == 2, "Hover exposes selection and close to native accessibility")
     for button in buttons {
+      let beforeFocus = tab.renderedPixels()
       try checkTitlebar(window.makeFirstResponder(button), "An enabled tab action accepts keyboard focus")
+      if button === buttons[0] {
+        try checkTitlebar(tab.renderedPixels() != beforeFocus,
+          "Explicit keyboard focus still outlines the native tab control")
+      }
       try tab.checkCenteredLabel()
       try checkTitlebar(scroll.documentVisibleRect.contains(tab.frame),
         "Keyboard focus reveals the entire overflowed tab")
@@ -1762,7 +2183,7 @@ private extension SwarmTabStrip {
       button.performClick(nil)
       try checkTitlebar(window.firstResponder === button,
         "Typing stays out of the old workspace until the tab action is acknowledged")
-      messenger.finishNextReply()
+      try messenger.finishNextReply(button === buttons[0] ? "select" : "close")
       try checkTitlebar(window.firstResponder === window.contentInput,
         "Activating a tab action returns the next key to Flutter content")
       try window.checkContentCommand()
@@ -1771,14 +2192,14 @@ private extension SwarmTabStrip {
     }
     tab.mouseExited(with: hover)
     tab.attention = true
-    try checkTitlebar(buttons[0].accessibilityHelp()?.contains("Needs your input") == true,
+    try checkTitlebar(buttons[0].accessibilityHelp()?.contains("Needs you") == true,
       "The attention dot has an accessible description")
     tab.attention = false
     try checkTitlebar(buttons[0].accessibilityHelp() == nil, "Resolved attention clears its accessible description")
     try checkTitlebar(window.makeFirstResponder(buttons[0]), "Rename starts from an actual focused control")
     let rename = tab.menu!.items.first!
     NSApp.sendAction(rename.action!, to: rename.target, from: rename)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("rename")
     try checkTitlebar(window.firstResponder === window.contentInput && messenger.calls.last?.method == "rename",
       "Renaming gives the Flutter form native keyboard ownership")
     let stale = tab
@@ -1791,15 +2212,19 @@ private extension SwarmTabStrip {
     try checkTitlebar(newButton.hasKeyboardFocus && newButton.renderedPixels() != unfocusedNew,
       "Keyboard focus gives the new-tab symbol the same bold emphasis as hover")
     newButton.performClick(nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("new")
     try checkTitlebar(window.firstResponder === window.contentInput && messenger.calls.last?.method == "new",
       "New Tab returns keyboard ownership to the workspace")
+    // Without the gate the slot waits for the real pointer to leave this hidden window's status bar, which on a
+    // shared Mac can rest there: the click then sends nothing (#5564). Every other daemon check sets it too.
+    daemonMayAppear = { true }
+    defer { daemonMayAppear = nil }
     updateDaemon(["visible": true, "glyph": "\\_O_/"])
     try checkTitlebar(window.makeFirstResponder(daemonButton), "The daemon accepts keyboard focus")
     daemonButton.performClick(nil)
     try checkTitlebar(window.firstResponder === daemonButton,
       "Daemon activation waits for the Flutter panel before releasing keyboard focus")
-    messenger.finishNextReply()
+    try messenger.finishNextReply("daemon")
     try checkTitlebar(window.firstResponder === window.contentInput && messenger.calls.last?.method == "daemon",
       "The daemon panel receives the next keystroke")
     let beforeLook = messenger.calls.count, pendingReplies = messenger.replies.count
@@ -1816,18 +2241,18 @@ private extension SwarmTabStrip {
     current.performClick(nil)
     window.makeFirstResponder(newButton)
     newButton.performClick(nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("select")
     try checkTitlebar(window.firstResponder === newButton,
       "A delayed tab reply cannot steal focus from a newer search action")
-    messenger.finishNextReply()
+    try messenger.finishNextReply("new")
     try checkTitlebar(window.firstResponder === window.contentInput,
       "The search button hands the next keystroke to the shared Flutter picker")
     window.makeFirstResponder(current)
     current.performClick(nil)
     current.performClick(nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("select")
     try checkTitlebar(window.firstResponder === current, "An older tab action cannot release a newer action's focus")
-    messenger.finishNextReply()
+    try messenger.finishNextReply("select")
     try checkTitlebar(window.firstResponder === window.contentInput,
       "The latest acknowledged tab action restores content focus")
     messenger.holdReplies = false
@@ -1835,8 +2260,7 @@ private extension SwarmTabStrip {
 }
 
 private extension SwarmTabStrip {
-  /// Dart's `tabsFocused`: closing the active tab left the keyboard on the
-  /// strip, so the selected tab is drawn focused until the person goes in.
+  /// Dart's `tabsFocused`: Close parks keys without adding a visual outline.
   func checkKeyboardOnTabs() throws {
     let rows = (0..<3).map { ["id": "strip-\($0)", "name": "Strip \($0)", "label": "\($0 + 1):work"] }
     update(["enabled": true, "activeId": "strip-1", "tabs": rows])
@@ -1845,9 +2269,9 @@ private extension SwarmTabStrip {
     update(["enabled": true, "activeId": "strip-1", "tabs": rows, "tabsFocused": true])
     try checkTitlebar(tabs.map(\.keyboardFocus) == [false, true, false],
       "Only the selected tab shows the strip's keyboard focus")
-    try checkTitlebar(tabs[1].renderedPixels() != resting[1] &&
+    try checkTitlebar(tabs[1].renderedPixels() == resting[1] &&
       tabs[0].renderedPixels() == resting[0] && tabs[2].renderedPixels() == resting[2],
-      "The selected tab is drawn focused and its neighbours are unchanged")
+      "Closing a tab keeps the normal selected appearance without an automatic focus ring")
     let select = tabs[1].accessibilityChildren()!.compactMap { $0 as? NSButton }.first!
     try checkTitlebar(select.accessibilityHelp()?.contains("Return") == true,
       "VoiceOver hears that Return types in the selected tab")
@@ -1935,9 +2359,18 @@ private final class TitlebarCheckMessenger: NSObject, FlutterBinaryMessenger {
   var calls: [FlutterMethodCall] = []
   private var handlers: [String: FlutterBinaryMessageHandler] = [:]
   var holdReplies = false
-  var replies: [FlutterBinaryReply] = []
-  func finishNextReply() {
-    replies.removeFirst()(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(nil))
+  private(set) var replies: [(method: String, reply: FlutterBinaryReply)] = []
+  /// Answers the oldest held reply, which must be the one to `method`. A step whose action sent nothing, or sent
+  /// something else, fails by name instead of ending the whole check (#5564).
+  func finishNextReply(_ method: String) throws {
+    guard let next = replies.first else {
+      throw TitlebarCheckFailure(message: "A reply to \(method) is held (none is)")
+    }
+    guard next.method == method else {
+      throw TitlebarCheckFailure(message: "A reply to \(method) is held (the next answers \(next.method))")
+    }
+    replies.removeFirst()
+    next.reply(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(nil))
   }
   func send(onChannel channel: String, message: Data?) {
     if let message { calls.append(FlutterStandardMethodCodec.sharedInstance().decodeMethodCall(message)) }
@@ -1945,7 +2378,7 @@ private final class TitlebarCheckMessenger: NSObject, FlutterBinaryMessenger {
   func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {
     send(onChannel: channel, message: message)
     if let callback {
-      if holdReplies { replies.append(callback) }
+      if holdReplies { replies.append((calls.last?.method ?? "", callback)) }
       else { callback(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(nil)) }
     }
   }
@@ -2055,9 +2488,10 @@ private extension SwarmTitlebar {
     try checkTitlebar(main.defersToInput(event("m", 46, .command)) &&
       !main.performKeyEquivalent(with: event("m", 46, .command)),
       "Command-M reaches Machines exactly once instead of invoking a native window action")
-    try checkTitlebar(main.defersToInput(event("s", 1, .command)) &&
-      !main.performKeyEquivalent(with: event("s", 1, .command)),
-      "Command-S reaches Store exactly once")
+    // Store is Control-Command-S since #1464.
+    try checkTitlebar(main.defersToInput(event("s", 1, [.command, .control])) &&
+      !main.performKeyEquivalent(with: event("s", 1, [.command, .control])),
+      "Control-Command-S reaches Store exactly once")
     try checkTitlebar(!main.defersToInput(event("u", 32, .command)), "Command-U has no default workspace action")
     try checkTitlebar(!main.defersToInput(event("y", 16, .command)), "Command-Y has no default workspace action")
     flutterKeyContext = "picker"
@@ -2177,7 +2611,9 @@ private extension SwarmTitlebar {
     try checkTitlebar(strip.statusBar.superview === window.contentView && !strip.statusBar.isHidden &&
       strip.statusBar.frame.width == window.contentView!.bounds.width &&
       strip.statusBar.frame.minY == window.contentView!.bounds.minY &&
-      strip.statusBar.frame.height == strip.preferredStatusBarHeight,
+      // AppKit lays the footer out on the screen's pixels: 37.5pt is 38 on a 1x display.
+      strip.statusBar.frame.height == window.contentView!.backingAlignedRect(
+        NSRect(x: 0, y: 0, width: 1, height: strip.preferredStatusBarHeight), options: .alignAllEdgesNearest).height,
       "The native footer spans the content bottom without adding another titlebar row")
     try checkTitlebar(strip.statusBar.isAccessibilityElement() &&
       strip.statusBar.accessibilityParent() as? NSView === strip &&
@@ -2202,10 +2638,11 @@ private extension SwarmTitlebar {
       "New Terminal stays off the File menu; its chord lives in the keymap")
     let historyMenu = main.item(withTitle: "History")!.submenu!
     try checkTitlebar(agent.items.contains { $0.title == "Clone Harness" && $0.representedObject as? String == "cloneAgent" }, "Clone Harness preserves its action")
-    try checkTitlebar(agent.items.map { $0.isSeparatorItem ? "separator" : ($0.representedObject as? String ?? "") } == ["newAgent", "sessions", "addAgent", "cloneAgent", "restartAgent", "shareAgent", "separator", "new", "renameActive", "closeActive", "separator", "splitRight", "splitDown", "zoomPane", "movePaneToTab", "closePane"], "File groups harness, tab and pane actions, harnesses first")
+    try checkTitlebar(agent.items.map { $0.isSeparatorItem ? "separator" : ($0.representedObject as? String ?? "") } == ["newAgent", "sessions", "addAgent", "cloneAgent", "restartAgent", "shareAgent", "removeFromTab", "separator", "new", "renameActive", "closeActive", "invitePeople", "showAgentMessages", "stopSharingTab", "moveTabHere", "leaveTab", "separator", "splitRight", "splitDown", "zoomPane", "movePaneToTab", "closePane"], "File groups harness, tab and pane actions, harnesses first")
     for (action, title, menu) in [
       ("restartAgent", "Restart Harness", agent),
       ("shareAgent", "Share Harness", agent),
+      ("removeFromTab", "Remove from Tab", agent),
       ("toggleViewer", "Toggle Viewer", main.item(withTitle: "View")!.submenu!),
       ("toggleComposer", "Toggle Message Composer", main.item(withTitle: "View")!.submenu!),
     ] {
@@ -2221,6 +2658,36 @@ private extension SwarmTitlebar {
       actionsEnabled = false
       try checkTitlebar(!validateMenuItem(item), "\(title) respects modal state")
     }
+    // Remove from Tab is hidden unless Dart offers it for the focused pane.
+    let removeRow = agent.items.first { $0.representedObject as? String == "removeFromTab" }!
+    for offered in [true, false] {
+      _ = try messenger.receive("update", arguments: ["enabled": true, "tabs": [], "paneActions": ["removeFromTab": offered]])
+      try checkTitlebar(removeRow.isHidden == !offered, "File shows Remove from Tab only where the focused harness can leave its tab")
+    }
+    // No tab leader (#5165): File has no Make Leader or Remove Leader row, even where an older Dart still offers one.
+    _ = try messenger.receive("update", arguments: ["enabled": true, "tabs": [], "paneActions": ["toggleLeader": true], "leaderAction": "make"])
+    try checkTitlebar(!agent.items.contains { ["Make Leader", "Remove Leader"].contains($0.title) }, "File has no Make Leader or Remove Leader row")
+    // File's sharing rows (1c) for the active tab: shown and enabled only as Dart offers them.
+    let shareRows = ["invitePeople": "Invite People", "stopSharingTab": "Stop Sharing Tab", "moveTabHere": "Move Here",
+                     "leaveTab": "Leave Tab"]
+    for (offered, enabled) in [(["invitePeople"], true), (["invitePeople", "stopSharingTab", "moveTabHere"], true),
+                               (["leaveTab"], true), ([], true), (["invitePeople"], false)] {
+      _ = try messenger.receive("update", arguments: ["enabled": enabled, "tabs": [],
+        "tabShareActions": Dictionary(uniqueKeysWithValues: offered.map { ($0, true) })])
+      for (action, title) in shareRows {
+        let item = agent.items.first { $0.representedObject as? String == action }!
+        try checkTitlebar(item.title == title && item.isHidden == !offered.contains(action),
+          "File shows \(title) only where the active tab offers it")
+        try checkTitlebar(validateMenuItem(item) == (enabled && offered.contains(action)),
+          "\(title) is enabled only where offered, and never under a modal")
+        if validateMenuItem(item) {
+          menuAction(item)
+          try checkTitlebar(messenger.calls.last?.method == action && messenger.calls.last?.arguments == nil,
+            "\(title) asks Flutter for the active tab")
+        }
+      }
+    }
+    _ = try messenger.receive("update", arguments: ["tabs": [], "enabled": false])
     try checkTitlebar(agent.items.first?.title == "New Harness" && agent.items.first?.keyEquivalent == "n" && agent.items.first?.keyEquivalentModifierMask == [.command],
       "New Harness leads File on Command-N")
     for (action, title, key) in [("splitRight", "Split Right", "r"), ("splitDown", "Split Down", "d")] {
@@ -2247,6 +2714,42 @@ private extension SwarmTitlebar {
     canFind = true
     try checkTitlebar(validateMenuItem(movePane), "Move Pane to Tab is available with a focused pane")
     try checkTitlebar(agent.items.contains { $0.title == "Close Tab" && $0.representedObject as? String == "closeActive" }, "Close Tab preserves its command")
+    // The active tab's Agent Messages log. No on/off row: that is Settings ▸ Experimental's.
+    try checkTitlebar(!agent.items.contains { $0.title == "Agent Messages" },
+      "File has no Agent Messages on/off row")
+    let showMessagesRow = agent.items.first { $0.representedObject as? String == "showAgentMessages" }!
+    try checkTitlebar(showMessagesRow.title == "Show Agent Messages", "File names Show Agent Messages")
+    actionsEnabled = true
+    canShowAgentMessages = false
+    try checkTitlebar(!validateMenuItem(showMessagesRow),
+      "A tab without a log (the Store) leaves Show Agent Messages unavailable")
+    canShowAgentMessages = true
+    try checkTitlebar(validateMenuItem(showMessagesRow) && showMessagesRow.state == .off,
+      "Show Agent Messages is available for a tab with a log, and never checked")
+    menuAction(showMessagesRow)
+    try checkTitlebar(messenger.calls.last?.method == "showAgentMessages",
+      "Show Agent Messages dispatches to Flutter for the active tab")
+    actionsEnabled = false
+    try checkTitlebar(!validateMenuItem(showMessagesRow), "Show Agent Messages respects modal state")
+    actionsEnabled = true
+    // View's Show Tab Activity / Hide Tab Activity for the active tab: shown and enabled where the tab has Agent
+    // Messages, titled by whether its sidebar is open.
+    let tabActivityRow = main.item(withTitle: "View")!.submenu!.items.first { $0.representedObject as? String == "toggleTabActivity" }!
+    try checkTitlebar(tabActivityRow.image != nil, "Tab Activity has a native icon")
+    for (log, open) in [(true, false), (true, true), (false, false), (false, true)] {
+      _ = try messenger.receive("update", arguments: ["enabled": true, "tabs": [], "canShowAgentMessages": true, "canShowTabActivity": log, "tabActivityOpen": open])
+      try checkTitlebar(tabActivityRow.isHidden == !log, "View shows Tab Activity only where Dart's toggle would act")
+      try checkTitlebar(tabActivityRow.title == (open ? "Hide Tab Activity" : "Show Tab Activity"),
+        "View says Show or Hide Tab Activity as the sidebar stands")
+      try checkTitlebar(validateMenuItem(tabActivityRow) == log, "Tab Activity is enabled only where Dart's toggle would act, not with Agent Messages alone")
+    }
+    _ = try messenger.receive("update", arguments: ["enabled": true, "tabs": [], "canShowTabActivity": true])
+    menuAction(tabActivityRow)
+    try checkTitlebar(messenger.calls.last?.method == "toggleTabActivity", "Tab Activity dispatches to Flutter for the active tab")
+    _ = try messenger.receive("update", arguments: ["enabled": false, "tabs": [], "canShowTabActivity": true])
+    try checkTitlebar(!validateMenuItem(tabActivityRow), "Tab Activity respects modal state")
+    actionsEnabled = true
+    canShowAgentMessages = true
     let closeTabShortcut = agent.items.first { $0.representedObject as? String == "closeActive" }!
     let closePaneShortcut = agent.items.first { $0.representedObject as? String == "closePane" }!
     try checkTitlebar(closeTabShortcut.keyEquivalent == "w" && closeTabShortcut.keyEquivalentModifierMask == [.command], "Close Tab defaults to Command-W")
@@ -2345,7 +2848,9 @@ private extension SwarmTitlebar {
     try checkTitlebar(!validateMenuItem(back) && validateMenuItem(forward), "Back and Forward have independent navigation availability")
     try checkTitlebar(validateMenuItem(recent), "Recent navigation is available in the shell")
     actionsEnabled = false
-    try checkTitlebar(!validateMenuItem(recent) && !validateMenuItem(commands) && !validateMenuItem(settings), "History, commands and Settings cannot act behind a modal")
+    // Settings stays reachable for the privacy opt-out before any workspace exists (#1362).
+    try checkTitlebar(!validateMenuItem(recent) && !validateMenuItem(commands) && validateMenuItem(settings),
+      "History and commands cannot act behind a modal; Settings stays reachable")
     for item in agent.items where !item.isSeparatorItem {
       try checkTitlebar(!validateMenuItem(item), "Workspace commands cannot act behind a modal")
     }
@@ -2445,7 +2950,7 @@ private extension SwarmTitlebar {
     window.makeFirstResponder(editor)
     messenger.holdReplies = true
     sendTabAction("new", arguments: nil)
-    messenger.finishNextReply()
+    try messenger.finishNextReply("new")
     try checkTitlebar(window.firstResponder === editor,
       "An acknowledged menu action preserves an already focused content editor")
     messenger.holdReplies = false
@@ -2578,11 +3083,18 @@ do {
   try strip.checkShareAction()
   try strip.checkHarnessMonitor()
   try strip.checkInventoryFooter()
+  try strip.checkFigureTooltips()
   try strip.checkTopActions()
+  try SwarmTabStrip(frame: NSRect(x: 0, y: 0, width: 900, height: 40)).checkTabActivityButton()
   try checkIconTooltipTracking()
   try strip.checkActivityMarks()
+  try SwarmTabStrip(frame: .zero).checkActivityTick()
   try SwarmTabButton(id: "label-measurements").checkLabelMeasurementChanges()
-  try SwarmTabButton(id: "close-shortcuts").checkHoverCloseAndShortcutHints()
+  try SwarmTabButton(id: "hover-close").checkHoverClose()
+  try SwarmTabButton(id: "agent-messages").checkAgentMessages()
+  try SwarmTabButton(id: "shared-tab").checkSharedTab()
+  try SwarmTabButton(id: "minimum-width").checkMinimumWidth()
+  try SwarmTabButton(id: "selection-surface").checkSelectionSurface()
   try strip.checkTabPresentationAndCapture()
   try SwarmTabButton(id: "hover-fixture").checkHoverStyleAndTooltips()
   try strip.checkDaemon()
@@ -2590,31 +3102,27 @@ do {
   try strip.checkDaemonArtwork()
   try strip.checkBundledDaemonArtwork()
   try checkTitlebar(titlebarCheckApp.windows.isEmpty, "Checks never open an application window")
-  if CommandLine.arguments.contains("--window-layout") {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 700),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    let content = TitlebarCheckContentController()
-    content.view = TitlebarCheckContentView(frame: NSRect(x: 0, y: 0, width: 1280, height: 700))
-    window.contentViewController = content
-    let messenger = TitlebarCheckMessenger()
-    let titlebar = SwarmTitlebar(window: window, messenger: messenger, installStatusItem: false)
-    if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
-      let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
-      let before = titlebarCheckCount
-      try titlebar.checkViewerShortcutRuntime(HarnessNativeKeymap(fixture["defaults"]!)!, messenger: messenger)
-      print("Native Orchestrator viewer dispatch: \(titlebarCheckCount - before) checks passed with a focused WKWebView descendant; no window displayed.")
-    }
-    try titlebar.checkNativeContainer(messenger: messenger)
-    if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
-      let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
-      try titlebar.checkKeymapRuntime(fixture, messenger: messenger)
-    }
-    window.close()
-    print("AppKit Tab titlebar: \(titlebarCheckCount) checks passed, including native window layout; no windows displayed.")
-  } else {
-    print("AppKit Tab titlebar: \(titlebarCheckCount) checks passed; no windows opened.")
+  let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 700),
+    styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  let content = TitlebarCheckContentController()
+  content.view = TitlebarCheckContentView(frame: NSRect(x: 0, y: 0, width: 1280, height: 700))
+  window.contentViewController = content
+  let messenger = TitlebarCheckMessenger()
+  let titlebar = SwarmTitlebar(window: window, messenger: messenger)
+  if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
+    let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
+    let before = titlebarCheckCount
+    try titlebar.checkViewerShortcutRuntime(HarnessNativeKeymap(fixture["defaults"]!)!, messenger: messenger)
+    print("Native Orchestrator viewer dispatch passed \(titlebarCheckCount - before) of these checks with a focused WKWebView descendant; no window displayed.")
   }
+  try titlebar.checkNativeContainer(messenger: messenger)
+  if let path = ProcessInfo.processInfo.environment["HARNESS_TITLEBAR_KEYMAP_FIXTURE"] {
+    let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as! [String: [String: Any]]
+    try titlebar.checkKeymapRuntime(fixture, messenger: messenger)
+  }
+  window.close()
+  print("AppKit Tab titlebar: \(titlebarCheckCount) checks passed, including native window layout; no windows displayed.")
 } catch {
   let message = (error as? TitlebarCheckFailure)?.message ?? String(describing: error)
   FileHandle.standardError.write(Data("AppKit Tab titlebar failed: \(message)\n".utf8))
@@ -2643,7 +3151,7 @@ private extension SwarmTabStrip {
          "iconAsset": engine == "codex" ? "assets/engine-icons/codex.png" : "",
          "field": account, "paneId": 0, "interactive": true,
          "iconColor": Int64(dark ? 0xffcc7c5e : 0xffc2633f),
-         "detail": "Account: \(account)\n\(figure) remaining\nResets in 2h",
+         "detail": "Account: \(account)\n\(figure) used\nResets in 2h",
          "segments": [["text": figure, "foreground": color]]]
       }
       var state: [String: Any] = ["enabled": true,
@@ -2704,6 +3212,65 @@ private extension SwarmTabStrip {
       for account in subscriptionUsageButton.fieldButtons { account.performClick(nil) }
       try checkTitlebar(calls.count == before, "Covered footers cannot navigate or select accounts")
     }
+  }
+
+  /// An engine with several accounts: each figure has its own tooltip and VoiceOver element, and a narrow footer takes
+  /// them away with the figures.
+  func checkFigureTooltips() throws {
+    let ink = Int64(0xfff5f5f5), quiet = Int64(0xff9a9a9a)
+    let figures = [
+      ("73%", "Claude Code\nSystem default · 73% used · resets in 3h", "Claude Code: System default, 73% used"),
+      ("4%", "Work · 4% used · resets in 3h", "Work, 4% used"),
+      ("—", "Lab · Usage unavailable", "Lab, Usage unavailable"),
+      (" +1", "Team · 1% used · resets in 3h", "1 more: Team, 1% used"),
+    ]
+    var segments: [[String: Any]] = []
+    for (index, (figure, tooltip, label)) in figures.enumerated() {
+      let named: [String: Any] = ["foreground": index == 0 ? ink : quiet, "dropsFirst": index > 0,
+        "tooltip": tooltip, "label": label]
+      if index > 0 && index < 3 { segments.append(named.merging(["text": " · "]) { $1 }) }
+      segments.append(named.merging(["text": figure]) { $1 })
+    }
+    let field: [String: Any] = ["text": "73% · 4% · — +1", "iconEngine": "claude", "iconAsset": "",
+      "field": "claude", "paneId": 0, "interactive": true, "label": "Claude Code",
+      "detail": "Claude Code\nSystem default — 73% used", "segments": segments]
+    let state: [String: Any] = ["enabled": true, "tabs": [["id": "work", "name": "Work"]], "activeId": "work",
+      "barStyle": ["size": 13, "foreground": ink],
+      "subscriptionUsage": ["text": "Subscriptions", "interactive": true,
+        "paddedFields": true, "overflowFields": true, "fields": [field]]]
+    var calls: [(String, Any?)] = []
+    emit = { calls.append(($0, $1)) }
+    setFrameSize(NSSize(width: 1280, height: 40))
+    update(state)
+    layoutSubtreeIfNeeded()
+    let button = subscriptionUsageButton.fieldButtons[0]
+    let tips = button.figureTips
+    try checkTitlebar(button.toolTip == nil && tips.map(\.tooltip) == figures.map(\.1),
+      "Each figure has its own tooltip, not the control's: \(tips.map(\.tooltip))")
+    try checkTitlebar(tips.first?.rect.minX == 0 && abs((tips.last?.rect.maxX ?? 0) - button.bounds.width) < 0.5 &&
+      zip(tips, tips.dropFirst()).allSatisfy { abs($0.rect.maxX - $1.rect.minX) < 0.01 && $0.rect.width > 0 },
+      "The figures' tooltips cover the field, with no gap and no overlap: \(tips.map(\.rect))")
+    for tip in tips {
+      try checkTitlebar(button.view(button, stringForToolTip: 0, point: NSPoint(x: tip.rect.midX, y: tip.rect.midY),
+        userData: nil) == tip.tooltip, "AppKit asks for \(tip.tooltip) over its figure")
+    }
+    let named = (subscriptionUsageButton.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+    try checkTitlebar(named.map { $0.accessibilityLabel() } == figures.map(\.2) &&
+      named.allSatisfy { $0.accessibilityRole() == .button },
+      "VoiceOver reaches each figure by its account's name")
+    _ = named[1].accessibilityPerformPress()
+    try checkTitlebar(calls.map(\.0) == ["subscriptions"] && (calls.last?.1 as? [String: String])?["id"] == "claude",
+      "A figure's press opens its engine's accounts menu")
+    update(state)
+    layoutSubtreeIfNeeded()
+    try checkTitlebar(subscriptionUsageButton.fieldButtons[0].figureTips.count == tips.count,
+      "An update draws the same tooltips again, never twice")
+    // Narrower than every figure: the first stays alone, and the others' tooltips and names go with them.
+    subscriptionUsageButton.setFrameSize(NSSize(width: button.frame.width - 1, height: subscriptionUsageButton.frame.height))
+    subscriptionUsageButton.layoutSubtreeIfNeeded()
+    try checkTitlebar(button.figureTips.map(\.tooltip) == [figures[0].1] &&
+      (subscriptionUsageButton.accessibilityChildren() ?? []).count == 1,
+      "A narrow footer keeps the first figure's tooltip alone: \(button.figureTips.map(\.tooltip))")
   }
 
   func checkHarnessMonitor() throws {

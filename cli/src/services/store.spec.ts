@@ -1,23 +1,116 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import type { AgentSettings } from '../lib/agentSettings.js'
+import { setAgentSettingsForTest } from '../testing/agentSettings.js'
 import type { DshInstallProgress } from '../dsh/install.js'
 import { fakeCore } from '../testing/fakeCore.js'
-import { STORE_REQUESTS, startStore, type StoreDeps } from './store.js'
+import { storeLaunchPort } from './storeLaunch.js'
+import { emptyPorts } from '../core/api.js'
+import { STORE_REQUESTS, startStore, startStoreInCore, type StoreDeps } from './store.js'
+
+vi.mock('./storeLaunch.js', () => ({ storeLaunchPort: vi.fn() }))
 
 const ASKER = { local: true, owner: true }
 
-function setup(over: Partial<StoreDeps> = {}) {
+function setup(over: Partial<StoreDeps> = {}, dataDir = '/data') {
   const deps: StoreDeps = {
+    prepare: vi.fn(() => true),
+    setupAgain: vi.fn(async () => ({ done: 0, needsSetup: 0, busy: 0 })),
     refresh: vi.fn(async () => [{ id: 'acme/thing' }] as never),
     rows: vi.fn((_installed, catalog) => (catalog ?? []).map((entry: { id: string }) => ({ id: entry.id, installed: false }))),
     remove: vi.fn(() => ({ ok: true as const })),
     mutate: vi.fn(async ({ id }: { id?: string }) => ({ ok: true as const, id: id ?? 'acme/from-url' })),
     ...over,
   }
-  const core = fakeCore()
+  const core = fakeCore({ dataDir })
   return { core, deps, requests: startStore(core, deps) }
 }
 
 describe('the store service', () => {
+  it('prepares the release-owned harnesses before answering requests, with no Hachi among them (#5466)', () => {
+    // An account whose switch this computer still keeps on changes nothing.
+    const dataDir = mkdtempSync(join(tmpdir(), 'store-'))
+    try {
+      setAgentSettingsForTest(dataDir, { hachi: true } as Partial<AgentSettings>)
+      const { deps } = setup({}, dataDir)
+      expect(deps.prepare).toHaveBeenCalledExactlyOnceWith()
+    } finally { rmSync(dataDir, { recursive: true, force: true }) }
+  })
+  it('sets up again what the move left, after it puts the built-ins in place', () => {
+    const order: string[] = []
+    setup({
+      prepare: vi.fn(() => { order.push('prepare'); return true }),
+      setupAgain: vi.fn(async () => { order.push('setupAgain'); return { done: 1, needsSetup: 0, busy: 0 } }),
+    })
+    expect(order).toEqual(['prepare', 'setupAgain'])
+  })
+  it('its requests do not wait for it', async () => {
+    const { requests, deps } = setup({ setupAgain: vi.fn(() => new Promise<never>(() => {})) })
+    expect(deps.setupAgain).toHaveBeenCalledOnce()
+    expect(await requests.dsh_list({}, ASKER)).toEqual({ dsh: [{ id: 'acme/thing', installed: false }] })
+  })
+  // By its code: what was thrown names the index's path, in the person's home.
+  it('says when setting them up again stops, by its code, and answers on', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const denied = Object.assign(new Error("EACCES: permission denied, open '/home/someone/.local/share/harness/dsh/installed.json'"), { code: 'EACCES' })
+      const { requests } = setup({ setupAgain: vi.fn(async () => { throw denied }) })
+      // The rejection is handled within the turn it happens in; setImmediate runs after it.
+      await new Promise((done) => setImmediate(done))
+      expect(warn).toHaveBeenCalledExactlyOnceWith('[dsh] setting harnesses up again stopped · EACCES')
+      expect(await requests.dsh_list({}, ASKER)).toEqual({ dsh: [{ id: 'acme/thing', installed: false }] })
+    } finally { warn.mockRestore() }
+  })
+
+  it('says a stop with no code by the kind of error', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      setup({ setupAgain: vi.fn(async () => { throw new SyntaxError("Unexpected token in JSON at /home/someone/.local/share/harness/dsh") }) })
+      await new Promise((done) => setImmediate(done))
+      expect(warn).toHaveBeenCalledExactlyOnceWith('[dsh] setting harnesses up again stopped · SyntaxError')
+    } finally { warn.mockRestore() }
+  })
+
+  it('says a stop that is no error at all as unknown', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      setup({ setupAgain: vi.fn(() => Promise.reject(null)) })
+      await new Promise((done) => setImmediate(done))
+      expect(warn).toHaveBeenCalledExactlyOnceWith('[dsh] setting harnesses up again stopped · unknown')
+    } finally { warn.mockRestore() }
+  })
+  it('installs the same launch port in the explicit inline mode', () => {
+    const ports = emptyPorts()
+    expect(Object.keys(startStoreInCore(fakeCore(), ports)).sort()).toEqual([...STORE_REQUESTS].sort())
+    expect(ports.store).toMatchObject({ dshMaterialize: expect.any(Function), dshLaunch: expect.any(Function) })
+  })
+  it('wakes waiting workspaces on every confirmed inline outcome, including a released failure', async () => {
+    const request = { dsh: 'test/package', workspace: '/unused', engine: 'claude' as const, key: 'agent', account: {} }
+    const confirmed = { ok: false as const, error: 'DSH_MATERIALIZE_FAILED', detail: 'init failed' }
+    const uncertain = { ...confirmed, unavailable: 'store' as const }
+    const launch = { dshMaterialize: vi.fn(async () => confirmed), dshLaunch: vi.fn(async () => confirmed) }
+    vi.mocked(storeLaunchPort).mockReturnValue(launch)
+    const prepared = vi.fn()
+    const ports = emptyPorts()
+    for (const notify of [undefined, prepared]) {
+      startStoreInCore(fakeCore(), ports, notify)
+      await ports.store!.dshMaterialize(request)
+      await ports.store!.dshLaunch(request)
+    }
+    expect(prepared).toHaveBeenCalledTimes(2)
+    launch.dshMaterialize.mockResolvedValueOnce(uncertain)
+    launch.dshLaunch.mockResolvedValueOnce(uncertain)
+    await ports.store!.dshMaterialize(request)
+    await ports.store!.dshLaunch(request)
+    expect(prepared).toHaveBeenCalledTimes(2)
+    launch.dshMaterialize.mockResolvedValueOnce({ ok: true, created: [], kept: [], warnings: [] } as never)
+    launch.dshLaunch.mockResolvedValueOnce({ ok: true, launch: { env: {}, args: [] } } as never)
+    await ports.store!.dshMaterialize(request)
+    await ports.store!.dshLaunch(request)
+    expect(prepared).toHaveBeenCalledTimes(4)
+  })
   it('answers exactly the requests it declares', () => {
     expect(Object.keys(setup().requests).sort()).toEqual([...STORE_REQUESTS].sort())
     // Started as the daemon starts it, with the real catalog and installs behind it.

@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:harness_mobile/notify/agent_notice.dart';
 import 'package:harness_mobile/notify/question_notice.dart';
 
 /// The dial's rule for a question — `ui_question_show` / `ui_question_close`.
@@ -24,24 +23,28 @@ void main() {
     expect(asked.hear(a, 'q2'), isTrue, reason: 'asked again after its end');
   });
 
-  test('a repeat is silent; a new one escalates like a finished turn', () {
-    for (final inFront in [true, false]) {
-      expect(
-        decideQuestionNotice(isNew: false, inFront: inFront, watching: false),
-        AgentNotice.none,
-      );
-    }
-    expect(
-      decideQuestionNotice(isNew: true, inFront: true, watching: true),
-      AgentNotice.chime,
-    );
-    expect(
-      decideQuestionNotice(isNew: true, inFront: true, watching: false),
-      AgentNotice.mark,
-    );
-    expect(
-      decideQuestionNotice(isNew: true, inFront: false, watching: true),
-      AgentNotice.alert,
-    );
+  test('says what each of one machine\'s agents was asked, and no other machine\'s', () {
+    const other = (machineId: 'm2', agentId: 'a');
+    final asked = AskedQuestions()
+      ..hear(a, 'q1')
+      ..hear(b, 'q2')
+      ..hear(other, 'q3');
+    expect(asked.askedOn('m'), {a: 'q1', b: 'q2'});
+    expect(asked.askedOn('m2'), {other: 'q3'});
+    expect(asked.askedOn('nobody'), isEmpty);
+    expect(asked.asking(a), isTrue);
+    asked.forget(a);
+    expect(asked.asking(a), isFalse);
+    expect(asked.askedOn('m'), {b: 'q2'});
+  });
+
+  test('the request open on an agent, or none', () {
+    final asked = AskedQuestions()..hear(a, 'q1');
+    expect(asked.openOn(a), 'q1');
+    expect(asked.openOn(b), isNull);
+    asked.hear(a, 'q2');
+    expect(asked.openOn(a), 'q2', reason: 'the next page is the one open');
+    asked.forget(a);
+    expect(asked.openOn(a), isNull);
   });
 }

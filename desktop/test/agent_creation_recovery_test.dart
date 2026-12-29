@@ -1,3 +1,4 @@
+import 'support/no_accounts.dart';
 import 'support/open_harness.dart';
 import 'support/new_agent_project.dart';
 
@@ -43,6 +44,14 @@ class _Request {
     'created',
     agent: {'id': id, 'name': 'Recovered agent', 'engine': 'claude'},
   );
+  void held() => reply.complete({
+    'creationId': creationId,
+    'state': 'pending',
+    'held': {
+      'service': 'models',
+      'detail': 'Waiting for the selected model. This request is saved.',
+    },
+  });
 }
 
 class _Connection extends WsConn {
@@ -65,6 +74,7 @@ class _Connection extends WsConn {
   }) {
     if (type == 'engines_probe') return Future.value({'engines': []});
     if (type == 'dsh_list') return Future.value({'dsh': []});
+    if (type == 'accounts_list') noAccounts();
     if (type == 'codex_profiles_list') return Future.value({'profiles': []});
     final request = _Request(type, Map.of(payload));
     calls.add(request);
@@ -83,6 +93,7 @@ Future<void> _timeOut(
     folder: '/work',
     attempt: attempt,
   );
+  await pumpEventQueue();
   connection.calls.last.reply.completeError(
     const WsRequestTimeout('agent_create'),
   );
@@ -91,12 +102,7 @@ Future<void> _timeOut(
 }
 
 void main() {
-  for (final entry in [
-    'new pane',
-    'shortcut',
-    'search shortcut',
-    'new tab',
-  ]) {
+  for (final entry in ['new pane', 'shortcut', 'search shortcut', 'new tab']) {
     for (final dismissal in ['outside', 'escape']) {
       testWidgets('$entry creation dismisses once on $dismissal', (
         tester,
@@ -198,6 +204,7 @@ void main() {
     );
 
     final creating = app.createAgent('m', engine: 'codex', folder: '/work');
+    await pumpEventQueue();
     final request = connection.calls.single;
     request.reply.complete({
       'creationId': request.creationId,
@@ -467,6 +474,7 @@ void main() {
       folder: '/work',
       attempt: attempt,
     );
+    await pumpEventQueue();
     expect(connection.calls, hasLength(1));
     connection.calls.single.created();
     expect(await first, isNull);
@@ -477,6 +485,7 @@ void main() {
       folder: '/work',
       attempt: AgentCreationAttempt(),
     );
+    await pumpEventQueue();
     expect(
       connection.calls.last.creationId,
       isNot(connection.calls.first.creationId),
@@ -484,6 +493,185 @@ void main() {
     connection.calls.last.created('new-intent');
     expect(await fresh, isNull);
   });
+
+  test(
+    'held requests show their reason and cancel the original durable id',
+    () async {
+      final connection = _Connection();
+      final app = createApp(connectionForTest: (_) => connection);
+      addTearDown(app.dispose);
+      final attempt = AgentCreationAttempt();
+      final create = app.createAgent(
+        'm',
+        engine: 'claude',
+        folder: '/work',
+        attempt: attempt,
+      );
+      await pumpEventQueue();
+      connection.calls.single.held();
+      expect(
+        await create,
+        'Waiting for the selected model. This request is saved.',
+      );
+      expect(attempt.canCancelPending, isTrue);
+      final cancel = app.cancelAgentCreation(attempt);
+      expect(connection.calls.last.type, 'agent_create_cancel');
+      expect(
+        connection.calls.last.creationId,
+        connection.calls.first.creationId,
+      );
+      expect(
+        await app.cancelAgentCreation(attempt),
+        contains('Check the request status'),
+      );
+      connection.calls.last.status('cancelled');
+      expect(await cancel, isNull);
+      expect(attempt.awaitingConfirmation, isFalse);
+      expect(attempt.canCancelPending, isFalse);
+      expect(
+        await app.createAgent(
+          'm',
+          engine: 'claude',
+          folder: '/work',
+          attempt: attempt,
+        ),
+        'Creation cancelled.',
+      );
+      expect(connection.calls, hasLength(2));
+      expect(app.panes, isEmpty);
+    },
+  );
+
+  test('confirmed cancellation releases the original draft tab', () async {
+    final connection = _Connection();
+    final app = createApp(connectionForTest: (_) => connection);
+    addTearDown(app.dispose);
+    final origin = app.activeSwarmId;
+    app.newSwarm(draft: true, newTabPage: true);
+    final target = app.activeSwarmId;
+    expect(app.isDraftSwarm(target), isTrue);
+    final attempt = AgentCreationAttempt();
+    final creating = app.createAgent(
+      'm',
+      engine: 'claude',
+      folder: '/work',
+      attempt: attempt,
+    );
+    await pumpEventQueue();
+    connection.calls.single.held();
+    await creating;
+    expect(app.isDraftSwarm(target), isFalse);
+    final cancelling = app.cancelAgentCreation(attempt);
+    connection.calls.last.status('cancelled');
+    expect(await cancelling, isNull);
+    expect(app.isDraftSwarm(target), isTrue);
+    expect(app.cancelSwarmDraft(target), isTrue);
+    expect(app.activeSwarmId, origin);
+  });
+
+  for (final result in [
+    'disconnect',
+    'wrong receipt',
+    'unconfirmed',
+    'created',
+  ]) {
+    test(
+      'a $result cancellation keeps the original request recoverable',
+      () async {
+        final connection = _Connection();
+        final app = createApp(connectionForTest: (_) => connection);
+        addTearDown(app.dispose);
+        final attempt = AgentCreationAttempt();
+        final create = app.createAgent(
+          'm',
+          engine: 'claude',
+          folder: '/work',
+          attempt: attempt,
+        );
+        await pumpEventQueue();
+        connection.calls.single.held();
+        await create;
+        final cancel = app.cancelAgentCreation(attempt);
+        switch (result) {
+          case 'disconnect':
+            connection.calls.last.reply.completeError(
+              StateError('fixture disconnected'),
+            );
+          case 'wrong receipt':
+            connection.calls.last.reply.complete({
+              'creationId': 'different-request',
+              'state': 'cancelled',
+            });
+          default:
+            connection.calls.last.status(result);
+        }
+        expect(await cancel, contains('Check status'));
+        expect(attempt.awaitingConfirmation, isTrue);
+        final recover = app.createAgent(
+          'm',
+          engine: 'claude',
+          folder: '/work',
+          attempt: attempt,
+        );
+        expect(connection.calls.last.type, 'agent_create_status');
+        expect(
+          connection.calls.last.creationId,
+          connection.calls.first.creationId,
+        );
+        connection.calls.last.status('cancelled');
+        expect(await recover, 'Creation cancelled.');
+        expect(attempt.awaitingConfirmation, isFalse);
+        expect(app.panes, isEmpty);
+      },
+    );
+  }
+
+  testWidgets(
+    'held creation offers cancellation without creating or sending terminal input',
+    (tester) async {
+      final files = FileSelectorPlatform.instance;
+      FileSelectorPlatform.instance = _FolderPicker();
+      addTearDown(() => FileSelectorPlatform.instance = files);
+      final connection = _Connection();
+      final app = createApp(connectionForTest: (_) => connection);
+      app.stateOf('m')!.localOnly = true;
+      final input = <TerminalBinaryFrame>[];
+      final pane = app.adoptSessionForTest(terminal('a0', input));
+      await mount(tester, app);
+      await openHarnessPicker(tester);
+      await chord(tester, LogicalKeyboardKey.keyN);
+      await tester.pumpAndSettle();
+      await browseNewAgentProject(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-agent-submit')));
+      await tester.pump();
+      connection.calls.single.held();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Waiting for the selected model. This request is saved.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('cancel-pending-creation')));
+      await tester.pump();
+      expect(connection.calls.last.type, 'agent_create_cancel');
+      connection.calls.last.status('cancelled');
+      await tester.pumpAndSettle();
+      expect(find.text('Creation cancelled.'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('cancel-pending-creation')),
+        findsNothing,
+      );
+      expect(connection.calls.map((call) => call.type), [
+        'agent_create',
+        'agent_create_cancel',
+      ]);
+      expect(app.panes, [pane]);
+      expect(input, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+  );
 
   for (final result in [
     'unsupported',
@@ -497,7 +685,10 @@ void main() {
   ]) {
     test('$result never turns a status check into another launch', () async {
       final connection = _Connection();
-      final app = createApp(connectionForTest: (_) => connection);
+      // One check, answered: following a harness the machine is still
+      // starting is held_creation_follow_test.dart's, and asks only status.
+      final app = createApp(connectionForTest: (_) => connection)
+        ..startingCreationWait = Duration.zero;
       addTearDown(app.dispose);
       final attempt = AgentCreationAttempt();
       await _timeOut(app, connection, attempt);
@@ -588,7 +779,9 @@ void main() {
         expect(
           await recover,
           contains(
-            state == 'failed' ? 'Choose another folder' : 'no longer available',
+            state == 'failed'
+                ? 'Choose another project'
+                : 'no longer available',
           ),
         );
         expect(attempt.awaitingConfirmation, isFalse);
@@ -717,6 +910,7 @@ void main() {
         folder: '/work',
         attempt: attempt,
       );
+      await pumpEventQueue();
       connection.calls.last.reply.completeError(
         WsRequestFailure(
           responseType: 'agent_create_result',

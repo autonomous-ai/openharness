@@ -5,6 +5,7 @@ Browser and native integration tests remain separate checks. All attempts, error
 per-file counts and source/toolchain identities are retained in the receipt.
 """
 import argparse
+import atexit
 import importlib.util
 import json
 import os
@@ -13,14 +14,26 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
+
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
 
 SPEC = importlib.util.spec_from_file_location("validate_change", Path(__file__).with_name("validate-change.py"))
 validation = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(validation)
 
 LOADER_ERROR = "Unable to connect to flutter_tester process: WebSocketException: Invalid WebSocket upgrade request"
+# Measured per-file durations that shards are balanced by (task #3458); refreshed by scripts/desktop-test-durations.py.
+DURATIONS = Path(__file__).with_name("desktop-test-durations.json")
+# A shard's time estimate: its files' durations over its workers, times a slow runner's margin, plus Flutter's startup.
+# Measured on four runs (11-05): the same files summed 6,662 s on one runner and 8,036 s on another.
+SLOW_RUNNER = 1.15
+STARTUP_SECONDS = 20
 
 
 def default_workers():
@@ -28,7 +41,11 @@ def default_workers():
     # Twelve workers improved the complete suite on a 16-CPU host. Leave a
     # quarter of large hosts free; retain the existing share on smaller hosts.
     share = cpus * 3 // 4 if cpus >= 16 else cpus // 2
-    return min(12, max(1, share))
+    own = min(12, max(1, share))
+    # A machine several agents share keeps every run to one bound (docs/joining.md, Limits), as the CLI's suites do
+    # (cli/src/testing/suiteWorkers.ts). It only lowers the count; anything but a whole number of workers is no bound.
+    bound = os.environ.get("HARNESS_TEST_WORKERS", "")
+    return min(own, int(bound)) if re.fullmatch(r"[1-9][0-9]{0,3}", bound) else own
 
 
 def summarize(log, selected):
@@ -115,6 +132,20 @@ def summarize(log, selected):
     return {"files": files, "problems": problems, "reported_success": done[0] if len(done) == 1 else None}
 
 
+def unreached_files(paths, report):
+    """The files of an attempt that it never got through: not started, or with tests still to run when it stopped. A file
+    that passed, failed a test or could not load was reached; its own result says what happened."""
+    def reached(path):
+        result = report["files"].get(path)
+        if result is None:
+            return False
+        if result["status"] in {"passed", "startup_error"} or result["errors"]:
+            return True
+        registered = result["registered_cases"]
+        return registered is not None and result["passed"] + result["skipped"] >= registered
+    return [path for path in paths if not reached(path)]
+
+
 def retry_files(check, report):
     if check.get("status") != "failed" or check.get("exit_code") != 1 or check.get("cleanup_error"):
         return []
@@ -158,9 +189,46 @@ def shard_pair(value):
     return index, total
 
 
-def partition(files, shard):
+def load_durations(path=DURATIONS):
+    """The measured seconds per desktop-relative test file; empty when the file is missing or unreadable, which splits
+    by equal weights (round-robin) rather than failing a run."""
+    try:
+        files = json.loads(Path(path).read_text()).get("files", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(files, dict):
+        return {}
+    return {path: float(seconds) for path, seconds in files.items()
+            if isinstance(path, str) and isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0}
+
+
+def duration_key(path):
+    """A test file as the durations file names it: relative to desktop/, whether given absolute or relative."""
+    text = str(path)
+    at = text.rfind("/desktop/test/")
+    return text[at + len("/desktop/"):] if at >= 0 else text
+
+
+def file_weights(files, durations):
+    """Each file's measured seconds; a file never measured (a new one) counts as the median of the measured ones."""
+    known = sorted(durations.values())
+    median = known[len(known) // 2] if len(known) % 2 else (sum(known[len(known) // 2 - 1:len(known) // 2 + 1]) / 2 if known else 1.0)
+    return {path: durations.get(duration_key(path), median) for path in files}
+
+
+def partition(files, shard, durations=None):
+    """INDEX/TOTAL of [files], balanced by measured durations: longest first, each to the least-loaded shard (the lowest
+    index on a tie). Every runner computes the same split from the same inventory and durations file. With equal weights
+    it is round-robin by the sorted inventory, as before."""
     index, total = shard
-    selected = files[index - 1::total]
+    weights = file_weights(files, load_durations() if durations is None else durations)
+    order = sorted(range(len(files)), key=lambda i: (-weights[files[i]], i))
+    loads, assigned = [0.0] * total, [[] for _ in range(total)]
+    for i in order:
+        target = min(range(total), key=lambda s: (loads[s], s))
+        loads[target] += weights[files[i]]
+        assigned[target].append(i)
+    selected = [files[i] for i in sorted(assigned[index - 1])]
     if not selected:
         raise ValueError("shard has no test files; reduce the shard count")
     return selected
@@ -190,7 +258,6 @@ def main(argv=None):
     output = root / ".harness" / "validation" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + f"-desktop-{os.getpid()}")
     output.mkdir(parents=True)
     started = time.monotonic()
-    deadline = started + args.timeout
     receipt = dict(schema=1, kind="desktop-vm", started_at=validation.utc_now(), source=validation.source_state(root),
                    workers=workers, logical_cpus=os.cpu_count(), timeout_seconds=args.timeout,
                    selected_files=selected, checks=[], status="blocked", platform=sys.platform,
@@ -204,7 +271,9 @@ def main(argv=None):
                                          "toolchain": [[flutter, "--version", "--machine"], [sys.executable, "--version"]]}}]}
 
     def attempt(name, paths, concurrency):
-        remaining = deadline - time.monotonic()
+        # Budget minus time spent, not a deadline minus now: started + timeout can round up, granting a hair over the
+        # budget (#5668). The clock never goes back, so this is at most the budget.
+        remaining = args.timeout - (time.monotonic() - started)
         if remaining <= 0:
             raise ValueError("total test budget exhausted before next attempt")
         check = {"name": name, "cwd": "desktop", "timeout_seconds": remaining,
@@ -238,6 +307,14 @@ def main(argv=None):
         receipt["identity"] = identity
         print(f"Desktop VM: {len(selected)} files, {workers} workers, {args.timeout:g}s total budget", flush=True)
         first, report = attempt("desktop-vm", selected, workers)
+        # A shard out of time names what it never reached (task #3458), as text and as a GitHub error annotation.
+        unreached = unreached_files(selected, report) if first.get("status") == "timeout" else []
+        receipt["unreached_files"] = [str(Path(path).relative_to(desktop)) for path in unreached]
+        if unreached:
+            names = ", ".join(receipt["unreached_files"])
+            count = f"{len(unreached)} file" + ("s" if len(unreached) != 1 else "")
+            print(f"Not reached before the time limit ({count}): {names}", flush=True)
+            print(f"::error title=Desktop shard out of time::{count} not reached: {names}", flush=True)
         candidates = retry_files(first, report) if not args.no_loader_retry else []
         final_files = dict(report["files"])
         receipt["status"] = "passed" if passed(first, report) else "failed"

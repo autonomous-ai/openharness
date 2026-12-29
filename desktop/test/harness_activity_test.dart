@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show debugOnProfilePaint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/notify/alert_sounds.dart';
+import 'package:harness/shared/theme/app_icons.dart';
+import 'package:harness/shared/theme/workspace_bar_style.dart';
+import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/pending_question.dart';
 import 'package:harness/state/swarm.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/terminal/terminal_theme.dart';
+import 'package:harness/widgets/desktop_workspace_tab.dart';
 import 'package:harness/widgets/harness_activity_mark.dart';
 import 'package:harness/widgets/terminal_panel.dart';
 
@@ -22,6 +28,19 @@ PendingQuestion activityQuestion(String id) => PendingQuestion(
   multi: false,
   since: DateTime(2026, 9, 28),
 );
+
+/// An agent as its frame reads, with [background] when the frame has one.
+Agent agentFrame(
+  String id, {
+  Object? background,
+  Map<String, dynamic> more = const {},
+}) => Agent.fromJson({
+  'id': id,
+  'name': id,
+  'engine': 'claude',
+  'background': ?background,
+  ...more,
+});
 
 void main() {
   test('a blocked turn outranks working; a new turn hides an old result', () {
@@ -41,6 +60,23 @@ void main() {
     expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.idle);
   });
 
+  test('a dialog makes its agent need you, as a question does (#5479)', () {
+    final app = createApp(connected: true);
+    addTearDown(app.dispose);
+    final machine = app.stateOf('m')!;
+    machine.blockedAgents['a0'] = PendingQuestion.fromPayload(
+      machineId: 'm',
+      agentId: 'a0',
+      payload: {
+        'requestId': 'd_1',
+        'questions': <dynamic>[],
+        'dialog': 'account',
+      },
+      now: DateTime(2026, 12, 15),
+    )!;
+    expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.needsInput);
+  });
+
   test('disconnect and pause do not masquerade as work or failure', () {
     final app = createApp(connected: true);
     addTearDown(app.dispose);
@@ -54,6 +90,8 @@ void main() {
       Agent(id: 'a0', name: 'Paused', engine: 'codex', status: 'stopped'),
     ];
     expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.paused);
+    expect(HarnessActivity.paused.mark, '■');
+    expect(nativeActivityPayload(HarnessActivity.paused)['mark'], '■');
     machine.agents = const [
       Agent(
         id: 'a0',
@@ -116,6 +154,176 @@ void main() {
     expect(tabActivity(app, Swarm(id: 'store', kind: 'store')), isNull);
   });
 
+  test('a tab\'s people and Tab Activity say a failed turn is failed, until '
+      'its next (#6228)', () {
+    final app = createApp(connected: true);
+    addTearDown(app.dispose);
+    final machine = app.stateOf('m')!;
+    String said() => tabMemberActivity(app, 'm', 'a0').name;
+    machine.agents = [agentFrame('a0')];
+    expect(said(), 'idle');
+    machine.failedTurnAgents.add('a0');
+    expect(said(), 'failed');
+    for (final waits in [false, true]) {
+      machine.agents = [
+        agentFrame('a0', background: {'count': 1, 'waits': waits}),
+      ];
+      expect(said(), 'failed', reason: 'waits: $waits');
+    }
+    machine.processingAgentIds.add('a0');
+    expect(said(), 'failed', reason: 'held open for its commands alone');
+    machine.agents = [
+      agentFrame('a0', background: {'count': 1}),
+    ];
+    expect(said(), 'working');
+    machine.blockedAgents['a0'] = activityQuestion('a0');
+    expect(said(), 'working', reason: 'a question in its turn, as before');
+    machine.blockedAgents.clear();
+    machine.processingAgentIds.clear();
+    machine.failedTurnAgents.clear();
+    machine.agents = [
+      agentFrame(
+        'a0',
+        more: {
+          'launch': {'state': 'failed', 'error': 'ENGINE_EXITED'},
+        },
+      ),
+    ];
+    expect(said(), 'failed', reason: 'its start failed');
+  });
+
+  group('Background (#6127)', () {
+    late AppNotifier app;
+    late MachineState machine;
+
+    setUp(() {
+      app = createApp(connected: true);
+      addTearDown(app.dispose);
+      machine = app.stateOf('m')!;
+    });
+
+    void show(Object? background, {Map<String, dynamic> more = const {}}) =>
+        machine.agents = [agentFrame('a0', background: background, more: more)];
+    String? label() => harnessActivity(app, 'm', 'a0')?.label;
+
+    test('a count makes an idle agent Background, and Idle once it goes', () {
+      show({'count': 1});
+      expect(label(), 'Background');
+      show(null);
+      expect(label(), 'Idle');
+    });
+
+    test('working with a count is Working, and Background only with waits', () {
+      machine.processingAgentIds.add('a0');
+      show({'count': 1, 'waits': true});
+      expect(label(), 'Background');
+      show({'count': 1});
+      expect(label(), 'Working');
+      show({'count': 1, 'waits': 'true'});
+      expect(label(), 'Working');
+    });
+
+    test('Done until read, then Background', () {
+      app.agentUnread.mark('m', 'a0', AlertKind.done);
+      show({'count': 1});
+      expect(label(), 'Done · unread');
+      machine.processingAgentIds.add('a0');
+      show({'count': 1, 'waits': true});
+      expect(label(), 'Done · unread');
+      app.markAgentSeen('m', 'a0');
+      expect(label(), 'Background');
+    });
+
+    test('every state that says more comes before Background', () {
+      const count = {'count': 1, 'waits': true};
+      show(count);
+      expect(label(), 'Background');
+      machine.unknownActivityAgentIds.add('a0');
+      expect(label(), 'Status unavailable');
+      machine.failedTurnAgents.add('a0');
+      expect(label(), 'Failed');
+      machine.blockedAgents['a0'] = activityQuestion('a0');
+      expect(label(), 'Needs you');
+      show(
+        count,
+        more: {
+          'launch': {'state': 'starting'},
+        },
+      );
+      expect(label(), 'Starting');
+      show(count, more: {'status': 'stopped'});
+      expect(label(), 'Stopped');
+      machine.connectionStatus = ConnectionStatus.reconnecting;
+      expect(label(), 'Offline');
+    });
+
+    test('a tab: Working, then Background, then Idle', () {
+      final tab = Swarm(id: 'background');
+      for (var i = 0; i < 3; i++) {
+        tab.panes.add(TerminalPane(id: i, machineId: 'm', agentId: 'a$i'));
+      }
+      machine.agents = [
+        agentFrame('a0'),
+        agentFrame('a1', background: {'count': 2}),
+        agentFrame('a2'),
+      ];
+      machine.processingAgentIds.add('a2');
+      expect(tabActivity(app, tab)?.label, 'Working');
+      machine.processingAgentIds.clear();
+      expect(tabActivity(app, tab)?.label, 'Background');
+      machine.agents = [for (var i = 0; i < 3; i++) agentFrame('a$i')];
+      expect(tabActivity(app, tab)?.label, 'Idle');
+    });
+
+    test('a count that is no count is none', () {
+      show({'count': 1});
+      expect(label(), 'Background');
+      for (final bad in <Object>[
+        {'count': 0},
+        {'count': -1},
+        {'count': '2'},
+        {'count': 1.5},
+        <Object>[],
+        <String, Object>{},
+        2,
+      ]) {
+        show(bad);
+        expect(label(), 'Idle', reason: '$bad');
+      }
+    });
+
+    test('agentsEqual sees a changed count and a changed waits', () {
+      bool equal(Object? a, Object? b) => AppNotifier.agentsEqual(
+        [agentFrame('a0', background: a)],
+        [agentFrame('a0', background: b)],
+      );
+      expect(equal({'count': 1}, {'count': 1}), isTrue);
+      expect(equal({'count': 1}, null), isFalse);
+      expect(equal({'count': 1}, {'count': 2}), isFalse);
+      expect(equal({'count': 1}, {'count': 1, 'waits': true}), isFalse);
+    });
+
+    test('a copy of the agent keeps its count', () {
+      show({'count': 1});
+      machine.agents = [machine.agents.single.copyWith(name: 'Renamed')];
+      expect(label(), 'Background');
+    });
+
+    test('Background has the look of Idle: its colour and no mark', () {
+      show({'count': 1});
+      final state = harnessActivity(app, 'm', 'a0')!;
+      expect(nativeActivityPayload(state), {
+        'mark': '',
+        'label': 'Background',
+        'working': false,
+      });
+      expect(
+        activityColor(state, darkTerminalTheme),
+        activityColor(HarnessActivity.idle, darkTerminalTheme),
+      );
+    });
+  });
+
   test(
     'failed turns remain failures when no terminal view is attached',
     () async {
@@ -125,7 +333,7 @@ void main() {
       await app.handleEventForTest('m', {
         'type': 'turn_ended',
         'agentId': 'a0',
-        'error': 'Test failure',
+        'payload': {'error': true},
       });
       expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.failed);
       app.markAgentSeen('m', 'a0');
@@ -185,6 +393,76 @@ void main() {
       expect(harnessActivity(app, 'm', 'a1'), HarnessActivity.idle);
     },
   );
+
+  testWidgets('a Working tick paints just the glyph on a line and in a tab', (
+    tester,
+  ) async {
+    final clock = ActivityClock(now: tester.binding.clock.now);
+    addTearDown(clock.dispose);
+    ActivityMark mark({bool tab = false}) => ActivityMark(
+      activity: HarnessActivity.working,
+      color: Colors.cyan,
+      tooltip: !tab,
+      emphasized: tab,
+      clock: clock,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Column(
+          children: [
+            Row(children: [const Text('Pane'), mark()]),
+            SizedBox(
+              width: 240,
+              height: 36,
+              child: DesktopWorkspaceTab(
+                id: 'work',
+                label: 'Work',
+                selected: true,
+                showShortcuts: const AlwaysStoppedAnimation(false),
+                onSelect: null,
+                onClose: null,
+                activity: mark(tab: true),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+    final glyphs = find.descendant(
+      of: find.byType(ActivityMark),
+      matching: find.byType(RichText),
+    );
+    final pane = find.text('Pane');
+    final tab = find.text('Work');
+    final targets = [glyphs.first, glyphs.last, pane, tab];
+    final rects = targets.map(tester.getRect).toList();
+    for (final glyph in [glyphs.first, glyphs.last]) {
+      expect(
+        tester.getSize(glyph),
+        workspaceBarCellSizeOf(tester.element(glyph)),
+      );
+    }
+    final painted = tester.renderObjectList(glyphs).toSet();
+    final neighbors = {tester.renderObject(pane), tester.renderObject(tab)};
+    var glyphPaints = 0;
+    var neighborPaints = 0;
+    final previous = debugOnProfilePaint;
+    debugOnProfilePaint = (object) {
+      if (painted.contains(object)) glyphPaints++;
+      if (neighbors.contains(object)) neighborPaints++;
+    };
+    try {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(activityFrameInterval);
+        expect(targets.map(tester.getRect), rects);
+      }
+    } finally {
+      debugOnProfilePaint = previous;
+    }
+    expect(glyphPaints, 20);
+    expect(neighborPaints, 0);
+  });
 
   testWidgets(
     'one synchronized clock stops for hidden, reduced-motion, and inactive marks',
@@ -289,10 +567,12 @@ void main() {
       await app.handleEventForTest('m', {
         'type': 'turn_ended',
         'agentId': 'a0',
-        'error': 'Failed',
+        'payload': {'error': true},
       });
       await tester.pump();
-      expect(find.text('✗'), findsOneWidget);
+      // A failed turn is the triangle, never an X beside the pane's close.
+      expect(find.byIcon(AppIcons.triangleAlert), findsOneWidget);
+      expect(find.text('✗'), findsNothing);
       expect(
         tester.getRect(find.byKey(const ValueKey('terminal-pane-title'))),
         titleRect,

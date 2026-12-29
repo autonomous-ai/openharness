@@ -1,0 +1,14 @@
+{
+  "name": "cinderprow-shop",
+  "version": "2.3.0",
+  "private": true,
+  "description": "Catalog and image links for the Cinderprow storefront",
+  "type": "module",
+  "scripts": {
+    "manifest": "node src/manifest.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

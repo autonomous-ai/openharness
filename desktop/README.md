@@ -1,19 +1,26 @@
 # Harness Desktop and Web
 
 Harness Desktop is the native Flutter client for browsing Harness machines and
-interacting with their terminal-backed agents. **macOS is the primary supported and tested
-experience.** Linux builds exist, with feature parity still in progress; Windows support is
-planned and its runner is unexercised. Native embedded harness viewers require macOS;
+interacting with their terminal-backed agents. People see it as **Tim**: window, menus,
+About and updates name the app Tim, while its files and ids (`Harness.app`, `Harness.exe`)
+keep the Harness name ([Naming System](../docs/naming-system.md)). **macOS is the primary supported and tested
+experience.** Linux builds exist, with feature parity still in progress.
+Windows 10 and 11 (x64 and arm64) run the full local app, as "this computer" with the CLI
+installed by `install.ps1 -Desktop`; the trusted pipe, native notifications, `harness://`
+links and self-install are still being added (see
+[the design](../docs/superpowers/specs/2026-10-18-windows-desktop-design.md)).
+Native embedded harness viewers require macOS;
 the browser renders managed viewers on their connected machine.
 
 `hn view` can open a viewer companion at `/?viewer=1&machine=<id>&agent=<id>`.
 This owner-only destination uses normal sign-in and machine linking. It does not restore or
 save the workspace, join the shared desk, or attach a terminal. OAuth returns to the same
-viewer after sign-in. The existing website root rewrite serves it without a new route.
+viewer after sign-in. The website root serves it while `machine` is in the query; otherwise
+the root is the hosted workspace, where sign-in returns (`/web` redirects there).
 Publish the browser build before the corresponding native hn release so the entry point
 recognizes the viewer destination.
 
-The browser target uses this same Flutter package: swarms, pickers, settings, state and
+The browser target uses this same Flutter package: tabs, pickers, settings, state and
 the patched xterm renderer are shared. `lib/main.dart` picks the browser's workspace at
 compile time (a conditional import of `lib/web/web_entry.dart`), composed for a mouse:
 every action desktop keeps in its native menus is clickable (keys still work, they are
@@ -108,7 +115,7 @@ For a local production build, run `bash scripts/build-web-release.sh X.Y.Z`.
   a full-page fleet diagram and prominent CTA, sharing the native login actions
   and their waiting, cancellation, and recovery states.
 - Workspace shortcuts use **Option/Alt** in the browser: Alt-P finds harnesses,
-  Alt-N starts a harness, Alt-M opens machines, and Alt-T opens a swarm.
+  Alt-N starts a harness, Alt-M opens machines, and Alt-T opens a tab.
   Alt-Shift-A opens the companion conversation without taking New Tab's key.
   Machine connection commands and link requests use that same `@` picker,
   with connection and setup forms inside its preview pane.
@@ -127,9 +134,7 @@ For a local production build, run `bash scripts/build-web-release.sh X.Y.Z`.
 - API connections, model controls and orchestrator projects run on a linked
   computer. Editors keep their destination while open; reopening model controls
   selects the current computer. API keys are saved on that computer, not in
-  browser preferences. The command bar uses the same daemon decision service
-  and requires the same provider configuration; local navigation still works
-  without it. Sending a task remains a separate confirmed action.
+  browser preferences.
 - Managed viewer panes accept mouse, keyboard and text input through an
   encrypted owner connection. Their isolated Chromium renderer runs on the
   agent machine and must be installed there. Shared-link viewers remain read
@@ -166,6 +171,7 @@ cd desktop
 flutter pub get
 flutter test
 flutter run -d macos   # or: flutter run -d linux
+flutter run -d windows   # on Windows
 ```
 
 Useful validation commands:
@@ -175,6 +181,7 @@ dart analyze
 bash scripts/build-macos-debug.sh
 flutter build macos --release
 flutter build linux --release   # must run on an Ubuntu host — no cross-compiling
+flutter build windows --release # on Windows; the "Windows desktop" workflow builds x64 and arm64
 ```
 
 The macOS debug script uses the same renderer as the host's release build: Skia on
@@ -236,6 +243,24 @@ Offline and shared harnesses expose their state without offering process control
 Errors remain beside the affected row, and an uncertain resume checks its original
 receipt rather than starting the process twice.
 
+## Speed marks
+
+Desktop writes `speed` lines to its app log (`~/.harness/logs/app-YYYYMMDD.log`, on Linux
+`~/.local/state/harness/logs/app-YYYYMMDD.log`): launch steps in
+milliseconds since the app started (ending at `first_chat_painted`), each first-page and scroll-up
+message read of a chat (rows, request time, total time), and each picture shown in a chat (bytes and
+fetch time, or a failure). A line holds no name, path, address or message text. To measure a build:
+open the app, open a large chat and scroll back through it, open an image-heavy chat, then run
+
+```bash
+dart run tool/speed_report.dart        # today's and yesterday's logs, or pass log files
+```
+
+It prints the table and names the three slowest launch steps and message reads. The clock starts when
+Dart's `main` runs, so the engine's own start before it is not counted; compare with the process start
+time (`ps -o lstart= -p PID`) when that matters. The launch table counts each step from the one before it as logged; steps that run side by side (the daemon check and the saved tabs) show a gap, not a duration of their own. Keep the "before" table with each speed task and run
+the same steps for its "after".
+
 ## Open media from agent output
 
 Hold **⌘ and click** on macOS, or **Ctrl and click** on Linux, to open an
@@ -257,7 +282,8 @@ The pane shows download progress and Cancel. Closing/changing panes cancels the
 download. An interrupted transfer or a file changed during transfer is never opened.
 
 Previews are limited to 512 MiB per file and downloaded in bounded chunks. Copies
-live in `~/.harness/desktop-app/media-previews`; before each download, inactive
+live in `~/.harness/desktop-app-v2/media-previews` (on Linux
+`$XDG_DATA_HOME/harness/desktop-app-v2/media-previews`, by default under `~/.local/share`); before each download, inactive
 copies older than 24 hours or over the 1 GiB cache budget are pruned. Cache names
 are unique, so matching paths on different machines cannot overwrite one another.
 This reads visible terminal text, not hidden OSC 8 hyperlink targets.
@@ -322,7 +348,7 @@ This requires the companion CLI support for `agent_create.codexHome`. Older CLIs
 show update guidance and keep default launches available; Desktop refuses an
 explicit profile when support is missing rather than silently using another login.
 
-## Local and production terminal E2E
+## Local terminal E2E
 
 The terminal E2E scripts exercise this desktop client together with source
 checkouts of the Harness backend and CLI. The CLI is this repo's own `cli/`;
@@ -344,11 +370,7 @@ this repo's root, i.e. `desktop/..`).
 ```bash
 bash scripts/start-terminal-local-manual.sh
 bash scripts/test-terminal-local-e2e.sh
-PROD_TERMINAL_E2E=1 ... bash scripts/test-terminal-prod-e2e.sh
 ```
-
-The production script deliberately requires release, deployment, machine, and
-commit evidence before it sends terminal traffic to production.
 
 ## Autonomous device pairing
 
@@ -390,10 +412,7 @@ public GCS release bucket. Release commands stay in this repository:
 
 ```bash
 make upload-desktop           # macOS
-make upload-desktop-linux     # Linux (ARM64 or x64) — must run on the matching Ubuntu build host
-make upload-desktop-linux ARCH=arm64
-make upload-desktop-linux ARCH=amd64  # amd64 is the x64 artifact
-make upload-node-runtime ARGS="22.23.2"
+make upload-node-runtime ARGS="24.22.3"   # needs gpgv (GnuPG)
 ```
 
 See [RELEASE.md](RELEASE.md) for signing, notarization, versioning, managed

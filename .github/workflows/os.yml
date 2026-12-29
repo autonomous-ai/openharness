@@ -47,31 +47,131 @@ on:
         default: false
         type: boolean
       checks:
-        description: 'Image journey, browser focus, lock/suspend, recovery, Wi-Fi/audio, hardware, private zram, or changed-kernel recovery acceptance'
+        description: 'Image journey, sign-in, browser focus, lock/suspend, recovery, Wi-Fi/audio, Ethernet recovery, hardware, private zram, or changed-kernel recovery acceptance'
         required: false
         default: image
         type: choice
-        options: [image, browser, browser-suspend, session, recovery, essentials, hardware, zram, hardware-update, public-update]
+        options: [image, sign-in, browser, browser-suspend, session, recovery, essentials, network-recovery, hardware, zram, hardware-update, public-update, lock-presentation]
       browser_memory:
         description: 'With checks=browser, diagnose memory in the UEFI VM only; retain ordinary workload and deadlines'
         required: false
         default: false
         type: boolean
-  push:
-    branches: ['os/**']
-    paths: ['os/**', 'tui/**', 'cli/**', '.github/workflows/os.yml']
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: programmer-os-${{ github.ref }}-${{ inputs.memory_mib || '2048' }}-${{ inputs.live_transport || 'cdrom' }}-${{ inputs.development_update && 'update' || inputs.checks == 'public-update' && 'public-update' || inputs.checks == 'browser-suspend' && 'browser-suspend' || inputs.checks == 'browser' && 'browser' || inputs.checks == 'session' && 'session' || inputs.checks == 'recovery' && 'recovery' || inputs.checks == 'essentials' && 'essentials' || inputs.checks == 'hardware' && 'hardware' || inputs.checks == 'hardware-update' && 'hardware-update' || inputs.dsh && 'dsh' || inputs.workloads && 'workloads' || 'image' }}
+  group: programmer-os-${{ github.ref }}-${{ inputs.memory_mib || '2048' }}-${{ inputs.live_transport || 'cdrom' }}-${{ inputs.development_update && 'update' || inputs.checks == 'public-update' && 'public-update' || inputs.checks == 'browser-suspend' && 'browser-suspend' || inputs.checks == 'browser' && 'browser' || inputs.checks == 'session' && 'session' || inputs.checks == 'recovery' && 'recovery' || inputs.checks == 'essentials' && 'essentials' || inputs.checks == 'network-recovery' && 'network-recovery' || inputs.checks == 'hardware' && 'hardware' || inputs.checks == 'hardware-update' && 'hardware-update' || inputs.dsh && 'dsh' || inputs.workloads && 'workloads' || 'image' }}
   cancel-in-progress: false
 
 jobs:
+  sign-in:
+    if: ${{ inputs.checks == 'sign-in' && !inputs.publish_run_id && !inputs.development_update }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require an existing source image
+        env:
+          IMAGE_RUN_ID: ${{ inputs.image_run_id }}
+        run: '[[ "$IMAGE_RUN_ID" =~ ^[0-9]+$ ]]'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: tui
+          shared-key: tui-x86_64-unknown-linux-musl
+          cache-bin: false
+      - name: Prepare native build and VM tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools qemu-system-x86 qemu-utils python3-pil tesseract-ocr
+          sudo chmod a+rw /dev/kvm
+      - name: Build the exact candidate TUI
+        run: cargo build --manifest-path tui/Cargo.toml --locked --release --target x86_64-unknown-linux-musl
+      - uses: actions/download-artifact@v6
+        with:
+          name: programmer-os-x86_64
+          path: os/dist
+          run-id: ${{ inputs.image_run_id }}
+          github-token: ${{ github.token }}
+      - name: Check networking before TUI launch and required sign-in
+        run: >-
+          timeout 20m python3 os/tests/sign_in_vm.py --iso os/dist/*.iso
+          --tui tui/target/x86_64-unknown-linux-musl/release/harness-tui
+      - name: Retain screenshots and validation evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: harness-os-required-sign-in
+          path: |
+            os/test-results/required-sign-in/*.json
+            os/test-results/required-sign-in/*.jsonl
+            os/test-results/required-sign-in/*.png
+            os/test-results/required-sign-in/*.txt
+            os/test-results/required-sign-in/*.log
+          retention-days: 14
+
+  lock-presentation:
+    if: ${{ inputs.checks == 'lock-presentation' && inputs.image_run_id != '' && !inputs.publish_run_id && !inputs.development_update }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the private compositor observer
+        run: |
+          python3 -m py_compile os/tools/build-compositor.py os/tests/session_vm.py
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/os.yml
+      - uses: actions/download-artifact@v6
+        with:
+          name: programmer-os-x86_64
+          path: os/dist
+          run-id: ${{ inputs.image_run_id }}
+          github-token: ${{ github.token }}
+      - name: Build only the pinned compositor correction
+        run: |
+          bash os/tools/build-compositor-container.sh os/work/lock-compositor
+      - name: Prepare native VM tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr
+          sudo chmod a+rw /dev/kvm
+      - name: Check the real encrypted UEFI lock transition and work preservation
+        run: >-
+          timeout 10m python3 os/tests/session_vm.py --iso os/dist/*.iso --firmware uefi
+          --compositor-file os/work/lock-compositor/labwc
+      - name: Check the real BIOS lock transition and work preservation
+        run: >-
+          timeout 10m python3 os/tests/session_vm.py --iso os/dist/*.iso --firmware bios
+          --compositor-file os/work/lock-compositor/labwc
+      - name: Retain the private correction and every completed check
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: harness-os-lock-presentation
+          path: |
+            os/work/lock-compositor/labwc
+            os/work/lock-compositor/manifest.json
+            os/work/lock-compositor/LICENSE
+            os/work/lock-compositor/source.tar.gz
+            os/work/lock-compositor/source.json
+            os/work/lock-compositor/session-lock-presentation.patch
+            os/work/lock-compositor/build-compositor.py
+            os/work/lock-compositor/rebuild.sh
+            os/work/lock-compositor/lock_presentation_policy.c
+            os/work/lock-compositor/build/meson-logs/*.txt
+            os/test-results/**/*.json
+            os/test-results/**/*.jsonl
+            os/test-results/**/*.png
+            os/test-results/**/*.txt
+            os/test-results/**/*.log
+          retention-days: 14
+
   image:
-    if: ${{ !inputs.image_run_id && !inputs.publish_run_id && !inputs.development_update && inputs.checks != 'zram' && inputs.checks != 'hardware-update' && inputs.checks != 'browser-suspend' && inputs.checks != 'public-update' }}
+    if: ${{ !inputs.image_run_id && !inputs.publish_run_id && !inputs.development_update && inputs.checks != 'zram' && inputs.checks != 'hardware-update' && inputs.checks != 'browser-suspend' && inputs.checks != 'public-update' && inputs.checks != 'network-recovery' && inputs.checks != 'lock-presentation' && inputs.checks != 'sign-in' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -89,7 +189,7 @@ jobs:
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/os.yml
       - uses: actions/setup-node@v7
         with:
-          node-version: '22.23.2'
+          node-version: '24.22.2'
           cache: npm
           cache-dependency-path: cli/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
@@ -103,7 +203,7 @@ jobs:
       - name: Prepare native build tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y musl-tools tmux cryptsetup-bin btrfs-progs
+          sudo apt-get install -y musl-tools cryptsetup-bin btrfs-progs
       - name: Check encrypted cleanup with real device readers and stalled udev
         run: |
           # Fail early on real cleanup semantics, before compressing an ISO.
@@ -112,14 +212,8 @@ jobs:
       - name: Build Harness from the exact OS source
         run: |
           make -C os runtime
-      - name: Validate hn session behavior and native terminal lifecycle
-        run: |
-          npm --prefix cli run typecheck
-          cd cli
-          timeout 3m npx vitest run src/lib/engineInstall.spec.ts src/lib/engineLaunch.spec.ts --maxWorkers=2
-          cd ..
-          timeout 8m cargo test --manifest-path tui/Cargo.toml --locked --release --target x86_64-unknown-linux-musl
-          python3 scripts/validate-tui-native.py tui/target/x86_64-unknown-linux-musl/release/harness-tui
+      - name: Build the pinned OS compositor
+        run: bash os/tools/build-compositor-container.sh os/work/compositor
       - name: Build offline BIOS and UEFI image
         run: |
           docker run --rm --privileged \
@@ -127,6 +221,7 @@ jobs:
             -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
             -e HARNESS_OS_SOURCE_SHA="$(git rev-parse HEAD)" \
             -e HARNESS_OS_RUNTIME_DIR=/src/os/work/runtime \
+            -e HARNESS_OS_SQUASHFS_PROCESSORS="$(nproc)" \
             archlinux:base-devel \
             bash -c 'set -euo pipefail; pacman -Syu --noconfirm archiso python git; bash build.sh'
       - name: Inspect image artifact
@@ -148,7 +243,6 @@ jobs:
         with:
           name: programmer-os-build-diagnostics
           path: |
-            .harness/validation/
             os/test-results/cleanup-host/receipt.json
             os/work/profile/profiledef.sh
             os/work/profile/pacman.conf
@@ -157,9 +251,64 @@ jobs:
             os/work/profile/airootfs/usr/share/harness-os/hardware/broadcom/manifest.json
           retention-days: 7
 
+  runtime:
+    # hn's checks do not change the image, so they run beside its build; publish.py
+    # still requires this job for every image it releases.
+    if: ${{ !inputs.image_run_id && !inputs.publish_run_id && !inputs.development_update && inputs.checks != 'zram' && inputs.checks != 'hardware-update' && inputs.checks != 'browser-suspend' && inputs.checks != 'public-update' && inputs.checks != 'network-recovery' && inputs.checks != 'lock-presentation' && inputs.checks != 'sign-in' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.2'
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: tui
+          shared-key: tui-x86_64-unknown-linux-musl
+          cache-bin: false
+      - name: Prepare native build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y musl-tools tmux zsh
+          # Ubuntu's global zshrc runs compinit, which stops at "insecure directories ... continue [y]
+          # or abort compinit [n]?" for the runner image's group-writable completion folders; a zsh
+          # login shell under test then waits there (as cli-e2e.yml found). Fixed as zsh says.
+          insecure=$(zsh -fc 'autoload -U compaudit && compaudit' 2>/dev/null | grep '^/' | sort -u || true)
+          if [ -n "$insecure" ]; then
+            echo "$insecure" | xargs sudo chown root:root
+            echo "$insecure" | xargs sudo chmod g-w,o-w
+          fi
+          zsh -fc 'autoload -U compaudit && compaudit'
+      - name: Build Harness from the exact OS source
+        run: |
+          make -C os runtime
+      - name: Validate hn session behavior and native terminal lifecycle
+        run: |
+          npm --prefix cli run typecheck
+          cd cli
+          timeout 3m npx vitest run src/lib/engineInstall.spec.ts src/lib/engineLaunch.spec.ts --maxWorkers=2
+          cd ..
+          timeout 8m cargo test --manifest-path tui/Cargo.toml --locked --release --target x86_64-unknown-linux-musl
+          python3 scripts/validate-tui-native.py tui/target/x86_64-unknown-linux-musl/release/harness-tui
+      - name: Retain hn validation diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: programmer-os-runtime-diagnostics
+          path: .harness/validation/
+          retention-days: 7
+
   machine:
     needs: image
-    if: ${{ always() && !inputs.publish_run_id && !inputs.development_update && inputs.checks != 'essentials' && inputs.checks != 'hardware' && inputs.checks != 'zram' && inputs.checks != 'hardware-update' && inputs.checks != 'public-update' && (needs.image.result == 'success' || inputs.image_run_id != '' || inputs.checks == 'browser-suspend') && !cancelled() }}
+    if: ${{ always() && !inputs.publish_run_id && !inputs.development_update && inputs.checks != 'essentials' && inputs.checks != 'hardware' && inputs.checks != 'zram' && inputs.checks != 'hardware-update' && inputs.checks != 'public-update' && inputs.checks != 'network-recovery' && inputs.checks != 'lock-presentation' && inputs.checks != 'sign-in' && (needs.image.result == 'success' || inputs.image_run_id != '' || inputs.checks == 'browser-suspend') && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
@@ -180,10 +329,7 @@ jobs:
           run-id: ${{ inputs.image_run_id || github.run_id }}
           github-token: ${{ github.token }}
       - name: Install VM test tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr
-          if test -e /dev/kvm; then sudo chmod a+rw /dev/kvm; fi
+        uses: ./.github/actions/vm-tools
       - name: Install the disposable browser observer
         if: ${{ inputs.checks == 'browser' || inputs.checks == 'browser-suspend' }}
         run: sudo apt-get install -y wlrctl
@@ -208,6 +354,9 @@ jobs:
       - name: Boot, operate, install and reboot the real image
         if: ${{ inputs.checks != 'session' && inputs.checks != 'recovery' && inputs.checks != 'browser' && inputs.checks != 'browser-suspend' }}
         env:
+          # The account Harness OS requires before its workspace opens (vm.py account_ticket).
+          HARNESS_TEST_EMAIL: ${{ secrets.HARNESS_TEST_EMAIL }}
+          HARNESS_TEST_OTP: ${{ secrets.HARNESS_TEST_OTP }}
           OS_WORKLOAD_SOURCE_RUN: ${{ inputs.workload_seed_run_id }}
           OS_MEMORY_MIB: ${{ inputs.memory_mib || '2048' }}
           OS_LIVE_TRANSPORT: ${{ inputs.live_transport || 'cdrom' }}
@@ -230,7 +379,7 @@ jobs:
         if: ${{ inputs.checks == 'browser' }}
         env:
           OS_MEMORY_MIB: ${{ inputs.memory_mib || '2048' }}
-        run: python3 os/tests/browser_vm.py --iso os/dist/*.iso --firmware '${{ matrix.firmware }}' --memory-mib "$OS_MEMORY_MIB" --wlrctl /usr/bin/wlrctl --browser-script os/root/usr/bin/hn-browser --compositor-config os/root/usr/share/harness-os/labwc/rc.xml ${{ inputs.browser_memory && '--memory-profile --zram-config os/root/etc/systemd/zram-generator.conf' || '' }}
+        run: python3 os/tests/browser_vm.py --iso os/dist/*.iso --firmware '${{ matrix.firmware }}' --memory-mib "$OS_MEMORY_MIB" --wlrctl /usr/bin/wlrctl --browser-script os/root/usr/bin/hn-browser --compositor-config os/root/usr/share/harness-os/labwc/rc.xml --home-source . ${{ inputs.browser_memory && '--memory-profile --zram-config os/root/etc/systemd/zram-generator.conf' || '' }}
       - name: Exercise browser-active suspend, unlock and input recovery
         if: ${{ inputs.checks == 'browser-suspend' }}
         run: timeout 12m python3 os/tests/browser_vm.py --iso os/dist/*.iso --firmware uefi --memory-mib 2048 --check suspend --wlrctl /usr/bin/wlrctl --browser-script os/root/usr/bin/hn-browser --compositor-config os/root/usr/share/harness-os/labwc/rc.xml
@@ -370,16 +519,19 @@ jobs:
           path: os/dist
           run-id: ${{ inputs.image_run_id || github.run_id }}
           github-token: ${{ github.token }}
-      - name: Check the fixture and install VM tools
+      - name: Check the fixture
         run: |
           python3 -m unittest discover -s os/tests -p 'test_hardware*.py'
           python3 -m py_compile os/tests/hardware_install_guest.py os/tests/hardware_install_vm.py
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/os.yml
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr
-          sudo chmod a+rw /dev/kvm
+      - name: Install VM test tools
+        uses: ./.github/actions/vm-tools
+      - name: Require KVM
+        run: test -w /dev/kvm
       - name: Install the selected driver offline and reboot with 1 GiB
         env:
+          HARNESS_TEST_EMAIL: ${{ secrets.HARNESS_TEST_EMAIL }}
+          HARNESS_TEST_OTP: ${{ secrets.HARNESS_TEST_OTP }}
           REUSED_IMAGE: ${{ inputs.image_run_id }}
         run: |
           args=(--iso os/dist/*.iso)
@@ -412,13 +564,17 @@ jobs:
           path: os/dist
           run-id: ${{ inputs.image_run_id || github.run_id }}
           github-token: ${{ github.token }}
-      - name: Check the fixture and install VM tools
+      - name: Check the fixture
         run: |
           python3 -m py_compile os/tests/nvidia_install_guest.py os/tests/nvidia_install_vm.py
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr
-          sudo chmod a+rw /dev/kvm
+      - name: Install VM test tools
+        uses: ./.github/actions/vm-tools
+      - name: Require KVM
+        run: test -w /dev/kvm
       - name: Install the selected NVIDIA driver offline and reboot encrypted
+        env:
+          HARNESS_TEST_EMAIL: ${{ secrets.HARNESS_TEST_EMAIL }}
+          HARNESS_TEST_OTP: ${{ secrets.HARNESS_TEST_OTP }}
         run: python3 os/tests/nvidia_install_vm.py --iso os/dist/*.iso
       - name: Retain exact-image NVIDIA installation evidence
         if: always()
@@ -450,10 +606,7 @@ jobs:
           make -C os check
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/os.yml
       - name: Install VM test tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr
-          if test -e /dev/kvm; then sudo chmod a+rw /dev/kvm; fi
+        uses: ./.github/actions/vm-tools
       - name: Exercise Wi-Fi and audio in the real image
         run: python3 os/tests/essentials_vm.py --iso os/dist/*.iso --network-script os/network.py
       - name: Retain hardware plumbing evidence
@@ -467,6 +620,47 @@ jobs:
             os/test-results/essentials/*.log
             os/test-results/essentials/*.png
             os/test-results/essentials/*.wav
+          retention-days: 14
+
+  network-recovery:
+    if: ${{ inputs.checks == 'network-recovery' && !inputs.publish_run_id && !inputs.development_update }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [automatic, saved]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require an existing baseline image
+        env:
+          OS_IMAGE_RUN: ${{ inputs.image_run_id }}
+        run: test -n "$OS_IMAGE_RUN"
+      - uses: actions/download-artifact@v6
+        with:
+          name: programmer-os-x86_64
+          path: os/dist
+          run-id: ${{ inputs.image_run_id }}
+          github-token: ${{ github.token }}
+      - name: Validate source and prepare native tools
+        run: |
+          make -C os check
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/os.yml
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr
+          sudo chmod a+rw /dev/kvm
+      - name: Recover Ethernet through the real network page after sleep
+        run: python3 os/tests/network_recovery_vm.py --iso os/dist/*.iso --network-script os/network.py --profile ${{ matrix.profile }}
+      - name: Retain network recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: harness-os-network-recovery-${{ matrix.profile }}
+          path: |
+            os/test-results/network-recovery/*.json
+            os/test-results/network-recovery/*.txt
+            os/test-results/network-recovery/*.log
+            os/test-results/network-recovery/*.png
           retention-days: 14
 
   development-update:
@@ -488,7 +682,7 @@ jobs:
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/os.yml
       - uses: actions/setup-node@v7
         with:
-          node-version: '22.23.2'
+          node-version: '24.22.2'
           cache: npm
           cache-dependency-path: cli/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
@@ -511,9 +705,13 @@ jobs:
           sudo apt-get install -y musl-tools qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr
           if test -e /dev/kvm; then sudo chmod a+rw /dev/kvm; fi
           make -C os runtime
-          python3 os/tools/build-package.py --runtime os/work/runtime --output os/work/development-update --development
+          bash os/tools/build-compositor-container.sh os/work/compositor
+          python3 os/tools/build-package.py --runtime os/work/runtime --compositor os/work/compositor --output os/work/development-update --development
           python3 os/tests/build-update-fixture.py
       - name: Exercise apply, rollback, running work and encrypted reboot
+        env:
+          HARNESS_TEST_EMAIL: ${{ secrets.HARNESS_TEST_EMAIL }}
+          HARNESS_TEST_OTP: ${{ secrets.HARNESS_TEST_OTP }}
         run: python3 os/tests/update_vm.py --iso os/dist/*.iso --bundle os/work/development-update --fast-fixture os/work/fast-update-fixture
       - name: Show update failure diagnostics
         if: failure()

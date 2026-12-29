@@ -1,9 +1,27 @@
 import { execFileSync } from 'node:child_process'
 import { appendFile, mkdtemp, mkdir, readFile, rm, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { agentProject, canonicalRepository, createAgentProjectReader, type AgentProject } from './agentProject.js'
+import { agentProject, aliasRepository, canonicalRepository, createAgentProjectReader, inspectAgentProject, type AgentProject } from './agentProject.js'
+import { createFolderCheck, type FolderAnswer } from './folderCheck.js'
+import { writeExecutable } from '../testing/executableFixture.js'
+
+/** Every path a file call was made on: the calls are the real ones. */
+const asked = vi.hoisted((): string[] => [])
+vi.mock('node:fs/promises', async (real) => {
+  const actual = await real<typeof import('node:fs/promises')>()
+  const counted = <Call extends (path: never, ...rest: never[]) => unknown>(call: Call) =>
+    ((path: string, ...rest: never[]) => { asked.push(String(path)); return call(path as never, ...rest) }) as unknown as Call
+  return { ...actual, realpath: counted(actual.realpath), stat: counted(actual.stat), readFile: counted(actual.readFile) }
+})
+
+/** A git that stands in for this computer's while set: Git for Windows' answers, on any computer. */
+const fakeGit = vi.hoisted(() => ({ path: null as string | null }))
+vi.mock('./gitOnPath.js', async (original) => {
+  const real = await original<typeof import('./gitOnPath.js')>()
+  return { ...real, gitPath: () => fakeGit.path === null ? real.gitPath() : Promise.resolve(fakeGit.path) }
+})
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
@@ -251,12 +269,140 @@ describe('owning-machine project metadata', () => {
       calls++
       await gate
       return { name: 'folder', cwd, root: null, remote: null, branch: null } satisfies AgentProject
-    })
+    }, async () => 'folder')
     const first = reader.read('/missing/harness-project-0', 0)
     const rest = Array.from({ length: 1050 }, (_, i) => reader.read(`/missing/harness-project-${i + 1}`, 0))
     expect(reader.read('/missing/harness-project-0', 90_000)).toBe(first)
-    expect(calls).toBe(1051)
+    await vi.waitFor(() => expect(calls).toBe(1051))
     finish()
     await Promise.all([first, ...rest])
+    expect(calls).toBe(1051)
+  })
+})
+
+describe('a folder on a computer that does not answer (Windows)', () => {
+  // Three rows on three computers nobody answers (TEST-NET-1), each a share root of its own.
+  const DEAD = ['//192.0.2.1/x/p', '//192.0.2.2/x/p', '//192.0.2.3/x/p']
+
+  it('is read with no call on it: with the start\'s look, two calls in all wait on such computers', async () => {
+    // On Windows the workspaces read every agent's folder in the core's process, beside the start's look
+    // (lib/folderCheck.ts `warm`). Each stat of such a folder holds one of libuv's four pool threads for 43 s: here a
+    // stat never settles, and the most pending at once is counted.
+    const pending: string[] = []
+    let most = 0
+    const stat = (path: string) => new Promise<never>(() => { pending.push(path); most = Math.max(most, pending.length) })
+    const folders = createFolderCheck({
+      platform: 'win32', stat, known: () => [], realpath: async (path) => path, now: () => 0,
+      after: () => ({ promise: new Promise(() => {}), cancel: () => {} }), log: () => {},
+    })
+    // The Git read stats its folder first (repositoryPaths).
+    const reader = createAgentProjectReader(async (cwd) => stat(cwd), (cwd) => folders.check(cwd))
+    for (const cwd of DEAD) void reader.read(cwd, 0)
+    void folders.warm(DEAD)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(most).toBe(2)
+  })
+
+  it('has no stamp of a repository on such a computer, with no call there', async () => {
+    // A worktree on the local drive whose `.git` names its repository on a share: the agent's folder answers, and the
+    // stamp, taken at each 15 s refresh beside the check of that folder, read the repository's files there.
+    const root = await mkdtemp(join(tmpdir(), 'harness-v2-project-away-')); roots.push(root)
+    await writeFile(join(root, '.git'), 'gitdir: //192.0.2.1/x/repo/.git/worktrees/w\n')
+    const away = (path: string) => path.includes('192.0.2.1')
+    const reader = createAgentProjectReader(async (cwd) => ({ name: 'repo', cwd, root, remote: null, branch: 'w', worktree: true }),
+      async (path) => away(path) ? 'not-answering' : 'folder')
+    await reader.read(root, 0)
+    await reader.read(root, 20_000)
+    expect(asked.filter(away)).toEqual([])
+  })
+
+  it('is what was read there last, or a folder with no Git facts, and nothing more is asked', async () => {
+    let answer: FolderAnswer = 'folder'
+    const lookup = vi.fn(async (cwd: string): Promise<AgentProject> => ({ name: 'p', cwd, root: '/r', remote: null, branch: 'main' }))
+    const reader = createAgentProjectReader(lookup, async () => answer)
+    const read = await reader.read(DEAD[0]!, 0)
+    answer = 'not-answering'
+    expect(await reader.read(DEAD[0]!, 20_000)).toBe(read)
+    expect(await reader.read(DEAD[1]!, 20_000)).toEqual({ name: 'p', cwd: DEAD[1], root: null, remote: null, branch: null })
+    expect(lookup).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Git for Windows prints `--path-format=absolute` paths with forward slashes (`C:/repo`), while Node's own paths there
+// are `C:\repo`: as text the main checkout was never its own root, so every checkout was a worktree, and the root the
+// apps compare with the agent's folder never matched it (Windows 11, #4938).
+describe.skipIf(process.platform === 'win32')('git\'s paths on Windows (#4938)', () => {
+  afterEach(() => { fakeGit.path = null })
+  /** Reads `cwd` (a real checkout here) with a git answering rev-parse with these lines, as Git for Windows does. */
+  async function readAs(lines: string[]): Promise<AgentProject> {
+    const cwd = await mkdtemp(join(tmpdir(), 'harness-project-win32-')); roots.push(cwd)
+    await mkdir(join(cwd, '.git'))
+    fakeGit.path = join(cwd, 'git')
+    writeExecutable(fakeGit.path, `#!/bin/sh\n[ "$3" = rev-parse ] || exit 1\nprintf '%s\\n' ${lines.map(line => `'${line}'`).join(' ')}\n`)
+    return inspectAgentProject(cwd, win32)
+  }
+  it('reads the main checkout as itself, at its root in Windows\' form', async () => {
+    const project = await readAs(['C:/Users/me/repo', 'C:/Users/me/repo/.git', 'main'])
+    expect(project).toMatchObject({ name: 'repo', root: 'C:\\Users\\me\\repo', branch: 'main' })
+    expect(project).not.toHaveProperty('worktree')
+  })
+  it('still reads a linked worktree as one, named for its repository', async () => {
+    // A linked worktree's common directory is the main checkout's `.git` (raw rev-parse on Windows 11).
+    expect(await readAs(['C:/Users/me/repo-wt', 'C:/Users/me/repo/.git', 'wt']))
+      .toMatchObject({ name: 'repo', root: 'C:\\Users\\me\\repo-wt', branch: 'wt', worktree: true })
+  })
+})
+
+describe('the repository an SSH host alias stands for (task #2476)', () => {
+  /** ssh -G's answer for each alias; an unknown name resolves to itself, as ssh does. */
+  const resolver = (hosts: Record<string, string>) => vi.fn(async (alias: string) => hosts[alias] ?? alias)
+
+  it('reads an alias as the host it names, GitHub\'s SSH host as GitHub', async () => {
+    const resolve = resolver({ 'gh-work': 'GitHub.com', 'github.com-work': 'github.com', 'gh-443': 'ssh.github.com', gitserver: 'git.example.com' })
+    expect(await aliasRepository('git@gh-work:Acme/Api.git', resolve)).toBe('github.com/acme/api')
+    expect(await aliasRepository('ssh://git@gh-work/Acme/Api.git', resolve)).toBe('github.com/acme/api')
+    expect(await aliasRepository('git@github.com-work:Acme/Api.git', resolve)).toBe('github.com/acme/api')
+    expect(await aliasRepository('git@gh-443:Acme/Api.git', resolve)).toBe('github.com/acme/api')
+    expect(await aliasRepository('ssh://git@ssh.github.com:443/Acme/Api.git', resolve)).toBe('github.com/acme/api')
+    expect(await aliasRepository('git@gitserver:Team/Api.git', resolve)).toBe('git.example.com/Team/Api')
+  })
+
+  it('is nothing when the remote names its real host, or no host at all', async () => {
+    const resolve = resolver({ 'gh-work': 'github.com' })
+    for (const raw of [null, '', 'git@github.com:Acme/Api.git', 'https://github.com/acme/api', 'https://gh-work/acme/api',
+      'git://gh-work/acme/api', 'git@unknown-alias:acme/api.git', '/srv/git/api.git', 'file:///srv/git/api.git']) {
+      expect(await aliasRepository(raw, resolve), String(raw)).toBeNull()
+    }
+    // Only ssh reads ~/.ssh/config: an https or git:// host is never asked, and github.com never is.
+    expect(resolve.mock.calls.map(([alias]) => alias)).toStrictEqual(['unknown-alias'])
+  })
+
+  it('never asks ssh about a name it could read as an option, and survives ssh failing', async () => {
+    const resolve = vi.fn(async () => { throw new Error('ssh missing') })
+    expect(await aliasRepository('ssh://git@-oProxyCommand=x/acme/api', resolve)).toBeNull()
+    expect(resolve).not.toHaveBeenCalled()
+    expect(await aliasRepository('git@gh-work:acme/api.git', resolve)).toBeNull()
+  })
+
+  it('reports it beside the remote for a checkout cloned through an alias', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'harness-v2-alias-')); roots.push(root)
+    // An ssh on PATH that answers -G as a configuration with `Host harness-test-gh-work` / `HostName github.com` would.
+    const bin = join(root, 'bin'); await mkdir(bin)
+    writeExecutable(join(bin, 'ssh'), '#!/bin/sh\n[ "$2" = harness-test-gh-work ] && echo "hostname github.com" || echo "hostname $2"\n')
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
+    try {
+      const repo = (name: string, origin: string) => {
+        const path = join(root, name)
+        execFileSync('git', ['init', '-q', '-b', 'main', path])
+        execFileSync('git', ['-C', path, 'remote', 'add', 'origin', origin])
+        return path
+      }
+      expect(await agentProject(repo('work', 'git@harness-test-gh-work:Acme/Api.git'), 100))
+        .toMatchObject({ remote: 'harness-test-gh-work/Acme/Api', repository: 'github.com/acme/api' })
+      // An alias no configuration names resolves to itself: the report keeps the remote alone.
+      const plain = await agentProject(repo('plain', 'git@harness-test-no-such-alias:Acme/Api.git'), 100)
+      expect(plain).toMatchObject({ remote: 'harness-test-no-such-alias/Acme/Api' })
+      expect(plain).not.toHaveProperty('repository')
+    } finally { vi.unstubAllEnvs() }
   })
 })

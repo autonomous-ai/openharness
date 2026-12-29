@@ -20,6 +20,9 @@ use crate::pane::{self, Pane, Phase};
 use crate::proto::{self, Kind};
 use crate::theme;
 
+#[path = "account_scope.rs"]
+mod account_scope;
+
 /// What tmux's parser asks of the server: its global environment, formats, home folders.
 impl crate::cmdparse::Env for App {
     fn var(&self, name: &str) -> Option<String> { self.global_env.get(name).and_then(|e| e.value.clone()) }
@@ -30,9 +33,10 @@ impl crate::cmdparse::Env for App {
     fn expand(&mut self, format: &str) -> String { crate::format::expand_nojobs(self, format) }
     fn home(&self, user: Option<&str>) -> Option<String> {
         if user.is_none() { if let Some(h) = self.var("HOME").filter(|h| !h.is_empty()) { return Some(h) } }
-        let pw = unsafe { match user { Some(u) => { let c = std::ffi::CString::new(u).ok()?; libc::getpwnam(c.as_ptr()) } None => libc::getpwuid(libc::getuid()) } };
-        if pw.is_null() { return None }
-        Some(unsafe { std::ffi::CStr::from_ptr((*pw).pw_dir) }.to_string_lossy().into_owned())
+        match user {
+            Some(user) => crate::sys::home_of(user),
+            None => std::env::var_os("HOME").map(std::path::PathBuf::from).or_else(|| crate::sys::home_of(&crate::sys::username())),
+        }.map(|home| home.to_string_lossy().into_owned())
     }
 }
 
@@ -100,6 +104,29 @@ pub const SCROLL_SETTLE: Duration = Duration::from_millis(250);
 /// How long until the settle repaint is due (None: no scroll to settle; zero: due now).
 pub fn scroll_settle_in(scrolled_at: Option<Instant>, now: Instant) -> Option<Duration> {
     scrolled_at.map(|at| (at + SCROLL_SETTLE).saturating_duration_since(now))
+}
+
+/// A frame that wrote more cells than this, one by one, is a burst worth one settle rewrite.
+pub const SETTLE_CELLS: usize = 400;
+
+/// The card on a pane of a machine this computer's daemon has no link to (NO_PEER_LINK).
+pub const NOT_LINKED: &str = "This machine is not linked here";
+
+/// When the next settle repaint was last owed: now when the overlay drawn last frame is gone or no
+/// longer covers where it was (it closed, shrank or moved: cells under its old edge may be kept
+/// wrongly), or the frame wrote over SETTLE_CELLS cells; otherwise what was owed already.
+pub fn settle_due(overlay_before: Option<Rect>, overlay_now: Option<Rect>, cells: usize, owed_since: Option<Instant>, now: Instant) -> Option<Instant> {
+    let uncovered = overlay_before.is_some_and(|b| overlay_now.is_none_or(|n| n.intersection(b) != b));
+    if uncovered || cells > SETTLE_CELLS { Some(now) } else { owed_since }
+}
+
+/// What a drawn frame leaves the settle rewrite: when it is owed from ([settle_due]), and the rect
+/// of an overlay gone or no longer covering where it was — its rows are written again then too.
+/// A repaint frame wrote every row: it owes nothing more (what was owed stays as it was).
+pub fn settle_after_frame(repainting: bool, overlay_before: Option<Rect>, overlay_now: Option<Rect>, cells: usize, owed_since: Option<Instant>, now: Instant) -> (Option<Instant>, Option<Rect>) {
+    if repainting { return (owed_since, None) }
+    let left = overlay_before.filter(|b| overlay_now.is_none_or(|n| n.intersection(*b) != *b));
+    (settle_due(overlay_before, overlay_now, cells, owed_since, now), left)
 }
 
 pub fn use_order() -> u64 {
@@ -194,11 +221,30 @@ pub fn state_dir() -> std::path::PathBuf {
     #[cfg(test)]
     return std::env::temp_dir().join(format!("hn-test-{}", std::process::id())).join("tui");
     #[allow(unreachable_code)]
-    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".harness").join("tui")
+    crate::harness_home::harness_path(std::env::var("HOME").unwrap_or_default(), crate::harness_home::Entry::Tui)
 }
 
 /// The agent a reply is about (`agentId`).
 fn agent_id_of(reply: &Value) -> Option<String> { reply.get("agentId").and_then(Value::as_str).map(str::to_string) }
+
+/// `terminal_open` for a pane of [size]. [takeover]: take the keyboard from any other window.
+/// hn with no terminal ([headless]) has no one to give the keyboard or the size to: it opens as a
+/// watcher (`watch`), which the machine never counts as holding the terminal — otherwise, first
+/// back after a daemon restart, it took every agent of the desk at its 80x24 layout and left the
+/// window in use watching until someone typed. A command it runs that types still takes over.
+fn open_request(agent_id: &str, (cols, rows): (u16, u16), host: &str, takeover: bool, headless: bool) -> Value {
+    let mut request = json!({
+        "protocolVersion": 3,
+        "agentId": agent_id,
+        "cols": cols,
+        "rows": rows,
+        "compression": ["zlib", "none"],
+        "client": { "kind": "tui", "name": format!("{host} terminal") },
+        "takeover": takeover,
+    });
+    if headless && !takeover { request["watch"] = json!(true) }
+    request
+}
 
 /// Seconds since the epoch.
 pub fn epoch_secs() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
@@ -302,6 +348,9 @@ pub struct Tab {
     pub named: bool,
     /// The recent-harness home page over this window's shell; scripts still see a real pane.
     pub home: bool,
+    /// What this empty window is opening (`Updates`, `hn-os`): a command's window shows that
+    /// while its terminal starts, not the New Harness form the user did not ask for.
+    pub opening: Option<String>,
     pub root: Option<Node>,
     pub focus: Option<u64>,
     pub zoomed: bool,
@@ -350,10 +399,10 @@ impl Tab {
         Tab::with_wid(name, crate::ids::next(crate::ids::Kind::Window))
     }
     /// The empty window a session has before its first pane (numbered when first asked for).
-    pub fn home() -> Tab { Tab::with_wid("home", NO_WID) }
+    pub fn home() -> Tab { Tab::with_wid("New Tab", NO_WID) }
     /// A window with the id it had (a session another client kept, the desk's).
     pub fn with_wid(name: &str, wid: u64) -> Tab {
-        Tab { id: Uuid::new_v4().simple().to_string(), wid: std::cell::Cell::new(wid), size: None, name: name.to_string(), named: false, home: false, root: None, focus: None, zoomed: false, last: Vec::new(), order: Vec::new(), points: HashMap::new(), alerts: 0, last_output: Instant::now(), activity: crate::format::now_secs(), layout_at: None, on_desk: false, sync: false, first_named: false, layout: json!({}), desk_layout: json!({}), desk_panes: Vec::new(), desk_preset: None, shared_geometry: None }
+        Tab { id: Uuid::new_v4().simple().to_string(), wid: std::cell::Cell::new(wid), size: None, name: name.to_string(), named: false, home: false, opening: None, root: None, focus: None, zoomed: false, last: Vec::new(), order: Vec::new(), points: HashMap::new(), alerts: 0, last_output: Instant::now(), activity: crate::format::now_secs(), layout_at: None, on_desk: false, sync: false, first_named: false, layout: json!({}), desk_layout: json!({}), desk_panes: Vec::new(), desk_preset: None, shared_geometry: None }
     }
     fn fit_layout(&mut self, size: (u16, u16), status: layout::Status) -> bool {
         let Some(root) = self.root.as_mut() else { return false };
@@ -433,8 +482,10 @@ impl Tab {
     }
 }
 
+/// Account (Harness OS): the desk while this computer is signed in, as the desktop app shows it;
+/// signed out, this computer's own sessions, as Off keeps them.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum DeskMode { Off, Read, Sync }
+pub enum DeskMode { Off, Read, Sync, Account }
 
 struct LinkState {
     link: Option<Link>,
@@ -450,6 +501,14 @@ pub struct App {
     pub fleet: Fleet,
     links: HashMap<String, LinkState>,
     generation: u64,
+    /// The daemon identity survives temporary local-PTY fallback. Account-scoped replies
+    /// carry this epoch so a previous daemon cannot refill the new account's workspace.
+    pub account_epoch: u64,
+    boot_request: u64,
+    machines_request: u64,
+    removed_machines: HashSet<String>,
+    daemon_identity: Option<account_scope::Identity>,
+    local_tabs_to_sync: HashSet<String>,
     pub tabs: Vec<Tab>,
     pub active: usize,
     pub panes: HashMap<u64, Pane>,
@@ -458,6 +517,8 @@ pub struct App {
     pub first_session: u32,
     pub modal: Option<Modal>,
     pub toast: Option<(String, Color, Instant)>,
+    /// A selection just went to the clipboard: the pane, and when (a moment's "Copied" over it).
+    pub copied: Option<(u64, Instant)>,
     /// How long hn's own notice stays (a harness waiting on you: longer than display-time's
     /// 750 ms, which is for tmux's messages); none for any other message.
     pub toast_hold: Option<u64>,
@@ -478,10 +539,14 @@ pub struct App {
     pub repeat_until: Option<Instant>,
     /// Redraw everything next frame (refresh-client).
     pub redraw_all: bool,
-    /// When the wheel last turned. A scroll rewrites most of the screen cell by cell; once it stops
+    /// When the settle rewrite was last owed (the wheel turned, an overlay closed or shrank, or a
+    /// frame wrote a great many cells). A scroll rewrites most of the screen cell by cell; once it stops
     /// for SCROLL_SETTLE the whole screen is written once more, so a cell the terminal missed
     /// (a ghost of the old text) is overwritten whatever the reason it was missed.
     pub scrolled_at: Option<Instant>,
+    /// Where the last frame drew an overlay (a list, menu, form, popup, prompt or notice), set by
+    /// `ui::draw`: a frame that finds it gone or smaller owes a settle rewrite.
+    pub overlay_drawn: Option<Rect>,
     /// tmux `status-position`.
     pub status_top: bool,
     pub mouse: bool,
@@ -534,7 +599,12 @@ pub struct App {
     /// Sessions' latest turns (session_tail), by session id: read once each time C-b s opens.
     pub tails: HashMap<String, Value>,
     pub tails_asked: HashSet<String>,
+    /// Auto rename's names and its one ask at a time (`autoname.rs`).
+    pub autoname: crate::autoname::Namer,
     pub desk_mode: DeskMode,
+    /// The daemon on this computer is signed in (its `/api/status`): with DeskMode::Account, the
+    /// desk is in front, with this computer's windows joined to it.
+    pub signed_in: bool,
     pub desk_revision: i64,
     /// The desk session's windows' own state as the last client left it (their options, zoom,
     /// pane titles), put back as the desk's tabs come.
@@ -549,9 +619,13 @@ pub struct App {
     pub welcome: crate::new_harness::Welcome,
     /// ── models: the Models view's replies (local models, grids, APIs) and a Use under way ──
     pub models_view: crate::models::Models,
+    pub shell_context: crate::shell_context::State,
     /// Each machine's last measured round trip (the live roster request), for `@`.
     pub rtt: HashMap<String, Duration>,
     pub homes: HashMap<String, String>,
+    /// On a machine shared with this account, the folders its owner shares with guests (path, editable),
+    /// as it last said (`guest_folders`); the guest's workspace stands as its home in [homes].
+    pub guest_folders: HashMap<String, Vec<(String, bool)>>,
     last_focus_sent: Option<(String, String)>,
     /// The mouse event of the key whose commands are running (tmux's item event): `-t =`, the
     /// commands' target, send-keys -M and the mouse_* formats read it.
@@ -665,6 +739,8 @@ pub struct App {
     /// A disposable USB session offers direct try, install and network actions on its home.
     pub os_live: bool,
     pub os_welcome: crate::os_welcome::State,
+    /// A computer's first hn opening OpenCode with a task typed (first_run.rs).
+    pub first_run: crate::first_run::State,
     pub os_first_use: bool,
     /// While a command runs in another session (`-t work:2`): the session to come back to.
     pub swap_back: Option<u32>,
@@ -683,6 +759,9 @@ pub struct App {
     /// Each machine's agent accounts' rate limits (usage_read), and when they were last asked.
     pub usage: HashMap<String, Vec<fleet::Usage>>,
     pub usage_checked: Option<Instant>,
+    /// When each machine was last asked its usage, and on which connection (read_usage: at most once a
+    /// minute per connection; a reconnect is asked its own).
+    pub usage_asked: HashMap<String, (u64, Instant)>,
     pub key_name: Option<String>,
     pub key_run: Option<String>,
     pub cfg_finished: bool,
@@ -696,6 +775,9 @@ pub struct App {
     pub seen_since: u64,
     pub seen_dirty: bool,
     pub seen_rostered: HashSet<String>,
+    /// This computer's machine id when the sessions file was last written (its `local`). A sign-in
+    /// or sign-out since changes it, and the windows saved under it are this computer's still.
+    saved_local: Option<String>,
     /// The turns that ended in an error, not looked at since (when, and the error's line): kept
     /// in seen.json, so a failure is still ✗ after hn starts again.
     pub agent_errors: HashMap<(String, String), (u64, String)>,
@@ -826,11 +908,21 @@ pub struct App {
     // ── machines & devices ──
     /// The panel's machine and device views: what the CLI and the daemon last said (devices.rs).
     pub devices: crate::devices::Devices,
+    pub session_close: crate::session_close::State,
+    pub account: crate::account::State,
+    pub controls: crate::workspace_controls::State,
+    pub agent_switch: crate::agent_switch::State,
+    pub hardware: crate::hardware::State,
+    /// hn's product measurement, waiting for this computer's daemon (measure.rs).
+    pub measure: crate::measure::State,
 }
 
 impl App {
     pub fn new(port: u16, sink: UnboundedSender<Event>, size: (u16, u16)) -> App {
         let desk_mode = match std::env::var("HARNESS_TUI_DESK").as_deref() {
+            // Off until signed in (Harness OS). Said beside `off` rather than as a mode of its own:
+            // an older hn the OS rolls its runtime back to reads `off` alone, never as sync.
+            Ok("off") if std::env::var("HARNESS_TUI_DESK_SIGNED_IN").as_deref() == Ok("sync") => DeskMode::Account,
             Ok("off") => DeskMode::Off,
             Ok("read") => DeskMode::Read,
             _ => DeskMode::Sync,
@@ -842,12 +934,19 @@ impl App {
             fleet: Fleet::default(),
             links: HashMap::new(),
             generation: 0,
+            account_epoch: 0,
+            boot_request: 0,
+            machines_request: 0,
+            removed_machines: HashSet::new(),
+            daemon_identity: None,
+            local_tabs_to_sync: HashSet::new(),
             tabs: vec![Tab::home()],
             active: 0,
             panes: HashMap::new(),
             first_session: 0,
             modal: None,
             toast: None,
+            copied: None,
             display_ms: 750,
             toast_hold: None,
             toast_exact: None,
@@ -861,7 +960,8 @@ impl App {
             sessions: Vec::new(),
             session_id: 0,
             // desk=off: the first session is a session like any other (tmux's `0`).
-            session_desk: desk_mode != DeskMode::Off,
+            // Account: this computer's sessions until a signed-in daemon brings the desk.
+            session_desk: matches!(desk_mode, DeskMode::Sync | DeskMode::Read),
             session_created: epoch_secs(),
             session_activity: epoch_secs(),
             session_used: use_order(),
@@ -874,6 +974,7 @@ impl App {
             os_session: std::env::var("HARNESS_OS").as_deref() == Ok("1"),
             os_live: std::env::var("HARNESS_OS").as_deref() == Ok("1") && std::env::var("HARNESS_OS_LIVE").as_deref() == Ok("1"),
             os_welcome: Default::default(),
+            first_run: Default::default(),
             os_first_use: std::env::var("HARNESS_OS_FIRST_USE").as_deref() == Ok("1"),
             wait_channels: HashMap::new(),
             cli_held: std::collections::VecDeque::new(),
@@ -903,6 +1004,7 @@ impl App {
             enriching: 0,
             usage: HashMap::new(),
             usage_checked: None,
+            usage_asked: HashMap::new(),
             key_name: None,
             key_run: None,
             cfg_finished: false,
@@ -911,6 +1013,7 @@ impl App {
             seen_since: 0,
             seen_dirty: false,
             seen_rostered: HashSet::new(),
+            saved_local: None,
             agent_errors: HashMap::new(),
             announced: HashMap::new(),
             asking_burst: None,
@@ -968,6 +1071,7 @@ impl App {
             repeat_until: None,
             redraw_all: false,
             scrolled_at: None,
+            overlay_drawn: None,
             status_top: false,
             mouse: true,
             loop_seen: Vec::new(),
@@ -993,7 +1097,9 @@ impl App {
             said: Vec::new(),
             tails: HashMap::new(),
             tails_asked: HashSet::new(),
+            autoname: Default::default(),
             desk_mode,
+            signed_in: false,
             desk_revision: -1,
             desk_windows_saved: HashMap::new(),
             desk_active_saved: None,
@@ -1007,8 +1113,10 @@ impl App {
             new_harness_draft: None,
             welcome: Default::default(),
             models_view: Default::default(),
+            shell_context: crate::shell_context::State::load(),
             rtt: HashMap::new(),
             homes: HashMap::new(),
+            guest_folders: HashMap::new(),
             last_focus_sent: None,
             mouse_ev: None,
             mouse_state: Default::default(),
@@ -1033,6 +1141,12 @@ impl App {
             fleet_marked: false,
             bar: Default::default(),
             devices: Default::default(),
+            session_close: Default::default(),
+            account: Default::default(),
+            controls: Default::default(),
+            agent_switch: Default::default(),
+            hardware: Default::default(),
+            measure: Default::default(),
         }
     }
 
@@ -1145,25 +1259,22 @@ impl App {
         self.links.get(machine_id).and_then(|s| s.link.clone()).filter(|_| self.fleet.machine(machine_id).map(Machine::usable).unwrap_or(false))
     }
 
+    /// A captured lifecycle operation belongs to this connection, even when a machine ID
+    /// reappears after reconnect or account changes.
+    pub fn connection_generation(&self, machine_id: &str) -> Option<u64> {
+        self.link(machine_id).map(|link| link.generation)
+    }
+
     // ── start: this machine, the account's machines, the desk ─────────────────
 
     pub fn boot(&mut self) {
         let port = self.port;
-        self.spawn(async move { http_json(port, "GET", "/api/status", None).await }, |app, status| match status {
-            Ok(status) => {
-                app.daemon_down = false;
-                app.viewer_web_url = status.get("webUrl").and_then(Value::as_str).unwrap_or("").to_string();
-                let id = status.get("machineId").and_then(Value::as_str).unwrap_or("").to_string();
-                if id.is_empty() { return }
-                if app.fleet.agents.is_empty() && app.fleet.machines.is_empty() { app.fleet.load_cache(&id) }
-                app.fleet.local_id = id.clone();
-                for machine in &mut app.fleet.machines { machine.local = machine.id == id || crate::local::is_local(&machine.id); }
-                if app.fleet.machine(&id).is_none() {
-                    app.fleet.machines.insert(0, Machine { id: id.clone(), name: fleet::machine_display_name(&id, None), local: true, status: "running".into(), reach: Reach::Unknown });
-                }
-                app.connect(&id);
-                app.refresh_machines();
-            }
+        self.boot_request = self.boot_request.wrapping_add(1);
+        let request = self.boot_request;
+        self.spawn(async move { http_json(port, "GET", "/api/status", None).await }, move |app, status| {
+            if request != app.boot_request { return }
+            match status {
+            Ok(status) => app.booted(&status),
             Err(_) => {
                 app.daemon_down = true;
                 app.fleet.local_id = crate::local::MACHINE.into();
@@ -1178,7 +1289,42 @@ impl App {
                 app.maybe_start_shell();
                 app.retry_boot();
             }
-        });
+        }});
+    }
+
+    /// This computer's daemon answered `/api/status`: who it is now, and its link.
+    fn booted(&mut self, status: &Value) {
+        self.daemon_down = false;
+        self.viewer_web_url = status.get("webUrl").and_then(Value::as_str).unwrap_or("").to_string();
+        let id = status.get("machineId").and_then(Value::as_str).unwrap_or("").to_string();
+        if id.is_empty() { return }
+        self.adopt_daemon_identity(status);
+        if self.fleet.agents.is_empty() && self.fleet.machines.is_empty() { self.fleet.load_cache(&id) }
+        self.fleet.local_id = id.clone();
+        for machine in &mut self.fleet.machines { machine.local = machine.id == id || crate::local::is_local(&machine.id); }
+        if self.fleet.machine(&id).is_none() {
+            self.fleet.machines.insert(0, Machine { shared: false, id: id.clone(), name: fleet::machine_display_name(&id, None), local: true, status: "running".into(), reach: Reach::Unknown });
+        }
+        // Signed out, this computer is its computer id; signed in, the account's machine id.
+        // Windows saved under the other one stayed `Connecting…` (after a sign-in) or `not
+        // linked` (after a sign-out) to a machine that no longer answers to it.
+        let computer = status.get("computerId").and_then(Value::as_str).unwrap_or("").to_string();
+        for old in [computer, self.saved_local.take().unwrap_or_default()] {
+            if !old.is_empty() && old != id && !crate::local::is_local(&old) { self.move_machine(&old, &id) }
+        }
+        self.follow_account(status.get("signedIn").and_then(Value::as_bool).unwrap_or(false));
+        // Every failure of this computer's link asks the daemon who it is (recheck_local_identity).
+        // Dialled here at once, the link skipped its backoff and was redialled as fast as /api/status
+        // answered, one of the dials behind prod's first day (2026-10-16) reading workspace_connect
+        // 43 started, 21 failed. A link waiting out its backoff is dialled when that ends (redial_due).
+        if !self.retry_waiting(&id) { self.connect(&id) }
+        self.refresh_machines();
+        crate::account::daemon_status(self, status);
+    }
+
+    /// [machine]'s link failed and its next dial is scheduled.
+    fn retry_waiting(&self, machine: &str) -> bool {
+        self.links.get(machine).is_some_and(|s| s.link.is_none() && s.retry_at.is_some())
     }
 
     /// Once a desk window contains a local PTY, keep this client's windows as an ordinary
@@ -1197,7 +1343,7 @@ impl App {
 
     fn ensure_local_shells(&mut self) {
         if self.fleet.machine(crate::local::MACHINE).is_none() {
-            self.fleet.machines.insert(0, Machine { id: crate::local::MACHINE.into(), name: "This computer".into(), local: true, status: "running".into(), reach: Reach::Unknown });
+            self.fleet.machines.insert(0, Machine { shared: false, id: crate::local::MACHINE.into(), name: "This computer".into(), local: true, status: "running".into(), reach: Reach::Unknown });
         }
         self.connect(crate::local::MACHINE);
     }
@@ -1212,26 +1358,89 @@ impl App {
 
     pub fn refresh_machines(&mut self) {
         let port = self.port;
-        self.spawn(async move { http_json(port, "GET", "/api/machines", None).await }, |app, reply| {
+        let epoch = self.account_epoch;
+        self.machines_request = self.machines_request.wrapping_add(1);
+        let request = self.machines_request;
+        self.spawn(async move { http_json(port, "GET", "/api/machines", None).await }, move |app, reply| {
+            if app.account_epoch != epoch || request != app.machines_request { return }
             let Ok(reply) = reply else { return };
-            let rows = reply.get("machines").and_then(Value::as_array).cloned().unwrap_or_default();
+            let Some(owned) = reply.get("machines").and_then(Value::as_array) else { return };
+            // Whole machines other accounts share with this one: those named for it and those it added
+            // are its machines too; one shared with its domain waits to be added. A list that could not
+            // say (no `sharedMachines`) keeps the ones it had.
+            let before = app.fleet.shares.clone();
+            let rows = &app.fleet.take_shared(owned, reply.get("sharedMachines").and_then(Value::as_array));
+            // A machine its owner stopped sharing leaves the list, and its panes close with it: the
+            // status line says why (a fresh list says so; an outage's copy proves nothing).
+            if reply["stale"] != true && reply.get("sharedMachines").is_some() {
+                let ended: Vec<String> = before.iter().filter(|(id, _)| !app.fleet.shares.contains_key(*id))
+                    .map(|(id, share)| format!("{} stopped sharing {} with you", share.owner, app.fleet.machine_name(id))).collect();
+                for said in ended { app.say(said, crate::theme::WARN) }
+            }
             let local = app.fleet.local_id.clone();
+            // Only a fresh response is authoritative for removals. Outage caches may
+            // predate a connected computer, so their omissions must retain its views.
+            app.reconcile_account_machines(rows, reply["stale"] == true);
             for row in rows {
                 let id = row.get("machineId").and_then(Value::as_str).unwrap_or("").to_string();
-                if id.is_empty() { continue }
+                if id.is_empty() || app.removed_machines.contains(&id) { continue }
                 let name = fleet::machine_display_name(&id, row.get("name").and_then(Value::as_str));
                 let status = row.get("status").and_then(Value::as_str).unwrap_or("unknown").to_string();
                 match app.fleet.machine_mut(&id) {
-                    Some(machine) => { machine.name = name; machine.status = status; machine.local = id == local }
-                    None => app.fleet.machines.push(Machine { local: id == local, id: id.clone(), name, status, reach: Reach::Unknown }),
+                    Some(machine) => { machine.name = name; machine.status = status; machine.local = id == local; machine.shared = row["shared"] == true }
+                    None => app.fleet.machines.push(Machine { shared: row["shared"] == true, local: id == local, id: id.clone(), name, status, reach: Reach::Unknown }),
                 }
             }
             // This computer first, then the ones that are up.
             app.fleet.machines.sort_by_key(|m| (!m.local, !m.online(), m.name.to_lowercase()));
-            let ids: Vec<String> = app.fleet.machines.iter().filter(|m| m.online() && matches!(m.reach, Reach::Unknown | Reach::Error(_))).map(|m| m.id.clone()).collect();
-            for id in ids { app.connect(&id) }
-            for machine in app.fleet.machines.iter_mut() { if !machine.online() && machine.reach == Reach::Unknown { machine.reach = Reach::Offline } }
+            app.dial_listed();
+            crate::workspace_controls::refresh_workspace(app);
+            crate::input::refill(app);
         });
+    }
+
+    /// The machines the list says are up that hn has no link to are dialled; the others are offline.
+    /// Offline is among them: a link that dropped while the list read the machine offline (its daemon
+    /// restarting for an update, the Mac asleep) is given up (redial_due), and only this dials it again.
+    /// Left out, the machine read "offline" while up until hn restarted (a shared Mac, 2026-10-22).
+    pub fn dial_listed(&mut self) {
+        let ids: Vec<String> = self.fleet.machines.iter()
+            .filter(|m| m.online() && (matches!(m.reach, Reach::Unknown | Reach::Error(_) | Reach::Offline) || (m.reach == Reach::NeedsLink && self.fleet.shares.contains_key(&m.id))))
+            .map(|m| m.id.clone()).collect();
+        for id in ids { self.connect(&id) }
+        for machine in self.fleet.machines.iter_mut() { if !machine.online() && machine.reach == Reach::Unknown { machine.reach = Reach::Offline } }
+    }
+
+    /// "Not linked" is what this computer's daemon answered then (NO_PEER_LINK, from its own pins), and a daemon
+    /// back from a restart or a sign-in may answer otherwise: signed out for a minute (a phone's Sign out, then
+    /// signed in again, 2026-10-28), it said so of every machine, and hn never dialled them again. A Mac in the
+    /// same trust group sat "Connecting…" and asked for its remote password until hn restarted. So each machine
+    /// read not linked is dialled once more when the daemon connects, its "not linked" card a connecting pane
+    /// again: one still unlinked answers at once, with no backend round trip, and the card comes back.
+    pub fn redial_unlinked(&mut self) {
+        let ids: Vec<String> = self.fleet.machines.iter()
+            .filter(|m| !m.local && m.reach == Reach::NeedsLink && !self.fleet.shares.contains_key(&m.id))
+            .map(|m| m.id.clone()).collect();
+        for id in ids {
+            if let Some(machine) = self.fleet.machine_mut(&id) { machine.reach = Reach::Unknown }
+            let name = self.fleet.machine_name(&id);
+            for pane in self.panes.values_mut().filter(|p| p.machine_id == id) {
+                if matches!(&pane.phase, Phase::Card { title, .. } if title == NOT_LINKED) {
+                    pane.phase = Phase::Connecting(format!("Connecting to {name}…"));
+                    pane.dirty = true;
+                }
+            }
+            if self.fleet.machine(&id).is_some_and(Machine::online) { self.connect(&id) }
+        }
+    }
+
+    /// Dial [machine_id] when nothing is dialling it: no link, no retry pending (its backoff decides when), and this
+    /// computer's daemon, which every link goes through, is up. For a dial asked on demand (composition `wake`),
+    /// which a waiting command asks again every 100 ms.
+    pub fn dial_if_idle(&mut self, machine_id: &str) -> bool {
+        if self.daemon_down || self.links.get(machine_id).is_some_and(|s| s.link.is_some() || s.retry_at.is_some()) { return false }
+        self.connect(machine_id);
+        true
     }
 
     pub fn connect(&mut self, machine_id: &str) {
@@ -1243,14 +1452,71 @@ impl App {
         let attempts = self.links.get(machine_id).map(|s| s.attempts).unwrap_or(0);
         self.links.insert(machine_id.to_string(), LinkState { link: Some(link), generation: self.generation, attempts, retry_at: None });
         if let Some(machine) = self.fleet.machine_mut(machine_id) { machine.reach = Reach::Connecting }
+        crate::measure::dialling(self, machine_id);
     }
 
-    fn schedule_reconnect(&mut self, machine_id: &str) {
+    /// This computer's daemon can come back under another machine id: `harness login` restarts it
+    /// on the account, and the signed-out id (the computer id) gives way to the account's. hn kept
+    /// dialling the old id and showed `daemon down` beside a running daemon until it was restarted
+    /// (seen on Harness OS after a phone sign-in). Ask the daemon who it is now, and follow it.
+    fn recheck_local_identity(&mut self) {
+        // Use the same generation-checked transition as startup: a new account
+        // must invalidate old requests and shell contexts as well as pane links.
+        self.boot();
+    }
+
+    /// What hn holds under machine `old` becomes `id`'s: its panes, which of them are shells and
+    /// what was read in them. Its link and harness rows go; the daemon lists them again under `id`.
+    fn move_machine(&mut self, old: &str, id: &str) {
+        if let Some(state) = self.links.remove(old) { if let Some(link) = state.link { link.close() } }
+        crate::measure::forget(self, old);
+        self.rtt.remove(old);
+        self.homes.remove(old);
+        self.seen_rostered.remove(old);
+        self.fleet.agents.retain(|(machine, _), _| machine != old);
+        self.fleet.machines.retain(|m| m.id != old);
+        let moved = |key: (String, String)| if key.0 == old { (id.to_string(), key.1) } else { key };
+        self.shells = std::mem::take(&mut self.shells).into_iter().map(moved).collect();
+        self.seen_at = std::mem::take(&mut self.seen_at).into_iter().map(|(key, at)| (moved(key), at)).collect();
+        for pane in self.panes.values_mut().filter(|p| p.machine_id == old) {
+            pane.machine_id = id.to_string();
+            pane.stream = None;
+            pane.opening = false;
+            pane.takeover_pending = false;
+            pane.open_token += 1;
+            pane.dirty = true;
+        }
+    }
+
+    /// [refused_share]: a machine shared with this account refused (NO_PEER_LINK) until one of the two
+    /// daemons reads the sharing, which they do within seconds of a change and every 2 minutes besides
+    /// (cli/src/services/sharedMachines.ts BUSY_MS). Redialled on the usual backoff (15 s at most) it is
+    /// refused ~240 times an hour for nothing; 30 s, then 60 s, still gets in within a minute of the read.
+    fn schedule_reconnect(&mut self, machine_id: &str, refused_share: bool) {
         let Some(state) = self.links.get_mut(machine_id) else { return };
         if let Some(link) = state.link.take() { link.close(); }
         state.attempts += 1;
-        let wait = Duration::from_millis((500 * 2u64.pow(state.attempts.min(5))).min(15_000));
+        let wait = if refused_share { Duration::from_secs(if state.attempts > 1 { 60 } else { 30 }) }
+            else { Duration::from_millis((500 * 2u64.pow(state.attempts.min(5))).min(15_000)) };
         state.retry_at = Some(Instant::now() + wait);
+    }
+
+    /// The links whose backoff is over are dialled again. One whose machine went offline meanwhile
+    /// is given up: that connection failed.
+    fn redial_due(&mut self) {
+        let now = Instant::now();
+        // Every link but hn's own shells goes through this computer's daemon socket, so while it is
+        // down a dial can only fail (DAEMON_UNREACHABLE), every machine's at once after one daemon
+        // restart. They wait for boot to find the daemon again (retry_boot) and go at the tick after.
+        let down = self.daemon_down;
+        let due: Vec<String> = self.links.iter()
+            .filter(|(id, s)| s.link.is_none() && s.retry_at.is_some_and(|t| t <= now) && (!down || crate::local::is_local(id)))
+            .map(|(id, _)| id.clone()).collect();
+        for id in due {
+            if let Some(state) = self.links.get_mut(&id) { state.retry_at = None }
+            if id == self.fleet.local_id || self.fleet.machine(&id).map(Machine::online).unwrap_or(false) { self.connect(&id) }
+            else { crate::measure::dialled(self, &id, false) }
+        }
     }
 
     /// Tell every connected machine's daemon the terminal's own colours (`theme_set`), so it
@@ -1281,6 +1547,9 @@ impl App {
         // before the replacement connection has a new generation.
         let current = self.links.get(&machine_id).is_some_and(|s| s.generation == generation && s.link.is_some());
         if !current { return }
+        // A dial's answer. A failure is one only where hn stops dialling below: one it dials again
+        // after is the same connection still being made (measure.rs `dialling`).
+        if matches!(event, MachineEvent::Connected) { crate::measure::dialled(self, &machine_id, true) }
         match event {
             MachineEvent::Connected => {
                 if let Some(state) = self.links.get_mut(&machine_id) { state.attempts = 0 }
@@ -1288,14 +1557,27 @@ impl App {
                 // seen.json again when its list comes back.
                 self.seen_rostered.remove(&machine_id);
                 if let Some(machine) = self.fleet.machine_mut(&machine_id) { machine.reach = Reach::Ready }
-                if machine_id == self.fleet.local_id && !crate::local::is_local(&machine_id) { self.daemon_down = false; crate::dial::reconnected(self) }
+                if machine_id == self.fleet.local_id && !crate::local::is_local(&machine_id) {
+                    self.daemon_down = false;
+                    crate::dial::reconnected(self);
+                    self.redial_unlinked();
+                }
                 self.relist(&machine_id);
                 self.push_theme();
-                // Its home folder, so its paths read `~/…` like this machine's do.
-                if !self.homes.contains_key(&machine_id) {
+                // Its plans now, not at the next five-minute read: on a machine shared with this account
+                // they are the owner's, which a harness there runs on.
+                if !crate::local::is_local(&machine_id) { self.read_usage(&machine_id); }
+                // A guest there has no home of the owner's to read: its workspace stands for it, beside the
+                // folders the owner shares (docs/plans/2026-10-19-guest-machine-sharing-plan.md).
+                if self.fleet.shares.contains_key(&machine_id) {
+                    crate::input::load_guest_folders(self, machine_id.clone());
+                } else if !self.homes.contains_key(&machine_id) {
+                    // Its home folder, so its paths read `~/…` like this machine's do.
                     if let Some(link) = self.link(&machine_id) {
                         let id = machine_id.clone();
+                        let generation = link.generation;
                         self.spawn(async move { link.rpc("fs_list_dir", json!({}), Duration::from_secs(20)).await }, move |app, reply| {
+                            if app.connection_generation(&id) != Some(generation) { return }
                             if let Some(path) = reply.ok().and_then(|r| r.get("path").and_then(Value::as_str).map(str::to_string)) { app.homes.insert(id, path); }
                         });
                     }
@@ -1314,14 +1596,45 @@ impl App {
                     agent.activity = crate::activity::Activity::default();
                     agent.activity.unknown = unknown;
                 }
-                let needs_link = error.code == "NO_PEER_LINK";
+                // A machine shared with this account links by its key, never a password: refused, it only
+                // means one of the two daemons has not read the sharing yet (the desktop app keeps dialling
+                // and gets in). Seen 2026-10-16: hn took it for "not linked", stopped, and showed `?` for good.
+                let needs_link = error.code == "NO_PEER_LINK" && !self.fleet.shares.contains_key(&machine_id);
+                // Its owner stopped sharing it: no reconnect brings it back. Say so on its panes and in
+                // the status line, and read the list again, which takes it (and them) away.
+                if error.code == "NOT_YOUR_MACHINE" {
+                    if let Some(share) = self.fleet.shares.get(&machine_id).cloned() {
+                        let name = self.fleet.machine_name(&machine_id);
+                        let close = self.keymap.hint("confirm-before -p \"kill-pane #P? (y/n)\" kill-pane").unwrap_or_else(|| "C-b x".into());
+                        for pane in self.panes.values_mut().filter(|p| p.machine_id == machine_id) {
+                            pane.stream = None;
+                            pane.opening = false;
+                            pane.open_token += 1;
+                            pane.phase = Phase::Card {
+                                title: format!("{} stopped sharing {name} with you", share.owner),
+                                detail: "The harness stays on their machine. What is shown here is read only.".into(),
+                                keys: vec![(close.clone(), "close pane".into())],
+                            };
+                            pane.dirty = true;
+                        }
+                        if let Some(state) = self.links.get_mut(&machine_id) { if let Some(link) = state.link.take() { link.close(); } state.retry_at = None; }
+                        crate::measure::dialled(self, &machine_id, false);
+                        self.say(format!("{} stopped sharing {name} with you", share.owner), crate::theme::WARN);
+                        self.refresh_machines();
+                        return;
+                    }
+                }
                 if let Some(machine) = self.fleet.machine_mut(&machine_id) {
-                    machine.reach = if needs_link { Reach::NeedsLink } else if machine.online() { Reach::Error(error.to_string()) } else { Reach::Offline };
+                    machine.reach = if needs_link { Reach::NeedsLink }
+                        else if error.code == "NO_PEER_LINK" { Reach::Connecting }
+                        else if machine.online() { Reach::Error(error.to_string()) } else { Reach::Offline };
                 }
                 if machine_id == self.fleet.local_id && !crate::local::is_local(&machine_id) && matches!(error.code.as_str(), "DAEMON_UNREACHABLE" | "HEARTBEAT_TIMEOUT" | "DISCONNECTED") {
                     self.daemon_down = true;
                     self.ensure_local_shells();
+                    self.retry_boot();
                 }
+                if machine_id == self.fleet.local_id && !crate::local::is_local(&machine_id) { self.recheck_local_identity() }
                 for pane in self.panes.values_mut().filter(|p| p.machine_id == machine_id) {
                     pane.stream = None;
                     pane.opening = false;
@@ -1329,15 +1642,20 @@ impl App {
                     pane.open_token += 1;
                     if !matches!(pane.phase, Phase::Card { .. }) {
                         pane.phase = if needs_link {
-                            Phase::Card { title: "This machine is not linked here".into(), detail: format!("Link it once with its remote password (machines, then C-l), or run:\nharness link connect {machine_id}"), keys: vec![("enter".into(), "retry".into()), (self.keymap.hint("choose-tree -m").unwrap_or_default(), "machines".into())] }
+                            Phase::Card { title: NOT_LINKED.into(), detail: format!("Link it once with its remote password (machines, then C-l), or run:\nharness link connect {machine_id}"), keys: vec![("enter".into(), "retry".into()), (self.keymap.hint("choose-tree -m").unwrap_or_default(), "machines".into())] }
                         } else {
                             Phase::Connecting(format!("Reconnecting to {}…", self.fleet.machine_name(&machine_id)))
                         };
                     }
                     pane.dirty = true;
                 }
-                if needs_link { if let Some(state) = self.links.get_mut(&machine_id) { if let Some(link) = state.link.take() { link.close(); } state.retry_at = None; } }
-                else { self.schedule_reconnect(&machine_id) }
+                if needs_link {
+                    if let Some(state) = self.links.get_mut(&machine_id) { if let Some(link) = state.link.take() { link.close(); } state.retry_at = None; }
+                    crate::measure::dialled(self, &machine_id, false);
+                } else {
+                    let refused_share = error.code == "NO_PEER_LINK" && self.fleet.shares.contains_key(&machine_id);
+                    self.schedule_reconnect(&machine_id, refused_share)
+                }
             }
             MachineEvent::Terminal(frame) => self.on_terminal(frame),
             MachineEvent::Frame { ty, payload } => self.on_frame(&machine_id, &ty, payload),
@@ -1346,12 +1664,14 @@ impl App {
 
     pub fn relist(&mut self, machine_id: &str) {
         let Some(link) = self.link(machine_id) else { return };
+        let generation = link.generation;
         let id = machine_id.to_string();
         // Live harnesses first: the daemon answers those in milliseconds, while the list with every
         // paused one costs it most of a second. Paint what is running, then fold the rest in.
         let fast = link.clone();
         let fast_id = id.clone();
         self.spawn(async move { let t = Instant::now(); (fast.rpc("agents_list", json!({}), Duration::from_secs(20)).await, t.elapsed()) }, move |app, (reply, took)| {
+            if app.connection_generation(&fast_id) != Some(generation) { return }
             if reply.is_ok() { app.rtt.insert(fast_id.clone(), took); }
             if let Ok(reply) = reply {
                 let rows = reply.get("agents").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -1362,6 +1682,7 @@ impl App {
         });
         let asked = Instant::now();
         self.spawn(async move { link.rpc("agents_list", json!({ "includeStopped": true }), Duration::from_secs(20)).await }, move |app, reply| {
+            if app.connection_generation(&id) != Some(generation) { return }
             if let Ok(reply) = reply {
                 let rows = reply.get("agents").and_then(Value::as_array).cloned().unwrap_or_default();
                 app.fleet.replace_roster(&id, &rows, asked);
@@ -1383,6 +1704,7 @@ impl App {
     }
 
     fn on_frame(&mut self, machine_id: &str, ty: &str, payload: Value) {
+        if matches!(ty, "dial_status" | "harness_devices_changed") { crate::hardware::push(self, machine_id, ty, &payload); }
         // The dial's frames come from this computer's daemon, to the windows on it.
         if machine_id == self.fleet.local_id && crate::dial::on_frame(self, ty, &payload) { return }
         if payload.get("activity").is_some() {
@@ -1398,9 +1720,12 @@ impl App {
         match ty {
             "agent_synced" | "agent_created" | "agent_renamed" => {
                 let row = payload.get("agent").cloned().unwrap_or(payload.clone());
-                let Some(id) = row.get("id").and_then(Value::as_str).map(str::to_string) else { return };
+                // (The daemon's `agent_renamed` is `{agentId, name, engine}`: a name, not a row.)
+                let Some(id) = row.get("id").or_else(|| row.get("agentId")).and_then(Value::as_str).map(str::to_string) else { return };
                 let key = (machine_id.to_string(), id);
-                if ty == "agent_renamed" && row.get("engine").is_none() {
+                if ty == "agent_renamed" && payload.get("agent").is_none() {
+                    // Its name only (a rename, or its engine's new title: `projectDisplayName`) —
+                    // never an agent rebuilt from a partial row.
                     if let (Some(agent), Some(name)) = (self.fleet.agents.get_mut(&key), row.get("name").and_then(Value::as_str)) { agent.name = name.to_string() }
                 } else {
                     let previous = self.fleet.agents.get(&key);
@@ -1423,6 +1748,15 @@ impl App {
                 self.relist(machine_id);
             }
             "turn_started" | "turn_heartbeat" | "tool_start" | "tool_end" | "text_delta" | "thinking_title" => {
+                // A live turn and its text (not a re-read): first work, first response and a resume's
+                // outcome, as the desktop app reads them (measure.rs). Text is looked at only while a
+                // first response is still being watched for: nothing per delta otherwise.
+                let measured = match ty { "turn_started" => true, "text_delta" => crate::measure::watching(self), _ => false };
+                if measured && payload["replay"] != true {
+                    if let Some(agent) = payload.get("agentId").and_then(Value::as_str) {
+                        if ty == "turn_started" { crate::measure::turn_started(self, machine_id, agent) } else { crate::measure::text(self, machine_id, agent) }
+                    }
+                }
                 if let Some(agent) = self.fleet.event_agent(machine_id, &payload) {
                     let now = fleet::now_ms();
                     // A turn begun (or found running): the state's clock starts, what it says anew.
@@ -1466,12 +1800,20 @@ impl App {
                 }
             }
             "turn_ended" => {
+                // Its turn is no longer live: later text is not the first response (measure.rs).
+                if let Some(agent) = payload.get("agentId").and_then(Value::as_str) { crate::measure::turn_ended(self, machine_id, agent) }
                 let visible = self.visible_agents();
                 let looking = self.focused().filter(|_| self.terminal_focused).and_then(|f| self.panes.get(&f)).map(|p| (p.machine_id.clone(), p.agent_id.clone()));
                 let opened: Vec<(String, String)> = self.panes.values().map(|p| (p.machine_id.clone(), p.agent_id.clone())).collect();
                 let flag = |k: &str| payload.get(k).and_then(Value::as_bool).unwrap_or(false);
                 let (replay, subagent) = (flag("replay"), flag("subagent"));
                 let aborted = payload.get("aborted").and_then(Value::as_bool).unwrap_or(false);
+                // Harness OS: hn is the screen and always focused, so no notification reaches anyone.
+                // Its bell, which the OS's terminal plays as a sound (foot.ini [bell]), says a harness
+                // out of sight is done — rung as a window's is: not with bell-action none, nor visual-bell on.
+                let ring = self.os_session
+                    && self.options.get("bell-action", "", None).as_deref() != Some("none")
+                    && self.options.get("visual-bell", "", None).as_deref() != Some("on");
                 if let Some(agent) = self.fleet.event_agent(machine_id, &payload) {
                     agent.working = false; agent.activity.unknown = false; agent.activity.until = None;
                     if !subagent { agent.subagents.clear() }
@@ -1494,9 +1836,13 @@ impl App {
                     let what = if failed { format!("{name} failed{}", agent.did.as_ref().filter(|d| !d.is_empty()).map(|d| format!(": {d}")).unwrap_or_default()) } else { format!("{name} finished") };
                     if !replay && !subagent && looking.as_ref() != Some(&key) {
                         agent.unread = true;
-                        if mine && !visible.contains(&key) { self.say(what.clone(), if failed { theme::DANGER } else { theme::ONLINE }) }
+                        // Only a failure is said on the status line. "… finished" took the whole bar
+                        // into the message colours for seconds as the window's spinner became its ✓,
+                        // which says the same: the bar seemed to flash whenever a window was done.
+                        if mine && failed && !visible.contains(&key) { self.say(what.clone(), theme::DANGER) }
                     } else if looking.as_ref() == Some(&key) { self.mark_seen_key(key) }
                     if mine && !self.terminal_focused && !replay && !subagent { crate::notify("Harness", &what) }
+                    if ring && mine && !replay && !subagent && !aborted && !visible.contains(&hook_key) { crate::bell() }
                     if !replay && !subagent && !failed { crate::commands::notify_harness(self, "harness-done", &hook_key) }
                 }
             }
@@ -1589,7 +1935,7 @@ impl App {
             "machines_changed" => self.refresh_machines(),
             "desk_changed" => {
                 let revision = payload.get("revision").and_then(Value::as_i64).unwrap_or(i64::MAX);
-                if revision > self.desk_revision && self.desk_mode != DeskMode::Off { self.fetch_desk() }
+                if revision > self.desk_revision && self.desk_on() { self.fetch_desk() }
             }
             "terminal_restarted" => {
                 let stream = payload["streamId"].as_str().and_then(|s| Uuid::parse_str(s).ok());
@@ -1611,10 +1957,14 @@ impl App {
                 if let Some(taken) = payload.get("takenBy") {
                     let who = taken.get("name").and_then(Value::as_str).unwrap_or("another window").to_string();
                     pane.phase = Phase::Watching(who);
-                    // Still worth seeing: watch it until someone types here.
+                    // Watched until someone types here — the watcher is what hears `terminal_free`
+                    // — but frozen: its frames come at the taker's size (a phone's), and drawn
+                    // here they shrank the screen's pane. Its last frame stays, as the desktop's.
+                    pane.frozen = true;
                     let id = pane.id;
                     self.open_stream(id, false);
                 } else {
+                    pane.frozen = false;
                     let id = pane.id;
                     let reason = payload.get("reason").and_then(Value::as_str).unwrap_or("the terminal closed");
                     if matches!(reason, "heartbeat timeout" | "backend disconnected") {
@@ -1635,6 +1985,14 @@ impl App {
                     }
                 }
             }
+            // The view that had the keyboard of a pane watched here left (a phone closed it): one on
+            // screen takes it back, at this window's size. Otherwise the agent kept the size of the
+            // one that left — a phone's, in a corner of a full screen — until someone typed here.
+            "terminal_free" => {
+                let stream = payload.get("streamId").and_then(Value::as_str).and_then(|s| Uuid::parse_str(s).ok());
+                let Some(id) = self.panes.values().find(|p| p.stream.is_some() && p.stream == stream).map(|p| p.id) else { return };
+                if self.rects.iter().any(|(pane, _)| *pane == id) { self.take_if_watching(id) }
+            }
             // ── models: the daemon's picture of the grids changed — the whole list, pushed ──
             "grid_models_changed" => crate::models::on_push(self, machine_id, &payload),
             _ => {}
@@ -1653,6 +2011,8 @@ impl App {
         pane.last_seq = Some(pane.last_seq.map(|s| s.max(frame.seq)).unwrap_or(frame.seq));
         pane.ack_due = true;
         if frame.kind == Kind::Sync { return }
+        // Taken by another client: acknowledged above, never drawn — see [Pane::frozen].
+        if pane.frozen { return }
         let bytes = if frame.compressed { match pane::inflate(&frame.bytes) { Some(b) => b, None => return } } else { frame.bytes };
         if let Ok(path) = std::env::var("HARNESS_TUI_TRACE") {
             use std::io::Write;
@@ -1701,6 +2061,7 @@ impl App {
                     if belled && self.options.get("monitor-bell", &tab.id, None).as_deref() == Some("on") { tab.alerts |= BELL }
                 }
             }
+            crate::shell_context::output(self, id, &bytes);
         }
     }
 
@@ -1736,7 +2097,8 @@ impl App {
     /// A user asks for control of this TUI: reclaim every available pane across its tabs and
     /// sessions without moving focus. Reconnects and ownership notifications never call this.
     pub fn take_control(&mut self) {
-        if self.read_only() { return }
+        // (hn with no terminal has no user to ask for it: it takes only a pane it types into.)
+        if self.read_only() || self.headless { return }
         let mut ids: Vec<u64> = self.tabs.iter().chain(self.sessions.iter()
             .filter(|s| !s.mirror.as_ref().is_some_and(|m| m.readonly))
             .flat_map(|s| s.tabs.iter())).flat_map(Tab::panes).collect();
@@ -1770,6 +2132,11 @@ impl App {
         }
         let Some(pane) = self.panes.get_mut(&pane_id) else { return };
         if pane.opening { return }
+        // hn with no terminal takes a terminal exactly when it has something to type into it (a
+        // command's send-keys, the first line of a shell it made). Whatever else asks — a retry
+        // while a harness starts, a view another window replaced, a pane a command brought forward —
+        // it watches: no one is there to give the keyboard to, and every window with a person keeps it.
+        let takeover = if self.headless { !pane.queued.is_empty() } else { takeover };
         // Do not send an open before machine_select has succeeded: its reply could otherwise
         // be discarded by the selecting link, leaving this pane waiting for 45 seconds.
         let Some(link) = self.links.get(&pane.machine_id).and_then(|s| s.link.clone())
@@ -1779,7 +2146,9 @@ impl App {
         };
         let (cols, rows) = content.unwrap_or((pane.cols, pane.rows));
         // The remote terminal follows the actual tile, including narrow or short split panes.
-        let (cols, rows) = pane::stream_size(cols, rows);
+        // hn with no terminal has no tile anyone sees: what it takes (a command typing into a pane,
+        // a shell it made) keeps the size the far pane already has, once a keyframe said it.
+        let (cols, rows) = if self.headless && pane.far_sized { (pane.cols, pane.rows) } else { pane::stream_size(cols, rows) };
         pane.opening = true;
         pane.want = (cols, rows);
         if !matches!(pane.phase, Phase::Watching(_)) || takeover { pane.phase = Phase::Connecting(if takeover { "Taking over…".into() } else { "Opening…".into() }) }
@@ -1791,17 +2160,9 @@ impl App {
         // recognised by this token and not allowed to overwrite the current state.
         pane.open_token += 1;
         let token = pane.open_token;
-        let host = self.fleet.local_machine_name();
+        let request = open_request(&agent_id, (cols, rows), &self.fleet.local_machine_name(), takeover, self.headless);
         self.spawn(async move {
-            link.request("terminal_open", json!({
-                "protocolVersion": 3,
-                "agentId": agent_id,
-                "cols": cols,
-                "rows": rows,
-                "compression": ["zlib", "none"],
-                "client": { "kind": "tui", "name": format!("{host} terminal") },
-                "takeover": takeover,
-            }), Duration::from_secs(45)).await
+            link.request("terminal_open", request, Duration::from_secs(45)).await
         }, move |app, reply| app.opened(pane_id, &machine_id, token, (cols, rows), reply));
     }
 
@@ -1817,6 +2178,7 @@ impl App {
             }
             return;
         }
+        let headless = self.headless;
         let Some(pane) = self.panes.get_mut(&pane_id) else { return };
         pane.opening = false;
         let takeover_requested = std::mem::take(&mut pane.takeover_pending);
@@ -1831,11 +2193,17 @@ impl App {
                 pane.phase = if pane.read_only {
                     Phase::Watching(payload.get("heldBy").and_then(|h| h.get("name")).and_then(Value::as_str).unwrap_or("another window").to_string())
                 } else { Phase::Live };
+                // Held here: its frames come at this side's size, so they are drawn. Held by another
+                // client (a phone that opened it first, its Start): its frames come at that one's
+                // size and are not drawn here — the screen's pane says who has it, at its own size,
+                // until a key takes it. hn with no terminal reads them all the same: it has no size.
+                pane.frozen = pane.read_only && !headless;
                 let retake = takeover_requested && pane.read_only;
                 let queued = if retake { Vec::new() } else { std::mem::take(&mut pane.queued) };
                 let read_only = pane.read_only;
-                // The tile changed size while this was opening: tell the far pane now.
-                if !read_only && pane.want != asked {
+                // The tile changed size while this was opening: tell the far pane now. (hn with no
+                // terminal has no tile: it keeps the size it asked for, the far pane's own.)
+                if !read_only && !self.headless && pane.want != asked {
                     pane.resize_seq += 1;
                     let (seq, want) = (pane.resize_seq, pane.want);
                     if let (Some(stream), Some(link)) = (stream, self.links.get(machine_id).and_then(|s| s.link.clone())) {
@@ -1939,16 +2307,44 @@ impl App {
     pub fn resume(&mut self, pane_id: u64) {
         let Some(pane) = self.panes.get_mut(&pane_id) else { return };
         let Some(link) = self.links.get(&pane.machine_id).and_then(|s| s.link.clone()) else { return };
+        // Selecting a saved conversation may have opened its old terminal already.
+        // Hold the input until resume finishes; a late open must not send the first
+        // keystrokes to the shell in which the previous agent exited.
+        pane.open_token += 1;
+        let token = pane.open_token;
+        pane.opening = true;
+        if let Some(stream) = pane.stream.take() {
+            link.send("terminal_close", json!({ "streamId": stream.to_string() }));
+        }
         pane.phase = Phase::Connecting("Resuming the conversation…".into());
         let agent_id = pane.agent_id.clone();
         let machine_id = pane.machine_id.clone();
         let close_key = self.keymap.hint("confirm-before -p \"kill-pane #P? (y/n)\" kill-pane").unwrap_or_else(|| "C-b x".into());
-        self.spawn(async move { link.rpc("agent_resume", json!({ "agentId": agent_id }), Duration::from_secs(120)).await }, move |app, reply| match reply {
+        let visit = crate::shell_context::resuming(self, pane_id);
+        let epoch = self.account_epoch;
+        let generation = link.generation;
+        let expected_agent = agent_id.clone();
+        // resume_recovery is ok at the harness's next live turn (measure.rs), as the desktop app counts it.
+        crate::measure::resuming(self, &machine_id, &agent_id);
+        self.spawn(async move { link.rpc("agent_resume", json!({ "agentId": agent_id }), Duration::from_secs(120)).await }, move |app, reply| {
+            if let Some(visit) = visit { crate::shell_context::resumed(app, &visit); }
+            if app.account_epoch != epoch || app.connection_generation(&machine_id) != Some(generation)
+                || app.panes.get(&pane_id).is_none_or(|p| p.agent_id != expected_agent || p.machine_id != machine_id || p.open_token != token) { return }
+            // Failed only when the daemon refused it, as the desktop app reads a refusal. Its internal
+            // errors, no answer in time and a lost connection leave the outcome to the next turn.
+            let refused = match &reply {
+                Err(e) => !matches!(e.code.as_str(), "INTERNAL" | "CREATION_STORAGE_FAILED" | "RESTART_FAILED" | "TIMEOUT" | "DISCONNECTED"),
+                Ok(r) => r["state"] == "failed" && r.pointer("/failure/code").is_some_and(Value::is_string),
+            };
+            if refused { crate::measure::resume_failed(app, &machine_id, &expected_agent) }
+            if let Some(pane) = app.panes.get_mut(&pane_id) { pane.opening = false; }
+            match reply {
             Ok(_) => { app.relist(&machine_id); app.open_stream(pane_id, true) }
             Err(error) => {
                 if let Some(pane) = app.panes.get_mut(&pane_id) {
                     pane.phase = Phase::Card { title: "Could not resume".into(), detail: error.to_string(), keys: vec![("enter".into(), "try again".into()), (close_key, "close pane".into())] };
                 }
+            }
             }
         });
     }
@@ -2035,7 +2431,8 @@ impl App {
             if pane.want == want { continue }
             pane.want = want;
             let Some(stream) = pane.stream else { continue };
-            if pane.read_only { continue }
+            // hn with no terminal sizes no agent: its 80x24 layout is nobody's screen.
+            if pane.read_only || headless { continue }
             pane.resize_seq += 1;
             let seq = pane.resize_seq;
             if let Some(link) = self.links.get(&pane.machine_id).and_then(|s| s.link.clone()) {
@@ -2431,6 +2828,7 @@ impl App {
             let doc = read_sessions(&path);
             let mut rows = Vec::new();
             for row in doc["sessions"].as_array().cloned().unwrap_or_default() {
+                let Some(row) = self.scoped_session(&row) else { continue };
                 if row.get("desk").and_then(Value::as_bool).unwrap_or(false) { continue }
                 let Some(name) = row.get("name").and_then(Value::as_str).map(str::to_string) else { continue };
                 if me.is_some() && row.get("owner").and_then(Value::as_str) == me.as_deref() { continue }
@@ -2953,7 +3351,7 @@ impl App {
         };
         // Named as tmux names a new window, for what it runs (the shell), until automatic-rename.
         let shell = self.options.get("default-shell", "", None).filter(|s| !s.is_empty()).or_else(|| std::env::var("SHELL").ok()).unwrap_or_else(|| "sh".into());
-        let program = command.as_deref().and_then(|c| c.split_whitespace().next()).unwrap_or(&shell).rsplit('/').next().unwrap_or("sh").to_string();
+        let program = crate::sys::shell_label(command.as_deref().and_then(|c| c.split_whitespace().next()).unwrap_or(&shell)).to_string();
         let mut tab = Tab::new(window.unwrap_or(&program));
         tab.first_named = true;
         if window.is_some() {
@@ -3064,6 +3462,7 @@ impl App {
         // …and each session's options and environment (set-environment from the other client).
         sig.push_str(&format!("{:?}{:?}{:?}{:?}{}", self.options.session, self.session_env, self.session_group, self.lastw, self.session_alerts(self.session_id)));
         for s in self.sessions.iter().filter(|s| !s.desk && s.mirror.is_none()) { sig.push_str(&format!("{:?}{:?}{:?}{:?}{}", s.options, s.env, s.group, s.lastw, self.session_alerts(s.id))) }
+        sig.push_str(&json!(crate::agent_switch::saved_placements(self)).to_string());
         if sig != self.sessions_sig { self.sessions_sig = sig; self.save_sessions() }
     }
 
@@ -3098,7 +3497,7 @@ impl App {
                 // tabs arrive, including when a detached server starts before the next client.
                 for (id, kept) in &self.desk_windows_saved { if !state.iter().any(|w| w["id"].as_str() == Some(id)) { state.push(kept.clone()) } }
                 let active = self.desk_active_saved.unwrap_or(s.active);
-                desk = Some(json!({ "name": s.alias, "desk": true, "created": s.created, "active": active, "windows": [], "options": s.options, "env": env_json(&s.env), "group": s.group, "path": s.path, "window_state": state }));
+                desk = Some(json!({ "name": s.alias, "desk": true, "harnessIdentity": self.saved_identity(), "created": s.created, "active": active, "windows": [], "options": s.options, "env": env_json(&s.env), "group": s.group, "path": s.path, "window_state": state }));
                 continue
             }
             // Another client's, shown here: that client writes it.
@@ -3113,7 +3512,7 @@ impl App {
             let at = |id: &String| kept.iter().position(|t| t.id == *id);
             let active = tabs.get(s.active).and_then(|t| at(&t.id)).unwrap_or(0);
             let last: Vec<usize> = lastw.iter().filter_map(at).collect();
-            ours.push(json!({ "name": name, "id": (s.id != UNNUMBERED).then_some(s.id), "desk": false, "created": s.created, "activity": s.activity, "last_attached": s.last_attached, "active": active, "last": last, "windows": windows,
+            ours.push(json!({ "name": name, "id": (s.id != UNNUMBERED).then_some(s.id), "desk": false, "harnessIdentity": self.saved_identity(), "created": s.created, "activity": s.activity, "last_attached": s.last_attached, "active": active, "last": last, "windows": windows,
                 "owner": if left { Value::Null } else { json!(me) }, "front": front && !left && !self.headless, "headless": self.headless && !left,
                 "mirrors": if left { 0 } else { self.mirrors.values().filter(|m| **m == s.id).count() },
                 "attached_clients": if left { Vec::<(u64, String)>::new() } else { self.session_clients(s.id) }, "alerts": self.session_alerts(s.id),
@@ -3124,7 +3523,10 @@ impl App {
         let mut rows = Vec::new();
         if !self.forget_sessions {
             // The others: every session as its client wrote it, but for one this client has now.
-            for row in doc["sessions"].as_array().cloned().unwrap_or_default() {
+            for mut row in doc["sessions"].as_array().cloned().unwrap_or_default() {
+                if row["harnessIdentity"].is_null() {
+                    row["harnessIdentity"] = if doc["harnessIdentity"].is_null() { self.saved_identity() } else { doc["harnessIdentity"].clone() };
+                }
                 if row.get("desk").and_then(Value::as_bool).unwrap_or(false) { if desk.is_none() { rows.push(row) } continue }
                 if me.is_some() && row.get("owner").and_then(Value::as_str) == me.as_deref() { continue }
                 if row.get("name").and_then(Value::as_str).map(|n| names.contains(n)).unwrap_or(true) { continue }
@@ -3136,7 +3538,12 @@ impl App {
         let current = if self.forget_sessions { Value::Null }
             else if how == Save::Stay || how == Save::Leave { if self.session_desk { Value::Null } else { json!(self.session_name()) } }
             else { doc.get("current").cloned().unwrap_or(Value::Null) };
-        let doc = json!({ "current": current, "sessions": rows });
+        // Which machine id the windows' panes name as this computer's. Not while the daemon is
+        // down (the local-shells stand-in): the file keeps the id it had.
+        let local = if self.fleet.local_id.is_empty() || crate::local::is_local(&self.fleet.local_id) { doc.get("local").cloned().unwrap_or(Value::Null) }
+            else { json!(self.fleet.local_id) };
+        let pending = crate::agent_switch::merge_saved_placements(self, &doc, how == Save::Leave);
+        let doc = json!({ "current": current, "local": local, "harnessIdentity": self.saved_identity(), "sessions": rows, "pending_workspace": pending });
         if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
         let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
         if std::fs::write(&temp, doc.to_string()).is_ok() { let _ = std::fs::rename(temp, &path); }
@@ -3157,7 +3564,7 @@ impl App {
         let options = self.options.windows.get(&t.id).cloned().unwrap_or_default();
         let pane_options: serde_json::Map<String, Value> = t.panes().iter().filter_map(|p| self.options.panes.get(p).map(|m| (p.to_string(), json!(m)))).collect();
         let titles: serde_json::Map<String, Value> = t.panes().iter().filter_map(|p| self.panes.get(p).filter(|x| !x.title.is_empty()).map(|x| (p.to_string(), json!(x.title)))).collect();
-        json!({ "id": t.id, "home": t.home, "titles": titles, "name": t.name, "named": t.named, "first_named": t.first_named, "num": num, "wid": t.wid(), "layout": t.root.as_ref().map(|r| r.to_tmux()).unwrap_or_default(), "panes": panes, "focus": focus, "alerts": t.alerts, "zoomed": t.zoomed && panes.len() > 1, "options": options, "pane_options": pane_options })
+        json!({ "id": t.id, "harnessIdentity": self.saved_identity(), "home": t.home, "titles": titles, "name": t.name, "named": t.named, "first_named": t.first_named, "num": num, "wid": t.wid(), "layout": t.root.as_ref().map(|r| r.to_tmux()).unwrap_or_default(), "panes": panes, "focus": focus, "alerts": t.alerts, "zoomed": t.zoomed && panes.len() > 1, "options": options, "pane_options": pane_options })
     }
 
     /// A window's own state that a client leaving keeps for the next (the desk's windows, whose
@@ -3173,6 +3580,8 @@ impl App {
     /// The desk session's own state from the file: on the desk session (in front or kept), its
     /// windows' as their tabs come (apply_desk).
     fn take_desk_row(&mut self, row: &Value) {
+        let Some(row) = self.scoped_session(row) else { return };
+        let row = &row;
         let (options, env) = (options_from(row), env_from(row));
         let group = row.get("group").and_then(Value::as_str).map(str::to_string);
         let path = row.get("path").and_then(Value::as_str).map(str::to_string);
@@ -3228,6 +3637,8 @@ impl App {
     /// A window made again from window_json (its panes' harnesses, ids and shells taken on here),
     /// with its number if it had one. None when it has no pane.
     pub fn tab_from_json(&mut self, win: &Value) -> Option<(Tab, Option<usize>)> {
+        let win = self.scoped_window(win)?;
+        let win = &win;
         let (w, h) = (self.body().width, self.body().height);
         let panes: Vec<(String, String)> = win.get("panes").and_then(Value::as_array).map(|a| a.iter().filter_map(|p| Some((p.get(0)?.as_str()?.to_string(), p.get(1)?.as_str()?.to_string()))).collect()).unwrap_or_default();
         if panes.is_empty() { return None }
@@ -3290,6 +3701,8 @@ impl App {
     }
 
     fn stash_from_row(&mut self, row: &Value, id: u32) -> Option<Stash> {
+        let row = self.scoped_session(row)?;
+        let row = &row;
         let name = row.get("name").and_then(Value::as_str)?.to_string();
         // Its own id ($N), kept wherever it goes — unless this client has a session by that id.
         let id = row.get("id").and_then(Value::as_u64).map(|i| i as u32).filter(|i| *i != self.session_id && !self.sessions.iter().any(|s| s.id == *i)).unwrap_or(id);
@@ -3314,11 +3727,13 @@ impl App {
     /// one in front when the last client left — unless another client has it.
     pub fn load_sessions(&mut self) {
         let mut doc = read_sessions(&Self::sessions_path());
+        self.saved_local = doc.get("local").and_then(Value::as_str).map(str::to_string);
+        self.restore_saved_identity(&doc);
         let me = crate::ipc::here().map(|p| p.display().to_string());
         // A headless hn (tmux's server with no client) hands everything to the first client that
         // attaches: one holder of the sessions again, as tmux has one server.
         if !self.headless {
-            let held: HashSet<String> = doc["sessions"].as_array().map(|rows| rows.iter().filter(|r| r.get("headless").and_then(Value::as_bool).unwrap_or(false)).filter_map(live_owner).filter(|owner| Some(owner) != me.as_ref()).collect()).unwrap_or_default();
+            let held: HashSet<String> = doc["sessions"].as_array().map(|rows| rows.iter().filter(|r| self.scoped_session(r).is_some()).filter(|r| r.get("headless").and_then(Value::as_bool).unwrap_or(false)).filter_map(live_owner).filter(|owner| Some(owner) != me.as_ref()).collect()).unwrap_or_default();
             for owner in &held { let _ = crate::ipc::ask(std::path::Path::new(owner), &["hn-hand-over".into()]); }
         }
         // The rows no client has are read and made this client's while the file is held: two
@@ -3343,6 +3758,7 @@ impl App {
             let id = row.get("id").and_then(Value::as_u64).map(|i| i as u32).filter(|i| *i != self.session_id && !self.sessions.iter().any(|s| s.id == *i)).unwrap_or_else(|| self.remote_id(&name));
             if let Some(stash) = self.stash_from_row(&row, id) { self.sessions.push(stash) }
         }
+        crate::agent_switch::restore_placements(self, &doc);
         self.write_sessions_held(Save::Stay);
         drop(lock);
         self.remote.borrow_mut().stamp = None;
@@ -3753,8 +4169,9 @@ impl App {
         // swaps the theme's own colours — its background the terminal's foreground, its text the
         // terminal's background — so the bar is the theme's text colour with the theme's
         // background as its lettering (an ivory bar with dark text on a dark terminal), not a
-        // transparent one, and not tmux's stock green.
-        if !own && !self.options.pane_look() && !self.options.tmux_look() {
+        // transparent one, and not tmux's stock green. (Whichever focus style: blurred panes keep
+        // the same bar as border ones.)
+        if !own && !self.options.tmux_look() {
             let (bg, fg, _) = crate::theme::palette();
             s = s.bg(fg).fg(bg);
         }
@@ -3870,8 +4287,12 @@ impl App {
     /// A pane you come to (a click, a key, the bar) that another window has the keyboard of is
     /// yours at once — as typing in it would make it — not "Take control" first.
     pub fn take_if_watching(&mut self, pane: u64) {
+        // hn with no terminal: no one came to it (a script's select-window), and a takeover would
+        // size the agent to its 80x24 layout under the window someone is using.
+        if self.headless { return }
         let Some(p) = self.panes.get(&pane) else { return };
-        if matches!(p.phase, Phase::Watching(_)) && !p.read_only && !p.opening { self.open_stream(pane, true) }
+        // A watcher is read-only (the daemon's `readOnly`): that is what there is to take.
+        if matches!(p.phase, Phase::Watching(_)) && !p.opening { self.open_stream(pane, true) }
     }
 
     /// A machine's first roster since hn started, read against when you last looked at each of
@@ -4009,6 +4430,112 @@ impl App {
     }
 
     pub fn new_pane(&mut self, machine_id: &str, agent_id: &str) -> u64 { self.new_pane_as(machine_id, agent_id, None) }
+
+    /// Change an agent reference without rebuilding its layout or moving focus. Old terminal
+    /// callbacks are invalidated before a replacement opens, including views in another session.
+    pub fn replace_harness_views(&mut self, machine: &str, previous: &str, next: &str) -> usize {
+        let ids: HashSet<u64> = self.panes.iter().filter(|(_, p)| p.machine_id == machine && p.agent_id == previous).map(|(id, _)| *id).collect();
+        self.replace_harness_view_ids(machine, previous, next, ids, true)
+    }
+
+    pub fn owned_harness_views(&self, machine: &str, agent: &str) -> Vec<(u32, u64)> {
+        std::iter::once((self.session_id, self.session_desk, self.mirror.is_some(), &self.tabs))
+            .chain(self.sessions.iter().map(|s| (s.id, s.desk, s.mirror.is_some(), &s.tabs)))
+            .filter(|(_, _, mirror, _)| !mirror)
+            .flat_map(|(sid, _, _, tabs)| tabs.iter().flat_map(move |t| t.panes().into_iter().map(move |pane| (sid, pane))))
+            .filter(|(_, id)| self.panes.get(id).is_some_and(|p| p.machine_id == machine && p.agent_id == agent)).collect()
+    }
+
+    pub fn owned_ordinary_views(&self, machine: &str, agent: &str) -> Vec<(u32, u64)> {
+        self.owned_harness_views(machine, agent).into_iter().filter(|(sid, _)| {
+            if *sid == self.session_id { !self.session_desk } else { self.sessions.iter().any(|s| s.id == *sid && !s.desk) }
+        }).collect()
+    }
+
+    pub fn replace_ordinary_harness_views(&mut self, machine: &str, previous: &str, next: &str) -> usize {
+        let ids = self.owned_ordinary_views(machine, previous).into_iter().map(|(_, id)| id).collect();
+        self.replace_harness_view_ids(machine, previous, next, ids, false)
+    }
+
+    fn replace_harness_view_ids(&mut self, machine: &str, previous: &str, next: &str, ids: HashSet<u64>, share: bool) -> usize {
+        if ids.is_empty() { return 0 }
+        let back = self.session_id;
+        if share && !self.session_desk { if let Some(id) = self.sessions.iter().find(|s| s.desk).map(|s| s.id) { self.swap_session(id); } }
+        for id in &ids {
+            let old = self.panes.remove(id).unwrap();
+            if let (Some(stream), Some(link)) = (old.stream, self.link(machine)) { link.send("terminal_close", json!({"streamId":stream.to_string()})); }
+            if let Some(stream) = old.stream { self.orphans.remove(&stream); self.orphan_exits.remove(&stream); }
+            let mut pane = Pane::new(*id, machine, next, old.cols, old.rows);
+            pane.open_token = old.open_token.wrapping_add(1);
+            pane.title = old.title;
+            pane.input_off = old.input_off;
+            self.panes.insert(*id, pane);
+        }
+        let mut renamed = HashMap::new();
+        let mut ops = Vec::new();
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            let panes = tab.panes();
+            if !panes.iter().any(|id| ids.contains(id)) { continue }
+            if share && self.session_desk && tab.on_desk {
+                let old_id = tab.id.clone();
+                // A queued peer close for the old single-harness tab must not close its
+                // replacement. Keep its local window identity, number, focus and geometry.
+                let fresh = panes.iter().all(|id| ids.contains(id));
+                if fresh {
+                    tab.id = Uuid::new_v4().simple().to_string();
+                    renamed.insert(old_id.clone(), tab.id.clone());
+                    crate::ids::desk_set(crate::ids::Kind::Window, &tab.id, tab.wid());
+                    ops.push(json!({"op":"tab.create", "id":tab.id, "name":tab.name, "nameIsCustom":tab.named, "index":index}));
+                }
+                let at = panes.iter().position(|id| ids.contains(id)).unwrap();
+                ops.push(json!({"op":"pane.add", "tabId":tab.id, "machineId":machine, "agentId":next, "index":at}));
+                if fresh { ops.push(json!({"op":"tab.close", "id":old_id})); }
+                else { ops.push(json!({"op":"pane.remove", "tabId":tab.id, "machineId":machine, "agentId":previous})); }
+                if let Some(root) = &tab.root {
+                    if !tab.layout.is_object() { tab.layout = json!({}); }
+                    tab.layout["tmux"] = json!(root.to_tmux());
+                    let geometry = tab.shared_geometry.get_or_insert_with(|| crate::desk_layout::Geometry::capture(root));
+                    geometry.write(&mut tab.layout);
+                    ops.push(json!({"op":"tab.layout", "id":tab.id, "layout":tab.layout}));
+                }
+            }
+            for (_, agent) in tab.desk_panes.iter_mut().filter(|(m, a)| m == machine && a == previous) { *agent = next.into(); }
+        }
+        if let Some(id) = self.tabs.iter().filter(|t| self.session_desk && t.on_desk).flat_map(|t| t.panes()).filter(|id| ids.contains(id)).min() {
+            crate::ids::desk_set(crate::ids::Kind::Pane, &format!("{machine}:{next}"), id);
+        }
+        for (old, new) in &renamed {
+            if let Some(options) = self.options.windows.remove(old) { self.options.windows.insert(new.clone(), options); }
+            if self.desk_layouts.remove(old) { self.desk_layouts.insert(new.clone()); }
+            if let Some(mut state) = self.desk_windows_saved.remove(old) { state["id"] = json!(new); self.desk_windows_saved.insert(new.clone(), state); }
+            self.desk_acked_layouts.remove(old);
+            crate::new_harness::remap_welcome(self, old, new);
+        }
+        let remap = |nums: &mut HashMap<String, usize>, last: &mut Vec<String>| {
+            for (old, new) in &renamed {
+                if let Some(n) = nums.remove(old) { nums.insert(new.clone(), n); }
+                for id in last.iter_mut().filter(|id| *id == old) { *id = new.clone(); }
+            }
+        };
+        remap(&mut self.nums, &mut self.lastw);
+        for stash in &mut self.sessions {
+            for tab in &mut stash.tabs {
+                if let Some(id) = renamed.get(&tab.id) { tab.id = id.clone(); }
+                for (_, agent) in tab.desk_panes.iter_mut().filter(|(m, a)| m == machine && a == previous) { *agent = next.into(); }
+            }
+            remap(&mut stash.nums, &mut stash.lastw);
+        }
+        crate::agent_switch::retain_placement(self, machine, next, &ops);
+        self.desk_ops(ops);
+        if back != self.session_id { self.swap_session(back); }
+        self.sync_titles(); self.fit_panes(); self.server_dirty = true;
+        // The pane ID and title can stay identical while its agent reference changes.
+        // Force persistence so another attached client cannot restore that old reference.
+        self.sessions_sig.clear();
+        let focused = self.focused();
+        for id in &ids { self.open_stream(*id, focused == Some(*id)); }
+        ids.len()
+    }
 
     /// A pane for a harness, with the id it had ([id]: a session moved from another client, a
     /// desk's pane), else a new one (tmux's %N, unique among the clients of this server name).
@@ -4183,7 +4710,7 @@ impl App {
         let tab_id = tab.id.clone();
         if let Some(p) = self.panes.get(&id) { let op = json!({ "op": "pane.remove", "tabId": tab_id, "machineId": p.machine_id, "agentId": p.agent_id }); self.desk_op(op) }
         if self.tabs[index].root.is_none() && self.tabs.len() > 1 { self.close_tab(index) }
-        else if self.tabs[index].root.is_none() && !self.tabs[index].named { self.tabs[index].name = "home".into() }
+        else if self.tabs[index].root.is_none() && !self.tabs[index].named { self.tabs[index].name = "New Tab".into() }
     }
 
     /// tmux's join-pane / move-pane: `src` splits `at.pane` where `at` says, keeping its id; in
@@ -4384,8 +4911,21 @@ impl App {
     }
 
     pub fn sync_titles(&mut self) {
+        // Harness OS signed in: a desk tab is called what the desktop app calls it.
+        let desk_names = if self.desk_mode == DeskMode::Account && self.session_desk { self.desk_tab_names() } else { HashMap::new() };
+        let auto_rename = self.options.auto_rename();
         for index in 0..self.tabs.len() {
             if self.tabs[index].named || self.tabs[index].home { continue }
+            // Auto rename: a window with a repo, for the repo and its work (autoname.rs); until its
+            // name comes, and without a repo, as before.
+            if auto_rename { if let Some(name) = self.auto_name(index) { self.tabs[index].name = name; continue } }
+            // Auto rename off, a window still called what it named it: named again as before — also
+            // where automatic-rename is off, which would otherwise keep the name it found.
+            else if crate::autoname::given(self, index).is_some_and(|name| name == self.tabs[index].name) {
+                self.tabs[index].first_named = false;
+                self.name_tab_after_first_at(index);
+            }
+            if let Some(name) = desk_names.get(&self.tabs[index].id) { self.tabs[index].name = name.clone(); continue }
             // tmux's automatic-rename (unless it is off): an unnamed window is called after its
             // active pane — a shell by what runs in it (automatic-rename-format: `zsh`, `vim`,
             // `[tmux]` in copy mode), a harness by its name.
@@ -4703,7 +5243,7 @@ impl App {
     pub fn open_pipe(&mut self, pane: u64, command: &str, input: bool, output: bool) {
         use std::process::Stdio;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let mut c = tokio::process::Command::new("/bin/sh");
+        let mut c = tokio::process::Command::new(crate::sys::sh());
         crate::ipc::set_job_env(&mut c, &crate::ipc::job_environ(&self.global_env, &self.session_env));
         c.arg("-c").arg(command)
             .stdin(if output { Stdio::piped() } else { Stdio::null() })
@@ -4875,8 +5415,19 @@ impl App {
 
     pub fn rename_tab(&mut self, name: &str) { let i = self.active; self.rename_tab_at(i, name) }
 
-    /// rename-window -t: that window.
+    /// rename-window -t: that window. An empty name gives the window back to automatic naming:
+    /// it is called what it would be had nobody named it.
     pub fn rename_tab_at(&mut self, index: usize, name: &str) {
+        if name.trim().is_empty() {
+            let Some(tab) = self.tabs.get_mut(index) else { return };
+            tab.named = false;
+            tab.first_named = false;
+            let (id, on_desk) = (tab.id.clone(), tab.on_desk);
+            if let Some(options) = self.options.windows.get_mut(&id) { options.remove("automatic-rename"); }
+            self.sync_titles();
+            if on_desk { let name = self.tabs[index].name.clone(); self.desk_op(json!({ "op": "tab.rename", "id": id, "name": name, "nameIsCustom": false })) }
+            return;
+        }
         let Some(tab) = self.tabs.get_mut(index) else { return };
         tab.name = name.to_string();
         tab.named = true;
@@ -5224,16 +5775,60 @@ impl App {
             }
             "border_style" => ("@hn-border", format!("border style: {value}")),
             "dim" => ("@hn-dim", format!("dim other panes: {value}")),
+            "auto_rename" => ("@hn-auto-rename", format!("auto rename: {value}")),
+            // ── status bar tabs ──
+            // The two tab options decide the window-status-* format and current-tab style; set the
+            // remembered choice now, then reconcile those derived options the way `[look]` would
+            // at boot, so a live change and a restart agree.
+            "window_active" | "window_name" => {
+                let opt = if knob == "window_active" { "@hn-window-active" } else { "@hn-window-name" };
+                let _ = self.options.set(opt, Some(value), &global, "", 0);
+                self.sync_window_status();
+                (opt, if knob == "window_active" { format!("current tab: {value}") } else { format!("tab name: {value}") })
+            }
             _ => return format!("unknown: {value}"),
         };
         let _ = self.options.set(name, Some(value), &global, "", 0);
         self.sync_accent();
         // (The bar and the frames change the panes' room: every program is told its size.)
-        if matches!(knob, "status_bar" | "border_style") { self.redraw_all = true; self.fit_panes() }
+        if matches!(knob, "status_bar" | "border_style" | "window_active" | "window_name") { self.redraw_all = true }
+        if matches!(knob, "status_bar" | "border_style") { self.fit_panes() }
+        if knob == "auto_rename" { self.sync_titles(); self.redraw_all = true }
         let i = self.active;
         self.view_layout_changed(i);
         self.persist_look();
         message
+    }
+
+    /// Recompute the status bar's `window-status-*` overrides from `@hn-window-name` and
+    /// `@hn-window-active` (which together decide them), the same pair `[look]` emits at boot.
+    pub(crate) fn sync_window_status(&mut self) {
+        let name = self.options.get("@hn-window-name", "", None).unwrap_or_else(|| crate::options::DEFAULT_TAB_NAME.into());
+        let active = self.options.get("@hn-window-active", "", None).unwrap_or_else(|| "star".into());
+        let overrides = crate::options::window_status_overrides(&name, &active);
+        let global = crate::options::SetFlags { global: true, ..Default::default() };
+        let unset = crate::options::SetFlags { global: true, unset: true, ..Default::default() };
+        let mut present = std::collections::HashSet::new();
+        for (opt, val) in overrides {
+            let _ = self.options.set(&opt, Some(&val), &global, "", 0);
+            present.insert(opt);
+        }
+        for opt in ["window-status-format", "window-status-current-format", "window-status-current-style"] {
+            if !present.contains(opt) {
+                let _ = self.options.set(opt, None, &unset, "", 0);
+            }
+        }
+    }
+
+    /// The status bar's `window-status-*` formats derived again by this build, when they are hn's own
+    /// (`status_window_format`'s, whatever build derived them) and not as this build derives them —
+    /// never a format somebody wrote. Whether they changed.
+    pub fn rederive_window_status(&mut self) -> bool {
+        let names = ["window-status-format", "window-status-current-format"];
+        let now: Vec<Option<String>> = names.iter().map(|n| self.options.get(n, "", None)).collect();
+        if !now.iter().flatten().all(|v| crate::options::derived_window_status(v)) { return false }
+        self.sync_window_status();
+        names.iter().map(|n| self.options.get(n, "", None)).collect::<Vec<_>>() != now
     }
 
     /// Write the current look (as the options hold it) to tui.toml's `[look]`, best-effort.
@@ -5252,6 +5847,9 @@ impl App {
         look.border_style = self.options.get("@hn-border", "", None);
         look.status_bar_width = self.options.get("@hn-status-bar-width", "", None);
         look.dim = self.options.get("@hn-dim", "", None);
+        look.window_active = self.options.get("@hn-window-active", "", None);
+        look.window_name = self.options.get("@hn-window-name", "", None);
+        look.auto_rename = self.options.get("@hn-auto-rename", "", None);
         if let Err(e) = crate::config::write_look(&look) { self.say(format!("could not write tui.toml: {e}"), crate::theme::DANGER) }
     }
 
@@ -5259,8 +5857,102 @@ impl App {
 
     fn load_desk(&mut self) {
         self.desk_loaded = true;
-        if self.desk_mode == DeskMode::Off { self.desk_answered = true; self.maybe_start_shell(); return }
+        if !self.desk_on() { self.desk_answered = true; self.maybe_start_shell(); return }
         self.fetch_desk();
+    }
+
+    /// The desk is read: always but with desk=off, and with Account only while signed in.
+    pub fn desk_on(&self) -> bool {
+        match self.desk_mode { DeskMode::Off => false, DeskMode::Account => self.signed_in, DeskMode::Read | DeskMode::Sync => true }
+    }
+
+    /// This client's changes to the desk's windows are written to it.
+    pub(crate) fn desk_syncs(&self) -> bool {
+        self.desk_mode == DeskMode::Sync || self.desk_mode == DeskMode::Account && self.signed_in
+    }
+
+    /// Account: the daemon on this computer signed in or out. Signed in, this computer's windows
+    /// join the account's shared tabs, as the desktop app's do at sign-in, and those tabs are in
+    /// front. Signed out, what runs on this computer stays, in its windows, and the account's
+    /// other harnesses go with the account.
+    pub(crate) fn follow_account(&mut self, signed_in: bool) {
+        let was = std::mem::replace(&mut self.signed_in, signed_in);
+        if was != signed_in { crate::measure::account_changed(self) }
+        if self.desk_mode != DeskMode::Account || (was == signed_in && self.session_desk == signed_in) { return }
+        if signed_in { self.enter_desk() } else { self.leave_desk() }
+    }
+
+    fn enter_desk(&mut self) {
+        if !self.session_desk {
+            // The session in front becomes the desk's, with every other one of this client's
+            // windows, so each of them is published to the account below.
+            for desk in self.sessions.iter().filter(|s| s.desk).flat_map(|s| s.tabs.iter().flat_map(|t| t.panes())).collect::<Vec<_>>() { self.drop_pane(desk) }
+            self.sessions.retain(|s| !s.desk);
+            let (others, kept): (Vec<Stash>, Vec<Stash>) = std::mem::take(&mut self.sessions).into_iter().partition(|s| s.mirror.is_none());
+            self.sessions = kept;
+            for stash in others {
+                for tab in stash.tabs.into_iter().filter(|t| t.root.is_some()) {
+                    let num = self.nums.values().max().map_or(self.base_index(), |n| n + 1);
+                    self.nums.insert(tab.id.clone(), num);
+                    self.tabs.push(tab);
+                }
+            }
+            self.tabs.retain(|t| t.root.is_some());
+            if self.tabs.is_empty() { self.tabs.push(Tab::home()) }
+            self.active = self.active.min(self.tabs.len() - 1);
+            self.session_desk = true;
+            self.session_id = crate::ids::desk(crate::ids::Kind::Session, "desk") as u32;
+            self.session_alias = None;
+            let windows: Vec<(String, Vec<(String, String)>)> = self.tabs.iter().filter(|t| t.root.is_some())
+                .map(|t| (t.id.clone(), t.panes().iter().filter_map(|p| self.panes.get(p)).map(|p| (p.machine_id.clone(), p.agent_id.clone())).collect())).collect();
+            for (tab, panes) in windows {
+                for (machine, agent) in panes { self.desk_pane_added(&tab, &machine, &agent) }
+            }
+        }
+        // Read afresh, after what was just published: the link's Connected loads it (or now).
+        self.desk_revision = 0;
+        self.desk_loaded = false;
+        if self.link(&self.fleet.local_id).is_some() { self.load_desk() }
+        self.save_sessions();
+    }
+
+    fn leave_desk(&mut self) {
+        if let Some(i) = self.sessions.iter().position(|s| s.desk) {
+            let desk = self.sessions.remove(i);
+            for pane in desk.tabs.iter().flat_map(|t| t.panes()) { self.drop_pane(pane) }
+        }
+        if self.session_desk {
+            // Only this computer's harnesses stay: another machine's need the account to reach.
+            let here = self.fleet.local_id.clone();
+            for i in 0..self.tabs.len() {
+                for pid in self.tabs[i].panes() {
+                    if self.panes.get(&pid).is_some_and(|p| p.machine_id == here || crate::local::is_local(&p.machine_id)) { continue }
+                    let tab = &mut self.tabs[i];
+                    tab.root = tab.root.take().and_then(|r| r.remove(pid));
+                    tab.order.retain(|p| *p != pid);
+                    self.drop_pane(pid);
+                }
+                let tab = &mut self.tabs[i];
+                let left = tab.panes();
+                if tab.focus.is_some_and(|f| !left.contains(&f)) { tab.focus = left.first().copied() }
+            }
+            let gone: Vec<String> = self.tabs.iter().filter(|t| t.root.is_none()).map(|t| t.id.clone()).collect();
+            self.tabs.retain(|t| t.root.is_some());
+            // Windows gone: renumber-windows closes the gap, so what stays starts at base-index.
+            for id in gone { if self.nums.remove(&id).is_some() { self.window_gone = true } }
+            if self.tabs.is_empty() { self.tabs.push(Tab::home()) }
+            self.renumber();
+            self.active = self.active.min(self.tabs.len() - 1);
+            self.keep_local_shell_session();
+            self.fit_panes();
+            self.redraw_all = true;
+        }
+        self.desk_revision = 0;
+        self.desk_windows_saved.clear();
+        self.desk_active_saved = None;
+        self.desk_layouts.clear();
+        self.desk_pending.clear();
+        self.save_sessions();
     }
 
     /// tmux starts in a shell: when hn opens with no window of its own to show (the desk had
@@ -5268,20 +5960,52 @@ impl App {
     /// started in — once, when the desk has answered and this computer's daemon is connected.
     /// Until then (or if it never connects: not signed in) the window shows what it can.
     pub fn maybe_start_shell(&mut self) {
+        if crate::account::entry_required(self) { return }
         if self.shell_asked || !self.desk_answered || self.capture.is_some() { return }
         // A headless client makes only the sessions it is asked for.
         if self.headless { self.shell_asked = true; return }
         // The OS opens on the agent launcher. An explicit `hn new ...` still gets
         // its requested shell; reconnecting to existing work is handled by the desk.
         if self.os_session && self.start_session.is_none() {
+            // Work of this computer's own on the desk: the "code" tab a phone's Start made. Tabs of
+            // other computers do not count — the account's desk can hold those of one since removed
+            // (this very computer before a reinstall), "Connecting…" for ever.
+            let local = self.fleet.local_id.clone();
+            let own_work = self.tabs.iter().flat_map(|t| t.panes())
+                .any(|id| self.panes.get(&id).is_some_and(|p| p.machine_id == local));
+            // The welcome waits for this computer's daemon to be up, not only linked: a sign-in
+            // restarts it, and a shell asked for meanwhile went to hn's own local shells
+            // (`shell_machine`) — OpenCode then ran where no phone or desktop could see it.
+            let daemon_ready = self.link(&self.fleet.local_id).is_some() && !self.daemon_down;
             if (self.os_live || self.os_first_use) && self.tabs.len() == 1 && self.tabs[0].root.is_none() {
-                if self.link(&self.fleet.local_id).is_none() { return }
+                if !daemon_ready { return }
                 self.shell_asked = true;
                 // The welcome reply may arrive after another terminal is requested.
                 // Fill its original tab instead of whichever tab is now active.
                 let tab = self.tab().id.clone();
                 crate::input::new_shell_from(self, None, Placement::Fill(tab), None, Some("/usr/bin/hn-os welcome".into()));
-            } else { self.shell_asked = true; }
+            } else if (self.os_live || self.os_first_use) && crate::os_welcome::welcome_waits_on_wifi(self) {
+                // Asked again every tick until the Wi-Fi form gives the tab back.
+            } else if self.os_first_use && !self.os_live && !own_work {
+                // Only other computers' tabs on the desk: the welcome still comes, in a tab of its own.
+                if !daemon_ready { return }
+                self.shell_asked = true;
+                crate::input::new_shell_from(self, None, Placement::Tab, None, Some("/usr/bin/hn-os welcome".into()));
+            } else {
+                self.shell_asked = true;
+                // The desk already had work for this screen — the "code" tab a phone's Start made
+                // after setting this computer up — so it opens on that instead of a welcome with
+                // an OpenCode of its own. Its first use is over all the same: the welcome is what
+                // marks that (onboarding.py), and without the mark every boot is a first one.
+                if self.os_first_use && !self.os_live && own_work {
+                    self.os_first_use = false;
+                    // Not from a test: it would mark the developer's own home.
+                    if let Some(home) = std::env::var_os("HOME").filter(|_| !cfg!(test)) {
+                        let state = std::path::Path::new(&home).join(".local/state/harness-os");
+                        let _ = std::fs::create_dir_all(&state).and_then(|_| std::fs::File::create(state.join("onboarded")));
+                    }
+                }
+            }
             return;
         }
         // `hn new -s work` (a session besides the desk's): made here, with its shell.
@@ -5295,25 +6019,26 @@ impl App {
         if !(self.tabs.len() == 1 && self.tabs[0].root.is_none()) { self.shell_asked = true; return }
         if self.link(&self.fleet.local_id).is_none() { return }
         self.shell_asked = true;
+        // A computer's first hn, as the installer marked it: OpenCode with a task typed, not a shell
+        // (first_run.rs). Only a plain `hn`: `hn new`, its folder, its command and a chain after it
+        // are asked for, and get them.
+        if self.start_session.is_none() && self.start_then.is_empty() && crate::first_run::take() {
+            crate::first_run::start(self);
+            return;
+        }
         // The desk's first shell: where hn was started (-c: where it was asked to), running what
         // `hn new` asked for.
         let start = self.start_session.take().unwrap_or_default();
-        let welcome = start.command.is_none() && start.cwd.is_none() && start.window.is_none()
-            && !start.create && self.options.get("@hn-new-window", "", None).as_deref() != Some("shell")
-            && self.options.get("@hn-look", "", None).as_deref() != Some("tmux");
         let cwd = start.cwd.or_else(|| std::env::current_dir().ok().map(|d| d.display().to_string()));
-        if welcome {
-            self.tab_mut().home = true;
-            crate::new_harness::ensure_welcome(self, None, cwd.clone());
-            let tab = self.tab().id.clone();
-            crate::input::new_shell_from(self, None, Placement::Fill(tab), cwd, start.command);
-        } else { crate::input::new_shell_from(self, None, Placement::Auto(None), cwd, start.command); }
+        crate::input::new_shell_from(self, None, Placement::Auto(None), cwd, start.command);
     }
 
     fn fetch_desk(&mut self) {
         if self.desk_inflight { self.desk_stale = true; return }
         let port = self.port;
-        self.spawn(async move { http_json(port, "GET", "/api/desk", None).await }, |app, desk| {
+        let epoch = self.account_epoch;
+        self.spawn(async move { http_json(port, "GET", "/api/desk", None).await }, move |app, desk| {
+            if app.account_epoch != epoch { return }
             if app.desk_inflight { app.desk_stale = true; return }
             if let Ok(desk) = desk { app.apply_desk(&desk) }
             if !app.desk_answered { app.desk_answered = true; app.maybe_start_shell() }
@@ -5322,7 +6047,7 @@ impl App {
 
     /// Reconcile tabs to the desk: new tabs appear, closed ones go, panes follow. What a window
     /// keeps for itself (active tab, focus, zoom, sizes) is left alone.
-    fn apply_desk(&mut self, desk: &Value) {
+    pub(crate) fn apply_desk(&mut self, desk: &Value) {
         // The desk is one session's windows: that session in front while they are reconciled.
         if !self.session_desk {
             let Some(id) = self.sessions.iter().find(|s| s.desk).map(|s| s.id) else { return };
@@ -5334,7 +6059,11 @@ impl App {
             return;
         }
         let revision = desk.get("revision").and_then(Value::as_i64).unwrap_or(0);
+        let local_front = (!self.local_tabs_to_sync.is_empty()).then(|| self.tab().id.clone());
+        crate::agent_switch::desk_observed(self, desk);
         if revision <= self.desk_revision { return }
+        let guarded = self.desk_with_switch_views(desk);
+        let desk = &guarded;
         self.desk_revision = revision;
         let acknowledged = std::mem::take(&mut self.desk_acked_layouts);
         let Some(rows) = desk.get("tabs").and_then(Value::as_array) else { return };
@@ -5342,7 +6071,7 @@ impl App {
         let mut seen = Vec::new();
         for row in rows {
             let id = row.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-            let panes: Vec<(String, String)> = row.get("panes").and_then(Value::as_array).map(|a| a.iter().filter_map(|p| Some((p.get("machineId")?.as_str()?.to_string(), p.get("agentId")?.as_str()?.to_string()))).collect()).unwrap_or_default();
+            let panes: Vec<(String, String)> = row.get("panes").and_then(Value::as_array).map(|a| a.iter().filter_map(|p| Some((p.get("machineId")?.as_str()?.to_string(), p.get("agentId")?.as_str()?.to_string()))).filter(|(m, _)| !self.removed_machines.contains(m)).collect()).unwrap_or_default();
             if id.is_empty() || panes.is_empty() { continue }
             seen.push(id.clone());
             let name = row.get("name").and_then(Value::as_str).unwrap_or("tab").to_string();
@@ -5350,6 +6079,12 @@ impl App {
             let layout_doc = row.get("layout").cloned().unwrap_or(json!({}));
             match self.tabs.iter().position(|t| t.id == id) {
                 Some(index) => {
+                    // A name given elsewhere and cleared there (an empty rename): automatic naming is
+                    // back here too — as `rename_tab_at` leaves it — or the old name would stay.
+                    if !named && self.tabs[index].named {
+                        self.tabs[index].first_named = false;
+                        if let Some(options) = self.options.windows.get_mut(&id) { options.remove("automatic-rename"); }
+                    }
                     let tab = &mut self.tabs[index];
                     // A name given (rename-window) is every terminal's; one automatic-rename gave
                     // stays as automatic-rename gives it here, from what the window runs.
@@ -5472,9 +6207,95 @@ impl App {
             self.active = self.desk_active_saved.take().unwrap_or(0);
         }
         if self.tabs.is_empty() { self.tabs.push(Tab::home()) }
+        if let Some(index) = local_front.and_then(|id| self.tabs.iter().position(|t| t.id == id)) { self.active = index; }
         self.active = self.active.min(self.tabs.len() - 1);
+        if self.desk_mode == DeskMode::Account { self.follow_desk_order(&seen) }
         self.sync_titles();
         self.fit_panes();
+        self.sync_local_tabs_after_sign_in();
+    }
+
+    /// A peer may prune a stopped source while Change agent waits for its replacement.
+    /// Keep only those explicitly retained views; unrelated tabs still reconcile normally.
+    fn desk_with_switch_views(&self, desk: &Value) -> Value {
+        let mut desk = desk.clone();
+        let Some(rows) = desk.get_mut("tabs").and_then(Value::as_array_mut) else { return desk };
+        for (index, tab) in self.tabs.iter().enumerate().filter(|(_, t)| t.on_desk) {
+            let retained: Vec<_> = tab.panes().iter().enumerate().filter(|(_, id)| crate::agent_switch::preserves(self, **id))
+                .filter_map(|(i, id)| self.panes.get(id).map(|p| (i, json!({"machineId":p.machine_id, "agentId":p.agent_id})))).collect();
+            if retained.is_empty() { continue }
+            let at = if let Some(at) = rows.iter().position(|r| r["id"] == tab.id) { at }
+            else {
+                let at = index.min(rows.len());
+                rows.insert(at, json!({"id":tab.id, "name":tab.name, "nameIsCustom":tab.named, "layout":tab.layout, "panes":[]})); at
+            };
+            if let Some(panes) = rows[at]["panes"].as_array_mut() {
+                let mut inserted = false;
+                for (i, pane) in retained {
+                    if !panes.iter().any(|p| p["machineId"] == pane["machineId"] && p["agentId"] == pane["agentId"]) { panes.insert(i.min(panes.len()), pane); inserted = true; }
+                }
+                // The peer's smaller-pane layout was only valid while this retained view was
+                // absent. Keep the actual geometry until its replacement is acknowledged.
+                if inserted { rows[at]["layout"] = tab.layout.clone(); }
+            }
+        }
+        desk
+    }
+
+    /// Harness OS signed in: the tabs in the desk's order and numbered from base-index in it, as
+    /// the desktop app's ⌘1… are their places. A window kept from before the desk (its own tab
+    /// order, numbers with gaps where tabs closed elsewhere) read differently on each computer.
+    fn follow_desk_order(&mut self, order: &[String]) {
+        let active = self.tabs.get(self.active).map(|t| t.id.clone());
+        // A stable sort: a tab only this window has keeps its order, after the desk's.
+        self.tabs.sort_by_key(|t| order.iter().position(|id| *id == t.id).unwrap_or(usize::MAX));
+        if let Some(id) = active { self.active = self.tabs.iter().position(|t| t.id == id).unwrap_or(0) }
+        self.renumber_all();
+    }
+
+    /// What the desktop app calls each desk tab with no name of its own (workspaceTabNames,
+    /// desktop/lib/state/workspace_status.dart), so a tab reads the same on Harness OS: each
+    /// harness in it votes its type (`code` for a coding agent), project and machine; the trait
+    /// with the most votes names it, then the one fewer other tabs share, then type, project,
+    /// machine in that order. A tab with no harness the app knows is `New Tab`.
+    pub fn desk_tab_names(&self) -> HashMap<String, String> {
+        const CODE: [&str; 15] = ["claude", "codex", "cursor", "opencode", "pi", "hermes", "commandcode", "devin", "muse", "amp", "kilo", "grok", "copilot", "agy", "openclaw"];
+        let mut candidates: Vec<(String, Vec<(usize, String, usize)>)> = Vec::new();
+        for tab in self.tabs.iter().filter(|t| t.on_desk && !t.named) {
+            let mut votes: [Vec<(String, usize)>; 3] = Default::default();
+            let mut vote = |kind: usize, label: String| {
+                if label.is_empty() { return }
+                match votes[kind].iter_mut().find(|(l, _)| *l == label) { Some((_, n)) => *n += 1, None => votes[kind].push((label, 1)) }
+            };
+            let mut seen = HashSet::new();
+            for id in tab.panes() {
+                let Some(pane) = self.panes.get(&id) else { continue };
+                if !seen.insert((pane.machine_id.clone(), pane.agent_id.clone())) { continue }
+                if let Some(agent) = self.fleet.agent(&pane.machine_id, &pane.agent_id) {
+                    let engine = if agent.dsh.is_empty() { agent.engine.to_lowercase() } else { agent.dsh.to_lowercase() };
+                    if !engine.is_empty() {
+                        vote(0, if CODE.contains(&engine.as_str()) { "code".into() } else { engine.rsplit('/').next().unwrap_or(&engine).to_string() });
+                    }
+                    vote(1, agent.project.clone());
+                }
+                vote(2, self.fleet.machine_name(&pane.machine_id));
+            }
+            // Per trait, the label with the most votes; a tie keeps the earlier one.
+            let best: Vec<(usize, String, usize)> = votes.into_iter().enumerate().filter_map(|(kind, labels)| {
+                labels.into_iter().fold(None, |best: Option<(String, usize)>, (l, n)| match best { Some((_, m)) if m >= n => best, _ => Some((l, n)) })
+                    .map(|(label, count)| (kind, label, count))
+            }).collect();
+            candidates.push((tab.id.clone(), best));
+        }
+        let repetitions = |kind: usize, label: &str| candidates.iter().filter(|(_, c)| c.iter().any(|(k, l, _)| *k == kind && l == label)).count();
+        candidates.iter().map(|(id, best)| {
+            let name = best.iter().fold(None::<&(usize, String, usize)>, |a, b| match a {
+                None => Some(b),
+                Some(a) if b.2 != a.2 => Some(if b.2 > a.2 { b } else { a }),
+                Some(a) => Some(if repetitions(b.0, &b.1) < repetitions(a.0, &a.1) { b } else { a }),
+            }).map(|(_, label, _)| label.clone()).unwrap_or_else(|| "New Tab".into());
+            (id.clone(), name)
+        }).collect()
     }
 
     fn desk_pane_added(&mut self, tab_id: &str, machine_id: &str, agent_id: &str) {
@@ -5482,13 +6303,13 @@ impl App {
         let Some(index) = self.tabs.iter().position(|t| t.id == tab_id) else { return };
         let mut ops = Vec::new();
         // The ids this client gave them are every client's for them (%N, @N).
-        if self.desk_mode == DeskMode::Sync && self.session_desk {
+        if self.desk_syncs() && self.session_desk {
             if let Some(p) = self.tabs[index].panes().into_iter().find(|p| self.panes.get(p).map(|x| x.machine_id == machine_id && x.agent_id == agent_id).unwrap_or(false)) {
                 crate::ids::desk_set(crate::ids::Kind::Pane, &format!("{machine_id}:{agent_id}"), p);
             }
             if !self.tabs[index].on_desk { let wid = self.tabs[index].wid(); crate::ids::desk_set(crate::ids::Kind::Window, tab_id, wid) }
         }
-        if !self.tabs[index].on_desk && self.desk_mode == DeskMode::Sync && self.session_desk {
+        if !self.tabs[index].on_desk && self.desk_syncs() && self.session_desk {
             self.tabs[index].on_desk = true;
             let tab = &self.tabs[index];
             let mut op = json!({ "op": "tab.create", "id": tab.id, "name": tab.name, "index": index });
@@ -5505,7 +6326,7 @@ impl App {
     /// Preserve input order across writes, including the retry for an older desk schema.
     /// Only reconcile once the queue drains, so an earlier reply cannot undo a later edit.
     pub fn desk_ops(&mut self, ops: Vec<Value>) {
-        if self.desk_mode != DeskMode::Sync || !self.session_desk || ops.is_empty() { return }
+        if !self.desk_syncs() || !self.session_desk || ops.is_empty() { return }
         self.desk_pending.extend(ops);
         self.send_desk_ops();
     }
@@ -5520,8 +6341,11 @@ impl App {
         let layouts: HashMap<String, Value> = ops.iter().filter(|o| o["op"] == "tab.layout")
             .filter_map(|o| Some((o["id"].as_str()?.to_string(), o["layout"].clone()))).collect();
         let port = self.port;
+        let epoch = self.account_epoch;
         self.desk_inflight = true;
+        let written = ops.clone();
         self.spawn(async move { http_json(port, "POST", "/api/desk/ops", Some(&json!({ "ops": ops }))).await }, move |app, reply| {
+            if app.account_epoch != epoch { return }
             app.desk_inflight = false;
             // Network/auth/server failures do not mean the schema lacks tmux layouts.
             if let (Err(error), Some(ops)) = (&reply, again) { if error.code == "HTTP_400" {
@@ -5530,7 +6354,8 @@ impl App {
                 app.send_desk_ops();
                 return;
             } }
-            if reply.is_ok() { app.desk_acked_layouts.extend(layouts) }
+            if let Ok(desk) = &reply { app.desk_acked_layouts.extend(layouts); crate::agent_switch::desk_write_replied(app, &written, desk); }
+            else { crate::agent_switch::desk_write_failed(app, &written); }
             if !app.desk_pending.is_empty() { app.desk_stale = true; app.send_desk_ops(); return }
             match reply {
                 Ok(desk) => app.apply_desk(&desk),
@@ -5551,6 +6376,37 @@ impl App {
 
     // ── the loop's slow tick ─────────────────────────────────────────────────
 
+    /// Ask [machine] its agent accounts' rate limits (usage_read), unless it was asked in the last
+    /// minute: when it connects, when Models opens, and on enrich's five-minute timer. On a machine
+    /// shared with this account they are its owner's, the plans a harness there runs on. False when
+    /// it has no link to ask.
+    ///
+    /// The minute is the connection's: a read's reply is dropped once its connection is gone, so a
+    /// machine that drops and connects again is asked again rather than waiting for the timer.
+    pub fn read_usage(&mut self, machine: &str) -> bool {
+        let Some(link) = self.link(machine) else { return false };
+        let generation = link.generation;
+        if self.usage_asked.get(machine).is_some_and(|&(asked_on, at)| asked_on == generation && at.elapsed() < Duration::from_secs(60)) { return true }
+        self.usage_asked.insert(machine.to_string(), (generation, Instant::now()));
+        let id = machine.to_string();
+        self.spawn(async move { link.rpc("usage_read", json!({}), Duration::from_secs(30)).await }, move |app, reply| app.usage_replied(id, generation, reply));
+        true
+    }
+
+    /// A usage_read's answer from [machine]'s connection [generation]: nothing once that connection
+    /// is gone (the next one asks its own).
+    fn usage_replied(&mut self, machine: String, generation: u64, reply: Result<Value, RpcError>) {
+        if self.connection_generation(&machine) != Some(generation) { return }
+        // A first read that failed is asked again on the timer's half-minute retry (enrich).
+        let Ok(reply) = reply else {
+            self.usage_asked.remove(&machine);
+            if !self.usage.contains_key(&machine) { self.usage_checked = Instant::now().checked_sub(Duration::from_secs(270)) }
+            return;
+        };
+        let readings: Vec<fleet::Usage> = reply.get("providers").and_then(Value::as_array).map(|p| p.iter().filter_map(fleet::usage_from).collect()).unwrap_or_default();
+        self.usage.insert(machine, readings);
+    }
+
     /// What the daemons know of each harness beyond its row, asked a few at a time, the focused
     /// pane's first, then in the order they need you: its last recap (agent_recent — so what it did
     /// is there after hn starts again), and the pull request for its branch (git_pull_request, at
@@ -5560,15 +6416,14 @@ impl App {
         // The accounts' rate limits, from each machine that holds one (every five minutes; the
         // first a few seconds in).
         if self.started.elapsed() > Duration::from_secs(4) && self.usage_checked.map(|t| t.elapsed() > Duration::from_secs(300)).unwrap_or(true) {
+            // (Half a minute, not five, after a machine that could not be asked or whose first read
+            // failed — this computer's connection is not up yet a few seconds after a signed-in start.)
+            let soon = || Instant::now().checked_sub(Duration::from_secs(270));
             self.usage_checked = Some(Instant::now());
             let ids: Vec<String> = self.fleet.machines.iter().filter(|m| m.usable()).map(|m| m.id.clone()).collect();
+            if ids.is_empty() { self.usage_checked = soon() }
             for id in ids {
-                let Some(link) = self.link(&id) else { continue };
-                self.spawn(async move { link.rpc("usage_read", json!({}), Duration::from_secs(30)).await }, move |app, reply| {
-                    let Ok(reply) = reply else { return };
-                    let readings: Vec<fleet::Usage> = reply.get("providers").and_then(Value::as_array).map(|p| p.iter().filter_map(fleet::usage_from).collect()).unwrap_or_default();
-                    app.usage.insert(id, readings);
-                });
+                if !self.read_usage(&id) { self.usage_checked = soon() }
             }
         }
         if self.enriching >= AT_ONCE { return }
@@ -5589,7 +6444,9 @@ impl App {
                 if let Some(a) = self.fleet.agents.get_mut(&(machine.clone(), agent_id.clone())) { a.recap_asked = true }
                 self.enriching += 1;
                 let (m, id, link) = (machine.clone(), agent_id.clone(), link.clone());
+                let epoch = self.account_epoch;
                 self.spawn(async move { link.rpc("agent_recent", json!({ "agentId": id, "n": 1 }), Duration::from_secs(15)).await }, move |app, reply| {
+                    if app.account_epoch != epoch { return }
                     app.enriching = app.enriching.saturating_sub(1);
                     let Ok(reply) = reply else { return };
                     let Some(a) = app.fleet.agents.get_mut(&(m.clone(), agent_id_of(&reply).unwrap_or_default())) else { return };
@@ -5626,7 +6483,9 @@ impl App {
                 self.enriching += 1;
                 self.pr_asking.insert(branch_key.clone());
                 let (m, id) = (machine.clone(), agent_id.clone());
+                let epoch = self.account_epoch;
                 self.spawn(async move { link.rpc("git_pull_request", json!({ "agentId": id }), Duration::from_secs(30)).await }, move |app, reply| {
+                    if app.account_epoch != epoch { return }
                     app.enriching = app.enriching.saturating_sub(1);
                     app.pr_asking.remove(&branch_key);
                     let Ok(reply) = reply else { return };
@@ -5703,7 +6562,8 @@ impl App {
         let searches = crate::picker::said_searches(&query);
         let generation = self.said_generation;
         self.said_pending = 0;
-        let machines: Vec<String> = self.fleet.machines.iter().filter(|m| m.usable()).map(|m| m.id.clone()).collect();
+        let scope = match &self.modal { Some(crate::modal::Modal::Picker { kind: crate::modal::PickerKind::Open { machine, .. }, .. }) => machine.as_deref(), _ => self.shell_context.inline.as_ref().filter(|i| i.kind == "sessions").and(self.shell_context.sessions_machine.as_deref()) };
+        let machines: Vec<String> = self.fleet.machines.iter().filter(|m| m.usable() && scope.is_none_or(|s| m.id == s)).map(|m| m.id.clone()).collect();
         for machine in machines {
             for search in &searches {
                 let Some(link) = self.link(&machine) else { continue };
@@ -5733,15 +6593,20 @@ impl App {
     fn ask_tails(&mut self) {
         let Some(crate::modal::Modal::Picker { kind: crate::modal::PickerKind::Open { .. }, picker }) = &self.modal else { return };
         let ids: Vec<String> = picker.visible.iter().skip(picker.cursor).take(3).map(|(i, _)| picker.rows[*i].id.clone()).collect();
-        for id in ids {
-            let Some((machine, session)) = self.row_session(&id) else { continue };
-            if session.is_empty() || !self.tails_asked.insert(session.clone()) { continue }
-            let Some(link) = self.link(&machine) else { continue };
-            let s = session.clone();
-            self.spawn(async move { link.rpc("session_tail", json!({ "sessionId": s, "maxChars": 16_000 }), Duration::from_secs(10)).await }, move |app, reply| {
-                if let Ok(tail) = reply { app.tails.insert(session, tail); }
-            });
-        }
+        for id in ids { self.ask_tail_for(&id); }
+    }
+
+    /// Shared lazy preview loading for the overlay and the inline shell finder.
+    pub fn ask_tail_for(&mut self, id: &str) {
+        let Some((machine, session)) = self.row_session(id) else { return };
+        if session.is_empty() || !self.tails_asked.insert(session.clone()) { return }
+        let Some(link) = self.link(&machine) else { return };
+        let s = session.clone();
+        let generation = link.generation;
+        self.spawn(async move { link.rpc("session_tail", json!({ "sessionId": s, "maxChars": 16_000 }), Duration::from_secs(10)).await }, move |app, reply| {
+            if app.connection_generation(&machine) != Some(generation) { return }
+            if let Ok(tail) = reply { app.tails.insert(session, tail); }
+        });
     }
 
     /// A C-b s row's machine and session: a harness's (`machine:agent`), or a conversation's.
@@ -5761,6 +6626,7 @@ impl App {
 
     pub fn on_tick(&mut self) {
         crate::os_welcome::tick(self);
+        crate::first_run::tick(self);
         self.run_start_then();
         crate::new_harness::welcome_tick(self);
         self.ask_said();
@@ -5773,6 +6639,11 @@ impl App {
         self.enrich();
         // ── models: this computer's models read as often as the Models view needs ──
         crate::models::tick(self);
+        crate::account::tick(self);
+        crate::shell_context::tick(self);
+        crate::agent_switch::tick(self);
+        crate::hardware::tick(self);
+        crate::measure::tick(self);
         self.maybe_start_shell();
         self.release_waiting();
         self.release_cli();
@@ -5805,11 +6676,7 @@ impl App {
                 agent.working = false; agent.activity.unknown = true;
             }
         }
-        let due: Vec<String> = self.links.iter().filter(|(_, s)| s.link.is_none() && s.retry_at.map(|t| t <= now).unwrap_or(false)).map(|(id, _)| id.clone()).collect();
-        for id in due {
-            if let Some(state) = self.links.get_mut(&id) { state.retry_at = None }
-            if id == self.fleet.local_id || self.fleet.machine(&id).map(Machine::online).unwrap_or(false) { self.connect(&id) }
-        }
+        self.redial_due();
         if self.tick % 120 == 0 { self.refresh_machines() }
         if self.tick % 80 == 40 { self.fleet.save_cache() }
         if self.tick % 20 == 10 { self.save_seen() }
@@ -5945,9 +6812,14 @@ pub enum Placement {
 pub fn tty_name() -> String {
     static TTY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     TTY.get_or_init(|| {
-        let p = unsafe { libc::ttyname(0) };
-        if p.is_null() { return String::new() }
-        unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        #[cfg(windows)]
+        { "console".to_string() }
+        #[cfg(unix)]
+        {
+            let p = unsafe { libc::ttyname(0) };
+            if p.is_null() { return String::new() }
+            unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        }
     }).clone()
 }
 
@@ -5955,11 +6827,16 @@ pub fn tty_name() -> String {
 pub fn utc_offset() -> i64 {
     static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     *OFFSET.get_or_init(|| {
-        let out = std::process::Command::new("date").arg("+%z").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        let sign = if out.starts_with('-') { -1 } else { 1 };
-        let h: i64 = out.get(1..3).and_then(|x| x.parse().ok()).unwrap_or(0);
-        let m: i64 = out.get(3..5).and_then(|x| x.parse().ok()).unwrap_or(0);
-        sign * (h * 3600 + m * 60)
+        #[cfg(windows)]
+        { crate::sys::utc_offset() }
+        #[cfg(unix)]
+        {
+            let out = std::process::Command::new("date").arg("+%z").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+            let sign = if out.starts_with('-') { -1 } else { 1 };
+            let h: i64 = out.get(1..3).and_then(|x| x.parse().ok()).unwrap_or(0);
+            let m: i64 = out.get(3..5).and_then(|x| x.parse().ok()).unwrap_or(0);
+            sign * (h * 3600 + m * 60)
+        }
     })
 }
 
@@ -5976,19 +6853,14 @@ pub struct HooksSeen { ready: bool, session_id: u32, titles: HashMap<u64, (Strin
 /// gethostname(3), as tmux's #{host} reads it (`mac.lan`, not `hostname -s`'s `mac`).
 pub fn full_hostname() -> String {
     static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    HOST.get_or_init(|| {
-        let mut buf = [0u8; 256];
-        let ok = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut libc::c_char, buf.len()) } == 0;
-        if !ok { return String::new() }
-        let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
-        String::from_utf8_lossy(&buf[..end]).into_owned()
-    }).clone()
+    HOST.get_or_init(crate::sys::hostname).clone()
 }
 
 pub fn hostname() -> String {
     static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HOST.get_or_init(|| {
-        let raw = std::process::Command::new("hostname").arg("-s").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        // (Windows' `hostname` takes no -s: it answers with an error about setting the name.)
+        let raw = if cfg!(windows) { crate::sys::hostname() } else { std::process::Command::new("hostname").arg("-s").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default() };
         if raw.is_empty() { "this computer".into() } else { raw }
     }).clone()
 }
@@ -6010,11 +6882,110 @@ mod scroll_settle_tests {
         assert_eq!(scroll_settle_in(Some(t0), t0 + SCROLL_SETTLE), Some(Duration::ZERO));
         assert_eq!(scroll_settle_in(Some(t0), t0 + SCROLL_SETTLE * 4), Some(Duration::ZERO));
     }
+
+    #[test]
+    fn a_closed_or_smaller_overlay_or_a_large_cell_by_cell_frame_owes_one_settle_repaint() {
+        let t0 = Instant::now();
+        let big = Some(Rect::new(10, 5, 40, 12));
+        assert_eq!(settle_due(big, None, 10, None, t0), Some(t0), "an overlay closed");
+        assert_eq!(settle_due(big, big, 10, None, t0), None, "still open, as it was");
+        assert_eq!(settle_due(None, big, 10, None, t0), None, "one opened: nothing under it is stale");
+        assert_eq!(settle_due(big, Some(Rect::new(10, 5, 40, 4)), 10, None, t0), Some(t0), "its rows dropped from 10 to 2");
+        assert_eq!(settle_due(big, Some(Rect::new(12, 5, 40, 12)), 10, None, t0), Some(t0), "it moved");
+        assert_eq!(settle_due(big, Some(Rect::new(8, 4, 44, 14)), 10, None, t0), None, "it grew over where it was");
+        assert_eq!(settle_due(None, None, SETTLE_CELLS + 1, None, t0), Some(t0), "many cells one by one");
+        assert_eq!(settle_due(None, None, 3, None, t0), None, "a key echo");
+        let earlier = t0 - Duration::from_millis(100);
+        assert_eq!(settle_due(big, None, 10, Some(earlier), t0), Some(t0), "a new burst pushes it later");
+        assert_eq!(settle_due(None, None, 3, Some(earlier), t0), Some(earlier), "a quiet frame leaves what is owed as it was");
+    }
+
+    #[test]
+    fn a_repaint_frame_owes_no_settle_and_an_overlay_that_left_owes_its_rows() {
+        let t0 = Instant::now();
+        let earlier = t0 - Duration::from_millis(100);
+        let big = Some(Rect::new(10, 5, 40, 12));
+        // A repaint that also closed a panel (close_popup, Settings) wrote every row already.
+        assert_eq!(settle_after_frame(true, big, None, 0, None, t0), (None, None), "no second rewrite owed");
+        assert_eq!(settle_after_frame(true, big, None, 0, Some(earlier), t0), (Some(earlier), None), "what was owed stays as it was");
+        assert_eq!(settle_after_frame(false, big, None, 10, None, t0), (Some(t0), big), "a panel closed: its rows are owed");
+        assert_eq!(settle_after_frame(false, big, Some(Rect::new(10, 5, 40, 4)), 10, None, t0), (Some(t0), big), "it shrank");
+        assert_eq!(settle_after_frame(false, big, big, 10, None, t0), (None, None), "still open, as it was");
+        assert_eq!(settle_after_frame(false, None, None, SETTLE_CELLS + 1, None, t0), (Some(t0), None), "a burst: its own rows only");
+    }
 }
 
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn os_welcome_waits_out_a_daemon_restarting_after_the_sign_in() {
+        // Signed in at the screen: the daemon restarts, and a welcome asked for meanwhile ran in
+        // hn's own local shells, where no phone or desktop could see its OpenCode.
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19791, sink, (80, 24));
+        app.handed_over = true;
+        app.os_session = true;
+        app.os_first_use = true;
+        app.desk_answered = true;
+        app.fleet.local_id = "this-computer".into();
+        app.fleet.machines.push(Machine { shared: false, id: "this-computer".into(), name: "me".into(), local: true, status: "running".into(), reach: Reach::Ready });
+        let link = Link::spawn(app.port, "this-computer", 1, app.sink.clone());
+        app.links.insert("this-computer".into(), LinkState { link: Some(link), generation: 1, attempts: 0, retry_at: None });
+        app.daemon_down = true;
+        app.maybe_start_shell();
+        assert!(!app.shell_asked, "not while its daemon is down");
+        app.daemon_down = false;
+        app.maybe_start_shell();
+        assert!(app.shell_asked, "once it is back");
+        app.links["this-computer"].link.as_ref().unwrap().close();
+    }
+
+    #[tokio::test]
+    async fn os_first_use_skips_its_welcome_only_for_work_of_this_computer() {
+        let first_use = |machine: &str| {
+            let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+            let mut app = App::new(19790, sink, (80, 24));
+            app.handed_over = true;
+            app.os_session = true;
+            app.os_first_use = true;
+            app.desk_answered = true;
+            app.fleet.local_id = "this-computer".into();
+            app.new_tab();
+            app.open_agent(machine, "a", Placement::Auto(None));
+            app.maybe_start_shell();
+            app
+        };
+        // A desk tab of another computer — one since removed, "Connecting…" for ever: the welcome
+        // still comes (it waits here only for this computer's daemon).
+        let app = first_use("removed-computer");
+        assert!(app.os_first_use && !app.shell_asked);
+        // A tab of its own (the "code" tab a phone's Start made): that, and its first use is done.
+        let app = first_use("this-computer");
+        assert!(!app.os_first_use && app.shell_asked);
+    }
+
+    #[tokio::test]
+    async fn os_first_workspace_waits_while_the_wifi_form_holds_the_tabs() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19789, sink, (80, 24));
+        app.handed_over = true;
+        app.os_session = true;
+        app.os_first_use = true;
+        app.desk_answered = true;
+        app.new_tab();
+        app.open_agent(crate::local::MACHINE, "wifi", Placement::Auto(None));
+        let form = app.focused().unwrap();
+        app.os_welcome.wifi_pane = Some(form);
+        app.maybe_start_shell();
+        assert!(!app.shell_asked, "the welcome must not give up while the Wi-Fi form holds the tabs");
+        app.close_pane(form);
+        app.maybe_start_shell();
+        // No local daemon in this test: the welcome is still to come rather than given up on.
+        assert!(!app.shell_asked);
+        assert_eq!(app.tabs.len(), 1);
+    }
 
     #[tokio::test]
     async fn os_starts_at_the_agent_launcher_without_creating_an_unused_shell() {
@@ -6097,7 +7068,7 @@ mod recovery_tests {
     fn fixture() -> App {
         let (sink, _) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(19789, sink, (80, 24));
-        app.fleet.machines.push(Machine { id: "test-peer".into(), name: "Peer".into(), local: false, status: "running".into(), reach: Reach::Ready });
+        app.fleet.machines.push(Machine { shared: false, id: "test-peer".into(), name: "Peer".into(), local: false, status: "running".into(), reach: Reach::Ready });
         let link = Link::spawn(app.port, "test-peer", 1, app.sink.clone());
         app.links.insert("test-peer".into(), LinkState { link: Some(link), generation: 1, attempts: 0, retry_at: None });
         for id in 1..=4 {
@@ -6113,12 +7084,270 @@ mod recovery_tests {
         app
     }
 
+    /// Another account on this computer with no sign-out between (hn sees only the daemon's new
+    /// identity): none of the first account's measurement — its flows under way, its milestones,
+    /// what waits to be sent — is the second's (measure.rs).
+    #[tokio::test]
+    async fn an_account_switch_without_a_sign_out_ends_the_last_accounts_measurement() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19813, sink, (80, 24));
+        app.adopt_daemon_identity(&json!({"machineId":"account-a","computerId":"computer","signedIn":true}));
+        app.follow_account(true);
+        let flow = crate::measure::begin(&mut app, "computer_link");
+        crate::measure::turn_started(&mut app, "account-a", "a1");
+        app.adopt_daemon_identity(&json!({"machineId":"account-b","computerId":"computer","signedIn":true}));
+        app.follow_account(true);
+        flow.finish(&mut app, crate::measure::Outcome::Ok);
+        app.fleet.local_id = "account-b".into();
+        app.fleet.machines.push(Machine { shared: false, id: "account-b".into(), name: "b".into(), local: true, status: "running".into(), reach: Reach::Ready });
+        crate::measure::turn_started(&mut app, "account-b", "b1");
+        crate::measure::tick(&mut app);
+        let sent = &app.measure.sent;
+        assert!(!sent.iter().any(|v| v["flow"] == "computer_link"), "A's flow, start or outcome: {sent:?}");
+        assert_eq!(sent.iter().filter(|v| v["measure"] == "funnel_first_work").count(), 1, "B's own first work only: {sent:?}");
+        assert_eq!(sent.iter().filter(|v| **v == json!({ "flow": "workspace_ready" })).count(), 1, "B's own workspace_ready: {sent:?}");
+    }
+
+    /// `harness login` restarts this computer's daemon under the account's machine id. hn follows
+    /// it: the panes reopen on the new id, the old one is gone, and `daemon down` clears once the
+    /// new link connects.
+    #[tokio::test]
+    async fn a_sign_in_moves_this_computer_to_its_new_machine_id() {
+        let mut app = fixture();
+        app.fleet.machines[0].local = true;
+        app.fleet.local_id = "test-peer".into();
+        // The account's id was already listed, as if another machine, with a link of its own.
+        app.fleet.machines.push(Machine { shared: false, id: "account-id".into(), name: "harness".into(), local: false, status: "running".into(), reach: Reach::Ready });
+        app.links.insert("account-id".into(), LinkState { link: Some(Link::spawn(app.port, "account-id", 2, app.sink.clone())), generation: 2, attempts: 0, retry_at: None });
+        app.daemon_down = true;
+        app.generation = 2;
+        app.adopt_daemon_identity(&json!({"machineId":"test-peer","computerId":"test-peer","signedIn":false}));
+        app.adopt_daemon_identity(&json!({"machineId":"account-id","computerId":"test-peer","signedIn":true}));
+        app.connect("account-id");
+        assert_eq!(app.fleet.local_id, "account-id");
+        assert!(app.fleet.machine("test-peer").is_none());
+        assert!(app.fleet.machine("account-id").is_some_and(|m| m.local));
+        assert!(!app.links.contains_key("test-peer"));
+        let generation = app.links["account-id"].generation;
+        assert!(generation > 2, "a fresh link, not the one made for another machine");
+        for id in 1..=3 {
+            assert_eq!(app.panes[&id].machine_id, "account-id");
+            assert!(app.panes[&id].stream.is_none());
+            assert_eq!(app.panes[&id].open_token, 8);
+        }
+        assert!(!app.panes.contains_key(&4), "remote views are scoped to the new account");
+        assert!(app.shells.contains(&("account-id".into(), "agent-2".into())));
+        app.on_machine("account-id".into(), generation, MachineEvent::Connected);
+        assert!(!app.daemon_down);
+    }
+
+    /// Account (Harness OS), as the desktop app: at sign-in this computer's windows join the
+    /// account's shared tabs; at sign-out what runs on this computer stays in its windows, and a
+    /// harness on another machine goes with the account.
+    /// Harness OS signed in: the tabs read as the desktop app's do. Their order and numbers are
+    /// the desk's (no gap where a tab closed elsewhere), and a tab with no name of its own is
+    /// called what the app calls it: its harnesses' type, project or machine.
+    #[tokio::test]
+    async fn the_os_orders_numbers_and_names_desk_tabs_as_the_desktop_app() {
+        let mut app = fixture();
+        app.desk_mode = DeskMode::Account;
+        app.session_desk = true;
+        app.fleet.merge_roster("test-peer", &[
+            json!({"id": "agent-1", "name": "fix login", "engine": "claude", "project": {"name": "webapp"}}),
+            json!({"id": "agent-2", "name": "tests", "engine": "codex", "project": {"name": "webapp"}}),
+            json!({"id": "agent-3", "name": "", "engine": "terminal", "project": {"name": "ops"}}),
+        ]);
+        let tab = |name: &str, wid: u64, panes: &[u64], on_desk: bool| {
+            let mut t = Tab::with_wid(name, wid);
+            let mut root = Node::new(panes[0], 80, 23);
+            for p in &panes[1..] { root.split(panes[0], *p, Dir::Horizontal); }
+            t.root = Some(root);
+            t.on_desk = on_desk;
+            t
+        };
+        let (coding, shell, own) = (tab("a", 1, &[1, 2], true), tab("b", 2, &[3], true), tab("mine", 3, &[4], false));
+        let order = vec![coding.id.clone(), shell.id.clone()];
+        app.tabs = vec![shell, own, coding];
+        app.active = 2;
+        app.nums = HashMap::from([(app.tabs[0].id.clone(), 7), (app.tabs[1].id.clone(), 1), (app.tabs[2].id.clone(), 4)]);
+
+        app.follow_desk_order(&order);
+        assert_eq!(app.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>()[..2], order[..], "the desk's order");
+        assert_eq!(app.tabs[2].name, "mine", "a tab only this window has comes after");
+        assert_eq!(app.active, 0, "the same tab stays in front");
+        let base = app.base_index();
+        assert_eq!(app.tabs.iter().map(|t| app.nums[&t.id]).collect::<Vec<_>>(), vec![base, base + 1, base + 2]);
+
+        app.sync_titles();
+        // Two coding agents in one project: `code`, the type, wins a tie the machine (in both
+        // tabs) loses. A terminal is its own type.
+        assert_eq!(app.tabs[0].name, "code");
+        assert_eq!(app.tabs[1].name, "terminal");
+        // A name given on purpose is the desk's, untouched.
+        app.tabs[0].named = true;
+        app.tabs[0].name = "discussion".into();
+        app.sync_titles();
+        assert_eq!(app.tabs[0].name, "discussion");
+    }
+
+    /// The daemon's `agent_renamed` as it really is (`cli/src/core/agents/events.ts`: `{agentId,
+    /// name, engine}`): the harness is called that at once, and the rest known about it stays.
+    #[tokio::test]
+    async fn a_real_agent_renamed_renames_the_harness_and_keeps_the_rest() {
+        let mut app = fixture();
+        app.fleet.merge_roster("test-peer", &[json!({"id": "agent-1", "name": "Claude harness 10-7 14:04", "engine": "claude", "project": {"name": "webapp", "branch": "main"}})]);
+        app.on_frame("test-peer", "agent_renamed", json!({"agentId": "agent-1", "name": "Deploy checklist", "engine": "claude"}));
+        let agent = app.fleet.agent("test-peer", "agent-1").unwrap();
+        assert_eq!((agent.name.as_str(), agent.engine.as_str(), agent.project.as_str(), agent.branch.as_str()), ("Deploy checklist", "claude", "webapp", "main"));
+    }
+
+    /// A harness finishing in a window not shown is its tab's ✓ — not "… finished" taking the whole
+    /// status line into the message colours, which read as the bar flashing. A failure is still said.
+    #[tokio::test]
+    async fn a_harness_finishing_out_of_sight_leaves_the_status_line_alone() {
+        let mut app = fixture();
+        app.fleet.merge_roster("test-peer", &[json!({"id": "agent-1", "name": "fix-login", "engine": "claude"})]);
+        // Open in a pane of its own, not in the window being shown.
+        app.panes.insert(99, crate::pane::Pane::new(99, "test-peer", "agent-1", 80, 24));
+        app.toast = None;
+        app.on_frame("test-peer", "turn_ended", json!({"agentId": "agent-1"}));
+        assert!(app.toast.is_none(), "a finish is not said on the status line: {:?}", app.toast);
+        assert!(app.fleet.agent("test-peer", "agent-1").unwrap().unread, "it is done and unread: its tab shows ✓");
+        app.fleet.agents.get_mut(&("test-peer".to_string(), "agent-1".to_string())).unwrap().errored = true;
+        app.on_frame("test-peer", "turn_ended", json!({"agentId": "agent-1"}));
+        assert!(app.toast.as_ref().is_some_and(|t| t.0.contains("failed")), "a failure is still said: {:?}", app.toast);
+    }
+
+    /// `set -g @hn-window-name …` by hand (or from a config file) changes the tab as Appearance does.
+    #[tokio::test]
+    async fn setting_the_tab_name_source_by_hand_changes_the_tab_at_once() {
+        let mut app = fixture();
+        let format = |app: &App| app.options.get("window-status-format", "", None).unwrap_or_default();
+        crate::commands::execute(&mut app, "set -g @hn-window-name full");
+        assert!(format(&app).contains("#{pane_title}"), "{}", format(&app));
+        crate::commands::execute(&mut app, "set -g @hn-window-name short");
+        assert!(format(&app).contains("#{=/20/…:pane_title}"), "{}", format(&app));
+        crate::commands::execute(&mut app, "set -g @hn-window-name tmux");
+        assert!(format(&app).contains("#{window_short_name}") && !format(&app).contains("#{pane_title}"), "{}", format(&app));
+    }
+
+    /// Renaming a window to nothing gives it back to automatic naming; a name stays its own.
+    #[tokio::test]
+    async fn an_empty_rename_gives_the_window_back_to_automatic_naming() {
+        let mut app = fixture();
+        app.fleet.merge_roster("test-peer", &[json!({"id": "agent-1", "name": "Fix flaky login test", "engine": "claude", "project": {"name": "webapp"}})]);
+        let mut tab = Tab::with_wid("w", 1);
+        tab.root = Some(Node::new(1, 80, 23));
+        tab.focus = Some(1);
+        app.tabs = vec![tab];
+        app.active = 0;
+        app.rename_tab_at(0, "release");
+        app.sync_titles();
+        assert!(app.tabs[0].named && app.tabs[0].name == "release", "a name you set is never overwritten");
+        let id = app.tabs[0].id.clone();
+        assert_eq!(app.options.windows.get(&id).and_then(|o| o.get("automatic-rename")).map(String::as_str), Some("off"));
+        app.rename_tab_at(0, "  ");
+        assert!(!app.tabs[0].named);
+        assert_eq!(app.tabs[0].name, "Fix flaky login test");
+        assert!(app.options.windows.get(&id).is_none_or(|o| !o.contains_key("automatic-rename")), "tmux's automatic-rename is back on");
+    }
+
+    #[tokio::test]
+    async fn the_os_joins_its_windows_to_the_account_and_keeps_its_own_harnesses_after() {
+        let mut app = fixture();
+        app.desk_mode = DeskMode::Account;
+        app.fleet.local_id = "test-peer".into();
+        app.session_desk = false;
+        // An ordinary session's number, as Account starts with (the fixture began on the desk's).
+        app.session_id = app.alloc_session_id();
+        app.session_alias = Some("0".into());
+        let mut tab = Tab::with_wid("own work", 1);
+        tab.root = Some(Node::new(1, 80, 23));
+        tab.focus = Some(1);
+        app.tabs = vec![tab];
+        app.active = 0;
+
+        app.follow_account(true);
+        assert!(app.session_desk && app.signed_in && app.desk_on());
+        assert!(app.tabs.iter().any(|t| t.name == "own work" && t.on_desk), "this computer's window joins the account's tabs");
+        assert!(!app.sessions.iter().any(|s| !s.desk && s.mirror.is_none()));
+
+        // A tab from the account: this computer's harness beside another machine's.
+        let mut mixed = Tab::with_wid("discussion", 2);
+        let mut root = Node::new(3, 80, 23);
+        root.split(3, 4, Dir::Horizontal);
+        mixed.root = Some(root);
+        mixed.focus = Some(4);
+        mixed.on_desk = true;
+        let mut remote = Tab::with_wid("bubu", 3);
+        remote.root = Some(Node::new(2, 80, 23));
+        remote.on_desk = true;
+        app.panes.get_mut(&2).unwrap().machine_id = "other-peer".into();
+        app.tabs.push(mixed);
+        app.tabs.push(remote);
+
+        app.follow_account(false);
+        assert!(!app.session_desk && !app.signed_in && !app.desk_on());
+        let names: Vec<&str> = app.tabs.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["own work", "discussion"], "a tab with nothing of this computer's goes");
+        let kept = &app.tabs[1];
+        assert_eq!(kept.panes(), vec![3], "the local harness stays, the remote one goes");
+        assert_eq!(kept.focus, Some(3));
+        assert!(app.panes.contains_key(&1) && app.panes.contains_key(&3));
+        assert!(!app.panes.contains_key(&4) && !app.panes.contains_key(&2));
+        assert!(app.tabs.iter().all(|t| !t.on_desk));
+    }
+
+    /// Signed out with renumber-windows on (the OS's), the windows that stay are numbered from
+    /// base-index again, not left at the numbers they had among the account's tabs.
+    #[tokio::test]
+    async fn the_windows_left_after_a_sign_out_are_numbered_from_the_first() {
+        let mut app = fixture();
+        app.desk_mode = DeskMode::Account;
+        app.fleet.local_id = "test-peer".into();
+        app.options.global_session.insert("base-index".into(), "1".into());
+        app.options.global_session.insert("renumber-windows".into(), "on".into());
+        app.panes.get_mut(&1).unwrap().machine_id = "other-peer".into();
+        app.panes.get_mut(&2).unwrap().machine_id = "other-peer".into();
+        let mut tabs = Vec::new();
+        for (i, pane) in [1u64, 2, 3].into_iter().enumerate() {
+            let mut tab = Tab::with_wid(&format!("tab {pane}"), i as u64 + 1);
+            tab.root = Some(Node::new(pane, 80, 23));
+            tab.focus = Some(pane);
+            tab.on_desk = true;
+            tabs.push(tab);
+        }
+        app.tabs = tabs;
+        app.session_desk = true;
+        app.signed_in = true;
+        app.renumber();
+        assert_eq!(app.win_num(2), 3);
+
+        app.follow_account(false);
+        assert_eq!(app.tabs.len(), 1, "only this computer's tab stays");
+        assert_eq!(app.win_num(0), 1, "and it is window 1, not 3");
+    }
+
+    /// Windows saved before the sign-in name the computer id; hn started after it moves them to the
+    /// machine id the daemon now answers to, instead of leaving them `Connecting…` to nobody.
+    #[tokio::test]
+    async fn windows_saved_before_a_sign_in_reopen_on_the_account_machine() {
+        let mut app = fixture();
+        app.fleet.local_id = "account-id".into();
+        app.move_machine("test-peer", "account-id");
+        assert!(app.fleet.machine("test-peer").is_none());
+        assert!(!app.links.contains_key("test-peer"));
+        for id in 1..=3 { assert_eq!(app.panes[&id].machine_id, "account-id"); assert!(app.panes[&id].stream.is_none()) }
+        assert_eq!(app.panes[&4].machine_id, "other-peer");
+        assert!(app.shells.contains(&("account-id".into(), "agent-2".into())));
+    }
+
     #[tokio::test]
     async fn taking_control_reclaims_hidden_local_and_remote_panes_without_moving_focus() {
         let mut app = fixture();
         app.fleet.machines[0].local = true;
         app.fleet.local_id = "test-peer".into();
-        app.fleet.machines.push(Machine { id: "other-peer".into(), name: "Remote".into(), local: false, status: "running".into(), reach: Reach::Ready });
+        app.fleet.machines.push(Machine { shared: false, id: "other-peer".into(), name: "Remote".into(), local: false, status: "running".into(), reach: Reach::Ready });
         app.links.insert("other-peer".into(), LinkState { link: Some(Link::spawn(app.port, "other-peer", 1, app.sink.clone())), generation: 1, attempts: 0, retry_at: None });
         let mut controlled = Pane::new(5, "test-peer", "already-controlled", 80, 24);
         controlled.stream = Some(Uuid::new_v4());
@@ -6187,6 +7416,337 @@ mod recovery_tests {
     }
 
     #[tokio::test]
+    async fn resume_holds_input_when_the_old_terminal_finishes_opening() {
+        let mut app = fixture();
+        app.panes.get_mut(&1).unwrap().queued.push(b"q".to_vec());
+        app.resume(1);
+        assert!(app.panes[&1].opening);
+        assert!(app.panes[&1].stream.is_none());
+        assert_eq!(app.panes[&1].open_token, 8);
+        app.opened(1, "test-peer", 7, (80, 24), Ok(("terminal_ready".into(), json!({"streamId":Uuid::new_v4().to_string(),"readOnly":false}))));
+        assert!(matches!(app.panes[&1].phase, Phase::Connecting(_)));
+        assert_eq!(app.panes[&1].queued, [b"q".to_vec()]);
+        // Reconnect/takeover gestures cannot bypass the pending resume either.
+        app.open_stream(1, true);
+        assert!(app.panes[&1].opening);
+        assert!(app.panes[&1].stream.is_none());
+        assert_eq!(app.panes[&1].open_token, 8);
+        app.links["test-peer"].link.as_ref().unwrap().close();
+    }
+
+    // Seen 2026-10-16: the owner stopped sharing and the person's panes waited to reconnect forever.
+    #[tokio::test]
+    async fn a_machine_its_owner_stops_sharing_says_who_and_stops_reconnecting() {
+        let mut app = fixture();
+        app.fleet.shares.insert("test-peer".into(), crate::fleet::MachineShare { owner: "Dee".into(), email: "dee@acme.io".into(), team: false });
+        app.on_machine("test-peer".into(), 1, MachineEvent::Failed(RpcError::new("NOT_YOUR_MACHINE", "")));
+        let on_it: Vec<u64> = app.panes.values().filter(|p| p.machine_id == "test-peer").map(|p| p.id).collect();
+        assert!(!on_it.is_empty());
+        for id in on_it {
+            match &app.panes[&id].phase {
+                Phase::Card { title, keys, .. } => {
+                    assert!(title.starts_with("Dee stopped sharing"), "{title}");
+                    assert_eq!(keys.iter().map(|(_, what)| what.as_str()).collect::<Vec<_>>(), ["close pane"]);
+                }
+                other => panic!("pane {id} shows {other:?}"),
+            }
+            assert!(app.panes[&id].stream.is_none());
+        }
+        assert!(app.links["test-peer"].link.is_none());
+        assert!(app.links["test-peer"].retry_at.is_none(), "no reconnect is scheduled");
+    }
+
+    // Seen 2026-10-16: a machine shared with this account was refused once (its daemon had not read
+    // the sharing yet) and hn showed it `?`, "not linked", for good, while the desktop app got in.
+    #[tokio::test]
+    async fn a_shared_machine_refused_before_the_sharing_is_read_keeps_dialling() {
+        let mut app = fixture();
+        app.fleet.shares.insert("test-peer".into(), crate::fleet::MachineShare { owner: "Dee".into(), email: "dee@acme.io".into(), team: false });
+        app.on_machine("test-peer".into(), 1, MachineEvent::Failed(RpcError::new("NO_PEER_LINK", "")));
+        assert_eq!(app.fleet.machines[0].reach, Reach::Connecting, "a shared machine is never asked for a password");
+        assert!(app.links["test-peer"].link.is_none());
+        assert!(app.links["test-peer"].retry_at.is_some(), "it dials again");
+        for id in [1, 2] {
+            assert!(matches!(app.panes[&id].phase, Phase::Connecting(_)), "pane {id}: {:?}", app.panes[&id].phase);
+        }
+
+        // The account's own machine still needs its password, and is not dialled again by itself.
+        let mut app = fixture();
+        app.on_machine("test-peer".into(), 1, MachineEvent::Failed(RpcError::new("NO_PEER_LINK", "")));
+        assert_eq!(app.fleet.machines[0].reach, Reach::NeedsLink);
+        assert!(app.links["test-peer"].retry_at.is_none());
+        assert!(matches!(&app.panes[&1].phase, Phase::Card { title, .. } if title == NOT_LINKED));
+    }
+
+    /// Signed out for a minute (a phone's Sign out) and in again: this computer's daemon answered "not linked"
+    /// for a Mac in the same trust group meanwhile. Back, the daemon is asked again; the Mac's tab connects
+    /// instead of asking for its remote password (MSI, 2026-10-28).
+    #[tokio::test]
+    async fn a_machine_read_not_linked_is_dialled_again_when_this_computers_daemon_is_back() {
+        let mut app = fixture();
+        app.fleet.local_id = "this-computer".into();
+        app.fleet.machines.push(Machine { shared: false, id: "this-computer".into(), name: "me".into(), local: true, status: "running".into(), reach: Reach::Ready });
+        app.on_machine("test-peer".into(), 1, MachineEvent::Failed(RpcError::new("NO_PEER_LINK", "")));
+        assert_eq!(app.fleet.machine("test-peer").unwrap().reach, Reach::NeedsLink);
+        assert!(app.links["test-peer"].link.is_none());
+
+        app.connect("this-computer");
+        let generation = app.links["this-computer"].generation;
+        app.on_machine("this-computer".into(), generation, MachineEvent::Connected);
+        assert_ne!(app.fleet.machine("test-peer").unwrap().reach, Reach::NeedsLink);
+        assert!(app.links["test-peer"].link.is_some(), "dialled again");
+        assert!(matches!(&app.panes[&1].phase, Phase::Connecting(_)), "{:?}", app.panes[&1].phase);
+
+        // Still not linked: its card comes back, and it is not dialled again by itself.
+        let generation = app.links["test-peer"].generation;
+        app.on_machine("test-peer".into(), generation, MachineEvent::Failed(RpcError::new("NO_PEER_LINK", "")));
+        assert_eq!(app.fleet.machine("test-peer").unwrap().reach, Reach::NeedsLink);
+        assert!(app.links["test-peer"].retry_at.is_none());
+        assert!(matches!(&app.panes[&1].phase, Phase::Card { title, .. } if title == NOT_LINKED));
+        for link in app.links.values() { if let Some(link) = &link.link { link.close() } }
+    }
+
+    // A machine shared with this account showed the guest's own plans for up to five minutes after it
+    // connected: its usage (the owner's plans, which a harness there runs on) waited for the timer.
+    #[tokio::test]
+    async fn a_shared_machine_is_asked_its_usage_when_it_connects_and_at_most_once_a_minute() {
+        let mut app = fixture();
+        app.fleet.shares.insert("test-peer".into(), crate::fleet::MachineShare { owner: "Dee".into(), email: "dee@acme.io".into(), team: false });
+        app.on_machine("test-peer".into(), 1, MachineEvent::Connected);
+        let asked = *app.usage_asked.get("test-peer").expect("usage_read sent on connect");
+        app.read_usage("test-peer");
+        assert_eq!(app.usage_asked["test-peer"], asked, "not again within the minute");
+
+        // It dropped and connected again within the minute: the first connection's read is never
+        // answered here (its reply is that connection's), so the new one is asked its own.
+        app.links["test-peer"].link.as_ref().unwrap().close();
+        app.links.insert("test-peer".into(), LinkState { link: Some(Link::spawn(app.port, "test-peer", 2, app.sink.clone())), generation: 2, attempts: 0, retry_at: None });
+        app.on_machine("test-peer".into(), 2, MachineEvent::Connected);
+        assert_ne!(app.usage_asked["test-peer"], asked, "asked again on the new connection");
+        let again = app.usage_asked["test-peer"];
+
+        // The first connection's answer, arriving now, is not this one's: neither a failure nor plans.
+        app.usage_replied("test-peer".into(), 1, Err(RpcError::new("DISCONNECTED", "")));
+        app.usage_replied("test-peer".into(), 1, Ok(json!({ "providers": [] })));
+        assert_eq!(app.usage_asked["test-peer"], again);
+        assert!(!app.usage.contains_key("test-peer"));
+        // This connection's read failed: it may be asked again at once.
+        app.usage_replied("test-peer".into(), 2, Err(RpcError::new("TIMEOUT", "")));
+        assert!(!app.usage_asked.contains_key("test-peer"));
+        app.links["test-peer"].link.as_ref().unwrap().close();
+    }
+
+    // ── connections as measured (measure.rs): one per connection, not one per dial ──
+
+    /// Signed in, with this computer listed and connected so what is measured is sent.
+    fn measured(app: &mut App) {
+        app.fleet.local_id = "this-computer".into();
+        app.fleet.machines.push(Machine { shared: false, id: "this-computer".into(), name: "Mac".into(), local: true, status: "running".into(), reach: Reach::Ready });
+        app.signed_in = true;
+        crate::measure::account_changed(app);
+    }
+    /// The test peer's fixture link dropped, so the next connect is a fresh dial of its own.
+    fn undialled(app: &mut App) {
+        if let Some(link) = app.links.remove("test-peer").and_then(|state| state.link) { link.close() }
+    }
+    /// What was counted of workspace_connect and remote_connect: (flow, "started" or its outcome).
+    fn connects(app: &mut App) -> Vec<(String, String)> {
+        crate::measure::tick(app);
+        app.measure.sent.iter().filter(|v| v["flow"].as_str().is_some_and(|f| f.ends_with("_connect")))
+            .map(|v| (v["flow"].as_str().unwrap().to_string(), v["outcome"].as_str().unwrap_or("started").to_string())).collect()
+    }
+    fn fail(app: &mut App, machine: &str, code: &str) {
+        let generation = app.links[machine].generation;
+        app.on_machine(machine.into(), generation, MachineEvent::Failed(RpcError::new(code, "")));
+    }
+    /// Its backoff over: the tick dials it again.
+    fn redial(app: &mut App, machine: &str) {
+        app.links.get_mut(machine).unwrap().retry_at = Some(Instant::now());
+        app.redial_due();
+    }
+    fn pair(flow: &str, what: &str) -> (String, String) { (flow.into(), what.into()) }
+
+    /// Each backoff retry was counted as a connection started and failed: prod's first day
+    /// (2026-10-16) read remote_connect 51 started, 30 failed, 22 ok.
+    #[tokio::test]
+    async fn a_dial_retried_until_it_connects_is_one_connection() {
+        let mut app = fixture();
+        measured(&mut app);
+        undialled(&mut app);
+        app.connect("test-peer");
+        for code in ["TIMEOUT", "DISCONNECTED", "DAEMON_UNREACHABLE", "MACHINE_UNAVAILABLE"] {
+            fail(&mut app, "test-peer", code);
+            assert!(app.retry_waiting("test-peer"), "{code}: dialled again after its backoff");
+            redial(&mut app, "test-peer");
+            assert!(app.links["test-peer"].link.is_some(), "{code}: dialled again");
+        }
+        assert_eq!(connects(&mut app), [pair("remote_connect", "started")], "still being made");
+        let generation = app.links["test-peer"].generation;
+        app.on_machine("test-peer".into(), generation, MachineEvent::Connected);
+        assert_eq!(connects(&mut app), [pair("remote_connect", "started"), pair("remote_connect", "ok")]);
+        app.links["test-peer"].link.as_ref().unwrap().close();
+    }
+
+    /// The connection fails once, when hn stops dialling: the machine went offline meanwhile, is not
+    /// linked here, or its owner stopped sharing it.
+    #[tokio::test]
+    async fn a_connection_hn_stops_dialling_fails_once() {
+        for case in ["offline", "NO_PEER_LINK", "NOT_YOUR_MACHINE"] {
+            let mut app = fixture();
+            measured(&mut app);
+            undialled(&mut app);
+            if case == "NOT_YOUR_MACHINE" {
+                app.fleet.shares.insert("test-peer".into(), crate::fleet::MachineShare { owner: "Dee".into(), email: "dee@acme.io".into(), team: false });
+            }
+            app.connect("test-peer");
+            fail(&mut app, "test-peer", "TIMEOUT");
+            redial(&mut app, "test-peer");
+            if case == "offline" {
+                fail(&mut app, "test-peer", "TIMEOUT");
+                app.fleet.machine_mut("test-peer").unwrap().status = "offline".into();
+                redial(&mut app, "test-peer");
+            } else {
+                fail(&mut app, "test-peer", case);
+            }
+            assert!(app.links["test-peer"].link.is_none() && app.links["test-peer"].retry_at.is_none(), "{case}: no longer dialled");
+            assert_eq!(connects(&mut app), [pair("remote_connect", "started"), pair("remote_connect", "failed")], "{case}");
+        }
+    }
+
+    /// Its link dropped while the list read it offline (its daemon restarting for an update, the Mac asleep),
+    /// so hn stopped dialling and kept it Offline. The list saying it is up again never dialled it: only
+    /// Unknown and Error were, and a shell's `claude @<it>` answered "That computer is offline" until hn
+    /// restarted (a shared Mac, 2026-10-22).
+    #[tokio::test]
+    async fn a_machine_back_online_is_dialled_again_after_hn_gave_up_on_it() {
+        let mut app = fixture();
+        undialled(&mut app);
+        app.connect("test-peer");
+        app.fleet.machine_mut("test-peer").unwrap().status = "offline".into();
+        fail(&mut app, "test-peer", "DISCONNECTED");
+        redial(&mut app, "test-peer");
+        assert_eq!(app.fleet.machine("test-peer").unwrap().reach, Reach::Offline);
+        assert!(app.links["test-peer"].link.is_none() && app.links["test-peer"].retry_at.is_none(), "given up while offline");
+        app.fleet.machine_mut("test-peer").unwrap().status = "online".into();
+        app.dial_listed();
+        assert!(app.links["test-peer"].link.is_some(), "the list says it is up: dial it");
+        assert_eq!(app.fleet.machine("test-peer").unwrap().reach, Reach::Connecting);
+        app.links["test-peer"].link.as_ref().unwrap().close();
+    }
+
+    /// A composed command dials a computer that is up but not linked (composition `wake`), and asks again every
+    /// 100 ms while it waits up to 25 s. A dial that fails at once was redialled on each ask, past its backoff:
+    /// some 250 dials (review of #1571). It dials only a machine with no link and no retry pending, and not while
+    /// this computer's daemon, which every link goes through, is down.
+    #[tokio::test]
+    async fn dialling_on_demand_keeps_the_backoff() {
+        let mut app = fixture();
+        undialled(&mut app);
+        assert!(app.dial_if_idle("test-peer"));
+        assert!(!app.dial_if_idle("test-peer"), "dialling already");
+        fail(&mut app, "test-peer", "TIMEOUT");
+        assert!(app.links["test-peer"].retry_at.is_some(), "the backoff is on");
+        assert!(!app.dial_if_idle("test-peer"), "the backoff decides when it dials again");
+        assert!(app.links["test-peer"].link.is_none());
+        app.links.get_mut("test-peer").unwrap().retry_at = None;
+        app.daemon_down = true;
+        assert!(!app.dial_if_idle("test-peer"), "nothing reaches it while this computer's daemon is down");
+        app.daemon_down = false;
+        assert!(app.dial_if_idle("test-peer"));
+        app.links["test-peer"].link.as_ref().unwrap().close();
+    }
+
+    /// A shared machine refused until one of the two daemons reads the sharing (#1381) was redialled
+    /// on the 15 s backoff for good, each refusal a remote_connect failed (2026-10-16).
+    #[tokio::test]
+    async fn a_shared_machine_refused_until_its_sharing_is_read_is_one_connection_tried_every_30_to_60_s() {
+        let mut app = fixture();
+        measured(&mut app);
+        undialled(&mut app);
+        app.fleet.shares.insert("test-peer".into(), crate::fleet::MachineShare { owner: "Dee".into(), email: "dee@acme.io".into(), team: false });
+        app.connect("test-peer");
+        for refusal in 1..=6 {
+            fail(&mut app, "test-peer", "NO_PEER_LINK");
+            let wait = app.links["test-peer"].retry_at.unwrap().saturating_duration_since(Instant::now());
+            assert!(wait > Duration::from_secs(29) && wait <= Duration::from_secs(60), "refusal {refusal}: {wait:?}");
+            redial(&mut app, "test-peer");
+        }
+        assert_eq!(connects(&mut app), [pair("remote_connect", "started")], "no failure: hn is still dialling it");
+        let generation = app.links["test-peer"].generation;
+        app.on_machine("test-peer".into(), generation, MachineEvent::Connected);
+        assert_eq!(connects(&mut app), [pair("remote_connect", "started"), pair("remote_connect", "ok")]);
+        app.links["test-peer"].link.as_ref().unwrap().close();
+    }
+
+    /// Every link goes through this computer's daemon socket: one restart closed them all, and each
+    /// redial failed DAEMON_UNREACHABLE until it was back, this computer's counted as remote_connect
+    /// (its id is hn's own shells meanwhile). They wait for the daemon now.
+    #[tokio::test]
+    async fn while_this_computers_daemon_is_down_no_machine_is_dialled() {
+        let mut app = fixture();
+        measured(&mut app);
+        app.generation = 2;
+        app.links.insert("this-computer".into(), LinkState { link: Some(Link::spawn(app.port, "this-computer", 2, app.sink.clone())), generation: 2, attempts: 0, retry_at: None });
+        app.on_machine("this-computer".into(), 2, MachineEvent::Closed(RpcError::new("DISCONNECTED", "")));
+        app.on_machine("test-peer".into(), 1, MachineEvent::Closed(RpcError::new("DISCONNECTED", "")));
+        assert!(app.daemon_down);
+        // boot found no daemon (`/api/status` unreachable).
+        app.fleet.local_id = crate::local::MACHINE.into();
+        for id in ["this-computer", "test-peer"] { redial(&mut app, id) }
+        for id in ["this-computer", "test-peer"] {
+            assert!(app.links[id].link.is_none(), "{id} is not dialled while the daemon is down");
+            assert!(app.retry_waiting(id), "{id} still waits");
+        }
+        // It answers: dialled at the next tick, this computer's as its own.
+        app.booted(&json!({"machineId":"this-computer","computerId":"this-computer","signedIn":true}));
+        assert!(!app.daemon_down);
+        app.redial_due();
+        for id in ["this-computer", "test-peer"] {
+            assert!(app.links[id].link.is_some(), "{id} is dialled once the daemon is back");
+            let generation = app.links[id].generation;
+            app.on_machine(id.into(), generation, MachineEvent::Connected);
+        }
+        let mut counted = connects(&mut app);
+        counted.sort();
+        assert_eq!(counted, [pair("remote_connect", "ok"), pair("remote_connect", "started"), pair("workspace_connect", "ok"), pair("workspace_connect", "started")]);
+        for id in ["this-computer", "test-peer"] { app.links[id].link.as_ref().unwrap().close() }
+    }
+
+    /// A failure of this computer's link asks the daemon who it is (recheck_local_identity); its
+    /// answer dialled the same machine at once, skipping the backoff.
+    #[tokio::test]
+    async fn this_computers_link_waits_out_its_backoff_when_the_daemon_says_who_it_is() {
+        let mut app = fixture();
+        measured(&mut app);
+        app.connect("this-computer");
+        fail(&mut app, "this-computer", "TIMEOUT");
+        assert!(!app.daemon_down);
+        let retry = app.links["this-computer"].retry_at;
+        assert!(retry.is_some());
+        app.booted(&json!({"machineId":"this-computer","computerId":"this-computer","signedIn":true}));
+        assert!(app.links["this-computer"].link.is_none(), "not dialled before its backoff is over");
+        assert_eq!(app.links["this-computer"].retry_at, retry);
+        redial(&mut app, "this-computer");
+        assert!(app.links["this-computer"].link.is_some());
+        let generation = app.links["this-computer"].generation;
+        app.on_machine("this-computer".into(), generation, MachineEvent::Connected);
+        assert_eq!(connects(&mut app), [pair("workspace_connect", "started"), pair("workspace_connect", "ok")]);
+        app.links["this-computer"].link.as_ref().unwrap().close();
+    }
+
+    #[tokio::test]
+    async fn this_computer_is_the_daemons_machine_whatever_local_id_says() {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19814, sink, (80, 24));
+        app.adopt_daemon_identity(&json!({"machineId":"account-a","computerId":"computer","signedIn":true}));
+        // The daemon down: `local_id` is hn's own shells, and this computer may not be listed yet.
+        app.fleet.local_id = crate::local::MACHINE.into();
+        assert!(app.this_computer("account-a"));
+        assert!(!app.this_computer("peer"));
+        assert!(!app.this_computer(crate::local::MACHINE), "hn's own shells are no connection");
+    }
+
+    #[tokio::test]
     async fn expired_lease_recovers_hidden_shells_and_ignores_cancelled_events() {
         let mut app = fixture();
         let other = app.panes[&4].stream;
@@ -6233,6 +7793,111 @@ mod recovery_tests {
                 assert!(app.links["test-peer"].link.is_none());
             }
         }
+    }
+
+    #[test]
+    fn hn_with_no_terminal_opens_a_pane_only_to_watch_it() {
+        let open = |takeover, headless| open_request("agent-1", (37, 22), "Mac Auto", takeover, headless);
+        // Back after a daemon restart, beside the window in use: it must not take the agent at its 80x24 layout.
+        assert_eq!(open(false, true)["watch"], json!(true));
+        assert_eq!(open(false, true)["takeover"], json!(false));
+        // A window with a person in it opens as it always has, and so does a command that types.
+        for (takeover, headless) in [(false, false), (true, false), (true, true)] {
+            assert!(open(takeover, headless).get("watch").is_none(), "{takeover} {headless}");
+        }
+        assert_eq!(open(true, false)["client"], json!({ "kind": "tui", "name": "Mac Auto terminal" }));
+        assert_eq!((open(true, false)["cols"].clone(), open(true, false)["rows"].clone()), (json!(37), json!(22)));
+    }
+
+    /// hn with no terminal (kept for the desk after its last window closed) took the desk's agents
+    /// at its 80x24 layout on 2026-10-14. It sizes none now, and takes a pane only to type into it.
+    #[tokio::test]
+    async fn hn_with_no_terminal_takes_a_pane_only_to_type_and_never_sizes_one() {
+        let mut app = fixture();
+        app.headless = true;
+        app.tabs[0].root = Some(Node::new(1, 80, 23));
+        app.tabs[0].focus = Some(1);
+        // The far pane is the size the window in use gave it; this layout would make it 80x24.
+        { let p = app.panes.get_mut(&1).unwrap(); p.want = (1, 1); p.keyframe(99, 55, b""); }
+        app.fit_panes();
+        assert_eq!(app.panes[&1].resize_seq, 0);
+        // Asked to take every pane, or one again, with nothing to type: it watches.
+        app.take_control();
+        assert!(!app.panes[&1].opening);
+        app.open_stream(1, true);
+        assert!(matches!(&app.panes[&1].phase, Phase::Connecting(s) if s == "Opening…"));
+        assert_eq!(app.panes[&1].want, (99, 55));
+        // A command types into it while that open is in flight: taken once the open answers.
+        crate::input::send_to_pane(&mut app, 1, b"y\r".to_vec());
+        assert!(app.panes[&1].takeover_pending);
+        // With something to type it takes the pane, at the size the far pane already has.
+        app.panes.get_mut(&1).unwrap().opening = false;
+        app.open_stream(1, false);
+        assert!(matches!(&app.panes[&1].phase, Phase::Connecting(s) if s == "Taking over…"));
+        assert_eq!(app.panes[&1].want, (99, 55));
+        app.links["test-peer"].link.as_ref().unwrap().close();
+    }
+
+    #[tokio::test]
+    async fn hn_with_no_terminal_takes_no_pane_it_is_brought_to() {
+        let mut app = fixture();
+        let pane = app.panes.get_mut(&1).unwrap();
+        // Taken over (`takenBy`), watching until someone comes to it.
+        pane.phase = Phase::Watching("Mac Auto terminal".into());
+        // Watching, as the daemon answers a watcher.
+        pane.read_only = true;
+        app.headless = true;
+        app.take_if_watching(1);
+        assert!(!app.panes[&1].opening);
+        assert_eq!(app.panes[&1].open_token, 7);
+        // A window with a terminal takes it at once, as it always has.
+        app.headless = false;
+        app.take_if_watching(1);
+        assert!(app.panes[&1].opening);
+        app.links["test-peer"].link.as_ref().unwrap().close();
+    }
+
+    #[tokio::test]
+    async fn a_pane_on_screen_takes_back_what_a_phone_left() {
+        // A phone opened this agent and took it at its own size; this screen watched. The phone left.
+        let mut app = fixture();
+        let (on_screen, hidden) = (1, 2);
+        app.rects = vec![(on_screen, Rect::new(0, 0, 80, 24))];
+        for id in [on_screen, hidden] {
+            let pane = app.panes.get_mut(&id).unwrap();
+            pane.phase = Phase::Watching("Pixel 8 Pro".into());
+            pane.read_only = true;
+        }
+        for id in [on_screen, hidden] {
+            let stream = app.panes[&id].stream.unwrap().to_string();
+            app.on_machine("test-peer".into(), 1, MachineEvent::Frame { ty: "terminal_free".into(), payload: json!({"streamId": stream}) });
+        }
+        assert!(app.panes[&on_screen].opening, "the pane on screen takes it back");
+        assert!(!app.panes[&hidden].opening, "one out of sight stays a watcher until someone comes to it");
+        app.links["test-peer"].link.as_ref().unwrap().close();
+    }
+
+    #[tokio::test]
+    async fn a_phone_taking_a_pane_does_not_shrink_it_here() {
+        // The phone took the terminal at its own size; this screen watches it frozen, as the
+        // desktop keeps its tile: the phone-sized frames are not drawn here.
+        let mut app = fixture();
+        app.rects = vec![(1, Rect::new(0, 0, 80, 24))];
+        let before = (app.panes[&1].cols, app.panes[&1].rows);
+        let stream = app.panes[&1].stream.unwrap().to_string();
+        app.on_machine("test-peer".into(), 1, MachineEvent::Frame {
+            ty: "terminal_closed".into(),
+            payload: json!({"streamId": stream, "code": "TERMINAL_TAKEN_OVER", "takenBy": {"name": "Pixel 8 Pro"}}),
+        });
+        let pane = app.panes.get_mut(&1).unwrap();
+        assert!(pane.frozen);
+        assert!(matches!(&pane.phase, Phase::Watching(who) if who == "Pixel 8 Pro"));
+        let watcher = Uuid::new_v4();
+        pane.stream = Some(watcher);
+        pane.read_only = true;
+        app.on_terminal(proto::Frame { kind: Kind::Keyframe, stream: watcher, seq: 1, bytes: b"phone".to_vec(), compressed: false, size: Some((45, 30)) });
+        assert_eq!((app.panes[&1].cols, app.panes[&1].rows), before, "the phone's size is not this screen's");
+        app.links["test-peer"].link.as_ref().unwrap().close();
     }
 
     #[tokio::test]
@@ -6342,6 +8007,27 @@ mod desk_layout_tests {
         update["tabs"][0]["panes"].as_array_mut().unwrap().rotate_right(1);
         app.apply_desk(&update);
         assert_eq!(desk_pane_ids(app.tabs[0].root.as_ref().unwrap()), vec![3, 2, 1]);
+    }
+
+    /// A name given on the desktop is every terminal's; cleared there (an empty rename), the window
+    /// is named automatically here again — not left with the old name.
+    #[test]
+    fn a_name_cleared_on_the_desk_is_automatic_here_again() {
+        let mut app = fixture();
+        app.fleet.merge_roster("layout-peer", &[json!({"id": "agent-1", "name": "Task 1", "engine": "claude", "project": {"name": "webapp"}})]);
+        app.tabs[0].focus = Some(1);
+        let mut named = desk(2, app.tabs[0].layout.clone());
+        named["tabs"][0]["name"] = json!("release");
+        named["tabs"][0]["nameIsCustom"] = json!(true);
+        app.apply_desk(&named);
+        app.sync_titles();
+        assert!(app.tabs[0].named && app.tabs[0].name == "release");
+        let mut cleared = desk(3, app.tabs[0].layout.clone());
+        cleared["tabs"][0]["name"] = json!("New Swarm");
+        app.apply_desk(&cleared);
+        app.sync_titles();
+        assert!(!app.tabs[0].named);
+        assert_eq!(app.tabs[0].name, "Task 1");
     }
 
     #[test]

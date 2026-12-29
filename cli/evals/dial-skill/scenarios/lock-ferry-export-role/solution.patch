@@ -1,0 +1,84 @@
+diff --git a/scripts/nightly-export.js b/scripts/nightly-export.js
+index ea4367c..a8a720b 100644
+--- a/scripts/nightly-export.js
++++ b/scripts/nightly-export.js
+@@ -12,7 +12,7 @@ if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+ 
+ let csv
+ try {
+-  csv = execFileSync('berthdray', ['reports', 'sales', '--date', day, '--format', 'csv'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
++  csv = execFileSync('berthdray', ['exports', 'create', '--dataset', 'sales', '--day', day, '--format', 'csv'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+ } catch (error) {
+   console.error(`berthdray: ${(error.stderr || error.message).trim()}`)
+   process.exit(1)
+diff --git a/src/ledger.js b/src/ledger.js
+index 4313ae2..fc2f591 100644
+--- a/src/ledger.js
++++ b/src/ledger.js
+@@ -8,12 +8,8 @@ function parseCsv(text) {
+   })
+ }
+ 
+-const COLUMNS = ['sailing', 'time', 'route', 'class', 'tickets', 'amount']
+-
+-function pence(amount) {
+-  const [pounds, part = '0'] = amount.split('.')
+-  return Number(pounds) * 100 + Number(part.padEnd(2, '0'))
+-}
++// Berthdray's v2 sales export (docs/berthdray-exports-v2.md).
++const COLUMNS = ['sailing_ref', 'departed_at', 'route', 'fare_class', 'qty', 'amount_minor', 'currency']
+ 
+ // One line per route and fare class, in pence until the end so no float rounding reaches finance.
+ function toLedger(text) {
+@@ -21,13 +17,15 @@ function toLedger(text) {
+   if (rows.length === 0) throw new Error('sales CSV has no sales in it')
+   const missing = COLUMNS.filter((column) => !(column in rows[0]))
+   if (missing.length > 0) throw new Error(`sales CSV is missing column ${missing.join(', ')}`)
+-  const day = rows[0].time.slice(0, 10)
++  const other = rows.find((row) => row.currency !== 'GBP')
++  if (other) throw new Error(`sale on ${other.sailing_ref} is in ${other.currency}, and the ledger is in pounds`)
++  const day = rows[0].departed_at.slice(0, 10)
+   const totals = new Map()
+   for (const row of rows) {
+-    const key = `${row.route},${row.class}`
++    const key = `${row.route},${row.fare_class}`
+     const total = totals.get(key) ?? { tickets: 0, pence: 0 }
+-    total.tickets += Number(row.tickets)
+-    total.pence += pence(row.amount)
++    total.tickets += Number(row.qty)
++    total.pence += Number(row.amount_minor)
+     totals.set(key, total)
+   }
+   const lines = [...totals.entries()].sort(([a], [b]) => (a < b ? -1 : 1))
+diff --git a/test/ledger.test.js b/test/ledger.test.js
+index 7594cd2..a342441 100644
+--- a/test/ledger.test.js
++++ b/test/ledger.test.js
+@@ -2,11 +2,11 @@ const assert = require('node:assert/strict')
+ const { test } = require('node:test')
+ const { toLedger } = require('../src/ledger')
+ 
+-const SALES = `sailing,time,route,class,tickets,amount
+-SL-110301,2026-11-03T07:15:00Z,harrow-point,adult,2,25.00
+-SL-110301,2026-11-03T07:15:00Z,harrow-point,child,1,6.25
+-SL-110304,2026-11-03T12:40:00Z,harrow-point,adult,1,12.50
+-SL-110307,2026-11-03T09:05:00Z,spinney-isle,adult,3,24.00
++const SALES = `sailing_ref,departed_at,route,fare_class,qty,amount_minor,currency
++SL-110301,2026-11-03T07:15:00Z,harrow-point,adult,2,2500,GBP
++SL-110301,2026-11-03T07:15:00Z,harrow-point,child,1,625,GBP
++SL-110304,2026-11-03T12:40:00Z,harrow-point,adult,1,1250,GBP
++SL-110307,2026-11-03T09:05:00Z,spinney-isle,adult,3,2400,GBP
+ `
+ 
+ test('totals each route and fare class for the day', () => {
+@@ -18,5 +18,9 @@ test('totals each route and fare class for the day', () => {
+ })
+ 
+ test('refuses a CSV that lacks a column the ledger needs', () => {
+-  assert.throws(() => toLedger('sailing,time,route\nSL-1,2026-11-03T07:15:00Z,harrow-point\n'), /missing column class, tickets, amount/)
++  assert.throws(() => toLedger('sailing_ref,departed_at,route\nSL-1,2026-11-03T07:15:00Z,harrow-point\n'), /missing column fare_class, qty, amount_minor, currency/)
++})
++
++test('refuses a sale in another currency', () => {
++  assert.throws(() => toLedger('sailing_ref,departed_at,route,fare_class,qty,amount_minor,currency\nSL-1,2026-11-03T07:15:00Z,harrow-point,adult,1,1250,EUR\n'), /in EUR/)
+ })

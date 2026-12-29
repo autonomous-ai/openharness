@@ -1,0 +1,10 @@
+{
+  "name": "dunnockreach-support-sync",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node --env-file-if-exists=.env src/main.js",
+    "test": "node --test"
+  }
+}

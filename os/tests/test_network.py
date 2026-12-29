@@ -35,10 +35,63 @@ class Screen:
 
 
 class Network(unittest.TestCase):
+    def setUp(self):
+        # No setup hotspot unless a test says so (SetupHotspot below): its own nmcli call stays out of
+        # the counted ones.
+        hotspot = patch.object(network, 'setup_hotspot_up', return_value=False)
+        hotspot.start()
+        self.addCleanup(hotspot.stop)
+        self.enterContext(patch.object(network, 'hold_radio', return_value=False))
     def test_privileged_form_uses_a_fixed_executable_not_the_callers_path(self):
         with patch.object(network.subprocess, 'run', return_value=result()) as run:
             network.nmcli('general')
         self.assertEqual(run.call_args.args[0][0], '/usr/bin/nmcli')
+
+    def test_unavailable_ethernet_remains_selectable_for_explicit_reconnection(self):
+        devices = ('lo:loopback:connected (externally)\nens5:ethernet:unavailable\n'
+                   'eth1:ethernet:disconnected\nwlan0:wifi:unavailable\n')
+        with patch.object(network, 'nmcli', return_value=result(output=devices)):
+            self.assertEqual(network.wired_devices(), [
+                ['ens5', 'ethernet', 'unavailable'], ['eth1', 'ethernet', 'disconnected']])
+
+    def test_ethernet_waits_for_availability_before_selecting_a_profile(self):
+        with patch.object(network.subprocess, 'run', return_value=result()) as link, \
+             patch.object(network, 'nmcli', side_effect=[result(output='20 (unavailable)'),
+                 result(output='30 (disconnected)'), result()]) as command, \
+             patch.object(network.time, 'sleep'):
+            self.assertTrue(network.connect_wired('ens5', 'unavailable'))
+        self.assertEqual(link.call_args.args[0], ['/usr/bin/ip', 'link', 'set', 'dev', 'ens5', 'up'])
+        self.assertEqual([call.args for call in command.call_args_list], [
+            ('-g', 'GENERAL.STATE', 'device', 'show', 'ens5'),
+            ('-g', 'GENERAL.STATE', 'device', 'show', 'ens5'),
+            ('device', 'connect', 'ens5')])
+
+    def test_ethernet_does_not_interrupt_automatic_reconnection(self):
+        with patch.object(network.subprocess, 'run', return_value=result()), \
+             patch.object(network, 'nmcli', side_effect=[result(output='70 (connecting)'),
+                 result(output='100 (connected)')]) as command, patch.object(network.time, 'sleep'):
+            self.assertTrue(network.connect_wired('ens5', 'unavailable'))
+        self.assertFalse(any(call.args[:2] == ('device', 'connect') for call in command.call_args_list))
+
+    def test_ethernet_does_not_create_a_profile_when_the_link_stays_unavailable(self):
+        with patch.object(network.subprocess, 'run', return_value=result()), \
+             patch.object(network, 'nmcli', return_value=result(output='20 (unavailable)')) as command, \
+             patch.object(network.time, 'monotonic', side_effect=[0, 11]):
+            self.assertFalse(network.connect_wired('ens5', 'unavailable'))
+        command.assert_called_once_with('-g', 'GENERAL.STATE', 'device', 'show', 'ens5', wait=2)
+
+    def test_ethernet_link_failure_stops_before_activation(self):
+        with patch.object(network.subprocess, 'run', return_value=result(1)), \
+             patch.object(network, 'nmcli') as command:
+            self.assertFalse(network.connect_wired('ens5', 'unavailable'))
+        command.assert_not_called()
+
+    def test_disconnected_ethernet_keeps_normal_networkmanager_selection(self):
+        with patch.object(network.subprocess, 'run') as link, \
+             patch.object(network, 'nmcli', return_value=result()) as command:
+            self.assertTrue(network.connect_wired('ens5', 'disconnected'))
+        link.assert_not_called()
+        command.assert_called_once_with('device', 'connect', 'ens5', wait=30)
 
     def test_scans_escape_ssids_and_deduplicate_radios_without_hiding_open_networks(self):
         rows = 'a\\:network:60:WPA2:wlan0:aa\\:bb:\nopen:90:--:wlan0:bb\\:cc:\na\\:network:88:WPA2:wlan0:cc\\:dd:*\n:80:WPA2:wlan0:dd\\:ee:\n'
@@ -104,6 +157,24 @@ class Network(unittest.TestCase):
         self.enterContext(patch.object(network, 'wired_devices', return_value=[['eth0', 'ethernet', 'disconnected']]))
         self.enterContext(patch.object(network, 'nmcli', return_value=result()))
         return screen, network.NetworkPage(screen, first_use=first_use)
+
+    def test_a_page_opened_offline_closes_once_the_network_is_back(self):
+        # hn brought it forward during an outage (a phone's setup hotspot): the network came back
+        # some other way, and the page gives its tab back.
+        screen, page = self.page([], first_use=False)
+        clock = iter(range(0, 1000, 3))
+        with patch.object(network, 'connected', side_effect=[False, False, True]), \
+             patch.object(network.time, 'monotonic', side_effect=lambda: next(clock)), \
+             patch.object(screen, 'get_wch', side_effect=curses.error):
+            self.assertEqual(page.run(), 0)
+
+    def test_a_page_opened_online_stays_to_change_networks(self):
+        screen, page = self.page(['\x1b'], first_use=False)
+        clock = iter(range(0, 1000, 3))
+        with patch.object(network, 'connected', return_value=True) as online, \
+             patch.object(network.time, 'monotonic', side_effect=lambda: next(clock)):
+            self.assertEqual(page.run(), 1)
+        self.assertEqual(online.call_count, 1)
 
     def test_first_page_keeps_wifi_above_wired_and_advances_only_after_connection(self):
         screen, page = self.page(['\x1b', '\x03', 'r', '\n'])
@@ -210,6 +281,138 @@ class Network(unittest.TestCase):
             self.assertEqual(page.run(), 0)
         self.assertEqual(command.call_args.args, ('device', 'connect', 'eth0'))
 
+    def test_failed_ethernet_reconnection_keeps_the_network_page_open(self):
+        screen, page = self.page([curses.KEY_DOWN, '\n', '\x1b'], first_use=False)
+        with patch.object(network, 'scan', return_value=[]), \
+             patch.object(network, 'wired_devices', return_value=[['ens5', 'ethernet', 'unavailable']]), \
+             patch.object(network, 'connect_wired', return_value=False) as connect, \
+             patch.object(network, 'nmcli') as command:
+            self.assertEqual(page.run(), 1)
+        connect.assert_called_once_with('ens5', 'unavailable')
+        self.assertIn('Could not connect Ethernet.', '\n'.join(text for _, text in screen.lines))
+        self.assertFalse(any(call.args[:2] == ('connection', 'delete') for call in command.call_args_list))
+
     def test_wide_and_control_characters_fit_the_terminal(self):
         self.assertEqual(network.fit('網路123', 5), '網路1')
         self.assertEqual(network.fit('a\x1b\tb', 6), 'a  b  ')
+
+
+class SetupHotspot(unittest.TestCase):
+    """While setup.py hosts its hotspot for a phone, the page looks as it always does."""
+
+    def test_the_hotspot_is_seen_among_the_active_connections(self):
+        with patch.object(network, 'nmcli', return_value=result(output='harness-setup\nlo\n')):
+            self.assertTrue(network.setup_hotspot_up())
+        with patch.object(network, 'nmcli', return_value=result(output='Glinks 1\n')):
+            self.assertFalse(network.setup_hotspot_up())
+
+    def setUp(self):
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.held = Path(folder.name) / 'setup-screen'
+        self.enterContext(patch.object(network, 'SETUP_SCREEN', str(self.held)))
+        self.enterContext(patch.object(network.time, 'sleep'))
+
+    def test_the_page_takes_the_radio_from_the_hotspot_before_its_first_scan(self):
+        # Someone typed this computer's password at its screen and is offline: the phone's hotspot
+        # goes, then the radio scans, so the list is a real one.
+        events = []
+        screen = Screen(['\n'])
+        page = network.NetworkPage(screen, first_use=True)
+        with patch.object(network, 'connected', return_value=False), \
+             patch.object(network, 'setup_hotspot_up', return_value=True), \
+             patch.object(network, 'wired_devices', return_value=[]), \
+             patch.object(network, 'connect', return_value=True), \
+             patch.object(network, 'nmcli', side_effect=lambda *a, secret=None, wait=8: events.append(a) or result()), \
+             patch.object(network, 'scan', side_effect=lambda rescan=None: events.append(('scan', rescan)) or [WIFI]):
+            self.assertEqual(page.run(), 0)
+        down = events.index(('connection', 'down', 'id', 'harness-setup'))
+        self.assertLess(down, events.index(('scan', True)))
+        # Still held once done: the Wi-Fi chosen here stays while they sign in at the screen.
+        self.assertTrue(self.held.exists())
+
+    def test_a_page_left_alone_lets_the_hotspot_back_until_a_key(self):
+        screen = Screen([])
+        page = network.NetworkPage(screen, first_use=True)
+        now = [0]
+        keys = iter([curses.error, curses.error, 'x', '\n'])
+
+        def key():
+            value = next(keys)
+            if value is curses.error:
+                # Nobody at the keyboard: time passes.
+                now[0] += network.SCREEN_IDLE
+                raise curses.error
+            return value
+
+        held = []
+        with patch.object(network, 'connected', return_value=False), \
+             patch.object(network, 'wired_devices', return_value=[]), \
+             patch.object(network, 'nmcli', return_value=result()), \
+             patch.object(network, 'scan', return_value=[WIFI]), \
+             patch.object(network, 'connect', side_effect=lambda *a: held.append(self.held.exists()) or True), \
+             patch.object(network, 'release_radio', wraps=network.release_radio) as release, \
+             patch.object(network.time, 'monotonic', side_effect=lambda: now[0]), \
+             patch.object(screen, 'get_wch', side_effect=key):
+            self.assertEqual(page.run(), 0)
+        release.assert_called_once()
+        # The key after it took the radio back; the next one chose the Wi-Fi, holding it.
+        self.assertEqual(held, [True])
+        self.assertIn('A phone can set this computer up now', '\n'.join(text for _, text in screen.lines))
+
+    def test_a_computer_a_phone_unlocked_leaves_it_the_radio_until_a_key(self):
+        # The disk opened from a phone: the screen's session started by itself, nobody at it. The
+        # phone sets the Wi-Fi up on setup.py's hotspot; a key here still takes the radio.
+        screen = Screen(['x', '\n'])
+        page = network.NetworkPage(screen, first_use=True)
+        held = []
+        with patch.object(network, 'phone_unlocked', return_value=True), \
+             patch.object(network, 'connected', return_value=False), \
+             patch.object(network, 'wired_devices', return_value=[]), \
+             patch.object(network, 'nmcli', return_value=result()), \
+             patch.object(network, 'scan', return_value=[WIFI]), \
+             patch.object(network, 'hold_radio', wraps=network.hold_radio) as hold, \
+             patch.object(network, 'connect', side_effect=lambda *a: held.append(self.held.exists()) or True):
+            self.assertEqual(page.run(), 0)
+        hold.assert_called_once()
+        self.assertEqual(held, [True])
+        self.assertIn('A phone can set this computer up now', '\n'.join(text for _, text in screen.lines))
+
+    def test_the_hotspot_alone_is_not_online(self):
+        with patch.object(network, 'nmcli', return_value=result(output='connected (local only)')), \
+             patch.object(network, 'setup_hotspot_up', return_value=True), \
+             patch.object(network, 'wired_devices', return_value=[]):
+            self.assertFalse(network.connected())
+        with patch.object(network, 'nmcli', return_value=result(output='connected')), \
+             patch.object(network, 'setup_hotspot_up', return_value=True), \
+             patch.object(network, 'wired_devices', return_value=[['ens5', 'ethernet', 'connected']]):
+            self.assertTrue(network.connected())
+
+    def test_an_empty_list_just_after_starting_is_scanned_at_once(self):
+        # Unlocked at the keyboard after a reset: no hotspot to leave, and NetworkManager's recent
+        # list is still empty. The page scans now rather than showing nothing until Rescan.
+        screen = Screen(['\n'])
+        page = network.NetworkPage(screen, first_use=True)
+        scans = []
+
+        def scan(rescan=None):
+            scans.append(rescan)
+            return [] if len(scans) == 1 else [WIFI]
+
+        with patch.object(network, 'phone_unlocked', return_value=False), \
+             patch.object(network, 'hold_radio', return_value=False), \
+             patch.object(network, 'connected', return_value=False), \
+             patch.object(network, 'wired_devices', return_value=[]), \
+             patch.object(network, 'nmcli', return_value=result()), \
+             patch.object(network, 'scan', side_effect=scan), \
+             patch.object(network, 'connect', return_value=True):
+            self.assertEqual(page.run(), 0)
+        self.assertEqual(scans[:2], [None, True])
+
+    def test_choosing_a_network_on_screen_takes_the_radio_back_first(self):
+        calls = []
+        with patch.object(network, 'setup_hotspot_up', return_value=True), \
+             patch.object(network, 'nmcli', side_effect=lambda *a, secret=None, wait=8: calls.append(a) or result()):
+            self.assertTrue(network.connect(WIFI, 'password1'))
+        self.assertEqual(calls[0], ('connection', 'down', 'id', 'harness-setup'))

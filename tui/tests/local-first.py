@@ -3,6 +3,7 @@
 
 Build cli/dist/cli.js with `cd cli && node build-bundle.mjs` first.
 HN_LOCAL_FIRST_BINARY selects the native hn build (default: tui/target/release/harness-tui).
+HN_LOCAL_FIRST_CLI selects a packaged CLI entry point, for testing an installed release.
 Only disposable homes, owned daemon processes, and explicitly named tmux servers are used.
 """
 import http.client
@@ -16,15 +17,18 @@ import subprocess
 import tempfile
 import time
 
+import harness_home
+
 REPO = Path(__file__).resolve().parents[2]
 BASE = Path(tempfile.mkdtemp(prefix='hnown-', dir='/tmp')).resolve()
 NODE = shutil.which('node')
 TMUX = shutil.which('tmux')
 HN = os.environ.get('HN_LOCAL_FIRST_BINARY', str(REPO / 'tui/target/release/harness-tui'))
+CLI_ENTRY = Path(os.environ.get('HN_LOCAL_FIRST_CLI', REPO / 'cli/dist/cli.js')).resolve()
 assert NODE and TMUX, 'node and tmux are required'
-assert Path(HN).is_file() and (REPO / 'cli/dist/cli.js').is_file(), 'build hn and bundle the CLI first'
+assert Path(HN).is_file() and CLI_ENTRY.is_file(), 'build hn and bundle the CLI first, or select a packaged release'
 PREFIX = f'hn-owners-{os.getpid()}'
-CLI = [NODE, str(REPO / 'cli/dist/cli.js')]
+CLI = [NODE, str(CLI_ENTRY)]
 children = []
 environments = []
 logs = []
@@ -97,7 +101,7 @@ try:
     first = wait(lambda: (s if (s := status(a)).get('discoveryReady') else None), 'first local daemon')
     assert first['machineId'] == 'a' * 32 and first['signedIn'] is False
     b, env_b = fixture('b')
-    cache = b / '.harness/tui/fleet.json'
+    cache = harness_home.path(b, env_b, 'tui') / 'fleet.json'
     cache.parent.mkdir(parents=True)
     cache.write_text(json.dumps({'machines': [{'id': 'old-account', 'name': 'OTHER_ACCOUNT_PRIVATE'}],
         'agents': [{'machine': 'old-account', 'row': {'id': 'private-pane', 'name': 'OTHER_ACCOUNT_PRIVATE'}}]}))
@@ -108,15 +112,17 @@ try:
     assert second['machineId'] == 'b' * 32 and second['signedIn'] is False
     assert second['config']['port'] != first['config']['port']
     assert status(a)['pid'] == first['pid']
-    wait(lambda: 'Welcome to Harness' in (s := screen()) or 'New Window' in s or 'Terminal on ' in s, 'guest home or local terminal')
+    wait(lambda: 'Sign in to Harness' in screen() and 'Continue with Google' in screen(), 'required sign-in')
     assert 'OTHER_ACCOUNT_PRIVATE' not in screen()
     assert not (b / 'browser-opened').exists()
     assert not (b / 'auth/session.json').exists()
-    print('PASS: real hn starts signed out beside another user daemon, with distinct ports and no browser login', flush=True)
+    print('PASS: real hn requires sign-in beside another user daemon, with distinct ports and no unsolicited browser login', flush=True)
     outer('send-keys', '-t', 'guest', 'C-b', 'N')
-    wait(lambda: 'New Harness' in screen() and 'Project' in screen(), 'signed-out New Harness popup', 15)
+    time.sleep(.3)
+    assert 'Sign in to Harness' in screen() and 'New Harness' not in screen(), 'workspace shortcuts cannot bypass sign-in'
     assert 'OTHER_ACCOUNT_PRIVATE' not in screen()
-    print('PASS: local New Harness opens; old unscoped account cache is ignored; first daemon stays running', flush=True)
+    assert status(a)['pid'] == first['pid']
+    print('PASS: sign-in owns input; old account cache stays hidden; first daemon keeps running', flush=True)
 finally:
     (BASE / 'guest-screen.txt').write_text(outer('capture-pane', '-p', '-t', 'guest', check=False).stdout)
     for root, env in reversed(environments):

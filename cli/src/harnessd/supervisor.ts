@@ -10,14 +10,17 @@
  * The core and the master talk over the spawn channel (`./protocol.ts`). Everything that touches the
  * operating system is injected (`SupervisorDeps`), so every decision here is tested without one.
  */
+import { codeOrLength } from '../lib/log.js'
 import {
   CORE_EXIT_STOP,
   CORE_EXIT_UPDATE,
   HARNESSD_PROTOCOL,
+  describeStaged,
   heartbeatGraceMs,
   isCoreMessage,
   type CoreMessage,
   type MasterMessage,
+  type StagedUpdate,
 } from './protocol.js'
 
 export interface CoreHandle {
@@ -63,6 +66,25 @@ export interface SupervisorDeps {
    * since it started. Left out, such an exit is the update failing, as it was before.
    */
   bundle?(): string | null
+  /** Start the process that runs [service] on demand (./serviceSupervisor.ts `ServiceSupervisor.want`): the core asked for it. */
+  want?(service: string): void
+  /**
+   * The core bound speaking an older protocol than this master (./serviceSupervisor.ts `ServiceSupervisor.unasked`): it
+   * never asks for a process that became on demand after its protocol, and expects it to run, as it did.
+   */
+  unasked?(protocol: number): void
+  /**
+   * Stop the core with `harnessd:shutdown` (./protocol.ts) rather than SIGTERM. Windows: Node's `kill` there is
+   * TerminateProcess, whatever the signal, and a core ended that way never flushes its registry or closes its
+   * servers. SIGKILL after the grace is TerminateProcess on the handle this master holds, so it can only end its
+   * own child. Left out, signals, as on macOS and Linux.
+   */
+  stopByMessage?: boolean
+  /**
+   * The core asked to stop everything (`harnessd:stop`: `harness stop` reached it over its pipe). The master stops
+   * its services beside the core, as on a signal (./master.ts); left out, the supervisor stops the core itself.
+   */
+  stopRequested?(why: string): void
 }
 
 /**
@@ -82,6 +104,9 @@ export interface ResumeState {
   /** Of those, how many since a core last came up: a master that keeps re-executing without one is
    *  in a loop, and stops (./reexec.ts `REEXEC_LIMIT`). */
   unproven: number
+  /** Windows, which has no exec: the master that handed over to this process, and the token its marker carries
+   *  (./reexec.ts `HandOverDeps`). This process claims the pid file and the marker as it starts (./master.ts). */
+  handover?: { from: number; token: string }
 }
 
 /**
@@ -123,7 +148,8 @@ export interface SupervisorOptions {
   heapLimitMiB: number
   /** Past this share of `heapLimitMiB` the core is restarted cleanly, before V8 aborts it. */
   heapRestartPercent: number
-  /** Resident memory past which a core is restarted, MiB — buffers V8 does not count included; 0: off. */
+  /** Memory past which a core is restarted, MiB: its resident memory, or its heap and the buffers V8 keeps
+   *  outside it when that is more (`overResidentBudget`); 0: off. */
   rssLimitMiB: number
   /** How long a core started on a new bundle must stay up, from ready, before the update is kept. */
   updateProbationMs: number
@@ -172,10 +198,26 @@ export interface SupervisorStatus {
   reexecs: number
 }
 
-type TimerName = 'bindTimer' | 'readyTimer' | 'heartbeatTimer' | 'killTimer' | 'restartTimer' | 'probationTimer'
+type TimerName = 'bindTimer' | 'readyTimer' | 'heartbeatTimer' | 'killTimer' | 'restartTimer' | 'probationTimer' | 'handOverTimer'
 
-const describeExit = (code: number | null, signal: NodeJS.Signals | null): string =>
-  signal ? `signal ${signal}` : `code ${code}`
+/**
+ * How long a core asked to hand over for an update (`harnessd:update`) has before the master stops it all
+ * the same: its teardown gives up after 15 s (core/updateHandoff.ts) and a grace of 1 s follows, so this
+ * is a core that did not hear, or did not act. Its exit then counts as the update's.
+ */
+export const HAND_OVER_GRACE_MS = 45_000
+
+/**
+ * A child's exit code as its platform means it. Windows' is a DWORD, which Node gives unsigned: a process ended by
+ * TerminateProcess(-1) (Stop-Process, .NET's Process.Kill) showed as `code 4294967295`, and an NTSTATUS crash as a
+ * ten-digit number nobody looks up. Signed, they read as Windows' own tools print them. A Unix code is under 256.
+ */
+export const signedExitCode = (code: number | null): number | null =>
+  code !== null && code > 0x7fff_ffff ? code - 0x1_0000_0000 : code
+
+/** How a child ended, for the log and the status: `signal SIGKILL`, `code 1`, `code -1`. */
+export const describeExit = (code: number | null, signal: NodeJS.Signals | null): string =>
+  signal ? `signal ${signal}` : `code ${signedExitCode(code)}`
 
 /**
  * Whether why a core could not start names the disk rather than the build: no space left, a quota
@@ -186,6 +228,22 @@ export function namesTheDisk(reason: string): boolean {
   return /\b(ENOSPC|EDQUOT|EROFS)\b|no space left on device|disk quota exceeded|read-only file system/i.test(reason)
 }
 const MIB = 1024 * 1024
+
+/**
+ * Why the process that sent this beat is over its resident budget, or null when it is not (or has none).
+ * RSS alone misses what the OS took out of it: under memory pressure macOS compresses and swaps a leak's
+ * untouched Buffers out of RSS (measured: 5 GB held at 240 MiB resident), and the leak was never restarted.
+ * So what the process holds itself, its heap and the memory outside it, is judged too: the larger of the two
+ * figures, never their sum, as a Buffer in use counts in both. A child from before `externalBytes` is judged
+ * by its RSS and its heap.
+ */
+export function overResidentBudget(beat: Extract<CoreMessage, { type: 'harnessd:heartbeat' }>, limitMiB: number): string | null {
+  const limit = limitMiB * MIB
+  const held = beat.heapUsedBytes + (beat.externalBytes ?? 0)
+  if (!limit || Math.max(beat.rssBytes, held) <= limit) return null
+  const what = beat.rssBytes >= held ? `${Math.round(beat.rssBytes / MIB)} MiB resident` : `${Math.round(held / MIB)} MiB in its heap and outside it`
+  return `it is using ${what}, over its ${limitMiB} MiB budget`
+}
 
 export class Supervisor {
   private state: SupervisorState = 'idle'
@@ -220,11 +278,14 @@ export class Supervisor {
   private heartbeatTimer: unknown = null
   private killTimer: unknown = null
   private restartTimer: unknown = null
+  private handOverTimer: unknown = null
   private readonly masterVersion: string | null
   private reexecs = 0
   private unproven = 0
   /** The bundle on disk when the running core was started (`deps.bundle`). */
   private spawnedOn: string | null = null
+  /** The updater staged a terminal host while the running core ran (`updateStaged`). */
+  private ptyStagedSinceSpawn = false
 
   constructor(
     private readonly deps: SupervisorDeps,
@@ -301,6 +362,44 @@ export class Supervisor {
     })
   }
 
+  /**
+   * The updater (services/updaterProcess.ts) staged a CLI build, a terminal host (Windows) or both on disk.
+   * The core used to stage a build itself and exit 75; now the master asks it to (`harnessd:update`), and its
+   * exit is the update's, judged as before: one probation for whatever was staged, which the master's own
+   * rollback and keep cover both of (lib/windows/ptyUpdate.ts `rollBackStaged`, `keepStaged`). A core that
+   * does not leave within `HAND_OVER_GRACE_MS` is stopped, and that exit counts as the update's too. With no
+   * core running (a restart's backoff, safe mode's), the next one starts on the new bundle at once, on
+   * probation, with a clean slate: whatever was crashing may be what it fixes.
+   */
+  updateStaged(staged: StagedUpdate): void {
+    if (this.state === 'stopping' || this.state === 'stopped') return
+    const what = describeStaged(staged)
+    const core = this.core
+    if (!core) {
+      this.update = 'pending'
+      this.crashes = []
+      this.safeMode = null
+      this.deps.log(`[harnessd] the updater staged ${what} — the next core starts on it`)
+      // Waiting out a backoff: no longer. Otherwise the next core is already being started (a
+      // re-execution deciding), and starts on the bundle on disk.
+      if (this.restartTimer !== null) this.scheduleSpawn(0)
+      return
+    }
+    if (staged.ptyVersion) this.ptyStagedSinceSpawn = true
+    if (this.handOverTimer !== null) return
+    this.deps.log(`[harnessd] the updater staged ${what} — asking the core to hand over`)
+    // A core of any version takes the message only with a version, which it says in its log: for a host alone, the
+    // host's, named as one.
+    const version = staged.version ?? what
+    core.send({ type: 'harnessd:update', version })
+    this.armTimer('handOverTimer', () => {
+      this.handOverTimer = null
+      this.deps.log(`[harnessd] core did not hand over for ${version} within ${HAND_OVER_GRACE_MS} ms — stopping it`)
+      this.killReason = 'update'
+      this.end('restart', 'SIGTERM')
+    }, HAND_OVER_GRACE_MS)
+  }
+
   /** Stop the core and the master. A second call while stopping kills the core outright. */
   stop(reason: string): void {
     if (this.state === 'stopped') return
@@ -339,13 +438,16 @@ export class Supervisor {
     // HARNESSD_JUDGES_SUPERSEDED: this master judges a build its core on probation stages on its own
     // (#807). A master from before rolls back on any exit during probation, the update's own included,
     // and its core must not stage then: see `stageWhileJudged` in lib/selfUpdate.ts.
+    // HARNESSD_UPDATES: updates are this master's to run (services/updaterProcess.ts), not the core's. A core
+    // under a master from before it starts the updater beside itself (core/updaterBeside.ts).
     const env: Record<string, string> = {
       HARNESSD_SUPERVISED: '1', HARNESSD_RESTARTS: String(this.restarts), HARNESSD_WATCHDOG_MS: String(this.options.heartbeatTimeoutMs),
-      HARNESSD_JUDGES_SUPERSEDED: '1',
+      HARNESSD_JUDGES_SUPERSEDED: '1', HARNESSD_UPDATES: 'master',
     }
     if (this.lastExit) env.HARNESSD_LAST_EXIT = this.lastExit
     if (this.safeMode) env.HARNESSD_SAFE_MODE = this.safeMode
     this.spawnedOn = this.deps.bundle?.() ?? null
+    this.ptyStagedSinceSpawn = false
     const core = this.deps.spawnCore(env)
     this.core = core
     core.onMessage((message) => { if (this.core === core && isCoreMessage(message)) this.onMessage(core, message) })
@@ -365,6 +467,7 @@ export class Supervisor {
         this.clearTimer('bindTimer')
         if (!this.claimed) { this.deps.claimPidFile(); this.claimed = true }
         this.deps.log(`[harnessd] core bound (pid ${core.pid ?? '?'}, protocol ${message.protocol})`)
+        if (message.protocol < HARNESSD_PROTOCOL) this.deps.unasked?.(message.protocol)
         this.watchHeartbeat()
         // A core from before `ready` is running once bound, and its update is judged from there.
         const readiness = message.protocol >= 2
@@ -384,29 +487,42 @@ export class Supervisor {
           // loop. Before, the good build was rolled back and remembered as bad (e2e/updateHostile.e2e.ts).
           // Started again, on the same bundle and still on trial, once there may be room.
           this.noRoom = true
-          this.kill(core, 'not-ready', `could not start on the new bundle for want of room on the disk (${message.safeMode}) — not a verdict on the build`)
+          this.kill(core, 'not-ready', `could not start on the new bundle for want of room on the disk (${codeOrLength(message.safeMode)}) — not a verdict on the build`)
           return
         }
         if (message.safeMode !== undefined && this.update) {
           // The new bundle could not start: that is the update failing, however long it stays up.
-          this.kill(core, 'crashed', `started in safe mode on the new bundle (${message.safeMode})`)
+          this.kill(core, 'crashed', `started in safe mode on the new bundle (${codeOrLength(message.safeMode)})`)
           return
         }
         this.upAt = this.deps.now()
         this.coreSafeMode = message.safeMode ?? null
-        this.deps.log(`[harnessd] core ready (pid ${core.pid ?? '?'})${message.safeMode === undefined ? '' : ` · in safe mode: ${message.safeMode}`}`)
+        this.deps.log(`[harnessd] core ready (pid ${core.pid ?? '?'})${message.safeMode === undefined ? '' : ` · in safe mode: ${codeOrLength(message.safeMode)}`}`)
         this.setState('running')
         this.up()
         return
+      case 'harnessd:want':
+        // Before its bind too: a core signed in asks for the gateway as it starts, so that the relay comes up
+        // beside it, as it did when the gateway started with every other process. A core too old to ask sends
+        // none, before or after.
+        this.deps.want?.(message.service)
+        return
+      case 'harnessd:stop': {
+        const why = 'the core asked to stop (harness stop)'
+        if (this.deps.stopRequested) this.deps.stopRequested(why)
+        else this.stop(why)
+        return
+      }
       case 'harnessd:heartbeat': {
         if (!this.bound) return
         this.watchHeartbeat()
         if (this.ending) return
         const heapBudget = this.options.heapLimitMiB * MIB * this.options.heapRestartPercent / 100
+        const overBudget = overResidentBudget(message, this.options.rssLimitMiB)
         if (heapBudget && message.heapUsedBytes > heapBudget) {
           this.restartForMemory(`its heap is at ${Math.round(message.heapUsedBytes / MIB)} MiB, past ${this.options.heapRestartPercent}% of its ${this.options.heapLimitMiB} MiB limit`)
-        } else if (this.options.rssLimitMiB && message.rssBytes > this.options.rssLimitMiB * MIB) {
-          this.restartForMemory(`it is using ${Math.round(message.rssBytes / MIB)} MiB, over its ${this.options.rssLimitMiB} MiB budget`)
+        } else if (overBudget) {
+          this.restartForMemory(overBudget)
         }
         return
       }
@@ -449,7 +565,7 @@ export class Supervisor {
     const exit = describeExit(code, signal)
     const reason = this.killReason ?? (code === CORE_EXIT_UPDATE ? 'update' : 'crashed')
     const wasSafe = this.safeMode ?? this.coreSafeMode
-    for (const timer of ['bindTimer', 'readyTimer', 'heartbeatTimer', 'killTimer', 'probationTimer'] as const) this.clearTimer(timer)
+    for (const timer of ['bindTimer', 'readyTimer', 'heartbeatTimer', 'killTimer', 'probationTimer', 'handOverTimer'] as const) this.clearTimer(timer)
     this.core = null
     this.bound = false
     this.coreSafeMode = null
@@ -530,8 +646,10 @@ export class Supervisor {
     this.scheduleSpawn(delay)
   }
 
-  /** Whether the bundle on disk changed since the running core was started (`deps.bundle`). */
+  /** Whether something newer was staged since the running core was started: the bundle on disk changed
+   *  (`deps.bundle`), or the updater staged a terminal host, which leaves the bundle as it was. */
   private stagedSinceSpawn(): boolean {
+    if (this.ptyStagedSinceSpawn) return true
     const now = this.deps.bundle?.() ?? null
     return now !== null && now !== this.spawnedOn
   }
@@ -548,13 +666,16 @@ export class Supervisor {
     core.kill('SIGKILL')
   }
 
-  /** End the running core: SIGTERM (or SIGKILL), and SIGKILL if it outlives the grace. */
+  /** End the running core: SIGTERM (or SIGKILL), and SIGKILL if it outlives the grace. On Windows the SIGTERM is
+   *  `harnessd:shutdown` (`stopByMessage`). */
   private end(why: 'stop' | 'restart', signal: NodeJS.Signals): void {
     const core = this.core!
     this.ending = why
     this.clearTimer('heartbeatTimer')
     this.clearTimer('readyTimer')
-    core.kill(signal)
+    // Every caller ends a core with SIGTERM; a second stop is SIGKILL through `stop`, never through here.
+    if (this.deps.stopByMessage) core.send({ type: 'harnessd:shutdown' })
+    else core.kill(signal)
     this.armTimer('killTimer', () => {
       this.deps.log(`[harnessd] core outlived its ${this.options.stopGraceMs} ms to stop — killing it`)
       core.kill('SIGKILL')

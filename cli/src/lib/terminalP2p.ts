@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { RTCPeerConnection, type RTCDataChannel, type RTCIceCandidateInit } from 'werift'
+import { BlockList, isIP } from 'node:net'
+import type { RTCPeerConnection, RTCDataChannel, RTCIceCandidateInit } from 'werift'
 import { env } from '../config/env.js'
-import { pickTurnUrl, selectStunUrls, type StunSelector } from './stunSelect.js'
+import { pickTurnUrl, selectStunUrls, turnIpv4, type StunSelector, type TurnIpv4 } from './stunSelect.js'
+import { armTurnTls } from './turnTlsGuard.js'
+import { LinkProbe, type LinkProbeTimes } from './linkProbe.js'
+import { AGENT_BROWSER_DOWN_TYPES, AGENT_BROWSER_UP_TYPES } from './e2ee/applicationFrames.js'
 
 export const TERMINAL_P2P_PROTOCOL_VERSION = 1
 export const TERMINAL_P2P_CHANNEL = 'terminal-v1'
@@ -30,6 +34,9 @@ export const TERMINAL_P2P_MAX_BUFFERED_BYTES = 2 * 1024 * 1024
  * before giving up and reporting it as a real failure ourselves.
  */
 export const TERMINAL_P2P_DISCONNECT_GRACE_MS = 5_000
+/** What a silent link is asked with (linkProbe.ts): the answerer sends it straight back. The channel's frames are
+ *  JSON or sealed bytes, so these words are neither side's data. */
+export const TERMINAL_P2P_PROBE = 'p2p_probe'
 
 export const TERMINAL_P2P_SIGNAL_TYPES = new Set([
   'p2p_offer',
@@ -55,6 +62,8 @@ export const TERMINAL_P2P_DOWN_TYPES = new Set([
   // dropping every begin/cancel for a pane already on a direct p2p connection: no reply, no log,
   // indistinguishable from the wire itself being stuck.
   'terminal_chunked_upload_begin', 'terminal_chunked_upload_cancel',
+  // An agent browser's stream rides the same direct link as a terminal's (its bytes are binary kind `browser`).
+  ...AGENT_BROWSER_DOWN_TYPES,
 ])
 
 export const TERMINAL_P2P_UP_TYPES = new Set([
@@ -65,6 +74,7 @@ export const TERMINAL_P2P_UP_TYPES = new Set([
   // even after the daemon itself did everything right.
   'terminal_chunked_upload_begin_result', 'terminal_chunked_upload_progress',
   'terminal_paste_image_result', 'terminal_paste_file_result',
+  ...AGENT_BROWSER_UP_TYPES,
 ])
 
 export type TerminalP2pState = 'connecting' | 'direct' | 'failed' | 'closed'
@@ -83,6 +93,9 @@ export interface TerminalP2pPolicy {
   stunUrls: string[]
   openWaitMs: number
   turn?: TerminalP2pTurn
+  /** When `turn` was handed to this computer and when it ends, on this computer's clock (the backend says how
+   *  long it has left). Absent from a backend that does not say: the credential is then used as it always was. */
+  turnLife?: { handedAt: number; endsAt: number }
 }
 
 export interface TerminalP2pSignal {
@@ -90,6 +103,8 @@ export interface TerminalP2pSignal {
   protocolVersion: number
   sdp?: string
   candidate?: RTCIceCandidateInit | null
+  /** Our own abort's reason, for the peer's log. A peer's is never read: it is the peer's text, and its abort reads
+   *  `peer_aborted` in our log lines and in the backend's p2p metric. */
   reason?: string
   stunUrls?: string[]
   /**
@@ -101,6 +116,9 @@ export interface TerminalP2pSignal {
   /** Set on the offer only when this negotiation is a TURN-to-direct upgrade trial for an already-live
    *  connId, not a fresh session — see TerminalP2pResponderPool.acceptUpgradeOffer(). */
   upgrade?: true
+  /** Set on the answer by an answerer that sends a probe back (TERMINAL_P2P_PROBE). One that does not say so is
+   *  sent none: to it a probe is a frame it cannot read. */
+  probe?: true
 }
 
 export interface TerminalP2pInitiatorDeps {
@@ -111,12 +129,21 @@ export interface TerminalP2pInitiatorDeps {
   onUnavailable?: (reason: string) => void
   now?: () => number
   selectStunUrls?: StunSelector
+  turnIpv4?: TurnIpv4
   /** Coarse negotiation milestones, for working out WHERE a slow setup spends its time. */
   onStep?: (step: string, elapsedMs: number) => void
   /** This instance is a shadow trial negotiated alongside an already-live connection (see
    *  RemoteRelayPool's TURN-to-direct upgrade), not a fresh session — tags the offer so the responder
    *  routes it to acceptUpgradeOffer() instead of tearing down the connId's live entry. */
   upgrade?: boolean
+  /** Only TURN reached this machine last time (RemoteRelayPool's turn-first memory): gather relay
+   *  candidates only, so ICE settles on the relay pair at once instead of timing out direct pairs for
+   *  ~8s first. Ignored without a TURN credential, which would leave nothing to gather. */
+  relayOnly?: boolean
+  /** A probe went out on the watched link, and the probe of `probedAt` brought nothing back (linkProbe.ts). */
+  onProbe?: () => void
+  onQuiet?: (probedAt: number) => void
+  probeTimes?: LinkProbeTimes
 }
 
 type ReadyWaiter = (ready: boolean) => void
@@ -139,7 +166,7 @@ interface TurnChoice {
   credential: string
 }
 
-function peerConfig(stunUrls: string[], turn?: TurnChoice): ConstructorParameters<typeof RTCPeerConnection>[0] {
+function peerConfig(stunUrls: string[], turn?: TurnChoice, relayOnly = false): ConstructorParameters<typeof RTCPeerConnection>[0] {
   const iceServers: Array<{ urls: string[]; username?: string; credential?: string }> = []
   if (stunUrls.length > 0) iceServers.push({ urls: stunUrls })
   if (turn) iceServers.push({ urls: [turn.url], username: turn.username, credential: turn.credential })
@@ -148,15 +175,59 @@ function peerConfig(stunUrls: string[], turn?: TurnChoice): ConstructorParameter
     // Diagnostic only (TERMINAL_P2P_FORCE_RELAY): drops host and srflx so nothing but a TURN
     // allocation can be nominated. Note it also skips STUN gathering entirely inside werift, which is
     // why a forced run is fast even on a network where STUN is unreachable.
-    ...(env.TERMINAL_P2P_FORCE_RELAY ? { iceTransportPolicy: 'relay' as const } : {}),
-    // Left at the default 'all' deliberately: that is what produces "direct first, relay only if
-    // nothing else works". werift scores candidates host 126 > srflx 100 > relay 0, so a TURN relay
-    // pair is only ever nominated once every direct pair has failed. Setting 'relay' here would force
-    // every session through Cloudflare — and bill for it.
+    ...(env.TERMINAL_P2P_FORCE_RELAY || (relayOnly && turn) ? { iceTransportPolicy: 'relay' as const } : {}),
+    // Otherwise left at the default 'all' deliberately: that is what produces "direct first, relay only
+    // if nothing else works". werift scores candidates host 126 > srflx 100 > relay 0, so a TURN relay
+    // pair is only ever nominated once every direct pair has failed. Setting 'relay' for every session
+    // would force it through Cloudflare — and bill for it; `relayOnly` is only ever a machine that
+    // reached nothing else last time.
+    iceFilterCandidatePair: relayCanReach,
     // Terminal keyframes can approach 480 KiB. SCTP fragments them, but advertise enough room so
     // the peer never rejects the message at the WebRTC API boundary before fragmentation happens.
     maxMessageSize: 512 * 1024,
   }
+}
+
+/** Addresses no public TURN server can send to: private, carrier-grade NAT (Tailscale), loopback, link-local. */
+const UNREACHABLE_FROM_TURN = new BlockList()
+UNREACHABLE_FROM_TURN.addSubnet('0.0.0.0', 8, 'ipv4')
+UNREACHABLE_FROM_TURN.addSubnet('10.0.0.0', 8, 'ipv4')
+UNREACHABLE_FROM_TURN.addSubnet('100.64.0.0', 10, 'ipv4')
+UNREACHABLE_FROM_TURN.addSubnet('127.0.0.0', 8, 'ipv4')
+UNREACHABLE_FROM_TURN.addSubnet('169.254.0.0', 16, 'ipv4')
+UNREACHABLE_FROM_TURN.addSubnet('172.16.0.0', 12, 'ipv4')
+UNREACHABLE_FROM_TURN.addSubnet('192.168.0.0', 16, 'ipv4')
+UNREACHABLE_FROM_TURN.addAddress('::', 'ipv6')
+UNREACHABLE_FROM_TURN.addAddress('::1', 'ipv6')
+UNREACHABLE_FROM_TURN.addSubnet('fc00::', 7, 'ipv6')
+UNREACHABLE_FROM_TURN.addSubnet('fe80::', 10, 'ipv6')
+
+/**
+ * Keeps every pair but one kind: our TURN allocation paired with a peer address that no TURN server on
+ * the internet can reach. Those pairs can never connect, and with werift they used to cost the whole
+ * negotiation.
+ *
+ * Measured 2026-10-20 against the 8x4090 (Docker and libvirt bridges, so four private host candidates):
+ * Cloudflare answers a ChannelBind to a private peer with a 401 that carries no MESSAGE-INTEGRITY.
+ * werift drops that answer as unverified and retransmits until it times out, about 6.7s per peer, and
+ * it runs ChannelBinds one at a time. Four private peers ahead of the public one outlasted the 25s
+ * negotiation timeout, so every TURN-first negotiation died in `connecting` (0 of 14 in harness.log).
+ * With these pairs dropped, the same relay-only negotiation connected in about 1s, three times of three.
+ *
+ * Host-to-host pairs are kept, so two machines on one LAN or one tailnet still connect directly. If the
+ * backend ever hands out a TURN server inside the peer's own network, this filter has to go.
+ */
+export function relayCanReach(pair: { localCandidate: { type: string }; remoteCandidate: { host: string } }): boolean {
+  if (pair.localCandidate.type !== 'relay') return true
+  // A scope id (`fe80::1%en0`) is not part of the address.
+  let host = pair.remoteCandidate.host.split('%')[0]!
+  // An IPv4 address written as IPv6 (`::ffff:10.0.0.1`) is the IPv4 address.
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(host)
+  if (mapped) host = mapped[1]!
+  const family = isIP(host)
+  // A name (an mDNS `.local` candidate) is left to ICE: nothing here knows where it points.
+  if (family === 0) return true
+  return !UNREACHABLE_FROM_TURN.check(host, family === 4 ? 'ipv4' : 'ipv6')
 }
 
 /** Shared by both sides: same validation, same reason. Anything malformed degrades to STUN-only. */
@@ -173,10 +244,23 @@ export function readTurn(value: unknown): TerminalP2pTurn | undefined {
   return { urls, username, credential }
 }
 
-function turnChoice(turn: TerminalP2pTurn | undefined, udpReachable: boolean | null): TurnChoice | undefined {
+function turnChoice(turn: TerminalP2pTurn | undefined, udpReachable: boolean | null, ipv4: string | null): TurnChoice | undefined {
   if (!turn) return undefined
-  const url = pickTurnUrl(turn.urls, udpReachable)
+  const url = pickTurnUrl(turn.urls, udpReachable, ipv4)
   return url ? { url, username: turn.username, credential: turn.credential } : undefined
+}
+
+/** When each kind of our own addresses first came in a gather, for the log: the slow step is the one that says so.
+ *  Kinds and times only, never an address. */
+function timeGather(pc: RTCPeerConnection, turn: boolean): () => string {
+  const startedAt = performance.now()
+  const came = new Map<string, number>()
+  pc.onIceCandidate.subscribe((candidate) => {
+    const type = /\btyp (host|srflx|relay)\b/.exec(candidate?.candidate ?? '')?.[1]
+    if (type && !came.has(type)) came.set(type, performance.now() - startedAt)
+  })
+  const said = (type: string): string => came.has(type) ? `${Math.round(came.get(type)!)}ms` : 'none'
+  return () => `local ${said('host')}, STUN ${said('srflx')}${turn ? `, TURN ${said('relay')}` : ''}`
 }
 
 /**
@@ -191,6 +275,17 @@ function turnChoice(turn: TerminalP2pTurn | undefined, udpReachable: boolean | n
 export function isRelayedPair(local: string, remote?: string): boolean {
   const relay = /\btyp relay\b/
   return relay.test(local) || (typeof remote === 'string' && relay.test(remote))
+}
+
+/**
+ * The nominated pair as `<ours>→<peer's>` candidate types and whether it crosses TURN, for the
+ * channel-open line. A phone on 4G sits behind its carrier's NAT, so a direct pair is rare there and
+ * every key pays the round trip through Cloudflare instead; without this the log could not say which
+ * path a slow round of typing ran on.
+ */
+export function describePair(local: string, remote?: string): string {
+  const type = (line?: string): string => /\btyp (\w+)/.exec(line ?? '')?.[1] ?? '?'
+  return `${type(local)}→${type(remote)} (${isRelayedPair(local, remote) ? 'TURN' : 'direct'})`
 }
 
 function channelCanSend(channel: RTCDataChannel | null): channel is RTCDataChannel {
@@ -234,12 +329,37 @@ export class TerminalP2pInitiator {
   private disconnectGraceTimer: ReturnType<typeof setTimeout> | null = null
   private waiters: ReadyWaiter[] = []
   private sawAnswer = false
+  private peerProbes = false
+  private watched = false
+  private readonly probe: LinkProbe
 
   constructor(private readonly deps: TerminalP2pInitiatorDeps) {
     this.now = deps.now ?? (() => Date.now())
     this.selectStunUrls = deps.selectStunUrls ?? selectStunUrls
     this.startedAt = this.now()
+    this.probe = new LinkProbe({
+      send: () => { if (channelCanSend(this.channel)) try { this.channel.send(TERMINAL_P2P_PROBE) } catch { /* the channel's own failure says so */ } },
+      onProbe: () => this.deps.onProbe?.(),
+      onQuiet: (probedAt) => this.deps.onQuiet?.(probedAt),
+      times: deps.probeTimes,
+    })
   }
+
+  /** Whether this link is asked when it falls silent: only while a terminal is open on it, so a link with none
+   *  costs no timer and no byte, and only with an answerer that sends probes back. */
+  watch(on: boolean): void {
+    this.watched = on
+    if (on && this.ready && this.peerProbes) this.probe.start()
+    else this.probe.stop()
+  }
+
+  /** A key or an ask went out on this link: with nothing back it is probed sooner (linkProbe.ts). */
+  asked(): void { this.probe.asked() }
+
+  get probing(): boolean { return this.probe.running }
+
+  /** The life of the TURN credential this link was negotiated with, when the backend said it. */
+  get turnLife(): TerminalP2pPolicy['turnLife'] { return this.deps.policy.turnLife }
 
   private step(label: string): void {
     this.deps.onStep?.(label, this.now() - this.startedAt)
@@ -257,12 +377,13 @@ export class TerminalP2pInitiator {
    * the peer never replied to our offer, so no candidate of ours — STUN or TURN — was ever going to be
    * tried. That is a peer problem, not a connectivity one, and no amount of relay fixes it.
    */
-  get negotiationDetail(): string {
-    // Both sides gather before signalling (nothing subscribes to onIceCandidate), so the candidate
+  get negotiationFacts(): string {
+    // Both sides gather before signalling (nothing sends a candidate on its own), so the candidate
     // types live in the descriptions, NOT in the trickle frames — counting those would always read 0
     // and hide exactly the asymmetry that matters: whether the PEER managed a relay candidate too.
+    // The peer writes its own description, so a type is one of ICE's four words or `other`: this reaches the log.
     const types = (sdp: string): string =>
-      [...new Set([...sdp.matchAll(/typ (\w+)/g)].map((m) => m[1]))].join('/') || 'none'
+      [...new Set([...sdp.matchAll(/typ (\w+)/g)].map((m) => /^(host|srflx|prflx|relay)$/.test(m[1]) ? m[1] : 'other'))].join('/') || 'none'
     return `answer=${this.sawAnswer ? 'yes' : 'no'}`
       + ` ours=${types(this.pc?.localDescription?.sdp ?? '')}`
       + ` peer=${types(this.pc?.remoteDescription?.sdp ?? '')}`
@@ -291,35 +412,48 @@ export class TerminalP2pInitiator {
     this.timeout = setTimeout(() => this.fail('negotiation_timeout'), TERMINAL_P2P_NEGOTIATION_TIMEOUT_MS)
     this.timeout.unref?.()
     this.deps.onState?.('connecting', 0)
-    void this.begin()
+    void this.begin().catch(() => this.fail('offer_failed'))
   }
 
   private async begin(): Promise<void> {
     let stunUrls = this.deps.policy.stunUrls
     let udpReachable: boolean | null = null
+    // Beside the STUN race, so it costs no time of its own.
+    const turnAddress = (this.deps.turnIpv4 ?? turnIpv4)(this.deps.policy.turn?.urls ?? [])
     try {
       const selection = await this.selectStunUrls(stunUrls)
       stunUrls = selection.urls
       udpReachable = selection.udpReachable
     } catch { /* the selector contract is that it never rejects; keep the policy order regardless */ }
-    // stop()/fail() may have run while the race was in flight. Building the peer connection now would
-    // strand it: nothing holds a reference any more, so its UDP sockets would never be closed.
+    // Found by QA on a quiet machine: idle gateways loaded werift without a single P2P signal.
+    // Node shares this deferred module across negotiations; relay-only connections never load it.
+    const { RTCPeerConnection } = await import('werift')
     if (this.finished) return
     this.step('stun-raced')
-    const pc = new RTCPeerConnection(peerConfig(stunUrls, turnChoice(this.deps.policy.turn, udpReachable)))
+    const ipv4 = await turnAddress
+    // stop()/fail() may have run while STUN, the import or the lookup was in flight. Building the connection now would
+    // strand it: nothing holds a reference any more, so its UDP sockets would never be closed.
+    if (this.finished) return
+    if (this.deps.policy.turn) this.step('turn-named')
+    const turn = turnChoice(this.deps.policy.turn, udpReachable, ipv4)
+    // Before gather dials. A TLS reset on this socket used to reject an unhandled promise
+    // and exit the gateway (armTurnTls).
+    armTurnTls(turn)
+    const pc = new RTCPeerConnection(peerConfig(stunUrls, turn, this.deps.relayOnly))
     const channel = pc.createDataChannel(TERMINAL_P2P_CHANNEL, { ordered: true })
     this.pc = pc
     this.channel = channel
     this.wirePeer(pc)
     this.wireChannel(channel)
-    void this.createOffer(pc)
+    void this.createOffer(pc, timeGather(pc, !!turn))
   }
 
-  private async createOffer(pc: RTCPeerConnection): Promise<void> {
+  private async createOffer(pc: RTCPeerConnection, gathered: () => string): Promise<void> {
     try {
       const offer = await pc.createOffer()
       await pc.setLocalDescription(offer)
       if (this.pc !== pc || this.finished) return
+      this.step(`gathered (${gathered()})`)
       const local = pc.localDescription
       if (!local) throw new Error('local_description_missing')
       this.deps.sendSignal('p2p_offer', {
@@ -347,12 +481,13 @@ export class TerminalP2pInitiator {
     try {
       if (type === 'p2p_answer' && typeof payload.sdp === 'string') {
         this.sawAnswer = true
+        this.peerProbes = payload.probe === true
         this.step('answer-in')
         await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp })
       } else if (type === 'p2p_ice_candidate') {
         await pc.addIceCandidate(payload.candidate ?? null)
       } else if (type === 'p2p_abort') {
-        this.fail(payload.reason || 'peer_aborted')
+        this.fail('peer_aborted')
       }
     } catch {
       this.fail('signal_invalid')
@@ -413,6 +548,7 @@ export class TerminalP2pInitiator {
     if (this.finished) return
     this.finished = true
     this.ready = false
+    this.probe.stop()
     if (this.timeout) clearTimeout(this.timeout)
     this.timeout = null
     this.clearDisconnectGrace()
@@ -465,13 +601,16 @@ export class TerminalP2pInitiator {
         if (this.timeout) clearTimeout(this.timeout)
         this.timeout = null
         for (const waiter of this.waiters.splice(0)) waiter(true)
+        this.watch(this.watched)
         this.deps.onState?.('direct', this.now() - this.startedAt)
       } else if ((state === 'closed' || state === 'closing') && this.ready) {
         this.fail('channel_closed')
       }
     })
     channel.onMessage.subscribe((data) => {
-      if (this.channel === channel && !this.finished) this.deps.onData(data)
+      if (this.channel !== channel || this.finished) return
+      this.probe.heard()
+      if (data !== TERMINAL_P2P_PROBE) this.deps.onData(data)
     })
     channel.error.subscribe(() => this.fail('channel_error'))
   }
@@ -501,6 +640,9 @@ interface ResponderEntry {
   timeout: ReturnType<typeof setTimeout>
   disconnectGraceTimer: ReturnType<typeof setTimeout> | null
   closing: boolean
+  /** How the answer's time was spent, said once it is sent and once the channel opens: the phone's own log
+   *  times only its side (offer to answer took ~0.7s on 2026-10-15, with no line here saying where). */
+  timing: { offeredAt: number; stunMs: number; libraryMs: number; nameMs: number; gathered: () => string }
 }
 
 /** Target side: one responder per authenticated source connId. */
@@ -541,7 +683,7 @@ export class TerminalP2pResponderPool {
     if (entry && entry.sessionId === payload.sessionId) {
       try {
         if (type === 'p2p_ice_candidate') await entry.pc.addIceCandidate(payload.candidate ?? null)
-        else if (type === 'p2p_abort') await this.closeConnection(connId, payload.reason || 'peer_aborted', false)
+        else if (type === 'p2p_abort') await this.closeConnection(connId, 'peer_aborted', false)
       } catch {
         await this.closeConnection(connId, 'signal_invalid')
       }
@@ -552,12 +694,25 @@ export class TerminalP2pResponderPool {
     if (shadow && shadow.sessionId === payload.sessionId) {
       try {
         if (type === 'p2p_ice_candidate') await shadow.pc.addIceCandidate(payload.candidate ?? null)
-        else if (type === 'p2p_abort') await this.closeShadow(connId, payload.reason || 'peer_aborted')
+        else if (type === 'p2p_abort') await this.closeShadow(connId, 'peer_aborted')
       } catch {
         await this.closeShadow(connId, 'signal_invalid')
       }
     }
     return true
+  }
+
+  /** Which path ICE nominated for this connection's channel, as the initiator's `transport` reads it: 'relay' is
+   *  Cloudflare TURN, billed per GB. Null while it negotiates, or when werift exposes no pair. */
+  transport(connId: string): 'direct' | 'relay' | null {
+    const entry = this.entries.get(connId)
+    if (!entry?.ready) return null
+    for (const iceTransport of entry.pc.iceTransports) {
+      const pair = iceTransport.getSelectedCandidatePair?.()
+      if (!pair?.local?.candidate) continue
+      return isRelayedPair(pair.local.candidate, pair.remote?.candidate) ? 'relay' : 'direct'
+    }
+    return null
   }
 
   send(connId: string, data: TerminalP2pData): boolean {
@@ -594,6 +749,15 @@ export class TerminalP2pResponderPool {
   }
 
   async closeConnection(connId: string, reason = 'closed', notifyPeer = true): Promise<void> {
+    // A connection that is gone takes its offers still in flight with it. One inside its STUN race has no
+    // entry yet, and finding its generation unchanged it went on to build a responder — a TURN allocation
+    // with it — for nobody, kept to the negotiation timeout. P2P signals no longer queue behind the
+    // connection's other frames (the gateway's `signalChains`), which is what lets a disconnect overtake its
+    // offer (review, 2026-10-19).
+    if (reason === 'client_disconnected') {
+      this.offerSeq.delete(connId)
+      this.shadowOfferSeq.delete(connId)
+    }
     const entry = this.entries.get(connId)
     if (entry && !entry.closing) {
       this.entries.delete(connId)
@@ -656,7 +820,7 @@ export class TerminalP2pResponderPool {
   }
 
   /** STUN race + RTCPeerConnection construction shared by acceptOffer/acceptUpgradeOffer. `stillCurrent`
-   *  is re-checked after the only await in here (the STUN race) so a superseded offer never publishes a
+   *  is re-checked after STUN and the library load so a superseded offer never publishes a
    *  peer connection nothing would ever close. Returns null when superseded — caller just returns. */
   private async buildResponderEntry(
     connId: string,
@@ -671,9 +835,19 @@ export class TerminalP2pResponderPool {
       : []
     // The offerer raced these too, and may well have landed on a different server. That is fine: a
     // srflx candidate is each peer's own public address, so the two sides need not agree on who to ask.
+    const offeredAt = performance.now()
+    const offeredTurn = readTurn(payload.turn)
+    const turnAddress = turnIpv4(offeredTurn?.urls ?? [])
     const selection = await this.selectStunUrls(offeredStunUrls)
+    const selectedAt = performance.now()
+    const { RTCPeerConnection } = await import('werift')
+    const loadedAt = performance.now()
+    const ipv4 = await turnAddress
+    const namedAt = performance.now()
     if (!stillCurrent()) return null
-    const turn = turnChoice(readTurn(payload.turn), selection.udpReachable)
+    const turn = turnChoice(offeredTurn, selection.udpReachable, ipv4)
+    // Same guard as the offerer: this is the side that dials turns:443 when UDP did not answer.
+    armTurnTls(turn)
     const pc = new RTCPeerConnection(peerConfig(selection.urls, turn))
     const entry: ResponderEntry = {
       sessionId: payload.sessionId,
@@ -682,6 +856,7 @@ export class TerminalP2pResponderPool {
       ready: false,
       closing: false,
       disconnectGraceTimer: null,
+      timing: { offeredAt, stunMs: selectedAt - offeredAt, libraryMs: loadedAt - selectedAt, nameMs: namedAt - loadedAt, gathered: timeGather(pc, !!turn) },
       timeout: setTimeout(() => {
         if (entry.ready) this.deps.onUnavailable?.(connId, 'negotiation_timeout')
         void (stillCurrent() ? this.closeConnection(connId, 'negotiation_timeout') : this.closeShadow(connId, 'negotiation_timeout'))
@@ -736,6 +911,9 @@ export class TerminalP2pResponderPool {
         if (state === 'open') {
           entry.ready = true
           clearTimeout(entry.timeout)
+          const pair = entry.pc.iceTransports.map((t) => t.getSelectedCandidatePair?.()).find((p) => p?.local?.candidate)
+          const over = pair ? `, over ${describePair(pair.local.candidate, pair.remote?.candidate)}` : ''
+          console.log(`[terminal-p2p] conn=${connId.slice(0, 8)} channel open +${Math.round(performance.now() - entry.timing.offeredAt)}ms after the offer${over}`)
         } else if ((state === 'closed' || state === 'closing') && entry.ready) {
           entry.ready = false
           if (this.entries.get(connId) === entry) this.deps.onUnavailable?.(connId, 'channel_closed')
@@ -743,6 +921,11 @@ export class TerminalP2pResponderPool {
         }
       })
       channel.onMessage.subscribe((data) => {
+        // The offerer asking whether the link is there: sent straight back, and no data of anyone's.
+        if (data === TERMINAL_P2P_PROBE) {
+          if (!entry.closing) try { channel.send(data) } catch { /* the channel's own failure says so */ }
+          return
+        }
         // True for the trial's own channel too — never actually reached before promote() moves this
         // entry into `entries`, since the initiator only ever writes to its OWN entry.p2p, which stays
         // the primary throughout a trial. Kept identical to the pre-refactor primary-only check instead
@@ -778,7 +961,12 @@ export class TerminalP2pResponderPool {
         sessionId: payload.sessionId,
         protocolVersion: TERMINAL_P2P_PROTOCOL_VERSION,
         sdp: local.sdp,
+        probe: true,
       })
+      const { offeredAt, stunMs, libraryMs, nameMs, gathered } = entry.timing
+      const total = performance.now() - offeredAt
+      console.log(`[terminal-p2p] conn=${connId.slice(0, 8)} answered +${Math.round(total)}ms after the offer`
+        + ` (stun ${Math.round(stunMs)}ms, peer library ${Math.round(libraryMs)}ms, TURN name ${Math.round(nameMs)}ms, gather and answer ${Math.round(total - stunMs - libraryMs - nameMs)}ms: ${gathered()})`)
     } catch {
       await close('answer_failed')
     }

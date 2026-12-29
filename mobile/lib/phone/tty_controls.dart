@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'composing_keyboard.dart';
 import 'tty.dart';
+import 'voice_mic_button.dart' show MicSwipeDown;
 
 /// The phone's controls, drawn in the terminal's face — the pieces that make a screen read as a
 /// phone app at a glance while still looking like it lives in a terminal.
@@ -44,9 +46,13 @@ class TtyPrimaryButton extends StatefulWidget {
     required this.onPressed,
     this.busy = false,
     this.busyLabel,
+    this.icon,
   });
 
   final String label;
+
+  /// Drawn before [label], in its ink — Connect computer's QR.
+  final IconData? icon;
 
   /// Null draws it disabled.
   final VoidCallback? onPressed;
@@ -76,6 +82,17 @@ class _TtyPrimaryButtonState extends State<TtyPrimaryButton> {
     final ink = !enabled && !widget.busy
         ? tty.faint
         : tty.onFill(tty.theme.black);
+    Widget label(String text) => Text(
+      text,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: tty.style(
+        color: ink,
+        weight: FontWeight.w600,
+        size: TtySize.title,
+      ),
+    );
     return Semantics(
       button: true,
       enabled: enabled,
@@ -104,11 +121,26 @@ class _TtyPrimaryButtonState extends State<TtyPrimaryButton> {
             borderRadius: BorderRadius.circular(6),
           ),
           alignment: Alignment.center,
-          child: TtyText(
-            widget.busy ? (widget.busyLabel ?? widget.label) : widget.label,
-            color: ink,
-            weight: FontWeight.w600,
-            size: TtySize.title,
+          // One line, as a [TtyText] — but ending in "…" where it does not fit, not cut at the
+          // edge: a busy label names the computer ("Pairing with Tonys-MacBook-Pro.local…"), and
+          // a hostname that long lost its end, and the ellipsis that says it is still working.
+          // The button's own few words are drawn smaller instead: they say what it does.
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.icon case final icon?) ...[
+                Icon(icon, size: 20, color: ink),
+                const SizedBox(width: 10),
+              ],
+              Flexible(
+                child: widget.busy
+                    ? label(widget.busyLabel ?? widget.label)
+                    : FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: label(widget.label),
+                      ),
+              ),
+            ],
           ),
         ),
       ),
@@ -124,12 +156,16 @@ class TtyTextButton extends StatelessWidget {
     required this.onPressed,
     this.color,
     this.weight = FontWeight.w500,
+    this.size = TtySize.row,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final Color? color;
   final FontWeight weight;
+
+  /// The onboarding's quiet line is the meta size ("Continue with email").
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -156,7 +192,7 @@ class TtyTextButton extends StatelessWidget {
                 label,
                 color: onPressed == null ? tty.dim : (color ?? tty.text),
                 weight: weight,
-                size: TtySize.row,
+                size: size,
               ),
             ),
           ),
@@ -191,6 +227,9 @@ WidgetSpan ttyBranchMark(
 class TtyBackButton extends StatelessWidget {
   const TtyBackButton({super.key, required this.onPressed});
 
+  /// The target's width.
+  static const width = 52.0;
+
   final VoidCallback? onPressed;
 
   @override
@@ -210,7 +249,7 @@ class TtyBackButton extends StatelessWidget {
                 onPressed!();
               },
         child: SizedBox(
-          width: 52,
+          width: width,
           height: 44,
           child: Padding(
             padding: const EdgeInsets.only(left: Tty.origin - 5),
@@ -339,9 +378,13 @@ class TtyField extends StatefulWidget {
     this.autofocus = false,
     this.keyboardType,
     this.autofillHints,
+    this.obscure = false,
   });
 
   final TextInputType? keyboardType;
+
+  /// A password: one line, its characters hidden.
+  final bool obscure;
   final Iterable<String>? autofillHints;
 
   final TextEditingController controller;
@@ -411,8 +454,11 @@ class _TtyFieldState extends State<TtyField> {
         textInputAction: widget.action,
         // The keyboard's own composing, left on: Vietnamese Telex on iOS rides on
         // autocorrection. See `ComposingKeyboard`.
-        autocorrect: ComposingKeyboard.autocorrect,
-        enableSuggestions: ComposingKeyboard.enableSuggestions,
+        autocorrect: !widget.obscure && ComposingKeyboard.autocorrect,
+        enableSuggestions:
+            !widget.obscure && ComposingKeyboard.enableSuggestions,
+        // A password: dots, the platform showing the character just typed for a moment.
+        obscureText: widget.obscure,
         smartDashesType: SmartDashesType.disabled,
         smartQuotesType: SmartQuotesType.disabled,
         textCapitalization: multi
@@ -490,44 +536,75 @@ class _TtyFieldState extends State<TtyField> {
 
 /// A small round mic for inside a field — tap to talk into it.
 class TtyFieldMic extends StatelessWidget {
-  const TtyFieldMic({super.key, required this.onTap, this.live = false});
+  const TtyFieldMic({
+    super.key,
+    required this.onTap,
+    this.live = false,
+    this.retry = false,
+    this.onSwipeDown,
+  });
 
   final VoidCallback? onTap;
 
   /// Recording: drawn red.
   final bool live;
 
+  /// A take is kept, and the tap sends it: drawn as the terminal mic's retry face.
+  final bool retry;
+
+  /// A swipe down: throws the take away, or deletes the kept one ([MicSwipeDown]).
+  final VoidCallback? onSwipeDown;
+
   @override
   Widget build(BuildContext context) {
     final tty = Tty.of(context);
     return Semantics(
       button: true,
-      label: live ? 'Stop and use what was said' : 'Say it',
+      label: live
+          ? 'Stop and use what was said'
+          : retry
+          ? 'Send again'
+          : 'Say it',
       excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap == null
-            ? null
-            : () {
-                HapticFeedback.lightImpact();
-                onTap!();
-              },
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Center(
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: live ? tty.red : Colors.transparent,
-                border: live ? null : Border.all(color: tty.dim),
-              ),
-              child: Icon(
-                live ? LucideIcons.arrowUp300 : LucideIcons.mic300,
-                size: 18,
-                color: live ? tty.onFill(tty.theme.brightWhite) : tty.text,
+      // VoiceOver keeps one-finger swipes for itself: the swipe down is an action.
+      onDismiss: onSwipeDown,
+      customSemanticsActions: onSwipeDown == null
+          ? null
+          : {
+              CustomSemanticsAction(label: retry ? 'Delete' : 'Cancel'):
+                  onSwipeDown!,
+            },
+      child: MicSwipeDown(
+        onSwipeDown: onSwipeDown,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap == null
+              ? null
+              : () {
+                  HapticFeedback.lightImpact();
+                  onTap!();
+                },
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: live ? tty.red : Colors.transparent,
+                  border: live ? null : Border.all(color: tty.dim),
+                ),
+                child: Icon(
+                  live
+                      ? LucideIcons.arrowUp300
+                      : retry
+                      ? LucideIcons.rotateCcw300
+                      : LucideIcons.mic300,
+                  size: 18,
+                  color: live ? tty.onFill(tty.theme.brightWhite) : tty.text,
+                ),
               ),
             ),
           ),

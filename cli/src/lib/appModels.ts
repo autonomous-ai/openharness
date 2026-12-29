@@ -2,12 +2,14 @@
  * Models picker and started with the app that holds them, the rule the Model Manager reads as START WITH:
  * that app downloaded the file and is known to load it, where Grid's engine can be older and refuse a new
  * architecture. Grid's llama.cpp starts one only when its app is not installed here. */
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { closeSync, openSync } from 'node:fs'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { createServer, type AddressInfo } from 'node:net'
+import { mkdir, open, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { processExists } from './processLiveness.js'
+import { processRows } from './processTable.js'
+import { atomicWriteFileAsync, jsonArray, requireState } from './secureState.js'
+import { execFileTied, type TiedExecError } from './tied.js'
 
 export type AppEngine = 'ollama' | 'lm-studio' | 'llama.cpp'
 export const APP_LABEL: Record<AppEngine, string> = { ollama: 'Ollama', 'lm-studio': 'LM Studio', 'llama.cpp': 'llama.cpp' }
@@ -22,7 +24,8 @@ export interface AppModel {
   id: string; name: string; app: AppEngine
   /** What starts it: its own app, or Grid's llama.cpp (`grid`) when that app is not installed here. */
   engine: AppEngine | 'grid'
-  /** Ollama: `name:tag`. LM Studio: its model key. llama.cpp and `grid`: the weights file. */
+  /** Ollama: `name:tag`. LM Studio: its file (an MLX model's folder), whose key Start looks up. llama.cpp and
+   *  `grid`: the weights file. */
   ref: string
   /** The app's own binary (`ollama`, `lms`, `llama-server`); absent for `grid`. */
   binary?: string
@@ -40,10 +43,12 @@ export interface AppEngineRecord {
 }
 
 type Exec = (file: string, args: string[], options?: { env?: NodeJS.ProcessEnv; timeout?: number }) => Promise<{ ok: boolean; stdout: string; stderr: string }>
-const exec: Exec = (file, args, options = {}) => new Promise(resolve => {
-  execFile(file, args, { env: options.env, timeout: options.timeout ?? 60_000, maxBuffer: 16 * 1024 * 1024 },
-    (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout), stderr: String(stderr) }))
-})
+// Tied, as each crash of the models service left a scan or an `lms` command running. Its stdin is now ended: none
+// of them reads it (fleet's `models --json` scans the disk, `lms` is given its model and `-y`, `ps` never reads it).
+const exec: Exec = (file, args, options = {}) =>
+  execFileTied(file, args, { env: options.env, timeout: options.timeout ?? 60_000, maxBuffer: 16 * 1024 * 1024 }).then(
+    ({ stdout, stderr }) => ({ ok: true, stdout, stderr }),
+    (error: TiedExecError) => ({ ok: false, stdout: error.stdout, stderr: error.stderr }))
 
 const obj = (v: unknown): Record<string, any> => v && typeof v === 'object' && !Array.isArray(v) ? v : {}
 const rows = (v: unknown): Record<string, any>[] => Array.isArray(v) ? v.map(obj) : []
@@ -57,10 +62,9 @@ export function cacheName(name: string): string {
 }
 
 /**
- * The picker's models from other apps: Ollama's and llama.cpp's from the Model Manager's own scan
- * (`fleet models --json`, whose `startWith` is the rule), LM Studio's from `lms ls`, the only place that
- * names the key `lms load` takes. Only what a coding agent can run: 64K or more, tool calls not ruled out,
- * and a file the engine reads. A scan that fails is no models, never an error over the whole picker.
+ * The picker's models from other apps, all from the Model Manager's own scan of the disk (`fleet models
+ * --json`, whose `startWith` is the rule). Only what a coding agent can run: 64K or more, tool calls not
+ * ruled out, and a file the engine reads. A scan that fails is no models, never an error over the whole picker.
  */
 export async function scanAppModels({ node, packageDir, env, run = exec }: {
   node: string; packageDir: string | null; env: NodeJS.ProcessEnv; run?: Exec
@@ -100,23 +104,46 @@ export async function scanAppModels({ node, packageDir, env, run = exec }: {
   }
 
   if (lmsUsable) {
-    const listed = await run(lms, ['ls', '--json'], { env, timeout: 30_000 })
-    let models: Record<string, any>[] = []
-    try { models = listed.ok ? rows(JSON.parse(listed.stdout)) : [] } catch { /* none */ }
+    // LM Studio's models from its folders on disk, never from `lms ls`: every `lms` command starts LM Studio's
+    // background app, and the TUI reads this list every minute, so LM Studio came back a minute after the
+    // person quit it (2026-10-07, traced to `lms ls --json` run by harnessd-core). A file Ollama shares with
+    // LM Studio is the scan's Ollama model with LM Studio's copy in `alsoAt`, listed here as LM Studio's too.
     const canRun = Array.isArray(obj(found.machine).canRun) ? obj(found.machine).canRun as string[] : []
-    for (const m of models) {
-      const modelKey = str(m.modelKey)
-      if (m.type !== 'llm' || !safe(modelKey) || m.trainedForToolUse === false) continue
+    const ids = new Set<string>()
+    for (const m of rows(found.models)) {
+      if (m.missingFiles || m.error) continue
       if (!(m.format === 'gguf' || (m.format === 'mlx' && canRun.includes('lm-studio')))) continue
-      const context = num(m.maxContextLength)
-      if (context !== undefined && context < MIN_APP_CONTEXT) continue
-      // The key's last part is what the grid lists it as: an API name, where the display name has spaces.
-      const name = modelKey.split('/').pop()!
-      result.push({ id: `app:lm-studio:${modelKey}`, name, app: 'lm-studio', engine: 'lm-studio', ref: modelKey, binary: lms,
-        sizeBytes: num(m.sizeBytes) ?? 0, ...(context ? { contextLength: context } : {}) })
+      // An MLX folder's window, tool calls and cache per token are in its `config`, a GGUF's in `gguf`.
+      const meta = obj(m.format === 'mlx' ? m.config : m.gguf)
+      const context = num(meta.contextLength)
+      if ((context !== undefined && context < MIN_APP_CONTEXT) || meta.toolCalls === false) continue
+      const copies = [...(m.source === 'lm-studio' ? [str(m.path)] : []), ...rows(m.alsoAt).filter(a => a.source === 'lm-studio').map(a => str(a.path))]
+      for (const file of copies) {
+        // The file's own name is what the grid lists it as: an API name, where a display name has spaces.
+        const id = `app:lm-studio:${basename(file)}`, name = basename(file).replace(/\.gguf$/i, '')
+        if (!file || ids.has(id) || !safe(name) || !safe(file)) continue
+        ids.add(id)
+        result.push({ id, name, app: 'lm-studio', engine: 'lm-studio', ref: file, binary: lms,
+          sizeBytes: num(m.bytes) ?? 0, ...(str(m.quant) ? { quant: str(m.quant) } : {}),
+          ...(context ? { contextLength: context } : {}), ...(num(meta.kvBytesPerToken) ? { kvBytesPerToken: num(meta.kvBytesPerToken) } : {}) })
+      }
     }
   }
   return result
+}
+
+/** LM Studio's key for [file], the one `lms load` takes: the model `lms ls --json` lists at that path. Its
+ *  paths are inside whichever models folder LM Studio uses (the person can move it), so the longest that
+ *  ends [file] wins. Empty when LM Studio does not list the file. */
+export function lmsKey(listed: Record<string, any>[], file: string): string {
+  const slash = (path: string) => path.replace(/\\/g, '/')
+  const target = slash(file)
+  let best = { key: '', length: 0 }
+  for (const m of listed) {
+    const path = slash(str(m.path)).replace(/^\/+/, ''), key = str(m.modelKey)
+    if (path && safe(key) && (target === path || target.endsWith(`/${path}`)) && path.length > best.length) best = { key, length: path.length }
+  }
+  return best.key
 }
 
 /** The window to start [model] with: [APP_CONTEXT] when it holds that, else 64K, within [budget] bytes of
@@ -130,18 +157,41 @@ export function appContext(model: Pick<AppModel, 'contextLength' | 'kvBytesPerTo
   return null
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as AddressInfo
-      server.close(() => resolve(port))
-    })
-  })
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+/** What each engine prints once it has bound the port the system gave it. */
+const SAYS_PORT = {
+  ollama: /Listening on 127\.0\.0\.1:(\d{1,5})\b/,
+  'llama.cpp': /server is listening on http:\/\/127\.0\.0\.1:(\d{1,5})\b/,
+} as const
+const LOG_POLL_MS = 100
+
+/** The port [engine] says it bound, from its log as the log grows. Null when its process ends or [deadline] passes first. */
+const saidPort = async (engine: keyof typeof SAYS_PORT, logFile: string, deadline: number, pid: number): Promise<number | null> => {
+  const log = await open(logFile, 'r')
+  try {
+    const chunk = Buffer.alloc(64 * 1024)
+    let offset = 0, unfinished = ''
+    for (;;) {
+      for (let read = await log.read(chunk, 0, chunk.length, offset); read.bytesRead > 0; read = await log.read(chunk, 0, chunk.length, offset)) {
+        offset += read.bytesRead
+        // Whole lines only: a write cut inside the number would read as a shorter port.
+        const lines = (unfinished + chunk.toString('latin1', 0, read.bytesRead)).split('\n')
+        unfinished = lines.pop()!.slice(-4096)
+        for (const line of lines) { const said = SAYS_PORT[engine].exec(line); if (said) return Number(said[1]) }
+      }
+      if (!processExists(pid) || Date.now() >= deadline) return null
+      await sleep(LOG_POLL_MS)
+    }
+  } finally { await log.close() }
 }
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+/** llama-server's arguments for [model] on loopback [port]: one slot, so a harness's one conversation has the
+ *  whole window. */
+export function llamaServerArgs(model: Pick<AppModel, 'ref' | 'name'>, ctx: number, port: number): string[] {
+  return ['-m', model.ref, '--alias', model.name, '--ctx-size', String(ctx), '--parallel', '1',
+    '-ngl', '999', '--host', '127.0.0.1', '--port', String(port)]
+}
 
 /** Starting, checking and stopping the engines, injected so the lifecycle can be tested without them. */
 export interface AppEngineOps {
@@ -161,6 +211,13 @@ export function appEngineOps(env: NodeJS.ProcessEnv, request: typeof fetch = fet
       return { status: response.status, body: obj(await response.json().catch(() => ({}))) }
     } catch { return { status: 0, body: {} } }
   }
+  /** Whether nothing listens at [url]: the connection is refused. A timeout or any answer is not that. */
+  const refused = async (url: string): Promise<boolean> => {
+    try { await request(url, { signal: AbortSignal.timeout(5_000), redirect: 'error' }); return false } catch (error) {
+      const cause = obj(obj(error).cause)
+      return cause.code === 'ECONNREFUSED' || obj(error).code === 'ECONNREFUSED'
+    }
+  }
   /** Up when [url] answers 200; a 503 is a model still loading. Gives up early if the process exits. */
   const ready = async (url: string, ms: number, pid?: number): Promise<boolean> => {
     for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(500)) {
@@ -171,10 +228,16 @@ export function appEngineOps(env: NodeJS.ProcessEnv, request: typeof fetch = fet
   }
   const background = async (binary: string, args: string[], extra: NodeJS.ProcessEnv, logDir: string, logName: string): Promise<number> => {
     await mkdir(logDir, { recursive: true, mode: 0o700 })
-    const log = openSync(join(logDir, logName), 'a', 0o600)
+    // A new file, not the last one emptied: an engine from an earlier start can still run (the model on another grid,
+    // an Ollama whose start failed) and writes on at its own offset into the file it was given, over the lines this
+    // start reads its port from. Removed, that file stays that engine's alone.
+    const file = join(logDir, logName)
+    await rm(file, { force: true })
+    // not a state file: the engine's own output log, a new file each start
+    const log = openSync(file, 'w', 0o600)
     try {
       // Its own process group, so it outlives this daemon and Stop ends it with whatever it started.
-      const child = spawn(binary, args, { env: { ...env, ...extra }, detached: true, stdio: ['ignore', log, log] })
+      const child = spawn(binary, args, { env: { ...env, ...extra }, detached: true, windowsHide: true, stdio: ['ignore', log, log] })
       child.unref()
       if (!child.pid) throw new AppStartError('The model could not start. Try again.')
       return child.pid
@@ -184,37 +247,52 @@ export function appEngineOps(env: NodeJS.ProcessEnv, request: typeof fetch = fet
     const result = await run(binary, args, { env, timeout })
     try { return obj(JSON.parse(result.stdout)) } catch { return {} }
   }
-  /** The command a pid runs now, so a pid the system reused is never stopped as ours. */
+  /** The command a pid runs now, from the one process table every OS reads (harness-pty's on Windows, which has no
+   *  `ps`), so a pid the system reused is never stopped as ours. No table, or no row for it, is not ours. */
   const ours = async (record: AppEngineRecord): Promise<boolean> => {
     if (!record.pid || !processExists(record.pid)) return false
-    const command = await run('ps', ['-o', 'command=', '-p', String(record.pid)], { timeout: 5_000 })
-    return command.ok && command.stdout.includes(basename(record.binary))
+    const row = (await processRows())?.find(candidate => candidate.pid === record.pid)
+    return !!row && row.args.includes(basename(record.binary))
   }
 
   return {
     async start(model, ctx, logDir) {
       const binary = model.binary!
+      // Each engine is started on port 0 and the port it bound is read from its log: a port picked here and freed
+      // for the engine could be taken before the engine bound it, and the engine then failed or this talked to
+      // whoever held the port. One log per engine and model, made new at each start, so the port read is this run's;
+      // the name is percent-encoded so two models' names stay two files.
+      const logName = (prefix: string) => `${prefix}-${encodeURIComponent(model.name).slice(0, 200)}.log`
       if (model.engine === 'ollama') {
         // Its own server beside the person's Ollama app, never on the app's 11434: the window is a server
         // setting, and theirs ran every model at 16K [run]. Same model store, so nothing is copied.
-        const port = await freePort()
-        const pid = await background(binary, ['serve'], { OLLAMA_HOST: `127.0.0.1:${port}`, OLLAMA_CONTEXT_LENGTH: String(ctx),
-          OLLAMA_NUM_PARALLEL: '1', OLLAMA_KEEP_ALIVE: '-1' }, logDir, `ollama-${port}.log`)
-        if (!await ready(`http://127.0.0.1:${port}/api/version`, 60_000, pid)) throw new AppStartError('Ollama could not start. Try again.')
+        const log = logName('ollama')
+        const pid = await background(binary, ['serve'], { OLLAMA_HOST: '127.0.0.1:0', OLLAMA_CONTEXT_LENGTH: String(ctx),
+          OLLAMA_NUM_PARALLEL: '1', OLLAMA_KEEP_ALIVE: '-1' }, logDir, log)
+        const deadline = Date.now() + 60_000
+        const port = await saidPort('ollama', join(logDir, log), deadline, pid)
+        if (!port || !await ready(`http://127.0.0.1:${port}/api/version`, deadline - Date.now(), pid)) throw new AppStartError('Ollama could not start. Try again.')
         return { engine: 'ollama', served: model.ref, alias: model.name, port, binary, pid }
       }
       if (model.engine === 'llama.cpp') {
-        const port = await freePort()
-        const pid = await background(binary, ['-m', model.ref, '--alias', model.name, '--ctx-size', String(ctx), '--parallel', '1',
-          '-ngl', '999', '--host', '127.0.0.1', '--port', String(port)], {}, logDir, `llama-${port}.log`)
-        if (!await ready(`http://127.0.0.1:${port}/health`, 10 * 60_000, pid)) {
+        const log = logName('llama')
+        const pid = await background(binary, llamaServerArgs(model, ctx, 0), {}, logDir, log)
+        const deadline = Date.now() + 10 * 60_000
+        const port = await saidPort('llama.cpp', join(logDir, log), deadline, pid)
+        if (!port || !await ready(`http://127.0.0.1:${port}/health`, deadline - Date.now(), pid)) {
           try { process.kill(-pid, 'SIGTERM') } catch { /* gone */ }
-          throw new AppStartError('llama.cpp could not load the model. Try again.')
+          // A build before 4240 binds a port for --port 0 but says 0, so its port cannot be known.
+          throw new AppStartError(port === 0 ? 'Update llama.cpp to build 4240 or newer, then try again.' : 'llama.cpp could not load the model. Try again.')
         }
         return { engine: 'llama.cpp', served: model.name, alias: model.name, port, binary, pid }
       }
-      // LM Studio: its own background server, started when it is off, and the model loaded with the window
+      // LM Studio: its key for the file, asked only now — `lms` starts LM Studio, which is what Start asks
+      // for — then its own background server, started when it is off, and the model loaded with the window
       // given here — a model it loads on demand gets 8K [run].
+      const listed = await run(binary, ['ls', '--json'], { env, timeout: 30_000 })
+      let key = ''
+      try { key = lmsKey(rows(JSON.parse(listed.stdout)), model.ref) } catch { /* none */ }
+      if (!key) throw new AppStartError('LM Studio does not list this model yet. Open LM Studio once, then try again.')
       let status = await lmsJson(binary, ['server', 'status', '--json'])
       let startedServer = false
       if (status.running !== true) {
@@ -224,7 +302,7 @@ export function appEngineOps(env: NodeJS.ProcessEnv, request: typeof fetch = fet
       }
       const port = typeof status.port === 'number' ? status.port : 0
       if (!port) throw new AppStartError('LM Studio could not start its server. Open LM Studio and try again.')
-      const loaded = await run(binary, ['load', model.ref, '--context-length', String(ctx), '--gpu', 'max', '--parallel', '1',
+      const loaded = await run(binary, ['load', key, '--context-length', String(ctx), '--gpu', 'max', '--parallel', '1',
         '--identifier', model.name, '-y'], { env, timeout: 10 * 60_000 })
       if (!loaded.ok) {
         if (startedServer) await run(binary, ['server', 'stop'], { env, timeout: 30_000 })
@@ -252,6 +330,10 @@ export function appEngineOps(env: NodeJS.ProcessEnv, request: typeof fetch = fet
 
     async stop(record) {
       if (record.engine === 'lm-studio') {
+        // Every `lms` command starts LM Studio. One the person already quit has nothing loaded to unload, and
+        // is not woken to be told so. Only a refused connection says that: a server slow to answer still has
+        // the model, and this record is the last thing that can unload it.
+        if (await refused(`http://127.0.0.1:${record.port}/api/v0/models`)) return
         await run(record.binary, ['unload', record.served], { env, timeout: 60_000 })
         if (record.startedServer) await run(record.binary, ['server', 'stop'], { env, timeout: 30_000 })
         return
@@ -264,17 +346,14 @@ export function appEngineOps(env: NodeJS.ProcessEnv, request: typeof fetch = fet
   }
 }
 
-/** The engines this daemon started, by model id. */
+/** The engines this daemon started, by model id. A file that cannot be read now throws (StateFileUnreadable): read as
+ *  none, a start's or a stop's write would forget every engine this daemon started. */
 export async function readAppRecords(file: string): Promise<AppEngineRecord[]> {
-  try {
-    return rows(JSON.parse(await readFile(file, 'utf8'))).filter(r => r.spec === 1 && str(r.modelId) && str(r.grid) &&
-      ['ollama', 'lm-studio', 'llama.cpp'].includes(r.engine) && typeof r.port === 'number' && safe(str(r.alias))) as AppEngineRecord[]
-  } catch { return [] }
+  return rows(requireState(file, jsonArray, 'cache') ?? []).filter(r => r.spec === 1 && str(r.modelId) && str(r.grid) &&
+    ['ollama', 'lm-studio', 'llama.cpp'].includes(r.engine) && typeof r.port === 'number' && safe(str(r.alias))) as AppEngineRecord[]
 }
 
 export async function writeAppRecords(file: string, records: AppEngineRecord[]): Promise<void> {
   await mkdir(join(file, '..'), { recursive: true, mode: 0o700 })
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`
-  await writeFile(temp, JSON.stringify(records), { mode: 0o600 })
-  await rename(temp, file)
+  await atomicWriteFileAsync(file, JSON.stringify(records), 'cache')
 }

@@ -1,14 +1,16 @@
-import { appendFileSync, chmodSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { claudeAttachRules } from '../engines/claude/attach.js'
+import { codexAttachRules } from '../engines/codex/attach.js'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CodexNormalizer, codexGoalOf, startsCodexTurn } from '../engines/codex/normalizer.js'
+import { inChild } from '../testing/inChild.js'
+import { notAFile } from '../testing/notAFile.js'
 import { canonical, fromTheEnd, goalForgotten, newFold, session, wholeHistory } from '../testing/transcriptOracle.js'
 import { claude, claudeScenario, codex, codexScenario, cx } from '../testing/transcriptScenarios.js'
 import {
   attachTranscript,
-  claudeAttachRules,
-  codexAttachRules,
   HEAD_RECORD_LIMIT,
   isWholeRecord,
   locateAttachSpan,
@@ -130,6 +132,19 @@ describe('locateAttachSpan', () => {
     expect(await locateAttachSpan(file, rules())).toEqual({ end: 0, turnFrom: 0, profileFrom: 0, head: null, seeds: [] })
     writeFileSync(file, '{"open":1}\n{"x":1}\n')
     expect(await locateAttachSpan(file, rules(), { fromStart: true })).toEqual({ end: 19, turnFrom: 0, profileFrom: 0, head: null, seeds: [] })
+  })
+
+  it('walks an empty transcript as an empty one, never refused', async () => {
+    writeFileSync(file, '')
+    expect(await locateAttachSpan(file, rules(), { end: 0 })).toEqual({ end: 0, turnFrom: 0, profileFrom: 0, head: null, seeds: [] })
+    expect(await attachTranscript(file, rules(), { profile: () => {}, fold: () => {} })).toMatchObject({ next: 0, records: 0, content: false, failed: false })
+  })
+
+  it.skipIf(process.platform === 'win32')('a transcript that is not a regular file is refused by the walk', () => {
+    notAFile(file)
+    const run = inChild(`const { locateAttachSpan } = await src('lib/attachTranscript.ts')
+      say(await within(() => locateAttachSpan(args[0], { turnMarkers: [], startsTurn: () => false, required: [], fields: () => [] })))`, [file])
+    expect(run).toMatchObject({ ended: true, said: { code: 'ENGINE_TRANSCRIPT_REFUSED' } })
   })
 
   it('never decodes a record without a turn marker to ask whether it opens a turn', async () => {
@@ -476,6 +491,29 @@ describe('the review of the first cut', () => {
     } finally { warn.mockRestore() }
   })
 
+  // The row's hold says a refusal in one line; a line here would be a second one.
+  it.skipIf(process.platform === 'win32')('says a transcript that is not a regular file was refused, with no line of its own, and no other failure as one', () => {
+    const other = join(dir, 'other.jsonl')
+    notAFile(file)
+    writeFileSync(other, codex.user('a') + '\n')
+    const run = inChild(`const { attachTranscript } = await src('lib/attachTranscript.ts')
+      const rules = { turnMarkers: [], startsTurn: () => false, required: [], fields: () => [] }, reads = [], lines = []
+      console.warn = line => lines.push(line)
+      for (const path of args) reads.push((await within(() => attachTranscript(path, rules, { profile: () => {}, fold: () => {} }))).value)
+      say({ reads, lines })`, [file, join(dir, 'missing.jsonl'), other])
+    expect(run).toMatchObject({ ended: true, said: { reads: [{ failed: true, refused: true, next: 0, records: 0, content: false },
+      { failed: true, refused: false }, { failed: false, refused: false, records: 1 }] } })
+    expect(run.said.lines).toEqual(['[attach] a transcript could not be read: ENOENT'])
+  })
+
+  it.skipIf(process.platform === 'win32')('a refused transcript has no length to hand on, as a folder\'s own', async () => {
+    mkdirSync(file)
+    for (const closes of [undefined, [{ offset: 0, reason: 'cancel' as const }]]) {
+      expect(await attachTranscript(file, claudeAttachRules(() => []), { profile: () => {}, fold: () => {} }, { closes }))
+        .toMatchObject({ failed: true, refused: true, end: 0, next: 0, content: false })
+    }
+  })
+
   // A read that fails must not hand the tail byte 0: from there it would deliver every old turn as a
   // new one. It hands it the end it was reading to, and says it failed.
   it.each([
@@ -525,7 +563,7 @@ describe('the review of the first cut', () => {
       expect(read).toMatchObject({ next: Buffer.byteLength(content), records: 3, failed: false })
       expect(folded).toEqual([codex.started('t1'), codex.user('a'), codex.complete('t1')])
       expect(warn).toHaveBeenCalledOnce()
-      expect(warn.mock.calls[0][0]).toContain('7 record(s) could not be taken in: Error: profile')
+      expect(warn.mock.calls[0][0]).toContain('7 record(s) could not be taken in: Error')
       const watcher = new Watcher()
       const lines: string[] = []
       watcher.on('line', (event: LineEvent) => lines.push(event.text))
@@ -534,6 +572,45 @@ describe('the review of the first cut', () => {
       await watcher.pollSession('s')
       await watcher.stop()
       expect(lines).toEqual([record])
+    } finally { warn.mockRestore() }
+  })
+
+  it('names the kind of a record\'s failure, never the record\'s words, which a parse error quotes', async () => {
+    writeFileSync(file, [codex.started('t1'), codex.user('SECRET-LINE-MARKER'), codex.complete('t1')].join('\n') + '\n')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      // A consumer reading a record's text as JSON throws "Unexpected token 'S', "SECRET-…" is not valid JSON".
+      const fold = (line: string) => { if (line.includes('SECRET')) JSON.parse('SECRET-LINE-MARKER') }
+      await attachTranscript(file, codexAttachRules(() => []), { profile: () => {}, fold })
+      expect(warn).toHaveBeenCalledOnce()
+      expect(warn.mock.calls[0][0]).toBe('[attach] 1 record(s) could not be taken in: SyntaxError')
+      expect(warn.mock.calls[0][0]).not.toContain('SECRET')
+    } finally { warn.mockRestore() }
+  })
+
+  it('names a control boundary lost to a transcript that shrank under the read', async () => {
+    // Past one 64 KiB read, so the second read comes up short once the file is cut.
+    const records = Array.from({ length: 2_000 }, (_, i) => codex.user(`prompt ${i}`))
+    writeFileSync(file, [codex.started('t1'), ...records].join('\n') + '\n')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      let cut = false
+      const fold = () => { if (!cut) { cut = true; truncateSync(file, 10) } }
+      await attachTranscript(file, codexAttachRules(() => []), { profile: () => {}, fold, close: () => {} },
+        { fromStart: true, closes: [{ offset: 0, reason: 'cancel' }] })
+      expect(warn.mock.calls.map((call) => call[0])).toEqual(['[attach] a transcript could not be read: ENGINE_CONTROL_BOUNDARY_CHANGED'])
+    } finally { warn.mockRestore() }
+  })
+
+  it('names a control boundary lost to a transcript that is no longer the file the boundary was taken on', async () => {
+    writeFileSync(file, [codex.started('t1'), codex.user('a')].join('\n') + '\n')
+    const { dev, ino } = statSync(file, { bigint: true })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const boundary = { offset: 0, device: String(dev), inode: String(ino + 1n), digest: 'a'.repeat(64) }
+      await attachTranscript(file, codexAttachRules(() => []), { profile: () => {}, fold: () => {}, close: () => {} },
+        { fromStart: true, closes: [{ offset: 0, reason: 'cancel', boundary }] })
+      expect(warn.mock.calls.map((call) => call[0])).toEqual(['[attach] a transcript could not be read: ENGINE_CONTROL_BOUNDARY_CHANGED'])
     } finally { warn.mockRestore() }
   })
 

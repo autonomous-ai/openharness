@@ -58,7 +58,7 @@ def main():
         if args.candidate_bundle:
             source = Path(__file__).resolve().parents[1]
             receipt['candidate_sha256'] = {}
-            for local, guest in [('hardware.py', 'hardware.py'), ('installer.py', 'install.py')]:
+            for local, guest in [('hardware.py', 'hardware.py'), ('installer.py', 'install.py'), ('boot_profile.py', 'boot_profile.py')]:
                 copy_file(vm, (source / local).read_bytes(), '/usr/lib/harness-os/' + guest)
                 receipt['candidate_sha256'][local] = digest(source / local)
             # Stream once into the writable overlay; never store a second 325 MiB copy.
@@ -80,6 +80,8 @@ def main():
         vm.stop()
         vm.start(live=False)
         vm.login_installed(config)
+        # The workspace opens only once signed in (#1276); networking is up in this VM.
+        vm.sign_in('nvidia-installed')
         receipt['keyboard'] = check_graphical_keyboard(vm, 'nvidia-installed')
         vm.command('printf %s ' + shlex.quote(config['password'] + '\n') + ' | sudo -S true')
         vm.command('test ! -e /usr/share/harness-os/hardware/nvidia && test ! -e /etc/harness-live')

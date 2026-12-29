@@ -6,16 +6,20 @@ import 'package:flutter/widgets.dart';
 import 'package:xterm/src/core/buffer/cell_offset.dart';
 import 'package:xterm/src/core/buffer/range.dart';
 import 'package:xterm/src/core/buffer/segment.dart';
+import 'package:xterm/src/core/cell.dart';
 import 'package:xterm/src/core/mouse/button.dart';
 import 'package:xterm/src/core/mouse/button_state.dart';
 import 'package:xterm/src/terminal.dart';
 import 'package:xterm/src/ui/controller.dart';
 import 'package:xterm/src/ui/cursor_type.dart';
 import 'package:xterm/src/ui/painter.dart';
+import 'package:xterm/src/ui/prompt_placeholder.dart';
 import 'package:xterm/src/ui/selection_mode.dart';
 import 'package:xterm/src/ui/terminal_size.dart';
+import 'package:xterm/src/ui/terminal_text_cache.dart';
 import 'package:xterm/src/ui/terminal_text_style.dart';
 import 'package:xterm/src/ui/terminal_theme.dart';
+import 'package:xterm/src/utils/unicode_v11.dart';
 
 typedef EditableRectCallback = void Function(Rect rect, Rect caretRect);
 
@@ -58,7 +62,12 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           theme: theme,
           textStyle: textStyle,
           textScaler: textScaler,
-        );
+        ) {
+    // The text outlives the terminals that drew it, and a terminal hears of
+    // new fonts only while it is attached. Adding a listener twice adds none.
+    PaintingBinding.instance.systemFonts
+        .addListener(TerminalTextCache.shared.clear);
+  }
 
   Terminal _terminal;
   set terminal(Terminal terminal) {
@@ -120,7 +129,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     if (!value) {
       _outputRepaintTimer?.cancel();
       _outputRepaintTimer = null;
-      // A hidden tile draws nothing, so it holds no recorded lines either.
+      // A hidden tile holds no recorded lines, nor the text they hold.
       _painter.clearLineCache();
     }
     if (attached) {
@@ -178,10 +187,11 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     markNeedsPaint();
   }
 
+  /// Rows are whole device pixels tall, so a new ratio can change how many fit.
   set devicePixelRatio(double value) {
     if (value == _painter.devicePixelRatio) return;
     _painter.devicePixelRatio = value;
-    markNeedsPaint();
+    markNeedsLayout();
   }
 
   FocusNode _focusNode;
@@ -376,8 +386,14 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
   /// Selects entire words in the terminal that contains [from] and [to].
   void selectWord(Offset from, [Offset? to]) {
-    final fromOffset = getCellOffset(from);
-    final fromBoundary = _terminal.buffer.getWordBoundary(fromOffset);
+    selectWordCells(getCellOffset(from), to == null ? null : getCellOffset(to));
+  }
+
+  /// Selects entire words in the terminal that contain the cells [from] and
+  /// [to]. Cells, not pixels: a long press keeps its first word on its text
+  /// while output scrolls the view (#6035).
+  void selectWordCells(CellOffset from, [CellOffset? to]) {
+    final fromBoundary = _terminal.buffer.getWordBoundary(from);
     if (fromBoundary == null) return;
     if (to == null) {
       _controller.setSelection(
@@ -386,8 +402,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         mode: SelectionMode.line,
       );
     } else {
-      final toOffset = getCellOffset(to);
-      final toBoundary = _terminal.buffer.getWordBoundary(toOffset);
+      final toBoundary = _terminal.buffer.getWordBoundary(to);
       if (toBoundary == null) return;
       final range = fromBoundary.merge(toBoundary);
       _controller.setSelection(
@@ -408,25 +423,76 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         _terminal.buffer.createAnchorFromOffset(fromPosition),
       );
     } else {
-      var toPosition = getCellOffset(to);
-      if (toPosition.x >= fromPosition.x) {
-        toPosition = CellOffset(toPosition.x + 1, toPosition.y);
-      }
-      _controller.setSelection(
-        _terminal.buffer.createAnchorFromOffset(fromPosition),
-        _terminal.buffer.createAnchorFromOffset(toPosition),
-      );
+      selectCells(fromPosition, getCellOffset(to));
     }
+  }
+
+  /// Selects every cell from [a] to [b], both included, whichever comes first
+  /// in reading order. A wide character at either end is taken whole.
+  ///
+  /// The base is the first cell and the extent the cell after the last (it
+  /// may be `viewWidth`). Comparing columns alone, as upstream did, lost the
+  /// end letter of a drag that went down and left or up (#6035).
+  void selectCells(CellOffset a, CellOffset b) {
+    final (first, last) = a.isBeforeOrSame(b) ? (a, b) : (b, a);
+    final lines = _terminal.buffer.lines;
+    final firstLine = lines[first.y];
+    final lastLine = lines[last.y];
+    // A wide character's second half holds no character of its own.
+    final begin = first.x > 0 && firstLine.getWidth(first.x - 1) == 2
+        ? CellOffset(first.x - 1, first.y)
+        : first;
+    final end = CellOffset(
+      last.x + (lastLine.getWidth(last.x) == 2 ? 2 : 1),
+      last.y,
+    );
+    _controller.setSelection(
+      _terminal.buffer.createAnchorFromOffset(begin),
+      _terminal.buffer.createAnchorFromOffset(end),
+    );
+  }
+
+  /// Moves the end of the selection nearer to [cell] onto it, both ends
+  /// included; the farther end stays, so a Shift-click before a chosen word
+  /// keeps the word and a Shift-click inside shrinks from the nearer end
+  /// (#6035). False when nothing is selected.
+  bool extendSelection(CellOffset cell) {
+    final selection = _controller.selection?.normalized;
+    if (selection == null) return false;
+    final width = _terminal.viewWidth;
+    int index(CellOffset c) => c.y * width + c.x;
+    final first = selection.begin;
+    // The end is exclusive (it may be `viewWidth`): the last chosen cell is
+    // the one before it.
+    final end = index(selection.end) - 1;
+    final last =
+        end > index(first) ? CellOffset(end % width, end ~/ width) : first;
+    final keepFirst =
+        (index(cell) - index(first)).abs() >= (index(cell) - index(last)).abs();
+    selectCells(keepFirst ? first : last, cell);
+    return true;
   }
 
   /// Send a mouse event at [offset] with [button] being currently in [buttonState].
   bool mouseEvent(
     TerminalMouseButton button,
     TerminalMouseButtonState buttonState,
-    Offset offset,
-  ) {
+    Offset offset, {
+    bool motion = false,
+    bool shift = false,
+    bool alt = false,
+    bool ctrl = false,
+  }) {
     final position = getCellOffset(offset);
-    return _terminal.mouseInput(button, buttonState, position);
+    return _terminal.mouseInput(
+      button,
+      buttonState,
+      position,
+      motion: motion,
+      shift: shift,
+      alt: alt,
+      ctrl: ctrl,
+    );
   }
 
   /// Layout can change the scroll offset and ancestors can move this view.
@@ -542,8 +608,34 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     return max(_terminalHeight - _viewportHeight, 0.0);
   }
 
+  /// Where row 0 starts, on a device pixel like every row after it (see
+  /// [wholeDevicePixels]).
   double get _lineOffset {
-    return -_scrollOffset + _padding.top;
+    return snapToDevicePixel(
+      -_scrollOffset + _padding.top,
+      _painter.devicePixelRatio,
+    );
+  }
+
+  /// How far to move the drawing so this box's origin falls on a device pixel.
+  ///
+  /// A pane can place the terminal part way into a pixel (a PC at 125% did, by
+  /// half of one); rows on whole pixels within the box would still straddle
+  /// the screen's. Under a scale or rotation there is no one pixel grid to
+  /// meet, and nothing moves.
+  Offset _pixelAlignment() {
+    final transform = getTransformTo(null);
+    final translationOnly = transform.storage[0] == 1 &&
+        transform.storage[1] == 0 &&
+        transform.storage[4] == 0 &&
+        transform.storage[5] == 1;
+    if (!translationOnly) return Offset.zero;
+    final origin = MatrixUtils.transformPoint(transform, Offset.zero);
+    final ratio = _painter.devicePixelRatio;
+    return Offset(
+      snapToDevicePixel(origin.dx, ratio) - origin.dx,
+      snapToDevicePixel(origin.dy, ratio) - origin.dy,
+    );
   }
 
   /// The offset of the cursor from the top left corner of this render object.
@@ -588,6 +680,9 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         Paint()..color = _painter.theme.background,
       );
     }
+    // Everything the grid draws from here starts on a device pixel.
+    final alignment = _pixelAlignment();
+    canvas.translate(alignment.dx, alignment.dy);
 
     final lines = _terminal.buffer.lines;
     final charHeight = _painter.cellSize.height;
@@ -607,22 +702,26 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     for (var i = effectFirstLine; i <= effectLastLine; i++) {
       _painter.paintLineCached(
         canvas,
-        offset.translate(0, (i * charHeight + _lineOffset).truncateToDouble()),
+        offset.translate(0, i * charHeight + _lineOffset),
         lines[i],
       );
     }
     _painter.endFrame();
+    // Painted all the same, but nothing kept: hiding a tile can paint it once
+    // more (a new size or theme in the same frame reaches this layer before the
+    // Offstage above it), and a muted tile can stay in sight under a panel.
+    if (!_renderingEnabled) _painter.clearLineCache();
 
     if (_terminal.buffer.absoluteCursorY >= effectFirstLine &&
         _terminal.buffer.absoluteCursorY <= effectLastLine) {
-      if (_isComposingText) {
-        _paintComposingText(canvas, offset + cursorOffset);
-      }
+      final caret = _isComposingText
+          ? _paintComposingText(canvas, offset + cursorOffset)
+          : offset + cursorOffset;
 
       if (_shouldShowCursor) {
         _painter.paintCursor(
           canvas,
-          offset + cursorOffset,
+          caret,
           cursorType: _cursorType,
           hasFocus: _focusNode.hasFocus,
         );
@@ -651,11 +750,14 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   }
 
   /// Paints the text that is currently being composed in IME to [canvas] at
-  /// [offset]. [offset] is usually the cursor position.
-  void _paintComposingText(Canvas canvas, Offset offset) {
+  /// [offset], usually the cursor position, and returns where the caret
+  /// belongs: after it, as in any text field. Left at the cursor, the block
+  /// covered the preview's first character — a lone Telex `a`, still
+  /// composing until the next key, looked like nothing had been typed.
+  Offset _paintComposingText(Canvas canvas, Offset offset) {
     final composingText = _composingText;
     if (composingText == null) {
-      return;
+      return offset;
     }
 
     var startColumn = _terminal.buffer.cursorX - _composingBacktrackCells;
@@ -664,13 +766,19 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       startColumn += _terminal.viewWidth;
       startLine--;
     }
+    final lastColumn = _terminal.viewWidth - 1;
+    final firstColumn = startColumn.clamp(0, lastColumn);
     final renderOrigin = offset - cursorOffset;
-    final composingOffset = renderOrigin +
+    Offset cellOffset(int column) =>
+        renderOrigin +
         Offset(
-          startColumn.clamp(0, _terminal.viewWidth - 1).toDouble() *
-              _painter.cellSize.width,
+          column * _painter.cellSize.width,
           startLine * _painter.cellSize.height + _lineOffset,
         );
+    final composingOffset = cellOffset(firstColumn);
+    final caret = cellOffset(
+      (firstColumn + runesCells(composingText.runes)).clamp(0, lastColumn),
+    );
 
     final style = _painter.textStyle.toTextStyle(
       color: _painter.resolveForegroundColor(_terminal.cursor.foreground),
@@ -700,8 +808,29 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     )..layout(
         maxWidth: (size.width - composingOffset.dx).clamp(0.0, size.width));
 
+    _coverPromptPlaceholder(canvas, renderOrigin);
     textPainter.paint(canvas, composingOffset);
     textPainter.dispose();
+    return caret;
+  }
+
+  /// Hides a prompt's dim placeholder behind an input-method preview, as the
+  /// program will once the typed text echoes (see [promptPlaceholderEnd]).
+  void _coverPromptPlaceholder(Canvas canvas, Offset renderOrigin) {
+    final buffer = _terminal.buffer;
+    final lineIndex = buffer.absoluteCursorY;
+    final line = buffer.lines[lineIndex];
+    final end = promptPlaceholderEnd(line, buffer.cursorX);
+    final cell = CellData.empty();
+    final top = lineIndex * _painter.cellSize.height + _lineOffset;
+    for (var column = buffer.cursorX; column < end; column++) {
+      line.getCellData(column, cell);
+      _painter.paintCellCover(
+        canvas,
+        renderOrigin + Offset(column * _painter.cellSize.width, top),
+        cell,
+      );
+    }
   }
 
   void _paintSelection(

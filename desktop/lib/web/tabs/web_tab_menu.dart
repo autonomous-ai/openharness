@@ -7,6 +7,7 @@ import '../../state/terminal_pane.dart';
 import '../../state/workspace_chrome.dart';
 import '../../state/workspace_status.dart';
 import '../../widgets/pane_grid.dart' show soloPaneId;
+import '../../widgets/finger_target.dart';
 import '../../widgets/pane_menu.dart';
 
 /// What a row of the tab menu asks for, carried out once the menu is gone.
@@ -56,8 +57,18 @@ String webPaneTitle(AppNotifier app, TerminalPane pane) {
 String? _statusLabel(HarnessActivity? activity) =>
     activity == HarnessActivity.idle ? null : activity?.label;
 
+/// The active tab's rows about sharing it, in the desktop tab menu's order.
+const _tabSharingRows = [
+  ('shared_tab.invite', 'Invite People…'),
+  ('agent_messages.show', 'Show Agent Messages'),
+  ('shared_tab.stop', 'Stop Sharing Tab'),
+  ('shared_tab.leave', 'Leave Tab'),
+];
+
 /// The menu's rows: this tab's harnesses (a phone draws one at a time), then
-/// every tab, then rename. Harnesses and tabs both close from their row.
+/// every tab, then this tab's sharing and Agent Messages, then rename.
+/// Harnesses and tabs both close from their row. It opens from the phone's tab
+/// switcher only, so its rows and closes are a finger's size.
 List<Widget> webTabMenuRows(
   AppNotifier app,
   WorkspaceCommands commands,
@@ -68,7 +79,10 @@ List<Widget> webTabMenuRows(
   Widget row(String key, WebTabChoice choice, PaneMenuRow content) =>
       paneMenuItem(
         onTap: () => close(choice),
-        child: KeyedSubtree(key: ValueKey(key), child: content),
+        child: KeyedSubtree(
+          key: ValueKey(key),
+          child: fingerTarget(content, enabled: true),
+        ),
       );
   Widget closable({
     required String key,
@@ -86,7 +100,10 @@ List<Widget> webTabMenuRows(
         IconButton(
           key: ValueKey('$key:close'),
           tooltip: closeTooltip,
-          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints.tightFor(
+            width: kFingerTarget,
+            height: kFingerTarget,
+          ),
           iconSize: 16,
           onPressed: () => close(closeChoice),
           icon: const Icon(AppIcons.close),
@@ -129,12 +146,22 @@ List<Widget> webTabMenuRows(
           status: _statusLabel(tabActivity(app, tab)),
         ),
       ),
+    // This tab's sharing with other accounts (1c) and its Agent Messages, as
+    // the desktop tab menu offers them: everything a native menu has is
+    // clickable here. Move Here is never offered in a browser (no "here").
+    for (final (command, title) in _tabSharingRows)
+      if (commands.canRun(command))
+        row(
+          'web-tab-run:$command',
+          WebRunCommand(command),
+          PaneMenuRow(selected: false, title: title),
+        ),
     // New tabs are the `+` beside the switcher, as on desktop.
     if (commands.canRun('swarm.rename'))
       row(
         'web-tab-run:swarm.rename',
         const WebRunCommand('swarm.rename'),
-        const PaneMenuRow(selected: false, title: 'Rename this tab'),
+        const PaneMenuRow(selected: false, title: 'Rename Tab…'),
       ),
   ];
 }

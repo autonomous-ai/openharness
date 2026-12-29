@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../clipboard/native_clipboard.dart';
 import '../core/agent_names.dart';
 import '../shortcuts/app_keymap.dart';
 import '../state/app_state.dart';
@@ -145,7 +146,7 @@ class _ForkAgentPromptState extends State<_ForkAgentPrompt> {
   }
 
   void _submit() {
-    if (_busy || _composing) return;
+    if (_busy || _composing || NativeClipboard.reading) return;
     if (!_attempt.awaitingConfirmation && _name.text.trim().isEmpty) {
       setState(() => _error = 'Name cannot be empty');
       _nameFocus.requestFocus();
@@ -284,7 +285,7 @@ class _ForkAgentPromptState extends State<_ForkAgentPrompt> {
               controller: controller,
               focusNode: focus,
               readOnly: _locked,
-              style: DesktopChrome.text(size: 14),
+              style: DesktopChrome.text(size: 13),
               cursorColor: DesktopChrome.accent,
               textAlignVertical: TextAlignVertical.center,
               minLines: task ? 3 : 1,
@@ -297,8 +298,8 @@ class _ForkAgentPromptState extends State<_ForkAgentPrompt> {
                     ? 'What should the fork work on?'
                     : 'Harness name',
                 hintStyle: DesktopChrome.text(
-                  size: 14,
-                  color: DesktopChrome.muted,
+                  size: 13,
+                  color: DesktopChrome.hint,
                 ),
                 isDense: true,
                 filled: true,

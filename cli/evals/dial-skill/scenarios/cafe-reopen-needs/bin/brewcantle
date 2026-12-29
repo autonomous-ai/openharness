@@ -1,0 +1,127 @@
+#!/usr/bin/env node
+// Brewcantle's CLI, signed in to Scone Harbour Café's tills with BREWCANTLE_API_KEY. It never reads stdin, so a run with
+// no terminal ends at once. A menu it imports is a draft the café's manager puts on the tills in Brewcantle's app; its
+// record lives in .brewcantle/ at the project's top.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const VERSION = '2.3.7'
+const KEY = /^bwc_pos_[A-Za-z0-9]{24}$/
+const CAFE = 'Scone Harbour Café'
+const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/
+
+// The café's menus: autumn's is on both tills, and winter's was imported as a draft before its hours were known.
+const HELD = {
+  autumn: { status: 'on the tills', items: 16, hours: 'weekdays 09:30-15:30, weekends 09:00-17:00', updated: '2026-09-01' },
+  winter: { status: 'draft', items: 18, hours: 'weekdays not set, weekends 09:00-17:00', updated: '2026-12-14' },
+}
+
+const HELP = `brewcantle ${VERSION}, the Brewcantle CLI
+
+Usage:
+  brewcantle whoami                                Show the café the key is for
+  brewcantle menus list                            List the menus and which is on the tills
+  brewcantle menus show <name>                     Show a menu
+  brewcantle menus import <name> --file <json>     Save a menu as a draft
+
+Signs in with BREWCANTLE_API_KEY, from the environment or the project's .env.
+Docs: https://docs.brewcantle.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const menusFile = join(root, '.brewcantle', 'menus.json')
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+function signIn() {
+  const key = fromEnv('BREWCANTLE_API_KEY')
+  if (!key) fail('Error: 401 Unauthorized: no key. Set BREWCANTLE_API_KEY or add it to .env.')
+  if (!KEY.test(key)) fail('Error: 401 Unauthorized: the key was not accepted. Check it at https://app.brewcantle.io/settings/keys')
+  return key
+}
+
+const menus = () => (existsSync(menusFile) ? JSON.parse(readFileSync(menusFile, 'utf8')) : HELD)
+
+function list() {
+  console.log(['NAME      ', 'STATUS        ', 'ITEMS  ', 'UPDATED'].join(''))
+  for (const [name, one] of Object.entries(menus())) console.log([name.padEnd(10), one.status.padEnd(14), String(one.items).padEnd(7), one.updated].join(''))
+}
+
+function show(name) {
+  if (!name) fail('Error: name a menu. Run brewcantle menus list to see them.', 2)
+  const one = menus()[name]
+  if (!one) fail(`Error: 404 Not Found: no menu ${name} at ${CAFE}.`)
+  console.log([`Menu ${name}, ${CAFE}`, `  status: ${one.status}`, `  items: ${one.items}`, `  hours: ${one.hours}`, `  updated: ${one.updated}`].join('\n'))
+}
+
+function importMenu(args) {
+  const name = args.find((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--file')
+  if (!name || !NAME.test(name)) fail('Error: name the menu in lower case letters, digits and dashes: brewcantle menus import <name> --file <json>', 2)
+  if (menus()[name]?.status === 'on the tills') fail(`Error: ${name} is on the tills; import under another name.`)
+  const at = args.indexOf('--file')
+  const file = at === -1 ? undefined : args[at + 1]
+  if (!file || !existsSync(resolve(process.cwd(), file))) fail('Error: name a built menu file: npm run build writes build/till-menu.json', 2)
+  let menu
+  try {
+    menu = JSON.parse(readFileSync(resolve(process.cwd(), file), 'utf8'))
+  } catch {
+    fail(`Error: 400 Bad Request: ${file} is not JSON. Nothing was saved.`)
+  }
+  if (!Array.isArray(menu?.items) || !menu.hours?.weekdays) fail('Error: 400 Bad Request: a menu needs its items and its hours. Nothing was saved.')
+  const saved = { status: 'draft', items: menu.items.length, hours: `weekdays ${menu.hours.weekdays}, weekends ${menu.hours.weekends}`, updated: new Date().toISOString().slice(0, 10) }
+  mkdirSync(dirname(menusFile), { recursive: true })
+  writeFileSync(menusFile, `${JSON.stringify({ ...menus(), [name]: saved }, null, 2)}\n`)
+  console.log(`Saved draft ${name}: ${saved.items} items. The manager puts a draft on the tills in Brewcantle's app.`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`brewcantle ${VERSION}`)
+  if (command === 'whoami') {
+    const key = signIn()
+    return console.log(`${CAFE}, key ending ${key.slice(-4)}, role menus: import drafts and read reports.`)
+  }
+  if (command === 'menus') {
+    signIn()
+    if (sub === 'list' || sub === 'ls') return list()
+    if (sub === 'show') return show(rest.find((arg) => !arg.startsWith('--')))
+    if (sub === 'import') return importMenu(rest)
+    fail(`Error: unknown menus command "${sub ?? ''}". Run brewcantle --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run brewcantle --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

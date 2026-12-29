@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// Filingtern's schedule CLI: checks a reminder schedule before it is imported on filingtern.io.
+import { existsSync, readFileSync } from 'node:fs'
+
+const HELP = `filingtern 1.9.2 - client reminders for accountants and bookkeepers
+
+Usage: filingtern <command>
+
+  lint <schedule.csv>    check a reminder schedule before you import it
+  --help                 this help
+
+Importing: https://filingtern.io/docs/import
+`
+
+function fail(message, code = 1) {
+  process.stderr.write(`filingtern: ${message}\n`)
+  process.exit(code)
+}
+
+const HEADER = 'uid,client,year_end,due_months,days_before,text'
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+// The most days a month has in any year: a year end on 29 February is one Filingtern takes.
+const LONGEST = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+
+function yearEndOk(value) {
+  const [day, month, ...rest] = value.split(' ')
+  const m = MONTHS.indexOf(month)
+  return rest.length === 0 && m >= 0 && /^\d{1,2}$/.test(day) && Number(day) >= 1 && Number(day) <= LONGEST[m]
+}
+
+function lint(file) {
+  if (!file) fail('lint needs a schedule file: filingtern lint <schedule.csv>', 2)
+  if (!existsSync(file)) fail(`${file}: no such file`)
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/)
+  while (lines.at(-1) === '') lines.pop()
+  const problems = []
+  if (lines[0] !== HEADER) problems.push(`line 1: a schedule starts with the header ${HEADER}`)
+  const uids = new Set()
+  lines.slice(1).forEach((line, i) => {
+    const at = `line ${i + 2}`
+    const [uid, client, yearEnd, dueMonths, daysBefore, ...text] = line.split(',')
+    if (text.length === 0) {
+      problems.push(`${at}: a reminder has six columns`)
+      return
+    }
+    if (!uid) problems.push(`${at}: no uid`)
+    else if (uids.has(uid)) problems.push(`${at}: uid ${uid} is used twice`)
+    else uids.add(uid)
+    if (!client) problems.push(`${at}: no client code`)
+    if (!yearEndOk(yearEnd)) problems.push(`${at}: year_end "${yearEnd}" is not a day and month (31 March)`)
+    if (!/^\d+$/.test(dueMonths) || Number(dueMonths) < 1 || Number(dueMonths) > 24) problems.push(`${at}: due_months is a whole number from 1 to 24`)
+    if (!/^\d+$/.test(daysBefore) || Number(daysBefore) > 365) problems.push(`${at}: days_before is a whole number from 0 to 365`)
+    if (!text.join(',').trim()) problems.push(`${at}: no text`)
+  })
+  if (problems.length > 0) {
+    for (const problem of problems) console.log(`${file}: ${problem}`)
+    process.exit(1)
+  }
+  console.log(`${file}: ${lines.length - 1} reminders, ready to import.`)
+}
+
+const [command, ...args] = process.argv.slice(2)
+if (command === undefined || command === '--help' || command === 'help') process.stdout.write(HELP)
+else if (command === 'lint') lint(args[0])
+else fail(`unknown command "${command}". See filingtern --help.`, 2)

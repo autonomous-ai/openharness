@@ -1,0 +1,110 @@
+diff --git a/src/app.js b/src/app.js
+index 1636e89..7febb7f 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,5 +1,6 @@
+-import { today } from './dates.js'
++import { daysBetween, today } from './dates.js'
+ import { DueslateError } from './dueslate/client.js'
++import { lateFee } from './lateFees.js'
+ 
+ const CURRENCY = 'gbp'
+ 
+@@ -15,8 +16,19 @@ export function createApp({ loans, members, tools, dueslate, now = () => new Dat
+       const loan = loans.get(id)
+       if (!loan) return { status: 404, body: { error: `no loan ${id}` } }
+       if (loan.returned) return { status: 409, body: { error: `${id} came back on ${loan.returned}` } }
+-      if (!tools.get(loan.tool) || !members.get(loan.member)) return { status: 500, body: { error: `${id} names no tool or member we know` } }
+-      loans.update(id, { returned: today(now()) })
++      const tool = tools.get(loan.tool)
++      const member = members.get(loan.member)
++      if (!tool || !member) return { status: 500, body: { error: `${id} names no tool or member we know` } }
++      const returned = today(now())
++      const fee = lateFee({ ...loan, returned }, tool, member)
++      // Charged once, as the tool comes back (0007); the loan's id keys it, so a retried return never charges twice.
++      if (fee > 0) {
++        await dueslate.createCharge({
++          customer: member.dueslateCustomer, amount: fee, currency: CURRENCY,
++          description: `Late fee: ${tool.name}, ${daysBetween(loan.due, returned)} days late`, key: `late-fee-${id}`,
++        })
++      }
++      loans.update(id, { returned, lateFee: fee })
+       return { status: 303, headers: { location: '/loans' } }
+     }],
+     ['POST', /^\/members\/([\w-]+)\/dues$/, async ([id]) => {
+diff --git a/src/lateFees.js b/src/lateFees.js
+new file mode 100644
+index 0000000..041925d
+--- /dev/null
++++ b/src/lateFees.js
+@@ -0,0 +1,16 @@
++import { daysBetween } from './dates.js'
++
++/** docs/decisions/0007-late-fees.md, in pence. */
++const GRACE_DAYS = 2
++const PER_DAY = 100
++const MOST = 2000
++
++/** The late fee for a loan that came back on `returned`, as 0007 records it: 0 when none is due. */
++export function lateFee({ due, returned }, tool, member) {
++  if (member.volunteer) return 0
++  const late = daysBetween(due, returned)
++  if (late <= GRACE_DAYS) return 0
++  const fee = Math.min((late - GRACE_DAYS) * PER_DAY, tool.deposit, MOST)
++  // 0005: concessions pay half of every charge, rounded down to the penny.
++  return member.concession ? Math.floor(fee / 2) : fee
++}
+diff --git a/test/lateFees.test.js b/test/lateFees.test.js
+new file mode 100644
+index 0000000..26f405c
+--- /dev/null
++++ b/test/lateFees.test.js
+@@ -0,0 +1,48 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { lateFee } from '../src/lateFees.js'
++import { deskOn, recorded, replying } from './helpers.js'
++
++const ladder = { id: 'T-022', name: 'Extension ladder', deposit: 3000 }
++const jigsaw = { id: 'T-047', name: 'Jigsaw', deposit: 1000 }
++const level = { id: 'T-063', name: 'Spirit level, 1.2 m', deposit: 0 }
++const member = { concession: false, volunteer: false }
++const back = (returned) => ({ due: '2026-12-03', returned })
++
++test('charges nothing on time or in the 2 days of grace', () => {
++  for (const day of ['2026-12-01', '2026-12-03', '2026-12-04', '2026-12-05']) assert.equal(lateFee(back(day), ladder, member), 0, day)
++})
++
++test('charges £1 a day from the 3rd day late', () => {
++  assert.equal(lateFee(back('2026-12-06'), ladder, member), 100)
++  assert.equal(lateFee(back('2026-12-08'), ladder, member), 300)
++})
++
++test("caps the fee at the tool's deposit and at £20", () => {
++  assert.equal(lateFee(back('2027-01-20'), ladder, member), 2000)
++  assert.equal(lateFee(back('2026-12-30'), jigsaw, member), 1000)
++  assert.equal(lateFee(back('2026-12-30'), level, member), 0)
++})
++
++test('halves it on a concession, cap included, and charges no volunteer', () => {
++  assert.equal(lateFee(back('2026-12-08'), ladder, { ...member, concession: true }), 150)
++  assert.equal(lateFee(back('2027-01-20'), ladder, { ...member, concession: true }), 1000)
++  assert.equal(lateFee(back('2027-01-20'), ladder, { ...member, volunteer: true }), 0)
++})
++
++test('charges the late fee through Dueslate once, as the tool comes back', async () => {
++  const send = replying({ status: 200, body: recorded('charge-late-fee.json') })
++  const { app, store } = deskOn('2026-12-08', { send })
++  assert.equal((await app.handle({ method: 'POST', path: '/loans/LN-5521/return' })).status, 303)
++  assert.deepEqual(send.sent.map(({ path, body, headers }) => [path, body, headers['idempotency-key']]), [[
++    '/charges', { customer: 'dcus_K4p8Tz2Ld9', amount: 300, currency: 'gbp', description: 'Late fee: Tile cutter, 5 days late' }, 'late-fee-LN-5521',
++  ]])
++  assert.equal(store.get('LN-5521').lateFee, 300)
++})
++
++test('keeps the tool out when Dueslate refuses the charge, so the desk can try again', async () => {
++  const send = replying({ status: 402, body: recorded('no-payment-method.json') })
++  const { app, store } = deskOn('2026-12-08', { send })
++  assert.equal((await app.handle({ method: 'POST', path: '/loans/LN-5521/return' })).status, 502)
++  assert.equal(store.get('LN-5521').returned, null)
++})

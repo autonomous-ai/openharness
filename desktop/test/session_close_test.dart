@@ -7,6 +7,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_monitor_controller.dart';
 import 'package:harness/ws/ws_conn.dart';
+import 'package:harness/widgets/desktop_prompt_surface.dart';
 
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
@@ -28,7 +29,21 @@ class _CloseConnection extends WsConn {
   final failures = <String, Map<String, dynamic>>{};
   final targetedFailures = <(String, String), Map<String, dynamic>>{};
   final requests = <String>[];
+  final closedOnInspect = <String>{};
+
+  /// Agents the daemon guards (CLI closeAgentService.ts): an inspect reads
+  /// them and says they keep running, and every close is refused, saying the
+  /// same.
+  final guarded = <String>{};
   Completer<Map<String, dynamic>>? inspecting;
+
+  /// Runs as the daemon takes a close, before it answers: what the window
+  /// hears while the daemon works on it.
+  Future<void> Function(String mode)? whileClosing;
+
+  /// Whether a close is announced as `agent_deleted` before its answer. Off,
+  /// the window still lists the harness when the answer arrives.
+  bool announceClose = true;
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -36,10 +51,30 @@ class _CloseConnection extends WsConn {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     requests.add(type);
+    // These harnesses started none, so a close asks nothing more (#5704).
+    if (type == 'agent_messages' && payload['action'] == 'children') {
+      return {'here': 0, 'away': <Object>[], 'notAsked': <Object>[]};
+    }
     if (type != 'agent_close') return {};
     closes.add(Map.of(payload));
     final mode = payload['mode'] as String;
     final agentId = payload['agentId'] as String;
+    await whileClosing?.call(mode);
+    if (guarded.contains(agentId) && mode != 'cancel') {
+      if (mode == 'inspect') {
+        return {'activity': activities[agentId] ?? 'idle', 'keptRunning': true};
+      }
+      throw WsRequestFailure(
+        responseType: 'agent_close_result',
+        code: 'LEAD_PROTECTED',
+        detail: 'This harness is the Product Manager of a Swarm project. Delete its project first to stop it.',
+        payload: const {
+          'error': 'LEAD_PROTECTED',
+          'detail': 'This harness is the Product Manager of a Swarm project. Delete its project first to stop it.',
+          'keptRunning': true,
+        },
+      );
+    }
     if (targetedFailures[(agentId, mode)] ?? failures[mode]
         case final failure?) {
       // Real WsConn throws refusals; returning a map would skip the production
@@ -52,15 +87,19 @@ class _CloseConnection extends WsConn {
       );
     }
     if (mode == 'inspect') {
+      // The daemon answers an agent it already closed with `closed`.
+      if (closedOnInspect.contains(agentId)) return {'closed': true};
       return inspecting?.future ??
           Future.value({'activity': activities[payload['agentId']] ?? 'idle'});
     }
     if (mode == 'after_task') return {'deferred': true};
     if (mode == 'cancel') return {'cancelled': true};
-    await app.handleEventForTest('m', {
-      'type': 'agent_deleted',
-      'payload': {'agentId': payload['agentId']},
-    });
+    if (announceClose) {
+      await app.handleEventForTest('m', {
+        'type': 'agent_deleted',
+        'payload': {'agentId': payload['agentId']},
+      });
+    }
     return {'closed': true};
   }
 }
@@ -113,6 +152,23 @@ void main() {
       expect(app.closedHistory, hasLength(1));
       expect(app.canReopenLastClosed, isTrue);
       expect(find.text('Close session'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'a harness the daemon already closed closes its view without asking',
+    (tester) async {
+      connection.closedOnInspect.add('a0');
+      final pane = app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, app);
+      unawaited(app.requestClosePane(pane.id));
+      await tester.pumpAndSettle();
+      expect(find.text('Activity unknown'), findsNothing);
+      expect(find.widgetWithText(FilledButton, 'Stop'), findsNothing);
+      expect(app.allPanes, isEmpty);
+      expect(modes(), ['inspect'], reason: 'nothing left to stop');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -267,8 +323,8 @@ void main() {
           final original = app.activeSwarm;
           app.newSwarm();
           final other = app.activeSwarm;
-          other.panes.add(pane);
-          other.focusedPaneId = pane.id;
+          app.stateOf('m')!.agents.add(agent('a2'));
+          final otherPane = app.adoptSessionForTest(terminal('a2', []));
           app.selectSwarm(original.id);
           await mount(tester, app);
           unawaited(
@@ -300,8 +356,8 @@ void main() {
             app.stateOf('m')!.agents.every((agent) => !agent.isStopped),
             isTrue,
           );
-          expect(other.panes, [pane]);
-          expect(pane.session, isNotNull);
+          expect(other.panes, [otherPane]);
+          expect(otherPane.session, isNotNull);
           if (closeTab) {
             expect(app.swarms, isNot(contains(original)));
           } else {
@@ -360,6 +416,196 @@ void main() {
     expect(modes(), ['inspect', 'idle']);
     await tester.pumpWidget(const SizedBox());
   });
+
+  test('a first conversation bound after the review is the same session', () {
+    final unbound = agent('a0', started: false);
+    final bound = agent('a0');
+    expect(bound.continuesSession(unbound), isTrue);
+    expect(unbound.continuesSession(unbound), isTrue);
+    expect(bound.continuesSession(bound), isTrue);
+    // Once a conversation was bound, another one or none is a change.
+    expect(agent('a0', sessionId: 'other').continuesSession(bound), isFalse);
+    expect(unbound.continuesSession(bound), isFalse);
+    // So is another registration under the same ID.
+    final relaunched = Agent(
+      id: 'a0',
+      name: 'Work a0',
+      engine: 'codex',
+      sessionId: 'conversation-a0',
+      createdAt: DateTime.utc(2026, 9, 30, 13),
+    );
+    expect(relaunched.continuesSession(unbound), isFalse);
+  });
+
+  /// What the daemon announces once Codex has bound its first conversation.
+  Future<void> bindConversation() => app.handleEventForTest('m', {
+    'type': 'agent_synced',
+    'payload': {
+      'agent': {
+        'id': 'a0',
+        'name': 'Work a0',
+        'engine': 'codex',
+        'sessionId': 'conversation-a0',
+        'createdAt': DateTime.utc(2026, 9, 30, 12).toIso8601String(),
+        'closeSupported': true,
+        'resumeMode': 'conversation',
+        'terminal': {'available': true},
+      },
+    },
+  });
+
+  for (final closeTab in [false, true]) {
+    final view = closeTab ? 'tab' : 'pane';
+    // Codex 0.162.1 binds no conversation for its first seconds. A pane closed
+    // a second after it started was reviewed unbound; by Stop it had bound
+    // one, and Stop answered "The session changed. Check it before closing."
+    // with the harness still running (clean macOS VM, Desktop 1.2.65).
+    testWidgets(
+      'Stop closes the $view of a harness that bound its conversation after the review',
+      (tester) async {
+        app.stateOf('m')!.agents = [agent('a0', started: false)];
+        connection.activities['a0'] = 'working';
+        final pane = app.adoptSessionForTest(terminal('a0', []));
+        final tab = app.activeSwarm;
+        await mount(tester, app);
+        unawaited(
+          closeTab
+              ? app.requestCloseSwarm(tab.id)
+              : app.requestClosePane(pane.id),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('1 session is still working.'), findsOneWidget);
+        await bindConversation();
+        expect(app.stateOf('m')!.agents.single.sessionId, 'conversation-a0');
+        await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
+        await tester.pumpAndSettle();
+        expect(modes(), ['inspect', 'now']);
+        // Both name the identity reviewed: no conversation. The daemon takes
+        // that from a harness still starting that has bound one since.
+        expect(connection.closes.map((r) => r['sessionId']), ['', '']);
+        expect(
+          find.text('The session changed. Check it before closing.'),
+          findsNothing,
+        );
+        expect(find.text('Stop not confirmed'), findsNothing);
+        expect(find.byType(Dialog), findsNothing);
+        expect(app.allPanes, isEmpty);
+        expect(app.swarms, closeTab ? isNot(contains(tab)) : anything);
+        final stopped = app.stateOf('m')!.agents.single;
+        expect(stopped.isStopped, isTrue);
+        expect(stopped.sessionId, 'conversation-a0');
+        expect(app.closedHistory, hasLength(1));
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'a conversation bound while the daemon closes the $view is not a change',
+      (tester) async {
+        app.stateOf('m')!.agents = [agent('a0', started: false)];
+        connection
+          ..activities['a0'] = 'working'
+          ..announceClose = false
+          // The daemon waits for the conversation, closes with it, and the
+          // window hears the bind before the answer.
+          ..whileClosing = (mode) async {
+            if (mode == 'now') await bindConversation();
+          };
+        final pane = app.adoptSessionForTest(terminal('a0', []));
+        final tab = app.activeSwarm;
+        await mount(tester, app);
+        unawaited(
+          closeTab
+              ? app.requestCloseSwarm(tab.id)
+              : app.requestClosePane(pane.id),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
+        await tester.pumpAndSettle();
+        expect(modes(), ['inspect', 'now']);
+        expect(find.text('Stop not confirmed'), findsNothing);
+        expect(find.byType(Dialog), findsNothing);
+        expect(app.allPanes, isEmpty);
+        final stopped = app.stateOf('m')!.agents.single;
+        expect(stopped.isStopped, isTrue);
+        expect(stopped.sessionId, 'conversation-a0');
+        expect(app.closedHistory, hasLength(1));
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'a $view whose bound-since harness the daemon refuses can still be dismissed',
+      (tester) async {
+        // An older CLI, or a harness the daemon will not take unbound (a
+        // resume, one typed into a terminal): its refusal is the answer.
+        app.stateOf('m')!.agents = [agent('a0', started: false)];
+        connection
+          ..activities['a0'] = 'working'
+          ..targetedFailures[('a0', 'now')] = {'error': 'AGENT_CHANGED'};
+        final pane = app.adoptSessionForTest(terminal('a0', []));
+        final tab = app.activeSwarm;
+        await mount(tester, app);
+        unawaited(
+          closeTab
+              ? app.requestCloseSwarm(tab.id)
+              : app.requestClosePane(pane.id),
+        );
+        await tester.pumpAndSettle();
+        await bindConversation();
+        await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
+        await tester.pumpAndSettle();
+        expect(modes(), ['inspect', 'now']);
+        expect(find.text('Stop not confirmed'), findsOneWidget);
+        final sent = List.of(connection.closes);
+        await tester.tap(find.byKey(const Key('session-close-view')));
+        await tester.pumpAndSettle();
+        expect(connection.closes, sent);
+        expect(find.byType(Dialog), findsNothing);
+        expect(app.allPanes, isEmpty);
+        expect(app.swarms, closeTab ? isNot(contains(tab)) : anything);
+        expect(app.stateOf('m')!.agents.single.isStopped, isFalse);
+        expect(app.closedHistory, hasLength(1));
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'another conversation after the review still stops nothing in the $view',
+      (tester) async {
+        connection.activities['a0'] = 'working';
+        final pane = app.adoptSessionForTest(terminal('a0', []));
+        final tab = app.activeSwarm;
+        await mount(tester, app);
+        unawaited(
+          closeTab
+              ? app.requestCloseSwarm(tab.id)
+              : app.requestClosePane(pane.id),
+        );
+        await tester.pumpAndSettle();
+        app.stateOf('m')!.agents[0] = agent('a0', sessionId: 'replacement');
+        await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('The session changed. Check it before closing.'),
+          findsOneWidget,
+        );
+        expect(modes(), ['inspect']);
+        await tester.tap(find.byKey(const Key('session-close-view')));
+        await tester.pumpAndSettle();
+        expect(app.panes, contains(pane));
+        expect(app.swarms, contains(tab));
+        expect(app.closedHistory, isEmpty);
+        expect(
+          app.stateOf('m')!.agents.firstWhere((a) => a.id == 'a0').isStopped,
+          isFalse,
+        );
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   for (final closeTab in [false, true]) {
     testWidgets(
@@ -436,10 +682,11 @@ void main() {
     },
   );
 
-  testWidgets('Close also removes the session from another hidden tab', (
+  testWidgets('Close preserves another view and only the last view stops', (
     tester,
   ) async {
     final pane = app.adoptSessionForTest(terminal('a0', []));
+    final attached = pane.session;
     final original = app.activeSwarm;
     app.newSwarm();
     app.activeSwarm.panes.add(pane);
@@ -447,15 +694,141 @@ void main() {
     await mount(tester, app);
     await app.requestClosePane(pane.id);
     await tester.pumpAndSettle();
+    expect(modes(), isEmpty);
+    expect(app.swarms, [original]);
+    expect(original.panes, [pane]);
+    expect(pane.session, same(attached));
+    expect(app.closedHistory, hasLength(1));
+    expect(
+      app.stateOf('m')!.agents.firstWhere((a) => a.id == 'a0').isStopped,
+      isFalse,
+    );
+    expect(app.reopenClosed(), isTrue);
+    await tester.pumpAndSettle();
+    expect(app.activeSwarm.panes.single, same(pane));
+    expect(pane.session, same(attached));
+    expect(modes(), isEmpty);
+    await app.requestClosePane(pane.id);
+    await tester.pumpAndSettle();
+    expect(modes(), isEmpty);
+    expect(pane.session, same(attached));
+    await app.requestClosePane(pane.id);
+    await tester.pumpAndSettle();
     expect(modes(), ['inspect', 'idle']);
     expect(app.allPanes, isEmpty);
-    expect(app.swarms, isNot(contains(original)));
     expect(
       app.stateOf('m')!.agents.firstWhere((a) => a.id == 'a0').isStopped,
       isTrue,
     );
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('tab Close stops only sessions without another view', (
+    tester,
+  ) async {
+    final shared = app.adoptSessionForTest(terminal('a0', []));
+    final attached = shared.session;
+    final retained = app.activeSwarm;
+    app.newSwarm(name: 'Closing');
+    final closing = app.activeSwarm;
+    closing.panes.add(shared);
+    app.adoptSessionForTest(terminal('a1', []));
+    await mount(tester, app);
+    await app.requestCloseSwarm(closing.id);
+    await tester.pumpAndSettle();
+    expect(app.swarms, [retained]);
+    expect(retained.panes, [shared]);
+    expect(shared.session, same(attached));
+    expect(connection.closes.map((r) => (r['agentId'], r['mode'])), [
+      ('a1', 'inspect'),
+      ('a1', 'idle'),
+    ]);
+    expect(
+      app.stateOf('m')!.agents.firstWhere((a) => a.id == 'a0').isStopped,
+      isFalse,
+    );
+    expect(
+      app.stateOf('m')!.agents.firstWhere((a) => a.id == 'a1').isStopped,
+      isTrue,
+    );
+    expect(app.closedSwarms.single.panes.map((p) => p.agentId), ['a0', 'a1']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final (engine, dsh) in [
+    ('terminal', null),
+    ('codex', 'fixture/dashboard'),
+  ]) {
+    testWidgets(
+      '$engine/$dsh closes shared views before the usual last-view stop',
+      (tester) async {
+        app.stateOf('m')!.agents = [
+          Agent(
+            id: 'a0',
+            name: 'Shared work',
+            engine: engine,
+            dsh: dsh,
+            sessionId: engine == 'terminal' ? null : 'conversation-a0',
+            createdAt: DateTime.utc(2026, 9, 30),
+            closeSupported: true,
+            terminalAvailable: true,
+          ),
+        ];
+        final pane = app.adoptSessionForTest(terminal('a0', []));
+        final retained = app.activeSwarm;
+        app.newSwarm();
+        app.activeSwarm.panes.add(pane);
+        app.activeSwarm.focusedPaneId = pane.id;
+        await mount(tester, app);
+        await app.requestClosePane(pane.id);
+        await tester.pumpAndSettle();
+        expect(modes(), isEmpty);
+        expect(retained.panes, [pane]);
+        expect(pane.session, isNotNull);
+        await app.requestClosePane(pane.id);
+        await tester.pumpAndSettle();
+        expect(modes(), ['inspect', 'idle']);
+        expect(app.allPanes, isEmpty);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  for (final phase in ['inspection', 'confirmation']) {
+    testWidgets('a view opened during close $phase prevents stopping', (
+      tester,
+    ) async {
+      final pane = app.adoptSessionForTest(terminal('a0', []));
+      final attached = pane.session;
+      final closing = app.activeSwarm;
+      connection.activities['a0'] = 'working';
+      if (phase == 'inspection') connection.inspecting = Completer();
+      await mount(tester, app);
+      final close = app.requestClosePane(pane.id);
+      await tester.pumpAndSettle();
+      app.newSwarm(name: 'Keep working');
+      final retained = app.activeSwarm;
+      retained.panes.add(pane);
+      retained.focusedPaneId = pane.id;
+      if (phase == 'inspection') {
+        connection.inspecting!.complete({'activity': 'working'});
+      } else {
+        await tester.tap(find.widgetWithText(FilledButton, 'Stop'));
+      }
+      await tester.pumpAndSettle();
+      await close;
+      expect(modes(), ['inspect']);
+      expect(app.swarms, isNot(contains(closing)));
+      expect(retained.panes, [pane]);
+      expect(pane.session, same(attached));
+      expect(
+        app.stateOf('m')!.agents.firstWhere((a) => a.id == 'a0').isStopped,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   for (final stop in [false, true]) {
     testWidgets(
@@ -541,6 +914,36 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // Diego's agent, 10-30: closing the tab that showed it stopped it, and his
+  // work waited 30 minutes. The tab closes; the agent, mid-answer, keeps
+  // running: no prompt to stop it, no Stop, no Stop Harness.
+  for (final activity in ['idle', 'working']) {
+    testWidgets(
+      'closing a tab holding only a guarded agent ($activity) closes the tab and keeps it running',
+      (tester) async {
+        connection.guarded.add('a0');
+        connection.activities['a0'] = activity;
+        app.adoptSessionForTest(terminal('a0', []));
+        final tab = app.activeSwarm;
+        await mount(tester, app);
+        // Not awaited first: a prompt to stop it would hold the close open.
+        final closing = app.requestCloseSwarm(tab.id);
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsNothing);
+        await closing;
+        expect(modes(), ['inspect', 'idle']);
+        expect(connection.requests, isNot(contains('agent_delete')));
+        expect(app.swarms, isNot(contains(tab)));
+        expect(app.allPanes, isEmpty);
+        expect(
+          app.stateOf('m')!.agents.where((a) => a.id == 'a0' && !a.isStopped),
+          hasLength(1),
+        );
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
   testWidgets('an inspection failure stops no member of the tab', (
     tester,
   ) async {
@@ -581,7 +984,13 @@ void main() {
     await tester.tap(find.text('Stop'));
     await tester.pumpAndSettle();
     expect(find.text('Not enough free disk space.'), findsOneWidget);
-    expect(find.text('Stopped'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(DesktopPromptSurface),
+        matching: find.text('Stopped'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Stop not confirmed'), findsOneWidget);
     expect(
       find.text('You can close this tab. Some sessions may still be running.'),
@@ -621,7 +1030,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Stop'));
       await tester.pumpAndSettle();
-      expect(find.text('Stopped'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(DesktopPromptSurface),
+          matching: find.text('Stopped'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Stop not confirmed'), findsOneWidget);
       final sent = List.of(connection.closes);
       await tester.tap(find.text('Close Tab'));

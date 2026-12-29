@@ -1,9 +1,29 @@
+import 'home_dir.dart';
+import 'folder_commands.dart';
+
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import 'repository_clone.dart';
 import 'git_worktree.dart';
+import 'github_repository.dart';
+
+/// Why a project folder could not be prepared, in words for the person.
+class ProjectFolderException implements Exception {
+  const ProjectFolderException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// A new project's name the person typed whose folder is already there. Its
+/// name is never quietly changed, so it is refused like the machine's
+/// `PROJECT_EXISTS`, with [folder] when what is there is a folder to start in
+/// — offered as "Use the existing folder", used only once they choose it.
+class ProjectExistsException extends ProjectFolderException {
+  const ProjectExistsException(super.message, {this.folder});
+  final String? folder;
+}
 
 /// Folder preparation is explicit and runs only when New Agent is submitted.
 /// Existing folders continue to use the ordinary agent_create cwd payload.
@@ -198,14 +218,15 @@ class ProjectFolderRequest {
   /// names remote projects the same way (cli/src/lib/agentNames.ts).
   Future<String> prepareLocal({
     String? projectHome,
-    RepositoryClone Function()? createClone,
     String label = 'harness',
     DateTime Function()? now,
   }) async {
-    final home =
-        Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+    // A repository is its machine's to clone, this computer's included
+    // (#5664): nothing here prepares one.
+    assert(repository == null, 'a repository start prepares no folder here');
+    final home = maybeHomeDir();
     if (projectHome == null && (home == null || !p.isAbsolute(home))) {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not find your home folder. Browse for a folder.',
       );
     }
@@ -223,19 +244,13 @@ class ProjectFolderRequest {
         );
       }
       await root.create(recursive: true);
-      if (repository case final repo?) {
-        return await (createClone?.call() ?? RepositoryClone()).run(
-          repo,
-          root.path,
-        );
-      }
       if (folderName case final named?) {
         // A name somebody chose is never quietly changed: an existing folder
         // is theirs to pick as an existing project, as a clone's is.
         var candidate = named;
         while (true) {
           final folder = p.join(root.path, candidate);
-          final result = await Process.run('mkdir', [folder]);
+          final result = await reserveDirectory(folder);
           if (result.exitCode == 0) return folder;
           if (await FileSystemEntity.type(folder, followLinks: false) !=
               FileSystemEntityType.notFound) {
@@ -243,8 +258,13 @@ class ProjectFolderRequest {
               candidate = nextGeneratedName(candidate);
               continue;
             }
-            throw RepositoryCloneException(
+            throw ProjectExistsException(
               '“$named” already exists. Choose it as an existing project.',
+              folder:
+                  await FileSystemEntity.type(folder) ==
+                      FileSystemEntityType.directory
+                  ? folder
+                  : null,
             );
           }
           throw FileSystemException('Could not create folder', folder);
@@ -265,7 +285,7 @@ class ProjectFolderRequest {
         // Directory.create accepts an existing directory. The platform mkdir
         // command reserves it exclusively, so concurrent creates never share
         // a workspace. Paths are arguments, never shell text.
-        final result = await Process.run('mkdir', [folder]);
+        final result = await reserveDirectory(folder);
         if (result.exitCode == 0) return folder;
         if (await FileSystemEntity.type(folder, followLinks: false) ==
             FileSystemEntityType.notFound) {
@@ -273,11 +293,11 @@ class ProjectFolderRequest {
         }
       }
     } on FileSystemException {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not create a project folder. Browse for a folder you can edit.',
       );
     } on ProcessException {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not create a project folder. Browse for a folder you can edit.',
       );
     }

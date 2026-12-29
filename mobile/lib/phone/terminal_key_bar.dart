@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:xterm/xterm.dart';
 
+import 'package:harness_mobile/clipboard/native_clipboard.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/terminal/key_hints.dart';
 import 'package:harness_mobile/terminal/terminal_font_store.dart';
+import 'package:harness_mobile/terminal/terminal_look.dart';
 
 import 'phone_sheet.dart';
 import 'tty.dart';
@@ -29,37 +33,50 @@ import 'tty.dart';
 /// phone keyboard cannot produce, or buries, and a pane is driven by:
 ///
 /// ```
-/// esc tab clear ← ↑ ↓ → /  │  🖼 ⌄
+/// esc ^C tab clear paste ⇧ ctrl ← ↑ ↓ → ↵  │  img ▾
 /// ```
 ///
 /// Every key stays in the same place every time; this strip is used while
 /// looking at the TERMINAL, not at the strip.
 ///
-/// ⚠️ **One exception: `/` becomes `⏎` while an agent is asking something.**
+/// `↵` is a new line in an engine's prompt, without sending the turn: the
+/// keyboard's own `return` submits, and nothing else a phone has can break a
+/// line. See [TerminalKeyBar.enginePrompt].
+///
+/// ⚠️ **One exception: `↵` becomes `⏎` while an agent is asking something.**
 /// A question dialog is driven by the arrows and Enter, and Enter is the one
 /// the strip did not have — the keyboard's own `return` sends it, but nothing
 /// on screen says so, and on a dialog that reads "enter to submit answer" a
-/// strip of every other key it names reads as "Enter is missing". `/` is the
-/// slot to give up: a dialog has no prompt to start a command in.
+/// strip of every other key it names reads as "Enter is missing". `↵` is the
+/// slot to give up: a dialog has no prompt to add a line to.
 ///
 /// ⚠️ **The other exception: the pane's own keys — [hints] — join the row, and
 /// only then does it scroll.** They are what Codex offers on this screen and
-/// nowhere else (`ctrl+] skip`, `⌥+↓ main prompt`), so they follow the arrows
-/// on the SAME row, which scrolls sideways while they are there and brings
-/// them into view as they arrive. Never a line of their own: a second row
-/// cost the terminal a line of output, and a strip of buttons floating over
-/// the pane covered the very hints it was read off. The fixed keys keep their
-/// size either way — only how far along the row is scrolled changes.
+/// nowhere else (`shift+← to answer`, `ctrl+] skip`, `⌥+↓ main prompt`), so
+/// they LEAD the same row and push the fixed keys along it, and the row
+/// scrolls sideways while they are there. At the head, not the tail: past a
+/// row the fixed keys already fill, a queued question's `shift+← answer` sat
+/// off the edge with nothing on screen to say it was there. Claude Code's
+/// `shift+tab to cycle` is the one that follows the arrows instead — see
+/// [KeyHint.trails]. Never a line of their own: a second row cost the terminal
+/// a line of output, and a strip of buttons floating over the pane covered the
+/// very hints it was read off. The fixed keys keep their size either way —
+/// only where along the row they sit changes.
 class TerminalKeyBar extends StatefulWidget {
   const TerminalKeyBar({
     super.key,
     required this.terminal,
     required this.enabled,
     required this.onDismissKeyboard,
+    this.onRefused,
     this.onPromptEdited,
+    this.onClearPrompt,
+    this.onPaste,
     this.onPickImage,
     this.onTakePhoto,
+    this.onPickFile,
     this.questionOpen = false,
+    this.enginePrompt = false,
     this.hints = const [],
     this.ctrlArmed,
     this.onArmCtrl,
@@ -73,14 +90,23 @@ class TerminalKeyBar extends StatefulWidget {
   final bool? ctrlArmed;
   final ValueChanged<bool>? onArmCtrl;
 
-  /// An agent's question dialog is on the pane: `/` gives its slot to `⏎` —
+  /// An agent's question dialog is on the pane: `↵` gives its slot to `⏎` —
   /// see the class docblock.
   final bool questionOpen;
+
+  /// The pane runs an engine, whose prompt takes `↵`: what a hardware ⌥⏎
+  /// sends — ESC, then the Return bytes — which Claude Code, Codex and every
+  /// other Ink/readline prompt read as "add a line, do not send this turn yet"
+  /// (`MetaEnterInputHandler`). Sent through the pane's own input handler,
+  /// so the two cannot differ. Not on a plain shell, the `terminal` engine,
+  /// where ESC + Return is no newline: false leaves the key out.
+  final bool enginePrompt;
 
   /// The keys the pane's chrome offers and a phone cannot press — see
   /// [parseKeyHints]. Each is drawn as the key and Codex's own word for what
   /// it does, as the pane printed them, in the terminal's face — so it reads
-  /// as the hint it was read off. Empty leaves the row as it always was.
+  /// as the hint it was read off. Drawn before the row's own keys, but for the
+  /// [KeyHint.trails] ones, after them. Empty leaves the row as it always was.
   final List<KeyHint> hints;
 
   /// Called after `tab` or `/` changed the prompt without the software
@@ -88,10 +114,22 @@ class TerminalKeyBar extends StatefulWidget {
   /// prompt no longer holds.
   final VoidCallback? onPromptEdited;
 
+  /// `clear`: empties the prompt being typed into. Null leaves the key out.
+  final VoidCallback? onClearPrompt;
+
+  /// `paste`: the phone's clipboard into the prompt, its image as well as its
+  /// text. Null leaves the key out; so does a clipboard with nothing on it —
+  /// the one key on the strip that comes and goes.
+  final VoidCallback? onPaste;
+
   /// False while the stream is not accepting input — the strip stays visible
   /// (it moves with the keyboard, and a row that vanished would take the
   /// keyboard's place with it) but dims and stops answering.
   final bool enabled;
+
+  /// A key pressed while not [enabled]: the page says why, rather than the key going nowhere in
+  /// silence.
+  final VoidCallback? onRefused;
 
   final VoidCallback onDismissKeyboard;
 
@@ -102,51 +140,145 @@ class TerminalKeyBar extends StatefulWidget {
   final VoidCallback? onPickImage;
   final VoidCallback? onTakePhoto;
 
+  /// Sending any other file, from the same key. Null on a pane whose machine never advertised
+  /// `terminalPasteFileAvailable`, for the same reason.
+  final VoidCallback? onPickFile;
+
   @override
   State<TerminalKeyBar> createState() => _TerminalKeyBarState();
 }
 
-class _TerminalKeyBarState extends State<TerminalKeyBar> {
+class _TerminalKeyBarState extends State<TerminalKeyBar>
+    with WidgetsBindingObserver {
   bool get _canSendImage =>
       widget.onPickImage != null || widget.onTakePhoto != null;
 
+  /// Whether the send key is drawn at all: a picture, or a file, can go.
+  bool get _canSend => _canSendImage || widget.onPickFile != null;
+
+  /// Whether the phone's clipboard holds anything `paste` would send: text,
+  /// or an image where this pane takes one. The key is drawn only then — a
+  /// `paste` that answers "nothing on the clipboard" is a key that did
+  /// nothing.
+  bool _clipboardFull = false;
+  bool _clipboardChecking = false;
+
+  /// Asks again every [_clipboardEvery] while the strip is up. Neither phone
+  /// says when its clipboard changes, and it does change under the strip: a
+  /// reply copied off the pane, text copied in another app over this one.
+  Timer? _clipboardPoll;
+  static const _clipboardEvery = Duration(seconds: 1);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _watchClipboard();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back from another app — where the copy usually happened — it asks at once and polls again;
+    // out of sight, the poll stops ([_watchClipboard]).
+    if (state != AppLifecycleState.inactive) _watchClipboard();
+  }
+
+  /// Starts asking about the clipboard while there is a `paste` to show, and
+  /// stops when there is not.
+  ///
+  /// Nor while the app is out of sight: Android keeps an app in a pocket
+  /// running, and the poll woke it every second there to ask nothing
+  /// ([_checkClipboard] asks only in front).
+  void _watchClipboard() {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (widget.onPaste == null ||
+        lifecycle == AppLifecycleState.paused ||
+        lifecycle == AppLifecycleState.hidden ||
+        lifecycle == AppLifecycleState.detached) {
+      _clipboardPoll?.cancel();
+      _clipboardPoll = null;
+      return;
+    }
+    _clipboardPoll ??= Timer.periodic(
+      _clipboardEvery,
+      (_) => unawaited(_checkClipboard()),
+    );
+    unawaited(_checkClipboard());
+  }
+
+  /// ⚠️ **Asked, never read.** [Clipboard.hasStrings] and
+  /// [NativeClipboard.hasImage] answer without iOS's "Allow Paste" prompt or
+  /// Android's "pasted from your clipboard" toast; reading the clipboard every
+  /// second would bring up one or the other each time.
+  Future<void> _checkClipboard() async {
+    if (_clipboardChecking || widget.onPaste == null) return;
+    // Only while the app is in front: Android hands an app in the background
+    // no clipboard at all, and the key would go away for nothing.
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
+    _clipboardChecking = true;
+    try {
+      var full = await Clipboard.hasStrings();
+      if (!full && _canSendImage) full = await NativeClipboard.hasImage();
+      if (mounted && full != _clipboardFull) {
+        setState(() => _clipboardFull = full);
+      }
+    } on PlatformException {
+      // No answer: the key stays as it was rather than flickering.
+    } finally {
+      _clipboardChecking = false;
+    }
+  }
+
   void _send(void Function() action) {
-    if (!widget.enabled) return;
+    if (!widget.enabled) {
+      widget.onRefused?.call();
+      return;
+    }
     HapticFeedback.selectionClick();
     action();
   }
 
-  /// The image key: asks WHICH picture, then hands off.
+  /// The send key: asks WHICH picture — or a file — then hands off.
   ///
   /// The sheet only appears where there is a choice to make. A build with just
-  /// one of the two wired goes straight there instead — a sheet with a single
+  /// one of them wired goes straight there instead — a sheet with a single
   /// row is a tap spent on nothing.
   void _sendImage(BuildContext context) {
     final pick = widget.onPickImage;
     final photo = widget.onTakePhoto;
-    if (pick == null) {
-      photo?.call();
-      return;
-    }
-    if (photo == null) {
-      pick();
-      return;
-    }
-    showPhoneSheet(
-      context,
-      title: 'Send a picture to this harness',
-      actions: [
+    final file = widget.onPickFile;
+    final actions = [
+      if (pick != null)
         PhoneSheetAction(
           icon: LucideIcons.image300,
           label: 'Choose from library',
           onTap: pick,
         ),
+      if (photo != null)
         PhoneSheetAction(
           icon: LucideIcons.camera300,
           label: 'Take a photo',
           onTap: photo,
         ),
-      ],
+      if (file != null)
+        PhoneSheetAction(
+          icon: LucideIcons.paperclip300,
+          label: 'Choose a file',
+          onTap: file,
+        ),
+    ];
+    if (actions.length == 1) {
+      actions.single.onTap();
+      return;
+    }
+    if (actions.isEmpty) return;
+    showPhoneSheet(
+      context,
+      title: file == null
+          ? 'Send a picture to this harness'
+          : 'Send to this harness',
+      actions: actions,
     );
   }
 
@@ -166,6 +298,9 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
   bool _ctrl = false;
   bool _shift = false;
 
+  /// `alt`, armed like `⇧`: for the bar's own keys — `alt+←` is a word back in a shell's line.
+  bool _alt = false;
+
   bool get _ctrlLit => widget.ctrlArmed ?? _ctrl;
 
   void _toggleCtrl() {
@@ -179,10 +314,21 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
   /// Puts both modifiers down — the session's `ctrl` too.
   void _disarm() {
     if (_ctrlLit) widget.onArmCtrl?.call(false);
-    if (_ctrl || _shift) setState(() => _ctrl = _shift = false);
+    if (_ctrl || _shift || _alt) {
+      setState(() => _ctrl = _shift = _alt = false);
+    }
   }
 
   void _toggleShift() => setState(() => _shift = !_shift);
+
+  void _toggleAlt() => setState(() => _alt = !_alt);
+
+  /// A control chord the strip names in full (`^D`, `^R`, …): sent as it is, with whatever was
+  /// armed put down rather than added — as `^C` is.
+  void _sendCtrl(TerminalKey key) {
+    _disarm();
+    widget.terminal.keyInput(key, ctrl: true);
+  }
 
   /// Sends [key] with whatever is armed, and puts the modifiers down.
   ///
@@ -190,9 +336,9 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
   /// the bar takes, so an armed modifier can never survive a keystroke and land
   /// on the one after it.
   void _sendKey(TerminalKey key, {bool edits = false}) {
-    final ctrl = _ctrlLit, shift = _shift;
+    final ctrl = _ctrlLit, shift = _shift, alt = _alt;
     _disarm();
-    widget.terminal.keyInput(key, ctrl: ctrl, shift: shift);
+    widget.terminal.keyInput(key, ctrl: ctrl, shift: shift, alt: alt);
     if (edits) widget.onPromptEdited?.call();
   }
 
@@ -228,8 +374,56 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
           widget.terminal.keyInput(TerminalKey.keyC, ctrl: true);
         },
       ),
+      // ⚠️ **The arrows next, right after the two keys that stop things.** They are what a phone
+      // presses most — history, a menu, a dialog's answers — and with the strip scrolling, keys
+      // further along are a swipe away. Drawn as icons, at a size a thumb finds.
+      _key(
+        icon: LucideIcons.arrowLeft400,
+        semanticLabel: 'Left',
+        onTap: () => _sendKey(TerminalKey.arrowLeft),
+      ),
+      _key(
+        icon: LucideIcons.arrowUp400,
+        semanticLabel: 'Up',
+        onTap: () => _sendKey(TerminalKey.arrowUp),
+      ),
+      _key(
+        icon: LucideIcons.arrowDown400,
+        semanticLabel: 'Down',
+        onTap: () => _sendKey(TerminalKey.arrowDown),
+      ),
+      _key(
+        icon: LucideIcons.arrowRight400,
+        semanticLabel: 'Right',
+        onTap: () => _sendKey(TerminalKey.arrowRight),
+      ),
       // Completes a path or a command, and moves through Claude Code's menus.
       _key(label: 'tab', onTap: () => _sendKey(TerminalKey.tab, edits: true)),
+      // Empties what is typed: Ctrl+K, then Ctrl+U — not Ctrl+C, which on an
+      // empty Claude Code prompt is the first half of quitting. See
+      // `TerminalSession.clearPrompt`.
+      if (widget.onClearPrompt case final clear?)
+        _key(
+          label: 'clear',
+          semanticLabel: 'Clear prompt',
+          onTap: () {
+            _disarm();
+            clear();
+          },
+        ),
+      // The phone's clipboard, text or image — iOS's keyboard has no paste
+      // key. Beside `clear`: the two edit what is typed as a whole. Only while
+      // the clipboard holds something to paste — see [_clipboardFull].
+      if (widget.onPaste case final paste? when _clipboardFull)
+        _key(
+          label: 'paste',
+          semanticLabel: 'Paste',
+          onTap: () {
+            _disarm();
+            paste();
+            widget.onPromptEdited?.call();
+          },
+        ),
       // ⚠️ **The two modifiers stand together, before the keys they modify.**
       // Apart — one here, one at the far end of the row — they read as two
       // unrelated keys that happen to light up, and the pair a thumb reaches
@@ -245,26 +439,6 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
       ),
       // `ctrl` in words: `⌃` reads as an up arrow beside the arrows.
       _key(label: 'ctrl', armed: _ctrlLit, onTap: _toggleCtrl),
-      _key(
-        label: '←',
-        semanticLabel: 'Left',
-        onTap: () => _sendKey(TerminalKey.arrowLeft),
-      ),
-      _key(
-        label: '↑',
-        semanticLabel: 'Up',
-        onTap: () => _sendKey(TerminalKey.arrowUp),
-      ),
-      _key(
-        label: '↓',
-        semanticLabel: 'Down',
-        onTap: () => _sendKey(TerminalKey.arrowDown),
-      ),
-      _key(
-        label: '→',
-        semanticLabel: 'Right',
-        onTap: () => _sendKey(TerminalKey.arrowRight),
-      ),
       // Last before the rule, and only while an agent's question is open —
       // after the arrows, which is the order a dialog is answered in.
       if (widget.questionOpen)
@@ -274,7 +448,78 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
           // Sent as the key, not as text: the keyboard's buffer holds nothing
           // a dialog cares about, and Return is `\r` to every TUI here.
           onTap: () => _sendKey(TerminalKey.enter),
+        )
+      // The same slot at a prompt: a new line, not a submit — see
+      // [TerminalKeyBar.enginePrompt]. In the slot `⏎` takes rather than one
+      // of its own, so the row is never more keys than a question already
+      // makes it.
+      else if (widget.enginePrompt)
+        _key(
+          label: '↵',
+          semanticLabel: 'Newline',
+          onTap: () {
+            // ⌥⏎ is the whole chord: an armed `ctrl` would make it ⌃⌥⏎, which
+            // the prompt does not read as a line, so like `^C` this puts the
+            // modifiers down rather than adding them.
+            _disarm();
+            widget.terminal.keyInput(TerminalKey.enter, alt: true);
+            // The keyboard's buffer still holds the line just broken — as
+            // after a hardware Return, which empties it too.
+            widget.onPromptEdited?.call();
+          },
         ),
+    ];
+    // The rest of a terminal's keys, past the edge of the row: a swipe along it brings them in, and
+    // the row as it opens is the one above, unchanged.
+    final more = <Widget>[
+      _key(label: 'alt', armed: _alt, onTap: _toggleAlt),
+      // Return as a key — a submit, or a dialog's answer — wherever the slot above is not one.
+      if (!widget.questionOpen)
+        _key(
+          label: '⏎',
+          semanticLabel: 'Enter',
+          onTap: () => _sendKey(TerminalKey.enter),
+        ),
+      _key(
+        label: '⇧tab',
+        semanticLabel: 'Shift Tab',
+        onTap: () {
+          _disarm();
+          widget.terminal.keyInput(TerminalKey.tab, shift: true);
+          widget.onPromptEdited?.call();
+        },
+      ),
+      _key(
+        label: 'space',
+        semanticLabel: 'Space',
+        // As text: the emulator's space KEY sends nothing unmodified.
+        onTap: () {
+          _disarm();
+          widget.terminal.textInput(' ');
+          widget.onPromptEdited?.call();
+        },
+      ),
+      _key(
+        label: '⌫',
+        semanticLabel: 'Backspace',
+        onTap: () => _sendKey(TerminalKey.backspace, edits: true),
+      ),
+      _key(
+        label: 'del',
+        semanticLabel: 'Delete',
+        onTap: () => _sendKey(TerminalKey.delete, edits: true),
+      ),
+      for (final (label, key, name) in const [
+        ('^D', TerminalKey.keyD, 'Control D'),
+        ('^L', TerminalKey.keyL, 'Control L'),
+        ('^Z', TerminalKey.keyZ, 'Control Z'),
+        ('^R', TerminalKey.keyR, 'Control R'),
+        ('^A', TerminalKey.keyA, 'Control A'),
+        ('^E', TerminalKey.keyE, 'Control E'),
+        ('^W', TerminalKey.keyW, 'Control W'),
+        ('^U', TerminalKey.keyU, 'Control U'),
+      ])
+        _key(label: label, semanticLabel: name, onTap: () => _sendCtrl(key)),
     ];
     // ⚠️ **Neither of these sends a byte anywhere**, and that is why they sit
     // apart from the grid rather than in it. Every key to the left of the rule
@@ -283,10 +528,16 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
     // were the same kind of thing, and an image button that looks like `esc`
     // reads as something that will be typed at the agent.
     final apart = <Widget>[
-      if (_canSendImage)
+      // Named for a picture wherever one can go — the file is one more row behind it — and
+      // for a file only where nothing else can.
+      if (_canSend)
         _key(
-          label: 'img',
-          semanticLabel: 'Send image',
+          label: _canSendImage ? 'img' : 'file',
+          semanticLabel: !_canSendImage
+              ? 'Send file'
+              : widget.onPickFile != null
+              ? 'Send image or file'
+              : 'Send image',
           onTap: () => _sendImage(context),
         ),
       // The way back to a full screen of output, which on a phone is the only
@@ -294,6 +545,10 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
       _key(
         label: '▾',
         semanticLabel: 'Hide keyboard',
+        // ⚠️ `▾` is a SMALL triangle: at the row's size it read as a speck in
+        // the corner, on the key reached for most after typing — which is
+        // also why its cap is wider than the rest. See [_hideParts].
+        scale: 1.8,
         alwaysEnabled: true,
         onTap: widget.onDismissKeyboard,
       ),
@@ -310,33 +565,18 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
           border: Border(top: BorderSide(color: Tty.of(context).dim)),
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: _gap, vertical: 2),
           // Held out of the app-wide text scale like the composer's own type:
           // at a large scale the keys stop fitting the row.
-          child: MediaQuery.withNoTextScaling(
-            // Every key the same width, the two apart ones included — they are
-            // separated by the rule, not by being a different size.
-            child: widget.hints.isEmpty
-                ? Row(children: [..._row(keys), ..._rule(), ..._row(apart)])
-                : LayoutBuilder(
-                    builder: (context, constraints) =>
-                        _rowWithHints(keys, apart, constraints.maxWidth),
-                  ),
-          ),
+          child: MediaQuery.withNoTextScaling(child: _strip(keys, more, apart)),
         ),
       ),
     );
   }
 
-  /// A run of keys for the strip's one [Row], each `Expanded` with the same
-  /// flex — so every key on the strip, on either side of the rule, gets the
-  /// same width, and the row fills the phone rather than ending in a gap.
-  List<Widget> _row(List<Widget> keys) => [
-    for (var index = 0; index < keys.length; index++) ...[
-      if (index > 0) const SizedBox(width: 4),
-      Expanded(child: keys[index]),
-    ],
-  ];
+  /// Between two caps, and from the end caps to the strip's left and right
+  /// edges. Top and bottom are the cap's own inset — see `_KeyCap`.
+  static const _gap = 8.0;
 
   /// The rule between the keys the pty receives and the two that act on the
   /// phone.
@@ -347,33 +587,25 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
   /// longer made.
   List<Widget> _rule() => _canSendImage
       ? [
-          const SizedBox(width: 8),
-          Container(width: 1, height: 22, color: AppGlass.hair),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
+          Container(width: 1, height: 22, color: _hair),
+          const SizedBox(width: 6),
         ]
-      : [const SizedBox(width: 4)];
+      : [const SizedBox(width: _gap)];
 
-  /// How wide [_rule] is — `8 + 1 + 8`, or the single gap in its place.
-  double get _ruleWidth => _canSendImage ? 17 : 4;
+  /// The rules' hairline, on the terminal's palette ([TerminalLook]): this bar sits on a
+  /// terminal's page, which stays dark in a light app.
+  Color get _hair => TerminalLook.read(context, () => AppGlass.hair);
 
-  /// The row while the pane offers its own keys: the fixed keys, then
-  /// [TerminalKeyBar.hints], scrolling sideways together; the two apart keys
-  /// stay pinned past the rule.
+  /// The strip: [TerminalKeyBar.hints] at its head, the fixed keys, the rest of a terminal's keys
+  /// ([more]), then the [KeyHint.trails] ones, scrolling sideways together; the two apart keys stay
+  /// pinned past the rule. [_revealHints] scrolls to whichever hints arrive.
   ///
-  /// ⚠️ **Every fixed key keeps exactly the width [_row] gives it.** The cell
-  /// is worked out the way the `Expanded` row divides [width] — the same keys,
-  /// gaps and rule — so the keys do not shrink or move when a hint arrives:
-  /// they fill the visible part of the row as they always do, and the hints
-  /// start where it ends. [_revealHints] then scrolls them into view.
-  Widget _rowWithHints(List<Widget> keys, List<Widget> apart, double width) {
-    const gap = 4.0;
-    final gaps =
-        gap * (keys.length - 1) + _ruleWidth + gap * (apart.length - 1);
-    final cell = (width - gaps) / (keys.length + apart.length);
-    if (!cell.isFinite || cell <= 0) {
-      return Row(children: [..._row(keys), ..._rule(), ..._row(apart)]);
-    }
-    final hints = widget.hints;
+  /// ⚠️ **Every key as wide as its word, at a thumb's size** — a 32pt cap, 13pt type, the row
+  /// scrolling. Squeezed to fit one phone's width, `ctrl` and `clear` shrank to a size nobody could
+  /// read, and every key past ten would have shrunk them further.
+  Widget _strip(List<Widget> keys, List<Widget> more, List<Widget> apart) {
+    final (:lead, :trail) = _split(widget.hints);
     return Row(
       children: [
         Expanded(
@@ -382,71 +614,125 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                ..._cells(keys, cell),
-                // The pane's keys are not the strip's: a hairline says so,
-                // the way the rule sets the phone's own two apart.
-                const SizedBox(width: 6),
-                Container(width: 1, height: 22, color: AppGlass.hair),
-                const SizedBox(width: 6),
-                for (var i = 0; i < hints.length; i++) ...[
-                  if (i > 0) const SizedBox(width: gap),
-                  _hint(hints[i]),
+                if (lead.isNotEmpty) ...[..._hintRun(lead), ..._hintRule()],
+                ..._cells(keys),
+                // Before the pane's trailing keys, not after: those are scrolled to as they
+                // arrive ([_revealHints] goes to the end), and must be what the end shows.
+                if (more.isNotEmpty) ...[
+                  const SizedBox(width: _gap),
+                  ..._cells(more),
                 ],
+                if (trail.isNotEmpty) ...[..._hintRule(), ..._hintRun(trail)],
               ],
             ),
           ),
         ),
         ..._rule(),
-        ..._cells(apart, cell),
+        ..._cells(apart),
       ],
     );
   }
 
-  /// A run of keys at a fixed [width] each — [_row]'s layout, in a row that
-  /// scrolls and so cannot divide itself with `Expanded`.
-  List<Widget> _cells(List<Widget> keys, double width) => [
+  /// [hints] by where the row draws them: before its own keys, and after —
+  /// see [KeyHint.trails]. Each side keeps the order the pane printed them in.
+  static ({List<KeyHint> lead, List<KeyHint> trail}) _split(
+    List<KeyHint> hints,
+  ) => (
+    lead: [
+      for (final hint in hints)
+        if (!hint.trails) hint,
+    ],
+    trail: [
+      for (final hint in hints)
+        if (hint.trails) hint,
+    ],
+  );
+
+  /// A run of the pane's keys, each as wide as its words.
+  List<Widget> _hintRun(List<KeyHint> hints) => [
+    for (var i = 0; i < hints.length; i++) ...[
+      if (i > 0) const SizedBox(width: _gap),
+      _hint(hints[i]),
+    ],
+  ];
+
+  /// The pane's keys are not the strip's: a hairline between them says so,
+  /// the way [_rule] sets the phone's own two apart.
+  List<Widget> _hintRule() => [
+    const SizedBox(width: 6),
+    Container(width: 1, height: 22, color: _hair),
+    const SizedBox(width: 6),
+  ];
+
+  /// A run of keys, [_gap] apart.
+  List<Widget> _cells(List<Widget> keys) => [
     for (var index = 0; index < keys.length; index++) ...[
-      if (index > 0) const SizedBox(width: 4),
-      SizedBox(width: width, child: keys[index]),
+      if (index > 0) const SizedBox(width: _gap),
+      keys[index],
     ],
   ];
 
   /// Keeps the fixed keys and the hints on one row.
   final ScrollController _scroll = ScrollController();
 
-  // ⚠️ **Not scrolled to the hints as the strip opens.** It was, and Claude Code
-  // offers `shift+tab to cycle` on every prompt, so every open slid esc and tab
-  // off the left edge — while the pane's own line said "esc to interrupt". The
-  // strip opens on its own keys; hints that ARRIVE while it is open (a question's
-  // keys, say) are scrolled to, and the rest are a sideways swipe away.
+  // ⚠️ **Not scrolled as the strip opens.** It was — to the end, where every
+  // hint then sat — and Claude Code offers `shift+tab to cycle` on every prompt,
+  // so every open slid esc and tab off the left edge while the pane's own line
+  // said "esc to interrupt". It opens at its head, which is where a question's
+  // keys are drawn ([KeyHint.trails]); `cycle` is a sideways swipe away. Hints
+  // that ARRIVE while it is open are scrolled to, wherever they are drawn.
 
   @override
   void didUpdateWidget(TerminalKeyBar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.hints.isNotEmpty && !listEquals(widget.hints, oldWidget.hints)) {
-      _revealHints();
+      final now = _split(widget.hints), before = _split(oldWidget.hints);
+      if (now.lead.isNotEmpty && !listEquals(now.lead, before.lead)) {
+        _revealHints(atHead: true);
+      } else if (now.lead.isEmpty &&
+          now.trail.isNotEmpty &&
+          !listEquals(now.trail, before.trail)) {
+        // ⚠️ Never away from a question's keys: with one at the head, a
+        // `cycle` arriving at the tail stays a swipe away.
+        _revealHints(atHead: false);
+      }
+    }
+    // `paste` came or went, or an image stopped (or started) counting.
+    final couldSendImage =
+        oldWidget.onPickImage != null || oldWidget.onTakePhoto != null;
+    if ((widget.onPaste == null) != (oldWidget.onPaste == null) ||
+        _canSendImage != couldSendImage) {
+      _watchClipboard();
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _clipboardPoll?.cancel();
     _scroll.dispose();
     super.dispose();
   }
 
-  /// Scrolls the row to its end, where the hints are, once they are laid out.
+  /// Scrolls the row to the hints that just arrived, once they are laid out:
+  /// back to its head for the ones that lead it, on to its end for the ones
+  /// that trail it.
   ///
   /// ⚠️ **Brought into view, not left past the edge.** The fixed keys fill the
-  /// visible row by design, so hints that simply joined it would start just
-  /// out of sight and read as no hints at all. Only a new set of hints moves
-  /// the row; the same ones redrawn leave it wherever it was swiped to.
-  void _revealHints() {
+  /// visible row by design, so hints at its end would start just out of sight
+  /// and read as no hints at all — and a row already swiped along would leave
+  /// a new one at its head out of sight the same way. Only a new set of hints
+  /// moves the row; the same ones redrawn leave it wherever it was swiped to.
+  void _revealHints({required bool atHead}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      final end = _scroll.position.maxScrollExtent;
-      if (_scroll.offset == end) return;
+      final position = _scroll.position;
+      final target = atHead
+          ? position.minScrollExtent
+          : position.maxScrollExtent;
+      if (position.pixels == target) return;
       _scroll.animateTo(
-        end,
+        target,
         duration: const Duration(milliseconds: 250),
         curve: Curves.easeOut,
       );
@@ -470,6 +756,7 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
     String? semanticLabel,
     bool alwaysEnabled = false,
     bool armed = false,
+    double scale = 1,
     required VoidCallback onTap,
   }) {
     assert((label == null) != (icon == null), 'a key carries one of the two');
@@ -482,6 +769,7 @@ class _TerminalKeyBarState extends State<TerminalKeyBar> {
       child: _KeyCap(
         label: label,
         icon: icon,
+        scale: scale,
         live: live,
         armed: armed,
         onTap: alwaysEnabled ? onTap : () => _send(onTap),
@@ -506,6 +794,7 @@ class _KeyCap extends StatefulWidget {
     this.label,
     this.icon,
     this.hint,
+    this.scale = 1,
     required this.live,
     required this.armed,
     required this.onTap,
@@ -519,6 +808,10 @@ class _KeyCap extends StatefulWidget {
 
   final String? label;
   final IconData? icon;
+
+  /// The [label]'s size against the terminal's — for a glyph drawn small by
+  /// its font. Still shrinks to fit the key, like every label.
+  final double scale;
 
   /// One of the pane's own keys — see [TerminalKeyBar.hints]. As wide as its
   /// words, rather than one of the row's equal cells.
@@ -546,14 +839,44 @@ class _KeyCapState extends State<_KeyCap> {
     setState(() => _down = down);
   }
 
+  /// The key's touch target: the strip's 46pt, less its 2pt above and below.
+  static const _cellHeight = 42.0;
+
+  /// How far the cap sits inside its cell, top and bottom: a 32pt cap. The whole cell
+  /// takes the tap, not only the cap drawn in it.
+  static const _capInset = 5.0;
+
+  static const _capRadius = 9.0;
+
+  /// The narrowest cap — an arrow's — and the room either side of a word.
+  static const _capMinWidth = 34.0;
+  static const _capPadding = 9.0;
+
+  /// The keys' type: 13pt, in the terminal's face. Fixed, not the terminal's own size —
+  /// Settings ▸ Terminal sizes the pane, not the strip.
+  static const _labelSize = 13.0;
+
+  /// The cap's fill: a step up from the ground, as a system keyboard's keys
+  /// stand off its own — less of one while the key takes no input.
+  static Color _capFill(Tty tty, {required bool live, required bool pressed}) {
+    final (dead, rest, down) = tty.isLight
+        ? (0.04, 0.08, 0.18)
+        : (0.08, 0.16, 0.30);
+    final alpha = !live ? dead : (pressed ? down : rest);
+    return Color.alphaBlend(tty.text.withValues(alpha: alpha), tty.ground);
+  }
+
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);
     final tty = Tty.of(context);
-    final hint = widget.hint;
-    // A terminal's keys: plain words and the font's own arrows, no caps. Armed (ctrl, shift) is
-    // reverse video, as a terminal marks a mode; pressed is fzf's selection ground, on the way
-    // down — no fade.
+    // ⚠️ **Caps, the one place the chrome draws them.** The strip sits on the
+    // system keyboard and is pressed like it, so its keys are drawn as that
+    // keyboard draws its own: a rounded cap a step up from the ground, with a
+    // 1pt edge under it. Bare words over the ground read as a line of text,
+    // not as keys. Armed (ctrl, shift) is still reverse video, as a terminal
+    // marks a mode; pressed lightens the cap on the way down — no fade. Both
+    // drop the edge: the key is down.
     final armed = widget.armed && widget.live;
     final pressed = _down && widget.live;
     final foreground = armed
@@ -561,40 +884,90 @@ class _KeyCapState extends State<_KeyCap> {
         : widget.live
         ? tty.text
         : tty.dim;
-    return GestureDetector(
+    // ⚠️ **The cap goes down with the finger, from a [Listener], not a tap's `onTapDown`.** The
+    // row scrolls sideways, and a tap inside a scrollable hears its down only once the drag has
+    // lost (`kPressTimeout`, 100ms): every key lit a beat late. The tap still fires from `onTap`,
+    // so a finger that slides off — a swipe along the row — lights the key and sends nothing.
+    return Listener(
       behavior: HitTestBehavior.opaque,
-      // ⚠️ The tap still fires from `onTap`, not from these: a finger that
-      // slides off the key must light it and then leave without sending
-      // anything, which is what `onTapCancel` is for.
-      onTapDown: (_) => _set(true),
-      onTapUp: (_) => _set(false),
-      onTapCancel: () => _set(false),
-      onTap: widget.onTap,
-      child: Container(
-        height: 40,
-        alignment: Alignment.center,
-        color: armed
-            ? tty.text
-            : pressed
-            ? tty.selected
-            : Colors.transparent,
-        child: hint != null
-            ? _hintFace(hint, foreground: foreground, lit: armed || pressed)
-            // Shrinks rather than clips: ten keys share a phone's width.
-            : Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    widget.label ?? '',
-                    maxLines: 1,
-                    style: tty.style(color: foreground),
-                  ),
-                ),
-              ),
+      onPointerDown: (_) => _set(true),
+      onPointerUp: (_) => _set(false),
+      onPointerCancel: (_) => _set(false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: _cap(
+          tty,
+          armed: armed,
+          pressed: pressed,
+          foreground: foreground,
+        ),
       ),
     );
   }
+
+  Widget _cap(
+    Tty tty, {
+    required bool armed,
+    required bool pressed,
+    required Color foreground,
+  }) {
+    return Container(
+      height: _cellHeight,
+      constraints: const BoxConstraints(minWidth: _capMinWidth),
+      padding: const EdgeInsets.symmetric(vertical: _capInset),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: armed
+              ? tty.text
+              : _capFill(tty, live: widget.live, pressed: pressed),
+          borderRadius: BorderRadius.circular(_capRadius),
+          boxShadow: widget.live && !armed && !pressed
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(
+                      alpha: tty.isLight ? 0.22 : 0.45,
+                    ),
+                    offset: const Offset(0, 1),
+                  ),
+                ]
+              : null,
+        ),
+        child: Align(
+          child: _face(tty, widget.hint, foreground, armed, pressed),
+        ),
+      ),
+    );
+  }
+
+  Widget _face(
+    Tty tty,
+    KeyHint? hint,
+    Color foreground,
+    bool armed,
+    bool pressed,
+  ) => hint != null
+      ? _hintFace(hint, foreground: foreground, lit: armed || pressed)
+      // An arrow is drawn, not typed: the font's `←` sat small and thin in a cap this size.
+      : widget.icon != null
+      ? Padding(
+          padding: const EdgeInsets.symmetric(horizontal: _capPadding),
+          child: Icon(widget.icon, size: 18, color: foreground),
+        )
+      // As wide as its word: the strip scrolls, so nothing is shrunk to fit.
+      : Padding(
+          padding: const EdgeInsets.symmetric(horizontal: _capPadding),
+          child: Text(
+            widget.label ?? '',
+            maxLines: 1,
+            style: tty
+                .style(color: foreground, size: _labelSize * widget.scale)
+                // A scaled glyph drops the line's leading: at 1.2 it was
+                // the empty line around it, not the glyph, that met the
+                // cap's height and shrank it to fit.
+                .copyWith(height: widget.scale == 1 ? null : 1),
+          ),
+        );
 
   /// A [_KeyCap.hint]'s face: the key as the pane printed it, then the CLI's
   /// word for what it does, quieter — both in the terminal's own face,
@@ -628,9 +1001,13 @@ class _KeyCapState extends State<_KeyCap> {
               style: style(
                 lit
                     ? foreground
-                    : widget.live
-                    ? AppPalette.textSecondary
-                    : AppPalette.textFaint,
+                    // On the terminal's palette, as the bar is ([TerminalLook]).
+                    : TerminalLook.read(
+                        context,
+                        () => widget.live
+                            ? AppPalette.textSecondary
+                            : AppPalette.textFaint,
+                      ),
                 FontWeight.w400,
               ),
             ),

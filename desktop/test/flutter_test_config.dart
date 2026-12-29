@@ -1,7 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/agent_messages/update_harness.dart';
+
+import 'support/test_home.dart';
+import 'support/windows_test_stack.dart'
+    if (dart.library.js_interop) 'support/windows_test_stack_web.dart';
 
 /// Runs before every test file under `test/`.
 ///
@@ -15,12 +21,21 @@ import 'package:flutter_test/flutter_test.dart';
 /// widget tests never used to get it, and theirs talk to real loopback servers (the daemon's status,
 /// the updater's manifest, the API client): over a hundred of them failed. [_LoopbackOnly] replaces
 /// the mock with what it was for: no request leaves the machine, and loopback works as it did.
+///
+/// Never the person's home either (#5923): [useTestHome] gives each test file a home of its own and
+/// fails a test that reaches the real one.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
+  takeWholeStack();
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   if (binding is AutomatedTestWidgetsFlutterBinding) {
     binding.defaultTestTimeout = const Timeout(Duration(minutes: 2));
   }
   HttpOverrides.global = _LoopbackOnly();
+  // Never the developer's daemon (18473) or the real `harness update`.
+  daemonVersionReader = (_, _) async => null;
+  harnessUpdateRunner = (_) async => false;
+  // A browser has no home folder.
+  if (!kIsWeb) useTestHome();
   await testMain();
 }
 

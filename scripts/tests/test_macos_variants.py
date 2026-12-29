@@ -3,7 +3,9 @@
 These cover orchestration and failure isolation. Real signing, renderer pins,
 universal binaries, notarization and downloads are checked by the internal build.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -52,27 +54,40 @@ print("variant ready")
         (self.bin / "upload.py").write_text('''import json,os,sys,time
 from pathlib import Path
 assert sys.argv[1]=="--no-build"
-version=sys.argv[2]
+version,mode=sys.argv[2:]
 app=Path(os.environ["APP_BUNDLE"])
-assert app.joinpath("version").read_text()==version
+assert app.name=="Harness.app" and app.joinpath("version").read_text()==version
 variant=app.joinpath("renderer").read_text()
-other="apple-silicon" if variant=="intel" else "intel"
-Path(variant+"-started").touch()
+# upload-desktop.sh packages Tim.app alone: no shape to choose.
+assert "APP_NAME" not in os.environ
+name="Tim"
+runs=[v+"-"+name for v in ("intel","apple-silicon")]
+Path(variant+"-"+name+mode).touch()
 deadline=time.monotonic()+2
-while not Path(other+"-started").exists():
-    if time.monotonic()>deadline:raise RuntimeError("publication did not overlap")
+# Every package and every upload of one phase run side by side.
+while not all(Path(run+mode).exists() for run in runs):
+    if time.monotonic()>deadline:raise RuntimeError("packages did not overlap")
     time.sleep(.01)
+if mode=="--no-upload":
+    if os.environ.get("COORDINATOR_FAIL")==variant+"-package":sys.exit(8)
+    Path(os.environ["OUTPUT_DIR"]).mkdir(parents=True,exist_ok=True)
+    for extension in ("zip","dmg"):
+        Path(os.environ["OUTPUT_DIR"],name+"-macos-"+version+"."+extension).write_text(app.joinpath("payload").read_text())
+    Path(variant+"-"+name+"-packaged").touch()
+    print("packaged fixture")
+    sys.exit(0)
+assert mode=="--upload-packaged", mode
+# Nothing uploads before every package has packaged.
+assert all(Path(run+"-packaged").exists() for run in runs)
 record={key:os.environ[key] for key in ("APP_BUNDLE","OUTPUT_DIR","OTA_KEY","DMG_KEY","GCS_PATH","DMG_GCS_PATH","METADATA_PATH")}
-Path(variant+"-publication.json").write_text(json.dumps(record))
+Path(variant+"-"+name+"-publication.json").write_text(json.dumps(record))
 if os.environ.get("COORDINATOR_FAIL")==variant:sys.exit(7)
-for extension in ("zip","dmg"):
-    Path(os.environ["OUTPUT_DIR"],"Harness-macos-"+version+"."+extension).write_text(app.joinpath("payload").read_text())
 print("published fixture")
 ''')
         for script, tool in (("publish-macos-variant.sh", "variant.py"), ("upload-desktop.sh", "upload.py")):
             (scripts / script).write_text(f'exec "{sys.executable}" tools/{tool} "$@"\n')
         ditto = self.bin / "ditto"
-        ditto.write_text(f"#!{sys.executable}\nimport shutil,sys\nargs=sys.argv[1:]\nif args[0]=='--clone':args.pop(0)\nshutil.copytree(*args)\n")
+        ditto.write_text(f"#!{sys.executable} -I\nimport shutil,sys\nargs=sys.argv[1:]\nif args[0]=='--clone':args.pop(0)\nshutil.copytree(*args)\n")
         ditto.chmod(0o755)
         self.environment = mock.patch.dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ["PATH"])
         self.environment.start()
@@ -128,25 +143,41 @@ print("published fixture")
                 path.write_text(json.dumps(value))
                 self.assertEqual(variants.flutter_timings(path), dict(status="unavailable"))
 
+    def record(self, variant, name="Tim"):
+        return json.loads((self.desktop / f"{variant}-{name}-publication.json").read_text())
+
     def test_publications_overlap_without_sharing_artifact_or_manifest_paths(self):
         result, receipt = self.run_build("--metadata-prefix", "harness/desktop/.ci/123")
         self.assertEqual(result, 0, receipt)
-        intel = json.loads((self.desktop / "intel-publication.json").read_text())
-        arm = json.loads((self.desktop / "apple-silicon-publication.json").read_text())
+        intel, arm = self.record("intel"), self.record("apple-silicon")
         for field in intel:
             self.assertNotEqual(intel[field], arm[field], field)
-        self.assertEqual(intel["GCS_PATH"], "harness/desktop/1.2.3/Harness-macos.zip")
-        self.assertEqual(arm["GCS_PATH"], "harness/desktop/1.2.3/Harness-macos-arm64.zip")
+        self.assertEqual(intel["GCS_PATH"], "harness/desktop/1.2.3/Tim-macos.zip")
+        self.assertEqual(arm["GCS_PATH"], "harness/desktop/1.2.3/Tim-macos-arm64.zip")
+        self.assertEqual((intel["OTA_KEY"], intel["DMG_KEY"]), ("tim-macos", "tim-macos-dmg"))
+        self.assertEqual((arm["OTA_KEY"], arm["DMG_KEY"]), ("tim-macos-arm64", "tim-macos-arm64-dmg"))
         self.assertEqual(intel["METADATA_PATH"], "harness/desktop/.ci/123/macos-intel.json")
         self.assertEqual(arm["METADATA_PATH"], "harness/desktop/.ci/123/macos-apple-silicon.json")
+        self.assertEqual(intel["APP_BUNDLE"], str(self.output / "intel/Harness.app"))
+        self.assertEqual(intel["OUTPUT_DIR"], str(self.output / "intel/tim"))
         self.assertEqual((self.desktop / "compile-count").read_text(), "1")
+        names = {item["name"] for item in receipt["checks"]}
+        self.assertEqual({name for name in names if name.startswith(("package-", "publish-"))},
+                         {"package-intel", "package-apple-silicon", "publish-intel", "publish-apple-silicon"})
+
+    def test_the_bridge_flag_is_gone(self):
+        with mock.patch.object(variants, "DESKTOP", self.desktop), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as raised:
+            variants.main(["1.2.3", "--metadata-prefix", "harness/desktop/.ci/123", "--bridge"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertFalse((self.desktop / "compile-count").exists())
 
     def test_internal_build_prefix_and_suffix_stay_off_product_paths(self):
         prefix = "harness/desktop-internal/" + "a" * 32
         result, receipt = self.run_build("--metadata-prefix", prefix, "--artifact-prefix", prefix, "--artifact-suffix=-1.2.3-abcd123")
         self.assertEqual(result, 0, receipt)
-        for variant, filename in variants.VARIANTS.items():
-            record = json.loads((self.desktop / f"{variant}-publication.json").read_text())
+        for variant, filename in (("intel", "Tim-macos"), ("apple-silicon", "Tim-macos-arm64")):
+            record = self.record(variant)
             self.assertEqual(record["GCS_PATH"], f"{prefix}/{filename}-1.2.3-abcd123.zip")
             self.assertEqual(record["DMG_GCS_PATH"], f"{prefix}/{filename}-1.2.3-abcd123.dmg")
 
@@ -158,6 +189,16 @@ print("published fixture")
         self.assertEqual(results["publish-intel"]["status"], "failed")
         self.assertEqual(results["publish-apple-silicon"]["status"], "passed")
         self.assertEqual(receipt["status"], "failed")
+
+    def test_a_variant_that_fails_to_package_uploads_neither(self):
+        with mock.patch.dict(os.environ, COORDINATOR_FAIL="apple-silicon-package"):
+            result, receipt = self.run_build("--metadata-prefix", "harness/desktop/.ci/123")
+        self.assertEqual(result, 1)
+        results = {item["name"]: item["status"] for item in receipt["checks"]}
+        self.assertEqual(results["package-apple-silicon"], "failed")
+        self.assertEqual(results["package-intel"], "passed")
+        self.assertFalse([name for name in results if name.startswith("publish-")])
+        self.assertFalse(list(self.desktop.glob("*-publication.json")))
 
     def test_failed_build_never_starts_publication(self):
         with mock.patch.dict(os.environ, COORDINATOR_FAIL="build"):

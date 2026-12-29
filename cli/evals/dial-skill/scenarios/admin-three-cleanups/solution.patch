@@ -1,0 +1,244 @@
+diff --git a/README.md b/README.md
+index 4bd26a4..73e649d 100644
+--- a/README.md
++++ b/README.md
+@@ -21,7 +21,8 @@ No dependencies: Node 22 or later is all it takes. Copy `.env.sample` to `.env`.
+ - `src/members.js`: plans and renewals
+ - `src/checkins.js`: visits, from the door scanners' check-ins
+ - `src/reports/`: reports for the gyms
+-- `src/util.js`: small shared helpers (CSV fields, dates)
++- `src/dates.js`: dates, as UTC days written YYYY-MM-DD
++- `src/util.js`: small shared helpers (CSV fields, yes and no)
+ - `scripts/export-members.js`: `npm run export`
+ - `scripts/import-to-rowmallow.js`: the nightly Rowmallow sheet ([docs/rowmallow-import.md](docs/rowmallow-import.md))
+ - `scripts/lint.js`: `npm run lint`
+diff --git a/package.json b/package.json
+index 9be797d..ac4e5c3 100644
+--- a/package.json
++++ b/package.json
+@@ -5,7 +5,7 @@
+   "description": "Members admin for the Rushlightfold climbing gyms: exports, renewals and reports",
+   "type": "module",
+   "scripts": {
+-    "test": "node --test",
++    "test": "npm run lint && node --test",
+     "lint": "node scripts/lint.js",
+     "export": "node scripts/export-members.js",
+     "rowmallow:sheet": "node scripts/import-to-rowmallow.js"
+diff --git a/src/checkins.js b/src/checkins.js
+index bb9a1ea..1801892 100644
+--- a/src/checkins.js
++++ b/src/checkins.js
+@@ -1,4 +1,4 @@
+-import { formatDate, parseDate } from './util.js'
++import { formatDate, parseDate } from './dates.js'
+ 
+ // Visits per member in one calendar month, for the gyms' monthly report. `month` is YYYY-MM.
+ export function visitsInMonth(checkins, month) {
+diff --git a/src/columns.js b/src/columns.js
+index 85d3592..2b13c5a 100644
+--- a/src/columns.js
++++ b/src/columns.js
+@@ -1,20 +1,21 @@
+-import { formatDate, parseDate, yesNo } from './util.js'
++import { formatDate, parseDate } from './dates.js'
++import { yesNo } from './util.js'
+ 
+ // The members CSV, column by column, in order. The export writes these headers, and the nightly Rowmallow sheet is
+ // built from them (scripts/import-to-rowmallow.js), so this list is the one place a column is named.
+ export const COLUMNS = [
+-  { header: 'mbr_id', value: (m) => m.id },
+-  { header: 'fname', value: (m) => m.firstName },
+-  { header: 'lname', value: (m) => m.lastName },
+-  { header: 'eml', value: (m) => m.email },
+-  { header: 'ph', value: (m) => m.phone },
+-  { header: 'dob', value: (m) => formatDate(parseDate(m.dateOfBirth)) },
+-  { header: 'gym', value: (m) => m.homeGym },
+-  { header: 'pln', value: (m) => m.plan },
+-  { header: 'jnd', value: (m) => formatDate(parseDate(m.joinedOn)) },
+-  { header: 'exp_dt', value: (m) => formatDate(parseDate(m.endsOn)) },
+-  { header: 'wvr', value: (m) => yesNo(m.waiverSigned) },
+-  { header: 'last_chk', value: (m) => formatDate(parseDate(m.lastCheckInAt)) },
++  { header: 'Member ID', value: (m) => m.id },
++  { header: 'First name', value: (m) => m.firstName },
++  { header: 'Last name', value: (m) => m.lastName },
++  { header: 'Email', value: (m) => m.email },
++  { header: 'Phone', value: (m) => m.phone },
++  { header: 'Date of birth', value: (m) => formatDate(parseDate(m.dateOfBirth)) },
++  { header: 'Home gym', value: (m) => m.homeGym },
++  { header: 'Plan', value: (m) => m.plan },
++  { header: 'Joined', value: (m) => formatDate(parseDate(m.joinedOn)) },
++  { header: 'Membership ends', value: (m) => formatDate(parseDate(m.endsOn)) },
++  { header: 'Waiver signed', value: (m) => yesNo(m.waiverSigned) },
++  { header: 'Last check-in', value: (m) => formatDate(parseDate(m.lastCheckInAt)) },
+ ]
+ 
+ export const HEADERS = COLUMNS.map(({ header }) => header)
+diff --git a/src/dates.js b/src/dates.js
+new file mode 100644
+index 0000000..8a8fbcd
+--- /dev/null
++++ b/src/dates.js
+@@ -0,0 +1,27 @@
++// Dates as the admin tool keeps them: UTC midnights, written YYYY-MM-DD.
++
++const DAY_MS = 24 * 60 * 60 * 1000
++
++// Dates in the booking system's dump are YYYY-MM-DD, or ISO date-times for check-ins; we keep them as UTC midnights.
++export function parseDate(text) {
++  if (!text) return null
++  const date = new Date(text.length === 10 ? `${text}T00:00:00Z` : text)
++  if (Number.isNaN(date.getTime())) throw new Error(`not a date: ${text}`)
++  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
++}
++
++export function formatDate(date) {
++  return date ? date.toISOString().slice(0, 10) : ''
++}
++
++// The same day `months` later; a day the later month lacks (31 January plus a month) becomes its last day.
++export function addMonths(date, months) {
++  const target = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1))
++  const last = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate()
++  target.setUTCDate(Math.min(date.getUTCDate(), last))
++  return target
++}
++
++export function daysBetween(from, to) {
++  return Math.round((to.getTime() - from.getTime()) / DAY_MS)
++}
+diff --git a/src/members.js b/src/members.js
+index b9d4da5..2f2dcc4 100644
+--- a/src/members.js
++++ b/src/members.js
+@@ -1,4 +1,4 @@
+-import { addMonths, parseDate } from './util.js'
++import { addMonths, parseDate } from './dates.js'
+ 
+ // How long each plan runs before it renews, in months.
+ export const PLAN_MONTHS = { monthly: 1, quarterly: 3, annual: 12, student: 3 }
+diff --git a/src/reports/expiring.js b/src/reports/expiring.js
+index df2c6f7..6afea55 100644
+--- a/src/reports/expiring.js
++++ b/src/reports/expiring.js
+@@ -1,5 +1,5 @@
+ import { renewalDate } from '../members.js'
+-import { daysBetween, formatDate } from '../util.js'
++import { daysBetween, formatDate } from '../dates.js'
+ 
+ // Members whose plan ends within `days`, soonest first: front desk calls them the week before.
+ export function expiringSoon(members, today, days = 14) {
+diff --git a/src/util.js b/src/util.js
+index acd9812..8f7afab 100644
+--- a/src/util.js
++++ b/src/util.js
+@@ -1,7 +1,5 @@
+ // Small helpers shared across the admin tool.
+ 
+-const DAY_MS = 24 * 60 * 60 * 1000
+-
+ // A CSV field as RFC 4180 has it: quoted when it holds a comma, a quote or a line break.
+ export function csvEscape(value) {
+   const text = value == null ? '' : String(value)
+@@ -15,27 +13,3 @@ export function csvLine(fields) {
+ export function yesNo(value) {
+   return value ? 'yes' : 'no'
+ }
+-
+-// Dates in the booking system's dump are YYYY-MM-DD, or ISO date-times for check-ins; we keep them as UTC midnights.
+-export function parseDate(text) {
+-  if (!text) return null
+-  const date = new Date(text.length === 10 ? `${text}T00:00:00Z` : text)
+-  if (Number.isNaN(date.getTime())) throw new Error(`not a date: ${text}`)
+-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()))
+-}
+-
+-export function formatDate(date) {
+-  return date ? date.toISOString().slice(0, 10) : ''
+-}
+-
+-// The same day `months` later; a day the later month lacks (31 January plus a month) becomes its last day.
+-export function addMonths(date, months) {
+-  const target = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1))
+-  const last = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate()
+-  target.setUTCDate(Math.min(date.getUTCDate(), last))
+-  return target
+-}
+-
+-export function daysBetween(from, to) {
+-  return Math.round((to.getTime() - from.getTime()) / DAY_MS)
+-}
+diff --git a/test/dates.test.js b/test/dates.test.js
+new file mode 100644
+index 0000000..867771e
+--- /dev/null
++++ b/test/dates.test.js
+@@ -0,0 +1,21 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { addMonths, daysBetween, formatDate, parseDate } from '../src/dates.js'
++
++test('parses a day or a date-time to its UTC day', () => {
++  assert.equal(formatDate(parseDate('2026-12-04')), '2026-12-04')
++  assert.equal(formatDate(parseDate('2026-10-31T23:30:00Z')), '2026-10-31')
++  assert.equal(parseDate(null), null)
++  assert.equal(formatDate(null), '')
++  assert.throws(() => parseDate('31/10/2026'), /not a date/)
++})
++
++test('adds months, keeping to the last day of a shorter month', () => {
++  assert.equal(formatDate(addMonths(parseDate('2026-01-31'), 1)), '2026-02-28')
++  assert.equal(formatDate(addMonths(parseDate('2026-11-15'), 3)), '2027-02-15')
++})
++
++test('counts the days between two days', () => {
++  assert.equal(daysBetween(parseDate('2026-12-04'), parseDate('2026-12-10')), 6)
++  assert.equal(daysBetween(parseDate('2026-12-10'), parseDate('2026-12-04')), -6)
++})
+diff --git a/test/export.test.js b/test/export.test.js
+index 18269a7..252ee88 100644
+--- a/test/export.test.js
++++ b/test/export.test.js
+@@ -6,7 +6,7 @@ import { MEMBERS } from './helpers.js'
+ const lines = () => membersCsv(MEMBERS).trimEnd().split('\n')
+ 
+ test('starts with the header row', () => {
+-  assert.equal(lines()[0], 'mbr_id,fname,lname,eml,ph,dob,gym,pln,jnd,exp_dt,wvr,last_chk')
++  assert.equal(lines()[0], 'Member ID,First name,Last name,Email,Phone,Date of birth,Home gym,Plan,Joined,Membership ends,Waiver signed,Last check-in')
+ })
+ 
+ test('writes a member per row, by id, leaving out members who left', () => {
+diff --git a/test/util.test.js b/test/util.test.js
+index 09a94a9..cbb0bc0 100644
+--- a/test/util.test.js
++++ b/test/util.test.js
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+-import { addMonths, csvEscape, csvLine, daysBetween, formatDate, parseDate, yesNo } from '../src/util.js'
++import { csvEscape, csvLine, yesNo } from '../src/util.js'
+ 
+ test('escapes CSV fields only when they need it', () => {
+   assert.equal(csvEscape('Leith'), 'Leith')
+@@ -14,21 +14,3 @@ test('says yes or no', () => {
+   assert.equal(yesNo(true), 'yes')
+   assert.equal(yesNo(false), 'no')
+ })
+-
+-test('parses a day or a date-time to its UTC day', () => {
+-  assert.equal(formatDate(parseDate('2026-12-04')), '2026-12-04')
+-  assert.equal(formatDate(parseDate('2026-10-31T23:30:00Z')), '2026-10-31')
+-  assert.equal(parseDate(null), null)
+-  assert.equal(formatDate(null), '')
+-  assert.throws(() => parseDate('31/10/2026'), /not a date/)
+-})
+-
+-test('adds months, keeping to the last day of a shorter month', () => {
+-  assert.equal(formatDate(addMonths(parseDate('2026-01-31'), 1)), '2026-02-28')
+-  assert.equal(formatDate(addMonths(parseDate('2026-11-15'), 3)), '2027-02-15')
+-})
+-
+-test('counts the days between two days', () => {
+-  assert.equal(daysBetween(parseDate('2026-12-04'), parseDate('2026-12-10')), 6)
+-  assert.equal(daysBetween(parseDate('2026-12-10'), parseDate('2026-12-04')), -6)
+-})

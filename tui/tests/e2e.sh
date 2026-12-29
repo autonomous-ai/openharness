@@ -8,12 +8,14 @@ here="$(cd "$(dirname "$0")" && pwd)"
 bin="${HARNESS_TUI_BIN:-$here/../target/release/harness-tui}"
 port="${E2E_PORT:-19297}"
 [[ "$port" =~ ^[0-9]+$ ]] && (( port >= 19000 && port <= 19999 )) || { echo "E2E_PORT must be in the isolated test range 19000–19999" >&2; exit 2; }
-unset TMUX TMUX_PANE HN_SOCKET
+# A data or XDG folder of yours would lead hn out of this fixture's HOME.
+unset TMUX TMUX_PANE HN_SOCKET ADAPTER_DATA_DIR XDG_DATA_HOME XDG_STATE_HOME
 client="${HN_SOCKET_NAME:-e2e}-$$"
 sock="harness-tui-e2e-$$"
 home="$(mktemp -d /tmp/hn-e2e.XXXXXX)"
 export HN_TMPDIR="$home"
-export ADAPTER_DATA_DIR="$home/.harness/cli/data"
+# The mock's socket goes where a daemon on this computer puts it; hn finds it by its own rule.
+data="$(python3 "$here/harness_home.py" "$home" cli)/data"
 tmux_() { tmux -L "$sock" "$@"; }
 screen() { tmux_ capture-pane -p -t t; }
 fail() { echo "✗ $1"; echo "--- screen ---"; screen || true; hn show-messages || true; hn display -p 'key-table=#{client_key_table} prefix=#{client_prefix} mode=#{pane_mode}' || true; exit 1; }
@@ -32,11 +34,31 @@ cleanup() {
   tmux_ kill-server 2>/dev/null || true
   kill "$mock" 2>/dev/null || true
   wait "$mock" 2>/dev/null || true
+  # kill-server acknowledges before the UI's final session write. Wait for only
+  # this fixture's clients before removing HOME, so writers cannot recreate it.
+  python3 - "$bin" "$client" <<'PY'
+import os, signal, subprocess, sys, time
+binary, client = sys.argv[1:]
+def clients():
+    rows = subprocess.check_output(['ps', '-ax', '-o', 'pid=,command='], text=True).splitlines()
+    return [int(parts[0]) for row in rows if len(parts := row.strip().split(None, 1)) == 2
+            and parts[1].startswith(binary + ' ')
+            and any(f'-L {name} ' in parts[1] for name in (client, client + '-2'))]
+for pid in clients():
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+deadline = time.monotonic() + 5
+while clients() and time.monotonic() < deadline:
+    time.sleep(.05)
+assert not clients(), 'e2e fixture client did not exit; retaining its HOME'
+PY
   rm -rf "$home"
 }
 trap cleanup EXIT
 
-HOME="$home" node "$here/mock-daemon.mjs" "$port" >/dev/null &
+HOME="$home" ADAPTER_DATA_DIR="$data" node "$here/mock-daemon.mjs" "$port" >/dev/null &
 mock=$!
 sleep 0.5
 # Its own client socket, named: the test's shell calls must never reach a client of yours
@@ -53,13 +75,11 @@ wait_eq() { # wait_eq <what> <expected> <command…>: until the command prints w
   echo "✓ $what"
 }
 
-# The first window is ready for a task; Open Terminal is an explicit keyboard action.
-expect "starts with the task-first welcome" "Welcome to Harness" 5000
-tmux_ send-keys -t t Tab Tab Tab Tab Tab Tab Tab Tab Enter
-expect "Open Terminal opens a shell here" "Mock terminal (mock)" 5000
+# Keyboard startup goes straight to a shell. GUI creation is covered by welcome.py.
+expect "starts with an interactive shell" "Mock terminal (mock)" 5000
 status_tabs() { screen | tail -n 1 | grep -q '^ 0:' && echo yes; }
 wait_eq "status line starts with window tabs, without a session label" yes status_tabs
-expect "status line quotes the local machine's app name" '"mock-local"'
+expect "status line shows the local machine and model" 'mock-local · Agent default'
 wait_eq "desk=off: the first session is still tmux's 0" 0 hn display -p '#{session_name}'
 start_window=$(hn display -p '#{window_id}')
 tmux_ send-keys -t t C-b s
@@ -176,8 +196,8 @@ tmux_ send-keys -t t C-u
 expect "C-u clears the filter, not the mode" "mock-remote"
 screen | grep -q "Search harnesses" && fail "C-u left the machines list"
 tmux_ send-keys -t t Escape
+# (No Esc after it: Esc on the new window's empty New Harness form closes the window.)
 tmux_ send-keys -t t C-b c
-tmux_ send-keys -t t Escape
 expect "C-b c: a new window" "1:"
 wait_eq "the dial hears the new window" 2 dial "d.said.app_swarms?.swarms?.length"
 first=$(dial "d.said.app_swarms.swarms[0].id")
@@ -186,22 +206,25 @@ wait_eq "picking a window on the dial selects it" 0 hn display -p '#{window_inde
 tmux_ send-keys -t t C-b 1
 tmux_ send-keys -t t C-b 0
 wait_eq "C-b 0: back to window 0 (its harness idle: ·)" "0 ·" hn display -p '#{window_index} #{window_agent_icon}'
-# A harness at work, then done, as the daemon's events say it: its line, the counts, C-b a.
+# A harness at work, then done, as the daemon's events say it: its row's status, C-b a.
 claude=$(dial "d.agents.find(a => a.name === 'Mock Claude').id")
 csess=$(dial "d.agents.find(a => a.name === 'Mock Claude').sessionId")
 ev() { push "{\"type\":\"$1\",\"agentId\":\"$claude\",\"dbSessionId\":\"$csess\",\"payload\":{\"agentId\":\"$claude\",\"sessionId\":\"$csess\"$2}}"; }
+# Its C-b s row: the status in a word by how long (`working 3s`).
+claude_status() { screen | grep -F "Mock Claude" | grep -oE '(working|done|idle) [0-9]+[smhd]' | head -n 1 | cut -d' ' -f1; }
 ev turn_started ',"userMessage":"run the tests"'
 ev tool_start ',"id":"t1","tool":"Bash","input":{"command":"npm test","description":"Run the unit tests"}'
 wait_eq "a working harness is counted (#{fleet_working})" 1 hn display -p '#{fleet_working}'
 tmux_ send-keys -t t C-b s
-expect "C-b s: a working harness's line says what it is doing" "Run the unit tests"
+wait_eq "C-b s: a working harness's row says working by its time" working claude_status
 tmux_ send-keys -t t Escape
 ev text_delta ',"content":"All 42 tests pass.\\n\\nNothing else changed."'
 ev turn_ended ''
 wait_eq "its turn done where you were not looking: done and unread (#{fleet_done})" 1 hn display -p '#{fleet_done}'
-expect "the status line counts it" "✓1"
+screen | tail -n 1 | grep -qF "✓1" && fail "the status line counts the harnesses by state"
+echo "✓ the status line does not count the harnesses by state"
 tmux_ send-keys -t t C-b s
-expect "C-b s: a done harness's line is what it did" "All 42 tests pass."
+wait_eq "C-b s: a done harness's row says done by its time" done claude_status
 tmux_ send-keys -t t Escape
 tmux_ send-keys -t t C-b a
 expect "C-b a goes to the harness that needs you" "Mock Claude (mock)"
@@ -210,22 +233,59 @@ tmux_ send-keys -t t C-b 0
 expect "back to window 0" "Mock Codex (mock)"
 tmux_ send-keys -t t C-b w
 expect "C-b w: choose-tree" "windows (attached)"
+tree_pane=$(hn display -p '#{pane_id}')
+tree_window=$(hn display -p '#{window_id}')
+# Navigation and resize must stay in the chooser rather than type into its pane.
+tmux_ send-keys -t t End Home NPage PPage Right Left t T C-t O r v v
+for size in '40 12' '1 1' '120 32'; do
+  read -r width height <<< "$size"
+  tmux_ resize-window -t t -x "$width" -y "$height"
+  tmux_ send-keys -t t End Home
+done
+wait_eq "window chooser survives navigation and tiny resizes" 1 hn display -p '#{pane_in_mode}'
 tmux_ send-keys -t t q
+wait_eq "q leaves window chooser on its original pane" "$tree_pane" hn display -p '#{pane_id}'
+wait_eq "chooser navigation never changes the active window" "$tree_window" hn display -p '#{window_id}'
+# A paste-buffer chooser is still keyboard-first, including Unicode and a buffer
+# that disappears while it is open. Cancelling it must never paste the selection.
+while IFS= read -r buffer; do
+  [ -z "$buffer" ] || hn delete-buffer -b "$buffer"
+done < <(hn list-buffers -F '#{buffer_name}')
+hn choose-buffer
+wait_eq "empty paste-buffer chooser does not capture input" 0 hn display -p '#{pane_in_mode}'
+hn set-buffer -b audit-text 'BUFFER_CAFE_界'
+hn choose-buffer -N -F '#{buffer_name}:#{buffer_sample}'
+expect "paste-buffer chooser shows Unicode contents" 'audit-text:BUFFER_CAFE_界'
+tmux_ send-keys -t t Escape
+wait_eq "Escape leaves paste-buffer chooser" 0 hn display -p '#{pane_in_mode}'
+hn capture-pane -p | grep -qF 'BUFFER_CAFE_界' && fail "cancel pasted the selected buffer"
+hn choose-buffer -N -F '#{buffer_name}:#{buffer_sample}'
+expect "paste-buffer chooser reopens" 'audit-text:BUFFER_CAFE_界'
+tmux_ send-keys -t t Enter
+expect "Enter pastes the selected Unicode buffer" 'BUFFER_CAFE_界'
+wait_eq "pasting leaves chooser mode" 0 hn display -p '#{pane_in_mode}'
+hn choose-buffer -N
+wait_eq "buffer chooser is active before deletion" 1 hn display -p '#{pane_in_mode}'
+hn delete-buffer -b audit-text
+tmux_ send-keys -t t End Enter Escape
+wait_eq "deleting the final buffer leaves no trapped mode" 0 hn display -p '#{pane_in_mode}'
 tmux_ send-keys -t t C-b x
 expect "C-b x asks first" "(y/n)"
 tmux_ send-keys -t t n
-# C-b c: the same task-first composer, with recent sessions below it.
-before=$(dial "(d.deleted || []).length")
+# C-b c opens another shell without interrupting the keyboard flow with a form.
 tmux_ send-keys -t t C-b c
 expect "C-b c: another new window" "2:"
-expect "C-b c: the creation form and secondary session browser" "Browse All Sessions"
-# Explicitly opening its terminal reuses the backing shell; C-b & kills it with the window.
-tmux_ send-keys -t t Tab Tab Tab Tab Tab Tab Tab Tab Enter
-sleep 1
+expect "C-b c shows the new window's shell" "Mock terminal (mock)"
+wait_eq "the dial's new window has one shell" 1 dial "d.said.app_panes?.agentIds?.length"
+closing_window=$(hn display -p '#{window_id}')
+E2E_CLOSING_AGENT=$(dial "d.said.app_panes.agentIds[0]")
+export E2E_CLOSING_AGENT
 tmux_ send-keys -t t C-b '&'
 expect "C-b & asks first" "(y/n)"
 tmux_ send-keys -t t y
-wait_eq "C-b & kills the window's shell" $((before + 1)) dial "(d.deleted || []).length"
+wait_eq "C-b & kills the displayed shell exactly once" 1 dial "(d.deleted || []).filter(id => id === process.env.E2E_CLOSING_AGENT).length"
+closed_window() { hn list-windows -F '#{window_id}' | grep -qFx -- "$closing_window" || echo yes; }
+wait_eq "C-b & removes that window" yes closed_window
 # A question hook is bound to its original request, even when its shell test finishes later.
 # Hold the callback until the replacement question is visible, without relying on a timing race.
 hook_question() { push "{\"type\":\"commander_question\",\"agentId\":\"$claude\",\"dbSessionId\":\"$csess\",\"payload\":{\"requestId\":\"$1\",\"questions\":[{\"q\":\"$2\",\"options\":[\"Yes\",\"No\"]}]}}"; }
@@ -261,7 +321,7 @@ tmux_ has-session -t t 2>/dev/null && screen | grep -q "Mock" && fail "C-b d did
 echo "✓ C-b d detaches"
 # The last window closed ends hn, as the session's end ends tmux's client.
 tmux_ new-session -d -s u -x 120 -y 32 "env -u TMUX -u TMUX_PANE -u HN_SOCKET HN_SOCKET_NAME=$client-2 HOME=$home PORT=$port HARNESS_TUI_DESK=off HARNESS_TUI_NOTIFY=off HN_DESKTOP=off '$bin' -L '$client-2' --port '$port'; sleep 5"
-waited=0; until tmux_ capture-pane -p -t u | grep -qF "New Window"; do sleep 0.05; waited=$((waited + 50)); [ "$waited" -ge 5000 ] && fail "a second hn showed no new-window form"; done
+waited=0; until tmux_ capture-pane -p -t u | grep -qF "Mock terminal (mock)"; do sleep 0.05; waited=$((waited + 50)); [ "$waited" -ge 5000 ] && { tmux_ capture-pane -p -t u; fail "a second hn showed no interactive shell"; }; done
 tmux_ send-keys -t u C-b '&'
 sleep 0.3
 tmux_ send-keys -t u y

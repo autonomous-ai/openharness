@@ -80,6 +80,29 @@ void main() {
       },
     );
 
+    // #5407: Tim and an old Harness open side by side each restarted a daemon the other owned, 39
+    // times in 3.5 minutes. Another open copy supervises its own daemon; only one app may.
+    test('never restarts a daemon another open copy of this app owns', () {
+      const other = 300;
+      const tim = '/Applications/Tim.app/Contents/MacOS/Harness';
+      for (final theirs in [
+        harness,
+        '/Users/me/.Trash/Harness 14.25.30.app/Contents/MacOS/Harness',
+      ]) {
+        final verdict = judgeDaemonOwner(
+          daemonPid: daemon,
+          ownPid: app,
+          probe: FakeProbe(
+            {app: app, daemon: other},
+            {app: tim, other: theirs},
+          ),
+          otherCopies: {other},
+        );
+        expect(verdict.restart, isFalse);
+        expect(verdict.reason, 'owned by another open copy of this app');
+      }
+    });
+
     test('keeps the daemon when either side cannot be asked', () {
       expect(judge({daemon: daemon}, const {}).restart, isFalse);
       expect(judge({app: app}, const {}).restart, isFalse);
@@ -137,6 +160,28 @@ void main() {
         expect(lines.single, contains('reaches the local network'));
       },
     );
+
+    // Kept once because nothing needed the LAN; asked again when a person
+    // looks for their first robot and discovery finds the LAN refused.
+    test('judges a kept daemon again when the LAN is wanted later', () async {
+      var blocked = false;
+      final g = DaemonOwnerGuard(
+        probe: FakeProbe(owners, {app: harness, daemon: node}),
+        ownPid: app,
+        restart: () async {
+          restarts++;
+          owners[201] = app;
+          return 201;
+        },
+        lanBlocked: () async => blocked,
+        log: lines.add,
+      );
+      expect(await g.check(daemon), isFalse);
+      expect(await g.check(daemon), isFalse, reason: 'judged once');
+      blocked = true;
+      expect(await g.recheck(daemon), isTrue);
+      expect(restarts, 1);
+    });
 
     test('keeps a self-owned daemon when the LAN test cannot answer', () async {
       final g = guard(lanBlocked: null);
@@ -221,6 +266,31 @@ void main() {
         owners[202] = 202;
         expect(await g.check(202), isFalse);
         expect(restarts, 1);
+      },
+    );
+
+    test(
+      'never restarts a daemon another open copy of this app owns',
+      () async {
+        const other = 300;
+        owners = {app: app, daemon: other};
+        final g = DaemonOwnerGuard(
+          probe: FakeProbe(owners, {
+            app: '/Applications/Tim.app/Contents/MacOS/Harness',
+            other: harness,
+          }),
+          ownPid: app,
+          restart: () async {
+            restarts++;
+            return null;
+          },
+          lanBlocked: () async => true,
+          log: lines.add,
+          otherCopies: () => {other},
+        );
+        expect(await g.check(daemon), isFalse);
+        expect(restarts, 0);
+        expect(lines.single, contains('another open copy'));
       },
     );
 

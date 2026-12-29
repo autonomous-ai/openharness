@@ -3,12 +3,31 @@ import 'dart:io';
 
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/harness_file_store.dart';
+import 'package:harness/core/harness_home.dart';
+import 'package:harness/core/posix_file_mode.dart';
+import 'package:harness/core/uninstall_marker.dart';
 import 'package:harness/settings/config_store.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/scratch_home_look.dart';
 
 void main() {
   late Directory scratch;
   late Directory dataDirectory;
+
+  /// macOS or Windows: the rule must not look.
+  final offLinux = HomeLook(
+    linux: false,
+    environment: const {},
+    exists: (path) => throw StateError('looked at $path off Linux'),
+  );
+
+  /// A fresh Linux home: no Harness folder yet.
+  final freshLinux = HomeLook(
+    linux: true,
+    environment: const {},
+    exists: (path) => false,
+  );
 
   setUp(() async {
     scratch = await Directory.systemTemp.createTemp('desktop-file-store-test-');
@@ -24,10 +43,82 @@ void main() {
   test('defaults to the Desktop directory beneath Harness home', () {
     final path = HarnessFileStore.defaultDirectoryPath(
       environment: {'HOME': '/Users/tester'},
+      look: offLinux,
     );
 
     expect(path, '/Users/tester/.harness/desktop-app-v2');
   }, skip: Platform.isWindows);
+
+  test('names a sibling under Harness home', () {
+    String sibling(HarnessEntry entry) => HarnessFileStore.defaultDirectoryPath(
+      environment: {'HOME': '/Users/tester'},
+      entry: entry,
+      look: offLinux,
+    );
+
+    expect(sibling(HarnessEntry.logs), '/Users/tester/.harness/logs');
+    expect(sibling(HarnessEntry.flasher), '/Users/tester/.harness/flasher');
+    expect(
+      sibling(HarnessEntry.uninstalling),
+      '/Users/tester/.harness/uninstalling',
+    );
+  }, skip: Platform.isWindows);
+
+  test('on Linux the store is in the data root and a state sibling in the state root', () {
+    String path({HarnessEntry? entry}) => HarnessFileStore.defaultDirectoryPath(
+      environment: {'HOME': '/home/tester'},
+      entry: entry,
+      look: freshLinux,
+    );
+
+    expect(path(), '/home/tester/.local/share/harness/desktop-app-v2');
+    expect(
+      path(entry: HarnessEntry.logs),
+      '/home/tester/.local/state/harness/logs',
+    );
+  }, skip: Platform.isWindows);
+
+  test('reads the XDG variables of the environment it is handed', () {
+    expect(
+      HarnessFileStore.defaultDirectoryPath(
+        environment: {'HOME': '/home/t', 'XDG_DATA_HOME': '/x'},
+      ),
+      // Off Linux the rule reads no variable.
+      Platform.isLinux
+          ? '/x/harness/desktop-app-v2'
+          : '/home/t/.harness/desktop-app-v2',
+    );
+  }, skip: Platform.isWindows);
+
+  test(
+    'a data root Desktop\'s own store made before the CLI switches nothing',
+    () async {
+      final home = '${scratch.path}/home';
+      final look = scratchHomeLook(scratch.path);
+      String path() => HarnessFileStore.defaultDirectoryPath(
+        environment: {'HOME': home},
+        look: look,
+      );
+
+      // Desktop first, on a fresh machine: its store makes the data root.
+      final first = path();
+      expect(first, '$home/.local/share/harness/desktop-app-v2');
+      await HarnessFileStore(directory: Directory(first)).write('k', 'v');
+      // Then a CLI that keeps ~/.harness: the machine is on ~/.harness.
+      Directory('$home/.harness').createSync();
+
+      expect(path(), '$home/.harness/desktop-app-v2');
+    },
+    skip: Platform.isWindows,
+  );
+
+  test('with no home', () {
+    expect(
+      () => HarnessFileStore.defaultDirectoryPath(environment: {}),
+      throwsStateError,
+    );
+    expect(UninstallMarker.path(environment: {}), isNull);
+  });
 
   test(
     'persists values across instances without losing concurrent writes',
@@ -52,6 +143,15 @@ void main() {
       expect(await reopened.read('beta'), 'two');
     },
   );
+
+  // Written by builds with a Windows tray (#5341), which no build reads now.
+  test('loading the config drops the tray\'s notice', () async {
+    final storage = HarnessFileStore(directory: dataDirectory);
+    await storage.write('app_tray_notice_shown', 'on');
+    await ConfigStore(storage: storage).load();
+    final reopened = HarnessFileStore(directory: dataDirectory);
+    expect(await reopened.read('app_tray_notice_shown'), isNull);
+  });
 
   test('auth and config share one persistent document', () async {
     final storage = HarnessFileStore(directory: dataDirectory);
@@ -229,6 +329,72 @@ void main() {
       }
     },
     skip: Platform.isWindows,
+  );
+
+  test(
+    'writes and repairs start no process, and leave every file private',
+    () async {
+      // Each write used to run /bin/chmod for its temporary file, and a
+      // process starts synchronously on the calling isolate: the UI one.
+      final started = <String>[];
+      final runProcess = HarnessFileStore.runProcess;
+      HarnessFileStore.runProcess = (executable, args) {
+        started.add(executable);
+        return runProcess(executable, args);
+      };
+      addTearDown(() => HarnessFileStore.runProcess = runProcess);
+      final store = HarnessFileStore(directory: dataDirectory);
+      await store.write('credential', 'synthetic-secret');
+      await store.write('credential', 'rotated');
+      final lock = File(
+        '${dataDirectory.path}/${HarnessFileStore.lockFileName}',
+      );
+      // Another program loosened them; the next write repairs all three.
+      for (final (mode, path) in [
+        ('755', dataDirectory.path),
+        ('644', lock.path),
+        ('644', store.stateFile.path),
+      ]) {
+        expect((await Process.run('/bin/chmod', [mode, path])).exitCode, 0);
+      }
+      await store.write('preference', 'kept');
+      expect(started, isEmpty);
+      expect(await store.read('credential'), 'rotated');
+      expect((await dataDirectory.stat()).mode & 0xfff, 0x1c0);
+      final files = (await dataDirectory.list().toList()).whereType<File>();
+      expect(files.map((f) => f.uri.pathSegments.last).toSet(), {
+        HarnessFileStore.fileName,
+        HarnessFileStore.lockFileName,
+      });
+      for (final file in files) {
+        expect((await file.stat()).mode & 0xfff, 0x180, reason: file.path);
+      }
+    },
+    skip: !PosixFileMode.supported,
+  );
+
+  test(
+    'libc modes: an exact new file, a refused existing one, a changed mode',
+    () async {
+      await dataDirectory.create(recursive: true);
+      final path = '${dataDirectory.path}/private';
+      PosixFileMode.createExclusive(path, 0x180);
+      expect((await File(path).stat()).mode & 0xfff, 0x180);
+      expect(await File(path).length(), 0);
+      await File(path).writeAsString('kept');
+      expect(
+        () => PosixFileMode.createExclusive(path, 0x180),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await File(path).readAsString(), 'kept');
+      PosixFileMode.chmod(dataDirectory.path, 0x1c0);
+      expect((await dataDirectory.stat()).mode & 0xfff, 0x1c0);
+      expect(
+        () => PosixFileMode.chmod('$path-missing', 0x180),
+        throwsA(isA<FileSystemException>()),
+      );
+    },
+    skip: !PosixFileMode.supported,
   );
 
   test(

@@ -11,6 +11,7 @@ import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/app_type.dart';
 import '../shared/theme/status_line_style.dart';
 import '../state/app_state.dart';
+import '../state/harness_activity.dart';
 import '../state/harness_sessions.dart';
 import '../state/session_content_search.dart';
 import '../state/session_tail.dart';
@@ -24,8 +25,12 @@ import 'engine_identity.dart';
 import 'search_result_text.dart' show SessionSnippetText;
 import 'session_tail_view.dart';
 import 'swarm_preview_scroll.dart';
+import 'laid_out_list.dart';
 
 typedef _PreviewAgent = ({MachineState machine, Agent agent});
+
+HarnessActivity? _activityOf(AppNotifier app, _PreviewAgent item) =>
+    harnessActivity(app, item.machine.machine.machineId, item.agent.id);
 
 List<_PreviewAgent> _agents(AppNotifier app, SwarmDestination row) {
   final result = <_PreviewAgent>[];
@@ -42,16 +47,23 @@ List<_PreviewAgent> _agents(AppNotifier app, SwarmDestination row) {
     }
   }
   int priority(_PreviewAgent item) => item.machine.nodeOnline == false
-      ? 3
+      ? 4
       : item.machine.blockedAgents.containsKey(item.agent.id)
       ? 0
-      : item.machine.processingAgentIds.contains(item.agent.id)
-      ? 1
-      : 2;
+      : switch (_activityOf(app, item)) {
+          HarnessActivity.working => 1,
+          // Reading what finished leaves it in its place.
+          HarnessActivity.done ||
+          HarnessActivity.failed ||
+          HarnessActivity.background => 2,
+          _ => 3,
+        };
   // Waiting members come first; retain catalog order within each state.
-  return [
-    for (var p = 0; p < 4; p++) ...result.where((item) => priority(item) == p),
-  ];
+  final byPriority = List.generate(5, (_) => <_PreviewAgent>[]);
+  for (final item in result) {
+    byPriority[priority(item)].add(item);
+  }
+  return [for (final items in byPriority) ...items];
 }
 
 /// One content surface shared by Cmd-P and the start page. Arrow keys only swap
@@ -332,7 +344,7 @@ class _SwarmSearchPreviewState extends State<SwarmSearchPreview> {
     final live =
         harnessSessionUnavailable(machine, agent) == null &&
         (machine.blockedAgents.containsKey(agent.id) ||
-            machine.processingAgentIds.contains(agent.id));
+            _activityOf(app, item) == HarnessActivity.working);
     // A match older than the turns shown says where it was, above them.
     final earlier =
         found != null &&
@@ -458,7 +470,12 @@ class _SwarmSearchPreviewState extends State<SwarmSearchPreview> {
       terminalThemeStore.value,
     );
     return AnimatedBuilder(
-      animation: Listenable.merge([app, app.sessionPreviews, app.sessionTails]),
+      animation: Listenable.merge([
+        app,
+        app.agentUnread,
+        app.sessionPreviews,
+        app.sessionTails,
+      ]),
       builder: (context, _) {
         final row = widget.search.selected;
         if (row == null) return const SizedBox.shrink();
@@ -466,7 +483,7 @@ class _SwarmSearchPreviewState extends State<SwarmSearchPreview> {
           return Semantics(
             container: true,
             label: 'Command preview',
-            child: ListView(
+            child: LaidOutListView(
               key: ValueKey('preview-content:${row.id}'),
               controller: _scroll,
               padding: padding,
@@ -514,7 +531,7 @@ class _SwarmSearchPreviewState extends State<SwarmSearchPreview> {
         final agents = _agents(app, row);
         if (row.isGroup || agents.length != 1) _scroll.reversed = false;
         final content = row.isGroup || agents.length != 1
-            ? ListView.builder(
+            ? LaidOutListView.builder(
                 key: ValueKey('preview-content:${row.id}'),
                 controller: _scroll,
                 padding: padding,
@@ -706,23 +723,47 @@ class _AgentPreview extends StatelessWidget {
     final unavailable = harnessSessionUnavailable(machine, agent);
     final offline = unavailable != null;
     final waiting = offline ? null : machine.blockedAgents[agent.id];
-    final working = !offline && machine.processingAgentIds.contains(agent.id);
+    final status = offline ? null : _activityOf(app, item);
+    // A turn that waits on the person is still the current one.
+    final working =
+        status == HarnessActivity.working ||
+        waiting != null && machine.processingAgentIds.contains(agent.id);
+    final told = switch (status) {
+      // The preview does not name these states: they read Idle. A question
+      // that waits says `Needs you` below.
+      null ||
+      HarnessActivity.needsInput ||
+      HarnessActivity.unknown ||
+      HarnessActivity.starting => HarnessActivity.idle,
+      // Another account's agents are told working or idle only.
+      _ when machine.belongsToOtherAccount && !working => HarnessActivity.idle,
+      _ => status,
+    };
+    final failed = waiting == null && told == HarnessActivity.failed;
+    // Stopped is said as everywhere (#6169), in the quiet ink: nothing runs.
+    final stopped = waiting == null && told == HarnessActivity.paused;
+    // A question that waits, or a stop at its account's limit (#6170).
+    final needsYou =
+        waiting != null ||
+        status == HarnessActivity.needsInput &&
+            app.asksAtLimit(machine.machine.machineId, agent.id);
     final state =
         unavailable ??
-        (waiting != null
-            ? 'Needs you'
-            : working
-            ? 'Working'
-            : 'Idle');
-    final color = offline
+        (needsYou
+            ? HarnessActivity.needsInput.label
+            // Its first part, as a List row has it: `Done`.
+            : told.label.split(' · ').first);
+    final color = offline || stopped
         ? muted.color!
         : desktop
-        ? waiting != null
+        ? needsYou
               ? grid.AppPalette.warn
               : working
               ? DesktopChrome.accent
+              : failed
+              ? Theme.of(context).colorScheme.error
               : grid.AppPalette.online
-        : waiting != null
+        : needsYou
         ? terminal
               ? theme.yellow
               : _waitingInk
@@ -730,6 +771,10 @@ class _AgentPreview extends StatelessWidget {
         ? terminal
               ? theme.blue
               : _workingInk
+        : failed
+        ? terminal
+              ? theme.red
+              : Theme.of(context).colorScheme.error
         : terminal
         ? theme.green
         : _idleInk;
@@ -744,8 +789,9 @@ class _AgentPreview extends StatelessWidget {
         : 'Recent request';
     final activity = working ? record?.liveText : null;
     final response = record?.response ?? (!working ? record?.liveText : null);
+    // A dialog's wait reads its line, never its empty prompt (#5694).
     final excerpt =
-        waiting?.prompt ??
+        waiting?.line ??
         (working
             ? request ?? activity ?? response
             : record?.contextResponse ?? response ?? request);
@@ -766,7 +812,7 @@ class _AgentPreview extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Needs your input',
+                  HarnessActivity.needsInput.label,
                   style: desktop
                       ? DesktopChrome.text(size: 12, medium: true, color: color)
                       : terminal
@@ -776,8 +822,11 @@ class _AgentPreview extends StatelessWidget {
                           color: color,
                         ),
                 ),
-                if (!terminal) const SizedBox(height: 8),
-                Text(_displayText(waiting.prompt), style: body),
+                // A wait with no words of its own has the state's for its line: the heading says it already (#6169).
+                if (waiting.line != HarnessActivity.needsInput.label) ...[
+                  if (!terminal) const SizedBox(height: 8),
+                  Text(_displayText(waiting.line), style: body),
+                ],
                 if (waiting.options.isNotEmpty) ...[
                   SizedBox(height: terminal ? cell.height : 12),
                   Text(waiting.options.take(6).join('  ·  '), style: muted),
@@ -1048,6 +1097,9 @@ class _AgentPreview extends StatelessWidget {
             ),
           if (!terminal) const SizedBox(height: 8),
           if (project?.cwd case final cwd?) Text(cwd, style: muted),
+          // Where its tools run when that is not the folder above (OpenClaw's own workspace).
+          if (agent.workspace case final workspace?)
+            Text('Workspace · $workspace', style: muted),
           if (!terminal && !desktop)
             if (project?.branch case final branch?)
               Padding(

@@ -112,6 +112,61 @@ enum HarnessPalette {
     tabBar: Color(0xffe9eef5),
     search: Color(0xffdce4ee),
     accent: Color(0xff2f5bb8),
+  ),
+  // Task #3006 (Dee, 11-05): neutral themes modeled on the two most used
+  // team chat apps, untinted so the text carries the page. Each brings its own
+  // three grays (text, muted for times and names, faint for hints) and one
+  // accent for links, the unread dot and buttons; red stays for counts.
+  night(
+    'Night',
+    'Near-black, untinted',
+    foreground: Color(0xffd1d2d3),
+    text: Color(0xffd1d2d3),
+    muted: Color(0xffababad),
+    faint: Color(0xff9a9b9e),
+    background: Color(0xff1a1d21),
+    panel: Color(0xff19171d),
+    card: Color(0xff222529),
+    hover: Color(0xff27292d),
+    workspace: Color(0xff19171d),
+    tabBar: Color(0xff121016),
+    search: Color(0xff222529),
+    accent: Color(0xff1d9bd1),
+  ),
+  cloud(
+    'Cloud',
+    'White with gray sidebars',
+    brightness: Brightness.light,
+    foreground: Color(0xff313338),
+    text: Color(0xff313338),
+    muted: Color(0xff4e5058),
+    faint: Color(0xff5c5e66),
+    background: Color(0xffffffff),
+    panel: Color(0xfff2f3f5),
+    card: Color(0xffebedef),
+    hover: Color(0xffe3e5e8),
+    workspace: Color(0xfff2f3f5),
+    tabBar: Color(0xffe3e5e8),
+    search: Color(0xffffffff),
+    accent: Color(0xff4752c4),
+  ),
+  storm(
+    'Storm',
+    'Soft gray with a darker rail',
+    foreground: Color(0xffdbdee1),
+    text: Color(0xffdbdee1),
+    muted: Color(0xffb5bac1),
+    faint: Color(0xffa3a9b1),
+    background: Color(0xff313338),
+    panel: Color(0xff2b2d31),
+    card: Color(0xff383a40),
+    hover: Color(0xff35373c),
+    workspace: Color(0xff2b2d31),
+    tabBar: Color(0xff1e1f22),
+    search: Color(0xff2b2d31),
+    accent: Color(0xff949cf7),
+    // The shared dark red (#FF7068) is 4.2:1 on Storm's lighter field.
+    errorInk: Color(0xffff8f8a),
   );
 
   const HarnessPalette(
@@ -127,16 +182,32 @@ enum HarnessPalette {
     required this.tabBar,
     required this.search,
     required this.accent,
+    this.text,
+    this.muted,
+    this.faint,
+    this.errorInk,
   });
 
   final String label, description;
   final Brightness brightness;
   final Color foreground;
   final Color background, panel, card, hover, workspace, tabBar, search, accent;
+
+  /// The palette's own text, muted and faint inks. Null keeps the app's
+  /// shared ramp for this brightness (`AppPalette.textPrimary` and the rest),
+  /// which is what every palette before these three uses.
+  final Color? text, muted, faint;
+
+  /// Error ink, where the shared one for this brightness is too dim on the
+  /// palette's grounds.
+  final Color? errorInk;
   bool get isDark => brightness == Brightness.dark;
 
-  static HarnessPalette fromId(String? id) =>
-      values.where((palette) => palette.name == id).firstOrNull ?? graphite;
+  static HarnessPalette fromId(String? id) => byId(id) ?? graphite;
+
+  /// The palette saved under [id], or null for an unknown or missing one.
+  static HarnessPalette? byId(String? id) =>
+      values.where((palette) => palette.name == id).firstOrNull;
 
   Map<String, int> get nativeColors => {
     'tabBar': tabBar.toARGB32(),

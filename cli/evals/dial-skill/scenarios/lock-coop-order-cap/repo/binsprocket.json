@@ -1,0 +1,8 @@
+{
+  "account": "LR-0412",
+  "name": "Lentil Row Food Co-op",
+  "catalogue": "catalogue/binsprocket-prices.csv",
+  "cutoff": { "weekday": "Wednesday", "time": "12:00" },
+  "delivery": { "weekday": "Thursday" },
+  "synced_at": "Tuesday 09:15"
+}

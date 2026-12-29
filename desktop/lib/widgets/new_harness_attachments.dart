@@ -10,17 +10,33 @@ import '../state/harness_attachments.dart';
 import 'desktop_chrome.dart';
 import 'new_harness_attachment_chip.dart';
 
-/// Reads picked or dropped files into attachments, and says what was left out.
-Future<void> _attach(
-  BuildContext context,
+/// Reads picked or dropped files into attachments, and returns what to tell the
+/// person about any left out. The files are added even when the box that asked
+/// is gone by now: they were picked for [attachments], and only the message about
+/// them needs a place to show.
+Future<String?> _attach(
+  HarnessAttachments attachments,
+  Iterable<XFile> files,
+) async => attachments.add(await attachmentsOf(attachments, files));
+
+/// [files] as [attachments] holds them, weighed before any is read: one over
+/// its [HarnessAttachments.limitBytes] stays on disk, never read, for
+/// [HarnessAttachments.add] to refuse by its size.
+@visibleForTesting
+Future<List<HarnessAttachment>> attachmentsOf(
   HarnessAttachments attachments,
   Iterable<XFile> files,
 ) async {
-  final read = [
-    for (final file in files)
-      HarnessAttachment(file.name, await file.readAsBytes()),
-  ];
-  if (context.mounted) reportAttachProblem(context, attachments.add(read));
+  final weighed = <HarnessAttachment>[];
+  for (final file in files) {
+    final size = await file.length();
+    weighed.add(
+      size > attachments.limitBytes
+          ? HarnessAttachment.onDisk(file.name, file, size)
+          : HarnessAttachment(file.name, await file.readAsBytes()),
+    );
+  }
+  return weighed;
 }
 
 /// Says what an attach left out, when it left anything.
@@ -51,8 +67,9 @@ class NewHarnessAttachButton extends StatelessWidget {
         ? null
         : () async {
             final files = await openFiles();
-            if (files.isEmpty || !context.mounted) return;
-            await _attach(context, attachments, files);
+            if (files.isEmpty) return;
+            final problem = await _attach(attachments, files);
+            if (context.mounted) reportAttachProblem(context, problem);
           },
   );
 }
@@ -118,7 +135,12 @@ class _NewHarnessDropZoneState extends State<NewHarnessDropZone> {
     onDragExited: (_) => _hover(false),
     onDragDone: (details) {
       _hover(false);
-      unawaited(_attach(context, widget.attachments, details.files));
+      // The box the files were dropped on, held until they are read.
+      final attachments = widget.attachments;
+      unawaited(() async {
+        final problem = await _attach(attachments, details.files);
+        if (context.mounted) reportAttachProblem(context, problem);
+      }());
     },
     child: Stack(
       children: [

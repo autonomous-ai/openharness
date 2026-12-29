@@ -1,10 +1,36 @@
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { basename, join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionGitHistoryStore } from './sessionGitHistory.js'
 import type { RegisteredSession } from './registry.js'
 import type { SessionGitContext } from './sessionGitContext.js'
+
+// Pass-through, recording what replaced a file and what was opened by name through fs/promises; `sync`: each rename's
+// target and each path opened through node:fs's synchronous calls, which a save that must not block its event loop never
+// makes; `looked`: each path asked for with fs/promises' stat, which comes before every read of a saved file.
+const disk = vi.hoisted(() => ({ renamed: [] as Array<[string, string]>, opened: [] as string[], sync: [] as string[], looked: [] as string[] }))
+vi.mock('node:fs', async original => {
+  const actual = await original<typeof import('node:fs')>()
+  return { ...actual,
+    renameSync: (...args: Parameters<typeof actual.renameSync>) => { disk.sync.push(`rename ${String(args[1])}`); return actual.renameSync(...args) },
+    openSync: (...args: Parameters<typeof actual.openSync>) => { disk.sync.push(`open ${String(args[0])}`); return actual.openSync(...args) },
+  }
+})
+vi.mock('node:fs/promises', async original => {
+  const actual = await original<typeof import('node:fs/promises')>()
+  return { ...actual,
+    rename: (...args: Parameters<typeof actual.rename>) => {
+      disk.renamed.push([String(args[0]), String(args[1])])
+      return actual.rename(...args)
+    },
+    open: (...args: Parameters<typeof actual.open>) => { disk.opened.push(String(args[0])); return actual.open(...args) },
+    stat: ((...args: Parameters<typeof actual.stat>) => { disk.looked.push(String(args[0])); return actual.stat(...args) }) as typeof actual.stat,
+  }
+})
+/** The synchronous writes of [file]: onto it, or of its temporary file. */
+const syncWrites = (file: string): string[] => disk.sync.filter(event => event === `rename ${file}` || event.startsWith(`open ${file}.`))
 
 const dirs: string[] = []
 const at = '2026-09-27T13:00:00.000Z'
@@ -88,5 +114,125 @@ describe('durable session Git history', () => {
     await store.observe(target, context('maybe', { state: 'uncertain', current: null }))
     expect((await store.get(target)).branches.map(b => b.branch)).toEqual(['main'])
     await store.settled()
+  })
+
+  it('the save goes through a temporary file renamed onto the target, and never blocks the event loop', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'git-history-')); dirs.push(dir)
+    const store = new SessionGitHistoryStore(dir)
+    disk.renamed = []; disk.opened = []; disk.sync = []
+    await store.observe(target, context('main'))
+    await store.settled()
+    const file = join(dir, (await readdir(dir)).find(name => name.endsWith('.json'))!)
+    expect(disk.renamed.filter(([, to]) => to === file).map(([from]) => from)).toEqual([expect.stringMatching(/\.tmp$/)])
+    expect(disk.renamed[0]![0].startsWith(`${file}.`)).toBe(true)
+    expect(disk.opened).not.toContain(file)
+    expect(syncWrites(file)).toEqual([])
+  })
+
+  it('a torn history is set aside, not written over', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'git-history-')); dirs.push(dir)
+    const first = new SessionGitHistoryStore(dir)
+    await first.observe(target, context('main'))
+    await first.settled()
+    const name = (await readdir(dir)).find(n => n.endsWith('.json'))!
+    const file = join(dir, name)
+    await writeFile(file, '{"')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const store = new SessionGitHistoryStore(dir)
+      expect((await store.get(target)).branches).toEqual([])
+      await store.observe(target, context('feature'))
+      await store.settled()
+      expect(await readFile(`${file}.unreadable`, 'utf8')).toBe('{"')
+      expect(JSON.parse(await readFile(file, 'utf8')).branches.map((b: { branch: string }) => b.branch)).toEqual(['feature'])
+      expect(warn).toHaveBeenCalledWith(
+        `[state] ${name} could not be read (not valid JSON); kept as ${name}.unreadable, starting empty.`)
+    } finally { warn.mockRestore() }
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a history this account cannot read is not written over', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'git-history-')); dirs.push(dir)
+    const first = new SessionGitHistoryStore(dir)
+    await first.observe(target, context('main'))
+    await first.settled()
+    const file = join(dir, (await readdir(dir)).find(n => n.endsWith('.json'))!)
+    const before = await readFile(file, 'utf8')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await chmod(file, 0o000)
+      const store = new SessionGitHistoryStore(dir)
+      await store.observe(target, context('feature'))
+      await store.settled()
+      await chmod(file, 0o600)
+      expect(await readFile(file, 'utf8')).toBe(before)
+    } finally { warn.mockRestore() }
+  })
+})
+
+describe('a conversation that moves to another home', () => {
+  const onA = { engine: 'codex', sessionId: 'moved', agentId: 'agent', registeredAt: 1, codexHome: '/homes/a' } as RegisteredSession
+  const onB = { ...onA, codexHome: '/homes/b' }
+  /** The file a release before this one kept a row's history in: its home was part of the name. */
+  const earlierName = (row: RegisteredSession) => createHash('sha256').update(JSON.stringify([row.engine, row.codexHome ?? '',
+    row.sessionId, row.forkedFrom ? row.registeredAt : null])).digest('hex') + '.json'
+  const saved = (branch: string, number: number) => {
+    const url = `https://github.com/acme/app/pull/${number}`
+    return { branches: [{ cwd: '/work', remote: 'github.com/acme/app', branch, at }], truncated: false,
+      pullRequests: [{ url, cwd: '/work', at, checkedAt: at, result: { status: 'found', number, url, state: 'Open' } }] }
+  }
+  /** One read by a store that holds nothing in memory, and the files it looked for. */
+  const readOnce = async (dir: string, row: RegisteredSession) => {
+    disk.looked = []
+    const store = new SessionGitHistoryStore(dir)
+    const history = await store.get(row)
+    await store.settled()
+    return { history, looked: disk.looked.filter(path => path.startsWith(dir)).map(path => basename(path)) }
+  }
+
+  it('keeps the branches and pull requests an earlier release recorded, found under its name once', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'git-history-')); dirs.push(dir)
+    await writeFile(join(dir, earlierName(onA)), JSON.stringify(saved('feature', 12)))
+    expect((await readOnce(dir, onA)).history).toEqual(saved('feature', 12))
+    const again = await readOnce(dir, onA)
+    expect(again.history).toEqual(saved('feature', 12))
+    const moved = await readOnce(dir, onB)
+    expect(moved.history).toEqual(saved('feature', 12))
+    expect(again.looked).toHaveLength(1)
+    expect(again.looked).not.toContain(earlierName(onA))
+    expect(moved.looked).toEqual(again.looked)
+  })
+
+  it('keeps a fork apart from the conversation it left', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'git-history-')); dirs.push(dir)
+    const fork = { forkedFrom: { agentId: 'parent', name: 'Parent' }, registeredAt: 2 }
+    await writeFile(join(dir, earlierName(onA)), JSON.stringify(saved('feature', 12)))
+    await writeFile(join(dir, earlierName({ ...onA, ...fork })), JSON.stringify(saved('fork', 13)))
+    for (const row of [onA, onB]) {
+      expect((await readOnce(dir, row)).history).toEqual(saved('feature', 12))
+      expect((await readOnce(dir, { ...row, ...fork })).history).toEqual(saved('fork', 13))
+    }
+  })
+
+  it('looks once for a row with no home, whose file keeps its name', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'git-history-')); dirs.push(dir)
+    expect((await readOnce(dir, target)).looked).toEqual([earlierName(target)])
+    await writeFile(join(dir, earlierName(target)), JSON.stringify(saved('feature', 12)))
+    expect(await readOnce(dir, target)).toEqual({ history: saved('feature', 12), looked: [earlierName(target)] })
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('an earlier history this account cannot read yet is found when it can', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'git-history-')); dirs.push(dir)
+    const file = join(dir, earlierName(onA))
+    await writeFile(file, JSON.stringify(saved('feature', 12)))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await chmod(file, 0o000)
+      const store = new SessionGitHistoryStore(dir)
+      await store.observe(onA, context('other'))
+      await store.settled()
+      await chmod(file, 0o600)
+      expect((await readOnce(dir, onA)).history).toEqual(saved('feature', 12))
+      expect((await readOnce(dir, onB)).history).toEqual(saved('feature', 12))
+    } finally { warn.mockRestore() }
   })
 })

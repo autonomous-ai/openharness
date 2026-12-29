@@ -1,36 +1,47 @@
 /**
  * The Harness Store on this machine: the harnesses (DSHs) installed here, and installing, updating and
  * removing one (`dsh_list`, `dsh_install`, `dsh_update`, `dsh_remove`; store/spec/README.md § Wire).
- * The core never calls it, so it has no port: it only answers the apps. What each request reads off its
- * payload and replies is dsh/wire.ts.
+ * Its launch port prepares package workspaces and runtime context; core owns every session and pane.
+ * What each app request reads off its payload and replies is dsh/wire.ts.
  *
  * Install and update take minutes for a toolchain. Their handlers return a promise, so the socket never
  * holds anything else for them, and they say how they are going as `dsh_install_status` pushes, which
  * the apps show in the create dialog. Agents already running from a harness that is removed keep running:
  * their processes hold what they need.
  */
-import type { CoreApi, ServiceRequests } from '../core/api.js'
+import type { CoreApi, CorePorts, ServiceRequests } from '../core/api.js'
+import { storeLaunchPort } from './storeLaunch.js'
+import { ensureBundledCoreHarnesses } from '../dsh/builtins.js'
 import { refreshDshRegistry } from '../dsh/catalog.js'
 import { removeDsh } from '../dsh/install.js'
 import { mutateDsh } from '../dsh/service.js'
+import { setupAgain } from '../dsh/setupAgain.js'
 import { dshInstallReply, dshInstallRequest, dshInstallStatus, dshListRows, dshRemoveId, dshRemoveReply } from '../dsh/wire.js'
 
-/** The requests the store answers for the apps. */
-export const STORE_REQUESTS = ['dsh_list', 'dsh_install', 'dsh_update', 'dsh_remove'] as const
+/** The requests the store answers for the apps, declared in core/api.ts for the core to route. */
+export { STORE_REQUESTS } from '../core/api.js'
 
 export interface StoreDeps {
+  prepare: typeof ensureBundledCoreHarnesses
+  setupAgain: typeof setupAgain
   refresh: typeof refreshDshRegistry
   remove: typeof removeDsh
   mutate: typeof mutateDsh
   rows: typeof dshListRows
 }
 
-const DEFAULTS: StoreDeps = { refresh: refreshDshRegistry, remove: removeDsh, mutate: mutateDsh, rows: dshListRows }
+const DEFAULTS: StoreDeps = { prepare: ensureBundledCoreHarnesses, setupAgain, refresh: refreshDshRegistry, remove: removeDsh, mutate: mutateDsh, rows: dshListRows }
 
 const internal = (error: unknown): Record<string, unknown> =>
   ({ error: 'INTERNAL', detail: error instanceof Error ? error.message : String(error) })
 
 export function startStore(core: CoreApi, deps: StoreDeps = DEFAULTS): ServiceRequests {
+  // Release-owned harnesses follow this build; setup belongs to the Store in either process mode.
+  deps.prepare()
+  // After Harness's folder moved, each harness's setup runs again at its new folder, once the built-ins are in place.
+  // It takes minutes, and no request waits for it. Said by its code: what was thrown names a path in the person's home.
+  void deps.setupAgain().catch((error: unknown) => console.warn(`[dsh] setting harnesses up again stopped · ${
+    (error as NodeJS.ErrnoException | null)?.code ?? (error instanceof Error ? error.name : 'unknown')}`))
   return {
     dsh_list: () => deps.refresh().then((catalog) => ({ dsh: deps.rows(undefined, catalog) }), internal),
     // The clone under ~/.harness/dsh goes (a linked install loses only its link), and the index forgets
@@ -54,4 +65,22 @@ export function startStore(core: CoreApi, deps: StoreDeps = DEFAULTS): ServiceRe
         .then(dshInstallReply, internal)
     },
   }
+}
+
+export function startStoreInCore(core: CoreApi, ports: CorePorts, prepared?: () => void): ServiceRequests {
+  const requests = startStore(core)
+  const launch = storeLaunchPort()
+  ports.store = {
+    dshMaterialize: async request => {
+      const answer = await launch.dshMaterialize(request)
+      if (answer.ok || !answer.unavailable) prepared?.()
+      return answer
+    },
+    dshLaunch: async request => {
+      const answer = await launch.dshLaunch(request)
+      if (answer.ok || !answer.unavailable) prepared?.()
+      return answer
+    },
+  }
+  return requests
 }

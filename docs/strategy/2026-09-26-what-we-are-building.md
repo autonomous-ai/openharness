@@ -1,5 +1,7 @@
 # What we're building
 
+> **Superseded on 2026-11-03 by [AGENTS.md](../../AGENTS.md).** Kept as history.
+
 Strategy proposal, September 26, 2026. An opinion to argue with, not a decision. It builds on the
 [terminal tools market research](../research/2026-09-26-terminal-tools-market.md) and
 [who we're building for](../ideal-users.md).
@@ -131,7 +133,7 @@ from the desk.
 
 ### 3. Orchestration
 
-Agents that run agents: swarms, the roundtable, and the Store's domain harnesses working together.
+Agents that run agents: the roundtable and the Store's domain harnesses working together.
 The person moves from operator (answering each agent) to manager (setting goals, reviewing results
 and steering). The inbox becomes a review queue.
 

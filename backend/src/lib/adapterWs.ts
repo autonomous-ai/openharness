@@ -6,12 +6,13 @@
  * plays for a docker node:
  *   - down:{machineId} (client chat/RPC)  → forwarded to the adapter socket
  *   - adapter `up` frames (normalized claude events + `<x>_result` RPC replies) → publishUp(machineId)
- *   - presence key machine:{machineId}:mgr = 'remote' while connected → drives web node_status
+ *   - presence key machine:{machineId}:mgr = 'remote:<connection>' while connected → drives web node_status
  *
  * Auth: the first WebSocket subprotocol is the user's SSO access token. The stable `computer` query
  * parameter selects (or creates) that user's Remote machine; a managed machine never gains a second
  * writer for its down:{machineId} channel.
  */
+import type { Machine } from '@prisma/client'
 import type { IncomingMessage } from 'http'
 import type { Duplex } from 'stream'
 import { WebSocket, type RawData } from 'ws'
@@ -19,20 +20,23 @@ import { createWss, upgradeStatusText, WS_LIMITS } from './wsServer.js'
 import { prisma } from './prisma.js'
 import {
   publishUp, claimMachineOwner, releaseMachineOwner, publishDeviceE2eePair,
-  publishTerminalUp, subscribeTerminalDown,
-  setMachineAppState, clearMachineAppState,
+  subscribeTerminalDown,
+  setMachineAppState, clearMachineAppState, noteTuiPresence,
 } from './bus.js'
-import { trackSocketLiveness } from './hub.js'
+import { deliverUpLocal, trackSocketLiveness } from './hub.js'
+import { PROCESS_ID } from './registry.js'
 import { guardedSend, guardedSendJson } from './wsSend.js'
+import { trackSocket } from './wsAttribution.js'
 import { attachNodeRole, PRESENCE_TTL_SEC } from './nodeRole.js'
-import { presenceWriteDue, recordTurnStarted, touchMachineOnlineDay, touchUserOnlineDay, type PresenceWriteState } from './dailyTracking.js'
+import { machineConnectChanges, presenceTracker, recordTurnStarted, touchClientOnlineDay, touchMachineOnlineDay, touchUserOnlineDay, TUI_SURFACES, type ClientSurface, type MachineConnectChanges } from './dailyTracking.js'
+import { firstToWrite, written } from './writeOnce.js'
 import { countryCodeFromHeaders } from './clientGeo.js'
 import { recordCreatedAgent, recordDeletedAgent } from './agentTracker.js'
-import type { Frame } from './tunnel.js'
+import type { Frame, UpBusMsg } from './tunnel.js'
 import { logger } from '../utils/logger.js'
-import { utcDayKey } from '../types/analytics.js'
 import { machineBillingAllowsDataPlane } from './billingState.js'
 import { normalizeComputerId } from './deviceAuth.js'
+import { sanitizeClientVersion } from './clientVersion.js'
 import { authenticateAccessToken, SsoAuthError } from './ssoAuth.js'
 import { relayAccountPushes } from './adapterAccountPushes.js'
 import { DAEMONS } from '../config/env.js'
@@ -41,13 +45,15 @@ import { machineService } from '../services/MachineService.js'
 import { appendDeviceKey } from './deviceKeyLog.js'
 import { AppError } from '../errors/index.js'
 import {
+  AGENT_BROWSER_UP_TYPES,
+  browserRateNotice,
   isEncryptedTerminalFrame,
   TERMINAL_ENVELOPE_MAX_BYTES,
   TERMINAL_UP_TYPES,
   terminalFrameBytes,
   TerminalRateGuard,
 } from './terminalRelay.js'
-import { decodeTerminalHop, TerminalBinaryKind, TerminalHopDirection } from './terminalBinary.js'
+import { decodeTerminalHop, TERMINAL_BINARY_MACHINE_KINDS, TerminalBinaryKind, TerminalHopDirection } from './terminalBinary.js'
 import {
   isEncryptedP2pFrame,
   P2P_SIGNAL_MAX_BYTES,
@@ -56,12 +62,20 @@ import {
   P2pSignalRateGuard,
   terminalP2pPolicy,
 } from './p2pSignaling.js'
+import { ShortTurnGuard } from './shortTurnGuard.js'
+import { markCpuKind } from './selfProfile.js'
+import { parseFrame } from './wsFrame.js'
+import { createConnectionRoutes } from './terminalRoute.js'
+import { recordRelay } from './relayStats.js'
 
 const wss = createWss(WS_LIMITS.adapter, { echoFirstProtocol: true })
 
 // machineId → the current adapter socket. One writer per machineId: down:{machineId} must have exactly
 // one consumer, so a reconnecting adapter supersedes its predecessor (same as attachNode does).
 const owners = new Map<string, WebSocket>()
+/** machineId → what ends the one node role that runs for it here (nodeRole.ts `release`): a replaced socket's until the newer
+ *  one's runs. */
+const roles = new Map<string, () => void>()
 
 /** Frames the adapter sends us. `up.frame` is opaque (ServerEvents / `<x>_result` replies /
  *  commander_event device cards). Eligibility is per-frame: web defaults true, commander defaults
@@ -76,15 +90,13 @@ type AdapterFrame =
 const APP_ENGINES = new Set(['cursor'])
 const APP_STATES = new Set(['open', 'closed', 'missing'])
 
-// `?v=` is self-declared by the client, so it is never persisted raw: anything outside a plain
-// semver-ish token (or longer than 64 chars) is dropped rather than stored.
-const CLIENT_VERSION_RE = /^[A-Za-z0-9._+-]{1,64}$/
-
-// Daily presence (`machine_daily_presence`): how often an OPEN adapter socket refreshes its row's
-// `lastSeenAt`. Rides the node role's existing 15s heartbeat (plus every app ping) rather than a
-// timer of its own — this is just the floor between two Mongo writes, so a machine that is up all
-// day costs ~300 upserts, not ~6000. Connect and close always write regardless.
-const MACHINE_PRESENCE_WRITE_MS = 5 * 60_000
+// How often a connected computer's `machines.lastSeenAt` is stamped, whichever of its connections writes it, and how long
+// before that a close may stamp the exact "offline since" again: a looping adapter reconnects every few seconds, and each
+// close rewrote the row (task #3119, Ken's prod scan of 11-05: `Machine.update` by adapter-ws slow 31 times at peak).
+// The database lets a stamp through `clocksMs` sooner than its key: two processes' clocks differ, and one that was refused for
+// that would cost the computer the whole time until the next key.
+const STAMP = { key: 'machine-seen', everySec: 5 * 60, clocksMs: 30_000 }
+const CLOSE_STAMP = { key: 'machine-closed', everySec: 60, clocksMs: 10_000 }
 
 // Daily presence of the PERSON (`user_daily_presence`): the daemon reports its own loopback clients —
 // `open` the moment a desktop window attaches, `ping` on its 15s app-ping tick while one stays, at
@@ -109,11 +121,6 @@ const APP_PRESENCE_KINDS = new Set(['open', 'ping'])
 // past this is a bug or abuse and is dropped, never written.
 const TURN_AGENT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/
 const TURN_WRITES_PER_MINUTE = 120
-
-function sanitizeClientVersion(raw: string | null): string | undefined {
-  const v = raw?.trim()
-  return v && CLIENT_VERSION_RE.test(v) ? v : undefined
-}
 
 /** Adapter authentication is SSO-only: accept precisely the first WS subprotocol, never x-api-key. */
 function accessTokenFromProtocol(req: IncomingMessage): string | undefined {
@@ -169,24 +176,35 @@ export function handleAdapterUpgrade(req: IncomingMessage, socket: Duplex, head:
   // Where this computer is, per Cloudflare (absent off-Cloudflare). Read once here, at the only point
   // that still has the upgrade request, and carried into the machine row + its daily presence.
   const countryCode = countryCodeFromHeaders(req.headers)
+  const forbid = (): void => {
+    try { socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n') } catch { /* ignore */ }
+    socket.destroy()
+  }
   void (async () => {
     let user
+    // A Harness Team account's old sign-in is a bad token (lib/harnessSession.ts): 401, on which an old Team daemon stops.
     try { user = await authenticateAccessToken(accessToken, autonomousEnv, { allowHarnessSession: 'computer' }) } catch (err) {
       if (err instanceof SsoAuthError && (err.code === 'AUTONOMOUS_ENV_MISMATCH' || err.code === 'AUTONOMOUS_ENV_NOT_ALLOWED')) {
-        try { socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n') } catch { /* ignore */ }
-        socket.destroy()
+        forbid()
         return
       }
       deny()
       return
     }
-    const resolved = await machineService.resolveOrCreateForComputer(user.sub, user.autonomousEnv, computerId, label ?? 'computer', claimedMachineId)
-    const machine = resolved.machine
+    let machine = (await machineService.resolveOrCreateForComputer(user.sub, user.autonomousEnv, computerId, label ?? 'computer', claimedMachineId, 'computer')).machine
+    // Before it attaches: a Harness Team account's former machine now served by the person's own sign-in is theirs, listed
+    // again (MachineService.listForUser). This goes with the Team rows' filters, on or after 2026-12-10. Any other row is
+    // stamped by the connect's own update below.
+    if (machine.sessionKind === 'team') {
+      await prisma.machine.update({ where: { machineId: machine.machineId }, data: { sessionKind: 'computer' } })
+      machine = { ...machine, sessionKind: 'computer' }
+    }
     const machineId = machine.machineId
     if (!machineBillingAllowsDataPlane(machine)) { denyPayment(); return }
     // Single-computer claim BEFORE upgrade/attach, so a rejected second computer never supersedes the first.
     if (!(await claimMachineOwner(machineId, computerId, PRESENCE_TTL_SEC))) { denyBusy(); return }
-    wss.handleUpgrade(req, socket, head, (ws) => void attachAdapter(ws, machineId, machine.userId, machine.name, label, computerId, clientVersion, countryCode, user.harnessSessionId))
+    const row = machine
+    wss.handleUpgrade(req, socket, head, (ws) => void attachAdapter(ws, row, label, computerId, clientVersion, countryCode, user.harnessSessionId))
   })().catch((err) => {
     if (err instanceof AppError) {
       // 403 is the revoked-machine answer from `resolveOrCreateForComputer`, 429 its new-id rate limit
@@ -201,13 +219,22 @@ export function handleAdapterUpgrade(req: IncomingMessage, socket: Duplex, head:
   })
 }
 
-async function attachAdapter(ws: WebSocket, machineId: string, userId: string, currentName: string | null, label?: string, computerId?: string, clientVersion?: string, countryCode?: string, harnessSessionId?: string): Promise<void> {
+/** The machine row as the upgrade read it: a connect writes only the facts that differ from it, and stamps only when its
+ *  `lastSeenAt` is due. */
+type AttachedMachine = Pick<Machine, 'machineId' | 'userId' | 'name' | 'hostname' | 'clientVersion' | 'computerId' | 'countryCode' | 'sessionKind' | 'lastSeenAt'>
+
+async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: string, computerId?: string, clientVersion?: string, countryCode?: string, harnessSessionId?: string): Promise<void> {
+  const { machineId, userId, name: currentName } = machine
   // A different computer was already rejected at the upgrade (denyBusy), so this only closes our OWN
   // stale local socket on a same-computer reconnect landing on this worker.
-  owners.get(machineId)?.close(4000, 'superseded')
+  const replaced = owners.get(machineId)
   owners.set(machineId, ws)
+  replaced?.close(4000, 'superseded')
   const send = (obj: unknown): boolean => guardedSendJson(ws, obj, 'must', { machineId, kind: 'adapter' })
-  logger.info('adapter connected', { machineId, computer: label })
+  // Its connect and disconnect lines (lib/wsAttribution.ts): 227 adapter reconnects in 45 minutes in prod (2026-10-28)
+  // could not be explained without the close codes.
+  const track = trackSocket('adapter', 'adapter', ws, { client: 'daemon', version: clientVersion ?? null, machineId, computer: label })
+  ws.once('close', (code: number, reason?: Buffer) => track.closed(code, reason?.toString()))
   send({ t: 'connected', machineId })
   // What changed for the ACCOUNT on some worker (its tabs, its machine list): this computer's app
   // re-reads through its daemon rather than polling for it. See adapterAccountPushes.ts.
@@ -224,6 +251,7 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
     if (nowMs - turnWindowStart >= 60_000) { turnWindowStart = nowMs; turnWindowCount = 0 }
     return ++turnWindowCount <= TURN_WRITES_PER_MINUTE
   }
+  const shortTurns = new ShortTurnGuard()
   const p2pSignalRate = new P2pSignalRateGuard()
   // A machine appends its own key once per sign-in, a removal when someone asks for one: a few a minute
   // is generous, and it keeps a looping daemon from rebuilding the log on every frame.
@@ -242,6 +270,7 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
   const preHandlerQueue: Array<[RawData, boolean]> = []
   let onMessage: ((raw: RawData, isBinary: boolean) => void) | null = null
   ws.on('message', (raw: RawData, isBinary: boolean) => {
+    markCpuKind(isBinary ? 'adapter-ws binary' : 'adapter-ws text')
     if (onMessage) onMessage(raw, isBinary)
     else if (preHandlerQueue.length < 64) preHandlerQueue.push([raw, isBinary])
   })
@@ -255,20 +284,15 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
   // (see the upgrade handler): that key is a self-consistent liveness token nothing joins against, and
   // re-keying it would 409 every already-connected adapter until its old claim aged out.
   const boundComputer = computerId ? normalizeComputerId(computerId) : null
-  if (label || seededName || clientVersion || boundComputer || countryCode) {
-    void prisma.machine.update({
-      where: { machineId },
-      data: {
-        ...(label ? { hostname: label.slice(0, 120) } : {}),
-        ...(seededName ? { name: seededName } : {}),
-        // Same overwrite-every-connect rule as `hostname`; absent (old client) leaves the last value.
-        ...(clientVersion ? { clientVersion } : {}),
-        ...(boundComputer ? { computerId: boundComputer } : {}),
-        // Same rule again; absent (not behind Cloudflare) leaves the last value.
-        ...(countryCode ? { countryCode } : {}),
-      },
-    }).catch(() => { /* best effort */ })
-  }
+  // Each overwrite-every-connect fact (`hostname`, `clientVersion`, `computerId`, `countryCode`: absent from an old client
+  // or off Cloudflare leaves the last value), the seeded name, and which kind of sign-in serves the machine now (a
+  // computer's; a Team account's former row was flipped before the socket attached). Only the ones
+  // that differ from the row are written, in the connect's one update with its stamp (touchMachinePresence below): a
+  // reconnect used to rewrite them all and stamp separately, two updates of one row at once (#2676).
+  const connectChanges = machineConnectChanges(machine, {
+    hostname: label?.slice(0, 120), name: seededName ?? undefined, clientVersion, computerId: boundComputer ?? undefined, countryCode,
+    sessionKind: 'computer',
+  })
   // Tell the adapter its machine's display name (it mirrors it locally for `harness status`); null when
   // unnamed so a stale mirror clears. Renames while connected arrive the same way (machine_meta).
   // The account's private harness grid, carried on the frame the adapter already gets on connect.
@@ -279,42 +303,71 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
     .catch(() => null))?.gridName ?? null
   send({ t: 'down', connId: '', frame: { type: 'machine_meta', payload: { name: currentName?.trim() || seededName, gridName } } })
 
-  // Daily presence row for the machine, mirroring the user/device variants in webWs/deviceWs. The
-  // guard only advances on a SUCCESSFUL write, so a transient DB failure is retried on the next
-  // heartbeat instead of being silently skipped until the interval elapses again. Heartbeats also
-  // skip while a write is still in flight: `onHeartbeat` fires from two 15s sources (node role
-  // interval + app ping), and before the connect write lands `presenceWriteDue` would say "due" —
-  // without this a slow Mongo gets a second concurrent upsert precisely when it is already slow.
-  const lastMachinePresence: PresenceWriteState = { dayKey: null, wroteAt: 0 }
-  let machinePresenceInFlight = false
-  const touchMachinePresence = (kind: 'connect' | 'heartbeat' | 'close'): void => {
-    const now = new Date()
-    if (kind === 'heartbeat' && (machinePresenceInFlight || !presenceWriteDue(lastMachinePresence, now, MACHINE_PRESENCE_WRITE_MS))) return
-    machinePresenceInFlight = true
-    touchMachineOnlineDay(userId, machineId, now, { isNewConnection: kind === 'connect', countryCode })
-      .then(() => { lastMachinePresence.dayKey = utcDayKey(now); lastMachinePresence.wroteAt = now.getTime() })
-      .catch((err) => logger.warn('machine presence tracking failed', { machineId, kind, error: String(err) }))
-      .finally(() => { machinePresenceInFlight = false })
+  // The machine's last-seen stamp (plus the fleet's connect total). A computer has several connections, here and on the other
+  // process, and each asks on its heartbeats: one of them writes (lib/writeOnce.ts). It asks only once the stamp it knows of is
+  // due: the row's own as the upgrade read it, so a reconnect a minute after the last stamp asks for nothing (#2676), then
+  // the last one written here. Never sooner because the UTC day turned: every connected computer would then stamp at once.
+  let stampedAt = machine.lastSeenAt?.getTime() ?? 0
+  let writing = false
+  // The connect's changed facts until a write has carried them, and when they may be tried again after one that failed.
+  let pendingChanges: MachineConnectChanges = {}
+  let changesAfter = 0
+  const touchMachinePresence = (kind: 'connect' | 'heartbeat' | 'close', changes?: MachineConnectChanges, now = new Date()): void => {
+    if (kind === 'heartbeat' && writing) return // two 15 s sources: the node role's interval and the app's ping
+    if (changes) pendingChanges = changes
+    const carried = pendingChanges, floor = kind === 'close' ? CLOSE_STAMP : STAMP
+    const owed = Object.keys(carried).length > 0 && now.getTime() >= changesAfter
+    const due = now.getTime() - stampedAt >= floor.everySec * 1000
+    if (kind !== 'connect' && !owed && !due) return
+    writing = true
+    let stamp = false // whether this connection took the key
+    const write = async (): Promise<void> => {
+      stamp = due && await firstToWrite(`${floor.key}:${machineId}`, floor.everySec)
+      if (kind !== 'connect' && !owed && !stamp) return
+      const seen = await touchMachineOnlineDay(userId, machineId, now, { isNewConnection: kind === 'connect', countryCode,
+        ...(owed ? { changes: carried, ...(kind === 'connect' ? {} : { foundIn: machine }) } : {}), ...(stamp ? { stampAfterMs: floor.everySec * 1000 - floor.clocksMs } : {}) })
+      if (owed && pendingChanges === carried) pendingChanges = {}
+      if (!stamp || !seen) return
+      stampedAt = seen.getTime()
+      // Not due: the row has a younger stamp, a close's or one whose key Redis lost. The next is due five minutes after that one.
+      const left = Math.ceil((stampedAt - now.getTime()) / 1000) + floor.everySec
+      if (left < floor.everySec) await written(`${floor.key}:${machineId}`, Math.max(1, left))
+    }
+    write()
+      .catch((err) => {
+        // Nobody tries again for five to six minutes, drawn at random: computers whose writes failed together come apart.
+        const wait = Math.ceil(STAMP.everySec * (1 + Math.random() / 5))
+        changesAfter = Date.now() + wait * 1000
+        if (stamp && kind !== 'close') void written(`${STAMP.key}:${machineId}`, wait)
+        logger.warn('machine presence tracking failed', { machineId, kind, error: String(err) })
+      })
+      .finally(() => { writing = false })
   }
   // Same shape for the person behind the app: `open` bypasses the interval the way `connect` does
   // above, `ping` is rate-floored. `userId` is the machine's owner — the only person a desktop app
   // on this computer can be signed in as. The row is keyed by THIS machine too, so the same person
   // on a second computer lands in a second row rather than in this one.
-  const lastUserPresence: PresenceWriteState = { dayKey: null, wroteAt: 0 }
-  let userPresenceInFlight = false
-  let lastUserOpenAt = 0
-  const touchUserPresence = (kind: 'open' | 'ping'): void => {
-    const now = new Date()
-    if (kind === 'ping' && (userPresenceInFlight || !presenceWriteDue(lastUserPresence, now, USER_PRESENCE_WRITE_MS))) return
-    if (kind === 'open') {
-      if (now.getTime() - lastUserOpenAt < USER_PRESENCE_OPEN_MS) return
-      lastUserOpenAt = now.getTime()
+  const userPresenceFloors = { pingFloorMs: USER_PRESENCE_WRITE_MS, openFloorMs: USER_PRESENCE_OPEN_MS }
+  const touchUserPresence = presenceTracker(
+    (now, isNewConnection) => touchUserOnlineDay(userId, machineId, now, { isNewConnection }),
+    (kind, err) => logger.warn('user presence tracking failed', { machineId, userId, kind, error: String(err) }),
+    userPresenceFloors,
+  )
+  // `harness tui` on this computer: the daemon reports it like a window but names the surface, and it
+  // is kept out of the desktop app's table (`user_daily_client_presence`, schema.prisma).
+  // One tracker per surface it reports (TUI_SURFACES): each is its own row and its own write floor.
+  const tuiTrackers = new Map<ClientSurface, ReturnType<typeof presenceTracker>>()
+  const touchTuiPresence = (surface: ClientSurface, kind: 'open' | 'ping') => {
+    let track = tuiTrackers.get(surface)
+    if (!track) {
+      track = presenceTracker(
+        (now, isNewConnection) => touchClientOnlineDay(userId, surface, now, { isNewConnection }),
+        (k, err) => logger.warn('tui presence tracking failed', { machineId, userId, surface, kind: k, error: String(err) }),
+        userPresenceFloors,
+      )
+      tuiTrackers.set(surface, track)
     }
-    userPresenceInFlight = true
-    touchUserOnlineDay(userId, machineId, now, { isNewConnection: kind === 'open' })
-      .then(() => { lastUserPresence.dayKey = utcDayKey(now); lastUserPresence.wroteAt = now.getTime() })
-      .catch((err) => logger.warn('user presence tracking failed', { machineId, userId, kind, error: String(err) }))
-      .finally(() => { userPresenceInFlight = false })
+    track(kind)
   }
 
   // The node role — down subscription, presence, `__clients` resync, node_status — is shared with
@@ -323,6 +376,7 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
   const role = await attachNodeRole({
     machineId,
     owner: 'remote',
+    isCurrent: () => owners.get(machineId) === ws && ws.readyState === WebSocket.OPEN,
     offlineReason: 'remote computer offline',
     deliver: (msg) => {
       if (ws.readyState !== WebSocket.OPEN) return
@@ -345,10 +399,17 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
       if (computerId) void claimMachineOwner(machineId, computerId, PRESENCE_TTL_SEC) // renew the one-computer claim
       // Same tick renews the app-state key, so it shares presence's TTL and can never outlive it.
       if (appState) void setMachineAppState(machineId, appState.engine, appState.state, PRESENCE_TTL_SEC)
-      touchMachinePresence('heartbeat') // throttled inside — see MACHINE_PRESENCE_WRITE_MS
+      touchMachinePresence('heartbeat') // throttled inside — see STAMP
     },
   })
-  touchMachinePresence('connect')
+  // A replaced connection's timer and subscription end now that this one's run, so the machine stays online between the two,
+  // and not only when its socket has closed: that takes 30 s when its computer is gone.
+  if (owners.get(machineId) === ws) {
+    roles.get(machineId)?.()
+    roles.set(machineId, role.release)
+  } else if (owners.has(machineId)) role.release() // replaced while it was being attached: the newer one speaks for the machine
+  else void role.detach() // and the newer one has closed since: the machine is offline
+  touchMachinePresence('connect', connectChanges)
   const terminalDownUnsub = await subscribeTerminalDown(machineId, (packet) => {
     // Terminal input toward the adapter is 'must': dropping keystrokes is not recoverable client-side.
     guardedSend(ws, packet, 'must', { machineId, kind: 'adapter' })
@@ -358,25 +419,42 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
   // and counted pongs only, so an adapter that was actively sending application traffic could still
   // be killed if one pong went missing. `trackSocketLiveness` counts message/ping/pong against a time
   // deadline instead, which is the same fix already applied to the hub's own sockets.
-  const releaseLiveness = trackSocketLiveness(ws)
+  const releaseLiveness = trackSocketLiveness(ws, 'adapter')
+
+  // Frames for one viewer go straight to it when it is on this process, else to the process holding it
+  // (lib/terminalRoute.ts); a connection keeps the route its first frame took for this socket's life.
+  const routes = createConnectionRoutes(machineId)
+  // A frame for one connection takes its route; a target that is not a plausible connection id (the daemon sets it) is
+  // published as before, never used as a route or Redis key.
+  const sendTargeted = (msg: UpBusMsg & { targetConnId: unknown }): void => {
+    const target = msg.targetConnId
+    if (typeof target === 'string' && target.length > 0 && target.length <= 128) routes.targeted({ ...msg, targetConnId: target })
+    else void publishUp(machineId, msg as UpBusMsg)
+  }
+
+  // A browser frame dropped here would corrupt its VNC stream, so the machine is told and closes its relayed streams.
+  const browserRefused = browserRateNotice((frame) => { send({ t: 'down', connId: '', frame }) })
 
   onMessage = (raw: RawData, isBinary: boolean): void => {
     if (isBinary) {
       const hop = decodeTerminalHop(new Uint8Array(raw as Buffer))
-      if (!hop || hop.direction !== TerminalHopDirection.up
-        || (hop.kind !== TerminalBinaryKind.output && hop.kind !== TerminalBinaryKind.keyframe
-          && hop.kind !== TerminalBinaryKind.sync)
+      if (hop?.kind === TerminalBinaryKind.browser && hop.direction === TerminalHopDirection.up) {
+        if (!terminalRate.allow('agent_browser_output', hop.clientFrame.length)) { browserRefused(); return }
+        routes.hop(Buffer.from(raw as Buffer), hop.connId)
+        return
+      }
+      if (!hop || hop.direction !== TerminalHopDirection.up || !TERMINAL_BINARY_MACHINE_KINDS.has(hop.kind)
         || !terminalRate.allow(
           hop.kind === TerminalBinaryKind.output
             ? 'terminal_output'
             : hop.kind === TerminalBinaryKind.keyframe ? 'terminal_keyframe' : 'terminal_sync',
           hop.clientFrame.length,
         )) return
-      void publishTerminalUp(machineId, Buffer.from(raw as Buffer))
+      routes.hop(Buffer.from(raw as Buffer), hop.connId)
       return
     }
-    let env: AdapterFrame
-    try { env = JSON.parse(raw.toString()) as AdapterFrame } catch { return }
+    const env = parseFrame<AdapterFrame>(raw, 'adapter')
+    if (!env) return
     if (env.t === 'ping') {
       role.touch() // refreshes presence and renews the machine claim
       return
@@ -388,7 +466,21 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
         const bytes = terminalFrameBytes(env.frame)
         if (!env.targetConnId || bytes > TERMINAL_ENVELOPE_MAX_BYTES
           || !isEncryptedTerminalFrame(env.frame) || !terminalRate.allow(terminalType, bytes)) return
-        void publishUp(machineId, {
+        sendTargeted({
+          webEligible: true,
+          commanderEligible: false,
+          targetConnId: env.targetConnId,
+          targetKind: 'web',
+          frame: env.frame,
+        })
+        return
+      }
+      if (typeof terminalType === 'string' && terminalType.startsWith('agent_browser_')) {
+        if (!AGENT_BROWSER_UP_TYPES.has(terminalType)) return
+        const bytes = terminalFrameBytes(env.frame)
+        if (!env.targetConnId || bytes > TERMINAL_ENVELOPE_MAX_BYTES || !isEncryptedTerminalFrame(env.frame)) return
+        if (!terminalRate.allow(terminalType, bytes)) { browserRefused(); return }
+        sendTargeted({
           webEligible: true,
           commanderEligible: false,
           targetConnId: env.targetConnId,
@@ -403,7 +495,7 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
           || !terminalP2pPolicy(userId, machineId).enabled
           || bytes > P2P_SIGNAL_MAX_BYTES || !isEncryptedP2pFrame(env.frame)
           || !p2pSignalRate.allow(bytes)) return
-        void publishUp(machineId, {
+        sendTargeted({
           webEligible: true,
           commanderEligible: false,
           targetConnId: env.targetConnId,
@@ -437,9 +529,17 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
       // Bookkeeping only — absorbed here, never published: no client has any use for it and an
       // unknown frame type must not reach the firmware.
       if (app.type === 'app_presence') {
-        const kind = (app.payload as { kind?: unknown } | undefined)?.kind
+        const { kind, surface } = (app.payload ?? {}) as { kind?: unknown; surface?: unknown }
         if (typeof kind !== 'string' || !APP_PRESENCE_KINDS.has(kind)) return
-        touchUserPresence(kind as 'open' | 'ping')
+        // No surface = the desktop app (every daemon before this field, and the desktop window now). A
+        // TUI says where it runs (TUI_SURFACES); a name this backend does not know counts as nothing,
+        // never as the desktop app.
+        if (surface === undefined) touchUserPresence(kind as 'open' | 'ping')
+        else if (typeof surface === 'string' && TUI_SURFACES.has(surface)) {
+          touchTuiPresence(surface as ClientSurface, kind as 'open' | 'ping')
+          // Its account's daemons relay the events only a terminal app reads while one is open (bus.ts noteTuiPresence).
+          void noteTuiPresence(userId, kind as 'open' | 'ping')
+        }
         return
       }
       // The machine appending to its account's device key log (lib/deviceKeyLog.ts): its own key, or a
@@ -483,10 +583,17 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
         // (measured 2026-09-17: 42 such frames in one second credited to one agent). It still relays,
         // it is just not a turn today. A frame with no (or a malformed) agentId has nothing to
         // attribute the turn to and is not counted.
+        // A machine starting turns in a loop (lib/shortTurnGuard.ts): past the cap its turn starts are neither counted
+        // nor relayed for a while. Everything else it sends still is.
+        const verdict = shortTurns.admit()
+        if (verdict !== 'relay') {
+          if (verdict === 'pause_started') logger.warn('machine is starting turns in a loop; holding its turn starts for 60 s', { machineId, userId })
+          return
+        }
         const now = new Date()
         const agentId = typeof f.agentId === 'string' && TURN_AGENT_ID_RE.test(f.agentId) ? f.agentId : undefined
         if (agentId && allowTurnWrite(now.getTime())) {
-          void recordTurnStarted(userId, machineId, agentId, now)
+          void recordTurnStarted(userId, now)
             .catch((err) => logger.warn('turn tracking failed', { machineId, agentId, error: String(err) }))
         }
       }
@@ -496,14 +603,19 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
         })
         if (env.webEligible === false && env.commanderEligible !== true && !env.targetConnId) return
       }
-      // No originPid: the hub's Redis loopback must deliver to this instance's own web clients too
-      // (there's no manager-ws local fast-path on this route).
-      void publishUp(machineId, {
+      const up = {
         webEligible: env.webEligible !== false, // default true (plain event/RPC frames)
         commanderEligible: env.commanderEligible === true, // devices get only opted-in frames
-        ...(env.targetConnId ? { targetConnId: env.targetConnId } : {}), // E2EE per-client push
         frame: env.frame,
-      })
+      }
+      // An E2EE per-client push (pairing, welcome, an RPC reply) takes its connection's route, so it keeps its order with
+      // that connection's terminal frames.
+      if (env.targetConnId) { sendTargeted({ ...up, targetConnId: env.targetConnId }); return }
+      // Every client of the machine: this process's own first, then the rest through Redis, whose copy this process
+      // skips (originPid), as manager-ws does. A local viewer's targeted frames are delivered here at once, so its
+      // untargeted ones must be too, or an RPC reply would overtake the event the daemon sent before it (review 2026-10-31).
+      deliverUpLocal(machineId, up)
+      void publishUp(machineId, { ...up, originPid: PROCESS_ID }).then(n => recordRelay('up broadcast', 'published', n))
     }
   }
   // Drain whatever arrived while the role was being attached, in the order it was sent.
@@ -512,24 +624,30 @@ async function attachAdapter(ws: WebSocket, machineId: string, userId: string, c
 
   const cleanup = (): void => {
     releaseLiveness()
+    routes.close()
     terminalDownUnsub()
     accountPushesUnsub()
-    // Only the CURRENT owner tears the role down — a superseded socket must not mark the fresh
-    // connection offline. A superseded socket still releases its own liveness tracking above.
+    // Only the CURRENT owner takes the machine offline — a superseded socket must not do that to the fresh
+    // connection. Its own role ends once the newer one's runs (roles above).
     if (owners.get(machineId) === ws) {
       owners.delete(machineId)
-      void role.detach()
-      if (computerId) void releaseMachineOwner(machineId, computerId) // free the claim (compare-and-delete)
-      // Drop the app claim with the socket. role.detach() already publishes node_status{online:false},
-      // and every row builder omits the app keys when offline, so the device converges on that frame;
-      // this delete is what stops a reconnect from briefly re-reading the dead value.
-      void clearMachineAppState(machineId)
-      touchMachinePresence('close') // exact lastSeenAt at disconnect; a superseded socket must not stamp it
-      logger.info('adapter disconnected', { machineId })
+      roles.delete(machineId)
+      const closedAt = new Date()
+      void role.detach().then((last) => {
+        // Not the last: a newer connection, on another process or here since, speaks for the computer.
+        if (!last || owners.has(machineId)) return
+        if (computerId) void releaseMachineOwner(machineId, computerId) // free the claim (compare-and-delete)
+        // Drop the app claim with the socket. role.detach() already publishes node_status{online:false},
+        // and every row builder omits the app keys when offline, so the device converges on that frame;
+        // this delete is what stops a reconnect from briefly re-reading the dead value.
+        void clearMachineAppState(machineId)
+        touchMachinePresence('close', undefined, closedAt) // lastSeenAt at disconnect, floored (CLOSE_STAMP); a replaced socket must not stamp it
+      })
     }
   }
   ws.on('close', cleanup)
   ws.on('error', cleanup)
+  if (ws.readyState === WebSocket.CLOSED) cleanup() // it closed while the role was being attached
 }
 
 async function publishUserDeviceE2eePair(userId: string, machineId: string, frame: Frame): Promise<void> {

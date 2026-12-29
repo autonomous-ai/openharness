@@ -4,23 +4,10 @@
  * insta snapshots and render code at rust-v0.160.0 (the text and layout are theirs), Claude Code's
  * bundled components (its Dialog pane: a rule in the dialog's colour, the bold title, the body, the dim
  * italic key hints; its Select rows: `❯` on the highlighted row). Not captures: the engines were not run.
+ * Codex's update, model and sign-in screens are captures instead: engines/codex/__fixtures__/*-0.178.0-*.txt.
  */
 
 const RULE = '─'.repeat(100)
-
-/** Codex at startup with a newer release out (update_prompt.rs, snapshot `update_prompt_modal`). Enter
- *  runs the update: its own test `update_prompt_confirm_selects_update`. A paste is ignored. */
-export const CODEX_UPDATE_PROMPT = [
-  '',
-  '  \u001b[1mUpdate available\u001b[0m\u001b[2m · \u001b[0m0.160.0 → 0.161.0',
-  '  \u001b[2mRelease notes: \u001b[0mhttps://github.com/openai/codex/releases/latest',
-  '',
-  '\u001b[36m› 1. Update now (runs `npm install -g @openai/codex`)\u001b[39m',
-  '  2. Skip',
-  '  3. Skip until next version',
-  '',
-  '  enter\u001b[2m continue · \u001b[0mesc\u001b[2m skip\u001b[0m',
-].join('\n')
 
 /** Codex asked to trust the folder it starts in (onboarding/trust_directory.rs). `Trust and continue` is
  *  highlighted, Enter saves the trust; a paste is ignored. */
@@ -45,41 +32,6 @@ export const CODEX_TRUST_PROMPT_0147 = [
   '',
   '\u001b[38;5;6m› 1. Yes, continue\u001b[39m',
   '  2. No, quit',
-  '',
-  '  \u001b[2mPress enter to continue\u001b[0m',
-].join('\n')
-
-/** Codex offering a newer model at startup (model_migration.rs, snapshot `model_migration_prompt`).
- *  Enter, and Esc too, confirm the highlighted row, `Try new model`; a paste is ignored. */
-export const CODEX_MODEL_MIGRATION = [
-  '',
-  '  \u001b[1mCodex just got an upgrade. Introducing\u001b[0m',
-  '  \u001b[1mgpt-5.1-codex-max.\u001b[0m',
-  '',
-  '  Upgrade to gpt-5.2-codex for the latest and greatest',
-  '  agentic coding model.',
-  '',
-  '  You can continue using gpt-5.1-codex-mini if you prefer.',
-  '',
-  '\u001b[36m› 1. Try new model\u001b[39m',
-  '  2. Use existing model',
-  '',
-  '  enter/esc\u001b[2m confirm · \u001b[0mctrl + c\u001b[2m quit\u001b[0m',
-].join('\n')
-
-/** Codex asking how to sign in (onboarding/auth.rs, its inline snapshot). Enter starts the highlighted
- *  sign-in; a paste is ignored. */
-export const CODEX_SIGN_IN = [
-  '  Choose how you want to use Codex.',
-  '',
-  '\u001b[36m> 1. Sign in with ChatGPT\u001b[39m',
-  '     \u001b[2mUsage included with Plus, Pro, Business, and Enterprise plans\u001b[0m',
-  '',
-  '  2. Sign in with Device Code',
-  '     \u001b[2mSign in from another device with a one-time code\u001b[0m',
-  '',
-  '  3. Use an OpenAI API key',
-  '     \u001b[2mPay for what you use\u001b[0m',
   '',
   '  \u001b[2mPress enter to continue\u001b[0m',
 ].join('\n')
@@ -165,4 +117,24 @@ export const CLAUDE_SIGN_IN = [
   '   2. Anthropic Console account · \u001b[2mAPI usage billing\u001b[0m',
   '',
   '   3. 3rd-party platform · \u001b[2mAmazon Bedrock, Microsoft Foundry, or Vertex AI\u001b[0m',
+].join('\n')
+
+/**
+ * Claude Code asking which account a resumed session goes on with (2.1.347, #5479): transcribed from a screenshot
+ * (Claude Code 2.1.347, Ken, 2026-12-15), not a pane capture. The accounts are redacted to `<account>`. Styled as
+ * CLAUDE_TRUST_PROMPT is; a live capture can replace it. Its options are the person's: never a question to answer.
+ */
+export const CLAUDE_ACCOUNT_PROMPT = [
+  `\u001b[38;5;220m${RULE}\u001b[39m`,
+  ' \u001b[1m\u001b[38;5;220mThis session belongs to another account\u001b[0m',
+  '',
+  ' Started as <account>',
+  ' Logged in as <account>',
+  '',
+  ' \u001b[38;5;153m❯\u001b[39m \u001b[38;5;153mExit Claude Code\u001b[39m',
+  '   Change login',
+  '   Copy to <account> and continue',
+  '   Continue, and don\'t ask again for <account> → <account>',
+  '',
+  ' \u001b[2m\u001b[3menter to confirm · esc to exit\u001b[0m',
 ].join('\n')

@@ -49,21 +49,6 @@ void main() {
       }
     },
   );
-  test('disabled commands are not claimed by native shortcuts', () {
-    final keymap = MemoryKeymap();
-    addTearDown(keymap.dispose);
-    expect(
-      jsonEncode(nativeKeymapSnapshot(keymap)),
-      contains('navigation.command_bar'),
-    );
-    final snapshot = nativeKeymapSnapshot(
-      keymap,
-      disabledCommands: const {'navigation.command_bar'},
-    );
-    expect(jsonEncode(snapshot), isNot(contains('navigation.command_bar')));
-    expect(jsonEncode(snapshot), contains('swarm.new'));
-  });
-
   test('the daemon\'s keys reach native only while daemons are on', () {
     final keymap = MemoryKeymap();
     addTearDown(keymap.dispose);
@@ -83,6 +68,8 @@ void main() {
   test(
     'native payload carries resolved contexts, unbinding and actual hints',
     () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final keymap = MemoryKeymap();
       addTearDown(keymap.dispose);
       final defaults = nativeKeymapSnapshot(keymap);
@@ -157,4 +144,19 @@ void main() {
       }
     },
   );
+
+  test('a snapshot that names its input hands AppKit those keys alone, and '
+      'keeps every binding for the menu rows', () {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final map = MemoryKeymap();
+    final whole = nativeKeymapSnapshot(map);
+    expect(whole, isNot(contains('input')));
+    final signedOut = nativeKeymapSnapshot(
+      map,
+      inputOnly: const {'swarm.close'},
+    );
+    expect(signedOut['input'], ['cmd+w']);
+    expect(signedOut['contexts'], whole['contexts']);
+  });
 }

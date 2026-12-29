@@ -1,3 +1,5 @@
+import 'dart:isolate';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/logging/redact.dart';
 
@@ -56,6 +58,15 @@ void main() {
     test('a long value is clipped so one blob cannot bury the line', () {
       final line = redactValue({'sdp': 'v' * 500});
       expect(line, '{sdp: ${'v' * 120}…}');
+    });
+
+    test('a code is logged as itself only when it is a token', () {
+      expect(logToken('SIGN_IN_EXPIRED'), 'SIGN_IN_EXPIRED');
+      // A computer's line, or a page's words, in place of a code.
+      expect(logToken('Claude did not take it'), '<22 chars>');
+      expect(logToken('A' * 64), 'A' * 64);
+      expect(logToken('A' * 65), '<65 chars>');
+      expect(logToken(null), '<4 chars>');
     });
 
     test('the whole line has a budget of its own', () {
@@ -125,9 +136,93 @@ void main() {
       );
     });
 
+    test('a secret name is found wherever it is in its word or query', () {
+      for (final (text, masked) in [
+        ('?a=b?token=x&c=d', '?a=b?token=<redacted>&c=d'),
+        ('?token?x=secret', '?token?x=<redacted>'),
+        ('a?b?mytokenid=x y', 'a?b?mytokenid=<redacted> y'),
+        ('&sig=a&sig=b=c&k=d', '&sig=<redacted>&sig=<redacted>&k=d'),
+        ('?KEY=x', '?KEY=<redacted>'),
+        ('?token=&key= sig=x', '?token=&key= sig=x'),
+        ('mytoken=x', 'mytoken=x'),
+        ('my_token_id = abcdef', 'my_token_id = <redacted>'),
+        ('my_api-key_2: "abcdef"', 'my_api-key_2: "<redacted>"'),
+        ('tokentoken: abcdef', 'tokentoken: <redacted>'),
+        ('token_api-key: abcdef', 'token_api-key: <redacted>'),
+        ('token-id: abcdef', 'token-id: abcdef'),
+      ]) {
+        expect(redactSecretsInText(text), masked);
+      }
+    });
+
+    test('a long hostile line ends', () async {
+      const size = 100 * 1024;
+      final spaces = ' ' * size;
+      for (final text in [
+        '?key' * (size ~/ 4),
+        '?${'key' * (size ~/ 3)}',
+        '?${'key' * (size ~/ 3)}=',
+        '&key' * (size ~/ 4),
+        '?a' * (size ~/ 2),
+        'token' * (size ~/ 5),
+        '${'token' * (size ~/ 5)}$spaces',
+        'api-key' * (size ~/ 7),
+        'token=${spaces}x ' * 2,
+      ]) {
+        // In an isolate, where one that hangs meets the test's own timeout.
+        expect(await Isolate.run(() => redactSecretsInText(text)), text);
+        final secret = '$text token=hunter22';
+        expect(
+          await Isolate.run(() => redactSecretsInText(secret)),
+          endsWith('token=<redacted>'),
+        );
+      }
+    });
+
     test('ordinary text is left alone', () {
       const line = 'GET https://h.invalid/api/machines → 200 (118ms)';
       expect(redactSecretsInText(line), line);
+    });
+  });
+
+  group('a join link, by its text', () {
+    final token = 'Ab3_' * 10 + 'xyz';
+
+    /// An answer carrying a join link, as `WsConn.request` logs it.
+    Map<String, dynamic> answer(String tabId) => {
+      'value': {
+        'revision': 3,
+        'access': {'mode': 'link', 'role': 'viewer'},
+        'joinUrl': 'https://h.invalid/join/$tabId?token=$token',
+      },
+    };
+
+    test(
+      'its token never reaches the line, under a field not named for it',
+      () {
+        final line = '← share ${summariseForLog(answer('tab-1'))}';
+        expect(line, isNot(contains(token)));
+        expect(line, isNot(contains(token.substring(0, 8))));
+        expect(
+          line,
+          contains('joinUrl: https://h.invalid/join/tab-1?token=<redacted>'),
+        );
+      },
+    );
+
+    test('a long id: the clipped link keeps none of its token', () {
+      // The token starts just before the 120th character, where a value is
+      // clipped.
+      final line = summariseForLog(answer('a' * 78));
+      expect(line, isNot(contains(token.substring(0, 6))));
+      expect(line, contains('?token=<redacted>'));
+    });
+
+    test('a value is blanked before it is clipped', () {
+      // Clipped first, this token would keep two characters, fewer than the
+      // `Bearer` rule needs to recognise it, and they would be written.
+      final line = redactValue({'detail': '${'x' * 111}Bearer ab3defghijk'});
+      expect(line, isNot(contains('Bearer ab')));
     });
   });
 }

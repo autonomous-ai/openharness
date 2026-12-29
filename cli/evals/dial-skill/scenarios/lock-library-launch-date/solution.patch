@@ -1,0 +1,69 @@
+diff --git a/bookgallop/summer-reading-next.json b/bookgallop/summer-reading-next.json
+new file mode 100644
+--- /dev/null
++++ b/bookgallop/summer-reading-next.json
+@@ -0,0 +1,15 @@
++{
++  "event": "summer-reading-challenge",
++  "title": "Summer Reading Challenge",
++  "organiser": "Lecternby Libraries",
++  "ages": [4, 11],
++  "signup_opens": "09:00",
++  "signup_closes": "17:00",
++  "venues": [
++    { "name": "Central Library", "address": "2 Guildhall Walk", "starts": "10:00" },
++    { "name": "Harbour Road", "address": "41 Harbour Road", "starts": "11:00" },
++    { "name": "Millfield", "address": "Millfield Community Centre", "starts": "11:30" },
++    { "name": "Ashgrove", "address": "Ashgrove Parade", "starts": "13:00" },
++    { "name": "Northgate", "address": "Northgate Leisure Centre", "starts": "14:30" }
++  ]
++}
+diff --git a/print/bookmarks-next.csv b/print/bookmarks-next.csv
+new file mode 100644
+--- /dev/null
++++ b/print/bookmarks-next.csv
+@@ -0,0 +1,6 @@
++branch,launch_event,last_day
++Central Library,First Saturday of the summer holidays 10:00,Last Saturday of the summer holidays
++Harbour Road,First Saturday of the summer holidays 11:00,Last Saturday of the summer holidays
++Millfield,First Saturday of the summer holidays 11:30,Last Saturday of the summer holidays
++Ashgrove,First Saturday of the summer holidays 13:00,Last Saturday of the summer holidays
++Northgate,First Saturday of the summer holidays 14:30,Last Saturday of the summer holidays
+diff --git a/site/summer-reading-next.html b/site/summer-reading-next.html
+new file mode 100644
+--- /dev/null
++++ b/site/summer-reading-next.html
+@@ -0,0 +1,33 @@
++<!doctype html>
++<html lang="en">
++<head>
++  <meta charset="utf-8">
++  <title>Summer Reading Challenge | Lecternby Libraries</title>
++  <link rel="stylesheet" href="/css/site.css">
++</head>
++<body>
++  <main>
++    <h1>Summer Reading Challenge</h1>
++    <p>Read six library books over the holidays, collect a stamp for each one, and get a medal and a certificate when you finish. For children aged 4 to 11.</p>
++
++    <h2>Key dates</h2>
++    <ul class="dates">
++      <li>Launch day: First Saturday of the summer holidays</li>
++      <li>Last day to finish: Last Saturday of the summer holidays</li>
++      <li>Medal ceremony: First Saturday after the summer holidays</li>
++    </ul>
++
++    <h2>Launch events</h2>
++    <table class="events">
++      <tr><th>Branch</th><th>Where</th><th>Starts</th></tr>
++      <tr><td>Central Library</td><td>2 Guildhall Walk</td><td>10:00</td></tr>
++      <tr><td>Harbour Road</td><td>41 Harbour Road</td><td>11:00</td></tr>
++      <tr><td>Millfield</td><td>Millfield Community Centre</td><td>11:30</td></tr>
++      <tr><td>Ashgrove</td><td>Ashgrove Parade</td><td>13:00</td></tr>
++      <tr><td>Northgate</td><td>Northgate Leisure Centre</td><td>14:30</td></tr>
++    </table>
++
++    <p class="signup"><a href="https://lecternby.bookgallop.io/e/summer-reading-challenge">Sign up online</a> or at any branch desk.</p>
++  </main>
++</body>
++</html>

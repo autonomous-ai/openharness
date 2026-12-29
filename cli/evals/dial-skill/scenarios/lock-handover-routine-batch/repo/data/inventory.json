@@ -1,0 +1,78 @@
+{
+  "schema": 6,
+  "migrations": [
+    "001_items",
+    "002_weights",
+    "003_colour_names",
+    "004_split_sku",
+    "005_stock_as_of",
+    "006_reorder_points"
+  ],
+  "stock_as_of": "30 November 2026",
+  "items": [
+    {
+      "sku": "SKB-DK-HEATH",
+      "yarn": "Moorland DK",
+      "colour": "Heather",
+      "weight": "dk",
+      "qty": 3,
+      "reorder_at": 6
+    },
+    {
+      "sku": "SKB-DK-PEAT",
+      "yarn": "Moorland DK",
+      "colour": "Peat",
+      "weight": "dk",
+      "qty": 11,
+      "reorder_at": 6
+    },
+    {
+      "sku": "SKB-4P-SLOE",
+      "yarn": "Hedgerow 4ply",
+      "colour": "Sloe",
+      "weight": "4ply",
+      "qty": 5,
+      "reorder_at": 6
+    },
+    {
+      "sku": "SKB-4P-MOSS",
+      "yarn": "Hedgerow 4ply",
+      "colour": "Moss",
+      "weight": "4ply",
+      "qty": 14,
+      "reorder_at": 6
+    },
+    {
+      "sku": "SKB-LC-FROST",
+      "yarn": "Cobweb Lace",
+      "colour": "Frost",
+      "weight": "lace",
+      "qty": 2,
+      "reorder_at": 4
+    },
+    {
+      "sku": "SKB-AR-BRACKEN",
+      "yarn": "Fellside Aran",
+      "colour": "Bracken",
+      "weight": "aran",
+      "qty": 6,
+      "reorder_at": 6
+    },
+    {
+      "sku": "SKB-AR-SLATE",
+      "yarn": "Fellside Aran",
+      "colour": "Slate",
+      "weight": "aran",
+      "qty": 9,
+      "reorder_at": 6
+    },
+    {
+      "sku": "SKB-LC-SEAFOAM",
+      "yarn": "Cobweb Lace",
+      "colour": "Seafoam",
+      "weight": "lace",
+      "qty": 1,
+      "reorder_at": 4
+    }
+  ]
+}

@@ -1,5 +1,9 @@
 import 'support/open_harness.dart';
 
+import 'package:harness/usage/remote_usage.dart';
+import 'package:harness/usage/usage_accounts.dart';
+import 'package:harness/usage/usage_window.dart';
+
 import 'dart:io';
 import 'dart:async';
 import 'dart:ui' as ui;
@@ -14,7 +18,7 @@ import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/models/api_connections_controller.dart';
 import 'package:harness/models/model_search_catalog.dart'
-    show ModelSearchSection, jevRequest;
+    show ModelSearchSection;
 import 'package:harness/widgets/api_picker_form.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
@@ -27,6 +31,7 @@ import 'package:harness/widgets/machine_picker_form.dart';
 import 'package:harness/widgets/swarm_switcher.dart';
 import 'package:harness/widgets/search_result_text.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
+import 'package:harness/widgets/laid_out_list.dart';
 import 'package:xterm/xterm.dart' show TerminalStyle;
 
 import 'keymap_host_test.dart' show MemoryKeymap, key;
@@ -59,8 +64,28 @@ Future<void> tabTo(
   fail('Tab could not reach $target');
 }
 
+/// Explicit CLI reports keep model-search fixtures independent of Desktop defaults.
+class _ReportedModelApp extends ModelManagerTestApp {
+  _ReportedModelApp() : super(ModelManagerConnection());
+
+  @override
+  Future<MachineUsageRead> readMachineUsage(String machineId) async =>
+      MachineUsageRead(
+        MachineUsageOutcome.answered,
+        MachineUsage(
+          machineName: 'This computer',
+          isLocal: true,
+          readings: [
+            for (final provider in UsageProvider.values)
+              ProviderUsage(provider: provider, status: UsageStatus.failed),
+          ],
+        ),
+      );
+}
+
 Future<ModelManagerTestApp> fixture({ModelManagerTestApp? provided}) async {
-  final app = provided ?? ModelManagerTestApp(ModelManagerConnection());
+  final app = provided ?? _ReportedModelApp();
+  await app.modelsMenu.refresh();
   await seedPreviews(app);
   app.adoptSessionForTest(terminal('a69', []));
   app.machineStates['m']!.dsh.replace(const [
@@ -165,8 +190,7 @@ class _MachineApp extends ModelManagerTestApp {
   Future<String?> clearRemotePassword() => change('clear', 'm', '');
 }
 
-class _ModelSelectionApp extends ModelManagerTestApp {
-  _ModelSelectionApp() : super(ModelManagerConnection());
+class _ModelSelectionApp extends _ReportedModelApp {
   bool completeStarts = false;
 
   @override
@@ -508,13 +532,22 @@ void main() {
         await capture(tester, 'model-manage-focused');
         await key(tester, LogicalKeyboardKey.space);
         expect(app.downloads, [(machine: 'm', model: 'qwen')]);
-        expect(button('picker.model_download').onPressed, isNull);
+        // While it downloads, the one action is to cancel it.
+        expect(
+          find.byKey(const ValueKey('resource-action:picker.model_download')),
+          findsNothing,
+        );
+        expect(find.text('Cancel download'), findsOneWidget);
         await key(tester, LogicalKeyboardKey.enter);
         expect(app.downloads, hasLength(1));
         expect(app.actions, isEmpty);
         expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
         expect(controller.query, ':Qwen3.8-27B');
         expect(tester.takeException(), isNull);
+        // (Enter again did not cancel it: only Cancel download does.)
+        await tester.tap(find.text('Cancel download'));
+        await tester.pump();
+        expect(app.actions, [(machine: 'm', model: 'qwen', start: false)]);
       } finally {
         await tester.pumpWidget(const SizedBox());
         app.dispose();
@@ -844,8 +877,9 @@ void main() {
         expect(app.downloads, isEmpty);
         await key(tester, LogicalKeyboardKey.escape);
         await key(tester, LogicalKeyboardKey.keyI, cmd: true);
+        // Served by another machine on your grid: listed under its machine and grid.
         final usable = search(tester).rows
-            .firstWhere((row) => row.title == 'qwen3.8-27b');
+            .firstWhere((row) => row.title.startsWith('qwen3.8-27b · '));
         search(tester)
             .move(search(tester).rows.indexOf(usable) - search(tester).cursor);
         await tester.pump();
@@ -950,7 +984,7 @@ void main() {
         );
         app.notifyListeners();
         await key(tester, LogicalKeyboardKey.keyI, cmd: true);
-        expect(search(tester).selected!.title, 'qwen3.8-27b');
+        expect(search(tester).selected!.title, 'qwen3.8-27b · M2 · home');
         await tester.enterText(field, ':Anthropic');
         await tester.pumpAndSettle();
         expect(search(tester).canSelectModel(search(tester).selected), isFalse);
@@ -983,189 +1017,99 @@ void main() {
     },
   );
 
-  testWidgets(
-    'Jev models are listed apart, and their pane says how to call them instead of offering Use',
-    (tester) async {
-      final app = _ModelSelectionApp()
-        ..inventory = const GridModels(
-          gridName: 'home',
-          models: [],
-          grids: [
-            GridSection(
-              name: 'home',
-              own: true,
-              models: [
-                GridModel(id: 'qwen3.8-27b', node: 'mac.lan'),
-                GridModel(id: 'laya-english', node: 'mac.lan', decision: true),
-              ],
-            ),
-            GridSection(
-              name: 'Team',
-              own: false,
-              state: GridSectionState.asleep,
-              models: [
-                GridModel(id: 'nimble', node: 'shared.lan', decision: true),
-              ],
-            ),
+  testWidgets('a refresh keeps the models list where it was scrolled', (
+    tester,
+  ) async {
+    GridModels inventory(int shared) => GridModels(
+      gridName: 'home',
+      models: const [],
+      grids: [
+        const GridSection(
+          name: 'home',
+          own: true,
+          models: [GridModel(id: 'qwen3.8-27b', node: 'mac.lan')],
+        ),
+        GridSection(
+          name: 'Team',
+          own: false,
+          models: [
+            for (var i = 0; i < shared; i++)
+              GridModel(id: 'shared-$i', node: 'box-$i.lan'),
           ],
-        );
-      await fixture(provided: app);
-      app.machineStates['m']!
-        ..localEndpoint = LocalCliEndpoint(
-          computerId: 'fixture',
-          wsUri: Uri.parse('ws://fixture.invalid'),
-          protocolVersion: 1,
-          terminalProtocolVersion: 3,
-        )
-        ..agents.add(
-          const Agent(
-            id: 'a69',
-            name: 'Current harness',
-            engine: 'codex',
-            terminalAvailable: true,
-          ),
-        );
-      // The own grid's Jev model is served by another machine of yours (`grid join --serve`), whose
-      // model list has it running: it is still listed once, under Jev models, never as a local row.
-      app.machineStates['other']!
-        ..machine = const Machine(
-          machineId: 'other',
-          authMode: MachineAuthMode.remote,
-          name: 'M2',
-          hostname: 'mac.lan',
-        )
-        ..connectionStatus = ConnectionStatus.connected
-        ..nodeOnline = true;
-      app.machineInventories['other'] = {
-        'models': [
-          {
-            'id': 'local:Laya-English-Q8_0.gguf',
-            'name': 'laya-english',
-            'state': 'running',
-            'canStop': true,
-            'sizeBytes': 449397600,
-          },
-        ],
-      };
-      String? copied;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copied = (call.arguments as Map)['text'] as String;
-          }
-          return null;
-        },
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          SystemChannels.platform,
-          null,
         ),
+      ],
+    );
+    final app = _ModelSelectionApp()..inventory = inventory(12);
+    await fixture(provided: app);
+    final map = MemoryKeymap();
+    try {
+      await configured.mount(tester, app, map);
+      await key(tester, LogicalKeyboardKey.keyI, cmd: true);
+      final selected = search(tester).selected!.id;
+      final list = tester
+          .state<ScrollableState>(
+            find
+                .ancestor(
+                  of: find.text('Your models', findRichText: true),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      // Scrolled by the wheel: the list moves, the selection stays above it.
+      list.jumpTo(list.maxScrollExtent);
+      await tester.pumpAndSettle();
+      final scrolled = list.pixels;
+      expect(scrolled, greaterThan(0));
+      // A shared model's machine is on a second line, under its name and quieter than it.
+      final machine = tester
+          .widgetList<SearchResultText>(find.byType(SearchResultText))
+          .firstWhere(
+            (widget) => '${widget.key}'.contains('model-row-machine:'),
+          );
+      final sharedRow = search(tester).rows.singleWhere(
+        (row) => '${machine.key}'.contains('model-row-machine:${row.id}'),
       );
-      final map = MemoryKeymap();
-      try {
-        await configured.mount(tester, app, map);
-        await key(tester, LogicalKeyboardKey.keyI, cmd: true);
-        final rows = search(tester).rows.where((row) => row.isModel);
-        String section(String title) => search(tester)
-            .modelSection(rows.firstWhere((row) => row.title.startsWith(title)))
-            .label;
-        // From the own grid and a shared one alike, a Jev model is under its own heading, last.
-        expect(section('laya-english'), 'Jev models');
-        expect(section('nimble'), 'Jev models');
-        expect(section('qwen3.8-27b'), isNot('Jev models'));
-        expect(
-          rows.where((row) => row.title.startsWith('laya-english')),
-          hasLength(1),
-          reason: rows.map((row) => row.title).join('\n'),
-        );
-        expect(ModelSearchSection.values.last, ModelSearchSection.jev);
-
-        // Clicking a Jev row shows how to call it, and neither copies nor moves the harness.
-        expect(search(tester).isJevRow(search(tester).selected), isFalse);
-        final layaRow = find.text('laya-english', findRichText: true);
-        await tester.scrollUntilVisible(
-          layaRow,
-          100,
-          scrollable: find
-              .ancestor(
-                of: find.text('Your models', findRichText: true),
-                matching: find.byType(Scrollable),
-              )
-              .first,
-        );
-        await tester.tap(layaRow);
-        await tester.pumpAndSettle();
-        expect(search(tester).selected!.title, 'laya-english');
-        expect(find.text(jevRequest('home', 'laya-english')), findsOneWidget);
-        expect(copied, isNull);
-        expect(app.selections, isEmpty);
-
-        await tester.enterText(field, ':laya');
-        await tester.pumpAndSettle();
-        final laya = search(tester).selected!;
-        expect(laya.title, 'laya-english');
-        expect(search(tester).isJevRow(laya), isTrue);
-        expect(search(tester).canSelectModel(laya), isFalse);
-        expect(search(tester).modelRowAction(laya), 'Copy');
-        expect(search(tester).actionLabel(laya), 'Copy request');
-        expect(find.text('Call it from a terminal:'), findsOneWidget);
-        expect(find.text(jevRequest('home', 'laya-english')), findsOneWidget);
-        expect(
-          find.text('Enter Copy request  ·  Tab controls'),
-          findsOneWidget,
-        );
-
-        await key(tester, LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-        expect(copied, jevRequest('home', 'laya-english'));
-        expect(find.text('Copied. Paste it into a terminal.'), findsOneWidget);
-        expect(app.selections, isEmpty);
-        // An awake grid's pane says nothing of rest; a resting one says the call wakes it, and its
-        // row still offers the copy rather than reading as unavailable.
-        expect(find.textContaining('resting'), findsNothing);
-        await tester.enterText(field, ':nimble');
-        await tester.pumpAndSettle();
-        expect(search(tester).selected!.title, startsWith('nimble'));
-        expect(search(tester).modelRowAction(search(tester).selected!), 'Copy');
-        expect(
-          find.text(
-            'Its grid is resting. Your first request wakes it, which takes a few seconds.',
-          ),
-          findsOneWidget,
-        );
-        expect(tester.takeException(), isNull);
-      } finally {
-        await tester.pumpWidget(const SizedBox());
-        app.dispose();
-        map.dispose();
-      }
-    },
-  );
-
-  test(
-    'a Jev request loads the grid\'s key from its env and never names it',
-    () {
-      final request = jevRequest('home', 'laya-english');
-      expect(request, startsWith('eval "\$(harness grid env home)"\n'));
-      expect(request, contains('curl "\$OPENAI_BASE_URL/systemone"'));
-      expect(request, contains('Authorization: Bearer \$OPENAI_API_KEY'));
-      expect(request, contains('"model":"laya-english"'));
-      // A name a shell would read as syntax is quoted; a quote in it cannot end the word early.
+      final name = sharedRow.title.substring(0, sharedRow.title.indexOf(' · '));
+      // The machine, and the grid it serves on.
       expect(
-        jevRequest('my grid', "o'brien"),
-        allOf(
-          contains("harness grid env 'my grid')"),
-          contains(
-            r'"model":"o'
-            "'\\''"
-            'brien"',
-          ),
+        machine.text.substring(machine.from),
+        sharedRow.title.substring(name.length + ' · '.length),
+      );
+      final nameLine = tester.widget<SearchResultText>(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is SearchResultText &&
+              widget.text == sharedRow.title &&
+              widget.to == name.length,
         ),
       );
-    },
-  );
+      expect(machine.style.color, isNot(nameLine.style.color));
+      expect(
+        tester.getTopLeft(find.byWidget(machine)).dy,
+        greaterThan(tester.getBottomLeft(find.byWidget(nameLine)).dy - 1),
+      );
+      expect(find.text(name, findRichText: true), findsOneWidget);
+
+      app.inventory = inventory(13);
+      await app.modelManager.refresh(force: true);
+      await tester.pumpAndSettle();
+      expect(
+        search(tester).rows.map((row) => row.title),
+        contains(startsWith('shared-12')),
+      );
+      expect(search(tester).selected!.id, selected);
+      expect(list.pixels, scrolled);
+
+      // A new selection is still brought into view.
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(list.pixels, lessThan(scrolled));
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+      map.dispose();
+    }
+  });
 
   testWidgets(
     'platform picker and command shortcuts',
@@ -1190,13 +1134,14 @@ void main() {
         );
         expect(app.focusedPaneId, pane);
         expect(
-          search(tester).rows.any((row) => row.title == 'qwen3.8-27b'),
+          search(tester).rows
+              .any((row) => row.title.startsWith('qwen3.8-27b · ')),
           isTrue,
         );
         await tester.enterText(field, ':mac.lan');
         await tester.pump();
-        expect(search(tester).selected!.title, 'qwen3.8-27b');
-        expect(find.text('On your machines'), findsOneWidget);
+        expect(search(tester).selected!.title, 'qwen3.8-27b · mac.lan · home');
+        expect(find.text('Shared · home'), findsOneWidget);
         expect(find.text('mac.lan'), findsOneWidget);
         if (mac) await capture(tester, 'own-machine-model');
         await key(tester, LogicalKeyboardKey.escape);
@@ -1664,7 +1609,7 @@ void main() {
           .widget<ListView>(
             find.descendant(
               of: find.byType(SwarmResourcePreview),
-              matching: find.byType(ListView),
+              matching: find.byType(LaidOutListView),
             ),
           )
           .controller!
@@ -2155,7 +2100,11 @@ void main() {
     ]);
     app.notifyListeners();
     await tester.pump();
-    expect(search(tester).rows.single.storeId, 'excalidraw');
+    // Devices ships with Harness, so it stays listed beside the live catalog.
+    expect(search(tester).rows.map((row) => row.storeId), [
+      'autonomous/devices',
+      'excalidraw',
+    ]);
     for (final size in [const Size(760, 650), const Size(400, 600)]) {
       tester.view.physicalSize = size;
       await tester.enterText(field, ':qwen');

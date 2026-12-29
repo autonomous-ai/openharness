@@ -180,6 +180,38 @@ void main() {
       expect(agentOf(rig.app, 'm', 'a').isStopped, isTrue);
     });
 
+    // A terminal types a message into its shell, so one names what its pane shows (#6067): told by a push, or by the
+    // list read again after the phone was off the line.
+    test(
+      'an open terminal follows the engine its machine says runs in it',
+      () async {
+        final rig = await signedInWith({
+          'm': ['a'],
+        });
+        addTearDown(rig.app.dispose);
+        final session = await openAgent(rig, 'm', 'a');
+
+        await push(rig, 'm', 'agent_synced', {
+          'agent': agentJson('a', engine: 'terminal'),
+        });
+        expect(await session.sendComposerText('ls'), isTrue);
+        rig.conn('m').answers['agents_list'] = (_) => {
+          'agents': [agentJson('a', engine: 'codex')],
+        };
+        await rig.app.reloadMachineData('m');
+        expect(await session.sendComposerText('fix it'), isTrue);
+
+        expect(rig.app.paneOfAgent('m', 'a')!.session, same(session));
+        expect(
+          [
+            for (final (type, payload) in rig.conn('m').frames)
+              if (type == 'message') payload['engine'],
+          ],
+          ['terminal', 'codex'],
+        );
+      },
+    );
+
     test('a delete the machine did not keep is not read back', () async {
       final rig = await signedInWith({
         'm': ['a', 'b'],
@@ -669,7 +701,11 @@ void main() {
       expect(machine.pendingOfflineAgentId, 'a');
       expect(session.status, TerminalSessionStatus.error);
       expect(session.errorMessage, 'Connection lost. Reconnecting…');
-      expect(rig.app.agentIsProcessing('m', 'a'), isFalse);
+      expect(
+        rig.app.agentIsProcessing('m', 'a'),
+        isTrue,
+        reason: 'nor is it the end of a turn',
+      );
     });
 
     test('the socket back, the page being read opens again', () async {
@@ -703,6 +739,29 @@ void main() {
         rig.app.stateOf('m')!.connectionStatus,
         ConnectionStatus.disconnected,
       );
+    });
+
+    test('a machine refused as not on the account is read again and leaves the list', () async {
+      // Prod, 2026-10-28: a laptop removed in September was still selected every ~7 s.
+      final rig = await signedInWith({
+        'm': ['a'],
+        'gone': ['b'],
+      });
+      addTearDown(rig.app.dispose);
+      final fetches = rig.api.machineFetches;
+      rig.api.onMachines = () async => [remoteMachine('m')];
+
+      await push(rig, 'gone', 'machine_select_error', {
+        'machineId': 'gone',
+        'error': 'NOT_YOUR_MACHINE',
+      });
+      await settle();
+
+      expect(rig.api.machineFetches, fetches + 1);
+      expect(rig.app.stateOf('gone'), isNull);
+      expect(rig.app.machines.map((m) => m.machineId), ['m']);
+      expect(rig.app.lastError, 'Machine gone is no longer on your account.');
+      expect(rig.app.lastErrorRetryable, isFalse);
     });
 
     test('pushes for a machine the phone does not have are ignored', () async {

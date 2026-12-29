@@ -1,16 +1,24 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync, type Dirent } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { externalEvidence } from '../evidence.js'
 
-import { builtinSqlite } from '../../sqliteRead.js'
+import { builtinSqlite } from '../../sqliteBuiltin.js'
 import { cursorBucket, cursorProvider, cursorSlug, cursorTurnOpen, readChat, type CursorDatabase } from './cursor.js'
-import { scanMemo } from './support.js'
+import { entries, scanMemo } from './support.js'
 import type { ProcessView, RunningProcess, ScanContext } from './types.js'
 
 const dirs: string[] = []
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
 
 /** A temporary folder, by its real path: Cursor hashes the physical folder. */
 function temp(prefix = 'cursor-external-'): string {
@@ -75,10 +83,21 @@ function fakeDatabase(value: unknown, opened: Array<string | URL> = []): CursorD
 
 const hex = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('hex')
 
+/**
+ * The file system as the walk for a lost folder lists it, with the shared temp folder showing only this
+ * file's own folders. The walk starts at `/`, and on one Mac that folder held 407,422 entries (every run's
+ * leftovers): listing it took the walking cases past 5 s under load. Every other folder is listed as it is.
+ */
+const TMP = realpathSync(tmpdir())
+const listFolder = async (dir: string): Promise<Dirent[]> => dir !== TMP
+  ? entries(dir)
+  // Not listed and filtered: listing it is the cost. This file's folders there are folders, by temp().
+  : dirs.filter((path) => dirname(path) === TMP).map((path) => ({ name: basename(path), isDirectory: () => true }) as Dirent)
+
 function roots() {
   const config = temp()
   const data = temp()
-  return { config, data, provider: (database: CursorDatabase | null = null) => cursorProvider({ configDir: config, dataDir: data, database }) }
+  return { config, data, provider: (database: CursorDatabase | null = null) => cursorProvider({ configDir: config, dataDir: data, database, listFolder }) }
 }
 
 describe('cursor naming', () => {
@@ -343,7 +362,7 @@ describe('cursorProvider.owners', () => {
     const processes: ProcessView = {
       list: async () => rows,
       openFiles: async (pids) => { asked.push([...pids]); return new Map(files ? pids.map((pid) => [pid, files[pid] ?? []]) : []) },
-      openFilesOf: async () => new Map(),
+      cwds: async () => new Map(), openFilesOf: async () => new Map(),
       alive,
     }
     return { processes, asked }
@@ -355,6 +374,16 @@ describe('cursorProvider.owners', () => {
     const store = join(dir, 'store.db')
     const { processes } = view([cursorRow(70)], { 70: [store, `${store}-wal`, `${store}-shm`, '/dev/ttys003'] })
     expect(await provider().owners!(processes)).toEqual([{ sessionId: ID, pid: 70, record: store }])
+  })
+
+  it('preserves different open stores in admission, but combines each store with its WAL and SHM', async () => {
+    const { config, provider } = roots()
+    const one = join(chat(config, CWD, ID), 'store.db')
+    const two = join(chat(config, '/work/another', ID), 'store.db')
+    const { processes } = view([cursorRow(70)], { 70: [one, `${one}-wal`, `${one}-shm`, two, `${two}-wal`] })
+    expect(await provider().owners!(processes)).toHaveLength(1)
+    expect(await externalEvidence(() => provider().owners!(processes))).toMatchObject({ ok: true, value: [{ record: one }, { record: two }] })
+    expect(await externalEvidence(() => provider().owners!(view([cursorRow(70)]).processes))).toMatchObject({ ok: false })
   })
 
   it('reads the files of Cursor processes only, and nothing when none runs', async () => {
@@ -416,6 +445,18 @@ describe('cursorProvider.owners', () => {
     const { processes } = view(rows, { 80: [store] })
     const claims = await provider().owners!(processes)
     expect(claims.map((claim) => [claim.pid, claim.app ?? false])).toEqual([[80, true], [81, true], [82, false], [83, false]])
+  })
+
+  // macOS `ps` cuts `comm` at 16 bytes and `args` is split at a space: under such a folder neither says `tmux`.
+  it("knows Cursor's tmux server under a folder with a space, by its whole path", async () => {
+    const { config, provider } = roots()
+    chat(config, CWD, ID)
+    const tmux = '/Users/someone/Library/Application Support/Tools/bin/tmux'
+    const cut: RunningProcess = { pid: 15, ppid: 1, executable: tmux.slice(0, 16), args: `${tmux} -L cursor-agent new-session -d` }
+    const app = async (server: RunningProcess) =>
+      (await provider().owners!(view([server, cursorRow(84, `--resume ${ID}`, 15)]).processes)).map((claim) => claim.app ?? false)
+    expect(await app(cut)).toEqual([false])
+    expect(await app({ ...cut, commandPath: tmux })).toEqual([true])
   })
 
   it('looks only a few parents up for that tmux server', async () => {

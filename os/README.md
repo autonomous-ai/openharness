@@ -11,11 +11,19 @@ audience, not its name.
 
 Product names and interface copy follow the [Naming System](../docs/naming-system.md).
 
-**Preview 14:** the USB opens the installer directly. Installation works offline.
+**Harness 0.1.19:** the USB opens the installer directly. Installation works offline.
 After shutdown, remove the USB and boot the installed disk. If disconnected,
 the Wi-Fi page opens first and advances automatically when connected; Ethernet
 skips that step. OpenCode starts on the left with two real terminals on the right.
 There is no trial choice or installation dock.
+The OS finishes Wi-Fi or Ethernet setup before launching hn, and hn requires a
+Harness account before opening the workspace; signing out returns to that page.
+An already signed-in account can reopen local work during a temporary network
+outage. When the network stays gone for 10 seconds, the Wi-Fi page comes forward
+by itself (over the sign-in page, or as a tab when signed in), once per outage.
+`harness update` updates everything Super+u does from a terminal, and says which
+version the daemon runs afterwards. After an update, the daemon always runs
+under `harness-daemon.service`, even where an older CLI started one beside it.
 
 Later launches restore existing work. The installed system keeps hn’s standard
 status bar. Ctrl+b, then c opens a terminal in a new tab. Projects live under
@@ -71,9 +79,25 @@ payload-location fix.
 but no Mac model family has completed physical validation. Selected Broadcom
 drivers are available offline, and supported SPI keyboard controllers are included
 for encrypted unlock; VM checks do not prove physical Wi-Fi or keyboard support.
-T2 Macs need separate integration. Apple Silicon and Raspberry Pi do not have
+T2 Macs have a separate [experimental image](platforms/apple-t2/README.md) with
+VM-verified installation, firmware preservation and offline recovery; physical
+hardware and automatic T2 kernel upgrades remain unverified. Apple Silicon and Raspberry Pi do not have
 installable Harness images yet. See the [hardware targets](DEVELOPMENT.md#mac-support-targets)
 for requirements and remaining work.
+
+## Connected accounts
+
+Open **Connections** from the browser's New Tab page, or run `harness connections`.
+The local start page is removable in Chromium's extension settings and preserves
+existing New Tab customizations. Sign in to a service on the local Connectors page.
+The list is the Grid app's: 78 services (Linear, Notion, Canva, Atlassian,
+GitLab, Miro…) sign in directly from this computer; GitHub, Slack, Google,
+Figma and a few others sign in through the Harness account. Claude Code, Codex
+and OpenCode then get each service as an MCP server on a local bridge, which
+adds the credential and renews it before it expires. Tokens stay outside
+projects and agent configuration. The same `harness connections` and the
+desktop app's Settings → Connectors work on every Harness computer; see
+[Connections](../cli/src/lib/connectors/README.md).
 
 ## Design
 
@@ -82,6 +106,13 @@ for requirements and remaining work.
   repository snapshot and record the installed package inventory.
 - labwc supplies Wayland, focus, input and display management. No panel, launcher,
   wallpaper process, desktop icons, or notification daemon.
+  On PC and Intel Mac builds, the OS package owns its pinned compositor at
+  `/usr/lib/harness-os/labwc`. Its lock acknowledgement waits until every active
+  display presents a covered frame. Updating or rolling back that package moves
+  the session and compositor together; the running session is left alone until
+  restart. Corresponding GPL source, the patch and rebuild instructions are in
+  `/usr/share/licenses/harness-os/labwc/`. Fresh images do not install a second
+  compositor. The experimental Fedora session still uses Fedora's labwc.
 - One fullscreen foot window displays the existing Rust `hn`. Agent/runtime
   processes are supervised separately from that window. The image does not fork
   foot or add a second graphical Harness client.
@@ -109,11 +140,12 @@ The GitHub **Harness OS** workflow builds on an isolated x86 Linux runner.
 Local equivalent on an x86 Arch build host:
 
 ```sh
-sudo pacman -Syu archiso python git rustup musl nodejs-lts-jod npm
+sudo pacman -Syu archiso python git rustup musl nodejs-lts-krypton npm
 rustup default stable
 rustup target add x86_64-unknown-linux-musl
 make -C os check
 make -C os runtime
+make -C os compositor
 make -C os build
 ```
 
@@ -180,12 +212,21 @@ and, when enabled, the disk. There is no first-boot account wizard.
 `--config` file, set `username`, `hostname` and `encrypt` in that file instead.
 Ordinary hn on macOS or another Linux distribution does not expose OS installation.
 
-On the installed system's first boot, the existing Wi-Fi page opens when there
-is no connection. Connecting advances automatically to OpenCode on the left and
-two terminal panes on the right. Working Ethernet skips Wi-Fi setup. Later boots
-reconnect to saved Wi-Fi and restore existing work. Super+n starts New Harness,
+On the installed system's first boot, the OS opens Wi-Fi setup when there is no
+connection. Working Ethernet skips that screen. Once connected, the OS launches
+hn, which asks for a Harness account. Signing in opens OpenCode on the left and
+two terminal panes on the right. Later boots reconnect to saved Wi-Fi and restore
+existing work; a temporary outage does not sign out an existing account.
+Super+n starts New Harness,
 Super+t opens a shell directly, Super+m connects a computer, Super+w opens Wi-Fi
-and Super+l locks the session. These require no Shift or prefix. The shared TUI
+and Super+l locks the session behind the same wordmark and "Enter your password"
+as disk unlock. Super+e opens the file manager in its own window, a folder
+tree on the left and the folder on the right; pressing it again returns to hn.
+Super+o asks for a folder, opened in that window, or a text file, opened in
+its editor.
+Print or Super+p captures the screen, Shift+Print or Super+r a
+dragged region; each picture is saved under `~/Pictures/Screenshots` and copied
+to the clipboard. The Super keys require no Shift or prefix. The shared TUI
 shortcuts still work; ordinary hn on macOS and other Linux distributions retains
 its usual UI.
 Recovery remains available through another console or the USB; the owner retains

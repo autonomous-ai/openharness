@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
@@ -9,8 +10,12 @@ import '../state/app_state.dart';
 import '../state/swarm_catalog.dart';
 import '../state/swarm_navigation.dart';
 import '../state/welcome_sessions.dart';
+import '../state/workspace_chrome.dart';
 import '../state/session_activity.dart';
+import 'visible_tick.dart';
 import 'engine_identity.dart';
+import 'finger_target.dart';
+import 'new_tab_actions.dart';
 import 'desktop_chrome.dart';
 import 'session_activity_label.dart';
 import '../shared/theme/appearance_prefs_store.dart';
@@ -57,7 +62,8 @@ class WorkspaceWelcome extends StatefulWidget {
   State<WorkspaceWelcome> createState() => _WorkspaceWelcomeState();
 }
 
-class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
+class _WorkspaceWelcomeState extends State<WorkspaceWelcome>
+    with WidgetsBindingObserver, VisibleTick<WorkspaceWelcome> {
   // Resolve the icon at compile time. Lazy initialization of Lucide's large
   // generated library overflows the browser debug runtime's stack here.
   static const _phoneIcon = AppIcons.smartphone;
@@ -109,6 +115,16 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
       }
     });
   }
+
+  // The rows' activity is read only while the page can be seen.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _activity?.seen = onScreen;
+  }
+
+  @override
+  void onScreenChanged(bool onScreen) => _activity?.seen = onScreen;
 
   void _appChanged() => _sessions?.appChanged();
 
@@ -193,8 +209,9 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
     if (widget.composerBuilder case final composer?) {
       return Material(
         key: const ValueKey('workspace-welcome'),
-        color: grid.AppPalette.windowBg,
-        child: composer(_desktopSessions()),
+        // The active tab's color, so the tab joins the page it opens.
+        color: grid.AppPalette.swarmWelcome,
+        child: composer(_withNewTabActions(_desktopSessions())),
       );
     }
     final palette = grid.AppTheme.surfacePalette;
@@ -253,12 +270,6 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
     // title gives way rather than the page.
     final listWidth = cell * 44;
     final gap = cell * 2;
-    final sessions = _sessionsList(
-      style: style,
-      ink: ink,
-      accent: accent,
-      cell: cell,
-    );
     final footerInset = line + 52;
     return Focus(
       focusNode: _focus,
@@ -278,94 +289,111 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
             LayoutBuilder(
               // Keep the text centered when it fits, but let large text scroll
               // above the fixed Customize button rather than underneath it.
-              builder: (context, constraints) => Padding(
-                padding: EdgeInsets.only(bottom: footerInset),
-                child: SingleChildScrollView(
-                  key: const ValueKey('welcome-scroll'),
-                  padding: EdgeInsets.fromLTRB(24, footerInset + 24, 24, 24),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: (constraints.maxHeight - footerInset * 2 - 48)
-                          .clamp(0, double.infinity),
-                    ),
-                    child: Center(
-                      child: DefaultTextStyle(
-                        style: style,
-                        textAlign: TextAlign.center,
-                        child: Column(
-                          key: const ValueKey('workspace-welcome-text'),
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'Harness like a boss.',
-                              key: const ValueKey('welcome-tagline'),
-                            ),
-                            SizedBox(height: line * 2),
-                            if (sessions == null)
-                              _commands(
-                                rows,
-                                commandsWidth,
-                                keyWidth,
-                                style,
-                                ink,
-                                accent,
-                              )
-                            // Side by side when both fit; the commands go under
-                            // the list in a narrow window.
-                            else if (constraints.maxWidth - 48 >=
-                                listWidth + gap * 2 + 1 + commandsWidth)
-                              IntrinsicHeight(
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    SizedBox(width: listWidth, child: sessions),
-                                    SizedBox(width: gap),
-                                    Container(
-                                      key: const ValueKey('welcome-rule'),
-                                      width: 1,
-                                      color: ink.withValues(alpha: .15),
-                                    ),
-                                    SizedBox(width: gap),
-                                    _commands(
-                                      rows,
-                                      commandsWidth,
-                                      keyWidth,
-                                      style,
-                                      ink,
-                                      accent,
-                                    ),
-                                  ],
-                                ),
-                              )
-                            else ...[
-                              SizedBox(width: listWidth, child: sessions),
-                              SizedBox(height: line),
-                              _commands(
-                                rows,
-                                commandsWidth,
-                                keyWidth,
-                                style,
-                                ink,
-                                accent,
+              builder: (context, constraints) {
+                final sessions = _sessionsList(
+                  style: style,
+                  ink: ink,
+                  accent: accent,
+                  cell: cell,
+                  width: math.min(listWidth, constraints.maxWidth - 48),
+                );
+                return Padding(
+                  padding: EdgeInsets.only(bottom: footerInset),
+                  child: SingleChildScrollView(
+                    key: const ValueKey('welcome-scroll'),
+                    padding: EdgeInsets.fromLTRB(24, footerInset + 24, 24, 24),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight:
+                            (constraints.maxHeight - footerInset * 2 - 48)
+                                .clamp(0, double.infinity),
+                      ),
+                      child: Center(
+                        child: DefaultTextStyle(
+                          style: style,
+                          textAlign: TextAlign.center,
+                          child: Column(
+                            key: const ValueKey('workspace-welcome-text'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Tmux IMproved',
+                                key: const ValueKey('welcome-tagline'),
                               ),
+                              SizedBox(height: line * 2),
+                              if (sessions == null)
+                                _commands(
+                                  rows,
+                                  commandsWidth,
+                                  keyWidth,
+                                  style,
+                                  ink,
+                                  accent,
+                                )
+                              // Side by side when both fit; the commands go under
+                              // the list in a narrow window.
+                              else if (constraints.maxWidth - 48 >=
+                                  listWidth + gap * 2 + 1 + commandsWidth)
+                                IntrinsicHeight(
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      SizedBox(
+                                        width: listWidth,
+                                        child: sessions,
+                                      ),
+                                      SizedBox(width: gap),
+                                      Container(
+                                        key: const ValueKey('welcome-rule'),
+                                        width: 1,
+                                        color: ink.withValues(alpha: .15),
+                                      ),
+                                      SizedBox(width: gap),
+                                      _commands(
+                                        rows,
+                                        commandsWidth,
+                                        keyWidth,
+                                        style,
+                                        ink,
+                                        accent,
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              else ...[
+                                SizedBox(width: listWidth, child: sessions),
+                                SizedBox(height: line),
+                                _commands(
+                                  rows,
+                                  commandsWidth,
+                                  keyWidth,
+                                  style,
+                                  ink,
+                                  accent,
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
             Positioned(
               right: 20,
               bottom: 16,
-              child: TerminalTextAction(
-                key: const ValueKey('welcome-customize'),
-                onPressed: () => onCommand('app.customize'),
-                label: 'Customize Harness',
-                overArtwork: hasArtwork,
+              child: fingerTarget(
+                enabled: workspaceIsCompact(context),
+                TerminalTextAction(
+                  key: const ValueKey('welcome-customize'),
+                  onPressed: () => onCommand('app.customize'),
+                  label: 'Appearance',
+                  overArtwork: hasArtwork,
+                ),
               ),
             ),
           ],
@@ -374,92 +402,116 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
     );
   }
 
-  Widget? _desktopSessions() {
-    final sessions = _sessions;
-    if (sessions == null || sessions.rows.isEmpty) return null;
+  /// [recent] under the plain buttons a host without key hints (the web)
+  /// shows in place of chords; [recent] alone on Desktop.
+  Widget? _withNewTabActions(Widget? recent) {
+    if (WorkspaceChrome.of(context).showsKeyHints) return recent;
     return Column(
-      key: const ValueKey('welcome-sessions'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8, left: 10),
-          child: Semantics(
-            header: true,
-            child: Text('Recent harnesses', style: DesktopChrome.metadata()),
-          ),
-        ),
-        for (final (index, row) in sessions.rows.indexed)
-          TextButton(
-            key: ValueKey('welcome-session-${row.id}'),
-            onPressed: () => _open(index),
-            style:
-                TextButton.styleFrom(
-                  foregroundColor: DesktopChrome.muted,
-                  backgroundColor: Colors.transparent,
-                  enabledMouseCursor: SystemMouseCursors.click,
-                  alignment: Alignment.centerLeft,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(
-                      grid.AppDesktop.rowRadius,
-                    ),
-                  ),
-                ).copyWith(
-                  side: WidgetStateProperty.resolveWith(
-                    (states) => BorderSide(
-                      width: 1.5,
-                      color: states.contains(WidgetState.focused)
-                          ? (MediaQuery.highContrastOf(context)
-                                ? DesktopChrome.accent
-                                : DesktopChrome.focusRing)
-                          : Colors.transparent,
-                    ),
-                  ),
-                ),
-            child: Row(
-              children: [
-                ExcludeSemantics(
-                  child: EngineMark(engine: row.engine, size: 18),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        row.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: DesktopChrome.control(
-                          color: DesktopChrome.muted,
-                        ),
-                      ),
-                      if (_recentContext(row) case final context?) ...[
-                        const SizedBox(height: 2),
-                        context,
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 16),
-                _activityLabel(row),
-              ],
-            ),
-          ),
+        NewTabActions(onCommand: onCommand),
+        if (recent != null) ...[const SizedBox(height: 32), recent],
       ],
     );
   }
 
-  Widget _activityLabel(SwarmDestination row) {
+  /// A heading over a list, as a rail's: a label, not one more row.
+  TextStyle get _sectionLabel => grid.AppType.caption(
+    color: grid.AppPalette.textSecondary,
+    fontWeight: FontWeight.w600,
+  );
+
+  Widget? _desktopSessions() {
+    final sessions = _sessions;
+    if (sessions == null || sessions.rows.isEmpty) return null;
+    return LayoutBuilder(
+      builder: (context, constraints) => Column(
+        key: const ValueKey('welcome-sessions'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8, left: 8),
+            child: Semantics(
+              header: true,
+              child: Text('Recent harnesses', style: _sectionLabel),
+            ),
+          ),
+          for (final (index, row) in sessions.rows.indexed)
+            TextButton(
+              key: ValueKey('welcome-session-${row.id}'),
+              onPressed: () => _open(index),
+              style:
+                  TextButton.styleFrom(
+                    foregroundColor: DesktopChrome.muted,
+                    backgroundColor: Colors.transparent,
+                    enabledMouseCursor: SystemMouseCursors.click,
+                    alignment: Alignment.centerLeft,
+                    // On the meta row's text edge above.
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(
+                        grid.AppDesktop.rowRadius,
+                      ),
+                    ),
+                  ).copyWith(
+                    side: WidgetStateProperty.resolveWith(
+                      (states) => BorderSide(
+                        width: 1.5,
+                        color: states.contains(WidgetState.focused)
+                            ? (MediaQuery.highContrastOf(context)
+                                  ? DesktopChrome.accent
+                                  : DesktopChrome.focusRing)
+                            : Colors.transparent,
+                      ),
+                    ),
+                  ),
+              child: Row(
+                children: [
+                  ExcludeSemantics(
+                    child: EngineMark(engine: row.engine, size: 18),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          row.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: DesktopChrome.control(
+                            color: DesktopChrome.muted,
+                          ),
+                        ),
+                        if (_recentContext(row) case final context?) ...[
+                          const SizedBox(height: 2),
+                          context,
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  _activityLabel(row, constraints.maxWidth - 16),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _activityLabel(SwarmDestination row, double rowWidth) {
     final activity = _activity!.read(row);
     return SessionActivityLabel(
       activity: activity,
       age: sessionActivityLabel(activity, widget.now()),
       style: DesktopChrome.text(size: 12, color: DesktopChrome.muted),
+      rowWidth: rowWidth,
     );
   }
 
@@ -512,6 +564,10 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
     );
   }
 
+  /// A row's least size: a finger's height on a phone, its text's elsewhere.
+  Size get _rowMinimum =>
+      workspaceIsCompact(context) ? const Size(0, kFingerTarget) : Size.zero;
+
   /// The commands, each with its shortcut: the whole page before there is
   /// anything to pick up, and the column beside the list after.
   Widget _commands(
@@ -534,7 +590,7 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
               foregroundColor: ink,
               textStyle: style,
               padding: const EdgeInsets.symmetric(vertical: 2),
-              minimumSize: Size.zero,
+              minimumSize: _rowMinimum,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               shape: const RoundedRectangleBorder(),
             ),
@@ -565,7 +621,7 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
             foregroundColor: ink,
             textStyle: style,
             padding: const EdgeInsets.symmetric(vertical: 2),
-            minimumSize: Size.zero,
+            minimumSize: _rowMinimum,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             shape: const RoundedRectangleBorder(),
           ),
@@ -603,6 +659,7 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
     required Color ink,
     required Color accent,
     required double cell,
+    required double width,
   }) {
     final sessions = _sessions;
     if (sessions == null) return null;
@@ -630,6 +687,7 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
             muted: muted,
             accent: accent,
             cell: cell,
+            width: width,
           ),
       ],
     );
@@ -643,6 +701,7 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
     required Color muted,
     required Color accent,
     required double cell,
+    required double width,
   }) {
     final machine = widget.app!.stateOf(row.machineId ?? '');
     final agent = row.agentId == null
@@ -661,7 +720,7 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
             : Colors.transparent,
         textStyle: style,
         padding: const EdgeInsets.symmetric(vertical: 2),
-        minimumSize: Size.zero,
+        minimumSize: _rowMinimum,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         shape: const RoundedRectangleBorder(),
       ),
@@ -697,6 +756,7 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome> {
               activity: activity,
               age: age,
               style: style.copyWith(color: muted),
+              rowWidth: width,
             ),
           ),
         ],

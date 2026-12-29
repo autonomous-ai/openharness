@@ -32,6 +32,18 @@ abstract interface class AppLog {
   });
 }
 
+/// An [AppLog] that holds lines for a while before it writes them.
+abstract interface class FlushableAppLog implements AppLog {
+  /// Writes what is held, now, and to disk before returning when [durable].
+  void flush({bool durable = false});
+}
+
+/// Writes the lines [appLog] is still holding, for a reader of its files.
+void flushAppLog({bool durable = false}) {
+  final sink = appLog;
+  if (sink is FlushableAppLog) sink.flush(durable: durable);
+}
+
 /// Level-named conveniences over [AppLog.record], kept as extensions so every
 /// [AppLog] implementation gets them for free without re-declaring the surface.
 extension AppLogX on AppLog {
@@ -59,13 +71,17 @@ extension AppLogX on AppLog {
 }
 
 /// [AppLog] backed by a per-day file under `~/.harness/logs`. Writes are
-/// synchronous and flushed (see [DailyLogFile]); IO errors are swallowed.
-class FileAppLog implements AppLog {
+/// synchronous — flushed per line, or batched when the file is (see
+/// [DailyLogFile.batch]); IO errors are swallowed.
+class FileAppLog implements FlushableAppLog {
   FileAppLog(this._file, {ErrorBurstFilter? burst, DateTime Function()? clock})
     : _burst = burst ?? ErrorBurstFilter(),
       _clock = clock ?? DateTime.now;
 
   final DailyLogFile _file;
+
+  @override
+  void flush({bool durable = false}) => _file.flush(durable: durable);
 
   /// Injected so the stamp this writes is a thing a test can assert, rather than
   /// a thing a test has to watch happen. Same reason [ErrorBurstFilter] takes one.
@@ -95,14 +111,18 @@ class FileAppLog implements AppLog {
     if (error != null) body.write('  err=$error');
 
     if (level != AppLogLevel.error) {
-      _file.append('[${logStamp(_clock())}] $body');
+      _file.append('[${logStamp(_clock())}] $body', oneLine: true);
       _appendStack(stackTrace);
       return;
     }
     final admitted = _burst.admit(body.toString());
     if (admitted == null) return;
-    _file.append('[${logStamp(_clock())}] $admitted');
+    _file.append('[${logStamp(_clock())}] $admitted', oneLine: true);
     _appendStack(stackTrace);
+    // On disk now, with every line held for a batch before it: an error is what
+    // the log is opened for, and the lines before it are why it happened — they
+    // must not wait on a timer an app about to go down may never see fire.
+    _file.flush(durable: true);
   }
 
   void _appendStack(StackTrace? stackTrace) {

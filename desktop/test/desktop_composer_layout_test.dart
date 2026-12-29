@@ -8,11 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/engine_availability.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/project_folder.dart';
+import 'package:harness/core/ssh_hosts.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shortcuts/app_keymap.dart';
 import 'package:harness/shortcuts/keymap_host.dart';
@@ -28,9 +30,14 @@ import 'package:harness/widgets/new_harness_paste.dart';
 
 import 'box_render_preview_test.dart' show loadPreviewFonts;
 import 'keymap_host_test.dart' show MemoryKeymap, key;
+import 'support/codex_accounts.dart';
 
 /// A launch boundary that records the user's reviewed choices without starting
 /// an agent, preparing a worktree, or contacting a real machine.
+const _folders = [
+  {'id': 'work', 'path': '/profiles/work', 'label': 'Work'},
+];
+
 class _ReviewApp extends AppNotifier {
   _ReviewApp({
     required String machineName,
@@ -65,15 +72,31 @@ class _ReviewApp extends AppNotifier {
   final List<String> branchNames;
   final launches = <Map<String, Object?>>[];
 
+  /// Work is an account of this computer's, and its folder is Work's.
+  @override
+  late final AccountsController accounts = AccountsController(
+    computers: () => const [
+      (id: 'review', name: 'office', here: true, online: true),
+    ],
+    ask: (_, _, _) async => codexAccounts(_folders),
+  );
+  final folders = <String, List<String>>{};
+
   @override
   Future<void> probeEngines(String machineId, {bool force = false}) async {}
 
   @override
-  Future<void> probeDsh(String machineId, {bool force = false}) async {}
+  Future<void> probeDsh(
+    String machineId, {
+    bool force = false,
+    bool userAction = false,
+  }) async {}
 
   @override
-  Future<GridModels> refreshGridModels(String machineId) async =>
-      const GridModels.unreachable();
+  Future<GridModels> refreshGridModels(
+    String machineId, {
+    bool userAction = false,
+  }) async => const GridModels.unreachable();
 
   @override
   Future<Map<String, dynamic>> readGitProject(
@@ -95,17 +118,19 @@ class _ReviewApp extends AppNotifier {
   Future<Map<String, dynamic>> listCodexProfiles(
     String machineId, {
     Set<String> observedPaths = const {},
-  }) async => {
-    'profiles': [
-      {'path': '/profiles/work', 'label': 'Work'},
-    ],
-  };
+  }) async => {'profiles': _folders};
 
   @override
   Future<Map<String, dynamic>> listRemoteFolder(
     String machineId,
     String? path,
-  ) async => {'path': path ?? '/work', 'entries': []};
+  ) async => {
+    'path': path ?? '/work',
+    'entries': [
+      for (final name in folders[path] ?? const <String>[])
+        {'name': name, 'isDir': true},
+    ],
+  };
 
   @override
   Future<String?> createAgent(
@@ -115,7 +140,9 @@ class _ReviewApp extends AppNotifier {
     bool bypassPermission = false,
     String? permissionMode,
     String? codexHome,
+    String? claudeHome,
     String? dsh,
+    String? swarmRole,
     GridModel? model,
     String? prompt,
     String? name,
@@ -125,6 +152,7 @@ class _ReviewApp extends AppNotifier {
     PaneSplitRequest? split,
     AgentCreationAttempt? attempt,
     HarnessPlacement? placement,
+    bool browser = false,
   }) async {
     launches.add({
       'machine': machineId,
@@ -397,6 +425,34 @@ void main() {
     );
   }
 
+  // anh Dee, 11-07 (#4196): the task starts three rows tall and grows to seven
+  // as it is typed; #2947 had cut the empty box to one row.
+  testWidgets('the task opens three rows tall and grows to seven', (
+    tester,
+  ) async {
+    await _mount(tester);
+    Future<double> heightWith(int lines) async {
+      await tester.enterText(
+        _task,
+        List.generate(lines, (i) => 'line $i').join('\n'),
+      );
+      await tester.pumpAndSettle();
+      return tester.getSize(_task).height;
+    }
+
+    final empty = tester.getSize(_task).height;
+    final three = await heightWith(3);
+    final four = await heightWith(4);
+    final seven = await heightWith(7);
+    final ten = await heightWith(10);
+    final one = await heightWith(1);
+    expect(three, empty, reason: 'An empty task is three rows tall');
+    expect(one, empty, reason: 'One row typed keeps three rows');
+    expect(four, greaterThan(three), reason: 'It grows past three rows');
+    expect(ten, seven, reason: 'It stops growing at seven rows');
+    expect(seven - three, closeTo((four - three) * 4, 1));
+  });
+
   testWidgets(
     'footer controls show their purpose and keep stable focus geometry',
     (tester) async {
@@ -435,7 +491,7 @@ void main() {
       for (final (name, message) in [
         ('model', 'Choose model: OpenAI'),
         ('approvals', 'Choose approval mode: Auto-approve'),
-        ('profile', 'Choose Codex account: Default account'),
+        ('profile', 'Choose Codex account: System default'),
       ]) {
         final tooltip = tester.widget<Tooltip>(
           find.descendant(of: _field(name), matching: find.byType(Tooltip)),
@@ -640,12 +696,103 @@ void main() {
 
         await tester.enterText(_query, 'autonomous-ai/openharness');
         await tester.pumpAndSettle();
-        expect(find.text('Clone openharness').hitTestable(), findsOneWidget);
+        expect(
+          find.text('Clone autonomous-ai/openharness').hitTestable(),
+          findsOneWidget,
+        );
         await key(tester, LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(fixture.box.field, NewHarnessField.projectMenu);
         expect(fixture.box.task, 'Keep the task draft');
         expect(fixture.app.launches, isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    }
+    testWidgets(
+      'Esc leaves a pasted link without choosing it ${brightness.name}',
+      (tester) async {
+        final fixture = await _mount(
+          tester,
+          brightness: brightness,
+          onBrowse: (_) {},
+        );
+        final before = fixture.box.project;
+        await tester.tap(_field('project'));
+        await tester.pumpAndSettle();
+        await tester.enterText(_query, 'https://github.com/org/repo');
+        await tester.pumpAndSettle();
+        expect(find.text('Clone org/repo').hitTestable(), findsOneWidget);
+        await key(tester, LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(_query.hitTestable(), findsNothing);
+        expect(fixture.box.project, before);
+        expect(fixture.app.launches, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+    testWidgets('A pasted folder path says Open ${brightness.name}', (
+      tester,
+    ) async {
+      final fixture = await _mount(
+        tester,
+        brightness: brightness,
+        onBrowse: (_) {},
+      );
+      // Another computer's folders: a local listing reads the real disk.
+      fixture.app.machineStates['review']!.localOnly = false;
+      fixture.app.folders['/work'] = ['api'];
+      await tester.tap(_field('project'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_query, '/work/api');
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+      expect(find.text('Open /work/api').hitTestable(), findsOneWidget);
+      expect(find.text('Folder on office').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+    for (final (typed, line, detail, why) in const [
+      (
+        'https://github.com/autonomous-ai',
+        'Not a repository link',
+        'Use github.com/owner/repo',
+        'Use a link to a repository, like github.com/owner/repo.',
+      ),
+      (
+        'git@gitlab-work:org/repo.git',
+        "gitlab-work isn't a GitHub host",
+        'Only GitHub repositories can be cloned here',
+        'gitlab-work does not lead to github.com on this computer.',
+      ),
+    ]) {
+      testWidgets('A refused paste is two lines and does not read as a choice: '
+          '$line ${brightness.name}', (tester) async {
+        final fixture = await _mount(
+          tester,
+          brightness: brightness,
+          onBrowse: (_) {},
+        );
+        fixture.box.sshHosts = const _FixedSshHosts('gitlab.com');
+        await tester.tap(_field('project'));
+        await tester.pumpAndSettle();
+        await tester.enterText(_query, typed);
+        await tester.pumpAndSettle();
+        await tester.enterText(_query, typed);
+        await tester.pumpAndSettle();
+        final row = find.byKey(
+          const ValueKey(
+            'new-harness-option-${NewHarnessController.pasteInvalidId}',
+          ),
+        );
+        expect(find.text(line).hitTestable(), findsOneWidget);
+        expect(find.text(detail).hitTestable(), findsOneWidget);
+        expect(find.text(why), findsNothing);
+        final fill = tester
+            .widget<Material>(
+              find.descendant(of: row, matching: find.byType(Material)).first,
+            )
+            .color;
+        expect(fill, isNot(DesktopChrome.activeSelection));
+        expect(fixture.box.selected?.enabled, isFalse);
         expect(tester.takeException(), isNull);
       });
     }
@@ -663,7 +810,8 @@ void main() {
         expect(_query.hitTestable(), findsOneWidget);
         expect(_machine, findsNothing);
         final menu = tester.getRect(_chooser);
-        expect(menu.width, greaterThanOrEqualTo(400));
+        // As wide as the app's other dropdowns, unless a name needs more.
+        expect(menu.width, greaterThanOrEqualTo(240));
         final hint = find.descendant(
           of: _query,
           matching: find.text('Search repos'),
@@ -1164,7 +1312,7 @@ void main() {
       'Repo, office:/work/autonomous-harness',
       'Model, OpenAI',
       'Approvals, Auto-approve',
-      'Account, Default account',
+      'Account, System default',
     ]) {
       final node = tester.getSemantics(find.bySemanticsLabel(label));
       expect(node.getSemanticsData().hasAction(ui.SemanticsAction.tap), isTrue);
@@ -1658,4 +1806,15 @@ void main() {
       );
     }
   }
+}
+
+class _FixedSshHosts implements SshHosts {
+  const _FixedSshHosts(this.host);
+  final String host;
+
+  @override
+  Future<String?> resolveHost(String alias) async => host;
+
+  @override
+  Future<List<String>> githubAliases() async => const [];
 }

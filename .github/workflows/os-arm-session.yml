@@ -7,16 +7,6 @@ on:
         description: 'Prepare a private fixture for accelerated local acceptance; does not claim a passing VM test'
         type: boolean
         default: true
-  push:
-    branches: ['os-polish/arm-graphical']
-    paths:
-      - 'os/tests/arm_session*'
-      - 'os/tests/test_arm_session.py'
-      - 'os/tests/arm-session.lock.json'
-      - 'os/tools/fedora_payload.py'
-      - 'os/tools/build-fedora-package.py'
-      - 'os/packaging/fedora/**'
-      - '.github/workflows/os-arm-session.yml'
 
 permissions:
   contents: read
@@ -35,7 +25,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: 22.23.2
+          node-version: 24.22.2
           cache: npm
           cache-dependency-path: cli/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
@@ -56,16 +46,18 @@ jobs:
           make -C os check
       - name: Build the exact native Harness runtime
         run: bash os/tools/build-runtime.sh
+      - name: Verify the pinned upstream default agent
+        run: python3 os/tools/opencode_payload.py --archives os/work/opencode-archives --output os/work/opencode-payload
       - name: Build the Fedora session RPM with declared native inputs
         run: |
           image=$(python3 -c 'import json; print(json.load(open("os/tests/arm-session.lock.json"))["root_image"])')
           docker run --rm --platform linux/arm64 --memory=4g --cpus=2 --pids-limit=1024 \
             --mount "type=bind,source=$PWD,target=/source" --workdir /source "$image" \
-            bash -c 'manager=$(command -v dnf5 || command -v microdnf); "$manager" install -y --setopt=install_weak_deps=False --setopt=gpgcheck=True python3 git rpm-build && python3 os/tools/build-fedora-package.py --runtime os/work/runtime --runtime-source "$(git -c safe.directory=/source rev-parse HEAD)" --output os/work/fedora-package'
+            bash -c 'manager=$(command -v dnf5 || command -v microdnf); "$manager" install -y --setopt=install_weak_deps=False --setopt=gpgcheck=True python3 git rpm-build && python3 os/tools/build-fedora-package.py --runtime os/work/runtime --runtime-source "$(git -c safe.directory=/source rev-parse HEAD)" --agent os/work/opencode-payload --output os/work/fedora-package'
           sudo chown -R "$USER:$(id -gn)" os/work/fedora-package
       - name: Prepare the fresh fixture or exercise the full graphical session
         env:
-          PREPARE_ONLY: ${{ github.event_name == 'push' || inputs.prepare_only }}
+          PREPARE_ONLY: ${{ inputs.prepare_only }}
         run: |
           args=()
           if [[ "$PREPARE_ONLY" == true ]]; then args+=(--prepare-only); fi
@@ -89,7 +81,7 @@ jobs:
           retention-days: 14
           compression-level: 6
       - name: Retain the private fixture for accelerated acceptance
-        if: success() && (github.event_name == 'push' || inputs.prepare_only)
+        if: success() && inputs.prepare_only
         uses: actions/upload-artifact@v6
         with:
           name: harness-arm-session-fixture

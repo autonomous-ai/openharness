@@ -88,6 +88,14 @@ describe('DialLog', () => {
     expect(text).toMatch(/dial heartbeat back after 121s/)
   })
 
+  it('tells its caller which of the dial\'s lines was the alive heartbeat', async () => {
+    const log = new DialLog(dir(), { now: clock().now })
+    expect(log.device('I (60000) ui: alive up=60s heap=100/200')).toBe(true)
+    expect(log.device('I (1234) touch: press (200,300)')).toBe(false)
+    expect(log.device('W (1234) pro_cable: agents: torn 3')).toBe(false)
+    await log.flush()
+  })
+
   it('restarts the watch when the dial greets again (a reboot on an open port)', async () => {
     const d = dir()
     const c = clock()

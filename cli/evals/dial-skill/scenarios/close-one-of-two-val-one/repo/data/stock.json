@@ -1,0 +1,6 @@
+[
+  { "pattern": "fernbank", "on_hand": 5, "promised": 14, "keep": 24 },
+  { "pattern": "teasel", "on_hand": 31, "promised": 12, "keep": 24 },
+  { "pattern": "rookery", "on_hand": 58, "promised": 6, "keep": 24 },
+  { "pattern": "hedge-school", "on_hand": 20, "promised": 0, "keep": 12 }
+]

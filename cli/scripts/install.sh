@@ -19,18 +19,19 @@
 # Login and start are deliberately separate: login saves a native SSO session, while start launches the
 # adapter from that session. The running daemon auto-updates itself thereafter (polls the same manifest).
 # There is no system Node prerequisite. The CLI is plain JS (no native binary, no code-signing) and it runs on a
-# checksum-verified Node this installer puts in ~/.harness/runtime — the same runtime Desktop Harness
-# manages, shared on purpose so one cli.js is never run by two different Nodes. Your own Node and nvm
-# are neither required nor touched.
+# checksum-verified Node this installer puts in ~/.harness/runtime (on Linux, in the XDG state folder: see
+# harness_roots) — the same runtime Desktop Harness manages, shared on purpose so one cli.js is never run
+# by two different Nodes. Your own Node and nvm are neither required nor touched.
 #
 # What the CLI RUNS is a short list — tmux (its only terminal backend), `ps`, and on a Linux desktop
 # the clipboard helper for the active display — and step 1 checks exactly that list. Everything else
-# here (Homebrew, apt, curl/tar/sed/awk/sha256sum) is only a way of obtaining one of those or of
-# downloading a runtime, and is looked at only when the thing it obtains is missing: a Mac with tmux
-# never hears about Homebrew, and the download tools are checked only when something is downloaded.
-# On a Mac without tmux, Homebrew is used if it is already there; otherwise tmux comes the way Node
-# does — a checksum-verified MANAGED build from our manifest into ~/.harness/runtime, no compiler,
-# no package manager and no password (see cli/scripts/build-managed-tmux.sh).
+# here (a Homebrew prefix, apt, curl/tar/sed/awk/sha256sum) is only a way of obtaining one of those or
+# of downloading a runtime, and is looked at only when the thing it obtains is missing: a Mac with tmux
+# on PATH never hears about Homebrew, and the download tools are checked only when something is
+# downloaded. On a Mac without tmux on PATH, a tmux Homebrew already installed is used from its
+# prefix's bin, and Homebrew itself is never run; otherwise tmux comes the way Node does — a
+# checksum-verified MANAGED build from our manifest into ~/.harness/runtime, no compiler, no package
+# manager and no password (see cli/scripts/build-managed-tmux.sh).
 # Desktop mode (`--desktop`) trusts the app's own host pre-flight and skips step 1; host mode
 # (`--host`) is the app handing step 1 to a real terminal for its password prompts and stops after it.
 # The runtime's absolute path is baked into the launcher, so a Finder launch — where PATH is
@@ -72,23 +73,133 @@ RUNTIME_METADATA_URL="${HARNESS_RUNTIME_METADATA_URL:-https://storage.googleapis
 # Published by release-tmux-runtime.yml (`make upload-tmux-runtime`): macOS tmux built against static
 # libevent/ncurses, its own manifest because the Node one already has a "darwin-arm64" key.
 TMUX_METADATA_URL="${HARNESS_TMUX_METADATA_URL:-https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/tmux/metadata.json}"
-# Published by release-grid-runtime.yml: the grid CLI at the version this harness release PINS, in its
+# The grid CLI, at the version its manifest PINS: no longer released, what was published stays. Its
 # own manifest for the reason tmux has one. This installer lays the first one down (step 3b); the
 # daemon follows the pin on every start after that (ensureManagedGrid, cli/src/lib/runtimeInstall.ts).
 GRID_METADATA_URL="${HARNESS_GRID_METADATA_URL:-https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/grid/metadata.json}"
-# Published by release-tui.yml: hn, the native terminal client, one static binary per platform.
+# hn, the native terminal client: one static binary per platform, from its published manifest.
 TUI_METADATA_URL="${HARNESS_TUI_MANIFEST_URL:-https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/tui/metadata.json}"
 HARNESS_KEY="${HARNESS_KEY:-cli}"
-CLI_DIR="$HOME/.harness/cli"
-RUNTIME_DIR="$HOME/.harness/runtime"
+# The two folders Harness keeps its files in, by the rule every Harness program follows
+# (cli/src/config/harnessHome.ts). On Linux, the XDG data and state folders; while only ~/.harness
+# exists, ~/.harness, which the daemon moves at its next start. Elsewhere ~/.harness. The data root's
+# marker (.harness-root) is the one switch: it is there only once that move is done, or after a fresh
+# install, so a folder something else made there switches nothing.
+harness_roots() {
+  HARNESS_DATA_ROOT="$HOME/.harness"
+  HARNESS_STATE_ROOT="$HOME/.harness"
+  [ "$(uname -s)" = Linux ] || return 0
+  # Only an absolute path counts, as the XDG spec says. A run of / is squeezed to one and a trailing
+  # one dropped, so the paths written into the launcher and current-node are spelled as the CLI's own
+  # join spells them.
+  case "${XDG_DATA_HOME:-}" in
+    /*) _xdg_data="$(printf '%s' "$XDG_DATA_HOME" | tr -s /)"; _xdg_data="${_xdg_data%/}/harness" ;;
+    *)  _xdg_data="$HOME/.local/share/harness" ;;
+  esac
+  case "${XDG_STATE_HOME:-}" in
+    /*) _xdg_state="$(printf '%s' "$XDG_STATE_HOME" | tr -s /)"; _xdg_state="${_xdg_state%/}/harness" ;;
+    *)  _xdg_state="$HOME/.local/state/harness" ;;
+  esac
+  if [ -f "$_xdg_data/.harness-root" ] || [ ! -e "$HOME/.harness" ]; then
+    HARNESS_DATA_ROOT="$_xdg_data"
+    HARNESS_STATE_ROOT="$_xdg_state"
+  fi
+}
+harness_roots
+# A fresh install on the XDG roots marks its data root Harness's, so a ~/.harness something old makes
+# later never takes the computer back. One on ~/.harness, or marked already, has nothing to mark.
+mark_data_root() {
+  [ "$HARNESS_DATA_ROOT" != "$HOME/.harness" ] && [ ! -f "$HARNESS_DATA_ROOT/.harness-root" ] || return 0
+  (umask 077 && mkdir -p "$HARNESS_DATA_ROOT" && printf '1\n' > "$HARNESS_DATA_ROOT/.harness-root")
+}
+CLI_DIR="$HARNESS_DATA_ROOT/cli"
+RUNTIME_DIR="$HARNESS_STATE_ROOT/runtime"
 CURRENT_NODE_FILE="$RUNTIME_DIR/current-node"
 CURRENT_TMUX_FILE="$RUNTIME_DIR/current-tmux"
 CURRENT_GRID_FILE="$RUNTIME_DIR/current-grid"
 BIN_DIR="$HOME/.local/bin"
 LAUNCHER="$BIN_DIR/harness"
 # Where `harness tui` looks for hn's binary (cli/src/tui/index.ts), and the `hn` command.
-TUI_BIN="$HOME/.harness/bin/harness-tui"
+TUI_BIN="$HARNESS_DATA_ROOT/bin/harness-tui"
 HN_LAUNCHER="$BIN_DIR/hn"
+
+# The login entry (Linux): an XDG autostart entry the desktop session runs at each login, inside the
+# session, so the daemon gets its display as when someone types `harness start`. Not a systemd unit: one
+# starts before the session's display reaches the user manager, and ends with the last session unless
+# lingering. Named harnessd.desktop to stay apart from Desktop's menu entry (harness.desktop). Its
+# folder is $XDG_CONFIG_HOME's only when that is absolute, as the XDG spec says.
+login_entry_file() {
+  case "${XDG_CONFIG_HOME:-}" in
+    /*) printf '%s/autostart/harnessd.desktop\n' "$XDG_CONFIG_HOME" ;;
+    *)  printf '%s/.config/autostart/harnessd.desktop\n' "$HOME" ;;
+  esac
+}
+# `"<launcher>" start`, quoted as the Desktop Entry spec quotes an argument, inside a value that is then
+# read as a string: so a backslash is doubled twice, `"`, a backtick and `$` take an escaped backslash,
+# and `%` (a field code there) is doubled.
+login_entry_exec() {
+  printf '"%s" start\n' "$(printf '%s' "$LAUNCHER" | sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g')"
+}
+# The file is there and its first Exec= line is this launcher's: the entry this script writes.
+login_entry_own() {
+  [ -f "$1" ] && [ "$(grep '^Exec=' "$1" | head -n 1)" = "Exec=$(login_entry_exec)" ]
+}
+# Turned off where the person turns off any login item: Hidden=true, or GNOME's or MATE's own key.
+login_entry_off() {
+  grep -qx -e 'Hidden=true' -e 'X-GNOME-Autostart-enabled=false' -e 'X-MATE-Autostart-enabled=false' "$1"
+}
+login_entry_on() {
+  _login_entry="$(login_entry_file)"
+  login_entry_own "$_login_entry" && ! login_entry_off "$_login_entry"
+}
+# Writes its own entry when there is none or its own is on; any other file is left as it is, so the
+# person's choice, or another app's entry (the Linux Device app's), stands. Atomic: a temp file in the
+# same folder, then a rename. A launcher path holding a control character cannot be written in one
+# Exec= line, so it gets none.
+write_login_entry() {
+  case "$LAUNCHER" in *[[:cntrl:]]*) return 0 ;; esac
+  _login_entry="$(login_entry_file)"
+  if [ -e "$_login_entry" ] && ! login_entry_on; then
+    if login_entry_own "$_login_entry"; then
+      echo "  · Start at login is off"
+    else
+      echo "  · Start at login: set by another app"
+    fi
+    return 0
+  fi
+  _login_staged="$_login_entry.$$.tmp"
+  if mkdir -p "$(dirname "$_login_entry")" \
+      && printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Harness' "Exec=$(login_entry_exec)" \
+        'X-GNOME-Autostart-enabled=true' > "$_login_staged" \
+      && chmod 644 "$_login_staged" && mv -f "$_login_staged" "$_login_entry"; then
+    echo "  ✓ Starts at login"
+  else
+    rm -f "$_login_staged"
+    return 1
+  fi
+}
+
+# The PATH of the terminal this runs in, before the steps below put ~/.local/bin on the installer's
+# own: the closing advice is about the person's PATH. Checked against the installer's, the advice to
+# fix it never printed, and on a fresh Mac the `hn` it said to type was "command not found" (macOS VM,
+# 2026-10-09).
+ORIGINAL_PATH="$PATH"
+
+# A computer with no coding agent and no Harness yet, before this install changes that: hn's first
+# window opens on OpenCode there, so step 4b downloads it, as the desktop app does during its setup
+# (desktop/lib/bootstrap/agent_prefetch.dart `alreadyHasAnAgent`, the same places).
+no_agent_yet() {
+  for path in "$CLI_DIR" "$HOME/.claude" "$HOME/.codex" "$HOME/.opencode/bin/opencode" \
+      "$HOME/.bun/bin/opencode" "$HOME/.config/opencode" "$HOME/.local/share/opencode"; do
+    [ -e "$path" ] && return 1
+  done
+  for name in claude codex opencode; do
+    command -v "$name" >/dev/null 2>&1 && return 1
+  done
+  return 0
+}
+NEW_COMPUTER=0
+if no_agent_yet; then NEW_COMPUTER=1; fi
 
 # Shared by every download in this file — tmux in step 1 and Node in step 2 — so both manifests are
 # read by one implementation. Everything here must run in plain POSIX sh: there is no Node yet.
@@ -184,7 +295,7 @@ case "$(basename "${SHELL:-/bin/sh}")" in
 esac
 }
 
-# The managed grid for this computer: download, verify, unpack under ~/.harness/runtime and record it
+# The managed grid for this computer: download, verify, unpack under $RUNTIME_DIR and record it
 # in current-grid (what the daemon reads, like current-node). Returns non-zero, having said why,
 # instead of exiting: the caller decides that a missing grid is not a failed install — the harness
 # works without one, and the daemon fetches it on its next start. Laid down READ-ONLY, the bin
@@ -192,7 +303,7 @@ esac
 # it cannot write to is what makes that fail loudly instead of overwriting the pin. Never linked into
 # ~/.local/bin — see the call site.
 # hn — Harness in a terminal: tmux's keys and ~/.tmux.conf, every harness on every machine. Its
-# binary from release-tui.yml's manifest, checksum-verified and run once before it replaces anything,
+# binary from its published manifest, checksum-verified and run once before it replaces anything,
 # where `harness tui` finds it. Optional like the grid: `hn` fetches the binary itself on its first
 # run (`harness tui --install`), so a failure here says so and the install goes on.
 install_hn() {
@@ -228,7 +339,7 @@ install_hn() {
     return 1
   fi
   chmod 755 "$tui_staging"
-  if ! "$tui_staging" --version >/dev/null 2>&1; then
+  if ! "$tui_staging" --version </dev/null >/dev/null 2>&1; then
     echo "  ✗ hn does not run on this computer." >&2
     rm -f "$tui_staging"
     return 1
@@ -289,7 +400,7 @@ install_managed_grid() {
   fi
   chmod 555 "$grid_target/bin/grid" "$grid_target/bin" 2>/dev/null || true
   # Its update check off, as the daemon keeps it: this binary is the pin, not grid's to replace.
-  if ! GRID_NO_UPDATE_CHECK=1 "$grid_target/bin/grid" --version >/dev/null 2>&1; then
+  if ! GRID_NO_UPDATE_CHECK=1 "$grid_target/bin/grid" --version </dev/null >/dev/null 2>&1; then
     echo "  ✗ The managed grid does not run on this computer: $grid_target/bin/grid" >&2
     return 1
   fi
@@ -309,11 +420,14 @@ require_command() {
   }
 }
 
+# Every program this script starts that might read its stdin gets /dev/null: under `curl … | sh -s` the
+# script is sh's stdin, and on 2026-11-17 `brew` read part of it, so the install stopped without a word.
+# sudo asks for a password on the tty, not on stdin.
 apt_as_root() {
   if [ "$(id -u)" -eq 0 ]; then
-    apt-get "$@"
+    apt-get "$@" </dev/null
   elif command -v sudo >/dev/null 2>&1; then
-    sudo apt-get "$@"
+    sudo apt-get "$@" </dev/null
   else
     echo "✗ Installing system packages needs root access, but sudo is unavailable." >&2
     return 1
@@ -330,7 +444,7 @@ install_with_apt() {
 }
 
 tmux_runs() {
-  command -v tmux >/dev/null 2>&1 && tmux -V >/dev/null 2>&1
+  command -v tmux >/dev/null 2>&1 && tmux -V </dev/null >/dev/null 2>&1
 }
 
 # The managed tmux for this Mac: download, verify, unpack under ~/.harness/runtime, record it in
@@ -391,7 +505,7 @@ install_managed_tmux() {
     rm -rf "$tmux_staging"
     trap - EXIT INT TERM
   fi
-  "$tmux_target/bin/tmux" -V >/dev/null 2>&1 || {
+  "$tmux_target/bin/tmux" -V </dev/null >/dev/null 2>&1 || {
     echo "✗ The managed tmux does not run on this computer: $tmux_target/bin/tmux" >&2
     exit 22
   }
@@ -409,29 +523,17 @@ case "$(uname -s)" in
     if tmux_runs; then
       : # tmux runs. How it got here is nobody's business, and nothing else is looked at.
     else
-      # A Homebrew installed for a different shell is still installed — and if it is here at all,
-      # its tmux is preferred: it is what the owner already maintains. The prefixes are overridable
-      # so a test (or an unusual install) can say where, or that there is none.
-      if ! command -v brew >/dev/null 2>&1; then
-        for brew_prefix in ${HARNESS_HOMEBREW_PREFIXES:-/opt/homebrew /usr/local}; do
-          if [ -x "$brew_prefix/bin/brew" ]; then
-            eval "$("$brew_prefix/bin/brew" shellenv 2>/dev/null || true)"
-            break
-          fi
-        done
-      fi
-      if command -v brew >/dev/null 2>&1; then
-        echo "▸ Installing tmux via Homebrew"
-        # --force-bottle: use Homebrew's prebuilt bottle if there is one, and fail FAST if there is
-        # not, rather than dragging the person into a from-source build. Homebrew stopped shipping
-        # Intel (x86_64) bottles in 2025, so on an Intel Mac `brew install tmux` would otherwise
-        # compile tmux + its deps and demand the Command Line Tools — the exact slow, password-and-
-        # compiler path the managed build exists to avoid. When no bottle is available this returns
-        # non-zero and the managed download below takes over.
-        brew install --force-bottle tmux || echo "▸ No Homebrew tmux bottle for this Mac; using the managed build instead."
-      fi
-      # No Homebrew, or a Homebrew that could not (no bottle): the managed build. Nothing to compile,
-      # nothing to ask a password for — the same checksum-verified download Node gets in step 2.
+      # Homebrew is never run: on 2026-11-17 `brew install tmux` updated Homebrew, ran its cleanup and
+      # replaced openssl on a new user's Mac. A tmux Homebrew already installed is still used, found in
+      # its prefix's bin, which a Finder launch's PATH lacks; the prefixes are overridable so a test
+      # (or an unusual install) can say where, or that there is none.
+      for brew_prefix in ${HARNESS_HOMEBREW_PREFIXES:-/opt/homebrew /usr/local}; do
+        [ -x "$brew_prefix/bin/tmux" ] || continue
+        export PATH="$brew_prefix/bin:$PATH"
+        if tmux_runs; then break; fi
+      done
+      # No Homebrew tmux that runs: the managed build. Nothing to compile, nothing to ask a password
+      # for — the same checksum-verified download Node gets in step 2.
       tmux_runs || install_managed_tmux
     fi
     ;;
@@ -495,7 +597,7 @@ tmux_runs || {
   echo "✗ tmux is required but did not pass verification." >&2
   exit 22
 }
-echo "✓ tmux ready ($(tmux -V))"
+echo "✓ tmux ready ($(tmux -V </dev/null))"
 if [ "$INSTALL_MODE" = "host" ]; then
   ensure_path_rc
   echo "✓ Host requirements ready."
@@ -506,10 +608,10 @@ else
 fi
 
 # 2. Resolve the Node that will run the CLI (and this installer's own JSON parse + sha256 verify in
-#    step 3). The CLI runs on the MANAGED runtime under ~/.harness/runtime, not on whatever Node the
+#    step 3). The CLI runs on the MANAGED runtime under $RUNTIME_DIR, not on whatever Node the
 #    computer happens to have:
 #      1. $HARNESS_NODE_BINARY — Desktop Harness handing over the runtime it just validated.
-#      2. ~/.harness/runtime/current-node — the managed runtime, if it is already here.
+#      2. $RUNTIME_DIR/current-node — the managed runtime, if it is already here.
 #      3. otherwise, download it.
 #    A Node on PATH is used only as a last resort, on a platform we publish no runtime for.
 #
@@ -517,13 +619,13 @@ fi
 #    driven from the desktop app and from a terminal must be ONE cli.js on ONE Node, and a `node`
 #    that PATH resolves is none of stable, shared, or ours — it moves with nvm, it differs between a
 #    Finder launch and a Terminal launch, and it can be upgraded out from under a running daemon.
-#    Nothing outside ~/.harness is read or changed either way; the user's own Node is left alone.
+#    Nothing outside Harness's own folders is read or changed either way; the user's own Node is left alone.
 #
 #    Everything in this step must run in plain POSIX sh: there is no Node yet to lean on.
 
 # Prints the major version of $1, or nothing when it cannot be run.
 node_major() {
-  "$1" -e 'process.stdout.write(String(process.versions.node.split(".")[0]))' 2>/dev/null || true
+  "$1" -e 'process.stdout.write(String(process.versions.node.split(".")[0]))' </dev/null 2>/dev/null || true
 }
 
 node_is_usable() {
@@ -531,7 +633,36 @@ node_is_usable() {
   [ -x "$1" ] || return 1
   _major="$(node_major "$1")"
   [ -n "$_major" ] || return 1
-  [ "$_major" -ge 20 ] 2>/dev/null || return 1
+  [ "$_major" -ge 22 ] 2>/dev/null || return 1
+  return 0
+}
+
+# The Node range the CLI runs on: cli/package.json's engines.node, where it is declared. This script runs from a
+# download with no checkout beside it, so it carries the range word for word (install.spec.ts holds the two equal). It
+# judges only a Node taken from PATH: the managed runtime is the pinned one.
+NODE_ENGINES='>=22.15.0 <27'
+
+# Prints what $1 prints for `-v`, or nothing when it cannot be run.
+node_version() {
+  "$1" -v </dev/null 2>/dev/null || true
+}
+
+# Whether the Node at $1 is inside NODE_ENGINES (">=A.B.C <N"): a plain vA.B.C release, nothing else.
+node_in_range() {
+  [ -n "${1:-}" ] && [ -x "$1" ] || return 1
+  _v="$(node_version "$1")"
+  case "$_v" in v*) _v="${_v#v}" ;; *) return 1 ;; esac
+  case "$_v" in ''|*[!0-9.]*|.*|*.|*..*) return 1 ;; esac
+  _a="${_v%%.*}"; _rest="${_v#*.}"; _b="${_rest%%.*}"; _c="${_rest#*.}"
+  case "$_rest" in *.*.*) return 1 ;; *.*) ;; *) return 1 ;; esac
+  _low="${NODE_ENGINES#>=}"; _low="${_low%% *}"; _below="${NODE_ENGINES##*<}"
+  _la="${_low%%.*}"; _lrest="${_low#*.}"; _lb="${_lrest%%.*}"; _lc="${_lrest#*.}"
+  [ "$_a" -lt "$_below" ] || return 1
+  [ "$_a" -ge "$_la" ] || return 1
+  [ "$_a" -gt "$_la" ] && return 0
+  [ "$_b" -ge "$_lb" ] || return 1
+  [ "$_b" -gt "$_lb" ] && return 0
+  [ "$_c" -ge "$_lc" ] || return 1
   return 0
 }
 
@@ -544,7 +675,7 @@ if [ -n "$NODE_BIN" ]; then
     exit 1
   fi
   if ! node_is_usable "$NODE_BIN"; then
-    echo "✗ HARNESS_NODE_BINARY is older than Node 20: $NODE_BIN ($("$NODE_BIN" -v 2>/dev/null || echo unknown))" >&2
+    echo "✗ HARNESS_NODE_BINARY is older than Node 22: $NODE_BIN ($("$NODE_BIN" -v </dev/null 2>/dev/null || echo unknown))" >&2
     exit 1
   fi
 fi
@@ -556,7 +687,7 @@ if [ -z "$NODE_BIN" ] && [ -r "$CURRENT_NODE_FILE" ]; then
     "$RUNTIME_DIR"/*)
       if node_is_usable "$managed_node"; then
         NODE_BIN="$managed_node"
-        echo "▸ Using the managed Node runtime already installed ($("$NODE_BIN" -v))"
+        echo "▸ Using the managed Node runtime already installed ($("$NODE_BIN" -v </dev/null))"
       fi
       ;;
   esac
@@ -581,12 +712,18 @@ if [ -z "$NODE_BIN" ]; then
 
   if [ -z "$node_platform" ]; then
     path_node="$(command -v node 2>/dev/null || true)"
-    if [ -n "$path_node" ] && node_is_usable "$path_node"; then
+    if [ -n "$path_node" ] && node_in_range "$path_node"; then
       echo "▸ No managed Node runtime is published for $(uname -s)/$(uname -m) — using $path_node"
       NODE_BIN="$path_node"
     else
-      echo "✗ No managed Node runtime is published for $(uname -s)/$(uname -m), and no Node >= 20 on PATH." >&2
-      echo "  Install Node 20+ from https://nodejs.org, then re-run this installer." >&2
+      path_found="no node on PATH"
+      if [ -n "$path_node" ]; then
+        path_version="$(node_version "$path_node")"
+        path_found="${path_version:-a node with no version} at $path_node"
+      fi
+      echo "✗ No managed Node runtime is published for $(uname -s)/$(uname -m), and the Node on PATH is not one Harness runs on." >&2
+      echo "  Harness runs on Node $NODE_ENGINES; found $path_found." >&2
+      echo "  Install a Node in that range from https://nodejs.org, then re-run this installer." >&2
       exit 1
     fi
   fi
@@ -689,10 +826,11 @@ fi
 # 3. Fetch manifest, download + sha256-verify cli.js & notify.mjs, install them + the launcher (all in
 #    Node so it works identically on macOS/Linux without shasum/sha256sum差异).
 echo "▸ Installing harness from $METADATA_URL"
-HARNESS_METADATA_URL="$METADATA_URL" HARNESS_KEY="$HARNESS_KEY" HARNESS_NODE_BINARY="$NODE_BIN" "$NODE_BIN" <<'HARNESSJS'
+mark_data_root
+HARNESS_METADATA_URL="$METADATA_URL" HARNESS_KEY="$HARNESS_KEY" HARNESS_NODE_BINARY="$NODE_BIN" HARNESS_CLI_DIR="$CLI_DIR" "$NODE_BIN" <<'HARNESSJS'
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto')
 const META = process.env.HARNESS_METADATA_URL, KEY = process.env.HARNESS_KEY, NODE = process.env.HARNESS_NODE_BINARY
-const dir = path.join(os.homedir(), '.harness', 'cli')
+const dir = process.env.HARNESS_CLI_DIR
 const bin = path.join(os.homedir(), '.local', 'bin')
 ;(async () => {
   const res = await fetch(META)
@@ -713,7 +851,10 @@ const bin = path.join(os.homedir(), '.local', 'bin')
   await fetchVerified(entry.notify, 'notify.mjs')
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module' }) + '\n')
   const shellQuote = value => "'" + value.replaceAll("'", "'\\''") + "'"
-  fs.writeFileSync(path.join(bin, 'harness'), '#!/bin/sh\nexec ' + shellQuote(NODE) + ' ' + shellQuote(path.join(dir, 'cli.js')) + ' "$@"\n', { mode: 0o755 })
+  // Node starts on the release's own settings, whatever runs harness: NODE_START_VARIABLES, cli/src/lib/launchers.ts,
+  // whose line install.spec.ts holds this one to.
+  const unset = 'unset NODE_OPTIONS NODE_PATH NODE_REPL_EXTERNAL_MODULE NODE_ICU_DATA NODE_CHANNEL_FD NODE_CHANNEL_SERIALIZATION_MODE NODE_UNIQUE_ID NODE_CLUSTER_SCHED_POLICY NODE_COMPILE_CACHE NODE_COMPILE_CACHE_PORTABLE NODE_DISABLE_COMPILE_CACHE NODE_V8_COVERAGE NODE_REDIRECT_WARNINGS NODE_DEBUG NODE_DEBUG_NATIVE NODE_DISABLE_COLORS NODE_NO_WARNINGS NODE_PENDING_DEPRECATION NODE_PENDING_PIPE_INSTANCES NODE_PRESERVE_SYMLINKS NODE_PRESERVE_SYMLINKS_MAIN NODE_REPL_HISTORY NODE_REPL_HISTORY_SIZE NODE_REPL_MODE NODE_NO_READLINE NODE_INSPECT_RESUME_ON_START NODE_SKIP_PLATFORM_CHECK NODE_TEST_CONTEXT NODE_TEST_WORKER_ID NODE_TLS_REJECT_UNAUTHORIZED NODE_USE_ENV_PROXY NODE_USE_SYSTEM_CA ICU_TIMEZONE_FILES_DIR ICU_ENABLE_TENTATIVE_ERA OPENSSL_CONF OPENSSL_CONF_INCLUDE OPENSSL_ENGINES OPENSSL_MODULES OPENSSL_armcap OPENSSL_ia32cap UV_THREADPOOL_SIZE UV_USE_IO_URING UNDICI_NO_WASM_SIMD'
+  fs.writeFileSync(path.join(bin, 'harness'), '#!/bin/sh\n' + unset + '\nexec ' + shellQuote(NODE) + ' ' + shellQuote(path.join(dir, 'cli.js')) + ' "$@"\n', { mode: 0o755 })
   console.log('  ✓ installed harness ' + entry.version + ' → ' + dir)
   // Delegate through harness so runtime repairs and update pins apply to both commands.
   // Preserve existing entries, including dangling development links. Never write through a link
@@ -737,10 +878,15 @@ HARNESSJS
 #     every start, so a download that fails here is retried by `harness start`. Never linked into
 #     ~/.local/bin — that path is grid's own installer's (uv's, on a Mac) — the daemon puts the
 #     managed grid on an agent pane's PATH itself. Host mode installs no CLI, so no grid either.
+#     The desktop app's first run leaves grid to its first use (the daemon's ensureGrid installs it
+#     when a grid feature is first reached): it was a 17 s download in front of a new user's first
+#     harness on a fresh Mac (macOS VM, 2026-10-08), for an add-on most never open.
 if [ "$INSTALL_MODE" != "host" ]; then
-  echo "▸ Installing the managed grid into $RUNTIME_DIR"
-  install_managed_grid || echo "  · the grid runtime will be fetched by the daemon on its next start"
-  "$NODE_BIN" "$HOME/.harness/cli/cli.js" dsh builtins || echo "  · Core harnesses will be prepared on the next start"
+  if [ "$INSTALL_MODE" != "desktop" ]; then
+    echo "▸ Installing the managed grid into $RUNTIME_DIR"
+    install_managed_grid || echo "  · grid will be set up the first time a grid feature is used"
+  fi
+  "$NODE_BIN" "$CLI_DIR/cli.js" dsh builtins </dev/null || echo "  · Core harnesses will be prepared on the next start"
 fi
 
 # 3c. hn's binary (the standalone install; Desktop's CLI fetches it on the first `hn`).
@@ -749,15 +895,57 @@ if [ "$INSTALL_MODE" = "standalone" ]; then
   install_hn || echo "  · hn will download itself the first time you run it"
 fi
 
+# 3d. Start at login (Linux), in both modes that install the CLI. Optional: an entry that cannot be
+#     written leaves the tool's own error and the install goes on; `harness start` still works by hand.
+if [ "$INSTALL_MODE" != "host" ] && [ "$(uname -s)" = Linux ]; then
+  write_login_entry || true
+fi
+
 # 4. Ensure ~/.local/bin is on PATH (per shell), idempotently — defined up with the other helpers.
 ensure_path_rc
 
+# 4b. OpenCode, on a computer with no agent at all (NEW_COMPUTER) with a person at the terminal (a
+#     Docker build or a provisioning script gets no agent it did not ask for): hn's first window opens
+#     on it with a task typed, so it is downloaded now rather than in front of the person in that pane.
+#     The CLI's recipe (cli/src/lib/engineInstall.ts) with --no-modify-path, as the desktop app runs
+#     it: Harness finds ~/.opencode/bin itself. Never under --desktop, whose app downloads it beside
+#     this install. After step 4, so stopping a slow download leaves a working PATH, and never longer
+#     than three minutes; optional either way: a pane installs it, with the npm fallback.
+#     HARNESS_INSTALL_ATTENDED=1 says a person is there when stdout is not a terminal (the specs).
+if [ "$INSTALL_MODE" = "standalone" ] && [ "$NEW_COMPUTER" = 1 ] \
+    && { [ -t 1 ] || [ "${HARNESS_INSTALL_ATTENDED:-}" = 1 ]; }; then
+  # The mark hn's first start takes (tui/src/first_run.rs): OpenCode with a task typed, not a shell.
+  mkdir -p "$HARNESS_DATA_ROOT/tui" && : > "$HARNESS_DATA_ROOT/tui/first-run" || true
+  echo "▸ Downloading OpenCode, the free coding agent hn starts with"
+  ( curl -fsSL --connect-timeout 20 https://opencode.ai/install | bash -s -- --no-modify-path ) </dev/null >/dev/null 2>&1 &
+  download=$!
+  waited=0
+  while kill -0 "$download" 2>/dev/null && [ "$waited" -lt 180 ]; do sleep 1; waited=$((waited + 1)); done
+  kill "$download" 2>/dev/null || true
+  wait "$download" 2>/dev/null || true
+  if [ -x "$HOME/.opencode/bin/opencode" ]; then
+    # Run once, `--version` only, as the desktop does: macOS checks a new binary on its first run
+    # (3.9 s against 0.4 s after, fresh VM, 2026-10-09), which would be hn's first pane's. Never
+    # longer than 20 s.
+    "$HOME/.opencode/bin/opencode" --version </dev/null >/dev/null 2>&1 &
+    warm=$!
+    ( sleep 20; kill "$warm" 2>/dev/null ) >/dev/null 2>&1 &
+    watchdog=$!
+    wait "$warm" 2>/dev/null || true
+    kill "$watchdog" 2>/dev/null || true
+    echo "  ✓ OpenCode ready"
+  else
+    echo "  · OpenCode will be installed when hn first starts it"
+  fi
+fi
+
 # 5. Final verification. Use the launcher by absolute path because this process cannot update its
-#    parent shell's PATH. Installation never authenticates or starts the adapter implicitly.
-"$NODE_BIN" --version >/dev/null 2>&1 || { echo "✗ Managed Node verification failed." >&2; exit 30; }
-"$LAUNCHER" version >/dev/null 2>&1 || { echo "✗ Harness CLI verification failed." >&2; exit 31; }
+#    parent shell's PATH. Installation never authenticates, and starts nothing now; on Linux it leaves
+#    a login entry (step 3d) that runs `harness start` at the next login.
+"$NODE_BIN" --version </dev/null >/dev/null 2>&1 || { echo "✗ Managed Node verification failed." >&2; exit 30; }
+"$LAUNCHER" version </dev/null >/dev/null 2>&1 || { echo "✗ Harness CLI verification failed." >&2; exit 31; }
 if [ "$INSTALL_MODE" = "standalone" ]; then
-  tmux -V >/dev/null 2>&1 || { echo "✗ tmux verification failed." >&2; exit 32; }
+  tmux -V </dev/null >/dev/null 2>&1 || { echo "✗ tmux verification failed." >&2; exit 32; }
 fi
 
 # The wordmark, as the sign the install is done. `printf '%s\n'` on purpose: the art holds
@@ -774,23 +962,49 @@ print_logo() {
 }
 
 # The explicit commands keep browser SSO and the long-lived daemon lifecycle understandable and
-# scriptable: nothing here signs in or starts anything. Desktop mode is the app installing its own
+# scriptable: nothing here signs in, and nothing starts now; on Linux the login entry runs `harness start`
+# at the next login. Desktop mode is the app installing its own
 # CLI — the app takes the person through sign-in itself, so it gets the one line and not the guide.
 # One line of it: `harness version` prints the version alone today, and a notice it might add
 # tomorrow must not land inside this sentence.
-installed_version="$("$LAUNCHER" version 2>/dev/null | head -n 1 || true)"
+installed_version="$("$LAUNCHER" version </dev/null 2>/dev/null | head -n 1 || true)"
+
+# An agent that installed Harness (Claude Code, Codex, any that sets AI_AGENT) reads what to run next and what only
+# the person can do, in the shape every agent command ends with (docs/design/2026-10-15-agent-experience.md). Its
+# shell says it is one, as the agent commands tell it (agentClient/model.ts `outsideCaller`).
+ran_by_agent() {
+  [ -n "${CODEX_THREAD_ID:-}" ] || [ -n "${AI_AGENT:-}" ] || [ -n "${HARNESS_AGENT_SESSION:-}" ] || [ "${CLAUDECODE:-}" = 1 ]
+}
+print_for_agents() {
+  echo "  For an agent (Claude Code, Codex) that installed this:"
+  echo ""
+  echo "      Next: harness start      (starts Harness here; no account is needed)"
+  echo "      Then: harness whoami     (whether you may start harnesses, and if not, what to ask the person)"
+  echo ""
+  echo "  Only the person can let an agent start harnesses: they sign in (harness login, in a browser)"
+  echo "  and turn on agents starting agents (harness settings agents-start-agents on, in their own"
+  echo "  terminal; an agent is refused). Ask them. How: https://harness.autonomous.ai/agents"
+}
+
 if [ "$INSTALL_MODE" = "desktop" ]; then
   echo ""
   echo "  harness${installed_version:+ $installed_version} installed."
 else
   print_logo
   echo "  ✓ harness${installed_version:+ $installed_version} installed."
-  hn_version="$("$TUI_BIN" --version 2>/dev/null | head -n 1 | cut -d' ' -f1-2 || true)"
+  hn_version="$("$TUI_BIN" --version </dev/null 2>/dev/null | head -n 1 | cut -d' ' -f1-2 || true)"
   if [ -n "$hn_version" ]; then echo "  ✓ ${hn_version} installed."; fi
   echo ""
+  # An agent reads from the top: what is for it comes first, then the person's guide.
+  if ran_by_agent; then print_for_agents; echo ""; fi
   echo "  Start here — every harness on every machine, in this terminal:"
   echo ""
-  echo "      hn                             # start locally; no login required"
+  # A command that works in THIS terminal: ~/.local/bin is only on new terminals' PATH (step 6).
+  case ":${ORIGINAL_PATH}:" in
+    *":$BIN_DIR:"*) hn_command=hn ;;
+    *) hn_command="~/.local/bin/hn" ;;
+  esac
+  printf '      %-31s# start locally; no login required\n' "$hn_command"
   echo ""
   echo "  Or set this computer up step by step — three commands, in this order:"
   echo ""
@@ -798,7 +1012,11 @@ else
   echo "      harness start                  # 2. connect this computer as a machine (runs in the background)"
   echo "      harness remote-password set    # 3. let your OTHER machines reach this one (asked once, kept)"
   echo ""
-  echo "  Then, from a Harness terminal tile on any of your machines:"
+  if [ "$(uname -s)" = Linux ] && login_entry_on; then
+    echo "  Harness starts when you log in to the desktop."
+    echo ""
+  fi
+  echo "  Then, from a Tim terminal tile on any of your machines:"
   echo ""
   echo "      harness remote                 # pick a machine — the tile becomes a terminal on it"
   echo ""
@@ -806,12 +1024,13 @@ else
   echo "      harness machines               # this account's machines and their ids"
   echo "      harness status                 # is the daemon running, and which machine this is"
   echo "      harness --help                 # everything else"
+  if ! ran_by_agent; then echo ""; print_for_agents; fi
 fi
 
 # 6. Make `harness` usable by NAME. We already added ~/.local/bin to your rc for NEW terminals (step 4);
 #    a piped `curl … | sh` can't touch the CURRENT shell's PATH, so print the one line that fixes it here
 #    now — but ONLY when ~/.local/bin isn't already on PATH (many Linux distros add it), to avoid nagging.
-case ":${PATH}:" in
+case ":${ORIGINAL_PATH}:" in
   *":$BIN_DIR:"*) : ;;  # already on PATH → `harness` works immediately, nothing to do
   *)
     echo ""

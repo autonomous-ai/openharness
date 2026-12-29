@@ -4,9 +4,11 @@
 #include "../main/ui/habitat/pets.h"
 #include "../main/ui/habitat/focus.h"
 #include "../main/ui/habitat/focus_faces.h"
+#include "../main/pet_store.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static uint16_t full[HT_WIDTH * HT_HEIGHT], partial[HT_WIDTH * HT_HEIGHT];
@@ -39,7 +41,7 @@ static void tick(ht_character_t *c, uint32_t now, ht_character_mood_t mood,
 
 static void clocks(void)
 {
-    for (int id = 0; id < HT_CHARACTER_ILLUSTRATED_TIM; id++) {
+    for (int id = 0; id < HT_CHARACTER_COUNT; id++) {
         ht_character_t c = {0}; assert(ht_character_select(&c, id));
         tick(&c, UINT32_MAX - 49, HT_CHARACTER_WORKING, false, true, false, 0);
         tick(&c, 50, HT_CHARACTER_WORKING, false, true, false, 0);
@@ -93,35 +95,36 @@ static void clocks(void)
         ht_character_motion_t before = c.motion;
         assert(ht_character_select(&c, id));
         assert(!memcmp(&before, &c.motion, sizeof before));
-        assert(!ht_character_select(&c, HT_CHARACTER_COUNT) && c.id == (ht_character_id_t)id);
-        assert(!ht_character_select(&c, (ht_character_id_t)-1));
-        assert(ht_character_select(&c, (id + 1) % HT_CHARACTER_ILLUSTRATED_TIM));
-        assert(!c.motion.initialized && !c.motion.reaction.initialized);
+        // Focus is the only character: any other id, however odd, selects it and keeps its motion.
+        assert(ht_character_select(&c, HT_CHARACTER_COUNT) && c.id == HT_CHARACTER_FOCUS);
+        assert(ht_character_select(&c, (ht_character_id_t)-1) && c.id == HT_CHARACTER_FOCUS);
+        assert(!memcmp(&before, &c.motion, sizeof before));
         tick(&c, 10000, (ht_character_mood_t)255, false, true, false, 0);
         assert(c.motion.reaction.mood == HT_CHARACTER_IDLE);
     }
 }
 
-static void portraits(void)
+static void faces(void)
 {
     ht_scene_t a, b;
     ht_character_t c = {0};
-    ht_character_face_t f = {.recipient = "Parser helper", .status = "Working", .hint = "tap to talk",
-        .detail = "A carried paragraph", .foreground = 0xffff, .ink = 0xafe0, .dim = 0x7777, .roomy_reading = true};
+    ht_character_face_t f = {.recipient = "Parser helper", .status = "Working", .foreground = 0xffff};
+    // No recap, a short one, and one that needs every line the face has.
+    const char *recaps[] = {NULL, "Fixed the parser. All tests pass.",
+        "Fixed the parser. All tests pass. Voice input now sends to the selected agent, including after switching characters or reading another pane."};
     ht_scene_clear(&a, ht_rgb(0x181818)); redraw(NULL, &a);
-    for (int id = 0; id < HT_CHARACTER_ILLUSTRATED_TIM; id++) {
+    for (int id = 0; id < HT_CHARACTER_COUNT; id++) {
         ht_character_select(&c, id);
-        for (int size = HT_CHARACTER_FULL; size <= HT_CHARACTER_QUICK; size++) {
+        for (unsigned r = 0; r < sizeof recaps / sizeof recaps[0]; r++) {
             for (int mood = HT_CHARACTER_IDLE; mood < HT_CHARACTER_MOODS; mood++) {
                 f.mood = mood;
                 for (unsigned frame = 0; frame < 8; frame++) {
                     c.motion.frame = frame;
-                    c.delivery.lift = (frame >> 1) & 1;
                     f.pose = (ht_character_pose_t){.blink = frame == 0, .look = (int)(frame % 5) - 2,
                         .pressed = frame == 3, .level = frame % 5};
                     ht_scene_clear(&b, a.background);
-                    ht_character_portrait(&b, &c, &f, ht_rgb(0xc8a9f0), size, 98);
-                    assert(b.count && b.count <= HT_RUNS - 9);
+                    ht_character_face(&b, &c, &f, ht_rgb(0xc8a9f0), recaps[r]);
+                    assert(b.count && b.count <= HT_RUNS - 1); // Reading fits; voice puts the letter away for Discard.
                     redraw(&a, &b); a = b;
                     uint16_t bg = (b.background << 8) | (b.background >> 8);
                     unsigned pixels = 0;
@@ -131,14 +134,6 @@ static void portraits(void)
                         pixels++;
                     }
                     assert(pixels > 100);
-                    f.focus = size == HT_CHARACTER_COMPACT;
-                    f.straight_title = frame & 1; f.unread = frame & 2;
-                    const char *recap = size == HT_CHARACTER_BRIEF ? "Fixed the parser. All tests pass." :
-                        size == HT_CHARACTER_READING ? "Fixed the parser. All tests pass. Voice input now sends to the selected agent, including after switching characters or reading another pane." : NULL;
-                    ht_scene_clear(&b, a.background);
-                    ht_character_face(&b, &c, &f, ht_rgb(0xc8a9f0), recap);
-                    assert(b.count <= HT_RUNS - 1); // Reading fits; voice puts the letter away for Discard.
-                    redraw(&a, &b); a = b;
                 }
             }
         }
@@ -158,76 +153,10 @@ static void portraits(void)
     assert(!memcmp(full, scratch, sizeof full));
 }
 
-static void delivery_and_caption(void)
+static void caption_ink(void)
 {
-    for (int id = 0; id < HT_CHARACTER_ILLUSTRATED_TIM; id++) {
-        ht_character_t c = {0}; ht_character_select(&c, id);
-        c.motion.next_ms = 1000;
-        assert(!ht_character_delivery_tick(&c, 100, true, 0, true)); // Restored mail only holds.
-        assert(!c.delivery.moving);
-        ht_character_delivery_tick(&c, 200, true, 1, true);
-        assert(c.delivery.moving && c.motion.next_ms == 160);
-        ht_character_delivery_tick(&c, 360, true, 1, true); assert(c.delivery.lift == 1);
-        ht_character_delivery_tick(&c, 400, true, 2, true); // Burst coalesces.
-        ht_character_delivery_tick(&c, 1480, true, 2, true); assert(!c.delivery.moving && !c.delivery.lift);
-        ht_character_delivery_tick(&c, 1600, true, 3, false);
-        ht_character_delivery_tick(&c, 1760, true, 3, true); assert(!c.delivery.moving); // No replay on wake.
-        ht_character_delivery_tick(&c, UINT32_MAX - 79, true, UINT32_MAX, true);
-        ht_character_delivery_tick(&c, 80, true, UINT32_MAX, true); assert(c.delivery.lift == 1);
-        ht_character_delivery_tick(&c, 81, false, 0, true); assert(!c.delivery.moving && !c.delivery.lift);
-    }
-    ht_character_caption_t c = {0};
-    ht_character_caption_tick(&c, 100, "a", false); assert(!c.activity && c.opacity == 255);
-    ht_character_caption_tick(&c, 200, "a", true); assert(!c.activity && c.opacity == 255);
-    ht_character_caption_tick(&c, 3080, "a", true); assert(!c.activity && c.opacity < 255);
-    ht_character_caption_tick(&c, 3200, "a", true); assert(c.activity && !c.opacity);
-    ht_character_caption_tick(&c, 3500, "a", true); assert(c.activity && c.opacity == 255);
-    ht_character_caption_tick(&c, 6500, "a", true); assert(!c.activity && c.opacity == 255);
-    ht_character_caption_tick(&c, 9600, "a", true); assert(c.activity);
-    ht_character_caption_tick(&c, 9601, "a", false); assert(!c.activity && c.opacity == 255);
-    ht_character_caption_tick(&c, UINT32_MAX - 1499, "a", true);
-    ht_character_caption_tick(&c, 1700, "a", true); assert(c.activity);
-    ht_character_caption_tick(&c, 1701, "b", true); assert(!c.activity && c.opacity == 255);
     assert(ht_character_caption_ink(0xffff, 0x18c3, 0) == 0x18c3);
     assert(ht_character_caption_ink(0xffff, 0x18c3, 255) == 0xffff);
-}
-
-/*
- * ht_character_layout()'s recap contract: four roomy rows, ninety characters, an ellipsis past that.
- *
- * Only the skins that GO THROUGH that layout are measured here. Focus owns its whole face and has
- * its own grid — three recap rows, because the fourth slot is its status line — so measuring it
- * against these numbers would be testing one layout with another layout's ruler. focus_face() below
- * is its ruler.
- */
-static void recap_budget(void)
-{
-    for (int id = 0; id < HT_CHARACTER_ILLUSTRATED_TIM; id++) for (int unicode = 0; unicode < 2; unicode++)
-        for (int length = 89; length <= 91; length++) {
-            if (id == HT_CHARACTER_FOCUS) continue;
-            ht_character_t c = {0}; ht_character_select(&c, id);
-            ht_character_face_t f = {.roomy_reading=true, .single_label=true, .foreground=0xffff};
-            char input[400] = "", visible[400] = "";
-            for (int i = 0; i < length; i++) strcat(input, unicode ? "\xc3\xa9" : "x");
-            ht_scene_t scene; ht_scene_clear(&scene, 0);
-            ht_character_face(&scene, &c, &f, 0xffff, input);
-            int rows = 0, chars = 0;
-            for (int i = 0; i < scene.count; i++) if (scene.runs[i].font == &ht_mono_28) {
-                if (scene.runs[i].text[0]) rows++;
-                strcat(visible, scene.runs[i].text);
-            }
-            for (const char *p = visible; *p; chars++) {
-                uint32_t cp = ht_utf8_next(&p);
-                assert(cp == (unicode ? 0xe9u : 'x') || cp == '.');
-            }
-            assert(rows <= 4 && chars <= 90);
-            if (length <= 90) assert(!strcmp(input, visible));
-            else assert(!strcmp(visible + strlen(visible) - 3, "..."));
-            ht_raster(&scene, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
-            for (int y=0;y<HT_HEIGHT;y++) for (int x=0;x<HT_WIDTH;x++)
-                if (full[y*HT_WIDTH+x])
-                    assert((x-233)*(x-233)+(y-233)*(y-233)<230*230);
-        }
 }
 
 /*
@@ -261,18 +190,24 @@ static int pet_frame(const ht_pet_t *pet, const ht_sprite_t *sp)
 {
     assert(!pet->frames != !pet->cells);
     for (int s = 0; s < HT_PET_STATES; s++)
-        for (int k = 0; k < HT_PET_STEPS; k++) {
+        for (int k = 0; k < (int)ht_pet_steps(pet); k++) {
             int fr = pet->loops[s][k].frame;
             if (pet->cells ? sp->cells == pet->cells[fr].cells : sp->pixels == pet->frames[fr].px) return fr;
         }
     return -1;
 }
-// Whether row `row` of the pet's frame `fr` has any ink (alpha, or a non-zero palette index).
+// Whether row `row` of the pet's frame `fr`, as drawn at 1x, has any ink (alpha, or a non-zero palette index: the
+// cell frames are drawn at 2x, so the 1x row is two of theirs).
 static bool pet_row_inked(const ht_pet_t *pet, int fr, int row)
 {
     int w = pet->w;
-    for (int x = 0; x < w; x++)
-        if (pet->cells ? pet->cells[fr].cells[row * w + x] != 0 : pet->frames[fr].a[row * w + x] != 0) return true;
+    if (pet->cells) {
+        const ht_cell_frame_t *f = &pet->cells[fr];
+        for (int y = 2 * row; y < 2 * row + 2; y++)
+            for (int x = 0; x < f->cols; x++) if (ht_cell_at(f, x, y)) return true;
+        return false;
+    }
+    for (int x = 0; x < w; x++) if (pet->frames[fr].a[row * w + x] != 0) return true;
     return false;
 }
 // The index of the scene's frame whose cells these are, or -1.
@@ -284,7 +219,7 @@ static int scene_frame(const ht_pet_scene_t *sc, const uint8_t *cells, unsigned 
     return -1;
 }
 // Focus draws in ONE font (owner, 2026-10-02): every visible text run of the scene is one of the five Inter faces,
-// except an icon run (the bell and the close cross are FontAwesome in Montserrat, alone in their run) and the voice
+// except an icon run (the close cross is FontAwesome in Montserrat, alone in its run) and the voice
 // bars / sparkles (drawn art in the ht_wave / ht_spark atlases, not letters). No GeistMono, no Geist, no Roboto, and
 // the curved runs are Inter Medium 26. An empty run is an invisible placeholder: its font pointer does not count.
 static bool inter_face(const ht_font_t *font)
@@ -297,12 +232,33 @@ static void only_inter(const ht_scene_t *scene)
     for (int i = 0; i < scene->count; i++) {
         const ht_run_t *r = &scene->runs[i];
         if (!r->text[0]) continue;
-        bool icon = (r->font == &ht_lv_montserrat_14.base && !strcmp(r->text, HT_LV_BELL)) ||
-                    (r->font == &ht_lv_montserrat_22.base && !strcmp(r->text, HT_LV_CROSS));
+        bool icon = r->font == &ht_lv_montserrat_22.base && !strcmp(r->text, HT_LV_CROSS);
         bool art = r->font == &ht_wave || r->font == &ht_spark;
         assert(inter_face(r->font) || icon || art);
         if (r->arc) assert(r->font == &ht_lv_inter_med_26.base);
     }
+}
+/*
+ * THE PET'S GAPS (owner, 2026-10-07: "the name to the pet's head about the pet's feet to the text"): on the drawn
+ * glass, from the name's ink foot over the pet's columns down to the pet's first inked row, and from its last inked row
+ * down to the text's first inked row (anywhere across the glass). Returns their difference (above - below).
+ */
+static int pet_gaps(const ht_scene_t *scene, const ht_run_t *mark)
+{
+    ht_raster(scene, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
+    int x0 = mark->x, x1 = mark->x + mark->sprite.width, first = -1, last = -1;
+    #define INKED(y_) ({ bool i_ = false; for (int x_ = x0; x_ < x1; x_++) i_ |= full[(y_) * HT_WIDTH + x_] != 0; i_; })
+    for (int y = mark->y; y < mark->y + mark->sprite.height; y++) if (INKED(y)) { if (first < 0) first = y; last = y; }
+    assert(first > 0);
+    int foot = first - 1;
+    while (foot > 0 && !INKED(foot)) foot--;
+    int text = last + 1;
+    x0 = 0; x1 = HT_WIDTH;
+    while (text < HT_HEIGHT && !INKED(text)) text++;
+    #undef INKED
+    int above = first - foot - 1, below = text - last - 1;
+    assert(foot > 0 && above > 0 && below > 0);
+    return above - below;
 }
 static void focus_face(void)
 {
@@ -329,10 +285,9 @@ static void focus_face(void)
     };
     int expected = -1;
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        ht_character_face_t f = {.recipient = cases[i].name, .tab = cases[i].tab,
-            .engine = cases[i].engine, .activity = cases[i].activity, .elapsed = cases[i].elapsed,
-            .status = "", .hint = "", .detail = "", .mood = cases[i].mood,
-            .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+        ht_character_face_t f = {.recipient = cases[i].name, .engine = cases[i].engine, .activity = cases[i].activity, .elapsed = cases[i].elapsed,
+            .status = "", .mood = cases[i].mood,
+            .foreground = 0xffff};
         f.pose.level = cases[i].level;
         ht_scene_t scene; ht_scene_clear(&scene, 0);
         ht_character_face(&scene, &c, &f, 0xffff, cases[i].recap);
@@ -345,17 +300,17 @@ static void focus_face(void)
                 assert((x - 233) * (x - 233) + (y - 233) * (y - 233) < 230 * 230);   // property 2
     }
     /*
-     * THE OCTOPUS'S LAYOUT (owner, 2026-10-01): the name on the top curve, the engine's 56 px mark,
-     * and a recap of up to four lines that ends in "…" once it is cut — at the octopus's ninety
+     * THE FOCUS LAYOUT (owner, 2026-10-01): the name on the top curve, the engine's 56 px mark,
+     * and a recap of up to four lines that ends in "…" once it is cut — at ninety
      * codepoints or at four lines, whichever comes first — every line within the recap column's 364 px, so the
      * raster never cuts it.
      */
     {
         const char *lengthy = "Flashed 0.0.91 to both dials and verified the image on each. All 44 host checks "
                               "pass, including the new reader tests. Nothing is committed yet; say commit.";
-        ht_character_face_t f = {.recipient = long_name, .tab = long_tab, .engine = "claude",
-            .activity = "", .status = "", .hint = "", .detail = "", .mood = HT_CHARACTER_IDLE,
-            .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+        ht_character_face_t f = {.recipient = long_name, .engine = "claude",
+            .activity = "", .status = "", .mood = HT_CHARACTER_IDLE,
+            .foreground = 0xffff};
         ht_scene_t scene; ht_scene_clear(&scene, 0);
         ht_character_face(&scene, &c, &f, 0xffff, lengthy);
         int arc = 0, mark = 0, lines = 0;
@@ -386,9 +341,9 @@ static void focus_face(void)
     // Inter faces take them from Noto Sans Symbols 2 through gen_focus_faces.py's second --font); a missing glyph is "?".
     {
         const char *marks = "Tests \xe2\x9c\x93 pushed \xe2\x9c\x97";
-        ht_character_face_t f = {.recipient = "pane", .tab = "", .engine = "claude", .activity = "",
-            .status = "", .hint = "", .detail = "", .mood = HT_CHARACTER_IDLE,
-            .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+        ht_character_face_t f = {.recipient = "pane", .engine = "claude", .activity = "",
+            .status = "", .mood = HT_CHARACTER_IDLE,
+            .foreground = 0xffff};
         ht_scene_t scene; ht_scene_clear(&scene, 0);
         ht_character_face(&scene, &c, &f, 0xffff, marks);
         int found = 0;
@@ -410,7 +365,7 @@ static void focus_face(void)
     /*
      * THE VOICE FACE, both halves of it, every frame.
      *
-     * It is the same skin through the same entry point — ui_habitat.c sets `voice` and Focus owns
+     * It is the same face through the same entry point — ui_habitat.c sets `voice` and Focus owns
      * the whole glass — so the constant-run rule applies across the two states as well as within
      * them: recording and sending must emit the same runs in the same order, or a person watching a
      * clip go out gets a full 466x466 repaint at the moment the meter stops. The bars reach 121 px
@@ -421,10 +376,10 @@ static void focus_face(void)
         int voice_runs = -1;
         for (int sending = 0; sending < 2; sending++)
             for (int frame = 0; frame < 15; frame++) {
-                ht_character_face_t f = {.recipient = "", .tab = "", .engine = "", .activity = "",
-                    .status = "", .hint = "", .detail = "", .voice = true,
+                ht_character_face_t f = {.recipient = "", .engine = "", .activity = "",
+                    .status = "", .voice = true,
                     .mood = sending ? HT_CHARACTER_WORKING : HT_CHARACTER_LISTENING,
-                    .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+                    .foreground = 0xffff};
                 ht_scene_t scene; ht_scene_clear(&scene, 0);
                 c.motion.frame = (uint8_t)frame;
                 ht_character_face(&scene, &c, &f, 0xffff, recap);
@@ -443,8 +398,9 @@ static void focus_face(void)
     }
 
     /*
-     * WHERE THEY STAND: the name on the arc. A recap is a "Kindle dark" page, set in Inter (owner, 2026-10-02, K3): no visible card
-     * (its run stays, an invisible placeholder), up to four lines of inter_30 in 0xd6d6d2, each centred on x 233
+     * WHERE THEY STAND: the name on the arc. A recap is a "Kindle dark" page, set in Inter (owner, 2026-10-02, K3), on a
+     * card again (owner, 2026-10-07): #1c1e26 (the LVGL card's #23252f at 80 %) rimmed #3d3f47, the full 384 px column at x 41, from 21 px over the first
+     * line's capitals to 21 px under the last line's baseline (a line's baseline to the next one's capitals), so it grows with the lines; up to four lines of inter_30 in 0xd6d6d2, each centred on x 233
      * in the 364 px column at x 51, 43 px apart, the block centred in y 176..376 with its first baseline 30 px under the block's top. Working or resting
      * there is no recap and the line is centred on the glass. The mark sits halfway between the foot of the arc's cells
      * (y 44) and the recap's first line as drawn (its capitals' top, 22 px over the baseline): the gap above equals the
@@ -452,10 +408,8 @@ static void focus_face(void)
      * line, 1.75x over two, 1.5x over three; over four the 56 px mark's box.
      */
     {
-        enum { TITLE_BOTTOM = HT_ARC_Y + HT_ARC_CELL_HEIGHT };
-        ht_character_face_t f = {.recipient = "Payments refactor", .tab = "Harness repo",
-            .engine = "claude", .status = "", .hint = "", .detail = "", .mood = HT_CHARACTER_IDLE,
-            .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+        ht_character_face_t f = {.recipient = "Payments refactor", .engine = "claude", .status = "", .mood = HT_CHARACTER_IDLE,
+            .foreground = 0xffff};
         const char *recaps[] = {"Done.", "Shipped the retry queue and the webhook tests.",
             ("Flashed 0.0.91 to both dials and verified the image on each. All 44 host checks pass, "
              "including the new reader tests. Nothing is committed yet."),
@@ -475,11 +429,23 @@ static void focus_face(void)
             // (assets/pets/claude/rest), at its step 0.
             const ht_pet_t *cp = pet_of("claude");
             assert(cp && cp->cells && !cp->frames && cp->w == 73 && cp->h == 50);
-            const ht_run_t *card = &scene.runs[2];   // no card: the placeholder box draws nothing
-            assert(card->box.h == 1 && card->w == 1 && card->box.fill == scene.background && card->box.border == scene.background);
+            const ht_run_t *card = &scene.runs[2];
             int lines = 0;
             for (int i = 3; i < 7; i++) if (scene.runs[i].text[0]) lines++;
             assert(lines >= 1 && lines <= 4 && (k != 0 || lines == 1));
+            {
+                int cap = scene.runs[3].y + lit->ascent - 22;
+                assert(card->box.fill == ht_rgb(0x1c1e26) && card->box.border == ht_rgb(0x3d3f47) && card->box.radius == 24);
+                assert(card->x == 41 && card->w == 384 && card->y == cap - 21 && card->box.h == 22 + (lines - 1) * 43 + 42);
+                for (int i = 3; i < 3 + lines; i++) assert(scene.runs[i].bg == card->box.fill);   // set on the card
+                // inside the glass at four lines too
+                static uint16_t cpx[HT_WIDTH * HT_HEIGHT];
+                ht_scene_t only; ht_scene_clear(&only, 0);
+                only.runs[only.count++] = *card;
+                ht_raster(&only, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, cpx);
+                for (int y = 0; y < HT_HEIGHT; y++) for (int x = 0; x < HT_WIDTH; x++)
+                    if (cpx[y * HT_WIDTH + x]) assert((x - 233) * (x - 233) + (y - 233) * (y - 233) < 230 * 230);
+            }
             for (int i = 3; i < 3 + lines; i++)
                 assert(scene.runs[i].font == &lit->base && scene.runs[i].fg == ht_rgb(0xd6d6d2));
             for (int i = 3; i < 3 + lines; i++) {   // each line centred on x 233 (+-1), inside its column
@@ -495,23 +461,22 @@ static void focus_face(void)
                 size_t n = strlen(scene.runs[6].text);
                 assert(lines == 4 && n >= 3 && !strcmp(scene.runs[6].text + n - 3, "\xe2\x80\xa6"));
             }
-            // The mark: at step 0, its size by the line count, centred between the name and the first line's capitals.
-            int cap_top = scene.runs[3].y + lit->ascent - 22, frame = cp->loops[HT_PET_IDLE][0].frame, h;
+            // The mark: at step 0, its size by the line count, its ink centred between the name's ink above it and the
+            // first line's capitals.
+            int frame = cp->loops[HT_PET_IDLE][0].frame;
             assert(pet_frame(cp, &mark->sprite) == frame);
             if (lines < 4) {
-                // the same 2x drawing (99 px tall), zoomed: 2x, 1.75x, 1.5x
-                static const int want_zoom[3] = {0, 7, 6}, want_h[3] = {99, 87, 75};   // 2x is the drawing itself (zoom 0)
-                h = mark->sprite.height;
-                assert(mark->sprite.zoom == want_zoom[lines - 1] && h == want_h[lines - 1]);
+                // the same 2x drawing (99 px tall) at 1.5x over one, two or three lines: Claude stays there (owner, 2026-10-06)
+                static const int want_zoom[3] = {6, 6, 6}, want_h[3] = {75, 75, 75};
+                assert(mark->sprite.zoom == want_zoom[lines - 1] && mark->sprite.height == want_h[lines - 1]);
                 assert(mark->x == (466 - mark->sprite.width) / 2);
             } else {
                 assert(mark->sprite.zoom == 4 && mark->sprite.width == cp->w && mark->sprite.height == cp->h &&
                        mark->x == (466 - cp->w) / 2);
-                h = 56;   // the mark's box, the pet centred in it
             }
-            int top_ = lines < 4 ? mark->y : mark->y - (56 - cp->h) / 2;
-            int above = top_ - TITLE_BOTTOM, below = cap_top - (top_ + h);
-            assert(above >= 0 && (below - above == 0 || below - above == 1));
+            // Within 3 px: the pet is placed by the line's capitals, and a tall letter (l, d, h) reaches a little over them.
+            int d = pet_gaps(&scene, mark);
+            assert(d >= -3 && d <= 3);
         }
 
         // The name in Inter on the arc: ink inside r 230 and the canvas for an ASCII, a Vietnamese and a long name, the
@@ -560,11 +525,10 @@ static void focus_face(void)
         ht_character_face(&scene, &c, &f, 0xffff, "");
         only_inter(&scene);
         assert(scene.runs[7].y == 233 - ht_lv_inter_30.base.height / 2 && scene.runs[7].font == &ht_lv_inter_30.base &&
-               !strcmp(scene.runs[7].text, "Simmering\xe2\x80\xa6 34s"));   // the gerund for 30..35 s
+               !strcmp(scene.runs[7].text, "Simmering\xe2\x80\xa6 0:34"));   // the gerund for 30..35 s
         {
-            int top = scene.runs[1].y - (56 - pet_of("claude")->h) / 2;
-            int above = top - TITLE_BOTTOM, below = scene.runs[7].y - (top + 56);
-            assert(above > 0 && (below - above == 0 || below - above == 1));
+            int d = pet_gaps(&scene, &scene.runs[1]);
+            assert(d >= -3 && d <= 3);
         }
 
         // Resting: one of the invitations, centred, holding still while the face stays up (both draws
@@ -594,9 +558,12 @@ static void focus_face(void)
                 }
                 assert(known);
                 assert(l1->y == 233 - ht_lv_inter_30.base.height / 2);
-                int top = scene.runs[1].y - (56 - pet_of("claude")->h) / 2;
-                int above = top - TITLE_BOTTOM, below = l1->y - (top + 56);
-                assert(above > 0 && (below - above == 0 || below - above == 1));
+                // The pet (Claude resting is its 1.5x drawing) is centred over the resting line itself: as far from the
+                // name above it as from the line under it (owner, 2026-10-07).
+                assert(scene.runs[1].sprite.zoom == 6 && scene.runs[1].sprite.height == 75);
+                // Within 4 px: a resting line's tall letters (l, d, b at 36 px) reach over its capitals.
+                int d = pet_gaps(&scene, &scene.runs[1]);
+                assert(d >= -4 && d <= 4);
                 if (!again) snprintf(first, sizeof first, "%s", said);
                 else assert(!strcmp(said, first));   // a redraw never swaps it
             }
@@ -606,10 +573,17 @@ static void focus_face(void)
          * the face with no agent — still gets a new line each time the resting face returns, never
          * the one it just showed, and over a few returns most of the list.
          */
-        {
+        for (int relaxing = 0; relaxing < 2; relaxing++) {
+            // Today's resting face (an engine with no relaxing scene: Cursor) says its line in the middle, runs 8 and 9;
+            // the relaxing face (Claude) on the lower arc, run 10, from its own list (owner, 2026-10-09). The same picker.
+            f.engine = relaxing ? "claude" : "cursor";
             f.recipient = "Choose a pane";
             char last[64] = "", seen[10][64];
             int kinds = 0;
+            #define SAID(sc_, out_) do { if (relaxing) { assert((sc_).runs[10].arc == 2 && (sc_).runs[10].fg == ht_rgb(0x9a9aa6) && \
+                !(sc_).runs[8].text[0] && !(sc_).runs[9].text[0]); snprintf(out_, sizeof out_, "%s", (sc_).runs[10].text); } \
+                else { assert(!(sc_).runs[10].arc); snprintf(out_, sizeof out_, "%s%s", (sc_).runs[8].text, (sc_).runs[9].text); } \
+                squeeze(out_); } while (0)
             for (int visit = 0; visit < 24; visit++) {
                 f.activity = "Working"; f.elapsed = 3; f.clock_ms = 1000u + (uint32_t)visit * 977u;
                 ht_scene_clear(&scene, 0);
@@ -618,18 +592,28 @@ static void focus_face(void)
                 ht_scene_clear(&scene, 0);
                 ht_character_face(&scene, &c, &f, 0xffff, "");   // back to resting
                 char said[64];
-                snprintf(said, sizeof said, "%s%s", scene.runs[8].text, scene.runs[9].text);
-                squeeze(said);
-                assert(strcmp(said, last));
+                SAID(scene, said);
+                assert(said[0] && strcmp(said, last));
                 snprintf(last, sizeof last, "%s", said);
                 bool known = false;
                 for (int k = 0; k < kinds; k++) known |= !strcmp(seen[k], said);
                 if (!known && kinds < 10) snprintf(seen[kinds++], sizeof seen[0], "%s", said);
+                // held while the face stays up: a redraw later in the scene says the same
+                f.clock_ms += 2000;
+                ht_scene_clear(&scene, 0);
+                ht_character_face(&scene, &c, &f, 0xffff, "");
+                char again[64];
+                SAID(scene, again);
+                assert(!strcmp(again, said));
             }
             assert(kinds >= 5);
-            // The teaching lines come up more (owner, 2026-10-03): "Tap to talk" is listed 10 times of 27,
-            // "Hold to switch tabs" 5, "Tap the name to switch panes" 5, the rest once — never twice running.
-            int talk = 0, tabs = 0, name = 0, other = 0;
+            // The teaching lines come up more (owner, 2026-10-03): today's "Tap to talk" is listed 10 times of 27,
+            // "Hold to switch tabs" 5, "Tap the name to switch panes" 5, the rest once; the relaxing list "Tap to talk"
+            // 10 of 24, "Hold for tabs" 5, "Tap name for panes" 5, "What's next?", "Your move", "Say the word", "Ask away"
+            // once — never twice running.
+            static const char *const relax_lines[] = {"Taptotalk", "Holdfortabs", "Tapnameforpanes", "What'snext?",
+                                                      "Yourmove", "Saytheword", "Askaway"};
+            int talk = 0, tabs = 0, name = 0, other = 0, each[7] = {0};
             for (int visit = 0; visit < 900; visit++) {
                 f.activity = "Working"; f.elapsed = 3; f.clock_ms = 7u + (uint32_t)visit * 613u;
                 ht_scene_clear(&scene, 0);
@@ -638,18 +622,28 @@ static void focus_face(void)
                 ht_scene_clear(&scene, 0);
                 ht_character_face(&scene, &c, &f, 0xffff, "");
                 char said[64];
-                snprintf(said, sizeof said, "%s%s", scene.runs[8].text, scene.runs[9].text);
-                squeeze(said);
+                SAID(scene, said);
                 assert(strcmp(said, last));
                 snprintf(last, sizeof last, "%s", said);
                 if (!strcmp(said, "Taptotalk")) talk++;
-                else if (!strcmp(said, "Holdtoswitchtabs")) tabs++;
-                else if (!strcmp(said, "Tapthenametoswitchpanes")) name++;
+                else if (!strcmp(said, relaxing ? "Holdfortabs" : "Holdtoswitchtabs")) tabs++;
+                else if (!strcmp(said, relaxing ? "Tapnameforpanes" : "Tapthenametoswitchpanes")) name++;
                 else other++;
+                if (relaxing) {
+                    bool listed = false;
+                    for (int k = 0; k < 7; k++) if (!strcmp(said, relax_lines[k])) { each[k]++; listed = true; }
+                    assert(listed);   // only the new list on the relaxing face
+                }
             }
-            assert(talk > tabs && talk > name && tabs > other / 7 * 2 && name > other / 7 * 2 && talk > 200 && other > 60);
+            #undef SAID
+            if (relaxing) {
+                assert(talk > tabs && talk > name && talk > 250 && tabs > 100 && name > 100 && other > 60);
+                for (int k = 3; k < 7; k++) assert(each[k] > 10);   // every invitation comes up
+            } else
+                assert(talk > tabs && talk > name && tabs > other / 7 * 2 && name > other / 7 * 2 && talk > 200 && other > 60);
             f.clock_ms = 0;
         }
+        f.engine = "claude";
         f.recipient = "Payments refactor";
 
         // An engine this build has no mark for leaves the mark's place empty, not a wrong mark.
@@ -668,22 +662,23 @@ static void focus_face(void)
     for (unsigned pe = 0; pe < ht_pet_count; pe++) {
         const ht_pet_t *pet = &ht_pets[pe];
         const char *eng = pet->engine;
-        assert(pet_of(eng) == pet && ht_focus_engine_index(eng) >= 0);   // a known engine, listed once
+        // A known engine, listed once: one with a mark, or a cloud agent (Fo), which has a pet and no mark of its own.
+        assert(pet_of(eng) == pet && (ht_focus_engine_index(eng) >= 0 || !strcmp(eng, "fo")));
         for (unsigned q = 0; q < pe; q++) assert(strcmp(ht_pets[q].engine, eng));
         // Clear of the curved title: no layout, state or step puts ink above the foot of its cells.
         for (int layout = 0; layout < 3; layout++)       // recap card, working line, resting line
             for (int state = 0; state < HT_PET_STATES; state++)
-                for (int step = 0; step < HT_PET_STEPS; step++) {
+                for (int step = 0; step < (int)ht_pet_steps(pet); step++) {
                     ht_character_face_t f = {.recipient = "Payments refactor", .engine = eng,
-                        .activity = layout == 1 ? "Working" : "", .elapsed = 5, .status = "", .hint = "",
-                        .detail = "", .mood = state == HT_PET_DONE ? HT_CHARACTER_DONE : HT_CHARACTER_IDLE,
-                        .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff, .asking = state == HT_PET_ASKING,
+                        .activity = layout == 1 ? "Working" : "", .elapsed = 5, .status = "", .mood = state == HT_PET_DONE ? HT_CHARACTER_DONE : HT_CHARACTER_IDLE,
+                        .foreground = 0xffff, .asking = state == HT_PET_ASKING,
                         .clock_ms = (uint32_t)step * pet->step_ms[state] + 1};
                     if (state == HT_PET_WORKING && layout != 2) f.activity = "Working";
                     ht_scene_t scene; ht_scene_clear(&scene, 0);
                     ht_character_face(&scene, &c, &f, 0xffff, layout == 0 ? "Shipped the retry queue." : "");
                     const ht_run_t *mark = &scene.runs[1];
                     if (pet->working_scene && layout == 1 && state != HT_PET_ASKING) continue;   // the scene: below
+                    if (pet->relaxing_scene && layout == 2 && (state == HT_PET_IDLE || state == HT_PET_DONE || state == HT_PET_WORKING)) continue;   // relaxing: below
                     int fr = pet_frame(pet, &mark->sprite);
                     assert(fr >= 0);
                     if (mark->sprite.height != pet->h) {   // a larger drawing: its whole box is under the title
@@ -696,37 +691,51 @@ static void focus_face(void)
                 }
         int frame_at[HT_PET_STATES][HT_PET_STEPS];
         for (int state = 0; state < HT_PET_STATES; state++)
-            for (int step = 0; step < HT_PET_STEPS; step++) {
+            for (int step = 0; step < (int)ht_pet_steps(pet); step++) {
                 ht_character_face_t f = {.recipient = "Payments refactor", .engine = eng,
-                    .activity = "", .status = "", .hint = "", .detail = "", .mood = HT_CHARACTER_IDLE,
-                    .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff,
-                    .clock_ms = (uint32_t)step * pet->step_ms[state] + 1};
+                    .activity = "", .status = "", .mood = HT_CHARACTER_IDLE,
+                    .foreground = 0xffff, .clock_ms = (uint32_t)step * pet->step_ms[state] + 1};
                 if (state == HT_PET_WORKING) { f.activity = "Working"; f.elapsed = 5; }
                 if (state == HT_PET_DONE) f.mood = HT_CHARACTER_DONE;
                 if (state == HT_PET_ASKING) f.asking = true;
                 ht_scene_t scene; ht_scene_clear(&scene, 0);
                 ht_character_face(&scene, &c, &f, 0xffff, state == HT_PET_DONE ? "Done." : "");
-                assert(scene.count == 1 + 1 + 1 + 4 + 1 + 2 + 1);
                 const ht_run_t *mark = &scene.runs[1];
+                const ht_pet_scene_t *rs = state == HT_PET_IDLE ? pet->relaxing_scene : NULL;
+                assert(scene.count == 1 + 1 + 1 + 4 + 1 + 2 + 1 + (rs && rs->shapes ? rs->shapes->count : 0));
                 const ht_pet_scene_t *ws = state == HT_PET_WORKING ? pet->working_scene : NULL;
-                if (ws) {
+                if (rs) {
+                    // THE RELAXING SCENE: in the mark's run, placed as a working scene is, the grey line on the lower arc.
+                    unsigned st = (step * pet->step_ms[state] + 1) / rs->step_ms % rs->steps;
+                    int frame = scene_frame(rs, mark->sprite.cells, 1);
+                    assert(frame == rs->loop[st]);
+                    assert(mark->sprite.width == rs->w && mark->sprite.height == rs->h && mark->x == (466 - rs->w) / 2 + rs->dx);
+                    assert(mark->y == 233 + 4 - rs->h / 2 + rs->dy + (rs->step_dy ? rs->step_dy[st] : 0));
+                    assert(!scene.runs[7].text[0] && !scene.runs[8].text[0] && !scene.runs[9].text[0]);
+                    assert(scene.runs[10].arc == 2 && scene.runs[10].fg == ht_rgb(0x9a9aa6) && scene.runs[10].text[0]);
+                    frame_at[state][step] = frame;
+                } else if (ws) {
                     // THE WORKING SCENE: in the mark's run, centred, the status on the lower arc.
                     int frame = scene_frame(ws, mark->sprite.cells, 1);
                     assert(frame == ws->loop[(step * pet->step_ms[state] + 1) / ws->step_ms % ws->steps]);
                     assert(mark->sprite.width == ws->w && mark->sprite.height == ws->h && mark->x == (466 - ws->w) / 2 + ws->dx);
-                    assert(mark->y == 233 + 4 - ws->h / 2 + ws->dy);
+                    int bob = ws->step_dy ? ws->step_dy[(step * pet->step_ms[state] + 1) / ws->step_ms % ws->steps] : 0;
+                    assert(mark->y == 233 + 4 - ws->h / 2 + ws->dy + bob);
                     assert(!scene.runs[7].text[0]);                 // the centred status is empty
                     const ht_run_t *lower = &scene.runs[10];
-                    assert(lower->arc == 2 && !strcmp(lower->text, "Working\xe2\x80\xa6 5s"));   // Inter has the real ellipsis
+                    assert(lower->arc == 2 && !strcmp(lower->text, "Working\xe2\x80\xa6 0:05"));   // Inter has the real ellipsis
                     assert(lower->fg == ht_rgb(0x00ff2f));
                     frame_at[state][step] = frame;
                 } else {
                 int frame = pet_frame(pet, &mark->sprite);
                 const ht_pet_step_t *want = &pet->loops[state][step];
-                // Over the one-line "Done." recap the pet is shown at 2x, the same frame; its hop doubles too.
-                bool big = state == HT_PET_DONE;
+                // Over the one-line "Done." recap the pet is shown at 2x, the same frame; its hop grows with it. Claude
+                // stays at 1.5x there and resting (asking, idle: no recap, no status) — owner, 2026-10-06. Codex resting
+                // is 2x, as over a one-line recap (owner, 2026-10-07).
+                bool claude = !strcmp(eng, "claude"), codex = !strcmp(eng, "codex");
+                int z = claude && state != HT_PET_WORKING ? 6 : state == HT_PET_DONE || codex ? 8 : 4;
                 const ht_cell_frame_t *fr_ = &pet->cells[want->frame];
-                int ww = big ? fr_->cols * fr_->cell : pet->w, hh = big ? fr_->rows * fr_->cell : pet->h;
+                int ww = (fr_->cols * fr_->cell * z + 7) / 8, hh = (fr_->rows * fr_->cell * z + 7) / 8;
                 assert(frame == want->frame && mark->sprite.width == ww && mark->sprite.height == hh);
                 assert(mark->x == (466 - ww) / 2);
                 assert(!scene.runs[10].text[0] && !scene.runs[10].arc);   // no lower arc outside the scene
@@ -734,7 +743,7 @@ static void focus_face(void)
                 ht_character_face_t g = f; g.clock_ms = 1;
                 ht_scene_t rest; ht_scene_clear(&rest, 0);
                 ht_character_face(&rest, &c, &g, 0xffff, state == HT_PET_DONE ? "Done." : "");
-                assert(mark->y - rest.runs[1].y == (want->dy - pet->loops[state][0].dy) * (big ? 2 : 1));
+                assert(mark->y - rest.runs[1].y == (want->dy - pet->loops[state][0].dy) * z / 4);
                 frame_at[state][step] = frame;
                 }
                 ht_raster(&scene, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
@@ -749,7 +758,7 @@ static void focus_face(void)
         // Each state moves: more than one frame (or a hop) over its loop, and one step_ms changes it.
         for (int state = 0; state < HT_PET_STATES; state++) {
             bool moves = false;
-            for (int step = 0; step < HT_PET_STEPS; step++)
+            for (int step = 0; step < (int)ht_pet_steps(pet); step++)
                 moves |= frame_at[state][step] != frame_at[state][0] ||
                          pet->loops[state][step].dy != pet->loops[state][0].dy;
             assert(moves);
@@ -758,24 +767,25 @@ static void focus_face(void)
         // with ht_cell_sprite_zoom (zoom 4), centred in the 56 px box.
         assert(pet->cells && !pet->frames);
         if (pet->cells) {
-            ht_character_face_t cf = {.recipient = "Payments refactor", .engine = eng, .status = "", .hint = "", .detail = "",
-                .mood = HT_CHARACTER_IDLE, .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff, .clock_ms = 1};
+            ht_character_face_t cf = {.recipient = "Payments refactor", .engine = eng, .status = "", .mood = HT_CHARACTER_IDLE, .foreground = 0xffff, .clock_ms = 1};
+            // (a pet with a relaxing scene shows its small self resting only while held: clock 0)
+            if (pet->relaxing_scene) cf.clock_ms = 0;
             ht_scene_t cs; ht_scene_clear(&cs, 0);
             ht_character_face(&cs, &c, &cf, 0xffff, "");
             const ht_run_t *cm = &cs.runs[1];
             int fr = pet_frame(pet, &cm->sprite);
             assert(fr == pet->loops[HT_PET_IDLE][0].frame && !cm->sprite.pixels && cm->sprite.cells == pet->cells[fr].cells);
-            assert(cm->sprite.zoom == 4 && cm->sprite.width == pet->w && cm->sprite.height == pet->h);
             assert((pet->cells[fr].cols * pet->cells[fr].cell * 4 + 7) / 8 == pet->w &&
                    (pet->cells[fr].rows * pet->cells[fr].cell * 4 + 7) / 8 == pet->h && !pet->cells[fr].palette[0]);
-            // The place is the icon pets' place: the same mark box (its top is the claude face's, less claude's own
-            // centring and hop), the cell frame centred in it, lifted by its step's hop.
-            const ht_pet_t *cp = pet_of("claude");
-            ht_character_face_t cl = cf; cl.engine = "claude";
-            ht_scene_t cls; ht_scene_clear(&cls, 0);
-            ht_character_face(&cls, &c, &cl, 0xffff, "");
-            int box_top = cls.runs[1].y - (56 - cp->h) / 2 - cp->loops[HT_PET_IDLE][0].dy;
-            assert(cm->x == (466 - pet->w) / 2 && cm->y == box_top + (56 - pet->h) / 2 + pet->loops[HT_PET_IDLE][0].dy);
+            // Resting: a 1x pet, Claude's 1.5x and Codex's 2x drawing, centred across the glass and, by its ink, between the
+            // name above it and the resting line under it (owner, 2026-10-07).
+            if (!strcmp(eng, "claude") || !strcmp(eng, "codex")) {
+                int z = !strcmp(eng, "claude") ? 6 : 8;
+                assert(cm->sprite.zoom == (z == 8 ? 0 : z) && cm->sprite.height == (pet->cells[fr].rows * pet->cells[fr].cell * z + 7) / 8);
+            } else assert(cm->sprite.zoom == 4 && cm->sprite.width == pet->w && cm->sprite.height == pet->h);
+            assert(cm->x == (466 - cm->sprite.width) / 2);
+            int d = pet_gaps(&cs, cm);
+            assert(d >= -4 && d <= 4);
         }
         // The working legs change on the next step: 90 ms later is a different frame.
         // (Muse's Jolly and Claude's Clawd play one rest loop for every state: no legs, no blink at 20.)
@@ -792,7 +802,7 @@ static void focus_face(void)
             {.recipient = "x", .engine = eng, .activity = "", .mood = HT_CHARACTER_OFFLINE, .clock_ms = 5000},
         };
         for (int k = 0; k < 3; k++) {
-            held[k].status = ""; held[k].hint = ""; held[k].detail = "";
+            held[k].status = "";
             ht_scene_t scene; ht_scene_clear(&scene, 0);
             ht_character_face(&scene, &c, &held[k], 0xffff, "");
             assert(scene.count == 1 + 1 + 1 + 4 + 1 + 2 + 1);
@@ -802,7 +812,7 @@ static void focus_face(void)
 
         // An engine without a pet keeps its own mark, in any state, and has no pet clock.
         ht_character_face_t other = {.recipient = "x", .engine = "cursor", .activity = "Working",
-            .elapsed = 5, .status = "", .hint = "", .detail = "", .mood = HT_CHARACTER_WORKING,
+            .elapsed = 5, .status = "", .mood = HT_CHARACTER_WORKING,
             .clock_ms = 4321};
         ht_scene_t scene; ht_scene_clear(&scene, 0);
         ht_character_face(&scene, &c, &other, 0xffff, "");
@@ -812,7 +822,7 @@ static void focus_face(void)
         // The time the face next changes: a later clock, where the drawn frame or hop really differs,
         // and nothing differs one ms before it.
         ht_character_face_t w = {.recipient = "x", .engine = eng, .activity = "Working",
-            .status = "", .hint = "", .detail = "", .elapsed = 5, .mood = HT_CHARACTER_WORKING};
+            .status = "", .elapsed = 5, .mood = HT_CHARACTER_WORKING};
         for (unsigned k = 0; k < 40; k++) {
             w.clock_ms = k * 90 + 1;
             uint32_t next = ht_focus_pet_next_ms(&w, "");
@@ -862,13 +872,11 @@ static void focus_face(void)
         const ht_pet_t *xp = pet_of("codex");
         assert(xp && xp->working_scene && xp->listening_scene && xp->sending_scene && !pet_of("cursor"));
         const ht_pet_scene_t *ws = cp->working_scene;
-        assert(ws->w == 147 && ws->h == 148 && ws->steps == 26 && ws->step_ms == 55 && ws->overlay && ws->step_dy);
+        assert(ws->w == 117 && ws->h == 117 && ws->steps == 26 && ws->step_ms == 55 && ws->overlay && ws->step_dy);
         int frames_seen[26], distinct = 0;
         for (unsigned step = 0; step < ws->steps; step++) {
             ht_character_face_t f = {.recipient = "Payments refactor", .engine = "claude",
-                .activity = "Coalescing", .elapsed = 34, .status = "", .hint = "", .detail = "",
-                .mood = HT_CHARACTER_WORKING, .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff,
-                .clock_ms = step * ws->step_ms + 1};
+                .activity = "Coalescing", .elapsed = 34, .status = "", .mood = HT_CHARACTER_WORKING, .foreground = 0xffff, .clock_ms = step * ws->step_ms + 1};
             ht_scene_t scene; ht_scene_clear(&scene, 0);
             ht_character_face(&scene, &c, &f, 0xffff, "");
             assert(scene.count == 11);
@@ -881,9 +889,9 @@ static void focus_face(void)
             }
             assert(big == 1 && !small);
             assert(scene_frame(ws, scene.runs[1].sprite.cells, 1) == ws->loop[step]);
-            assert(!scene.runs[7].text[0] && scene.runs[3].sprite.cells);   // the props (pan, food, steam) in run 3
+            assert(!scene.runs[7].text[0] && scene.runs[3].sprite.cells);   // the props (pan, food) in run 3
             assert(scene.runs[10].arc == 2 && scene.runs[10].fg == ht_rgb(0x00ff2f) &&
-                   !strcmp(scene.runs[10].text, "Coalescing\xe2\x80\xa6 34s") &&
+                   !strcmp(scene.runs[10].text, "Coalescing\xe2\x80\xa6 0:34") &&
                    scene.runs[10].font == &ht_lv_inter_med_26.base);
             bool fresh = true;
             for (int k = 0; k < distinct; k++) fresh &= frames_seen[k] != ws->loop[step];
@@ -893,29 +901,90 @@ static void focus_face(void)
                 if (full[y * HT_WIDTH + x])
                     assert((x - 233) * (x - 233) + (y - 233) * (y - 233) < 230 * 230);
             // It is scheduled: the next change is the next step's boundary.
-            assert(ht_focus_pet_next_ms(&f, "") == (step + 1) * ws->step_ms);
+            // (the pan's still steps draw the same, so it skips those)
+            unsigned nx = step + 1;
+            const ht_pet_overlay_t *o = ws->overlay;
+            for (; nx < step + ws->steps; nx++) {
+                unsigned a = nx % ws->steps;
+                if (ws->loop[a] != ws->loop[step] || ws->step_dy[a] != ws->step_dy[step] || o->loop[a] != o->loop[step] ||
+                    o->at[a][0] != o->at[step][0] || o->at[a][1] != o->at[step][1]) break;
+            }
+            assert(ht_focus_pet_next_ms(&f, "") == nx * ws->step_ms);
         }
-        assert(distinct >= 4);   // a few body poses; the props move every step
+        assert(distinct == 2);   // two body poses (eyes open, ^ ^ on the flick); a bob moves them
+        // "Try again" (a status of its own, after a failed voice turn): the mark as over a one-line recap — 2x, Claude
+        // 1.5x — its ink centred between the name and the line (owner, 2026-10-06, 2026-10-07).
+        for (unsigned pe = 0; pe < ht_pet_count; pe++) {
+            const ht_pet_t *pt = &ht_pets[pe];
+            ht_character_face_t g = {.recipient = "x", .engine = pt->engine, .activity = "", .status = "Try again",
+                .mood = HT_CHARACTER_IDLE, .clock_ms = 0};
+            ht_scene_t sc; ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &g, 0xffff, "");
+            const ht_run_t *m = &sc.runs[1];
+            bool claude = !strcmp(pt->engine, "claude");
+            const ht_cell_frame_t *fr0 = &pt->cells[pt->loops[HT_PET_IDLE][0].frame];
+            int h = (fr0->rows * fr0->cell * (claude ? 6 : 8) + 7) / 8;
+            assert(m->sprite.cells == fr0->cells && m->sprite.height == h && m->sprite.zoom == (claude ? 6 : 0));
+            int d = pet_gaps(&sc, m);
+            assert(d >= -3 && d <= 3);
+        }
+        // Codex over a four-line recap is 1.25x, not 1x (owner, 2026-10-06: "it looks tiny"; 1.5x "a bit big"), between
+        // the name and the recap's first line; Muse stays 1x there.
+        for (int e = 0; e < 2; e++) {
+            const char *eng_ = e ? "muse" : "codex";
+            ht_character_face_t g = {.recipient = "x", .engine = eng_, .activity = "", .status = "", .mood = HT_CHARACTER_DONE, .clock_ms = 0};
+            ht_scene_t sc; ht_scene_clear(&sc, 0);
+            ht_character_face(&sc, &c, &g, 0xffff, "Flashed 0.0.91 to both dials and verified the image on each. All 44 "
+                              "host checks pass, including the new reader tests. Nothing is committed yet; say commit.");
+            int lines = 0;
+            for (int i = 3; i < 7; i++) lines += sc.runs[i].text[0] != 0;
+            const ht_run_t *m = &sc.runs[1];
+            assert(lines == 4 && m->sprite.cells && m->sprite.zoom == (e ? 4 : 5));
+            assert(m->y >= 44 && m->y + m->sprite.height <= sc.runs[3].y + ht_lv_inter_30.ascent - 22);
+        }
+        // No pane's engine (no pet, no mark: design 2026-10-06 "No pane"): the resting line alone, its one or two lines
+        // 50 px apart and centred on the glass, each baseline where a browser puts Inter 36's.
+        for (int k = 0; k < 6; k++) {
+            ht_character_face_t g = {.recipient = "Deploy latest firmware", .engine = "", .activity = "", .status = "",
+                .mood = HT_CHARACTER_IDLE, .clock_ms = (uint32_t)k * 977 + 1};
+            ht_scene_t sc; ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &g, 0xffff, "");
+            int n = 0, base[2];
+            for (int i = 0; i < sc.count; i++)
+                if (sc.runs[i].font == &ht_lv_inter_36.base && sc.runs[i].text[0] && n < 2)
+                    base[n++] = sc.runs[i].y + ht_lv_inter_36.ascent;
+            assert(n >= 1 && !sc.runs[1].sprite.cells);
+            for (int i = 0; i < n; i++) assert(base[i] == 233 - n * 25 + 25 + 36 * 93 / 256 + i * 50);
+        }
+        // Every engine's working mascot (the scene's frames, props apart) is centred on the glass (design 2026-10-06).
+        for (unsigned pe = 0; pe < ht_pet_count; pe++) {
+            const ht_pet_scene_t *w = ht_pets[pe].working_scene;
+            if (!w) continue;
+            ht_character_face_t g = {.recipient = "x", .engine = ht_pets[pe].engine, .activity = "Coalescing", .elapsed = 3,
+                .status = "", .mood = HT_CHARACTER_WORKING, .clock_ms = 1};
+            ht_scene_t sc; ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &g, 0xffff, "");
+            const ht_run_t *m = &sc.runs[1];
+            assert(m->sprite.width == w->w && abs(m->x + w->w / 2 - 233) <= 1 &&
+                   abs(m->y - (w->step_dy ? w->step_dy[0] : 0) + w->h / 2 - 233) <= 1);
+        }
         // The other states and the recap keep the small pet, the centred line and no lower arc.
         ht_character_face_t g = {.recipient = "x", .engine = "claude", .activity = "Coalescing", .elapsed = 34,
-            .status = "", .hint = "", .detail = "", .mood = HT_CHARACTER_WORKING, .clock_ms = 500};
+            .status = "", .mood = HT_CHARACTER_WORKING, .clock_ms = 500};
         ht_scene_t scene; ht_scene_clear(&scene, 0);
         ht_character_face(&scene, &c, &g, 0xffff, "Done.");
-        // (over a one-line recap, its 2x drawing)
-        assert(scene.count == 11 && scene.runs[1].sprite.width == cp->cells[0].cols * cp->cells[0].cell &&
+        // (over a one-line recap, Claude's 1.5x drawing)
+        assert(scene.count == 11 && scene.runs[1].sprite.width == (cp->cells[0].cols * cp->cells[0].cell * 6 + 7) / 8 &&
                !scene.runs[10].text[0]);
         g.asking = true; ht_scene_clear(&scene, 0); ht_character_face(&scene, &c, &g, 0xffff, "");
         assert(scene.count == 11 && scene.runs[1].sprite.width == cp->w && scene.runs[7].text[0] && !scene.runs[10].text[0]);
 
         // An engine without scenes working: its mark, the centred inter_30 green line, nothing on the lower arc.
         ht_character_face_t x = {.recipient = "x", .engine = "cursor", .activity = "Coalescing", .elapsed = 34,
-            .status = "", .hint = "", .detail = "", .mood = HT_CHARACTER_WORKING, .clock_ms = 500,
-            .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+            .status = "", .mood = HT_CHARACTER_WORKING, .clock_ms = 500,
+            .foreground = 0xffff};
         ht_scene_clear(&scene, 0); ht_character_face(&scene, &c, &x, 0xffff, "");
         assert(scene.count == 11 && scene.runs[1].sprite.width == 56);
         assert(scene.runs[7].font == &ht_lv_inter_30.base && scene.runs[7].fg == ht_rgb(0x00ff2f) &&
                scene.runs[7].y == 233 - ht_lv_inter_30.base.height / 2 &&
-               !strcmp(scene.runs[7].text, "Coalescing\xe2\x80\xa6 34s"));
+               !strcmp(scene.runs[7].text, "Coalescing\xe2\x80\xa6 0:34"));
         assert(!scene.runs[10].text[0] && !scene.runs[10].arc);
 
         // Listening: Claude draws a scene frame, no bars; an engine without one draws its seven bars.
@@ -924,9 +993,9 @@ static void focus_face(void)
         const uint8_t *shown[HT_PET_SCENE_LEVELS][56];
         for (unsigned level = 0; level < HT_PET_SCENE_LEVELS; level++)
             for (unsigned step = 0; step < 56; step++) {
-                ht_character_face_t v = {.recipient = "", .tab = "", .engine = "claude", .activity = "",
-                    .status = "", .hint = "", .detail = "", .voice = true, .mood = HT_CHARACTER_LISTENING,
-                    .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff, .clock_ms = step * ls->step_ms + 1};
+                ht_character_face_t v = {.recipient = "", .engine = "claude", .activity = "",
+                    .status = "", .voice = true, .mood = HT_CHARACTER_LISTENING,
+                    .foreground = 0xffff, .clock_ms = step * ls->step_ms + 1};
                 v.pose.level = level;
                 ht_scene_clear(&scene, 0); ht_character_face(&scene, &c, &v, 0xffff, ""); only_inter(&scene);
                 assert(scene.count == 11);
@@ -953,16 +1022,16 @@ static void focus_face(void)
             moved |= ls->step_dy[step] != ls->step_dy[0];
         }
         assert(moved);
-        ht_character_face_t sending = {.recipient = "", .tab = "", .engine = "claude", .activity = "", .status = "",
-            .hint = "", .detail = "", .voice = true, .mood = HT_CHARACTER_WORKING, .clock_ms = 1,
-            .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+        ht_character_face_t sending = {.recipient = "", .engine = "claude", .activity = "", .status = "",
+            .voice = true, .mood = HT_CHARACTER_WORKING, .clock_ms = 1,
+            .foreground = 0xffff};
         ht_scene_clear(&scene, 0); ht_character_face(&scene, &c, &sending, 0xffff, "");
         assert(scene.count == 11);
         for (int i = 0; i < scene.count; i++) assert(scene.runs[i].sprite.width != ls->w);   // the sending scene, not this one
-        // Sending: Claude draws the rocket scene, centred, with no sparkle runs; the frame follows the clock.
+        // Sending: Claude draws the post box scene, centred, with no sparkle runs; the frame follows the clock.
         {
             const ht_pet_scene_t *ss = cp->sending_scene;
-            assert(ss && ss->w == 158 && ss->h == 129 && ss->steps == 40 && ss->step_ms == 60 && ss->overlay);
+            assert(ss && ss->w == 192 && ss->h == 109 && ss->steps == 40 && ss->step_ms == 60 && ss->overlay);
             const uint8_t *seen[40];
             for (unsigned step = 0; step < ss->steps; step++) {
                 ht_character_face_t v = sending; v.clock_ms = step * ss->step_ms + 1;
@@ -994,7 +1063,7 @@ static void focus_face(void)
                 for (unsigned b = 0; b < a; b++) fresh &= seen[b] != seen[a];
                 poses += fresh;
             }
-            assert(poses >= 3);
+            assert(poses == 4);   // eyes open, and ^ ^ with an arm up at three hop heights; the letter and flag are props
             // A held clock (quiet, asleep) draws no scene: the sparkles.
             ht_character_face_t h = sending; h.clock_ms = 0;
             ht_scene_clear(&scene, 0); ht_character_face(&scene, &c, &h, 0xffff, "");
@@ -1024,11 +1093,12 @@ static void focus_face(void)
         for (int i = 0; i < scene.count; i++) bars += scene.runs[i].font == &ht_wave && scene.runs[i].text[0];
         assert(bars == 7);
 
-        // Codex (the owner's robot pack): the same three scenes, each with an overlay sprite after its own run
-        // (working: the first recap line's slot; voice: the first sparkle's), ink inside r 230, the run count constant.
+        // Codex (the owner's robot pack): the same three scenes, listening and sending with an overlay sprite after its
+        // own run (the first sparkle's slot), working with none (owner, 2026-10-07: the notice bell took its sandbox
+        // bubble's place); ink inside r 230, the run count constant.
         {
-            ht_character_face_t base = {.recipient = "Payments refactor", .tab = "", .engine = "codex", .activity = "Coalescing",
-                .elapsed = 34, .status = "", .hint = "", .detail = "", .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+            ht_character_face_t base = {.recipient = "Payments refactor", .engine = "codex", .activity = "Coalescing",
+                .elapsed = 34, .status = "", .foreground = 0xffff};
             ht_scene_t cs_;
             static const int bias_[3] = {4, -6, 0};
             static const unsigned steps_[3] = {28, 15, 15}, ms_[3] = {120, 80, 140};
@@ -1037,9 +1107,9 @@ static void focus_face(void)
                 const ht_pet_scene_t *sc = kind == 0 ? xp->working_scene : kind == 1 ? xp->listening_scene : xp->sending_scene;
                 const ht_pet_overlay_t *ov = sc->overlay;
                 unsigned levels = kind == 1 ? HT_PET_SCENE_LEVELS : 1;
-                assert(ov && cp->working_scene->overlay && !cp->listening_scene->overlay && cp->sending_scene->overlay);
+                assert((kind == 0) == !ov && cp->working_scene->overlay && !cp->listening_scene->overlay && cp->sending_scene->overlay);
                 assert(sc->steps == steps_[kind] && sc->step_ms == ms_[kind] && sc->w == w_[kind] && sc->h == 170);
-                assert(sc->frames[0].cell == 1 && ov->frames[0].cell == 1 && !sc->frames[0].palette[0] && !ov->frames[0].palette[0]);
+                assert(sc->frames[0].cell == 1 && !sc->frames[0].palette[0] && (!ov || (ov->frames[0].cell == 1 && !ov->frames[0].palette[0])));
                 const int scene_run = kind == 0 ? 1 : 7, overlay_run = kind == 0 ? 3 : kind == 1 ? 1 : 8;   // the bubble sits in the second bar slot
                 for (unsigned level = 0; level < levels; level++)
                     for (unsigned step = 0; step < sc->steps; step++) {
@@ -1054,15 +1124,17 @@ static void focus_face(void)
                         const ht_run_t *sr = &cs_.runs[scene_run], *orun = &cs_.runs[overlay_run];
                         assert(sr->sprite.cells == sc->frames[sc->loop[i]].cells && sr->sprite.width == sc->w && sr->sprite.height == sc->h);
                         assert(sr->x == ox && sr->y == oy);
-                        assert(orun->sprite.cells == ov->frames[ov->loop[i]].cells);
-                        assert(orun->x == ox + ov->at[i][0] && orun->y == oy + ov->at[i][1]);
+                        if (ov) {
+                            assert(orun->sprite.cells == ov->frames[ov->loop[i]].cells);
+                            assert(orun->x == ox + ov->at[i][0] && orun->y == oy + ov->at[i][1]);
+                        }
                         for (int k = 0; k < cs_.count; k++) {
-                            if (k != scene_run && k != overlay_run) assert(!cs_.runs[k].sprite.width);   // no pet, no mark
+                            if (k != scene_run && (!ov || k != overlay_run)) assert(!cs_.runs[k].sprite.width);   // no pet, no mark
                             assert(!(cs_.runs[k].font == &ht_spark && cs_.runs[k].text[0]) && !(cs_.runs[k].font == &ht_wave && cs_.runs[k].text[0]));
                         }
                         if (kind == 0) {        // status on the lower arc, nothing centred
                             assert(!cs_.runs[7].text[0] && cs_.runs[10].arc == 2 &&
-                                   !strcmp(cs_.runs[10].text, "Coalescing\xe2\x80\xa6 34s") && !cs_.runs[10].gained);
+                                   !strcmp(cs_.runs[10].text, "Coalescing\xe2\x80\xa6 0:34") && !cs_.runs[10].gained);
                             assert(!cs_.runs[4].text[0] && !cs_.runs[5].text[0] && !cs_.runs[6].text[0]);   // the other recap lines stay empty
                         }
                         if (kind == 1) {
@@ -1094,7 +1166,7 @@ static void focus_face(void)
                         uint32_t want = 0;
                         for (unsigned q = 1; q <= sc->steps && !want; q++) {
                             unsigned j = level * sc->steps + (step + q) % sc->steps;
-                            if (sc->loop[j] != sc->loop[i] || ov->loop[j] != ov->loop[i] || ov->at[j][0] != ov->at[i][0] || ov->at[j][1] != ov->at[i][1])
+                            if (sc->loop[j] != sc->loop[i] || (ov && (ov->loop[j] != ov->loop[i] || ov->at[j][0] != ov->at[i][0] || ov->at[j][1] != ov->at[i][1])))
                                 want = (step + q) * sc->step_ms;
                         }
                         uint32_t got = ht_focus_pet_next_ms(&v, "");
@@ -1102,10 +1174,9 @@ static void focus_face(void)
                         else assert(want && got == want);
                     }
             }
-            // The overlays move: the sandboxes blink and tick over, the bars follow the level, the plane flies off.
+            // The overlays move: the bars follow the level, the plane flies off.
             {
-                const ht_pet_overlay_t *wo = xp->working_scene->overlay, *lo = xp->listening_scene->overlay, *so = xp->sending_scene->overlay;
-                assert(wo->loop[0] != wo->loop[1] && wo->loop[0] != wo->loop[7] && wo->loop[7] != wo->loop[14] && wo->loop[14] != wo->loop[21]);
+                const ht_pet_overlay_t *lo = xp->listening_scene->overlay, *so = xp->sending_scene->overlay;
                 // The listening bubble is stored once (every loop entry the same frame at the same place); the bars are code.
                 for (unsigned i = 0; i < 5 * 15; i++)
                     assert(lo->loop[i] == 0 && lo->at[i][0] == lo->at[0][0] && lo->at[i][1] == lo->at[0][1]);
@@ -1162,7 +1233,21 @@ static void focus_face(void)
                 assert(mp->step_ms[st] == mp->step_ms[0]);
                 for (int k = 0; k < HT_PET_STEPS; k++) assert(mp->loops[st][k].frame == mp->loops[0][k].frame && !mp->loops[st][k].dy);
             }
-            assert(mp->step_ms[0] == 217);
+            // Two waves and the arm down and up, 18 steps (owner, 2026-10-06): the loop wraps at 18, not 24.
+            assert(mp->step_ms[0] == 217 && ht_pet_steps(mp) == 18);
+            {
+                // (with a status line: an idle or done agent with nothing to show is the relaxing face; every
+                // state plays this one loop)
+                ht_character_face_t g = {.recipient = "x", .engine = "muse", .activity = "", .status = "Ready", .mood = HT_CHARACTER_DONE, .clock_ms = 18 * 217 + 1};
+                ht_scene_t a, b; ht_scene_clear(&a, 0); ht_scene_clear(&b, 0);
+                ht_character_face(&a, &c, &g, 0xffff, "");
+                g.clock_ms = 1; ht_character_face(&b, &c, &g, 0xffff, "");
+                assert(a.runs[1].sprite.cells == b.runs[1].sprite.cells && a.runs[1].sprite.cells == mp->cells[mp->loops[0][0].frame].cells);
+                g.clock_ms = 17 * 217 + 1;
+                ht_scene_t z; ht_scene_clear(&z, 0); ht_character_face(&z, &c, &g, 0xffff, "");
+                assert(z.runs[1].sprite.cells == mp->cells[mp->loops[0][17].frame].cells);
+                assert(ht_focus_pet_next_ms(&g, "") == 18 * 217);   // the last step's end is the loop's start again
+            }
             const ht_pet_scene_t *ms_[3] = {mp->working_scene, mp->listening_scene, mp->sending_scene};
             assert(!ms_[0]->overlay && !ms_[1]->overlay && ms_[2]->overlay);
             assert(ms_[0]->steps == 8 && ms_[0]->step_ms == 140 && ms_[1]->steps == 12 && ms_[1]->step_ms == 140);
@@ -1172,8 +1257,8 @@ static void focus_face(void)
             assert(ms_[2]->overlay->frames[ms_[2]->overlay->loop[ms_[2]->steps - 1]].cols == 1);
             assert(ms_[2]->overlay->frames[ms_[2]->overlay->loop[0]].cols > 1);
             static const int mbias_[3] = {4, -6, 0};
-            ht_character_face_t mbase = {.recipient = "Payments refactor", .tab = "", .engine = "muse", .activity = "Coalescing",
-                .elapsed = 34, .status = "", .hint = "", .detail = "", .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+            ht_character_face_t mbase = {.recipient = "Payments refactor", .engine = "muse", .activity = "Coalescing",
+                .elapsed = 34, .status = "", .foreground = 0xffff};
             ht_scene_t ms;
             for (int kind = 0; kind < 3; kind++) {
                 const ht_pet_scene_t *sc = ms_[kind];
@@ -1281,7 +1366,7 @@ static void focus_face(void)
                 for (unsigned f = 0; f < 8; f++) {
                     const ht_cell_frame_t *fr = &ls->frames[f];
                     for (int y = 0; y < fr->rows; y++) for (int xx = 0; xx < fr->cols; xx++) {
-                        if (!fr->cells[y * fr->cols + xx]) continue;
+                        if (!ht_cell_at(fr, xx, y)) continue;
                         // the pixel's centre against the waves' centre, sixteenths of a px, scene coordinates
                         int dx = xx * 16 + 8 - wv->cx16, dy = wv->cy16 - (y * 16 + 8);
                         int d2 = dx * dx + dy * dy, rin = wv->r_near16 - 24, rout = wv->r_far16 + 24;
@@ -1301,8 +1386,7 @@ static void focus_face(void)
         // slot, brightness per letter by rhythm B; 11 runs listening, sending, held and plain.
         for (int e = 0; e < 2; e++) {
             const char *eng = e ? "codex" : "claude";
-            ht_character_face_t v = {.recipient = "", .tab = "", .engine = eng, .activity = "", .status = "", .hint = "",
-                .detail = "", .voice = true, .mood = HT_CHARACTER_LISTENING, .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+            ht_character_face_t v = {.recipient = "", .engine = eng, .activity = "", .status = "", .voice = true, .mood = HT_CHARACTER_LISTENING, .foreground = 0xffff};
             for (uint32_t clock = 1; clock < 2700; clock += 13) {
                 v.clock_ms = clock;
                 ht_scene_clear(&scene, 0); ht_character_face(&scene, &c, &v, 0xffff, ""); only_inter(&scene);
@@ -1372,7 +1456,7 @@ static void focus_face(void)
                 ht_raster(&scene, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
                 int inked = 0;
                 for (int y = y0; y < y0 + sc->h; y++) for (int x = x0; x < x0 + sc->w; x++) {
-                    unsigned idx = fr->cells[((y - y0) / fr->cell) * fr->cols + (x - x0) / fr->cell];
+                    unsigned idx = ht_cell_at(fr, (x - x0) / fr->cell, (y - y0) / fr->cell);
                     uint16_t want = idx ? fr->palette[idx] : 0x3412;   // the background, in panel order
                     if (full[y * HT_WIDTH + x] != want) { fprintf(stderr, "px %d,%d idx %u got %04x want %04x\n", x, y, idx, full[y * HT_WIDTH + x], want); assert(0); }
                     inked += idx != 0;
@@ -1410,8 +1494,8 @@ static void focus_face(void)
     {
         const ht_pet_t *cp = pet_of("claude");
         ht_character_face_t f = {.recipient = "x", .engine = "claude", .activity = "Coalescing", .elapsed = 34,
-            .status = "", .hint = "", .detail = "", .mood = HT_CHARACTER_WORKING, .clock_ms = 500,
-            .foreground = 0xffff, .dim = 0x8410, .ink = 0xffff};
+            .status = "", .mood = HT_CHARACTER_WORKING, .clock_ms = 500,
+            .foreground = 0xffff};
         ht_scene_t scene;
         {
             f.footer_action = true;
@@ -1419,7 +1503,7 @@ static void focus_face(void)
             assert(scene.count == 11 && scene.runs[1].sprite.width == cp->working_scene->w);
             const ht_run_t *line = &scene.runs[7];
             assert(!line->arc && line->font == &ht_lv_inter_30.base && line->y == 334 &&
-                   line->fg == ht_rgb(0x00ff2f) && !strcmp(line->text, "Coalescing\xe2\x80\xa6 34s"));
+                   line->fg == ht_rgb(0x00ff2f) && !strcmp(line->text, "Coalescing\xe2\x80\xa6 0:34"));
             assert(line->x + line->w / 2 >= 232 && line->x + line->w / 2 <= 234);
             assert(!scene.runs[10].text[0] && !scene.runs[10].arc);
             for (int i = 0; i < scene.count; i++) assert(scene.runs[i].arc != 2);
@@ -1428,16 +1512,20 @@ static void focus_face(void)
         f.footer_action = false; f.activity = "Running firmware checks";
         ht_scene_clear(&scene, 0); ht_character_face(&scene, &c, &f, 0xffff, "");
         size_t n = strlen(scene.runs[10].text);
-        assert(scene.runs[10].arc == 2 && n >= 3 && !strcmp(scene.runs[10].text + n - 3, "34s") && ht_arc_measure(&ht_arc_inter_lower, scene.runs[10].text) <= HT_ARC_SPAN);
+        assert(scene.runs[10].arc == 2 && n >= 3 && !strcmp(scene.runs[10].text + n - 4, "0:34") && ht_arc_measure(&ht_arc_inter_lower, scene.runs[10].text) <= HT_ARC_SPAN);
         assert(strstr(scene.runs[10].text, "Running firmw") && !scene.runs[7].text[0]);
         f.elapsed = 65;
         ht_scene_clear(&scene, 0); ht_character_face(&scene, &c, &f, 0xffff, "");
         n = strlen(scene.runs[10].text);
-        assert(!strcmp(scene.runs[10].text + n - 6, "1m 05s") && ht_arc_measure(&ht_arc_inter_lower, scene.runs[10].text) <= HT_ARC_SPAN);
+        assert(!strcmp(scene.runs[10].text + n - 4, "1:05") && ht_arc_measure(&ht_arc_inter_lower, scene.runs[10].text) <= HT_ARC_SPAN);
+        f.elapsed = 86399;   // the widest string the format makes, "23h 59m": the verb gives way, the time stays whole
+        ht_scene_clear(&scene, 0); ht_character_face(&scene, &c, &f, 0xffff, "");
+        n = strlen(scene.runs[10].text);
+        assert(n >= 7 && !strcmp(scene.runs[10].text + n - 7, "23h 59m") && ht_arc_measure(&ht_arc_inter_lower, scene.runs[10].text) <= HT_ARC_SPAN);
         f.elapsed = 34; f.activity = "Reconciling the payment ledger migration plan"; f.footer_action = true;
         ht_scene_clear(&scene, 0); ht_character_face(&scene, &c, &f, 0xffff, "");
         n = strlen(scene.runs[7].text);
-        assert(!strcmp(scene.runs[7].text + n - 3, "34s") && scene.runs[7].w <= 384 && scene.runs[7].w > 300);
+        assert(!strcmp(scene.runs[7].text + n - 4, "0:34") && scene.runs[7].w <= 384 && scene.runs[7].w > 300);
         assert(scene.runs[7].x >= 41 && scene.runs[7].x + scene.runs[7].w <= 41 + 384);
     }
 
@@ -1447,8 +1535,8 @@ static void focus_face(void)
         const ht_pet_scene_t *ls = pet_of("claude")->listening_scene;
         for (unsigned level = 0; level < HT_PET_SCENE_LEVELS + 2; level++)
             for (unsigned step = 0; step < ls->steps; step++) {
-                ht_character_face_t v = {.recipient = "", .tab = "", .engine = "claude", .activity = "", .status = "",
-                    .hint = "", .detail = "", .voice = true, .mood = HT_CHARACTER_LISTENING,
+                ht_character_face_t v = {.recipient = "", .engine = "claude", .activity = "", .status = "",
+                    .voice = true, .mood = HT_CHARACTER_LISTENING,
                     .clock_ms = step * ls->step_ms + 1};
                 v.pose.level = level;
                 // The scene's next step, the word's next sweep step (a multiple of 65 ms) or the arcs' next tick (50 ms),
@@ -1457,10 +1545,10 @@ static void focus_face(void)
                 assert(next > v.clock_ms && next <= (step + 1) * ls->step_ms &&
                        (next == (step + 1) * ls->step_ms || next % 65 == 0 || next % 50 == 0));
             }
-        ht_character_face_t v = {.recipient = "", .tab = "", .engine = "claude", .activity = "", .status = "",
-            .hint = "", .detail = "", .voice = true, .mood = HT_CHARACTER_LISTENING, .clock_ms = 1};
+        ht_character_face_t v = {.recipient = "", .engine = "claude", .activity = "", .status = "",
+            .voice = true, .mood = HT_CHARACTER_LISTENING, .clock_ms = 1};
         v.clock_ms = 0; assert(!ht_focus_pet_next_ms(&v, ""));
-        // Sending: the next frame change of the rocket scene; held or without a scene, nothing.
+        // Sending: the next frame change of the post box scene; held or without a scene, nothing.
         const ht_pet_scene_t *ss = pet_of("claude")->sending_scene;
         v.mood = HT_CHARACTER_WORKING;
         for (unsigned step = 0; step < ss->steps; step++) {
@@ -1491,67 +1579,595 @@ static void focus_face(void)
     assert(expected == 1 + 1 + 1 + 4 + 1 + 2 + 1);
 }
 
-static void footer_layout(void)
+/*
+ * THE RELAXING FACE (owner, 2026-10-09: mockup/relaxing.html). Claude, Codex and Muse with nothing to show play their
+ * relaxing scene in the mark's run, placed as a working scene is; nothing in the middle (the recap slots, the status
+ * and the two resting lines empty; Codex's plane the overlay in run 3); one line on the lower arc in quiet grey,
+ * Inter Medium 26, from the new list, held while the face stays up; the balls (Claude's three, Muse's beach ball) are ring arcs
+ * after the eleven runs, as many on every step. The incremental redraw from step to step is exact, the ink stays inside
+ * r 230, and the schedule wakes on each step that draws differently. Every other engine keeps today's resting face.
+ */
+static void ink_inside_r230(const ht_scene_t *scene);
+static void focus_relaxing(void)
 {
-    const unsigned counts[] = {0, 1, 9, 10, 32, 1, 0};
-    ht_scene_t before, after;
-    ht_scene_clear(&before, 0); redraw(NULL, &before);
-    for (unsigned i = 0; i < sizeof counts / sizeof counts[0]; i++) {
-        ht_scene_clear(&after, 0);
-        ht_notification_bell(&after, counts[i], counts[i] ? 0xffff : ht_rgb(0x888888));
-        redraw(&before, &after); before = after;
-        int left = HT_WIDTH, right = 0, top = HT_HEIGHT, bottom = 0;
-        for (int y = 0; y < HT_HEIGHT; y++) for (int x = 0; x < HT_WIDTH; x++)
-            if (full[y * HT_WIDTH + x]) {
-                assert((x - 233) * (x - 233) + (y - 233) * (y - 233) < 230 * 230);
-                if (x < left) left = x;
-                if (x > right) right = x;
-                if (y < top) top = y;
-                if (y > bottom) bottom = y;
+    ht_character_t c = {0};
+    assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
+    static const char *const lines[] = {"Tap to talk", "Hold for tabs", "Tap name for panes", "What's next?",
+                                        "Your move", "Say the word", "Ask away"};
+    static const struct { const char *engine; unsigned shapes, step_ms; bool overlay; } want[] = {
+        {"claude", 6, 55, false}, {"codex", 0, 120, true}, {"muse", 8, 100, false}};
+    for (unsigned e = 0; e < 3; e++) {
+        const ht_pet_t *pet = pet_of(want[e].engine);
+        const ht_pet_scene_t *rs = pet->relaxing_scene;
+        assert(rs && rs->steps == 24 && rs->step_ms == want[e].step_ms && !rs->overlay == !want[e].overlay);
+        assert(want[e].shapes ? rs->shapes && rs->shapes->count == want[e].shapes : !rs->shapes);
+        ht_scene_t prev; ht_scene_clear(&prev, 0);
+        const char *held = NULL;
+        unsigned arcs_ink = 0;
+        bool moved = false;
+        int ball_at[24] = {0};
+        for (unsigned step = 0; step < 2 * rs->steps; step++) {
+            ht_character_face_t f = {.recipient = "Payments refactor", .engine = want[e].engine, .activity = "",
+                .status = "", .mood = HT_CHARACTER_IDLE, .foreground = 0xffff, .clock_ms = 5000 + step * rs->step_ms};
+            unsigned st = f.clock_ms / rs->step_ms % rs->steps;
+            ht_scene_t scene; ht_scene_clear(&scene, 0);
+            ht_character_face(&scene, &c, &f, 0xffff, "");
+            only_inter(&scene);
+            assert(scene.count == 11 + (int)want[e].shapes);   // the same runs on every step of it
+            assert(scene.runs[0].arc == 1 && !strcmp(scene.runs[0].text, "Payments refactor"));
+            const ht_run_t *m = &scene.runs[1];
+            assert(m->sprite.cells == rs->frames[rs->loop[st]].cells && !m->sprite.zoom);
+            assert(m->x == (466 - rs->w) / 2 + rs->dx && m->y == 233 + 4 - rs->h / 2 + rs->dy + (rs->step_dy ? rs->step_dy[st] : 0));
+            assert(!scene.runs[2].box.h || scene.runs[2].box.fill == scene.runs[2].box.border);   // no card
+            for (int i = 3; i < 10; i++) {
+                assert(!scene.runs[i].text[0]);                               // no text in the middle
+                if (i == 3 && rs->overlay) assert(scene.runs[i].sprite.cells == rs->overlay->frames[rs->overlay->loop[st]].cells);
+                else assert(!scene.runs[i].sprite.width);
             }
-        assert(left + right >= 460 && left + right <= 470);
-        assert(top >= 418 && bottom <= 451); // Matches the upper curve's rim inset.
-    }
-    ht_scene_clear(&after, 0); redraw(&before, &after);
-}
-
-static void inbox_layout(void)
-{
-    const char *names[] = {"Build", "Investigate firmware and notifications"};
-    const char *messages[] = {"Yes. The fix is installed.",
-        "Fixed and merged into main: PR #436. All 62 relevant tests and static analysis passed.",
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"};
-    const char *marks[] = {HT_DONE, "?", HT_FAILED};
-    const unsigned colors[] = {0x0dbc79, 0xe5e510, 0xcd3131};
-    ht_scene_t before, after;
-    ht_scene_clear(&before, 0); redraw(NULL, &before);
-    for (unsigned n = 0; n < 2; n++) for (unsigned m = 0; m < 3; m++)
-        for (unsigned k = 0; k < 3; k++) {
-            ht_scene_clear(&after, 0);
-            ht_inbox_card(&after, marks[k], names[n], messages[m], 0xffff, ht_rgb(colors[k]));
-            int titles = n ? 2 : 1, bodies = after.count - titles - 1;
-            assert(bodies >= 1 && bodies <= 4);
-            const ht_run_t *icon = &after.runs[after.count - 1];
-            assert(!strcmp(icon->text, marks[k]) && icon->fg == ht_rgb(colors[k]));
-            assert(icon->x == after.runs[0].x && icon->y == after.runs[0].y);
-            assert(after.runs[titles].y - after.runs[titles - 1].y - 38 == 28);
-            int bottom = after.runs[after.count - 2].y + 38;
-            assert(after.runs[0].y + bottom >= 453 && after.runs[0].y + bottom <= 454);
-            for (int i = 0; i < after.count - 1; i++)
-                assert(after.runs[i].font == &ht_mono_28 && after.runs[i].fg == 0xffff);
-            redraw(&before, &after); before = after;
-            for (int y = 0; y < HT_HEIGHT; y++) for (int x = 0; x < HT_WIDTH; x++)
-                if (full[y * HT_WIDTH + x])
-                    assert((x - 233) * (x - 233) + (y - 233) * (y - 233) < 230 * 230);
+            const ht_run_t *arc = &scene.runs[10];
+            assert(arc->arc == 2 && arc->fg == ht_rgb(0x9a9aa6) && arc->font == &ht_lv_inter_med_26.base);
+            bool listed = false;
+            for (unsigned k = 0; k < 7; k++) listed |= !strcmp(arc->text, lines[k]);
+            assert(listed && ht_arc_measure(&ht_arc_inter_lower, arc->text) <= HT_ARC_SPAN);
+            if (!held) held = arc->text; else assert(!strcmp(held, arc->text));   // held while the face stays up
+            for (unsigned k = 0; k < want[e].shapes; k++) {
+                const ht_run_t *r = &scene.runs[11 + k];
+                const ht_pet_shape_t *at = &rs->shapes->at[st * rs->shapes->count + k];
+                assert(r->ring.set);
+                // placed from the scene's origin (the frame's step_dy moves the frame alone), as the step lists it
+                assert(r->ring.cx16 == ((466 - rs->w) / 2 + rs->dx) * 16 + at->cx16);
+                assert(r->ring.cy16 == (233 + 4 - rs->h / 2 + rs->dy) * 16 + at->cy16);
+                assert(r->ring.r16 == at->r16 && r->ring.w16 == at->w16 && r->ring.colour == at->rgb);
+                if (r->ring.w16) arcs_ink += (unsigned)(r->ink_box.w * r->ink_box.h);
+            }
+            if (e == 2) {
+                // Muse's keepy-uppy (mockup/muse-play.html D): the beach ball is six 60-degree wedges round one
+                // centre, reaching it, then the white centre disc on it and the highlight up and left of it.
+                const ht_run_t *b0 = &scene.runs[11];
+                for (unsigned k = 0; k < 8; k++) {
+                    const ht_run_t *r = &scene.runs[11 + k];
+                    assert(r->ring.w16);
+                    if (k < 7) assert(r->ring.cx16 == b0->ring.cx16 && r->ring.cy16 == b0->ring.cy16);
+                    if (k < 6) assert(r->ring.w16 >= 2 * r->ring.r16);              // a wedge: the band reaches the centre
+                }
+                assert(scene.runs[18].ring.cx16 < b0->ring.cx16 && scene.runs[18].ring.cy16 < b0->ring.cy16);
+                // It meets the ball on steps 0 and 12 (a squash, the ball low on its head), hops on 1 and 13, the ball
+                // highest halfway between; the ball always above the body's top.
+                int ball_y = b0->ring.cy16 / 16, top = m->y;
+                assert(ball_y < top + 12);
+                if (st % 12 == 1) assert(rs->step_dy && rs->step_dy[st] < 0);
+                else assert(!rs->step_dy || !rs->step_dy[st]);
+                ball_at[st] = ball_y;
+            }
+            ink_inside_r230(&scene);
+            if (!step) ht_raster(&scene, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, partial);   // what the glass holds
+            else {
+                redraw(&prev, &scene);                                       // the damage from the step before is exact
+                moved |= memcmp(&prev.runs[1], &scene.runs[1], sizeof scene.runs[1]) != 0;
+            }
+            // Its schedule: the next step that draws differently, and nothing changes a ms before it.
+            uint32_t next = ht_focus_pet_next_ms(&f, "");
+            assert(next > f.clock_ms && next <= f.clock_ms + rs->steps * rs->step_ms);
+            ht_character_face_t a = f, b = f; a.clock_ms = next; b.clock_ms = next - 1;
+            ht_scene_t sa, sb; ht_scene_clear(&sa, 0); ht_scene_clear(&sb, 0);
+            ht_character_face(&sa, &c, &a, 0xffff, ""); ht_character_face(&sb, &c, &b, 0xffff, "");
+            bool same_b = true, same_a = true;
+            for (int i = 1; i < scene.count; i++) {
+                if (i == 10) continue;
+                same_b &= !memcmp(&sb.runs[i], &scene.runs[i], sizeof scene.runs[i]);
+                same_a &= !memcmp(&sa.runs[i], &scene.runs[i], sizeof scene.runs[i]);
+            }
+            assert(same_b && !same_a);
+            prev = scene;
         }
-    puts("Inbox layout: desktop status colors, neutral prose, balanced short/long blocks, fixed gap, circle bounds and exact incremental redraws PASS");
+        assert(moved);
+        if (e == 2) {   // Muse: five body pictures (the squash, the hop, eyes up, eyes on the ball high, wide-eyed)
+            unsigned seen = 0;
+            for (unsigned st = 0; st < rs->steps; st++) seen |= 1u << rs->loop[st];
+            assert(__builtin_popcount(seen) == 5);
+            for (unsigned st = 0; st < 24; st++)      // lowest as it meets the head, up and down between, highest at 6, 18
+                assert(st % 12 == 0 ? ball_at[st] >= ball_at[(st + 23) % 24] : st % 12 <= 6 ? ball_at[st] < ball_at[st - 1]
+                                    : ball_at[st] >= ball_at[st - 1]);
+            assert(ball_at[0] - ball_at[6] > 40 && ball_at[12] - ball_at[18] > 40);
+        }
+        // The raster budget: the code-drawn shapes stay small (each ring arc rasterises only its ink box).
+        assert(arcs_ink / (2 * rs->steps) <= 8000);   // Claude ~1.7k px a step, Muse's ball ~1.5k
+        // Not relaxing: working, a recap, a question, a status of its own, held (clock 0, asleep), the voice screen.
+        ht_character_face_t g = {.recipient = "x", .engine = want[e].engine, .activity = "", .status = "", .mood = HT_CHARACTER_IDLE, .clock_ms = 1234};
+        ht_scene_t sc;
+        ht_character_face_t w = g; w.activity = "Working"; w.elapsed = 3;
+        ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &w, 0xffff, "");
+        assert(sc.count == 11 && sc.runs[1].sprite.cells != rs->frames[0].cells && sc.runs[10].fg == ht_rgb(0x00ff2f));
+        ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &g, 0xffff, "Done.");
+        assert(sc.count == 11 && sc.runs[3].text[0] && !sc.runs[10].arc);
+        ht_character_face_t q = g; q.asking = true;
+        ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &q, 0xffff, "");
+        assert(sc.count == 11 && !sc.runs[10].arc);
+        ht_character_face_t t = g; t.status = "Try again";
+        ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &t, 0xffff, "");
+        assert(sc.count == 11 && !sc.runs[10].arc && sc.runs[7].text[0]);
+        ht_character_face_t h = g; h.clock_ms = 0;
+        ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &h, 0xffff, "");
+        assert(sc.count == 11 && pet_frame(pet, &sc.runs[1].sprite) == pet->loops[HT_PET_IDLE][0].frame && !sc.runs[10].arc);
+        ht_character_face_t z = g; z.mood = HT_CHARACTER_ASLEEP;
+        ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &z, 0xffff, "");
+        assert(sc.count == 11 && !sc.runs[10].arc);
+        ht_character_face_t v = g; v.voice = true; v.mood = HT_CHARACTER_WORKING;
+        ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &v, 0xffff, "");
+        assert(sc.count == 11);
+    }
+    // EVERY OTHER ENGINE keeps today's resting face (owner, 2026-10-09): Cursor's 56 px mark, the resting line in
+    // grey inter_36 in runs 8 and 9 from today's list, nothing on the lower arc, eleven runs.
+    for (int k = 0; k < 6; k++) {
+        static const char *const others[] = {"cursor", "opencode", "grok", "hermes", "agy", "something-new"};
+        ht_character_face_t g = {.recipient = "Payments refactor", .engine = others[k], .activity = "", .status = "",
+            .mood = HT_CHARACTER_IDLE, .clock_ms = 777u * (unsigned)k + 1};
+        ht_scene_t sc; ht_scene_clear(&sc, 0); ht_character_face(&sc, &c, &g, 0xffff, "");
+        assert(sc.count == 11 && !sc.runs[10].arc && !sc.runs[10].text[0]);
+        assert(sc.runs[8].text[0] && sc.runs[8].font == &ht_lv_inter_36.base && sc.runs[8].fg == ht_rgb(0x585863));
+        if (k == 0) assert(sc.runs[1].sprite.pixels == ht_icon_engine56[2].px && sc.runs[1].sprite.width == 56);
+        assert(!ht_focus_pet_next_ms(&g, ""));
+        char said[64];
+        snprintf(said, sizeof said, "%s%s", sc.runs[8].text, sc.runs[9].text);
+        squeeze(said);
+        static const char *const today[] = {"Let'sbuildit", "Doanything", "What'snext?", "Readywhenyouare", "Saytheword",
+            "Makeithappen", "Startsomething", "Taptotalk", "Holdtoswitchtabs", "Tapthenametoswitchpanes"};
+        bool known = false;
+        for (unsigned r = 0; r < 10; r++) known |= !strcmp(said, today[r]);
+        assert(known);
+    }
+    puts("Focus relaxing: Claude juggles, Codex's plane, Muse's keepy-uppy; constant runs, exact redraws, grey arc line; others unchanged PASS");
 }
 
-int main(void)
+/*
+ * THE CUSTOM PET (docs/superpowers/plans/2026-10-08-custom-pet.md, Task 7): a pack the daemon sent, mapped as "all",
+ * draws on the Focus face in place of the built-in pet — the same run count and order, the ink inside r 230, and a pack dropped mid-frame still readable until the frame is released. The vector is
+ * the daemon's own encoder output (test/vectors/pet_min.hpet): two 8 x 8 frames, a working scene of the second.
+ */
+static uint8_t vec_buf[4096];
+static size_t vec_len;
+static const char *VEC_ID = "0102030405060708";
+static uint32_t crc32_of(const uint8_t *p, size_t n)
 {
-    assert(!strcmp(ht_character_name(HT_CHARACTER_TIM), "Tim"));
-    assert(!strcmp(ht_character_name(HT_CHARACTER_TUX), "Tux"));
-    clocks(); portraits(); delivery_and_caption(); recap_budget(); focus_face();
-    footer_layout(); inbox_layout();
-    printf("Characters: both adapters, eight moods, five sizes, pause/mic/wrap/swap and %u exact incremental redraws PASS\n", redraws);
+    uint32_t c = 0xffffffffu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+static void put32le(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+// Offer + slice + finish + map as "all", the way the cable does; the bytes as given (a patched copy is resealed here).
+static void pack_load(const uint8_t *b, size_t n)
+{
+    put32le((uint8_t *)b + 14, (uint32_t)n);
+    put32le((uint8_t *)b + 18, crc32_of(b + 22, n - 22));
+    uint32_t crc = (uint32_t)(b[18] | b[19] << 8 | b[20] << 16 | (uint32_t)b[21] << 24);
+    assert(pet_store_offer(VEC_ID, (uint32_t)n, crc));
+    for (size_t at = 0; at < n; at += 50) assert(pet_store_slice(b + at, n - at < 50 ? n - at : 50));
+    assert(pet_store_finish() == 0);
+    pet_store_map(VEC_ID, NULL, NULL, 0);
+    pet_store_release_frame();                                // the next take: the staged pack and mapping go live
+}
+static void pack_unload(void)
+{
+    pet_store_drop(VEC_ID);
+    pet_store_map(NULL, NULL, NULL, 0);
+    pet_store_release_frame();
+}
+// The offset of the working scene's dx in the vector (the walk test_pet_store.c does): palette, size, three loops.
+static size_t working_dx_at(void)
+{
+    size_t pos = 22;
+    pos += 1 + 2u * vec_buf[pos];
+    pos += 4;
+    for (int l = 0; l < 3; l++) pos += 1 + 2u * vec_buf[pos];
+    return pos + 3;
+}
+static ht_character_face_t custom_face(bool working)
+{
+    ht_character_face_t f = {.recipient = "Payments refactor", .engine = "claude",
+        .activity = working ? "Coalescing" : "", .status = "", .mood = working ? HT_CHARACTER_WORKING : HT_CHARACTER_IDLE, .clock_ms = 1000,
+        .foreground = 0xffff};
+    return f;
+}
+static void ink_inside_r230(const ht_scene_t *scene)
+{
+    ht_raster(scene, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
+    for (int y = 0; y < HT_HEIGHT; y++) for (int x = 0; x < HT_WIDTH; x++)
+        if (full[y * HT_WIDTH + x]) assert((x - 233) * (x - 233) + (y - 233) * (y - 233) < 230 * 230);
+}
+static void focus_custom_pet_resting(void)
+{
+    ht_character_t c = {0};
+    assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
+    ht_character_face_t f = custom_face(false);
+    // Today's resting face of a pet without a relaxing scene (Cursor's mark): a v1 pack keeps exactly its runs.
+    ht_character_face_t g = f; g.engine = "cursor";
+    ht_scene_t builtin; ht_scene_clear(&builtin, 0);
+    ht_character_face(&builtin, &c, &g, 0xffff, "");
+    pack_load(vec_buf, vec_len);
+    ht_scene_t scene; ht_scene_clear(&scene, 0);
+    ht_character_face(&scene, &c, &f, 0xffff, "");
+    assert(scene.count == builtin.count);   // THE RULE: same runs, same order
+    const ht_pet_t *pet = pet_store_lookup("claude");
+    assert(pet && pet->cells && !pet->alert_scene);
+    bool drawn = false;
+    for (int i = 0; i < scene.count; i++)
+        for (unsigned k = 0; k < 2; k++)
+            if (scene.runs[i].sprite.cells && scene.runs[i].sprite.cells == pet->cells[k].cells) drawn = true;
+    assert(drawn);
+    ink_inside_r230(&scene);
+    pet_store_release_frame();
+    pack_unload();
+}
+/*
+ * A VERSION 2 PACK (pet_store.c): a fifth scene, relaxing, after failed. Its pet's resting face is the relaxing face
+ * with that scene (placed as its working scene is, from its dx, dy; the quiet line on the lower arc, nothing in the
+ * middle); a version 1 pack keeps today's resting face (the small pet and the two lines in the middle).
+ */
+static size_t make_v2(uint8_t *out)
+{
+    size_t pos = 22;
+    pos += 1 + 2u * vec_buf[pos];
+    pos += 4;
+    for (int l = 0; l < 3; l++) pos += 1 + 2u * vec_buf[pos];
+    for (int s = 0; s < 4; s++) pos += 7 + 2u * vec_buf[pos];
+    static const uint8_t relax[] = {2, 150, 0, 4, 0, 0xfa, 0xff, 1, 0, 0, 0};   // 2 x 150 ms: frames 1, 0; (4, -6)
+    memcpy(out, vec_buf, pos);
+    memcpy(out + pos, relax, sizeof relax);
+    memcpy(out + pos + sizeof relax, vec_buf + pos, vec_len - pos);
+    out[4] = 2;
+    return vec_len + sizeof relax;
+}
+static void focus_custom_pet_relaxing(void)
+{
+    ht_character_t c = {0};
+    assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
+    ht_character_face_t f = custom_face(false);
+    // v1: today's face
+    pack_load(vec_buf, vec_len);
+    ht_scene_t old; ht_scene_clear(&old, 0);
+    ht_character_face(&old, &c, &f, 0xffff, "");
+    assert(old.count == 11 && (old.runs[8].text[0] || old.runs[9].text[0]) && !old.runs[10].arc);
+    assert(old.runs[8].font == &ht_lv_inter_36.base && old.runs[1].sprite.zoom);   // the small pet, drawn zoomed
+    pet_store_release_frame();
+    pack_unload();
+    // v2: the relaxing face
+    static uint8_t b[4096];
+    size_t n = make_v2(b);
+    pack_load(b, n);
+    const ht_pet_t *pet = pet_store_lookup("claude");
+    assert(pet && pet->relaxing_scene && pet->relaxing_scene->steps == 2);
+    const ht_pet_scene_t *rs = pet->relaxing_scene;
+    for (unsigned step = 0; step < 4; step++) {
+        f.clock_ms = 1000 + step * 150;
+        ht_scene_t scene; ht_scene_clear(&scene, 0);
+        ht_character_face(&scene, &c, &f, 0xffff, "");
+        assert(scene.count == 11);                        // no shapes: the eleven runs
+        const ht_run_t *m = &scene.runs[1];
+        unsigned st = f.clock_ms / 150 % 2;
+        assert(m->sprite.cells == pet->cells[rs->loop[st]].cells && !m->sprite.zoom);
+        assert(m->x == (466 - rs->w) / 2 + 4 && m->y == 233 - rs->h / 2 + 4 - 6);
+        for (int i = 3; i < 10; i++) assert(!scene.runs[i].text[0] && !scene.runs[i].sprite.width);
+        assert(scene.runs[10].arc == 2 && scene.runs[10].fg == ht_rgb(0x9a9aa6) && scene.runs[10].text[0]);
+        assert(ht_focus_pet_next_ms(&f, "") == (f.clock_ms / 150 + 1) * 150);
+        ink_inside_r230(&scene);
+    }
+    // with something on the lower edge (footer_action): the same runs, the line left out
+    {
+        ht_character_face_t ff = custom_face(false);
+        ff.footer_action = true;
+        ht_scene_t base, fs;
+        ht_scene_clear(&base, 0); ht_scene_clear(&fs, 0);
+        ht_character_face(&base, &c, &f, 0xffff, "");
+        ht_character_face(&fs, &c, &ff, 0xffff, "");
+        assert(base.runs[10].arc == 2 && base.runs[10].text[0]);
+        assert(fs.count == base.count);
+        assert(!fs.runs[10].arc && !fs.runs[10].text[0]);
+        ink_inside_r230(&fs);
+    }
+    // working, and a recap, are not relaxing
+    ht_character_face_t w = custom_face(true);
+    ht_scene_t ws; ht_scene_clear(&ws, 0); ht_character_face(&ws, &c, &w, 0xffff, "");
+    assert(ws.runs[1].sprite.cells && !ws.runs[1].sprite.zoom && ws.runs[10].arc == 2 && ws.runs[10].fg == ht_rgb(0x00ff2f));
+    ht_scene_t rc; ht_scene_clear(&rc, 0); ht_character_face(&rc, &c, &f, 0xffff, "Done.");
+    assert(rc.runs[3].text[0] && !rc.runs[10].arc);
+    pet_store_release_frame();
+    pack_unload();
+    // a v2 pack whose relaxing scene has no frames keeps today's resting face
+    {
+        static const uint8_t none[] = {0, 0, 0, 0, 0, 0, 0};
+        size_t pos = 22;
+        pos += 1 + 2u * vec_buf[pos];
+        pos += 4;
+        for (int l = 0; l < 3; l++) pos += 1 + 2u * vec_buf[pos];
+        for (int k = 0; k < 4; k++) pos += 7 + 2u * vec_buf[pos];
+        memcpy(b, vec_buf, pos);
+        memcpy(b + pos, none, sizeof none);
+        memcpy(b + pos + sizeof none, vec_buf + pos, vec_len - pos);
+        b[4] = 2;
+        pack_load(b, vec_len + sizeof none);
+        pet = pet_store_lookup("claude");
+        assert(pet && !pet->relaxing_scene);
+        ht_scene_t e; ht_scene_clear(&e, 0);
+        ht_character_face(&e, &c, &f, 0xffff, "");
+        assert(e.count == 11 && (e.runs[8].text[0] || e.runs[9].text[0]) && !e.runs[10].arc && e.runs[1].sprite.zoom);
+    }
+    pet_store_release_frame();
+    pack_unload();
+}
+static void focus_custom_ink_inside_r230(void)
+{
+    ht_character_t c = {0};
+    assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
+    // A working scene placed far out by its dx, dy, in each quarter of the glass: its ink stays inside r 230.
+    uint8_t b[4096];
+    size_t dx = working_dx_at();
+    ht_character_face_t f = custom_face(true);
+    for (int q = 0; q < 4; q++) {
+        int sdx = (q & 1) ? -165 : 165, sdy = (q & 2) ? 135 : -135;
+        memcpy(b, vec_buf, vec_len);
+        b[dx] = (uint8_t)(sdx & 0xff); b[dx + 1] = (uint8_t)((sdx >> 8) & 0xff);
+        b[dx + 2] = (uint8_t)(sdy & 0xff); b[dx + 3] = (uint8_t)((sdy >> 8) & 0xff);
+        pack_load(b, vec_len);
+        const ht_pet_t *pet = pet_store_lookup("claude");
+        assert(pet && pet->working_scene->dx == sdx && pet->working_scene->dy == sdy);
+        ht_scene_t scene; ht_scene_clear(&scene, 0);
+        ht_character_face(&scene, &c, &f, 0xffff, "");
+        ink_inside_r230(&scene);
+        pet_store_release_frame();
+        pack_unload();
+    }
+}
+// Draw, drop the pack under the drawn scene, draw again, release: under the address sanitizer (the --custom-only
+// build) a pointer used after the free is an error.
+static void focus_swap_mid_scene(void)
+{
+    ht_character_t c = {0};
+    assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
+    pack_load(vec_buf, vec_len);
+    ht_character_face_t f = custom_face(true);
+    ht_scene_t first; ht_scene_clear(&first, 0);
+    ht_character_face(&first, &c, &f, 0xffff, "");
+    ht_raster(&first, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
+    pet_store_drop(VEC_ID);                                  // the cable task: the pack is replaced under the frame
+    pet_store_map(NULL, NULL, NULL, 0);
+    assert(pet_store_lookup("claude"));                      // staged only: this frame's snapshot is unchanged
+    ht_raster(&first, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, scratch);   // the scene still reads the pack
+    assert(!memcmp(full, scratch, sizeof full));
+    pet_store_release_frame();                               // the next take: the pack is freed, the mapping is gone
+    ht_scene_t second; ht_scene_clear(&second, 0);
+    ht_character_face(&second, &c, &f, 0xffff, "");          // now the built-in claude
+    assert(!pet_store_lookup("claude"));
+    assert(first.count == second.count);                      // the same runs either way
+    ht_damage_t d; ht_damage(&first, &second, &d);           // compares the frames by pointer, never reads them
+    ht_raster(&second, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);
+    pet_store_release_frame();
+    ht_raster(&second, (ht_rect_t){0, 0, HT_WIDTH, HT_HEIGHT}, full);   // the built-in scene needs no pack
+}
+static void custom_pet(void)
+{
+    focus_custom_pet_resting();
+    focus_custom_pet_relaxing();
+    focus_custom_ink_inside_r230();
+    focus_swap_mid_scene();
+    puts("Custom pet: resting, relaxing (v2), working scene inside r 230 and a swap mid-scene PASS");
+}
+
+/*
+ * THE BUILDER (owner, 2026-10-16: mockup/clawd_build.py): Claude alone has a second working scene, 32 steps of 55 ms.
+ * ht_focus_pick_working draws chef or builder once as the scene starts showing for an agent and keeps it for as long
+ * as it shows — every frame of the showing draws the same scene — and both come up.
+ */
+static unsigned rnd_n;
+static uint32_t rnd_count(void) { return rnd_n++; }   // 0, 1, 2, ...: chef, builder, chef, ...
+static ht_character_face_t builder_face(uint32_t clock_ms, bool working)
+{
+    ht_character_face_t f = {.recipient = "Payments refactor", .engine = "claude",
+        .activity = working ? "Coalescing" : "", .elapsed = 34, .status = "", .mood = working ? HT_CHARACTER_WORKING : HT_CHARACTER_DONE, .clock_ms = clock_ms,
+        .foreground = 0xffff};
+    return f;
+}
+static bool draws_scene(const ht_scene_t *scene, const ht_pet_scene_t *sc)
+{
+    for (int i = 0; i < scene->count; i++)
+        if (scene->runs[i].sprite.cells && scene_frame(sc, scene->runs[i].sprite.cells, 1) >= 0) return true;
+    return false;
+}
+static void focus_builder(void)
+{
+    for (unsigned i = 0; i < ht_pet_count; i++) assert(!ht_pets[i].working_alt == !!strcmp(ht_pets[i].engine, "claude"));
+    const ht_pet_t *cp = pet_of("claude");
+    const ht_pet_scene_t *ws = cp->working_scene, *bs = cp->working_alt;
+    assert(bs && bs->steps == 32 && bs->step_ms == 55 && bs->overlay && bs->step_dy && !bs->waves && !bs->shapes);
+    bool wide = false;   // its sweat drop and hammer in one props frame: wider than a byte (terminal.h HT_CELL_COLS_MAX)
+    for (unsigned i = 0; i < bs->steps; i++) wide |= bs->overlay->frames[bs->overlay->loop[i]].cols > 255;
+    assert(wide);
+    ht_character_t c = {0};
+    ht_character_select(&c, HT_CHARACTER_FOCUS);
+    ht_focus_working_pick_t pick = {0};
+    unsigned seen[2] = {0, 0};
+    uint32_t clock = 1;
+    rnd_n = 0;
+    for (int showing = 0; showing < 4; showing++) {
+        bool alt = false;
+        for (unsigned step = 0; step < 2 * bs->steps; step++, clock += 55) {   // two loops of one showing
+            ht_character_face_t f = builder_face(clock, true);
+            ht_focus_pick_working(&pick, &f, "", "agent-1", rnd_count);
+            if (!step) alt = f.working_alt;
+            assert(f.working_alt == alt);
+            ht_scene_t scene; ht_scene_clear(&scene, 0);
+            ht_character_face(&scene, &c, &f, 0xffff, "");
+            assert(scene.count == 11 && draws_scene(&scene, alt ? bs : ws) && !draws_scene(&scene, alt ? ws : bs));
+            uint32_t next = ht_focus_pet_next_ms(&f, "");
+            assert(next > clock && next % 55 == 0);
+            if (alt && step < bs->steps) ink_inside_r230(&scene);
+        }
+        seen[alt]++;
+        ht_character_face_t done = builder_face(clock, false);   // the turn ends: the showing with it
+        ht_focus_pick_working(&pick, &done, "Shipped the retry queue.", "agent-1", rnd_count);
+        assert(!done.working_alt && !pick.shown);
+    }
+    assert(seen[0] == 2 && seen[1] == 2 && rnd_n == 4);   // one draw a showing, never one a frame
+    // Another agent's face is another showing; coming back to the first is one more. Codex never consults the draw.
+    ht_character_face_t f = builder_face(clock, true);
+    ht_focus_pick_working(&pick, &f, "", "agent-1", rnd_count);
+    ht_focus_pick_working(&pick, &f, "", "agent-2", rnd_count);
+    ht_focus_pick_working(&pick, &f, "", "agent-2", rnd_count);
+    assert(rnd_n == 6);
+    f.engine = "codex";
+    ht_focus_pick_working(&pick, &f, "", "agent-3", rnd_count);
+    assert(!f.working_alt && rnd_n == 6);
+    // The builder, drawn whole, inside the glass.
+    ht_character_face_t build = builder_face(5000, true);
+    build.working_alt = true;
+    ht_scene_t scene; ht_scene_clear(&scene, 0);
+    ht_character_face(&scene, &c, &build, 0xffff, "");
+    assert(scene.count == 11 && draws_scene(&scene, bs));
+    ink_inside_r230(&scene);
+    printf("Builder: Claude only, one draw per showing (%u chef, %u builder), stable over %u frames PASS\n",
+           seen[0], seen[1], 2 * bs->steps);
+}
+
+/*
+ * NO ALERT ON THE WORKING FACE (#4940): Needs you is the home face's ring and pill now, so the pet never plays its
+ * alert scene and the face takes no notice at all. A Working face whose pet has one (Claude, Codex, Muse) draws, at
+ * every clock over what was the alert's whole length, the eleven runs and never a frame of the alert's bubble, and its
+ * only deadline is the working scene's own next step.
+ */
+static void focus_working_no_alert(void)
+{
+    ht_character_t c = {0};
+    assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
+    static const char *engines[3] = {"claude", "codex", "muse"};
+    for (int e = 0; e < 3; e++) {
+        const ht_pet_t *pet = pet_of(engines[e]);
+        assert(pet && pet->working_scene && pet->alert_scene && pet->alert_scene->overlay);
+        const ht_pet_scene_t *al = pet->alert_scene, *ws = pet->working_scene;
+        uint32_t span = (uint32_t)al->steps * al->step_ms + 3000;
+        for (uint32_t clock = 1; clock <= span; clock += al->step_ms / 2 + 1) {
+            ht_character_face_t f = {.recipient = "Payments refactor", .engine = engines[e],
+                .activity = "Coalescing", .elapsed = 34, .status = "", .mood = HT_CHARACTER_WORKING,
+                .clock_ms = clock, .foreground = 0xffff};
+            ht_scene_t a;
+            ht_scene_clear(&a, 0); ht_character_face(&a, &c, &f, 0xffff, "");
+            assert(a.count == 11);
+            for (int i = 0; i < a.count; i++)
+                for (unsigned k = 0; k < al->steps; k++)
+                    assert(a.runs[i].sprite.cells != al->overlay->frames[al->overlay->loop[k]].cells);
+            uint32_t next = ht_focus_pet_next_ms(&f, "");
+            assert(next > clock && next % ws->step_ms == 0 && next <= (clock / ws->step_ms + ws->steps) * ws->step_ms);
+        }
+    }
+    puts("Working face: no pet alert over the working scene for Claude, Codex and Muse PASS");
+}
+
+/*
+ * A DIAL NO ONE CAN TOUCH, AND ONE WITH NO AGENTS (#5669). A board whose touch chip never answered (board.h TOUCH_NONE)
+ * is told so (ht_focus_set_touch): its lines never ask for a tap or a hold, on the resting face (Cursor: runs 8 and 9)
+ * and the relaxing one (Claude: run 10), still at random and never twice running; an agent without voice there has
+ * none left, and the face says nothing. With no agents at all (ht_focus_set_no_agents) the line is "Start one on your
+ * computer.", every time, in two lines of Inter 36 within the resting column's 276 px.
+ */
+static void focus_touchless_and_empty(void)
+{
+    ht_character_t c = {0};
+    assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
+    static const char *const said_lines[] = {"Let'sbuildit", "Doanything", "What'snext?", "Readywhenyouare",
+                                             "Saytheword", "Makeithappen", "Startsomething", "Yourmove", "Askaway"};
+    ht_focus_set_touch(false);
+    for (int mute = 0; mute < 2; mute++) {
+        ht_focus_set_voice(!mute);
+        for (int relaxing = 0; relaxing < 2; relaxing++) {
+            ht_character_face_t f = {.recipient = "Payments refactor", .engine = relaxing ? "claude" : "cursor",
+                                     .activity = "", .status = "", .mood = HT_CHARACTER_IDLE};
+            char last[64] = "";
+            int kinds = 0;
+            char seen[10][64];
+            for (int visit = 0; visit < 300; visit++) {
+                ht_scene_t scene;
+                f.activity = "Working"; f.elapsed = 3; f.clock_ms = 7u + (uint32_t)visit * 613u;
+                ht_scene_clear(&scene, 0);
+                ht_character_face(&scene, &c, &f, 0xffff, "");   // away: the working line
+                f.activity = ""; f.elapsed = 0;
+                ht_scene_clear(&scene, 0);
+                ht_character_face(&scene, &c, &f, 0xffff, "");   // back to resting
+                char said[64];
+                if (relaxing) snprintf(said, sizeof said, "%s", scene.runs[10].text);
+                else snprintf(said, sizeof said, "%s%s", scene.runs[8].text, scene.runs[9].text);
+                squeeze(said);
+                assert(scene.count >= 11);
+                if (mute) { assert(!said[0]); continue; }   // no line that asks nothing of the hands or the voice
+                assert(said[0] && !strstr(said, "Tap") && !strstr(said, "Hold") && strcmp(said, last));
+                bool listed = false;
+                for (unsigned k = 0; k < sizeof said_lines / sizeof said_lines[0]; k++) listed |= !strcmp(said, said_lines[k]);
+                assert(listed);
+                snprintf(last, sizeof last, "%s", said);
+                bool known = false;
+                for (int k = 0; k < kinds; k++) known |= !strcmp(seen[k], said);
+                if (!known && kinds < 10) snprintf(seen[kinds++], sizeof seen[0], "%s", said);
+            }
+            if (!mute) assert(kinds == (relaxing ? 4 : 7));   // every one of them comes up
+        }
+    }
+    ht_focus_set_voice(true);
+    ht_focus_set_touch(true);
+
+    // No agents at all: the same line on every visit, touch or not, in two lines inside the column.
+    ht_focus_set_no_agents(true);
+    for (int touch = 0; touch < 2; touch++) {
+        ht_focus_set_touch(touch);
+        for (int visit = 0; visit < 20; visit++) {
+            ht_character_face_t f = {.recipient = "No agents yet", .engine = "", .activity = "", .status = "",
+                                     .mood = HT_CHARACTER_IDLE, .clock_ms = 1u + (uint32_t)visit * 977u};
+            ht_scene_t scene;
+            ht_scene_clear(&scene, 0);
+            ht_character_face(&scene, &c, &f, 0xffff, "");
+            char said[64];
+            snprintf(said, sizeof said, "%s%s", scene.runs[8].text, scene.runs[9].text);
+            squeeze(said);
+            assert(!strcmp(said, "Startoneonyourcomputer."));
+            for (int i = 8; i < 10; i++)
+                assert(scene.runs[i].text[0] && scene.runs[i].font == &ht_lv_inter_36.base && scene.runs[i].w <= 276 &&
+                       scene.runs[i].x >= (466 - 276) / 2 && scene.runs[i].x + scene.runs[i].w <= (466 + 276) / 2);
+        }
+    }
+    ht_focus_set_no_agents(false);
+    ht_focus_set_touch(true);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) { fprintf(stderr, "usage: test_character <pet_min.hpet> [--custom-only]\n"); return 2; }
+    FILE *fp = fopen(argv[1], "rb");
+    assert(fp);
+    vec_len = fread(vec_buf, 1, sizeof vec_buf, fp);
+    fclose(fp);
+    assert(vec_len > 22 && vec_len < sizeof vec_buf);
+    if (argc > 2 && !strcmp(argv[2], "--custom-only")) { custom_pet(); return 0; }
+    assert(HT_CHARACTER_COUNT == 1 && !strcmp(ht_character_name(HT_CHARACTER_FOCUS), "Focus"));
+    clocks(); faces(); caption_ink(); focus_face();
+    focus_relaxing(); focus_builder(); focus_working_no_alert(); focus_touchless_and_empty(); custom_pet();
+    printf("Characters: Focus, eight moods, three recaps, pause/mic/wrap/swap and %u exact incremental redraws PASS\n", redraws);
 }

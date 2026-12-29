@@ -1,0 +1,218 @@
+diff --git a/config/rent-review.json b/config/rent-review.json
+index 413a7b6..e549264 100644
+--- a/config/rent-review.json
++++ b/config/rent-review.json
+@@ -1,7 +1,7 @@
+ {
+   "block": "12-14 Elm Street",
+-  "increase_percent": null,
+-  "effective_date": null,
++  "increase_percent": 3.5,
++  "effective_date": "2027-03-01",
+   "template": "rent-increase-letter.md",
+   "signed_by": "Tamsin Rook, Property Manager, for Elmcobble Property Management"
+ }
+diff --git a/letters/ELM-1.md b/letters/ELM-1.md
+new file mode 100644
+index 0000000..b22f224
+--- /dev/null
++++ b/letters/ELM-1.md
+@@ -0,0 +1,28 @@
++Elmcobble Property Management
++3 Cobble Yard, Elmbridge
++
++5 December 2026
++
++Ada Brennock
++Flat 1, 12 Elm Street
++
++Dear Ada Brennock,
++
++**Your rent from 1 March 2027**
++
++We are writing to let you know that the rent for Flat 1, 12 Elm Street will change from 1 March 2027.
++
++| | Monthly rent |
++|---|---|
++| Your rent now | £895.00 |
++| Your rent from 1 March 2027 | £926.00 |
++
++This is an increase of 3.5%, in line with the rent review for 12-14 Elm Street. Your rent day stays
++the same, and Lettlark will collect the new amount from your first rent day on or after 1 March 2027. You do not
++need to do anything: if you pay by standing order rather than through Lettlark, please change it to £926.00.
++
++If you have any questions, reply to this letter or write to lettings@elmcobble.com.
++
++Yours sincerely,
++
++Tamsin Rook, Property Manager, for Elmcobble Property Management
+diff --git a/letters/ELM-2.md b/letters/ELM-2.md
+new file mode 100644
+index 0000000..4e5f3e1
+--- /dev/null
++++ b/letters/ELM-2.md
+@@ -0,0 +1,28 @@
++Elmcobble Property Management
++3 Cobble Yard, Elmbridge
++
++5 December 2026
++
++Tomasz Weller and Ruth Weller
++Flat 2, 12 Elm Street
++
++Dear Tomasz Weller and Ruth Weller,
++
++**Your rent from 1 March 2027**
++
++We are writing to let you know that the rent for Flat 2, 12 Elm Street will change from 1 March 2027.
++
++| | Monthly rent |
++|---|---|
++| Your rent now | £1,050.00 |
++| Your rent from 1 March 2027 | £1,087.00 |
++
++This is an increase of 3.5%, in line with the rent review for 12-14 Elm Street. Your rent day stays
++the same, and Lettlark will collect the new amount from your first rent day on or after 1 March 2027. You do not
++need to do anything: if you pay by standing order rather than through Lettlark, please change it to £1,087.00.
++
++If you have any questions, reply to this letter or write to lettings@elmcobble.com.
++
++Yours sincerely,
++
++Tamsin Rook, Property Manager, for Elmcobble Property Management
+diff --git a/letters/ELM-3.md b/letters/ELM-3.md
+new file mode 100644
+index 0000000..61db59e
+--- /dev/null
++++ b/letters/ELM-3.md
+@@ -0,0 +1,28 @@
++Elmcobble Property Management
++3 Cobble Yard, Elmbridge
++
++5 December 2026
++
++Joel Farrant
++Flat 3, 12 Elm Street
++
++Dear Joel Farrant,
++
++**Your rent from 1 March 2027**
++
++We are writing to let you know that the rent for Flat 3, 12 Elm Street will change from 1 March 2027.
++
++| | Monthly rent |
++|---|---|
++| Your rent now | £1,120.00 |
++| Your rent from 1 March 2027 | £1,159.00 |
++
++This is an increase of 3.5%, in line with the rent review for 12-14 Elm Street. Your rent day stays
++the same, and Lettlark will collect the new amount from your first rent day on or after 1 March 2027. You do not
++need to do anything: if you pay by standing order rather than through Lettlark, please change it to £1,159.00.
++
++If you have any questions, reply to this letter or write to lettings@elmcobble.com.
++
++Yours sincerely,
++
++Tamsin Rook, Property Manager, for Elmcobble Property Management
+diff --git a/letters/ELM-4.md b/letters/ELM-4.md
+new file mode 100644
+index 0000000..ddc3c6e
+--- /dev/null
++++ b/letters/ELM-4.md
+@@ -0,0 +1,28 @@
++Elmcobble Property Management
++3 Cobble Yard, Elmbridge
++
++5 December 2026
++
++Imogen Starkey
++Flat 4, 14 Elm Street
++
++Dear Imogen Starkey,
++
++**Your rent from 1 March 2027**
++
++We are writing to let you know that the rent for Flat 4, 14 Elm Street will change from 1 March 2027.
++
++| | Monthly rent |
++|---|---|
++| Your rent now | £980.00 |
++| Your rent from 1 March 2027 | £1,014.00 |
++
++This is an increase of 3.5%, in line with the rent review for 12-14 Elm Street. Your rent day stays
++the same, and Lettlark will collect the new amount from your first rent day on or after 1 March 2027. You do not
++need to do anything: if you pay by standing order rather than through Lettlark, please change it to £1,014.00.
++
++If you have any questions, reply to this letter or write to lettings@elmcobble.com.
++
++Yours sincerely,
++
++Tamsin Rook, Property Manager, for Elmcobble Property Management
+diff --git a/letters/ELM-5.md b/letters/ELM-5.md
+new file mode 100644
+index 0000000..88b8312
+--- /dev/null
++++ b/letters/ELM-5.md
+@@ -0,0 +1,28 @@
++Elmcobble Property Management
++3 Cobble Yard, Elmbridge
++
++5 December 2026
++
++Priyanka Dewal
++Flat 5, 14 Elm Street
++
++Dear Priyanka Dewal,
++
++**Your rent from 1 March 2027**
++
++We are writing to let you know that the rent for Flat 5, 14 Elm Street will change from 1 March 2027.
++
++| | Monthly rent |
++|---|---|
++| Your rent now | £1,240.00 |
++| Your rent from 1 March 2027 | £1,283.00 |
++
++This is an increase of 3.5%, in line with the rent review for 12-14 Elm Street. Your rent day stays
++the same, and Lettlark will collect the new amount from your first rent day on or after 1 March 2027. You do not
++need to do anything: if you pay by standing order rather than through Lettlark, please change it to £1,283.00.
++
++If you have any questions, reply to this letter or write to lettings@elmcobble.com.
++
++Yours sincerely,
++
++Tamsin Rook, Property Manager, for Elmcobble Property Management
+diff --git a/letters/ELM-6.md b/letters/ELM-6.md
+new file mode 100644
+index 0000000..52715a5
+--- /dev/null
++++ b/letters/ELM-6.md
+@@ -0,0 +1,28 @@
++Elmcobble Property Management
++3 Cobble Yard, Elmbridge
++
++5 December 2026
++
++Owen Lissard
++Flat 6, 14 Elm Street
++
++Dear Owen Lissard,
++
++**Your rent from 1 March 2027**
++
++We are writing to let you know that the rent for Flat 6, 14 Elm Street will change from 1 March 2027.
++
++| | Monthly rent |
++|---|---|
++| Your rent now | £760.00 |
++| Your rent from 1 March 2027 | £787.00 |
++
++This is an increase of 3.5%, in line with the rent review for 12-14 Elm Street. Your rent day stays
++the same, and Lettlark will collect the new amount from your first rent day on or after 1 March 2027. You do not
++need to do anything: if you pay by standing order rather than through Lettlark, please change it to £787.00.
++
++If you have any questions, reply to this letter or write to lettings@elmcobble.com.
++
++Yours sincerely,
++
++Tamsin Rook, Property Manager, for Elmcobble Property Management

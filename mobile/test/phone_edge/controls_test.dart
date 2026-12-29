@@ -366,8 +366,17 @@ void main() {
     testWidgets('ctrl as the session holds it', (tester) async {
       final armed = <bool>[];
       await pumpBar(tester, ctrl: true, armCtrl: armed.add);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('terminal-key-ctrl')),
+      );
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('terminal-key-ctrl')));
       expect(armed, [false]);
+      // The strip scrolls: swiped to, as a thumb would.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('terminal-key-Left')),
+      );
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('terminal-key-Left')));
       expect(armed, [false, false]);
     });
@@ -412,9 +421,12 @@ class _Recorder extends FakeVoiceRecorder {
   }
 
   @override
-  Future<void> start() async {
+  Future<void> start(
+    void Function(Uint8List pcm) onPcm, {
+    VoidCallback? onInterrupted,
+  }) async {
     if (startFails) throw Exception('in use by another app');
-    await super.start();
+    await super.start(onPcm, onInterrupted: onInterrupted);
   }
 }
 

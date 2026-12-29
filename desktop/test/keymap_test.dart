@@ -96,6 +96,40 @@ void main() {
     final config = KeymapConfig.parse('''{"bindings":[
       {"keys":"cmd+i","command":"picker.preview","when":"picker"},
       {"keys":"cmd+o","command":"navigation.quick_open"},
+      {"keys":"cmd+shift+y","command":"team.open"},
+      {"keys":"cmd+g","command":"swarm.quick_switcher","when":"swarmChat"},
+      {"keys":"cmd+shift+j","command":"swarm.chat_with_pm"},
+      {"keys":"cmd+ctrl+h","command":"pane.focus_left"}
+    ]}''', commands: commands);
+    expect(config.bindings.single.command, 'pane.focus_left');
+  });
+
+  // The Swarm went on 2026-11-14: a keybindings file that still binds its
+  // commands, or a key in its chat, keeps the rest of its shortcuts.
+  test('bindings of the removed Swarm preserve other shortcuts', () {
+    final config = KeymapConfig.parse('''{"bindings":[
+      {"keys":"cmd+s","command":"super_tab.new"},
+      {"keys":"alt+shift+down","command":"swarm.next_unread","when":"swarmChat"},
+      {"keys":"alt+shift+up","command":"swarm.previous_unread","when":"swarmChat"},
+      {"keys":"cmd+f","command":"swarm.find_in_chat","when":"swarmChat"},
+      {"keys":"cmd+ctrl+j","command":"pane.focus_left","when":"swarmChat"},
+      {"keys":"cmd+ctrl+h","command":"pane.focus_left"}
+    ]}''', commands: commands);
+    expect(config.bindings.single.command, 'pane.focus_left');
+  });
+
+  test('bindings of the removed tab leader preserve other shortcuts', () {
+    final config = KeymapConfig.parse('''{"bindings":[
+      {"keys":"cmd+shift+l","command":"agent_messages.make_leader"},
+      {"keys":"cmd+shift+u","command":"agent_messages.remove_leader"},
+      {"keys":"cmd+ctrl+h","command":"pane.focus_left"}
+    ]}''', commands: commands);
+    expect(config.bindings.single.command, 'pane.focus_left');
+  });
+
+  test('a binding of the removed Open Hachi preserves other shortcuts', () {
+    final config = KeymapConfig.parse('''{"bindings":[
+      {"keys":"cmd+shift+h","command":"hachi.open"},
       {"keys":"cmd+ctrl+h","command":"pane.focus_left"}
     ]}''', commands: commands);
     expect(config.bindings.single.command, 'pane.focus_left');

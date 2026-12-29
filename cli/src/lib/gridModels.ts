@@ -19,16 +19,17 @@
  * which rows only a computer of the account's that seems offline serves (`gridPresence.ts`): a label,
  * never a removal.
  */
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { env as config } from '../config/env.js'
+import { annotate, glanceFor, type AgentGridTarget, type GridAnnotation, type GridGlance, type GridNote } from './gridAnnotation.js'
 import { gridCredentialsPath } from './gridCredentials.js'
 import { signedInGridEmail } from './gridDerive.js'
 import { gridJson } from './gridExec.js'
 import {
   advertisedNow, emptyPicture, mergeAwake, idKey, parsePicture, provenStopped, sectionView, servedKey, servesAModel, unspelled, withAsleep,
-  withDecisions, withSpellings, withUnknown, withWindows, type GridPicture, type LocalRecord, type PictureState, type RowUnavailable,
+  withSpellings, withUnknown, withWindows, type GridPicture, type LocalRecord, type PictureState, type RowUnavailable,
   type SectionView, type ServedHere,
 } from './gridPicture.js'
 import { ComputerPresence, computersIn, MACHINE_LIST_FRESH_MS } from './gridPresence.js'
@@ -39,6 +40,7 @@ import {
 import type { GridLaunchOverride } from './gridLaunch.js'
 import { PrewarmDebounce, wakeRead, type RelayAccess, type WakePurpose } from './gridWake.js'
 import { readRunRecords } from './localModels.js'
+import { atomicWriteFileAsync } from './secureState.js'
 
 export interface GridModel {
   /** The id an engine is pointed at, in the exact case the grid serves it. */
@@ -48,9 +50,6 @@ export interface GridModel {
   /** Every computer serving it seems offline — sent only to a client that asked for row state
    *  ([presentGridSections]); an older one reads it in `node` instead. */
   unavailable?: RowUnavailable
-  /** `decision`: a Jev (System One) model, called at `/v1/systemone` and never run as an agent — a picker
-   *  lists it in its own section. Absent for a chat model; an older app ignores it. */
-  kind?: 'decision'
 }
 
 /** How an explicit wake that did not show models ended: the grid did not come up in time, or came up
@@ -96,12 +95,12 @@ const ADDRESS_MEMO_MS = 10 * 60_000
 const OWN_STATUS_AWAKE_MEMO_MS = 15_000
 const OWN_STATUS_ASLEEP_MEMO_MS = 60_000
 
-/** Several changes landing together (three grids refreshed at once) are one push, not three. */
+/** Several changes landing together (three grids refreshed at once) are one change, not three. */
 const CHANGE_COALESCE_MS = 250
 
 /** How long an ask waits for the FIRST read of a grid this daemon has never seen before answering with
  *  what it has. Kept well inside the app's 12s `grid_models_list` timeout, which the grid-name wait
- *  (`GRID_ATTACH_WAIT_MS`, 6s) shares: a read slower than this lands behind the answer and is pushed. */
+ *  (`GRID_ATTACH_WAIT_MS`, 6s) shares: a read slower than this lands behind the answer, for the next ask. */
 const FIRST_READ_WAIT_MS = 4_000
 
 /** An explicit wake re-reads the grid, without a credential, this often and for this long after its one
@@ -168,13 +167,8 @@ export type PrewarmOutcome =
 /** A grid as a launch names it: its network id (what it is tracked and persisted under) and its name. */
 export interface GridRef { networkId: string; gridName: string }
 
-/** Where an agent's inference goes (`gridAssignment.ts`) — all a prewarm or a note needs of it. */
-export interface AgentGridTarget { baseUrl: string; model: string | null }
-
-/** What is said about an agent already on a grid model (issue 03): that grid's state, and a note when its
- *  model will not answer — every computer serving it seems offline, or the latest list no longer has it. */
-export interface GridNote { reason: 'offline' | 'not_served'; model: string; machine?: string }
-export interface GridAnnotation { state: PictureState; note?: GridNote }
+// An agent's grid, and what its frame says of that grid: gridAnnotation.ts's, read in the core without this module.
+export type { AgentGridTarget, GridAnnotation, GridGlance, GridNote }
 
 export interface GridModelsDeps {
   now: () => number
@@ -219,6 +213,8 @@ export class GridModelsService {
   private readonly listeners = new Set<() => void>()
   private readonly presence = new ComputerPresence()
   private readonly debounce = new PrewarmDebounce()
+  /** Prewarm reads still running: nothing waits on them but settled(). */
+  private readonly prewarms = new Set<Promise<void>>()
   private rows: GridRow[] | null = null
   private changeTimer: NodeJS.Timeout | null = null
   /** Called off by the next machine list: fires only when none came in time, and the labels lapse. */
@@ -237,7 +233,10 @@ export class GridModelsService {
   /** Resolves once every read already started has landed — for a test, and for a caller that must see
    *  the answer a read it triggered produced. */
   async settled(): Promise<void> {
-    await Promise.all([...this.tracked.values()].flatMap((tracked) => [tracked.pending?.catch(() => {}), tracked.waking]))
+    await Promise.all([
+      ...[...this.tracked.values()].flatMap((tracked) => [tracked.pending?.catch(() => {}), tracked.waking]),
+      ...[...this.prewarms].map((read) => read.catch(() => {})),
+    ])
   }
 
   /**
@@ -248,6 +247,7 @@ export class GridModelsService {
   async warm(): Promise<void> {
     const folder = join(this.deps.dataDir(), PICTURES_DIR)
     const names = await readdir(folder).catch(() => [] as string[])
+    let warmed = 0
     await Promise.all(names.filter((name) => name.endsWith('.json')).map(async (name) => {
       try {
         const saved = JSON.parse(await readFile(join(folder, name), 'utf8')) as SavedPicture
@@ -255,8 +255,12 @@ export class GridModelsService {
         const gridName = typeof saved.name === 'string' ? saved.name : ''
         const tracked = await this.track({ id: saved.networkId, name: gridName, type: '' }, saved.own === true ? true : undefined)
         await this.view(tracked)
+        warmed++
       } catch { /* not a picture this module wrote; the list will read that grid when asked */ }
     }))
+    // Said like any change: the frames built before this landed carried no note, and a core that reads the
+    // notes from models in its own process has heard nothing of these grids yet (core/modelsLink.ts).
+    if (warmed) this.changed()
   }
 
   /** Every read is due again — for a caller that has just changed what a grid serves, or which grid is
@@ -277,14 +281,14 @@ export class GridModelsService {
    * has never seen is waited for, and only for [FIRST_READ_WAIT_MS]: an answer made of nothing is worse
    * than a short wait, and a timed-out ask is worse than both.
    */
-  async sections(ownGridName: string | null, opts: { refresh?: boolean; wake?: readonly string[] } = {}): Promise<GridSection[]> {
+  async sections(ownGridName: string | null, opts: { wake?: readonly string[] } = {}): Promise<GridSection[]> {
     const rows = await this.gridRows(ownGridName)
     const sections = await Promise.all(rows.map(async (row) => {
       const tracked = await this.track(row, row.name === ownGridName)
       // A person asked for this one to start: its wake is running before the answer is built, so the
       // answer says "waking" — and a wake's own re-reads stand in for the refresh below.
       if (opts.wake?.includes(row.name)) this.startWake(tracked)
-      if (opts.refresh !== false && !tracked.waking && this.due(tracked)) {
+      if (!tracked.waking && this.due(tracked)) {
         const refreshing = this.refresh(tracked)
         if (!tracked.known) await this.within(refreshing, this.deps.firstReadWaitMs)
         else void refreshing.catch(() => {})
@@ -308,6 +312,20 @@ export class GridModelsService {
     const tracked = await this.track(await this.rowFor(gridName), true)
     if (force) tracked.readAt = null
     if (this.due(tracked)) await this.refresh(tracked)
+    return {
+      state: tracked.picture.state,
+      nodes: tracked.picture.state === 'awake' ? tracked.rawNodes : [],
+      status: tracked.info?.value?.status ?? null,
+    }
+  }
+
+  /** Another grid's nodes, for what this computer serves on it — never waking it, and never taking it for
+   *  the account's own (only [inventory] says that). Answered from its picture at once, as [sections] answers:
+   *  an aged one is read again in the background, so a model list never waits on another grid's network
+   *  (an unreachable one held it 10 s a grid). */
+  async servingNodes(gridName: string): Promise<GridInventoryAnswer> {
+    const tracked = await this.track(await this.rowFor(gridName))
+    if (this.due(tracked)) void this.refresh(tracked).catch(() => {})
     return {
       state: tracked.picture.state,
       nodes: tracked.picture.state === 'awake' ? tracked.rawNodes : [],
@@ -443,7 +461,6 @@ export class GridModelsService {
     let picture = mergeAwake(previous, read.nodes, now, isMine, (name, key) => provenStopped(previous, here, name, key))
     const spelled = withSpellings(picture.caseMap, [...read.curatedIds, ...here.records.flatMap((r) => r.ids)])
     picture = withWindows({ ...picture, caseMap: withSpellings(spelled, advertisedNow(here.records), true) }, read.windows)
-    picture = withDecisions(picture, read.nodes)
     const unknownIds = unspelled(picture, read.nodes).filter((key) => !tracked.spelled.has(key))
     if (unknownIds.length && base) {
       unknownIds.forEach((key) => tracked.spelled.add(key))
@@ -483,7 +500,7 @@ export class GridModelsService {
     return shown
   }
 
-  /** What a push is about: the rows (labels included), the state and a wake's outcome — not the ages,
+  /** What a change is about: the rows (labels included), the state and a wake's outcome — not the ages,
    *  which move every second. */
   private async signature(tracked: Tracked): Promise<unknown> {
     const view = await this.view(tracked)
@@ -545,7 +562,7 @@ export class GridModelsService {
       if (servesAModel(read.nodes)) return
     }
     tracked.wakeOutcome = { outcome: cameUp ? 'nobody_serving' : 'not_started', at: this.deps.now() }
-    // It stops being said with no read to notice: tell the windows when it does.
+    // It stops being said with no read to notice: say so when it does.
     this.deps.after(WAKE_OUTCOME_STANDS_MS, () => this.changed())
   }
 
@@ -563,7 +580,8 @@ export class GridModelsService {
   private sendPrewarm(tracked: Tracked, purpose: WakePurpose, now: number, access?: RelayAccess): PrewarmOutcome {
     if (!this.debounce.allows(tracked.id, now)) return 'debounced'
     this.debounce.mark(tracked.id, now)
-    void this.credentialedRead(tracked, purpose, access)
+    const read = this.credentialedRead(tracked, purpose, access).finally(() => { this.prewarms.delete(read) })
+    this.prewarms.add(read)
     return 'fired'
   }
 
@@ -619,9 +637,12 @@ export class GridModelsService {
 
   /** The grid an agent's inference goes to: the tracked grid whose id is a segment of its relay's path. */
   private trackedFor(baseUrl: string): Tracked | null {
-    let segments: string[]
-    try { segments = new URL(baseUrl).pathname.split('/').filter(Boolean) } catch { return null }
-    return [...this.tracked.values()].find((tracked) => !tracked.id.startsWith(NAME_ONLY_PREFIX) && segments.includes(tracked.id)) ?? null
+    return glanceFor([...this.tracked.values()].filter((tracked) => !tracked.id.startsWith(NAME_ONLY_PREFIX)), baseUrl)
+  }
+
+  /** As much of a tracked grid as an agent's frame and a keystroke read (gridAnnotation.ts). */
+  private glance(tracked: Tracked): GridGlance {
+    return { id: tracked.id, view: tracked.lastView, listed: tracked.picture.listAt !== null, asleep: tracked.picture.state === 'asleep' && !tracked.waking }
   }
 
   /**
@@ -630,14 +651,19 @@ export class GridModelsService {
    */
   annotation(target: AgentGridTarget | null | undefined): GridAnnotation | null {
     const tracked = target ? this.trackedFor(target.baseUrl) : null
-    const view = tracked?.lastView
-    if (!tracked || !view || !target) return null
-    if (!target.model || view.state === 'waking') return { state: view.state }
-    const row = servedRow(view.models, target.model)
-    if (row?.unavailable) return { state: view.state, note: { reason: 'offline', model: row.id, machine: row.unavailable.machine } }
-    // "No longer lists" needs a list: a grid never read says nothing about any model.
-    if (!row && tracked.picture.listAt !== null) return { state: view.state, note: { reason: 'not_served', model: target.model } }
-    return { state: view.state }
+    return tracked && target ? annotate(this.glance(tracked), target) : null
+  }
+
+  /**
+   * Every grid tracked here at a glance, for a core that reads agents' notes without this module: what
+   * models in its own process tells the core whenever a picker would be told something new
+   * (services/modelsProcess.ts). Each model is its id and the computer it waits for, nothing more.
+   */
+  glances(): GridGlance[] {
+    return [...this.tracked.values()].filter((tracked) => !tracked.id.startsWith(NAME_ONLY_PREFIX)).map((tracked) => {
+      const { view, ...rest } = this.glance(tracked)
+      return { ...rest, view: view && { state: view.state, models: view.models.map(({ id, unavailable }) => unavailable ? { id, unavailable: { machine: unavailable.machine } } : { id }) } }
+    })
   }
 
   /** A machine list this daemon just read (`GET /api/machines`, or null when signed out): which of the
@@ -680,10 +706,8 @@ export class GridModelsService {
     try {
       const file = this.file(tracked)
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      const temp = `${file}.${randomUUID()}.tmp`
       const saved: SavedPicture = { networkId: tracked.id, name: tracked.name, own: tracked.own, picture: tracked.picture }
-      await writeFile(temp, JSON.stringify(saved), { mode: 0o600 })
-      await rename(temp, file)
+      await atomicWriteFileAsync(file, JSON.stringify(saved), 'cache')
       tracked.saved = text
     } catch { /* the picture is still in memory; the next read tries again */ }
   }
@@ -724,7 +748,7 @@ export function warmGridModels(): Promise<void> {
 
 /** Every grid this computer is signed into, each with its models, own grid first. `wake` names the
  *  sections a person asked to start (issue 03's explicit wake). */
-export function listAllGridModels(ownGridName: string | null, opts: { refresh?: boolean; wake?: readonly string[] } = {}): Promise<GridSection[]> {
+export function listAllGridModels(ownGridName: string | null, opts: { wake?: readonly string[] } = {}): Promise<GridSection[]> {
   return service.sections(ownGridName, opts)
 }
 
@@ -760,6 +784,11 @@ export function gridAnnotation(target: AgentGridTarget | null | undefined): Grid
   return service.annotation(target)
 }
 
+/** Every tracked grid at a glance ([GridModelsService.glances]). */
+export function gridGlances(): GridGlance[] {
+  return service.glances()
+}
+
 /** The context window `model` was last reported with on `grid`, read without a credential. */
 export function gridContextWindow(grid: GridRef, model: string): Promise<number | undefined> {
   return service.contextWindow(grid, model)
@@ -773,6 +802,11 @@ export function observeMachineList(body: unknown, localComputerId: string): void
 /** The Model Manager's inventory of the own grid (`LocalModels`' injected `inventory`). */
 export function gridInventory(gridName: string, force: boolean): Promise<GridInventoryAnswer> {
   return service.inventory(gridName, force)
+}
+
+/** Another grid's nodes, for what this computer serves there (`LocalModels`' injected `servingNodes`). */
+export function gridServingNodes(gridName: string): Promise<GridInventoryAnswer> {
+  return service.servingNodes(gridName)
 }
 
 /** Make every read due again — for a caller that has just changed what a grid serves. */

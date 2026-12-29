@@ -1,0 +1,6 @@
+client   Mr and Mrs Allard
+place    The Old Rectory, Stow Fen
+slope    north 64
+slope    south 71
+dormer   east 6
+dormer   west 6

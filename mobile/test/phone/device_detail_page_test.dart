@@ -44,8 +44,9 @@ void main() {
     self: self,
   );
 
-  DeviceLogRow app() => row(
+  DeviceLogRow app({bool pending = false}) => row(
     member(pubOf(2), label: 'iPad', addedAt: addedAt.millisecondsSinceEpoch),
+    pending: pending,
   );
 
   /// The detail pushed over a page with an "Opened" marker, so a pop is something to see.
@@ -54,8 +55,6 @@ void main() {
     DevicesApp notifier,
     DeviceLogRow row, {
     int? lastSeen,
-    bool isNew = false,
-    VoidCallback? onMine,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -68,8 +67,6 @@ void main() {
                     notifier: notifier,
                     row: row,
                     lastSeen: lastSeen,
-                    isNew: isNew,
-                    onMine: onMine,
                   ),
                 ),
               ),
@@ -81,6 +78,43 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
+  }
+
+  for (final (waits, otherKey, name) in [
+    (true, false, 'set up again: what it waits for, and no It’s mine'),
+    (true, true, 'linked with another key: says so, and no It’s mine'),
+    (false, false, 'that came in: new, with It’s mine'),
+  ]) {
+    testWidgets('a computer $name', (tester) async {
+      final notifier = DevicesApp();
+      addTearDown(notifier.dispose);
+      final was = computer();
+      await pump(
+        tester,
+        notifier,
+        DeviceLogRow(
+          was.member,
+          fingerprint: was.fingerprint,
+          self: false,
+          pending: true,
+          waits: waits,
+          otherKey: otherKey,
+        ),
+      );
+      expect(
+        find.text('mbp was set up again. Link it again to open it.'),
+        waits && !otherKey ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Another key holds mbp’s place on your account.'),
+        otherKey ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.byKey(const Key('device-detail-mine')),
+        waits ? findsNothing : findsOneWidget,
+      );
+      expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
+    });
   }
 
   testWidgets('a computer: its facts, its whole key code, and how to check it '
@@ -109,6 +143,31 @@ void main() {
     );
     expect(find.byKey(const Key('device-detail-mine')), findsNothing);
     expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
+  });
+
+  testWidgets('a device another of the person’s devices confirmed says where, '
+      'and offers no It’s mine', (tester) async {
+    final notifier = DevicesApp();
+    addTearDown(notifier.dispose);
+    final r = app();
+    final confirmed = DeviceLogRow(
+      r.member,
+      fingerprint: r.fingerprint,
+      self: false,
+      confirmed: const DeviceLogConfirmed(by: 'k', label: 'studio-mac', at: 1),
+    );
+    await pump(tester, notifier, confirmed);
+    expect(find.byKey(const Key('device-detail-confirmed')), findsOneWidget);
+    expect(find.text('on studio-mac'), findsOneWidget);
+  });
+
+  testWidgets('a device nobody confirmed elsewhere says nothing of it', (
+    tester,
+  ) async {
+    final notifier = DevicesApp();
+    addTearDown(notifier.dispose);
+    await pump(tester, notifier, app());
+    expect(find.byKey(const Key('device-detail-confirmed')), findsNothing);
   });
 
   testWidgets('an app: no machine row, no last active when never seen, and the '
@@ -165,23 +224,17 @@ void main() {
     );
   });
 
-  testWidgets('It’s mine dismisses the notice, tells the opener, and closes', (
-    tester,
-  ) async {
+  testWidgets('It’s mine settles the device and closes', (tester) async {
     final notifier = DevicesApp();
     addTearDown(notifier.dispose);
-    final r = app();
-    notifier.newDevices.add(r.member);
-    var mine = 0;
-    await pump(tester, notifier, r, isNew: true, onMine: () => mine++);
+    final r = app(pending: true);
+    await pump(tester, notifier, r);
 
     await tester.tap(find.byKey(const Key('device-detail-mine')));
     await tester.pumpAndSettle();
 
-    expect(notifier.newDevices, isEmpty);
     // Nothing on this page said the key was suspended: "mine" vouches for nothing it did not show.
     expect(notifier.dismissed, [(pub: r.member.pub, liftSuspension: false)]);
-    expect(mine, 1);
     expect(find.byType(DeviceDetailPage), findsNothing);
     expect(notifier.removed, isEmpty);
   });
@@ -198,8 +251,7 @@ void main() {
       pending: true,
       suspended: true,
     );
-    notifier.newDevices.add(r.member);
-    await pump(tester, notifier, r, isNew: true);
+    await pump(tester, notifier, r);
     expect(find.textContaining('Not trusted here'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('device-detail-mine')));
@@ -244,8 +296,8 @@ void main() {
       'no second tap', (tester) async {
     final notifier = DevicesApp()..removeGate = Completer<void>();
     addTearDown(notifier.dispose);
-    final r = app();
-    await pump(tester, notifier, r, isNew: true);
+    final r = app(pending: true);
+    await pump(tester, notifier, r);
 
     await tester.tap(find.byKey(const Key('device-detail-remove')));
     await tester.pumpAndSettle();
@@ -262,6 +314,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(DeviceDetailPage), findsNothing);
   });
+
+  for (final proven in [true, false]) {
+    testWidgets(
+      'a removal not confirmed yet, and the device off the list: ${proven ? 'closes' : 'stays while that is not proven'}',
+      (tester) async {
+        final notifier = DevicesApp();
+        addTearDown(notifier.dispose);
+        final r = app();
+        notifier
+          ..rows = [r]
+          ..removeError = 'UNCONFIRMED';
+        await pump(tester, notifier, r);
+        await tester.tap(find.byKey(const Key('device-detail-remove')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+        await tester.pumpAndSettle();
+        const asked = 'Asked to remove iPad. Not confirmed yet.';
+        expect(find.text(asked), findsOneWidget);
+        notifier
+          ..rows = []
+          ..off = {if (proven) r.member.pub}
+          ..devicesRevision += 1
+          ..poke();
+        await tester.pumpAndSettle();
+        expect(find.text(asked), proven ? findsNothing : findsOneWidget);
+      },
+    );
+  }
 
   testWidgets('a Remove that fails stays open and says so', (tester) async {
     final notifier = DevicesApp()..removeError = 'UNAVAILABLE';

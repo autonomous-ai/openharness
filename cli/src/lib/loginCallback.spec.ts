@@ -1,8 +1,11 @@
 import { createServer, type Server } from 'http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { awaitLoginCallback, extractCallbackParams, LOGIN_TIMEOUT_MESSAGE } from './loginCallback.js'
+import { awaitLoginCallback, callbackAttribution, extractCallbackParams, LoginLine, ssoRefusal } from './loginCallback.js'
 
 const REDIRECT = 'http://127.0.0.1:4321/callback'
+
+/** Another program's words: long, with markup and a stack line. None of it may reach a person (#5366). */
+const OUTSIDE = 'OUTSIDE-WORDS-5366 <img src=x onerror=alert(1)> "q"\n    at handler (/srv/api/handler.js:42:13)\n'.repeat(30).slice(0, 2000)
 
 const servers: Server[] = []
 afterEach(async () => {
@@ -90,25 +93,62 @@ describe('awaitLoginCallback', () => {
     expect(cliPage).toContain('return to the terminal')
   })
 
-  it('rejects on an error redirect, with a 400 for the browser', async () => {
+  it('brings back where the sign-in came from, as auth.autonomous.ai appended it to the redirect', async () => {
+    // The desktop app signs in through this loopback. Before, only code/state were read, so a person who
+    // downloaded the app from a tagged autonomous.ai/harness-app link was never attributed (prod E2E, 2026-10-06).
     const { server, redirectUri } = await listening()
-    // The rejection lands before the browser's response is read, so the expectation is attached first.
-    const rejected = expect(awaitLoginCallback({ server, redirectUri, manual: null, timeoutMs: 60_000 }))
-      .rejects.toThrow('SSO login failed: access_denied')
-    const response = await fetch(`${redirectUri}?error=access_denied`)
-    expect(response.status).toBe(400)
-    await rejected
+    const pending = awaitLoginCallback({ server, redirectUri, manual: null, timeoutMs: 60_000 })
+    await fetch(`${redirectUri}?code=c&iss=https%3A%2F%2Fauth.autonomous.ai&rid=r1&state=s&utm_campaign=launch&utm_content=&utm_source=app&utm_term=`)
+    await expect(pending).resolves.toEqual({
+      code: 'c',
+      state: 's',
+      attribution: { rid: 'r1', utm_campaign: 'launch', utm_source: 'app' },
+    })
+  })
+
+  it('carries no attribution for an untagged sign-in', async () => {
+    const { server, redirectUri } = await listening()
+    const pending = awaitLoginCallback({ server, redirectUri, manual: null, timeoutMs: 60_000 })
+    await fetch(`${redirectUri}?code=c&state=s`)
+    expect(await pending).not.toHaveProperty('attribution')
+  })
+
+  it('rejects an error redirect with a fixed line, never its words, and a 400 for the browser (#5366)', async () => {
+    // Anyone can send `?error=` to the loopback callback: it is classified, never shown.
+    for (const [error, line] of [
+      ['access_denied', 'Sign-in was cancelled in the browser.'],
+      [OUTSIDE, 'Sign-in failed in the browser. Try again.'],
+    ] as const) {
+      const { server, redirectUri } = await listening()
+      // The rejection lands before the browser's response is read, so it is caught first.
+      const rejected = awaitLoginCallback({ server, redirectUri, manual: null, timeoutMs: 60_000 }).catch((err: unknown) => err)
+      const response = await fetch(`${redirectUri}?error=${encodeURIComponent(error)}`)
+      expect(response.status).toBe(400)
+      expect(await response.text()).not.toContain('OUTSIDE-WORDS-5366')
+      const thrown = await rejected
+      expect(thrown).toBeInstanceOf(LoginLine)
+      expect((thrown as Error).message).toBe(line)
+    }
   })
 
   it('rejects with the TIMEOUT message when nobody answers, and the timer never keeps the loop alive', async () => {
     spyTimers()
     const server = createServer()
-    const rejected = expect(awaitLoginCallback({ server, redirectUri: REDIRECT, manual: null, timeoutMs: 1_000 }))
-      .rejects.toThrow(LOGIN_TIMEOUT_MESSAGE)
+    const rejected = awaitLoginCallback({ server, redirectUri: REDIRECT, manual: null, timeoutMs: 1_000 }).catch((err: unknown) => err)
     expect(timerCleared(1_000)).toBe(false)
     await vi.advanceTimersByTimeAsync(1_000)
-    await rejected
+    const thrown = await rejected
+    expect(thrown).toBeInstanceOf(LoginLine)
+    expect(thrown).toMatchObject({ kind: 'timed_out', message: 'SSO login timed out' })
     expect(timerCleared(1_000)).toBe(true)
+  })
+})
+
+describe('ssoRefusal', () => {
+  it('reads a pasted `?error=` only to classify it; the line is fixed (#5366)', () => {
+    expect(ssoRefusal('access_denied')).toMatchObject({ kind: 'cancelled', message: 'Sign-in was cancelled in the browser.' })
+    expect(ssoRefusal(OUTSIDE)).toMatchObject({ kind: 'failed', message: 'Sign-in failed in the browser. Try again.' })
+    expect(ssoRefusal(OUTSIDE)).toBeInstanceOf(LoginLine)
   })
 })
 
@@ -125,5 +165,25 @@ describe('extractCallbackParams', () => {
     expect(extractCallbackParams('http://', REDIRECT)).toEqual({ code: null, state: null, error: null })
     // The raw query-string fallback reads what it can; without a `code` the prompt just asks again.
     expect(extractCallbackParams('http://ex ample/?code=a&state=b', REDIRECT)).toMatchObject({ code: null })
+  })
+
+  it('reads the tags from a pasted URL or query string too', () => {
+    // Over SSH the person pastes the URL the browser landed on; it carries the same tags.
+    expect(extractCallbackParams(`${REDIRECT}?code=a&state=b&rid=r1&utm_medium=email`, REDIRECT))
+      .toEqual({ code: 'a', state: 'b', error: null, attribution: { rid: 'r1', utm_medium: 'email' } })
+    expect(extractCallbackParams('code=a&state=b&utm_source=app', REDIRECT))
+      .toEqual({ code: 'a', state: 'b', error: null, attribution: { utm_source: 'app' } })
+  })
+})
+
+describe('callbackAttribution', () => {
+  it('keeps only the utm keys and rid, trimmed', () => {
+    expect(callbackAttribution(new URLSearchParams('utm_source=%20app%20&role=admin&iss=x&rid=r1')))
+      .toEqual({ utm_source: 'app', rid: 'r1' })
+  })
+
+  it('is absent rather than empty when nothing usable was sent', () => {
+    expect(callbackAttribution(new URLSearchParams('code=a&state=b'))).toBeUndefined()
+    expect(callbackAttribution(new URLSearchParams('utm_term=&utm_content=%20%20'))).toBeUndefined()
   })
 })

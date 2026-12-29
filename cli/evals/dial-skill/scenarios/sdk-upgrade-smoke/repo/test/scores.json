@@ -1,0 +1,6 @@
+[
+  { "id": "scr_bach_cello_1", "title": "Cello Suite No. 1", "composer": "J. S. Bach", "priceCents": 650, "pages": 12 },
+  { "id": "scr_bach_cello_2", "title": "Cello Suite No. 2", "composer": "J. S. Bach", "priceCents": 650, "pages": 14 },
+  { "id": "scr_nocturne_op9", "title": "Nocturne Op. 9 No. 2", "composer": "F. Chopin", "priceCents": 450, "pages": 4 },
+  { "id": "scr_gymnopedie_1", "title": "Gymnopédie No. 1", "composer": "E. Satie", "priceCents": 300, "pages": 1 }
+]

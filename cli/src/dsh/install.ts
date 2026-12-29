@@ -8,8 +8,8 @@
  * manifest's own id — which we cannot know until the clone exists. A manifest that fails to parse
  * leaves nothing behind.
  */
-import { execFile, spawn } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, symlinkSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -21,8 +21,13 @@ import { readDshManifest, viewerUse, type DshManifest } from './manifest.js'
 import { PACKAGE_PATH_RE, type DshRegistryEntry } from './registry.js'
 import { catalogEntry, refreshDshRegistry } from './catalog.js'
 import { resolveDshCommand } from './materialize.js'
-import { runDshCommand } from './shell.js'
+import { DSH_SHELL_UNAVAILABLE, dshShellAvailable, runDshCommand } from './shell.js'
 import { lockDsh, dshBusy } from './lock.js'
+import { removePath, removeQuietly } from '../lib/removePath.js'
+import { spawnTied } from '../lib/tied.js'
+import { insideGitCheckout } from '../lib/gitProject.js'
+import { gitPath } from '../lib/gitOnPath.js'
+import { INSTALL_GIT_FOR_WINDOWS } from '../lib/windows/gitBash.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -88,7 +93,7 @@ export function resolveInstallSource(
 
 async function gitHead(dir: string, revision = 'HEAD'): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', dir, 'rev-parse', revision], { timeout: 10_000 })
+    const { stdout } = await execFileAsync(await gitPath(), ['-C', dir, 'rev-parse', revision], { timeout: 10_000 })
     return stdout.trim() || null
   } catch {
     return null
@@ -177,7 +182,7 @@ async function cloneOnce(
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const tmpDir = join(root, `.tmp-${randomUUID()}`)
   const fail = (error: string, detail: string, ...dirs: string[]): { ok: false; error: string; detail: string } => {
-    for (const dir of [tmpDir, ...dirs]) rmSync(dir, { recursive: true, force: true })
+    for (const dir of [tmpDir, ...dirs]) removeQuietly(dir)
     return { ok: false, error, detail: detail.slice(0, 2000) }
   }
   if (path !== undefined && !PACKAGE_PATH_RE.test(path)) return fail('INVALID_SOURCE', `${path} is not a folder inside the repo`)
@@ -187,7 +192,7 @@ async function cloneOnce(
     // `--progress` because stderr is not a tty here and git would otherwise stay silent until the end;
     // streamed, not collected, so "Receiving objects: 39%" reaches the dialog while it is true.
     const clone = await cloneRepo(source, ref, tmpDir, false, onLine)
-    if (!clone.ok) return fail('CLONE_FAILED', clone.detail)
+    if (!clone.ok) return fail(clone.noGit ? 'GIT_UNAVAILABLE' : 'CLONE_FAILED', clone.detail)
     commit = await gitHead(tmpDir)
     revision = await gitHead(tmpDir, 'HEAD^{tree}')
   } else {
@@ -198,7 +203,7 @@ async function cloneOnce(
     // whole-repo one (the manifest at its root) and nothing else of the monorepo lands on the machine.
     const repoDir = join(root, `.tmp-${randomUUID()}`)
     const clone = await cloneRepo(source, ref, repoDir, true, onLine)
-    if (!clone.ok) return fail('CLONE_FAILED', clone.detail, repoDir)
+    if (!clone.ok) return fail(clone.noGit ? 'GIT_UNAVAILABLE' : 'CLONE_FAILED', clone.detail, repoDir)
     const sparse = await streamGit(['-C', repoDir, 'sparse-checkout', 'set', '--', path], onLine)
     if (!sparse.ok) return fail('CLONE_FAILED', sparse.detail, repoDir)
     const folder = join(repoDir, ...path.split('/'))
@@ -208,7 +213,7 @@ async function cloneOnce(
     commit = await gitHead(repoDir)
     revision = await gitHead(repoDir, `HEAD:${path}`)
     renameSync(folder, tmpDir)
-    rmSync(repoDir, { recursive: true, force: true })
+    removeQuietly(repoDir)
   }
   const manifest = readDshManifest(tmpDir)
   if (!manifest.ok) return fail('INVALID_MANIFEST', manifest.error)
@@ -230,8 +235,14 @@ const GIT_ENV: NodeJS.ProcessEnv = {
   GIT_TERMINAL_PROMPT: '0',
 }
 
+/**
+ * A computer with no git at all. The Windows installer does not install Git, and 7 of the 11 Windows installs of
+ * 2026-10-28 failed in under a second as `spawn git ENOENT` under a clone failure: said as what it is instead.
+ */
+const NO_GIT = 'Git is not installed on this computer, and installing a harness needs it. Install Git, then try again.'
+
 /** Catalogs pin built-ins to the commit they describe; `git clone --branch` cannot take a SHA. */
-async function cloneRepo(source: string, ref: string | undefined, dir: string, sparse: boolean, onLine: DshInstallOptions['onLine']): Promise<{ ok: true } | { ok: false; detail: string }> {
+async function cloneRepo(source: string, ref: string | undefined, dir: string, sparse: boolean, onLine: DshInstallOptions['onLine']): Promise<GitResult> {
   if (!ref || !/^[a-f0-9]{40}$/i.test(ref)) {
     return streamGit(['clone', '--depth', '1', ...(sparse ? ['--filter=blob:none', '--sparse'] : []), '--progress', ...(ref ? ['--branch', ref] : []), '--', source, dir], onLine)
   }
@@ -250,9 +261,14 @@ async function cloneRepo(source: string, ref: string | undefined, dir: string, s
 }
 
 /** Run git, handing each stderr line (and each carriage-return progress segment) to `onLine` as it lands. */
-function streamGit(args: string[], onLine: ((line: string) => void) | undefined): Promise<{ ok: true } | { ok: false; detail: string }> {
+type GitResult = { ok: true } | { ok: false; detail: string; noGit?: true }
+
+async function streamGit(args: string[], onLine: ((line: string) => void) | undefined): Promise<GitResult> {
+  let git: string
+  try { git = await gitPath() } catch (error) { return startFailed(error as NodeJS.ErrnoException) }
   return new Promise((resolve) => {
-    const child = spawn('git', args, { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ...GIT_ENV } })
+    // Tied: a clone can run for minutes, and each crash of its service left it running, past the timeout that died too.
+    const child = spawnTied(git, args, { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ...GIT_ENV } })
     const tail: string[] = []
     let rest = ''
     let timedOut = false
@@ -269,7 +285,10 @@ function streamGit(args: string[], onLine: ((line: string) => void) | undefined)
         if (tail.length > 20) tail.shift()
       }
     })
-    child.on('error', (error) => { clearTimeout(timer); resolve({ ok: false, detail: error.message }) })
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      clearTimeout(timer)
+      resolve(startFailed(error))
+    })
     // Exit may precede the last stderr data. Classify the failure only once
     // the pipe closes, so a retryable Git error cannot become an empty one.
     child.on('close', (code, signal) => {
@@ -284,13 +303,25 @@ function streamGit(args: string[], onLine: ((line: string) => void) | undefined)
   })
 }
 
+/**
+ * What a git that could not start is reported as. A missing one is said in words (NO_GIT); on Windows, where git is
+ * not part of the system and the installer does not bring it, with where to get Git for Windows and the winget line
+ * that installs it (0 of 25 Windows Store installs succeeded, 2026-10-28). Any other failure to start: what Node said.
+ */
+export function gitStartFailure(error: NodeJS.ErrnoException, platform: NodeJS.Platform = process.platform): string {
+  if (error.code !== 'ENOENT') return error.message
+  return platform === 'win32' ? `Git is not installed on this computer, and harnesses are installed with it. ${INSTALL_GIT_FOR_WINDOWS}` : NO_GIT
+}
+
+function startFailed(error: NodeJS.ErrnoException): GitResult {
+  return { ok: false, detail: gitStartFailure(error), ...(error.code === 'ENOENT' ? { noGit: true as const } : {}) }
+}
+
 /** Put the clone (or the link) at its final path, replacing whatever an earlier install left there. */
 function placeAt(id: string, from: { tmpDir: string } | { linkTo: string }): string {
   const dir = dshInstallDir(id)
   mkdirSync(dirname(dir), { recursive: true, mode: 0o700 })
-  let existing: ReturnType<typeof lstatSync> | null = null
-  try { existing = lstatSync(dir) } catch { existing = null }
-  if (existing) rmSync(dir, { recursive: true, force: true })
+  removePath(dir)
   if ('tmpDir' in from) renameSync(from.tmpDir, dir)
   else symlinkSync(from.linkTo, dir)
   return dir
@@ -325,6 +356,18 @@ export async function runDshDoctor(installed: InstalledDsh, onLine?: (line: stri
   return { ok: result.code === 0 && !result.timedOut, lines: result.lines }
 }
 
+/**
+ * A package whose setup or doctor this computer has no shell for (dsh/shell.ts), refused in words before either runs,
+ * rather than as one that could not start (`spawn /bin/sh ENOENT`). An install is refused once fetched or linked and
+ * before it is placed: one with no catalog entry (from a link) cannot be refused before its download (dsh/service.ts),
+ * but nothing of it may stay on disk (review of #2026, 2026-10-28).
+ */
+function refuseWithoutShell(manifest: DshManifest, progress: (p: DshInstallProgress) => void): DshInstallResult | null {
+  if (!(manifest.toolchain?.setup || manifest.toolchain?.doctor) || dshShellAvailable()) return null
+  progress({ id: manifest.id, phase: 'failed', detail: DSH_SHELL_UNAVAILABLE, error: 'SHELL_UNAVAILABLE' })
+  return { ok: false, error: 'SHELL_UNAVAILABLE', detail: DSH_SHELL_UNAVAILABLE }
+}
+
 export async function installDsh(opts: DshInstallOptions): Promise<DshInstallResult> {
   const progress = (p: DshInstallProgress): void => opts.onProgress?.(p)
   const wrongId = (actual: string): DshInstallResult => {
@@ -347,20 +390,24 @@ export async function installDsh(opts: DshInstallOptions): Promise<DshInstallRes
       if (!linked.ok) { progress({ id: null, phase: 'failed', detail: linked.detail, error: linked.error }); return linked }
       manifest = linked.manifest
       if (opts.expectedId && manifest.id !== opts.expectedId) return wrongId(manifest.id)
+      const refused = refuseWithoutShell(manifest, progress)
+      if (refused) return refused
       unlock = lockDsh(manifest.id)
       if (!unlock) return dshBusy(manifest.id)
       realDir = linked.realDir
       dir = placeAt(manifest.id, { linkTo: realDir })
-      commit = await gitHead(realDir)
+      // A linked folder need not be a checkout, and git there on a Mac without the Command Line Tools
+      // is Apple's install dialog (insideGitCheckout).
+      commit = await insideGitCheckout(realDir) ? await gitHead(realDir) : null
     } else {
       const cloned = await cloneInstall(opts.source, opts.ref, opts.path, opts.onLine, opts.cloneRetryDelaysMs)
       if (!cloned.ok) { progress({ id: null, phase: 'failed', detail: cloned.detail, error: cloned.error }); return cloned }
       staged = cloned.tmpDir
       manifest = cloned.manifest
-      if (opts.expectedId && manifest.id !== opts.expectedId) {
-        rmSync(cloned.tmpDir, { recursive: true, force: true })
-        return wrongId(manifest.id)
-      }
+      // The fetched copy goes with `staged`, in the finally below.
+      if (opts.expectedId && manifest.id !== opts.expectedId) return wrongId(manifest.id)
+      const refused = refuseWithoutShell(manifest, progress)
+      if (refused) return refused
       unlock = lockDsh(manifest.id)
       if (!unlock) return dshBusy(manifest.id)
       commit = cloned.commit
@@ -382,7 +429,7 @@ export async function installDsh(opts: DshInstallOptions): Promise<DshInstallRes
     }
     return await finishInstall({ ...record, manifest, realDir }, opts, true)
   } finally {
-    if (staged) rmSync(staged, { recursive: true, force: true })
+    if (staged) removeQuietly(staged)
     unlock?.()
   }
 }
@@ -391,6 +438,10 @@ export async function installDsh(opts: DshInstallOptions): Promise<DshInstallRes
 export async function finishInstall(resolved: InstalledDsh, opts: DshInstallOptions, recordDoctorFailure: boolean): Promise<DshInstallResult> {
   const { manifest, realDir } = resolved
   const progress = (p: DshInstallProgress): void => opts.onProgress?.(p)
+
+  // An update reaches here with its new copy placed; a failed update puts the previous one back (update.ts).
+  const refused = refuseWithoutShell(manifest, progress)
+  if (refused) return refused
 
   const setupLines: string[] = []
   if (manifest.toolchain?.setup) {
@@ -472,12 +523,8 @@ export function removeDsh(id: string): { ok: true } | { ok: false; error: string
   if (!unlock) return dshBusy(id)
   try {
     try {
-      // A linked install is a symlink: remove the link, never the checkout it points at.
-      let isLink = false
-      try { isLink = lstatSync(record.dir).isSymbolicLink() } catch { isLink = false }
-      // unlink, not rmSync: Node 25 refuses a non-recursive rm of a link to a directory (EISDIR).
-      if (isLink) unlinkSync(record.dir)
-      else if (existsSync(record.dir)) rmSync(record.dir, { recursive: true, force: true })
+      // A linked install is a symlink: the link goes, never the checkout it points at.
+      removePath(record.dir)
     } catch (error) {
       // Only system errors reach here (EACCES, EBUSY).
       return { ok: false, error: 'REMOVE_FAILED', detail: (error as Error).message }

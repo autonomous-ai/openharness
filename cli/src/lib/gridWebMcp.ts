@@ -43,6 +43,7 @@
  * authentication with nothing naming why.
  */
 
+import { GRID_MCP_AUTH_VAR, GROK_HOME_VAR, HERMES_MANAGED_DIR_VAR, HERMES_SYSTEM_MANAGED_DIR } from './gridLaunchWire.js'
 import {
   HARNESS_MCP_SERVER_NAME,
   HARNESS_MCP_TOOL_NAMES,
@@ -59,7 +60,7 @@ import {
  * it is rejected for the reason that ADR gives beside it, that it sends no header at all during
  * discovery.
  */
-export const GRID_MCP_AUTH_VAR = 'GRID_MCP_AUTHORIZATION'
+export { GRID_MCP_AUTH_VAR } from './gridLaunchWire.js'
 
 /** The header value [GRID_MCP_AUTH_VAR] carries — the whole of it, not the key. */
 export function mcpAuthorizationHeader(apiKey: string): string {
@@ -107,10 +108,11 @@ export function mcpServersConfig(mcpUrl: string, keyVar: string): string {
  *    wire, `_reject_server_tools` in `shared/agent/cli_seat.py`) and the pane prints `API Error: 400
  *    Unsupported tool type: web_search_20250305`.
  *  * `WebFetch` DOES fetch the page from this machine — and then summarises it through a haiku call
- *    on the SAME base URL. The grid's relay serves only the models its nodes run and answers any
- *    other name `503 no_providers_available` (grid-src `private_server/relay.py`; only the reserved
- *    `auto` is routed), so the fetch succeeds and the tool still fails. An earlier version of this
- *    comment left `WebFetch` enabled on the belief that a local fetch made it safe; it does not.
+ *    on the SAME base URL. The grid's relay serves only the models its nodes run (only the reserved
+ *    `auto` is routed), and refuses a name none of its engines ever served at once with `404
+ *    model_not_found` (grid-protocol 0.1.1 `ModelNotFound`; a grid that has never had an engine says
+ *    `503 no_providers_available`), so the fetch succeeds and the tool still fails. An earlier version
+ *    of this comment left `WebFetch` enabled on the belief that a local fetch made it safe; it does not.
  *
  * The cost is not the failed calls: a model offered a familiar dead tool reaches for it FIRST, spends
  * turns on the refusal, and only then finds `mcp__harness__web_search`, the search the grid actually
@@ -256,11 +258,22 @@ export const CODEX_DISABLE_WEB_SEARCH_ARGS: readonly string[] = ['-c', 'web_sear
  * an agent would see one `mcp__…__web_search` on Codex and another everywhere else, so a prompt or
  * skill naming one would silently miss on the other. (When the name carried a hyphen, codex 0.144.6
  * read it back from `-c` without complaint; a bare word needs no such care.)
+ *
+ * `omit_tools_from=["deferred"]` puts the two web tools in every request instead of behind tool
+ * search. They replace the native web search turned off above, so the model must see them the way
+ * an OpenAI model sees its own `web_search`. Behind search they lost (e2e, codex 0.170.0,
+ * DeepSeek-V4-Flash-0731, 2026-11-18): Codex ranks deferred tools with BM25, and on an account with
+ * ChatGPT apps, `ahrefs` and `search_service` outranked them for "web search the internet for latest
+ * version" at `limit` 5. Codex also indexes the name as `mcp__harnessweb_search`, so a search for
+ * `mcp__harness__web_search` matches nothing. The model then searched with ChatGPT's connector and
+ * never called ours. The same happens on codex 0.169.1; only the model's wording differed. The key
+ * exists since codex 0.150; 0.140 and 0.149 ignore it.
  */
 export function codexMcpArgs(mcpUrl: string): string[] {
   return [
     '-c', `mcp_servers.${HARNESS_MCP_SERVER_NAME}.url=${JSON.stringify(mcpUrl)}`,
     '-c', `mcp_servers.${HARNESS_MCP_SERVER_NAME}.env_http_headers.Authorization=${JSON.stringify(GRID_MCP_AUTH_VAR)}`,
+    '-c', `mcp_servers.${HARNESS_MCP_SERVER_NAME}.omit_tools_from=["deferred"]`,
   ]
 }
 
@@ -291,7 +304,7 @@ export function codexMcpArgs(mcpUrl: string): string[] {
  * Emitted as JSON, which is a subset of YAML: Hermes parses this file with a YAML loader, and
  * hand-rolling YAML quoting for a URL and a `${VAR}` is a way to be subtly wrong for free.
  */
-export const HERMES_MANAGED_DIR_VAR = 'HERMES_MANAGED_DIR'
+export { HERMES_MANAGED_DIR_VAR } from './gridLaunchWire.js'
 
 /**
  * Where Hermes looks for a managed scope when [HERMES_MANAGED_DIR_VAR] is unset
@@ -301,7 +314,7 @@ export const HERMES_MANAGED_DIR_VAR = 'HERMES_MANAGED_DIR'
  * module: a contract that stats the filesystem answers differently on two machines, and its spec
  * would pass or fail depending on which one ran it.
  */
-export const HERMES_SYSTEM_MANAGED_DIR = '/etc/hermes'
+export { HERMES_SYSTEM_MANAGED_DIR } from './gridLaunchWire.js'
 
 /** The one file [HERMES_MANAGED_DIR_VAR] is read for. */
 export const HERMES_MANAGED_CONFIG_FILE = 'config.yaml'
@@ -348,7 +361,7 @@ export function hermesManagedConfig(mcpUrl: string, keyVar: string): string {
  * with a user-scope server in a private `GROK_HOME`, Grok started it with no trust prompt and sent
  * `Authorization: Bearer <the variable's value>` on every request.
  */
-export const GROK_HOME_VAR = 'GROK_HOME'
+export { GROK_HOME_VAR } from './gridLaunchWire.js'
 
 /** The one file [GROK_HOME_VAR] is written for here. */
 export const GROK_CONFIG_FILE = 'config.toml'

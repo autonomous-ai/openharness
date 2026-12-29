@@ -39,6 +39,26 @@ void main() {
       expect(harnessShareFrom(_answer(visibility: 'off')), isNull);
       expect(harnessShareFrom(const {'error': 'UNSUPPORTED'}), isNull);
     });
+
+    test('a removed invitation, listed for its history, is not counted', () {
+      Map<String, dynamic> removed() => {
+        'id': 'gone',
+        'email': 'gone@x.io',
+        'removed': true,
+      };
+      final answer = {
+        ..._answer(people: 1),
+        'shares': [...(_answer(people: 1)['shares'] as List), removed()],
+      };
+      expect(harnessShareFrom(answer)?.label, 'Private · 1');
+      expect(
+        harnessShareFrom({
+          'link': null,
+          'shares': [removed()],
+        }),
+        isNull,
+      );
+    });
   });
 
   group('HarnessShareStatus', () {

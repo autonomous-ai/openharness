@@ -11,13 +11,14 @@
  * 1 MB chunks, skip tool output unparsed, and yield to the event loop every few milliseconds.
  */
 
-import { stat } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 
+import { transcriptStat } from '../../engines/kit/transcriptOpen.js'
 import type { LiveEvent } from '../normalize.js'
-import { forEachLine, lineNormalizer, lineTime, skipPredicate } from './transcript.js'
+import { forEachLine, lineNormalizer, lineTime, skipPredicate } from '../transcriptReader.js'
+import { errorKind } from '../log.js'
 import { TurnCollector } from './turns.js'
-import type { IndexedSession, SearchHit, SessionSearchStore, SessionTail } from './store.js'
+import type { ExternalHit, IndexedSession, SearchHit, SessionSearchStore, SessionTail } from './store.js'
 
 export interface SearchSource {
   agentId: string
@@ -44,6 +45,13 @@ export interface SearchSource {
    * read from its transcript as it is indexed), else what was first asked in it.
    */
   external?: { cwd: string; origin: string; title: string }
+  /**
+   * A session Harness started: its harness's folder and title (else the name the apps show for it),
+   * kept on its row beside the header for what reads the index itself. The Memories package does: on
+   * one Mac (2026-10-10) all 165 Harness rows had neither, so half of that person's messages had no
+   * folder or title there. Cmd-P, resume and `hn` join the harness records at read time instead.
+   */
+  harness?: { cwd: string; title: string }
 }
 
 /** Claude Code's titles in a transcript: its own, and one the person gave (which wins). */
@@ -69,14 +77,30 @@ function titleLine(text: string): string {
   return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line
 }
 
-function headerFor(source: SearchSource, title: string): string {
-  return source.external ? [title, folderWords(source.external.cwd)].filter(Boolean).join(' · ') : source.header
+/** What a session's row says of it beside its turns. */
+type Heading = Required<Pick<IndexedSession, 'header' | 'title' | 'cwd' | 'origin'>>
+
+/**
+ * A row's heading. A conversation Harness did not start is headed by its own title and folder. A
+ * Harness session keeps the header it is given and carries its harness's title and folder, never an
+ * origin: an empty origin with an agent id is what marks a row as Harness's (store.ts).
+ */
+function headingFor(source: SearchSource, title: string): Heading {
+  if (source.external) {
+    const { cwd, origin } = source.external
+    return { header: [title, folderWords(cwd)].filter(Boolean).join(' · '), title, cwd, origin }
+  }
+  return { header: source.header, title: source.harness?.title ?? '', cwd: source.harness?.cwd ?? '', origin: '' }
 }
 
-function externalFields(source: SearchSource, title: string): Pick<IndexedSession, 'title' | 'cwd' | 'origin'> {
-  return source.external
-    ? { title, cwd: source.external.cwd, origin: source.external.origin }
-    : { title: '', cwd: '', origin: '' }
+/**
+ * Whether a row already holds the heading and owner a pass would give it. A title or folder that moved
+ * alone rewrites it as a header does, without reading the transcript again: a rename, a folder put
+ * right (lib/cwdRepair.ts), and the rows indexed before Harness rows carried either.
+ */
+function headed(existing: IndexedSession, heading: Heading, agentId: string): boolean {
+  return existing.agentId === agentId && existing.header === heading.header && (existing.title ?? '') === heading.title
+    && (existing.cwd ?? '') === heading.cwd && (existing.origin ?? '') === heading.origin
 }
 
 export interface SessionSearchResult {
@@ -92,6 +116,8 @@ export interface SessionSearchResult {
 }
 
 export interface SessionSearchIndexOptions {
+  /** Exact resume metadata for catalog entries, including an agent's earlier conversations. */
+  catalogMetadata?: () => ReadonlyMap<string, ExternalHit>
   store: SessionSearchStore
   /** Every session this machine can index: live agents and stopped ones. */
   sources: () => SearchSource[]
@@ -125,6 +151,8 @@ export interface SessionSearchIndexOptions {
 const NO_TURN_DELETE = Number.MAX_SAFE_INTEGER
 /** Rows written per transaction on a long first pass. */
 const WRITE_BATCH = 32
+/** How many times a delete's checkpoint a reader held is asked again before the sweep takes it over. */
+const CHECKPOINT_RETRIES = 5
 
 /** The folders a session ran in, as a person would name them: the last two path segments. */
 export function folderWords(cwd: string | null | undefined): string {
@@ -151,16 +179,55 @@ export class SessionSearchIndex {
   /** Callers waiting for a session's next pass (`tail`). */
   private readonly waiters = new Map<string, Array<() => void>>()
 
-  private readonly deletedSessions = new Set<string>()
+  /** Conversations deleted here, kept out while a source still lists them (store.ts `excluded`). */
+  private readonly deletedSessions: Set<string>
+  /** Of those, the ones the last read of the sources still listed. */
+  private deletedListed = new Set<string>()
 
-  constructor(private readonly opts: SessionSearchIndexOptions) {}
+  constructor(private readonly opts: SessionSearchIndexOptions) {
+    this.deletedSessions = opts.store.excluded()
+  }
 
+  /**
+   * Forgets a deleted harness's conversation and every other one filed under its agent (those before a
+   * `/new`), but only the one named of the conversations Harness did not start: they all share the
+   * empty agent id. Each is excluded on disk, so a restart does not index again what its engine keeps
+   * (OpenClaw's store), and the WAL is emptied so their words leave that file too.
+   */
   deleteHistory(sessionId: string): void {
-    this.deletedSessions.add(sessionId)
-    this.sources.delete(sessionId)
-    this.queue.delete(sessionId)
-    this.dirty.delete(sessionId)
-    this.opts.store.removeSession(sessionId)
+    const store = this.opts.store
+    for (const id of new Set([sessionId, ...store.sessionsOf(store.session(sessionId)?.agentId ?? '')])) {
+      this.deletedSessions.add(id)
+      this.sources.delete(id)
+      this.queue.delete(id)
+      this.dirty.delete(id)
+      store.exclude(id)
+      store.removeSession(id)
+    }
+    this.checkpointAfterDelete()
+  }
+
+  /** A delete's checkpoint a reader kept from finishing: the erased words are still in the files. */
+  private checkpointOwed = false
+  private checkpointRetry: ReturnType<typeof setTimeout> | undefined
+
+  /**
+   * Empties the files of what a delete erased. One a reader held is said, and asked again 1, 2, 4, 8 and 16 s later
+   * without waiting for the reader (a search's read lasts milliseconds); one held past those, at each sweep.
+   */
+  private checkpointAfterDelete(retry = 0): void {
+    clearTimeout(this.checkpointRetry)
+    this.checkpointRetry = undefined
+    if (this.stopped) return
+    this.checkpointOwed = !this.opts.store.checkpoint(retry === 0)
+    if (!this.checkpointOwed) return
+    if (retry === 0) this.opts.log?.('[search] a reader held the index: what a delete erased stays in its files until it lets go')
+    if (retry >= CHECKPOINT_RETRIES) return
+    this.checkpointRetry = setTimeout(() => {
+      try { this.checkpointAfterDelete(retry + 1) }
+      catch (error) { this.opts.log?.(`[search] checkpoint after a delete failed: ${errorKind(error)}`) }
+    }, 1_000 * 2 ** retry)
+    this.checkpointRetry.unref?.()
   }
 
   /** The first sweep after `delayMs` (boot has other work), then one every `sweepEveryMs`. */
@@ -178,6 +245,7 @@ export class SessionSearchIndex {
   stop(): void {
     this.stopped = true
     if (this.sweepTimer) clearTimeout(this.sweepTimer)
+    clearTimeout(this.checkpointRetry)
     for (const timer of this.touches.values()) clearTimeout(timer)
     this.touches.clear()
     this.queue.clear()
@@ -214,7 +282,7 @@ export class SessionSearchIndex {
       try { this.sweepSources() }
       catch (error) {
         this.discoveryFailed = true
-        this.opts.log?.(`[search] source discovery failed: ${error instanceof Error ? error.message : String(error)}`)
+        this.opts.log?.(`[search] source discovery failed: ${errorKind(error)}`)
       }
       this.initialized = true
       this.discovering = false
@@ -239,12 +307,23 @@ export class SessionSearchIndex {
       const indexed = this.opts.store.session(sessionId)
       if (indexed && !agents.has(indexed.agentId) && !this.sources.has(sessionId)) this.opts.store.removeSession(sessionId)
     }
+    if (this.checkpointOwed) this.checkpointAfterDelete()
+    // A deleted conversation no source lists is gone from disk: its exclusion goes, which bounds the
+    // table. Not after a failed discovery, whose list can be short of what is on disk, nor while a pass
+    // runs: one that began before the delete checks the set before it writes.
+    if (!this.discoveryFailed && !this.running) {
+      for (const id of this.deletedSessions) {
+        if (this.deletedListed.has(id)) continue
+        this.deletedSessions.delete(id)
+        this.opts.store.include(id)
+      }
+    }
     const newest = [...this.sources.values()].sort((a, b) => b.changedAt - a.changedAt)
     for (const source of newest) this.queue.add(source.sessionId)
     void this.drain()
   }
 
-  search(query: string, options: { limit?: number; from?: number; to?: number } = {}): SessionSearchResult {
+  search(query: string, options: { limit?: number; from?: number; to?: number; catalogAfter?: string } = {}): SessionSearchResult {
     const started = performance.now()
     // Opening welcome/search is an explicit demand for current history, including sessions
     // started since boot. Keep a short cache across typing/retries, not the ten-minute idle sweep.
@@ -252,14 +331,23 @@ export class SessionSearchIndex {
     if ((!this.initialized || this.discoveryFailed || stale) && !this.discovering && !this.running &&
         (this.discoveryStartedAt === undefined || Date.now() - this.discoveryStartedAt >= 1_000)) this.sweep()
     const hits = this.opts.store.search(query, options)
+    if (options.catalogAfter !== undefined) {
+      const metadata = this.opts.catalogMetadata?.()
+      for (const hit of hits) {
+        const entry = metadata?.get(hit.sessionId)
+        if (entry) hit.catalogEntry = { ...entry }
+      }
+    }
     // Whether a terminal still has it, as last looked: a search never waits for a process table.
-    if (hits.some((hit) => hit.external) && this.opts.openSessions) {
+    if (hits.some((hit) => hit.external || hit.catalogEntry) && this.opts.openSessions) {
       const open = this.opts.openSessions.known()
       for (const hit of hits) {
-        if (!hit.external) continue
-        hit.external.open = open.has(hit.sessionId)
-        const where = open.get(hit.sessionId)
-        if (where) hit.external.openIn = where
+        for (const entry of [hit.external, hit.catalogEntry]) {
+          if (!entry) continue
+          entry.open = entry.open || open.has(hit.sessionId)
+          const where = open.get(hit.sessionId)
+          if (where) entry.openIn = where
+        }
       }
     }
     const indexed = this.opts.store.counts().sessions
@@ -345,7 +433,7 @@ export class SessionSearchIndex {
         try {
           await this.pass(source)
         } catch (error) {
-          this.opts.log?.(`[search] ${sessionId.slice(0, 8)} index pass failed: ${error instanceof Error ? error.message : String(error)}`)
+          this.opts.log?.(`[search] ${sessionId.slice(0, 8)} index pass failed: ${errorKind(error)}`)
         }
         this.settle(sessionId)
       }
@@ -357,13 +445,16 @@ export class SessionSearchIndex {
   private refreshSources(force = false): void {
     if (!force && Date.now() - this.sourcesReadAt < 5_000) return
     const next = new Map<string, SearchSource>()
+    const deletedListed = new Set<string>()
     for (const source of this.opts.sources()) {
-      if (!source.sessionId || this.deletedSessions.has(source.sessionId)) continue
+      if (!source.sessionId) continue
+      if (this.deletedSessions.has(source.sessionId)) { deletedListed.add(source.sessionId); continue }
       const known = next.get(source.sessionId)
       // One session can be listed live and stopped at once: the fresher record wins.
       if (!known || source.changedAt > known.changedAt) next.set(source.sessionId, source)
     }
     this.sources = next
+    this.deletedListed = deletedListed
     this.sourcesReadAt = Date.now()
   }
 
@@ -375,20 +466,20 @@ export class SessionSearchIndex {
     const dirty = this.dirty.delete(source.sessionId)
     if (!source.transcriptPath && source.readHistory) return this.historyPass(source, existing, dirty)
     const normalize = source.transcriptPath ? lineNormalizer(source.engine, source.sessionId) : null
-    const file = source.transcriptPath && normalize ? await stat(source.transcriptPath).catch(() => null) : null
+    const file = source.transcriptPath && normalize ? await transcriptStat(source.transcriptPath).catch(() => null) : null
     const knownTitle = source.external ? source.external.title || existing?.title || '' : ''
-    const header = headerFor(source, knownTitle)
+    const heading = headingFor(source, knownTitle)
     if (!file || !source.transcriptPath || !normalize) {
-      // Nothing to read (a terminal, a database-backed engine, a missing file): its name is still findable.
-      if (existing?.header === header && existing.agentId === source.agentId) return
+      // Nothing to read (a terminal, a database-backed engine, a file that is missing or not a regular one): its name is
+      // still findable.
+      if (existing && headed(existing, heading, source.agentId)) return
       if (this.deletedSessions.has(source.sessionId)) return
       store.writeSession({
         sessionId: source.sessionId, agentId: source.agentId, engine: source.engine,
-        path: existing?.path ?? source.transcriptPath ?? '', header,
+        path: existing?.path ?? source.transcriptPath ?? '', ...heading,
         size: existing?.size ?? 0, mtime: existing?.mtime ?? 0,
         resumeOffset: existing?.resumeOffset ?? 0, resumeTurn: existing?.resumeTurn ?? 0,
         lastAt: existing?.lastAt ?? (source.changedAt || null), turns: 0,
-        ...externalFields(source, knownTitle),
       }, NO_TURN_DELETE, [])
       return
     }
@@ -396,9 +487,9 @@ export class SessionSearchIndex {
     const mtime = Math.floor(file.mtimeMs)
     const samePath = existing?.path === path
     if (samePath && existing.size === file.size && existing.mtime === mtime) {
-      if (existing.header !== header || existing.agentId !== source.agentId) {
+      if (!headed(existing, heading, source.agentId)) {
         if (this.deletedSessions.has(source.sessionId)) return
-        store.writeSession({ ...existing, header, agentId: source.agentId, ...externalFields(source, knownTitle) }, NO_TURN_DELETE, [])
+        store.writeSession({ ...existing, ...heading, agentId: source.agentId }, NO_TURN_DELETE, [])
       }
       return
     }
@@ -426,7 +517,7 @@ export class SessionSearchIndex {
       : ''
     const session: IndexedSession = {
       sessionId: source.sessionId, agentId: source.agentId, engine: source.engine, path,
-      header: headerFor(source, title),
+      ...headingFor(source, title),
       size: file.size, mtime,
       resumeOffset: open ? open.offset : end,
       resumeTurn: open ? open.turn : collector.next,
@@ -434,7 +525,6 @@ export class SessionSearchIndex {
       // moved, as its engine says, before the file's own time.
       lastAt: lastAt ?? (resume ? existing.lastAt : null) ?? (source.external && source.changedAt ? source.changedAt : mtime),
       turns: 0,
-      ...externalFields(source, title),
     }
     // A long session's first pass writes hundreds of rows. In one transaction that held the thread for
     // 130 ms, so rows go in batches, each but the last saved as a pass that stopped at the next batch:
@@ -466,11 +556,10 @@ export class SessionSearchIndex {
   private async historyPass(source: SearchSource, existing: IndexedSession | undefined, dirty: boolean): Promise<void> {
     const store = this.opts.store
     const stamp = source.changedAt
-    // A conversation Harness did not start is headed by its own title and folder, as a transcript's is.
-    const headed = (title: string) => ({ header: headerFor(source, title), ...externalFields(source, title) })
     if (existing && !dirty && existing.mtime === stamp) {
-      const again = source.external ? headed(existing.title ?? '') : { header: source.header }
-      if (existing.header !== again.header || existing.agentId !== source.agentId) {
+      // A conversation Harness did not start is headed by its own title and folder, as a transcript's is.
+      const again = headingFor(source, source.external ? existing.title ?? '' : '')
+      if (!headed(existing, again, source.agentId)) {
         if (this.deletedSessions.has(source.sessionId)) return
         store.writeSession({ ...existing, ...again, agentId: source.agentId }, NO_TURN_DELETE, [])
       }
@@ -486,11 +575,10 @@ export class SessionSearchIndex {
     const { closed, open } = collector.finish()
     const turns = open ? [...closed, open] : closed
     const title = source.external ? titleLine(source.external.title || turns.find((turn) => turn.ask)?.ask || '') : ''
-    const head = source.external ? headed(title) : { header: source.header }
+    const head = headingFor(source, title)
     // The size field holds the fingerprint: how much conversation there was when last read.
     const fingerprint = turns.reduce((sum, turn) => sum + turn.ask.length + turn.answer.length + turn.tools.length + 1, 0)
-    if (existing && existing.size === fingerprint && existing.mtime === stamp
-      && existing.header === head.header && existing.agentId === source.agentId) return
+    if (existing && existing.size === fingerprint && existing.mtime === stamp && headed(existing, head, source.agentId)) return
     const changed = !existing || existing.size !== fingerprint
     if (this.deletedSessions.has(source.sessionId)) return
     store.writeSession({

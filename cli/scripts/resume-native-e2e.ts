@@ -13,6 +13,9 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { cleanupFixtureGit } from './native-fixture-git.js'
 import assert from 'node:assert/strict'
+import type { NativeResumeRequests } from '../src/testing/nativeResumeSocket.js'
+import { removeRegistryAgent, unbindRegistrySession } from '../src/testing/registryFixtures.js'
+import { darwinProcessImages } from '../src/testing/darwinProcessImages.js'
 const exec = promisify(execCallback)
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'harness-resume-native-')))
 const cliRoot = resolve('.')
@@ -23,10 +26,20 @@ const socket = `resume-e2e-${process.pid}`
 const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 const bin = join(root, 'bin'); mkdirSync(bin)
 writeFileSync(join(bin, 'tmux'), `#!/bin/sh\nexec ${quote(tmuxBinary)} -L ${quote(socket)} -f /dev/null "$@"\n`, { mode: 0o700 })
-// Do not propagate this agent's account, swarm or engine overrides into the disposable TUIs.
+// The native process-image helper a release bundles: tsx runs the sources, where it is absent, and since #4480 reading
+// a resumed process's identity without it throws (IdentityReadUnavailable). Read before HARNESS_* is cleared below,
+// as it honours HARNESS_PROCESS_IMAGES_ARTIFACT.
+if (process.platform === 'darwin') Object.assign(globalThis, { __DARWIN_PROCESS_IMAGES__: darwinProcessImages() })
+// Do not propagate this agent's account or engine overrides into the disposable TUIs.
 for (const key of Object.keys(process.env)) {
   if (/^(HARNESS|CODEX|CLAUDE|ANTHROPIC|OPENAI)_/.test(key) || key === 'CLAUDECODE') delete process.env[key]
 }
+// A home of the fixture's own, for the tmux server and every shell and engine it starts. With the person's,
+// the shell a fixture pane keeps after its engine exits wrote the commands typed into it to their real
+// ~/.zsh_history (two `printf 'SURVIVING_SHELL_…'` lines per run, found 2026-10-08). macOS's /etc/zshrc puts
+// zsh's history in ${ZDOTDIR:-$HOME}, so both point here; HISTFILE covers a bash.
+const home = join(root, 'home'); mkdirSync(home)
+Object.assign(process.env, { HOME: home, ZDOTDIR: home, HISTFILE: join(home, '.shell_history') })
 Object.assign(process.env, {
   PATH: `${bin}:${process.env.PATH}`, ADAPTER_DATA_DIR: join(root, 'data'), ADAPTER_RUNTIME_DIR: join(root, 'runtime'),
   ADAPTER_COMPUTER_ID_FILE: join(root, 'computer-id'), HARNESS_AUTH_DIR: join(root, 'auth'), DSH_DIR: join(root, 'dsh'),
@@ -47,14 +60,22 @@ const { agentFrame } = await import('../src/lib/agentFrame.js')
 const { buildEngineLaunchArgv } = await import('../src/lib/engineLaunch.js')
 const { createResumeAgentService } = await import('../src/lib/resumeAgentService.js')
 const { AgentRestartCoordinator } = await import('../src/lib/restartAgent.js')
-const { resolvePaneEngineProcess, checkSessionRuntime, lookupPaneEngineProcess, tmuxPaneProcessTree } = await import('../src/lib/tmux.js')
+const { resolvePaneEngineProcess, checkSessionRuntime, lookupPaneEngineProcess } = await import('../src/lib/paneEngineProcess.js')
+const { tmuxPaneProcessTree } = await import('../src/lib/tmux.js')
+const { primaryRuntime } = await import('../src/lib/terminalRuntime.js')
+type TmuxRuntime = import('../src/lib/terminalTypes.js').TmuxRuntimeRef
 const { probeTerminalAgents } = await import('../src/lib/terminalAgentDiscovery.js')
 const { captureResumeIdentity } = await import('../src/lib/captureResumeIdentity.js')
-const { claudeProcessSession } = await import('../src/lib/sessionRepair.js')
+const { processSessionOf } = await import('../src/lib/sessionRepair.js')
 const { checkPidRuntime } = await import('../src/lib/deleteAgentFallback.js')
 const { startHookServer } = await import('../src/hookServer.js')
 const { BackendSocket } = await import('../src/backendSocket.js')
-const { installCodexHooks } = await import('../src/lib/hooks.js')
+const { bindNativeResumeRequests } = await import('../src/testing/nativeResumeSocket.js')
+const { engineHooks } = await import('../src/engines/hooks.js')
+// The engines' screen readers and Codex's shared app-server control, composed in this process as the
+// daemon's inline mode does: the fixture runs no engine workers.
+const { readInlineScreen } = await import('../src/testing/inlineScreen.js')
+const { inlineNativeControls } = await import('../src/testing/inlineNativeControls.js')
 const backend = new TmuxBackend()
 const socketBackend = new BackendSocket('fixture-only')
 const hooks: Array<{ engine: string; sessionId: string }> = []
@@ -63,14 +84,16 @@ const server = await startHookServer(0, {
   onRegistered: row => { stoppedAgents.save(row); hooks.push({ engine: row.engine, sessionId: row.sessionId }); if (row.resumeOnly) stoppedAgents.finishResume(row.agentId) },
   resolveHookAgent: async input => {
     if (!input.tmuxPane) return null
-    const identity = await resolvePaneEngineProcess(input.tmuxPane, input.engine)
+    const pane = { backend: 'tmux' as const, paneId: input.tmuxPane }
+    const identity = await resolvePaneEngineProcess(backend, pane, input.engine)
     if (!identity) { console.error('[fixture] no process for', input,
-      await lookupPaneEngineProcess(input.tmuxPane, input.engine), await tmuxPaneProcessTree(input.tmuxPane)); return null }
+      await lookupPaneEngineProcess(backend, pane, input.engine), await tmuxPaneProcessTree(input.tmuxPane)); return null }
     const row = registry.byPaneEngine(input.tmuxPane, input.engine)
     if (!row || row.engine !== input.engine) { console.error('[fixture] no registry route', input, identity, registry.list().map(r => ({ id: r.agentId, pane: r.tmuxPane }))); return null }
-    return registry.openProcessAgent({ engine: input.engine, processIdentity: identity, runtimes: row.runtimes, primaryRuntimeKey: row.primaryRuntimeKey, cwd: row.cwd })?.entry ?? null
+    return (await registry.openProcessAgent({ engine: input.engine, processIdentity: identity, runtimes: row.runtimes, primaryRuntimeKey: row.primaryRuntimeKey, cwd: row.cwd }))?.entry ?? null
   },
 })
+let nativeRequests: NativeResumeRequests | undefined
 const fixtures: Array<{ agentId: string; engine: string; sessionId: string; marker: string }> = []
 const replies = new Map<string, any>()
 socketBackend.registerLocalClient('local:resume-e2e', { sendFrame: frame => { const f = frame as any; if (f.payload?.requestId) replies.set(f.payload.requestId, f.payload); return true }, sendBinary: () => true })
@@ -118,12 +141,12 @@ try {
         { timestamp, type: 'event_msg', payload: { type: 'task_complete', turn_id: sessionId, last_agent_message: `Retained ${marker}` } },
       ].map(row => JSON.stringify(row)).join('\n') + '\n')
       writeFileSync(join(profile, 'config.toml'), `model_provider = "fixture"\ncheck_for_update_on_startup = false\n[model_providers.fixture]\nname = "Local fixture"\nbase_url = "http://127.0.0.1:9/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n[projects.${JSON.stringify(cwd)}]\ntrust_level = "trusted"\n[features]\nhooks = true\n`)
-      installCodexHooks(server.port, profile)
+      engineHooks.codex.installIn(server.port, profile)
 
     }
-    const old = registry.openPendingAgent({ engine, runtimes: [{ backend: 'tmux', paneId: '%99999' }], cwd, codexHome: engine === 'codex' ? profile : null, defaultName: `Native ${engine} fixture` })!
+    const old = (await registry.openPendingAgent({ engine, runtimes: [{ backend: 'tmux', paneId: '%99999' }], cwd, codexHome: engine === 'codex' ? profile : null, defaultName: `Native ${engine} fixture` }))!
     const saved = { ...old, sessionId, transcriptPath, launch: { state: 'ready' as const }, processIdentity: null }
-    stoppedAgents.save(saved); registry.removeAgent(old.agentId)
+    stoppedAgents.save(saved); await removeRegistryAgent(registry, old.agentId)
     fixtures.push({ agentId: old.agentId, engine, sessionId, marker })
     const launchEnv: Record<string, string> = {
       CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex'), ZDOTDIR: root,
@@ -144,17 +167,21 @@ try {
           await new Promise(r => setTimeout(r, 200))
         }
         assert(trusted, 'Codex must trust fixture hooks through its native review UI')
-        await backend.kill(bootstrap.runtime)
+        await backend.kill(bootstrap.runtime, undefined, bootstrap.server)
       }
     }
     const jobs = new AgentRestartCoordinator()
     const stopJobs = new Map<string, Promise<void>>()
     const stopAgent = createStopAgentService({
-      registry, stoppedAgents, restartJobs: jobs, stopJobs, tmuxBackend: backend,
-      agentReconciler: { suppress: () => {}, holdRoute: () => {}, releaseRoute: () => {}, trigger: async () => {} },
-      forgetSession: id => { registry.removeAgent(id); socketBackend.send({ type: 'agent_deleted', payload: { agentId: id, retained: true } }) }, markDeleted: () => {}, clearDeleted: () => {},
+      registry, stoppedAgents, restartJobs: jobs, stopJobs, backendFor: () => backend, serverOf: async () => (await tmux('display-message', '-p', '#{pid}:#{start_time}')).trim(),
+      agentReconciler: { suppress: () => {}, holdRoute: () => {}, releaseRoute: () => {}, nudge: () => {} },
+      forgetSession: async (id, options) => {
+        const publication = await registry.confirmEngineExit(id, 'remove', options?.authority)
+        assert(publication.state === 'confirmed' && !registry.byAgent(id), 'fixture removal must be durable')
+        socketBackend.send({ type: 'agent_deleted', payload: { agentId: id, retained: true } })
+      }, markDeleted: () => {}, clearDeleted: () => {},
+      stopNative: inlineNativeControls().stop,
     })
-    socketBackend.onDeleteAgent = stopAgent
     socketBackend.closeAgentService?.dispose()
     socketBackend.closeAgentService = new CloseAgentService({
       registry,
@@ -171,19 +198,26 @@ try {
           for (const line of raw) lineToEvents(line, state)
           if (raw.length) turnOpen = state.turnOpen
         }
-        return inspectCloseActivity(row, screen, turnOpen, false)
+        return { activity: inspectCloseActivity(row, await readInlineScreen(row, screen), turnOpen, false), dialog: null }
       },
       checkpoint: async (row, phase) => sessionCheckpoints.save(row, {
         screen: phase === 'before' ? await tmux('capture-pane', '-p', '-S', '-2000', '-t', row.tmuxPane) : null,
       }),
-      stop: stopAgent, changed: row => { void agentFrame(row, { selectedModel: null, terminalAvailable: true, dsh: null }).then(agent => socketBackend.send({ type: 'agent_synced', payload: { agent } })) },
+      stop: stopAgent, changed: row => { void agentFrame(row, { selectedModel: null, terminalAvailable: true }).then(agent => socketBackend.send({ type: 'agent_synced', payload: { agent } })) },
     })
-    socketBackend.onResumeAgent = createResumeAgentService({
-      registry, stoppedAgents, tmuxBackend: backend, restartJobs: jobs, stopJobs, pinnedControls: new Set(),
+    const resumeAgent = createResumeAgentService({
+      registry, stoppedAgents, createBackend: backend, backendFor: () => backend, restartJobs: jobs, stopJobs, pinnedControls: new Set(),
       announceSession: () => {}, relaunchOverrides: async () => ({ ok: true, overrides: { env: launchEnv, extraArgs: [], clearEnv: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CLAUDECODE'] } }),
-      prepareSessionResume: () => {}, refreshGridWebSearch: () => {}, clearDeleted: () => {}, attachDsh: () => {},
-      retainExitedSession: (row, alive) => { stoppedAgents.save(row); if (alive) registry.releaseEngine(row.agentId, true); else registry.removeAgent(row.agentId) },
+      prepareSessionResume: async () => true, refreshGridWebSearch: () => {}, clearDeleted: () => {}, attach: () => {},
+      // This fixture checks the native TUI's history directly; it has no daemon transcript watcher.
+      attachSession: async () => false,
+      retainExitedSession: async (row, alive, authority) => {
+        stoppedAgents.save(row)
+        return registry.confirmEngineExit(row.agentId, alive ? 'successor' : 'remove', authority)
+      },
     })
+    nativeRequests = { resume: resumeAgent, stop: stopAgent }
+    bindNativeResumeRequests(socketBackend, nativeRequests)
     const inventory = await rpc('agents_list', { includeStopped: true })
     assert(inventory.agents.some((a: any) => a.id === old.agentId && a.status === 'stopped'))
     const openSaved = async (creationId: string) => {
@@ -215,7 +249,9 @@ try {
           historyVisible ||= screen.includes(marker)
           writeFileSync(join(root, `${engine}-screen.txt`), screen)
           if (/Hooks need review/.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Down', 'Enter')
-          if (/trust this folder|trust the files|Yes, I trust|confirm.*API key/i.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Enter')
+          // Claude Code marks `No, exit` first (#6250).
+          if (/No, exit\s+Yes, I trust/.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Down', 'Enter')
+          else if (/trust this folder|trust the files|confirm.*API key/i.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Enter')
           // Codex 0.154 defers SessionStart until the next submitted turn. First prove
           // that opening alone restored visible history, then simulate user input so
           // the real hook can confirm the receipt. Production never submits a prompt.
@@ -255,20 +291,20 @@ try {
     const pid = live.processIdentity!.pid; const route = live.tmuxPane
     const neighbour = (await tmux('split-window', '-d', '-P', '-F', '#{pane_id}', '-t', route, '/bin/sh')).trim()
     const neighbourPid = (await tmux('display-message', '-p', '-t', neighbour, '#{pane_pid}')).trim()
-    assert.equal((await checkSessionRuntime(live)).state, 'alive')
+    assert.equal((await checkSessionRuntime(backend, live, primaryRuntime(live) as TmuxRuntime)).state, 'alive')
     const reattached = await rpc('agent_resume', { agentId: old.agentId, creationId: randomUUID() })
     assert.equal(reattached.resumed, true, JSON.stringify(reattached))
     assert.equal(registry.byAgent(old.agentId)!.processIdentity!.pid, pid); assert.equal(registry.byAgent(old.agentId)!.tmuxPane, route)
     assert.equal((await rpc('agent_create_status', { creationId })).state, 'created')
     // Reproduce a legacy daemon row whose hook binding was lost. Remove the earlier
     // archive too, so Stop must recover from the real process, not the seeded snapshot.
-    registry.unbindSession(sessionId)
+    assert(await unbindRegistrySession(registry, sessionId), 'fixture unbind must be durable')
     rmSync(join(root, 'data', 'stopped-agents', `${old.agentId}.json`))
     const unbound = registry.byAgent(old.agentId)!
     assert.equal(unbound.sessionId, '')
     assert.equal((await captureResumeIdentity(unbound)).sessionId, sessionId)
     if (engine === 'claude') {
-      assert.equal((await claudeProcessSession(unbound.processIdentity!.pid, cwd,
+      assert.equal((await processSessionOf('claude', unbound.processIdentity!.pid, cwd,
         Date.parse(unbound.processIdentity!.startMarker)))?.sessionId, sessionId,
       'Claude native process metadata identifies the conversation before Stop')
     }
@@ -287,7 +323,7 @@ try {
     // A native engine exit is different from Stop: preserve the surviving shell
     // and prove that resuming the conversation never replaces that shell's work.
     const exited = { ...registry.byAgent(old.agentId)! }
-    assert.equal((await checkSessionRuntime(exited)).state, 'alive')
+    assert.equal((await checkSessionRuntime(backend, exited, primaryRuntime(exited) as TmuxRuntime)).state, 'alive')
     assert(exited.cwd?.startsWith(root), 'only a fixture-owned process may be signaled')
     process.kill(exited.processIdentity!.pid, 'SIGTERM')
     const exitDeadline = Date.now() + 10000
@@ -364,13 +400,14 @@ try {
     })
     socketBackend.setTerminalStreamManager(streams)
     const anchorPane = (await tmux('display-message', '-p', '-t', 'fixture-anchor', '#{pane_id}')).trim()
-    const anchor = registry.openPendingAgent({ engine: 'terminal', runtimes: [{ backend: 'tmux', paneId: anchorPane }], cwd: root, defaultName: 'Keep this work open' })!
+    const anchor = (await registry.openPendingAgent({ engine: 'terminal', runtimes: [{ backend: 'tmux', paneId: anchorPane }], cwd: root, defaultName: 'Keep this work open' }))!
     registry.setLaunch(anchor.agentId, { state: 'ready' })
-    const resume = socketBackend.onResumeAgent!
-    socketBackend.onResumeAgent = async id => {
+    assert(nativeRequests)
+    const { resume, stop } = nativeRequests
+    nativeRequests.resume = async (id, permissionMode) => {
       const fixture = fixtures.find(f => f.agentId === id); assert(fixture, 'only fixture sessions may resume')
       let done = false
-      const result = resume(id).finally(() => { done = true })
+      const result = resume(id, permissionMode).finally(() => { done = true })
       let announced = ''
       while (!done) {
         const row = registry.byAgent(id)
@@ -378,7 +415,7 @@ try {
           const state = `${row.tmuxPane}:${row.launch?.state}`
           if (state !== announced) {
             announced = state
-            socketBackend.send({ type: 'agent_synced', payload: { agent: await agentFrame(row, { selectedModel: null, terminalAvailable: true, dsh: null }) } })
+            socketBackend.send({ type: 'agent_synced', payload: { agent: await agentFrame(row, { selectedModel: null, terminalAvailable: true }) } })
           }
           // The standalone native check already proved the deferred startup
           // hook. UI resume must behave like production: never submit a turn.
@@ -387,8 +424,7 @@ try {
       }
       return result
     }
-    const stop = socketBackend.onDeleteAgent!
-    socketBackend.onDeleteAgent = async id => {
+    nativeRequests.stop = async id => {
       assert(fixtures.some(f => f.agentId === id), 'never stop the anchor or a non-fixture session')
       const before = JSON.stringify(registry.byAgent(id))
       try { await stop(id) }

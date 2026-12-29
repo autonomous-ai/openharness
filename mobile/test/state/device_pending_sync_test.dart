@@ -1,26 +1,45 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
+import 'package:harness_mobile/phone/agent_home.dart';
+import 'package:harness_mobile/phone/device_detail_page.dart';
+import 'package:harness_mobile/phone/devices_page.dart';
+import 'package:harness_mobile/phone/machines_tab.dart';
+import 'package:harness_mobile/phone/phone_shell.dart';
+import 'package:harness_mobile/phone/phone_shell_scope.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/tty.dart';
+import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/voice_input_scope.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/pane_layout_store.dart';
+import 'package:harness_mobile/state/sent_message_words.dart' show Attached;
+import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/viewer/device_ack.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
 import 'package:harness_mobile/viewer/direct_auth_api.dart';
 import 'package:harness_mobile/viewer/viewer_key_store.dart';
+import 'package:xterm/xterm.dart';
 
+import '../agent_pager_fixture.dart' show goLive;
 import '../viewer_app_fixture.dart';
-import '../voice_fakes.dart' show MemoryKeyValueStore;
+import '../voice_fakes.dart';
 
-/// The phone's new-device banner is the log's persisted `pending`, not a list in memory: it comes back
-/// after a restart, a dismissal holds across one, and a read that started before a dismissal never
-/// brings the dismissed device back. Against a real [ViewerDeviceLog] and an honest backend.
+/// What is new on the account is the log's persisted `pending`, not a list in memory: it is there after a
+/// restart, until It's mine or Remove. Against a real [ViewerDeviceLog] and an honest backend, and, on
+/// screen, clicked through as a person does.
 
 const _acct = 'acct-1';
 final _mid2 = 'b' * 32, _mid3 = 'c' * 32;
@@ -38,8 +57,9 @@ class _Backend {
     E2eeIdentity who,
     String kind,
     String machineId,
-    String label,
-  ) async {
+    String label, {
+    int at = 1000,
+  }) async {
     final pub = b64e(who.pub);
     await _push(
       await signDevLogEntry(
@@ -51,14 +71,14 @@ class _Backend {
           machineId: machineId,
           label: label,
           signer: pub,
-          at: 1000,
+          at: at,
         ),
         who,
       ),
     );
   }
 
-  Future<void> removeBy(String target, E2eeIdentity by) async {
+  Future<void> removeBy(String target, E2eeIdentity by, {int at = 2000}) async {
     final t = state.active[target]!;
     await _push(
       await signDevLogEntry(
@@ -70,7 +90,7 @@ class _Backend {
           machineId: t.machineId,
           label: t.label,
           signer: b64e(by.pub),
-          at: 2000,
+          at: at,
         ),
         by,
       ),
@@ -101,7 +121,26 @@ class _Backend {
     ],
   );
 
+  /// Every append is refused while set: this phone never gets into the log.
+  bool refuseAppends = false;
+
+  /// Every append is answered as made, and is not, while set.
+  bool dropAppends = false;
+  String refuseWith = 'FORBIDDEN';
+
+  /// No append is answered while set: it is taken all the same, or [late] keeps it, to be taken by [land].
+  ({bool taken})? silent;
+  DevLogEntry? late;
+
+  Future<void> land() async => _push(late!);
+
   Future<DeviceLogAppendAnswer?> append(DevLogEntry entry) async {
+    if (silent case (:final taken)) {
+      taken ? await _push(entry) : late = entry;
+      return null;
+    }
+    if (dropAppends) return (head: state.head, error: null);
+    if (refuseAppends) return (head: null, error: refuseWith);
     if (entry.seq != state.head.seq + 1 || entry.prev != state.head.hash) {
       return (head: state.head, error: 'STALE_HEAD');
     }
@@ -115,12 +154,34 @@ class _Api extends FakeApi {
 
   final _Backend backend;
 
+  /// The `self` every read of the log named.
+  final selves = <String?>[];
+
   @override
-  Future<DeviceLogFetched?> deviceKeys(int since) => backend.fetch(since);
+  Future<DeviceLogFetched?> deviceKeys(int since, {String? self}) {
+    selves.add(self);
+    return backend.fetch(since);
+  }
 
   @override
   Future<DeviceLogAppendAnswer?> appendDeviceKey(DevLogEntry entry) =>
       backend.append(entry);
+
+  /// The acknowledgements the backend keeps ("It's mine" said on a device), as it serves them.
+  final acks = <Object?>[];
+
+  /// What this phone shared.
+  final posted = <DevAck>[];
+
+  @override
+  Future<List<Object?>?> deviceAcks(int since) async => [...acks];
+
+  @override
+  Future<bool> postDeviceAck(DevAck ack) async {
+    posted.add(ack);
+    acks.add(ack.toJson());
+    return true;
+  }
 }
 
 /// The phone's own storage, kept across "restarts". [holdDevLogRead] parks one read of the device log
@@ -135,6 +196,9 @@ class _Disk implements LocalKeyValueStore {
   /// Writes of the device log file fail while set.
   bool failDevLogWrites = false;
 
+  /// Reads of the device log file fail while set.
+  bool failDevLogReads = false;
+
   void holdDevLogRead({int skip = 0}) {
     _skip = skip;
     _hold = Completer<void>();
@@ -145,6 +209,9 @@ class _Disk implements LocalKeyValueStore {
 
   @override
   Future<String?> read(String key) async {
+    if (failDevLogReads && key == 'viewer_e2ee_devlog') {
+      throw StateError('unreadable');
+    }
     final value = values[key];
     if (key == 'viewer_e2ee_devlog' && _hold != null && !held!.isCompleted) {
       if (_skip > 0) {
@@ -181,6 +248,14 @@ class _Viewer extends FakeViewer {
   ViewerKeyStore get keys => _keys;
 }
 
+/// A computer's line, which counts how often the app ended it.
+class _Line extends ScriptedConn {
+  int ended = 0;
+
+  @override
+  Future<void> close() async => ended++;
+}
+
 /// The pane layout's disk read, parked: the boot waits on it while the app is still `bootstrapping`.
 class _GatedLayout extends PaneLayoutStore {
   _GatedLayout(this._gate) : super(storage: MemoryKeyValueStore());
@@ -194,29 +269,21 @@ class _GatedLayout extends PaneLayoutStore {
   }
 }
 
-class _Notices extends SilentSystemNotices {
-  final keys = <String>[];
-
-  @override
-  Future<void> showAccountNotice({
-    required String key,
-    required String title,
-    required String body,
-  }) async => keys.add(key);
-}
-
 void main() {
   late _Backend backend;
   late _Disk disk;
   late E2eeIdentity box2, box3;
   final apps = <AppNotifier>[];
+
+  /// Each computer's line, by its id.
+  final lines = <String, _Line>{};
   late Future<void> lastBoot;
 
   /// The phone opening, signed in, on [disk]: it registers with the log on its own.
   ///
   /// [profileId] is what the backend's `/me` says; [fresh] makes it a sign-in by hand just done (not
   /// a stored session). With a gate held, the boot is left running: the future is [lastBoot].
-  Future<(AppNotifier, _Notices)> launch({
+  Future<AppNotifier> launch({
     Completer<void>? profileGate,
     Completer<void>? machinesGate,
     Completer<void>? layoutGate,
@@ -224,7 +291,6 @@ void main() {
     bool fresh = false,
   }) async {
     final session = AuthSession(storage: MemoryKeyValueStore());
-    final notices = _Notices();
     final app = AppNotifier(
       config: AppConfig.dev,
       authSession: session,
@@ -232,8 +298,7 @@ void main() {
       cliLogin: FakeSignIn(),
       peerLinks: FakeLinks(),
       viewer: _Viewer(session, ViewerKeyStore(storage: disk)),
-      systemNotices: notices,
-      connectionForTest: (_) => ScriptedConn(),
+      connectionForTest: (id) => lines[id] ??= _Line(),
       paneLayoutStore: layoutGate == null ? null : _GatedLayout(layoutGate),
     );
     final api = _Api(backend);
@@ -262,8 +327,11 @@ void main() {
         profileGate != null || machinesGate != null || layoutGate != null;
     if (!held) await lastBoot;
     await settle();
-    if (!held) expect(app.status, AppStatus.authenticated);
-    return (app, notices);
+    // Not `expect`: [during] has a frame drawn meanwhile.
+    if (!held && app.status != AppStatus.authenticated) {
+      fail('not signed in: ${app.status}');
+    }
+    return app;
   }
 
   List<String> pubs(List<DevLogMember> ms) => [for (final m in ms) m.pub];
@@ -271,6 +339,7 @@ void main() {
   setUp(() async {
     backend = _Backend();
     disk = _Disk();
+    chatViewStore.storageForTest = MemoryKeyValueStore();
     box2 = await E2eeIdentity.fromSeed(List.filled(32, 2));
     box3 = await E2eeIdentity.fromSeed(List.filled(32, 3));
   });
@@ -282,28 +351,121 @@ void main() {
     apps.clear();
   });
 
-  test('a device that joins later is on the banner, and still is after a restart — announced once', () async {
+  test(
+    'a device that joins later is new, and still is after a restart',
+    () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      final first = await launch();
+      // What was there when this phone joined is not news.
+      expect(first.newDevices, isEmpty);
+
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await first.deviceLog!.refresh();
+      await settle();
+      expect(pubs(first.newDevices), [b64e(box3.pub)]);
+
+      first.dispose();
+      apps.remove(first);
+      final second = await launch();
+      expect(pubs(second.newDevices), [b64e(box3.pub)]);
+    },
+  );
+
+  test(
+    'a device that joined while the app was closed is new at the next opening',
+    () async {
+      final first = await launch();
+      first.dispose();
+      apps.remove(first);
+
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      final second = await launch();
+      expect(pubs(second.newDevices), [b64e(box3.pub)]);
+    },
+  );
+
+  test('every read of the log names this phone\'s key; too many devices is said until a register lands', () async {
     await backend.add(box2, 'machine', _mid2, 'box2');
-    final (first, firstNotices) = await launch();
-    // What was there when this phone joined is not news.
-    expect(first.newDevices, isEmpty);
+    backend
+      ..refuseAppends = true
+      ..refuseWith = 'TOO_MANY';
+    final app = await launch();
+    final me = b64e((await app.viewer.keys.identity()).pub);
+    final api = app.api as _Api;
+    expect(api.selves, isNotEmpty);
+    expect(api.selves.toSet(), {me});
+    expect(app.deviceListTooMany, isTrue);
 
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await first.deviceLog!.refresh();
+    backend.refuseAppends = false;
+    await app.deviceLog!.register();
     await settle();
-    expect(pubs(first.newDevices), [b64e(box3.pub)]);
-    expect(firstNotices.keys, [b64e(box3.pub)]);
-
-    first.dispose();
-    apps.remove(first);
-    final (second, secondNotices) = await launch();
-    expect(pubs(second.newDevices), [b64e(box3.pub)]);
-    // The OS was told once already.
-    expect(secondNotices.keys, isEmpty);
+    expect(backend.state.active[me], isNotNull);
+    expect(app.deviceListTooMany, isFalse);
   });
 
+  test('the computer the onboarding waited for is not new, whichever is heard first', () async {
+    final app = await launch();
+    await backend.add(box2, 'machine', _mid2, 'box2');
+    await app.deviceLog!.refresh();
+    app.welcomeMachine(_mid2);
+    await settle();
+    expect(app.newDevices, isEmpty);
+    expect((await app.deviceLog!.list()).pending, isEmpty);
+
+    app.welcomeMachine(_mid3);
+    await backend.add(box3, 'machine', _mid3, 'box3');
+    await app.deviceLog!.refresh();
+    await settle();
+    expect(app.newDevices, isEmpty);
+    expect((await app.deviceLog!.list()).pending, isEmpty);
+    // Seen on this phone alone: the person said it of neither.
+    expect((app.api as _Api).posted, isEmpty);
+  });
+
+  test('signed in to another account, its first read not back yet: nothing of the last one is new', () async {
+    final first = await launch();
+    await backend.add(box2, 'machine', _mid2, 'box2');
+    await first.deviceLog!.refresh();
+    await settle();
+    expect(first.newDevices, isNotEmpty);
+    first.dispose();
+    apps.remove(first);
+    backend = _Backend('acct-2')..fetchGate = Completer<void>();
+    final second = await launch(fresh: true);
+    expect(second.newDevices, isEmpty);
+    backend.fetchGate!.complete();
+  });
+
+  test('a list that froze before the new sign-in had read it still asks for a review', () async {
+    final first = await launch();
+    await backend.add(box2, 'machine', _mid2, 'box2');
+    await first.deviceLog!.refresh();
+    await settle();
+    first.dispose();
+    apps.remove(first);
+    backend = _Backend('acct-2');
+    await ViewerKeyStore(storage: disk).writeSignInEpoch('abc@1');
+    final second = await launch();
+    expect((await second.deviceLog!.list()).frozen, isNotNull);
+    expect(second.deviceListNeedsReview, isTrue);
+  });
+
+  test(
+    'a removal the backend only says it made: the device is still new',
+    () async {
+      final app = await launch();
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await app.deviceLog!.refresh();
+      await settle();
+      backend.dropAppends = true;
+      expect(await app.removeDevice(b64e(box2.pub)), isNull);
+      await settle();
+      expect(pubs(app.newDevices), [b64e(box2.pub)]);
+    },
+  );
+
   test('"It’s mine" on one device holds across a restart', () async {
-    final (first, _) = await launch();
+    final first = await launch();
     await backend.add(box2, 'machine', _mid2, 'box2');
     await backend.add(box3, 'machine', _mid3, 'box3');
     await first.deviceLog!.refresh();
@@ -316,139 +478,66 @@ void main() {
 
     first.dispose();
     apps.remove(first);
-    final (second, _) = await launch();
+    final second = await launch();
     expect(pubs(second.newDevices), [b64e(box3.pub)]);
   });
 
-  test('opening the list (seenNewDevices) holds across a restart', () async {
-    final (first, _) = await launch();
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await first.deviceLog!.refresh();
-    await settle();
-    first.seenNewDevices();
-    await settle();
-    expect(first.newDevices, isEmpty);
-    expect((await first.deviceLog!.list()).pending, isEmpty);
-
-    first.dispose();
-    apps.remove(first);
-    final (second, _) = await launch();
-    expect(second.newDevices, isEmpty);
-  });
-
-  test('opening the list before the banner is rebuilt still marks what the list read as seen', () async {
-    final (first, _) = await launch();
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await first.deviceLog!.refresh();
-    await settle();
-    // As after a restart, before the log has been read again: the banner list is empty.
-    first.newDevices.clear();
-    final listing = await first.deviceLog!.list();
-    expect(listing.pending, [b64e(box3.pub)]);
-    first.seenNewDevices(pending: listing.pending);
-    await settle();
-    expect((await first.deviceLog!.list()).pending, isEmpty);
-    expect(first.newDevices, isEmpty);
-  });
-
-  test('a read of the log that started before a dismissal does not bring the device back', () async {
-    final (app, _) = await launch();
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await app.deviceLog!.refresh();
-    await settle();
-    expect(pubs(app.newDevices), [b64e(box3.pub)]);
-
-    // Something else changes the log (here: an unrelated dismissal) and the app re-reads `pending`;
-    // that read is slow.
-    disk.holdDevLogRead(skip: 1);
-    unawaited(app.deviceLog!.dismiss(pub: 'nobody'));
-    // The dismissal's own read goes through; the re-read of `pending` it sets off is the one held.
-    await disk.held!.future;
-    // Meanwhile the person opens the list: everything is seen.
-    app.seenNewDevices();
-    await settle();
-    expect(app.newDevices, isEmpty);
-
-    // The slow read lands last, with what `pending` held before.
-    disk.release();
-    await settle();
-    expect(app.newDevices, isEmpty);
-    expect((await app.deviceLog!.list()).pending, isEmpty);
-  });
-
-  test('a removal by a device nobody has looked at is red and keyed by the signer; a sign-out is not', () async {
-    final (app, notices) = await launch();
+  test('"It’s mine" is shared with the account; one another trusted device shared is new here no more', () async {
+    final older = await E2eeIdentity.fromSeed(List.filled(32, 4));
+    // On the account before this phone: a device it trusts to vouch.
+    await backend.add(older, 'machine', 'd' * 32, 'older');
+    final app = await launch();
+    final api = app.api as _Api;
     await backend.add(box2, 'machine', _mid2, 'box2');
     await backend.add(box3, 'machine', _mid3, 'box3');
     await app.deviceLog!.refresh();
     await settle();
-    notices.keys.clear();
+    expect(pubs(app.newDevices), [b64e(box2.pub), b64e(box3.pub)]);
 
-    // box3 is still pending here when it takes box2 out.
-    await backend.removeBy(b64e(box2.pub), box3);
-    await app.deviceLog!.refresh();
+    app.dismissNewDevice(b64e(box2.pub));
     await settle();
-    final red = app.deviceRemovals.single;
-    expect(red.pub, b64e(box2.pub));
-    expect(red.red, isTrue);
-    expect(red.title, 'Removed by a new device');
-    expect(
-      red.sentence,
-      'box2 was removed from your account by a new device you haven’t looked at '
-      '(box3 · ${fingerprint(box3.pub).split('·').take(2).join('·')}…).',
+    expect(api.posted.map((a) => a.pub), [b64e(box2.pub)]);
+
+    api.acks.add(
+      (await signDevAck(
+        DevAck(
+          v: 1,
+          acct: _acct,
+          pub: b64e(box3.pub),
+          addSeq: backend.state.active[b64e(box3.pub)]!.seq,
+          signer: b64e(older.pub),
+          at: 9000,
+        ),
+        older,
+      )).toJson(),
     );
-    expect(notices.keys, ['removedBy:${b64e(box3.pub)}:${b64e(box2.pub)}']);
-
-    // box3 then signs itself out: neutral, and its notice is keyed by the removal.
-    await backend.removeBy(b64e(box3.pub), box3);
     await app.deviceLog!.refresh();
     await settle();
-    final out = app.deviceRemovals.last;
-    expect(out.selfRemoved, isTrue);
-    expect(out.red, isFalse);
-    expect(out.title, 'Device signed out');
-    expect(notices.keys.last, 'removed:${b64e(box3.pub)}');
+    expect(app.newDevices, isEmpty);
+    final row = (await app.deviceListing()).members.firstWhere(
+      (r) => r.member.pub == b64e(box3.pub),
+    );
+    expect(row.confirmed?.label, 'older');
+    expect(api.posted, hasLength(1));
   });
 
-  test('signing out drops the account’s device notices with it', () async {
-    final (app, _) = await launch();
+  test('signing out drops the account’s new devices with it', () async {
+    final app = await launch();
     await backend.add(box2, 'machine', _mid2, 'box2');
     await backend.add(box3, 'machine', _mid3, 'box3');
-    await app.deviceLog!.refresh();
-    await settle();
-    await backend.removeBy(b64e(box2.pub), box3);
     await app.deviceLog!.refresh();
     await settle();
     expect(app.newDevices, isNotEmpty);
-    expect(app.deviceRemovals, isNotEmpty);
 
     await app.logout();
     await settle();
     expect(app.newDevices, isEmpty);
-    expect(app.deviceRemovals, isEmpty);
   });
 
   test(
-    'opening the list dismisses what was shown, not a device added since',
+    'a session lost at runtime drops the new devices and a read in flight',
     () async {
-      final (app, _) = await launch();
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      expect((await app.deviceLog!.list()).pending, hasLength(2));
-      // The page showed box2 only (box3 landed in the log after it was read).
-      app.newDevices.removeWhere((d) => d.pub == b64e(box3.pub));
-      app.seenNewDevices(pending: [b64e(box2.pub)]);
-      await settle();
-      expect((await app.deviceLog!.list()).pending, [b64e(box3.pub)]);
-    },
-  );
-
-  test(
-    'a session lost at runtime drops the notices and a read in flight',
-    () async {
-      final (app, _) = await launch();
+      final app = await launch();
       await backend.add(box2, 'machine', _mid2, 'box2');
       await app.deviceLog!.refresh();
       await settle();
@@ -465,31 +554,10 @@ void main() {
     },
   );
 
-  test('a dismissal that could not be saved does not throw, and the banner does not bring the device back', () async {
-    final (app, _) = await launch();
-    await backend.add(box2, 'machine', _mid2, 'box2');
-    await app.deviceLog!.refresh();
-    await settle();
-    expect(pubs(app.newDevices), [b64e(box2.pub)]);
-
-    disk.failDevLogWrites = true;
-    app.dismissNewDevice(b64e(box2.pub));
-    await settle();
-    disk.failDevLogWrites = false;
-    expect(app.newDevices, isEmpty);
-
-    // The log still lists box2 as pending (the write failed); the next read of it must not raise it again.
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await app.deviceLog!.refresh();
-    await settle();
-    expect((await app.deviceLog!.list()).pending, contains(b64e(box2.pub)));
-    expect(pubs(app.newDevices), [b64e(box3.pub)]);
-  });
-
   group('a fork suspended a new key', () {
     Future<AppNotifier> forked() async {
       await backend.add(box2, 'machine', _mid2, 'box2');
-      final (app, _) = await launch();
+      final app = await launch();
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
       await settle();
@@ -514,13 +582,7 @@ void main() {
       return app;
     }
 
-    test('the banner knows which of its devices the fork suspended', () async {
-      final app = await forked();
-      expect(app.newDeviceSuspended(b64e(box3.pub)), isTrue);
-      expect(app.newDeviceSuspended(b64e(box2.pub)), isFalse);
-    });
-
-    test('the banner\'s "Mine" does not lift the suspension', () async {
+    test('"Mine" where no suspension was shown does not lift it', () async {
       final app = await forked();
       app.dismissNewDevice(b64e(box3.pub));
       await settle();
@@ -535,44 +597,20 @@ void main() {
     });
   });
 
-  test('opening the list dismisses the banner as it was when the list was read, not a device announced meanwhile', () async {
-    final (app, _) = await launch();
-    await backend.add(box2, 'machine', _mid2, 'box2');
-    await app.deviceLog!.refresh();
+  test('a read of the account that signed out says nothing is new', () async {
+    final app = await launch();
+    await app.logout();
     await settle();
-    final shown = pubs(app.newDevices);
-    expect(shown, [b64e(box2.pub)]);
-    // box3 is announced while the page waits on the backend for the last-seen times.
     await backend.add(box3, 'machine', _mid3, 'box3');
     await app.deviceLog!.refresh();
     await settle();
-    expect(pubs(app.newDevices), [b64e(box2.pub), b64e(box3.pub)]);
-
-    app.seenNewDevices(shown: shown);
-    await settle();
-    expect(pubs(app.newDevices), [b64e(box3.pub)]);
-    expect((await app.deviceLog!.list()).pending, [b64e(box3.pub)]);
+    expect(app.newDevices, isEmpty);
   });
 
   test(
-    'a read of the account that signed out raises no banner and no notice',
+    'a read in flight when the session is lost says nothing is new',
     () async {
-      final (app, notices) = await launch();
-      await app.logout();
-      await settle();
-      notices.keys.clear();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      expect(app.newDevices, isEmpty);
-      expect(notices.keys, isEmpty);
-    },
-  );
-
-  test(
-    'a read in flight when the session is lost raises no banner and no notice',
-    () async {
-      final (app, notices) = await launch();
+      final app = await launch();
       await backend.add(box3, 'machine', _mid3, 'box3');
       backend.fetchGate = Completer<void>();
       unawaited(app.deviceLog!.refresh());
@@ -581,71 +619,48 @@ void main() {
       backend.fetchGate!.complete();
       await settle();
       expect(app.newDevices, isEmpty);
-      expect(notices.keys, isEmpty);
-    },
-  );
-
-  test(
-    'a removal read in flight when the session is lost raises no notice',
-    () async {
-      final (app, notices) = await launch();
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      notices.keys.clear();
-      await backend.removeBy(b64e(box2.pub), box3);
-      backend.fetchGate = Completer<void>();
-      unawaited(app.deviceLog!.refresh());
-      await settle();
-      app.authFailureForTest('gone');
-      backend.fetchGate!.complete();
-      await settle();
-      expect(app.deviceRemovals, isEmpty);
-      expect(notices.keys, isEmpty);
     },
   );
 
   group('while the app is still starting up', () {
-    test('a new device read before `authenticated` is announced once it is — the OS notice is not lost', () async {
+    test(
+      'a new device read before `authenticated` is new once it is',
+      () async {
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        final layout = Completer<void>();
+        final app = await launch(layoutGate: layout);
+        expect(app.status, AppStatus.bootstrapping);
+        // The first read (a connection coming up) joins the log; the next one finds a new key.
+        await app.deviceLog!.refresh();
+        await backend.add(box3, 'machine', _mid3, 'box3');
+        await app.deviceLog!.refresh();
+        await settle();
+        expect(app.newDevices, isEmpty);
+
+        layout.complete();
+        await lastBoot;
+        await settle();
+        expect(app.status, AppStatus.authenticated);
+        expect(pubs(app.newDevices), [b64e(box3.pub)]);
+      },
+    );
+
+    test('a key dismissed while it starts up is not new once it is up, without waiting for the next read', () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
       final layout = Completer<void>();
-      final (app, notices) = await launch(layoutGate: layout);
-      expect(app.status, AppStatus.bootstrapping);
-      // The first read (a connection coming up) joins the log; the next one finds a new key.
+      final app = await launch(layoutGate: layout);
       await app.deviceLog!.refresh();
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
       await settle();
-      expect(app.newDevices, isEmpty);
-      expect(notices.keys, isEmpty);
-
-      layout.complete();
-      await lastBoot;
-      await settle();
-      expect(app.status, AppStatus.authenticated);
-      expect(notices.keys, [b64e(box3.pub)]);
-      expect(pubs(app.newDevices), [b64e(box3.pub)]);
-    });
-
-    test('what was parked is checked against the log once replayed: a key dismissed meanwhile leaves the banner without waiting for the next read', () async {
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      final layout = Completer<void>();
-      final (app, notices) = await launch(layoutGate: layout);
-      await app.deviceLog!.refresh();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      expect(notices.keys, isEmpty);
-      // Seen elsewhere (the log is shared) before the app is up: still parked here.
-      // (By another instance over the same file, so this app is not told: only the replay can notice.)
+      // By another instance over the same file, so this app is not told.
       await ViewerDeviceLog(
         keys: app.viewer.keys,
         fetch: (since) => backend.fetch(since),
         append: (e) => backend.append(e),
         label: () => 'other tab',
       ).dismiss(pubs: [b64e(box3.pub)]);
-      // The log's own read after register is stuck behind the backend: only the replay can fix the banner.
+      // The log's own read after register is stuck behind the backend: only the read at the end of the start can say it.
       backend.fetchGate = Completer<void>();
       layout.complete();
       await lastBoot;
@@ -655,72 +670,25 @@ void main() {
       backend.fetchGate!.complete();
     });
 
-    test(
-      'a removal read before `authenticated` is announced once it is',
-      () async {
-        await backend.add(box2, 'machine', _mid2, 'box2');
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        final layout = Completer<void>();
-        final (app, notices) = await launch(layoutGate: layout);
-        await app.deviceLog!.refresh();
-        await backend.removeBy(b64e(box2.pub), box3);
-        await app.deviceLog!.refresh();
-        await settle();
-        expect(app.deviceRemovals, isEmpty);
-
-        layout.complete();
-        await lastBoot;
-        await settle();
-        expect(notices.keys, contains('removed:${b64e(box2.pub)}'));
-        expect(app.deviceRemovals.map((r) => r.pub), [b64e(box2.pub)]);
-      },
-    );
-
-    test(
-      'signed out meanwhile: what was parked is dropped, not posted',
-      () async {
-        await backend.add(box2, 'machine', _mid2, 'box2');
-        final layout = Completer<void>();
-        final (app, notices) = await launch(layoutGate: layout);
-        await app.deviceLog!.refresh();
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        await app.deviceLog!.refresh();
-        await settle();
-        app.authFailureForTest('gone');
-        layout.complete();
-        await lastBoot;
-        await settle();
-        expect(app.status, AppStatus.unauthenticated);
-        expect(notices.keys, isEmpty);
-        expect(app.newDevices, isEmpty);
-      },
-    );
-
-    test(
-      'what was parked for a sign-in that ended is not posted by the next one',
-      () async {
-        await backend.add(box2, 'machine', _mid2, 'box2');
-        final layout = Completer<void>();
-        final (app, notices) = await launch(layoutGate: layout);
-        await app.deviceLog!.refresh();
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        await app.deviceLog!.refresh();
-        await settle();
-        app.authFailureForTest('gone');
-        // The next sign-in (the session is still kept) reaches `authenticated`.
-        layout.complete();
-        await app.bootstrap();
-        await lastBoot;
-        await settle();
-        expect(app.status, AppStatus.authenticated);
-        // box3 was announced once, into a sign-in that is gone: the OS is not told again by this one.
-        expect(notices.keys, isEmpty);
-      },
-    );
+    test('signed out meanwhile: nothing is new', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      final layout = Completer<void>();
+      final app = await launch(layoutGate: layout);
+      await app.deviceLog!.refresh();
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await app.deviceLog!.refresh();
+      await settle();
+      app.authFailureForTest('gone');
+      layout.complete();
+      await lastBoot;
+      await settle();
+      expect(app.status, AppStatus.unauthenticated);
+      expect(app.newDevices, isEmpty);
+    });
 
     test('a hand sign-in under a key the log removed is spent, not a sign-out (the id is begun once, not overwritten by register)', () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
-      final (first, _) = await launch();
+      final first = await launch();
       final phone = b64e((await first.viewer.keys.identity()).pub);
       expect(
         (await first.deviceLog!.list()).members.map((r) => r.member.pub),
@@ -730,7 +698,7 @@ void main() {
       apps.remove(first);
       await backend.removeBy(phone, box2);
 
-      final (second, _) = await launch(fresh: true);
+      final second = await launch(fresh: true);
       expect(second.status, AppStatus.authenticated);
       final now = await second.viewer.keys.identity();
       expect(b64e(now.pub), isNot(phone));
@@ -742,7 +710,7 @@ void main() {
 
     test('a hand sign-in\'s id is minted before the boot can read the log: a read while the pane layout loads is judged by it', () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
-      final (first, _) = await launch();
+      final first = await launch();
       expect((await first.deviceLog!.list()).frozen, isNull);
       first.dispose();
       apps.remove(first);
@@ -752,7 +720,7 @@ void main() {
       backend = _Backend('acct-2');
       await backend.add(box3, 'machine', _mid3, 'box3');
       final layout = Completer<void>();
-      final (second, _) = await launch(layoutGate: layout, fresh: true);
+      final second = await launch(layoutGate: layout, fresh: true);
       expect(second.status, AppStatus.bootstrapping);
       await second.deviceLog!.refresh();
       expect((await second.deviceLog!.list()).frozen?.reason, isNull);
@@ -761,163 +729,6 @@ void main() {
       await settle();
       expect((await second.deviceLog!.list()).frozen, isNull);
     });
-  });
-
-  group('a device that joined and left before anyone looked', () {
-    test('flagged by the app, kept across a restart, until Got it', () async {
-      final (first, _) = await launch();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await first.deviceLog!.refresh();
-      await settle();
-      expect(pubs(first.newDevices), [b64e(box3.pub)]);
-      await backend.removeBy(b64e(box3.pub), box3);
-      await first.deviceLog!.refresh();
-      await settle();
-      expect(first.newDevices, isEmpty);
-      expect(first.departedDevices.map((d) => d.pub), [b64e(box3.pub)]);
-      expect(first.departedDevices.single.selfRemoved, isTrue);
-
-      first.dispose();
-      apps.remove(first);
-      final (second, _) = await launch();
-      expect(second.departedDevices.map((d) => d.pub), [b64e(box3.pub)]);
-
-      second.dismissDeparted(b64e(box3.pub));
-      await settle();
-      expect(second.departedDevices, isEmpty);
-      expect((await second.deviceLog!.list()).departed, isEmpty);
-      second.dispose();
-      apps.remove(second);
-      final (third, _) = await launch();
-      expect(third.departedDevices, isEmpty);
-    });
-
-    test('removed by another key: the signer is named; red while that signer is itself new', () async {
-      final (app, _) = await launch();
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      // box3 (still new) removes box2 (also new).
-      await backend.removeBy(b64e(box2.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      final d = app.departedDevices.single;
-      expect(d.pub, b64e(box2.pub));
-      expect(d.removedBy, b64e(box3.pub));
-      expect(d.removedByLabel, 'box3');
-      expect(app.departedRed(d), isTrue);
-      // Opening the list marks what is new as seen; box2's departure is still unseen.
-      app.seenNewDevices(pending: [b64e(box3.pub)]);
-      await settle();
-      expect(app.departedDevices.map((x) => x.pub), [b64e(box2.pub)]);
-    });
-
-    test('a self sign-out notice\'s Got it leaves the departed mark and the History row pending', () async {
-      final (app, _) = await launch();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await backend.removeBy(b64e(box3.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      final pub = b64e(box3.pub);
-      expect(app.departedDevices.map((d) => d.pub), [pub]);
-      expect(app.deviceRemovals.map((r) => r.pub), [pub]);
-      app.dismissDeviceRemoval(pub);
-      await settle();
-      expect(app.deviceRemovals, isEmpty);
-      expect(app.departedDevices.map((d) => d.pub), [pub]);
-      expect((await app.deviceLog!.list()).departed.map((d) => d.pub), [pub]);
-      final history = await app.deviceHistory();
-      expect(
-        history.rows.where((r) => r.pub == pub).any((r) => r.pending),
-        isTrue,
-      );
-      // Its own Got it is what clears it.
-      app.dismissDeparted(pub);
-      await settle();
-      expect(app.departedDevices, isEmpty);
-    });
-
-    test(
-      'opening the list (seenNewDevices) never dismisses a departed key',
-      () async {
-        final (app, _) = await launch();
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        await app.deviceLog!.refresh();
-        await backend.removeBy(b64e(box3.pub), box3);
-        await app.deviceLog!.refresh();
-        await settle();
-        final pub = b64e(box3.pub);
-        expect(app.departedDevices.map((d) => d.pub), [pub]);
-        app.seenNewDevices(pending: [pub], shown: [pub]);
-        await settle();
-        expect(app.departedDevices.map((d) => d.pub), [pub]);
-        expect((await app.deviceLog!.list()).departed.map((d) => d.pub), [pub]);
-      },
-    );
-
-    test('opening the list with only it on the banner does not cancel a read of the log under way', () async {
-      final (app, _) = await launch();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      final member = app.newDevices.single;
-      await backend.removeBy(b64e(box3.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      final pub = b64e(box3.pub);
-      expect(app.departedDevices.map((d) => d.pub), [pub]);
-      app.newDevices.add(
-        member,
-      ); // a stale banner for it (a notice replayed at startup)
-      // The read of the log that takes it down is under way (and slow)...
-      disk.holdDevLogRead(skip: 1);
-      unawaited(app.deviceLog!.dismiss(pub: 'nobody'));
-      await disk.held!.future;
-      // ...when the person opens the list: nothing on the banner is marked, so that read is not stale.
-      app.seenNewDevices(shown: [pub]);
-      disk.release();
-      await settle();
-      expect(app.newDevices, isEmpty);
-      expect(app.departedDevices.map((d) => d.pub), [pub]);
-      expect((await app.deviceLog!.list()).departed.map((d) => d.pub), [pub]);
-    });
-
-    test('"It\'s mine" on a stale banner for it takes the banner down and marks nothing', () async {
-      final (app, _) = await launch();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      final member = app.newDevices.single;
-      await backend.removeBy(b64e(box3.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      final pub = b64e(box3.pub);
-      app.newDevices.add(member);
-      app.dismissNewDevice(pub);
-      await settle();
-      expect(app.newDevices, isEmpty);
-      expect(app.departedDevices.map((d) => d.pub), [pub]);
-      expect((await app.deviceLog!.list()).departed.map((d) => d.pub), [
-        pub,
-      ], reason: 'its own Got it is what clears it');
-    });
-
-    test(
-      'signing out drops it with the rest of the account\'s notices',
-      () async {
-        final (app, _) = await launch();
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        await app.deviceLog!.refresh();
-        await backend.removeBy(b64e(box3.pub), box3);
-        await app.deviceLog!.refresh();
-        await settle();
-        expect(app.departedDevices, isNotEmpty);
-        await app.logout();
-        expect(app.departedDevices, isEmpty);
-      },
-    );
   });
 
   group('the local sign-in', () {
@@ -943,6 +754,19 @@ void main() {
       },
     );
 
+    test('a sign-in by hand keeps the profile\'s account beside its id; a stored session does not', () async {
+      final first = await launch(fresh: true, profileId: _acct);
+      expect(jsonDecode(disk.values['viewer_e2ee_sign_in_acct']!), {
+        'epoch': disk.values['viewer_e2ee_sign_in'],
+        'acct': _acct,
+      });
+      first.dispose();
+      apps.remove(first);
+      disk.values.remove('viewer_e2ee_sign_in_acct');
+      await launch(profileId: _acct);
+      expect(disk.values['viewer_e2ee_sign_in_acct'], isNull);
+    });
+
     test(
       'a sign-in by hand mints the log\'s own id, not the profile\'s',
       () async {
@@ -956,7 +780,7 @@ void main() {
       'a restored session whose profile id differs does not reset the list',
       () async {
         await backend.add(box2, 'machine', _mid2, 'box2');
-        final (first, _) = await launch(profileId: 'u1');
+        final first = await launch(profileId: 'u1');
         await backend.add(box3, 'machine', _mid3, 'box3');
         await first.deviceLog!.refresh();
         await settle();
@@ -967,7 +791,7 @@ void main() {
 
         // The backend answers /me with another id for the same stored session: it says nothing about
         // who signed in here.
-        final (second, _) = await launch(profileId: 'u2');
+        final second = await launch(profileId: 'u2');
         expect(pubs(second.newDevices), [b64e(box3.pub)]);
         expect(file()['joinedSeq'], joined);
         final listing = await second.deviceLog!.list();
@@ -978,7 +802,7 @@ void main() {
 
     test('a backend that says the account changed freezes the log; it does not start over', () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
-      final (app, _) = await launch();
+      final app = await launch();
       expect((await app.deviceLog!.list()).frozen, isNull);
       backend.acct = 'acct-2';
       await app.deviceLog!.refresh();
@@ -990,5 +814,1275 @@ void main() {
         contains(b64e(box2.pub)),
       );
     });
+  });
+
+  // A phone signed in first, then `harness login` on a computer: the machine is new to this phone's
+  // copy of the log (or the phone to the machine's), and the refusal says nothing more than "early".
+  // It is settled — the phone joins the log, reads it, dials again — before a password is asked for.
+  group('a machine that refuses this phone for want of trust', () {
+    Future<AppNotifier> withMachine() async {
+      final app = await launch();
+      (app.api as _Api).onMachines = () async => [remoteMachine(_mid2)];
+      await app.refreshMachines();
+      await settle();
+      return app;
+    }
+
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 500 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    /// The phone's own key store, whose pins it holds in memory.
+    ViewerKeyStore keysOf(AppNotifier app) => app.viewer.keys;
+
+    test(
+      'the log names it: pinned and dialled again, no password asked',
+      () async {
+        final app = await withMachine();
+        final keys = keysOf(app);
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        expect(
+          await keys.peer(_mid2),
+          isNull,
+          reason: 'the phone has not read the log since',
+        );
+        final redialled = <String>[];
+        app.onRedialForTest = redialled.add;
+
+        app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+        expect(
+          app.stateOf(_mid2)!.needsLink,
+          isFalse,
+          reason: 'still connecting while it is settled',
+        );
+        app.connectionStatusForTest(_mid2, ConnectionStatus.disconnected);
+        expect(
+          app.stateOf(_mid2)!.connectionStatus,
+          ConnectionStatus.connecting,
+        );
+        await until(() => redialled.isNotEmpty);
+
+        expect(redialled, [_mid2]);
+        expect(app.stateOf(_mid2)!.needsLink, isFalse);
+        expect(await keys.peer(_mid2), isNotNull);
+      },
+    );
+
+    test(
+      'a key that lands while it is settled ends the wait at once',
+      () async {
+        final app = await withMachine()
+          ..trustSettleRound = const Duration(seconds: 30);
+        final redialled = <String>[];
+        app.onRedialForTest = redialled.add;
+        app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+        await settle();
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        await app.deviceLog!.refresh(); // a `device_keys_changed`
+        await until(() => redialled.isNotEmpty);
+        expect(redialled, [_mid2]);
+        expect(app.stateOf(_mid2)!.needsLink, isFalse);
+      },
+    );
+
+    test('denied once, then let in: never asks for a password', () async {
+      final app = await withMachine()
+        ..trustDeniedWait = const Duration(milliseconds: 10);
+      await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+      final redialled = <String>[];
+      app.onRedialForTest = redialled.add;
+
+      app.localFailureForTest(_mid2, 4404, 'E2E_DENIED');
+      await until(() => redialled.isNotEmpty);
+      await settle();
+
+      expect(redialled, [_mid2]);
+      expect(app.stateOf(_mid2)!.needsLink, isFalse);
+      expect(
+        app.stateOf(_mid2)!.agentLoadStatus,
+        isNot(AgentLoadStatus.needsLink),
+      );
+    });
+
+    test('still refused after the grace: the password it is', () async {
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      var redials = 0;
+      // Each dial again is refused again: nothing names this machine.
+      app.onRedialForTest = (id) {
+        redials++;
+        scheduleMicrotask(
+          () => app.localFailureForTest(id, 4404, 'NO_PEER_LINK'),
+        );
+      };
+
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      await until(() => app.stateOf(_mid2)!.needsLink);
+
+      expect(app.stateOf(_mid2)!.needsLink, isTrue);
+      expect(app.stateOf(_mid2)!.agentLoadStatus, AgentLoadStatus.needsLink);
+      expect(redials, 2, reason: 'two rounds, then the password');
+      expect(app.deviceListNeedsReview, isFalse);
+    });
+
+    /// box2 was taken out by a device still new here.
+    Future<void> takenOut(AppNotifier app) async {
+      final other = await E2eeIdentity.fromSeed(List.filled(32, 8));
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await app.deviceLog!.refresh();
+      await backend.add(other, 'viewer', '', 'other');
+      await backend.removeBy(b64e(box2.pub), other);
+    }
+
+    test(
+      'set up again: its page asks for a link at once, over a restart too',
+      () async {
+        final again = await E2eeIdentity.fromSeed(List.filled(32, 9));
+        var app = await withMachine();
+        await takenOut(app);
+        await backend.add(again, 'machine', _mid2, 'box2');
+        final redialled = <String>[];
+        for (var opened = 0; opened < 2; opened++) {
+          if (opened > 0) {
+            app.dispose();
+            apps.remove(app);
+            app = await withMachine();
+          }
+          app.onRedialForTest = redialled.add;
+          app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+          await until(() => app.stateOf(_mid2)!.linkAsk != null);
+          final machine = app.stateOf(_mid2)!;
+          expect(machine.linkAsk, LinkAsk.setUpAgain);
+          expect(machine.needsLink, isTrue);
+          expect(machine.awaitingKey, isFalse);
+          expect(redialled, isEmpty);
+          expect(await keysOf(app).peer(_mid2), isNull);
+        }
+        app.connectionStatusForTest(_mid2, ConnectionStatus.connected);
+        expect(app.stateOf(_mid2)!.linkAsk, isNull);
+      },
+    );
+
+    test('taken out, then set up again: its page says each in turn', () async {
+      final again = await E2eeIdentity.fromSeed(List.filled(32, 9));
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      await takenOut(app);
+      await app.deviceLog!.refresh();
+      app.onRedialForTest = (id) => scheduleMicrotask(
+        () => app.localFailureForTest(id, 4404, 'NO_PEER_LINK'),
+      );
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      await until(() => app.stateOf(_mid2)!.linkAsk != null);
+      expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.removed);
+      app.onRedialForTest = null;
+      await backend.add(again, 'machine', _mid2, 'box2');
+      await app.deviceLog!.refresh();
+      await until(() => app.stateOf(_mid2)!.linkAsk == LinkAsk.setUpAgain);
+      expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.setUpAgain);
+      expect(app.stateOf(_mid2)!.awaitingKey, isFalse);
+    });
+
+    test('the list unreadable once while a refusal is settled: the link is asked all the same', () async {
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      app.onRedialForTest = (id) => scheduleMicrotask(
+        () => app.localFailureForTest(id, 4404, 'NO_PEER_LINK'),
+      );
+      disk.failDevLogReads = true;
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      await until(() => app.stateOf(_mid2)!.needsLink);
+      disk.failDevLogReads = false;
+      expect(app.stateOf(_mid2)!.needsLink, isTrue);
+    });
+
+    test(
+      'no room for it on the account: its page says so, till there is',
+      () async {
+        final app = await withMachine()
+          ..trustSettleRound = const Duration(milliseconds: 20);
+        // The account holds all the devices it can, and this computer is not among them.
+        Future<void> hold(int devices) async {
+          final file = Map<String, Object?>.from(
+            await keysOf(app).deviceLog() as Map,
+          );
+          final state = DevLogState.fromJson(file['state'])!;
+          state.active.removeWhere((_, m) => m.label.startsWith('device '));
+          for (var i = 0; state.active.length < devices; i++) {
+            final pub = b64e([200, i, ...List.filled(30, 7)]);
+            state.active[pub] = DevLogMember(
+              pub: pub,
+              kind: 'viewer',
+              machineId: '',
+              label: 'device $i',
+              addedAt: 1000,
+              seq: 1,
+            );
+          }
+          file['state'] = state.toJson();
+          await keysOf(app).writeDeviceLog(file);
+        }
+
+        await app.deviceLog!.refresh();
+        await hold(256);
+        app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+        await until(() => app.stateOf(_mid2)!.linkAsk != null);
+        expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.noRoom);
+        expect(app.stateOf(_mid2)!.awaitingKey, isFalse);
+
+        await hold(200);
+        await backend.add(box3, 'machine', _mid3, 'box3');
+        await app.deviceLog!.refresh();
+        await until(() => app.stateOf(_mid2)!.linkAsk == null);
+        expect(app.stateOf(_mid2)!.linkAsk, isNull);
+      },
+    );
+
+    test('every place taken by the person\'s own links: its page says so, till one is unlinked', () async {
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      await app.deviceLog!.refresh();
+      String idOf(int i) => i.toRadixString(16).padLeft(32, '0');
+      for (var i = 0; i < 256; i++) {
+        await keysOf(app).pin(idOf(i), [201, i, ...List.filled(30, 7)]);
+      }
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      await until(() => app.stateOf(_mid2)!.linkAsk != null);
+      expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.noRoom);
+
+      // The fake link's own part of an unlink.
+      await keysOf(app).unlink(idOf(0));
+      expect(await app.unlinkMachine(idOf(0)), isNull);
+      await until(() => app.stateOf(_mid2)!.linkAsk == null);
+      expect(app.stateOf(_mid2)!.linkAsk, isNull);
+    });
+
+    test('no key held, refused as untrusted: nothing says it doesn\'t know this phone', () async {
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      app.onRedialForTest = (id) => scheduleMicrotask(
+        () => app.localFailureForTest(id, 4404, 'NO_PEER_LINK'),
+      );
+      await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      await until(() => app.stateOf(_mid2)!.needsLink);
+      await settle();
+      expect(app.stateOf(_mid2)!.linkAsk, isNull);
+    });
+
+    for (final reason in ['E2E_DENIED', 'E2EE_WELCOME_INVALID']) {
+      test(
+        'refused with its key held ($reason): it doesn\'t know this phone',
+        () async {
+          final app = await withMachine()
+            ..trustSettleRound = const Duration(milliseconds: 20)
+            ..trustDeniedWait = const Duration(milliseconds: 10);
+          await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+          app.onRedialForTest = (id) => scheduleMicrotask(
+            () => app.localFailureForTest(id, 4404, reason),
+          );
+          app.localFailureForTest(_mid2, 4404, reason);
+          await until(() => app.stateOf(_mid2)!.linkAsk != null);
+          expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.refused);
+        },
+      );
+    }
+
+    test('a frozen log settles nothing: the password at once, and the list asks for a review', () async {
+      backend.refuseAppends =
+          true; // this phone is not in it, and cannot get in while it is frozen
+      final app = await withMachine();
+      final keys = keysOf(app);
+      final file = Map<String, Object?>.from(await keys.deviceLog() as Map);
+      file['frozen'] = {
+        'reason': 'fork',
+        'at': 1,
+        'lastGoodHead': backend.state.head.toJson(),
+      };
+      await keys.writeDeviceLog(file);
+      final redialled = <String>[];
+      app.onRedialForTest = redialled.add;
+
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      await until(
+        () => app.stateOf(_mid2)!.needsLink && app.deviceListNeedsReview,
+      );
+
+      expect(app.stateOf(_mid2)!.needsLink, isTrue);
+      expect(app.deviceListNeedsReview, isTrue);
+      expect(redialled, isEmpty);
+
+      await app.logout();
+      expect(
+        app.deviceListNeedsReview,
+        isFalse,
+        reason: 'the next sign-in may be another account',
+      );
+    });
+  });
+
+  group('a phone that hears no machine', () {
+    test('reads the machine list again on its own, and on coming back, until a machine connects', () async {
+      final app = await launch();
+      final api = app.api as _Api;
+      api.onMachines = () async => [remoteMachine(_mid2)];
+      app.handleAppPaused();
+      app.deafMachineListInterval = const Duration(milliseconds: 40);
+
+      // Back in front (the person was signing in their computer): asked at once, then now and then.
+      var before = api.machineFetches;
+      app.handleAppResumed();
+      await settle();
+      expect(api.machineFetches, greaterThan(before));
+      before = api.machineFetches;
+      await Future<void>.delayed(const Duration(milliseconds: 130));
+      await settle();
+      expect(api.machineFetches, greaterThan(before));
+
+      // In a pocket: not asked at all.
+      app.handleAppPaused();
+      await settle();
+      before = api.machineFetches;
+      await Future<void>.delayed(const Duration(milliseconds: 130));
+      expect(api.machineFetches, before);
+
+      // A machine connected: its pushes say what changes.
+      app.handleAppResumed();
+      await settle();
+      app.connectionStatusForTest(_mid2, ConnectionStatus.connected);
+      await settle();
+      before = api.machineFetches;
+      await Future<void>.delayed(const Duration(milliseconds: 130));
+      await settle();
+      expect(api.machineFetches, before);
+    });
+
+    test('a `machines_changed` push reads the list again', () async {
+      final app = await launch();
+      final api = app.api as _Api;
+      api.onMachines = () async => [remoteMachine(_mid2)];
+      await app.refreshMachines();
+      await settle();
+      final before = api.machineFetches;
+      await app.handleMachineEventForTest(_mid2, {
+        'type': 'machines_changed',
+        'payload': {'reason': 'created'},
+      });
+      await settle();
+      expect(api.machineFetches, before + 1);
+    });
+  });
+
+  // #6276: nothing about the account's devices is said over the app. Your devices and its History have it.
+  group('on screen', () {
+    /// What the app has under way lands, then is drawn: a tap's own steps run in the test's time, the
+    /// log's in real time, so each gets its turn.
+    Future<void> turn(WidgetTester tester) async {
+      for (var i = 0; i < 12; i++) {
+        await tester.runAsync(settle);
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    /// [work] done in real time while the app's own steps go on: it may wait for one of them.
+    Future<T> during<T>(WidgetTester tester, Future<T> Function() work) async {
+      Future<T>? done;
+      var ended = false;
+      await tester.runAsync(() async {
+        done = work().whenComplete(() => ended = true);
+      });
+      for (var i = 0; i < 40 && !ended; i++) {
+        await turn(tester);
+      }
+      expect(ended, isTrue, reason: 'the work ends');
+      return done!;
+    }
+
+    /// The app opened on this phone, anew when [from] is the one that was open.
+    Future<AppNotifier> open(
+      WidgetTester tester, {
+      AppNotifier? from,
+      VoiceInputController Function()? voice,
+    }) async {
+      await tester.pumpWidget(const SizedBox());
+      final app = await during(tester, () async {
+        if (from != null) {
+          from.dispose();
+          apps.remove(from);
+        }
+        return launch();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(padding: const EdgeInsets.only(top: 50)),
+            child: child!,
+          ),
+          home: voice == null
+              ? PhoneShell(notifier: app)
+              : VoiceInputScope(
+                  create: voice,
+                  child: PhoneShell(notifier: app),
+                ),
+        ),
+      );
+      await turn(tester);
+      return app;
+    }
+
+    /// The agent whose page is on screen.
+    String onScreen(WidgetTester tester) => tester
+        .widgetList<TerminalPage>(find.byType(TerminalPage))
+        .singleWhere((page) => page.isActive)
+        .agentId;
+
+    /// The backend does [steps], and the app reads the list.
+    Future<void> then(
+      WidgetTester tester,
+      AppNotifier app,
+      Future<void> Function() steps,
+    ) async {
+      await during(tester, () async {
+        await steps();
+        await app.deviceLog!.refresh();
+      });
+      await turn(tester);
+    }
+
+    Future<void> tap(WidgetTester tester, Finder what) async {
+      await tester.ensureVisible(what);
+      await tester.pump();
+      await tester.tap(what);
+      await turn(tester);
+    }
+
+    /// No word of any device over the home screen, which has the whole of the screen.
+    void expectQuiet(WidgetTester tester) {
+      for (final word in [
+        'box2',
+        'box3',
+        'evil',
+        'evice',
+        'Review',
+        'Got it',
+      ]) {
+        expect(find.textContaining(word), findsNothing, reason: word);
+      }
+      expect(
+        MediaQuery.paddingOf(tester.element(find.byType(AgentHome))).top,
+        50,
+      );
+    }
+
+    /// Settings ▸ Your devices, over the home screen.
+    Future<void> openDevices(WidgetTester tester, AppNotifier app) async {
+      unawaited(
+        Navigator.of(tester.element(find.byType(AgentHome))).push(
+          MaterialPageRoute<void>(builder: (_) => DevicesPage(notifier: app)),
+        ),
+      );
+      await turn(tester);
+    }
+
+    Future<void> openHistory(WidgetTester tester, AppNotifier app) async {
+      await openDevices(tester, app);
+      final row = find.byKey(const Key('account-devices-history'));
+      await tester.scrollUntilVisible(
+        row,
+        100,
+        scrollable: find
+            .descendant(
+              of: find.byType(DevicesPage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tap(tester, row);
+      expect(find.text('Device history'), findsOneWidget);
+    }
+
+    /// The History's row that says [sentence], and [text] in it.
+    Finder inRow(String sentence, String text) => find.descendant(
+      of: find
+          .ancestor(of: find.text(sentence), matching: find.byType(InkWell))
+          .first,
+      matching: find.text(text),
+    );
+    List<String> marks(String sentence) => [
+      for (final text in const [
+        'Removed by a new device',
+        'Left before you looked',
+        'Review',
+        'Got it',
+      ])
+        if (inRow(sentence, text).evaluate().isNotEmpty) text,
+    ];
+
+    void expectNoMarks(String a, String b) =>
+        expect([...marks(a), ...marks(b)], isEmpty);
+
+    Finder rowOf(E2eeIdentity id) =>
+        find.byKey(ValueKey('account-device-${b64e(id.pub)}'));
+    bool isNew(E2eeIdentity id) => find
+        .descendant(of: rowOf(id), matching: find.text('New'))
+        .evaluate()
+        .isNotEmpty;
+
+    testWidgets(
+      'a new device: nothing over the app; New on its row over visits and a restart, until It’s mine',
+      (tester) async {
+        final first = await open(tester);
+        await then(tester, first, () async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await backend.add(box3, 'machine', _mid3, 'box3');
+        });
+        expectQuiet(tester);
+        await openDevices(tester, first);
+        expect((isNew(box2), isNew(box3)), (true, true));
+
+        final second = await open(tester, from: first);
+        expectQuiet(tester);
+        await openDevices(tester, second);
+        expect((isNew(box2), isNew(box3)), (true, true));
+        await tap(tester, rowOf(box2));
+        await tap(tester, find.byKey(const Key('device-detail-mine')));
+        expect((isNew(box2), isNew(box3)), (false, true));
+
+        final third = await open(tester, from: second);
+        await openDevices(tester, third);
+        expect((isNew(box2), isNew(box3)), (false, true));
+      },
+    );
+
+    /// What went to each agent's terminal.
+    final sent = <(String, String, Map<String, dynamic>)>[];
+
+    TerminalSession terminalOf(String machineId, String agentId) {
+      final session = TerminalSession(
+        machineId: machineId,
+        agentId: agentId,
+        agentName: agentId,
+        engineId: 'claude',
+        send: (type, payload) async {
+          sent.add((agentId, type, payload));
+          return true;
+        },
+        sendBinary: (_) async {
+          sent.add((agentId, 'bytes', const {}));
+          return true;
+        },
+      )..status = TerminalSessionStatus.controlling;
+      session.streamId = 's';
+      return session;
+    }
+
+    /// Two computers, each with an agent, and box2's open on the screen as [chat] or its terminal.
+    Future<(AppNotifier, Map<String, _Line>, TerminalSession)> withAgents(
+      WidgetTester tester, {
+      required bool chat,
+      VoiceInputController Function()? voice,
+    }) async {
+      const microphone = MethodChannel('com.llfbandit.record/messages');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(microphone, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
+      await during(tester, () async {
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        await backend.add(box3, 'machine', _mid3, 'box3');
+      });
+      lines.clear();
+      sent.clear();
+      final app = await open(tester, voice: voice);
+      await chatViewStore.setShowsChat(_mid2, 'a2', chat);
+      final all = [
+        remoteMachine(_mid2, name: 'box2'),
+        remoteMachine(_mid3, name: 'box3'),
+      ];
+      (app.api as _Api).onMachines = () async => all;
+      app.machines = all;
+      late TerminalSession shown;
+      for (final (machine, agent) in [(all[0], 'a2'), (all[1], 'a3')]) {
+        app.machineStates[machine.machineId] = MachineState(machine)
+          ..nodeOnline = true
+          ..connectionStatus = ConnectionStatus.connected
+          ..agentLoadStatus = AgentLoadStatus.loaded
+          ..agents = [Agent.fromJson(agentJson(agent, sessionId: 's-$agent'))];
+        final session = terminalOf(machine.machineId, agent);
+        app.adoptSessionForTest(session);
+        if (agent == 'a2') shown = session;
+      }
+      app.notifyListeners();
+      tester
+          .widget<PhoneShellScope>(find.byType(PhoneShellScope))
+          .onOpenAgent(_mid2, 'a2');
+      await turn(tester);
+      expect(onScreen(tester), 'a2');
+      return (app, lines, shown);
+    }
+
+    const removed = 'box2 was removed from your account.';
+
+    for (final chat in [true, false]) {
+      final face = chat ? 'chat' : 'terminal';
+      for (final (how, by) in [
+        ('by a known device', () => box3),
+        ('by itself', () => box2),
+      ]) {
+        testWidgets(
+          'a computer removed $how: its open $face closes at once, and says so',
+          (tester) async {
+            final (app, lines, session) = await withAgents(tester, chat: chat);
+            await then(
+              tester,
+              app,
+              () => backend.removeBy(b64e(box2.pub), by()),
+            );
+            expect(lines[_mid2]!.ended, 1);
+            expect(lines[_mid3]!.ended, 0);
+            expect(session.acceptsInput, isFalse);
+            expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.removed);
+            expect(onScreen(tester), 'a3');
+            expect(find.text(removed), findsOneWidget);
+            await tester.pumpWidget(const SizedBox());
+            await tester.pump(const Duration(seconds: 5));
+          },
+        );
+      }
+
+      for (final reached in [true, false]) {
+        testWidgets(
+          'a computer removed here${reached ? '' : ', the account out of reach'}: its open $face closes at once',
+          (tester) async {
+            final (app, lines, _) = await withAgents(tester, chat: chat);
+            backend
+              ..refuseAppends = !reached
+              ..refuseWith = 'UNAVAILABLE';
+            final error = await during(
+              tester,
+              () => app.removeDevice(b64e(box2.pub)),
+            );
+            await turn(tester);
+            expect(error, reached ? isNull : 'UNAVAILABLE');
+            expect(lines[_mid2]!.ended, 1);
+            expect(onScreen(tester), 'a3');
+            expect(find.text(removed), reached ? findsOneWidget : findsNothing);
+            expect(
+              app.stateOf(_mid2)!.linkAsk,
+              reached ? LinkAsk.removed : isNull,
+            );
+            await tester.pumpWidget(const SizedBox());
+            await tester.pump(const Duration(seconds: 5));
+          },
+        );
+      }
+    }
+
+    group('a computer removed as its agent is written to: the next agent gets none of it,', () {
+      final box = find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      );
+
+      /// box3's agent is on screen: no keyboard, nothing in its box, and nothing sent to it.
+      Future<void> expectNoneOfIt(WidgetTester tester, AppNotifier app) async {
+        await turn(tester);
+        await tester.pump(const Duration(seconds: 2));
+        expect(onScreen(tester), 'a3');
+        expect(tester.testTextInput.isVisible, isFalse);
+        expect(
+          FocusManager.instance.primaryFocus?.context?.widget,
+          isNot(isA<EditableText>()),
+        );
+        final words = box.hitTestable();
+        if (words.evaluate().isNotEmpty) {
+          expect(tester.widget<TextField>(words).controller!.text, isEmpty);
+        }
+        expect(app.sentMessages.attachments(_mid3, 'a3').items, isEmpty);
+        expect(find.textContaining('for box2'), findsNothing);
+        expect([
+          for (final (agent, type, _) in sent)
+            if (agent == 'a3' &&
+                (type == 'message' ||
+                    type == 'bytes' ||
+                    type.contains('input') ||
+                    type.contains('upload')))
+              type,
+        ], isEmpty);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 40));
+      }
+
+      Future<void> live(WidgetTester tester, TerminalSession session) async {
+        await during(tester, () => goLive(session));
+        session
+          ..status = TerminalSessionStatus.controlling
+          ..notifyListeners();
+        await turn(tester);
+      }
+
+      /// box2 is removed, and box3's agent, now in front, has a terminal that takes what is typed.
+      Future<void> remove(WidgetTester tester, AppNotifier app) async {
+        await then(tester, app, () => backend.removeBy(b64e(box2.pub), box3));
+        expect(onScreen(tester), 'a3');
+        expect(tester.testTextInput.isVisible, isFalse);
+        if (app.paneOfAgent(_mid3, 'a3') case final pane?) {
+          await during(tester, () => app.closePane(pane.id));
+        }
+        final next = terminalOf(_mid3, 'a3');
+        app.adoptSessionForTest(next);
+        await live(tester, next);
+        expect(app.paneOfAgent(_mid3, 'a3')?.session, same(next));
+        expect(next.acceptsMessages, isTrue);
+      }
+
+      testWidgets('words in the message box', (tester) async {
+        final (app, _, _) = await withAgents(tester, chat: true);
+        await tester.showKeyboard(box.hitTestable());
+        tester.testTextInput.enterText('for box2');
+        await turn(tester);
+        expect(tester.testTextInput.isVisible, isTrue);
+        expect(find.text('for box2'), findsOneWidget);
+        await remove(tester, app);
+        await expectNoneOfIt(tester, app);
+      });
+
+      testWidgets('keys in the terminal', (tester) async {
+        final (app, _, session) = await withAgents(tester, chat: false);
+        await live(tester, session);
+        // A tap on the prompt, at the foot of a page that is full.
+        session.terminal.write('${'\r\n' * 60}prompt> ');
+        await turn(tester);
+        await tester.tapAt(
+          tester.getBottomLeft(find.byType(TerminalView)) +
+              const Offset(100, -10),
+        );
+        await turn(tester);
+        expect(tester.testTextInput.isVisible, isTrue);
+        tester.testTextInput.enterText('for box2');
+        await turn(tester);
+        expect(
+          sent.where(
+            (s) => s.$1 == 'a2' && (s.$2 == 'bytes' || s.$2.contains('input')),
+          ),
+          isNotEmpty,
+        );
+        await remove(tester, app);
+        await expectNoneOfIt(tester, app);
+      });
+
+      testWidgets('a picture on its way, and the Send that waits for it', (
+        tester,
+      ) async {
+        final (app, _, _) = await withAgents(tester, chat: true);
+        final pasted = Completer<UploadEnd>();
+        app.sentMessages.attach(
+          _mid2,
+          'a2',
+          Attached.picture,
+          path: '/none/photo.png',
+          name: 'photo.png',
+          paste: () => pasted.future,
+        );
+        await tester.showKeyboard(box.hitTestable());
+        tester.testTextInput.enterText('for box2');
+        await turn(tester);
+        await tester.tap(find.byTooltip('Send').hitTestable());
+        await turn(tester);
+        await remove(tester, app);
+        pasted.complete(UploadEnd.pasted);
+        await turn(tester);
+        expect([
+          for (final s in sent)
+            if (s.$2 == 'message') s,
+        ], isEmpty);
+        await expectNoneOfIt(tester, app);
+      });
+
+      for (final heard in [false, true]) {
+        testWidgets(
+          heard
+              ? 'words spoken, and not heard yet'
+              : 'words still being spoken',
+          (tester) async {
+            final mic = FakeVoiceRecorder();
+            final stt = FakeTranscriber()..pending = Completer<String>();
+            final pending = stt.pending!;
+            final language = ValueNotifier('en');
+            addTearDown(language.dispose);
+            final (app, _, session) = await withAgents(
+              tester,
+              chat: false,
+              voice: () => VoiceInputController(
+                transcriber: stt.call,
+                recorder: mic,
+                language: language,
+              ),
+            );
+            await live(tester, session);
+            final button = find.byKey(const ValueKey('voice-mic'));
+            await tester.tap(button.hitTestable());
+            await turn(tester);
+            expect(mic.recording, isTrue);
+            mic.speak(800);
+            if (heard) {
+              await tester.tap(button.hitTestable());
+              await turn(tester);
+              expect(stt.calls, hasLength(1));
+            }
+            await remove(tester, app);
+            expect(mic.recording, isFalse);
+            if (heard) pending.complete('for box2');
+            await turn(tester);
+            expect(stt.calls, hasLength(heard ? 1 : 0));
+            expect([
+              for (final s in sent)
+                if (s.$2 == 'message') s,
+            ], isEmpty);
+            await expectNoneOfIt(tester, app);
+          },
+        );
+      }
+    });
+
+    group('a removal nobody answered for:', () {
+      const asked = 'Asked to remove box2. Not confirmed yet.';
+      const waits = 'Removal not confirmed yet';
+
+      /// box2's page in Your devices, its Remove pressed, and nobody answering for it.
+      Future<AppNotifier> removeBox2(
+        WidgetTester tester, {
+        required bool taken,
+      }) async {
+        final app = await open(tester);
+        await then(tester, app, () async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await backend.add(box3, 'machine', _mid3, 'box3');
+        });
+        await openDevices(tester, app);
+        await tap(tester, rowOf(box2));
+        backend.silent = (taken: taken);
+        await tap(tester, find.byKey(const Key('device-detail-remove')));
+        await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+        // The list is read again, then the page answers.
+        await turn(tester);
+        return app;
+      }
+
+      Finder rowWaits() => find.descendant(
+        of: rowOf(box2),
+        matching: find.textContaining(waits),
+      );
+
+      testWidgets('taken: the page closes and the row is gone', (tester) async {
+        await removeBox2(tester, taken: true);
+        expect(find.byType(DeviceDetailPage), findsNothing);
+        expect(rowOf(box2), findsNothing);
+      });
+
+      testWidgets(
+        'late: the page says it is asked for, the row too, until the list has it',
+        (tester) async {
+          final app = await removeBox2(tester, taken: false);
+          final line = find.text(asked);
+          expect(line, findsOneWidget);
+          expect(
+            tester.widget<Text>(line).style!.color,
+            Tty.of(tester.element(line)).yellow,
+          );
+          expect(find.textContaining('Try again'), findsNothing);
+          expect(find.text('Remove this device'), findsOneWidget);
+
+          Navigator.of(tester.element(line)).pop();
+          await turn(tester);
+          expect(rowWaits(), findsOneWidget);
+          // Opened again, it still says so.
+          await tap(tester, rowOf(box2));
+          expect(line, findsOneWidget);
+          await then(tester, app, backend.land);
+          await turn(tester);
+          expect(find.byType(DeviceDetailPage), findsNothing);
+          expect(rowOf(box2), findsNothing);
+        },
+      );
+
+      testWidgets(
+        'never made, and refused when asked again: the row is as before, and Remove works',
+        (tester) async {
+          final app = await removeBox2(tester, taken: false);
+          expect(find.text(asked), findsOneWidget);
+          backend
+            ..silent = null
+            ..refuseAppends = true;
+          await then(tester, app, () => backend.removeBy(b64e(box3.pub), box3));
+          await turn(tester);
+          expect(find.text(asked), findsNothing);
+          backend.refuseAppends = false;
+          await tap(tester, find.byKey(const Key('device-detail-remove')));
+          await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+          expect(rowOf(box2), findsNothing);
+          expect(backend.state.active, isNot(contains(b64e(box2.pub))));
+        },
+      );
+
+      testWidgets(
+        'a computer in Computers: its row says so, and once the list has it the app says it was removed',
+        (tester) async {
+          final (app, lines, _) = await withAgents(tester, chat: false);
+          backend.silent = (taken: false);
+          expect(await during(tester, () => app.deleteMachine(_mid2)), asked);
+          await turn(tester);
+          expect(lines[_mid2]!.ended, 1);
+          expect(find.text(removed), findsNothing);
+          unawaited(
+            Navigator.of(tester.element(find.byType(PhoneShellScope))).push(
+              MaterialPageRoute<void>(
+                builder: (_) => MachinesTab(notifier: app),
+              ),
+            ),
+          );
+          await turn(tester);
+          expect(find.text('removal not confirmed yet'), findsOneWidget);
+          await then(tester, app, backend.land);
+          expect(find.text('removal not confirmed yet'), findsNothing);
+          expect(find.text(removed), findsOneWidget);
+          expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.removed);
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 5));
+        },
+      );
+    });
+
+    testWidgets(
+      'a computer removed here, another device a moment before: it says so',
+      (tester) async {
+        final (app, lines, _) = await withAgents(tester, chat: false);
+        await during(tester, () => backend.removeBy(b64e(box2.pub), box3));
+        final error = await during(
+          tester,
+          () => app.removeDevice(b64e(box2.pub)),
+        );
+        await turn(tester);
+        expect(error, isNull);
+        expect(lines[_mid2]!.ended, 1);
+        expect(onScreen(tester), 'a3');
+        expect(find.text(removed), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 5));
+      },
+    );
+
+    testWidgets(
+      'a computer removed while the list waits for a review: its page closes too',
+      (tester) async {
+        final (app, lines, _) = await withAgents(tester, chat: false);
+        await during(tester, () async {
+          final keys = app.viewer.keys;
+          final file = Map<String, Object?>.from(await keys.deviceLog() as Map);
+          file['frozen'] = {
+            'reason': 'fork',
+            'at': 1,
+            'lastGoodHead': backend.state.head.toJson(),
+          };
+          await keys.writeDeviceLog(file);
+        });
+        await then(tester, app, () => backend.removeBy(b64e(box2.pub), box3));
+        expect(lines[_mid2]!.ended, 1);
+        expect(onScreen(tester), 'a3');
+        expect(find.text(removed), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 5));
+      },
+    );
+
+    testWidgets('removed, then signed in again: it opens by itself, as new', (
+      tester,
+    ) async {
+      final again = await during(
+        tester,
+        () => E2eeIdentity.fromSeed(List.filled(32, 9)),
+      );
+      final (app, lines, _) = await withAgents(tester, chat: false);
+      await then(tester, app, () => backend.removeBy(b64e(box2.pub), box3));
+      await then(
+        tester,
+        app,
+        () => backend.add(again, 'machine', _mid2, 'box2'),
+      );
+      expect(app.stateOf(_mid2)!.needsLink, isFalse);
+      expect(pubs(app.newDevices), [b64e(again.pub)]);
+      expect(lines[_mid2]!.ended, 1);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('linked again by hand: the old key\'s removal closes nothing', (
+      tester,
+    ) async {
+      final again = await during(
+        tester,
+        () => E2eeIdentity.fromSeed(List.filled(32, 9)),
+      );
+      final (app, lines, _) = await withAgents(tester, chat: false);
+      await during(tester, () => app.viewer.keys.pin(_mid2, again.pub));
+      await then(tester, app, () => backend.removeBy(b64e(box2.pub), box3));
+      expect(lines[_mid2]!.ended, 0);
+      expect(onScreen(tester), 'a2');
+      expect(find.text(removed), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('an It’s mine that cannot be saved: it is still New', (
+      tester,
+    ) async {
+      final app = await open(tester);
+      await then(
+        tester,
+        app,
+        () => backend.add(box2, 'machine', _mid2, 'box2'),
+      );
+      await openDevices(tester, app);
+      await tap(tester, rowOf(box2));
+      disk.failDevLogWrites = true;
+      await tap(tester, find.byKey(const Key('device-detail-mine')));
+      expect(tester.takeException(), isNull);
+      expect(isNew(box2), isTrue);
+    });
+
+    testWidgets(
+      'removed by a new device: nothing over the app; red in the History over a restart, also once that device is known, until its Got it; Review opens that device',
+      (tester) async {
+        await tester.runAsync(
+          () => backend.add(box2, 'machine', _mid2, 'box2'),
+        );
+        final first = await open(tester);
+        await then(tester, first, () async {
+          await backend.add(box3, 'machine', _mid3, 'box3');
+          await first.deviceLog!.refresh();
+          await backend.removeBy(b64e(box2.pub), box3);
+        });
+        expectQuiet(tester);
+        const removal = 'box2 removed by box3';
+        const all = ['Removed by a new device', 'Review', 'Got it'];
+        await openHistory(tester, first);
+        expect(marks(removal), all);
+        final flag = inRow(removal, 'Removed by a new device');
+        expect(
+          tester.widget<Text>(flag).style!.color,
+          Tty.of(tester.element(flag)).red,
+        );
+        await tap(tester, inRow(removal, 'Review'));
+        expect(find.text(fingerprint(box3.pub)), findsOneWidget);
+        await tap(tester, find.byKey(const Key('device-detail-mine')));
+        expect(marks(removal), all);
+
+        final second = await open(tester, from: first);
+        expectQuiet(tester);
+        await openHistory(tester, second);
+        expect(marks(removal), all);
+        await tap(tester, inRow(removal, 'Got it'));
+        expect(marks(removal), isEmpty);
+        final third = await open(tester, from: second);
+        await openHistory(tester, third);
+        expect(marks(removal), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'removed by a known device, or signed out: only a row of the History',
+      (tester) async {
+        final evil = (await tester.runAsync(
+          () => E2eeIdentity.fromSeed(List.filled(32, 9)),
+        ))!;
+        await tester.runAsync(() async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await backend.add(box3, 'machine', _mid3, 'box3');
+          await backend.add(evil, 'viewer', '', 'evil');
+        });
+        final app = await open(tester);
+        await then(tester, app, () async {
+          await backend.removeBy(b64e(box2.pub), box3);
+          await backend.removeBy(b64e(evil.pub), evil);
+        });
+        expectQuiet(tester);
+        await openHistory(tester, app);
+        expect(marks('box2 removed by box3'), isEmpty);
+        expect(marks('evil signed out'), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a new one removed here: it did not leave before anyone looked',
+      (tester) async {
+        final app = await open(tester);
+        await then(
+          tester,
+          app,
+          () => backend.add(box3, 'machine', _mid3, 'box3'),
+        );
+        await openDevices(tester, app);
+        await tap(tester, rowOf(box3));
+        await tap(tester, find.byKey(const Key('device-detail-remove')));
+        await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+        expect(backend.state.active[b64e(box3.pub)], isNull);
+        await tap(tester, find.byKey(const Key('account-devices-history')));
+        expectNoMarks("box3 removed by Pat's phone", 'box3 added');
+      },
+    );
+
+    testWidgets(
+      'joined and left before anyone looked: nothing over the app; flagged on both rows over a restart, until Got it; an It’s mine on its open page is not that',
+      (tester) async {
+        final first = await open(tester);
+        await then(
+          tester,
+          first,
+          () => backend.add(box3, 'machine', _mid3, 'box3'),
+        );
+        await openDevices(tester, first);
+        await tap(tester, rowOf(box3));
+        await then(tester, first, () => backend.removeBy(b64e(box3.pub), box3));
+        await tap(tester, find.byKey(const Key('device-detail-mine')));
+
+        final second = await open(tester, from: first);
+        expectQuiet(tester);
+        await openHistory(tester, second);
+        const left = 'box3 signed out', joined = 'box3 added';
+        expect(marks(left), ['Left before you looked', 'Got it']);
+        expect(marks(joined), ['Left before you looked']);
+        await tap(tester, inRow(left, 'Got it'));
+        expectNoMarks(left, joined);
+        final third = await open(tester, from: second);
+        await openHistory(tester, third);
+        expectNoMarks(left, joined);
+      },
+    );
+
+    testWidgets(
+      'both at once: both flags, one Got it for both, gone at once while the backend is slow',
+      (tester) async {
+        final app = await open(tester);
+        await then(tester, app, () async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await backend.add(box3, 'machine', _mid3, 'box3');
+          await app.deviceLog!.refresh();
+          await backend.removeBy(b64e(box2.pub), box3);
+        });
+        await openHistory(tester, app);
+        const removal = 'box2 removed by box3';
+        expect(marks(removal), [
+          'Removed by a new device',
+          'Left before you looked',
+          'Review',
+          'Got it',
+        ]);
+        backend.fetchGate = Completer<void>();
+        await tester.ensureVisible(inRow(removal, 'Got it'));
+        await tester.pump();
+        await tester.tap(inRow(removal, 'Got it'));
+        await tester.pump();
+        expectNoMarks(removal, 'box2 added');
+        backend.fetchGate!.complete();
+        backend.fetchGate = null;
+        await turn(tester);
+        expectNoMarks(removal, 'box2 added');
+        final again = await open(tester, from: app);
+        await openHistory(tester, again);
+        expectNoMarks(removal, 'box2 added');
+      },
+    );
+
+    testWidgets(
+      'a frozen list: nothing over the app; the page says it and Review settles it',
+      (tester) async {
+        await tester.runAsync(
+          () => backend.add(box2, 'machine', _mid2, 'box2'),
+        );
+        final first = await open(tester);
+        // The backend serves another history from here on.
+        final other = _Backend();
+        await during(tester, () async {
+          await other.add(box3, 'machine', _mid3, 'box3');
+          await other.add(box2, 'machine', _mid2, 'box2');
+          final me = await first.viewer.keys.identity();
+          await other.add(me, 'viewer', '', 'phone');
+        });
+        final mine = [...backend.entries];
+        backend.entries
+          ..clear()
+          ..addAll(other.entries);
+        backend.state = other.state;
+        await then(tester, first, () async {
+          await backend.add(
+            await E2eeIdentity.fromSeed(List.filled(32, 9)),
+            'viewer',
+            '',
+            'evil',
+          );
+        });
+        expect(mine, isNot(backend.entries));
+        expect(first.deviceListNeedsReview, isTrue);
+        expectQuiet(tester);
+        await openDevices(tester, first);
+        await tap(tester, find.text('The device list froze'));
+        await tap(tester, find.text('Trust again').last);
+        expect(find.text('The device list froze'), findsNothing);
+        expect(first.deviceListNeedsReview, isFalse);
+        expect((isNew(box3), rowOf(box2).evaluate().length), (true, 1));
+      },
+    );
+
+    testWidgets(
+      'a time no calendar has: the pages are drawn, with their marks',
+      (tester) async {
+        final app = await open(tester);
+        await then(tester, app, () async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await backend.add(
+            box3,
+            'machine',
+            _mid3,
+            'box3',
+            at: 9007199254740991,
+          );
+          await app.deviceLog!.refresh();
+          await backend.removeBy(b64e(box2.pub), box3, at: 9007199254740991);
+        });
+        await openDevices(tester, app);
+        expect(isNew(box3), isTrue);
+        await tap(tester, rowOf(box3));
+        expect(find.text(fingerprint(box3.pub)), findsOneWidget);
+        expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
+        Navigator.of(tester.element(find.byType(DeviceDetailPage))).pop();
+        await turn(tester);
+        await tap(tester, find.byKey(const Key('account-devices-history')));
+        expect(marks('box2 removed by box3'), [
+          'Removed by a new device',
+          'Left before you looked',
+          'Review',
+          'Got it',
+        ]);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'this phone removed by another device: signed out, with its words',
+      (tester) async {
+        await tester.runAsync(
+          () => backend.add(box2, 'machine', _mid2, 'box2'),
+        );
+        final app = await open(tester);
+        await then(tester, app, () async {
+          final me = await app.viewer.keys.identity();
+          await backend.removeBy(b64e(me.pub), box2);
+        });
+        expect(app.status, AppStatus.unauthenticated);
+        expect(app.signedOutReason, contains('removed'));
+      },
+    );
   });
 }

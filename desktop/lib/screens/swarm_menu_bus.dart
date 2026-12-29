@@ -8,12 +8,12 @@ import '../core/test_run.dart';
 ///
 /// On macOS the state the title bar draws crosses to AppKit over the
 /// `harness/swarm_tabs` channel and the actions come back over it; the Swift
-/// side owns that half. Linux has no native menu bar to hand the payloads to,
-/// so this bus is ALSO where the Linux menu bar (`widgets/linux_menu_bar.dart`)
+/// side owns that half. Linux and Windows have no native menu bar to hand the payloads to,
+/// so this bus is ALSO where the Linux menu bar (`widgets/in_window_menu_bar.dart`)
 /// reads them from and the path its rows dispatch back through — one contract,
 /// two hosts, and Dart keeps a single switch (`_onNative`) for either side.
 class SwarmMenuBus {
-  /// The platform default: the channel on macOS, the state model on Linux.
+  /// The platform default: the channel on macOS, the state model on Linux and Windows.
   ///
   /// Never the channel under test, whatever the host: the Linux bar's tests
   /// run on macOS machines too, and there the channel has nobody on the other
@@ -27,7 +27,7 @@ class SwarmMenuBus {
   /// native-tabs path must keep talking to something a test can mock.
   SwarmMenuBus.forChannel() : _channelBacked = true;
 
-  /// macOS hands the payloads to AppKit; Linux keeps them here for the bar.
+  /// macOS hands the payloads to AppKit; Linux and Windows keep them here for the bar.
   final bool _channelBacked;
 
   final SwarmMenuState state = SwarmMenuState();
@@ -83,6 +83,24 @@ class SwarmMenuState extends ChangeNotifier {
   bool canClosePane = false;
   bool canGoBack = false;
   bool canGoForward = false;
+
+  /// Whether the active tab has an Agent Messages log to show: not the Store,
+  /// and not with an older CLI or backend. File's Show Agent Messages needs it.
+  bool canShowAgentMessages = false;
+
+  /// Whether View's Show/Hide Tab Activity would act on the active tab: the
+  /// workspace's own toggle condition (Agent Messages, not a phone width).
+  bool canShowTabActivity = false;
+
+  /// Whether the active tab's Tab Activity sidebar is open: View's row says
+  /// Hide Tab Activity then, Show Tab Activity otherwise.
+  bool tabActivityOpen = false;
+
+  /// What File offers about sharing the active tab with other accounts (1c),
+  /// by action (`invitePeople`, `stopSharingTab`, `moveTabHere`,
+  /// `leaveTab`): a row shows only for an action listed here.
+  /// SwarmTitlebar.swift hides and validates its rows from the same map.
+  Map<String, bool> tabShareActions = const {};
   List<SwarmMenuEntry> history = const [];
   List<SwarmMenuEntry> closedHistory = const [];
 
@@ -96,6 +114,10 @@ class SwarmMenuState extends ChangeNotifier {
   /// (HarnessKeymap.applyMenuKeys), so a rebinding shows up in both.
   Map<String, String> hints = const {};
 
+  /// The only keys AppKit hands to Flutter, when the keymap names them
+  /// (`input`, before a workspace: Close Tab's); null is every binding's.
+  Set<String>? input;
+
   void apply(String method, Map<Object?, Object?> args) {
     switch (method) {
       case 'update':
@@ -105,6 +127,14 @@ class SwarmMenuState extends ChangeNotifier {
         canClosePane = args['canClosePane'] as bool? ?? false;
         canGoBack = args['canGoBack'] as bool? ?? false;
         canGoForward = args['canGoForward'] as bool? ?? false;
+        canShowAgentMessages = args['canShowAgentMessages'] as bool? ?? false;
+        canShowTabActivity = args['canShowTabActivity'] as bool? ?? false;
+        tabActivityOpen = args['tabActivityOpen'] as bool? ?? false;
+        tabShareActions = {
+          if (args['tabShareActions'] case final Map actions)
+            for (final MapEntry(:key, :value) in actions.entries)
+              if (key is String && value == true) key: true,
+        };
         history = _parseEntries(args['history'], closed: false);
         closedHistory = _parseEntries(args['closedHistory'], closed: true);
         paneActions = {
@@ -114,6 +144,10 @@ class SwarmMenuState extends ChangeNotifier {
         };
       case 'keymapState':
         hints = _parseHints(args['contexts']);
+        input = switch (args['input']) {
+          final List keys => {...keys.whereType<String>()},
+          _ => null,
+        };
       default:
         return;
     }
@@ -129,6 +163,10 @@ class SwarmMenuState extends ChangeNotifier {
     canClosePane = false;
     canGoBack = false;
     canGoForward = false;
+    canShowAgentMessages = false;
+    canShowTabActivity = false;
+    tabActivityOpen = false;
+    tabShareActions = const {};
     history = const [];
     closedHistory = const [];
     paneActions = const {};

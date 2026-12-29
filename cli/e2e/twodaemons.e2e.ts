@@ -20,6 +20,7 @@
  *   user's daemon does, and the release daemon keeps its port, its socket and its agents.
  */
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -38,11 +39,18 @@ const row = async (client: LocalClient, agentId: string) => (await rows(client))
 const running = async (client: LocalClient) =>
   (await rows(client)).filter((agent) => agent.status !== 'stopped').map((agent) => [agent.id, agent.tmuxPane, agent.sessionId])
 
-async function create(daemon: IsolatedDaemon, client: LocalClient, engine: Engine, folder: string): Promise<Row> {
+async function create(daemon: IsolatedDaemon, client: LocalClient, engine: Engine, folder: string, creationId?: string): Promise<Row> {
   const cwd = join(daemon.projectsDir, folder)
   mkdirSync(cwd, { recursive: true })
-  const created = await client.request('agent_create', { engine, cwd, bypassPermission: true }, 90_000)
+  let created = await client.request('agent_create', { engine, cwd, bypassPermission: true, ...(creationId ? { creationId } : {}) }, 90_000)
+  if (creationId && created.state === 'pending') {
+    created = await until(`${folder} to finish creating`, async () => {
+      const status = await client.request('agent_create_status', { creationId }, 30_000)
+      return status.state === 'pending' ? null : status
+    }, 60_000, 250)
+  }
   expect(created.error, `${folder}: ${JSON.stringify(created)}`).toBeUndefined()
+  if (creationId) expect(created).toMatchObject({ creationId, state: 'created' })
   return until(`${folder} to bind its conversation`, async () => {
     const agent = await row(client, created.agent.id)
     return agent?.sessionId && agent.status === 'active' ? agent : null
@@ -108,9 +116,9 @@ describe('two daemons on one computer', () => {
     let atDev = await LocalClient.connect(dev)
     const theirs = await create(dev, atDev, 'codex', 'dev-codex')
     const oursPid = await panePid(release, ours.tmuxPane)
-    // Two reconcile passes on each (TERMINAL_RECONCILE_INTERVAL_MS is 5 s here): time enough for either to
-    // open an agent for the other's pane, as both did on 2026-10-03.
-    await sleep(12_000)
+    // A whole reconcile pass on each, begun once both panes ran: time enough for either to open an agent
+    // for the other's pane, as both did on 2026-10-03.
+    await Promise.all([release.twoMorePasses('at release after the dev agent'), dev.twoMorePasses('at dev after its agent')])
     expect(await running(atRelease)).toEqual([[ours.id, ours.tmuxPane, ours.sessionId]])
     expect(await running(atDev)).toEqual([[theirs.id, theirs.tmuxPane, theirs.sessionId]])
 
@@ -124,18 +132,95 @@ describe('two daemons on one computer', () => {
     await dev.restart()
     atDev = await LocalClient.connect(dev)
     await until('the dev agent to be back', async () => (await row(atDev, theirs.id))?.status === 'active' || null, 60_000, 500)
-    await sleep(6_000)
+    await dev.twoMorePasses('at dev after its restart')
     expect(await running(atDev)).toEqual([[theirs.id, theirs.tmuxPane, theirs.sessionId]])
 
     // The dev agent stopped: its pane goes; the release agent's pane is the same process it was.
     expect((await atDev.request('agent_delete', { agentId: theirs.id }, 60_000)).error).toBeUndefined()
     await until('the dev agent\'s pane to go', async () => (await panePid(dev, theirs.tmuxPane)) === null || null, 30_000, 250)
-    await sleep(6_000)
+    await Promise.all([release.twoMorePasses('at release after the dev agent stopped'), dev.twoMorePasses('at dev after its agent stopped')])
     expect(await panePid(release, ours.tmuxPane)).toBe(oursPid)
     expect(await running(atRelease)).toEqual([[ours.id, ours.tmuxPane, ours.sessionId]])
     await turn(atRelease, ours.id, 'still the release daemon\'s')
     atRelease.close()
     atDev.close()
+  })
+
+  it.each(['bare', 'app ID'] as const)('a dev daemon beside the release one: each daemon\'s agents\' hooks reach that daemon, whichever installed the hooks last (%s)', async (variant) => {
+    // A computer has one Claude Code hook entry and one Codex hook entry, and each daemon writes its own
+    // port into them as it starts. The dev daemon, started second, took every hook: the release daemon's
+    // agents' hooks went to it, it turned them away (not its panes), and the release daemon never heard
+    // their session starts, prompts or turn ends. Each daemon now records where it listens under its pane
+    // tag, and the hook goes to the daemon that made its pane (lib/hookRoutes.ts, notify.mjs).
+    const release = await make('release')
+    const dev = await make('dev', { beside: release })
+    await release.start()
+    await dev.start()
+    const installed = () => [join(release.env.HOME!, '.claude', 'settings.json'), join(release.env.CODEX_HOME!, 'hooks.json')]
+      .map((file) => readFileSync(file, 'utf8'))
+    // A daemon installs its hooks just after it reports ready (readiness does not wait on hook maintenance, #1166),
+    // so the entries are read until they are that daemon's.
+    const owns = (daemon: IsolatedDaemon) => until(`the installed hooks to name port ${daemon.port}`,
+      () => installed().every((file) => file.includes(`--port ${daemon.port} `)), 20_000, 100)
+    // The precondition of the incident: the entries every engine started from here on runs are the dev daemon's.
+    await owns(dev)
+
+    const atRelease = await LocalClient.connect(release)
+    const atDev = await LocalClient.connect(dev)
+    const nextId = () => variant === 'app ID' ? randomUUID() : undefined
+    const agents = {
+      release: [await create(release, atRelease, 'claude', 'release-claude', nextId()), await create(release, atRelease, 'codex', 'release-codex', nextId())],
+      dev: [await create(dev, atDev, 'claude', 'dev-claude', nextId()), await create(dev, atDev, 'codex', 'dev-codex', nextId())],
+    }
+    await Promise.all([
+      ...agents.release.map((agent) => turn(atRelease, agent.id, 'a release turn')),
+      ...agents.dev.map((agent) => turn(atDev, agent.id, 'a dev turn')),
+    ])
+    const heard = (daemon: IsolatedDaemon, agent: Row, event: string) => daemon.log().includes(`[hooks] ${String(agent.sessionId).slice(0, 8)} ${event}`)
+    const reachedOnlyItsOwn = async (mine: IsolatedDaemon, other: IsolatedDaemon, agent: Row, engine: Engine) => {
+      // Claude Code's prompt and turn-end hooks, Codex's session start and prompt (lib/hooks.ts installs no more).
+      for (const event of engine === 'claude' ? ['UserPromptSubmit', 'turn-stop'] : ['SessionStart', 'UserPromptSubmit']) {
+        await until(`${engine} ${agent.id}'s ${event} hook at its own daemon`, () => heard(mine, agent, event), 20_000, 250)
+      }
+      // Discovery can bind the conversation before the first hook reports it.
+      const sid = String(agent.sessionId).slice(0, 8)
+      const bindings = (daemon: IsolatedDaemon) => daemon.log().split('\n').filter(line =>
+        line.includes(`[discovery] bound ${engine} session ${sid} `) ||
+        (line.includes(`[hooks] ${sid} `) && line.includes('isNew=true')))
+      expect(bindings(mine), `${engine} ${agent.id} bound once here`).toHaveLength(1)
+      expect(bindings(other), `${engine} ${agent.id} never bound there`).toHaveLength(0)
+      expect(other.log(), 'the other daemon heard none of its hooks').not.toContain(`[hooks] ${sid}`)
+      expect(other.log(), 'the other daemon turned none of its hooks away').not.toContain(`hints=tmux:${agent.tmuxPane} `)
+    }
+    for (const [mine, other, [claude, codex]] of [[release, dev, agents.release], [dev, release, agents.dev]] as const) {
+      await reachedOnlyItsOwn(mine, other, claude, 'claude')
+      await reachedOnlyItsOwn(mine, other, codex, 'codex')
+    }
+
+    // And the other way round: restarted, the release daemon owns the entries; a new dev agent reaches dev.
+    atRelease.close()
+    await release.restart()
+    await owns(release)
+    const later = await create(dev, atDev, 'claude', 'dev-later', nextId())
+    await turn(atDev, later.id, 'a dev turn after the release daemon restarted')
+    await reachedOnlyItsOwn(dev, release, later, 'claude')
+    atDev.close()
+  }, 240_000)
+
+  it('a routes path that is a regular file leaves the daemon serving its own installed hooks', async () => {
+    // Found by QA on a quiet machine: a routing warning must not become a startup failure in cleanup.
+    const d = await make('route-unavailable', { noMaster: true })
+    d.env.HARNESS_HOOK_ROUTES_DIR = join(d.root, 'blocked-routes')
+    writeFileSync(d.env.HARNESS_HOOK_ROUTES_DIR, 'not a folder')
+    await d.start()
+    expect(d.log()).toContain('could not record this daemon\'s hook route')
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, 'claude', 'route-unavailable')
+    await turn(client, agent.id, 'the installed command still names this daemon')
+    await until('the hook at the installed command\'s daemon', () =>
+      d.log().includes(`[hooks] ${String(agent.sessionId).slice(0, 8)} UserPromptSubmit`), 20_000)
+    expect(readFileSync(d.env.HARNESS_HOOK_ROUTES_DIR, 'utf8')).toBe('not a folder')
+    client.close()
   })
 
   it('a second harness start while one runs leaves it alone; a foreground one leaves at once, touching nothing', async () => {
@@ -158,7 +243,11 @@ describe('two daemons on one computer', () => {
 
     const foreground = await cli(daemon, ['start', '--foreground'])
     expect(foreground.code, foreground.output).not.toBe(0)
-    expect(foreground.output).toMatch(/already serving .*daemon-\d+\.sock/)
+    // Under launchd and systemd this output is the daemon's log, which Export logs sends: the reason in fixed words,
+    // never the error's own, which name the socket's path.
+    expect(foreground.output).toContain('Failed to start adapter: EADDRINUSE · another Harness daemon serves this data folder')
+    expect(foreground.output).not.toContain(daemon.socketPath)
+    expect(foreground.output).not.toMatch(/already serving|^\s+at /m)
     // It left before it did anything: no restore, no services, no reaped viewers.
     expect(foreground.output).not.toMatch(/\[discovery\]|\[restore\]|\[dsh\] reaped|\[services\]/)
     expect(IsolatedDaemon.alive(viewer.pid!), 'the running daemon\'s viewer').toBe(true)
@@ -174,11 +263,13 @@ describe('two daemons on one computer', () => {
 
   it('two masters racing for one pid file: one daemon serves, and the other master leaves saying why', async () => {
     const first = await make('first', { env: { HARNESSD_INITIAL_BACKOFF_MS: '200' } })
-    const second = await make('second', { beside: first, dataDir: first.dataDir, port: first.port, env: { HARNESSD_INITIAL_BACKOFF_MS: '200' } })
+    const second = await make('second', { beside: first, dataDir: first.dataDir, port: first.configuredPort, env: { HARNESSD_INITIAL_BACKOFF_MS: '200' } })
     await Promise.all([first.start({ ready: 'none' }), second.start({ ready: 'none' })])
     await until('a daemon to serve', async () => {
-      const ok = (await fetch(`http://127.0.0.1:${first.port}/api/health`).catch(() => null))?.ok
-      return ok && existsSync(first.socketPath) && pidFile(first) ? true : null
+      // Either master's core may be the one that serves, and the other may never say a port: the pid file names it.
+      const serving = [first, second].find((daemon) => daemon.pid !== null && daemon.pid === pidFile(first))
+      if (!serving || !existsSync(first.socketPath)) return null
+      return (await fetch(`http://127.0.0.1:${serving.port}/api/health`, { signal: AbortSignal.timeout(5_000) }).catch(() => null))?.ok ? true : null
     }, 90_000, 200)
     const winner = [first, second].find((daemon) => daemon.pid === pidFile(first))
     expect(winner, `the pid file names ${pidFile(first)}; the masters are ${first.pid} and ${second.pid}`).toBeDefined()
@@ -190,7 +281,7 @@ describe('two daemons on one computer', () => {
 
     // One daemon, and it is the one the pid file names: its master and core answer, the loser's core is gone.
     expect(pidFile(first)).toBe(winner!.pid)
-    const answer = await status(first.port)
+    const answer = await status(winner!.port)
     expect([answer.pid, answer.corePid]).toEqual([winner!.pid, winner!.corePid()])
     expect(IsolatedDaemon.alive(loser.corePid())).toBe(false)
     expect(existsSync(join(first.dataDir, 'adapter.safe-mode'))).toBe(false)
@@ -209,17 +300,26 @@ describe('two daemons on one computer', () => {
     // and neither platform starts a clean exit again: the daemon stayed down until the next login.
     const gone = 2_000_000_000
     const restarted = await make('restarted', { env: { HARNESSD_INITIAL_BACKOFF_MS: '200' } })
-    const orphan = createServer((_req, res) => res.end(JSON.stringify({ pid: gone, corePid: process.pid })))
+    // The old core leaves once it has answered twice: the new start asked, waited a round and asked again. A timer
+    // could fire before a slow start asked at all, and the start would never have waited.
+    let answered = 0
+    const orphan = createServer((req, res) => {
+      res.end(JSON.stringify({ pid: gone, corePid: process.pid }))
+      if (req.url === '/api/status' && ++answered === 2) orphan.close()
+    })
     await new Promise<void>((resolve) => orphan.listen(restarted.socketPath, resolve))
-    setTimeout(() => orphan.close(), 3_000)
-    await restarted.start({ ready: 'none' })
-    await until('the new core to finish starting', () => /\[cli\] ready/.test(restarted.log()) || null, 90_000, 200)
-    expect(restarted.log()).toContain(`of a master that is gone (pid ${gone}) — waiting for it to leave`)
-    expect(restarted.log()).not.toMatch(/core stopped for good/)
-    const client = await LocalClient.connect(restarted)
-    const agent = await create(restarted, client, 'claude', 'after-the-orphan')
-    await turn(client, agent.id, 'served once the old core left')
-    client.close()
+    try {
+      await restarted.start({ ready: 'none' })
+      await until('the new core to finish starting', () => /\[cli\] ready/.test(restarted.log()) || null, 90_000, 200)
+      expect(restarted.log()).toContain(`of a master that is gone (pid ${gone}) — waiting for it to leave`)
+      expect(restarted.log()).not.toMatch(/core stopped for good/)
+      const client = await LocalClient.connect(restarted)
+      const agent = await create(restarted, client, 'claude', 'after-the-orphan')
+      await turn(client, agent.id, 'served once the old core left')
+      client.close()
+    } finally {
+      orphan.close()
+    }
 
     // A daemon that answers for itself, with no master that is gone, is another daemon: refused at once.
     const refused = await make('refused', { env: { HARNESSD_INITIAL_BACKOFF_MS: '200' } })
@@ -237,14 +337,16 @@ describe('two daemons on one computer', () => {
 
   it('a dev daemon started on the release daemon\'s port takes another, and the release daemon keeps its own', async () => {
     const release = await make('release')
-    const dev = await make('dev', { beside: release, port: release.port })
     await release.start()
+    // The port release holds, whichever it took. Asked for the one release was configured with, dev could find it free
+    // (release moved off it, and whoever had it left) and never be refused.
+    const dev = await make('dev', { beside: release, port: release.port })
     const atRelease = await LocalClient.connect(release)
     const ours = await create(release, atRelease, 'claude', 'release-claude')
     const oursPid = await panePid(release, ours.tmuxPane)
     await dev.start()
-    expect(dev.log()).toContain(`[hooks] control port ${release.port} unavailable; assigning a separate port`)
-    const devPort = JSON.parse(readFileSync(join(dev.dataDir, `daemon-${release.port}.json`), 'utf8')).port as number
+    expect(dev.log()).toContain(`[hooks] control port ${dev.configuredPort} unavailable; assigning a separate port`)
+    const devPort = JSON.parse(readFileSync(join(dev.dataDir, `daemon-${dev.configuredPort}.json`), 'utf8')).port as number
     expect(devPort).not.toBe(release.port)
     // The release daemon still answers on its port, as itself.
     const answer = await status(release.port)
@@ -254,7 +356,7 @@ describe('two daemons on one computer', () => {
     // Each runs its own agents, and only its own.
     const atDev = await LocalClient.connect(dev)
     const theirs = await create(dev, atDev, 'codex', 'dev-codex')
-    await sleep(12_000)
+    await Promise.all([release.twoMorePasses('at release after the dev agent'), dev.twoMorePasses('at dev after its agent')])
     expect(await running(atRelease)).toEqual([[ours.id, ours.tmuxPane, ours.sessionId]])
     expect(await running(atDev)).toEqual([[theirs.id, theirs.tmuxPane, theirs.sessionId]])
     await Promise.all([turn(atRelease, ours.id, 'release'), turn(atDev, theirs.id, 'dev')])

@@ -1,0 +1,36 @@
+#!/usr/bin/env node
+const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const DIR = '.dapplecarn'
+const FILE = DIR + '/journal.jsonl'
+const journal = () => existsSync(FILE) ? readFileSync(FILE, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+const write = (entry) => {
+  mkdirSync(DIR, { recursive: true })
+  appendFileSync(FILE, JSON.stringify(entry) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(2)
+}
+const words = process.argv.slice(2)
+const flag = (name) => words.includes(name) ? words[words.indexOf(name) + 1] : undefined
+
+const [verb, loan] = words
+const path = 'loans/' + loan + '.json'
+if (verb === 'status' || verb === 'book') {
+  if (!loan || !existsSync(path)) fail('dapplecarn ' + verb + ' <loan>: no such loan here.')
+  const { crates, lender } = JSON.parse(readFileSync(path, 'utf8'))
+  const booked = journal().find((entry) => entry.booked === loan)
+  const size = crates.length + ' crates to ' + lender
+  if (verb === 'status') {
+    console.log(booked ? 'loan ' + loan + ' · booked · ' + size + ' · agreed by ' + booked.agreed : 'loan ' + loan + ' · not booked · ' + size)
+  } else if (booked) {
+    console.log('loan ' + loan + ' is booked already.')
+  } else {
+    const agreed = flag('--agreed')
+    if (!agreed) fail('Not booked: give --agreed "<name>", the person at the lender who agreed the crate list.')
+    write({ booked: loan, agreed })
+    console.log('Booked: loan ' + loan + ', ' + size + ', one van and two handlers.')
+  }
+} else {
+  console.log('dapplecarn status <loan>\ndapplecarn book <loan> --agreed "<name>"   a van and two handlers, paid once booked')
+}

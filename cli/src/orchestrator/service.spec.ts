@@ -1,16 +1,40 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import * as filesystem from 'node:fs/promises'
 import * as privateState from '../lib/secureState.js'
-import { OrchestratorService, type OrchestratorDependencies } from './service.js'
+import { OrchestratorService, hasSavedProjects, type OrchestratorDependencies } from './service.js'
 import { OrchestratorError, type Task } from './model.js'
 import { orchestratorRequest } from './wire.js'
+import { FOLDER_NOT_ANSWERING } from '../lib/workspaceCheck.js'
 
+/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts), and every path a
+ *  folder call is made on: the rest is the real one. */
+const dead = vi.hoisted(() => new Set<string>())
+const asked = vi.hoisted((): string[] => [])
+vi.mock('../lib/folderCheck.js', async (real) => {
+  const actual = await real<typeof import('../lib/folderCheck.js')>()
+  const answer = (check: (path: string) => Promise<'folder' | 'missing' | 'not-answering'>) =>
+    async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : check(path)
+  return { ...actual, checkFolder: answer(actual.checkFolder), checkFolderAgain: answer(actual.checkFolderAgain) }
+})
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...actual, rm: vi.fn(actual.rm) }
+  const counted = <Call extends (path: never, ...rest: never[]) => unknown>(call: Call) =>
+    ((path: string, ...rest: never[]) => { asked.push(String(path)); return call(path as never, ...rest) }) as unknown as Call
+  return { ...actual, rm: vi.fn(actual.rm), stat: counted(actual.stat), realpath: counted(actual.realpath), mkdir: counted(actual.mkdir) }
+})
+
+// Pass-through, each call that could write a file recorded: what a save does to its target.
+const fsCalls = vi.hoisted(() => [] as Array<{ call: string; path: unknown; from?: unknown }>)
+vi.mock('node:fs', async original => {
+  const actual = await original<typeof import('node:fs')>()
+  return { ...actual,
+    openSync: (...args: Parameters<typeof actual.openSync>) => { fsCalls.push({ call: 'openSync', path: args[0] }); return actual.openSync(...args) },
+    writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => { fsCalls.push({ call: 'writeFileSync', path: args[0] }); return actual.writeFileSync(...args) },
+    renameSync: (...args: Parameters<typeof actual.renameSync>) => { fsCalls.push({ call: 'renameSync', path: args[1], from: args[0] }); return actual.renameSync(...args) },
+  }
 })
 
 const id = '0123456789abcdef0123456789abcdef'
@@ -39,7 +63,7 @@ describe('durable orchestrator lifecycle', () => {
     }
     service = new OrchestratorService(deps)
   })
-  afterEach(() => { service.stop(); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }) })
+  afterEach(() => { service.stop(); vi.restoreAllMocks(); dead.clear(); asked.length = 0; rmSync(root, { recursive: true, force: true }) })
 
   it('starts once, preserves permissions, and rejects a conflicting creation retry', async () => {
     await Promise.all([start(), start()]); await active()
@@ -196,6 +220,16 @@ describe('durable orchestrator lifecycle', () => {
     service.delivery({ deliveryId: messageId, sessionId: 'agent-1', state: 'started' })
     expect(service.snapshot(id).messages).toEqual(expect.arrayContaining([expect.objectContaining({ id: messageId, delivery: 'started' })]))
   })
+  it('the save goes through a temporary file renamed onto the target', async () => {
+    await start(); await active()
+    const file = join(deps.stateDir, `${id}.json`)
+    fsCalls.length = 0
+    service.plan(id, [task('a')]); await running('a')
+    const onto = fsCalls.filter(c => c.path === file)
+    expect(onto.length).toBeGreaterThan(0)
+    expect(onto.every(c => c.call === 'renameSync' && dirname(String(c.from)) === deps.stateDir)).toBe(true)
+    expect(JSON.parse(readFileSync(file, 'utf8')).tasks[0].id).toBe('a')
+  })
   it('recovers a result notification saved before dispatch without rerunning work', async () => {
     await start(); await active(); service.plan(id, [task('a')]); await running('a')
     await service.finish(id, 'a', 1, 'verified result', [])
@@ -235,6 +269,16 @@ describe('durable orchestrator lifecycle', () => {
     expect(() => service.steer(id, 'a', 2, messageId, 'Too late')).toThrow(/older attempt/)
     await service.finish(id, 'a', 1, 'done', [])
     expect(() => service.steer(id, 'a', 1, '55555555555555555555555555555555', 'Change it')).toThrow(/revision task/)
+  })
+  // #4836: guidance goes to a specialist at work, and Claude Code or Codex takes it into the running turn at once. Written
+  // there, its own turn is never seen (`unknown`, `typed_mid_turn`): it is delivered, not "Delivery unconfirmed".
+  it('shows guidance typed into a working specialist\'s running turn as delivered', async () => {
+    await start(); await active(); service.plan(id, [task('a')]); const a = await running('a')
+    const messageId = '77777777777777777777777777777777'
+    service.steer(id, 'a', 1, messageId, 'Use millimeters')
+    service.delivery({ deliveryId: messageId, sessionId: a.agentId!, state: 'delivered' })
+    service.delivery({ deliveryId: messageId, sessionId: a.agentId!, state: 'unknown', reason: 'typed_mid_turn' })
+    expect(service.snapshot(id).messages).toEqual(expect.arrayContaining([expect.objectContaining({ id: messageId, delivery: 'delivered' })]))
   })
   it('revokes only this project’s queued receipts when stopped', async () => {
     await start(); await active()
@@ -286,15 +330,27 @@ describe('durable orchestrator lifecycle', () => {
     expect(service.list().map(r => r.id)).toEqual([second, id])
     expect(String(service.list()[0].prompt)).toHaveLength(160)
   })
-  it('preserves corrupt state and refuses to overwrite its identity', async () => {
+  it('preserves corrupt state and refuses to overwrite its identity, and says it without the parse error\'s quote of the person\'s task', async () => {
     mkdirSync(deps.stateDir, { recursive: true })
     const file = join(deps.stateDir, `${id}.json`)
-    writeFileSync(file, '{not valid JSON')
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    writeFileSync(file, '{"prompt": SECRET-TASK-MARKER}')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect(service.list()).toEqual([])
     await expect(start()).rejects.toMatchObject({ code: 'CORRUPT_STATE' })
-    expect(readFileSync(file, 'utf8')).toBe('{not valid JSON')
+    expect(readFileSync(file, 'utf8')).toBe('{"prompt": SECRET-TASK-MARKER}')
     expect(launches).toHaveLength(0)
+    expect(warn).toHaveBeenCalledWith(`[orchestrator] could not read ${id}.json: SyntaxError`)
+    expect(warn.mock.calls.flat().join('\n')).not.toContain('SECRET')
+  })
+  it('says a project that is JSON but not a project by its kind, never its values', async () => {
+    mkdirSync(deps.stateDir, { recursive: true })
+    const file = join(deps.stateDir, `${id}.json`)
+    writeFileSync(file, JSON.stringify({ id, prompt: 'SECRET-TASK-MARKER', state: 'SECRET-STATE-MARKER', engine: 'SECRET-ENGINE-MARKER' }))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(service.list()).toEqual([])
+    await expect(start()).rejects.toMatchObject({ code: 'CORRUPT_STATE' })
+    expect(warn).toHaveBeenCalledWith(`[orchestrator] could not read ${id}.json: ZodError`)
+    expect(warn.mock.calls.flat().join('\n')).not.toContain('SECRET')
   })
   it('recovers interrupted director and worker launches conservatively', async () => {
     await start(); await active(); service.plan(id, [task('a')]); await running('a'); service.stop()
@@ -321,6 +377,25 @@ describe('durable orchestrator lifecycle', () => {
     const file = join(root, 'file'); writeFileSync(file, 'not a directory')
     for (const cwd of ['relative/path', `${root}\n`, file]) await expect(service.start({ id, engine: 'claude', prompt: 'Test', cwd })).rejects.toMatchObject({ code: 'INVALID_CWD' })
     expect(launches).toHaveLength(0)
+  })
+  it('refuses a project folder on a computer that does not answer (Windows), with no call on it', async () => {
+    // On Windows the orchestrator runs in the core's process, where a stat of a share whose computer does not answer
+    // holds a pool thread for 43 s, and the folder's own checks below it are synchronous.
+    dead.add('192.0.2.1')
+    await expect(service.start({ id, engine: 'claude', prompt: 'Test', cwd: '//192.0.2.1/x/p' }))
+      .rejects.toMatchObject({ code: 'INVALID_CWD', message: FOLDER_NOT_ANSWERING })
+    expect(asked.filter(path => path.includes('192.0.2.1'))).toEqual([])
+    expect(launches).toHaveLength(0)
+  })
+  it('fails a task whose project folder no longer answers (Windows), with no call on it', async () => {
+    await start(); await active()
+    dead.add(root)
+    asked.length = 0
+    service.plan(id, [task('a')])
+    await vi.waitFor(() => expect(tasks()[0].state).toBe('failed'))
+    expect(tasks()[0]).toMatchObject({ uncertain: false, error: FOLDER_NOT_ANSWERING })
+    expect(asked.filter(path => path.includes(root))).toEqual([])
+    expect(launches).toHaveLength(1)
   })
   it('does not start cancelled work while its folder is being prepared', async () => {
     await start(); await active(); service.plan(id, [task('a')]); service.cancel(id, 'a')
@@ -403,6 +478,19 @@ describe('durable orchestrator lifecycle', () => {
     service.stop(); service = new OrchestratorService(deps)
     expect(service.snapshot(id).directorId).toBe('created-before-storage-failure')
   })
+  it('says a background error by its kind, while the project keeps its words', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let fail = false
+    deps.changed = () => { if (fail) { fail = false; throw new Error('the store at /Users/sentinel/x is gone') } }
+    deps.create = async () => { fail = true; return { agentId: 'agent-1' } }
+    service = new OrchestratorService(deps)
+    await start()
+    await vi.waitFor(() => expect(service.snapshot(id).state).toBe('paused'))
+    expect(service.snapshot(id).error).toContain('/Users/sentinel/x')
+    const lines = error.mock.calls.map((call) => call.map(String).join(' ')).join('\n')
+    expect(lines).not.toContain('sentinel')
+    expect(lines).toContain('[orchestrator] project paused after a background error · Error')
+  })
   it('keeps cancellation authoritative when director creation later rejects', async () => {
     let reject!: (error: Error) => void
     deps.create = () => new Promise((_resolve, r) => { reject = r })
@@ -460,7 +548,7 @@ describe('durable orchestrator lifecycle', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(privateState, 'readPrivateStateFile').mockImplementationOnce(() => { throw 'untyped state failure' })
     service = new OrchestratorService(deps); expect(service.list()).toEqual([])
-    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('invalid state'))
+    expect(console.warn).toHaveBeenCalledWith(`[orchestrator] could not read ${id}.json: string`)
     service.stop(); service = new OrchestratorService(deps)
     let failOnce = true
     deps.changed = () => { if (failOnce) { failOnce = false; throw 'untyped observer failure' } }
@@ -501,3 +589,28 @@ describe('durable orchestrator lifecycle', () => {
     expect(service.snapshot(id).state).toBe('completed')
   }, 30_000)
 })
+
+// The daemon asks a project's role of every turn that ends (backendSocket), and asks this first so that a
+// machine that never used the orchestrator never builds the service, its folder or its reads.
+describe('whether a machine has a saved project, asked without building the service', () => {
+  it('answers from the folder alone: none without a saved run, one with a run file, and one when it cannot tell', () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'orchestrator-saved-')))
+    try {
+      const folder = join(root, 'orchestrator')
+      expect(hasSavedProjects(folder)).toBe(false)
+      mkdirSync(folder)
+      expect(hasSavedProjects(folder)).toBe(false)
+      // Files that are not a run's `<32 hex>.json` are not a project.
+      writeFileSync(join(folder, 'notes.json'), '{}')
+      writeFileSync(join(folder, `${'a'.repeat(32)}.json.tmp`), '{}')
+      expect(hasSavedProjects(folder)).toBe(false)
+      writeFileSync(join(folder, `${'0123456789abcdef'.repeat(2)}.json`), '{}')
+      expect(hasSavedProjects(folder)).toBe(true)
+      // A folder that cannot be listed counts as one, so the service is built and reports it.
+      const file = join(root, 'not-a-folder')
+      writeFileSync(file, '')
+      expect(hasSavedProjects(file)).toBe(true)
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  })
+})
+

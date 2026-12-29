@@ -2,8 +2,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, win32 } from 'node:path'
 import { tmpdir } from 'node:os'
+import { LAUNCHER_UNSET_LINE } from './launchers.js'
+import { systemRoot } from './windows/powershell.js'
+
+/** A write of exactly `text` reaches the disk half way, then the disk is full. `events`: each flush (of a file or a
+ *  folder) and each rename's target, as they happened. `heldStaging`: a staging folder's removal throws EBUSY, as Windows
+ *  answers for a file in it another program still holds. */
+const tear = vi.hoisted(() => ({ text: undefined as string | undefined, events: [] as string[], heldStaging: false }))
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof import('node:fs')>()
+  return { ...actual,
+    writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
+      const [target, data] = args
+      if (tear.text === undefined || data !== tear.text) return actual.writeFileSync(...args)
+      const half = tear.text.slice(0, tear.text.length >> 1)
+      if (typeof target === 'number') actual.writeSync(target, half)
+      else actual.writeFileSync(target, half)
+      throw Object.assign(new Error('ENOSPC: fixture, write'), { code: 'ENOSPC' })
+    },
+    renameSync: (...args: Parameters<typeof actual.renameSync>) => { tear.events.push(`rename ${String(args[1])}`); return actual.renameSync(...args) },
+    rmSync: (...args: Parameters<typeof actual.rmSync>) => {
+      if (tear.heldStaging && String(args[0]).includes('-staging-')) throw Object.assign(new Error('EBUSY: fixture'), { code: 'EBUSY' })
+      return actual.rmSync(...args)
+    },
+    fsyncSync: (fd: number) => { tear.events.push(actual.fstatSync(fd).isDirectory() ? 'flush folder' : 'flush file'); return actual.fsyncSync(fd) },
+  }
+})
 
 let root = ''
 let runtimeDir = ''
@@ -92,6 +118,7 @@ describe('ensureManagedRuntime', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    tear.heldStaging = false
     rmSync(root, { recursive: true, force: true })
     for (const key of ['ADAPTER_RUNTIME_DIR', 'HARNESS_BIN_DIR', 'ADAPTER_CLI_DIR', 'ADAPTER_RUNTIME_METADATA_URL', 'ADAPTER_GRID_RUNTIME_METADATA_URL', 'HARNESS_GRID_BIN']) {
       delete process.env[key]
@@ -133,6 +160,11 @@ describe('ensureManagedRuntime', () => {
     expect(node).toBe(join(runtimeDir, `node-v22.23.2-${key}`, 'bin', 'node'))
     expect(existsSync(node!)).toBe(true)
     expect(readFileSync(join(runtimeDir, 'current-node'), 'utf8').trim()).toBe(node)
+    // An emptied pointer stops Harness from starting until a reinstall: flushed before it is renamed into place.
+    const { directorySyncSupported } = await import('./secureState.js')
+    const at = tear.events.indexOf(`rename ${join(runtimeDir, 'current-node')}`)
+    expect(tear.events.slice(at - 1, at + (directorySyncSupported() ? 2 : 1)))
+      .toEqual(['flush file', `rename ${join(runtimeDir, 'current-node')}`, ...(directorySyncSupported() ? ['flush folder'] : [])])
     // Staging never survives, whatever happened.
     expect(readdirSync(runtimeDir).filter((n) => n.startsWith('.node-staging-'))).toEqual([])
   })
@@ -164,6 +196,27 @@ describe('ensureManagedRuntime', () => {
     expect(await ensureManagedRuntime()).toBeNull()
     expect(existsSync(join(runtimeDir, 'current-node'))).toBe(false)
     expect(readdirSync(runtimeDir).filter((n) => n.startsWith('.node-staging-'))).toEqual([])
+  })
+
+  it('takes a runtime it laid down when its staging cannot be removed', async () => {
+    const key = currentPlatformKey()
+    const { bytes, root: archiveRoot } = buildArchive('v22.23.6', key)
+    stubFetch(manifestFor('node', key, 'v22.23.6', bytes, archiveRoot), bytes)
+    const { ensureManagedRuntime } = await load()
+    tear.heldStaging = true
+
+    expect(await ensureManagedRuntime()).toBe(join(runtimeDir, `node-v22.23.6-${key}`, 'bin', 'node'))
+  })
+
+  it('keeps what it has when the archive does not unpack and its staging cannot be removed', async () => {
+    const key = currentPlatformKey()
+    const bytes = Buffer.from('not a gzipped tarball')
+    stubFetch(manifestFor('node', key, 'v22.23.7', bytes, `node-v22.23.7-${key}`), bytes)
+    const { ensureManagedRuntime } = await load()
+    tear.heldStaging = true
+
+    expect(await ensureManagedRuntime()).toBeNull()
+    expect(existsSync(join(runtimeDir, 'current-node'))).toBe(false)
   })
 
   it('downloads a runtime with no deadline, only a silence of five minutes: a slow link must be able to finish it', async () => {
@@ -238,6 +291,206 @@ describe('ensureManagedRuntime', () => {
   })
 })
 
+/** A Node already laid down under the runtime dir and named by `current-node`, as an installer leaves it. */
+function installedNode(version: string, key: string): string {
+  const dir = join(runtimeDir, `node-${version}-${key}`, 'bin')
+  mkdirSync(dir, { recursive: true })
+  const bin = join(dir, 'node')
+  writeFileSync(bin, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  writeFileSync(join(runtimeDir, 'current-node'), `${bin}\n`)
+  return bin
+}
+
+describe('ensureNodeFollowsPin', () => {
+  const key = currentPlatformKey()
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'harness-node-pin-'))
+    runtimeDir = join(root, '.harness', 'runtime')
+    binDir = join(root, '.local', 'bin')
+    cliDir = join(root, '.harness', 'cli')
+    for (const dir of [runtimeDir, binDir, cliDir]) mkdirSync(dir, { recursive: true })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    rmSync(root, { recursive: true, force: true })
+    for (const key of ['ADAPTER_RUNTIME_DIR', 'HARNESS_BIN_DIR', 'ADAPTER_CLI_DIR', 'ADAPTER_RUNTIME_METADATA_URL', 'ADAPTER_GRID_RUNTIME_METADATA_URL', 'HARNESS_GRID_BIN']) {
+      delete process.env[key]
+    }
+  })
+
+  const currentNode = () => readFileSync(join(runtimeDir, 'current-node'), 'utf8').trim()
+  /** The manifest and the archive, counted by what was asked for. */
+  const served = (manifest: unknown, archive: Buffer): string[] => {
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (input: string | URL) => {
+      const url = String(input)
+      asked.push(url.endsWith('metadata.json') ? 'manifest' : 'archive')
+      if (url.endsWith('metadata.json')) return { ok: true, json: async () => manifest } as unknown as Response
+      return { ok: true, arrayBuffer: async () => archive.buffer.slice(archive.byteOffset, archive.byteOffset + archive.byteLength) } as unknown as Response
+    })
+    return asked
+  }
+
+  it('installs the manifest Node when the managed one is 22, and leaves current-node to the update that moves to it', async () => {
+    const old = installedNode('v22.23.2', key)
+    const { bytes, root: archiveRoot } = buildArchive('v24.22.2', key)
+    stubFetch(manifestFor('node', key, 'v24.22.2', bytes, archiveRoot), bytes)
+    const { ensureNodeFollowsPin } = await load()
+
+    const result = await ensureNodeFollowsPin(() => {})
+
+    const node = join(runtimeDir, `node-v24.22.2-${key}`, 'bin', 'node')
+    expect(result).toEqual({ node, reason: null, pin: 'v24.22.2' })
+    // Named only together with a stage, on its probation (lib/selfUpdate.ts `startSelfUpdater`): a build that is not
+    // staged must leave the next start on the Node the daemon runs on.
+    expect(currentNode()).toBe(old)
+    // Engines installed with npm under 22 live in its folder, and are still found there.
+    expect(existsSync(old)).toBe(true)
+  })
+
+  it('moves a managed 24.22.2 to the 24.22.3 the manifest pins, beside it', async () => {
+    const old = installedNode('v24.22.2', key)
+    const { bytes, root: archiveRoot } = buildArchive('v24.22.3', key)
+    const asked = served(manifestFor('node', key, 'v24.22.3', bytes, archiveRoot), bytes)
+    const { ensureNodeFollowsPin } = await load()
+
+    const result = await ensureNodeFollowsPin(() => {})
+
+    expect(result).toEqual({ node: join(runtimeDir, `node-v24.22.3-${key}`, 'bin', 'node'), reason: null, pin: 'v24.22.3' })
+    expect(asked).toEqual(['manifest', 'archive'])
+    expect(currentNode()).toBe(old)
+    expect(existsSync(old)).toBe(true)
+  })
+
+  it('moves 24.9.9 to 24.10.0: the parts are numbers', async () => {
+    installedNode('v24.9.9', key)
+    const { bytes, root: archiveRoot } = buildArchive('v24.10.0', key)
+    served(manifestFor('node', key, 'v24.10.0', bytes, archiveRoot), bytes)
+    const { ensureNodeFollowsPin } = await load()
+
+    expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: join(runtimeDir, `node-v24.10.0-${key}`, 'bin', 'node'), reason: null, pin: 'v24.10.0' })
+  })
+
+  it('keeps 24.22.2 when the 24.22.3 archive does not match its sha256', async () => {
+    const old = installedNode('v24.22.2', key)
+    const { bytes, root: archiveRoot } = buildArchive('v24.22.3', key)
+    served(manifestFor('node', key, 'v24.22.3', bytes, archiveRoot, { sha256: 'a'.repeat(64) }), bytes)
+    const { ensureNodeFollowsPin } = await load()
+
+    expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: old, reason: 'download-failed', pin: 'v24.22.3' })
+    expect(existsSync(join(runtimeDir, `node-v24.22.3-${key}`))).toBe(false)
+    expect(currentNode()).toBe(old)
+  })
+
+  it('never moves down, nor to the Node it has: only the manifest is read', async () => {
+    const installed = installedNode('v24.10.0', key)
+    for (const pinned of ['v24.9.9', 'v24.10.0']) {
+      const { bytes, root: archiveRoot } = buildArchive(pinned, key)
+      const asked = served(manifestFor('node', key, pinned, bytes, archiveRoot), bytes)
+      const { ensureNodeFollowsPin } = await load()
+
+      expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: installed, reason: null, pin: pinned })
+      expect(asked).toEqual(['manifest'])
+    }
+    expect(existsSync(join(runtimeDir, `node-v24.9.9-${key}`))).toBe(false)
+    expect(currentNode()).toBe(installed)
+  })
+
+  it('keeps 22 when the manifest only has 22', async () => {
+    const old = installedNode('v22.23.2', key)
+    const { bytes, root: archiveRoot } = buildArchive('v22.23.3', key)
+    stubFetch(manifestFor('node', key, 'v22.23.3', bytes, archiveRoot), bytes)
+    const { ensureNodeFollowsPin } = await load()
+
+    expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: old, reason: 'no-manifest-entry', pin: null })
+    expect(currentNode()).toBe(old)
+  })
+
+  it('keeps 22 when 24 does not run', async () => {
+    const old = installedNode('v22.23.2', key)
+    const { bytes, root: archiveRoot } = buildArchive('v24.22.2', key, 'node', '#!/bin/sh\nexit 1\n')
+    stubFetch(manifestFor('node', key, 'v24.22.2', bytes, archiveRoot), bytes)
+    const { ensureNodeFollowsPin } = await load()
+
+    expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: old, reason: 'does-not-run', pin: 'v24.22.2' })
+    expect(currentNode()).toBe(old)
+  })
+
+  it('keeps 22 when the archive does not match the manifest', async () => {
+    const old = installedNode('v22.23.2', key)
+    const { bytes, root: archiveRoot } = buildArchive('v24.22.2', key)
+    stubFetch(manifestFor('node', key, 'v24.22.2', bytes, archiveRoot, { sha256: 'a'.repeat(64) }), bytes)
+    const { ensureNodeFollowsPin } = await load()
+
+    expect(await ensureNodeFollowsPin(() => {})).toEqual({ node: old, reason: 'download-failed', pin: 'v24.22.2' })
+    expect(currentNode()).toBe(old)
+  })
+
+  it('gives up on a manifest that never answers', async () => {
+    const old = installedNode('v22.23.2', key)
+    // Holds the request until the caller's own signal ends it, as a server that never answers does.
+    vi.stubGlobal('fetch', (_input: string | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(init.signal!.reason))
+    }))
+    const { ensureNodeFollowsPin } = await load()
+
+    const started = performance.now()
+    expect(await ensureNodeFollowsPin(() => {}, { timeoutMs: 50 })).toEqual({ node: old, reason: 'manifest-unreachable', pin: null })
+    expect(performance.now() - started).toBeLessThan(1_000)
+  })
+
+  it('a runtime ready or kept names no folder', async () => {
+    // Export logs sends the log off the machine, and the runtime folder is under the person's home.
+    rmSync(root, { recursive: true, force: true })
+    root = mkdtempSync(join(tmpdir(), 'sentinel-'))
+    runtimeDir = join(root, '.harness', 'runtime')
+    binDir = join(root, '.local', 'bin')
+    cliDir = join(root, '.harness', 'cli')
+    for (const dir of [runtimeDir, binDir, cliDir]) mkdirSync(dir, { recursive: true })
+    installedNode('v22.23.2', key)
+    const lines: string[] = []
+    const log = (line: string): void => { lines.push(line) }
+    const broken = buildArchive('v24.22.2', key, 'node', '#!/bin/sh\nexit 1\n')
+    stubFetch(manifestFor('node', key, 'v24.22.2', broken.bytes, broken.root), broken.bytes)
+    expect(await (await load()).ensureNodeFollowsPin(log)).toMatchObject({ reason: 'does-not-run' })
+    const good = buildArchive('v24.22.3', key)
+    stubFetch(manifestFor('node', key, 'v24.22.3', good.bytes, good.root), good.bytes)
+    expect(await (await load()).ensureNodeFollowsPin(log)).toMatchObject({ reason: null })
+
+    const said = lines.join('\n')
+    expect(said).not.toContain('sentinel')
+    expect(said).toContain('  ✗ Node stays on the one installed: does-not-run')
+    expect(said).toContain('  ✓ Node runtime ready (v24.22.3)')
+  })
+
+  it('touches nothing on a computer with no managed Node, and says so when the Node it runs on is too old', async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const { ensureNodeFollowsPin } = await load()
+
+    expect(await ensureNodeFollowsPin(() => {}, { running: '22.23.2' })).toEqual({ node: null, reason: 'unmanaged', pin: null })
+    expect(await ensureNodeFollowsPin(() => {}, { running: '24.22.2' })).toEqual({ node: null, reason: null, pin: null })
+    expect(fetchSpy).toHaveBeenCalledTimes(0)
+  })
+
+  it('never touches a Node outside the runtime folder that current-node names, such as one on PATH', async () => {
+    const own = join(root, 'usr', 'local', 'bin', 'node')
+    mkdirSync(dirname(own), { recursive: true })
+    writeFileSync(own, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    writeFileSync(join(runtimeDir, 'current-node'), `${own}\n`)
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const { ensureNodeFollowsPin } = await load()
+
+    expect(await ensureNodeFollowsPin(() => {}, { running: '24.22.2' })).toEqual({ node: null, reason: null, pin: null })
+    expect(fetchSpy).toHaveBeenCalledTimes(0)
+    expect(currentNode()).toBe(own)
+    expect(readdirSync(runtimeDir)).toEqual(['current-node'])
+  })
+})
+
 /**
  * The managed grid follows the PIN, where the managed Node stops at "one is installed": the harness
  * manifest names the grid version this daemon can drive, and a pin that moved must reach a machine
@@ -286,6 +539,7 @@ describe('ensureManagedGrid', () => {
   })
 
   afterEach(() => {
+    tear.text = undefined
     vi.unstubAllGlobals()
     // 0555 directories cannot be emptied as they are; give them back before the sweep.
     for (const entry of readdirSync(runtimeDir)) {
@@ -342,6 +596,20 @@ describe('ensureManagedGrid', () => {
     // deleting it would take `grid` away from an agent mid-conversation. One version back stays.
     expect(existsSync(previous)).toBe(true)
     expect(existsSync(join(runtimeDir, `grid-0.3.45-${key}`))).toBe(false)
+  })
+
+  it('a pointer write that fails leaves the old pointer', async () => {
+    const previous = installedGrid('0.3.46', key, true)
+    const { bytes, root: archiveRoot } = buildArchive('0.3.47', key, 'grid')
+    stubFetch(manifestFor('grid', key, '0.3.47', bytes, archiveRoot), bytes)
+    tear.text = `${join(runtimeDir, `grid-0.3.47-${key}`, 'bin', 'grid')}\n`
+
+    const { ensureManagedGrid } = await load()
+
+    expect(await ensureManagedGrid()).toBe(previous)
+    // Desktop Harness and the hook installer run what it names: never half a path.
+    expect(readFileSync(join(runtimeDir, 'current-grid'), 'utf8')).toBe(`${previous}\n`)
+    expect(readdirSync(runtimeDir).filter((n) => n.endsWith('.tmp'))).toEqual([])
   })
 
   it('tries a pin that does not run on this computer ONCE, and remembers', async () => {
@@ -457,9 +725,10 @@ describe('startGridPinRecheck', () => {
     }
   })
 
-  /** A snapshot of everything under the runtime dir: names, sizes and times. */
+  /** A snapshot of everything under the runtime dir: names, inodes, sizes and times. A write renames a new file in,
+   *  so the inode tells a rewrite that lands in the same clock tick as the last one. */
   const tree = (): string[] => readdirSync(runtimeDir, { recursive: true, withFileTypes: true })
-    .map((entry) => { const path = join(entry.parentPath, entry.name); const st = statSync(path); return `${path}:${st.size}:${st.mtimeMs}` })
+    .map((entry) => { const path = join(entry.parentPath, entry.name); const st = statSync(path); return `${path}:${st.ino}:${st.size}:${st.mtimeMs}` })
     .sort()
 
   it('re-reads the pin every ten minutes, writes nothing while it matches, and a moved pin reaches the next grid call', async () => {
@@ -537,7 +806,7 @@ describe('ensureLauncher', () => {
     const { ensureLauncher } = await load()
     ensureLauncher(NODE)
 
-    expect(readFileSync(launcherPath(), 'utf8')).toBe(`#!/bin/sh\nexec '${NODE}' '${cliPath()}' "$@"\n`)
+    expect(readFileSync(launcherPath(), 'utf8')).toBe(`#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${NODE}' '${cliPath()}' "$@"\n`)
   })
 
   it('repairs an absolute system-Node launcher from the public installer', async () => {
@@ -576,7 +845,7 @@ describe('ensureLauncher', () => {
   })
 
   it('leaves a launcher that already points at the right Node untouched', async () => {
-    const correct = `#!/bin/sh\nexec '${NODE}' '${cliPath()}' "$@"\n`
+    const correct = `#!/bin/sh\n${LAUNCHER_UNSET_LINE}\nexec '${NODE}' '${cliPath()}' "$@"\n`
     writeFileSync(launcherPath(), correct, { mode: 0o755 })
 
     const { ensureLauncher } = await load()
@@ -684,5 +953,76 @@ describe('hn launcher migration', () => {
     chmodSync(binDir, 0o555)
     expect(ensureHnLauncher(cliPath())).toBe(false)
     expect(existsSync(hnPath())).toBe(false)
+  })
+})
+
+describe('the managed runtimes on Windows', () => {
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'harness-runtime-windows-'))
+    runtimeDir = join(root, '.harness', 'runtime')
+    binDir = join(root, '.local', 'bin')
+    cliDir = join(root, '.harness', 'cli')
+    mkdirSync(runtimeDir, { recursive: true })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+    rmSync(root, { recursive: true, force: true })
+    for (const key of ['ADAPTER_RUNTIME_DIR', 'HARNESS_BIN_DIR', 'ADAPTER_CLI_DIR', 'ADAPTER_RUNTIME_METADATA_URL', 'ADAPTER_GRID_RUNTIME_METADATA_URL', 'HARNESS_GRID_BIN']) {
+      delete process.env[key]
+    }
+  })
+
+  it('names the Windows platforms the way the manifests key them, and nothing it publishes nothing for', async () => {
+    const { platformKey } = await load()
+    expect(platformKey('win32', 'x64')).toBe('win32-x64')
+    expect(platformKey('win32', 'arm64')).toBe('win32-arm64')
+    expect(platformKey('darwin', 'arm64')).toBe('darwin-arm64')
+    expect(platformKey('linux', 'x64')).toBe('linux-x64')
+    expect(platformKey('win32', 'ia32')).toBeNull()
+    expect(platformKey('freebsd', 'x64')).toBeNull()
+  })
+
+  it('unpacks with the tar.exe Windows ships, never a tar from PATH, and nodejs.org\'s tarball with /usr/bin/tar elsewhere', async () => {
+    // Windows' own folder, as the file system names it: a SystemRoot variable is whoever runs the command's.
+    vi.stubEnv('SystemRoot', 'D:\\Elsewhere')
+    vi.stubEnv('windir', 'D:\\Elsewhere')
+    const { unpackCommand } = await load()
+    const unpack = unpackCommand('C:\\r\\.node-staging-1\\node.zip', 'C:\\r\\.node-staging-1', 'win32')
+    expect(unpack.file).not.toContain('Elsewhere')
+    expect(unpack).toEqual({
+      file: win32.join(systemRoot(), 'System32', 'tar.exe'),
+      args: ['-xf', 'C:\\r\\.node-staging-1\\node.zip', '-C', 'C:\\r\\.node-staging-1'],
+    })
+    expect(unpackCommand('/r/node.tar.gz', '/r', 'darwin')).toEqual({ file: '/usr/bin/tar', args: ['-xzf', '/r/node.tar.gz', '-C', '/r'] })
+  })
+
+  it('lays Node out as nodejs.org ships it: a zip with node.exe at its root folder on Windows, bin/node in a tarball elsewhere', async () => {
+    const { runtimeLayout } = await load()
+    expect(runtimeLayout('win32')).toEqual({ archiveSuffix: '.zip', nodeBinary: 'node.exe', eol: '\r\n' })
+    expect(runtimeLayout('darwin')).toEqual({ archiveSuffix: '.tar.gz', nodeBinary: join('bin', 'node'), eol: '\n' })
+    expect(runtimeLayout('linux')).toEqual({ archiveSuffix: '.tar.gz', nodeBinary: join('bin', 'node'), eol: '\n' })
+  })
+
+  it('lays no managed grid down on Windows: only the manifest is read, for the version grid\'s installer lays down (gridWindowsPin.ts)', async () => {
+    installedGrid('0.3.47', 'win32-x64', true)
+    const before = readdirSync(runtimeDir).sort()
+    // An archive entry, as a mistaken publish could leave: still never downloaded. Its version is below Windows'
+    // floor, so no installer runs either.
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ grid: { 'win32-x64': {
+      version: '0.3.48', url: 'https://example.test/grid.tar.gz', sha256: 'x', archiveRoot: 'grid-0.3.48-win32-x64',
+    } } })))
+    vi.stubGlobal('fetch', fetchSpy)
+    const { ensureManagedGrid } = await load()
+    const platform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      expect(await ensureManagedGrid()).toBeNull()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform })
+    }
+    expect(fetchSpy.mock.calls.map((call) => String((call as unknown[])[0]))).toEqual(['https://example.test/runtime/grid/metadata.json'])
+    expect(readdirSync(runtimeDir).sort()).toEqual(before)
   })
 })

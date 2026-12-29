@@ -1,0 +1,4 @@
+[
+  { "source": "/jobs", "destination": "/careers", "permanent": true },
+  { "source": "/jobs/:id", "destination": "/careers/:id", "permanent": true }
+]

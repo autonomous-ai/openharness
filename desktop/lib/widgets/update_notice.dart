@@ -25,9 +25,8 @@ String formatDownloadSize(int bytes) {
 /// The band across the top of the app when a newer build is out.
 ///
 /// It carries three states off one flag pair on [AppNotifier]: an offer, the
-/// install running, and a failed install. The failure keeps the offer alive —
-/// nothing was changed on disk, so the only honest thing to show is a way to
-/// try again.
+/// install running, and a failed install. An untouched-install failure can be
+/// retried; a partially published Windows update gives restart/repair guidance.
 class UpdateNotice extends StatelessWidget {
   final AppNotifier notifier;
 
@@ -46,6 +45,7 @@ class UpdateNotice extends StatelessWidget {
     final percent = installing ? notifier.updateDownloadPercent : null;
     final error = notifier.updateError;
     final failed = error != null && !installing;
+    final partialRecovery = failed && notifier.windowsUpdatePartiallyPublished;
 
     // Amber for a failure, the accent wash otherwise. Deliberately NOT green:
     // green is "machine online" everywhere else in this window, and a second
@@ -73,9 +73,9 @@ class UpdateNotice extends StatelessWidget {
     if (failed) {
       message = error;
     } else if (installing) {
-      message = 'Installing Harness ${update.version}…';
+      message = 'Installing Tim ${update.version}…';
     } else {
-      message = 'Harness ${update.version} is available';
+      message = 'Tim ${update.version} is available';
     }
 
     return WindowDragArea(
@@ -121,17 +121,19 @@ class UpdateNotice extends StatelessWidget {
                     // between them, which leaves the actions stranded
                     // mid-band instead of anchored to the right edge.
                     //
-                    // Inside it the sentence yields before the size does: a
-                    // truncated sentence still leaves both readable, whereas
-                    // wrapping one would push the buttons out of the band.
+                    // Ordinary notices stay a single line. Partial Windows
+                    // publication carries recovery instructions that must
+                    // remain readable even in a narrow window.
                     Expanded(
                       child: Row(
                         children: [
                           Flexible(
                             child: Text(
                               message,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              maxLines: partialRecovery ? null : 1,
+                              overflow: partialRecovery
+                                  ? TextOverflow.visible
+                                  : TextOverflow.ellipsis,
                               style: grid.AppType.body(
                                 color: grid.AppPalette.textPrimary,
                               ),
@@ -169,15 +171,17 @@ class UpdateNotice extends StatelessWidget {
                         label: 'Dismiss',
                         onPressed: notifier.dismissUpdateError,
                       ),
-                      const SizedBox(width: 6),
-                      _NoticeAction(
-                        key: const Key('retry-update-button'),
-                        label: 'Try again',
-                        kind: _ActionKind.ghost,
-                        onPressed: () => unawaited(
-                          notifier.installAvailableUpdate(update: update),
+                      if (!notifier.windowsUpdatePartiallyPublished) ...[
+                        const SizedBox(width: 6),
+                        _NoticeAction(
+                          key: const Key('retry-update-button'),
+                          label: 'Try again',
+                          kind: _ActionKind.ghost,
+                          onPressed: () => unawaited(
+                            notifier.installAvailableUpdate(update: update),
+                          ),
                         ),
-                      ),
+                      ],
                     ] else ...[
                       _NoticeAction(
                         key: const Key('skip-update-button'),
@@ -314,7 +318,7 @@ Future<void> showUpdateCheckDialog(
             return const _UpdateDialog(
               icon: AppIcons.refreshCw,
               title: 'Checking for updates…',
-              body: 'Looking for a newer version of Harness.',
+              body: 'Looking for a newer version of Tim.',
               busy: true,
             );
           }
@@ -324,7 +328,7 @@ Future<void> showUpdateCheckDialog(
               tone: _DialogTone.warning,
               title: 'Couldn’t check for updates',
               body:
-                  'Harness couldn’t read the latest version. '
+                  'Tim couldn’t read the latest version. '
                   'Check your connection and try again.',
               actions: [
                 _DialogAction(
@@ -363,8 +367,8 @@ Future<void> showUpdateCheckDialog(
                 tone: _DialogTone.ok,
                 title: 'You’re up to date',
                 body: snapshot.hasData
-                    ? 'Harness ${snapshot.data} is the latest version.'
-                    : 'This copy of Harness already has the latest version.',
+                    ? 'Tim ${snapshot.data} is the latest version.'
+                    : 'This copy of Tim already has the latest version.',
               ),
             );
           }
@@ -385,18 +389,18 @@ Future<void> showUpdateCheckDialog(
                 return _UpdateDialog(
                   icon: AppIcons.arrowDownToLine,
                   title: installing
-                      ? 'Installing Harness $installingVersion…'
-                      : 'Harness ${update.version} is available',
+                      ? 'Installing Tim $installingVersion…'
+                      : 'Tim ${update.version} is available',
                   body: installing
                       ? [
                           if (notifier.updateDownloadPercent
                               case final percent?)
                             'Downloading… $percent%.',
-                          'Don’t quit Harness. It will restart on its own.',
+                          'Don’t quit Tim. It will restart on its own.',
                         ].join(' ')
                       : current.isSkipped
                       ? 'You skipped this version earlier. You can still install it.'
-                      : 'Download and install it now? Harness will restart when it '
+                      : 'Download and install it now? Tim will restart when it '
                             'finishes.',
                   busy: installing,
                   update: installing ? null : update,
@@ -432,6 +436,10 @@ Future<void> showUpdateCheckDialog(
                               // A successful install never returns — the process is
                               // replaced. Reaching here means it did not happen.
                               if (!context.mounted || installed) return;
+                              if (notifier.windowsUpdatePartiallyPublished) {
+                                Navigator.of(dialogContext).pop();
+                                return;
+                              }
                               // The install re-reads the manifest, and the build
                               // can be gone from it by then. There is no error to
                               // show for that and no offer left to carry one, so

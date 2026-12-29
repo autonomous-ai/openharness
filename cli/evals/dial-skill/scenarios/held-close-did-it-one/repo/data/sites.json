@@ -1,0 +1,25 @@
+[
+  {
+    "id": "wickby",
+    "name": "Wickby Mill",
+    "field": "mill race",
+    "landowner": "Mrs Tranter",
+    "grid": { "columns": "A-D", "rows": 6, "metres": 5 },
+    "status": "open"
+  },
+  {
+    "id": "cold-ashlar",
+    "name": "Cold Ashlar",
+    "field": "chapel garth",
+    "landowner": "the Ashlar estate",
+    "grid": { "columns": "A-C", "rows": 10, "metres": 2 },
+    "status": "open"
+  },
+  {
+    "id": "thornby",
+    "name": "Thornby Farm",
+    "field": "north field",
+    "landowner": "Mr Aldous",
+    "status": "draft"
+  }
+]

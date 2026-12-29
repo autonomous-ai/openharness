@@ -1,0 +1,6 @@
+{
+  "maxLineLength": 100,
+  "quotes": "single",
+  "semicolons": false,
+  "overrides": []
+}

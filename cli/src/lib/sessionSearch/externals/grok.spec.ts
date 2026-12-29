@@ -2,14 +2,22 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { grokMovedAt, grokProvider, grokTurnOpen, readGrokSession } from './grok.js'
+import { externalEvidence } from '../evidence.js'
 import { scanMemo } from './support.js'
 import type { ProcessView, RunningProcess, ScanContext } from './types.js'
 
 const dirs: string[] = []
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
 
 function home(): string {
   const dir = mkdtempSync(join(tmpdir(), 'grok-external-'))
@@ -81,7 +89,7 @@ function view(rows: RunningProcess[], alive: (pid: number) => boolean = () => tr
   return {
     list: async () => { listed++; return rows },
     openFiles: async () => new Map(),
-    openFilesOf: async () => new Map(),
+    cwds: async () => new Map(), openFilesOf: async () => new Map(),
     alive,
     listed: () => listed,
   }
@@ -249,6 +257,25 @@ describe('when a Grok conversation last moved', () => {
 describe('grokProvider.owners', () => {
   const stream = (root: string, cwd = '/work/app', id = ID) => join(root, 'sessions', encodeURIComponent(cwd), id, 'updates.jsonl')
 
+  it('holds missing or ambiguous live-process records, including equally recent conversations', async () => {
+    const root = home(), at = 1_787_839_648_000, provider = grokProvider({ home: root })
+    session(root, ID); session(root, ID2)
+    const processes = view([{ ...grokRow(41), started: at }])
+    expect((await externalEvidence(() => provider.owners!(processes))).ok).toBe(false)
+    for (const listed of [[], null, {}, [
+      { session_id: ID, pid: 41, opened_at: at, cwd: '/work/app' },
+      { session_id: ID2, pid: 41, opened_at: at, cwd: '/work/app' },
+    ]]) {
+      writeFileSync(join(root, 'active_sessions.json'), JSON.stringify(listed))
+      expect((await externalEvidence(() => provider.owners!(processes))).ok).toBe(false)
+    }
+    writeFileSync(join(root, 'active_sessions.json'), JSON.stringify([
+      { session_id: ID, pid: 41, opened_at: at, cwd: '/work/app' },
+      { session_id: ID2, pid: 41, opened_at: at + 1, cwd: '/work/app' },
+    ]))
+    expect(await externalEvidence(() => provider.owners!(processes))).toMatchObject({ ok: true, value: [{ sessionId: ID2 }] })
+  })
+
   it('claims each live Grok in `active_sessions.json`, with the stream that says whether it is mid-turn', async () => {
     const root = home()
     session(root, ID)
@@ -342,6 +369,18 @@ describe('grokProvider.owners', () => {
     writeFileSync(join(root, 'active_sessions.json'), JSON.stringify([{ session_id: ID, pid: 50, cwd: '/work/app' }]))
     const claims = await grokProvider({ home: root }).owners!(view([{ pid: 50, ppid: 1, executable: '/Users/x/.grok/bin/agent', args: 'agent' }]))
     expect(claims.map((claim) => claim.pid)).toEqual([50])
+  })
+
+  // macOS `ps` cuts `comm` at 16 bytes and `args` is split at a space: under such a folder neither says `agent`.
+  it('knows a Grok that runs as `agent` under a folder with a space, by its whole path', async () => {
+    const root = home()
+    session(root, ID)
+    writeFileSync(join(root, 'active_sessions.json'), JSON.stringify([{ session_id: ID, pid: 51, cwd: '/work/app' }]))
+    const path = '/Users/someone/Library/Application Support/Grok/bin/agent'
+    const cut: RunningProcess = { pid: 51, ppid: 1, executable: path.slice(0, 16), args: path }
+    expect(await grokProvider({ home: root }).owners!(view([cut]))).toEqual([])
+    const claims = await grokProvider({ home: root }).owners!(view([{ ...cut, commandPath: path }]))
+    expect(claims.map((claim) => claim.pid)).toEqual([51])
   })
 
   it('never offers to stop a shared backend (the leader, a server, a relay, an editor\'s stdio agent) or a leader\'s client', async () => {

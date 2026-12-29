@@ -17,7 +17,6 @@ import {
   forgetHermesHomes,
   hermesConfigHomes,
   hermesDbPath,
-  hermesHomeFromEnv,
   listHermesHomes,
 } from './home.js'
 
@@ -82,21 +81,13 @@ d('hermes homes', () => {
     expect(await findHermesHomeForSession(acp, homes)).toBe(demo)
     // The one the old code could not see: its row is in the profile's store, not the default one.
     expect(await findHermesHomeForSession(PROFILE_SESSION, homes)).toBe(demo)
+    // Hermes 0.23's unified runtime: `local-<sha256>`, beside the old shapes in the same store.
+    const local = `local-${'ab'.repeat(32)}`
+    execFileSync('sqlite3', [hermesDbPath(demo), `INSERT INTO sessions VALUES ('${local}','local','/tmp/x');`])
+    expect(await findHermesHomeForSession(local, homes)).toBe(demo)
     // A session no store has yet — the caller falls back to the default rather than guessing.
     expect(await findHermesHomeForSession('20260101_000000_abcdef', homes)).toBeNull()
     // Not a Hermes id at all: refused without opening anything.
     expect(await findHermesHomeForSession('../../etc/passwd', homes)).toBeNull()
-  })
-
-  it('reads a home off a process environment, and only a real one', () => {
-    expect(hermesHomeFromEnv('hermes', { HERMES_HOME: '/home/u/.hermes/profiles/demo' }, '/home/u/.hermes'))
-      .toBe('/home/u/.hermes/profiles/demo')
-    // The default home is "no profile" — the row stays null, as `codexHome` does.
-    expect(hermesHomeFromEnv('hermes', { HERMES_HOME: '/home/u/.hermes/' }, '/home/u/.hermes')).toBeNull()
-    expect(hermesHomeFromEnv('hermes', {}, '/home/u/.hermes')).toBeNull()
-    // Junk, and another engine's process, say nothing.
-    expect(hermesHomeFromEnv('hermes', { HERMES_HOME: 'relative/path' }, '/home/u/.hermes')).toBeNull()
-    expect(hermesHomeFromEnv('hermes', { HERMES_HOME: '/bad\u0000path' }, '/home/u/.hermes')).toBeNull()
-    expect(hermesHomeFromEnv('codex', { HERMES_HOME: '/home/u/.hermes/profiles/demo' }, '/home/u/.hermes')).toBeNull()
   })
 })

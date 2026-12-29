@@ -1,18 +1,28 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
-import 'package:cryptography/cryptography.dart';
+import 'package:cryptography/dart.dart' show DartSha256;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 import '../core/runtime_architecture.dart';
 import '../core/runtime_platform.dart';
 import '../core/app_version.dart';
+import '../core/staging_build.dart';
+import '../logging/app_log.dart';
+import 'helper_script.dart';
+import 'tauri_signature.dart';
+import 'update_signature.dart';
+import 'windows_update_swap.dart';
 
 /// Published by `scripts/upload-desktop.sh` (`make upload-desktop`) — see
 /// `RELEASE.md` for the full publish-side design this mirrors.
 const _defaultMetadataUrl =
     'https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/desktop/metadata.json';
+const _stagingMetadataUrl =
+    'https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/staging/desktop/metadata.json';
 
 /// Override for testing against a scratch manifest without touching the real one — see RELEASE.md's
 /// "Rolling out safely" section. Empty (the default) means "use the real manifest".
@@ -27,24 +37,38 @@ const _metadataUrlOverride = String.fromEnvironment(
 /// build will poll the real one and offer to replace itself with a release.
 const _forceUpdateChecks = bool.fromEnvironment('DESKTOP_UPDATE_FORCE');
 
-/// The macOS build every Mac can run, rendered on Skia: what an Intel Mac installs, what every install
-/// from before the Intel/Apple Silicon split polls on either CPU, and what the website download
-/// serves. Must match the `intel` row of scripts/publish-macos-variant.sh — RELEASE.md, "Two macOS
-/// builds", has the why.
-const _otaKeyMacOS = 'desktop-macos';
+/// Tim's keys alone. The old desktop-* keys, which installs from before Tim read, stay frozen at the
+/// bridge release that moved them to Tim (RELEASE.md, "Tim: the bridge release").
+///
+/// The macOS build every Mac can run, rendered on Skia: what an Intel Mac installs and what the
+/// website download serves. Must match the `intel` row of scripts/publish-macos-variant.sh —
+/// RELEASE.md, "Two macOS builds", has the why.
+const _otaKeyMacOS = 'tim-macos';
 
 /// The Apple Silicon build, rendered on Impeller. Must match the `apple-silicon` row of
 /// scripts/publish-macos-variant.sh.
-const _otaKeyMacOSArm64 = 'desktop-macos-arm64';
+const _otaKeyMacOSArm64 = 'tim-macos-arm64';
+const _otaKeyWindowsX64 = 'tim-windows-x64';
+const _otaKeyWindowsArm64 = 'tim-windows-arm64';
+
+/// The bundle at the top of Tim's macOS zip. Its executable stays Contents/MacOS/Harness, so the
+/// swap below finds it whether the install it replaces is Tim.app or a Harness.app not moved yet.
+const _macBundle = 'Tim.app';
 
 /// `arm64` or `x64` for the CPU this process runs on: which Linux artifact to fetch, and whether the
 /// Apple Silicon macOS build is on offer. An Apple Silicon Mac running this under Rosetta reports x64
 /// and is offered only the Skia build — harmless, since both macOS builds are universal.
 String _currentArchitecture() => runtimeArchitecture;
 
-String get _metadataUrl => _metadataUrlOverride.isNotEmpty
-    ? _metadataUrlOverride
-    : _defaultMetadataUrl;
+@visibleForTesting
+String desktopUpdateMetadataUrl({
+  String override = _metadataUrlOverride,
+  bool staging = kHarnessStagingBuild,
+}) => override.isNotEmpty
+    ? override
+    : (staging ? _stagingMetadataUrl : _defaultMetadataUrl);
+
+String get _metadataUrl => desktopUpdateMetadataUrl();
 
 class UpdateInfo {
   final String version;
@@ -52,13 +76,28 @@ class UpdateInfo {
   final String sha256;
   final int size;
 
+  /// Harness's Tauri signature of a Linux AppImage, as its manifest entry
+  /// carries it. macOS and Windows check their builds' own signers instead.
+  final String? signature;
+
   const UpdateInfo({
     required this.version,
     required this.url,
     required this.sha256,
     required this.size,
+    this.signature,
   });
 }
+
+/// Refuses a staged update with [UpdateRefused] unless its signer is the
+/// running app's: [staged] is the macOS bundle or the Windows version folder,
+/// [launcher] the staged Windows launcher, [version] the manifest's,
+/// which a staged Windows app must also say it is.
+typedef UpdateSignatureCheck = Future<void> Function(
+  String staged, {
+  String? launcher,
+  required String version,
+});
 
 enum DesktopUpdateCheckStatus { upToDate, available, disabled, failed }
 
@@ -84,17 +123,40 @@ class DesktopUpdateCheck {
 class StagedUpdate {
   final String version;
 
-  /// On macOS: `.../Harness.app` inside [stagingDirPath], unpacked and version-confirmed. On
+  /// On macOS: `.../Tim.app` inside [stagingDirPath], unpacked and version-confirmed. On
   /// Linux: the downloaded `.AppImage` file itself (already made executable), directly inside
   /// [stagingDirPath] — there is nothing to unpack.
   final String bundlePath;
   final String stagingDirPath;
+  final WindowsUpdateSwap? _windowsSwap;
 
   const StagedUpdate({
     required this.version,
     required this.bundlePath,
     required this.stagingDirPath,
+  }) : _windowsSwap = null;
+
+  const StagedUpdate._windows({
+    required this.version,
+    required this.bundlePath,
+    required this.stagingDirPath,
+    required WindowsUpdateSwap swap,
+  }) : _windowsSwap = swap;
+}
+
+/// Publication has begun, so a failed update may need a manual restart or repair.
+class WindowsPartialUpdateException implements Exception {
+  const WindowsPartialUpdateException(
+    this.detail, {
+    this.launcherNeedsRepair = false,
+    this.publicationIncomplete = false,
   });
+  final String detail;
+  final bool launcherNeedsRepair;
+  final bool publicationIncomplete;
+
+  @override
+  String toString() => detail;
 }
 
 /// Strict X.Y.Z compare, prerelease/build metadata ignored — same rule as the CLI's own
@@ -122,41 +184,79 @@ List<int>? _parseSemverCore(String version) {
 
 String _singleQuote(String value) => "'${value.replaceAll("'", "'\\''")}'";
 
+/// The lowercase hex SHA-256 of [bytes], worked out on a background isolate.
+///
+/// A release download is ~45 MB, and the hash used to be awaited on the UI
+/// isolate — but `Sha256().hash` is pure Dart and synchronous underneath
+/// (`DartHashAlgorithmMixin.hash` calls `hashSync`), so every Update froze the
+/// window for the whole of it: 45 MiB took 535 ms in an AOT build and ~560 ms
+/// under `flutter test` (i7-10700K, 2026-10-17). Same algorithm, same digest;
+/// only the isolate changes. A top-level function, so the closure carries
+/// nothing but the bytes, which are copied to the worker once.
+Future<String> sha256HexOffUiIsolate(List<int> bytes) =>
+    Isolate.run(() => _sha256Hex(bytes));
+
+String _sha256Hex(List<int> bytes) => const DartSha256()
+    .hashSync(bytes)
+    .bytes
+    .map((b) => b.toRadixString(16).padLeft(2, '0'))
+    .join();
+
 /// Resolves the path the running build should be swapped at.
 ///
 /// On macOS this walks up from the running executable to the enclosing
 /// `.app` bundle — `.../Harness.app/Contents/MacOS/Harness` -> `.../Harness.app`.
 /// On Linux the packaged build is a single `.AppImage` file (see
-/// `scripts/upload-desktop-linux.sh`), and a running AppImage executes from a temporary FUSE mount,
+/// `scripts/package-desktop-linux.sh`), and a running AppImage executes from a temporary FUSE mount,
 /// not from that file — so the file's own path comes from [appImagePath] (tests) or the `APPIMAGE`
 /// environment variable the AppImage runtime sets on launch (production), never from
 /// `RuntimePlatform.resolvedExecutable`.
+/// On Windows it is the install root above `app/<version>/harness-desktop.exe`;
+/// a development executable outside this layout has no update destination.
 String? currentBundlePath({
   String? executablePath,
   bool? isLinux,
   String? appImagePath,
+  bool? isWindows,
 }) {
+  if (isWindows ?? (isLinux == null && RuntimePlatform.isWindows)) {
+    return windowsInstallRootOf(
+      executablePath ?? RuntimePlatform.resolvedExecutable,
+    );
+  }
   if (isLinux ?? RuntimePlatform.isLinux) {
     return appImagePath ?? RuntimePlatform.environment['APPIMAGE'];
   }
-  final resolved = executablePath ?? RuntimePlatform.resolvedExecutable;
-  var dir = File(resolved).parent;
+  // Path arithmetic only: a File or Directory per step would be one more
+  // object the test home guard sees, up to the folder that holds the SDK.
+  var dir = p.dirname(executablePath ?? RuntimePlatform.resolvedExecutable);
   for (var i = 0; i < 6; i++) {
-    if (dir.path.endsWith('.app')) return dir.path;
-    final parent = dir.parent;
-    if (parent.path == dir.path) return null; // reached filesystem root
+    if (dir.endsWith('.app')) return dir;
+    final parent = p.dirname(dir);
+    if (parent == dir) return null; // reached filesystem root
     dir = parent;
   }
   return null;
 }
 
 Future<void> _defaultLaunchDetached(String command) async {
-  await Process.start(RuntimePlatform.isLinux ? '/bin/bash' : '/bin/zsh', [
-    '-l',
-    '-c',
-    command,
-  ], mode: ProcessStartMode.detached);
+  final argv = updaterHelperCommand(command, isLinux: RuntimePlatform.isLinux);
+  await Process.start(
+    argv.first,
+    argv.sublist(1),
+    mode: ProcessStartMode.detached,
+  );
 }
+
+/// The command that runs the swap helper [script]: from a file, so the
+/// relaunch check below cannot find the helper's own shell (helper_script.dart).
+@visibleForTesting
+List<String> updaterHelperCommand(String script, {required bool isLinux}) =>
+    helperScriptCommand(
+      script,
+      shell: isLinux ? '/bin/bash' : '/bin/zsh',
+      options: const ['-l'],
+    );
 
 /// Checks the public GCS manifest for a newer desktop build than the one currently running,
 /// downloads + verifies it, and — once the caller applies it — swaps it into place and relaunches.
@@ -169,7 +269,12 @@ class DesktopUpdater {
   final bool _releaseMode;
   final bool _enabled;
   final bool _isLinux;
+  final bool _isWindows;
   final String _architecture;
+  final String? _windowsInstallRoot;
+  final Future<void> Function(String, List<String>)? _startDetached;
+  final UpdateSignatureCheck? _verifySignature;
+  final String _tauriPublicKey;
   final _checksInFlight = <String?, Future<DesktopUpdateCheck>>{};
 
   /// How often the background poll asks the manifest.
@@ -200,9 +305,22 @@ class DesktopUpdater {
     // (a single downloaded file, no unpacking) from any host, since that branch needs no extra
     // tooling beyond the standard library, unlike ditto/plutil on macOS.
     bool? isLinux,
+    // Defaults to the real host. A caller that names the host through [isLinux] is describing
+    // macOS or Linux, so it is not Windows unless it says so — which keeps every existing test of
+    // the macOS and Linux branches meaningful on a Windows runner.
+    bool? isWindows,
     // Defaults to the running CPU (`arm64`/`x64`): which Linux artifact to fetch, and whether the
     // Apple Silicon macOS build is on offer. Tests override it to exercise every key from any host.
     String? architecture,
+    String? windowsInstallRoot,
+    Future<void> Function(String executable, List<String> arguments)?
+    startDetached,
+    // Defaults to checking against the running app's own signature. Tests
+    // whose fixtures are not signed pass their own.
+    UpdateSignatureCheck? verifySignature,
+    // The key a Linux AppImage must be signed with: Harness's, pinned in the
+    // app. Tests pass the key they signed their fixtures with.
+    this._tauriPublicKey = tauriUpdatePublicKey,
   }) : _dio =
            dio ??
            Dio(
@@ -215,12 +333,60 @@ class DesktopUpdater {
        _metadataUrlForInstance = metadataUrl ?? _metadataUrl,
        _releaseMode = releaseMode ?? (kReleaseMode || _forceUpdateChecks),
        _isLinux = isLinux ?? RuntimePlatform.isLinux,
-       _architecture = architecture ?? _currentArchitecture();
+       _isWindows = isWindows ?? (isLinux == null && RuntimePlatform.isWindows),
+       _architecture =
+           architecture ??
+           ((isWindows ?? (isLinux == null && RuntimePlatform.isWindows))
+               ? windowsMachineArchitecture()
+               : _currentArchitecture()),
+       // Public injection names keep the fixture seam usable outside this library.
+       // ignore: prefer_initializing_formals
+       _windowsInstallRoot = windowsInstallRoot,
+       // ignore: prefer_initializing_formals
+       _startDetached = startDetached,
+       // ignore: prefer_initializing_formals
+       _verifySignature = verifySignature;
+
+  Future<void> _checkSignature(
+    String staged, {
+    String? launcher,
+    required String version,
+  }) => (_verifySignature ?? _signedLikeThisApp)(
+    staged,
+    launcher: launcher,
+    version: version,
+  );
+
+  /// The running app's own signer, on macOS and Windows. A Linux AppImage has
+  /// none: Harness's Tauri signature of it is checked before it is staged
+  /// ([_checkAppImageSignature]).
+  Future<void> _signedLikeThisApp(
+    String staged, {
+    String? launcher,
+    required String version,
+  }) async {
+    if (_isWindows) {
+      return verifyWindowsUpdate(
+        stagedFolder: staged,
+        stagedLauncher: launcher!,
+        runningExe: RuntimePlatform.resolvedExecutable,
+        version: version,
+      );
+    }
+    final running = currentBundlePath(isLinux: false, isWindows: false);
+    if (running == null) throw cannotCheckSignature;
+    return verifyMacUpdate(stagedBundle: staged, runningBundle: running);
+  }
 
   /// The manifest entries this build may install, most preferred first — [_newestEntry] takes the
   /// newest of them, an earlier key winning a tie.
   List<String> get _otaKeys {
-    if (_isLinux) return ['desktop-linux-$_architecture'];
+    if (_isWindows) {
+      return _architecture == 'arm64'
+          ? const [_otaKeyWindowsArm64, _otaKeyWindowsX64]
+          : const [_otaKeyWindowsX64];
+    }
+    if (_isLinux) return ['tim-linux-$_architecture'];
     // An Intel Mac reads only the Skia build: the arm64 one renders on Impeller, which is exactly
     // what it must not get, however new.
     if (_architecture != 'arm64') return const [_otaKeyMacOS];
@@ -267,12 +433,13 @@ class DesktopUpdater {
 
   /// The newest of this host's [_otaKeys] entries, an earlier key winning a tie — so on Apple Silicon
   /// a release that published both macOS builds installs the Impeller one, while a release that only
-  /// moved `desktop-macos` still reaches it instead of hiding behind an older arm64 entry.
+  /// moved `tim-macos` still reaches it instead of hiding behind an older arm64 entry.
   UpdateInfo? _newestEntry(Map<String, dynamic>? manifest) {
     UpdateInfo? newest;
     for (final key in _otaKeys) {
       final entry = _parseEntry(manifest?[key]);
       if (entry == null) continue;
+      if (_isWindows && !windowsPackageVersion(entry.version)) continue;
       if (newest == null || semverGt(entry.version, newest.version)) {
         newest = entry;
       }
@@ -288,6 +455,7 @@ class DesktopUpdater {
     final url = entry['url'];
     final sha256 = entry['sha256'];
     final size = entry['size'];
+    final signature = entry['signature'];
     if (version is! String ||
         _parseSemverCore(version) == null ||
         url is! String ||
@@ -295,7 +463,13 @@ class DesktopUpdater {
         size is! int) {
       return null;
     }
-    return UpdateInfo(version: version, url: url, sha256: sha256, size: size);
+    return UpdateInfo(
+      version: version,
+      url: url,
+      sha256: sha256,
+      size: size,
+      signature: signature is String ? signature : null,
+    );
   }
 
   /// Checks once immediately, then every [interval] — calls [onUpdateAvailable] each time a newer
@@ -334,9 +508,13 @@ class DesktopUpdater {
   /// Downloads [info] and verifies its sha256 BEFORE trusting the bytes. On macOS, unpacks the zip
   /// and confirms the staged bundle's own Info.plist really carries [info].version — the archive
   /// holds more than the hash alone authenticates. On Linux, the download itself is the artifact (a
-  /// single AppImage file), so the sha256 check already covers everything there is: it is made
-  /// executable and staged as-is, with nothing to unpack or recheck.
-  /// Returns null (and cleans up anything partially written) on any verification failure.
+  /// single AppImage file, `scripts/package-desktop-linux.sh`), so it must carry Harness's Tauri
+  /// signature for this file and version before anything is written; it is then made executable
+  /// and staged as-is, with nothing to unpack or recheck.
+  /// On macOS and Windows the unpacked build must also be signed by whoever
+  /// signed the running app ([UpdateSignatureCheck]). A refusal deletes what
+  /// was staged and throws [UpdateRefused], whose message says why.
+  /// Returns null (and cleans up anything partially written) on any other verification failure.
   /// [onProgress] reports the DOWNLOAD only — bytes received out of
   /// [UpdateInfo.size]. The manifest's size is the denominator rather than the
   /// response's, because a CDN that omits `Content-Length` leaves Dio reporting
@@ -348,6 +526,7 @@ class DesktopUpdater {
     void Function(int received, int total)? onProgress,
   }) async {
     if (!_enabled) return null;
+    if (_isWindows && !windowsPackageVersion(info.version)) return null;
     Directory? stagingDir;
     try {
       final response = await _dio.get<List<int>>(
@@ -364,22 +543,58 @@ class DesktopUpdater {
         );
         return null;
       }
-      final hash = await Sha256().hash(bytes);
-      final actualSha = hash.bytes
-          .map((b) => b.toRadixString(16).padLeft(2, '0'))
-          .join();
+      final actualSha = await sha256HexOffUiIsolate(bytes);
       if (actualSha != info.sha256) {
         debugPrint(
           'DesktopUpdater: sha256 mismatch for ${info.version} — discarding download',
         );
         return null;
       }
+      if (!_isWindows && _isLinux) await _checkAppImageSignature(info, bytes);
 
       stagingDir = await Directory.systemTemp.createTemp('harness-update-');
 
+      if (_isWindows) {
+        final root = _windowsInstallRoot ?? currentBundlePath(isWindows: true);
+        if (root == null) {
+          await stagingDir.delete(recursive: true);
+          return null;
+        }
+        final zipPath = p.join(
+          stagingDir.path,
+          'harness-desktop-${info.version}.zip',
+        );
+        await File(zipPath).writeAsBytes(bytes, flush: true);
+        final swap = WindowsUpdateSwap(
+          installRoot: root,
+          start: _startDetached,
+        );
+        final error = await swap.stage(zipPath: zipPath, version: info.version);
+        if (error != null) {
+          debugPrint('DesktopUpdater: Windows staging failed: $error');
+          await stagingDir.delete(recursive: true);
+          return null;
+        }
+        try {
+          await _checkSignature(
+            swap.stagedFolder!,
+            launcher: swap.stagedLauncher,
+            version: info.version,
+          );
+        } on UpdateRefused {
+          await swap.discardStaged();
+          rethrow;
+        }
+        return StagedUpdate._windows(
+          version: info.version,
+          bundlePath: root,
+          stagingDirPath: stagingDir.path,
+          swap: swap,
+        );
+      }
+
       if (_isLinux) {
-        final appImagePath =
-            '${stagingDir.path}/Harness-linux-$_architecture.AppImage';
+        final appImagePath = '${stagingDir.path}/$_appImageName';
         await File(appImagePath).writeAsBytes(bytes, flush: true);
         await Process.run('/bin/chmod', ['+x', appImagePath]);
         return StagedUpdate(
@@ -389,7 +604,7 @@ class DesktopUpdater {
         );
       }
 
-      final archivePath = '${stagingDir.path}/Harness-macos.zip';
+      final archivePath = '${stagingDir.path}/Tim-macos.zip';
       await File(archivePath).writeAsBytes(bytes, flush: true);
 
       final unpack = await Process.run('/usr/bin/ditto', [
@@ -404,10 +619,10 @@ class DesktopUpdater {
         return null;
       }
 
-      final bundlePath = '${stagingDir.path}/Harness.app';
+      final bundlePath = '${stagingDir.path}/$_macBundle';
       if (!Directory(bundlePath).existsSync()) {
         debugPrint(
-          'DesktopUpdater: no Harness bundle inside the downloaded archive',
+          'DesktopUpdater: no $_macBundle inside the downloaded archive',
         );
         await stagingDir.delete(recursive: true);
         return null;
@@ -429,25 +644,57 @@ class DesktopUpdater {
         await stagingDir.delete(recursive: true);
         return null;
       }
+      // The bundle's own version was compared with the manifest's above.
+      await _checkSignature(bundlePath, version: info.version);
 
       return StagedUpdate(
         version: info.version,
         bundlePath: bundlePath,
         stagingDirPath: stagingDir.path,
       );
+    } on UpdateRefused {
+      await _deleteQuietly(stagingDir);
+      rethrow;
     } catch (error) {
       debugPrint('DesktopUpdater.downloadAndStage: $error');
-      try {
-        await stagingDir?.delete(recursive: true);
-      } catch (_) {
-        // best-effort cleanup
-      }
+      await _deleteQuietly(stagingDir);
       return null;
     }
   }
 
+  /// Tim's AppImage for this architecture: the file name its signature must
+  /// name. The bridge release signed the same bytes as Harness's file too, for
+  /// installs from before Tim; that signature is refused here.
+  String get _appImageName => 'Tim-linux-$_architecture.AppImage';
+
+  /// Refuses [bytes] unless Harness signed them as this architecture's
+  /// AppImage of [info]'s version. The sha256 they matched proves nothing on
+  /// its own: the manifest that names it sits in the same bucket.
+  Future<void> _checkAppImageSignature(UpdateInfo info, List<int> bytes) async {
+    try {
+      await checkTauriSignature(
+        info.signature,
+        fileName: _appImageName,
+        versionField: 'desktop-version:${info.version}',
+        digest: () => blake2b512OfBytes(bytes),
+        publicKey: _tauriPublicKey,
+      );
+    } on TauriSignatureRefused catch (refused) {
+      appLog.warn('update', 'signature refused (${refused.reason.name})');
+      rethrow;
+    }
+  }
+
+  static Future<void> _deleteQuietly(Directory? dir) async {
+    try {
+      await dir?.delete(recursive: true);
+    } catch (_) {
+      // best-effort cleanup
+    }
+  }
+
   /// Hands off to a detached helper that waits for THIS process (pid [selfPid]) to exit, backs the
-  /// running bundle up as `Harness.app.prev`, swaps [staged] into place, relaunches it, and restores
+  /// running bundle up as `<bundle>.prev` (`Tim.app.prev`), swaps [staged] into place, relaunches it, and restores
   /// the backup if the relaunch doesn't stay alive a few seconds later. Returns as soon as the helper
   /// has been spawned — the caller owns actually quitting (e.g. `exit(0)`) right after; this never
   /// exits the app itself, and never touches anything if [runningBundlePath] can't be resolved.
@@ -457,6 +704,41 @@ class DesktopUpdater {
     String? runningBundlePath,
   }) async {
     if (!_enabled) return false;
+    if (_isWindows) {
+      final swap = staged._windowsSwap;
+      if (swap == null ||
+          swap.installRoot != staged.bundlePath ||
+          !windowsPackageVersion(staged.version)) {
+        return false;
+      }
+      final error = swap.commit(version: staged.version);
+      try {
+        await Directory(staged.stagingDirPath).delete(recursive: true);
+      } catch (_) {
+        // Only the downloaded zip is here; the OS can clear this temp folder.
+      }
+      if (error != null) {
+        debugPrint('DesktopUpdater: Windows swap failed: $error');
+        if (swap.publicationStarted) {
+          throw WindowsPartialUpdateException(
+            error,
+            launcherNeedsRepair: swap.launcherNeedsRepair,
+            publicationIncomplete: true,
+          );
+        }
+        await swap.discardStaged();
+        return false;
+      }
+      try {
+        await swap.relaunch(selfPid);
+      } catch (error) {
+        throw WindowsPartialUpdateException(
+          'The new Tim files were installed, but the launcher could not start: $error',
+          launcherNeedsRepair: swap.launcherNeedsRepair,
+        );
+      }
+      return true;
+    }
     final bundlePath =
         runningBundlePath ?? currentBundlePath(isLinux: _isLinux);
     if (bundlePath == null) {

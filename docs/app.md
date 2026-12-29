@@ -6,7 +6,8 @@ What the window does, pane by pane. The keys are in [keyboard.md](keyboard.md).
 
 A harness is one session: one engine process, the agent, in one tmux pane on one machine. A tab
 holds any number of panes, from any mix of machines; the app remembers tabs, pane placement, sizes,
-pinned slots, focus and zoom across restarts, in `~/.harness/desktop-app-v2/state.json`.
+pinned slots, focus and zoom across restarts, in `~/.harness/desktop-app-v2/state.json` (on Linux in the data root,
+[where Harness keeps its files](cli.md#where-harness-keeps-its-files)).
 
 **New Harness (⌘N)** asks for four things: the machine, the working folder, the engine, and,
 under Advanced, two settings most people never touch. The folder picker is the native panel on this
@@ -75,9 +76,19 @@ colours and six app palettes are in Settings.
 When an agent asks a question the pane gets an amber ring, the titlebar bell lights, and ⇧⌘I lists
 every agent waiting on you. Answers go back into the engine's own dialog; there is no side channel.
 
-The **Models** menu shows each engine's subscription usage window, refreshed once a minute, for local
-and remote machines alike. Settings ▸ Usage is a separate token ledger read from Claude's and Codex's
-transcripts and OpenCode's database, off per provider until you switch it on.
+**Settings ▸ Accounts** lists the Claude Code and Codex accounts on this computer, and your other ones
+under Other machines, with how much of each is used and when it resets. **Add account** signs a new one
+in through your browser, for another computer too, or uses a folder you choose. An account is renamed,
+signed in to again or removed from its ⋯. The status bar shows what is used of the account in use on
+this computer; click it to pick the one new agents start on.
+The phone's Settings ▸ Accounts shows the same for each computer: pick the one new agents start on, rename, or change the
+order. Accounts are added, signed in to and removed on a computer. An agent's ⋯ on the phone names the account it
+runs on, where its computer has two or more.
+
+**Models** in the picker lists your accounts with how much of each is used. Opened from a pane's model
+name, it switches that Claude Code pane to another account in the same conversation; opened alone, it
+picks the account new agents start on. Settings ▸ Usage is a separate token ledger read from Claude's and Codex's transcripts and
+OpenCode's database, off per provider until you switch it on.
 
 ## Machines
 
@@ -86,8 +97,8 @@ Other machines are reached through that daemon: it links to them with a per-mach
 terminates the encryption locally, and hands the app plaintext. Machines ▸ Link Machine… runs the
 link flow; the CLI equivalent is under [The daemon and CLI](#the-daemon-and-cli).
 
-Settings ▸ Profiles keeps that one sign-in and chooses which computer's tabs
-this window draws. **All machines** is the shared desk. A computer's row hides
+**Show in this window**, at the top of Machines, keeps that one sign-in and chooses which
+computer's tabs this window draws. **All machines** is the shared desk. Choosing a computer hides
 tabs whose agents run anywhere else. Those tabs stay on the account, so another
 window, or **All machines** here, still has them. Closing the last visible tab
 opens an empty tab on this computer; it does not reveal a hidden one. A tab

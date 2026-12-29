@@ -1,0 +1,45 @@
+Baseline 2026-10-11, before the lightweight pass
+Build: idf.py -B build -DPROJECT_VER=0.0.99-pod build; python -m esp_idf_size build/harness_pro.map
+
+Total image size: 3093612 bytes (.bin may be padded larger)
+Used Flash size: 2997844 bytes (.text 575584, .rodata 2421744)
+Used stat D/IRAM: 135764 bytes (.data 11332, .bss 39996, .text 84436)
+Top 10 files by flash_total (bytes):
+  pets.c.obj                 1257169
+  pro_fonts.c.obj            707003
+  engine_logos.c.obj         251266
+  esp_app_desc.c.obj         110419
+  esp_hosted_rpc.pb-c.c.ob   76698
+  rpc_rsp.c.obj              16006
+  protobuf-c.c.obj           13136
+  pod_model.c.obj            12354
+  pro_cable.c.obj            12290
+  i2c_master.c.obj           12095
+
+After the lightweight pass, 2026-10-11 (same build flags)
+Total image size: 1,868,494 B (was 3,093,612; -40%). harness_pro.bin 0x1c85e0, app partition 77% free.
+  pets.c.obj           956,634 (was 1,257,169)  unreachable relax/alert scenes and codex WORKING/DONE frames pruned
+  pro_fonts.c.obj      199,649 (was   707,003)  sizes 42/56 carry masks only for # > _ ?
+  engine_logos.c.obj   204,610 (was   251,266)  no 72 px logo for engines with a pet
+  Wi-Fi (esp_hosted, lwip, sdmmc, protobuf)  gone; the ESP32-C5 is held in reset (GPIO13 low)
+D/IRAM used 130,742 B (was 135,764). On the device: heap= 401,031 free (was 384,103), psram 30.26 MB free (was 28.96).
+Host raster, -O2, us per full frame: recap:be ~1050 -> ~330, agent:fw 375 -> 220, talk:fw 296 -> 158.
+Device: raster_max_us 19,753 / frame_max_us 21,273 in the first minute after boot (was ~43,000 / ~44,500 with a pet).
+
+Console v3 Task 4 (render performance), host raster us per full 720 x 720 frame in 24-row strips, -O2, best of 18 runs
+BEFORE (pre-change; then test/cs_perf_baseline.txt, now test/ph_perf_baseline.txt, which test/test_ph_perf.sh holds the code to at 0.85 x):
+  tabs 207, recent 196, tabp:3 (a Tab) 127, agent:fw (working) 231, agent:cli (asking) 301, recap:desk 397,
+  agent:fw:banner (toast over Agent) 330, talk:fw 315, talk:fw:send 336, inbox 162
+AFTER (same machine, same method; ground as the scene background, corner_cover edge-ring-only square roots, one-run border+fill
+(ht_pro_rect_aa_stroke), Talk wave bars square):
+  tabs 160, recent 154, tabp:3 92, agent:fw 171, agent:cli 207, recap:desk 285, agent:fw:banner 230, talk:fw 259, talk:fw:send 277, inbox 126
+Animation steps: equaliser, spinner and working mark 66 ms (was 33), Talk wave 100 ms (was 66), toast stays 33 ms.
+Image: harness_pro.bin 0x2e3b30 bytes (63% of the app partition free), -DPROJECT_VER=0.0.99-pod.
+
+Codex HD, 2026-10-19 (same build flags, -DPROJECT_VER=0.0.99-pod; base 6acbd7a05 built side by side)
+harness_pro.bin 3,975,152 B (was 3,179,568; +795,584), 48% of the 8,257,536 B app partition.
+  pets_codex.c.obj   1,177,459  Codex from AI-upscaled HD frames, drawn 1:1 (scripts/upscale_codex.py, scripts/gen_pro_codex.py)
+  pets.c.obj           940,926 (was 1,321,004)  Codex pruned from the round's import
+Host raster us (test/ph_perf_baseline.txt): agent:cli 250 -> 96, agent:be 441 -> 158, talk:be 418 -> 117, talk:be:send 360 -> 104.
+Device e8:f6:0a:e7:64:61 first 3 minutes after boot: raster_max_us 13,803 / frame_max_us 14,883; heap 382,023 internal free;
+psram 27.35 MB free (rodata is mapped through PSRAM, so the larger image costs about 0.8 MB of it).

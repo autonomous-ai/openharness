@@ -6,17 +6,19 @@
 
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite } from '../../sqliteRead.js'
+import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite } from '../../sqliteBuiltin.js'
 import {
   activeProfile, argvProfile, bestContinuation, compressionTip, hermesChains, hermesHomes, hermesKind, hermesLeases,
   hermesListSql, hermesProvider, hermesRow, hermesTurnOpen, leaseHeldBy, type HermesRow, type HermesSession,
 } from './hermes.js'
 import { LIST_LIMIT, ownerRecord, readSql, type SqlRead } from './opencode.js'
 import { scanMemo } from './support.js'
+import { SYSTEM_FOLDERS } from '../../../testing/testPath.js'
+import { externalEvidence } from '../evidence.js'
 import type { ProcessView, RunningProcess, ScanContext } from './types.js'
 
 const Database = builtinSqlite()!
@@ -28,7 +30,13 @@ function tempDir(): string {
   dirs.push(dir)
   return dir
 }
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  // The system's folders, as the sqlite3 CLI rows run `sqlite3` by name.
+  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
+})
 afterEach(() => {
+  vi.unstubAllEnvs()
   closeSqliteHandles()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -270,6 +278,28 @@ describe.each(READERS)('Hermes discovery read through %s', (_name, reader) => {
     main.close(); work.close(); odd.close(); named.close()
   })
 
+  it('lists a Hermes 0.23 local session by the surface that created it, beside a resumed older one', async () => {
+    // The unified runtime writes source='local' and the creator in created_source; a session resumed from before it
+    // keeps its old id and label (hermes_state_local_migration.py `bind_legacy_target`).
+    const root = tempDir()
+    const store = new Store(join(root, 'state.db'), V22.replace('"profile_name" TEXT,', '"profile_name" TEXT, "created_source" TEXT,'))
+    const local = (n: number) => `local-${String(n).padStart(2, '0').repeat(32)}`
+    store.session(id(1), { source: 'cli', cwd: '/work/old' }).turn(id(1))
+    for (const [n, created] of [[1, 'cli'], [2, 'tui'], [3, 'acp'], [4, 'gui'], [5, 'kanban'], [6, 'unknown'], [7, null]] as const) {
+      store.session(local(n), { source: 'local', cwd: `/work/${created}`, config: created === 'acp' ? { cwd: '/work/editor' } : null }).turn(local(n))
+      store.db.prepare('UPDATE sessions SET created_source = ? WHERE id = ?').all(created, local(n))
+    }
+    store.session(local(8), { source: 'subagent' }).turn(local(8))
+    const provider = hermesProvider({ root })
+    const found = byId(await provider.scan(context()))
+    expect([...found.keys()].sort()).toEqual([id(1), local(1), local(2), local(3)].sort())
+    expect(found.get(local(1))).toMatchObject({ cwd: '/work/cli', origin: 'terminal' })
+    expect(found.get(local(3))).toMatchObject({ origin: 'editor' })
+    expect((await found.get(local(1))!.readHistory!()).map((e) => e.type)).toEqual(['user_message', 'text_delta', 'done'])
+    expect(provider.lastScan()).toMatchObject({ found: 4, source: 5 })
+    store.close()
+  })
+
   it('reads the schema each store has: 17, and older', async () => {
     const root = tempDir()
     const v17 = new Store(join(root, 'state.db'), V17)
@@ -427,7 +457,7 @@ describe('Hermes owners', () => {
   const view = (rows: RunningProcess[], dead: number[] = []): ProcessView => ({
     list: async () => rows,
     openFiles: async () => new Map(),
-    openFilesOf: async () => new Map(),
+    cwds: async () => new Map(), openFilesOf: async () => new Map(),
     alive: (pid) => !dead.includes(pid),
   })
 
@@ -441,6 +471,27 @@ describe('Hermes owners', () => {
     work.session(id(4)).turn(id(4))
     return { root, main, work }
   }
+
+  it('keeps competing exact leases visible to admission, while display deduplication stays unchanged', async () => {
+    const { root, main, work } = homes()
+    mkdirSync(join(root, 'runtime'))
+    const leases = [501, 502].map(pid => ({ session_id: id(1), surface: 'cli', pid, process_start_time: S0 }))
+    writeFileSync(join(root, 'runtime', 'active_sessions.json'), JSON.stringify({ entries: leases }))
+    const processes = view([501, 502].map(pid => ({ ...py(pid, 1, ''), started: S0 * 1000 })))
+    const provider = hermesProvider({ root })
+    expect(await provider.owners!(processes)).toHaveLength(1)
+    const observed = await externalEvidence(() => provider.owners!(processes))
+    expect(observed).toMatchObject({ ok: true, value: [{ pid: 501 }, { pid: 502 }] })
+    writeFileSync(join(root, 'runtime', 'active_sessions.json'), JSON.stringify({ entries: [{ ...leases[0], pid: 'unfinished' }] }))
+    expect(await externalEvidence(() => provider.owners!(processes))).toMatchObject({ ok: false })
+    for (const malformed of [null, { entries: [null] }, { entries: [{}] }, { entries: [{ pid: 501 }] }, { entries: [{ ...leases[0], process_start_time: null }] }]) {
+      writeFileSync(join(root, 'runtime', 'active_sessions.json'), JSON.stringify(malformed))
+      expect(await externalEvidence(() => provider.owners!(processes))).toMatchObject({ ok: false })
+    }
+    writeFileSync(join(root, 'runtime', 'active_sessions.json'), JSON.stringify({ entries: [{ surface: 'gateway-chat', session_id: 'not-a-store-id' }] }))
+    expect(await externalEvidence(() => provider.owners!(view([])))).toMatchObject({ ok: true, value: [] })
+    main.close(); work.close()
+  })
 
   it('claims from the id a Hermes process was resumed with, in the home it runs in, at its chain\'s tip', async () => {
     const { root, main, work } = homes()

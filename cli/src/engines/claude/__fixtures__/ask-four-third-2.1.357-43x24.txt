@@ -1,0 +1,12 @@
+[49m───────────────────────────────────────────
+  [1mAsk[0m  Morning cups ✔   Side dishes ✔      
+  [1;7m Garden seats [0m  Leaving time   Submit    
+
+  Where to sit?     
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mShade
+[39m       [38;5;248mShade it is[39m                       
+    [38;5;248m2.[39m Sun                                 
+       [38;5;248mSun it is[39m               
+    [38;5;248m3. Type something else[39m                 
+
+  [38;5;248menter to select · esc to cancel[39m

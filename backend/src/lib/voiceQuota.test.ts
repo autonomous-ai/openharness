@@ -8,7 +8,9 @@ const state = vi.hoisted(() => ({
 
 const db = vi.hoisted(() => ({
   bindingFind: vi.fn(),
+  machinesFind: vi.fn(),
   planFind: vi.fn(),
+  planFindFirst: vi.fn(),
   usageFind: vi.fn(),
   usageUpsert: vi.fn(),
   usageUpdateMany: vi.fn(),
@@ -24,8 +26,8 @@ const db = vi.hoisted(() => ({
 
 vi.mock('./prisma.js', () => {
   const prisma = {
-    machine: { findUnique: db.bindingFind },
-    subscriptionPlan: { findUnique: db.planFind },
+    machine: { findUnique: db.bindingFind, findMany: db.machinesFind },
+    subscriptionPlan: { findUnique: db.planFind, findFirst: db.planFindFirst },
     machineVoiceDailyUsage: {
       findUnique: db.usageFind,
       upsert: db.usageUpsert,
@@ -42,7 +44,7 @@ vi.mock('./prisma.js', () => {
     },
     $transaction: db.transaction,
   }
-  return { prisma }
+  return { prisma, machineAlive: {} }
 })
 vi.mock('../utils/logger.js', () => ({ logger: { warn: vi.fn() } }))
 
@@ -55,6 +57,8 @@ describe('daily voice quota', () => {
     state.usage = null
     state.reservations.clear()
     db.bindingFind.mockResolvedValue({ planId: 'plan-1', deletedAt: null })
+    db.machinesFind.mockResolvedValue([{ planId: 'plan-1', billingStatus: 'active', authMode: 'self' }])
+    db.planFindFirst.mockResolvedValue(null)
     db.planFind.mockImplementation(async () => ({ dailyVoiceLimitSeconds: state.limitSeconds }))
     db.usageFind.mockImplementation(async () => state.usage)
     db.usageUpsert.mockImplementation(async ({ create, update }: {
@@ -109,8 +113,8 @@ describe('daily voice quota', () => {
       .map((item) => ({ uploadId: item.uploadId })))
     db.reservationDeleteMany.mockResolvedValue({ count: 0 })
     db.transaction.mockImplementation(async (action: (tx: unknown) => Promise<unknown>) => action({
-      machine: { findUnique: db.bindingFind },
-      subscriptionPlan: { findUnique: db.planFind },
+      machine: { findUnique: db.bindingFind, findMany: db.machinesFind },
+      subscriptionPlan: { findUnique: db.planFind, findFirst: db.planFindFirst },
       machineVoiceDailyUsage: {
         findUnique: db.usageFind,
         upsert: db.usageUpsert,
@@ -149,6 +153,17 @@ describe('daily voice quota', () => {
     expect(state.usage?.usedMs).toBe(590_000)
   })
 
+  it('says the account\'s milliseconds before this clip', async () => {
+    // Voice's account-day buckets (lib/voiceUsage.ts) are read off this: the first clip of a day starts at 0.
+    const now = new Date('2026-07-24T12:00:00.000Z')
+    await expect(voiceQuotaService.reserve('machine-1', 'upload-a', 2_500.4, now))
+      .resolves.toMatchObject({ state: 'reserved', usedMsBefore: 0 })
+    await expect(voiceQuotaService.reserve('machine-1', 'upload-b', 1_000, now))
+      .resolves.toMatchObject({ state: 'reserved', usedMsBefore: 2_501 })
+    await expect(voiceQuotaService.reserve('machine-1', 'upload-b', 1_000, now))
+      .resolves.toMatchObject({ state: 'pending', usedMsBefore: 3_501 })
+  })
+
   it('does not charge the same upload twice and commits it once', async () => {
     const now = new Date('2026-07-24T12:00:00.000Z')
     await voiceQuotaService.reserve('machine-1', 'upload-a', 30_000, now)
@@ -178,8 +193,8 @@ describe('daily voice quota', () => {
       throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' })
     })
     db.transaction.mockImplementationOnce(async (action: (tx: unknown) => Promise<unknown>) => action({
-      machine: { findUnique: db.bindingFind },
-      subscriptionPlan: { findUnique: db.planFind },
+      machine: { findUnique: db.bindingFind, findMany: db.machinesFind },
+      subscriptionPlan: { findUnique: db.planFind, findFirst: db.planFindFirst },
       machineVoiceDailyUsage: {
         findUnique: db.usageFind,
         upsert: db.usageUpsert,
@@ -243,5 +258,53 @@ describe('daily voice quota', () => {
     await expect(voiceQuotaService.reserve('machine-1', 'upload-after-downgrade', 1_000, now))
       .rejects.toBeInstanceOf(VoiceQuotaExceededError)
     expect(state.usage?.usedMs).toBe(690_000)
+  })
+
+  it('accepts an account refused at its old 30 minutes once its plan gives 120, the same day, up to exactly 120', async () => {
+    const now = new Date('2026-12-24T12:00:00.000Z')
+    state.limitSeconds = 1800
+    await voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-old', 1_800_000, now)
+    await expect(voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-refused', 1_000, now))
+      .rejects.toBeInstanceOf(VoiceQuotaExceededError)
+
+    state.limitSeconds = 7200 // the deploy's seeding (lib/db/seed.test.ts)
+    const raised = await voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-refused', 1_000, now)
+    expect(raised).toMatchObject({ state: 'reserved', usedMsBefore: 1_800_000, snapshot: { limitSeconds: 7200, usedSeconds: 1801 } })
+    await expect(voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-last', 5_399_000, now))
+      .resolves.toMatchObject({ snapshot: { usedSeconds: 7200, remainingSeconds: 0 } })
+    await expect(voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-past', 1, now))
+      .rejects.toMatchObject({ code: 'DAILY_VOICE_LIMIT_REACHED', snapshot: { limitSeconds: 7200, usedSeconds: 7200 } })
+    expect(state.usage).toMatchObject({ machineId: 'user:user-1', dayKey: '2026-12-24', usedMs: 7_200_000 })
+  })
+
+  it('gives an account with no plan to read 120 minutes a day', async () => {
+    db.planFind.mockResolvedValue(null)
+    await expect(voiceQuotaService.snapshotForUser('user-1', 'prod', new Date('2026-12-24T12:00:00.000Z')))
+      .resolves.toMatchObject({ limitSeconds: 7200, remainingSeconds: 7200 })
+  })
+
+  // #5666: a stream does not know its length at open, so it reads what is left, and stops before it would be refused.
+  it('snapshots the account bucket reserveForUser charges, its remaining seconds what a reserve there accepts', async () => {
+    const now = new Date('2026-07-24T12:00:00.000Z')
+    await expect(voiceQuotaService.snapshotForUser('user-1', 'prod', now)).resolves.toMatchObject({
+      machineId: 'user:user-1', dayKey: '2026-07-24', limitSeconds: 600, usedSeconds: 0, remainingSeconds: 600,
+      resetAt: '2026-07-25T00:00:00.000Z',
+    })
+    await voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-a', 590_000, now)
+    const snap = await voiceQuotaService.snapshotForUser('user-1', 'prod', now)
+    expect(snap).toMatchObject({ machineId: 'user:user-1', usedSeconds: 590, remainingSeconds: 10 })
+    await expect(voiceQuotaService.reserveForUser('user-1', 'prod', 'stream-b', snap.remainingSeconds! * 1000 + 1, now))
+      .rejects.toBeInstanceOf(VoiceQuotaExceededError)
+    await expect(voiceQuotaService.reserveForUser('user-1', 'prod', 'stream-b', snap.remainingSeconds! * 1000, now))
+      .resolves.toMatchObject({ state: 'reserved' })
+    expect(db.usageFind).toHaveBeenCalledWith(expect.objectContaining({
+      where: { machineId_dayKey: { machineId: 'user:user-1', dayKey: '2026-07-24' } },
+    }))
+  })
+
+  it('snapshots an unlimited account as no remaining limit', async () => {
+    state.limitSeconds = 0
+    await expect(voiceQuotaService.snapshotForUser('user-1', 'prod', new Date('2026-07-24T12:00:00.000Z')))
+      .resolves.toMatchObject({ limitSeconds: 0, remainingSeconds: null })
   })
 })

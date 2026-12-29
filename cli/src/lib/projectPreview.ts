@@ -1,10 +1,13 @@
 import { execFile } from 'node:child_process'
 import { open, opendir, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
+import { checkFolder, checkFolderAgain } from './folderCheck.js'
+import { insideGitCheckout } from './gitProject.js'
+import { gitPath } from './gitOnPath.js'
 import { withinRoots } from './pathContainment.js'
+import { accountHome } from './accountHome.js'
 
 const exec = promisify(execFile)
 
@@ -12,9 +15,12 @@ const exec = promisify(execFile)
  * home or an agent's known workspace; all Git commands are read-only/bounded. */
 export async function projectPreview(path: string, knownRoots: string[] = []) {
   if (!isAbsolute(path) || path.length > 4096 || /[\x00-\x1f\x7f]/.test(path)) return { error: 'INVALID_PATH' }
+  // A person's request, asked with a call before any other on the folder: on Windows in the core's process, where a call
+  // on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
+  if (await checkFolderAgain(path) === 'not-answering') return { error: 'UNREADABLE' }
   try {
     const target = await realpath(path)
-    if (!(await withinRoots(target, [homedir(), ...knownRoots]))) return { error: 'FORBIDDEN' }
+    if (!(await withinRoots(target, [accountHome(), ...knownRoots], checkFolder))) return { error: 'FORBIDDEN' }
     if (!(await stat(target)).isDirectory()) return { error: 'NOT_FOUND' }
     const files: string[] = []
     let readme: string | undefined
@@ -33,11 +39,16 @@ export async function projectPreview(path: string, knownRoots: string[] = []) {
       }
       if (++seen >= 200) break
     }
+    // Any folder the picker previews, a checkout or not (insideGitCheckout).
+    const checkout = await insideGitCheckout(target)
     const git = async (args: string[]) => {
+      if (!checkout) return undefined
       try {
-        return (await exec('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', target, ...args], {
+        return (await exec(await gitPath(), ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', target, ...args], {
           timeout: 2000, maxBuffer: 32 * 1024,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+          // Without the GIT_* the daemon may have inherited, so git finds what insideGitCheckout found.
+          env: Object.fromEntries(Object.entries({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' })
+            .filter(([key]) => !['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_NAMESPACE', 'GIT_PREFIX'].includes(key))),
         })).stdout.trim()
       } catch { return undefined }
     }

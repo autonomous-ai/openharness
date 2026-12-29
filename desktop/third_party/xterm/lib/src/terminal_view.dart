@@ -8,9 +8,11 @@ import 'package:xterm/src/core/buffer/cell_offset.dart';
 import 'package:xterm/src/core/input/keys.dart';
 import 'package:xterm/src/terminal.dart';
 import 'package:xterm/src/ui/controller.dart';
+import 'package:xterm/src/ui/key_order.dart';
 import 'package:xterm/src/ui/cursor_type.dart';
 import 'package:xterm/src/ui/custom_text_edit.dart';
 import 'package:xterm/src/ui/gesture/gesture_handler.dart';
+import 'package:xterm/src/ui/ime_echo_hold.dart';
 import 'package:xterm/src/ui/input_map.dart';
 import 'package:xterm/src/ui/keyboard_listener.dart';
 import 'package:xterm/src/ui/keyboard_visibility.dart';
@@ -52,6 +54,7 @@ class TerminalView extends StatefulWidget {
     this.shortcuts,
     this.onKeyEvent,
     this.readOnly = false,
+    this.inputOwner,
     this.hardwareKeyboardOnly = false,
     this.simulateScroll = true,
     this.onAltBufferScroll,
@@ -157,6 +160,11 @@ class TerminalView extends StatefulWidget {
   /// True if no input should send to the terminal.
   final bool readOnly;
 
+  /// Whose typing the input buffer holds, such as the agent's session. A new [terminal] for the
+  /// same owner (its screen sent again whole) keeps the buffer and anything being composed in
+  /// it; another owner starts empty. Null: every new terminal is another owner.
+  final Object? inputOwner;
+
   /// True if only hardware keyboard events should be used as input. This will
   /// also prevent any on-screen keyboard to be shown.
   final bool hardwareKeyboardOnly;
@@ -188,9 +196,22 @@ class TerminalViewState extends State<TerminalView> {
 
   final _viewportKey = GlobalKey();
 
+  /// What is painted over the terminal: [_echoHold], then [_composition].
   String? _composingText;
 
   int _composingBacktrackCells = 0;
+
+  /// The input method's live pre-edit, as its client reports it.
+  String? _composition;
+
+  int _compositionBacktrackCells = 0;
+
+  late final _echoHold = ImeEchoHold(onExpired: _showPreview);
+
+  /// Keys the terminal answers wait here for the letters typed before them (#6292).
+  final _keyOrder = KeyOrder();
+
+  bool _disposed = false;
 
   late TerminalController _controller;
 
@@ -198,6 +219,9 @@ class TerminalViewState extends State<TerminalView> {
 
   RenderTerminal get renderTerminal =>
       _viewportKey.currentContext!.findRenderObject() as RenderTerminal;
+
+  /// The view's own scrolling, through the scrollback.
+  ScrollableState? get scrollable => _scrollableKey.currentState;
 
   @override
   void initState() {
@@ -216,16 +240,26 @@ class TerminalViewState extends State<TerminalView> {
     if (!identical(oldWidget.terminal, widget.terminal)) {
       oldWidget.terminal.removeListener(_onTerminalChanged);
       widget.terminal.addListener(_onTerminalChanged);
-      // A marked string is owned by the old native input session. TerminalView
-      // states are reused while switching agents, so never carry that overlay
-      // or editing buffer into the newly selected terminal.
-      _composingText = null;
-      _composingBacktrackCells = 0;
-      final currentTerminal = widget.terminal;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !identical(widget.terminal, currentTerminal)) return;
-        _customTextEditKey.currentState?.resetEditingState();
-      });
+      _echoHold.reset();
+      // The same owner's screen sent again whole: what is typed or composed stays its own.
+      final sameOwner = widget.inputOwner != null &&
+          identical(widget.inputOwner, oldWidget.inputOwner);
+      if (!sameOwner) {
+        // What was held was typed at the old terminal: it goes there now.
+        _keyOrder.flush();
+        // A marked string is owned by the old native input session. TerminalView
+        // states are reused while switching agents, so never carry that overlay
+        // or editing buffer into the newly selected terminal.
+        _composingText = null;
+        _composingBacktrackCells = 0;
+        _composition = null;
+        _compositionBacktrackCells = 0;
+        final currentTerminal = widget.terminal;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !identical(widget.terminal, currentTerminal)) return;
+          _customTextEditKey.currentState?.resetEditingState();
+        });
+      }
     }
     if (oldWidget.focusNode != widget.focusNode) {
       if (oldWidget.focusNode == null) {
@@ -252,6 +286,10 @@ class TerminalViewState extends State<TerminalView> {
   @override
   void dispose() {
     widget.terminal.removeListener(_onTerminalChanged);
+    // What is held goes to its terminal; nothing of this view is touched any more.
+    _disposed = true;
+    _keyOrder.flush();
+    _echoHold.dispose();
     if (widget.focusNode == null) {
       _focusNode.dispose();
     }
@@ -320,17 +358,21 @@ class TerminalViewState extends State<TerminalView> {
           for (var index = 0; index < count; index++) {
             widget.terminal.keyInput(TerminalKey.backspace);
           }
+          if (_echoHold.delete(count)) _showPreview();
         },
         onComposing: _onComposing,
         onAction: (action) {
           _scrollToBottom();
           if (action == TextInputAction.done ||
               action == TextInputAction.newline) {
+            _dropEchoHold();
             widget.terminal.keyInput(TerminalKey.enter);
             _customTextEditKey.currentState?.resetEditingState();
           }
         },
         onKeyEvent: _handleKeyEvent,
+        onArrived: _keyOrder.arrived,
+        onOwed: _keyOrder.leftToPlatform,
         readOnly: widget.readOnly,
         child: child,
       );
@@ -408,6 +450,16 @@ class TerminalViewState extends State<TerminalView> {
     widget.onTapUp?.call(details, offset);
   }
 
+  /// A press that goes to the program in the view (#6037) still brings the
+  /// keyboard here, as a click does.
+  void focusForProgramPress() {
+    if (!widget.hardwareKeyboardOnly) {
+      _customTextEditKey.currentState?.requestKeyboard();
+    } else {
+      _focusNode.requestFocus();
+    }
+  }
+
   bool _onTapDown(TapDownDetails details) {
     final offset = renderTerminal.getCellOffset(
       renderTerminal.globalToLocal(details.globalPosition),
@@ -452,18 +504,38 @@ class TerminalViewState extends State<TerminalView> {
     if (!consumed) {
       widget.terminal.textInput(text);
     }
+    if (_echoHold.insert(text)) _showPreview();
 
     _scrollToBottom();
   }
 
   void _onComposing(String? text, int backtrackCells) {
-    if (text != null && _terminalAlreadyEchoes(text)) {
-      text = null;
-      backtrackCells = 0;
+    final committed = _composition;
+    // Clearing a live composition is how its commit begins: the delete and
+    // insert that carry it to the terminal follow in the same input event.
+    if (text == null &&
+        committed != null &&
+        !_terminalAlreadyEchoes(committed)) {
+      _echoHold.beginCommit();
     }
-    if (!mounted ||
-        (_composingText == text &&
-            _composingBacktrackCells == backtrackCells)) {
+    _composition = text;
+    _compositionBacktrackCells = backtrackCells;
+    _showPreview();
+  }
+
+  /// Paints the commit still awaiting its echo, then the live composition.
+  void _showPreview() {
+    if (!mounted) return;
+    var composing = _composition;
+    if (composing != null &&
+        _echoHold.isEmpty &&
+        _terminalAlreadyEchoes(composing)) {
+      composing = null;
+    }
+    final preview = _echoHold.preview(composing, _compositionBacktrackCells);
+    final text = preview?.text;
+    final backtrackCells = preview?.backtrackCells ?? 0;
+    if (_composingText == text && _composingBacktrackCells == backtrackCells) {
       return;
     }
     setState(() {
@@ -472,25 +544,32 @@ class TerminalViewState extends State<TerminalView> {
     });
   }
 
+  /// A key the terminal answers itself — Return, an arrow, a control chord —
+  /// moves on from the text being held, which the echo may never show.
+  void _dropEchoHold() {
+    if (_echoHold.isEmpty) return;
+    _echoHold.clear();
+    _showPreview();
+  }
+
   /// The native macOS input client keeps a marked range while a remote TUI
   /// has already echoed the exact same characters. Keeping our own preview in
   /// that case duplicates the cells and makes them look underlined/stale until
   /// the next keyframe. A real CJK pre-edit has not reached the PTY yet, so it
   /// does not match the cells before the cursor and remains visible.
-  bool _terminalAlreadyEchoes(String text) {
-    if (text.isEmpty) return false;
+  bool _terminalAlreadyEchoes(String text) =>
+      text.isNotEmpty && _textBeforeCursor().endsWith(text);
+
+  String _textBeforeCursor() {
     final buffer = widget.terminal.buffer;
-    if (buffer.cursorX <= 0) return false;
-    return buffer.currentLine.getText(0, buffer.cursorX).endsWith(text);
+    if (buffer.cursorX <= 0) return '';
+    return buffer.currentLine.getText(0, buffer.cursorX);
   }
 
   void _onTerminalChanged() {
-    final text = _composingText;
-    if (!mounted || text == null || !_terminalAlreadyEchoes(text)) return;
-    setState(() {
-      _composingText = null;
-      _composingBacktrackCells = 0;
-    });
+    if (_composingText == null) return;
+    _echoHold.echoed(_textBeforeCursor());
+    _showPreview();
   }
 
   @visibleForTesting
@@ -571,6 +650,7 @@ class TerminalViewState extends State<TerminalView> {
         !widget.hardwareKeyboardOnly &&
         !reservesTerminalKey &&
         !HardwareKeyboard.instance.isAltPressed) {
+      _leftToPlatform(event);
       return KeyEventResult.skipRemainingHandlers;
     }
 
@@ -590,8 +670,14 @@ class TerminalViewState extends State<TerminalView> {
         !keyboard.isControlPressed &&
         !keyboard.isMetaPressed;
     if (isTextInput && linuxMeta) {
-      widget.terminal.textInput('\x1b${event.character}');
-      _scrollToBottom();
+      final text = '\x1b${event.character}';
+      final own = _ownTerminal();
+      _keyOrder.send(() {
+        own.terminal().textInput(text);
+        if (!own.here()) return;
+        _dropEchoHold();
+        _scrollToBottom();
+      });
       return KeyEventResult.handled;
     }
     // macOS's "Add period with double-space" (Keyboard › Text Input, on by
@@ -609,13 +695,27 @@ class TerminalViewState extends State<TerminalView> {
         !HardwareKeyboard.instance.isAltPressed &&
         !isComposing &&
         editor != null) {
-      editor.insertTyped(' ');
+      // Always the app's own, so macOS never makes ". " of two; behind what is on its way, so it
+      // does not overtake it. macOS hands the app a key's value before its next key, so a word
+      // the input method marks is seen here first, and the space then is the input method's.
+      // Held behind a Backspace or a key whose value never came, its turn may come as a word
+      // is marked: it goes straight to the terminal then, before the word, which stays whole.
+      final own = _ownTerminal();
+      _keyOrder.send(() {
+        final editor = _customTextEditKey.currentState;
+        if (own.here() && editor != null && !isComposing) {
+          editor.insertTyped(' ');
+        } else {
+          own.terminal().textInput(' ');
+        }
+      });
       return KeyEventResult.handled;
     }
 
     if (isTextInput && !reservesTerminalKey) {
       // Do not let another Flutter shortcut consume this before macOS gets a
       // chance to update the native text-input client.
+      _leftToPlatform(event);
       return KeyEventResult.skipRemainingHandlers;
     }
 
@@ -655,21 +755,72 @@ class TerminalViewState extends State<TerminalView> {
       return KeyEventResult.ignored;
     }
 
-    final handled = widget.terminal.keyInput(
+    final ctrl = HardwareKeyboard.instance.isControlPressed;
+    // Read in the terminal's state at the press, sent when its turn comes.
+    final output = widget.terminal.keyOutput(
       key,
-      ctrl: HardwareKeyboard.instance.isControlPressed,
+      ctrl: ctrl,
       alt: HardwareKeyboard.instance.isAltPressed,
       shift: HardwareKeyboard.instance.isShiftPressed,
     );
+    if (output == null) return KeyEventResult.ignored;
 
-    if (handled) {
+    final own = _ownTerminal();
+    void send() {
+      own.terminal().onOutput?.call(output);
+      if (!own.here()) return;
       _scrollToBottom();
-      if (key == TerminalKey.enter) {
+      _dropEchoHold();
+      // A word the input method began marking while Return waited stays its own.
+      if (key == TerminalKey.enter && !isComposing) {
         _customTextEditKey.currentState?.resetEditingState();
       }
     }
 
-    return handled ? KeyEventResult.handled : KeyEventResult.ignored;
+    // Esc and Ctrl-C stop an agent or a program: a stop never waits. What is held goes first, and
+    // a letter still on its way lands after the stop, as if typed a moment later.
+    if (key == TerminalKey.escape || (ctrl && key == TerminalKey.keyC)) {
+      _keyOrder.flush();
+      send();
+    } else {
+      _keyOrder.send(send);
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// Sends [send] now, or once what was typed before it has arrived (#6292): for the app's own
+  /// keys that write to the terminal.
+  void sendInOrder(void Function() send) => _keyOrder.send(send);
+
+  /// Sends what waits for typed input now: before a paste, which waits for nothing typed.
+  void sendHeld() => _keyOrder.flush();
+
+  /// A key whose input the platform delivers later: a letter, a dead key, a native Backspace.
+  void _leftToPlatform(KeyEvent event) {
+    // Without an input nothing comes back; a held letter on macOS opens the accent menu
+    // instead of repeating.
+    if (widget.hardwareKeyboardOnly) return;
+    if (event is KeyRepeatEvent &&
+        defaultTargetPlatform == TargetPlatform.macOS &&
+        event.logicalKey != LogicalKeyboardKey.backspace) {
+      return;
+    }
+    if (_customTextEditKey.currentState?.leftToPlatform(event.timeStamp) ??
+        false) {
+      _keyOrder.leftToPlatform();
+    }
+  }
+
+  /// The terminal a key pressed now goes to when its turn comes: this view's, while it shows the
+  /// same owner's screen, else the one it was pressed at; and whether the view is still that one's.
+  ({Terminal Function() terminal, bool Function() here}) _ownTerminal() {
+    final pressedAt = widget.terminal;
+    final owner = widget.inputOwner;
+    bool here() =>
+        !_disposed &&
+        (identical(widget.terminal, pressedAt) ||
+            (owner != null && identical(widget.inputOwner, owner)));
+    return (terminal: () => here() ? widget.terminal : pressedAt, here: here);
   }
 
   bool _isPrintableText(String? text) {

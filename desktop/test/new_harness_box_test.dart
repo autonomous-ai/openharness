@@ -1,5 +1,6 @@
 import 'support/launch_menu.dart';
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -10,7 +11,6 @@ import 'package:harness/core/models.dart';
 import 'package:harness/core/dsh_catalog.dart';
 import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/core/project_folder.dart';
-import 'package:harness/core/repository_clone.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/state/swarm_navigation.dart';
 import 'package:harness/state/swarm_search.dart';
@@ -19,6 +19,7 @@ import 'package:harness/ws/ws_conn.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_interactions_test.dart' show chord;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
@@ -61,6 +62,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     if (type == 'engines_probe') return {'engines': []};
     if (type == 'dsh_list') return {'dsh': []};
     if (type == 'fs_list_dir') return {};
@@ -178,7 +180,7 @@ void main() {
     await expectLater(
       request.prepareLocal(projectHome: root.path),
       throwsA(
-        isA<RepositoryCloneException>().having(
+        isA<ProjectFolderException>().having(
           (error) => error.message,
           'message',
           contains('already exists'),
@@ -273,13 +275,16 @@ void main() {
     box.setQuery('acme/rocket');
     // Repository input is dedicated to cloning, never creating a blank folder.
     expect(box.options.any((row) => row.id == 'project:new'), isFalse);
-    expect(box.options.first.title, 'Clone rocket');
+    expect(box.options.first.title, 'Clone acme/rocket');
     box.accept(box.options.first);
     expect(box.project.repository?.name, 'rocket');
     expect(box.projectLabel, '~/harnesses/rocket');
     // The system chooser's answer lands as the folder.
     box.setFolder('/work/picked');
-    expect(box.project, const NewHarnessProject.folder('/work/picked'));
+    expect(
+      box.project,
+      const NewHarnessProject.folder('/work/picked', exact: true),
+    );
   });
 
   test('typing filters the field, Return takes the row and moves along', () {
@@ -374,9 +379,16 @@ void main() {
     final box = NewHarnessController(app, machineId: 'm', home: root.path);
     addTearDown(box.dispose);
     box.focusField(NewHarnessField.project);
+    final listed = Completer<void>();
+    void onListing() {
+      if (!box.listing && !listed.isCompleted) listed.complete();
+    }
+
+    box.addListener(onListing);
     box.setQuery('~/au');
-    // The listing is read off the disk, then the field refreshes itself.
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // Wait for the disk listing, rather than a host-dependent isolate delay.
+    await listed.future.timeout(const Duration(seconds: 3));
+    box.removeListener(onListing);
     expect(found(box), ['auth', 'authz']);
     expect((box.matchCount, box.total), (2, 3));
     // zsh's Tab: first as much as every candidate agrees on…
@@ -404,7 +416,7 @@ void main() {
     box.accept(box.options.firstWhere((option) => option.title == 'api'));
     expect(
       box.project,
-      NewHarnessProject.folder(p.join(root.path, 'auth', 'api')),
+      NewHarnessProject.folder(p.join(root.path, 'auth', 'api'), exact: true),
     );
     expect(box.projectLabel, '~/auth/api');
   });
@@ -742,8 +754,15 @@ void main() {
     final box = NewHarnessController(app, machineId: 'm', home: root.path);
     addTearDown(box.dispose);
     box.focusField(NewHarnessField.project);
+    final listed = Completer<void>();
+    void onListing() {
+      if (!box.listing && !listed.isCompleted) listed.complete();
+    }
+
+    box.addListener(onListing);
     box.setQuery('~/auth');
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await listed.future.timeout(const Duration(seconds: 3));
+    box.removeListener(onListing);
     expect(box.complete(), '~/auth');
     expect(box.complete(), '~/authn');
     // Down leaves the walk: the line is what was typed again, and the
@@ -779,7 +798,7 @@ void main() {
         commandsOnly: true,
         commands: () => [
           command('agent.new', 'New Harness'),
-          command('app.settings', 'Customize Harness'),
+          command('app.settings', 'Settings'),
           command('pane.zoom', 'Zoom pane'),
         ],
         recentCommands: () => history.recentCommands,

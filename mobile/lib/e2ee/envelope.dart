@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
+import '../core/test_run.dart';
 import 'bytes.dart';
 import 'primitives.dart';
 
@@ -16,8 +18,10 @@ const int e2eVersion = 1;
 const Set<String> encryptedDownTypes = {
   'harness_devices_list',
   'harness_device_settings',
-  'team',
-  'team_delivery',
+  // What a closing agent started, and Only's keep (`AppNotifier.childrenOf`, `keepChildren`). The CLI
+  // refuses Agent Messages unsealed (messages/wire.ts): sent in the clear, every close of a harness
+  // would warn that its children could not be checked.
+  'agent_messages',
   'message',
   'question_response',
   'agents_list',
@@ -26,6 +30,7 @@ const Set<String> encryptedDownTypes = {
   'models_list',
   'agent_create',
   'agent_create_status',
+  'agent_create_cancel',
   'agent_delete',
   'agent_restart',
   // Reopens stopped work (`AppNotifier.resumeAgent`). Missing here, every tap on a Stopped row came
@@ -33,12 +38,24 @@ const Set<String> encryptedDownTypes = {
   'agent_resume',
   // Carries the fork's name and first task — what the person typed — like agent_create's prompt.
   'agent_fork',
+  // Change agent (`AppNotifier.changeAgent`): the machine writes the conversation as the other
+  // engine's session, then the old agent is saved and stopped. Both `MACHINE_REQUESTS` types in the
+  // CLI, which refuses them unsealed (E2EE_REQUIRED) — without them the switch could never start.
+  'agent_session_migrate',
+  'agent_close',
+  // Delete Harness (`AppNotifier.purgeAgent`): reviewed, then deleted under that review. A
+  // `MACHINE_REQUESTS` type in the CLI, refused unsealed (E2EE_REQUIRED).
+  'agent_purge',
   'agent_recent',
   'agent_update',
   'agent_files',
   'agent_read_file',
   'fs_list_dir',
   'project_preview',
+  // A clone followed and cancelled (CLI services/workspaces.ts): the address a person typed and the
+  // repository it clones. A `MACHINE_REQUESTS` type in the CLI, listed before the phone sends it.
+  'project_clone_watch',
+  'project_clone_cancel',
   // The branches of a folder on that machine, for the New Harness form
   // (`AppNotifier.readGitProject`).
   //
@@ -50,8 +67,39 @@ const Set<String> encryptedDownTypes = {
   'git_project_info',
   // The harness's branch and pull-request history is a machine RPC too.
   'git_pull_request',
+  // Memories across machines (CLI services/memory.ts).
+  'memory_snapshot',
+  'memory_about_put',
+  'memory_deliver',
+  // Cloud agents (CLI services/cloud.ts): a cloud harness's conversation and the person's words for it.
+  'cloud_transcript',
+  'cloud_send',
+  'cloud_agents',
   // The trust-group roster swap (`viewer/group_sync.dart`): the keys every member trusts.
   'group_sync',
+  // Connected services (`phone/connectors_page.dart`, CLI services/connectors.ts): the sign-in's
+  // redirect, with its code, rides `callback`. A `MACHINE_REQUESTS` type in the CLI: sent in the clear
+  // the machine refused it ("E2EE required"), which read as no computer online.
+  'connectors',
+  // A sign-in this phone caught for a page a harness's program opened (`AppNotifier.browserCallback`): it
+  // carries the code. A `MACHINE_REQUESTS` type in the CLI.
+  'browser_callback',
+  // Claude Code or Codex signed in from Accounts or Chat UI (`AccountsController.askSignIn`, CLI
+  // services/engineProbe.ts): its page, its redirect and its code. A `MACHINE_REQUESTS` type in the CLI.
+  'engine_sign_in',
+  // A Harness OS computer managed from here (`AppNotifier.osDevice`, CLI services/osDevice.ts): its
+  // update, and its Wi-Fi with the password. A `MACHINE_REQUESTS` type in the CLI.
+  'os_device',
+  // A computer's Claude Code and Codex accounts (CLI services/accounts.ts): names, emails and folders.
+  // `MACHINE_REQUESTS` types in the CLI.
+  'accounts_list',
+  'accounts_update',
+  'accounts_add',
+  'accounts_remove',
+  'accounts_choices',
+  'accounts_switch',
+  'claude_profiles_list',
+  'claude_profile_link',
   'codex_profiles_list',
   'codex_profile_link',
   // Asks the machine to read its OWN agent accounts' usage (cli/src/lib/accountUsage.ts). Missing
@@ -80,6 +128,14 @@ const Set<String> encryptedDownTypes = {
   'terminal_scroll',
   'terminal_chunked_upload_begin',
   'terminal_chunked_upload_cancel',
+  // Another account's harness, opened through one of the account's own computers
+  // (`sharing/shared_window.dart`): which share, on whose machine. The computer's gateway takes it
+  // sealed only, and the relay never learns it.
+  'shared_window_open',
+  // A shared agent's chat, asked on that window (`SharedWindow.request`): which agent, and what the
+  // guest typed. Sealed as the open is.
+  'observer_chat_read',
+  'observer_chat_send',
   'p2p_offer',
   'p2p_answer',
   'p2p_ice_candidate',
@@ -173,6 +229,37 @@ Map<String, dynamic>? unwrapPayload(
     sealed,
   );
   return clear == null ? null : jsonObjectOf(clear);
+}
+
+/// From this many characters of `ct` an envelope is opened off the UI isolate ([unwrapPayloadOffThread]).
+/// Below it — every event, every small reply — spawning an isolate costs more than the open.
+const int unwrapOffThreadFrom = 48 * 1024;
+
+/// Whether [env]'s ciphertext is large enough to open off the UI isolate.
+bool opensOffThread(Object? env) {
+  if (kUnderTest || env is! Map) return false;
+  final ct = env['ct'];
+  return ct is String && ct.length >= unwrapOffThreadFrom;
+}
+
+/// [unwrapPayload] on a background isolate: base64, ChaCha20-Poly1305 and the JSON of a large
+/// payload — a machine's whole agent list, a transcript, a file — are pure Dart, and done on the UI
+/// isolate they stalled the screen for as long as they took. A pure function of its arguments, so
+/// the isolate answers exactly what this one would; one that will not start is the work done here.
+Future<Map<String, dynamic>?> unwrapPayloadOffThread(
+  List<int> key,
+  Map<String, dynamic> env,
+  String frameType,
+  String? dbSessionId,
+) async {
+  final keyBytes = Uint8List.fromList(key);
+  try {
+    return await Isolate.run(
+      () => unwrapPayload(keyBytes, env, frameType, dbSessionId),
+    );
+  } on Object {
+    return unwrapPayload(key, env, frameType, dbSessionId);
+  }
 }
 
 bool isWrapped(Object? payload) =>

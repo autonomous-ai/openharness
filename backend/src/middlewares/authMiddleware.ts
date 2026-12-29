@@ -4,6 +4,12 @@ import type { AuthUser } from '../lib/ssoAuth.js'
 import { ForbiddenError } from '../errors/index.js'
 import { parseAutonomousEnvironment, type AutonomousEnvironment } from '../lib/autonomousEnvironment.js'
 import { countryCodeFromHeaders, stampUserCountry } from '../lib/clientGeo.js'
+import { isPublicCommunityRead } from '../lib/communityAccess.js'
+import { GRID_PROFILE_PATH } from '../lib/gridProfile.js'
+
+/** By the matched route, not the raw URL, so an encoded spelling of the path is the same route. */
+const isGridProfileRequest = (request: FastifyRequest): boolean =>
+  (request.routeOptions?.url ?? request.url.split('?')[0]) === GRID_PROFILE_PATH
 
 /**
  * Public local routes (no user access token). Data-plane requests never reach Fastify — they're
@@ -14,6 +20,12 @@ export function shouldSkipAuth(url: string): boolean {
   const path = url.split('?')[0]
   return (
     path === '/api/health' ||
+    // Readiness probe: the orchestrator carries no token, and the answer names only dependencies and their state.
+    path === '/api/ready' ||
+    // Explicitly enabled, credential-free setup totals; its own schema and workload budget apply.
+    path === '/api/product-usage/setup' ||
+    // Hub totals the website's server forwards with cookies and auth stripped; same rules as setup.
+    path === '/api/product-usage/hub' ||
     // Web-driven SSO login (pre-session): /authorize returns the SSO URL, /exchange trades the code
     // for the SSO access token, /logout-url returns the SSO end-session URL. All fetched by web XHR.
     path === '/api/auth/authorize' ||
@@ -60,7 +72,11 @@ export function shouldSkipAuth(url: string): boolean {
     // The approve/deny/lookup half is NOT listed and stays SSO-gated — that is where the user's identity
     // and their machine list are involved. Listed one by one, like the cursor pair above.
     path === '/api/device-auth/start' ||
-    path === '/api/device-auth/poll'
+    path === '/api/device-auth/poll' ||
+    // The connector gateway's callback (routes/connectors.ts), posted by the Autonomous web callback
+    // page for an anonymous browser: its one-time `harness_` state is the ticket, and it answers no token.
+    // The rest of /api/connectors stays SSO-gated.
+    path === '/api/connectors/callback'
   )
 }
 
@@ -71,6 +87,7 @@ export function registerAuthMiddleware(
   app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
     if (shouldSkipAuth(request.url)) return
     const token = bearerToken(request.headers['authorization'])
+    if (!token && isPublicCommunityRead(request.method, request.url)) return
     // Anonymous public-link discovery only. With a token, authenticate normally so private links
     // and commenting use the real account. Never exempt a mutation or the invitation inventory.
     if (!token && request.method === 'GET' && /^\/api\/shared-agents\/[a-f0-9-]{36}$/.test(request.url.split('?')[0])) return
@@ -83,14 +100,20 @@ export function registerAuthMiddleware(
     } catch {
       return reply.code(400).send({ success: false, error: { code: 'INVALID_AUTONOMOUS_ENV', message: 'Invalid Autonomous environment' } })
     }
-    const auth = await resolveSsoAuth(token, authenticate, autonomousEnv)
+    // The Grid profile route reads the profile live and records it itself; a fill on top of that would
+    // be a second storefront read and a second stored-versus-live line for one request.
+    const auth = await resolveSsoAuth(token, authenticate, autonomousEnv, isGridProfileRequest(request))
     if ('user' in auth) {
       request.user = auth.user
       // Where the person is, per Cloudflare (`CF-IPCountry`, absent off-Cloudflare). Every control-plane
       // call comes from their own computer, which is what makes this — and not the daemon's socket —
       // the "user country" signal. Fire-and-forget and rate-floored inside; never on the request path.
+      //
+      // Except the Grid profile route: its caller is the Grid control plane asking on the person's
+      // behalf, from a datacenter, and stamping that would relabel them (routes/grid.ts).
       const countryCode = countryCodeFromHeaders(request.headers)
-      if (countryCode) void stampUserCountry(auth.user.sub, countryCode)
+      if (countryCode && !isGridProfileRequest(request)
+          && !request.url.split('?')[0].startsWith('/api/product-usage/')) void stampUserCountry(auth.user.sub, countryCode)
       return
     }
     return reply.code(auth.status).send({
@@ -108,6 +131,7 @@ export async function resolveSsoAuth(
   token: string,
   authenticate: typeof authenticateAccessToken = authenticateAccessToken,
   autonomousEnv: AutonomousEnvironment = 'prod',
+  readsProfileItself = false,
 ): Promise<
   | { user: AuthUser }
   | {
@@ -118,7 +142,9 @@ export async function resolveSsoAuth(
   }
 > {
   try {
-    return { user: await authenticate(token, autonomousEnv) }
+    return {
+      user: await (readsProfileItself ? authenticate(token, autonomousEnv, { learnGoogleSubject: false }) : authenticate(token, autonomousEnv)),
+    }
   } catch (err) {
     if (err instanceof SsoAuthError && err.code === 'AUTH_SERVICE_UNAVAILABLE') {
       return { status: 503, code: 'AUTH_SERVICE_UNAVAILABLE', message: 'Authentication service unavailable' }

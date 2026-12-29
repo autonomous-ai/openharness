@@ -1,0 +1,182 @@
+name: Firmware reproducibility
+
+# Builds each device's firmware (Pro, Max, the round dial) twice from one commit, at two checkout paths of different
+# lengths, with its release script's folders and flags, and fails when the two app images differ (#5526). The builds
+# are reproducible since #5524: CONFIG_APP_REPRODUCIBLE_BUILD, SOURCE_DATE_EPOCH, the Max's own prefix map and release
+# scripts that build from real paths. A checkout path or a clock that leaks into the image again turns this red.
+# It does not prove CI builds what a release builds: both copies share HOME, IDF_PATH, the tools and the host, so a
+# difference between hosts never shows here. The Pro bakes Helvetica on a Mac but Liberation Sans here (#5525).
+#
+# Nightly, not per pull request: six ESP-IDF builds are too slow for every change, and the publish check of #5524
+# already refuses a changed image at upload. This is the early warning, before a release finds it.
+#
+# It uses no secret. Only the report job writes outside the run: after a failed nightly, one issue, opened or
+# commented on, in fixed words.
+on:
+  schedule:
+    # 06:47 UTC daily: off the hour, and after the 06:17 e2e nightly starts, so the two do not start together.
+    - cron: '47 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# Named, bash runs with pipefail; GitHub's unnamed default is `bash -e`, which gives a pipeline its last command's exit.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build twice
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [pro, max, dial]
+    # The ESP-IDF release every board is built and published with, pinned by its multi-arch index digest.
+    container: espressif/idf:v5.5.4@sha256:b9f2d6ea1c19e0c9f7959bdb74a9e3c775642f9d0f3b841937c5fa3363db892b
+    steps:
+      # One commit twice, at paths of different lengths: a path that reaches the image changes its bytes. Nothing here
+      # pushes: no credentials left on disk.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: a
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: b/build-twice
+          persist-credentials: false
+      - name: Build both copies as a release does
+        id: build
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: |
+          # The commit's time is the one clock both builds embed. The container runs as root over the runner's
+          # checkout, so git needs the folder named safe for this one read.
+          SOURCE_DATE_EPOCH="$(git -c safe.directory='*' -C a log -1 --format=%ct)"
+          [[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]] || { echo "::error::No commit time for SOURCE_DATE_EPOCH"; exit 1; }
+          export SOURCE_DATE_EPOCH
+          # Every object compiled in each build: a cache hit from the first copy would hide a path in the second.
+          export IDF_CCACHE_ENABLE=0
+          # Each board's folder, image and build folder as its upload-firmware.sh has them. Pro and Max pass the
+          # version; the dial reads its tracked version.txt and names its chip.
+          case "$DEVICE" in
+            pro)
+              folder=devices/harness-pro/firmware; image=harness_pro.bin; out=build-release
+              args=(-DPROJECT_VER=0.0.99) ;;
+            max)
+              folder=devices/harness-max/firmware; image=harness_max.bin; out=build-release
+              args=(-DPROJECT_VER=0.0.99) ;;
+            dial)
+              folder=devices/harness-device/firmware; image=interns_commander.bin; out=build-prod
+              args=(-DIDF_TARGET=esp32s3) ;;
+            *) echo "::error::Unknown device"; exit 1 ;;
+          esac
+          . "$IDF_PATH/export.sh" > /dev/null
+          # Pro and Max bake their text fonts at build time with Pillow; the dial's are committed. The image's system
+          # python3 has no pip, so it goes in the IDF environment.
+          case "$DEVICE" in pro|max) python -m pip install pillow==12.1.1 ;; esac
+          mkdir -p images
+          # A real absolute path, as each release resolves its own, and a fresh config from sdkconfig.defaults.
+          build() {
+            local here
+            here="$(realpath "$1/$folder")"
+            idf.py -C "$here" -B "$here/$out" -DSDKCONFIG="$here/$out/sdkconfig.release" "${args[@]}" build
+            cp "$here/$out/$image" "images/$2.bin"
+          }
+          build a a
+          build b/build-twice b
+      # Also after a failed build: the line then says so, and the report job reads it.
+      - name: Compare the app images
+        if: always()
+        env:
+          DEVICE: ${{ matrix.device }}
+          BUILT: ${{ steps.build.outcome }}
+        run: |
+          if [ "$BUILT" = success ] && [ -f images/a.bin ] && [ -f images/b.bin ]; then
+            a="$(sha256sum images/a.bin | cut -d ' ' -f 1)"
+            b="$(sha256sum images/b.bin | cut -d ' ' -f 1)"
+            if [ "$a" = "$b" ]; then line="$DEVICE same $a"; else line="$DEVICE differ $a $b"; fi
+          else
+            line="$DEVICE build-failed"
+          fi
+          echo "$line" > repro.txt
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          # Red on a difference or a failed build.
+          [[ "$line" == "$DEVICE same "* ]]
+      - name: Keep the verdict
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: repro-${{ matrix.device }}
+          path: repro.txt
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # The one issue a failed nightly opens or comments on: its own job, with issue writes alone, no checkout, and fixed
+  # words. A verdict line is taken only whole and as the words it may be; anything else reads as no verdict.
+  report:
+    name: Not reproducible issue
+    needs: build
+    # failure() alone runs it when any leg failed; a dispatched run reports only in its own summary.
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      # A leg that never uploaded its line leaves that device with no verdict, never the issue unwritten.
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        continue-on-error: true
+        with:
+          pattern: repro-*
+          path: ${{ runner.temp }}/repro
+      - name: Open or update the one issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # [0-9a-f] in the C locale alone: another's ranges may take other characters.
+          export LC_ALL=C
+          lines=""
+          differed=""
+          for device in pro max dial; do
+            # Its own leg's file, the whole of it, or no verdict.
+            line=""
+            file="$RUNNER_TEMP/repro/repro-$device/repro.txt"
+            if [ -f "$file" ]; then line="$(head -c 200 "$file")"; fi
+            same='^'"$device"' same [0-9a-f]{64}$'
+            differ='^'"$device"' differ ([0-9a-f]{64}) ([0-9a-f]{64})$'
+            if [[ "$line" =~ $differ ]]; then
+              word="differ, ${BASH_REMATCH[1]} and ${BASH_REMATCH[2]}"
+              differed=yes
+            elif [[ "$line" =~ $same ]]; then
+              word="same"
+            elif [ "$line" = "$device build-failed" ]; then
+              word="did not build"
+            else
+              word="no verdict"
+            fi
+            lines="$lines
+          - $device: $word"
+          done
+          title="Firmware builds are not reproducible"
+          if [ -n "$differed" ]; then
+            what="The nightly check (firmware-repro.yml) built one commit's firmware twice, at two checkout paths, and the app images differ. The publish check refuses such an image at upload (#5524)."
+          else
+            what="The nightly check (firmware-repro.yml) did not finish for every device, so it has no verdict on whether all the firmware builds are reproducible."
+          fi
+          body="$what
+          $lines
+          - The run: $RUN"
+          # Its own issue alone: anyone can open one with this title.
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author app/github-actions \
+            --search "\"$title\" in:title" --json number,title --jq "map(select(.title == \"$title\"))[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

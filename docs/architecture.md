@@ -68,7 +68,7 @@ describe the larger bet and its proposed sequence.
 
    SUPPORTING SERVICES
    +----------------------------------------------------+
-   | Backend: accounts, machine discovery, shared swarms |
+   | Backend: accounts, machine discovery, shared tabs   |
    | Relay: connection signaling + encrypted forwarding |
    | Store: domain packages, tools, skills, viewers      |
    +----------------------------------------------------+
@@ -104,11 +104,11 @@ administration, and desktop work includes quick decisions. Actual connection pat
 | Mobile | Remote access, focused interaction, and decisions while away from the desktop. |
 | Device | Desk status, questions, and voice input through the host. |
 | TUI, in development | Interactive access inside a terminal, using the same operations. |
-| Web, public preview | The shared desktop workspace of swarms and harnesses in a browser, including private read-only invitations; public session pages for discovery and acquisition follow separately. |
+| Web, public preview | The shared desktop workspace of tabs and harnesses in a browser, including private read-only invitations; public session pages for discovery and acquisition follow separately. |
 | Backend and relay | Identity, discovery, selected shared metadata, signaling, and encrypted forwarding. |
 | Domain packages | Instructions, skills, toolchain setup, project templates, checks, and viewers. |
 
-Window layouts belong to clients; account-level swarm membership is shared through the backend.
+Window layouts belong to clients; account-level tab membership is shared through the backend.
 Runtime truth belongs to the daemon owning the work. A question answered through one interface
 must resolve for the others. Closing an interface leaves execution running on an available host;
 it does not make a sleeping or disconnected host capable of continuing work elsewhere.
@@ -136,7 +136,8 @@ OpenCode, Kilo, Hermes and Devin) and turns lines into a normalized event stream
 tool call, sub-agent, question, turn ended. Hooks it installs into the vendor CLI tell it about
 session start, prompt submit and stop. Every five minutes it re-reads engine configs and pane
 footers to keep model and effort right. On start it restores panes that died with the tmux server,
-and it self-updates from a signed manifest, swapping the bundle atomically.
+and it self-updates: each file must match the SHA-256 in the published manifest, the new build is
+test-run, the bundle is swapped atomically, and a build that fails to come up is rolled back.
 
 **The session model.** The registry (`~/.harness/cli/data/registry.json`, mode 0600) is the source of
 truth for agents: engine, working directory, tmux pane, bound transcript, process identity. Layouts

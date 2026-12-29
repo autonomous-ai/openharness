@@ -1,32 +1,29 @@
 /** tmux process matching, runtime validation, pane capture, and input injection. */
 
 import { execFile, spawn } from 'child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { readlink } from 'node:fs/promises'
-import { platform } from 'node:os'
+import { existsSync } from 'node:fs'
 import { basename } from 'path'
-import { registry, type ProcessIdentity, type RegisteredSession } from './registry.js'
-import {
-  agentAliasOwner,
-  agentCommandOwnershipSnapshot,
-  engineFileOwners,
-  enginePathOverride,
-  executableFileIdentity,
-  type AgentCommandOwnershipSnapshot,
-} from './engineBin.js'
-import { BYPASS_PERMISSION_FLAGS, PERMISSION_MODES, permissionModeApproves } from './engineLaunch.js'
+import { ENGINE_EXIT_PANE_OPTION } from './engineExitOption.js'
 import { psEnv } from './childLocale.js'
-import { nativeProcessImages } from './nativeProcessImages.js'
+import { errorKind } from './log.js'
 import { neutralizePasteControls } from './pasteText.js'
-import { patientExec } from './patientExec.js'
+import { submitContent, submitSettleMs } from './submitTiming.js'
+import { patientDeadline, patientExec, timedOut, type ExecDone } from './patientExec.js'
+import { TMUX_SERVER_FORMAT, tmuxServerIn, tmuxServerRuns } from './paneServers.js'
+import { inTmuxRoom } from './tmuxControlGate.js'
 import { tmuxFeatures, type TmuxFeatures } from './tmuxVersion.js'
+import type { SubmitOptions, TerminalPaneInfo, TerminalPaneRead, TerminalPaneState } from './terminalTypes.js'
+import { processRows, type ProcessRow } from './processTable.js'
+import { isKittyGraphicsCommand } from './terminalTitle.js'
 export { captureTmuxPane, tmuxCaptureArgs } from './tmuxCapture.js'
 
 // Every tmux and `ps` call here: a held event loop must not turn a timeout into an empty answer
 // (patientExec.ts).
-const run = patientExec(execFile)
+const run = asksTmux(patientExec(execFile))
 
-function cleanPaneTitle(title: string): string | null {
+/** A pane's title as a harness name, or none: a kitty graphics query tmux took as a title is none (terminalTitle.ts). */
+export function cleanPaneTitle(title: string): string | null {
+  if (isKittyGraphicsCommand(title)) return null
   const cleaned = title
     .trim()
     .replace(/^[\s"'`*✳✱✲✴✶✷✸✹✺✻✼✽✾✿❃❉❋•·.-]+/, '')
@@ -34,442 +31,6 @@ function cleanPaneTitle(title: string): string | null {
     .slice(0, 80)
   return cleaned || null
 }
-
-/** Current tmux pane titles keyed by pane id. AI CLIs update this with their live session title. */
-export function listPaneTitles(): Promise<Map<string, string>> {
-  return new Promise((resolve) => {
-    run('tmux', ['list-panes', '-a', '-F', '#{pane_id}|#{pane_title}'], { timeout: 2000 }, (err, stdout) => {
-      const titles = new Map<string, string>()
-      if (err) { resolve(titles); return }
-      for (const line of stdout.split('\n')) {
-        const separator = line.indexOf('|')
-        if (separator < 0) continue
-        const pane = line.slice(0, separator)
-        if (!/^%\d+$/.test(pane)) continue
-        const title = cleanPaneTitle(line.slice(separator + 1))
-        if (title) titles.set(pane, title)
-      }
-      resolve(titles)
-    })
-  })
-}
-
-export interface ProcessRow extends ProcessIdentity {
-  parentPid: number
-  args: string
-  /** Ephemeral evidence only; never persisted or sent to another machine. */
-  imagePath?: string
-  imageFileKey?: string
-  entrypointFileKey?: string
-}
-
-const ARGV_TOKEN = /"[^"]*"|'[^']*'|\S+/g
-
-function unquoteArgvToken(token: string): string {
-  const quoted = (token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'"))
-  return quoted ? token.slice(1, -1) : token
-}
-
-export function argvTokens(args: string): string[] {
-  return (args.match(ARGV_TOKEN) ?? []).map(unquoteArgvToken)
-}
-
-/** Discovery only needs a command prefix. Do not tokenize a shell script or
- * prompt suffix once per candidate engine. Keep the same token grammar as
- * argvTokens, but stop scanning as soon as the consumer has enough evidence. */
-function argvPrefix(args: string): () => string | undefined {
-  const pattern = new RegExp(ARGV_TOKEN)
-  let done = false
-  return () => {
-    if (done) return undefined
-    const match = pattern.exec(args)
-    if (match) return unquoteArgvToken(match[0])
-    done = true // RegExp.exec resets lastIndex at EOF; never restart the prefix.
-    return undefined
-  }
-}
-
-const ORI_FLAGS_WITH_VALUE = new Set(['--model', '--log-level', '--completions'])
-const INTERPRETER_OPTIONS_WITH_VALUE = new Set(['-r', '--require', '--loader', '--import', '--conditions', '--inspect-port'])
-const INLINE_CODE_OPTIONS = new Set(['-c', '--command', '-e', '--eval', '--print'])
-
-/**
- * Return only the executable/script portion of argv, never prompt text or later CLI arguments.
- *
- * Looking for an engine word anywhere in `ps args` is unsafe: `python worker.py "compare codex and
- * claude"` is not two coding agents. Package-manager installs commonly leave `node`, `bun`, Python, or a
- * shell in `comm`, so for those interpreters the first non-option token is the real entrypoint. Absolute
- * prefixes are deliberately retained only for suffix/package-layout checks and are never hard-coded.
- */
-function processEntrypoint(args: string, next = argvPrefix(args)): string {
-  let token = next() ?? ''
-  let command = basename(token).toLowerCase()
-  if (command === 'env') {
-    token = next() ?? ''
-    while (token.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) token = next() ?? ''
-    command = basename(token).toLowerCase()
-  }
-  // `ori <engine>` (OpenRouter's launcher) computes an environment and then `execve`s the vendor binary
-  // away, so a pane running it looks exactly like a bare `claude`/`codex` for all but the ~100ms before
-  // the exec. Reading through the wrapper covers that window — and keeps the pane resolvable if a future
-  // ori ever spawns a child instead. Its own flags are skipped; everything after them is the engine.
-  if (command === 'ori') {
-    token = next() ?? ''
-    while (token.startsWith('-')) {
-      if (ORI_FLAGS_WITH_VALUE.has(token)) next()
-      token = next() ?? ''
-    }
-    command = basename(token).toLowerCase()
-  }
-  if (!/^(?:node|nodejs|bun|deno|python(?:\d+(?:\.\d+)*)?|bash|zsh|sh)$/.test(command)) return token
-
-  token = next() ?? ''
-  while (token) {
-    if (token === '--' || token === '-m') return next() ?? ''
-    // Inline shell/Node/Python source is not an executable entrypoint. Its text can legitimately mention
-    // an engine command; the real child process, if one is launched, will be discovered from its own row.
-    if (INLINE_CODE_OPTIONS.has(token)) return ''
-    if (!token.startsWith('-')) break
-    if (INTERPRETER_OPTIONS_WITH_VALUE.has(token)) next()
-    token = next() ?? ''
-  }
-  return token
-}
-
-/** A launcher's capability check is not the interactive engine it is about to start.
- * In particular, Codex startup runs `codex --help` before the real resume. Adopting
- * that short-lived PID ends a restart too early and discovery then evicts its pane.
- * Only a standalone probe argument counts: prompt text and option values do not. */
-function engineCapabilityProbe(args: string): boolean {
-  const next = argvPrefix(args)
-  if (!processEntrypoint(args, next)) return false
-  const option = next()
-  return (option === '--help' || option === '-h' || option === '--version' || option === '-V')
-    && next() === undefined
-}
-
-function hasCursorPackageEntrypoint(args: string): boolean {
-  // Cursor's launcher uses `exec -a "$0" node .../index.js`, so argv[0] may stay `agent` instead of
-  // `node`. Restrict this scan to the executable prefix: prompt text can appear later and is not proof.
-  const next = argvPrefix(args)
-  for (let seen = 0; seen < 8; seen++) {
-    const token = next()
-    if (token === undefined) break
-    if (/cursor-agent[\/\\]versions[\/\\][^/\\]+[\/\\]index\.js$/i.test(token)) return true
-  }
-  return false
-}
-
-/** Hermes' managed launchers exec Python -I -c with a path bootstrap, then either import main
- * or run it through runpy. Require that executable prefix and actual code, never a script argument
- * or a quoted mention. argv[0] is authoritative here: macOS can truncate an absolute `comm` path.
- * Keep the standalone hook's copy in sync. */
-/** macOS `ps` prints argv through vis(3): a newline as `\\012`, a backslash as `\\\\`. Read those back
- * so a multi-line `-c` source is the source it runs. Linux `ps` prints argv as it is, without them. */
-function unvisArgs(args: string): string {
-  return args.replace(/\\([0-7]{3}|\\)/g, (_, code: string) => code === '\\' ? '\\' : String.fromCharCode(parseInt(code, 8)))
-}
-
-function hermesInlineLauncher(row: Pick<ProcessRow, 'args'>): boolean {
-  const args = unvisArgs(row.args).trim()
-  if (!/^python(?:\d+(?:\.\d+)*)?$/.test(basename(argvPrefix(args)() ?? '').toLowerCase())) return false
-  const prefix = /^(?:"[^"]+"|'[^']+'|\S+)(?:\s+-(?:I|E|s|S|u|B|O{1,2}|q))*\s+-c\s+/.exec(args)
-  if (!prefix) return false
-  const source = args.slice(prefix[0].length).replace(/^["']/, '')
-  // Mask string literals before looking for Python statements. A print/prompt containing a whole
-  // launcher is still data. Keep literal values only to identify runpy's exact entry module.
-  const literals: string[] = []
-  const code = source.replace(/(['"])(?:\\[\s\S]|(?!\1)[^\\])*?\1/g, (literal) => {
-    literals.push(literal.slice(1, -1))
-    return `__literal${literals.length - 1}__`
-  })
-  if (!/^import\s+(?:(?:os|re|sys|runpy)\s*,\s*)*(?:sys|runpy)[;\s]+(?:os\.environ\.pop\(__literal\d+__,\s*None\)[;\s]+)*sys\.path\.insert\(\s*0,\s*__literal\d+__\s*\)/.test(code)) return false
-  if (/\bimport\s+hermes_bootstrap\b/.test(code)
-    && /\bfrom\s+hermes_cli\.main\s+import\s+main\b/.test(code)
-    && /\bsys\.exit\(\s*main\(\)\s*\)/.test(code)) return true
-  const run = /\brunpy\.run_module\(\s*__literal(\d+)__\s*,\s*run_name\s*=\s*__literal(\d+)__(?:\s*,\s*alter_sys\s*=\s*True)?\s*\)/.exec(code)
-  return !!run && literals[Number(run[1])] === 'hermes_cli.main' && literals[Number(run[2])] === '__main__'
-}
-
-function agentAliasCandidate(row: Pick<ProcessRow, 'executable' | 'args'>): boolean {
-  if (basename(row.executable).toLowerCase() === 'agent') return true
-  return basename(processEntrypoint(row.args)).toLowerCase() === 'agent'
-}
-
-
-/**
- * One `ps -axo pid=,ppid=,comm=,lstart=,args=` line → a row.
- *
- * `comm` can itself contain spaces: Command Code rewrites its argv to `⌘ <session title>` and macOS
- * prints that verbatim as the command name. Splitting comm off as a single `\S+` therefore shifted every
- * later field — `startMarker` came out as `"<rest of title> Thu Jul 30"` instead of a start time, so it
- * changed whenever Command Code renamed the session, runtime validation saw a different process,
- * and the reaper evicted a live pane ~10s after its first turn (observed four times on one session; the
- * pane went on serving turn-stop hooks after being declared "gone"). It also silently defeated the
- * PID-reuse guard that startMarker exists for.
- *
- * So anchor on `lstart` instead — it is the one field with a fixed shape (`DOW MON DD HH:MM:SS YYYY`) —
- * and let comm be lazy.
- *
- * That shape is only fixed because every `ps` whose output reaches this parser is spawned under
- * `LC_TIME=C` (`psEnv`, lib/childLocale.ts). The day and month names are left unconstrained as a
- * courtesy to a locale that merely renames them — NOT as support for one. A locale that REORDERS the
- * fields parses zero rows here, and most of them do: `Tue 15 Sep` (en_GB, en_AU), `Di. 15 Sep.`
- * (de_DE), `火  9/15` (ja_JP), `вторник, 15 сентября 2026 г.` (ru_RU). That is what `psEnv` prevents.
- */
-export function parseProcessRow(line: string): ProcessRow | null {
-  const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s+(\S+\s+\S+\s+\d{1,2}\s+\d{1,2}:\d{2}:\d{2}\s+\d{4})\s*(.*)$/.exec(line)
-  if (!match) return null
-  return {
-    pid: Number(match[1]),
-    parentPid: Number(match[2]),
-    executable: match[3],
-    startMarker: match[4],
-    args: match[5],
-  }
-}
-
-/**
- * Second line of defence for the locale substitution `ensureUtf8Locale` (lib/childLocale.ts) prevents:
- * a glibc build with no `C.UTF-8` locale falls back to POSIX and `ps` replaces every byte it cannot
- * print with `?` — which erases the `⌘` that is Command Code's only pane marker. `/proc` is raw bytes
- * and cannot be mangled by anything, so re-read the two fields from there, but only for the rows that
- * actually show a `?`, which under a working locale is none. Measured cost of reading every
- * `/proc/<pid>/cmdline` on a 63-process container: 0.48ms, so even the degenerate case is free.
- *
- * No-op off Linux: macOS has no /proc and does not substitute in the first place.
- */
-function repairMangledRows(rows: ProcessRow[]): ProcessRow[] {
-  if (process.platform !== 'linux') return rows
-  return rows.map((row) => {
-    if (!row.executable.includes('?') && !row.args.includes('?')) return row
-    // cmdline is NUL-separated; node's process.title rewrite space-pads the tail of the argv region.
-    const args = readProcField(row.pid, 'cmdline')?.replace(/\0/g, ' ').trimEnd()
-    const executable = readProcField(row.pid, 'comm')?.trimEnd()
-    return { ...row, ...(executable && { executable }), ...(args && { args }) }
-  })
-}
-
-function readProcField(pid: number, field: 'cmdline' | 'comm'): string | null {
-  try { return readFileSync(`/proc/${pid}/${field}`, 'utf8') } catch { return null }
-}
-
-/**
- * The rows that are actually running: a zombie is dropped.
- *
- * ⚠️ **A zombie keeps its pid, its command name and its start time — everything an identity check
- * compares — while being dead.** It stays in the table until its parent reaps it, and an orphan's
- * parent is pid 1, which in a container is often something that never reaps (`tail -f /dev/null` in
- * the remote-machine rig did not). `checkPidRuntime` then called the zombie of a stopped agent's
- * engine "alive", and resume refused that agent for as long as the zombie lasted — forever — with
- * "The previous process is still running". No consumer of the process table wants one: a zombie
- * runs nothing, holds no conversation, and can be neither signalled nor attached to.
- *
- * `ps` renders one as `[comm] <defunct>` (procps) or `<defunct>` (BSD). On Linux the kernel's own
- * state letter settles it, so an argv that merely ENDS in that word is never mistaken for a corpse.
- */
-export function liveProcessRows(rows: ProcessRow[]): ProcessRow[] {
-  return rows.filter((row) => !isZombie(row))
-}
-
-function isZombie(row: ProcessRow): boolean {
-  if (!/(^|\s)<defunct>$/.test(row.args)) return false
-  if (process.platform !== 'linux') return true
-  // `pid (comm) S ...` — comm may hold spaces and parentheses, so the state is read after the LAST `)`.
-  const stat = readProcStat(row.pid)
-  return stat === null || stat.slice(stat.lastIndexOf(')') + 1).trimStart().startsWith('Z')
-}
-
-function readProcStat(pid: number): string | null {
-  try { return readFileSync(`/proc/${pid}/stat`, 'utf8') } catch { return null }
-}
-
-/**
- * A `ps` that is already running answers everyone who asks while it runs. The first reconcile pass
- * after a boot attaches a few agents at once and every attach validates its pane against the table,
- * as does each hook that arrives in the same burst — one table serves them all. There is no cache,
- * only the read in flight: the oldest table anyone is handed began a `ps` ago (tens of ms), never
- * one that finished before they asked. Callers get the SAME array; none of them mutates it (every
- * consumer maps or filters into its own), and any new one must not either.
- */
-let processRowsInFlight: Promise<ProcessRow[] | null> | null = null
-
-/** A running process's command line as the process table shows it; '' once it is not that process. */
-export async function processArgs(identity: ProcessIdentity): Promise<string> {
-  const rows = await processRows()
-  return rows?.find((row) => row.pid === identity.pid && row.startMarker === identity.startMarker)?.args ?? ''
-}
-
-/** The process table, or null when `ps` itself failed — "we could not look" is not "nothing is there". */
-export function processRows(): Promise<ProcessRow[] | null> {
-  if (processRowsInFlight) return processRowsInFlight
-  processRowsInFlight = readProcessRows().finally(() => { processRowsInFlight = null })
-  return processRowsInFlight
-}
-
-async function readProcessRows(): Promise<ProcessRow[] | null> {
-  const rows = await new Promise<ProcessRow[] | null>((resolve) => {
-    run('ps', ['-axo', 'pid=,ppid=,comm=,lstart=,args='], { timeout: 3000, env: psEnv() }, (err, stdout) => {
-      if (err) { resolve(null); return }
-      const rows: ProcessRow[] = []
-      for (const line of stdout.split('\n')) {
-        const row = parseProcessRow(line)
-        if (row) rows.push(row)
-      }
-      // `ps` lists itself at the least: a table with nobody in it is a read that failed, and taken for
-      // an answer it says every engine on the machine has exited.
-      resolve(rows.length ? rows : null)
-    })
-  })
-  return rows ? liveProcessRows(repairMangledRows(rows)) : null
-}
-
-function execText(command: string, args: string[], timeout: number): Promise<string | null> {
-  return new Promise((resolve) => {
-    // `lsof -p pid1,pid2` exits 1 when even one process disappears or is inaccessible, while still
-    // returning complete records for the surviving PIDs. Keep that usable partial snapshot. Node's own
-    // timeout, for a deadline shared across calls: `killed` without an error is that timeout throwing
-    // away an answer that had arrived (patientExec.ts), so it is no answer, not an empty one.
-    let child: { killed?: boolean } | undefined
-    child = execFile(command, args, { timeout }, (err, stdout) => resolve((err && !stdout) || child?.killed ? null : stdout))
-  })
-}
-
-function parseDarwinProcessImages(stdout: string | null): Map<number, string> {
-  const images = new Map<number, string>()
-  if (stdout === null) return images
-  const seen = new Set<number>()
-  let pid: number | null = null
-  let textFile = false
-  // A killed/buffer-limited helper may end halfway through a path.
-  for (const line of stdout.slice(0, stdout.lastIndexOf('\n') + 1).split('\n')) {
-    if (/^p\d+$/.test(line)) {
-      pid = Number(line.slice(1))
-      textFile = false
-    } else if (line === 'ftxt') {
-      textFile = true
-    } else if (textFile && pid && line.startsWith('n')) {
-      // The first text region is the executable. An error record must not let
-      // a later dylib masquerade as it; incomplete probes use the fallback.
-      if (!seen.has(pid) && line.startsWith('n/')) images.set(pid, line.slice(1))
-      seen.add(pid)
-      textFile = false
-    }
-  }
-  return images
-}
-
-/** macOS has no /proc. Prefer the bundled read-only kernel image probe; retain
- * both lsof readers for missing paths, inside the same total 3s budget.
- * Never cache by PID: exec can replace an image without changing its birth. */
-async function darwinProcessImages(rows: readonly ProcessRow[]): Promise<{
-  images: Map<number, string>; stale: Set<number>
-}> {
-  const images = new Map<number, string>()
-  const stale = new Set<number>()
-  if (!rows.length) return { images, stale }
-  const deadline = performance.now() + 3000
-  const pids = rows.map(row => row.pid)
-  const native = await nativeProcessImages(pids, 500)
-  const normalizeStart = (marker: string) => marker.trim().split(/\s+/)
-    .map((part, index) => index === 2 ? String(Number(part)) : part).join(' ')
-  for (const row of rows) {
-    const image = native.get(row.pid)
-    if (!image) continue
-    if (normalizeStart(image.startMarker) === normalizeStart(row.startMarker)) images.set(row.pid, image.path)
-    // The PID changed owners since ps. Do not combine the new executable with
-    // old ancestry/arguments, or let the fallback reintroduce that stale row.
-    else stale.add(row.pid)
-  }
-  const args = (selected: readonly number[]) => ['-a', '-p', selected.join(','), '-d', 'txt', '-Fn']
-  let missing = pids.filter(pid => !images.has(pid) && !stale.has(pid))
-  let remaining = Math.floor(deadline - performance.now())
-  if (missing.length && remaining > 0) {
-    for (const [pid, path] of parseDarwinProcessImages(
-      await execText('lsof', ['-b', ...args(missing)], Math.min(1000, remaining)),
-    )) images.set(pid, path)
-  }
-  missing = missing.filter(pid => !images.has(pid))
-  remaining = Math.floor(deadline - performance.now())
-  if (missing.length && remaining > 0) {
-    for (const [pid, path] of parseDarwinProcessImages(await execText('lsof', args(missing), remaining))) {
-      images.set(pid, path)
-    }
-  }
-  return { images, stale }
-}
-
-/**
- * Attach executable-image and entrypoint identity to selected process rows.
- *
- * Callers pass only descendants of terminal roots (or one saved PID during validation), so native
- * binary ownership is available for every engine without asking lsof to inspect the whole machine.
- */
-export async function enrichProcessRows(
-  rows: ProcessRow[],
-  selectedPids: ReadonlySet<number> = new Set(rows.map((row) => row.pid)),
-): Promise<ProcessRow[]> {
-  const candidates = rows.filter((row) => selectedPids.has(row.pid))
-  if (!candidates.length) return rows
-  const imagePaths = new Map<number, string>()
-  const imageIdentities = new Map<number, ReturnType<typeof executableFileIdentity>>()
-  let stale = new Set<number>()
-  if (platform() === 'linux') {
-    await Promise.all(candidates.map(async (row) => {
-      const procImage = `/proc/${row.pid}/exe`
-      const path = await readlink(procImage).catch(() => null)
-      if (path) {
-        imagePaths.set(row.pid, path)
-        // Stat the proc link itself. If an auto-updater replaced the on-disk path, this still identifies
-        // the exact deleted inode executing in the pane rather than the newer file now at that pathname.
-        imageIdentities.set(row.pid, executableFileIdentity(procImage))
-      }
-    }))
-  } else if (platform() === 'darwin') {
-    const result = await darwinProcessImages(candidates)
-    stale = result.stale
-    for (const [pid, path] of result.images) {
-      imagePaths.set(pid, path)
-      imageIdentities.set(pid, executableFileIdentity(path.replace(/ \(deleted\)$/, '')))
-    }
-  }
-
-  return rows.filter(row => !stale.has(row.pid)).map((row) => {
-    if (!selectedPids.has(row.pid)) return row
-    const imagePath = imagePaths.get(row.pid)
-    const image = imageIdentities.get(row.pid) ?? null
-    const entrypoint = processEntrypoint(row.args)
-    const entrypointIdentity = entrypoint.includes('/') || entrypoint.includes('\\')
-      ? executableFileIdentity(entrypoint)
-      : null
-    return {
-      ...row,
-      ...(imagePath && { imagePath }),
-      ...(image && { imageFileKey: image.fileKey }),
-      ...(entrypointIdentity && { entrypointFileKey: entrypointIdentity.fileKey }),
-    }
-  })
-}
-
-/** All rows below one or more terminal roots, including the roots themselves. */
-export function processTreePids(rows: readonly ProcessRow[], rootPids: readonly number[]): Set<number> {
-  const children = new Map<number, number[]>()
-  for (const row of rows) {
-    const list = children.get(row.parentPid) ?? []
-    list.push(row.pid)
-    children.set(row.parentPid, list)
-  }
-  const found = new Set<number>()
-  const queue = [...rootPids]
-  while (queue.length) {
-    const pid = queue.shift()!
-    if (found.has(pid)) continue
-    found.add(pid)
-    for (const child of children.get(pid) ?? []) queue.push(child)
-  }
-  return found
-}
-
 
 /**
  * Whether tmux failed because no server is running on its socket: then it has no panes at all, which
@@ -492,504 +53,155 @@ export function isNoTmuxServerError(error: string): boolean {
   return /no such file or directory/i.test(connecting[2]) || !existsSync(connecting[1])
 }
 
-/** The tmux server the last inventory was read from (`rememberTmuxServer`); null until one was. */
-let knownServer: number | null = null
+/** How long "no server" on a socket whose file is missing is taken as the answer without asking tmux again. */
+export const NO_SERVER_RECHECK_MS = 60_000
 
 /**
- * Whether `pid` is a running tmux server: never a pid since reused by something else. macOS names it by
- * its executable (`/opt/homebrew/bin/tmux`). Linux names it as tmux names itself, `tmux: server`
- * (`prctl(PR_SET_NAME)` in tmux's compat/setproctitle.c), so a check for `tmux` alone never revived a
- * socket on Linux, where systemd-tmpfiles is the cleaner that removes it. A client (`tmux: client`) is
- * not the server.
+ * The socket tmux last said had no server, its file missing, and when. Until that file is there (a server made it)
+ * or a minute has passed, there are no panes and tmux need not be asked: a daemon at rest started `tmux list-panes`
+ * every pass to hear "no server", a fifth of an idle core's CPU (#3880, measured 2026-11-10). The socket is the one
+ * tmux named, never one worked out here. A server makes its socket as it starts, so it is seen on the next pass.
  */
-function isTmuxProcess(pid: number): Promise<boolean> {
-  try { process.kill(pid, 0) } catch { return Promise.resolve(false) }
+let noServer: { socket: string; at: number } | null = null
+
+/** The socket tmux named in [error] as one it could not reach, when its file is missing; else null. */
+function missingSocket(error: string): string | null {
+  const connecting = /error connecting to (.+) \(([^)]*)\)\s*$/im.exec(error)
+  return connecting && !existsSync(connecting[1]) ? connecting[1] : null
+}
+
+/** Note a failed tmux read: "no server" on a socket whose file is missing holds off the next reads (`noTmuxServerYet`). */
+export function heardFromTmux(error: string | null): void {
+  const socket = error === null ? null : missingSocket(error)
+  noServer = socket === null ? null : { socket, at: Date.now() }
+}
+
+/** Whether tmux said, under a minute ago, that no server runs, and the socket it named is still missing. */
+export function noTmuxServerYet(): boolean {
+  return noServer !== null && !existsSync(noServer.socket) && Date.now() - noServer.at < NO_SERVER_RECHECK_MS
+}
+
+/** The tmux server last read from, as it says itself (`TMUX_SERVER_FORMAT`): the last listing's, or the one that made a
+ *  pane. Null until one was, and once it is known to have ended. */
+let knownServer: string | null = null
+
+/** Note which server answered. */
+export function heardTmuxServer(server: string | undefined): void { if (server) knownServer = server }
+
+/** Whether a server was read from that is not known to have ended: then none is started (tmuxBackend.ts `create`). */
+export const tmuxServerKnown = (): boolean => knownServer !== null
+
+/** How far a server's start as `ps` prints it, to the second, may be from the one tmux took a moment later. */
+const START_DIFFERS_MS = 5_000
+
+/**
+ * Whether [server] still runs: a tmux server has its pid, and started when it did, never another program or another tmux
+ * that got the pid since, nor one that ended and is still listed. Null when `ps` does not answer, which proves neither.
+ * macOS names a server by its executable (`/opt/homebrew/bin/tmux`). Linux names it as tmux names itself, `tmux: server`
+ * (`prctl(PR_SET_NAME)` in tmux's compat/setproctitle.c), and there a client (`tmux: client`) is not the server.
+ * The start counts on macOS alone: on Linux a clock set since moves what `ps` says of it, and not what tmux says.
+ */
+function serverRuns(server: string): Promise<boolean | null> {
+  const [pid, start] = server.split(':')
+  try { process.kill(Number(pid), 0) } catch { return Promise.resolve(false) }
   return new Promise((resolve) => {
-    run('ps', ['-o', 'comm=', '-p', String(pid)], { timeout: 2_000, env: psEnv() }, (err, stdout) => {
-      const name = basename(String(stdout ?? '').trim())
-      resolve(!err && (name === 'tmux' || name === 'tmux: server'))
+    run('ps', ['-o', 'stat=,lstart=,comm=', '-p', pid!], { timeout: 2_000, env: { ...psEnv(), TZ: 'UTC' } }, (error, stdout) => {
+      if (error) { resolve(typeof error.code === 'number' ? false : null); return }
+      const row = /^(\S+)\s+(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(stdout.trim())
+      const name = basename(row?.[3] ?? '')
+      resolve(!!row && !row[1]!.startsWith('Z') && (name === 'tmux' || name === 'tmux: server')
+        // Before tmux 2.2 a server does not say its start.
+        && (process.platform === 'linux' || !start || Math.abs(Date.parse(`${row[2]} UTC`) - Number(start) * 1_000) <= START_DIFFERS_MS))
     })
   })
 }
 
+/** How long a server that took no client is not asked for its socket again. */
+const REFUSED_ASK_MS = 60_000
+/** The server last asked for a socket whose file was there, and when: by the monotonic clock, which nobody sets. */
+let refusedAsk: { server: string; at: number } | null = null
+
+/** Whether [server], which runs, is asked to make its socket again after tmux [said] that none does: at once where the
+ *  file is missing, and once a minute where a client was refused, for a stalled one hears it only as it goes on. */
+function asksForSocket(server: string, said: string): boolean {
+  if (missingSocket(said) !== null) return true
+  const at = performance.now()
+  if (refusedAsk?.server === server && at - refusedAsk.at < REFUSED_ASK_MS) return false
+  refusedAsk = { server, at }
+  return true
+}
+
 /**
- * Note which server answered, after an inventory read from it. Asked of tmux only while unknown or
- * gone, so a steady daemon spends one `kill(pid, 0)` an inventory on it.
+ * [call], a run of tmux with [args], where "no server" is believed only once the server last read from has ended: the
+ * one place that decides it, as tmux can say it of one that lives (#6185, e2e/tmuxsocket.e2e.ts). That one is asked to
+ * make its socket again ([asksForSocket]; SIGUSR1, tmux(1)), and [call] is made once more.
+ * Still none: it did not answer, and that is what [done] hears.
+ *
+ * [allowed]: asked again before the second [call], as what a key or words were for may be over by then.
  */
-export async function rememberTmuxServer(): Promise<void> {
-  if (knownServer !== null) {
-    try { process.kill(knownServer, 0); return } catch { knownServer = null }
+export function tmuxCall(call: (heard: ExecDone) => void, args: readonly string[], timeout: number, done: ExecDone, allowed?: () => boolean, revived = false): void {
+  call((error, stdout, stderr) => {
+    const server = knownServer, said = stderr || error?.message || ''
+    if (!error || server === null || !isNoTmuxServerError(said)) { done(error, stdout, stderr); return }
+    void serverRuns(server).then(async (runs) => {
+      if (runs === false) {
+        if (knownServer === server) knownServer = null
+        done(error, stdout, stderr)
+      } else if (runs && !revived && asksForSocket(server, said) && await askForSocket(server, missingSocket(said) !== null) && allowed?.() !== false) tmuxCall(call, args, timeout, done, allowed, true)
+      else done(timedOut('tmux', args, timeout, 'SIGKILL'), '', '')
+    })
+  })
+}
+
+/** [exec], its runs of tmux through [tmuxCall]. */
+export function asksTmux(exec: ReturnType<typeof patientExec>): (...run: [...Parameters<typeof exec>, allowed?: () => boolean]) => void {
+  return (file, args, options, done, allowed) => {
+    if (file === 'tmux') tmuxCall((heard) => exec(file, args, options, heard), args, options.timeout ?? 0, done, allowed)
+    else exec(file, args, options, done)
   }
-  await new Promise<void>((resolve) => {
-    run('tmux', ['display-message', '-p', '#{pid}'], { timeout: 2_000 }, (err, stdout) => {
-      const pid = Number(String(stdout ?? '').trim())
-      if (!err && Number.isSafeInteger(pid) && pid > 0) knownServer = pid
-      resolve()
-    })
-  })
 }
 
-/**
- * ⚠️ "No server" is also what tmux says when its socket was removed from under a server that still runs
- * every agent: a cleaner of /tmp (systemd-tmpfiles ages entries out after ten days) does that to a
- * daemon that runs for weeks. Taken for a dead server, every live agent read as stopped within 25 s
- * (e2e/tmuxsocket.e2e.ts), and resuming them would have started each engine a second time beside
- * itself. tmux makes its socket again on SIGUSR1 (tmux(1)), so the server last read from is asked to,
- * when it is still a running tmux. True when it was asked: the caller reads again, once.
- */
-export async function reviveRemovedTmuxSocket(): Promise<boolean> {
-  const pid = knownServer
-  if (pid === null || !(await isTmuxProcess(pid))) return false
+/** Has [server] make its socket again, whose file is [missing] or takes no client: false when it has ended meanwhile. */
+async function askForSocket(server: string, missing: boolean): Promise<boolean> {
+  const pid = Number(server.split(':')[0])
   try { process.kill(pid, 'SIGUSR1') } catch { return false }
   // tmux makes the socket when it handles the signal, on its next turn of its loop.
   await new Promise((resolve) => setTimeout(resolve, 200))
-  console.log(`[terminal] tmux's socket was removed while its server (pid ${pid}) still ran — asked it to make a new one`)
+  console.log(`[terminal] tmux's socket ${missing ? 'was removed' : 'took no client'} while its server (pid ${pid}) still ran — asked it to make a new one`)
   return true
 }
 
 /** Test seam. */
-export function forgetTmuxServer(): void { knownServer = null }
+export function forgetTmuxServer(): void { knownServer = null; noServer = null; refusedAsk = null }
 
 /**
  * The pane's root pid; `'missing'` when tmux answered that it has no such pane, or that no server is
  * running (then no pane is); null when tmux could not be asked (a timeout, a socket it cannot reach),
  * which says nothing about the pane. tmux 3.7 answers `display-message -t` for an unknown pane with an
- * empty line and exit 0; older versions say "can't find pane".
+ * empty line and exit 0; older versions say "can't find pane". With [server], its own pane alone, as `tmuxPaneState`.
  */
-function panePidLookup(pane: string, revived = false): Promise<number | 'missing' | null> {
+export function tmuxPanePid(pane: string, server?: string): Promise<number | 'missing' | null> {
   return new Promise((resolve) => {
-    run('tmux', ['display-message', '-p', '-t', pane, '#{pane_pid}'], { timeout: 2000 }, (err, stdout, stderr) => {
-      const text = String(stdout ?? '').trim()
+    run('tmux', ['display-message', '-p', '-t', pane, `${server ? `${TMUX_SERVER_FORMAT}|` : ''}#{pane_pid}`], { timeout: 2000 }, (err, stdout, stderr) => {
+      const [said, own] = String(stdout ?? '').trim().split('|')
+      const answers = server && !err ? tmuxServerIn(said) : undefined
+      if (server && !err && answers !== server) { resolve(answers && !tmuxServerRuns(server, answers) ? 'missing' : null); return }
+      const text = (server ? own : said) ?? ''
       const pid = Number(text)
       if (!err && Number.isSafeInteger(pid) && pid > 0) resolve(pid)
       // A pane tmux does not know is an empty LINE: tmux always ends its answer with a newline, and no
       // bytes at all is an answer that was lost (patientExec.ts), never "no such pane".
       else if (!err && text === '' && String(stdout ?? '') !== '') resolve('missing')
       else if (err && /can't find pane/.test(String(stderr ?? ''))) resolve('missing')
-      else if (err && isNoTmuxServerError(String(stderr ?? ''))) {
-        // A server whose socket was removed is still running this pane: ask it back, then read again.
-        if (revived) { resolve('missing'); return }
-        void reviveRemovedTmuxSocket().then((asked) => { if (asked) void panePidLookup(pane, true).then(resolve); else resolve('missing') })
-      } else resolve(null)
+      else if (err && isNoTmuxServerError(String(stderr ?? ''))) resolve('missing')
+      else resolve(null)
     })
   })
 }
 
 async function panePid(pane: string): Promise<number | null> {
-  const found = await panePidLookup(pane)
+  const found = await tmuxPanePid(pane)
   return typeof found === 'number' ? found : null
-}
-
-/**
- * Linux caps `comm` at 15 bytes (TASK_COMM_LEN) and never prints a path there, while macOS prints the
- * full executable path. Measured on Ubuntu 24.04: a binary named `a-very-long-engine-name-binary` reads
- * back as `a-very-long-eng`. So on Linux the full-path clause can never fire, and an override whose
- * basename is longer than the cap can only ever be seen truncated — accept that prefix as evidence.
- * No supported engine's own basename reaches the cap; this covers a user-set `*_PATH` override.
- */
-function commTruncatedPrefixOf(seen: string, want: string): boolean {
-  if (process.platform !== 'linux' || !seen || !want) return false
-  return Buffer.byteLength(seen) === 15 && want.length > seen.length && want.startsWith(seen)
-}
-
-/**
- * Claude's native installer exposes `~/.local/bin/claude` as a symlink to a binary whose basename is
- * only its version (`~/.local/share/claude/versions/2.1.246`). During early startup both `comm` and
- * argv[0] can still contain that target path, before Claude rewrites either one to `claude`.
- *
- * Match the vendor-specific install layout, never a bare semver: an unrelated process called
- * `2.1.246` is not evidence that Claude is running.
- */
-function claudeNativeInstallPath(value: string): boolean {
-  const normalized = value.replace(/\\/g, '/').toLowerCase()
-  return /(?:^|\/)\.local\/share\/claude\/versions\/[^/]+$/.test(normalized)
-}
-
-interface EngineProcessSignature {
-  basenames: readonly RegExp[]
-  entrypoints: readonly RegExp[]
-}
-
-/** Vendor-supported native names and launcher/package entrypoints, independent of install prefix. */
-export const ENGINE_PROCESS_SIGNATURES: Readonly<Record<RegisteredSession['engine'], EngineProcessSignature>> = {
-  claude: {
-    basenames: [/^claude$/],
-    entrypoints: [/@anthropic-ai[\/\\]claude-code[\/\\]cli\.js$/],
-  },
-  codex: {
-    basenames: [/^codex$/, /^codex-(?:aarch64|x86_64)-(?:apple-darwin|unknown-linux-(?:gnu|musl))$/],
-    entrypoints: [/@openai[\/\\]codex[\/\\]bin[\/\\]codex(?:\.js)?$/],
-  },
-  cursor: {
-    basenames: [/^cursor-agent$/],
-    entrypoints: [/cursor-agent[\/\\]versions[\/\\][^/\\]+[\/\\]index\.js$/],
-  },
-  opencode: {
-    basenames: [/^opencode(?:\.exe)?$/],
-    entrypoints: [/opencode-ai[\/\\]bin[\/\\]opencode(?:\.exe)?$/],
-  },
-  pi: {
-    basenames: [/^pi$/],
-    entrypoints: [/pi-coding-agent[\/\\]dist[\/\\]cli\.js$/],
-  },
-  hermes: {
-    basenames: [/^hermes$/, /^hermes-agent$/],
-    entrypoints: [/hermes-agent[\/\\]hermes$/, /(?:^|[\/\\])hermes_cli(?:[\/\\]|\.|$)/],
-  },
-  commandcode: {
-    basenames: [/^cmd$/, /^command-?code$/],
-    entrypoints: [/command-code[\/\\]dist[\/\\]index\.mjs$/],
-  },
-  devin: {
-    basenames: [/^devin$/],
-    entrypoints: [/devin[\/\\]cli[\/\\]_versions[\/\\][^/\\]+[\/\\]bin[\/\\]devin$/],
-  },
-  muse: {
-    basenames: [/^muse$/, /^muse-bin-/],
-    entrypoints: [],
-  },
-  amp: {
-    basenames: [/^amp$/],
-    entrypoints: [/[\/\\]\.amp[\/\\]bin[\/\\]amp$/],
-  },
-  kilo: {
-    basenames: [/^kilo$/, /^kilocode$/, /^\.kilo$/, /^kilo-(?:darwin|linux)-(?:arm64|x64)(?:-baseline)?$/],
-    entrypoints: [/@kilocode[\/\\]cli[\/\\]bin[\/\\](?:\.kilo|kilo|kilocode)$/],
-  },
-  grok: {
-    basenames: [/^grok$/, /^grok(?:-[^-]+)?-(?:macos|linux)-(?:aarch64|x86_64)$/],
-    entrypoints: [/[\/\\]\.grok[\/\\](?:bin[\/\\]grok|downloads[\/\\]grok[^/\\]*)$/],
-  },
-  agy: {
-    basenames: [/^agy$/],
-    entrypoints: [/[\/\\]\.local[\/\\]bin[\/\\]agy$/],
-  },
-  copilot: {
-    basenames: [/^copilot$/],
-    entrypoints: [/@github[\/\\]copilot[\/\\](?:npm-loader\.js|index\.js|bin[\/\\]copilot)$/],
-  },
-  // A terminal is a shell, and a shell is what every pane starts as — so nothing matches it, ever.
-  // Discovery walks PROCESS_ENGINES and never asks; this entry exists for the Record's sake.
-  terminal: { basenames: [], entrypoints: [] },
-}
-
-function heuristicEngineProcessMatchScore(
-  row: Pick<ProcessRow, 'executable' | 'args' | 'imageFileKey' | 'entrypointFileKey'>,
-  engine: RegisteredSession['engine'],
-  ownership = agentCommandOwnershipSnapshot(),
-): number {
-  const executable = basename(row.executable).toLowerCase()
-  const entrypoint = processEntrypoint(row.args).toLowerCase()
-  const entrybase = basename(entrypoint).toLowerCase()
-  // Antigravity also ships an IDE-side `agy` inside its .app bundle. It is not the terminal engine,
-  // even when an AGY_PATH override happens to use the same basename.
-  if (engine === 'agy' && /\.app[\/\\]Contents[\/\\]/.test(`${row.executable}\n${entrypoint}`)) return 0
-  // Only an explicit override is ownership evidence. A default command label is not: both Cursor and
-  // Grok ship `agent`, which is exactly the collision this matcher must resolve rather than assume away.
-  const configured = enginePathOverride(engine)?.toLowerCase()
-  const configuredBase = basename(configured ?? '').toLowerCase()
-  if (configured && configuredBase !== 'agent' && (row.executable.toLowerCase() === configured
-    || entrypoint === configured || executable === configuredBase || entrybase === configuredBase
-    || commTruncatedPrefixOf(executable, configuredBase))) return 4
-
-  // Command Code rewrites argv/comm to a session title, which becomes its only long-lived marker.
-  if (engine === 'commandcode' && (/^\s*⌘(?:\s|$)/.test(row.executable) || /^\s*⌘(?:\s|$)/.test(row.args))) return 3
-
-  // Cursor's launcher can retain argv[0]=agent while the Node package path appears later in argv.
-  if (engine === 'cursor' && hasCursorPackageEntrypoint(row.args)) return 3
-
-  // Hermes' own launcher, read out of the inline source it runs as. See `hermesInlineLauncher`.
-  if (engine === 'hermes' && hermesInlineLauncher(row)) return 2
-
-  const signature = ENGINE_PROCESS_SIGNATURES[engine]
-  if (signature.basenames.some((pattern) => pattern.test(executable) || pattern.test(entrybase))) return 3
-  if (signature.entrypoints.some((pattern) => pattern.test(entrypoint))) return 2
-
-  // Native Claude exposes a version-only target; only the vendor layout makes that name meaningful.
-  if (engine === 'claude' && (claudeNativeInstallPath(row.executable) || claudeNativeInstallPath(entrypoint))) return 3
-
-  if (engine === 'cursor') {
-    return agentAliasOwner([row.imageFileKey, row.entrypointFileKey], ownership) === 'cursor' ? 4 : 0
-  }
-  if (engine === 'grok') {
-    if (agentAliasOwner([row.imageFileKey, row.entrypointFileKey], ownership) === 'grok') return 4
-  }
-  return 0
-}
-
-export type EngineProcessMatchEvidence =
-  | 'file-identity'
-  | 'explicit-override'
-  | 'native-or-process-name'
-  | 'package-entrypoint'
-  | 'pane-hook-hint'
-  | 'none'
-
-export interface EngineProcessMatch {
-  score: number
-  evidence: EngineProcessMatchEvidence
-  imagePath?: string
-}
-
-/**
- * Structured engine evidence for discovery and remote diagnostics.
- * File identity wins; basename/package rules are compatibility fallbacks for launchers and scripts.
- */
-export function engineProcessMatch(
-  row: Pick<ProcessRow, 'executable' | 'args' | 'imagePath' | 'imageFileKey' | 'entrypointFileKey'>,
-  engine: RegisteredSession['engine'],
-  ownership = agentCommandOwnershipSnapshot(),
-): EngineProcessMatch {
-  if (engineCapabilityProbe(row.args)) return { score: 0, evidence: 'none' }
-  const owners = engineFileOwners([row.imageFileKey, row.entrypointFileKey], ownership)
-  if (owners.length === 1) {
-    return owners[0] === engine
-      ? { score: 4, evidence: 'file-identity', ...(row.imagePath && { imagePath: row.imagePath }) }
-      : { score: 0, evidence: 'none', ...(row.imagePath && { imagePath: row.imagePath }) }
-  }
-  // Conflicting identities are never weakened into a basename guess.
-  if (owners.length > 1) return { score: 0, evidence: 'none', ...(row.imagePath && { imagePath: row.imagePath }) }
-
-  const score = heuristicEngineProcessMatchScore(row, engine, ownership)
-  if (score <= 0) return { score: 0, evidence: 'none', ...(row.imagePath && { imagePath: row.imagePath }) }
-  return {
-    score,
-    evidence: score === 4
-      ? 'explicit-override'
-      : score === 2
-        ? 'package-entrypoint'
-        : score === 1
-          ? 'pane-hook-hint'
-          : 'native-or-process-name',
-    ...(row.imagePath && { imagePath: row.imagePath }),
-  }
-}
-
-/** Compatibility surface for callers that only need ordering. */
-export function engineProcessMatchScore(
-  row: Pick<ProcessRow, 'executable' | 'args' | 'imagePath' | 'imageFileKey' | 'entrypointFileKey'>,
-  engine: RegisteredSession['engine'],
-  ownership = agentCommandOwnershipSnapshot(),
-): number {
-  return engineProcessMatch(row, engine, ownership).score
-}
-
-/** An unresolved top-level `agent` is a barrier: a nested sub-agent must not steal its tmux pane. */
-export function ambiguousAgentProcess(
-  row: Pick<ProcessRow, 'executable' | 'args' | 'imageFileKey' | 'entrypointFileKey'>,
-  ownership = agentCommandOwnershipSnapshot(),
-): boolean {
-  if (engineCapabilityProbe(row.args)) return false
-  if (!agentAliasCandidate(row) || hasCursorPackageEntrypoint(row.args)) return false
-  const executable = basename(row.executable).toLowerCase()
-  const entrybase = basename(processEntrypoint(row.args)).toLowerCase()
-  if (executable === 'cursor-agent' || entrybase === 'cursor-agent' || executable === 'grok' || entrybase === 'grok') return false
-  const owner = agentAliasOwner([row.imageFileKey, row.entrypointFileKey], ownership)
-  return owner === 'unknown' || owner === 'conflict'
-}
-
-function selectEngineProcess(
-  rows: ProcessRow[],
-  rootPid: number,
-  engine: RegisteredSession['engine'],
-): ProcessRow | null {
-  const ownership = agentCommandOwnershipSnapshot()
-  const byPid = new Map(rows.map((row) => [row.pid, row]))
-  const children = new Map<number, ProcessRow[]>()
-  for (const row of rows) {
-    const list = children.get(row.parentPid) ?? []
-    list.push(row)
-    children.set(row.parentPid, list)
-  }
-  const queue: Array<{ pid: number; depth: number }> = [{ pid: rootPid, depth: 0 }]
-  let best: { row: ProcessRow; depth: number; score: number } | null = null
-  while (queue.length > 0) {
-    const current = queue.shift()!
-    const row = byPid.get(current.pid)
-    const score = row ? engineProcessMatchScore(row, engine, ownership) : 0
-    if (row && score > 0 && (!best || current.depth < best.depth || (current.depth === best.depth && score > best.score))) {
-      best = { row, depth: current.depth, score }
-    }
-    for (const child of children.get(current.pid) ?? []) queue.push({ pid: child.pid, depth: current.depth + 1 })
-  }
-  return best?.row ?? null
-}
-
-/**
- * How each engine names an already-existing session on its command line, and what its ids look like.
- *
- * This exists because RESUMING is the one way to start an agent that announces nothing: the engine's
- * SessionStart hook fires for a NEW session, so a pane that reattached to an old one is invisible to the
- * daemon until the user happens to type. Read from each CLI's own `--help` on 2026-08-03.
- *
- * One deliberate hole: `--continue` / `-c` carries NO id on any of these CLIs. Nothing can be
- * recovered from argv there.
- *
- * claude and codex DO fire SessionStart on resume, so their argv is normally redundant — but a hook
- * only helps a daemon that was listening for it. An agent whose SessionStart landed while the daemon
- * could not see its pane (a session named by an older build, before the `harness-` whitelist) sits
- * with no session until the user types again, and cannot be forked meanwhile. Their ids are read
- * here for that case; `registry.register` still demands the transcript, which sessionRepair's
- * `findResumedTranscript` derives from the id. `--fork-session` (claude) writes a NEW session, so
- * that argv names the PARENT and must not bind — `codex fork <id>` never matched `resume` to begin with.
- *
- * The id pattern is a filter, not decoration: `-r` on Command Code takes "a name (use quotes for
- * multi-word names)", so a title would otherwise be registered as a session id.
- */
-const RESUME_ARGS: Partial<Record<RegisteredSession['engine'], { flags: string[]; id: RegExp; unless?: string[] }>> = {
-  claude: { flags: ['--resume', '-r'], id: /^[0-9a-f-]{16,}$/i, unless: ['--fork-session'] },
-  codex: { flags: ['resume'], id: /^[0-9a-f-]{16,}$/i },
-  cursor: { flags: ['--resume'], id: /^[0-9a-f-]{16,}$/i },
-  // `--fork` continues from the id but writes a NEW session, so the id in argv is the parent's.
-  opencode: { flags: ['--session', '-s'], id: /^ses_[A-Za-z0-9]+$/, unless: ['--fork'] },
-  // Kilo inherits opencode's resume flags and its `ses_` id prefix — measured on this machine's kilo.db:
-  // `ses_024a007fdffe11yG68JPxsHJly`. `--fork` is deliberately NOT here: it CONTINUES from an id but
-  // writes a NEW session, so the id in argv is the parent's and would bind the agent to the wrong row.
-  kilo: { flags: ['--session', '-s'], id: /^ses_[A-Za-z0-9]+$/, unless: ['--fork'] },
-  pi: { flags: ['--session', '--session-id'], id: /^[0-9a-f][0-9a-f-]{7,}$/i },
-  // Hermes ids are timestamps: 20260728_115628_f2c86a.
-  // Hermes ids are timestamps (20260728_115628_f2c86a), or uuids for an editor's (ACP) sessions.
-  hermes: { flags: ['--resume', '-r'], id: /^(?:\d{8}_\d{6}_[0-9a-z]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i },
-  // `devin -r <id>` / `--resume <id>`: ids are word slugs (`brisk-otter`).
-  devin: { flags: ['--resume', '-r'], id: /^[a-z0-9]+(?:-[a-z0-9]+)+$/ },
-  commandcode: { flags: ['--resume', '-r', '--session'], id: /^[0-9a-f-]{16,}$/i },
-  // `muse resume <uuid>` names the session; `muse resume --last` does not, so that form falls through
-  // to the scan in sessionRepair instead.
-  muse: { flags: ['resume', '--session-id'], id: /^[0-9a-f-]{16,}$/i },
-  // `amp threads continue <id>` names the thread; the bare `amp last` does not. Amp's ids are the only
-  // ones here with a fixed prefix (`T-019fda49-…`), so the pattern doubles as proof it IS an amp id.
-  amp: { flags: ['continue', '-c'], id: /^T-[0-9a-f-]{16,}$/i },
-  // Grok 1.0.0 accepts both spellings and persists UUID session ids below ~/.grok/sessions.
-  grok: { flags: ['--resume', '-r'], id: /^[0-9a-f-]{16,}$/i },
-  // `agy --conversation <uuid>` resumes by conversation id; `-c`/`--continue` names nothing and falls
-  // through to the presence-lock lookup in sessionRepair.
-  agy: { flags: ['--conversation'], id: /^[0-9a-f-]{16,}$/i },
-  // `copilot --resume=<id>` and `--session-id <id>`; bare `--resume`/`--continue` name nothing and
-  // fall through to the directory scan in sessionRepair.
-  copilot: { flags: ['--resume', '--session-id'], id: /^[0-9a-f-]{16,}$/i },
-}
-
-/**
- * Whether a live process's argv already contains every flag this engine's confirmed bypass-permission
- * mode requires. Discovery reads it off every running agent and keeps the registry row's
- * `bypassPermission` in step with it, which is what a relaunch reads (a row written before the field
- * existed learns it here). Token-exact via `argvTokens`, not a substring `.includes()` check on the raw
- * string, so a prompt or argument that merely CONTAINS the flag text cannot false-positive. Engines
- * with no confirmed bypass flag (`BYPASS_PERMISSION_FLAGS[engine] === null`) always read false — never
- * guess.
- */
-export function bypassPermissionActive(engine: RegisteredSession['engine'], args: string): boolean {
-  const flags = BYPASS_PERMISSION_FLAGS[engine]
-  if (!flags) return false
-  // A named mode says exactly how much the engine approves on its own (`full` — the old
-  // skip-everything flag — included); only an argv naming none falls back to the bare flag check.
-  const tokens = argvTokens(args)
-  const mode = permissionModeFromTokens(engine, tokens)
-  return mode ? permissionModeApproves(mode) : flagsInOrder(tokens, flags)
-}
-
-/**
- * The permission mode a live process's argv names — the inverse of `permissionModeFlags`, so the row
- * of an agent somebody typed into a terminal (or one written before modes were recorded) can carry
- * the SAME mode a created one does, and a relaunch brings it back exactly: `--dangerously-skip-permissions`
- * comes back as `--dangerously-skip-permissions`, not downgraded to the auto mode. Null when argv
- * names no mode — which is not `ask` (a person picking Ask records it; an argv with no flag is just
- * silent), so `bypassPermission` keeps deciding there as before. Token-exact like
- * `bypassPermissionActive`; an engine with no mode table reads null.
- */
-export function permissionModeFromArgv(engine: RegisteredSession['engine'], args: string): string | null {
-  return permissionModeFromTokens(engine, argvTokens(args))
-}
-
-function permissionModeFromTokens(engine: RegisteredSession['engine'], tokens: readonly string[]): string | null {
-  const modes = PERMISSION_MODES[engine]
-  if (!modes) return null
-  // `full` is checked ahead of the rest where the engine has it: its flag is a single token no other
-  // mode shares, and an argv carrying both it and `--permission-mode` is running without permissions
-  // whatever else it says. `ask` is empty and can never be "found".
-  const names = ['full', ...Object.keys(modes).filter((mode) => mode !== 'full')]
-  for (const mode of names) {
-    const flags = modes[mode]
-    if (flags?.length && flagsInOrder(tokens, flags)) return mode
-  }
-  return null
-}
-
-/** The flags in order, as launch writes them (`--permission-mode auto` is two tokens, and "auto"
- *  alone elsewhere in argv is not the mode) — or `--flag=value` as one. */
-function flagsInOrder(tokens: readonly string[], want: readonly string[]): boolean {
-  return tokens.some((_, i) => want.every((flag, j) => tokens[i + j] === flag))
-    || (want.length === 2 && tokens.includes(`${want[0]}=${want[1]}`))
-}
-
-/** The session id an engine was told to resume, or null when argv does not name one. */
-export function resumeSessionId(engine: RegisteredSession['engine'], args: string): string | null {
-  const spec = RESUME_ARGS[engine]
-  if (!spec) return null
-  if (spec.unless) {
-    const tokens = argvTokens(args)
-    if (spec.unless.some((flag) => tokens.includes(flag))) return null
-  }
-  for (const flag of spec.flags) {
-    const escaped = flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const value = new RegExp(`(?:^|\\s)${escaped}(?:=|\\s+)(\\S+)`, 'i').exec(args)?.[1]
-    if (value && spec.id.test(value)) return value
-  }
-  return null
-}
-
-/**
- * Resolve the stable CLI process below one tmux pane, ahead of short-lived helper descendants — and say
- * whether a negative answer means "nothing is running there" or "the probe itself failed". Those are not
- * the same fact: `tmux display-message` and `ps` are subprocesses with 2-3s timeouts, and treating a
- * timeout as proof of death evicts a live session.
- */
-type PaneProcessLookup =
-  | { ok: true; identity: ProcessIdentity }
-  | { ok: false; unknown: boolean; reason: string }
-
-export async function lookupPaneEngineProcess(
-  pane: string,
-  engine: RegisteredSession['engine'],
-): Promise<PaneProcessLookup> {
-  const rootPid = await panePidLookup(pane)
-  // tmux saying it has no such pane is an answer: the pane is gone. The reconciler asks exactly when a
-  // pane has dropped out of `tmux list-panes`, and reading that as "could not ask" kept an agent whose
-  // pane was killed counted as active for good. A failed call is still no evidence either way.
-  if (rootPid === 'missing') return { ok: false, unknown: false, reason: `tmux has no pane ${pane}` }
-  if (!rootPid) return { ok: false, unknown: true, reason: `tmux could not resolve pane ${pane}` }
-  const rows = await processRows()
-  if (!rows) return { ok: false, unknown: true, reason: 'the process table could not be read' }
-  const enrichedRows = await enrichProcessRows(rows, processTreePids(rows, [rootPid]))
-  const process = selectEngineProcess(enrichedRows, rootPid, engine)
-  if (!process) return { ok: false, unknown: false, reason: `no ${engine} process under pane ${pane}` }
-  return {
-    ok: true,
-    identity: { pid: process.pid, executable: process.executable, startMarker: process.startMarker },
-  }
-}
-
-/**
- * The pane's OWN process — whatever is sitting there, engine or not.
- *
- * [resolvePaneEngineProcess] answers "is the engine running here yet", which during an install is
- * deliberately no: the pane is running the user's shell, and the shell is running `npm`. This one
- * answers "what is running here", so an agent can be registered for a pane whose engine has not
- * started — the record the terminal tile attaches to while the install scrolls past.
- *
- * The identity is a placeholder by design, and a SHORT-LIVED one. When the engine finally execs,
- * discovery registers it against the same pane and the registry adopts the record in place — see the
- * `routeAgent` branch in `registry.ts`, which matches on the terminal route precisely while an agent
- * has no engine session bound yet. The agentId therefore survives, and so does the tile.
- */
-export async function resolvePaneRootProcess(pane: string): Promise<ProcessIdentity | null> {
-  const rootPid = await panePid(pane)
-  if (!rootPid) return null
-  const rows = await processRows()
-  if (!rows) return null
-  const row = rows.find((candidate) => candidate.pid === rootPid)
-  if (!row) return null
-  return { pid: row.pid, executable: row.executable, startMarker: row.startMarker }
 }
 
 /**
@@ -1017,10 +229,14 @@ export async function tmuxPaneProcessTree(
   const byPid = new Map(rows.map((row) => [row.pid, row]))
   const found: Array<{ executable: string; args: string }> = []
   const queue = [rootPid]
+  const seen = new Set<number>()
   // Breadth-first for the same reason `selectEngineProcess` is: the shallowest processes are the
   // launch chain, and a deep child is the least likely to explain the failure.
   while (queue.length && found.length < limit) {
     const pid = queue.shift()!
+    // A root whose parent pid names its own descendant (a reused pid) would list it again (#4268).
+    if (seen.has(pid)) continue
+    seen.add(pid)
     const row = byPid.get(pid)
     if (row) found.push({ executable: row.executable, args: row.args })
     for (const child of children.get(pid) ?? []) queue.push(child.pid)
@@ -1028,81 +244,6 @@ export async function tmuxPaneProcessTree(
   return found
 }
 
-/** Boolean form for callers that only need "is it there". */
-export async function resolvePaneEngineProcess(
-  pane: string,
-  engine: RegisteredSession['engine'],
-): Promise<ProcessIdentity | null> {
-  const found = await lookupPaneEngineProcess(pane, engine)
-  return found.ok ? found.identity : null
-}
-
-/**
- * A whole C-locale `lstart` stamp — `DOW MON DD HH:MM:SS YYYY` — and nothing else.
- *
- * The names are spelled out rather than left as `\S+` so this also rejects a stamp recorded while `ps`
- * still ran under the user's own `LC_TIME` (`K szept. 15 …` parsed fine before `psEnv` landed). Such a
- * stamp can never equal the C-locale one read back for the same process, so without this it would fail
- * the identity comparison below and evict a live pane once per session on upgrade.
- */
-export const LSTART_MARKER_RE =
-  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{1,2}:\d{2}:\d{2}\s+\d{4}$/
-
-/**
- * The same check, but three-valued and with a reason — the reaper needs both.
- *
- * `unknown` exists because a failed probe is not evidence of death. The reaper already refuses to evict
- * when `tmux list-panes` fails; the per-session probes (`tmux display-message`, `ps`) deserve exactly the
- * same treatment, and did not get it: a live Command Code pane was dropped with "no commandcode process
- * under pane %3" 14s after attaching, while that process was demonstrably running — still alive minutes
- * later, and matched by this very resolver run by hand. The eviction landed 3.6s into a 5s tick, i.e.
- * `ps` had hit its 3s timeout during the load spike of a freshly started daemon warming its pools.
- *
- * The reason string matters just as much. "process for pane %3 gone" read identically whether the user
- * had quit the CLI or the adapter had simply lost sight of it, and telling those apart after the fact
- * means reconstructing a process table that no longer exists.
- */
-export type RuntimeCheck =
-  | { state: 'alive' }
-  | { state: 'gone'; reason: string }
-  | { state: 'unknown'; reason: string }
-
-export async function checkSessionRuntime(session: RegisteredSession): Promise<RuntimeCheck> {
-  const found = await lookupPaneEngineProcess(session.tmuxPane, session.engine)
-  if (!found.ok) return { state: found.unknown ? 'unknown' : 'gone', reason: found.reason }
-  const live = found.identity
-  const saved = session.processIdentity
-  // A persisted identity whose startMarker is not a C-locale lstart stamp was written either by the
-  // pre-fix parser (see parseProcessRow), with its fields shifted, or by a `ps` that still inherited the
-  // user's LC_TIME (see psEnv). Either way it can NEVER match the corrected ones again. Adopt the
-  // corrected identity instead of failing: the pane still has a matching engine process, and failing here
-  // would drop a live session for good (Command Code, the only engine affected, does not re-register on
-  // its Stop hook). One-time, per session.
-  if (saved && !LSTART_MARKER_RE.test(saved.startMarker)) {
-    registry.updateProcessIdentity(session.sessionId, live)
-    return { state: 'alive' }
-  }
-  // pid + start time IS the identity of a process, and neither can change under it — that is the whole
-  // PID-reuse guard. `executable` is argv-derived and therefore mutable (Command Code rewrites its own
-  // argv to `⌘ <session title>` and renames the session mid-life), so it is recorded but not compared:
-  // comparing it evicted live panes for renaming themselves.
-  if (saved && (saved.pid !== live.pid || saved.startMarker !== live.startMarker)) {
-    return {
-      state: 'gone',
-      reason: `process changed under pane ${session.tmuxPane}`
-        + ` (was pid ${saved.pid} @ ${saved.startMarker}, now pid ${live.pid} @ ${live.startMarker})`,
-    }
-  }
-  if (!saved) registry.updateProcessIdentity(session.sessionId, live)
-  return { state: 'alive' }
-}
-
-// Short single-line messages need no settling delay, but still need bracketed-paste boundaries:
-// Codex treats Enter immediately after an unbracketed text burst as a pasted newline, not submit.
-const INJECT_FASTPATH_MAXLEN = 500
-// Base settle time before the submit Enter; grows with length (Claude needs time to ingest a big paste
-// and collapse it to `[Pasted text]` before a clean Enter counts as submit rather than paste content).
-const INJECT_PASTE_DELAY_BASE_MS = 400
 // A NAMED tmux buffer so we never clobber the user's default paste buffer; `-d` deletes it after paste.
 let injectBufferSequence = 0
 
@@ -1110,22 +251,45 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms))
 }
 
-function tmuxEnter(pane: string): Promise<boolean> {
+function tmuxEnter(pane: string, allowed?: () => boolean): Promise<boolean> {
   return new Promise((resolve) => {
     run('tmux', ['send-keys', '-t', pane, 'Enter'], { timeout: 2000 }, (err) => {
-      if (err) console.error(`[tmux] Enter to ${pane} failed:`, err.message)
+      if (err) console.error(`[tmux] Enter to ${pane} failed:`, errorKind(err))
       resolve(!err)
-    })
+    }, allowed)
   })
 }
 
+/**
+ * How long a buffer may take to load before the paste is given up. A tmux client waits as long as its
+ * server does not answer, and this one runs in the gate's notify room (tmuxControlGate.ts): unbounded, it
+ * held every terminal open, session made or killed, and terminal closed behind it for as long. The other
+ * tmux commands here get 2 s; this one also carries the text over stdin.
+ */
+export const LOAD_BUFFER_TIMEOUT_MS = 5_000
+
 /** Stage text in a NAMED tmux buffer via stdin (avoids arg-length limits + the user's default buffer). */
-function tmuxLoadBuffer(name: string, content: string): Promise<boolean> {
+type BufferLoad = 'loaded' | 'timed_out' | 'failed'
+
+function tmuxLoadBuffer(name: string, content: string): Promise<BufferLoad> {
   return new Promise((resolve) => {
+    let settled = false
+    let cancel = (): void => {}
+    const settle = (result: BufferLoad): void => {
+      if (settled) return
+      settled = true
+      cancel()
+      resolve(result)
+    }
     const c = spawn('tmux', ['load-buffer', '-b', name, '-'])
-    c.on('error', () => resolve(false))
-    c.on('close', (code) => resolve(code === 0))
-    c.stdin.on('error', () => { /* EPIPE if tmux died first — 'close' still resolves false */ })
+    // Answered without waiting for its pipes to close: a client killed here may leave one open behind it.
+    cancel = patientDeadline(LOAD_BUFFER_TIMEOUT_MS, () => {
+      c.kill('SIGKILL')
+      settle('timed_out')
+    })
+    c.on('error', () => settle('failed'))
+    c.on('close', (code) => settle(code === 0 ? 'loaded' : 'failed'))
+    c.stdin.on('error', () => { /* EPIPE if tmux died first — 'close' still reports failure */ })
     c.stdin.end(content)
   })
 }
@@ -1183,23 +347,10 @@ export async function setPaneStyle(pane: string, style: string): Promise<boolean
   })
 }
 
-/** What tmux knows about a pane right now. See `agentCreateDiagnosis.ts` for why this is read. */
-/**
- * The pane option an engine's launch wrapper sets when the engine exits and the pane falls back to
- * a shell (engineLaunch.ts, `harness_engine`): the engine's exit status. Empty/absent while the
- * wrapper is still running the engine — and for the whole life of the fallback shell after that,
- * once something reads it, so `respawn` clears it before every new launch in the same pane.
- */
-export const ENGINE_EXIT_PANE_OPTION = '@harness_engine_exit'
+/** What tmux knows about a pane right now. See `core/agents/newPane.ts` for why this is read. */
+export { ENGINE_EXIT_PANE_OPTION }
 
-export interface TmuxPaneState {
-  dead: boolean
-  /** Exit status once the process is gone; null while it is still running. */
-  exitStatus: number | null
-  command: string
-  /** The engine's exit status once its launch wrapper handed the pane to a shell; null before. */
-  engineExit: number | null
-}
+export type TmuxPaneState = TerminalPaneState
 
 /**
  * What tmux said about a pane: its state, `'gone'`, or `'unknown'`.
@@ -1213,30 +364,22 @@ export interface TmuxPaneState {
  * relaunched a resumed engine fresh over its conversation, and stopped a new agent's watcher
  * (e2e/stall.e2e.ts).
  */
-export type TmuxPaneRead = TmuxPaneState | 'gone' | 'unknown'
+export type TmuxPaneRead = TerminalPaneRead
 
-/** Pane liveness plus, for a pane kept alive by `remain-on-exit`, how its process ended (see TmuxPaneRead). */
-export function tmuxPaneState(pane: string): Promise<TmuxPaneRead> {
-  return readPaneState(pane, false)
-}
-
-function readPaneState(pane: string, revived: boolean): Promise<TmuxPaneRead> {
+/** Pane liveness plus, for a pane kept alive by `remain-on-exit`, how its process ended (see TmuxPaneRead). With [server],
+ *  its own (paneServers.ts), never another's of that number: the pane is gone once its server runs no more. */
+export function tmuxPaneState(pane: string, server?: string): Promise<TmuxPaneRead> {
   return new Promise((resolve) => {
-    const format = `#{pane_dead}|#{pane_dead_status}|#{${ENGINE_EXIT_PANE_OPTION}}|#{pane_current_command}`
+    const format = `${TMUX_SERVER_FORMAT}|#{pane_dead}|#{pane_dead_status}|#{${ENGINE_EXIT_PANE_OPTION}}|#{pane_current_command}`
     run('tmux', ['display-message', '-p', '-t', pane, format], { timeout: 2_000 }, (err, stdout, stderr) => {
       if (err) {
         const said = String(stderr ?? '')
-        if (/can't find pane/.test(said)) { resolve('gone'); return }
-        if (!isNoTmuxServerError(said)) { resolve('unknown'); return }
-        // A server whose socket was removed is still running this pane: ask it back, then read again.
-        if (revived) { resolve('gone'); return }
-        void reviveRemovedTmuxSocket().then((asked) => {
-          if (asked) void readPaneState(pane, true).then(resolve)
-          else resolve('gone')
-        })
+        resolve(/can't find pane/.test(said) || isNoTmuxServerError(said) ? 'gone' : 'unknown')
         return
       }
-      const fields = String(stdout ?? '').trim().split('|')
+      const [said, ...fields] = String(stdout ?? '').trim().split('|')
+      const answers = tmuxServerIn(said)
+      if (server && answers !== server) { resolve(answers && !tmuxServerRuns(server, answers) ? 'gone' : 'unknown'); return }
       // Not the four fields asked for (no bytes at all is an answer that was lost): nothing to go on.
       if (fields.length < 4) { resolve('unknown'); return }
       // tmux 3.7 answers a pane it does not know with the four fields empty and exit 0; a pane it knows
@@ -1257,42 +400,27 @@ function readPaneState(pane: string, revived: boolean): Promise<TmuxPaneRead> {
 }
 
 /** What a pane is running and where, as tmux knows it (terminal clients' #{pane_current_*}). */
-export interface TmuxPaneInfo { command: string; path: string; pid: number | null; tty: string }
+export type TmuxPaneInfo = TerminalPaneInfo
 
 /**
- * The foreground command, live working directory, pid and tty of a pane — tmux's
+ * The foreground command, live working directory, pid, tty and height of a pane — tmux's
  * `#{pane_current_command}` and `#{pane_current_path}`, which a terminal client (hn) shows and a
- * vim-tmux-navigator style check asks. Null when tmux does not know the pane.
+ * vim-tmux-navigator style check asks. Null when tmux does not know the pane, or is not [server], the pane's own.
  */
-export function tmuxPaneInfo(pane: string, socket?: string): Promise<TmuxPaneInfo | null> {
+export function tmuxPaneInfo(pane: string, server: string, socket?: string): Promise<TmuxPaneInfo | null> {
   return new Promise((resolve) => {
-    // A path can hold any character but a newline; the command, pid and tty cannot hold one either.
-    const format = '#{pane_current_command}\n#{pane_pid}\n#{pane_tty}\n#{pane_current_path}'
+    // A path can hold any character but a newline; the command, pid, tty and height cannot hold one either.
+    const format = `${TMUX_SERVER_FORMAT}\n#{pane_current_command}\n#{pane_pid}\n#{pane_tty}\n#{pane_height}\n#{pane_current_path}`
     // `socket` names a server outright (tests pass their own); without it, the daemon's server.
     const args = [...(socket ? ['-S', socket] : []), 'display-message', '-p', '-t', pane, format]
     run('tmux', args, { timeout: 2_000 }, (err, stdout) => {
       if (err) { resolve(null); return }
-      const [command = '', pid = '', tty = '', ...path] = stdout.replace(/\n$/, '').split('\n')
+      const [said, command = '', pid = '', tty = '', rows = '', ...path] = stdout.replace(/\n$/, '').split('\n')
       const n = Number(pid)
       // tmux 3.5 answers a pane it does not know with empty fields rather than an error.
-      if (pid === '' || !Number.isSafeInteger(n)) { resolve(null); return }
-      resolve({ command, path: path.join('\n'), pid: n, tty })
+      if (tmuxServerIn(said) !== server || pid === '' || !Number.isSafeInteger(n)) { resolve(null); return }
+      resolve({ command, path: path.join('\n'), pid: n, tty, rows: Number(rows) || null })
     })
-  })
-}
-
-/**
- * Hand a pane back to tmux's default disposal after `create()` asked tmux to keep it when dead.
- *
- * Called as soon as a created pane becomes a real agent: from then on it must vanish when its engine
- * exits, exactly like a pane the user started themselves, rather than lingering as a dead pane.
- */
-export async function clearPaneRemainOnExit(pane: string): Promise<void> {
-  // The pane's own option where tmux has one (`paneOptionScope`): restarting an agent the person had
-  // moved into a window of their own must not switch remain-on-exit off for their panes there.
-  const scope = paneOptionScope(await tmuxFeatures())
-  return new Promise((resolve) => {
-    run('tmux', ['set-option', scope, '-t', pane, 'remain-on-exit', 'off'], { timeout: 2_000 }, () => resolve())
   })
 }
 
@@ -1304,25 +432,48 @@ function tmuxDeleteBuffer(name: string): Promise<void> {
 
 /** Paste text from a uniquely named stdin-loaded buffer so its bytes never enter argv or errors. A
  *  bracketed paste carries text and nothing else (pasteText.ts), not even its own end marker; an
- *  unbracketed one is typing, and is typed as it was given. */
-async function tmuxPasteText(pane: string, content: string, bracketed: boolean): Promise<boolean> {
-  const bufferName = `machinemsg-${process.pid}-${++injectBufferSequence}`
-  if (!(await tmuxLoadBuffer(bufferName, bracketed ? neutralizePasteControls(content) : content))) {
+ *  unbracketed one is typing, and is typed as it was given.
+ *
+ *  A buffer set and deleted is a notification to every control client, which on a tmux before 3.7
+ *  crashed the server while one was attaching: the paste waits for none to be (tmuxControlGate.ts). */
+type PasteResult = 'pasted' | 'not_pasted' | 'uncertain'
+
+/** Runs the `paste-buffer` command [args]; false when it failed. */
+type RunPaste = (args: readonly string[]) => Promise<boolean>
+
+function tmuxPasteText(pane: string, content: string, bracketed: boolean, allowed?: () => boolean, at?: SubmitOptions['at'], paste?: RunPaste): Promise<PasteResult> {
+  return inTmuxRoom('notify', () => pasteThroughBuffer(pane, content, bracketed, allowed, at, paste))
+}
+
+async function pasteThroughBuffer(pane: string, content: string, bracketed: boolean, allowed?: () => boolean, at?: SubmitOptions['at'], paste?: RunPaste): Promise<PasteResult> {
+  let bufferName = ''
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (allowed && !allowed()) return 'not_pasted'
+    bufferName = `machinemsg-${process.pid}-${++injectBufferSequence}`
+    const loaded = await tmuxLoadBuffer(bufferName, bracketed ? neutralizePasteControls(content) : content)
+    if (loaded === 'loaded') break
     await tmuxDeleteBuffer(bufferName)
-    console.error(`[tmux] load-buffer for ${pane} failed`)
-    return false
+    // No paste command has run. A timed-out client may still finish loading its unique buffer,
+    // but only the next, separately named buffer can be pasted into the pane.
+    if (loaded !== 'timed_out' || attempt === 1) {
+      console.error(`[tmux] load-buffer for ${pane} failed`)
+      return 'not_pasted'
+    }
   }
+  if (allowed && !allowed()) { await tmuxDeleteBuffer(bufferName); return 'not_pasted' }
   const args = ['paste-buffer', '-t', pane, '-b', bufferName]
   if (bracketed) args.push('-p')
   args.push('-d')
-  const pasted = await new Promise<boolean>((resolve) => {
+  at?.('pasting')
+  const pasted = paste ? await paste(args) : await new Promise<boolean>((resolve) => {
     run('tmux', args, { timeout: 2_000 }, (err) => {
-      if (err) console.error(`[tmux] paste-buffer to ${pane} failed:`, err.message)
+      if (err) console.error(`[tmux] paste-buffer to ${pane} failed:`, errorKind(err))
       resolve(!err)
-    })
+    }, allowed)
   })
-  if (!pasted) await tmuxDeleteBuffer(bufferName)
-  return pasted
+  if (pasted) at?.('pasted')
+  else await tmuxDeleteBuffer(bufferName)
+  return pasted ? 'pasted' : 'uncertain'
 }
 
 /**
@@ -1339,15 +490,19 @@ async function tmuxPasteText(pane: string, content: string, bracketed: boolean):
  * from being pressed, and comes back as `{ withheld }`, the text left typed. An engine can open a dialog
  * in that gap, mid-turn, and the Enter would answer it.
  */
-export function sendToTmux(pane: string, text: string, beforeEnter?: () => Promise<string | null>): Promise<boolean | { withheld: string }> {
-  const content = text.replace(/[\r\n]+$/, '') // strip trailing newlines so the submit Enter isn't doubled
+export function sendToTmux(pane: string, text: string, { beforeEnter, allowed, at }: SubmitOptions = {}): Promise<boolean | { withheld: string } | { notPasted: string }> {
+  const content = submitContent(text)
   return (async () => {
-    const needsSettle = content.length > INJECT_FASTPATH_MAXLEN || /[\r\n]/.test(content)
-    if (!(await tmuxPasteText(pane, content, true))) return false
-    if (needsSettle) await sleep(Math.min(1500, INJECT_PASTE_DELAY_BASE_MS + Math.floor(content.length / 60)))
+    const settle = submitSettleMs(content)
+    const pasted = await tmuxPasteText(pane, content, true, allowed, at)
+    if (pasted === 'not_pasted') return { notPasted: 'tmux buffer was not pasted' }
+    if (pasted === 'uncertain') return false
+    if (settle) await sleep(settle)
     const withheld = beforeEnter ? await beforeEnter() : null
     if (withheld) return { withheld }
-    return tmuxEnter(pane)
+    if (allowed && !allowed()) return { withheld: 'terminal control revoked' }
+    at?.('entering')
+    return tmuxEnter(pane, allowed)
   })()
 }
 
@@ -1357,8 +512,8 @@ export function sendToTmux(pane: string, text: string, beforeEnter?: () => Promi
  * settings list opens a row as soon as the filter narrows to one, so the Enter `sendToTmux` appends would
  * land on the row that just opened and pick whatever was already highlighted.
  */
-export function sendLiteralToTmux(pane: string, text: string): Promise<boolean> {
-  return tmuxPasteText(pane, text, false)
+export function sendLiteralToTmux(pane: string, text: string, allowed?: () => boolean): Promise<boolean> {
+  return tmuxPasteText(pane, text, false, allowed).then((result) => result === 'pasted')
 }
 
 /**
@@ -1372,13 +527,20 @@ export function sendLiteralToTmux(pane: string, text: string): Promise<boolean> 
  * `tmuxPasteText`'s stdin-loaded buffer has no such length limit, so it is the same single-shot
  * mechanism `sendToTmux` already uses for composer messages — just without the trailing Enter, since a
  * paste into a live terminal must not auto-submit.
+ *
+ * The stream runs the `paste-buffer` itself ([paste]), on its own client. A buffer loaded into another server is not
+ * there for it, and is deleted where it was loaded.
  */
-export function pasteRawIntoTmux(pane: string, text: string): Promise<boolean> {
-  return tmuxPasteText(pane, text, true)
+export function pasteRawIntoTmux(pane: string, text: string, allowed?: () => boolean, paste?: RunPaste): Promise<boolean> {
+  return tmuxPasteText(pane, text, true, allowed, undefined, paste).then((result) => result === 'pasted')
 }
 
-export function sendKeyToTmux(pane: string, key: string): Promise<boolean> {
+/** [leaveScroll]: a pane in tmux's own scroll mode takes any key for itself, so it is left first, by tmux's command and in the
+ *  same one, where nothing comes between: the engine gets [key] alone. */
+export function sendKeyToTmux(pane: string, key: string, allowed?: () => boolean, leaveScroll?: true): Promise<boolean> {
+  if (allowed?.() === false) return Promise.resolve(false)
+  const leave = leaveScroll ? ['if-shell', '-F', '-t', pane, '#{pane_in_mode}', `send-keys -t ${pane} -X cancel`, ';'] : []
   return new Promise((resolve) => {
-    run('tmux', ['send-keys', '-t', pane, key], { timeout: 2000 }, (err) => resolve(!err))
+    run('tmux', [...leave, 'send-keys', '-t', pane, key], { timeout: 2000 }, (err) => resolve(!err), allowed)
   })
 }

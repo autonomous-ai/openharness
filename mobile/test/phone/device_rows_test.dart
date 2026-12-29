@@ -23,47 +23,46 @@ void main() {
       final oldA = row(
         member(pubOf(1), addedAt: ago(const Duration(days: 90))),
       );
-      final new1 = row(member(pubOf(2), addedAt: ago(const Duration(days: 2))));
+      final new1 = row(
+        member(pubOf(2), addedAt: ago(const Duration(days: 2))),
+        pending: true,
+      );
       final oldB = row(
         member(pubOf(3), addedAt: ago(const Duration(days: 80))),
       );
-      final new2 = row(member(pubOf(4), addedAt: ago(const Duration(days: 1))));
+      final new2 = row(
+        member(pubOf(4), addedAt: ago(const Duration(days: 1))),
+        pending: true,
+      );
       final out = orderDeviceRows(
         [oldA, self, new1, oldB, new2],
         {pubOf(1): ago(const Duration(days: 10))},
-        {pubOf(2), pubOf(4)},
       );
       expect(out, [new2, new1, oldA, oldB]);
     });
 
-    test(
-      'a device recently added but not in the new set is ordered by activity',
-      () {
-        final recent = row(
-          member(pubOf(1), addedAt: ago(const Duration(days: 1))),
-        );
-        final seenToday = row(
-          member(pubOf(2), addedAt: ago(const Duration(days: 300))),
-        );
-        final out = orderDeviceRows(
-          [recent, seenToday],
-          {pubOf(2): ago(const Duration(hours: 1))},
-          const {},
-        );
-        expect(out, [seenToday, recent]);
-      },
-    );
+    test('a device recently added but not new is ordered by activity', () {
+      final recent = row(
+        member(pubOf(1), addedAt: ago(const Duration(days: 1))),
+      );
+      final seenToday = row(
+        member(pubOf(2), addedAt: ago(const Duration(days: 300))),
+      );
+      final out = orderDeviceRows(
+        [recent, seenToday],
+        {pubOf(2): ago(const Duration(hours: 1))},
+      );
+      expect(out, [seenToday, recent]);
+    });
 
     test('ties keep log order', () {
       final at = ago(const Duration(days: 30));
       final rows = [
         for (var i = 1; i <= 12; i++) row(member(pubOf(i), addedAt: at)),
       ];
-      expect(orderDeviceRows(rows, const {}, const {}), rows);
-      final newRows = orderDeviceRows(rows, const {}, {
-        for (final r in rows) r.member.pub,
-      });
-      expect(newRows, rows);
+      expect(orderDeviceRows(rows, const {}), rows);
+      final newRows = [for (final r in rows) row(r.member, pending: true)];
+      expect(orderDeviceRows(newRows, const {}), newRows);
     });
   });
 

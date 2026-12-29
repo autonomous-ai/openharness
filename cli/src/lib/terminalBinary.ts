@@ -1,6 +1,9 @@
-import { aeadOpen, aeadSeal, utf8 } from './e2ee/core.js'
-import { hkdf } from '@noble/hashes/hkdf'
-import { sha256 } from '@noble/hashes/sha2'
+/**
+ * The terminal's binary framing: the plain frame a window on this computer gets (`encodeTerminalLocal`),
+ * the envelope a sealed one travels in, and the hop prefix the relay routes by. The sealing itself is the
+ * gateway's (lib/e2ee/terminalSeal.ts): the core frames bytes for its windows and never holds a key.
+ */
+const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s)
 
 export const TERMINAL_BINARY_VERSION = 3
 export const TERMINAL_BINARY_HEADER_BYTES = 20
@@ -29,6 +32,9 @@ export const TERMINAL_LOCAL_IMAGE_PASTE_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
 // feature. Mirrors terminal_binary.dart's terminalLocalPasteFileMaxPayloadBytes — keep in step.
 export const TERMINAL_BINARY_PASTE_FILE_MAX_CIPHERTEXT_BYTES = 20 * 1024 * 1024
 export const TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES = 20 * 1024 * 1024
+// One `browser` frame's plaintext: the agent browser's VNC bytes are cut into chunks of at most this,
+// so one frame never holds an echo back for long and stays far under the output ceiling it shares.
+export const BROWSER_CHUNK_BYTES = 32 * 1024
 
 export const enum TerminalBinaryKind {
   input = 1,
@@ -50,6 +56,15 @@ export const enum TerminalBinaryKind {
    *  `imagePaste` — the goal here is only "the pane gets a valid path". Upload (client→CLI) only;
    *  nothing ever sends this back down. */
   pasteFile = 7,
+  /** An agent browser's VNC bytes (services/agentBrowser), both ways: the container's screen down,
+   *  keys and mouse up. Raw bytes, never compressed: VNC already is, and the far side reads them as is. */
+  browser = 8,
+  /** What an app pastes into an agent's box itself (a dropped file's path), not a person: `paste`'s bytes, ways and
+   *  ceiling, under a kind of its own so the computer can tell the app's puts from a person's draft (#6217). Upload only. */
+  appPaste = 9,
+  /** What an app types into an agent's box itself (a space after a file, clear keys, a local Ctrl-V for a picture):
+   *  `input`'s bytes, ways and seq, kept apart for the same reason as `appPaste`. Upload only. */
+  appInput = 10,
 }
 
 export interface TerminalBinaryClear {
@@ -72,19 +87,18 @@ export interface TerminalBinaryEnvelope {
   aad: Uint8Array
 }
 
-const MAGIC = Uint8Array.of(0x48, 0x54, 0x52, 0x4d) // HTRM
+export const MAGIC = Uint8Array.of(0x48, 0x54, 0x52, 0x4d) // HTRM
 const HOP_MAGIC = Uint8Array.of(0x48, 0x54, 0x52, 0x48) // HTRH
 const LOCAL_MAGIC = Uint8Array.of(0x48, 0x54, 0x52, 0x4c) // HTRL
 const FLAG_ZLIB = 1
-const FLAG_SWARM = 2
-const canCarrySwarm = (kind: TerminalBinaryKind): boolean => kind === TerminalBinaryKind.input || kind === TerminalBinaryKind.paste
-const flagsFor = (frame: TerminalBinaryClear): number => (frame.compressed ? FLAG_ZLIB : 0) | (frame.tabId !== undefined ? FLAG_SWARM : 0)
-const TERMINAL_KEY_INFO = utf8('harness-terminal-binary-v3')
-
-/** Keep binary terminal nonces independent from JSON control-frame nonces. */
-export function deriveTerminalBinaryKey(sessionKey: Uint8Array): Uint8Array {
-  return hkdf(sha256, sessionKey, new Uint8Array(), TERMINAL_KEY_INFO, 32)
-}
+const FLAG_TAB = 2
+const canCarryTab = (kind: TerminalBinaryKind): boolean => kind === TerminalBinaryKind.input || kind === TerminalBinaryKind.paste
+  || kind === TerminalBinaryKind.appInput || kind === TerminalBinaryKind.appPaste
+/** The kinds a client sends up: nothing on this side inflates one, so a compressed one would reach the pane as a blob. */
+const uncompressed = (kind: TerminalBinaryKind): boolean => kind === TerminalBinaryKind.input || kind === TerminalBinaryKind.sync
+  || kind === TerminalBinaryKind.paste || kind === TerminalBinaryKind.imagePaste || kind === TerminalBinaryKind.pasteFile
+  || kind === TerminalBinaryKind.browser || kind === TerminalBinaryKind.appPaste || kind === TerminalBinaryKind.appInput
+export const flagsFor = (frame: TerminalBinaryClear): number => (frame.compressed ? FLAG_ZLIB : 0) | (frame.tabId !== undefined ? FLAG_TAB : 0)
 
 function safeU64(view: DataView, offset: number): number | null {
   const value = view.getBigUint64(offset, false)
@@ -110,30 +124,34 @@ function validKind(value: number): value is TerminalBinaryKind {
     || value === TerminalBinaryKind.paste
     || value === TerminalBinaryKind.imagePaste
     || value === TerminalBinaryKind.pasteFile
+    || value === TerminalBinaryKind.browser
+    || value === TerminalBinaryKind.appPaste
+    || value === TerminalBinaryKind.appInput
 }
 
 export function terminalBinaryType(kind: TerminalBinaryKind): string {
-  if (kind === TerminalBinaryKind.input) return 'terminal_input'
+  if (kind === TerminalBinaryKind.input || kind === TerminalBinaryKind.appInput) return 'terminal_input'
   if (kind === TerminalBinaryKind.output) return 'terminal_output'
   if (kind === TerminalBinaryKind.keyframe) return 'terminal_keyframe'
-  if (kind === TerminalBinaryKind.paste) return 'terminal_paste'
+  if (kind === TerminalBinaryKind.paste || kind === TerminalBinaryKind.appPaste) return 'terminal_paste'
   if (kind === TerminalBinaryKind.imagePaste) return 'terminal_paste_image'
   if (kind === TerminalBinaryKind.pasteFile) return 'terminal_paste_file'
+  if (kind === TerminalBinaryKind.browser) return 'agent_browser_data'
   return 'terminal_sync'
 }
 
 /** The seal/parse/encode/decode size ceiling for [kind] — paste, imagePaste and pasteFile each get
  *  a much larger one; see TERMINAL_BINARY_PASTE_MAX_CIPHERTEXT_BYTES /
  *  TERMINAL_BINARY_IMAGE_PASTE_MAX_CIPHERTEXT_BYTES / TERMINAL_BINARY_PASTE_FILE_MAX_CIPHERTEXT_BYTES. */
-function maxCiphertextBytesFor(kind: TerminalBinaryKind): number {
-  if (kind === TerminalBinaryKind.paste) return TERMINAL_BINARY_PASTE_MAX_CIPHERTEXT_BYTES
+export function maxCiphertextBytesFor(kind: TerminalBinaryKind): number {
+  if (kind === TerminalBinaryKind.paste || kind === TerminalBinaryKind.appPaste) return TERMINAL_BINARY_PASTE_MAX_CIPHERTEXT_BYTES
   if (kind === TerminalBinaryKind.imagePaste) return TERMINAL_BINARY_IMAGE_PASTE_MAX_CIPHERTEXT_BYTES
   if (kind === TerminalBinaryKind.pasteFile) return TERMINAL_BINARY_PASTE_FILE_MAX_CIPHERTEXT_BYTES
   return TERMINAL_BINARY_MAX_CIPHERTEXT_BYTES
 }
 
 function maxLocalPayloadBytesFor(kind: TerminalBinaryKind): number {
-  if (kind === TerminalBinaryKind.paste) return TERMINAL_LOCAL_PASTE_MAX_PAYLOAD_BYTES
+  if (kind === TerminalBinaryKind.paste || kind === TerminalBinaryKind.appPaste) return TERMINAL_LOCAL_PASTE_MAX_PAYLOAD_BYTES
   if (kind === TerminalBinaryKind.imagePaste) return TERMINAL_LOCAL_IMAGE_PASTE_MAX_PAYLOAD_BYTES
   if (kind === TerminalBinaryKind.pasteFile) return TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES
   return TERMINAL_LOCAL_MAX_PAYLOAD_BYTES
@@ -145,13 +163,10 @@ export function encodeTerminalPlain(frame: TerminalBinaryClear): Uint8Array | nu
   // Compression is for the SERVER's own output/keyframe frames, which the client already knows how
   // to inflate. Nothing on this side inflates an incoming frame, so a client-compressed kind (input,
   // sync, and — for now — paste too) would silently hand tmux a compressed blob instead of text.
-  if ((frame.kind === TerminalBinaryKind.input || frame.kind === TerminalBinaryKind.sync
-    || frame.kind === TerminalBinaryKind.paste || frame.kind === TerminalBinaryKind.imagePaste
-    || frame.kind === TerminalBinaryKind.pasteFile)
-    && frame.compressed) return null
+  if (uncompressed(frame.kind) && frame.compressed) return null
   if (frame.kind === TerminalBinaryKind.sync && frame.bytes.length !== 0) return null
   const scope = frame.tabId === undefined ? null : Buffer.from(frame.tabId, 'utf8')
-  if (scope && (!canCarrySwarm(frame.kind) || !/^[A-Za-z0-9_-]{1,128}$/.test(frame.tabId!))) return null
+  if (scope && (!canCarryTab(frame.kind) || !/^[A-Za-z0-9_-]{1,128}$/.test(frame.tabId!))) return null
   const metaBytes = frame.kind === TerminalBinaryKind.keyframe ? 28 : 24 + (scope ? 1 + scope.length : 0)
   const out = new Uint8Array(metaBytes + frame.bytes.length)
   out.set(id, 0)
@@ -169,13 +184,11 @@ export function encodeTerminalPlain(frame: TerminalBinaryClear): Uint8Array | nu
 }
 
 export function decodeTerminalPlain(kind: TerminalBinaryKind, flags: number, plaintext: Uint8Array): TerminalBinaryClear | null {
-  if ((flags & ~(FLAG_ZLIB | FLAG_SWARM)) !== 0 || ((flags & FLAG_SWARM) && !canCarrySwarm(kind))
-    || ((kind === TerminalBinaryKind.input || kind === TerminalBinaryKind.sync
-      || kind === TerminalBinaryKind.paste || kind === TerminalBinaryKind.imagePaste
-      || kind === TerminalBinaryKind.pasteFile) && (flags & FLAG_ZLIB) !== 0)) return null
+  if ((flags & ~(FLAG_ZLIB | FLAG_TAB)) !== 0 || ((flags & FLAG_TAB) && !canCarryTab(kind))
+    || (uncompressed(kind) && (flags & FLAG_ZLIB) !== 0)) return null
   let metaBytes = kind === TerminalBinaryKind.keyframe ? 28 : 24
   let tabId: string | undefined
-  if (flags & FLAG_SWARM) {
+  if (flags & FLAG_TAB) {
     const length = plaintext[24]
     if (!length || length > 128 || plaintext.length < 25 + length) return null
     tabId = Buffer.from(plaintext.subarray(25, 25 + length)).toString('utf8')
@@ -216,36 +229,6 @@ export function parseTerminalBinaryEnvelope(raw: Uint8Array): TerminalBinaryEnve
   }
 }
 
-export function sealTerminalBinary(key: Uint8Array, counter: number, frame: TerminalBinaryClear): Uint8Array | null {
-  if (!Number.isSafeInteger(counter) || counter < 0) return null
-  const plaintext = encodeTerminalPlain(frame)
-  if (!plaintext) return null
-  const flags = flagsFor(frame)
-  const header = new Uint8Array(TERMINAL_BINARY_HEADER_BYTES)
-  header.set(MAGIC, 0)
-  header[4] = TERMINAL_BINARY_VERSION
-  header[5] = frame.kind
-  header[6] = flags
-  const view = new DataView(header.buffer)
-  view.setBigUint64(8, BigInt(counter), false)
-  const ciphertext = aeadSeal(key, counter, header.subarray(0, 16), plaintext)
-  if (ciphertext.length > maxCiphertextBytesFor(frame.kind)) return null
-  view.setUint32(16, ciphertext.length, false)
-  const out = new Uint8Array(header.length + ciphertext.length)
-  out.set(header)
-  out.set(ciphertext, header.length)
-  return out
-}
-
-export function openTerminalBinary(key: Uint8Array, raw: Uint8Array): { counter: number; frame: TerminalBinaryClear } | null {
-  const envelope = parseTerminalBinaryEnvelope(raw)
-  if (!envelope) return null
-  const plaintext = aeadOpen(key, envelope.counter, envelope.aad, envelope.ciphertext)
-  if (!plaintext) return null
-  const frame = decodeTerminalPlain(envelope.kind, envelope.flags, plaintext)
-  return frame ? { counter: envelope.counter, frame } : null
-}
-
 /** Plain terminal framing for the authenticated loopback desktop transport. */
 export function encodeTerminalLocal(frame: TerminalBinaryClear): Uint8Array | null {
   const payload = encodeTerminalPlain(frame)
@@ -262,6 +245,24 @@ export function encodeTerminalLocal(frame: TerminalBinaryClear): Uint8Array | nu
   out.set(header)
   out.set(payload, header.length)
   return out
+}
+
+/**
+ * A browser stream's screen frame as the agent browser makes it (`encodeTerminalLocal` of kind browser), read in place:
+ * its stream, its seq and a view of its bytes. The core sends such a frame on as it came (core/browserStreams.ts), so
+ * nothing is copied: decoded and made again, every frame cost the core more than reading a pipe had (measured
+ * 2026-11-13). The checks `decodeTerminalLocal` makes of it; null for any other frame.
+ */
+export function browserLocalFrame(raw: Uint8Array): { streamId: string; seq: number; bytes: Uint8Array } | null {
+  if (raw.length < TERMINAL_LOCAL_HEADER_BYTES + 24) return null
+  for (let index = 0; index < LOCAL_MAGIC.length; index++) if (raw[index] !== LOCAL_MAGIC[index]) return null
+  if (raw[4] !== TERMINAL_LOCAL_VERSION || raw[5] !== TerminalBinaryKind.browser || raw[6] !== 0 || raw[7] !== 0) return null
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
+  const length = view.getUint32(8, false)
+  if (length > TERMINAL_LOCAL_MAX_PAYLOAD_BYTES || raw.length !== TERMINAL_LOCAL_HEADER_BYTES + length) return null
+  const seq = safeU64(view, TERMINAL_LOCAL_HEADER_BYTES + 16)
+  if (seq == null) return null
+  return { streamId: uuidString(raw.subarray(TERMINAL_LOCAL_HEADER_BYTES, TERMINAL_LOCAL_HEADER_BYTES + 16)), seq, bytes: raw.subarray(TERMINAL_LOCAL_HEADER_BYTES + 24) }
 }
 
 /** Decode a terminal frame only after the WebSocket peer passed loopback API-key authentication. */

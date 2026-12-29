@@ -9,8 +9,11 @@ import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
 import 'package:harness_mobile/phone/phone_shell_scope.dart';
+import 'package:harness_mobile/phone/tty_controls.dart';
 import 'package:harness_mobile/phone/welcome/pairing_with_code.dart';
+import 'package:harness_mobile/phone/devices_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/direct_link.dart' show tooManyDevices;
 
 /// A link client that pairs by code: [result] is what the machine answered.
 class _Links implements PeerLinkClient {
@@ -93,13 +96,44 @@ void main() {
     final app = await pumpHome(tester, links);
 
     expect(find.byType(PairingWithCode), findsOneWidget);
-    expect(find.textContaining('MacBook Pro'), findsOneWidget);
+    // The computer by name, in the title and in what to keep open on it meanwhile.
+    expect(find.text('Connecting to\nMacBook Pro…'), findsOneWidget);
+    expect(find.text('Keep “Add Phone” open on MacBook Pro.'), findsOneWidget);
     links.gate.complete();
     await tester.pump();
     expect(links.codes.single.$1, 'mac');
     expect(links.codes.single.$2, 'K7QM4XPT9D2W');
     expect(app.pendingPairing, isNull);
     expect(app.machineStates['mac']!.needsLink, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 40));
+  });
+
+  testWidgets('no room on the account: says so, with the way to the list', (
+    tester,
+  ) async {
+    final links = _Links(const CliLinkConnectResult(error: tooManyDevices));
+    await pumpHome(tester, links);
+    links.gate.complete();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text(tooManyDevices), findsOneWidget);
+    // Neither the code nor the password can link it: the list first, Scan again under it.
+    final buttons = tester.widgetList<TtyPrimaryButton>(
+      find.byType(TtyPrimaryButton),
+    );
+    expect(buttons.map((b) => b.label), ['Your devices']);
+    expect(find.text('Use its password instead'), findsNothing);
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('pairing-scan-again'))).dy,
+      greaterThan(tester.getBottomLeft(find.byType(TtyPrimaryButton)).dy),
+    );
+    await tester.tap(find.byKey(const ValueKey('device-list-review')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(DevicesPage), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 40));

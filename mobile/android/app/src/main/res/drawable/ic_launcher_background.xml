@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's launcher icon's background: the frame's gradient over the 72 dp the launcher shows, written by
+     docs/branding/tim/build_icons.py from the master, docs/branding/tim/tim-framed.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="18" android:endX="54" android:endY="90"
+                android:startColor="#FFDCDCDC" android:endColor="#FFBDBDBD"/>
+        </aapt:attr>
+    </path>
+</vector>

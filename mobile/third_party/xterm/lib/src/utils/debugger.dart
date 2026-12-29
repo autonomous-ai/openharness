@@ -331,11 +331,6 @@ class _TerminalDebuggerHandler implements EscapeHandler {
   }
 
   @override
-  void resize(int cols, int rows) {
-    onCommand('resize($cols, $rows)');
-  }
-
-  @override
   void sendSize() {
     onCommand('sendSize');
   }
@@ -437,6 +432,11 @@ class _TerminalDebuggerHandler implements EscapeHandler {
   @override
   void setBracketedPasteMode(bool enabled) {
     onCommand('setBracketedPasteMode($enabled)');
+  }
+
+  @override
+  void setSynchronizedOutputMode(bool enabled) {
+    onCommand('setSynchronizedOutputMode($enabled)');
   }
 
   @override

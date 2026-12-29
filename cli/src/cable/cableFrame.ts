@@ -53,6 +53,8 @@ export const CableType = {
   Pcm: 0x02, // one chunk of 16-bit mono PCM, dial → daemon, during a voice turn
   Fw: 0x03, // one slice of a firmware image, daemon → dial only
   Log: 0x04, // one ESP_LOG line, dial → daemon, raw bytes (no JSON escaping)
+  Pet: 0x05, // one slice of a custom pet pack, daemon → dial only (same credit window as Fw)
+  Img: 0x06, // one slice of a JPEG, Harness Eye → daemon, between eye.frame.begin and eye.frame.end (#5153)
 } as const
 
 /**
@@ -120,6 +122,8 @@ export class CableDecoder {
    */
   discardedBytes = 0
   corruptFrames = 0
+  /** Sees the bytes about to be stepped over, in order, before they go (a panic's text rides in here). */
+  onDiscard?: (bytes: Uint8Array) => void
 
   /**
    * Forget any partial frame. Call when the port is reopened: leftover bytes belong to a session that has
@@ -169,7 +173,9 @@ export class CableDecoder {
    * noise" on a link that is working perfectly.
    */
   private discard(count: number): void {
-    this.discardedBytes += Math.min(count, this.len)
+    const n = Math.min(count, this.len)
+    this.discardedBytes += n
+    if (n > 0) this.onDiscard?.(this.buf.subarray(0, n))
     this.consume(count)
   }
 

@@ -47,7 +47,7 @@ void main() {
   const creature = ExperimentalFeature.focusBarCreature;
   const share = ExperimentalFeature.shareButton;
   Future<ExperimentalFeaturesStore> open(AccountSettings server) async {
-    final store = ExperimentalFeaturesStore(pollInterval: Duration.zero);
+    final store = ExperimentalFeaturesStore(retryDelays: const []);
     addTearDown(store.dispose);
     store.bind(server.accountId, transport: server);
     await store.refresh();
@@ -74,6 +74,96 @@ void main() {
       },
     );
   }
+
+  test('an older server that names no agent experiment keeps the others, and those off and unavailable', () async {
+    // What agents may do reached the app before every backend had it (owner, 2026-10-12).
+    const agents = [
+      ExperimentalFeature.agentsStartAgents,
+      ExperimentalFeature.agentPullRequestLine,
+      ExperimentalFeature.agentMessages,
+    ];
+    final server = AccountSettings('a')..features[share.id] = true;
+    for (final feature in agents) {
+      server.features.remove(feature.id);
+    }
+    final store = await open(server);
+    expect(store.loaded, isTrue);
+    expect(store.enabled(share), isTrue);
+    for (final feature in agents) {
+      expect(store.enabled(feature), isFalse);
+      expect(store.isAvailable(feature), isFalse);
+    }
+    // A server that names one wrongly is still a bad answer.
+    server.readOverride = () async => {
+      ...server.snapshot,
+      'revision': 1,
+      'features': {
+        ...server.features,
+        ExperimentalFeature.agentMessages.id: 'on',
+      },
+    };
+    await store.refresh();
+    expect(store.error, isNotNull);
+    expect(store.enabled(ExperimentalFeature.agentMessages), isFalse);
+  });
+
+  testWidgets(
+    'Super Tab coordination no longer needs account experiment switches',
+    (tester) async {
+      final server = AccountSettings('a');
+      final store = await open(server);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: ExperimentalSection(store: store)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Focus-bar creature'), findsOneWidget);
+      expect(find.text('Share button'), findsOneWidget);
+      for (final feature in ExperimentalFeature.values.where(
+        (f) => !f.visibleInSettings,
+      )) {
+        expect(find.text(feature.label), findsNothing);
+        expect(
+          find.byKey(ValueKey('experimental-${feature.id}')),
+          findsNothing,
+        );
+      }
+      // Opening the simplified settings must not enable account-wide execution or
+      // change an older tab's saved sharing choices.
+      expect(server.writes, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('Agent Messages is a switch in Experimental, off, that a click '
+      'turns on and off for the account', (tester) async {
+    const messages = ExperimentalFeature.agentMessages;
+    final server = AccountSettings('a');
+    final store = await open(server);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: ExperimentalSection(store: store)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Agent Messages'), findsOneWidget);
+    expect(
+      find.text('Agents in your account message each other.'),
+      findsOneWidget,
+    );
+    final toggle = find.byKey(const ValueKey('experimental-agent_messages'));
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(server.writes.last, ('a', messages, true));
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(server.writes.last, ('a', messages, false));
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   test('a pending save is not presented as saved, and a failed save can be retried', () async {
     final server = AccountSettings('a');
@@ -182,21 +272,99 @@ void main() {
     expect(server.writes, isEmpty);
   });
 
-  testWidgets('missed push notifications reconcile through the account poll', (
+  testWidgets('with no push the store reads nothing on its own clock', (
     tester,
   ) async {
+    // Every write is pushed (`desk_changed`), and the app's 15-minute tick
+    // (AppNotifier.machineListSafetyNetInterval) catches a missed one, so a
+    // clock of the store's own would be one more read from every open app.
     final server = AccountSettings('a');
     final store = ExperimentalFeaturesStore();
     store.bind('a', transport: server);
     await tester.pump();
+    expect(server.reads, 1);
+    await tester.pump(const Duration(hours: 3));
+    expect(server.reads, 1);
+    store.dispose();
+  });
+
+  testWidgets(
+    'a failed read retries at 30 s, 1, 2 and 5 minutes, then waits for the tick',
+    (tester) async {
+      final server = AccountSettings('a')
+        ..readOverride = () => Future.error(StateError('offline'));
+      final store = ExperimentalFeaturesStore();
+      store.bind('a', transport: server);
+      await tester.pump();
+      expect(server.reads, 1);
+      expect(store.error, isNotNull);
+      await tester.pump(const Duration(seconds: 29));
+      expect(server.reads, 1);
+      await tester.pump(const Duration(seconds: 1));
+      expect(server.reads, 2, reason: 'at 0:30');
+      await tester.pump(const Duration(minutes: 1));
+      expect(server.reads, 3, reason: 'at 1:30');
+      await tester.pump(const Duration(minutes: 2));
+      expect(server.reads, 4, reason: 'at 3:30');
+      await tester.pump(const Duration(minutes: 5));
+      expect(server.reads, 5, reason: 'at 8:30');
+      await tester.pump(const Duration(hours: 2));
+      expect(server.reads, 5, reason: 'then the tick reads, not the store');
+
+      // A good read starts the retries over.
+      server.readOverride = null;
+      await store.refresh();
+      expect((server.reads, store.error), (6, null));
+      server.readOverride = () => Future.error(StateError('offline'));
+      await store.refresh();
+      expect(server.reads, 7);
+      await tester.pump(const Duration(seconds: 29));
+      expect(server.reads, 7);
+      await tester.pump(const Duration(seconds: 1));
+      expect(server.reads, 8, reason: '30 s again');
+      // The retry's timer must not outlive the test (fake async checks it).
+      store.dispose();
+    },
+  );
+
+  test('a read notifies only when what it shows changes', () async {
+    // Every read used to notify, rebuilding each pane header and the
+    // workspace twice a minute while nothing had changed.
+    final server = AccountSettings('a');
+    final store = ExperimentalFeaturesStore(retryDelays: const []);
+    addTearDown(store.dispose);
+    store.bind('a', transport: server);
+    await store.refresh();
+    var notified = 0;
+    store.addListener(() => notified++);
+    for (var i = 0; i < 3; i++) {
+      await store.refresh();
+    }
+    // A newer revision that changes no choice is nothing new either.
+    server.revision++;
+    await store.refresh();
+    expect(server.reads, 5);
+    expect(notified, 0);
     server.features[share.id] = true;
     server.revision++;
-    await tester.pump(const Duration(seconds: 30));
-    expect(store.enabled(share), isTrue);
-    store.dispose();
-    final reads = server.reads;
-    await tester.pump(const Duration(seconds: 30));
-    expect(server.reads, reads);
+    await store.refresh();
+    expect((notified, store.enabled(share)), (1, true));
+    // An older backend that no longer names one: unavailable is news.
+    server.features.remove(ExperimentalFeature.agentMessages.id);
+    await store.refresh();
+    expect(notified, 2);
+    expect(store.isAvailable(ExperimentalFeature.agentMessages), isFalse);
+    server.readOverride = () => Future.error(StateError('offline'));
+    await store.refresh();
+    expect(notified, 3);
+    expect(store.error, isNotNull);
+    // The same failure again shows nothing new.
+    await store.refresh();
+    expect(notified, 3);
+    server.readOverride = null;
+    await store.refresh();
+    expect(notified, 4);
+    expect(store.error, isNull);
   });
 
   testWidgets(

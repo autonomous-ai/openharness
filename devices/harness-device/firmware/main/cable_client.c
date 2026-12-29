@@ -11,33 +11,36 @@
 #include "cable_json_guard.h"
 #include "cable_machines.h"
 #include "device_mac.h"
+#include "driver/usb_serial_jtag.h"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "audio_capture.h"   // audio_notify_done() — the completion beep
 #include "audio_client.h"
 #include "esp_timer.h"
 #include "fw_update.h"
+#include "hello_pace.h"
 #include "last_words.h"
+#include "pet_store.h"
 #include "board/board.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "ui/ui_screens.h"
+#include "esp_heap_caps.h"
 
 static const char *TAG = "cable_client";
 
 // ── session timing ──────────────────────────────────────────────────────────────────────────────────
-// Over a cable there is no connection to lose: the daemon quitting looks exactly like the daemon having
-// nothing to say. Both are silence. So the daemon pings on a fixed cadence for as long as it is alive,
-// and the dial reads a gap as absence.
-//
-// The dial greets on a cadence of its own because it has no port-open event to wait on. The SLOW one is
-// load-bearing rather than noise: if the daemon restarts inside the silence window, the dial never
-// notices it left — the new instance's ping refreshes the same timer — so without a periodic greeting the
-// dial would hold stale tiles forever, connected to a daemon that has never sent it a `welcome`.
-#define HELLO_ALONE_MS   2000    // no session: introduce myself often, the daemon cannot see me until I speak
-#define HELLO_SESSION_MS 15000   // session up: a keepalive, and a re-introduction if the daemon restarted
+// The hello cadence and why the dial greets at all: hello_pace.h.
 #define SILENCE_MS       15000   // nothing of any kind for this long → the daemon is gone
+// The host read absent on every tick for this long → unplugged (or asleep): the link goes, the screen stays until
+// SILENCE_MS. usb_serial_jtag_is_connected() can misread a live bus on one delayed tick, and a session's end aborts
+// a firmware transfer, so one absent tick is not enough.
+#define HOST_GONE_MS     300
+// A host with no daemon gets this long before the wordmark says "open the app": a booting dial or a
+// replugged cable is welcomed within a few greetings, and the hint must not flicker on for that.
+#define OPEN_APP_HINT_MS 5000
 
 typedef struct {
     char id[ID_MAX];
@@ -47,12 +50,16 @@ typedef struct {
     char effort[16];
     char machine_id[ID_MAX];    // which machine this agent lives on ("" from a daemon that predates it)
     char machine[CABLE_NAME_MAX];     // that machine's name, drawn under the agent's
+    char host[16];              // where it runs (orca, ghostty, ...); "" from a daemon that predates it
+    uint8_t caps;               // CABLE_CAP_* set; all of them when the daemon sends none
 } cable_agent_t;
 
 
 static cable_agent_t     *s_agents;
 static int                s_agent_count;
 static bool               s_agents_building;
+// The `needs` list its frames are building, by its number; -1: none.
+static int s_needs_list = -1;
 static SemaphoreHandle_t  s_agents_lock;
 
 // The machine wheel, staged and gated here rather than in the UI. `cable_machines_end()` answers the one
@@ -68,6 +75,17 @@ static bool              s_started; // boot owner; successful start is idempoten
 // Only the USB reader accesses this after start. A volatile 64-bit value is
 // not atomic on this 32-bit CPU; session expiry must share the reader's owner.
 static int64_t           s_last_rx_us;
+// The wordmark's hint, owned by the reader like s_last_rx_us. s_usb_host starts false so a host already
+// there at the first tick counts as appearing, which starts the OPEN_APP count at boot.
+static bool              s_usb_host;
+static int64_t           s_alone_since_us;   // the latest of: the host appearing, a tick with a session up
+// Reader-owned too. s_shown: the screen still shows a session's state, from its welcome until the silence rule
+// clears it, through a link dropped at an unplug. s_host_gone_us: the first tick of the current absent run, -1 with
+// the host there. s_host_at_us: the host's latest arrival with no session, -1 once a welcome has been timed from it.
+static bool              s_shown;
+static int64_t           s_host_gone_us = -1;
+static int64_t           s_host_at_us = -1;
+static ui_link_hint_t    s_link_hint;
 static char              s_machine_name[CABLE_NAME_MAX];
 static uint32_t          s_bad, s_unknown;
 
@@ -160,40 +178,7 @@ const char *cable_fw_version(void)
  * arrangement, and an app that knew them would have to be updated in step with a header it cannot see.
  * `round` is the face, not a preference — it tells the app which rows to leave out entirely.
  */
-static cJSON *companion_json(const ui_companion_t *identity)
-{
-    if (!identity->id[0]) return cJSON_CreateNull();
-    cJSON *o=cJSON_CreateObject();
-    if (!o) return NULL;
-    if (!cJSON_AddStringToObject(o,"id",identity->id) || !cJSON_AddStringToObject(o,"uid",identity->uid) ||
-        !cJSON_AddStringToObject(o,"name",identity->name) || !cJSON_AddStringToObject(o,"version",identity->version) ||
-        !cJSON_AddNumberToObject(o,"seed",identity->seed) || !cJSON_AddNumberToObject(o,"colour",identity->colour) ||
-        !cJSON_AddNumberToObject(o,"mark",identity->mark)) { cJSON_Delete(o); return NULL; }
-    return o;
-}
 static const char *str_of(const cJSON *o, const char *key);
-static bool companion_parse(const cJSON *o,ui_companion_t *identity)
-{
-    memset(identity,0,sizeof *identity);
-    const char *keys[]={"id","uid","name","version"};
-    char *values[]={identity->id,identity->uid,identity->name,identity->version};
-    const size_t caps[]={sizeof identity->id,sizeof identity->uid,sizeof identity->name,sizeof identity->version};
-    for (unsigned i=0;i<4;i++) {
-        const cJSON *v=cJSON_GetObjectItemCaseSensitive(o,keys[i]);
-        if (!cJSON_IsString(v) || !v->valuestring || !v->valuestring[0] || strlen(v->valuestring)>=caps[i]) return false;
-        for (const unsigned char *p=(const unsigned char *)v->valuestring;*p;p++) if (*p<32 || *p>126) return false;
-        if (i==1) for (const char *p=v->valuestring;*p;p++)
-            if (!((*p>='A' && *p<='Z') || (*p>='a' && *p<='z') || (*p>='0' && *p<='9') || *p=='_' || *p=='-')) return false;
-        memcpy(values[i],v->valuestring,strlen(v->valuestring)+1);
-    }
-    if (strcmp(identity->version,"0.1") && strcmp(identity->version,"1.0") && strcmp(identity->version,"2.0")) return false;
-    const cJSON *seed=cJSON_GetObjectItemCaseSensitive(o,"seed"),*colour=cJSON_GetObjectItemCaseSensitive(o,"colour"),*mark=cJSON_GetObjectItemCaseSensitive(o,"mark");
-    if (!cJSON_IsNumber(seed) || !isfinite(seed->valuedouble) || seed->valuedouble<0 || seed->valuedouble>4294967295.0 || seed->valuedouble!=(uint32_t)seed->valuedouble ||
-        !cJSON_IsNumber(colour) || colour->valuedouble < -1 || colour->valuedouble>5 || colour->valuedouble!=colour->valueint ||
-        !cJSON_IsNumber(mark) || mark->valuedouble<0 || mark->valuedouble>4 || mark->valuedouble!=mark->valueint) return false;
-    identity->seed=(uint32_t)seed->valuedouble;identity->colour=colour->valueint;identity->mark=mark->valueint;
-    return true;
-}
 static void msg_settings(cJSON **root)
 {
     ui_settings_t now;
@@ -215,13 +200,7 @@ static void msg_settings(cJSON **root)
               cJSON_AddBoolToObject(held, "focusFace", now.focus_face) &&
               cJSON_AddBoolToObject(held, "scrollReversed", now.scroll_reversed) &&
               cJSON_AddBoolToObject(held, "round", now.round) &&
-              cJSON_AddBoolToObject(held, "followCompanion", now.follow_companion) &&
-              (now.companion[0] ? cJSON_AddStringToObject(held, "companion", now.companion)
-                                : cJSON_AddNullToObject(held, "companion")) &&
-              cJSON_AddStringToObject(held, "voiceLang", now.voicelang) &&
-              cJSON_AddNumberToObject(held,"companionProtocol",2);
-    cJSON *identity=companion_json(&now.companion_details);
-    if (!identity || !cJSON_AddItemToObject(held,"companionDetails",identity)) { cJSON_Delete(identity);ok=false; }
+              cJSON_AddStringToObject(held, "voiceLang", now.voicelang);
     msg_check(root, ok);
 }
 void cable_client_report_settings(void)
@@ -248,7 +227,6 @@ static void handle_settings_set(const cJSON *p)
         {"straightTitle", UI_SETTING_STRAIGHT_TITLE, &want.straight_title},
         {"focusFace", UI_SETTING_FOCUS_FACE, &want.focus_face},
         {"scrollReversed", UI_SETTING_SCROLL, &want.scroll_reversed},
-        {"followCompanion", UI_SETTING_FOLLOW_COMPANION, &want.follow_companion},
     };
     for (unsigned i = 0; i < sizeof flags / sizeof flags[0]; i++) {
         item = cJSON_GetObjectItemCaseSensitive(p, flags[i].key);
@@ -281,31 +259,6 @@ static void handle_settings_set(const cJSON *p)
     msg_settings(&root);   // always the values read back, never the ones asked for
     send_json(root);
 }
-static void handle_companion_set(const cJSON *p)
-{
-    const cJSON *id = cJSON_GetObjectItemCaseSensitive(p, "id");
-    bool valid = cJSON_IsNull(id) || (cJSON_IsString(id) && id->valuestring);
-    ui_companion_t identity;
-    const cJSON *details=cJSON_GetObjectItemCaseSensitive(p,"identity");
-    bool ok = details ? valid && !cJSON_IsNull(id) && companion_parse(details,&identity) &&
-        !strcmp(identity.id,id->valuestring) && ui_set_companion_identity(&identity) :
-        valid && ui_set_companion(cJSON_IsNull(id) ? NULL : id->valuestring);
-    cJSON *root = msg("settings.state");
-    if (!root) return;
-    msg_bool(&root, "ok", ok);
-    if (!ok) msg_string(&root, "error", "Unknown companion.");
-    msg_settings(&root);
-    send_json(root);
-}
-static void handle_companion_celebrate(const cJSON *p)
-{
-    ui_companion_t identity;
-    const char *kind=str_of(p,"kind"),*token=str_of(p,"token");
-    bool ok=companion_parse(cJSON_GetObjectItemCaseSensitive(p,"identity"),&identity) &&
-        ui_companion_celebrate(&identity,kind,token);
-    cJSON *root=msg("companion.event");
-    msg_bool(&root,"ok",ok);if (token) msg_string(&root,"token",token);send_json(root);
-}
 static void send_hello(void)
 {
     cJSON *root = msg("hello");
@@ -314,6 +267,16 @@ static void send_hello(void)
     // Named before anything else about this dial is believed. See CABLE_PRODUCT.
     msg_string(&root, "product", CABLE_PRODUCT);
     msg_number(&root, "proto", CABLE_PROTO_VERSION);
+    // With no window, one app's agents at a time (spec 2026-11-14-dial-app-filter): `apps` in (handle_apps), `app.pick`
+    // back. Older daemons ignore it and send the single ring.
+    msg_string(&root, "appFilter", "v1");
+    // This dial files a `question` with `tier: "list"` as a silent row once the welcome lists `question.tier`. An
+    // older daemon ignores the field and never sends the tier.
+    msg_string(&root, "questionTier", "v1");
+    // This dial shows the Needs you rows and answers them once the welcome lists `needs` (Diego, 2026-11-30). An older
+    // daemon ignores the field and sends today's question frames and drawer rows.
+    msg_string(&root, "needs", "v1");
+    msg_string(&root, "needsRows", "v1");   // holds HT_NEEDS_MAX rows, a list in several frames (#5826)
     // Which of the two dials this is (board.h) — informational, so a log or a bug report can say. A
     // daemon that predates the field ignores it.
     msg_string(&root, "hw", board()->name);
@@ -325,12 +288,20 @@ static void send_hello(void)
     // Carried on every greeting so the app's pane opens on what the device holds rather than on what
     // this computer last sent it — which after a reboot, a reset or a second window is not the same.
     msg_settings(&root);
+    // Custom pets: the newest pack version this build reads (2: a pack may carry a relaxing scene, pet_store.c; it
+    // still reads 1), and these packs are already held, so the daemon sends only what is missing.
+    msg_number(&root, "pets", 2);
+    {
+        char held[PET_STORE_MAX_PACKS][17];
+        const size_t n = pet_store_held(held, PET_STORE_MAX_PACKS);
+        cJSON *ids = msg_array(&root, "petIds");
+        for (size_t i = 0; root && ids && i < n; i++) {
+            cJSON *id = cJSON_CreateString(held[i]);
+            if (!msg_check(&root, id != NULL)) break;
+            if (!cJSON_AddItemToArray(ids, id)) { cJSON_Delete(id); msg_check(&root, false); }
+        }
+    }
     send_json(root);
-}
-
-void cable_client_list_machines(void)
-{
-    send_json(msg("machines.list"));
 }
 
 void cable_client_select_machine(const char *machine_id)
@@ -342,8 +313,6 @@ void cable_client_select_machine(const char *machine_id)
     send_json(root);
 }
 
-const char *cable_client_machine_id(void) { return s_machine_id; }
-
 void cable_client_select_swarm(const char *swarm_id)
 {
     if (!swarm_id || !swarm_id[0]) return;
@@ -353,11 +322,14 @@ void cable_client_select_swarm(const char *swarm_id)
     send_json(root);
 }
 
-void cable_client_list_swarms(void)
+void cable_client_pick_app(const char *app)
 {
-    send_json(msg("swarms.list"));
+    // Only an id this dial could have been sent whole (handle_apps).
+    if (!app || !app[0] || strlen(app) >= CABLE_APP_ID_MAX) return;
+    cJSON *root = msg("app.pick");
+    msg_string(&root, "app", app);
+    send_json(root);
 }
-
 
 void cable_client_send_turn(const char *agent_id, const char *text)
 {
@@ -387,7 +359,7 @@ void cable_client_send_focus(const char *agent_id)
     send_json(root);
 }
 
-void cable_client_send_open(const char *agent_id, const char *reason)
+void cable_client_send_open(const char *agent_id, const char *reason, const char *row)
 {
     if (!agent_id || !agent_id[0]) return;
     cJSON *root = msg("agent.open");
@@ -395,7 +367,29 @@ void cable_client_send_open(const char *agent_id, const char *reason)
     msg_string(&root, "agentId", agent_id);
     // Absent for a tap: an older daemon reads the frame exactly as before.
     if (reason && reason[0]) msg_string(&root, "reason", reason);
+    if (row && row[0]) msg_string(&root, "id", row);
     send_json(root);
+}
+
+bool cable_client_clarify(const char *id, const char *request)
+{
+    // Only what `clarify.result` could name back whole (handle_clarify_result).
+    if (!id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id ||
+        !request || !request[0] || strlen(request) >= sizeof ((ht_needs_t *)0)->request) return false;
+    cJSON *root = msg("clarify");
+    msg_string(&root, "id", id);
+    msg_string(&root, "requestId", request);
+    return send_json(root);
+}
+
+bool cable_client_needs_text(const char *id)
+{
+    // Only of a daemon that answers it, and an id the answer could name back whole (handle_needs_text).
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id) return false;
+    cJSON *root = msg("needs.text");
+    msg_string(&root, "id", id);
+    return send_json(root);
 }
 
 bool cable_client_notification_read(const char *agent_id, const char *read_token)
@@ -612,6 +606,9 @@ bool cable_client_voice_begin(const char *agent_id, const char *cmd, const char 
         msg_string(&root,"searchId",search);
         msg_number(&root,"searchRevision",search_revision);
     }
+    char reply[16];
+    audio_client_copy_reply(reply, sizeof reply);   // handed out once: this begin alone names the card
+    if (reply[0]) msg_string(&root, "replyId", reply);
     char selected[48]; unsigned revision = 0;
     audio_client_copy_selection(selected, sizeof(selected), &revision);
     if (selected[0] && revision) {
@@ -754,31 +751,12 @@ void cable_client_fw_error(const char *message)
 
 // ── the agent list ──────────────────────────────────────────────────────────────────────────────────
 
-const char *cable_client_machine_name(void) { return s_machine_name; }
-
 // Set by `agents.end`, read by the refresh that applies the list — see ui_fleet_set.
 static int  s_agents_total;
 static bool s_has_window;
+static bool s_agents_machine_view;
 static char s_agents_tab[ID_MAX];
 static uint32_t s_agents_generation;
-
-int cable_client_agent_total(void)
-{
-    if (!s_agents_lock) return 0;
-    xSemaphoreTake(s_agents_lock, portMAX_DELAY);
-    const int n = s_agents_total;
-    xSemaphoreGive(s_agents_lock);
-    return n;
-}
-
-bool cable_client_has_window(void)
-{
-    if (!s_agents_lock) return false;
-    xSemaphoreTake(s_agents_lock, portMAX_DELAY);
-    const bool w = s_has_window;
-    xSemaphoreGive(s_agents_lock);
-    return w;
-}
 
 bool cable_client_request_agents(void)
 {
@@ -796,10 +774,6 @@ uint32_t cable_client_agent_generation(void)
     xSemaphoreGive(s_agents_lock);
     return generation;
 }
-int cable_client_list_agents(project_t *out, int max)
-{
-    return cable_client_list_agents_snapshot(out,max,NULL);
-}
 int cable_client_list_agents_snapshot(project_t *out, int max, cable_agent_snapshot_t *snapshot)
 {
     if (snapshot) memset(snapshot,0,sizeof *snapshot);
@@ -810,6 +784,7 @@ int cable_client_list_agents_snapshot(project_t *out, int max, cable_agent_snaps
     if (snapshot) {
         snprintf(snapshot->tab,sizeof snapshot->tab,"%s",s_agents_tab);
         snapshot->generation=s_agents_generation; snapshot->total=s_agents_total; snapshot->window=s_has_window;
+        snapshot->machine_view=s_agents_machine_view;
     }
     for (int i = 0; i < s_agent_count && n < max; i++) {
         memset(&out[n], 0, sizeof(out[n]));
@@ -818,6 +793,8 @@ int cable_client_list_agents_snapshot(project_t *out, int max, cable_agent_snaps
         snprintf(out[n].engine, sizeof(out[n].engine), "%s", s_agents[i].engine);
         snprintf(out[n].machine_id, sizeof(out[n].machine_id), "%s", s_agents[i].machine_id);
         snprintf(out[n].machine, sizeof(out[n].machine), "%s", s_agents[i].machine);
+        snprintf(out[n].host, sizeof(out[n].host), "%s", s_agents[i].host);
+        out[n].caps = s_agents[i].caps;
 
         // The [mark][Model][Effort] chip row reads ONE shape — the opaque runtime-v1 profile — so the
         // daemon's plain model/effort are assembled into it here rather than teaching the UI a second
@@ -872,18 +849,81 @@ static void handle_swarms(const cJSON *p)
     const char *selected = str_of(p, "selected");
     if (selected && strlen(selected) >= ID_MAX) selected = NULL;
     ui_swarms_replace(rows, n, selected);
+}
 
-/* …and the selected tab's shape, which rides the same frame so the two can never be read half
- * updated: a grid drawn against the previous tab's rectangles puts agents where they are not.
- *
- * THE ROUND DIAL IS THE ONLY BUILD THAT SKIPS THIS. A spatial desk needs corners: habitat on the dial
- * shows its panes as a list of rows and has no use for a rectangle, while habitat on the Pro draws the
- * app's own shape and needs every one of them. */
+// ── the apps ────────────────────────────────────────────────────────────────────────────────────────
+// A count on the dial: 0 to 999, anything else clamped, and a value that is not a number 0.
+static uint16_t count_of(const cJSON *o, const char *key)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
+    return !cJSON_IsNumber(v) || !(v->valuedouble > 0) ? 0 : v->valuedouble > 999 ? 999 : (uint16_t)v->valuedouble;
+}
+// `apps` {shown, apps}: the whole list, replaced on arrival, and known even when empty, so the dial can tell "no apps"
+// from a daemon that sends none. A list that is not an array keeps the dial's apps, as every other malformed list does.
+// An id goes back in `app.pick`, so one that cannot be held whole is dropped, and so is a second row with the same id;
+// a name is only drawn, so it is cut on a character. A `shown` that is no entry's id is kept: the UI does not find it.
+static void handle_apps(const cJSON *p)
+{
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(p, "apps"), *it = NULL;
+    if (!cJSON_IsArray(list)) return;
+    static cable_app_t rows[CABLE_MAX_APPS];   // static: off the reader task's stack
+    int n = 0;
+    cJSON_ArrayForEach(it, list) {
+        if (n >= CABLE_MAX_APPS) break;
+        const char *id = str_of(it, "id"), *name = str_of(it, "name");
+        if (!id || !id[0] || strlen(id) >= sizeof rows[n].id) continue;
+        bool duplicate = false;
+        for (int i = 0; i < n; i++) if (!strcmp(rows[i].id, id)) duplicate = true;
+        if (duplicate) continue;
+        cable_app_t *a = &rows[n++];
+        memset(a, 0, sizeof *a);
+        memcpy(a->id, id, strlen(id));
+        size_t len = name ? strlen(name) : 0;
+        if (len >= sizeof a->name) {
+            len = sizeof a->name - 1;
+            while (len && ((uint8_t)name[len] & 0xc0) == 0x80) len--;   // never inside a letter
+        }
+        if (len) memcpy(a->name, name, len);
+        a->count = count_of(it, "count");
+        a->waiting = count_of(it, "waiting");
+    }
+    const char *shown = str_of(p, "shown");
+    ui_apps_replace(rows, n, shown && strlen(shown) < CABLE_APP_ID_MAX ? shown : "");
+}
+
+// `question` {agentId, id, questions, tier?}. `tier: "list"` is a question the dial was told before, back on the
+// daemon's drawer, and is silent only when this session's welcome listed `question.tier`; any other tier, or none,
+// or a daemon that did not list it, is an alert, so nothing this build cannot vouch for mutes a ring.
+static void handle_question(const cJSON *p, const char *agent_id)
+{
+    const cJSON *questions = cJSON_GetObjectItemCaseSensitive(p, "questions");
+    const char *tier = str_of(p, "tier");
+    // The name rides on the frame for the same reason as on `summary`: the asker may be off this tab.
+    if (agent_id && questions) {
+        // A question is an alert: pinned row, wake and a (coalesced) beep, all but the beep inside
+        // ui_question_show, which stays quiet for a list row. The daemon decides whether the person is
+        // already with the agent, so the dial rings every alert it is sent.
+        if (ui_question_show(agent_id, str_of(p, "name"), str_of(p, "machine"), str_of(p, "id"), questions,
+                             cable_client_supports(CABLE_FEATURE_QUESTION_TIER) && tier && !strcmp(tier, "list")))
+            audio_notify_done();
+    }
+}
+// Somebody else answered it. A question is a dialog in a tmux pane, not a shared object, so this is
+// the ONLY way the dial learns that the thing it is waiting on has already been dealt with — without
+// it the screen sits there offering options that no longer key into anything.
+static void handle_question_close(const cJSON *p, const char *agent_id)
+{
+    const char *request = str_of(p, "id");
+    if (!agent_id) return;
+    ui_question_close(agent_id, request);
 }
 
 static void session_up(const cJSON *p)
 {
+    const bool had_needs = cable_client_supports(CABLE_FEATURE_NEEDS);
     atomic_store(&s_features, cable_features_parse(p));
+    // A daemon that went back to an older one inside the silence window sends no rows and takes no answer to the held ones.
+    if (had_needs && !cable_client_supports(CABLE_FEATURE_NEEDS)) ui_needs_forget();
     const char *app = str_of(p, "app");
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *name = str_of(machine, "name");
@@ -899,6 +939,7 @@ static void session_up(const cJSON *p)
 
     const bool was = s_session;
     s_session = true;
+    s_shown = true;
     ui_set_connected(true);
     if (!was) {
         // Route the log through the link only once a peer is listening. Unplugged — or plugged into a
@@ -909,6 +950,11 @@ static void session_up(const cJSON *p)
                  (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(p, "proto"))
                            ? cJSON_GetObjectItemCaseSensitive(p, "proto")->valueint
                            : 0));
+        // How long a replug takes to be live, read from the field: from the host appearing to this welcome.
+        if (s_host_at_us >= 0) {
+            ESP_LOGI(TAG, "session up %ld ms after host", (long)((esp_timer_get_time() - s_host_at_us) / 1000));
+            s_host_at_us = -1;
+        }
         // ASK FOR BOTH, EXPLICITLY. A rebooted dial greets with the same mac and the same firmware, so
         // the daemon's re-attach test reads that greeting as a keepalive and pushes nothing at all — the
         // dial would sit on an empty carousel opposite a daemon convinced it had already spoken.
@@ -920,10 +966,29 @@ static void session_up(const cJSON *p)
     }
 }
 
-static void session_down(const char *why)
+static void pet_forget_transfer(void);
+// The link half of a session's end: nothing more crosses the cable, so the next welcome is a new session. The screen
+// keeps what it shows: a replug within SILENCE_MS lands back where the person was, and the silence rule clears the rest.
+static void link_down(const char *why)
 {
     if (!s_session) return;
     s_session = false;
+    // Restore the plain console FIRST: whatever follows this point should be readable by a developer with
+    // a serial monitor, which is exactly the situation a dropped session puts them in.
+    cable_link_set_log_framing(false);
+    fw_update_abort("session down");   // no more slices are coming; the running image is untouched
+    pet_forget_transfer();             // likewise a half-received pet pack; the held packs stay
+    s_needs_list = -1;                 // and a half-received list
+    ESP_LOGI(TAG, "session down (%s)", why);
+}
+
+static void session_down(const char *why)
+{
+    if (!s_session && !s_shown) return;
+    link_down(why);
+    s_shown = false;
+    // Here, not at the link drop: the held screen draws by them, and a welcome after a replug judges
+    // `had_needs` by them.
     atomic_store(&s_features, 0);
 
     // FORGET THE AGENTS. They belonged to a daemon that is no longer there, and a tile is not a memory —
@@ -934,7 +999,7 @@ static void session_down(const char *why)
     if (s_agents_lock) {
         xSemaphoreTake(s_agents_lock, portMAX_DELAY);
         s_agent_count = 0;
-        s_agents_total = 0; s_has_window = false;
+        s_agents_total = 0; s_has_window = false; s_agents_machine_view = false;
         s_agents_tab[0] = 0; s_agents_generation++;
         s_agents_building = false;
         xSemaphoreGive(s_agents_lock);
@@ -945,14 +1010,29 @@ static void session_down(const char *why)
     // alone deliberately: a session that comes back on the same computer should land where it was.
     cable_machines_clear(&s_machines);
     ui_machines_clear();
+    // And the apps: the next daemon may be an older one that sends none, which must read as no apps, not as the last one's.
+    // Here only, not on a welcome: every keepalive greeting is welcomed, and a keepalive is sent no `apps` again.
+    ui_apps_forget();
+    // And the Needs you rows: each has buttons that only a daemon can answer, and its cards may have ended meanwhile.
+    ui_needs_forget();
     s_machine_name[0] = '\0';
     s_machine_id[0] = '\0';
-    // Restore the plain console FIRST: whatever follows this point should be readable by a developer with
-    // a serial monitor, which is exactly the situation a dropped session puts them in.
-    cable_link_set_log_framing(false);
-    fw_update_abort("session down");   // no more slices are coming; the running image is untouched
-    ESP_LOGI(TAG, "session down (%s)", why);
     ui_set_connected(false);
+}
+
+// `caps` is letters (s status, v voice, f focus, a answer). Absent means all of them, so an older daemon
+// changes nothing; a present string grants exactly its letters, and an unknown letter grants nothing.
+static uint8_t caps_of(const char *letters)
+{
+    if (!letters) return CABLE_CAPS_ALL;
+    uint8_t caps = 0;
+    for (const char *c = letters; *c; c++) {
+        if (*c == 's') caps |= CABLE_CAP_S;
+        else if (*c == 'v') caps |= CABLE_CAP_V;
+        else if (*c == 'f') caps |= CABLE_CAP_F;
+        else if (*c == 'a') caps |= CABLE_CAP_A;
+    }
+    return caps;
 }
 
 static void handle_agent(const cJSON *p)
@@ -982,7 +1062,9 @@ static void handle_agent(const cJSON *p)
             snprintf(a->machine_id, sizeof(a->machine_id), "%s", machine_id);
         const char *machine = str_of(p, "machine");
         if (machine) snprintf(a->machine, sizeof(a->machine), "%s", machine);
-
+        const char *host = str_of(p, "host");
+        if (host && strlen(host) < sizeof a->host) snprintf(a->host, sizeof(a->host), "%s", host);
+        a->caps = caps_of(str_of(p, "caps"));
     }
     xSemaphoreGive(s_agents_lock);
 }
@@ -1015,6 +1097,9 @@ static void handle_agents_end(const cJSON *p)
     s_agents_total = cJSON_IsNumber(total) ? (total->valueint > 0 ? total->valueint : 0) : n;
     s_has_window = tab && tab[0];
     snprintf(s_agents_tab,sizeof s_agents_tab,"%s",tab ? tab : "");
+    // `view: machine` says the list is this computer's agents, not a tab's, so each face names its host.
+    const char *view = p ? str_of(p, "view") : NULL;
+    s_agents_machine_view = view && !strcmp(view, "machine");
     s_agents_generation++;
     xSemaphoreGive(s_agents_lock);
     ESP_LOGI(TAG, "agents: %d of %d%s", n, s_agents_total, s_has_window ? "" : " (no window)");
@@ -1084,15 +1169,17 @@ static void handle_notifications(const cJSON *p)
         if (n >= (int)(sizeof(rows) / sizeof(rows[0]))) break;
         const char *aid = str_of(it, "agentId");
         if (!aid || !aid[0] || strlen(aid) >= sizeof rows[n].agent_id) continue;
-        bool duplicate = false;
-        for (int i = 0; i < n; i++) if (!strcmp(rows[i].agent_id, aid)) duplicate = true;
+        // Since #4445 the drawer keeps an agent's question and its news as two rows; one row an agent here dropped
+        // the second. A row carries no question id, so the agent and the kind are the whole key.
+        bool question = bool_of(it, "question"), duplicate = false;
+        for (int i = 0; i < n; i++) if (!strcmp(rows[i].agent_id, aid) && rows[i].question == question) duplicate = true;
         if (duplicate) continue;
         memset(&rows[n], 0, sizeof(rows[n]));
         snprintf(rows[n].agent_id, sizeof(rows[n].agent_id), "%s", aid);
         snprintf(rows[n].name, sizeof(rows[n].name), "%s", str_of(it, "name") ? str_of(it, "name") : "");
         snprintf(rows[n].machine, sizeof(rows[n].machine), "%s", str_of(it, "machine") ? str_of(it, "machine") : "");
         snprintf(rows[n].summary, sizeof(rows[n].summary), "%s", str_of(it, "summary") ? str_of(it, "summary") : "");
-        rows[n].question = bool_of(it, "question");
+        rows[n].question = question;
         rows[n].failed = bool_of(it, "failed");
         const char *token = str_of(it, "readToken");
         if (token && token[0] && strlen(token) < sizeof rows[n].read_token)
@@ -1100,6 +1187,194 @@ static void handle_notifications(const cJSON *p)
         n++;
     }
     ui_notif_replace(rows, n);
+}
+
+// ── the Needs you rows, named by `needs: "v1"` in the hello (spec 2026-11-30-notice-reply) ──────────────
+// A row is a claim that a card is open and that a press reaches its agent: an id that was cut would name another one, and
+// words that were cut would ask something else. So a row with a field that does not fit is dropped whole.
+
+// False: the field does not fit `out`, or is no text. Only one that is not `must` may be empty or absent.
+static bool need_text(const cJSON *row, const char *key, char *out, size_t cap, bool must)
+{
+    const char *value = str_of(row, key);
+    if (!value) return !must && !cJSON_GetObjectItemCaseSensitive(row, key);
+    const size_t len = strlen(value);
+    if (len >= cap || (must && !len)) return false;
+    memcpy(out, value, len);
+    return true;
+}
+
+// `needs` {total, items}: the whole list, replaced on arrival. A list that is not an array keeps the dial's rows, as
+// every other malformed list does.
+static void handle_needs(const cJSON *p)
+{
+    const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
+    static EXT_RAM_BSS_ATTR ht_need_t rows[HT_NEEDS_MAX];   // static: too much for the reader task's stack
+    // A list of more rows than a frame holds comes in several (#5826): each names its list and its first row's place, and
+    // all but the last say `more`. The rows shown stay until the last lands. One of another list, or after a lost one, is
+    // left out, and so is all that follows it.
+    static int seen, n;   // the items read of this list, and the rows kept of them
+    const cJSON *at = cJSON_GetObjectItemCaseSensitive(p, "offset"), *of = cJSON_GetObjectItemCaseSensitive(p, "list");
+    const int offset = cJSON_IsNumber(at) ? at->valueint : 0, list = cJSON_IsNumber(of) ? of->valueint : 0;
+    if (!offset) { seen = n = 0; s_needs_list = list; }
+    else if (list != s_needs_list || offset != seen) { s_needs_list = -1; return; }
+    seen += cJSON_GetArraySize(items);
+    cJSON_ArrayForEach(it, items) {
+        if (n >= HT_NEEDS_MAX) break;
+        ht_need_t *row = &rows[n];
+        memset(row, 0, sizeof *row);
+        // Nothing shows the age any more, but a row whose `ageS` is not 0..86400 is malformed and dropped whole, as before.
+        const cJSON *age = cJSON_GetObjectItemCaseSensitive(it, "ageS");
+        const char *kind = str_of(it, "kind");
+        if (!need_text(it, "id", row->id, sizeof row->id, true) ||
+            !need_text(it, "agentId", row->agent, sizeof row->agent, true) ||
+            !need_text(it, "name", row->name, sizeof row->name, false) ||
+            !need_text(it, "machine", row->machine, sizeof row->machine, false) ||
+            !need_text(it, "engine", row->engine, sizeof row->engine, false) ||
+            !need_text(it, "text", row->text, sizeof row->text, true) ||
+            !need_text(it, "where", row->where, sizeof row->where, false) || !kind ||
+            !cJSON_IsNumber(age) || !(age->valuedouble >= 0 && age->valuedouble <= 86400)) continue;
+        if (!strcmp(kind, "card")) row->kind = HT_NEED_CARD;
+        else if (!strcmp(kind, "wait")) row->kind = HT_NEED_WAIT;
+        else if (!strcmp(kind, "pane")) row->kind = HT_NEED_PANE;
+        else continue;
+        // An unknown letter is a button of a later daemon's.
+        for (const char *act = str_of(it, "act"); act && *act; act++) {
+            if (*act == 'v') row->act |= HT_NEED_VOICE;
+            else if (*act == 'c') row->act |= HT_NEED_CLARIFY;
+        }
+        row->ring = bool_of(it, "ring");
+        row->take = bool_of(it, "take");
+        // `once` is the stamp of the row's last newness, 0 if it was never new (C7). Any value but a whole number up to
+        // 999999999999 is no `once`: the row counts as an older daemon's does, whatever was seen of it (on doubt, ring).
+        const cJSON *once = cJSON_GetObjectItemCaseSensitive(it, "once");
+        row->once = cJSON_IsNumber(once) && once->valuedouble >= 0 && once->valuedouble <= 999999999999.0 &&
+                    once->valuedouble == (double)(uint64_t)once->valuedouble;
+        if (row->once) row->stamp = (uint64_t)once->valuedouble;
+        n++;
+    }
+    if (bool_of(p, "more")) return;
+    s_needs_list = -1;
+    if (ui_needs_replace(rows, n, count_of(p, "total"))) audio_notify_done();
+}
+
+// `needs.text` {id, text}: a card's whole text. One that was cut would ask something else, so it is dropped whole.
+static void handle_needs_text(const cJSON *p)
+{
+    const char *id = str_of(p, "id"), *text = str_of(p, "text");
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id ||
+        !text || !text[0] || strlen(text) >= HT_NEEDS_TEXT_BYTES) return;
+    ui_needs_text(id, text);
+}
+
+// `clarify.result` {id, requestId, ok, message?}. A message that does not fit is left out: the page has its own words.
+static void handle_clarify_result(const cJSON *p)
+{
+    const char *id = str_of(p, "id"), *request = str_of(p, "requestId"), *message = str_of(p, "message");
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id ||
+        !request || !request[0] || strlen(request) >= sizeof ((ht_needs_t *)0)->request) return;
+    if (message && strlen(message) >= sizeof ((ht_needs_t *)0)->line) message = NULL;
+    ui_clarify_result(id, request, bool_of(p, "ok"), message);
+}
+
+// ── custom pets ─────────────────────────────────────────────────────────────────────────────────────
+// A pack arrives as CABLE_TYPE_PET slices on the reader task, like firmware: each slice is acknowledged with
+// `pet.progress`, which is what opens the daemon's credit window (docs/specs/cable-protocol.md §7).
+
+static char     s_pet_id[17];
+static uint32_t s_pet_size, s_pet_written;   // reader task only
+
+static void pet_reply(const char *t, const char *id, const char *reason)
+{
+    cJSON *root = msg(t);
+    if (!root) return;
+    msg_string(&root, "id", id ? id : "");
+    if (reason) msg_string(&root, "reason", reason);
+    send_json(root);
+}
+
+static void pet_forget_transfer(void)
+{
+    s_pet_id[0] = 0;
+    s_pet_size = s_pet_written = 0;
+    pet_store_abort();
+}
+
+static void handle_pet_offer(const cJSON *p)
+{
+    const char *id = str_of(p, "id");
+    const cJSON *size = cJSON_GetObjectItemCaseSensitive(p, "size");
+    const cJSON *crc = cJSON_GetObjectItemCaseSensitive(p, "crc");
+    if (!id || strlen(id) != 16) {
+        pet_reply("pet.error", id, "shape");
+        return;
+    }
+    if (!cJSON_IsNumber(size) || !cJSON_IsNumber(crc) || size->valuedouble <= 22 || size->valuedouble > PET_STORE_MAX_BYTES ||
+        crc->valuedouble < 0 || crc->valuedouble > 4294967295.0) {
+        pet_reply("pet.error", id, "shape");
+        return;
+    }
+    pet_forget_transfer();
+    if (!pet_store_offer(id, (uint32_t)size->valuedouble, (uint32_t)crc->valuedouble)) {
+        // Four other packs held is `busy` (the daemon drops one and offers again); anything else is memory.
+        char held[PET_STORE_MAX_PACKS][17];
+        const size_t n = pet_store_held(held, PET_STORE_MAX_PACKS);
+        bool same = false;
+        for (size_t i = 0; i < n; i++) if (!strcmp(held[i], id)) same = true;
+        bool hex = true;
+        for (int i = 0; i < 16; i++) if (!((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f'))) hex = false;
+        pet_reply("pet.error", id, !hex ? "shape" : n >= PET_STORE_MAX_PACKS && !same ? "busy" : "memory");
+        return;
+    }
+    memcpy(s_pet_id, id, sizeof(s_pet_id) - 1);
+    s_pet_id[16] = 0;
+    s_pet_size = (uint32_t)size->valuedouble;
+    s_pet_written = 0;
+    pet_reply("pet.accept", id, NULL);
+}
+
+static void handle_pet_slice(const uint8_t *data, size_t len)
+{
+    if (!s_pet_id[0] || len == 0) return;
+    if (!pet_store_slice(data, len)) {
+        // The only way a slice fails with an offer open is more bytes than were offered: a shape error.
+        pet_reply("pet.error", s_pet_id, "shape");
+        pet_forget_transfer();
+        return;
+    }
+    s_pet_written += (uint32_t)len;
+    cJSON *root = msg("pet.progress");
+    if (root) {
+        msg_string(&root, "id", s_pet_id);
+        msg_number(&root, "written", (double)s_pet_written);
+        send_json(root);
+    }
+    if (s_pet_written < s_pet_size) return;
+    const int err = pet_store_finish();
+    if (err == 0) { pet_reply("pet.done", s_pet_id, NULL); ui_pets_changed(); }
+    else pet_reply("pet.error", s_pet_id, err == PET_ERR_CRC ? "crc" : err == PET_ERR_VERSION ? "version" : "shape");
+    s_pet_id[0] = 0;
+    s_pet_size = s_pet_written = 0;
+}
+
+static void handle_pet_map(const cJSON *p)
+{
+    const char *all = str_of(p, "all");
+    const char *engines[8], *ids[8];
+    size_t n = 0;
+    const cJSON *map = cJSON_GetObjectItemCaseSensitive(p, "engines");
+    const cJSON *e;
+    cJSON_ArrayForEach(e, map) {
+        if (n >= 8) break;
+        if (!cJSON_IsString(e) || !e->string || !e->valuestring) continue;
+        engines[n] = e->string;
+        ids[n++] = e->valuestring;
+    }
+    pet_store_map(all, engines, ids, n);
+    ui_pets_changed();
 }
 
 static void handle_message(const cJSON *root)
@@ -1114,6 +1389,7 @@ static void handle_message(const cJSON *root)
     if (strcmp(t, "agents.begin") == 0) { handle_agents_begin(); return; }
     if (strcmp(t, "agent") == 0) { handle_agent(p); return; }
     if (strcmp(t, "agents.end") == 0) { handle_agents_end(p); return; }
+    if (strcmp(t, "apps") == 0) { handle_apps(p); return; }
     if (strcmp(t, "machines.begin") == 0) { cable_machines_begin(&s_machines); return; }
     if (strcmp(t, "machine") == 0) { stage_machine(p, str_of(p, "id")); return; }
     if (strcmp(t, "machines.end") == 0) { handle_machines_end(p); return; }
@@ -1130,8 +1406,6 @@ static void handle_message(const cJSON *root)
         ui_machine_select_error(str_of(p, "machineId"), str_of(p, "code"), str_of(p, "message"));
         return;
     }
-    if (strcmp(t, "companion.set") == 0) { handle_companion_set(p); return; }
-    if (strcmp(t, "companion.celebrate") == 0) { handle_companion_celebrate(p); return; }
     if (strcmp(t, "settings.set") == 0) { handle_settings_set(p); return; }
     if (strcmp(t, "models") == 0) { handle_models(p); return; }
     if (strcmp(t, "swarms") == 0) { handle_swarms(p); return; }
@@ -1156,7 +1430,7 @@ static void handle_message(const cJSON *root)
     // One line per turn-state message. This is the seam where "the daemon sent it" and "the tile moved"
     // stop being the same question, and it cost an afternoon of guessing to notice that nothing here said
     // which of the two had failed.
-    if (strncmp(t, "turn.", 5) == 0 || strcmp(t, "summary") == 0) {
+    if (strncmp(t, "turn.", 5) == 0 || strcmp(t, "summary") == 0 || strcmp(t, "question") == 0) {
         ESP_LOGI(TAG, "%s %s", t, agent_id ? agent_id : "(no agentId)");
     }
     if (strcmp(t, "turn.started") == 0) {
@@ -1193,35 +1467,16 @@ static void handle_message(const cJSON *root)
         // emits done THEN summary; an empty or phantom turn emits only done — so a session that briefly
         // registers and vanishes stays silent, and the notification always carries a real recap.
         //
-        // These two lines lived in commander_client.c and went out with it. Nothing else calls them, so
-        // for a day the dial updated its tile in complete silence: no beep, no wake, nothing in the
-        // drawer — the one part of a finished turn a person is not looking at the screen for.
-        //
-        // A SUB-AGENT'S turn (`silent`, decided by the daemon: an Orchestrator specialist, or its
-        // Director while specialists are still out) is not news at all — the tile above is redrawn and
-        // that is the whole of it. A project of four specialists used to ring eight times before the one
-        // ring that mattered (owner, 2026-09-21: "chỉ cần báo thằng main thôi"). Absent = false, so an
-        // older daemon rings exactly as before.
-        if (bool_of(p, "silent")) return;
-        // THE BEEP ALWAYS SOUNDS. A finished turn is news even when the person is looking straight at
-        // it: they are reading the last one, not watching for the next to end, and three tones is how
-        // they learn a task is done without moving their eyes.
-        audio_notify_done();
-        // The NOTIFICATION is what gets withheld. It exists to reach someone who is not looking —
-        // waking a dark panel, filing an entry in the drawer — and `quiet` is the daemon saying the
-        // desktop window already has this agent on screen. The tile itself is still redrawn above: the
-        // recap is what it draws, and a stale tile is a worse lie than a missing badge.
-        //
-        // The other half of "already looking" is decided inside ui_notify_task_done(), which skips its
-        // own work when the dial is awake, on the carousel, and centred on this very agent.
-        //
-        // Absent field = false, so a daemon that predates this notifies exactly as it always did.
-        //
-        // WHO IT IS ABOUT rides on the frame. The dial holds one tab's agents, and this turn may have
-        // finished on any of them; the drawer row for one off this tab has nobody else to ask.
-        if (!bool_of(p, "quiet")) {
-            ui_notify_task_done(agent_id, str_of(p, "name"), str_of(p, "machine"), str_of(p, "recap"));
-        }
+        // THE TIER decides everything else (daemon, 2026-10-19): `alert` beeps, wakes and celebrates,
+        // `list` only files a drawer row, `silent` files nothing. ui_notify_summary maps an old daemon's
+        // `silent`/`quiet` flags when there is no tier, and says whether to beep: every alert, as the
+        // daemon already decided whether the person is with the agent. The beep itself coalesces to one
+        // per 30 s in audio_notify_done.
+        // WHO IT IS ABOUT rides on the frame: the dial holds one tab's agents, and this turn may have
+        // finished on any of them.
+        if (ui_notify_summary(agent_id, str_of(p, "name"), str_of(p, "machine"), str_of(p, "recap"),
+                              str_of(p, "tier"), bool_of(p, "quiet"), bool_of(p, "silent")))
+            audio_notify_done();
         return;
     }
     // The WINDOW looked at this agent — its drawer row here is stale. The tap's half of this pair
@@ -1230,6 +1485,9 @@ static void handle_message(const cJSON *root)
     // The window's whole unread list, replayed because this dial has just attached and its drawer is
     // empty — see ui_notif_replace.
     if (strcmp(t, "notif.replace") == 0) { handle_notifications(p); return; }
+    if (strcmp(t, "needs") == 0) { handle_needs(p); return; }
+    if (strcmp(t, "needs.text") == 0) { handle_needs_text(p); return; }
+    if (strcmp(t, "clarify.result") == 0) { handle_clarify_result(p); return; }
     if (strcmp(t, "notif.seen") == 0) {
         const cJSON *token = cJSON_GetObjectItemCaseSensitive(p, "readToken");
         if (agent_id && token) {
@@ -1241,24 +1499,15 @@ static void handle_message(const cJSON *root)
     }
     if (strcmp(t, "turn.error") == 0) {
         if (agent_id) ui_project_emit(agent_id, "", "done", "", NULL);
-        ui_cable_toast(str_of(p, "message"));
+        // A failure is an alert: it beeps (coalesced) unless the drawer refused it; the daemon decides presence.
+        if (agent_id ? ui_turn_error(agent_id, str_of(p, "message")) : (ui_cable_toast(str_of(p, "message")), false))
+            audio_notify_done();
         return;
     }
     if (strcmp(t,"question.state")==0) { ui_question_state(p); return; }
     if (strcmp(t,"answer.receipt")==0) { ui_answer_receipt(p); return; }
-    if (strcmp(t, "question") == 0) {
-        const cJSON *questions = cJSON_GetObjectItemCaseSensitive(p, "questions");
-        // The name rides on the frame for the same reason as on `summary`: the asker may be off this tab.
-        if (agent_id && questions) ui_question_show(agent_id, str_of(p, "name"), str_of(p, "machine"), str_of(p, "id"), questions);
-        return;
-    }
-    // Somebody else answered it. A question is a dialog in a tmux pane, not a shared object, so this is
-    // the ONLY way the dial learns that the thing it is waiting on has already been dealt with — without
-    // it the screen sits there offering options that no longer key into anything.
-    if (strcmp(t, "question.close") == 0) {
-        if (agent_id) ui_question_close(agent_id, str_of(p, "id"));
-        return;
-    }
+    if (strcmp(t, "question") == 0) { handle_question(p, agent_id); return; }
+    if (strcmp(t, "question.close") == 0) { handle_question_close(p, agent_id); return; }
 
     if (strcmp(t,"draft.state")==0) { ui_draft_state(p);return; }
     if (strcmp(t,"voice.draft")==0) {
@@ -1313,6 +1562,16 @@ static void handle_message(const cJSON *root)
         return;
     }
 
+    if (strcmp(t, "pet.map") == 0) { handle_pet_map(p); return; }
+    if (strcmp(t, "pet.offer") == 0) { handle_pet_offer(p); return; }
+    if (strcmp(t, "pet.drop") == 0) {
+        const char *did = str_of(p, "id");
+        if (did && !strcmp(did, s_pet_id)) pet_forget_transfer();   // an in-flight id: the daemon abandoned it
+        pet_store_drop(did);
+        ui_pets_changed();
+        return;
+    }
+
     // A message this build has no case for. Counted, never fatal: it means a daemon running ahead of this
     // firmware, which is a version mismatch someone can act on rather than a fault.
     s_unknown++;
@@ -1329,6 +1588,11 @@ static void on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size
         // against: the write blocks the reader for ~16 ms per slice, and nothing drains the port
         // meanwhile — see docs/specs/cable-protocol.md §7.
         fw_update_slice(payload, payload_len);
+        return;
+    }
+    if (type == CABLE_TYPE_PET) {
+        s_last_rx_us = esp_timer_get_time();
+        handle_pet_slice(payload, payload_len);
         return;
     }
     if (type != CABLE_TYPE_JSON) {
@@ -1359,8 +1623,30 @@ static void session_tick(void *ctx)
 {
     (void)ctx;
     fw_update_tick();
-    if (s_session && esp_timer_get_time() - s_last_rx_us > (int64_t)SILENCE_MS * 1000) {
+    const int64_t now = esp_timer_get_time();
+    // usb_serial_jtag_is_connected() reads the host's start-of-frame packets, so it sees a computer, not a daemon.
+    const bool host = usb_serial_jtag_is_connected();
+    // Before the silence check, so a session that ends on this tick starts the count here.
+    if (s_session || (host && !s_usb_host)) s_alone_since_us = now;
+    // The raw read, with no HOST_GONE_MS rule on the way in: the measure starts when the host does. Not under a session:
+    // that is a blip the link rode through, and a session started later must not be timed from it.
+    if (host && !s_usb_host && !s_session) s_host_at_us = now;
+    s_usb_host = host;
+    if (host) s_host_gone_us = -1;
+    else if (s_host_gone_us < 0) s_host_gone_us = now;
+    if (s_host_gone_us >= 0 && now - s_host_gone_us >= (int64_t)HOST_GONE_MS * 1000) link_down("unplug");
+    // With the link up or already dropped at an unplug: the screen clears once, at the silence rule.
+    if ((s_session || s_shown) && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000) {
         session_down("silence");
+    }
+    const ui_link_hint_t hint = s_session ? UI_LINK_HINT_NONE
+                              : !host ? UI_LINK_HINT_NO_COMPUTER
+                              : now - s_alone_since_us >= (int64_t)OPEN_APP_HINT_MS * 1000 ? UI_LINK_HINT_OPEN_APP
+                              : UI_LINK_HINT_NONE;
+    // Only on a change: this runs every read (<= 100 ms) and each call takes the display lock.
+    if (hint != s_link_hint) {
+        s_link_hint = hint;
+        ui_set_link_hint(hint);
     }
 }
 
@@ -1370,16 +1656,15 @@ static void session_task(void *arg)
     // Reserve the handshake task before exposing the reader. It must not send
     // until the USB driver is ready, and a failed start can delete it safely.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    int64_t next_hello_us = 0;
+    hello_pace_t pace = {0};
     while (1) {
-        const int64_t now = esp_timer_get_time();
-
-        if (now >= next_hello_us) {
+        // Only reads: the host and the session flag; everything the session owns stays with the reader.
+        if (hello_pace_due(&pace, esp_timer_get_time(), usb_serial_jtag_is_connected(), atomic_load(&s_session))) {
             send_hello();
-            next_hello_us = now + (int64_t)(s_session ? HELLO_SESSION_MS : HELLO_ALONE_MS) * 1000;
         }
-
-        vTaskDelay(pdMS_TO_TICKS(250));
+        // A tick past HELLO_BURST_MS: the wake comes 251 ticks after the tick the clock was last read in, so always more
+        // than 250 ms after that read. An exact 250 ms lands a few µs either side of it, and an early one skips a turn.
+        vTaskDelay(pdMS_TO_TICKS(HELLO_BURST_MS) + 1);
     }
 }
 
@@ -1388,7 +1673,9 @@ bool cable_client_start(void)
     if (s_started) return true;
     TaskHandle_t hello_task = NULL;
     cable_machines_init(&s_machines);
-    s_agents = calloc(CABLE_MAX_AGENTS, sizeof(cable_agent_t));
+    // The roster is read a few times per frame at most and never from an ISR: PSRAM, with internal RAM as the fallback.
+    s_agents = heap_caps_calloc(CABLE_MAX_AGENTS, sizeof(cable_agent_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_agents) s_agents = calloc(CABLE_MAX_AGENTS, sizeof(cable_agent_t));
     s_agents_lock = xSemaphoreCreateMutex();
     s_models_sem = xSemaphoreCreateBinary();
     if (!s_agents || !s_agents_lock || !s_models_sem) {
@@ -1418,9 +1705,3 @@ failed:
 }
 
 bool cable_client_is_connected(void) { return s_session; }
-
-void cable_client_counters(uint32_t *bad, uint32_t *unknown)
-{
-    if (bad) *bad = s_bad;
-    if (unknown) *unknown = s_unknown;
-}

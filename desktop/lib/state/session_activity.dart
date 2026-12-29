@@ -20,13 +20,38 @@ class SessionActivityController extends ChangeNotifier {
 
   final AppNotifier app;
   final _external = <String, SessionActivity>{};
+
+  /// Rows whose machine said its index no longer holds the conversation: not
+  /// read again until the rows on screen change. Re-read every 5 seconds, one
+  /// such row was 2,225 failed reads on its computer in an evening (2026-10-28).
+  final _notHeld = <String>{};
   Map<String, SwarmDestination> _rows = const {};
   Map<String, SessionActivity> _last = const {};
   Timer? _timer;
   bool _disposed = false;
   bool _reading = false;
   bool _scheduled = false;
+  bool _seen = true;
   int _revision = 0;
+
+  /// Whether the rows can be seen, set by the widget that shows them (its `VisibleTick`). While
+  /// they cannot, nothing is read; when they can again, one read at once, then every 5 seconds.
+  set seen(bool seen) {
+    if (seen == _seen || _disposed) return;
+    _seen = seen;
+    _timer?.cancel();
+    _timer = null;
+    if (seen) _poll();
+  }
+
+  /// Reads the external rows now and every 5 seconds, while they can be seen.
+  void _poll() {
+    _timer?.cancel();
+    _timer = null;
+    if (!_seen || !_rows.values.any((row) => row.external != null)) return;
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => refresh());
+    _schedule();
+  }
 
   SessionActivity read(SwarmDestination row) {
     final machine = app.stateOf(row.machineId ?? '');
@@ -67,11 +92,9 @@ class SessionActivityController extends ChangeNotifier {
     if (!changed) return;
     _revision++;
     _external.removeWhere((id, _) => !next.containsKey(id));
-    _timer?.cancel();
-    if (next.values.any((row) => row.external != null)) {
-      _timer = Timer.periodic(const Duration(seconds: 5), (_) => refresh());
-      _schedule();
-    }
+    // A conversation that came back to the index shows again.
+    _notHeld.clear();
+    _poll();
   }
 
   void _schedule() {
@@ -79,7 +102,7 @@ class SessionActivityController extends ChangeNotifier {
     _scheduled = true;
     scheduleMicrotask(() {
       _scheduled = false;
-      if (!_disposed) unawaited(refresh());
+      if (!_disposed && _seen) unawaited(refresh());
     });
   }
 
@@ -89,7 +112,9 @@ class SessionActivityController extends ChangeNotifier {
     final revision = _revision;
     try {
       await Future.wait([
-        for (final row in _rows.values.where((row) => row.external != null))
+        for (final row in _rows.values.where(
+          (row) => row.external != null && !_notHeld.contains(row.id),
+        ))
           _readExternal(row, revision),
       ]);
     } finally {
@@ -104,13 +129,18 @@ class SessionActivityController extends ChangeNotifier {
   }
 
   Future<void> _readExternal(SwarmDestination row, int revision) async {
-    final reply = await app.readSessionTail(
+    final reply = await app.readSessionTailReply(
       row.machineId!,
       row.external!.sessionId,
       maxChars: 1000,
     );
     if (_disposed || revision != _revision) return;
-    if (reply == null) {
+    if (reply?['error'] == 'NOT_INDEXED') {
+      _notHeld.add(row.id);
+      _external[row.id] = (at: read(row).at, status: null);
+      return;
+    }
+    if (reply == null || reply['error'] != null) {
       // A failed read cannot keep claiming work is still in progress.
       _external[row.id] = (at: read(row).at, status: HarnessActivity.unknown);
       return;

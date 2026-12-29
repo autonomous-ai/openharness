@@ -4,8 +4,8 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/git_worktree.dart';
+import 'package:harness/core/home_dir.dart';
 import 'package:harness/core/project_folder.dart';
-import 'package:harness/core/repository_clone.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -131,6 +131,24 @@ void main() {
     },
   );
 
+  // The person's git config and hooks never apply to a test's git (#5923).
+  test('git runs in the test home, never the real one', () async {
+    final homes = <String?>[];
+    Future<Process> start(List<String> argv, Map<String, String> env) {
+      homes.add(env['HOME']);
+      return Process.start(
+        'git',
+        argv,
+        environment: env,
+        includeParentEnvironment: false,
+      );
+    }
+
+    await discardPreparedWorktree(repo, startProcess: start);
+    expect(homes, isNotEmpty);
+    expect(homes, everyElement(homeDir()));
+  });
+
   test('refresh coalesces requests for one repository and preserves offline choices', () async {
     final remote = p.join(root.path, 'remote.git');
     await git(['clone', '--bare', repo, remote]);
@@ -219,6 +237,75 @@ void main() {
     expect(await git(['branch', '--show-current']), 'main');
   });
 
+  test('many concurrent starts on one repository all start, one checkout at a time', () async {
+    // Git reads every worktree's files while it adds one, and fails on one
+    // another add has half written ("failed to read .git/worktrees/…").
+    // A checkout as long as a real project's, so two would overlap.
+    await git(['switch', 'feature']);
+    Directory(p.join(repo, 'many')).createSync();
+    for (var i = 0; i < 1000; i++) {
+      File(p.join(repo, 'many', '$i')).writeAsStringSync('$i');
+    }
+    await git(['add', '.']);
+    await git(['commit', '-qm', 'many files']);
+    await git(['switch', 'main']);
+    var adding = 0, mostAtOnce = 0;
+    Future<Process> start(List<String> argv, Map<String, String> env) async {
+      final add = argv.contains('worktree') && argv.contains('add');
+      final process = await Process.start(
+        'git',
+        argv,
+        environment: env,
+        includeParentEnvironment: false,
+      );
+      if (add) {
+        mostAtOnce = max(mostAtOnce, ++adding);
+        unawaited(process.exitCode.whenComplete(() => adding--));
+      }
+      return process;
+    }
+
+    final paths = await Future.wait([
+      for (var i = 0; i < 6; i++)
+        prepareGitProject(
+          repo,
+          p.join(root.path, 'harnesses'),
+          worktree: true,
+          branchRef: 'refs/heads/feature',
+          startProcess: start,
+        ),
+    ]);
+    expect(paths.toSet(), hasLength(6));
+    for (final path in paths) {
+      expect(
+        await File(p.join(path, 'src', 'value')).readAsString(),
+        'feature',
+      );
+    }
+    expect(mostAtOnce, 1);
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('concurrent starts that draw the same name both start, each marked as Harness made it', () async {
+    Future<String> start() => prepareGitProject(
+      repo,
+      p.join(root.path, 'harnesses'),
+      worktree: true,
+      branchRef: 'refs/heads/feature',
+      random: _First(),
+    );
+    final paths = await Future.wait([start(), start()]);
+    final branches = [
+      for (final path in paths) await git(['branch', '--show-current'], path),
+    ];
+    expect(branches.toSet(), {'amber-badger', 'amber-badger-2'});
+    for (final branch in branches) {
+      expect(
+        await git(['config', '--get', 'branch.$branch.harness']),
+        'placeholder',
+      );
+    }
+  });
+
   test(
     'a subfolder follows the selected branch into its new worktree',
     () async {
@@ -227,7 +314,7 @@ void main() {
       await Directory(p.join(repo, 'untracked')).create();
       await expectLater(
         worktree(folder: p.join(repo, 'untracked')),
-        throwsA(isA<RepositoryCloneException>()),
+        throwsA(isA<ProjectFolderException>()),
       );
     },
   );
@@ -239,10 +326,7 @@ void main() {
     ).prepareLocal(projectHome: root.path);
     expect(await switchTo('feature'), repo);
     await File(p.join(repo, 'src', 'value')).writeAsString('keep this');
-    await expectLater(
-      switchTo('main'),
-      throwsA(isA<RepositoryCloneException>()),
-    );
+    await expectLater(switchTo('main'), throwsA(isA<ProjectFolderException>()));
     expect(
       await File(p.join(repo, 'src', 'value')).readAsString(),
       'keep this',
@@ -252,10 +336,7 @@ void main() {
     expect(await switchTo('feature'), repo);
     await git(['checkout', '--', '.']);
     await File(p.join(repo, 'notes.txt')).writeAsString('untracked');
-    await expectLater(
-      switchTo('main'),
-      throwsA(isA<RepositoryCloneException>()),
-    );
+    await expectLater(switchTo('main'), throwsA(isA<ProjectFolderException>()));
     expect(await git(['branch', '--show-current']), 'feature');
   });
 
@@ -280,7 +361,7 @@ void main() {
           'refs/heads/feature',
           newBranch: 'feature',
         ).prepareLocal(projectHome: root.path),
-        throwsA(isA<RepositoryCloneException>()),
+        throwsA(isA<ProjectFolderException>()),
       );
     },
   );
@@ -345,12 +426,171 @@ void main() {
     );
     await expectLater(
       worktree(name: 'fix/login'),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
     await expectLater(
       worktree(name: 'bad..name'),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
+  });
+
+  // The composer draws its placeholder once and keeps it. A start that made
+  // the branch and was then cancelled left it behind, and the next press asked
+  // for the same name: "A branch named witty-finch already exists. Choose
+  // another name." about a name nobody chose (desktop 1.3.41, 2026-10-30).
+  test('a kept placeholder taken since takes the next free number; a typed name is still refused', () async {
+    Future<String> placeholder() => ProjectFolderRequest.worktree(
+      repo,
+      branchRef: 'refs/heads/feature',
+      branchName: 'witty-finch',
+      placeholder: true,
+    ).prepareLocal(projectHome: p.join(root.path, 'harnesses'));
+    final first = await placeholder();
+    final second = await placeholder();
+    expect(await git(['branch', '--show-current'], first), 'witty-finch');
+    expect(await git(['branch', '--show-current'], second), 'witty-finch-2');
+    expect(second, p.join(worktrees(), 'witty-finch-2'));
+    expect(
+      await git(['config', '--get', 'branch.witty-finch-2.harness']),
+      'placeholder',
+    );
+    await expectLater(
+      worktree(name: 'witty-finch'),
+      throwsA(isA<ProjectFolderException>()),
+    );
+  });
+
+  group('discarding a prepared worktree', () {
+    Future<String> placeholder() => ProjectFolderRequest.worktree(
+      repo,
+      branchRef: 'refs/heads/feature',
+      branchName: 'witty-finch',
+      placeholder: true,
+    ).prepareLocal(projectHome: p.join(root.path, 'harnesses'));
+    Future<bool> branchExists(String name) async =>
+        (await Process.run('git', [
+          '-C',
+          repo,
+          'show-ref',
+          '--verify',
+          '--quiet',
+          'refs/heads/$name',
+        ])).exitCode ==
+        0;
+
+    test('removes the folder, the branch Harness made, and its mark', () async {
+      await File(p.join(repo, '.git', 'info', 'exclude'))
+          .writeAsString('.env\n');
+      final path = await placeholder();
+      // `.worktreeinclude` copies ignored files in; they are the start's own.
+      await File(p.join(path, '.env')).writeAsString('KEY=1');
+      expect(await discardPreparedWorktree(path), isTrue);
+      expect(await Directory(path).exists(), isFalse);
+      expect(await branchExists('witty-finch'), isFalse);
+      final mark = await Process.run('git', [
+        '-C',
+        repo,
+        'config',
+        '--get',
+        'branch.witty-finch.harness',
+      ]);
+      expect(mark.exitCode, isNot(0));
+      // The name is free again for the next press.
+      expect(await placeholder(), p.join(worktrees(), 'witty-finch'));
+    });
+
+    // Windows refuses to delete a folder a process stands in: run inside the
+    // worktree, git emptied it and left the folder, and Cancel kept it.
+    test('git removes it from outside the folder', () async {
+      final path = await placeholder();
+      final from = <String>[];
+      Future<Process> start(List<String> argv, Map<String, String> env) {
+        if (argv.contains('remove')) from.add(argv[argv.indexOf('-C') + 1]);
+        return Process.start(
+          'git',
+          argv,
+          environment: env,
+          includeParentEnvironment: false,
+        );
+      }
+
+      expect(await discardPreparedWorktree(path, startProcess: start), isTrue);
+      expect(from, hasLength(1));
+      expect(p.equals(from.single, path), isFalse);
+      expect(p.isWithin(path, from.single), isFalse);
+    });
+
+    test('a subfolder project removes the whole worktree', () async {
+      final sub = await ProjectFolderRequest.worktree(
+        p.join(repo, 'src'),
+        branchRef: 'refs/heads/feature',
+        branchName: 'witty-finch',
+        placeholder: true,
+      ).prepareLocal(projectHome: p.join(root.path, 'harnesses'));
+      expect(p.basename(sub), 'src');
+      expect(await discardPreparedWorktree(sub), isTrue);
+      expect(await Directory(p.dirname(sub)).exists(), isFalse);
+      expect(await branchExists('witty-finch'), isFalse);
+    });
+
+    test('keeps a worktree with changes in it, and its branch', () async {
+      final path = await placeholder();
+      await File(p.join(path, 'src', 'value')).writeAsString('edited');
+      await File(p.join(path, 'notes.txt')).writeAsString('new');
+      expect(await discardPreparedWorktree(path), isFalse);
+      expect(await Directory(path).exists(), isTrue);
+      expect(await branchExists('witty-finch'), isTrue);
+    });
+
+    test('keeps a branch with commits of its own', () async {
+      final path = await placeholder();
+      await File(p.join(path, 'src', 'value')).writeAsString('work');
+      await git(['commit', '-am', 'work'], path);
+      expect(await discardPreparedWorktree(path), isFalse);
+      expect(await Directory(path).exists(), isTrue);
+      expect(await branchExists('witty-finch'), isTrue);
+    });
+
+    // Review of this change: with no reflog, "one entry or fewer" read as
+    // unused, and a committed branch was deleted with its commit.
+    test(
+      'without reflogs a branch is never proven unused, so it stays',
+      () async {
+        await git(['config', 'core.logAllRefUpdates', 'false']);
+        final path = await placeholder();
+        await File(p.join(path, 'src', 'value')).writeAsString('work');
+        await git(['commit', '-am', 'work'], path);
+        final tip = await git(['rev-parse', 'witty-finch']);
+        expect(await discardPreparedWorktree(path), isFalse);
+        expect(await git(['rev-parse', 'witty-finch']), tip);
+        expect(await Directory(path).exists(), isTrue);
+      },
+    );
+
+    test('a marked branch the person chose keeps its branch', () async {
+      final path = await placeholder();
+      expect(await discardPreparedWorktree(path, keepBranch: true), isTrue);
+      expect(await Directory(path).exists(), isFalse);
+      expect(await branchExists('witty-finch'), isTrue);
+    });
+
+    test('an existing branch loses only the worktree made for it', () async {
+      await git(['branch', 'topic', 'main']);
+      final path = await worktree(
+        ref: 'refs/heads/topic',
+        name: 'topic',
+        existing: true,
+      );
+      expect(await discardPreparedWorktree(path), isTrue);
+      expect(await Directory(path).exists(), isFalse);
+      expect(await branchExists('topic'), isTrue);
+    });
+
+    test('never removes a repository\'s own checkout', () async {
+      expect(await discardPreparedWorktree(repo), isFalse);
+      expect(await Directory(repo).exists(), isTrue);
+      expect(await branchExists('main'), isTrue);
+    });
   });
 
   test(
@@ -367,7 +607,7 @@ void main() {
       expect(await File(p.join(path, 'src', 'value')).readAsString(), 'main');
       await expectLater(
         worktree(ref: 'refs/heads/topic', name: 'topic', existing: true),
-        throwsA(isA<RepositoryCloneException>()),
+        throwsA(isA<ProjectFolderException>()),
       );
     },
   );
@@ -495,7 +735,7 @@ void main() {
     ]) {
       await expectLater(
         worktree(ref: ref),
-        throwsA(isA<RepositoryCloneException>()),
+        throwsA(isA<ProjectFolderException>()),
       );
     }
     final empty = await Directory(p.join(root.path, 'empty')).create();
@@ -504,8 +744,27 @@ void main() {
     await expectLater(
       ProjectFolderRequest.worktree(empty.path)
           .prepareLocal(projectHome: root.path),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
+  });
+
+  test("runs the resolver's git", () async {
+    expect((await runLocalGit(repo, ['rev-parse', '--git-dir'])).code, 0);
+    // Absolute and missing: a bare `git` would run the real one instead.
+    final missing = p.join(root.path, 'no-git', 'git');
+    String noGit() => throw const ProcessException('git', [], 'not found', 2);
+    for (final program in [() => missing, noGit]) {
+      await expectLater(
+        runLocalGit(repo, ['rev-parse', '--git-dir'], program: program),
+        throwsA(
+          isA<ProjectFolderException>().having(
+            (error) => error.message,
+            'message',
+            'Git could not start. Install Git, then retry.',
+          ),
+        ),
+      );
+    }
   });
 }
 

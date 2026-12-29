@@ -22,8 +22,10 @@ class NewAgentDraft {
   const NewAgentDraft({
     required this.machineId,
     required this.engine,
+    this.engineChosen = true,
     required this.permissionMode,
     this.folder,
+    this.exactFolder,
     this.project,
     this.projectLabel,
     this.worktree,
@@ -32,7 +34,8 @@ class NewAgentDraft {
     this.placeholder,
     this.git,
     this.gitFolder,
-    this.codexProfile,
+    this.codexAccount,
+    this.codexAccountPicked = false,
     this.model,
     this.task,
   });
@@ -42,11 +45,17 @@ class NewAgentDraft {
 
   final String machineId;
   final String? engine;
+
+  /// Whether [engine] was picked on the form, not just the one it opened on.
+  final bool engineChosen;
   final String permissionMode;
 
   /// A folder that exists, or ([project]) one the machine is to make. Exactly one is ever set —
   /// see the note on `_NewAgentPageState._project`.
   final String? folder;
+
+  /// The folder the person browsed to, so a worktree there stays itself.
+  final String? exactFolder;
   final ProjectFolderRequest? project;
   final String? projectLabel;
 
@@ -58,7 +67,10 @@ class NewAgentDraft {
   final GitProjectInfo? git;
   final String? gitFolder;
 
-  final LocalCodexProfile? codexProfile;
+  /// The Codex account picked, by its folder; null with [codexAccountPicked] is System default. Checked again as the form
+  /// opens, as it may have been signed out or removed since.
+  final LocalCodexProfile? codexAccount;
+  final bool codexAccountPicked;
   final GridModel? model;
 }
 

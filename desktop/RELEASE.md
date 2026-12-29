@@ -26,7 +26,7 @@ HTTPS read of the manifest; `--prepare` and `--wait` also need the authenticated
 
 For an authorized release, run `--prepare` once the final implementation is pushed to its PR
 branch, while the required tests and review run. It selects the next version by the same rules
-as a release, builds/signs/notarizes all platforms in CI, and verifies all six downloads at an
+as a release, builds/signs/notarizes all platforms in CI, and verifies all nine downloads at an
 isolated candidate path. It creates neither a release tag nor a product manifest/Release page.
 After checks pass, merge and release that same version normally. CI reuses the candidate only
 when the Desktop build inputs and version match; unrelated component merges and a clean
@@ -42,7 +42,52 @@ repo once had a single tag `v1.0.52` while the manifest was already serving `1.0
 tags alone there produces a version LOWER than what users run — every app refuses it (`semverGt`)
 while the release still reports success. That local path is gone; the tag is now the only way in.
 
+**A release contains the one before it.** The script refuses a checkout that lacks the last release's
+commit (the highest `v*_desktop` tag, and the tag of the version the manifest serves): it is still on
+`origin/main`, so nothing else stopped it, and it would ship older code under a newer version to every
+app. `v1.2.36_desktop` was cut that way on October 1, 2026, twenty commits behind
+`v1.2.35_desktop`. Update the checkout (`git fetch origin && git checkout --detach origin/main`). A
+rollback, which means to do exactly this, is `make release-desktop ARGS="--allow-older"`. `--prepare`
+is not checked: it publishes nothing. `make release-web` checks the same against the last `v*_web` tag.
+
 `pubspec.yaml`'s `version:` field is never touched; it's a dev-only placeholder.
+
+## Tim: the bridge release
+
+The Desktop app is Tim (#5407). Every release publishes Tim's packages on the `tim-*` keys, and Tim's updater,
+installers and website read only those:
+
+| Key | File | Package |
+|---|---|---|
+| `tim-macos`, `tim-macos-dmg` | `Tim-macos.{zip,dmg}` | `Tim.app` (Intel build, Skia) |
+| `tim-macos-arm64`, `tim-macos-arm64-dmg` | `Tim-macos-arm64.{zip,dmg}` | `Tim.app` (Apple Silicon build, Impeller) |
+| `tim-linux-x64`, `tim-linux-arm64` | `Tim-linux-<arch>.AppImage` | signed for `file:Tim-linux-<arch>.AppImage` |
+| `tim-windows-x64`, `tim-windows-arm64` | `Tim-windows-<arch>.zip` | `Tim.exe`, `Tim.ico`, `current`, `app\<version>\` |
+| `tim-windows-installer` | `Tim-install.exe` | `harness-install.exe`, the same program |
+
+**The bridge was 1.4.77.** An install from before Tim read only the old `desktop-*` keys and could install only
+Harness's shape, so 1.4.77 went out once in both shapes: Tim's on `tim-*`, and the same signed bytes Harness-shaped on
+the nine `desktop-*` keys. Its own code then moved each install to Tim in place (desktop/lib/update/install_move.dart,
+pty/src/desktop/legacy.rs); its GitHub Release says what moved. The `desktop-*` keys stay frozen at 1.4.77: an install
+that skipped releases still reaches the bridge, moves, and follows `tim-*` from then on. The bridge's release tooling
+(`--bridge`, the Harness-shaped packages, its update-pair gate) was removed after it.
+
+**The rule that stays: nothing writes a `desktop-*` key again.** No flag or input turns it off; publishing on the old
+keys again is its own reviewed item.
+
+- `publish-desktop-manifest.py` publishes Tim's six parts, nine keys, and nothing else: a `desktop-*` part or key is
+  refused before the manifest is read. It refuses a live manifest with no `tim-*` key, one the bridge never reached;
+  only `--allow-initialize` starts a new, empty scratch manifest. `--check-only` says so in preflight.
+- `make upload-desktop` writes its macOS keys straight into a manifest, so `upload-desktop.sh` holds it to the same
+  rule (`gcs_manifest.py --desktop-shape`) before it uploads anything and again on the manifest as read at the write:
+  no `desktop-*` key, and no `tim-*` key onto a manifest with `desktop-*` keys and none of Tim's. `gcs_manifest.py`
+  refuses a `desktop-*` key for the live `harness/desktop/metadata.json` without the flag too, a rerun included.
+- Every release must be newer than every `desktop-*` and `tim-*` version live, and `make release-desktop` bumps from the
+  highest of them.
+
+`install.ps1 -App` and `harness-install.exe` still fall back to `desktop-windows-*` on a manifest with none of Tim's
+keys for the PC; the live manifest has both. The update pair (`.github/workflows/desktop-update-pair.yml`, by hand)
+proves on each OS that an installed Tim updates to a branch's Tim in place (desktop/scripts/update-pair/README.md).
 
 ## Managed Node runtime
 
@@ -55,23 +100,42 @@ behave identically.
 for a terminal install alike. This repo still owns the *publishing*, so the command below is unchanged
 and still has to be run before a release needs a newer Node. Publish macOS and Linux
 archives for both ARM64 and x64 (including machines where `uname -m` reports `amd64`) before
-releasing a desktop build that requires a new Node version:
+releasing a desktop build that requires a new Node version. It runs on your machine and needs `gpgv`
+(GnuPG, e.g. `brew install gnupg`) to check Node's signed `SHASUMS256.txt`:
 
 ```bash
-make upload-node-runtime ARGS="22.23.2"
+DRY_RUN=1 make upload-node-runtime ARGS="24.22.3"   # prints the object paths, uploads nothing
+make upload-node-runtime ARGS="24.22.3"             # staging: harness/staging/runtime/metadata.json
 ```
 
-The publisher downloads the official Node archives and `SHASUMS256.txt`, verifies each archive before
-uploading, then atomically merges `harness/runtime/metadata.json`. The app verifies the manifest's
-size and SHA-256 again before extracting an archive. A runtime manifest applies to fresh installs;
-roll out a changed runtime to existing users with a newer desktop build. Never replace an existing
-versioned archive in place.
+Publish to staging first, run the E2E against it, and only then publish production with an explicit
+`METADATA_PATH=harness/runtime/metadata.json make upload-node-runtime ARGS="24.22.3"`.
 
-Until that managed manifest covers a platform, the desktop build falls back to its checksum-pinned
-official Node 22 archive for it. The fallback keeps first-run setup functional but is intentionally
-not a replacement for publishing the managed runtime channel before release.
+The publisher downloads the official Node archives and `SHASUMS256.txt`, checks the list's signature
+against the pinned Node release keyring (`cli/scripts/lib/verify-node-shasums.sh`, shared with the Windows publisher),
+verifies each archive against it before uploading, then atomically merges the manifest (staging unless
+`METADATA_PATH` says otherwise). The installers and the CLI's updater check each archive's SHA-256 against the
+manifest again before unpacking it; the updater checks its size too. Never replace an existing versioned archive in
+place.
 
-**tmux** is a separate step and unrelated to Node: on macOS it comes from Homebrew when Homebrew is already there, else from the managed runtime below; on Linux from `apt` — and only when tmux is missing; a computer that already runs it is never asked about any of them.
+- **A fresh install** gets the manifest's Node.
+- **An existing install** moves to it on its next CLI update, when its managed Node is below the pin
+  (`ensureNodeFollowsPin`, `cli/src/lib/runtimeInstall.ts`). The new Node is unpacked beside the old one, the
+  build's canary runs on it, and the build comes up on it on that update's probation. A daemon that does not
+  come up there goes back to the old Node and build (`rolled-back`). A rollback cannot tell the build from the
+  Node, so that Node gets one more try with the next CLI release; after a second rollback it is held until the
+  pin moves. A Node the build does not run on (`does-not-run`) is held at once. The log says each try and hold in
+  one line, `[update] node-try: <pin>, try <n> of 2` or `node-held`. It never moves down, and never touches a Node outside `~/.harness/runtime`.
+- **So publish the runtime first, then the CLI.** A Node pin with no CLI release after it waits for the next one.
+
+`harness status` names why a daemon is still below the pin, and the product health counts say how many are on
+it (`health_cli_node_on_pin`, `health_cli_node_behind_pin`). Deploy the backend before a CLI that sends a new
+`health_cli_node_*` name: an older backend drops the names it does not know, and keeps the rest of the report.
+
+A platform Harness publishes no runtime for runs on a Node in the CLI's range from PATH; the installer stops
+when there is none.
+
+**tmux** is a separate step and unrelated to Node: on macOS from the managed runtime below (a tmux Homebrew already installed is found, and Homebrew is never run); on Linux from `apt` — and only when tmux is missing; a computer that already runs it is never asked about any of them.
 
 ## Managed tmux runtime (macOS)
 
@@ -100,8 +164,8 @@ make upload-tmux-runtime ARGS="3.7c /path/to/archives"                          
 
 The manifest is `harness/runtime/tmux/metadata.json` — its own file, because `install.sh` slices a
 manifest by the first `"<platform>"` key and Node's already has one — with the same
-`{version,url,sha256,size,archiveRoot}` entries. `install.sh` reads it on a Mac that has no tmux and
-no Homebrew (Homebrew's tmux is used when Homebrew is already there): download into
+`{version,url,sha256,size,archiveRoot}` entries. `install.sh` reads it on a Mac that has no tmux
+(a tmux Homebrew already installed is found, and Homebrew is never run): download into
 `~/.harness/runtime/tmux-<ver>-<platform>`, verify, record the binary in `~/.harness/runtime/current-tmux`
 (which the daemon's `ensureTmuxOnPath` falls back to when neither its PATH nor the user's login shell
 resolves a tmux — the terminal's tmux always wins, so daemon and terminal share one server) and link it as
@@ -110,6 +174,9 @@ never opens a Terminal window. Publish a new runtime **before** the `install.sh`
 tmux level, and keep it level with what Homebrew ships.
 
 ## Managed grid runtime
+
+The grid runtime is no longer released. The archives and the manifest already published stay in the bucket, because
+computers may still fetch them; this is what reads them.
 
 The grid CLI, as a runtime beside Node and tmux: the daemon shells out to `grid` for every Local
 model (`gridExec.ts`), and the Local model manager has an agent run it by name in its pane, so a
@@ -125,26 +192,6 @@ directory — fails loudly instead of overwriting the pin; the daemon also sets
 grid's own installer's (uv's, on a Mac), and the daemon puts the managed grid on an agent pane's
 PATH itself.
 
-Linux archives **wrap** autonomous-grid's own release binaries (`grid-linux-{x86_64,arm64}`, verified
-against the release's `SHA256SUMS` at build time, then re-hosted under our manifest so nothing is
-fetched from GitHub at install time). macOS archives are **built** by `cli/scripts/build-managed-grid.sh`
-from a checkout of the release tag with grid's own `packaging/build_binary.sh` — Nuitka onefile,
-ad-hoc signed, not notarized: the SIGKILL grid's README attributes to ad-hoc signing is Gatekeeper on a
-*quarantined* download, which a `curl`-fetched runtime never is (the managed tmux runs the same way).
-Nuitka does not cross-compile, so `darwin-x64` builds on an Intel runner; drop it from `platforms`
-when none is available.
-
-```bash
-gh workflow run release-grid-runtime.yml -f grid_version=0.3.47                                   # build all four, publish
-gh workflow run release-grid-runtime.yml -f grid_version=0.3.47 -f publish=false                  # build only, inspect
-gh workflow run release-grid-runtime.yml -f grid_version=0.3.47 -f platforms=darwin-arm64,linux-x64,linux-arm64
-make upload-grid-runtime ARGS="0.3.47 /path/to/archives"                                          # the publisher CI calls
-```
-
-The pin may only move to a version at or above `GRID_VERSION_FLOOR` (`cli/src/lib/gridExec.ts`); the
-publisher refuses anything lower, because the daemon would too. Move the floor and the pin in the
-same change when a harness release starts to need a newer `grid`.
-
 ## Two macOS builds — Intel on Skia, Apple Silicon on Impeller
 
 Every release ships the macOS app **twice**: the same universal (arm64 + x86_64) build of the same
@@ -152,16 +199,21 @@ commit, differing in one Info.plist key, `FLTEnableImpeller` — which renderer 
 
 | Build | Renderer | Manifest keys | Files | Installed by |
 |---|---|---|---|---|
-| Intel | Skia (`FLTEnableImpeller = false`) | `desktop-macos`, `desktop-macos-dmg` | `Harness-macos.{zip,dmg}` | Intel Macs, **every install from before the split on either CPU**, and the website download |
-| Apple Silicon | Impeller (the engine default) | `desktop-macos-arm64`, `desktop-macos-arm64-dmg` | `Harness-macos-arm64.{zip,dmg}` | Apple Silicon Macs whose updater knows the key |
+| Intel | Skia (`FLTEnableImpeller = false`) | `tim-macos`, `tim-macos-dmg` | `Tim-macos.{zip,dmg}` | Intel Macs, Apple Silicon Macs when it is the newer, and the website download |
+| Apple Silicon | Impeller (the engine default) | `tim-macos-arm64`, `tim-macos-arm64-dmg` | `Tim-macos-arm64.{zip,dmg}` | Apple Silicon Macs |
+
+The old `desktop-macos*` keys stay frozen at the bridge release, 1.4.77 ("Tim: the bridge release"); the history below
+names those keys as they were before Tim.
 
 CI calls `scripts/build-macos-variants.py <version> --metadata-prefix <run-prefix>`.
 It compiles one universal app, copies it into separate directories, pins and verifies each
-renderer, then packages, notarizes and uploads both variants in parallel. Version/build-number,
+renderer, then packages and notarizes both variants in parallel, and uploads them only once both have
+packaged (`upload-desktop.sh --no-upload`, then `--upload-packaged`): a packaging failure uploads nothing, so
+its rerun starts clean (#5382; 1.4.73's Apple Silicon dmg failed after the Intel zip was up). Version/build-number,
 arm64/x86_64 slices, signatures and hardened runtime are checked before publication. Each variant
 still receives both app and DMG notarization, with the stapled app inside the DMG. Separate scratch
-manifests are combined only after all macOS and Linux builds succeed, followed by verification of
-all six public downloads. `macos-build-timings` records the bounded build and per-variant phases.
+manifests are combined only after all macOS, Linux and Windows builds succeed, followed by verification of
+all nine public downloads. `macos-build-timings` records the bounded build and per-variant phases.
 App copies and DMG staging use independent APFS clones when available. The temporary
 notarization ZIP uses faster compression; the downloadable ZIP retains normal compression
 and is rebuilt from the stapled app while DMG notarization runs. Compression failures stop
@@ -198,10 +250,10 @@ one release on Skia for an Apple Silicon Mac arriving from an old build or from 
 it lands on already asks for `desktop-macos-arm64`, and moves onto Impeller at the next release (not the
 same one — the updater only ever moves to a strictly newer version).
 
-**How the updater picks** (`DesktopUpdater._otaKeys`). An Intel Mac reads `desktop-macos` only — the
+**How the updater picks** (`DesktopUpdater._otaKeys`). An Intel Mac reads `tim-macos` only — the
 arm64 build renders on exactly what it must not, however new. Apple Silicon reads both and takes the
-**newer**, `desktop-macos-arm64` winning a tie: a release that published both installs the Impeller
-build, and one that only moved `desktop-macos` (a hand publish that stopped halfway, say) still reaches
+**newer**, `tim-macos-arm64` winning a tie: a release that published both installs the Impeller
+build, and one that only moved `tim-macos` (a hand publish that stopped halfway, say) still reaches
 it rather than hiding behind an older arm64 entry.
 
 **TODO(BE): this is a workaround, not a diagnosis, and it has a real cost.** Every machine this app is
@@ -218,10 +270,10 @@ does not apply here. **Re-check on every Flutter bump**: the engine reads `FLTEn
 
 ## Publishing by hand
 
-`scripts/publish-macos-variant.sh` (one macOS build per run) and `scripts/upload-desktop-linux.sh` are
-the publishing steps. The macOS one builds and pins the renderer, then hands the bundle to
-`scripts/upload-desktop.sh --no-build`, which does everything after the build exactly as it always has.
-CI runs them with the version taken from the tag, and they are also reachable directly when CI cannot be:
+`scripts/publish-macos-variant.sh` (one macOS build per run) is the macOS publishing step. It builds and pins the
+renderer, then hands the bundle to `scripts/upload-desktop.sh --no-build`, which does everything after the build
+exactly as it always has. CI runs it with the version taken from the tag, and it is also reachable directly when CI
+cannot be:
 
 ```bash
 make upload-desktop VERSION=1.3.0                          # both macOS builds, Intel first
@@ -229,19 +281,23 @@ make upload-desktop VERSION=1.3.0 ARGS="--no-notarize"     # the same, Developer
 bash scripts/publish-macos-variant.sh intel 1.3.0          # one macOS build
 bash scripts/publish-macos-variant.sh apple-silicon 1.3.0
 bash scripts/publish-macos-variant.sh intel 1.3.0 --build-only   # build + pin the renderer, publish nothing
-make upload-desktop-linux ARCH=arm64                       # per Linux architecture
 ```
+
+**Linux has no by-hand path.** Its AppImages are signed with Harness Device's Tauri key, a repository secret only
+`release-desktop.yml`'s `sign-linux` reads, so Linux releases go through that workflow alone ("Linux" below).
 
 **macOS takes an explicit version.** Two runs have to publish one version, and `upload-desktop.sh`'s own
 auto-bump reads the manifest — the second run would see the first one's upload and bump again.
 `make release-desktop ARGS="--dry-run"` prints the next one. ⚠️ `upload-desktop.sh` run on its own still works,
-and is now wrong: it builds without the renderer pin and writes `desktop-macos`, which puts **Impeller**
-back on every Intel Mac. Go through `publish-macos-variant.sh`.
+and is now wrong: it builds without the renderer pin and writes `tim-macos`, which puts **Impeller**
+back on every Intel Mac. Go through `publish-macos-variant.sh`. It packages a copy of the build renamed `Tim.app`
+(`OUTPUT_DIR/Tim.app`), which it notarizes and staples, never the build itself, and puts it only on the `tim-macos*`
+keys.
 
 **These create no git tag**, so the repo stops reflecting what is published — one tag, `v1.0.52`, once
 sat nine releases behind a manifest already serving `1.0.61`. Prefer `make release-desktop`; if you do publish
-by hand, cut a `make release-desktop` afterwards to bring the tag back in line, and remember it only publishes
-the platform you ran it on.
+by hand, cut a `make release-desktop` afterwards to bring the tag back in line, and remember it publishes
+macOS alone.
 
 For one macOS build, `publish-macos-variant.sh`:
 
@@ -261,13 +317,36 @@ For one macOS build, `publish-macos-variant.sh`:
 6. Packages the `.app` with `ditto -c -k --sequesterRsrc --keepParent` (keeps the bundle structure and
    extended attributes intact — a plain `zip` does not).
 7. Notarizes the zip, staples the ticket into the `.app`, and asserts Gatekeeper accepts it (`spctl`).
-8. Packages a `.dmg` from that same stapled bundle — a staging folder holding `Harness.app` plus an
+8. Packages a `.dmg` from that same stapled bundle — a staging folder holding `Tim.app` plus an
    `/Applications` symlink, imaged with `hdiutil` — then signs, notarizes and staples the image too.
+   `hdiutil` gets at most 3 tries, each logged with its status and `hdiutil`'s own error, the failed
+   image removed between them; a retry signs or notarizes nothing again.
    The final ZIP is rebuilt during DMG notarization; both artifacts must finish and pass their checks.
-9. Uploads **both** artifacts with a year-long immutable `Cache-Control` (see "GCS layout").
+9. Uploads **both** artifacts with a year-long immutable `Cache-Control` (see "GCS layout"), each through
+   `scripts/gcs_put_once.py`, as every versioned upload of the Desktop release is (macOS, Linux, Windows and a
+   candidate's promotion): nothing at the path uploads;
+   the same sha-256 there skips ("already uploaded"); other bytes fail, naming the path, and are never
+   overwritten.
 10. Download-merge-reuploads `metadata.json` in a single write, touching only that build's two keys.
 
 A failed build stops the release; nothing is uploaded and no version is consumed.
+
+**Rerunning a failed release** (`gh run rerun --failed`) is safe: the Linux and Windows uploads and a
+candidate's promotion find their own files already there with the same bytes and skip them (their builds
+are not rerun: a build that failed uploaded nothing). A macOS
+rerun builds, signs and notarizes again, so its files always differ from the first attempt's (1.4.73's
+Intel zip: two attempts, two sha-256s). Since nothing uploads until both macOS builds have packaged, that
+matters only when an upload itself failed midway: the rerun then fails naming the path, nothing is
+overwritten, and the release goes out as the next version. A rerun mends neither a missing sum nor
+one that differs: that release goes out as the next version too.
+
+**Each job that signs or publishes takes only the files the job before it recorded.** Every build gives its files'
+sha256 as job outputs. `sign-linux` and `sign-windows` compare them before they sign, and give those of the files they
+hand on; `upload-linux` and, while Windows signing is on, `upload-windows` compare those before they upload. `publish`
+compares the files all six parts name with what `build-macos`, `sign-linux`, `sign-windows` (`build-windows` while
+Windows signing is off) and `windows-installer` (a kept `Tim-install.exe`) recorded, before it writes the manifest;
+`candidate` does the same before its receipt. A reused candidate has no build in the run: `preflight` hands on the sums
+its receipt names.
 
 ### One build, two artifacts — per macOS build — and why the dmg is separate
 
@@ -277,10 +356,10 @@ that Gatekeeper can only clear by calling Apple on first launch.
 
 The two artifacts serve different jobs and must not be merged:
 
-- **zip / `desktop-macos`, `desktop-macos-arm64`** — what `DesktopUpdater` consumes. It unpacks with
+- **zip / `tim-macos`, `tim-macos-arm64`** — what `DesktopUpdater` consumes. It unpacks with
   `ditto -x -k` and then `mv`s the running bundle in place. It has no code path for a disk image, and a
   mounted dmg volume is read-only, so it could not host the app it is asked to replace.
-- **dmg / `desktop-macos-dmg`, `desktop-macos-arm64-dmg`** — what a person downloads and drags into
+- **dmg / `tim-macos-dmg`, `tim-macos-arm64-dmg`** — what a person downloads and drags into
   Applications. Nothing in the app ever reads these keys.
 
 Expect **two notarization submissions per build — four per release**, the two builds in parallel on CI.
@@ -289,20 +368,21 @@ ticket does not cover the image. The second pass is usually quick because Apple 
 app's cdhash.
 
 Publishing also refreshes the public download link with no web deploy: `harness.autonomous.ai/desktop/download-macos`
-(in `autonomous-code`, `apps/web/src/app/desktop/download-macos/`) resolves `desktop-macos-dmg` — the
+(`website/src/app/desktop/download-macos/`) resolves `tim-macos-dmg` — the
 Intel build, which runs on any Mac — from this same manifest on every request, so the new version is
-live the moment step 10 lands. Offering the Apple Silicon dmg there is a change in that repo, not this
-one.
+live the moment step 10 lands; `/desktop/download/macos-arm64` resolves `tim-macos-arm64-dmg`.
 
 ## GCS layout
 
 ```
 gs://s3-autonomous-upgrade-3/harness/desktop/metadata.json
-gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Harness-macos.zip         (Intel build, Skia)
-gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Harness-macos.dmg
-gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Harness-macos-arm64.zip   (Apple Silicon build, Impeller)
-gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Harness-macos-arm64.dmg
+gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Tim-macos.zip         (Intel build, Skia)
+gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Tim-macos.dmg
+gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Tim-macos-arm64.zip   (Apple Silicon build, Impeller)
+gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Tim-macos-arm64.dmg
 ```
+
+The bridge's folder, `1.4.77/`, also holds `Harness-macos[-arm64].{zip,dmg}`, on the frozen `desktop-macos*` keys.
 
 The manifest is always read straight off the GCS origin (`CDN_ASSET_BASE_URL` in `upload-desktop.sh`/
 `upload-desktop-linux.sh` does not apply to it) — it's polled every ~60s by every running app, and this
@@ -313,27 +393,27 @@ purpose.
 
 ```json
 {
-  "desktop-macos": {
+  "tim-macos": {
     "version": "1.2.4",
-    "url": "https://cdn.autonomous.ai/harness/desktop/1.2.4/Harness-macos.zip",
+    "url": "https://cdn.autonomous.ai/harness/desktop/1.2.4/Tim-macos.zip",
     "sha256": "<64 hex>",
     "size": 45231920
   },
-  "desktop-macos-dmg": {
+  "tim-macos-dmg": {
     "version": "1.2.4",
-    "url": "https://cdn.autonomous.ai/harness/desktop/1.2.4/Harness-macos.dmg",
+    "url": "https://cdn.autonomous.ai/harness/desktop/1.2.4/Tim-macos.dmg",
     "sha256": "<64 hex>",
     "size": 47118336
   },
-  "desktop-macos-arm64": {
+  "tim-macos-arm64": {
     "version": "1.2.4",
-    "url": "https://cdn.autonomous.ai/harness/desktop/1.2.4/Harness-macos-arm64.zip",
+    "url": "https://cdn.autonomous.ai/harness/desktop/1.2.4/Tim-macos-arm64.zip",
     "sha256": "<64 hex>",
     "size": 45231920
   },
-  "desktop-macos-arm64-dmg": {
+  "tim-macos-arm64-dmg": {
     "version": "1.2.4",
-    "url": "https://cdn.autonomous.ai/harness/desktop/1.2.4/Harness-macos-arm64.dmg",
+    "url": "https://cdn.autonomous.ai/harness/desktop/1.2.4/Tim-macos-arm64.dmg",
     "sha256": "<64 hex>",
     "size": 47118336
   }
@@ -378,21 +458,34 @@ which doesn't reliably pick up the quarantine flag in the first place).
 ## How a running app self-updates
 
 1. `DesktopUpdater` checks the manifest once on launch, then every minute
-   (`lib/update/desktop_updater.dart`) — `desktop-macos` on an Intel Mac, the newer of
-   `desktop-macos-arm64` and `desktop-macos` on Apple Silicon (see "Two macOS builds").
+   (`lib/update/desktop_updater.dart`) — `tim-macos` on an Intel Mac, the newer of
+   `tim-macos-arm64` and `tim-macos` on Apple Silicon (see "Two macOS builds"). Tim reads only `tim-*` keys and
+   unpacks only `Tim.app` ("Tim: the bridge release").
 2. Compares against the running app's own version (`package_info_plus`) — strictly newer only, so
    republishing an old build cannot downgrade anyone.
 3. After the user chooses **Update now**, downloads the zip and verifies its sha256 **before** anything is unpacked. A mismatch is discarded.
 4. Unpacks into a staging directory and re-reads `CFBundleShortVersionString` from the staged bundle as
-   a sanity check that the download really is the version it claims to be.
+   a sanity check that the download really is the version it claims to be. It installs it only if whoever signed the running app signed it too (`lib/update/update_signature.dart`): on macOS
+   `codesign --verify --deep --strict` against a Developer ID requirement with the running app's team and identifier,
+   notarized; on Windows every `.exe`/`.dll` and the launcher Authenticode-valid, the app, the launcher and
+   `app/<version>/harness-desktop.cat` signed like the running `harness-desktop.exe` (subject and Artifact Signing
+   identity), and that catalog matching every file in the folder, `data/app.so` included. Otherwise the banner says
+   it is not signed by the running app's publisher and the current version stays. The manifest can only pick among
+   builds we signed. A running app that is itself unsigned (a local or staging build) keeps the sha256 check alone.
+   Linux checks every build, local ones too, and before anything is staged: the AppImage must carry Harness's Tauri
+   signature for that file and version, made with the key pinned in the app (`lib/update/tauri_signature.dart`,
+   "Linux" below). Rotating keys: a new Developer ID certificate or a renewed
+   Artifact Signing certificate changes neither the team nor the identity, so nothing is needed. A new team or a new
+   identity validation needs one bridge release, signed the old way, whose rule also accepts the new signer. On Linux,
+   the release that pins a new Tauri key must itself be signed with the old one, or installed apps refuse it.
 5. Checks on launch (including the sign-in screen) and every minute. When a newer build exists,
    it shows a non-blocking notification. The user chooses **Update now** to download and install it,
    or **Skip version** to silence that exact version. A later version is shown normally; the account
    menu also has **Check for updates** to revisit a skipped version.
 6. On restart: a detached helper process waits for this app to exit, backs the current bundle up as
-   `Harness.app.prev`, swaps the staged build into place, relaunches it, and — if the relaunched app
-   doesn't stay alive a few seconds later — restores `Harness.app.prev` and relaunches the old build
-   instead.
+   `<bundle>.prev`, swaps the staged build into place at the running bundle's own path, relaunches it, and — if the
+   relaunched app doesn't stay alive a few seconds later — restores `<bundle>.prev` and relaunches the old build
+   instead. It looks for `Contents/MacOS/Harness`, the executable both shapes keep.
 
 ## Rolling out safely
 
@@ -419,9 +512,10 @@ flutter run -d macos \
   --dart-define=DESKTOP_UPDATE_METADATA_URL=http://127.0.0.1:8899/metadata.json
 ```
 
-A local origin is enough for that manifest: serve a zip of any `Harness.app` (its
+A local origin is enough for that manifest: serve a zip of any `Tim.app` (its
 `CFBundleShortVersionString` must match the version the manifest advertises, which the staging step
-verifies) with its real `size` and `sha256`, and write the body slowly if you want to read the
+verifies) with its real `size` and `sha256` — a local build is ad hoc signed, so it skips the signature check (step 4 above),
+while a released build only takes a zip signed by its own team — and write the body slowly if you want to read the
 percentage rather than watch it jump to 100. `applyStaged` replaces the bundle it is running from,
 so run a COPY of the build rather than the one `flutter run` owns.
 
@@ -438,7 +532,7 @@ gh workflow run desktop-internal-build.yml --ref <branch> -f debug_surface=false
 
 (`workflow_dispatch` only exists once the file is on `main`; the `internal/**` push works from any
 branch that carries it.) The run prints one `.dmg` link per build — as a notice at the top of the run
-page, and in its summary — named `Harness-macos[-arm64]-<next version>-<commit>.dmg`.
+page, and in its summary — named `Tim-macos[-arm64]-<next version>-<commit>.dmg`.
 
 - **Unlisted, not private — and this repository is public.** The files sit under
   `harness/desktop-internal/<128 random bits>/` and the bucket refuses anonymous listing, so a build
@@ -468,28 +562,83 @@ a build that starts but is otherwise broken, publish a **higher** version contai
 the updater refuses to move backwards, so editing the manifest to an older version will not roll a
 running app back.
 
+`Tim-install.exe` needs nothing of its own in a rollback. The older code keeps the last release's file when that
+file's program is the same in it, and otherwise builds and signs its own as a new one; publishing takes both. An
+older signed installer is never put back. Code from before the kept installer (1.5.1 and older) releases with its own
+workflow, which builds a new one each time, and that one is then the last.
+
 ## Linux
 
-`scripts/upload-desktop-linux.sh` publishes architecture-specific Linux ARM64 and x64 releases to the
-**same** `metadata.json` as macOS. `release-desktop.yml` runs it on both a `ubuntu-22.04` and a
-`ubuntu-22.04-arm` runner — the oldest Ubuntu supported, because the bundle links the build host's
-GLib and glibc and a 24.04 build will not start on 22.04 — so one `make release-desktop` covers every build — which is also why the six
-`desktop-*` keys only stay on one version when the release goes through CI. Run by hand
-(`make upload-desktop-linux ARCH=arm64`) it moves one key and leaves the others behind. `amd64` and
-`x86_64` are accepted aliases for `x64`; `aarch64` is accepted as an alias for `arm64`.
+Linux ARM64 and x64 publish to the **same** `metadata.json` as macOS, from three jobs of `release-desktop.yml`, so no
+job that runs build code holds the bucket write or the signing key:
 
-With no `ARCH`, the command detects the host architecture. A build must run on a matching
-Ubuntu/Linux host because Flutter Linux desktop builds use the host architecture. `--no-build` can
-package and upload an already-built bundle for the selected architecture. `APPIMAGETOOL` must point
-at an executable `appimagetool-<x86_64|aarch64>.AppImage` — `release-desktop.yml` downloads a pinned one per
-matrix job; running by hand, fetch one yourself from the
-[AppImage/appimagetool releases](https://github.com/AppImage/appimagetool/releases).
+1. **`build-linux`**, one per architecture, runs `scripts/package-desktop-linux.sh <X.Y.Z>`: `flutter build linux`,
+   the AppDir and a pinned `appimagetool`, writing `Tim-linux-<x64|arm64>.AppImage` and its `.sha256`. Build code
+   (pub packages, CMake, appimagetool) runs here, so it holds no secret, no GCP and no `id-token`. Flutter cannot
+   cross-compile, so each architecture builds on its own host, `ubuntu-22.04` and `ubuntu-22.04-arm`: the oldest Ubuntu
+   supported, because the bundle links the build host's GLib and glibc and a 24.04 build will not start on 22.04.
+2. **`sign-linux`**, one job for both, checks each AppImage against the sum `build-linux` recorded and its `.sha256`,
+   and signs it with Harness Device's Tauri key (`scripts/sign-desktop-linux.sh`). It runs nothing but minisign 0.12,
+   pinned by its sha256 (`device-app/scripts/release-setup.sh minisign`), and its checkout holds nothing that builds.
+   The key reaches minisign as a 0600 file the script deletes, its password on stdin. The next step,
+   `scripts/verify-desktop-release.py --signed`, checks both signatures against the key the apps pin
+   (`device-app/src-tauri/tauri.conf.json`), so a wrong key stops the release here. The job passes on the two `.sig`
+   files (Tauri's form: the `.minisig` text base64-encoded on one line) as `desktop-linux-signatures`.
+3. **`upload-linux`** holds the bucket write and no key. Its download merges build-linux's artifact, which build code
+   made, with the signatures, so it first compares both AppImages with the sums `sign-linux` handed on, and runs
+   `scripts/verify-desktop-release.py --signed` on them against the pinned key. Then
+   `scripts/upload-desktop-linux.sh <X.Y.Z> <folder>` checks the sums and that each `.sig` is one line of base64,
+   uploads both AppImages create-only and writes their parts, each with its `signature`, for `publish` to merge.
 
-**No signing/notarization step** — there is no Linux equivalent of Apple's Developer ID/notarization,
-and none is needed: the trust boundary is the same sha256-verified manifest entry `DesktopUpdater`
-already checks on every platform.
+The trusted comment is `timestamp:<unix>`, `file:Tim-linux-<arch>.AppImage` and `desktop-version:<X.Y.Z>`,
+tab-separated; the app matches the file and version fields whole, so a signature for another file or version does not
+pass. It has no `version:` field: Harness Device's
+updater trusts the same key and reads only `version:`, so a Desktop AppImage must never pass as a Device update. The
+release refuses a Desktop signature that carries one. `upload-linux` checks each signature against the pinned key
+before it uploads; publish and promotion refuse an entry whose signature is missing or malformed; the public download
+check verifies every Linux signature against the pinned key again.
 
-**Packaged as a single-file AppImage**, not a tarball. The script stages an AppDir
+One `make release-desktop` covers every build, which is also why the nine `tim-*` keys stay on one version.
+
+The Linux viewer uses the host's WebKitGTK 4.1 runtime (`libwebkit2gtk-4.1-0`). The AppImage
+contains Harness and its Flutter bundle, but does not bundle WebKitGTK. The Linux plugin is loaded
+optionally: if the host runtime or plugin is unavailable, Harness still launches and viewer panes
+show the URL placeholder (recordings offer browser playback). Install the runtime package and
+restart Harness to enable embedded viewing. Linux release builds also need
+`libwebkit2gtk-4.1-dev` on the build host.
+
+`webview_all_linux` is deliberately pinned to `1.2.1`: its published manifest uses
+`webview_flutter_platform_interface`, while `1.3.0` switched to the separate
+`webview_platform_interface` package. A caret constraint would allow that incompatible
+interface change. The lockfile records the source archive hash; upgrading the plugin
+requires reviewing its native code and rerunning Linux integration tests:
+`FLUTTER_TEST=1 flutter test -d linux integration_test/linux_webview_native_test.dart`, on an
+X server that is nobody's desktop (Xvfb), with `xdotool` and `xev`; no CI job runs it. The
+runner (`linux/runner/my_application.cc`) answers for two of 1.2.1's habits, a hole in the app's
+input shape and taking the keyboard, and sizes each viewer by the size request and margins 1.2.1
+sets; look there again when the plugin moves. The pin neither freezes the distribution's
+WebKitGTK security updates nor establishes that the plugin has been security-audited or endorsed
+by Flutter. It is MIT-licensed; retain its attribution in Flutter's bundled notices.
+
+`webview_win_floating` is deliberately pinned to `2.3.2`, its last release that registers on
+Windows alone: `3.x` registers on Linux too, where it would replace `webview_all_linux`. Its
+`fullscreen_window` dependency still adds that small native plugin to the Linux build. It is
+BSD-3-Clause and one author's work, not endorsed by Flutter. Upgrading it requires reviewing its
+native code and [retesting on Windows](../docs/windows-rules.md#5-testing-on-windows).
+Its DLL ships in the Windows package, which the release signs. Retain its attribution in Flutter's bundled notices.
+
+The official [`webview_flutter`](https://pub.dev/packages/webview_flutter/versions/4.14.1)
+currently lists Android, iOS and macOS implementations, with no endorsed Linux
+implementation. [`webview_flutter_linux`](https://pub.dev/packages/webview_flutter_linux)
+is an experimental, non-endorsed WPE WebKit implementation requiring WPE WebKit 2.52+,
+so it is not a drop-in endorsed replacement for this GTK integration.
+
+GTK views are detached while registered Flutter transient overlays are open,
+including pane menus, the agent picker and resize help. All native viewers are
+hidden for that interval because a popup may cross pane boundaries; their controllers
+retain the loaded pages. Dismissal restores them without navigation or reload.
+
+**Packaged as a single-file AppImage**, not a tarball. `package-desktop-linux.sh` stages an AppDir
 (`usr/bin/` = the Flutter `bundle/` verbatim, plus a hand-written `harness.desktop` and the
 `harness.png` icon CMake already installs at the bundle root) and hands it to `appimagetool` with
 `--appimage-extract-and-run`, so packaging needs no FUSE on the build host. `AppRun` is a plain
@@ -498,7 +647,7 @@ symlink to `usr/bin/harness` — the Flutter runner locates its own `lib/`/`data
 launch it.
 
 **No Info.plist-style version stamp.** `flutter build linux` has nowhere to stamp a version the way
-Xcode does into `Info.plist`, so the release script writes a plain `version.txt` into the built
+Xcode does into `Info.plist`, so `package-desktop-linux.sh` writes a plain `version.txt` into the built
 bundle (`build/linux/<arm64|x64>/release/bundle/version.txt`, which ends up at `usr/bin/version.txt`
 inside the AppDir) and asserts it before packaging. `lib/core/app_version.dart` (what Settings ▸
 About shows) reads this file back on Linux, falling through to `PackageInfo.fromPlatform()` (which
@@ -506,24 +655,25 @@ would otherwise just return `pubspec.yaml`'s never-bumped placeholder) everywher
 works unchanged for a *running* AppImage, since the AppImage runtime mounts the whole AppDir at a
 temporary path and the app resolves `version.txt` relative to its own (mounted) executable exactly
 as it did inside the old tarball. `lib/update/desktop_updater.dart`'s `downloadAndStage()` does
-**not** re-verify this against the manifest for Linux — sha256 already authenticates the entire
-single-file download, so there's nothing left inside it to disagree with the hash.
+**not** re-verify this against the manifest for Linux — the signature names the version and covers the entire
+single-file download, so there's nothing left inside it to disagree with.
 
 ### GCS layout
 
 ```
 gs://s3-autonomous-upgrade-3/harness/desktop/metadata.json          (shared with macOS, different key)
-gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Harness-linux-x64.AppImage
-gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Harness-linux-arm64.AppImage
+gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Tim-linux-x64.AppImage
+gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Tim-linux-arm64.AppImage
 ```
 
 ```json
 {
-  "desktop-linux-x64": {
+  "tim-linux-x64": {
     "version": "1.2.4",
-    "url": "https://cdn.autonomous.ai/harness/desktop/1.2.4/Harness-linux-x64.AppImage",
+    "url": "https://cdn.autonomous.ai/harness/desktop/1.2.4/Tim-linux-x64.AppImage",
     "sha256": "<64 hex>",
-    "size": 41230011
+    "size": 41230011,
+    "signature": "<the .minisig, base64 on one line>"
   }
 }
 ```
@@ -532,11 +682,16 @@ gs://s3-autonomous-upgrade-3/harness/desktop/<version>/Harness-linux-arm64.AppIm
 
 Same shape as macOS (see above), with the platform-specific pieces:
 
-1. `DesktopUpdater` reads the `desktop-linux-arm64` or `desktop-linux-x64` manifest entry for its
-   runtime architecture instead of `desktop-macos`.
-2. The download IS the artifact — a single `.AppImage` file, made executable after its sha256
-   verifies, with nothing to unpack.
-3. On restart, the detached helper resolves the running AppImage's own path from the `APPIMAGE`
+1. `DesktopUpdater` reads the `tim-linux-arm64` or `tim-linux-x64` manifest entry for its
+   runtime architecture instead of `tim-macos`.
+2. After the size and sha256, and before anything is written, the download must carry Harness's Tauri signature
+   (`lib/update/tauri_signature.dart`): made with the key pinned in the app, never read from a manifest, for
+   `file:Tim-linux-<arch>.AppImage` and `desktop-version:<the entry's version>`. The sha256 alone proves nothing:
+   the manifest that names it sits in the same bucket. A refusal logs `update: signature refused (<reason>)` and the
+   banner reads "Could not install Harness X: it is not signed by Harness, so it may not be genuine. You are still on
+   your current version."
+3. The download IS the artifact — a single `.AppImage` file, made executable once it verifies, with nothing to unpack.
+4. On restart, the detached helper resolves the running AppImage's own path from the `APPIMAGE`
    environment variable (set by the AppImage runtime on launch — the process itself runs from a
    temporary FUSE mount, not from that path), `mv`s it to a `.prev` backup, `mv`s the staged file
    into its place, then execs that same path directly (there's no `open -n`/LaunchServices
@@ -546,4 +701,154 @@ Same shape as macOS (see above), with the platform-specific pieces:
 ### Rolling out safely / rollback
 
 Same conventions as macOS — publish to a scratch `METADATA_PATH` first, and roll back only by
-publishing a newer version containing the older code (see above).
+publishing a newer version containing the older code (see above). A scratch manifest can offer a Linux app only an
+AppImage the release signed: a local build carries no signature it accepts.
+
+**Rollout order.** A Linux app that checks signatures refuses an unsigned update, so the first release with signed
+Linux entries comes no later than the first build that checks: they are one release, the first after the check
+merged. Apps from before it take it on its sha256 alone, as before, and check every update after it.
+
+The first Desktop release after a change to the publication checks (`scripts/check-desktop-*-gcs.py`, which run
+publish and promotion against disposable objects) runs `release-desktop.yml` with `test_publication=true` before the
+real one: that run is the checks' only real test, and it writes to the release bucket, so a branch never runs it.
+
+## Windows
+
+Every release ships Windows with macOS and Linux: `release-desktop.yml`'s `build-windows` builds each architecture on
+its own runner and `upload-windows` publishes from ubuntu. Three files go to `harness/desktop/<version>/`:
+
+- `Tim-windows-x64.zip` and `Tim-windows-arm64.zip` (`tim-windows-x64`, `tim-windows-arm64`), the
+  install-shaped zips below, which the Windows updater and `install.ps1 -App` take;
+- `Tim-install.exe` (`tim-windows-installer`), the `harness-install.exe` program, what the website's **Download for
+  Windows** serves. It carries no app: it reads the manifest when it runs, picks this PC's zip as `install.ps1 -App`
+  does, checks it and runs its `Tim.exe --install` (`installer/`, docs/superpowers/specs/2026-10-19-windows-installer-design.md).
+  Most releases publish the last one again: see "One `Tim-install.exe` over releases" below.
+
+`sign-windows` Authenticode-signs every `.exe` and `.dll` in both zips, and a new `Tim-install.exe`, through Azure Artifact
+Signing, then writes and signs `app/<version>/harness-desktop.cat`, a catalog of every file in the version folder
+that the updater checks ("How a running app self-updates", step 4), as **AUTONOMOUS INC.**, once the repository variable `WINDOWS_SIGNING` is `required`
+([docs/windows-code-signing.md](../docs/windows-code-signing.md)). Until then it is skipped and the files ship
+unsigned: Windows shows SmartScreen once, on the installer a browser downloaded, and Smart App Control blocks the build
+where it is on. Once signing is required, a failed signature stops the release and a candidate prepared unsigned is
+not reused. A failed Windows build stops the release, as a failed macOS or Linux build does.
+
+If Microsoft Defender flags `harness-install.exe` or the app, submit the file as a software developer at
+https://www.microsoft.com/wdsi/filesubmission with the release version. Do not change the build to dodge a detection.
+
+### One `Tim-install.exe` over releases
+
+Windows gives each file a reputation of its own, so a new installer starts as one Windows has never seen. A release
+therefore publishes the last signed `Tim-install.exe` again, byte for byte, under its own version
+(`scripts/desktop-windows-installer.py`, the `windows-installer` job). It makes a new one only when:
+
+- something in the program changed since the release that built the last one: `installer/` without `installer/tests/`,
+  or its icon, `desktop/windows/runner/resources/app_icon.ico`;
+- the publisher we sign as changed (`WINDOWS_SIGNING_PUBLISHER`);
+- there is no last one: none in the live manifest, or no tag of the release that built it;
+- Windows signing is off.
+
+A new compiler or runner image alone makes no new file. Neither does a change to the workflow step that builds it: a
+test holds that step, and asks for a new file when it changes.
+
+**By hand:** raise `version` in `installer/Cargo.toml` and in its line of `installer/Cargo.lock`, in a pull request. The
+next release then makes a new file.
+
+**When the last file is wrong, the release stops** before anything is built or uploaded: its size, its sha256, its
+signature or its timestamp does not hold, its properties name another release than `built`, or it cannot be read. If the
+network failed, `gh run rerun <run> --failed` goes on with the same version; a candidate (`prepare_only`) is started as
+a new run instead. Otherwise ask for a new file by hand, which gets past the stop, and release it as the next version.
+
+**The version inside the file** (its properties, its log, its user agent) is the release that built the program, not
+the app's. The manifest, the download address and the release page carry the app's version. The manifest's
+`tim-windows-installer` also says who built the file, as `built`:
+
+```json
+"tim-windows-installer": {
+  "version": "1.5.2",
+  "url": "https://cdn.autonomous.ai/harness/desktop/1.5.2/Tim-install.exe",
+  "sha256": "<64 hex>",
+  "size": 549152,
+  "built": "1.5.1"
+}
+```
+
+**An older installer never comes back.** All of ours are signed, so the signature does not say which is the last. The
+publish step takes a file an earlier release built only when its `built`, sha256 and size are those of the live
+manifest it is about to replace. If another release put out a new one meanwhile, publishing refuses and the release goes
+out as the next version. A prepared candidate that kept a file is reused only while that file is the live one;
+if not, the release builds afresh.
+
+**Dry run:** see what the next release would do. It runs that one job and builds, signs and publishes nothing:
+
+```bash
+gh workflow run release-desktop.yml --ref <branch> -f version=<version> -f test_installer=true
+```
+
+The run's summary says `keep` or `new`, why, and the kept file's sha256.
+
+### Staging
+
+`scripts/package-windows.ps1` packages the complete Flutter Release bundle in the per-user install shape:
+`Tim.exe` (the `harness-desktop-launcher` binary), `Tim.ico`, `current`, and
+`app\<version>\` with `harness-desktop.exe`, `harness_pipe_io.dll`, the other runtime DLLs and `data\`.
+The app's first-frame `.started` marker is excluded. `Tim.exe --install` installs from this
+zip, and the Windows updater consumes the same layout. The version comes from the app EXE's
+`ProductVersion` resource, stamped by `flutter build windows --build-name <version>`; Windows
+does not use a `version.txt` file.
+
+The Windows desktop workflow has a release mode that builds both x64 and arm64 staging zips, and a staging
+`harness-install.exe` (`tim-windows-installer`) in the x64 job, on
+their own runners. It passes `--dart-define=HARNESS_STAGING=true`, so the installed app reads the
+staging desktop manifest and installs the staging CLI. `dry_run` defaults to true. Its artifact
+contains **proposed Windows manifest entries**, computed without reading or writing the bucket;
+it does not describe the live manifest's unrelated keys. A live staging publication requires the
+owner's explicit approval, then merges the two keys into the observed staging manifest generation:
+
+```bash
+# Only after approval for this staging publish:
+gh workflow run windows-desktop.yml -f release=true -f version=<version> -f dry_run=false
+```
+
+```
+gs://s3-autonomous-upgrade-3/harness/staging/desktop/metadata.json
+gs://s3-autonomous-upgrade-3/harness/staging/desktop/<version>/harness-desktop-<version>-windows-x64.zip
+gs://s3-autonomous-upgrade-3/harness/staging/desktop/<version>/harness-desktop-<version>-windows-arm64.zip
+gs://s3-autonomous-upgrade-3/harness/staging/desktop/<version>/harness-install.exe
+```
+
+**Staging has no bridge.** The publisher writes Tim's keys alone (`tim-windows-x64`, `tim-windows-arm64`,
+`tim-windows-installer`), with Tim-shaped zips. A staging install from before Tim reads only the old
+`desktop-windows-*` keys and takes only a Harness-shaped zip, so it is never offered these: reinstall it from the
+staging `install.ps1` or `harness-install.exe` (which take `tim-*`), and it updates from staging from then on. The
+staging manifest's old keys stay as they were.
+
+The publisher validates both complete zips (`check-windows-zip.py`) and the installer before upload, creates each versioned object only
+when absent, reads the uploaded bytes back, and conditionally writes the manifest so another
+publisher's change cannot be lost. If a publish stops after uploading an object, that version is
+spent: inspect staging and use a new version. Signing is separate.
+
+**Install by one command.** After an approved staging publish, `bash cli/scripts/upload-install-ps1.sh --app`
+publishes `harness/staging/desktop/install.ps1`, a copy of B's installer with its app-default line on. A person runs
+`irm https://cdn.autonomous.ai/harness/staging/desktop/install.ps1 | iex`. It chooses this PC's zip from the staging
+desktop manifest, verifies its size and SHA-256, and runs the zip's `Tim.exe --install`. PowerShell's download
+does not add the browser's mark of the web, so SmartScreen does not show its first-run prompt. Smart App Control can
+still block an unsigned build. `--app --production` is the owner's later publication step, after production has the
+Windows manifest keys.
+
+### First production release
+
+The first release with Windows follows the merge of the Windows PR, and each step needs the owner's go. The CLI side
+comes first: the app installs the CLI through the production `install.ps1`, which 404s until step 5. Until then, do
+not cut a desktop release, because every desktop release now publishes the Windows zips and `harness-install.exe`.
+
+1. the CLI release. macOS and Linux go to production; its Windows terminal host and CLI go to staging only;
+2. the staging E2E on Windows (docs/testing/windows-cli-e2e.md) with that release;
+3. the Windows Node runtime manifest, through the Node workflow with the production `metadata_path`;
+4. `cli/scripts/promote-pty-payload.sh <that release>`, which uploads nothing and checks each payload file's SHA-256
+   and size;
+5. `bash cli/scripts/upload-install-ps1.sh --production`. It refuses until production has this CLI's Windows terminal
+   host and a Windows Node runtime;
+6. `make release-desktop`, the first with the Windows keys;
+7. `bash cli/scripts/upload-install-ps1.sh --app --production`, which refuses until production has both Windows zips;
+8. the website release. Its Windows download answers 503 until the production manifest has
+   `desktop-windows-installer`, so it goes last.

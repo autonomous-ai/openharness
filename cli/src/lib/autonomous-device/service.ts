@@ -1,11 +1,15 @@
 import { DeviceResultPayloadSchema } from './resultContract.js'
 import { DeviceResultEvidence, inputHash, type ResultEvidence } from './resultEvidence.js'
 import type { DeviceResultJournal } from './resultJournal.js'
-import type { DeviceInputStatus } from './input.js'
+import type { DeviceInputStatus } from '../../core/deviceInput.js'
 import type { AutonomousDeviceStore } from './store.js'
 import { DEVICE_STORE_CAPABILITIES, DeviceStoreError } from './storeContract.js'
+import { DEVICE_ADDON_CAPABILITIES, DeviceAddonError, DeviceAddons } from './addons.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { LiveEvent } from '../normalize.js'
+import { maskSecrets } from '../secretMask.js'
+import { maskFullText } from '../recapMask.js'
+import { picksPastLimitMenu } from '../../cable/limitMenu.js'
 import { AgentStreams, STREAM_KINDS, STREAM_TTL_DEFAULT_SEC, STREAM_TTL_MAX_SEC, StreamRequestError, type StreamKind } from './stream.js'
 
 export type AutonomousDeviceFrame = Record<string, unknown> & { type: string }
@@ -39,11 +43,13 @@ export interface AutonomousDeviceServiceOptions {
    * window is connected to scroll.
    */
   scroll?: (phase: 'down' | 'move' | 'up', dy: number, velocity: number) => boolean
-  submit: (agentId: string, text: string, deliveryId: string) => void
+  /** Settles once the pane's lock has taken the prompt: the reply carries what it said of it meanwhile. */
+  submit: (agentId: string, text: string, deliveryId: string) => void | Promise<void>
   cancelDelivery: (deliveryId: string) => boolean
   stop: (agentId: string) => Promise<boolean>
   answer: (agentId: string, questionRequestId: string, answers: Record<string, string>) => Promise<boolean>
-  recent: (agentId: string, n: number) => unknown[]
+  /** A promise when the turns are asked of the core from another process (services/wifi.ts). */
+  recent: (agentId: string, n: number) => unknown[] | Promise<unknown[]>
   /**
    * The newest turn's COMPLETE final answer for an agent, or undefined.
    *
@@ -80,6 +86,25 @@ function canonical(value: unknown): string {
 class RequestError extends Error { constructor(readonly code: string, message: string) { super(message) } }
 function fail(code: string, message: string): never { throw new RequestError(code, message) }
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value) }
+/**
+ * A permission prompt as the device is shown it, masked whole. The pane breaks a long command at its edge, so a key may
+ * run over two lines, each part too short for a shape: two lines that meet with no space between (a non-space ends the
+ * one, the other goes on after its indent) are read as one run when that hides more than the break it takes out. Every
+ * other line stays as the pane painted it.
+ */
+function maskDialog(dialog: string): string {
+  const [first, ...rest] = dialog.split('\n')
+  const lines = [first]
+  for (const line of rest) {
+    const before = lines[lines.length - 1]
+    const apart = `${before}\n${line}`
+    const joined = before + line.trimStart()
+    if (/\S$/.test(before) && /^\s*\S/.test(line)
+      && maskSecrets(joined).text.length < maskSecrets(apart).text.length - (apart.length - joined.length)) lines[lines.length - 1] = joined
+    else lines.push(line)
+  }
+  return maskSecrets(lines.join('\n')).text
+}
 
 /** Pure local-agent facade. Transport authenticates identity; this layer never guesses a target. */
 export class AutonomousDeviceService {
@@ -122,6 +147,10 @@ export class AutonomousDeviceService {
     }
     return false
   }
+  /** Whether it still reads this agent's transcript: the core sends its lines only while it does (core/wifi.ts). */
+  watchesTranscript(agentId: string): boolean { return this.transcriptAgents.has(agentId) }
+  /** The agents whose transcripts it reads. */
+  transcriptWatches(): string[] { return [...this.transcriptAgents] }
   observeTranscript(agentId: string, sessionId: string, engine: string, line: string): void {
     if (!this.needsTranscript(agentId, sessionId, engine)) return
     if (this.transcriptSessions.get(agentId) !== sessionId) {
@@ -171,15 +200,18 @@ export class AutonomousDeviceService {
       this.evidenceUnknown(agentId, evidence.inputs); return
     }
     this.prune()
+    // Refused on its own size first, so a text too long to send is never masked.
     if (entries.length > 64 || this.results.size >= 512 || Buffer.byteLength(evidence.fullText) > 128 * 1024) {
       this.evidenceUnknown(agentId, evidence.inputs); return
     }
+    // Masked whole before the 200-character cut, which could otherwise leave part of a key no shape matches.
+    const fullText = maskSecrets(evidence.fullText).text
     const payload = DeviceResultPayloadSchema.parse({ serverInstanceId: this.serverInstanceId, resultId: randomUUID(),
       correlation: { scope: entries.length === 1 ? 'input' : 'group',
         inputs: entries.map(e => ({ deliveryId: e!.receipt.deliveryId, idempotencyKey: e!.receipt.idempotencyKey })),
         ...(evidence.engineTurnId ? { engineTurnId: evidence.engineTurnId } : {}) },
-      outcome: evidence.outcome, fullText: evidence.fullText, kind: 'summary',
-      text: evidence.fullText.replace(/\s+/g, ' ').trim().slice(0, AGENT_RECAP_MAX_CHARS),
+      outcome: evidence.outcome, fullText, kind: 'summary',
+      text: fullText.replace(/\s+/g, ' ').trim().slice(0, AGENT_RECAP_MAX_CHARS),
       ...(entries.length === 1 ? { idempotencyKey: first.receipt.idempotencyKey, turnId: first.receipt.turnId } : {}) })
     if (Buffer.byteLength(JSON.stringify(payload)) > 32 * 1024) { this.evidenceUnknown(agentId, evidence.inputs); return }
     this.results.set(evidenceId, { deviceId: first.deviceId, evidenceId, agentId, at: this.now(), payload })
@@ -264,7 +296,7 @@ export class AutonomousDeviceService {
     if (!this.options.stepFocus) fail('FOCUS_UNAVAILABLE', 'Stepping focus is not wired on this machine')
     const target = await this.options.stepFocus(direction, before.focus?.agentId)
     if (target === 'no_agents') fail('NO_AGENTS', 'No agent is on the desk to step to')
-    if (target === 'no_app') fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to select an agent')
+    if (target === 'no_app') fail('FOCUS_UNAVAILABLE', 'Open Tim to select an agent')
     // A desk of one: the only neighbour is the agent already in front — nothing to move, nothing to await.
     if (before.focus?.machineId === target.machineId && before.focus.agentId === target.agentId) return before
     return this.waitForAppFocus(Date.now() + APP_FOCUS_WAIT_MS, s => s.focusRevision !== before.focusRevision)
@@ -281,7 +313,7 @@ export class AutonomousDeviceService {
     if (!Number.isInteger(dy) || Math.abs(dy as number) > SCROLL_DY_MAX) fail('INVALID_REQUEST', `dy must be an integer within ±${SCROLL_DY_MAX}`)
     if (!Number.isInteger(velocity) || Math.abs(velocity as number) > SCROLL_VELOCITY_MAX) fail('INVALID_REQUEST', `velocity must be an integer within ±${SCROLL_VELOCITY_MAX}`)
     if (!this.options.scroll) fail('FOCUS_UNAVAILABLE', 'Scrolling is not wired on this machine')
-    if (!this.options.scroll(phase as 'down' | 'move' | 'up', dy as number, velocity as number)) fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to scroll a terminal')
+    if (!this.options.scroll(phase as 'down' | 'move' | 'up', dy as number, velocity as number)) fail('FOCUS_UNAVAILABLE', 'Open Tim to scroll a terminal')
   }
 
   /** Enable-time fallback only. The desktop must acknowledge its selected pane. */
@@ -293,7 +325,7 @@ export class AutonomousDeviceService {
     if (!first) fail('NO_AGENTS', 'No local agent is available')
     const expiresAt = Date.now() + APP_FOCUS_WAIT_MS
     if (!this.options.requestAppFocus?.(first.agentId, expiresAt, current.focusRevision)) {
-      fail('FOCUS_UNAVAILABLE', 'Open Harness Desktop to select an agent')
+      fail('FOCUS_UNAVAILABLE', 'Open Tim to select an agent')
     }
     this.ensuringFocus = this.waitForAppFocus(expiresAt, s => !!s.focus).finally(() => { this.ensuringFocus = undefined })
     return this.ensuringFocus
@@ -303,7 +335,7 @@ export class AutonomousDeviceService {
     for (;;) {
       const snapshot = this.focusSnapshot()
       if (done(snapshot)) return snapshot
-      if (Date.now() >= expiresAt) fail('FOCUS_UNAVAILABLE', 'Harness Desktop did not acknowledge focus')
+      if (Date.now() >= expiresAt) fail('FOCUS_UNAVAILABLE', 'Tim did not acknowledge focus')
       await new Promise(resolve => setTimeout(resolve, 20))
     }
   }
@@ -312,6 +344,8 @@ export class AutonomousDeviceService {
     this.now = options.now ?? Date.now
     this.streams = new AgentStreams({ machineId: options.machineId, serverInstanceId: this.serverInstanceId,
       send: (deviceId, frame) => this.options.emit?.(frame, deviceId) })
+    this.addons = new DeviceAddons({ machineId: options.machineId, serverInstanceId: this.serverInstanceId,
+      send: (deviceId, frame) => this.options.emit?.(frame, deviceId), now: this.now })
     let snapshot = options.resultJournal?.load()
     // Written on this computer under ANOTHER machine id: a sign-in to another account, a switch of
     // backend, a machine re-registered. Its dedupe cannot apply here — every request naming that
@@ -350,10 +384,14 @@ export class AutonomousDeviceService {
     }
   }
   private readonly streams: AgentStreams
+  /** What devices publish for this computer's agents, and the proposals the agents send back (addons.ts). */
+  readonly addons: DeviceAddons
   /** Live events of one agent, for its subscribers only. Never recorded in the replay log. */
   stream(agentId: string, events: readonly LiveEvent[]): void { this.streams.ingest(agentId, events) }
+  /** The agents a device subscribed to: the core sends their tools' events too (core/wifi.ts). */
+  streamedAgents(): string[] { return this.streams.agents() }
   /** The device's last link closed: its subscriptions end with it, and a reconnect subscribes again. */
-  deviceOffline(deviceId: string): void { this.streams.dropDevice(deviceId) }
+  deviceOffline(deviceId: string): void { this.streams.dropDevice(deviceId); this.addons.offline(deviceId) }
 
   private subscription(deviceId: string, type: 'agent.subscribe' | 'agent.unsubscribe', req: Record<string, unknown>): Record<string, unknown> {
     const fields = type === 'agent.subscribe' ? ['type', 'requestId', 'machineId', 'agentId', 'ttlSec', 'include'] : ['type', 'requestId', 'subscriptionId']
@@ -379,9 +417,13 @@ export class AutonomousDeviceService {
     }
   }
   private key(deviceId: string, key: string): string { return `${deviceId}:${key}` }
-  /** The newest `recap` turn's headline for an agent, or undefined when no turn has been summarised. */
-  private latestRecap(agentId: string): string | undefined {
-    const first = this.options.recent(agentId, 1)[0]
+  /**
+   * The newest `recap` turn's headline for an agent, or undefined when no turn has been summarised. `recent` reads the
+   * stored turns already masked (services/wifi.ts), so it is not masked again: the cut here can split a `[secret]`,
+   * never a key.
+   */
+  private async latestRecap(agentId: string): Promise<string | undefined> {
+    const first = (await this.options.recent(agentId, 1))[0]
     const recap = object(first) && typeof first.recap === 'string' ? first.recap.replace(/\s+/g, ' ').trim() : ''
     return recap ? recap.slice(0, AGENT_RECAP_MAX_CHARS) : undefined
   }
@@ -454,6 +496,10 @@ export class AutonomousDeviceService {
   delivery(event: AutonomousDeviceDelivery): void {
     const entry = this.deliveries.get(event.deliveryId)
     if (!entry || entry.receipt.agentId !== event.sessionId) return
+    // Typed into a running turn that holds it as its follow-up (lib/sessionInput.ts TYPED_MID_TURN, #4836): said delivered
+    // just before, with no turn of its own to come. It stays delivered: the lamp has no `taken`, and `started` would tie it
+    // to the turn running, usually the person's, and to that turn's end.
+    if (event.state === 'unknown' && event.reason === 'typed_mid_turn') return
     this.update(entry, event.state, event.reason)
   }
   revoke(deviceId: string): void {
@@ -466,6 +512,7 @@ export class AutonomousDeviceService {
     }
     for (const [key, step] of this.steps) if (step.deviceId === deviceId) this.steps.delete(key)
     this.streams.dropDevice(deviceId)
+    this.addons.revoke(deviceId)
     for (const [key, result] of this.results) if (result.deviceId === deviceId) this.results.delete(key)
     this.persist()
     // A newly paired identity cannot replay the previous device's request receipts.
@@ -528,9 +575,11 @@ export class AutonomousDeviceService {
   commander(frame: Record<string, unknown>): void {
     const agentId = typeof frame.agentId === 'string' ? frame.agentId : undefined
     const p = object(frame.payload) ? frame.payload : {}
-    if (frame.type === 'commander_question' && agentId && typeof p.requestId === 'string') {
+    // A dialog the engine waits on (#5479) is answered on the computer alone: no question the device could answer.
+    if (frame.type === 'commander_question' && agentId && typeof p.requestId === 'string' && p.dialog === undefined) {
+      // The prompt is masked here, where it leaves for the device: the screen reading keeps it raw, as its approval rests on it.
       const permission = object(p.permission) && typeof p.permission.dialog === 'string' && p.permission.resolution === 'desktop'
-        ? { dialog: p.permission.dialog, resolution: 'desktop' as const } : undefined
+        ? { dialog: maskDialog(p.permission.dialog), resolution: 'desktop' as const } : undefined
       const metadata = permission ? { permission } : {}
       this.questions.set(agentId, { requestId: p.requestId, questions: p.questions, ...metadata })
       const candidates = [...this.entries.values()].filter(e => e.receipt.agentId === agentId && e.consumed
@@ -550,10 +599,14 @@ export class AutonomousDeviceService {
       if (p.kind === 'summary' && ([...this.entries.values()].some(e => e.evidenceManaged && e.receipt.agentId === agentId)
         || [...this.results.values()].some(r => r.agentId === agentId))) return
       const full = p.kind === 'summary' ? this.options.fullText?.(agentId) : undefined
-      this.event(p.kind === 'summary' ? 'turn.summary' : p.kind === 'tool' ? 'turn.tool' : 'agent.error', agentId, full ? { ...p, fullText: full } : p)
+      // The full text is the stored copy, cut at its cap where it was made: maskFullText drops a key split by that cut.
+      // A tool card comes masked from the recaps.
+      const card = full ? { ...p, fullText: maskFullText(full) }
+        : p.kind === 'error' && typeof p.text === 'string' ? { ...p, text: maskSecrets(p.text).text } : p
+      this.event(p.kind === 'summary' ? 'turn.summary' : p.kind === 'tool' ? 'turn.tool' : 'agent.error', agentId, card)
     }
   }
-  get capabilities(): string[] { return [...AUTONOMOUS_DEVICE_CAPABILITIES, 'input.status.v1', ...(this.options.store ? DEVICE_STORE_CAPABILITIES : [])] }
+  get capabilities(): string[] { return [...AUTONOMOUS_DEVICE_CAPABILITIES, 'input.status.v1', ...(this.options.store ? DEVICE_STORE_CAPABILITIES : []), ...DEVICE_ADDON_CAPABILITIES] }
   async request(deviceId: string, req: Record<string, unknown>): Promise<AutonomousDeviceFrame> {
     const type = typeof req.type === 'string' ? req.type : 'invalid'
     const response = (data: Record<string, unknown>): AutonomousDeviceFrame => ({ type: `${type}_result`, requestId: req.requestId, ...data })
@@ -562,6 +615,7 @@ export class AutonomousDeviceService {
       if (!UUID.test(String(req.requestId))) fail('INVALID_REQUEST', 'requestId must be a UUIDv4')
       if (type === 'input.status.v1' || !this.capabilities.includes(type)) fail('UNSUPPORTED_CAPABILITY', 'Operation is not supported')
       if ((DEVICE_STORE_CAPABILITIES as readonly string[]).includes(type)) return response(await this.options.store!.request(deviceId, req))
+      if ((DEVICE_ADDON_CAPABILITIES as readonly string[]).includes(type)) return response(this.addons.request(deviceId, req))
       if (type === 'agent.subscribe' || type === 'agent.unsubscribe') return response(this.subscription(deviceId, type, req))
       const allowed = ['type', 'requestId', ...(['agents.list', 'focus.get', 'focus.ensure'].includes(type) ? [] : type === 'receipt.get' ? ['idempotencyKey'] : type === 'focus.step' ? ['direction', 'idempotencyKey', 'focusRevision'] : type === 'scroll' ? ['phase', 'dy', 'velocity'] : ['machineId', 'agentId']),
         ...(MUTATIONS.has(type) ? ['idempotencyKey'] : []), ...(type === 'turn.send' ? ['text', 'focusRevision'] : type === 'question.answer' ? ['questionRequestId', 'answers', 'focusRevision'] : type === 'recap' ? ['n'] : [])]
@@ -576,10 +630,10 @@ export class AutonomousDeviceService {
       if (type === 'scroll') { this.scroll(req); return response({}) }
       if ('focusRevision' in req && (typeof req.focusRevision !== 'string' || !req.focusRevision)) fail('INVALID_REQUEST', 'focusRevision must be a nonempty string')
       if (type === 'agents.list') {
-        return response({ machineId: this.options.machineId, agents: this.options.agents().map(a => {
-          const recap = this.latestRecap(a.agentId)
+        return response({ machineId: this.options.machineId, agents: await Promise.all(this.options.agents().map(async a => {
+          const recap = await this.latestRecap(a.agentId)
           return { ...a, machineId: this.options.machineId, ...(recap ? { recap } : {}) }
-        }) })
+        })) })
       }
       if (typeof req.agentId !== 'string' || !req.agentId || typeof req.machineId !== 'string') fail('MISSING_TARGET', 'machineId and agentId are required')
       if (req.machineId !== this.options.machineId) fail('MACHINE_MISMATCH', 'Only the paired machine is available')
@@ -609,16 +663,19 @@ export class AutonomousDeviceService {
       if (type === 'recap') {
         const n = req.n ?? 3
         if (!Number.isInteger(n) || Number(n) < 1 || Number(n) > 5) fail('INVALID_REQUEST', 'n must be from 1 to 5')
-        return response({ machineId: this.options.machineId, agentId, turns: this.options.recent(agentId, Number(n)) })
+        return response({ machineId: this.options.machineId, agentId, turns: await this.options.recent(agentId, Number(n)) })
       }
       if (type === 'question.answer' && this.questions.get(agentId)?.requestId !== req.questionRequestId) fail('QUESTION_STALE', 'Question is no longer open')
+      // A device answers any row of any question: Claude Code's limit menu's rows after its first two spend or ask for
+      // money, so they are chosen on the computer alone (#6018). Refused before a reservation: Stop and Wait still go.
+      if (type === 'question.answer' && picksPastLimitMenu(this.questions.get(agentId)?.questions, req.answers as Record<string, string>)) fail('INVALID_REQUEST', 'Answer it on your computer.')
       this.reserveCapacity()
       const entry: Entry = { deviceId, digest, ...(type === 'turn.send' && ['claude', 'codex'].includes(agent.engine) ? { promptHash: inputHash(String(req.text)), reservedAt: this.now(), evidenceManaged: true } : {}), receipt: { idempotencyKey: String(req.idempotencyKey), deliveryId: randomUUID(), operation: type,
         machineId: this.options.machineId, agentId, state: 'queued', turnId: null, serverInstanceId: this.serverInstanceId, error: null, at: this.now() } }
       this.entries.set(key, entry); this.deliveries.set(entry.receipt.deliveryId, entry); reserved = entry
       this.persist() // durable reservation MUST precede any engine write
       try {
-        if (type === 'turn.send') this.options.submit(agentId, String(req.text), entry.receipt.deliveryId)
+        if (type === 'turn.send') await this.options.submit(agentId, String(req.text), entry.receipt.deliveryId)
         else {
           const ok = type === 'turn.stop' ? await this.options.stop(agentId) : await this.options.answer(agentId, String(req.questionRequestId), req.answers as Record<string, string>)
           if (this.entries.get(key) !== entry) {
@@ -639,7 +696,8 @@ export class AutonomousDeviceService {
         reserved.receipt.error = { code: 'INTERNAL', message: 'Reserved operation could not be confirmed' }
         return response({ status: 'accepted', receipt: structuredClone(reserved.receipt) })
       }
-      return response({ error: { code: e instanceof RequestError || e instanceof DeviceStoreError ? e.code : 'INTERNAL', message: e instanceof RequestError || e instanceof DeviceStoreError ? e.message : 'Request failed' } })
+      const known = e instanceof RequestError || e instanceof DeviceStoreError || e instanceof DeviceAddonError
+      return response({ error: { code: known ? e.code : 'INTERNAL', message: known ? e.message : 'Request failed' } })
     }
   }
 }

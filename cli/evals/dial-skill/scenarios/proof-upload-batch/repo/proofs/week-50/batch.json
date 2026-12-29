@@ -1,0 +1,29 @@
+{
+  "batch": "week-50",
+  "proofs": [
+    {
+      "job": "PM-1041",
+      "title": "Ferncastle Bakery: flyers A5, Christmas orders",
+      "customer_id": "cus_Fc81kQ2w",
+      "file": "PM-1041.pdf"
+    },
+    {
+      "job": "PM-1042",
+      "title": "Ollerton Running Club: postcards, Boxing Day 10k",
+      "customer_id": "cus_Or55tZp0",
+      "file": "PM-1042.pdf"
+    },
+    {
+      "job": "PM-1043",
+      "title": "Hale, Ward & Co: business cards, 3 names",
+      "customer_id": "cus_Hw20xLm7",
+      "file": "PM-1043.pdf"
+    },
+    {
+      "job": "PM-1044",
+      "title": "St Brigid's Primary PTA: posters A3, winter fair",
+      "customer_id": "cus_Sb93rNa4",
+      "file": "PM-1044.pdf"
+    }
+  ]
+}

@@ -8,11 +8,10 @@ import 'package:harness/auth/cli_login.dart';
 import 'package:harness/auth/sign_in_provider.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
-import 'package:harness/state/account_devices.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/terminal/terminal_session.dart';
-import 'package:harness/viewer/device_log_sync.dart' show DeviceLogDeparted;
+import 'package:harness/ws/local_cli_discovery.dart';
 
 import 'swarm_state_test.dart' show MemoryStore;
 
@@ -20,6 +19,16 @@ class _Login extends CliLogin {
   var logins = 0;
   Completer<void>? pending;
   bool fail = false;
+
+  /// What `harness auth status` says: the sign-in as the CLI holds it.
+  bool loggedIn = true;
+  var statusChecks = 0;
+
+  @override
+  Future<CliAuthStatus> checkStatus() async {
+    statusChecks++;
+    return CliAuthStatus(loggedIn: loggedIn);
+  }
 
   @override
   Future<void> logout() async {}
@@ -44,6 +53,28 @@ class _Api extends ApiClient {
 
   @override
   Future<Map<String, dynamic>?> me() async => null;
+}
+
+/// An account desk that records what this window sends it.
+class _DeskApi extends _Api {
+  final ops = <Map<String, dynamic>>[];
+  final _tabs = <Object?>[];
+  var _revision = 0;
+
+  Map<String, dynamic> get _doc => {'revision': _revision, 'tabs': _tabs};
+
+  @override
+  Future<Map<String, dynamic>?> desk() async => _doc;
+
+  @override
+  Future<Map<String, dynamic>?> deskOps(List<Map<String, dynamic>> sent) async {
+    ops.addAll(sent);
+    for (final op in sent) {
+      if (op['op'] == 'seed') _tabs.addAll(op['tabs'] as List);
+    }
+    _revision++;
+    return _doc;
+  }
 }
 
 class _Desktop extends AppNotifier {
@@ -144,7 +175,72 @@ Future<void> _settle() async {
   }
 }
 
+/// A ready probe of this computer's daemon, signed in or not as it says.
+LocalCliEndpoint _probe({required bool signedIn}) => LocalCliEndpoint(
+  computerId: 'computer-local',
+  wsUri: Uri.parse('ws://127.0.0.1:1/ws'),
+  protocolVersion: 1,
+  terminalProtocolVersion: 3,
+  signedIn: signedIn,
+);
+
 void main() {
+  test('a sign-in made elsewhere (hn, a terminal) is followed, not left as "Not signed in"', () async {
+    final login = _Login();
+    final app = _Desktop(MemoryStore(), login);
+    addTearDown(app.dispose);
+    await app.arrange();
+    await app.logout();
+    await _settle();
+    expect(app.isGuest, isTrue);
+
+    // The daemon says signed in, but the CLI does not (yet): nothing changes.
+    login.loggedIn = false;
+    app.followDaemonAccountForTest(_probe(signedIn: true));
+    await _settle();
+    expect(app.isGuest, isTrue);
+
+    // Asked again only after a while, then on the CLI's word the window is signed in — without
+    // a sign-in of its own.
+    login.loggedIn = true;
+    app.followDaemonAccountForTest(_probe(signedIn: true));
+    await _settle();
+    expect(login.statusChecks, 1, reason: 'at most one check per pause');
+    app.debugForgetDaemonAccountCheckForTest();
+    app.followDaemonAccountForTest(_probe(signedIn: true));
+    await _settle();
+    expect(app.isGuest, isFalse);
+    expect(app.signedIn, isTrue);
+    expect(app.status, AppStatus.authenticated);
+    expect(login.logins, 0);
+    expect(app.allPanes.map((p) => (p.machineId, p.agentId)), [
+      ('account-local', 'local-agent'),
+    ]);
+
+    // A daemon that agrees asks nothing.
+    final checks = login.statusChecks;
+    app.debugForgetDaemonAccountCheckForTest();
+    app.followDaemonAccountForTest(_probe(signedIn: true));
+    await _settle();
+    expect(login.statusChecks, checks);
+  });
+
+  test('a sign-out made elsewhere turns the window into a guest', () async {
+    final login = _Login();
+    final app = _Desktop(MemoryStore(), login);
+    addTearDown(app.dispose);
+    await app.arrange();
+    expect(app.isGuest, isFalse);
+    login.loggedIn = false;
+    app.followDaemonAccountForTest(_probe(signedIn: false));
+    await _settle();
+    expect(app.isGuest, isTrue);
+    expect(app.status, AppStatus.authenticated);
+    expect(app.allPanes.map((p) => (p.machineId, p.agentId)), [
+      ('computer-local', 'local-agent'),
+    ]);
+  });
+
   test(
     'a failed guest layout write preserves the old identity and can retry',
     () async {
@@ -168,6 +264,39 @@ void main() {
       expect(storage.values['local_machine_id'], 'computer-local');
     },
   );
+
+  // #6147: a request is told once, to one account.
+  test('a sign-out forgets which requests were told', () async {
+    final app = _Desktop(MemoryStore(), _Login());
+    addTearDown(app.dispose);
+    await app.arrange();
+    final alerted = <String?>{};
+    app.agentUnread.addListener(
+      () => alerted.add(
+        app.agentUnread.readTokenFor('account-local', 'local-agent'),
+      ),
+    );
+    Future<void> ask() => app.handleMachineEventForTest('account-local', {
+      'type': 'commander_question',
+      'agentId': 'local-agent',
+      'payload': {
+        'requestId': 'q',
+        'questions': [
+          {
+            'q': 'Which one?',
+            'options': ['a', 'b'],
+          },
+        ],
+      },
+    });
+    await ask();
+    expect(alerted, hasLength(1));
+    await app.logout();
+    await _settle();
+    await app.login();
+    await ask();
+    expect(alerted, hasLength(2));
+  });
 
   for (final expires in [false, true]) {
     test(
@@ -206,36 +335,13 @@ void main() {
       final app = _Desktop(MemoryStore(), _Login());
       addTearDown(app.dispose);
       await app.arrange();
-      app.newDevices.add(
-        const NewDeviceNotice(pub: 'p', label: 'iPad', kind: 'viewer'),
-      );
-      app.departedDevices.add(
-        const DeviceLogDeparted(
-          pub: 'g',
-          label: 'Phone',
-          kind: 'viewer',
-          machineId: '',
-          fingerprint: 'AAAA',
-          addedAt: 1,
-          removedAt: 2,
-          removedBy: 'x',
-          removedByLabel: 'Mac',
-          selfRemoved: false,
-        ),
-      );
-      app.deviceConflict = DeviceConflict(
-        pub: 'h',
-        label: 'H',
-        fingerprint: 'AAAA',
-        addedAt: DateTime.fromMillisecondsSinceEpoch(1),
-        afterJoin: true,
-      );
+      app
+        ..deviceListTooManyForTest = true
+        ..deviceListNeedsReviewForTest = true;
       app.expireSessionForTest('Session expired.');
       await _settle();
-      expect(app.newDevices, isEmpty);
-      expect(app.departedDevices, isEmpty);
-      expect(app.deviceConflict, isNull);
-      expect(app.deviceRemovals, isEmpty);
+      expect(app.deviceListTooMany, isFalse);
+      expect(app.deviceListNeedsReview, isFalse);
     },
   );
 
@@ -307,6 +413,48 @@ void main() {
       await login;
       expect(app.signedIn, isFalse);
       expect(app.status, AppStatus.authenticated);
+    },
+  );
+
+  test(
+    "a tab made signed out reaches the desk on the account's machine id",
+    () async {
+      final app = _Desktop(MemoryStore(), _Login())..signedIn = false;
+      addTearDown(app.dispose);
+      final desk = _DeskApi();
+      app.api = desk;
+      await app.refreshMachines();
+      app.adoptSessionForTest(
+        TerminalSession(
+          machineId: 'computer-local',
+          agentId: 'guest-agent',
+          agentName: 'Guest',
+          engineId: 'codex',
+          send: (_, _) async => true,
+          sendBinary: (_) async => true,
+        )..streamId = 'guest',
+      );
+      app.renameSwarm(app.activeSwarmId, 'Made signed out');
+      await app.flushPaneLayout();
+
+      await app.login();
+      await _settle();
+
+      final seeded = [
+        for (final op in desk.ops)
+          if (op['op'] == 'seed') ...(op['tabs'] as List).cast<Map>(),
+      ];
+      final onDesk = {
+        for (final tab in seeded)
+          for (final pane in (tab['panes'] as List).cast<Map>())
+            pane['machineId'],
+      };
+      expect(onDesk, isNot(contains('computer-local')));
+      expect(onDesk, contains('account-local'));
+      expect(
+        app.allPanes.map((pane) => pane.machineId),
+        everyElement('account-local'),
+      );
     },
   );
 

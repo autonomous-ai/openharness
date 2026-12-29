@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use ratatui::text::Span;
 
+#[derive(Clone)]
 pub struct Row {
     pub id: String,
     /// The part drawn bold and highlighted where the query matched.
@@ -15,6 +16,10 @@ pub struct Row {
     /// Everything else typing should match (label is included automatically).
     pub extra: String,
     pub group: Option<String>,
+    /// A heading over its groups (a machine, over its folders).
+    pub section: Option<String>,
+    /// Folded under the `▸ N older` row with this key until that row is opened; a search finds it.
+    pub older: Option<String>,
     /// Drawn before the label (state dot, engine mark).
     pub lead: Vec<Span<'static>>,
     /// Drawn after the label, dim.
@@ -36,7 +41,8 @@ pub struct Row {
     /// Its line comes before its right column wherever both don't fit (a question, a failure).
     pub line_first: bool,
     /// A search lists a lower tier's matches first, however well a higher one's match (the command
-    /// list: hn's own, then tmux's).
+    /// list: hn's own, then tmux's) — among the rows that show what was typed, then again among
+    /// the rows only their searched keywords name.
     pub tier: u8,
 }
 
@@ -58,7 +64,7 @@ impl Row {
 
 impl Row {
     pub fn new(id: impl Into<String>, label: impl Into<String>) -> Row {
-        Row { id: id.into(), label: label.into(), extra: String::new(), group: None, lead: vec![], detail: vec![], right: String::new(), disabled: false, boost: 0, volatile_detail: false, volatile_right: 0, label_dim: 0, right_narrow: None, line_first: false, tier: 0 }
+        Row { id: id.into(), label: label.into(), extra: String::new(), group: None, section: None, older: None, lead: vec![], detail: vec![], right: String::new(), disabled: false, boost: 0, volatile_detail: false, volatile_right: 0, label_dim: 0, right_narrow: None, line_first: false, tier: 0 }
     }
     pub fn tier(mut self, tier: u8) -> Row { self.tier = tier; self }
     pub fn extra(mut self, text: impl Into<String>) -> Row { self.extra = text.into(); self }
@@ -99,6 +105,8 @@ pub struct Picker {
     /// this so a machine's real name stays searchable when the label says "local".
     pub search_extra: bool,
     pub rows: Vec<Row>,
+    /// Full remote catalog size when only matching candidates fit in a reply.
+    pub total_rows: Option<usize>,
     /// (row index, label char indices matched)
     pub visible: Vec<(usize, Vec<u32>)>,
     pub cursor: usize,
@@ -124,6 +132,10 @@ pub struct Picker {
     /// Where the terminal cursor goes: the end of the query.
     /// The query starts with a mode character (`>` `@` `#` `:` `*` `?`) that is not part of the match.
     pub prefixed: bool,
+    /// An inline composer can use a scope character not used by the app launcher.
+    pub scope_prefix: Option<char>,
+    /// The shell composer is drawn with the command panel's pieces rather than fzf's frame.
+    pub shell_panel: bool,
     /// Screen row → visible index, from the last draw (for clicks).
     pub row_at: Vec<(u16, usize)>,
     /// A row whose action needs a second Enter (a big download).
@@ -209,9 +221,13 @@ pub struct Picker {
     pub landed: Option<Instant>,
     /// C-b s: the order its rows had when it opened, which they keep while it is open.
     pub hold: Option<Vec<String>>,
+    /// C-b s: the `▸ N older` rows opened (their keys), for as long as it is open.
+    pub unfolded: std::collections::HashSet<String>,
     /// C-b s: the rows its query found by what was said in them (best first), and that query.
     pub said: Vec<String>,
     pub said_query: String,
+    /// Saved metadata pages may be fuzzy-matched before a transcript query returns.
+    pub catalog_ids: std::collections::HashSet<String>,
     pub said_text: HashMap<String, String>,
     /// change-header: the header row's text instead of the keys' hints.
     pub header_text: Option<String>,
@@ -261,6 +277,7 @@ impl Picker {
             query: String::new(),
             search_extra: false,
             rows: Vec::new(),
+            total_rows: None,
             visible: Vec::new(),
             cursor: 0,
             selected_id: None,
@@ -276,6 +293,8 @@ impl Picker {
             empty: String::new(),
             scroll: 0,
             prefixed: false,
+            scope_prefix: None,
+            shell_panel: false,
             row_at: Vec::new(),
             armed: None,
             qcursor: 0,
@@ -304,10 +323,12 @@ impl Picker {
             defer_filter: false,
             header_text: None,
             hold: None,
+            unfolded: Default::default(),
             q_seen: HashMap::new(),
             landed: None,
             said: Vec::new(),
             said_query: String::new(),
+            catalog_ids: Default::default(),
             said_text: HashMap::new(),
             unbound: Default::default(),
             multi_override: None,
@@ -363,7 +384,7 @@ impl Picker {
         // (`pane\ ` keeps its escaped space).
         let owned = self.search.clone();
         let mut query = owned.as_deref().unwrap_or(self.query.as_str());
-        if self.prefixed && scope_of(query).is_some() { query = &query.trim_start()[1..] }
+        if self.prefixed && (scope_of(query).is_some() || self.scope_prefix.is_some_and(|c|query.starts_with(c))) { query = &query.trim_start()[1..] }
         // fzf sorts only when a term asks for something (`!x` alone keeps the input order).
         let mut sorted = false;
         // A conversation Harness did not start is listed only for the query that found it — or,
@@ -371,7 +392,12 @@ impl Picker {
         // the machines answer the new one (no row blinking out on every key).
         let found_now = !self.said_query.is_empty() && !query.trim().is_empty()
             && (self.said_query == query || query.starts_with(&self.said_query) || self.said_query.starts_with(query));
-        let offered = |r: &Row| !r.id.starts_with("external:") || (found_now && self.said.contains(&r.id));
+        // Old harnesses fold behind their folder's `▸ N older` while browsing; a search goes through
+        // all of them, with no such row in its results.
+        let browsing = query.trim().is_empty();
+        let folded = |r: &Row| browsing && r.older.as_ref().is_some_and(|k| !self.unfolded.contains(k));
+        let spent = |r: &Row| !browsing && r.id.starts_with(crate::modal::OLDER_ROW);
+        let offered = |r: &Row| !folded(r) && !spent(r) && (!r.id.starts_with("external:") || self.catalog_ids.contains(&r.id) || (found_now && self.said.contains(&r.id)));
         if query.trim().is_empty() {
             self.visible = self.rows.iter().enumerate().filter(|(_, r)| !self.excluded.contains(&r.id) && offered(r)).map(|(i, _)| (i, Vec::new())).collect();
         } else {
@@ -420,6 +446,9 @@ impl Picker {
             }
             sorted = !self.keep_order && q.sortable() && (o.no_sort == self.sort_flipped);
             if sorted { scored.sort_by(|a, b| a.0.cmp(&b.0)) }
+            // Rows lit only in their searched keywords (a command's group) come after every row
+            // that shows what you typed, however well they scored: `mach` lists the machine ones first.
+            let (scored, behind): (Vec<_>, Vec<_>) = if self.search_extra { scored.into_iter().partition(|(_, _, hits)| !hits.is_empty()) } else { (scored, Vec::new()) };
             // Rows its keywords name (`codex`: the Codex harnesses) come before rows the query
             // found only as letters scattered through the line (c…o…d…e…x in `gpu-box`).
             let plain: Vec<String> = q.positive_terms().into_iter().filter(|w| w.chars().count() >= 3).map(|w| w.to_lowercase()).collect();
@@ -435,12 +464,12 @@ impl Picker {
             } else { Vec::new() };
             // Rows its keywords name, or where what was said found it, before rows the query found
             // only as letters scattered through the line.
-            let (weak, strong): (Vec<_>, Vec<_>) = if hidden.is_empty() && said_all.is_empty() { (Vec::new(), scored) } else { scored.into_iter().partition(|(_, i, _)| scattered(*i) && !said_all.contains(i)) };
-            let taken: std::collections::HashSet<usize> = strong.iter().map(|(_, i, _)| *i).chain(hidden.iter().copied()).chain(weak.iter().map(|(_, i, _)| *i)).collect();
+            let (weak, strong): (Vec<_>, Vec<_>) = if hidden.is_empty() && behind.is_empty() && said_all.is_empty() { (Vec::new(), scored) } else { scored.into_iter().partition(|(_, i, _)| scattered(*i) && !said_all.contains(i)) };
+            let taken: std::collections::HashSet<usize> = strong.iter().chain(&behind).map(|(_, i, _)| *i).chain(hidden.iter().copied()).chain(weak.iter().map(|(_, i, _)| *i)).collect();
             let said: Vec<usize> = said_all.into_iter().filter(|i| !taken.contains(i)).collect();
             let mut seen = std::collections::HashSet::new();
             let said: Vec<usize> = said.into_iter().filter(|i| seen.insert(*i)).collect();
-            self.visible = strong.into_iter().map(|(_, i, hits)| (i, hits)).chain(hidden.into_iter().map(|i| (i, Vec::new()))).chain(said.into_iter().map(|i| (i, Vec::new()))).chain(weak.into_iter().map(|(_, i, hits)| (i, hits))).collect();
+            self.visible = strong.into_iter().chain(behind).map(|(_, i, hits)| (i, hits)).chain(hidden.into_iter().map(|i| (i, Vec::new()))).chain(said.into_iter().map(|i| (i, Vec::new()))).chain(weak.into_iter().map(|(_, i, hits)| (i, hits))).collect();
         }
         // --tac: the input order reversed (wherever the order is the input's).
         if crate::theme::fzf_opts().tac && !sorted { self.visible.reverse() }
@@ -589,7 +618,7 @@ impl Picker {
 
     /// Where editing starts: after the mode character (`>` `@` `#` `:` `*` `?`), which reads as
     /// part of the prompt — C-u, C-w, C-a and the arrows stop at it, as at fzf's prompt.
-    fn floor(&self) -> usize { usize::from(self.prefixed && scope_of(&self.query).is_some()) }
+    fn floor(&self) -> usize { usize::from(self.prefixed && (scope_of(&self.query).is_some() || self.scope_prefix.is_some_and(|c|self.query.starts_with(c)))) }
     fn qlen(&self) -> usize { self.query.chars().count() }
 
     pub fn type_char(&mut self, c: char) {
@@ -598,6 +627,15 @@ impl Picker {
         let at = self.byte_at(self.qcursor);
         self.query.insert(at, c);
         self.qcursor += 1;
+        self.changed(&before);
+    }
+
+    /// A paste is one edit and one match pass, including when it contains Unicode.
+    pub fn type_text(&mut self, text: &str) {
+        let before = self.query.clone();
+        self.qcursor = self.qcursor.min(self.qlen());
+        self.query.insert_str(self.byte_at(self.qcursor), text);
+        self.qcursor += text.chars().count();
         self.changed(&before);
     }
 
@@ -691,6 +729,8 @@ impl Picker {
     /// The current row marked or not, the other way: false when nothing changed (--multi=N full).
     pub fn toggle_mark(&mut self) -> bool {
         let Some(id) = self.current_id() else { return false };
+        // (`▸ N older` is not a harness: nothing to mark.)
+        if id.starts_with(crate::modal::OLDER_ROW) { return false }
         if let Some(at) = self.marked.iter().position(|m| *m == id) { self.marked.remove(at); return true }
         if !self.room_to_mark() { return false }
         self.marked.push(id);
@@ -946,6 +986,25 @@ mod tests {
         assert_eq!(ids(&p), ["a"]);
         p.set_query("login-flake");
         assert_eq!(ids(&p), ["b"]);
+    }
+
+    // Seen 2026-10-21 in Commands: `mach` listed Open harness and New pane (their group, Machines,
+    // is in their keywords) above List machines and Connect machines.
+    #[test]
+    fn rows_that_show_the_query_come_before_rows_only_their_keywords_name() {
+        let mut p = Picker::new("t", "");
+        p.live = true;
+        p.search_extra = true;
+        p.set_rows(vec![
+            Row::new("open", "Open harness").extra("open harnesses machine").right("D-b s"),
+            Row::new("pane", "New pane").extra("new-pane Machines").right("D-b T"),
+            Row::new("list", "List machines").extra("machines Machines").right("D-b @"),
+            Row::new("connect", "Connect machines").extra("devices Machines"),
+            Row::new("menu", "machine-menu").extra("machine-menu").tier(1),
+        ]);
+        let ids = |p: &Picker| p.visible.iter().map(|(i, _)| p.rows[*i].id.clone()).collect::<Vec<_>>();
+        p.set_query("mach");
+        assert_eq!(ids(&p), ["list", "connect", "menu", "open", "pane"], "what you see named first, a lower tier among them; the keywords' finds after");
     }
 
     /// A live list (C-b s) finds what its rows show but what changes as you look: the question,

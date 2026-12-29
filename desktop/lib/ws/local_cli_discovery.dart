@@ -1,3 +1,5 @@
+import '../core/home_dir.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -5,11 +7,15 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/other_copies.dart';
 import '../core/serial_port_lease.dart';
+import '../core/uninstall_marker.dart';
 import '../core/config.dart';
 import '../core/harness_cli_runner.dart';
-import '../core/harness_file_store.dart';
+import '../core/harness_home.dart';
 import '../core/models.dart';
+import '../core/runtime_platform.dart';
+import 'daemon_node.dart';
 import 'local_daemon_transport.dart';
 
 const localWsProtocolVersion = 1;
@@ -33,6 +39,11 @@ class LocalCliEndpoint {
   /// does. False means remote machines and the profile are unavailable for now, nothing more.
   final bool backendOnline;
 
+  /// Whether this computer is signed in to an account, as the daemon reads its sign-in right now
+  /// (`/api/status.signedIn`); null from a daemon too old to say. A sign-in or sign-out made somewhere
+  /// else on this computer — hn, a terminal — shows here first (AppNotifier `_followDaemonAccount`).
+  final bool? signedIn;
+
   /// Older daemons report local working folders in status before they support
   /// project metadata in agent frames. This snapshot never describes a peer.
   final Map<String, AgentProject> agentProjects;
@@ -48,6 +59,9 @@ class LocalCliEndpoint {
   /// 2026-10-01; measured 2–2.5 s of a cold start). The next probe clears it.
   final bool scanning;
 
+  /// The Node the daemon runs on; null from a daemon too old to report it.
+  final DaemonNode? node;
+
   const LocalCliEndpoint({
     required this.computerId,
     required this.wsUri,
@@ -55,45 +69,53 @@ class LocalCliEndpoint {
     required this.terminalProtocolVersion,
     this.machineId,
     this.backendOnline = true,
+    this.signedIn,
     this.agentProjects = const {},
     this.socketPath,
     this.scanning = false,
+    this.node,
   });
 }
 
 /// Reads the stable identity shared by the Harness CLI and backend machine record.
 class LocalMachineIdentity {
-  final File computerIdFile;
+  /// The file to read, else the one the rule finds at each read.
+  final File? computerIdFile;
   final Map<String, String> environment;
 
-  LocalMachineIdentity({File? computerIdFile, Map<String, String>? environment})
-    : environment = environment ?? Platform.environment,
-      computerIdFile =
-          computerIdFile ??
-          File(defaultComputerIdPath(environment: environment));
+  /// For tests; null is this computer's.
+  final HomeLook? look;
 
-  static String defaultComputerIdPath({Map<String, String>? environment}) {
-    final desktopDirectory = HarnessFileStore.defaultDirectoryPath(
-      environment: environment,
-    );
-    final harnessHome = Directory(desktopDirectory).parent.path;
-    return _joinPath(harnessHome, 'computer-id');
-  }
+  LocalMachineIdentity({
+    this.computerIdFile,
+    Map<String, String>? environment,
+    this.look,
+  }) : environment = environment ?? RuntimePlatform.environment;
+
+  static String defaultComputerIdPath({
+    Map<String, String>? environment,
+    HomeLook? look,
+  }) => HarnessHome.of(
+    homeDir(environment: environment),
+    look: look ?? platformHomeLook(environment: environment),
+  ).path(HarnessEntry.computerId);
 
   Future<String?> computerId() async {
     final pinned = _normalizeComputerId(environment['ADAPTER_COMPUTER_ID']);
     if (pinned != null) return pinned;
     try {
-      final id = (await computerIdFile.readAsString()).trim();
+      // Found again at each read: the move takes `~/.harness` to the data
+      // root while the app runs, and the old file goes with it.
+      final file =
+          computerIdFile ??
+          File(defaultComputerIdPath(environment: environment, look: look));
+      final id = (await file.readAsString()).trim();
       return _normalizeComputerId(id);
     } catch (_) {
       return null;
     }
   }
 }
-
-String _joinPath(String parent, String child) =>
-    '$parent${Platform.pathSeparator}$child';
 
 /// Discovers only the CLI bound to the fixed loopback address. The response
 /// advertises capabilities but never contains the machine API key.
@@ -206,8 +228,25 @@ class LocalCliDiscovery {
   final Future<void> Function() _spawnCommand;
   final Future<void> Function() _stopCommand;
 
-  /// Which way the daemon is reached — its socket or the loopback port. Shared
-  /// with REST and the local WebSocket; [probe] decides it.
+  /// A dial being flashed holds the daemon down: [SerialPortLease.heldByAnotherProcess] by default,
+  /// and a test's own answer otherwise.
+  final bool Function() _flashing;
+
+  /// `harness uninstall` at work holds supervision: [UninstallMarker.held] by default, and a test's
+  /// own answer otherwise.
+  final bool Function() _uninstalling;
+
+  /// A copy of the app from before Tim is open and supervises the daemon itself: [OtherCopies.current]
+  /// by default, and a test's own answer otherwise.
+  final bool Function() _otherCopyOpen;
+
+  /// What the waits and the spawn backoff are timed on: a stopwatch by default, and a test's own
+  /// clock otherwise. Monotonic, so a wall clock that jumps (NTP, a person changing the time) can
+  /// neither hold a respawn off nor stretch a wait or cut it short.
+  final Duration Function() _clock;
+
+  /// The daemon's local transport: a Windows pipe, Unix socket, or loopback
+  /// port. Shared with REST and the local WebSocket.
   final LocalDaemonTransport transport;
 
   LocalCliDiscovery({
@@ -217,23 +256,53 @@ class LocalCliDiscovery {
     Future<void> Function()? spawnCommand,
     Future<void> Function()? stopCommand,
     LocalDaemonTransport? transport,
+    bool Function()? flashing,
+    bool Function()? uninstalling,
+    bool Function()? otherCopyOpen,
+    Duration Function()? monotonicClock,
   }) : identity = identity ?? LocalMachineIdentity(),
        transport =
            transport ??
            LocalDaemonTransport.detect(Uri.parse(config.localCliBaseUrl)),
        _spawnCommand = spawnCommand ?? _defaultSpawnCommand,
        _stopCommand = stopCommand ?? _defaultStopCommand,
+       _flashing = flashing ?? SerialPortLease.heldByAnotherProcess,
+       _uninstalling = uninstalling ?? UninstallMarker.held,
+       _otherCopyOpen =
+           otherCopyOpen ?? (() => OtherCopies.current?.legacyOpen ?? false),
+       _clock = monotonicClock ?? _stopwatchClock(),
        _dio =
            dio ??
-           Dio(
-             BaseOptions(
-               connectTimeout: const Duration(milliseconds: 400),
-               receiveTimeout: const Duration(milliseconds: 400),
-               sendTimeout: const Duration(milliseconds: 400),
-             ),
-           );
+           (Dio(
+               BaseOptions(
+                 connectTimeout: const Duration(milliseconds: 400),
+                 receiveTimeout: const Duration(milliseconds: 400),
+                 sendTimeout: const Duration(milliseconds: 400),
+               ),
+             )
+             ..httpClientAdapter = IOHttpClientAdapter(
+               createHttpClient: loopbackHttpClient,
+             ));
 
   Future<String?> computerId() => identity.computerId();
+
+  /// The daemon is DELIBERATELY down, and nothing here may start it. While a dial is being flashed
+  /// it was stopped so the port could be handed to esptool: a start takes the port back mid-write
+  /// and kills the flash, which is what made a firmware update fail at a few tens of kilobytes.
+  /// While `harness uninstall` holds its marker it is removing the daemon's files: a daemon started
+  /// now holds them (on Windows the removal then fails) and undoes the uninstall (UninstallMarker).
+  /// While a copy of the app from before Tim is open, the daemon is ITS to supervise: two apps each
+  /// restarting a daemon the other owned went on 39 times in 3.5 minutes (#5407).
+  bool spawnHeld() => _flashing() || _uninstalling() || _otherCopyOpen();
+
+  /// `harness uninstall` holds its marker: the CLI itself is being removed, so nothing may run it either. A flash
+  /// holds only the daemon down; the CLI stays.
+  bool uninstallHeld() => _uninstalling();
+
+  static Duration Function() _stopwatchClock() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
 
   /// How long a daemon that ANSWERS is given to become ready before
   /// [ensureRunning] gives up waiting on it. Long, because the common reason
@@ -254,18 +323,15 @@ class LocalCliDiscovery {
     var last = await probe();
     if (last.ready) return last;
     if (!last.alive) {
-      // Same reason as the supervisor: while the dial is being flashed the daemon is down on purpose
-      // and its port belongs to esptool. Down is the honest answer here — it really is not running.
-      if (SerialPortLease.held || SerialPortLease.heldByAnotherProcess()) {
-        return last;
-      }
+      // Down is the honest answer here: it really is not running.
+      if (spawnHeld()) return last;
       try {
         await _spawnCommand();
       } catch (_) {
         return last;
       }
-      final deadline = DateTime.now().add(timeout);
-      while (!last.alive && DateTime.now().isBefore(deadline)) {
+      final deadline = _clock() + timeout;
+      while (!last.alive && _clock() < deadline) {
         await Future.delayed(const Duration(milliseconds: 500));
         last = await probe();
       }
@@ -273,18 +339,14 @@ class LocalCliDiscovery {
     }
     // Alive, not ready. Wait for it — and if it goes DOWN meanwhile (it was a daemon on its way
     // out, say), fall back to one spawn rather than sitting on a port that just went quiet.
-    final deadline = DateTime.now().add(readyTimeout);
+    final deadline = _clock() + readyTimeout;
     var spawned = false;
-    while (DateTime.now().isBefore(deadline)) {
+    while (_clock() < deadline) {
       await Future.delayed(const Duration(milliseconds: 500));
       last = await probe();
       if (last.ready) return last;
       if (!last.alive) {
-        if (spawned ||
-            SerialPortLease.held ||
-            SerialPortLease.heldByAnotherProcess()) {
-          return last;
-        }
+        if (spawned || spawnHeld()) return last;
         spawned = true;
         try {
           await _spawnCommand();
@@ -307,9 +369,9 @@ class LocalCliDiscovery {
     } catch (_) {
       // Judged by the port below, not by the exit code.
     }
-    final deadline = DateTime.now().add(stopTimeout);
+    final deadline = _clock() + stopTimeout;
     var seen = await probe();
-    while (seen.alive && DateTime.now().isBefore(deadline)) {
+    while (seen.alive && _clock() < deadline) {
       await Future.delayed(const Duration(milliseconds: 250));
       seen = await probe();
     }
@@ -328,6 +390,9 @@ class LocalCliDiscovery {
   /// state a daemon sits in for the length of every self-update's backend handshake, and it is what
   /// this loop used to spawn into every few seconds.
   ///
+  /// A dial being flashed or `harness uninstall` at work holds the whole tick (the constructor's
+  /// `flashing` and `uninstalling`).
+  ///
   /// [spawnAllowedAt] gates the spawn — not the probe — to a moment: production passes [inSpawnSlot]
   /// so the spawn keeps clear of the CLI's update slot. Outside the window a down daemon stays down
   /// for a few more ticks and is spawned on the first tick inside it.
@@ -345,9 +410,8 @@ class LocalCliDiscovery {
   /// timer to stop supervising — this never touches the daemon process itself (it self-daemonizes and
   /// must keep running after the app quits, see `harness_daemon_keep_alive` plan).
   ///
-  /// [onReady] fires on every transition INTO ready — the daemon coming back after an update, or
-  /// after a spawn — so the app can pick up where it left off without a click.
-  /// [onSnapshot] receives each ready probe, including changing local working folders.
+  /// [onSnapshot] receives each ready probe: the daemon coming back after an update or a spawn, so the
+  /// app can pick up where it left off without a click, and changing local working folders.
   Timer startSupervising({
     Duration checkInterval = const Duration(seconds: 5),
     Duration graceStep = const Duration(milliseconds: 500),
@@ -358,7 +422,6 @@ class LocalCliDiscovery {
     bool Function(DateTime now)? spawnAllowedAt,
     Future<bool> Function()? stillSignedIn,
     void Function()? onSignedOut,
-    void Function(LocalCliEndpoint endpoint)? onReady,
     void Function(LocalCliEndpoint endpoint)? onSnapshot,
     void Function(bool online)? onBackendOnline,
     Future<void> Function(int pid)? checkOwner,
@@ -366,20 +429,20 @@ class LocalCliDiscovery {
     var backoff = initialBackoff;
     // The daemon pid [checkOwner] last saw: it is asked once per daemon, not once per tick.
     int? ownerCheckedPid;
-    var nextSpawnAllowedAt = DateTime.now();
+    var nextSpawnAllowedAt = _clock();
     var quietTicks = 0;
-    var wasReady = false;
     // The daemon's backend link as last observed. Reported on every CHANGE, including the first
     // ready probe, so the app learns "offline" at boot and "back" the moment the daemon reconnects —
-    // this tick is the only poll of `/api/status` there is, and it is the right cadence for it.
-    bool? backendOnline;
+    // this tick is the poll of `/api/status`, and it is the right cadence for it. [readBackendLink]
+    // reads it once more between ticks, and keeps this up to date.
+    _reportedBackendOnline = null;
     // A spawn+grace-window cycle can outlast `checkInterval` — without this, an overlapping tick
     // would race a second `harness start` before the first cycle's backoff state even lands (the same
     // "port already in use" failure mode a second concurrent spawn hits today).
     var cycleInFlight = false;
 
     void failedSpawn() {
-      nextSpawnAllowedAt = DateTime.now().add(backoff);
+      nextSpawnAllowedAt = _clock() + backoff;
       backoff = (backoff * 2) > maxBackoff ? maxBackoff : backoff * 2;
     }
 
@@ -388,16 +451,13 @@ class LocalCliDiscovery {
         backoff = initialBackoff;
         quietTicks = 0;
         onSnapshot?.call(seen.endpoint!);
-        if (!wasReady) onReady?.call(seen.endpoint!);
-        wasReady = true;
         final online = seen.endpoint!.backendOnline;
-        if (online != backendOnline) {
-          backendOnline = online;
+        if (online != _reportedBackendOnline) {
+          _reportedBackendOnline = online;
           onBackendOnline?.call(online);
         }
         return;
       }
-      wasReady = false;
       if (seen.alive) quietTicks = 0;
     }
 
@@ -407,12 +467,7 @@ class LocalCliDiscovery {
       cycleInFlight = true;
       unawaited(() async {
         try {
-          // The daemon is DELIBERATELY down while the dial is being flashed — it was stopped so the
-          // port could be handed over. Starting it here takes the port back mid-write and kills the
-          // flash, which is what made a firmware update fail at a few tens of kilobytes.
-          if (SerialPortLease.held || SerialPortLease.heldByAnotherProcess()) {
-            return;
-          }
+          if (spawnHeld()) return;
           final seen = await probe();
           observe(seen);
           // A new daemon — replaced from a terminal while the app is open, say. Awaited inside the
@@ -430,8 +485,10 @@ class LocalCliDiscovery {
           if (seen.alive) return;
           quietTicks += 1;
           if (quietTicks < spawnAfter) return;
-          if (DateTime.now().isBefore(nextSpawnAllowedAt)) return;
+          if (_clock() < nextSpawnAllowedAt) return;
           if (!(spawnAllowedAt?.call(DateTime.now()) ?? true)) return;
+          // Asked again: an uninstall or a flash can begin while the probe above is answered.
+          if (spawnHeld()) return;
           // A daemon that signed itself OUT — its machine was deleted from another machine, or its
           // session expired — deletes its session file. It used to exit and refuse to start again
           // without one, which made respawning it the one failure this loop could not fix; a daemon
@@ -473,8 +530,8 @@ class LocalCliDiscovery {
           }
           // The grace window ends the moment SOMETHING answers on the port — bound is what the
           // spawn was for; ready is the daemon's own business from there.
-          final deadline = DateTime.now().add(graceWindow);
-          while (DateTime.now().isBefore(deadline)) {
+          final deadline = _clock() + graceWindow;
+          while (_clock() < deadline) {
             await Future.delayed(graceStep);
             final after = await probe();
             observe(after);
@@ -487,6 +544,18 @@ class LocalCliDiscovery {
       }());
     });
     return timer;
+  }
+
+  /// The backend link [startSupervising] last reported, or [readBackendLink] read since.
+  bool? _reportedBackendOnline;
+
+  /// The daemon's backend link now, read once from `/api/status` (a local probe: nothing reaches
+  /// the backend); null when no ready daemon answers. The supervisor counts it as seen, so its next
+  /// tick reports only a change from this.
+  Future<bool?> readBackendLink() async {
+    final online = (await discover())?.backendOnline;
+    if (online != null) _reportedBackendOnline = online;
+    return online;
   }
 
   /// The ready endpoint, or null. Kept for the callers that only ever wanted
@@ -505,9 +574,9 @@ class LocalCliDiscovery {
       return const LocalCliProbe.down('computer id mismatch');
     }
     final base = Uri.parse(config.localCliBaseUrl);
-    // The socket first: only this user can have opened it. A daemon that
-    // answers there — ready or not — is the daemon; one that does not may
-    // predate the socket, so the port is asked next.
+    // The socket: only this user can have opened it. A daemon that answers
+    // there — ready or not — is the daemon. One that does not is down: the port
+    // is another matter, as any account may hold it (audit H1).
     final socket = transport.candidate;
     if (socket != null && transport.socketPresent) {
       final viaSocket = await _probeStatus(
@@ -523,13 +592,32 @@ class LocalCliDiscovery {
       }
     }
     transport.useTcp();
+    if (!transport.portAllowed) {
+      return const LocalCliProbe.down('the daemon socket did not answer');
+    }
     if (base.host != '127.0.0.1' && base.host != 'localhost') {
       return const LocalCliProbe.down('the local CLI address is not loopback');
     }
+    if (transport.trustedPipe != null) {
+      return _probeStatus(
+        _trustedPipeDio(base),
+        base.resolve('/api/status'),
+        base,
+        localComputerId,
+        socketPath: null,
+      );
+    }
+    // On systems without a private pipe, follow a recorded port when present.
+    final tcpBase = transport.refreshTcpBase(base);
+    if (tcpBase == null) {
+      return const LocalCliProbe.down(
+        'the daemon has not recorded its port yet',
+      );
+    }
     return _probeStatus(
       _dio,
-      base.resolve('/api/status'),
-      base,
+      tcpBase.resolve('/api/status'),
+      tcpBase,
       localComputerId,
       socketPath: null,
     );
@@ -537,6 +625,15 @@ class LocalCliDiscovery {
 
   Dio? _socketProbe;
   String? _socketProbePath;
+  Dio? _trustedPipeProbe;
+
+  Dio _trustedPipeDio(Uri base) => _trustedPipeProbe ??= Dio(
+    BaseOptions(
+      connectTimeout: const Duration(milliseconds: 400),
+      receiveTimeout: const Duration(milliseconds: 400),
+      sendTimeout: const Duration(milliseconds: 400),
+    ),
+  )..httpClientAdapter = LocalDaemonHttpAdapter(transport, daemonBase: base);
 
   Dio _socketDio(String path) {
     if (_socketProbe == null || _socketProbePath != path) {
@@ -569,7 +666,13 @@ class LocalCliDiscovery {
   }) async {
     final Map<String, dynamic>? body;
     try {
-      final response = await dio.getUri<Map<String, dynamic>>(statusUri);
+      final response = await dio.getUri<Map<String, dynamic>>(
+        statusUri,
+        // Over the port, the whole status wants the daemon's local credential.
+        options: socketPath == null
+            ? Options(headers: transport.tcpHeaders())
+            : null,
+      );
       body = response.data;
     } on DioException catch (error) {
       switch (error.type) {
@@ -668,12 +771,14 @@ class LocalCliDiscovery {
             ? machineId
             : null,
         backendOnline: backendOnline,
+        signedIn: body['signedIn'] is bool ? body['signedIn'] as bool : null,
         agentProjects: _localAgentProjects(
           body['sessions'],
           identity.environment,
         ),
         socketPath: socketPath,
         scanning: scanning,
+        node: DaemonNode.fromStatus(body['node']),
       ),
       pid: pid,
       version: version,
@@ -687,7 +792,7 @@ Map<String, AgentProject> _localAgentProjects(
 ) {
   if (sessions is! List) return const {};
   final projects = <String, AgentProject>{};
-  final home = environment['HOME'] ?? environment['USERPROFILE'];
+  final home = maybeHomeDir(environment: environment);
   for (final session in sessions) {
     if (session is! Map || session['id'] is! String) continue;
     final id = session['id'] as String;

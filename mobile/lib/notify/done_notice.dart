@@ -3,10 +3,33 @@
 /// Ported from the firmware, which is where this was decided and argued out:
 /// `devices/harness-device/firmware/main/cable_client.c` (the `summary` frame)
 /// and `ui_notify_task_done` in `firmware/main/ui/ui_screens.c`. Keep the two in
-/// step — a turn the dial stays quiet about must not make the phone buzz.
+/// step — a turn the dial stays quiet about must not mark an agent on the phone.
 library;
 
-import 'agent_notice.dart';
+/// How loudly the daemon says one finished turn should be told — decided once
+/// for every screen (`cli/src/lib/notifyTier.ts`: rules first, Jev for the
+/// rest, "list if it ran 120 s or more" when Jev cannot answer). It rides the
+/// `turn_summary` that follows `turn_ended`, as its payload's `tier`.
+enum NoticeTier {
+  /// News now: the dial beeps, wakes and files a drawer row.
+  alert,
+
+  /// Worth a glance later: a drawer row, no beep, no wake.
+  list,
+
+  /// Not news: nothing is filed.
+  silent,
+}
+
+/// Reads the wire's `"alert" | "list" | "silent"`. Null when absent or a word
+/// this build does not know — the old rule applies, as the dial's
+/// `ui_notify_summary` falls back to its flags.
+NoticeTier? noticeTierFrom(Object? raw) => switch (raw) {
+  'alert' => NoticeTier.alert,
+  'list' => NoticeTier.list,
+  'silent' => NoticeTier.silent,
+  _ => null,
+};
 
 /// One turn's end, as the machine socket reported it.
 ///
@@ -32,10 +55,17 @@ typedef TurnEnd = ({
   /// SUMMARY, never on the bare `done`: a tools-only or phantom turn has no
   /// summary, stays silent, and the notification always has words in it.
   String? reply,
+
+  /// The daemon's [NoticeTier] for this turn, from the `turn_summary` after
+  /// it — never on `turn_ended` itself, which leaves before it is decided.
+  /// Null from a daemon that does not decide one, or did not say in time:
+  /// every end that is news escalates as it always did.
+  NoticeTier? tier,
 });
 
 /// Reads a [TurnEnd] off one `turn_ended` frame. [reply] is what the phone saw
-/// the turn say (`SessionPreview.turnReply`), which the frame does not carry.
+/// the turn say (`SessionPreview.turnReply`), which the frame does not carry;
+/// nor its tier, which the `turn_summary` after it does.
 TurnEnd turnEndFrom(
   Map<String, dynamic> event,
   Map<String, dynamic> payload, {
@@ -45,19 +75,31 @@ TurnEnd turnEndFrom(
   replay: event['replay'] == true,
   subagent: event['subagent'] == true,
   reply: reply,
+  tier: null,
 );
 
-/// Decides what one turn's end is worth.
+/// Whether a turn's end is news at all — what no tier can change: not killed,
+/// not a replay, not a sub-agent's, and it said something.
+bool isNewsEnd(TurnEnd end) {
+  if (end.aborted || end.replay || end.subagent) return false;
+  final reply = end.reply;
+  return reply != null && reply.trim().isNotEmpty;
+}
+
+/// Whether one turn's end marks its agent.
 ///
 /// [inFront] is whether the app is on screen at all; [watching] whether the
 /// agent it is showing is the one that finished — only meaningful in front.
-AgentNotice decideDoneNotice(
+///
+/// An agent finishing a turn is badge only (Tony, 2026-11-06, task #3607): a
+/// mark on the agent and nothing louder, whatever tier the daemon gave. A turn
+/// the daemon calls `silent`, one that is not news, and one of the agent the
+/// person is looking at (it shows its own news) are no mark.
+bool turnEndMarks(
   TurnEnd end, {
   required bool inFront,
   required bool watching,
 }) {
-  if (end.aborted || end.replay || end.subagent) return AgentNotice.none;
-  final reply = end.reply;
-  if (reply == null || reply.trim().isEmpty) return AgentNotice.none;
-  return escalate(inFront: inFront, watching: watching);
+  if (!isNewsEnd(end)) return false;
+  return end.tier != NoticeTier.silent && !(inFront && watching);
 }

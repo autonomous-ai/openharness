@@ -1,0 +1,8 @@
+{
+  "reference": "autumn-fair",
+  "deliverTo": "Kite Hollin, The Hut, Hollin Top",
+  "lines": [
+    { "product": "tote-heavy", "colour": "natural", "quantity": 60 },
+    { "product": "tote-heavy", "colour": "navy", "quantity": 50 }
+  ]
+}

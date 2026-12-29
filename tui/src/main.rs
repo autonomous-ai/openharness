@@ -3,9 +3,13 @@
 //! are the account's desk, driven with tmux's keys.
 
 mod activity;
+mod account;
+mod agent_handoff;
+mod agent_switch;
 mod app;
 mod capture;
 mod tree;
+mod files;
 mod borders;
 mod cli;
 mod clipboard;
@@ -17,6 +21,8 @@ mod history;
 mod mirror;
 mod server;
 mod settings;
+mod sock;
+mod sys;
 mod ipc;
 mod keys;
 mod preview;
@@ -24,6 +30,7 @@ mod config;
 mod copy;
 mod daemon;
 mod devices;
+mod hardware;
 mod dial;
 mod draw;
 mod event;
@@ -35,14 +42,29 @@ mod input;
 mod layout;
 mod desk_layout;
 mod local;
+mod machine_menu;
+mod measure;
 mod modal;
+mod buttons;
+mod dialog;
+mod workspace_menu;
+mod workspace_controls;
+mod workspace_events;
+mod workspace_resources;
+mod session_close;
+mod shell_context;
+mod shell_picker;
+mod shell_composer;
 mod new_harness;
 mod mouse;
 mod options;
 mod os_welcome;
+mod first_run;
+mod harness_home;
 mod paste;
 mod pane;
 mod pane_frame;
+mod pane_drag;
 mod picker;
 mod proto;
 mod theme;
@@ -57,6 +79,8 @@ mod bar;
 mod bar_more;
 // ── models: the Models view (step 6) ──
 mod models;
+mod runtime_model;
+mod autoname;
 
 use std::io::{self, BufWriter, Write};
 use std::time::{Duration, Instant};
@@ -94,9 +118,15 @@ pub fn bell() {
     let _ = out.flush();
 }
 
+#[cfg(unix)]
 unsafe extern "C" { fn raise(sig: i32) -> i32; }
 /// SIGTSTP, as a shell's job control expects of a program that suspends itself.
+#[cfg(unix)]
 unsafe fn libc_raise_tstp() { unsafe { raise(if cfg!(target_os = "linux") { 20 } else { 18 }); } }
+/// Windows' shells have no job control to come back from, so there is nothing to suspend to. (`raise` of a signal it does not
+/// know ends the program.)
+#[cfg(windows)]
+unsafe fn libc_raise_tstp() {}
 
 /// The terminal's title saved on its stack as tmux saves it at attach (XTWINOPS 22), and given
 /// back when hn leaves (23): the shell's own title returns.
@@ -127,7 +157,7 @@ mod notices {
         for block in lock.split("[[package]]").skip(1) {
             let field = |k: &str| block.lines().find_map(|l| l.strip_prefix(&format!("{k} = \"")).and_then(|v| v.strip_suffix('"')).map(str::to_string));
             let (Some(name), Some(version)) = (field("name"), field("version")) else { continue };
-            if name == "harness-tui" { continue }
+            if name == "harness-tui" || name == "harness-term" { continue }
             if !super::NOTICES.contains(&format!("| {name} | {version} |")) { missing.push(format!("{name} {version}")) }
         }
         assert!(missing.is_empty(), "not in THIRD_PARTY_NOTICES.md (run python3 scripts/notices.py): {missing:?}");
@@ -136,10 +166,24 @@ mod notices {
 }
 
 fn main() -> io::Result<()> {
+    sys::prepare_environment();
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|s| s == "--shell-init") {
+        return shell_context::initialize(&args[2..]);
+    }
+    if args.get(1).is_some_and(|s| s == "--shell-picker") {
+        let code = match shell_picker::run(&args[2..]) { Ok(code) => code, Err(e) => { eprintln!("{e}"); 1 } };
+        std::process::exit(code);
+    }
+    if args.get(1).is_some_and(|s| s == "--shell-compose-launch") {
+        let code = match shell_composer::run(&args[2..]) { Ok(code) => code, Err(e) => { eprintln!("{e}"); 1 } };
+        std::process::exit(code);
+    }
     // Before any thread exists: the file may set environment switches; and dates are written in
     // your locale's words, as tmux's are (it sets LC_TIME from the environment too).
     let config = config::load();
     // SAFETY: once, before any other thread, with a valid C string.
+    #[cfg(unix)]
     unsafe { libc::setlocale(libc::LC_TIME, c"".as_ptr()); }
     // A terminal hn cannot use: tmux's words for it, not a program's error dump.
     if let Err(e) = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?.block_on(run(config)) {
@@ -310,7 +354,9 @@ async fn run(config: config::Config) -> io::Result<()> {
     // would answer "unknown command", because these are not tmux commands. The client starts and
     // runs it itself, once the launcher is up — as `;`'s chain is (`start_then`). A word the
     // server answers too (take, new, send…) stays the server's.
-    let gui = !f.rest.is_empty() && f.rest.iter().all(|w| crate::input::is_command(w) && !crate::commands::is_command_name(w));
+    let session_browser = f.rest.first().is_some_and(|s| s == "sessions") && std::env::var("HN_SOCKET").is_err()
+        && io::IsTerminal::is_terminal(&io::stdout());
+    let gui = session_browser || (!f.rest.is_empty() && f.rest.iter().all(|w| crate::input::is_command(w) && !crate::commands::is_command_name(w)));
     // hn <command>: answered from here (hn ls) or by the running client (a tmux command).
     if !gui { if let Some(code) = cli::run(&f.rest, explicit, f.socket.as_deref(), f.name.as_deref()).await { std::process::exit(code) } }
     // -L name, starting a client: its socket's name.
@@ -362,6 +408,7 @@ async fn run(config: config::Config) -> io::Result<()> {
     // NO_COLOR is about a program's own output; the panes mirror OTHER programs' screens, whose
     // colours are content. crossterm would otherwise drop every colour, theirs included.
     crossterm::style::force_color_output(true);
+    sys::prepare_console();
     terminal::enable_raw_mode()?;
     // What the terminal is (XDA), as tmux asks it: its colours and features by its own word.
     if std::env::var("HARNESS_TUI_ASK_TERMINAL").as_deref() != Ok("off") { term_out::ask_terminal() }
@@ -390,6 +437,8 @@ async fn run(config: config::Config) -> io::Result<()> {
     // Whether some pane was selecting last frame (a selection starting is when a ghost is seen).
     let mut was_selecting = false;
     term.clear()?;
+    // (Not `Write::flush`: only the backend's own flush closes the synchronized update the clear opened.)
+    ratatui::backend::Backend::flush(term.backend_mut())?;
     let size = terminal::size()?;
 
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
@@ -398,9 +447,21 @@ async fn run(config: config::Config) -> io::Result<()> {
     std::thread::spawn(move || term_input::read(keys));
     let resize = tx.clone();
     tokio::spawn(async move {
-        let Ok(mut changes) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change()) else { return };
-        while changes.recv().await.is_some() {
-            if let Ok((cols, rows)) = terminal::size() { if resize.send(Event::Input(crossterm::event::Event::Resize(cols, rows))).is_err() { break } }
+        #[cfg(unix)] {
+            let Ok(mut changes) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change()) else { return };
+            while changes.recv().await.is_some() {
+                if let Ok((cols, rows)) = terminal::size() { if resize.send(Event::Input(crossterm::event::Event::Resize(cols, rows))).is_err() { break } }
+            }
+        }
+        // Windows has no such signal: a console's size is looked at.
+        #[cfg(windows)] {
+            let mut was = terminal::size().ok();
+            let mut interval = tokio::time::interval(Duration::from_millis(100));
+            loop {
+                interval.tick().await;
+                let now = terminal::size().ok();
+                if now != was { was = now; if let Some((cols, rows)) = now { if resize.send(Event::Input(crossterm::event::Event::Resize(cols, rows))).is_err() { break } } }
+            }
         }
     });
     let ticks = tx.clone();
@@ -413,6 +474,8 @@ async fn run(config: config::Config) -> io::Result<()> {
     // Its ids ($N @N %N) from this server name's counters: unique among its clients.
     ids::use_file(&app::sessions_path(None));
     let mut app = app::App::new(port, tx.clone(), size);
+    // app_start runs from the process's start, as the Desktop's launch clock does.
+    app.measure.since = started;
     app.first_session();
     // `hn <command>` from a shell comes in here.
     let socket = ipc::serve(tx.clone(), port);
@@ -455,6 +518,7 @@ async fn run(config: config::Config) -> io::Result<()> {
     }
     // When you last looked at each harness (what finished while hn was closed shows as done).
     app.load_seen();
+    account::begin_entry(&mut app);
     app.boot();
     // The sessions a client left (C-b d), and the one asked for; attach's client flags.
     app.client_flags = start.as_ref().map(|s| s.flags.clone()).unwrap_or_default();
@@ -475,13 +539,20 @@ async fn run(config: config::Config) -> io::Result<()> {
     let frame_budget = Duration::from_millis(6);
     let mut last_draw = Instant::now() - frame_budget;
     let mut need_draw = true;
+    // A full repaint asked for, kept until the pass that draws: its clear and its frame are one
+    // synchronized update, never split across passes.
+    let mut repaint_due = false;
+    // Where the frame before drew an overlay (the settle rewrite follows one that closed or shrank).
+    let mut overlay_before: Option<ratatui::layout::Rect> = None;
+    // The size the terminal was last drawn at: a repaint erases only when it differs.
+    let mut drawn_size = term.size()?;
     // Rendered animation and timed UI messages schedule their next frame.
     // Maintenance and incoming input/output keep their own cadence.
     let mut next_repaint: Option<Instant> = None;
     let mut mouse_all = false;
     let mut cursor_colour: Option<String> = None;
     let mut startup_input = std::collections::VecDeque::new();
-    let mut input_ready = app.focused().is_some();
+    let mut input_ready = account::entry_required(&app) || app.focused().is_some();
     loop {
         // Wait for something — or for the frame we owe to come due.
         let wait = if need_draw { frame_budget.saturating_sub(last_draw.elapsed()) } else { Duration::from_secs(3600) };
@@ -529,6 +600,7 @@ async fn run(config: config::Config) -> io::Result<()> {
         server::publish(&mut app);
         commands::run_pending_hooks(&mut app);
         app.show_causes();
+        account::enforce_entry(&mut app);
         app.mark_seen();
         if app.quit { break }
         if std::mem::take(&mut app.mouse_changed) {
@@ -562,13 +634,21 @@ async fn run(config: config::Config) -> io::Result<()> {
         // Welcome forms also need connection and catalog updates, including drafts in
         // background windows. Refill leaves unrelated overlays alone.
         if refill { input::refill(&mut app) }
-        // A scroll that has rested: every row of the screen written again, once — row by row over
-        // what is there, not after erasing it, so it never flashes.
+        // A scroll, a burst or a closed overlay that has rested: the rows written since the last
+        // settle are written again, once — each its text over what is there, so none flashes.
         let settle = app::scroll_settle_in(app.scrolled_at, Instant::now()) == Some(Duration::ZERO);
-        if settle { app.scrolled_at = None }
-        if std::mem::take(&mut app.redraw_all) { term.clear()?; need_draw = true; }
-        else if settle { term.backend_mut().soft_clear_next(); term.clear()?; need_draw = true; }
+        if settle { app.scrolled_at = None; term.backend_mut().settle_next(); need_draw = true }
+        // Two requests in one pass (or one that waited for the frame budget) are one repaint.
+        if std::mem::take(&mut app.redraw_all) { repaint_due = true; need_draw = true; }
         if need_draw && last_draw.elapsed() >= frame_budget {
+            // A changed size is cleared by `draw`'s own resize, inside the frame's update; a clear
+            // here would be a second erase, and a soft one would leave text outside the new rows.
+            let size_changed = !term_out::repaint_is_soft(drawn_size, term.size()?);
+            let repainting = repaint_due || size_changed;
+            if std::mem::take(&mut repaint_due) && !size_changed {
+                term.backend_mut().soft_clear_next();
+                term.clear()?;
+            }
             // (The backend makes each frame's changes one synchronized update, and writes nothing
             // for a frame that changed nothing.)
             let frame_started = Instant::now();
@@ -580,6 +660,13 @@ async fn run(config: config::Config) -> io::Result<()> {
             }
             let done = term.draw(|frame| ui::draw(frame, &mut app))?;
             if let Some(v) = verifier.as_mut() { v.check(done.buffer) }
+            drawn_size = term.size()?;
+            // A burst of cell updates, or an overlay gone or smaller, owes one rewrite of its rows
+            // once the screen rests; a repaint wrote every row, so it owes none.
+            let (due, left) = app::settle_after_frame(repainting, overlay_before, app.overlay_drawn, term.backend().last_cells(), app.scrolled_at, Instant::now());
+            app.scrolled_at = due;
+            if let Some(r) = left { term.backend_mut().owe_rows(r.y..r.bottom()) }
+            overlay_before = app.overlay_drawn;
             // The focused program's cursor shape (vim's block and bar), passed through as tmux does.
             let shape = app.focused().filter(|_| app.modal.is_none()).and_then(|f| app.panes.get(&f)).map(|p| p.cursor_style()).unwrap_or(cursor::SetCursorStyle::DefaultUserShape);
             let code = format!("{shape:?}");
@@ -648,7 +735,7 @@ async fn run(config: config::Config) -> io::Result<()> {
         }
     }
     // (A server with the desk lives on past its last terminal, until kill-server.)
-    ids::leave(Some(app.desk_mode != app::DeskMode::Off && !app.forget_sessions));
+    ids::leave(Some(app.desk_on() && !app.forget_sessions));
     drop(term);
     drop(restore);
     // `hn attach -t nosuch`: tmux's error, and no client.
@@ -657,9 +744,8 @@ async fn run(config: config::Config) -> io::Result<()> {
     // last window went, and the session with it.
     // detach-client -E: the client becomes the command, run by default-shell (client_exec).
     if let Some(cmd) = app.exec_after.take() {
-        use std::os::unix::process::CommandExt;
-        let shell = app.options.get("default-shell", "", None).filter(|s| !s.is_empty()).or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty())).unwrap_or_else(|| "/bin/sh".into());
-        let e = std::process::Command::new(&shell).arg("-c").arg(&cmd).env("SHELL", &shell).exec();
+        let shell = app.options.get("default-shell", "", None).filter(|s| !s.is_empty()).or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty())).unwrap_or_else(sys::sh);
+        let e = sys::exec(std::process::Command::new(&shell).args(sys::shell_args(&shell, Some(&cmd))).env("SHELL", &shell));
         eprintln!("execl failed: {e}");
         std::process::exit(1);
     }
@@ -667,6 +753,7 @@ async fn run(config: config::Config) -> io::Result<()> {
     else if app.hup_parent { println!("[detached and SIGHUP (from session {session})]") }
     else { println!("[detached (from session {session})]") }
     // detach-client -P: the shell that started the client is sent SIGHUP.
+    #[cfg(unix)]
     if app.hup_parent { let ppid = unsafe { libc::getppid() }; if ppid > 1 { unsafe { libc::kill(ppid, libc::SIGHUP); } } }
     Ok(())
 }

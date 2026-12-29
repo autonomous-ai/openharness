@@ -82,7 +82,7 @@ int ht_tab_carousel_index(const ht_tab_carousel_t *c)
 }
 void ht_tab_carousel_reset(ht_tab_carousel_t *c, int count, int index)
 {
-    count = bounded(count, 0, 24);
+    count = bounded(count, 0, HT_TAB_PAGES_MAX);
     *c = (ht_tab_carousel_t){.count=count};
     c->position = c->target = count ? bounded(index, 0, count - 1) * HT_TAB_PITCH : 0;
 }
@@ -134,6 +134,15 @@ bool ht_tab_carousel_move(ht_tab_carousel_t *c, int x, uint32_t now)
         c->last_x = x; c->sampled = now;
     }
     return old != c->position;
+}
+void ht_tab_carousel_go(ht_tab_carousel_t *c, int index, uint32_t now)
+{
+    if (c->touching || c->count <= 0) return;
+    ht_tab_carousel_tick(c, now);
+    c->target = bounded(index, 0, c->count - 1) * HT_TAB_PITCH;
+    c->from = c->position;
+    c->animation_at = now;
+    c->animating = c->position != c->target;
 }
 bool ht_tab_carousel_end(ht_tab_carousel_t *c, int x, bool horizontal, uint32_t now)
 {

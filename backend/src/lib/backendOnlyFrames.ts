@@ -8,9 +8,10 @@
  * Senders, all backend-side: `lib/adapterWs.ts` (on connect), `services/MachineService.ts`
  * (rename, revoke) and `lib/adapterAccountPushes.ts` (desk_changed, zoo_changed, machines_changed —
  * forged, each one makes every window on that computer re-read from this backend, device_keys_changed),
- * and `lib/adapterWs.ts` again for `devlog_append_result`, the answer to a machine's own log append.
+ * and `lib/adapterWs.ts` again for `devlog_append_result`, the answer to a machine's own log append; and `agent_browser_transport_error` from the relay
+ * (`lib/adapterWs.ts`, refused browser bytes; forged, the machine closes every browser stream it relays).
  */
-export const BACKEND_ONLY_DOWN_TYPES = new Set(['machine_meta', 'machine_revoked', 'desk_changed', 'zoo_changed', 'machines_changed', 'device_keys_changed', 'devlog_append_result'])
+export const BACKEND_ONLY_DOWN_TYPES = new Set(['machine_meta', 'machine_revoked', 'desk_changed', 'zoo_changed', 'machines_changed', 'device_keys_changed', 'connectors_changed', 'devlog_append_result', 'agent_browser_transport_error'])
 
 /** A type no client may send down: the backend's own `__` control frames and the named ones above. */
 export function isBackendOnlyDownType(type: unknown): boolean {

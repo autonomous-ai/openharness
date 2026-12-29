@@ -235,10 +235,7 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
                           borderRadius: BorderRadius.circular(
                             AppDesktop.fieldRadius,
                           ),
-                          borderSide: BorderSide(
-                            color: AppDesktop.focus,
-                            width: AppDesktop.focusWidth,
-                          ),
+                          borderSide: BorderSide.none,
                         ),
                       ),
                       onChanged: (_) => setState(() {}),
@@ -305,12 +302,9 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
                                 !_editingApi &&
                                 matchingSubscriptions.isNotEmpty)) ...[
                           if (all) _heading('Subscriptions'),
-                          if (matchingSubscriptions.isEmpty)
-                            _empty(
-                              query.isEmpty
-                                  ? 'No subscriptions'
-                                  : 'No matching subscriptions',
-                            ),
+                          // An empty list shows nothing; a search that finds nothing says so.
+                          if (matchingSubscriptions.isEmpty && query.isNotEmpty)
+                            _empty('No matching subscriptions'),
                           for (final row in matchingSubscriptions)
                             _subscription(row),
                         ],
@@ -323,8 +317,8 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
                             child: Text(
                               [
                                 'This computer',
-                                if (controller.memoryBytes case final memory?)
-                                  '${_size(memory)} memory',
+                                if (controller.headingMemory case final memory?)
+                                  '${_size(memory.bytes)} ${memory.unit.isEmpty ? 'memory' : memory.unit}',
                               ].join(' · '),
                               style: AppType.monoMeta(
                                 color: AppPalette.textSecondary,
@@ -352,12 +346,9 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
                             _retry(controller.error!)
                           else if (controller.models == null)
                             _empty('Finding shared models…')
-                          else if (!matchingShared.any(drawn))
-                            _empty(
-                              query.isEmpty
-                                  ? 'No shared models'
-                                  : 'No matching models',
-                            ),
+                          else if (!matchingShared.any(drawn) &&
+                              query.isNotEmpty)
+                            _empty('No matching models'),
                           for (final shared in matchingShared)
                             if (drawn(shared)) ...[
                               _heading(
@@ -426,7 +417,7 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
                               foregroundColor: AppPalette.textSecondary,
                               textStyle: AppType.monoMeta(),
                             ),
-                            child: const Text('Manage models'),
+                            child: const Text('Your models'),
                           ),
                       ],
                     ),
@@ -528,7 +519,11 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
         : model.downloaded
         ? AppIcons.play
         : AppIcons.download;
-    final tooltip = active
+    // A download under way can be cancelled — the one action open while it runs.
+    final cancel = !pending && controller.downloading(model);
+    final tooltip = cancel
+        ? 'Cancel the download. What it downloaded is deleted.'
+        : active
         ? status
         : model.canStop
         ? 'Pause ${model.name} and free memory. The download is kept.'
@@ -603,7 +598,21 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
             child: SizedBox(
               width: 40,
               height: 40,
-              child: active
+              child: cancel
+                  ? IconButton(
+                      key: ValueKey('model-cancel-${model.id}'),
+                      onPressed: () =>
+                          unawaited(controller.cancelDownload(model)),
+                      icon: Icon(
+                        AppIcons.close,
+                        size: 16,
+                        semanticLabel: 'Cancel downloading ${model.name}',
+                      ),
+                      style: IconButton.styleFrom(
+                        foregroundColor: AppPalette.textPrimary,
+                      ),
+                    )
+                  : active
                   ? Semantics(
                       liveRegion: true,
                       label: '$status ${model.name}',
@@ -667,7 +676,8 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
         subscriptions.rows.where((r) => r['title'] == row['title']).length > 1
         ? row['account'] as String? ?? ''
         : '';
-    final percent = row['remainingPercent'] as double?;
+    // What is used, as the words say it: the bar fills as the account's figure does (#6267).
+    final used = row['usedPercent'] as double?;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
       child: Row(
@@ -704,20 +714,20 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  '${row['status'] ?? ''}'.replaceAll('remaining', 'left'),
+                  '${row['status'] ?? ''}',
                   textAlign: TextAlign.right,
                   style: AppType.monoMeta(
-                    color: percent == 0
+                    color: row['limited'] == true
                         ? AppColors.warning
                         : AppPalette.textSecondary,
                   ),
                 ),
-                if (percent != null) ...[
+                if (used != null) ...[
                   const SizedBox(height: 6),
                   SizedBox(
                     width: 80,
                     child: LinearProgressIndicator(
-                      value: percent / 100,
+                      value: used / 100,
                       minHeight: 3,
                       color: AppColors.textSoft,
                       backgroundColor: AppColors.border,

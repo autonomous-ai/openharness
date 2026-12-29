@@ -7,6 +7,137 @@ generator client {
   provider = "prisma-client-js"
 }
 
+/// Explicitly published, portable single-session snapshots. Live shares remain a separate protocol.
+model CommunityHarness {
+  id            String   @id @default(uuid()) @map("_id")
+  autonomousEnv String   @default("prod")
+  authorId      String
+  authorName    String
+  title         String
+  description   String
+  category      String
+  engine        String
+  harnessId     String?
+  viewerPath    String
+  files         Json
+  conversation  Json
+  cover         String?
+  forkedFrom    String?
+  credits       Json     @default("[]")
+  deletedAt     DateTime?
+  createdAt     DateTime @default(now())
+  // Set when its author edits it (routes/communityEdit.ts); never on publishing.
+  updatedAt     DateTime?
+  // Its likes, moved with each one saved (lib/communityLikes.ts) and reconciled at worker boot: what a
+  // popular feed orders by, instead of counting every publication's likes for each page.
+  likeCount     Int      @default(0)
+
+  @@index([autonomousEnv, deletedAt, createdAt])
+  @@index([autonomousEnv, deletedAt, likeCount, createdAt])
+  @@index([autonomousEnv, authorId])
+  @@index([autonomousEnv, forkedFrom])
+  @@index([autonomousEnv, category, deletedAt, createdAt])
+  @@map("community_harnesses")
+}
+
+model CommunityLike {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  autonomousEnv String   @default("prod")
+  harnessId     String
+  userId        String
+  createdAt     DateTime @default(now())
+
+  @@unique([autonomousEnv, harnessId, userId])
+  @@index([autonomousEnv, harnessId])
+  // A trending feed reads only the last week's likes.
+  @@index([autonomousEnv, createdAt])
+  @@map("community_likes")
+}
+
+model CommunityComment {
+  id            String   @id @default(uuid()) @map("_id")
+  autonomousEnv String   @default("prod")
+  harnessId     String
+  userId        String
+  authorName    String
+  body          String
+  clientId      String
+  parentId      String?
+  parentAuthorName String?
+  createdAt     DateTime @default(now())
+
+  @@unique([autonomousEnv, harnessId, userId, clientId])
+  @@index([autonomousEnv, harnessId, createdAt])
+  @@index([autonomousEnv, userId, createdAt])
+  @@map("community_comments")
+}
+
+/// One reader's report of a publication or a comment (lib/communityReports.ts). It hides that one from
+/// its reader at once; reports from three readers hide it from everyone (CommunityHidden).
+model CommunityReport {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  autonomousEnv String   @default("prod")
+  targetType    String   // 'harness' | 'comment'
+  targetId      String
+  harnessId     String   // the publication, or the one the comment is on
+  userId        String
+  reason        String
+  createdAt     DateTime @default(now())
+
+  @@unique([autonomousEnv, targetType, targetId, userId])
+  @@index([autonomousEnv, userId, targetType])
+  @@index([autonomousEnv, targetType, targetId, createdAt])
+  @@map("community_reports")
+}
+
+/// A publication or comment hidden from everyone after reports, until a reviewer restores it (kept,
+/// with `restoredAt`: only reports after that count again) or removes it.
+model CommunityHidden {
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  autonomousEnv String    @default("prod")
+  targetType    String
+  targetId      String
+  harnessId     String
+  createdAt     DateTime  @default(now())
+  restoredAt    DateTime?
+
+  @@unique([autonomousEnv, targetType, targetId])
+  @@index([autonomousEnv, targetType, restoredAt])
+  @@map("community_hidden")
+}
+
+/// Something that happened to a creator's work on the Hub, for their bell (lib/communityNotifications.ts):
+/// a comment on their harness, a reply to their comment, a fork of their harness. It names who did it and
+/// where, never what they wrote.
+model CommunityNotification {
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  autonomousEnv String    @default("prod")
+  userId        String    // who is told
+  kind          String    // 'comment' | 'reply' | 'fork'
+  harnessId     String    // the harness commented on, or the one forked
+  harnessTitle  String
+  actorName     String
+  targetId      String    // the comment, or the fork
+  createdAt     DateTime  @default(now())
+  readAt        DateTime?
+
+  @@index([autonomousEnv, userId, createdAt])
+  @@index([autonomousEnv, userId, readAt])
+  @@map("community_notifications")
+}
+
+model CommunityFollow {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  autonomousEnv String   @default("prod")
+  authorId      String
+  userId        String
+  createdAt     DateTime @default(now())
+
+  @@unique([autonomousEnv, authorId, userId])
+  @@index([autonomousEnv, userId])
+  @@map("community_follows")
+}
+
 /// A thin MIRROR of a product user. Identity is the normalized email authenticated by Autonomous
 /// SSO. The two Autonomous account planes issue different subjects for the same email, so production
 /// and staging subjects are stored separately. Lives in the SAME MongoDB the agent-manager uses, but
@@ -21,7 +152,7 @@ model User {
   externalId      String    @unique // production SSO subject == SDS `customer_id`; local-prod-* until known
   stagExternalId  String? // staging SSO subject; authentication still keys by email
   passwordHash    String? // legacy only; SSO users have none
-  name            String?
+  name            String? // from SSO once, while empty; later sign-ins never overwrite it (UserService.upsertFromSso)
   role            String    @default("user") // user | admin
   // Which Autonomous account plane this user signs in against. Existing rows are backfilled to
   // staging because they were created while the app used staging globally; new users default prod.
@@ -46,6 +177,16 @@ model User {
   // `lastAttribution` is the latest tagged sign-in.
   signUpAttribution SignInAttribution?
   lastAttribution   SignInAttribution?
+  // The account's Google subject as this backend last read it LIVE from the Autonomous profile
+  // (lib/googleSubject.ts, ADR 0046), so `GET /api/grid/profile` can answer for a computer signed in
+  // by QR, whose token Autonomous cannot read. `googleSubCheckedAt` unset means never checked — and on
+  // MongoDB that is ABSENT on every row written before today as well as null, so a filter on
+  // `googleSubCheckedAt: null` alone misses the legacy rows (the trap `Machine.deletedAt` and
+  // routes/grid.ts document); `UserService.recordGoogleSubject` adds `isSet: false`. Once checked, a
+  // null `googleSub` means "this account has no Google identity".
+  // Both are internal: `UserService.toPublic` leaves them out of every user-describing response.
+  googleSub          String?
+  googleSubCheckedAt DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -99,6 +240,14 @@ model Machine {
   // device-auth grant and refreshed on every adapter-ws connect, so `harness auth device` on the same
   // box reconnects to THAT machine instead of minting a second one. Null on rows that predate it.
   computerId                      String?
+  // How the computer signed in on its LAST adapter-ws connect: `computer`. `team` on a row a Harness Team account's
+  // session served before Team accounts went (anh Dee, 2026-11-10): never listed (MachineService.listForUser), and set
+  // to `computer` before a normal sign-in's socket attaches.
+  // Null on rows that predate it (never a team machine).
+  sessionKind                     String?
+  // A Harness Team account's machine's Mac: the machineId of the owner's own machine on that computer, written by Team
+  // sessions until they went (2026-11-10); written by nothing now. Null for every other machine.
+  hostMachineId                   String?
   // Version string the CLIENT reported on its LAST adapter-ws connect (remote machines only) — the
   // client sends it as `?v=` and it is overwritten every time, so it reflects the most recent connect.
   // Self-declared and sanitized at the upgrade; null for a machine that never connected or a client
@@ -108,6 +257,11 @@ model Machine {
   // overwrite-every-connect rule as `hostname`/`clientVersion`. Null when the upgrade did not come
   // through Cloudflare (local dev) or the row predates the field.
   countryCode                     String?
+  // When this machine's daemon was last seen on /api/adapter-ws: stamped on connect, on close, and every five
+  // minutes while a socket stays open (STAMP in adapterWs.ts), so it lags real liveness by about that. One
+  // overwritten value, never a history. Redis `machine:{id}:mgr` is still "online right now"; this
+  // answers "since when is it offline". Null on rows that have not connected since the field shipped.
+  lastSeenAt                      DateTime?
   // Billing lifecycle for newly-created campaign machines. Missing on old rows means legacy-active.
   // Grandfathered Remote machines are `not_required`; new paid Remote and managed machines move pending -> active only after
   // checkout verification. A cancelled paid subscription stays active until its period end, then
@@ -322,7 +476,13 @@ model DeviceBinding {
   // These exist so the mobile app can render a device WITHOUT a live socket of its own; the web reads
   // the same facts off the wire instead. All nullable: a device that has never connected on a build
   // that reports them has none of them, and that must read as "unknown", never as a zero value.
+  // A dial's firmware. On a `harness-cli` row it is an old CLI version (CLIs said hello with it before
+  // `cliVersion` existed, and stored rows are not rewritten), which backend readers take as that row's
+  // last CLI version, never as firmware.
   firmwareVersion String?
+  // The Harness CLI's version as of its last hello. Null on a dial, and on a row whose CLI has not said
+  // hello since the backend began storing it.
+  cliVersion      String?
   chip            String?
   // WiFi as of the last hello. No shipping client reports these since the dial went cable-only, so they
   // stay null — which clients must render as "no data" rather than an empty name or a zero-bar meter.
@@ -376,11 +536,118 @@ model Subdomain {
   @@map("subdomains")
 }
 
-/// Harness Analytics — ADDITIVE counters only (see docs/design/harness-analytics.md).
-/// Safe to sum along engine, mode, origin, machine, and day. A union of intervals or a distinct
-/// count must NEVER live here: splitting one by engine and re-summing double-counts concurrency,
-/// which is the exact error the wall-clock metric exists to prevent. Those live on
-/// AnalyticsDailyMachine at (machine, day) granularity instead.
+/// Account control only; no report times, usage counters or machine inventory.
+model ProductUsagePreference {
+  id       String  @id @default(auto()) @map("_id") @db.ObjectId
+  userId   String  @unique
+  enabled  Boolean
+  revision Int     @default(1)
+  /// The first UTC day whose counts may be kept by account (lib/accountUsage.ts). Never set: none are taken yet. Null: cleared, by turning
+  /// sharing off or erasing the rows, so the next one is a later day.
+  accountUsageFrom DateTime?
+
+  @@map("product_usage_preferences")
+}
+
+/// Only fleet-wide counters. Never add an account, machine, agent, location or event timestamp. So no index on `machineId`
+/// either, as the Atlas advisor suggested on 2026-11-04 (task #2841): no row has one, and no backend read asks for it.
+model ProductUsageTotal {
+  id     String   @id @default(auto()) @map("_id") @db.ObjectId
+  dayUtc DateTime
+  metric String
+  value  Int
+
+  @@unique([dayUtc, metric])
+  @@map("product_usage_totals")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([dayUtc], map: "product_usage_expiry")
+}
+
+/// Random report receipt, used only to prevent retries counting twice. No identity or report body. Removed at expiresAt by a TTL index
+/// (product_usage_expiry), a random moment 4 to 5 days from the report day; those stored before that expire at midnight, and a sweep removes
+/// them during the day before (lib/productUsageReceiptSweep.ts).
+model ProductUsageReceipt {
+  id        String   @id @map("_id")
+  expiresAt DateTime
+  /// Days the receipt lives past its report day (types/productUsageReceipt.ts), before the spread. Always written: some
+  /// databases still have the collection rule an earlier release installed, which refuses a receipt without it.
+  life      Int?
+
+  @@map("product_usage_receipts")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([expiresAt], map: "product_usage_expiry")
+}
+
+/// One UTC day a person used Harness while sharing product usage, under a keyed pseudonym
+/// (HMAC of the user id; never the id itself). Expires 10 days after the day; the hourly rollup
+/// keeps only anonymous `people_*` totals. Deleted at once when the person turns sharing off.
+model ProductUsageActivity {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  subject   String
+  dayUtc    DateTime
+  surfaces  String[]
+  worked    Boolean  @default(false)
+  signupDay DateTime
+  staff     Boolean
+  expiresAt DateTime
+
+  @@unique([subject, dayUtc])
+  @@map("product_usage_activity")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([expiresAt], map: "product_usage_expiry")
+  /// The hourly people rollup reads the marks of its last days (services/ProductUsagePeopleRollupService.ts).
+  @@index([dayUtc])
+}
+
+/// A dial's use by account (#6375): one row for an account, a computer and a UTC day, fixed names and numbers only
+/// (ACCOUNT_DIAL_COUNTS of types/dialUsage.ts). Removed 70 to 71 days after its day by a TTL index (account_usage_expiry), and when
+/// sharing is turned off or the account is deleted; what a send cut off at that moment still writes, and what a crash left, by the daily
+/// pass (lib/accountUsageSweep.ts).
+model AccountUsageDay {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String
+  /// Machine.id, never its key or name.
+  computer  String
+  dayUtc    DateTime
+  system    String
+  cli       String
+  /// The place in ACCOUNT_TURN_RANGES.
+  turns     Int
+  /// By the made-up id of each dial, at most 4: board, firmware and counts.
+  dials     Json
+  /// Engine, then app: how many agents, at most 40 pairs.
+  agents    Json
+  expiresAt DateTime
+
+  /// The write of a day, and everybody's report.
+  @@unique([dayUtc, userId, computer])
+  /// One account's rows: its own reading, its deletion and the daily pass.
+  @@index([userId, dayUtc])
+  /// Expires these rows. Made with its expiry before the push (lib/accountUsageRows.ts).
+  @@index([expiresAt], map: "account_usage_expiry")
+  @@map("account_usage_days")
+}
+
+/// The first and last day an account's dial was connected, under an id made up for that account: at most 32 an account. Removed 13
+/// months after the last day by a TTL index (account_usage_expiry), and otherwise with the rows above.
+model AccountUsageDial {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String
+  dial      String
+  board     String
+  firstDay  DateTime
+  lastDay   DateTime
+  /// The computer had it before the account's start day: firstDay is not its first ever.
+  earlier   Boolean
+  expiresAt DateTime
+
+  @@unique([userId, dial])
+  /// Expires these rows. Made with its expiry before the push (lib/accountUsageRows.ts).
+  @@index([expiresAt], map: "account_usage_expiry")
+  @@map("account_usage_dials")
+}
+
+/// Legacy individual counters. New ingestion is disabled; dayUtc TTL removes these after 35 days.
 model AnalyticsDailyBucket {
   id               String   @id @default(auto()) @map("_id") @db.ObjectId
   userId           String
@@ -406,8 +673,11 @@ model AnalyticsDailyBucket {
   @@unique([userId, machineId, dayUtc, engine, mode, origin, schemaVersion])
   @@index([userId, dayUtc])
   @@map("analytics_daily_buckets")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([dayUtc], map: "product_usage_expiry")
 }
 
+/// Legacy, no longer written. Retained only until the 35-day dayUtc expiry.
 /// Harness Analytics — NON-ADDITIVE metrics plus the reporting heartbeat. Exactly one row per
 /// machine per day. A row with all-zero counters means "the machine was up and idle"; a MISSING row
 /// means "we have no data". The UI must never render those two states the same way.
@@ -426,6 +696,8 @@ model AnalyticsDailyMachine {
   @@unique([userId, machineId, dayUtc])
   @@index([userId, dayUtc])
   @@map("analytics_daily_machines")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([dayUtc], map: "product_usage_expiry")
 }
 
 /// Harness Analytics — per-machine collector control and coverage state. Backs the Coverage panel
@@ -454,9 +726,8 @@ model AnalyticsMachineState {
   @@map("analytics_machine_states")
 }
 
-/// Presence/remote-usage tracking — separate from the Analytics family above (not opt-in, not
-/// collector-reported; derived directly from the relays: web-ws in src/lib/webWs.ts, device-ws in
-/// src/lib/deviceWs.ts, adapter-ws in src/lib/adapterWs.ts).
+/// Legacy presence histories: new writes are disabled and dayUtc expires after 35 days.
+/// The comments below document old records for historical readers, not current collection.
 
 /// Per-day record of whether a user had the desktop app open, and on which machine. One row per
 /// (user, machine, UTC day): "user online that day" is therefore a DISTINCT count of `userId`, while
@@ -490,6 +761,35 @@ model UserDailyPresence {
   @@unique([userId, machineId, dayUtc])
   @@index([userId, dayUtc])
   @@map("user_daily_presence")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([dayUtc], map: "product_usage_expiry")
+}
+
+/// Per-day record of a user on a surface other than the desktop app — `UserDailyPresence` stays the
+/// desktop app's alone. One row per (user, surface, UTC day); DAU is a distinct `userId`.
+/// `surface`: 'tui' (`harness tui`, reported by the local daemon like a desktop window: adapter-ws
+/// `app_presence { surface: 'tui' }`, src/lib/adapterWs.ts) — 'harness-os' / 'harness-os-pi' when that
+/// TUI is Harness OS on a PC / on an Orange Pi (cli lib/windowSurfaces.ts) —, 'mobile' / 'web' (the app's and the
+/// browser's own web-ws sockets, declared with `?client=` — src/lib/webWs.ts; the daemon's relay
+/// socket declares nothing and is never counted). `connections` = sessions opened that day (for
+/// mobile/web one per machine socket); a session spanning midnight gives the next day `0`.
+/// No `machineId`: mobile and web hold a socket per machine they look at, and it is one person.
+model UserDailyClientPresence {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String
+  surface     String
+  dayUtc      DateTime
+  connections Int      @default(0)
+  firstSeenAt DateTime
+  lastSeenAt  DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, surface, dayUtc])
+  @@index([surface, dayUtc])
+  @@map("user_daily_client_presence")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([dayUtc], map: "product_usage_expiry")
 }
 
 /// Per-day record of whether a user actually established a remote p2p connection to stream a
@@ -508,6 +808,8 @@ model UserDailyRemoteUsage {
   @@unique([userId, machineId, dayUtc])
   @@index([userId, dayUtc])
   @@map("user_daily_remote_usage")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([dayUtc], map: "product_usage_expiry")
 }
 
 /// Per-day record of whether a user's device was connected to the device-ws relay
@@ -533,12 +835,14 @@ model UserDailyDevicePresence {
   @@unique([userId, deviceId, dayUtc])
   @@index([userId, dayUtc])
   @@map("user_daily_device_presence")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([dayUtc], map: "product_usage_expiry")
 }
 
 /// Per-day record of whether a MACHINE's `harness` daemon was connected to the adapter-ws relay
 /// (src/lib/adapterWs.ts). One row per (machine, UTC day); a connection spanning midnight produces a
 /// row for each day it touches. `lastSeenAt` is refreshed on connect, on close, and at most every
-/// MACHINE_PRESENCE_WRITE_MS while the socket is open, so it lags real liveness by ≤ that interval.
+/// five minutes while the socket is open, so it lags real liveness by ≤ that interval.
 /// Redis `machine:{id}:mgr` remains the "online right now" answer; this is the history.
 /// `turnsStarted` is the usage signal on top of liveness: every `turn_started` up-frame the daemon
 /// relays bumps it (adapterWs hub tap). A row can legitimately read `connections: 0, turnsStarted: 0`
@@ -559,6 +863,8 @@ model MachineDailyPresence {
   @@unique([machineId, dayUtc])
   @@index([userId, dayUtc])
   @@map("machine_daily_presence")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([dayUtc], map: "product_usage_expiry")
 }
 
 /// Per-day record of an AGENT being driven: one row per (machine, agent, UTC day), created and
@@ -582,6 +888,8 @@ model AgentDailyPresence {
   @@index([machineId, dayUtc])
   @@index([userId, dayUtc])
   @@map("agent_daily_presence")
+  /// Expires these rows (lib/productUsage.ts ensureProductUsageExpiry). Declared so db push keeps it; the worker sets its expiry.
+  @@index([dayUtc], map: "product_usage_expiry")
 }
 
 /// One person's review of one harness in the Harness Store — a star rating and, optionally, a title
@@ -606,9 +914,12 @@ model HarnessReview {
   @@map("harness_reviews")
 }
 
-/// Discovery metadata for one account-bound, view-only invitation. Content remains on the owner
-/// daemon, which independently authorizes every observer against its durable local grant list.
+/// Discovery metadata for one account-bound invitation, view only unless `permission` says write. Content remains on the
+/// owner daemon, which independently authorizes every observer against its durable local grant list.
 model HarnessShare {
+  /// Set only on a share an older daemon made for a Swarm. Swarms are gone: such a share is never listed or opened, a new one is
+  /// refused, and the Swarm data removal deletes them (lib/db/swarmDataRemoval.ts). The field goes with that job, from 2026-12-14.
+  superTabId     String?
   id             String    @id @map("_id")
   ownerId        String
   machineId      String
@@ -618,6 +929,8 @@ model HarnessShare {
   name           String
   engine         String?
   ownerPublicKey String
+  /// 'write': the recipient may type into the harness (Share's write guests); absent or null = read. Lives and dies with the row.
+  permission     String?
   expiresAt      DateTime
   revokedAt      DateTime?
   createdAt      DateTime  @default(now())
@@ -625,13 +938,55 @@ model HarnessShare {
 
   @@unique([machineId, agentId, recipientEmail])
   @@index([recipientEmail, autonomousEnv, expiresAt])
+  /// The share list (routes/harnessShares.ts): one recipient's unrevoked shares by createdAt, read without a sort in memory and
+  /// without fetching the revoked ones. expiresAt last, so an expired share is dropped from its key before it is fetched.
+  @@index([recipientEmail, autonomousEnv, revokedAt, createdAt, expiresAt])
   @@index([ownerId, machineId])
   @@map("harness_shares")
 }
 
+/// A whole machine its owner shares with other accounts (docs/plans/2026-10-15-share-machine-plan.md):
+/// with these addresses, and with everyone at `domain` when the owner turned that on. Off by default, so
+/// a machine with no row is shared with no one. The backend's copy decides who is LISTED the machine and
+/// who may select it on the relay; the machine's own daemon keeps the policy it published and trusts
+/// only the keys of accounts that policy names (cli services/sharedMachines.ts), as Share's owner does.
+model MachineShare {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  machineId     String   @unique
+  ownerId       String
+  autonomousEnv String
+  /// Normalized (trimmed, lower case), never the owner's own.
+  emails        String[]
+  /// The owner's email domain while "Everyone at @domain" is on; null when off. Written by the backend
+  /// from the owner's verified address, never taken from the client, and never a public domain.
+  domain        String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([emails, autonomousEnv])
+  @@index([domain, autonomousEnv])
+  @@index([ownerId])
+  @@map("machine_shares")
+}
+
+/// Someone at a machine's domain added it to their machines (a domain share takes one click to add; an
+/// address the owner named needs none). Only the accounts that added it are trusted by the machine.
+model MachineShareAdd {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  machineId String
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@unique([machineId, userId])
+  @@index([userId])
+  @@map("machine_share_adds")
+}
+
 /// The account's DESK: its tabs, in order, and the agents each holds — one document per user, the
 /// same on every computer the person signs in on (owner, 2026-09-21: "tab là global"). Holds only
-/// what the person would call "my tabs": ids, names, order, `(machineId, agentId)` pairs. Nothing
+/// what the person would call "my tabs": ids, names, order, `(machineId, agentId)` pairs, and a tab's
+/// tiles still cloning a repository for their agent (`clones`: machine, start id, `owner/name`,
+/// engine, place; each leaves when its agent fills it, or it is cancelled or closed: #5664). Nothing
 /// about a window — focus, zoom, pane sizes, which tab is on screen — those differ per computer and
 /// stay in each app's own state file. Written through `POST /api/desk/ops` (routes/desk.ts): small
 /// idempotent operations applied in order under `revision`, so two windows racing merge by rule
@@ -647,27 +1002,83 @@ model Desk {
   @@map("desks")
 }
 
-/// Routing only; channel messages and member capabilities stay on the host daemon.
-/// A deterministic _id makes concurrent claims atomic using MongoDB's built-in
-/// unique primary index. This never changes the format of the shared desk.
-model TabChannel {
-  id            String   @id @map("_id") @db.ObjectId
-  userId        String
-  tabId         String
-  hostMachineId String
-  createdAt     DateTime @default(now())
+/// The account's connected services (Linear, GitHub…), sealed by a daemon for every machine of the account
+/// (cli/src/lib/e2ee/connectorVault.ts): only those machines can open it. The backend keeps the latest
+/// envelope and a revision for compare-and-set, and tells every computer when it changed.
+model ConnectorVault {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @unique
+  revision  Int      @default(0)
+  envelope  Json
+  updatedAt DateTime @updatedAt
 
-  @@map("tab_channels")
+  @@map("connector_vaults")
 }
 
-/// Explicit account opt-in for automatic swarm collaboration; absence means off.
-model TabChannelSettings {
-  id        String  @id @map("_id") @db.ObjectId
+/// Agent Messages, per tab (docs/design/2026-10-10-agent-messages.md): whether the harnesses in one desk tab
+/// may message each other. Absence means off. Kept beside the desk, never in its tab JSON: a backend pod that
+/// has not upgraded drops a tab whose JSON it does not know (lib/desk.ts parseTabs). A deterministic _id makes
+/// a concurrent first write converge.
+model AgentMessageTab {
+  id        String   @id @map("_id") @db.ObjectId
   userId    String
-  enabled   Boolean @default(false)
-  revision  Int     @default(0)
+  tabId     String
+  enabled   Boolean  @default(false)
+  revision  Int      @default(0)
+  updatedAt DateTime @updatedAt
 
-  @@map("tab_channel_settings")
+  @@index([userId])
+  @@map("agent_message_tabs")
+}
+
+/// A tab its owner shared with other accounts (docs/superpowers/specs/2026-10-15-agent-messages-across-accounts-design.md).
+/// `roster` is the owner's signed blob, stored and never read: members verify it against the owner's key.
+model AgentMessageShare {
+  id             String    @id @map("_id") // sharedTabId: sha256(['amsg-share', ownerUserId, tabId])[:24]
+  ownerUserId    String
+  ownerMachineId String
+  tabId          String
+  autonomousEnv  String
+  rosterVersion  Int       @default(0)
+  roster         Json?
+  stoppedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([ownerUserId, tabId])
+  @@map("agent_message_shares")
+}
+
+model AgentMessageInvite {
+  id             String    @id @map("_id")
+  shareId        String
+  ownerUserId    String
+  ownerMachineId String
+  email          String
+  autonomousEnv  String
+  expiresAt      DateTime
+  acceptedBy     String?
+  acceptedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@unique([shareId, email])
+  @@index([email, autonomousEnv, expiresAt])
+  @@map("agent_message_invites")
+}
+
+model AgentMessageMember {
+  id         String    @id @map("_id") // sha256(['amsg-member', shareId, userId])[:24]
+  shareId    String
+  userId     String
+  email      String
+  inviteId   String
+  acceptedAt DateTime  @default(now())
+  removedAt  DateTime?
+
+  @@index([userId])
+  @@index([shareId])
+  @@map("agent_message_members")
 }
 
 /// Explicit account opt-ins; missing choices stay off. Each write changes one feature.
@@ -677,6 +1088,23 @@ model ExperimentalSettings {
   focusBarCreature Boolean @default(false)
   shareButton      Boolean @default(false)
   devicesTab       Boolean @default(false)
+  /// What agents may do with Harness, per account (owner, 2026-10-12): each computer's daemon keeps a copy
+  /// it reads at every launch (cli/src/lib/agentSettings.ts). Off until the person turns one on.
+  agentsStartAgents    Boolean @default(false)
+  agentPullRequestLine Boolean @default(false)
+  agentMessages        Boolean @default(false)
+  /// Inverted on purpose: off shares a one-line summary of what each harness does with the shared tab's other accounts.
+  agentMessagesHideSummary Boolean @default(false)
+  /// An agent may give more work to a harness it started (`harness tell`, cli/src/messages/tell.ts). Off by default.
+  agentsTellAgents     Boolean @default(false)
+  /// A program acting for the person (a lamp's lamp-tasks, not an agent) may give more work to an idle harness of
+  /// theirs in a pane (`harness reply`, cli/src/messages/replyLocal.ts, #1628). Off by default.
+  programsReply        Boolean @default(false)
+  /// At a usage limit, the person's agents move to their next Claude Code or Codex account by themselves (#5661). Off
+  /// unless true: a row from before has none.
+  switchAccounts       Boolean?
+  /// Hachi's switch, read by nothing since #5466; kept so no migration drops the column.
+  hachi                Boolean @default(false)
   revision         Int     @default(0)
 
   @@index([userId])
@@ -730,15 +1158,34 @@ model HarnessSession {
   label       String
   /// `computer` — a computer signed in by a phone scanning its QR (lib/harnessSession.ts): it may
   /// connect AS a machine. Absent (every older row) or `viewer` — an app, which may not.
+  /// `team` — a Harness Team account's daemon, issued until Team accounts went (anh Dee, 2026-11-10): refused, and
+  /// ended at its next refresh; its row ages out by `expiresAt`. Its `computerId` and `hostMachineId` stay on
+  /// such rows, read by nothing.
   kind        String?
   createdAt   DateTime  @default(now())
   lastUsedAt  DateTime  @default(now())
   /// Slides forward on every refresh: a phone in use stays signed in, one left in a drawer does not.
   expiresAt   DateTime
   revokedAt   DateTime?
+  /// A session an SSO sign-in backs (lib/ssoSession.ts): the CLI or Desktop signed in through SSO and traded it for this
+  /// session. The person's SSO refresh token, and the last access token it gave, encrypted (lib/machineCredential.ts);
+  /// cleared when the session ends. Absent on a session a QR or a handoff made.
+  ssoRefresh         String?
+  ssoAccess          String?
+  ssoAccessExpiresAt DateTime?
+  /// The account plane and auth-service client the SSO tokens were issued on: a renewal must name the same.
+  ssoEnv             String?
+  ssoClientId        String?
+  /// The last time SSO accepted the sign-in: re-checked hourly, and the outage grace runs from it.
+  ssoCheckedAt       DateTime?
+  /// Set before a renewal asks SSO, cleared once its answer is saved. Left set, a renewal was lost on the way — its
+  /// rotated refresh token may never have been saved — so a refusal of the stored one is no proof of a sign-out.
+  ssoRenewingAt      DateTime?
 
   @@index([userId])
   @@map("harness_sessions")
+  /// Ended and idle-expired sessions go 30 days on (lib/ssoSession.ts ensureHarnessSessionExpiry). Declared so db push keeps the index; the worker sets its expiry.
+  @@index([expiresAt], map: "harness_session_expiry")
 }
 
 /// One entry of an account's device key log (lib/deviceKeyLog.ts): the identity keys its machines and
@@ -763,6 +1210,50 @@ model DeviceKeyLogEntry {
   @@map("device_key_log")
 }
 
+/// The account's device key log as of entry `seq` (lib/deviceKeyLog.ts), so an append does not verify
+/// the whole log again. Only a cache of `device_key_log`: it is checked against the log's real head on
+/// every read, a log that moved on is replayed from here, and one that does not fit is replayed from
+/// the start. Devices never see it.
+model DeviceKeyLogState {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @unique
+  seq       Int
+  hash      String
+  /// Active keys by pub, as `DevLogState.active`.
+  active    Json
+  /// Pubs a `remove` took out, as `DevLogState.removed`.
+  removed   Json
+  /// pub → the Harness session that added that key (`DeviceKeyLogEntry.sessionId`), for active keys.
+  sessions  Json
+  updatedAt DateTime @updatedAt
+
+  @@map("device_key_log_state")
+}
+
+/// A device's signed "It's mine" for another key on the account's device key log (lib/deviceAckCore.ts):
+/// once one trusted device confirms a new one, the account's other devices stop showing it as New.
+/// Kept beside `device_key_log` and never in its chain — an op the chain does not know would make every
+/// older client freeze the whole log — so a client that predates it never sees one.
+///
+/// `ack` is the JSON the device sent, kept verbatim; its signature covers a binary encoding of its
+/// fields, and every device checks it against its own verified log, never this table's word. The unique
+/// `(userId, pub, signer)` makes appending idempotent: one acknowledgement per key per signer.
+model DeviceKeyAck {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String
+  /// The acknowledged key, and the seq of the log entry that added it.
+  pub       String
+  addSeq    Int
+  /// The key that acknowledged it (and signed `ack`).
+  signer    String
+  ack       String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, pub, signer])
+  @@index([userId, addSeq])
+  @@map("device_key_acks")
+}
+
 /// Public/private link metadata only. The owner daemon keeps the final policy and encrypted discussion.
 model HarnessLink {
   id             String    @id @map("_id")
@@ -781,4 +1272,76 @@ model HarnessLink {
   @@unique([machineId, agentId])
   @@index([ownerId, machineId])
   @@map("harness_links")
+}
+
+/// One account's sign-in to a service through the connector gateway (lib/connectorGateway.ts), as the
+/// Grid control plane keeps it: the provider's tokens, so the gateway can renew them for any of the
+/// account's computers. Kept as they came (this database is private). Disconnecting deletes the row.
+model ConnectorCredential {
+  id           String   @id @default(uuid()) @map("_id")
+  userId       String
+  connector    String
+  accessToken  String
+  refreshToken String   @default("")
+  tokenType    String   @default("Bearer")
+  scope        String   @default("")
+  accountName  String   @default("")
+  expiresAt   Int      @default(0)
+  connectedAt DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, connector])
+  @@map("connector_credentials")
+}
+
+/// A service the connector gateway signs in to (lib/connectorGateway.ts): the OAuth app Autonomous
+/// registered with it, in the Grid control plane's config-connector-auth.json fields, kept as they are
+/// (this database is private). Edited directly (Compass) or written by `npm run connectors:import`;
+/// read by the gateway, a minute at a time. `enabled: false` switches a service off.
+model ConnectorApp {
+  id           String   @id @default(uuid()) @map("_id")
+  code         String   @unique
+  enabled      Boolean  @default(true)
+  label        String   @default("")
+  description  String   @default("")
+  imageUrl     String   @default("")
+  clientId     String
+  /// Empty for a public client using PKCE.
+  clientSecret String   @default("")
+  authUrl      String
+  tokenUrl     String
+  refreshUrl   String   @default("")
+  userinfoUrl  String   @default("")
+  scopes       String[]
+  authStyle    String   @default("")
+  pkce         Boolean  @default(false)
+  refresh      Boolean  @default(false)
+  /// Extra consent-URL parameters (Google's access_type=offline).
+  authParams   Json?
+  /// Grid's `extra`: mcp_url, mcp_auth_header, token_field.
+  extra        Json?
+  updatedAt    DateTime @updatedAt
+
+  @@map("connector_apps")
+}
+
+/// Legacy phone tokens from Swarm push, removed on 2026-11-16. No new registration or renewal is accepted.
+/// Keep the model and indexes until existing records expire through the unchanged 90-day seenAt TTL, or an older
+/// signed-in phone unregisters its own token (push/devices.ts). No bulk purge accompanies feature removal.
+/// A later retirement must account for any supported older backend or rollback that wrote more records.
+model PushDevice {
+  id       String   @id @map("_id")
+  userId   String
+  /// ios | android
+  platform String
+  token    String
+  /// Retained legacy metadata; no sender reads it.
+  sandbox  Boolean  @default(false)
+  seenAt   DateTime
+
+  /// Retained with the model for compatibility; index removal is a separate schema change.
+  @@index([userId])
+  /// Expires these rows (push/devices.ts ensurePushDeviceExpiry, made before the push). Declared so db push keeps it.
+  @@index([seenAt], map: "push_device_expiry")
+  @@map("push_devices")
 }

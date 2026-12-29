@@ -64,7 +64,11 @@ class _Notifier extends AppNotifier {
   String? probeRefusal;
 
   @override
-  Future<void> probeDsh(String machineId, {bool force = false}) async {
+  Future<void> probeDsh(
+    String machineId, {
+    bool force = false,
+    bool userAction = false,
+  }) async {
     harnessProbes++;
     if (probeRefusal case final refusal?) {
       stateOf(machineId)!.dsh.error = refusal;
@@ -108,7 +112,9 @@ class _Notifier extends AppNotifier {
     bool bypassPermission = false,
     String? permissionMode,
     String? codexHome,
+    String? claudeHome,
     String? dsh,
+    String? swarmRole,
     GridModel? model,
     String? prompt,
     String? name,
@@ -118,6 +124,7 @@ class _Notifier extends AppNotifier {
     PaneSplitRequest? split,
     AgentCreationAttempt? attempt,
     HarnessPlacement? placement,
+    bool browser = false,
   }) async {
     launches.add({
       'machine': machineId,

@@ -1,5 +1,11 @@
 import type { EngineNormalizer } from '../types.js'
 import type { LastTurnText, LiveEvent, SessionEvent } from '../../lib/normalize.js'
+import { quotaStop } from '../../cable/quotaStop.js'
+import { literalToolCall } from '../../lib/literalToolCall.js'
+import { taggedText } from '../kit/taggedText.js'
+import { OPEN_COMMANDS_BYTES, OPEN_COMMANDS_MAX } from '../worker/liveProtocol.js'
+import { scriptCommands } from './scriptCommands.js'
+import { TurnAsking } from '../kit/turnAsking.js'
 import {
   codexToolDescriptor,
   isCodexInternalToolCall,
@@ -21,6 +27,23 @@ const ORCHESTRATION_TOOLS = new Set([
   'close_agent',
   'resume_agent',
 ])
+
+/** The commands a call asks the shell for, null where its record doesn't say them to the letter (a script that makes
+ *  them of anything but its own words, a shell of the call's own, a tool that runs them by another name), and undefined for a call that
+ *  runs none. */
+function commandsOf(name: string, input: unknown): readonly string[] | null | undefined {
+  const command = (value: unknown): string | null => {
+    const args = typeof value === 'string' ? parseObject(value) : object(value)
+    return typeof args?.cmd === 'string' && args.cmd.trim() && args.shell === undefined ? args.cmd : null
+  }
+  if (name === 'exec_command') { const one = command(input); return one === null ? null : [one] }
+  if (name === 'exec') return typeof input === 'string' ? scriptCommands(input) : null
+  return /shell|exec/.test(name) ? null : undefined
+}
+
+/** So many scripts that go on are kept apart, far past any session's; one more and what is open stays unknown until an
+ *  interrupt ends them. */
+const CELLS_MAX = 64
 
 interface TaskInput {
   subagent_type: string
@@ -109,6 +132,24 @@ function messageText(item: JsonObject): string {
   return string(item.message) || textContent(item)
 }
 
+/**
+ * What the person said. Codex 0.160's answer to a question that does not stop the turn
+ * (`request_user_input_async`) is a user message wrapping JSON `[{answer, question, questionItemId}]` in
+ * `<send_user_message_question_reply>`, and was read as typed, wrapper and all (real 0.160 rollouts).
+ */
+function userText(item: JsonObject): string {
+  const text = messageText(item)
+  const body = /^\s*<send_user_message_question_reply>\s*([\s\S]*?)\s*(?:<\/send_user_message_question_reply>\s*)?$/.exec(text)?.[1]
+  if (body === undefined) return text
+  let replies: unknown
+  try { replies = JSON.parse(body) } catch { return body }
+  const lines = (Array.isArray(replies) ? replies : []).map(object).flatMap((entry) => {
+    const [answer, question] = [string(entry?.answer).trim(), string(entry?.question).trim()]
+    return answer ? [question ? `${question} → ${answer}` : answer] : []
+  })
+  return lines.join('\n') || body
+}
+
 function parseInput(value: unknown): unknown {
   if (typeof value !== 'string') return value ?? {}
   try { return JSON.parse(value) } catch { return value }
@@ -125,6 +166,13 @@ function outputText(value: unknown): string {
     }).filter(Boolean).join('')
   }
   try { return JSON.stringify(value) ?? '' } catch { return String(value) }
+}
+
+/** A shell result that says it exited non-zero: exec_command prints "Process exited with code N" (or
+ * "Exit code: N") as a header line, and the older shell tool wraps `metadata.exit_code` in JSON. */
+function nonZeroExit(output: string): boolean {
+  return /^(?:Process exited with code|Exit code:)\s*[1-9]\d*/m.test(output.slice(0, 300))
+    || /"metadata"\s*:\s*\{\s*"exit_code"\s*:\s*[1-9]/.test(output.slice(-300))
 }
 
 function parseObject(value: unknown): JsonObject | null {
@@ -188,6 +236,14 @@ function childResults(value: unknown): Map<string, ChildResult> {
   return result
 }
 
+/** Whether the error a turn ended in ([codexTaskError]'s [message]) is its account's limit, as accounts/stops.ts reads
+ *  the same end: Codex's kind, or the words of a quota stop. */
+export function codexTaskLimited(rawLine: string, message: string): boolean {
+  // Asked only of a line codexTaskError read an error from: it parses.
+  const error = object(payload(parse(rawLine)!)?.error)
+  return error?.codex_error_info === 'usage_limit_exceeded' || quotaStop(message, Date.now()) !== null
+}
+
 /**
  * The failure message codex records when a turn dies, or null for anything else.
  *
@@ -227,15 +283,12 @@ function goalObjective(item: JsonObject): string | null {
   const content = Array.isArray(item.content) ? item.content : []
   const text = content.map((part) => string(object(part)?.text)).filter(Boolean).join('\n')
   if (!text.includes('<codex_internal_context source="goal">')) return null
-  return text.match(/<objective>\s*([\s\S]*?)\s*<\/objective>/)?.[1]?.trim() || null
+  return taggedText(text, 'objective') || null
 }
 
 function subagentNotification(item: JsonObject): { childId: string; result: ChildResult } | null {
   if (item.role !== 'user') return null
-  const content = textContent(item)
-  const match = /<subagent_notification>\s*([\s\S]*?)\s*<\/subagent_notification>/.exec(content)
-  if (!match) return null
-  const parsed = parseObject(match[1])
+  const parsed = parseObject(taggedText(textContent(item), 'subagent_notification'))
   const childId = string(parsed?.agent_path) || string(parsed?.agent_id)
   const status = object(parsed?.status)
   if (!childId || !status) return null
@@ -267,12 +320,28 @@ export class CodexNormalizer implements EngineNormalizer {
   private childLaunchers = new Map<string, SpawnState>()
   private pendingChildResults = new Map<string, ChildResult>()
   private completedChildren = new Set<string>()
+  /** Codex 0.160 (multi-agent v2): spawn call id → child, and child path → its last report (subAgentActivity). */
+  private startedChildren = new Map<string, { threadId: string; path: string }>()
+  private childReports = new Map<string, { text: string; final: boolean }>()
   private thinkingCounter = 0
   /** See `TurnState.thinkingPrefix`. */
   thinkingPrefix = 'thinking-codex-'
   private compactJustEmitted = false
   /** Objective of the active `/goal`, so its re-injection each turn isn't read as a new submission. */
   private goalObjective: string | null = null
+  private readonly turnAsking = new TurnAsking()
+  /** The commands of the calls open in this turn, by call: null for one whose commands its record doesn't say. */
+  private readonly commands = new Map<string, { said: readonly string[] | null; script: boolean }>()
+  /** Those of the scripts (code mode) answered as running and not over yet, by their cell, which outlives its turn; and the
+   *  calls that wait for one. */
+  private readonly cells = new Map<string, readonly string[] | null>()
+  private readonly cellWaits = new Map<string, string>()
+  /** Whether every call of this turn was read. */
+  private commandsRead = false
+  /** A child was at work here. One can outlive its turn, whose end closes every card, so it is not taken for ended. */
+  private hadChildren = false
+  /** When Codex wrote the last record read (its own `timestamp`), epoch ms; undefined when it says none. */
+  at: number | undefined
 
   constructor(
     private readonly mode: 'live' | 'replay',
@@ -281,11 +350,26 @@ export class CodexNormalizer implements EngineNormalizer {
 
   get turnOpen(): boolean { return this.open }
 
+  /** See `LiveTurn.asking` and `LiveTurn.call`. */
+  get asking(): string | undefined { return this.turnAsking.value }
+  get openCall(): string | undefined { return this.turnAsking.call }
+
+  /** See `LiveTurn.commands`. The lead's own: a subagent's calls are in a record of its own, and its dialog names it. */
+  get openCommands(): readonly string[] | null {
+    if (!this.commandsRead) return null
+    const open = [...[...this.commands.values()].map((call) => call.said), ...this.cells.values()]
+    if (open.includes(null)) return null
+    const said = [...new Set(open.flatMap((commands) => commands ?? []))]
+    return said.length > OPEN_COMMANDS_MAX || said.reduce((bytes, command) => bytes + Buffer.byteLength(command), 0) > OPEN_COMMANDS_BYTES ? null : said
+  }
+
   closeTurn(): void { this.open = false; this.pendingTask = false }
 
   ingest(line: string): LiveEvent[] {
     const raw = parse(line)
-    if (!raw) return []
+    const at = typeof raw?.timestamp === 'string' ? Date.parse(raw.timestamp) : NaN
+    this.at = Number.isSafeInteger(at) ? at : undefined
+    if (!raw) { if (line.trim()) { this.turnAsking.doubt(); this.commandsRead = false } return [] }
     const topType = string(raw.type)
     const item = payload(raw)
     const type = string(item?.type)
@@ -315,17 +399,18 @@ export class CodexNormalizer implements EngineNormalizer {
   private eventMessage(type: string, item: JsonObject): LiveEvent[] {
     if (type === 'task_started') {
       this.pendingTask = true
+      // Every call since is read, those before its first words too. One open in a turn that has no end stays.
+      if (!this.open || !this.commandsRead) this.startCommands(true)
       return []
     }
 
     if (USER_TURN_TYPES.has(type)) {
-      const message = messageText(item)
+      const message = userText(item)
       if (!message) return []
       if (this.mode === 'replay') return [{ type: 'user_message', payload: { content: message } }]
       const events: LiveEvent[] = []
       if (this.open) events.push({ type: 'turn_ended', payload: {} })
-      this.pendingTask = false
-      this.open = true
+      this.openTurn()
       events.push({ type: 'turn_started', payload: { userMessage: message } })
       return events
     }
@@ -333,17 +418,27 @@ export class CodexNormalizer implements EngineNormalizer {
     // Every `phase` streams — `commentary`, `final_answer`, and the ones that carry none. That is parity
     // rather than an expansion: the old vocabulary already emitted several `agent_message` per turn
     // (measured on a real 0.146 rollout), because codex's preambles were always part of the answer.
+    // The commentary says so: whoever keeps what a turn said as it goes (core/turns/ends.ts) leaves it out
+    // of the answer, as `lastCodexTurnText` does.
     if (AGENT_TEXT_TYPES.has(type)) {
       const message = messageText(item)
-      return message ? [{ type: 'text_delta', payload: { content: message } }] : []
+      return message ? [{ type: 'text_delta', payload: { content: message, ...(string(item.phase) === 'commentary' ? { commentary: true as const } : {}) } }] : []
     }
+
+    if (type === 'SubAgentActivity') return this.subAgentActivity(item)
 
     if (type === 'task_complete' || type === 'turn_aborted') {
       this.pendingTask = false
-      const events = this.completeOutstanding(type === 'turn_aborted')
+      const aborted = type === 'turn_aborted'
+      // An interrupt ends the scripts too; any other end leaves them, to ask in a turn after it (measured, 0.180.0).
+      if (string(item.reason) === 'interrupted') this.cells.clear()
+      const events = this.completeOutstanding(aborted)
       if (!this.open || this.mode === 'replay') return events
       this.open = false
-      return [...events, { type: 'turn_ended', payload: {} }]
+      // A turn the person stopped says so, as Claude Code's interrupt does. Codex also aborts a turn it replaced, a
+      // review that ended and a spent budget: those are the turn's plain end, told as news (facts-codex §2).
+      const stopped = aborted && string(item.reason) === 'interrupted'
+      return [...events, { type: 'turn_ended', payload: stopped ? { aborted: true } : {} }]
     }
 
     return []
@@ -362,10 +457,51 @@ export class CodexNormalizer implements EngineNormalizer {
     if (this.mode === 'replay') return [{ type: 'user_message', payload: { content: userMessage } }]
     const events: LiveEvent[] = []
     if (this.open) events.push({ type: 'turn_ended', payload: {} })
-    this.pendingTask = false
-    this.open = true
+    this.openTurn()
     events.push({ type: 'turn_started', payload: { userMessage } })
     return events
+  }
+
+  private startCommands(read: boolean): void { this.commands.clear(); this.cellWaits.clear(); this.commandsRead = read }
+
+  private openTurn(): void {
+    // Words sent in the middle of a turn open one too, and end no call of it. Codex writes a turn's start before its first
+    // words: without it this turn is read from its middle (lib/attachTranscript.ts ATTACH_REACH_BYTES).
+    if (!this.open && !this.pendingTask) this.startCommands(false)
+    this.pendingTask = false
+    this.open = true
+    this.turnAsking.opened(this.at, this.hadChildren)
+  }
+
+  /** A call began, for `asking`. A script (code mode) runs its tools inside its one record: only one that is a single
+   *  call asks once. */
+  private asks(id: string, name: string, input: unknown, own: boolean): void {
+    this.turnAsking.started(id, name !== 'exec' || (typeof input === 'string' && literalToolCall(input) !== null))
+    if (ORCHESTRATION_TOOLS.has(name)) { this.hadChildren = true; this.turnAsking.doubt() }
+    const commands = commandsOf(name, input)
+    if (!id || this.commands.has(id)) this.commandsRead = false
+    else if (commands !== undefined) this.commands.set(id, { said: commands, script: own && name === 'exec' })
+    const cell = own && name === 'wait' && (typeof input === 'string' ? parseObject(input) : object(input))?.cell_id
+    if (cell) this.cellWaits.set(id, String(cell))
+  }
+
+  /** Call [id] was answered with [output]: its commands are over, but for a script's. Only the words Codex ends one with say
+   *  that it is: `notify` answers its call too, and a `wait` can fail while its script goes on (measured, 0.180.0). */
+  private settles(id: string, output: unknown): void {
+    const said = outputText(output), over = /^Script (?:completed|failed|terminated)\b/.test(said)
+    const cell = /^Script running with cell ID ([\w-]+)/.exec(said)?.[1]
+    const call = this.commands.get(id), waited = this.cellWaits.get(id)
+    if (!id) this.commandsRead = false
+    // A script not known, one id for two, or more of them than are said: whose commands are open isn't known.
+    const room = this.cells.size < CELLS_MAX
+    if (cell && !call && !this.cells.has(cell)) this.cells.set(room ? cell : '', null)
+    if (cell && call?.script) {
+      if (this.cells.has(cell)) this.cells.set(cell, null)
+      else this.cells.set(room ? cell : '', room ? call.said : null)
+    }
+    if (over && waited) this.cells.delete(waited)
+    if (over || cell || !call?.script) this.commands.delete(id)
+    this.cellWaits.delete(id)
   }
 
   private responseItem(type: string, item: JsonObject): LiveEvent[] {
@@ -377,6 +513,9 @@ export class CodexNormalizer implements EngineNormalizer {
       const notification = subagentNotification(item)
       return notification ? this.completeChild(notification.childId, notification.result) : []
     }
+
+    if (type === 'agent_message') { this.noteChildReport(item); return [] }
+    if (type === 'local_shell_call') this.commandsRead = false
 
     if (type === 'reasoning') {
       const summary = Array.isArray(item.summary)
@@ -392,6 +531,7 @@ export class CodexNormalizer implements EngineNormalizer {
     if (type === 'function_call' || type === 'custom_tool_call' || type === 'tool_search_call') {
       const id = string(item.call_id) || string(item.id)
       const name = string(item.name) || (type === 'tool_search_call' ? 'tool_search' : 'tool')
+      if (this.mode === 'live') this.asks(id, name, item.arguments ?? item.input, !item.namespace)
       if (!id) return []
       if (isCodexInternalToolCall(name, item.arguments ?? item.input)) {
         this.hiddenToolCalls.add(id)
@@ -415,6 +555,8 @@ export class CodexNormalizer implements EngineNormalizer {
 
     if (type === 'function_call_output' || type === 'custom_tool_call_output' || type === 'tool_search_output') {
       const id = string(item.call_id) || string(item.id)
+      this.turnAsking.ended(id)
+      this.settles(id, item.output)
       if (!id) return []
       if (this.hiddenToolCalls.delete(id)) return []
       const rawName = this.rawToolNames.get(id) || ''
@@ -425,13 +567,15 @@ export class CodexNormalizer implements EngineNormalizer {
       const name = this.toolNames.get(id) || 'tool'
       this.toolNames.delete(id)
       const rawOutput = outputText(item.output)
-      const isError = item.is_error === true || item.status === 'failed'
+      const shell = name === 'Bash' // only a shell prints an exit code as a header; an MCP/web result may merely quote one
+      const isError = item.is_error === true || item.status === 'failed' || (shell && nonZeroExit(rawOutput))
       return [{
         type: 'tool_end',
         payload: {
           id,
           tool: name,
           output: clip(rawOutput, MAX_OUTPUT),
+          ...(shell ? { outputTail: rawOutput.slice(-600) } : {}),
           isError,
           summary: toolSummary(name, rawOutput, isError),
         },
@@ -446,9 +590,14 @@ export class CodexNormalizer implements EngineNormalizer {
     if (!spawn) return []
     this.toolNames.delete(id)
     const parsed = parseObject(item.output)
-    const childId = string(parsed?.agent_id) || string(parsed?.thread_id)
+    // Codex 0.160's output is only `{"task_name":"/root/<name>"}`: the child's thread is in the SubAgentActivity
+    // before it, else its path names it. Without them every sub-agent read as failed (real 0.160 rollouts).
+    const started = this.startedChildren.get(id)
+    this.startedChildren.delete(id)
+    const taskName = string(parsed?.task_name)
+    const childId = string(parsed?.agent_id) || string(parsed?.thread_id) || started?.threadId || started?.path || taskName
     if (childId) {
-      const nickname = string(parsed?.nickname) || string(parsed?.name)
+      const nickname = string(parsed?.nickname) || string(parsed?.name) || taskName.split('/').pop() || ''
       if (nickname) spawn.input.name = nickname
       this.pendingSpawns.delete(id)
       this.childLaunchers.set(childId, spawn)
@@ -477,6 +626,28 @@ export class CodexNormalizer implements EngineNormalizer {
         },
       },
     ]
+  }
+
+  /** v2's sub-agent life: `started` (keyed by the spawn's call id) names the child's thread, and `completed` is
+   *  the only sign it finished: v2 writes no `<subagent_notification>`, and `wait_agent` carries no status. */
+  private subAgentActivity(item: JsonObject): LiveEvent[] {
+    const [kind, threadId, path, callId] = [item.kind, item.agent_thread_id, item.agent_path, item.id].map(string)
+    if (kind === 'started' && callId && (threadId || path)) this.startedChildren.set(callId, { threadId, path })
+    if (kind !== 'completed') return []
+    const childId = [threadId, path].find((id) => id && this.childLaunchers.has(id)) || threadId || path
+    const report = this.childReports.get(path)
+    this.childReports.delete(path)
+    return childId ? this.completeChild(childId, { output: report?.text ?? '', isError: false }) : []
+  }
+
+  /** A v2 child's message to its parent (`Message Type: FINAL_ANSWER|MESSAGE`, …, `Payload:` and the text),
+   *  kept by sender as its Task's result; a final answer outranks a later progress message. */
+  private noteChildReport(item: JsonObject): void {
+    const author = string(item.author)
+    const text = textContent(item)
+    const final = /^Message Type:\s*FINAL_ANSWER\b/m.test(text)
+    const body = (/(?:^|\n)Payload:[ \t]*\n?([\s\S]*)$/.exec(text)?.[1] ?? text).trim()
+    if (author && body && !(this.childReports.get(author)?.final && !final)) this.childReports.set(author, { text: body, final })
   }
 
   private completeFromStatus(value: unknown): LiveEvent[] {
@@ -560,6 +731,8 @@ export class CodexNormalizer implements EngineNormalizer {
       this.pendingSpawns.delete(callId)
     }
     this.pendingChildResults.clear()
+    this.startedChildren.clear()
+    this.childReports.clear()
     return events
   }
 }
@@ -584,7 +757,7 @@ export function selectCodexRecapLine(line: string): 'keep' | 'skip' | 'stop' {
   if (raw.type === 'response_item' && string(item.type) === 'message') return goalObjective(item) ? 'stop' : 'skip'
   if (raw.type !== 'event_msg') return 'skip'
   const itemType = string(item.type)
-  if (USER_TURN_TYPES.has(itemType) && messageText(item)) return 'stop'
+  if (USER_TURN_TYPES.has(itemType) && userText(item)) return 'stop'
   return AGENT_TEXT_TYPES.has(itemType) ? 'keep' : 'skip'
 }
 
@@ -599,7 +772,7 @@ export function startsCodexTurn(line: string): boolean {
   const item = payload(raw)
   if (!item) return false
   const type = string(item.type)
-  if (raw.type === 'event_msg') return USER_TURN_TYPES.has(type) && !!messageText(item)
+  if (raw.type === 'event_msg') return USER_TURN_TYPES.has(type) && !!userText(item)
   return raw.type === 'response_item' && type === 'message' && goalObjective(item) !== null
 }
 
@@ -614,6 +787,13 @@ export function codexTaskBoundary(line: string): 'begins' | 'ends' | null {
   const item = raw && raw.type === 'event_msg' ? payload(raw) : null
   const type = item ? string(item.type) : ''
   return type === 'task_started' ? 'begins' : type === 'task_complete' || type === 'turn_aborted' ? 'ends' : null
+}
+
+/** A record's word on the rollout's last task, read newest first once Codex died (#5545): a beginning opens it (true),
+ *  an end closes it (false), any other record says nothing (null). The newest record with a word is the task's state. */
+export function codexTurnMark(line: string): boolean | null {
+  const boundary = codexTaskBoundary(line)
+  return boundary === null ? null : boundary === 'begins'
 }
 
 /** The objective a `/goal` turn opener carries, or null. Whether that turn reads as the submission or a
@@ -656,7 +836,7 @@ export function lastCodexTurnText(rawLines: string[]): LastTurnText | null {
     if (raw.type !== 'event_msg') continue
     const itemType = string(item.type)
     if (USER_TURN_TYPES.has(itemType)) {
-      const message = messageText(item)
+      const message = userText(item)
       if (message) { userMessage = message; assistantText = ''; finalText = ''; sawPhase = false }
     } else if (AGENT_TEXT_TYPES.has(itemType)) {
       const message = messageText(item)

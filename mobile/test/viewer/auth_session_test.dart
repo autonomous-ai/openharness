@@ -85,6 +85,8 @@ void main() {
       expiresIn: 60,
       issuer: SessionIssuer.emailCode,
     );
+    // Who the last sign-in was, as builds before 2026-11-14 kept it.
+    storage.values['auth_account_id'] = 'person-a';
     storage.values['unrelated'] = 'kept';
     await session.clear();
     expect(storage.values, {'unrelated': 'kept'});

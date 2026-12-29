@@ -140,97 +140,116 @@ void main() {
     expect(DeviceLogHistory.fromJson('x'), isNull);
   });
 
-  group('copy', () {
-    DeviceRemovalNotice notice({
-      String signerLabel = 'Mac',
-      bool pending = false,
-      bool self = false,
-      String label = 'iPad',
-    }) => DeviceRemovalNotice(
-      pub: 'p',
-      label: label,
-      kind: 'viewer',
-      fingerprint: 'AAAA',
-      signer: 'q',
-      signerLabel: signerLabel,
-      signerFingerprint: 'E2FB·0DF5·5FD8·E6C7',
-      signerPending: pending,
-      selfRemoved: self,
-      at: 0,
-    );
-
-    test('removal notices', () {
-      expect(notice().title, 'Device removed');
-      expect(notice().sentence, 'iPad was removed from your account by Mac.');
-      expect(
-        notice(signerLabel: '').sentence,
-        'iPad was removed from your account by another device.',
-      );
-      expect(notice(self: true).title, 'Device signed out');
-      expect(notice(self: true).sentence, 'iPad signed out of your account.');
-      expect(notice(self: true, pending: true).red, isFalse);
-    });
-
-    test('a red notice shows two fingerprint groups', () {
-      final n = notice(pending: true);
-      expect(n.red, isTrue);
-      expect(n.title, 'Removed by a new device');
-      expect(
-        n.sentence,
-        'iPad was removed from your account by a new device you haven’t looked at (Mac · E2FB·0DF5…).',
-      );
-      expect(
-        notice(pending: true, signerLabel: '').sentence,
-        contains('(another device · E2FB·0DF5…)'),
-      );
-    });
-
-    DeviceLogDeparted departed({
-      String removedBy = 'q',
-      String removedByLabel = 'Mac',
-      bool self = false,
-    }) => DeviceLogDeparted(
-      pub: 'p',
-      label: 'iPad',
+  test('the flag of a removal is on the newest one that remover made of that device; without one it is a row of its own', () {
+    DevLogHistoryRow row(int seq, String op, String pub, [String? by]) =>
+        DevLogHistoryRow.fromJson({
+          'seq': seq,
+          'op': op,
+          'pub': pub,
+          'kind': 'viewer',
+          'machineId': '',
+          'label': pub,
+          'fingerprint': '',
+          'at': 0,
+          if (by != null) 'by': {'pub': by, 'label': by, 'fingerprint': ''},
+        })!;
+    DeviceLogDeparted gone(String pub, String by) => DeviceLogDeparted(
+      pub: pub,
+      label: pub,
       kind: 'viewer',
       machineId: '',
-      fingerprint: 'AAAA',
+      fingerprint: '',
       addedAt: 0,
       removedAt: 0,
-      removedBy: removedBy,
-      removedByLabel: removedByLabel,
-      selfRemoved: self,
+      removedBy: by,
+      removedByLabel: by,
+      selfRemoved: pub == by,
     );
+    final rows = [
+      row(9, 'removed', 'ipad', 'mac'),
+      row(7, 'removed', 'ipad', 'new'),
+      row(5, 'removed', 'ipad', 'new'),
+      row(4, 'signedOut', 'pixel'),
+    ];
+    DeviceLogHistory flagged(
+      List<DeviceLogDeparted> byNew, [
+      List<DeviceLogDeparted> left = const [],
+    ]) => DeviceLogHistory.flagged(
+      rows,
+      complete: true,
+      byNew: byNew,
+      left: left,
+    );
+    expect(flagged([gone('ipad', 'new')]).red, {rows[1]});
+    expect(flagged([gone('ipad', 'mac')]).red, {rows[0]});
+    expect(flagged(const [], [gone('pixel', 'pixel')]).rows, rows);
+    final own = flagged(
+      [gone('tv', 'new')],
+      [gone('tv', 'new'), gone('box', ''), gone('tab', 'tab')],
+    );
+    expect(own.red, {own.rows.first});
+    expect(
+      [
+        for (final r in own.rows.take(own.rows.length - rows.length))
+          (historySentence(r), r.pending),
+      ],
+      [
+        ('tv removed by new', true),
+        ('box removed', true),
+        ('tab signed out', true),
+      ],
+    );
+  });
 
-    test('a departed key names its remover only when something removed it', () {
-      const head = 'iPad joined your account and left before you looked.';
-      expect(departed().sentence(red: false), '$head Removed by Mac.');
-      expect(
-        departed().sentence(red: true),
-        '$head Removed by Mac, a new device you haven’t looked at.',
-      );
-      expect(
-        departed(removedByLabel: '').sentence(red: false),
-        '$head Removed by another device.',
-      );
-      expect(departed(self: true).sentence(red: false), head);
-      expect(departed(removedBy: 'p').sentence(red: true), head);
-      // Taken off the list by a review of it (no signer): nothing "removed" it.
-      expect(
-        departed(removedBy: '', removedByLabel: '').sentence(red: false),
-        head,
-      );
-      expect(
-        departed(removedBy: '', removedByLabel: '').sentence(red: true),
-        head,
-      );
-    });
+  group(
+    'who told of a removal (cli/src/lib/e2ee/deviceToldBy.vectors.json)',
+    () {
+      final vectors = jsonDecode(
+        File('test/viewer/deviceToldBy.vectors.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final pubs = (vectors['pubs'] as Map).cast<String, String>();
+      for (final c in (vectors['cases'] as List).cast<Map<String, dynamic>>()) {
+        test('${c['name']}', () async {
+          final entries = [
+            for (final e in c['entries'] as List) DevLogEntry.parse(e)!,
+          ];
+          final state = (await applyDevLogEntries(
+            DevLogState.empty(vectors['acct'] as String),
+            [for (final e in entries) e.toJson()],
+          )).state;
+          final row = devLogHistory(
+            [
+              for (final e in entries)
+                if (e.seq >= (c['from'] as int)) e,
+            ],
+            selfPub: '',
+            pending: [for (final k in c['pending'] as List) pubs[k]!],
+            active: state.active,
+          ).firstWhere((r) => r.seq == 4);
+          final told = row.toldBy;
+          expect(
+            told == null
+                ? null
+                : {
+                    'pub': told.pub,
+                    'label': told.label,
+                    'fingerprint': told.fingerprint,
+                    'flagged': told.flagged,
+                  },
+            c['toldBy'],
+          );
+        });
+      }
+    },
+  );
 
+  group('copy', () {
     DevLogHistoryRow histRow(
       String op, {
       String label = 'Mac',
       String? previous,
       String? by,
+      DevLogToldBy? toldBy,
       bool frozen = false,
     }) => DevLogHistoryRow(
       seq: 1,
@@ -244,6 +263,7 @@ void main() {
       by: by == null
           ? null
           : DevLogHistoryBy(pub: 'q', label: by, fingerprint: 'BBBB'),
+      toldBy: toldBy,
       at: 0,
       thisDevice: false,
       afterJoin: false,
@@ -266,6 +286,25 @@ void main() {
       expect(
         historySentence(histRow('removed', by: '')),
         'Mac removed by another device',
+      );
+      String told(String pub, String label, String fingerprint) =>
+          historySentence(
+            histRow(
+              'removed',
+              by: 'iPad',
+              toldBy: DevLogToldBy(
+                pub: pub,
+                label: label,
+                fingerprint: fingerprint,
+                flagged: true,
+              ),
+            ),
+          );
+      expect(told('r', 'Pixel', 'CC'), 'Mac removed by iPad, told by Pixel');
+      expect(told('r', '', 'CC'), 'Mac removed by iPad, told by CC');
+      expect(
+        told('', '', ''),
+        'Mac removed by iPad, told by an unknown device',
       );
       expect(historySentence(histRow('removed')), 'Mac removed');
       expect(historySentence(histRow('signedOut')), 'Mac signed out');

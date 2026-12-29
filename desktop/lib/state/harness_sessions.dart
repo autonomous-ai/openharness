@@ -3,6 +3,7 @@ import 'package:collection/collection.dart' show compareNatural;
 import '../core/models.dart';
 import '../core/relative_time.dart';
 import 'app_state.dart';
+import 'harness_activity.dart';
 import 'pending_question.dart';
 import 'swarm_navigation.dart';
 
@@ -40,9 +41,17 @@ String? harnessSessionUnavailable(MachineState? machine, Agent? agent) {
   return switch (agent.launchState) {
     'starting' => 'Starting',
     'failed' => 'Start failed',
+    'held' => 'Waiting',
     _ => 'Unavailable',
   };
 }
+
+/// What a harness the daemon holds back says: its reason, such as a
+/// conversation another process may have open, and the way out. Closing the
+/// pane cancels the held start (a move from a terminal included).
+String heldLaunchDetail(Agent agent) =>
+    '${agent.launchDetail ?? 'Harness is not starting it yet.'} '
+    'It starts here when that clears; close this pane to cancel.';
 
 /// A session appears once, however many tabs or viewers show it.
 class HarnessSession {
@@ -50,15 +59,19 @@ class HarnessSession {
     required this.machine,
     required this.agent,
     required this.open,
-    required this.working,
+    required this.activity,
     this.question,
   });
 
   final MachineState machine;
   final Agent agent;
-  final bool open, working;
+  final bool open;
+
+  /// [harnessActivity]'s; null when it has none.
+  final HarnessActivity? activity;
   final PendingQuestion? question;
   bool get needsInput => question != null && !agent.isStopped;
+  bool get working => activity == HarnessActivity.working;
 
   /// Conversation activity, independent of opening or focusing the session.
   DateTime? get lastActivityAt => agent.lastActivityAt;
@@ -98,14 +111,16 @@ class HarnessSession {
       ? 'Start failed'
       : agent.launchState == 'starting'
       ? 'Starting'
+      : agent.launchState == 'held'
+      ? 'Waiting'
       : needsInput
-      ? 'Needs input'
+      ? 'Needs you'
       : agent.closePlanState == 'failed'
       ? 'Could not close'
       : agent.closePlanState == 'waiting'
       ? 'Stops after finishing'
-      : working
-      ? 'Working'
+      : working || activity == HarnessActivity.background
+      ? activity!.label
       : agent.terminalAvailable
       ? 'Ready'
       : 'Unavailable';
@@ -148,7 +163,7 @@ List<HarnessSession> harnessSessions(
             machine: machine,
             agent: agent,
             open: open.contains((machine.machine.machineId, agent.id)),
-            working: machine.processingAgentIds.contains(agent.id),
+            activity: harnessActivity(app, machine.machine.machineId, agent.id),
             question: machine.blockedAgents[agent.id],
           ),
     // Keep a real pending question visible while its roster entry is missing.
@@ -161,7 +176,7 @@ List<HarnessSession> harnessSessions(
             machine: machine,
             agent: Agent(id: question.agentId, name: 'Unavailable harness'),
             open: open.contains((machine.machine.machineId, question.agentId)),
-            working: false,
+            activity: null,
             question: question,
           ),
   ];
@@ -192,7 +207,7 @@ List<HarnessSession> visibleHarnessSessions(
       row.project?.cwd,
       row.project?.branch,
       row.status,
-      row.question?.prompt,
+      row.question?.line,
     ].whereType<String>().join(' ').toLowerCase();
     return terms.every(text.contains);
   }).toList();

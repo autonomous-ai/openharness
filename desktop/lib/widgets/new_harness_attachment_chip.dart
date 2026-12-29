@@ -18,6 +18,10 @@ class NewHarnessAttachmentChip extends StatelessWidget {
   final HarnessAttachment file;
   final VoidCallback? onRemove;
 
+  /// The × in a chip stays small beside its file name; it is not a workspace
+  /// close mark ([AppIcons.closeSize]).
+  static const removeIconSize = 12.0;
+
   /// A picture shows itself; anything else, the mark of its kind.
   Widget _mark() {
     final icon = Icon(
@@ -26,11 +30,18 @@ class NewHarnessAttachmentChip extends StatelessWidget {
       size: 13,
       color: DesktopChrome.muted,
     );
-    if (!looksLikeImage(file.bytes)) return icon;
+    // A heavy file — left on disk, or a large picture pasted — shows its
+    // kind's mark: a preview would decode it whole.
+    final bytes = file.bytes;
+    if (bytes == null ||
+        bytes.length > _previewMaxBytes ||
+        !looksLikeImage(bytes)) {
+      return icon;
+    }
     return ClipRRect(
       borderRadius: BorderRadius.circular(3),
       child: Image.memory(
-        file.bytes,
+        bytes,
         key: ValueKey('new-harness-attachment-preview:${file.name}'),
         width: _previewSize,
         height: _previewSize,
@@ -44,6 +55,9 @@ class NewHarnessAttachmentChip extends StatelessWidget {
   }
 
   static const _previewSize = 16.0;
+
+  /// The largest picture previewed in its chip (a chat's form limit).
+  static const _previewMaxBytes = 10 * 1024 * 1024;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -71,7 +85,7 @@ class NewHarnessAttachmentChip extends StatelessWidget {
         AppIconButton(
           icon: AppIcons.close,
           tooltip: 'Remove ${file.name}',
-          size: AppIcons.closeSize,
+          size: removeIconSize,
           onPressed: onRemove,
         ),
       ],

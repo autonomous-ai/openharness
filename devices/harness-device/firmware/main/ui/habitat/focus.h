@@ -3,22 +3,24 @@
 #include "character_types.h"
 
 /*
- * The Focus skin: the work, not a companion.
- *
- * Tim and Tux are portraits with words arranged around them, so ht_character_layout() owns the seats
- * and hands the artwork one rectangle. Focus has no artwork — the arrangement IS the skin — so it
- * takes the whole face through the `face` pointer in character.c's registry.
+ * Focus: the work, and the dial's only character. It takes the whole face through the `face` pointer in
+ * character.c's one-row registry.
  */
 void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, uint16_t ink,
                    const char *recap);
 
 /*
- * The painter half of the registry row. Focus never draws a portrait, but ht_character_portrait()
- * calls `paint` directly and every registry entry must answer it; this draws the name alone, which is
- * the only sensible thing a portrait of "no companion" can be.
+ * Whether the agent on the next ht_focus_face() takes voice (caps hold V). Without it the resting face picks only the
+ * lines that teach the dial, none that invite talking. A setting rather than a face field: only Focus reads it.
  */
-void ht_focus_portrait(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, uint16_t ink,
-                       ht_character_size_t size, int y);
+void ht_focus_set_voice(bool can_talk);
+// Whether a hold on the next face opens APPS rather than TABS: the relaxing face's hint then says "Hold for apps".
+void ht_focus_set_hold_apps(bool apps);
+// Whether the dial can be touched (board.h: a touch chip answered at boot). Without touch the lines never ask for a
+// tap or a hold (#5669). Set once, before the first face.
+void ht_focus_set_touch(bool can_touch);
+// Whether the agent list is empty (not just none focused): the resting line then says where to start one (#5669).
+void ht_focus_set_no_agents(bool none);
 
 /* One frame, no motion. The home face's only motion is the engine's pet, which runs on clock_ms, not on
  * these frames; the other thing that animates is the compositor's own shimmer. */
@@ -26,13 +28,7 @@ bool ht_focus_motion_tick(ht_character_motion_t *m, uint32_t now, ht_character_m
                           bool quiet, bool visible, bool down, int x, unsigned level,
                           uint32_t activity);
 
-/*
- * The engine's badge: `out` gets its ht_engine glyph as UTF-8, `ink` its own colour as 0xRRGGBB, or 0
- * for "no colour of its own — draw it in the row's ink". False, and nothing written, for an engine
- * this build has no mark for; an unknown engine gets no badge rather than a wrong one.
- */
-bool ht_focus_engine_mark(const char *engine, char out[4], uint32_t *ink);
-// The engine's index into ht_icon_engine20 / ht_icon_engine28 (the LVGL firmware's own marks), or -1.
+// The engine's index into ht_icon_engine20 (the LVGL firmware's own marks), or -1.
 int ht_focus_engine_index(const char *engine);
 
 /*
@@ -42,9 +38,12 @@ int ht_focus_engine_index(const char *engine);
  */
 uint32_t ht_focus_pet_next_ms(const ht_character_face_t *f, const char *recap);
 
-// True when the face plays the pet's working scene (ui_habitat.c then shows a dot at 12 o'clock, not the bell pill).
-bool ht_focus_scene_shown(const ht_character_face_t *f, const char *recap);
-// A notice that arrived while the working scene shows: how long the pet's alert scene plays (ms, 0 = this pet has
-// none or the face is held), and where its bubble ends on the glass (the dot flies up from there).
-uint32_t ht_focus_alert_ms(const ht_character_face_t *f, const char *recap);
-void ht_focus_alert_from(const ht_character_face_t *f, int *x, int *y);
+/*
+ * Which working scene a pet with two plays (pets.h ht_pet_t.working_alt): drawn at random, once, each time the working
+ * scene starts showing for `agent` (it did not on the last call, or the face was another agent's), and kept for as long
+ * as it shows — never a change mid-turn or between frames. Sets f->working_alt; call it on every home render before
+ * drawing the face. `rnd` is esp_random on the device, a fixed source in the host tests.
+ */
+typedef struct { char agent[64]; bool shown, alt; } ht_focus_working_pick_t;
+void ht_focus_pick_working(ht_focus_working_pick_t *p, ht_character_face_t *f, const char *recap, const char *agent,
+                           uint32_t (*rnd)(void));

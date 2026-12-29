@@ -1,14 +1,57 @@
 // `harness dsh install` on real (local) git repositories: a harness that uses a viewer package
 // installs the viewer too, and narrates the viewer's phases under its own id.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
-import { DOCTOR_TIMEOUT_MS, installDsh, isTransientGitFailure, removeDsh, resolveInstallSource, runDshDoctor, type DshInstallProgress } from './install.js'
+import { DOCTOR_TIMEOUT_MS, gitStartFailure, installDsh, isTransientGitFailure, removeDsh, resolveInstallSource, runDshDoctor, type DshInstallProgress } from './install.js'
 import { dshInstallDir, installedDsh, invalidateInstalledDsh, listInstalledDsh, readInstalledIndex, type InstalledDsh } from './installed.js'
 import { HARNESS_MONOREPO, type DshRegistryEntry } from './registry.js'
+import { writeExecutable } from '../testing/executableFixture.js'
+
+// gitPath keeps the git it finds for the process, and asks the login shell when PATH has none; these tests change PATH
+// between runs, so each run looks on PATH alone, again. The git is this computer's, even where a test stubs the platform.
+vi.mock('../lib/gitOnPath.js', async (original) => {
+  const real = await original<typeof import('../lib/gitOnPath.js')>()
+  const platform = process.platform
+  return { ...real, gitPath: () => real.createProgramPath('git', () => real.findGit({ platform, loginShell: async () => null }))() }
+})
+
+// What Windows answers to the removal of a folder another program still holds a file in (holdFetched), and a disk that
+// fails the move of a fetched copy to its place (place).
+const faults = vi.hoisted(() => ({ holdFetched: false, place: false }))
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  const fetched = (path: unknown): boolean => /[\\/]\.tmp-/.test(String(path))
+  return { ...fs,
+    rmSync: (...args: Parameters<typeof fs.rmSync>) => {
+      if (faults.holdFetched && fetched(args[0]) && fs.existsSync(args[0])) throw Object.assign(new Error('EBUSY: fixture'), { code: 'EBUSY' })
+      return fs.rmSync(...args)
+    },
+    renameSync: (...args: Parameters<typeof fs.renameSync>) => {
+      if (faults.place && fetched(args[0]) && /[\\/]acme[\\/]thing$/.test(String(args[1]))) throw new Error('disk full while placing')
+      return fs.renameSync(...args)
+    },
+  }
+})
+afterEach(() => { faults.holdFetched = faults.place = false })
+
+// A setup or a doctor runs in the login shell (dsh/shell.ts): the person's own, with their rc files, took seconds a spawn here.
+// A plain sh stands in for it, as update.spec does. Written and started once per file: a new script's first exec pays
+// the system's check of it, which a loaded Mac made slow when every test paid it.
+let shellDir = ''
+let shell = ''
+beforeAll(() => {
+  shellDir = mkdtempSync(join(tmpdir(), 'dsh-install-shell-'))
+  shell = join(shellDir, 'test-shell')
+  writeFileSync(shell, '#!/bin/sh\nexec /bin/sh -c "$2"\n', { mode: 0o755 })
+  execFileSync(shell, ['-c', 'true'])
+})
+afterAll(() => { rmSync(shellDir, { recursive: true, force: true }) })
+beforeEach(() => { vi.stubEnv('SHELL', shell) })
+afterEach(() => { vi.unstubAllEnvs() })
 
 function gitRepo(dir: string, files: Record<string, string>): string {
   mkdirSync(dir, { recursive: true })
@@ -205,7 +248,7 @@ describe('installDsh, every way it can go', () => {
   const stubGit = (script: string): void => {
     const bin = join(root, 'bin')
     mkdirSync(bin, { recursive: true })
-    writeFileSync(join(bin, 'git'), `#!/bin/sh\nREAL_GIT='${REAL_GIT}'\n${script}\n`, { mode: 0o755 })
+    writeExecutable(join(bin, 'git'), `#!/bin/sh\nREAL_GIT='${REAL_GIT}'\n${script}\n`)
     process.env.PATH = `${bin}:${savedPath}`
   }
   const leftovers = (): string[] => (existsSync(env.DSH_DIR) ? readdirSync(env.DSH_DIR).filter((name) => name.startsWith('.tmp-')) : [])
@@ -246,6 +289,19 @@ describe('installDsh, every way it can go', () => {
       const again = await installDsh({ source: repo, link: true, path: 'ignored/for/a/link' })
       expect(again.ok).toBe(true)
       expect(readInstalledIndex()).toHaveLength(1)
+    })
+
+    // Node 25.3's rmSync({ force: true }) leaves a link whose checkout is gone in place, so linking again failed with EEXIST.
+    it('links again over a link whose checkout is gone', async () => {
+      const gone = join(root, 'gone')
+      mkdirSync(gone)
+      writeFileSync(join(gone, 'harness.json'), JSON.stringify({ spec: 1, id: 'acme/thing', name: 'Thing', engine: 'claude' }))
+      expect((await installDsh({ source: gone, link: true })).ok).toBe(true)
+      rmSync(gone, { recursive: true })
+      const repo = thing()
+      const again = await installDsh({ source: repo, link: true })
+      expect(again.ok, JSON.stringify(again)).toBe(true)
+      expect(realpathSync(dshInstallDir('acme/thing'))).toBe(realpathSync(repo))
     })
 
     it('a folder that is not a git checkout links with no commit', async () => {
@@ -327,6 +383,35 @@ describe('installDsh, every way it can go', () => {
       expect(leftovers()).toEqual([])
     })
 
+    it('a fetch that failed is reported, not the removal of its temporary folder', async () => {
+      const bare = gitRepo(join(root, 'src', 'bare'), { 'README.md': '# no manifest\n' })
+      faults.holdFetched = true
+      expect(await installDsh({ source: bare })).toMatchObject({ ok: false, error: 'INVALID_MANIFEST' })
+    })
+
+    it('a wrong package is reported, not the removal of its fetched copy', async () => {
+      const repo = thing()
+      faults.holdFetched = true
+      expect(await installDsh({ source: repo, expectedId: 'acme/other' })).toMatchObject({ ok: false, error: 'PACKAGE_ID_MISMATCH' })
+    })
+
+    it('installs one folder of a repo when the rest of its clone cannot be removed', async () => {
+      const repo = gitRepo(join(root, 'src', 'mono'), {
+        'store/agents/thing/harness.json': JSON.stringify({ spec: 1, id: 'acme/thing', name: 'Thing', engine: 'claude' }),
+      })
+      faults.holdFetched = true
+      const result = await installDsh({ source: repo, path: 'store/agents/thing' })
+      expect(result.ok, JSON.stringify(result)).toBe(true)
+    })
+
+    it('throws the error that stopped placing, not the removal of the fetched copy, and releases its lock', async () => {
+      const repo = thing()
+      faults.holdFetched = faults.place = true
+      await expect(installDsh({ source: repo })).rejects.toThrow('disk full while placing')
+      faults.holdFetched = faults.place = false
+      expect((await installDsh({ source: repo })).ok).toBe(true)
+    })
+
     it('a folder the repo lacks at a ref is said with the ref; a path that is a file fails at the sparse checkout', async () => {
       const repo = gitRepo(join(root, 'src', 'mono'), { 'store/agents/file': 'not a folder\n' })
       expect(await installDsh({ source: repo, ref: 'main', path: 'store/agents/nope' }))
@@ -359,13 +444,30 @@ describe('installDsh, every way it can go', () => {
       expect(await installDsh({ source: 'https://example.com/thing.git' })).toEqual({ ok: false, error: 'CLONE_FAILED', detail: 'git clone exited 1: Receiving objects: 20%' })
     })
 
-    it('no git at all is a failed clone that says so', async () => {
+    it('no git at all is its own refusal, said in words, whichever way the package is fetched', async () => {
+      // The Windows installer does not install Git: 7 of the 11 Windows installs of 2026-10-28 failed in under a
+      // second as a bare `spawn git ENOENT` clone failure.
       const empty = join(root, 'empty-bin')
       mkdirSync(empty)
       process.env.PATH = empty
-      const result = await installDsh({ source: 'https://example.com/thing.git' })
-      expect(result).toMatchObject({ ok: false, error: 'CLONE_FAILED' })
-      expect(!result.ok && result.detail).toContain('ENOENT')
+      const detail = 'Git is not installed on this computer, and installing a harness needs it. Install Git, then try again.'
+      for (const [ref, path] of [[undefined, undefined], ['a'.repeat(40), undefined], [undefined, 'store/agents/thing']] as const) {
+        const frames: DshInstallProgress[] = []
+        const result = await installDsh({ source: 'https://example.com/thing.git', ref, path, onProgress: (p) => frames.push(p) })
+        expect(result, `${ref} ${path}`).toEqual({ ok: false, error: 'GIT_UNAVAILABLE', detail })
+        expect(frames.at(-1)).toEqual({ id: null, phase: 'failed', error: 'GIT_UNAVAILABLE', detail })
+      }
+      expect(leftovers()).toEqual([])
+    })
+
+    it('on Windows, where git does not come with the system, no git says to install Git for Windows', () => {
+      const missing = Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' })
+      expect(gitStartFailure(missing, 'win32')).toBe('Git is not installed on this computer, and harnesses are installed with it. Install Git for Windows from https://git-scm.com/download/win (or run: winget install --id Git.Git -e), then try again.')
+      // Elsewhere, the plain sentence; any other failure to start, what Node said.
+      const plain = 'Git is not installed on this computer, and installing a harness needs it. Install Git, then try again.'
+      expect(gitStartFailure(missing, 'darwin')).toBe(plain)
+      expect(gitStartFailure(missing, 'linux')).toBe(plain)
+      expect(gitStartFailure(Object.assign(new Error('spawn git EACCES'), { code: 'EACCES' }), 'win32')).toBe('spawn git EACCES')
     })
 
     it('a clone still running after ten minutes is stopped, and said to have been', async () => {
@@ -417,13 +519,19 @@ describe('installDsh, every way it can go', () => {
 
     it('git is run with a stall limit and no credential prompt, on top of the daemon\'s environment', async () => {
       stubGit(`printf 'env %s %s %s %s\\n' "$GIT_HTTP_LOW_SPEED_LIMIT" "$GIT_HTTP_LOW_SPEED_TIME" "$GIT_TERMINAL_PROMPT" "$DSH_SPEC_MARK" >&2\nexit 1`)
-      process.env.DSH_SPEC_MARK = 'still-here'
+      // Values of the daemon's own that install.ts never uses, so only its own can print: CI sets the two stall ones too.
+      const own = { GIT_HTTP_LOW_SPEED_LIMIT: '7', GIT_HTTP_LOW_SPEED_TIME: '9', GIT_TERMINAL_PROMPT: '1', DSH_SPEC_MARK: 'still-here' }
+      const before = Object.fromEntries(Object.keys(own).map((name) => [name, process.env[name]]))
+      Object.assign(process.env, own)
       try {
         const lines: string[] = []
         await installDsh({ source: 'https://example.com/thing.git', onLine: (line) => lines.push(line) })
         expect(lines).toContain('env 1024 60 0 still-here')
       } finally {
-        delete process.env.DSH_SPEC_MARK
+        for (const [name, value] of Object.entries(before)) {
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+        }
       }
     })
 
@@ -461,6 +569,41 @@ describe('installDsh, every way it can go', () => {
   })
 
   describe('setup, the used viewer, and the doctor', () => {
+    describe('on a computer with no shell for them (Windows)', () => {
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+      // Only the check reads the platform here: the fixture's clone and its harness folder are the real ones.
+      beforeEach(() => { Object.defineProperty(process, 'platform', { ...platform, value: 'win32' }) })
+      afterEach(() => { Object.defineProperty(process, 'platform', platform) })
+
+      it('a harness with a setup or a doctor is refused once fetched, before it is placed, and nothing stays on disk', async () => {
+        // 2026-10-28: every Store install on Windows failed; their setup and doctor ran through a /bin/sh Windows lacks.
+        // The review of #2026 found the refusal came after the package was placed, so its files stayed, unrecorded.
+        // They run in Git Bash now; this computer, taken for Windows, has none (no Program Files, no git.exe on PATH).
+        const detail = 'This harness runs a setup or check script, which needs Git Bash on Windows, and it was not found. Install Git for Windows from https://git-scm.com/download/win (or run: winget install --id Git.Git -e), then try again.'
+        const placed = (): boolean => { try { lstatSync(dshInstallDir('acme/thing')); return true } catch { return false } }
+        for (const [toolchain, link] of [[{ setup: 'setup.sh' }, false], [{ doctor: 'doctor.sh' }, false], [{ setup: 'setup.sh' }, true]] as const) {
+          rmSync(join(root, 'src'), { recursive: true, force: true })
+          const repo = thing({ toolchain }, { 'setup.sh': '#!/bin/sh\ntouch set-up\n', 'doctor.sh': '#!/bin/sh\ntouch checked\n' })
+          const frames: DshInstallProgress[] = []
+          const result = await installDsh({ source: repo, link, onProgress: (p) => frames.push(p) })
+          const what = `${JSON.stringify(toolchain)} link=${link}`
+          expect(result, what).toEqual({ ok: false, error: 'SHELL_UNAVAILABLE', detail })
+          expect(frames.at(-1)).toEqual({ id: 'acme/thing', phase: 'failed', error: 'SHELL_UNAVAILABLE', detail })
+          expect(frames.map((f) => f.phase)).toEqual(['clone', 'failed'])
+          expect(placed(), what).toBe(false)
+          expect(leftovers(), what).toEqual([])
+          expect(existsSync(join(repo, 'set-up'))).toBe(false)
+          expect(readInstalledIndex()).toEqual([])
+        }
+      })
+
+      it('a harness with neither installs as before', async () => {
+        const result = await installDsh({ source: thing() })
+        expect(result.ok, JSON.stringify(result)).toBe(true)
+        expect(readInstalledIndex().map((record) => record.id)).toEqual(['acme/thing'])
+      })
+    })
+
     it('a bare script name is the harness\'s own script, as `harness dsh check` reads it, not a PATH lookup', async () => {
       // Found by this spec: `"setup": "setup.sh"` (the shape spec/README.md shows for a viewer package)
       // passed the check, which looks for the file, and then failed install with "command not found".

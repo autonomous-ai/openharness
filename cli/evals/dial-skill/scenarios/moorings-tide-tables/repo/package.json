@@ -1,0 +1,15 @@
+{
+  "name": "skerrylane-club-site",
+  "version": "2.4.0",
+  "private": true,
+  "description": "Data and pages for the Skerry Lane Sailing Club site: moorings, tides and the club calendar",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "tides:pull": "node scripts/pull-tides.js",
+    "calendar": "node scripts/print-calendar.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

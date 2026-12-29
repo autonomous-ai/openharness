@@ -303,12 +303,13 @@ void main() {
     expect(browser.transaction, isNull);
   });
 
+  // The workspace is its origin's front door, hosted or local.
   for (final (origin, path) in [
     ('https://harness.example', '/auth/callback'),
     ('http://127.0.0.1:54732', '/callback'),
   ]) {
     test(
-      'callback on $origin cleans the URL, exchanges once, and persists the session',
+      'callback on $origin cleans the URL to the workspace at /, exchanges once, and persists the session',
       () async {
         callback(origin: origin, path: path);
         final first = login.checkStatus();

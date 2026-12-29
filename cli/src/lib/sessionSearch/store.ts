@@ -13,11 +13,16 @@
 
 import { chmodSync, existsSync, rmSync } from 'node:fs'
 
-import { builtinSqlite } from '../sqliteRead.js'
+import { builtinSqlite } from '../sqliteBuiltin.js'
 import type { IndexedTurn } from './turns.js'
 
 // Rebuild schema 10's external-engine index with Codex app/editor context removed from asks.
 const SCHEMA_VERSION = '11'
+/** How long the daemon's connection waits for another's lock (a reader's, for a checkpoint). */
+const BUSY_WAIT_MS = 1_000
+
+/** Database path shared with the CLI without loading CLI commands into search. */
+export const SESSION_SEARCH_FILE = 'session-search.db'
 
 /** The row that holds a session's name, title and folder: searchable beside its turns. */
 export const HEADER_TURN = -1
@@ -52,7 +57,8 @@ export interface IndexedSession {
   /**
    * A conversation Harness did not start (lib/sessionSearch/external.ts), whose `agentId` is empty:
    * its title (Codex's thread name, Claude's own title, else the first ask), the folder it resumes in,
-   * and where it ran. Empty for a Harness session.
+   * and where it ran. A Harness session has its harness's title (else the name the apps show for it)
+   * and folder, as they were when it was last indexed, and no origin.
    */
   title?: string
   cwd?: string
@@ -75,6 +81,8 @@ export interface ExternalHit {
 }
 
 export interface SearchHit {
+  /** Present only in requested catalog pages, including previous sessions of an owned agent. */
+  catalogEntry?: ExternalHit
   sessionId: string
   agentId: string
   engine: string
@@ -162,6 +170,8 @@ const TAIL_CHARS_MAX = 64_000
 const TAIL_BATCH = 16
 
 export interface SearchOptions {
+  /** Ordered metadata pages for a client-side fuzzy picker; no transcript bodies. */
+  catalogAfter?: string
   limit?: number
   /** Only sessions worked on in this window (epoch ms, inclusive). */
   from?: number
@@ -176,7 +186,7 @@ export const COMMON_MATCHES = 30_000
 
 /**
  * Query words as the index sees them: each split into its letter-and-digit parts, since the index
- * splits on everything else — "swarm_search.dart" and "OH-14" become phrases of their parts.
+ * splits on everything else — "app_state.dart" and "OH-14" become phrases of their parts.
  */
 function queryWords(query: string): string[][] {
   const seen = new Set<string>()
@@ -205,6 +215,25 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&
 function wordPattern(parts: string[]): RegExp {
   const body = parts.map(escapeRegExp).join('[^\\p{L}\\p{N}]+')
   return new RegExp(`(?<![\\p{L}\\p{N}])${body}[\\p{L}\\p{N}]*`, 'giu')
+}
+
+/**
+ * A word as typed and its common English endings: "mode" is mode, modes, moded and moding, never "model". The
+ * index keeps words as written (unicode61, no stemming), so a typed-out word would otherwise miss its plural.
+ */
+export function wordFamily(word: string): string[] {
+  if (!/^\p{L}{2,}$/u.test(word)) return [word]
+  const forms = new Set([word, `${word}s`])
+  if (word.endsWith('e')) { forms.add(`${word}d`); forms.add(`${word.slice(0, -1)}ing`) }
+  else { forms.add(`${word}es`); forms.add(`${word}ed`); forms.add(`${word}ing`) }
+  if (/[^aeiou]y$/u.test(word)) { forms.add(`${word.slice(0, -1)}ies`); forms.add(`${word.slice(0, -1)}ied`) }
+  return [...forms]
+}
+
+/** Where a query word occurs as a whole word, in any form of its family; a phrase of parts, as itself. */
+function wholePattern(parts: string[]): RegExp {
+  const body = parts.length > 1 ? parts.map(escapeRegExp).join('[^\\p{L}\\p{N}]+') : `(?:${wordFamily(parts[0]).map(escapeRegExp).join('|')})`
+  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'giu')
 }
 
 const SNIPPET_BEFORE = 4
@@ -320,9 +349,10 @@ export class SessionSearchStore {
       db.exec('PRAGMA journal_mode = WAL')
       db.exec('PRAGMA synchronous = NORMAL')
     }
-    db.exec('PRAGMA busy_timeout = 1000')
+    db.exec(`PRAGMA busy_timeout = ${BUSY_WAIT_MS}`)
     const store = new SessionSearchStore(db)
     store.migrate()
+    store.forgetForGood()
     if (fresh) {
       // What people said to their agents: this user's eyes only, like the transcripts themselves.
       for (const suffix of ['', '-wal', '-shm']) {
@@ -384,6 +414,19 @@ export class SessionSearchStore {
       END;
     `)
     this.db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)").run(SCHEMA_VERSION)
+  }
+
+  /**
+   * A deleted harness's words leave the files (with `checkpoint`), and its conversation stays out of
+   * the index while its engine still keeps it (OpenClaw's store). The pragma zeroes what a delete frees;
+   * FTS5's own `secure-delete` option was not used: it made every write about 14x slower (Node 24.22,
+   * SQLite 3.53.4). Additive and run at every open, outside `migrate`, so no schema version changes and
+   * a rebuild keeps what is excluded.
+   */
+  private forgetForGood(): void {
+    this.db.exec('PRAGMA secure_delete = ON')
+    this.db.exec('CREATE TABLE IF NOT EXISTS excluded (session_id TEXT PRIMARY KEY)')
+    this.db.exec('CREATE INDEX IF NOT EXISTS sessions_by_agent ON sessions (agent_id)')
   }
 
   private statement(sql: string): Statement {
@@ -499,6 +542,47 @@ export class SessionSearchStore {
     return this.statement('SELECT session_id FROM sessions').all().map((row) => row.session_id as string)
   }
 
+  /** Every session filed under a Harness agent; none for '', which every outside conversation shares. */
+  sessionsOf(agentId: string): string[] {
+    if (!agentId) return []
+    return this.statement('SELECT session_id FROM sessions WHERE agent_id = ?').all(agentId).map((row) => row.session_id as string)
+  }
+
+  /** Keeps a deleted conversation out of the index, across restarts, while its engine still has it. */
+  exclude(sessionId: string): void {
+    this.statement('INSERT OR IGNORE INTO excluded (session_id) VALUES (?)').run(sessionId)
+  }
+
+  include(sessionId: string): void {
+    this.statement('DELETE FROM excluded WHERE session_id = ?').run(sessionId)
+  }
+
+  excluded(): Set<string> {
+    return new Set(this.statement('SELECT session_id FROM excluded').all().map((row) => row.session_id as string))
+  }
+
+  /** Whether a delete removed rows since the last `checkpoint`. */
+  private erased = false
+
+  /**
+   * After a delete, merges the FTS index into one segment: FTS5 keeps a deleted row's entries until its
+   * own merges reach them, and the merge frees their pages for the pragma to zero. Only after a delete
+   * that removed rows, since a merge rewrites the whole index (4.2 s on a 725 MB one) and a purge deletes
+   * once per session key. Then moves the WAL into the database and empties it, so the pages that held
+   * the words leave the WAL file too. False when a reader's open read kept it from finishing: the words
+   * stay in the files until a later one finishes. Without [wait], a reader is not waited for: the wait
+   * holds this thread, the daemon's, for up to BUSY_WAIT_MS.
+   */
+  checkpoint(wait = true): boolean {
+    if (this.erased) {
+      this.db.exec("INSERT INTO turns_fts (turns_fts) VALUES ('optimize')")
+      this.erased = false
+    }
+    if (!wait) this.db.exec('PRAGMA busy_timeout = 0')
+    try { return Number(this.statement('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy) === 0 }
+    finally { if (!wait) this.db.exec(`PRAGMA busy_timeout = ${BUSY_WAIT_MS}`) }
+  }
+
   /**
    * Replaces the session's turns from `fromTurn` on with `turns` and records where the next pass
    * starts, in one transaction: a reader never sees a half-written session.
@@ -525,10 +609,12 @@ export class SessionSearchStore {
   removeSession(sessionId: string): void {
     this.meta = null
     this.windowSessions = null
-    this.transaction(() => {
-      this.statement('DELETE FROM turns WHERE session_id = ?').run(sessionId)
+    const removed = this.transaction(() => {
+      const turns = this.statement('DELETE FROM turns WHERE session_id = ?').run(sessionId) as { changes: number | bigint }
       this.statement('DELETE FROM sessions WHERE session_id = ?').run(sessionId)
+      return Number(turns.changes) > 0
     })
+    if (removed) this.erased = true
   }
 
   counts(): { sessions: number; turns: number } {
@@ -547,6 +633,17 @@ export class SessionSearchStore {
   commonMatches = COMMON_MATCHES
 
   search(query: string, options: SearchOptions = {}): SearchHit[] {
+    if (options.catalogAfter !== undefined) {
+      const limit = Math.max(1, Math.min(options.limit ?? 100, 100))
+      return this.statement('SELECT session_id, agent_id, engine, header, last_at, title, cwd, origin FROM sessions WHERE session_id > ? ORDER BY session_id LIMIT ?')
+        .all(options.catalogAfter, limit).map((row) => ({
+          sessionId: String(row.session_id), agentId: String(row.agent_id), engine: String(row.engine),
+          turn: -1, at: row.last_at as number | null, lastAt: row.last_at as number | null,
+          field: 'name' as const, snippet: String(row.header), together: true, score: 0,
+          catalogEntry: { title: String(row.title || row.header || ''), cwd: String(row.cwd ?? ''), origin: String(row.origin || 'harness') },
+          ...(row.agent_id ? {} : { external: { title: String(row.title ?? ''), cwd: String(row.cwd ?? ''), origin: String(row.origin ?? '') } }),
+        }))
+    }
     const terms = queryTerms(query)
     const limit = Math.max(1, Math.min(options.limit ?? 30, 100))
     const now = options.now ?? Date.now()
@@ -666,13 +763,17 @@ export class SessionSearchStore {
         return { sid, match, session, score }
       })
       .sort((a, b) => Number(b.match.together) - Number(a.match.together) || b.score - a.score)
-      .slice(0, limit)
+      // A few more than are shown, for step 5 to choose from.
+      .slice(0, Math.min(100, limit * 3))
 
     // 4. For the hits only: which field matched, and the words around it — what the person asked
     // says the most about a session, then its name, then the answer, then the tools.
-    const patterns = queryWords(query).map(wordPattern)
+    const words = queryWords(query)
+    const patterns = words.map(wordPattern)
+    const wholes = words.map(wholePattern)
+    const holds = (pattern: RegExp, text: string) => { pattern.lastIndex = 0; return pattern.test(text) }
     const text = this.statement('SELECT name, ask, answer, tools FROM turns WHERE id = CAST(? AS INTEGER)')
-    return ranked.map(({ sid, match, session, score }) => {
+    const hits = ranked.map(({ sid, match, session, score }) => {
       const row = text.get(match.id)
       let field: (typeof FIELDS)[number] = 'ask'
       let snippet = ''
@@ -684,7 +785,7 @@ export class SessionSearchStore {
           break
         }
       }
-      return {
+      const hit: SearchHit = {
         sessionId: sid,
         agentId: session.agentId,
         engine: session.engine,
@@ -697,7 +798,18 @@ export class SessionSearchStore {
         score: Math.round(score * 1000) / 1000,
         ...externalOf(session),
       }
+      // A word typed out that this turn holds only as the start of a longer one: "mode" in "model".
+      const said = FIELDS.map((name) => String(row?.[name] ?? '')).join('\n')
+      return { hit, partial: words.some((_, at) => holds(patterns[at], said) && !holds(wholes[at], said)) }
     })
+    // 5. Such a hit goes below the ones that hold the words as words; otherwise the order above stands. On one
+    // Mac's index (2026-10-10) "dark mode" put a desk-lamp *model* first and "mode" found only "model". A
+    // word still being typed is a part of every hit alike, so it moves nothing.
+    return hits
+      .map((entry, at) => ({ ...entry, at }))
+      .sort((a, b) => Number(b.hit.together) - Number(a.hit.together) || Number(a.partial) - Number(b.partial) || a.at - b.at)
+      .slice(0, limit)
+      .map((entry) => entry.hit)
   }
 
   /** The last window asked about, and its sessions: typing on, the window stays the same. */

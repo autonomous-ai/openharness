@@ -1,226 +1,119 @@
+import type { MessageReceipt, StopSource } from './lib/sessionInput.js'
+import { isLocalOnly, withoutUpdate } from './lib/cardUpdate.js'
+import { slimForRelay } from './lib/slimForRelay.js'
 import type { PurgeAgentService } from './lib/purgeAgentService.js'
-import type { Asker, PromptScopes } from './core/api.js'
+import { MESSAGES_REQUESTS, SHARE_REQUESTS, type Asker, type LocalWindows, type WindowSurface, type BackendNotice, type GatewayEvents, type GatewayPort, type ModelsPort, type RemoteClient, type RemoteRole, type RemoteTransport, type TabFrame } from './core/api.js'
 import { ServiceUnavailableError } from './core/serviceHost.js'
+import { countWindows } from './lib/windowSurfaces.js'
+import type { ViewerStreams } from './core/viewerStreams.js'
+import type { BrowserStreams } from './core/browserStreams.js'
 import type { ActivityFrame } from './lib/turnActivity.js'
-import { readSessionGitPullRequest } from './lib/sessionGitPullRequest.js'
 import { MonitorCompletions } from './lib/harnessMonitor.js'
-import type { HarnessShareOwner } from './sharing/owner.js'
-import { SHARE_REQUEST_TYPES } from './sharing/protocol.js'
-import { AutonomousDeviceRelay } from './lib/autonomous-device/relay.js'
-import { deviceDump } from './lib/autonomous-device/dump.js'
-import type { AutonomousDeviceService, AutonomousDeviceFrame } from './lib/autonomous-device/service.js'
+import type { WifiCore } from './core/wifi.js'
 /**
- * BackendSocket — the CLI's dial-out connection to the backend's `/api/adapter-ws`.
+ * BackendSocket — the clients' hub and the request dispatch: the windows and tools on this computer
+ * (localWsServer.ts), and the remote clients the gateway hands on (gateway/gateway.ts), each in its own
+ * order, behind one gate until the daemon is ready.
  *
- * The adapter occupies the NODE side of its agentId on the backend hub:
- *   - `up`   { t:'up', frame }            → normalized claude events + `<x>_result` RPC replies
- *   - `down` { t:'down', connId, frame }  → web chat/control + data-plane RPC requests
- *
- * Mirrors the hosted runtime’s managerSocket: idempotent connect, exponential backoff (1s→30s),
- * WS liveness (`lib/wsLiveness.ts`: ping every 20s, 60s deadline on silence) + a 15s app-level
- * `{t:'ping'}` that refreshes the backend presence key, and a bounded FIFO queue for client-facing
- * outbound frames.
- *
- * Auth: the SSO access token rides as the first WS subprotocol.
+ * It holds no link and no key. The backend link, the E2EE sessions, the terminals' P2P channels and the
+ * Wi-Fi device's direct links are the gateway's (the core boundary, step 10, R1:
+ * docs/design/2026-10-06-core-boundary-next.md): a remote client's request reaches this socket opened,
+ * with the role its session proved, and everything this socket has for a remote client leaves through
+ * the gateway, which seals it.
  */
 
-import { WebSocket } from 'ws'
-import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness, type LivenessWatch } from './lib/wsLiveness.js'
-import { existsSync } from 'node:fs'
 import { join } from 'path'
-import { hostname, homedir } from 'os'
+import { hostname } from 'os'
 import { env } from './config/env.js'
-import { AuthSessionManager, AuthSessionError } from './lib/authSession.js'
-import { VERSION } from './version.js'
 import { registry, projectDisplayName, type RegisteredSession } from './lib/registry.js'
 import type { CloseAgentService } from './lib/closeAgentService.js'
-import { isHiddenBuiltin } from './dsh/builtins.js'
-import { ENGINES, type AgentEngine } from './engines/types.js'
-import { listDir } from './lib/fsBrowse.js'
-import { linkCodexProfile, listCodexProfiles } from './lib/codexProfiles.js'
-import { gridCliPresence } from './lib/gridExec.js'
-import { GridFleetRpc, GRID_FLEET_PROTOCOL, GRID_FLEET_MAX_TIMEOUT_MS, parseGridFleetRequest } from './lib/gridFleetRpc.js'
-import { ApiConnectionError, ApiConnections, apiConnectionsRequest } from './lib/apiConnections.js'
-import { apiModelsRequest, rememberSavedApis, resolveApiTarget } from './lib/apiModels.js'
-import { isApiLaunch, parseGridLaunchOverride, type GridLaunchOverride } from './lib/gridLaunch.js'
-import { listAllGridModels, onGridModelsChanged, retargetPrewarm } from './lib/gridModels.js'
-import { gridModelsPayload } from './lib/gridModelsPayload.js'
-import { resolveGridTarget } from './lib/gridTarget.js'
-import type { GridAttachResult } from './lib/gridAttach.js'
-import { deriveHarnessGridName } from './lib/gridDerive.js'
-import { supportsFirstPrompt } from './lib/engineLaunch.js'
-import { readAccountUsage, type AccountUsageReading } from './lib/accountUsage.js'
-import { probeEngines } from './lib/engineProbe.js'
-import { readMachineResources } from './lib/machineResources.js'
-import { harnessDevicesRequest, type HarnessDevicesService } from './lib/harnessDevices.js'
-import { createHarnessResourcesReader } from './lib/harnessResources.js'
-import { createHarnessStorageReader } from './lib/harnessTelemetry.js'
-import { engineInstallRecipe } from './lib/engineInstall.js'
-import { projectPreview } from './lib/projectPreview.js'
-import { readGitProject } from './lib/gitProject.js'
-import { agentFrame, type AgentDshContext, type AgentFrame } from './lib/agentFrame.js'
-import { agentTokenUsage } from './lib/agentTokenUsage.js'
-import { listInstalledDsh } from './dsh/installed.js'
-import { OrchestratorService, hasSavedProjects } from './orchestrator/service.js'
-import { OrchestratorError } from './orchestrator/model.js'
-import { orchestratorRequest } from './orchestrator/wire.js'
-import { TeamService } from './teams/service.js'
-import { SwarmPromptScopes } from './teams/promptScope.js'
-import { ChannelDirectory } from './teams/channels.js'
-import { TeamMailbox } from './teams/mailbox.js'
-import { teamRequest, teamDeliveryRequest, TEAM_REQUEST_TYPES, teamFailure } from './teams/wire.js'
-import { teamRpc } from './teams/client.js'
-import { Address, Id, OperationId, Receipt, TeamError, type MemberRuntime } from './teams/model.js'
-import { shellQuote } from './orchestrator/prompts.js'
-import type { SessionInputDelivery } from './lib/sessionInput.js'
+import type { AgentEngine } from './engines/types.js'
+import { gridCliPresence } from './lib/gridBinary.js'
+import { GRID_FLEET_PROTOCOL, GRID_FLEET_MAX_TIMEOUT_MS } from './lib/gridFleetProtocol.js'
+import { isApiLaunch, parseGridLaunchOverride, type GridLaunchOverride } from './lib/gridLaunchWire.js'
+import type { LaunchModel } from './lib/launchModel.js'
+import type { ScmLaunchRecord } from './scm/types.js'
+import type { StartedBy } from './lib/agentAttribution.js'
+import { agentFrame, type AgentFrame } from './lib/agentFrame.js'
+import type { ProductUsageMetric } from './lib/productUsageContract.js'
+import { createUsageOutcomes } from './core/usageOutcomes.js'
+import type { AgentTokenUsage } from './lib/agentUsageWire.js'
 import { terminalHandoffRequest } from './lib/terminalHandoff.js'
-import { routeVoiceTask } from './lib/voiceRouter.js'
-import { MediaPreviewError, readMediaPreviewChunk } from './lib/mediaPreview.js'
-import { ViewerForwarder } from './lib/viewerForwarder.js'
-import { InteractiveViewers } from './lib/interactiveViewer.js'
-import { OwnerCommands, OWNER_COMMAND_TYPES } from './lib/ownerCommands.js'
-import { VIEWER_DOWN_TYPES } from './lib/viewerWire.js'
-import { E2eeManager, type LinkedPeer, type PairResult } from './lib/e2ee/manager.js'
-import { MachinePeerStore } from './lib/e2ee/machinePeers.js'
+import { OwnerCommands, ROUTE_COMMAND_TYPES } from './lib/ownerCommands.js'
+import { VIEWER_DOWN_TYPES } from './lib/viewerFrames.js'
 import type { TerminalStreamManager } from './lib/terminalStreamManager.js'
-import {
-  decodeTerminalHop,
-  encodeTerminalLocal,
-  encodeTerminalHop,
-  TerminalHopDirection,
-  type TerminalBinaryClear,
-} from './lib/terminalBinary.js'
-import { b64d, fingerprint, isWrapped } from './lib/e2ee/core.js'
-import { encryptRpcResult, PAIR_REQUESTS, PLATE_REQUEST, rpcResultType } from './lib/e2ee/applicationFrames.js'
-import { DEVICE_RECENT_SAFE_FRAME_BYTES, fitRecentReplyPayloadForDevice } from './lib/deviceRecentTrim.js'
-import { shouldReplayCommander } from './lib/commanderReplay.js'
-import { sid, logFrame } from './lib/log.js'
-import {
-  TerminalP2pResponderPool,
-  TERMINAL_P2P_DOWN_TYPES,
-  TERMINAL_P2P_SIGNAL_TYPES,
-  type TerminalP2pData,
-  type TerminalP2pSignal,
-} from './lib/terminalP2p.js'
+import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from './lib/terminalBinary.js'
+import { BACKEND_ONLY_DOWN_TYPES, GATEWAY_REQUEST_TYPES, isLocalClientId, logSafeType, PAIR_REQUESTS, PLATE_REQUEST, rpcResultType, type DownTransport } from './lib/relayFrames.js'
+import { errorKind, sid, logFrame } from './lib/log.js'
+import { spreadNotice } from './lib/spreadNotice.js'
+import { eventAgentId, GUEST_REFUSALS, guestVerdict } from './core/guestPolicy.js'
+import { createToolWatches } from './core/toolWatches.js'
 
-/** Answers the device `project_recent` RPC — set by cli.ts to the CommanderMirror's `recent`. */
-export type RecentProvider = (sessionId: string, n: number) => Array<{ kind: string; text: string; recap?: string }>
+export { isLocalClientId, type DownTransport }
 
-
-const APP_PING_MS = 15_000
-// Floor between two `app_presence` up-frames while a window is attached. Rides the 15s app-ping
-// tick; the backend only needs to hear about it about once a minute (it floors its own Mongo write
-// at five). `open` is never held back — it is the one that counts as a session in
-// `user_daily_presence`.
-const APP_PRESENCE_UP_MS = 60_000
-// How long the opening handshake may take before the attempt is abandoned and retried. `ws` waits
-// forever by default, and the heartbeat below only starts on 'open' — so a TCP connection that came
-// up while the network was flapping but never got its upgrade answered sat in CONNECTING for hours,
-// `this.ws` set, every later connect() returning early, and the daemon reporting "cloud
-// reconnecting…" until someone restarted it.
-const HANDSHAKE_TIMEOUT_MS = 15_000
-const BASE_DELAY_MS = 1_000
-const MAX_DELAY_MS = 30_000
-const QUEUE_MAX = 2_000
 /** Requests one local connection may queue before the daemon is ready (see `openRequests`). The app
  *  sends a handful on connect; hundreds is a client looping, not a person. */
 const MAX_REQUESTS_BEFORE_READY = 256
+/** Bound detached history preparation too, before an engine reader's own admission applies. */
+const MAX_HISTORY_REQUESTS = 16
+/** Covers the longest reader's request and parts budgets (Amp: 25 seconds each), including preparation. */
+const HISTORY_WAIT_MS = 60_000
+
+/** Within how long this computer's windows hear an invitation given or taken back: the backend now answers the shares list in
+ *  tens of milliseconds, and 10 s spreads every member's read of it over a hundred times that. */
+const SHARES_NOTICE_SPREAD_MS = 10_000
+/** A terminal stream's bookkeeping, handled as it arrives rather than in its connection's line — see `enqueueDown`. */
+const TERMINAL_BOOKKEEPING_TYPES: ReadonlySet<string> = new Set(['terminal_ack', 'terminal_alive'])
+/** An upload's control frames, which go in line with its chunks — see `enqueueDown`. */
+const TERMINAL_UPLOAD_CONTROL_TYPES: ReadonlySet<string> = new Set(['terminal_chunked_upload_begin', 'terminal_chunked_upload_cancel'])
+/** Agent Messages' requests, which the frame log leaves out: they carry what agents say to each other. */
+const MESSAGE_REQUESTS: ReadonlySet<string> = new Set(MESSAGES_REQUESTS)
+/** Share's requests, which the frame log leaves out as well: they carry who a harness is shared with. */
+const SHARE_REQUEST_TYPES: ReadonlySet<string> = new Set(SHARE_REQUESTS)
+/** The agent browser's frames are never logged, in or out: its settings carry a proxy's password, their replies the
+ *  proxy's host, and a proxy test's the proxy's exit address (services/agentBrowser.ts). */
+const UNLOGGED_BROWSER = 'agent_browser_'
+/** Whether an outgoing frame goes to the frame log (`LOG_FRAMES`). */
+const logged = (frame: Frame): boolean => env.LOG_FRAMES && !String(frame.type).startsWith(UNLOGGED_BROWSER)
 
 export type Frame = Record<string, unknown>
-type OutboundEnvelope = Record<string, unknown>
 
 export interface LocalClientSink {
   sendFrame: (frame: Frame) => boolean
   sendBinary: (frame: Uint8Array) => boolean
 }
 
-/** A loopback desktop connection (localWsServer.ts), as opposed to a cloud/relay one. */
-export function isLocalClientId(connId: string): boolean {
-  return connId.startsWith('local:')
+/** Who sent a request, as the core knew it when the request came: what it may do is decided by this at its turn. */
+interface Sender {
+  transport: DownTransport
+  /** A process on this computer; `tool` when it said it is one, not a window. */
+  local: boolean
+  tool: boolean
+  /** A remote client: the role of the session that sealed the frame, and what the gateway said of it (null: nothing). */
+  role: RemoteRole | null
+  client: RemoteClient | null
 }
 
-/**
- * Where a down-frame came from, carried with it to `dispatchDown`.
- *
- * `relay` is the backend link and ONLY the backend link; `local` is a process on this machine
- * talking to the daemon's local socket; `p2p` is a paired device over its own channel. The
- * distinction is a trust boundary, not bookkeeping: a handful of frames are the backend's alone to
- * send, and before `local` existed they were accepted from anything that could open the local port.
- */
-export type DownTransport = 'relay' | 'local' | 'p2p'
-
-/**
- * Down-frames only the BACKEND may send, refused from every other transport.
- *
- * Each one hands the daemon an instruction no client is entitled to give:
- *   - `machine_meta` names the account's private grid — the inference endpoint every agent on this
- *     computer is then pointed at. Forged, it redirects the account's work to a grid of the
- *     sender's choosing. A leftover test script did exactly this by accident once.
- *   - `machine_revoked` clears the stored SSO session and exits the daemon. Forged, it is a
- *     one-frame forced sign-out and denial of service.
- *
- * Neither is sent by any client in this repository — only by `backend/src/lib/adapterWs.ts` and
- * `backend/src/services/MachineService.ts` — so there is nothing to stay compatible with. The
- * backend blocks its OWN `__`-prefixed control frames from web clients for the same reason; these
- * two escaped that rule because they are not `__`-prefixed.
- *
- * `device_keys_changed` and `devlog_append_result` are the backend's own too (the device key log,
- * lib/e2ee/deviceLogSyncer.ts): forged, the first only makes this daemon re-read and verify the log,
- * the second could fake an answer to its own append — neither is anything a client should be sending.
- */
-const BACKEND_ONLY_DOWN_TYPES = new Set(['machine_meta', 'machine_revoked', 'desk_changed', 'zoo_changed', 'machines_changed', 'device_keys_changed', 'devlog_append_result'])
-
-/** A frame type as the sender spelled it, fit for one log line: the relay chooses it, so it is bounded
- *  and escaped rather than trusted not to carry a newline that forges the next line. */
-function logSafeType(type: string): string {
-  return JSON.stringify(type.length > 64 ? `${type.slice(0, 64)}…` : type)
-}
-
-interface QueueItem {
-  id: number
-  data: string
-  msg: OutboundEnvelope
-  attempts: number
-}
-
-interface DownEnvelope {
-  t: 'down'
-  connId?: string
-  frame?: Frame
-}
+/** Whether two sessions are the same app's. */
+const sameApp = (a: RemoteClient, b: RemoteClient): boolean => a.identity === b.identity && a.role === b.role && a.guest === b.guest
 
 export class BackendSocket {
-  harnessDevices: HarnessDevicesService | null = null
-  private readonly gridFleet = new GridFleetRpc()
   /** This machine's name as Harness shows it (Machines), from the backend's `machine_meta`. Null
    *  until the first one arrives. */
   private machineDisplayName: string | null = null
-  /** A read the window did not ask for changed what a picker would show: tell the window
-   *  (`grid_models_changed`), so its one picture stays current without polling. */
-  private readonly stopGridModelsPush = onGridModelsChanged(() => { void this.pushGridModels() })
-  private readonly apiConnections = new ApiConnections(env.ADAPTER_DATA_DIR)
-  private ws: WebSocket | null = null
-  private connecting = false
-  /** A 401 on the upgrade is being answered with a token refresh; that refresh owns the next connect. */
-  private retryingAuth = false
-  private readonly auth: AuthSessionManager
-  /** Constructor-without-auth is retained for isolated unit tests only. */
-  private readonly testToken?: string
-  private url: string
-  private attempts = 0
+  /** The relay and its E2EE (gateway/gateway.ts): the one way to a remote client. Null in a unit test
+   *  that has none, which then serves this computer alone. */
+  private gatewayPort: GatewayPort | null = null
+  /** The core's stop has begun: nothing more is pushed. */
   private closed = false
-  private queue: QueueItem[] = []
-  private draining = false
-  private nextQueueId = 1
-  private droppedSinceLog = 0
-  private heartbeat: LivenessWatch | null = null
-  private appPing: NodeJS.Timeout | null = null
-  private lastAppPresenceUpAt = 0
-  // A window attached while there was no link to tell (cold start: the app dials this daemon before
-  // the daemon has dialed the backend; or a daemon restart under an open window). The session is
-  // real and must be counted once, so it is owed to the next link — not turned into a `ping`.
-  private appOpenOwed = false
+  /** Signed out: no frame is handed to the gateway, which would only seal it for a link that never opens. */
+  private thisComputerOnly = false
+  /** Whether the backend link is up, as the gateway last said. */
+  private linkUp = false
   private readonly downChains = new Map<string, Promise<void>>()
+  private historyRequests = 0
+  /** A remote client's terminal bytes, per connection and stream — see `enqueueTerminalBinary`. */
+  private readonly streamLanes = new Map<string, Promise<void>>()
   /**
    * Requests wait here until the daemon is ready (`openRequests`), each in its connection's own order.
    * The port answers long before start-up has wired every handler and confirmed the agents it
@@ -233,37 +126,55 @@ export class BackendSocket {
   /** Requests waiting at the gate, per connection: a client that floods a starting daemon is closed. */
   private readonly waitingAtGate = new Map<string, number>()
   private readonly localClients = new Map<string, LocalClientSink>()
+  /** The remote clients the gateway holds a session with, by connection: what the core reads of them
+   *  synchronously (the label a terminal is named by), as the gateway last said. */
+  private readonly remoteClients = new Map<string, RemoteClient>()
+  /** The last session each connection had, kept while it has none: its terminals are still open for that app's return. */
+  private readonly lastClients = new Map<string, RemoteClient>()
   /** The last window found gone when a reply for it came: its queued replies come in a burst, said once. */
   private goneReplyConn = ''
   /**
    * Loopback clients that are TOOLS, not windows (`machine_select { tool: true }`): `harness pair`, the
    * `harnessd` MCP server. They get their RPC replies like any local client, but they are not a person at
-   * this computer — not presence, not a window to push to, and never what wakes the pair brain.
+   * this computer — not presence, not a window to push to, and never what wakes the pair brain. What they are
+   * pushed is the state of the harnesses each named (`agents_watch`) and, to one that asked for the dial
+   * (`dialWatchers`), its `dial_status`; nothing else.
    */
   private readonly toolClients = new Set<string>()
+  /** The tools that asked for the dial (`watch: ['dial']`, the menu-bar app's `harness hardware watch`): sent
+   *  every `dial_status` the windows are, and still tools. */
+  private readonly dialWatchers = new Set<string>()
+  /** Which harnesses each tool follows, and what it is told of them (core/toolWatches.ts). */
+  private readonly toolWatches = createToolWatches({ sendTo: (connId, frame) => this.sendLocalTo(connId, frame as Frame) })
+  /** The windows that are `harness tui`, not the desktop app: each surface is its own presence. */
+  private readonly tuiClients = new Set<string>()
   private terminalStreams: TerminalStreamManager | null = null
-  private readonly terminalP2p: TerminalP2pResponderPool
-  private readonly p2pPendingOpens = new Map<string, Set<string>>()
-  private readonly p2pStreams = new Map<string, Set<string>>()
+  private browserStreams: BrowserStreams | null = null
   private onStatus: (connected: boolean) => void
-  /** Cross-instance commander (device) client count, from backend `__clients` frames. */
+  /** Cross-instance commander (device) client count, as the gateway reads it from the backend. */
   private commanderCount = 0
   /** Subset of commanderCount whose device is ACTIVELY rendering this machine (multi-attach). null = the
    *  backend doesn't send the signal (old build) → fall back to hasCommander so streaming isn't gated off. */
   private commanderActive: number | null = null
-  private replayedCommanderGeneration: number | undefined
-  private replayCommanderOnNextSnapshot = true
   /** Called when a commander attach is observed — cli.ts replays live state. */
   onCommanderJoin: (() => void) | null = null
   /** Called only when commander presence crosses zero; drives the disposable recap-worker grace. */
   onCommanderPresenceChanged: ((connected: boolean) => void) | null = null
-  /** Cancels an agent's turn, for the teams and the orchestrator (cli.ts binds core/turns/cancel.ts). */
-  onCancel: ((sessionId: string) => void) | null = null
-  /** Takes a `cancel` frame, a turn interrupted with C-c (cli.ts binds core/turns/cancel.ts). */
-  cancelProvider: ((payload: Record<string, unknown>) => void) | null = null
+  /** An app away from this desk (the phone, a browser) gained an E2EE session: it is told again what is still
+   *  being asked (core/questions.ts), as a window on this computer is when it attaches (localWsServer.ts). */
+  onRemoteAppJoined: ((connId: string) => void) | null = null
+  /** Cancels an agent's turn, for the core's own doors (`turns.stop`), with whose Stop it is (core/main.ts binds
+   *  core/turns/cancel.ts); false when it failed. */
+  onCancel: ((sessionId: string, source: Exclude<StopSource, 'app'>) => Promise<boolean>) | null = null
+  /** Takes a `cancel` frame, the person's Stop, and whether a tool on this computer sent it (core/main.ts binds
+   *  core/turns/cancel.ts). */
+  cancelProvider: ((payload: Record<string, unknown>, from: { tool: boolean }, answer: (result: { ok: boolean }) => void) => void) | null = null
   /** Answers `agent_delete`, Stop Harness: the validated engine process signalled and the session
    *  forgotten, its recap and name kept (cli.ts binds core/agents/lifecycle.ts). Null answers UNSUPPORTED. */
   stopProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
+  /** Answers `agent_saved_home`: a stopped agent's record onto System default, as its account is taken off (main.ts binds
+   *  core/agents/lifecycle.ts). Null answers UNSUPPORTED. */
+  savedHomeProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
   /** The purge service: an agent being deleted takes no other lifecycle request meanwhile. */
   purgeAgentService: PurgeAgentService | null = null
   /** Answers `agent_purge` and `agent_worktree_delete` through its last argument, for the owner alone
@@ -287,6 +198,10 @@ export class BackendSocket {
     grid: GridLaunchOverride | null
     /** A Codex CODEX_HOME folder to launch this agent against instead of `~/.codex`; codex only. */
     codexHome: string | null
+    /** A Claude CLAUDE_CONFIG_DIR folder (a profile) to launch this agent against; claude only. Absent for the default account. */
+    claudeHome?: string | null
+    /** OpenClaw's own `--local` state folder, an existing absolute path; openclaw only. Absent for a run on the Gateway. */
+    openclawLocal?: string | null
     /** The domain-specific harness to create this agent as (installed here, base engine = `engine`). */
     dsh: string | null
     /** The message the session opens with, already submitted (`FIRST_PROMPT_ARGS` in engineLaunch.ts);
@@ -302,6 +217,9 @@ export class BackendSocket {
     /** A mode from `PERMISSION_MODES` for this engine; null when the client sent only
      *  `bypassPermission`, which then decides. Validated here (`INVALID_PERMISSION_MODE`). */
     permissionMode: string | null
+    /** The model and effort to launch the engine with, for that session only (lib/launchModel.ts); absent when the
+     *  engine should open on its own. Validated here, and only for an engine that declares the flags. */
+    launchModel?: LaunchModel | null
     /** A conversation Harness did not start, to open this harness ON: the engine resumes it, in its own
      *  folder (lib/sessionSearch/external.ts). Null for a new conversation. Shape-checked here; cli.ts
      *  checks it is one it found, not open elsewhere, and not already a harness. */
@@ -310,163 +228,53 @@ export class BackendSocket {
      *  only between turns, `now` whatever it is doing (then tells it to continue), `wait` when its
      *  turn ends. Absent, one open elsewhere is refused and the refusal says whether it is busy. */
     takeOver?: 'idle' | 'now' | 'wait' | null
+    /** What the SCM that prepared `cwd` needs on every relaunch (registry `scmLaunch`). Present only
+     *  when this create prepared a folder, and null when no SCM made it (a new folder, a clone). */
+    scmLaunchRecord?: ScmLaunchRecord | null
+    /** `agent` when another agent started it (`harness new` from its pane); absent for the person. Kept on the
+     *  row: every launch of it adds a line to the pull requests it opens (lib/agentAttribution.ts). */
+    startedBy?: StartedBy | null
+    /** The harness here whose agent started it, when one in a Harness pane did (registry `parentAgentId`); only with
+     *  `startedBy: 'agent'`. The windows open the new harness beside it and say who started it. */
+    parentAgentId?: string | null
+    /** Its Browser is on from the start, an older Desktop's checkbox: a sandboxed Chrome runs beside it
+     *  (services/agentBrowser.ts), kept on the row (registry.ts `browser`). */
+    browser?: boolean
   }) =>
     Promise<{ ok: true; session: RegisteredSession } | { ok: false; error: string; detail?: string }>) | null = null
   /** Called on `remote_terminal_handoff` — cli.ts names the agent whose tile is that tmux pane, or null. */
   onTerminalHandoff: ((tmuxPane: string) => string | null) | null = null
+  /** Share's observers, as the relay hands their frames over and drops them all with the link (services/sharing.ts,
+   *  through its port). Null answers none, as a daemon without Share did. */
+  observers: { receive(connId: string, type: string, payload: Record<string, unknown>): Promise<void> | void; closeAll(): void } | null = null
   /** What the daemon knows about an agent's DSH companions (viewer URL, verdict); null when nothing. */
-  harnessSharing: HarnessShareOwner | null = null
-  /** Answers the trust group's roster exchange (`group_sync`); null until the daemon wires it. */
-  groupSync: { handle: (peerPub: string, payload: Record<string, unknown>) => Record<string, unknown> } | null = null
   activityFrameProvider: ((session: RegisteredSession) => ActivityFrame | null) | null = null
-  dshFrameProvider: ((session: RegisteredSession) => AgentDshContext | null) | null = null
-  viewerTargetProvider: ((agentId: string) => string | null) | null = null
-  readonly interactiveViewers = new InteractiveViewers(agentId => this.viewerTargetProvider?.(agentId) ?? null)
-  readonly viewerForwarder = new ViewerForwarder({
-    target: (agentId) => this.viewerTargetProvider?.(agentId) ?? null,
-    send: (connId, type, payload) => {
-      if (this.localClients.has(connId)) { this.sendTo(connId, { type, payload }); return true }
-      if (!this.isConnected()) return false
-      const frame = this.e2ee.wrapTarget(connId, type, payload)
-      if (!frame) return false
-      this.sendTo(connId, frame)
-      return true
-    },
-  })
-  /** Injectable for queue-isolation tests; production uses the machine-local probe. */
-  engineProbeProvider: typeof probeEngines = probeEngines
-  /** Entrypoint override for isolated integration fixtures; never a wire option. */
-  orchestratorCommand: string | null = null
+  /** What a message to an agent waits for now (core/input.ts `waitingFor`): its frame says so. */
+  waitingForProvider: ((session: RegisteredSession) => 'engine' | null) | null = null
+  /** Whether an agent has yet to take its first task (lib/agentFrame.ts `agentStarting`): its frame says so. */
+  startingProvider: ((session: RegisteredSession) => boolean) | null = null
+  /** Captures a run's service projection before asynchronous frame work. */
+  framePartsProvider: ((session: RegisteredSession) => () => Readonly<Record<string, unknown>>) | null = null
+  /** This machine's viewers, served to a client over its connection: the viewers' (core/viewerStreams.ts). */
+  viewerStreams: ViewerStreams | null = null
+  /** A viewer stream's frame to the one connection that opened it: false when it cannot reach it. */
+  sendViewerFrame(connId: string, type: string, payload: Record<string, unknown>): boolean {
+    if (this.localClients.has(connId)) { this.sendTo(connId, { type, payload }); return true }
+    return this.throughGateway('viewer', (gateway) => gateway.target(connId, type, payload), false)
+  }
   readonly ownerCommands = new OwnerCommands()
+  /** Takes back a delivered turn not yet being written (core/deliveries.ts, cli.ts binds core/input.ts). */
   onCancelOrchestratorMessage: ((deliveryId: string) => boolean) | null = null
-  orchestratorDelivery(event: SessionInputDelivery): void {
-    this.orchestratorService?.delivery(event)
-  }
-  private orchestratorService: OrchestratorService | null = null
-  /** Isolated daemon fixtures can override these without touching installed state. */
-  teamStateDir = join(env.ADAPTER_DATA_DIR, 'teams')
-  teamCommand: string | null = null
-  private teamService: TeamService | null = null
-  swarmPromptScopes: PromptScopes = new SwarmPromptScopes()
-  private teamMailboxService: TeamMailbox | null = null
-  readChannelDesk: (() => Promise<unknown>) | null = null
-  writeChannelSettings: ((enabled: boolean) => Promise<unknown>) | null = null
-  private channelsEnabled = false
-  private channelDirectory: ChannelDirectory | null = null
-  private channels(): ChannelDirectory {
-    if (!this.readChannelDesk) throw new TeamError('CHANNELS_UNSUPPORTED', 'Tab channels are not available on this daemon.')
-    return this.channelDirectory ??= new ChannelDirectory({
-      machineId: this.machineId, service: this.teams(), readDesk: () => this.readChannelDesk!(),
-      writeSettings: async enabled => {
-        if (!this.writeChannelSettings) throw new TeamError('CHANNELS_UNSUPPORTED', 'Update Harness to configure swarm collaboration.')
-        return this.writeChannelSettings(enabled)
-      },
-      enabledChanged: enabled => { this.channelsEnabled = enabled; this.teamMailboxService?.pump() },
-      forward: (machineId, payload) => teamRpc({ port: env.PORT, machineId, dataDir: env.ADAPTER_DATA_DIR }, 'team', payload),
-    })
-  }
-  refreshChannels(): void { if (this.readChannelDesk) void this.channels().refresh(true).catch(() => {}) }
-  teamDelivery(event: SessionInputDelivery): void { this.teamMailboxService?.observe(event) }
-  teamCanWrite(deliveryId: string): boolean { return this.teamMailboxService?.canWrite(deliveryId) ?? false }
-  private localTeamRuntime(agentId: string): MemberRuntime | null {
-    const agent = registry.byAgent(agentId)
-    return agent ? { name: projectDisplayName(agent), engine: agent.engine, cwd: agent.cwd ?? undefined,
-      available: agent.active && registry.terminalAvailable(agentId),
-      ...(!agent.active ? { reason: 'Session is paused or offline.' } : {}) } : null
-  }
-  private teamMailbox(): TeamMailbox {
-    return this.teamMailboxService ??= new TeamMailbox({
-      stateDir: join(this.teamStateDir, 'mailboxes'),
-      channelsEnabled: () => this.channelsEnabled,
-      runtime: id => this.localTeamRuntime(id),
-      send: (id, text, deliveryId) => {
-        if (!this.onMessage) throw new TeamError('UNAVAILABLE', 'Agent input is not ready.')
-        this.onMessage(id, text, deliveryId)
-      },
-      cancel: id => this.onCancelOrchestratorMessage?.(id) ?? false,
-    })
-  }
-  private teams(): TeamService {
-    return this.teamService ??= new TeamService({
-      stateDir: join(this.teamStateDir, 'ledgers'), machineId: this.machineId,
-      taskScope: async address => {
-        if (address.machineId === this.machineId) return this.swarmPromptScopes.current(address.agentId)
-        const result = await teamRpc({ port: env.PORT, machineId: address.machineId, dataDir: env.ADAPTER_DATA_DIR },
-          'team_delivery', { action: 'prompt_scope', agentId: address.agentId })
-        return typeof result.teamId === 'string' ? result.teamId : null
-      },
-      questionReplied: async (address, teamId, questionId) => {
-        if (address.machineId === this.machineId) this.swarmPromptScopes.replied(address.agentId, teamId, questionId)
-        else await teamRpc({ port: env.PORT, machineId: address.machineId, dataDir: env.ADAPTER_DATA_DIR },
-          'team_delivery', { action: 'prompt_replied', agentId: address.agentId, teamId, questionId })
-      },
-      command: address => address.machineId === this.machineId
-        ? this.teamCommand ?? `${[process.execPath, ...process.execArgv, process.argv[1]].map(shellQuote).join(' ')} team --port ${env.PORT}`
-        : 'harness team',
-      runtime: async address => {
-        Address.parse(address)
-        if (address.machineId === this.machineId) return this.localTeamRuntime(address.agentId)
-        const result = await teamRpc({ port: env.PORT, machineId: address.machineId, dataDir: env.ADAPTER_DATA_DIR }, 'team_delivery', { action: 'runtime', agentId: address.agentId })
-        return result.runtime as MemberRuntime | null
-      },
-      delivery: async (address, action, delivery) => {
-        if (address.machineId === this.machineId) {
-          const mailbox = this.teamMailbox()
-          return action === 'send' ? mailbox.accept(delivery) : action === 'status' ? mailbox.status(delivery.id)
-            : action === 'hold' || action === 'release' ? mailbox.hold(delivery.id, action === 'hold') : mailbox.cancel(delivery.id, action === 'consume')
-        }
-        const result = await teamRpc({ port: env.PORT, machineId: address.machineId, dataDir: env.ADAPTER_DATA_DIR }, 'team_delivery', { action, delivery })
-        return result.receipt == null ? null : Receipt.parse(result.receipt)
-      },
-      changed: (id, revision) => this.sendLocal({ type: 'team_changed', payload: { id, revision } }),
-    })
-  }
-  /** Resume persisted queues after input wiring is ready, even with no UI attached. */
-  startTeams(): void {
-    if (this.readChannelDesk) this.channels().start()
-    if (!existsSync(this.teamStateDir)) return
-    try { this.teamMailbox().start(); this.teams().start() }
-    catch { console.warn('[teams] preserved unreadable team state; inspect Team for recovery') }
-  }
-  /** The commander asks this for every turn that ends — see OrchestratorService.roleOf. "No role",
-   *  without building the service, on a machine with no saved project (see hasSavedProjects). */
-  orchestratorRoleOf(agentId: string): ReturnType<OrchestratorService['roleOf']> {
-    if (!this.orchestratorService && !(this.orchestratorSaved ??= hasSavedProjects(join(env.ADAPTER_DATA_DIR, 'orchestrator')))) return null
-    return this.orchestration().roleOf(agentId)
-  }
-  private orchestratorSaved: boolean | null = null
-  private orchestration(): OrchestratorService {
-    return this.orchestratorService ??= new OrchestratorService({
-      stateDir: join(env.ADAPTER_DATA_DIR, 'orchestrator'),
-      workspaceDir: join(homedir(), 'harnesses', 'orchestrated'),
-      command: this.orchestratorCommand ?? `${[process.execPath, ...process.execArgv, process.argv[1]].map(shellQuote).join(' ')} orchestrator --port ${env.PORT} --machine ${shellQuote(this.machineId)}`,
-      catalog: () => listInstalledDsh().filter(d => d.manifest.kind !== 'viewer' && !isHiddenBuiltin(d) && !!d.manifest.engine && supportsFirstPrompt(d.manifest.engine)).map(d => ({
-        id: d.id, name: d.manifest.name, description: d.manifest.description ?? '', engine: d.manifest.engine!, viewer: !!d.manifest.viewer,
-      })),
-      supportsEngine: engine => ENGINES.includes(engine as AgentEngine) && supportsFirstPrompt(engine as AgentEngine),
-      create: async input => {
-        if (!this.onCreateAgent) throw new OrchestratorError('UNSUPPORTED', 'This daemon cannot create agents.')
-        const available = await this.engineProbeProvider([input.engine])
-        if (!available.some(e => e.engine === input.engine && e.installed)) throw new OrchestratorError('ENGINE_NOT_INSTALLED', `${input.engine} must be installed before starting this specialist.`)
-        const result = await this.onCreateAgent({ ...input, grid: null, codexHome: null, agent: null, permissionMode: null })
-        if (!result.ok) throw new OrchestratorError(result.error, result.detail ?? result.error)
-        return { agentId: result.session.agentId }
-      },
-      send: (id, text, deliveryId) => {
-        if (!this.onMessage || !registry.resolve(id)) throw new OrchestratorError('AGENT_UNAVAILABLE', 'The agent is not available to receive a message.')
-        this.onMessage(id, text, deliveryId)
-      },
-      cancelDelivery: id => this.onCancelOrchestratorMessage?.(id) ?? false,
-      cancel: id => this.onCancel?.(id),
-      agent: id => {
-        const agent = registry.resolve(id)
-        if (!agent) return null
-        const context = this.dshFrameProvider?.(agent)
-        return { viewerUrl: context?.viewerUrl, viewerName: context?.viewerName, error: agent.launch?.state === 'failed' ? agent.launch.detail ?? agent.launch.error : null }
-      },
-      changed: (id, revision) => this.sendLocal({ type: 'orchestrator_changed', payload: { id, revision } }),
-    })
-  }
+  /** Every frame sent to the apps, as it is sent: the orchestrator reads its Directors' turns from them
+   *  (services/orchestrator.ts, through its port). One that throws costs it that frame, never the apps. */
+  onFrameSent: ((frame: Frame) => void) | null = null
+  /** The account's notices the backend announces (`desk_changed`, …), for the experiments that hear them
+   *  (Agent Messages reads its tabs again), as well as the windows here. */
+  onAccountNotice: ((notice: BackendNotice) => void) | null = null
+  /** An invitation given or taken back, which has the windows read the shares list (lib/spreadNotice.ts). */
+  private readonly sharesNotice = spreadNotice(() => this.sendLocal({ type: 'machines_changed', payload: { reason: 'harness_shares' } }), SHARES_NOTICE_SPREAD_MS)
+  /** What a shared tab's relay said (gateway/tabRelay.ts), for Agent Messages. */
+  onTabFrame: ((event: TabFrame) => void) | null = null
   /**
    * Called on `agent_retarget` — cli.ts re-execs an EXISTING agent's pane against a different grid,
    * or, when `grid` is null, back onto its own login.
@@ -483,24 +291,33 @@ export class BackendSocket {
     Promise<{ ok: true } | { ok: false; error: string; detail?: string }>) | null = null
   /** The requests that start an agent's process, answered through their last argument: `agent_create`,
    *  `agent_create_status`, `agent_resume` and `agent_restart`, and `agent_fork` (cli.ts binds
-   *  core/agents/launches.ts). Null answers UNSUPPORTED_ON_REMOTE, or UNSUPPORTED for a status. */
-  createProvider: ((payload: Record<string, unknown>, asker: { local: boolean; owner: boolean }, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
-  createStatusProvider: ((payload: Record<string, unknown>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
-  restartProvider: ((type: string, payload: Record<string, unknown>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
+   *  core/agents/launches.ts). Null answers UNSUPPORTED_ON_REMOTE, or UNSUPPORTED for a status. A create's
+   *  `asker.ownerApp` is `restartProvider`'s: only the owner's own app may name a Codex home this machine does not list. */
+  createProvider: ((payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'owner' | 'guest'> & { ownerApp: boolean }, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
+  createStatusProvider: ((payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'guest'>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
+  cancelCreateProvider: ((payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'guest'>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
+  /** `asker.ownerApp`: the request is from the machine owner's own app (the Desktop, a paired app or browser), not a
+   *  device, an agent's own CLI or a guest: only that one may change an agent's launch flags. */
+  restartProvider: ((type: string, payload: Record<string, unknown>, reply: (result: Record<string, unknown>) => void, asker: { ownerApp: boolean }) => Promise<void>) | null = null
   forkProvider: ((payload: Record<string, unknown>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
   /** Opens a NEW agent that starts with `agentId`'s whole history (lib/forkAgent.ts), exactly as
    *  `agent_create` does, for the fork requests and the cable. `level` says what the new agent actually
-   *  got: the engine's own fork, or a handoff message. */
-  onForkAgent: ((input: { agentId: string; name: string | null; prompt: string | null }) =>
+   *  got: the engine's own fork, or a handoff message. `creationId` names the fork's receipt, kept on its row. */
+  onForkAgent: ((input: { agentId: string; name: string | null; prompt: string | null; creationId?: string }) =>
     Promise<
       { ok: true; session: RegisteredSession; level: 'native' | 'handoff' }
       | { ok: false; error: string; detail?: string }
     >) | null = null
   /** Called when the web/device sends chat input to an agent terminal. */
-  onMessage: ((sessionId: string, content: string, deliveryId?: string, tabId?: string) => void) | null = null
+  onMessage: ((sessionId: string, content: string, deliveryId?: string) => void) | null = null
   /** Takes a `message` frame: text a person typed for an agent, into its pane (cli.ts binds core/input.ts).
-   *  The teams and the orchestrator deliver through `onMessage` above. */
-  messageProvider: ((payload: Record<string, unknown>) => void) | null = null
+   *  Agent Messages and the orchestrator deliver through `onMessage` above. [receipt]: what became of it, for
+   *  its request's measurement (core/usageOutcomes.ts). */
+  messageProvider: ((payload: Record<string, unknown>, receipt?: MessageReceipt, client?: string | null) => void) | null = null
+  /** Answers `input_ack`: words typed into an agent, once its engine has taken them (core/deliveries.ts). */
+  inputAckProvider: ((payload: Record<string, unknown>, answer: (result: Record<string, unknown>) => void) => void) | null = null
+  /** Answers `agent_keys`: keys pressed in order in one agent's pane, for the owner (core/input.ts `createKeyRequest`). */
+  keysProvider: ((payload: Record<string, unknown>, answer: (result: Record<string, unknown>) => void) => void) | null = null
   /** Answers `agent_update` through its last argument, before the windows hear of the change: a rename, a
    *  model and effort, or an app opening the agent (cli.ts binds core/agents/update.ts). */
   agentUpdateProvider: ((payload: Record<string, unknown>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
@@ -517,8 +334,6 @@ export class BackendSocket {
   /** Called when this machine is already connected from ANOTHER computer (HTTP 409 on the upgrade) — the
    *  SSO session is valid, so CLI keeps it and stops without a retry loop. */
   onBusy: (() => void) | null = null
-  /** An agent's last turn summaries, which `voice_route` routes by (cli.ts wires this to the recaps). */
-  recentProvider: RecentProvider | null = null
   /** Answers `agent_recent` with the whole reply: an agent's last turn summaries and the person's last
    *  questions, for a device's tiles (cli.ts binds core/turns/recaps.ts). Null answers UNSUPPORTED. */
   agentRecentProvider: ((payload: Record<string, unknown>) => Record<string, unknown>) | null = null
@@ -526,67 +341,39 @@ export class BackendSocket {
    *  asked for (cli.ts binds core/agents/list.ts). The second argument reads the asker's paired role.
    *  Null answers UNSUPPORTED. */
   agentsProvider: ((payload: Record<string, unknown>, sessionRole: () => string | null,
-    reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
+    reply: (result: Record<string, unknown>) => void, guest?: string) => Promise<void>) | null = null
+  /** The guest (email) an agent was started for, or null for the owner's own (registry `guest`): what a
+   *  guest session may act on (core/guestPolicy.ts). Null treats every agent as the owner's. */
+  agentGuest: ((agentId: string) => string | null) | null = null
   /** Answers `session_get` with the whole reply: a conversation's history, a page at a time (cli.ts binds
    *  core/transcripts/history.ts). Null answers UNSUPPORTED. */
   historyProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
   /** Answers `sessions_list` with the whole reply: the conversation an agent holds and how many lines it
    *  has (cli.ts binds core/transcripts/history.ts). Null answers UNSUPPORTED. */
   sessionsProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
-  /** Answers `agent_handoff_prepare` through its last argument, for the owner alone: the structured handoff
-   *  file for an agent whose engine is about to change, written where it says, never text for the next
-   *  engine (cli.ts binds core/agents/handoff.ts over lib/agentHandoff.ts). Null answers UNSUPPORTED. */
-  handoffRequestProvider: ((payload: Record<string, unknown>, asker: { local: boolean; owner: boolean },
-    reply: (result: Record<string, unknown>) => void) => void) | null = null
   /** How each agent's last turn ended, from the turn frames this socket sends: the monitor's activity
    *  once a turn is over (`agents_list`, core/agents/list.ts). */
   readonly monitorCompletions = new MonitorCompletions()
-  /** Answers `usage_read` — this machine's own agent-account usage (lib/accountUsage.ts). A field
-   *  rather than a direct call so a spec answers it without a real home, Keychain or network. */
-  accountUsageReader: () => Promise<AccountUsageReading[]> = readAccountUsage
-  harnessResourcesReader = createHarnessResourcesReader(() => registry.advertised())
-  harnessStorageReader = createHarnessStorageReader()
-  /** The windows on this computer that draw row state (`grid_models_list` with `rowState: true`) and so
-   *  are pushed labels as `unavailable` rather than in the node text. Kept here, by connection: the
-   *  models service answers the list, and a request reaches it without its connection. */
-  private readonly rowStateWindows = new Set<string>()
   /** Answers `terminal_info` through its last argument, once tmux has: what a harness's pane runs and
    *  where (cli.ts binds core/terminals/requests.ts). Null answers UNSUPPORTED. */
   terminalInfoProvider: ((payload: Record<string, unknown>, reply: (result: Record<string, unknown>) => void) => void) | null = null
   /** Answers `theme_set` with the whole reply: the desktop's pane colours, to become this machine's tmux
    *  `window-style` (cli.ts binds core/terminals/requests.ts). Null answers UNSUPPORTED. */
   themeProvider: ((payload: Record<string, unknown>) => Record<string, unknown>) | null = null
-  /** The account's device key log grew (lib/e2ee/deviceLogSyncer.ts): re-read it from this machine's head. */
-  onDeviceKeysChanged: (() => void) | null = null
-  /** This machine's key was taken out of the account's device key log (`machine_revoked` says so). */
-  onDeviceRemoved: ((pub: string) => void) | null = null
-  /** Whether [pub] is this machine's own device key. Set, a `machine_revoked` naming another key (an earlier
-   *  install under the same machine id) does not sign this one out. Null: every removal signs out. */
-  isOwnDeviceKey: ((pub: string) => boolean) | null = null
-  /** The link to the backend just came up (each reconnect too). */
-  onLinkUp: (() => void) | null = null
-  /** Appends to the device key log waiting for the backend's answer, by requestId. */
-  private readonly devlogAppends = new Map<string, (payload: Record<string, unknown> | null) => void>()
+  /** A page a program in a harness's pane opens, and the sign-in a phone brings back from it
+   *  (core/terminals/browser.ts, bound by core/main.ts). Null answers UNSUPPORTED. */
+  browserProvider: {
+    open: (payload: Record<string, unknown>) => Record<string, unknown>
+    callback: (payload: Record<string, unknown>, connId: string) => Promise<Record<string, unknown>>
+  } | null = null
+  tokenUsageProvider: ((session: RegisteredSession) => AgentTokenUsage | null) | null = null
   runtimeProfileProvider: ((session: RegisteredSession) => string | null) | null = null
-  /** Web↔adapter E2EE: group-encrypts user events, runs the CPace pairing, holds per-conn sessions. */
-  readonly e2ee: E2eeManager
+  /** The model's version and level, as its frame carries them beside `selectedModel`. */
+  modelNamesProvider: ((session: RegisteredSession) => { modelId?: string; modelEffort?: string }) | null = null
+  /** The engine's own workspace, when its tools do not run in the pane's folder (OpenClaw's). */
+  workspaceProvider: ((session: RegisteredSession) => string | null) | null = null
   /** Backend-resolved machine id, persisted by the SSO login preflight. */
   readonly machineId: string
-
-  /** The ONE place commander presence changes. Both callers — the `__clients` snapshot and `onGone` (our
-   *  own backend link died) — mean the same thing when the count reaches zero: nobody is watching. They
-   *  used to differ, and `onGone` forgot to drop the device's E2EE session, so `deviceE2eeConnected()`
-   *  stayed true and the local dashboard kept a green "device connected" dot for a device long gone. */
-  private setCommanderCount(commander: number, active: number | null): void {
-    const hadCommander = this.commanderCount > 0
-    this.commanderCount = commander
-    this.commanderActive = active
-    if (hadCommander !== (commander > 0)) this.onCommanderPresenceChanged?.(commander > 0)
-    if (commander <= 0) {
-      if (this.directDeviceSinks.size) this.e2ee.dropSessionsByRole('device', id => this.directDeviceSinks.has(id))
-      else this.e2ee.dropSessionsByRole('device')
-    }
-  }
 
   /** True while at least one device (commander) client is connected — gates the LLM recap. */
   hasCommander(): boolean {
@@ -611,405 +398,319 @@ export class BackendSocket {
     return this.localClients.size > this.toolClients.size
   }
 
-  /** True after a paired device has completed the E2EE hello/welcome session. */
+  /** True after a paired device has completed the E2EE hello/welcome session (`/api/status`). */
   deviceE2eeConnected(): boolean {
-    return this.e2ee.deviceConnected()
+    return [...this.remoteClients.values()].some((client) => client.role === 'device')
   }
 
-  private readonly directDeviceSinks = new Map<string, (frame: Record<string, unknown>) => void>()
-  private readonly directDevicePins = new Map<string, string>()
-  onDirectDeviceRevoked?: (fingerprint: string) => void
-  /** A peer linked here over the remote password (after it is trusted and, for a machine, pinned back). */
-  onPeerLinked?: (peer: LinkedPeer) => void
-  /** A person unpaired this identity here (not the trust group removing it). */
-  onUnpaired?: (identityPub: string) => void
-  /** A connection that is, or is pairing as, an Autonomous device — what the device dump records. */
-  private isDeviceConn(connId: string): boolean {
-    return this.directDeviceSinks.has(connId) || this.e2ee.sessionRole(connId) === 'device'
-      || (this.e2ee.pendingConnection() === connId && this.e2ee.pendingPair()?.role === 'device')
+  /** True while an app away from this desk (the phone, a browser) holds an E2EE session over the relay: someone
+   *  who hears how loudly a turn ends, with no device in sight (services/recaps.ts). */
+  hasRemoteApp(): boolean {
+    return [...this.remoteClients.values()].some((client) => client.role === 'web')
   }
-  attachDirectDevice(connId: string, send: (frame: Record<string, unknown>) => void): void { this.directDeviceSinks.set(connId, send) }
-  detachDirectDevice(connId: string): void { this.directDeviceSinks.delete(connId); this.directDevicePins.delete(connId); this.e2ee.dropSession(connId); this.autonomousDeviceRelay?.drop(connId); this.onCommanderPresenceChanged?.(this.hasCommander()) }
-  pairedDirectFingerprint(connId: string): string | null { const pub = this.directDevicePins.get(connId); return pub ? fingerprint(b64d(pub)) : null }
-  async receiveDirectDevice(connId: string, frame: Record<string, unknown>, pairingAllowed: boolean): Promise<void> {
-    if (!this.directDeviceSinks.has(connId)) return
-    const type = frame.type
-    if (type !== 'autonomous_device_request') deviceDump.record('in', 'wire', connId, frame) // requests: decrypted in the relay
-    if (type === 'machine_selected') return
-    if (type === 'autonomous_device_request') { await this.autonomousDeviceRelay?.handle(connId, frame); return }
-    const controls = pairingAllowed ? ['e2e_pair_intent', 'e2e_pair_cancel', 'e2e_pake', 'e2e_hello', 'e2e_status'] : ['e2e_hello', 'e2e_status']
-    if ((type === 'e2e_pake' || type === 'e2e_pair_cancel') && this.e2ee.pendingConnection() !== connId) return
-    if (typeof type === 'string' && controls.includes(type)) this.e2ee.handleFrame(connId, frame)
-  }
-  private autonomousDeviceRelay?: AutonomousDeviceRelay
-  setAutonomousDeviceService(service: AutonomousDeviceService): void {
-    this.autonomousDeviceRelay = new AutonomousDeviceRelay(
-      this.e2ee,
-      (connId, frame) => this.sendTo(connId, frame),
-      service,
-      this.machineId,
-      () => this.onCommanderJoin?.(),
-      identity => this.e2ee.revoke(fingerprint(b64d(identity))),
-    )
-  }
-  directAutonomousDeviceSessions(): number { return this.autonomousDeviceRelay?.count(id => this.directDeviceSinks.has(id)) ?? 0 }
-  autonomousDeviceConnected(): boolean { return this.autonomousDeviceRelay?.connected() ?? false }
-  emitAutonomousDeviceEvent(frame: AutonomousDeviceFrame, deviceId?: string): void { this.autonomousDeviceRelay?.emit(frame, deviceId) }
 
-  /** Live backend link state (local dashboard + E2EE gating). */
+  /** Live backend link state (`/api/status`), as the gateway last said. */
   isConnected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN
+    return this.linkUp
   }
 
-  /** A browser waiting to pair (local dashboard), or null. */
-  pendingPair(): ReturnType<E2eeManager['pendingPair']> {
-    return this.e2ee.pendingPair()
+  /** A remote client the gateway holds a session with: its role and the label it was paired under. */
+  remoteClient(connId: string): RemoteClient | null {
+    return this.remoteClients.get(connId) ?? null
   }
 
-  /** Record the local dashboard port so it's surfaced to the web (in e2e_status) for approve-via-web. */
-  setDashboardPort(port: number): void {
-    this.e2ee.dashboardPort = port
+  /**
+   * Whose puts and messages a connection's are, for a message that goes with its own app's puts (#6217): for a remote
+   * client the identity alone that its paired app proved, the same over a new link (not its role or guest, which
+   * `sameApp` compares too); `'local'` for a window here, this computer's Desktop; null for a tool here or a connection
+   * nobody holds, whose puts mark nothing.
+   */
+  clientKey(connId: string): string | null {
+    const local = this.localClients.has(connId)
+    return BackendSocket.keyOf({ local, tool: this.toolClients.has(connId), client: local ? null : this.remoteClient(connId) })
   }
 
-  constructor(machineId: string, auth?: AuthSessionManager, onStatus: (connected: boolean) => void = () => {}, computerId = '', autonomousEnv = 'prod') {
-    this.auth = auth ?? new AuthSessionManager(env.BACKEND_WS_URL.replace(/\/$/, '').replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'))
-    this.testToken = auth ? undefined : machineId
-    // `?label=<hostname>` lets the backend record which machine connected (shown on the machine card);
-    // `?computer=<stable id>` enforces one-computer-per-computer (a 2nd computer is rejected with HTTP 409);
-    // `?v=<VERSION>` is our own version, which the backend stores on the machine at every connect.
-    const base = `${env.BACKEND_WS_URL.replace(/\/$/, '')}/api/adapter-ws?label=${encodeURIComponent(hostname())}&v=${encodeURIComponent(VERSION)}&autonomousEnv=${encodeURIComponent(autonomousEnv)}`
-    // `?machine=<id>` is the machine this daemon still believes it is. The backend uses it to tell a
-    // REVOKED daemon — one whose machine was deleted while it was offline — apart from a first-time
-    // pairing, and answers 403 instead of quietly minting a replacement machine. Guarded on shape
-    // because in test mode the first constructor argument carries a token, not a machine id.
-    const claim = /^[a-f0-9]{32}$/.test(machineId) ? `&machine=${encodeURIComponent(machineId)}` : ''
-    this.url = (computerId ? `${base}&computer=${encodeURIComponent(computerId)}` : base) + claim
+  /** [clientKey] of a sender as the core knew it when its request came. */
+  private static keyOf({ local, tool, client }: Pick<Sender, 'local' | 'tool' | 'client'>): string | null {
+    return local ? (tool ? null : 'local') : client?.identity ?? null
+  }
+
+  /**
+   * Who a connection is, as the core established it: what a service trusts, never a payload's word. A window or tool
+   * here is local; a remote client is what its session proved (`role`, a guest, the owner's own account), and one the
+   * core does not know is nobody. A request passes its own `sender`, which outlives the connection it came on.
+   */
+  private askerFor(connId: string, sender: Sender): Asker {
+    const { local, role, client } = sender
+    const guest = client?.guest
+    return {
+      local,
+      owner: local || (client !== null && role === 'web' && guest === undefined),
+      ...(!local ? { accountOwner: client?.accountOwner === true } : {}),
+      ...(client?.machineId ? { machine: { machineId: client.machineId, label: client.label } } : {}),
+      ...(guest !== undefined ? { guest } : {}),
+      connection: connId,
+    }
+  }
+
+  /** Who is on a connection now. Read as a request comes, before it waits for anything, and kept with it (`Sender`). */
+  private senderOf(connId: string, transport: DownTransport, role: RemoteRole | null = null): Sender {
+    const local = transport === 'local'
+    const client = local ? null : this.remoteClient(connId)
+    return { transport, local, tool: local && this.toolClients.has(connId), role, client }
+  }
+
+  /** Whether another client has the sender's connection now. */
+  private isAnothers(connId: string, { client }: Sender): boolean {
+    const now = client && this.remoteClient(connId)
+    return !!now && !sameApp(now, client)
+  }
+
+  /** Whether the sender, or the same app in a new session, is there now. */
+  private isThere(connId: string, sender: Sender): boolean {
+    return sender.local ? this.localClients.has(connId) : !!this.remoteClient(connId) && !this.isAnothers(connId, sender)
+  }
+
+  constructor(machineId: string, onStatus: (connected: boolean) => void = () => {}) {
     this.onStatus = onStatus
     this.machineId = machineId
-    this.e2ee = new E2eeManager({
-      machineId: this.machineId,
-      sendTo: (connId, frame) => this.sendTo(connId, frame),
-      sendUser: (frame) => this.sendUser(frame),
-      isConnected: () => this.isConnected(),
-      isConnectionAvailable: connId => this.directDeviceSinks.has(connId) || this.isConnected(),
-      onIdentityPaired: (connId, pub) => { if (this.directDeviceSinks.has(connId)) this.directDevicePins.set(connId, pub) },
-      onIdentityRevoked: identity => { this.autonomousDeviceRelay?.revoke(identity); this.onDirectDeviceRevoked?.(fingerprint(b64d(identity))) },
-      onSessionDropped: (connId) => { this.viewerForwarder.closeConnection(connId); this.interactiveViewers.closeConnection(connId); this.ownerCommands.closeConnection(connId) },
-      onPeerLinked: (peer) => {
-        // The mutual half of a password link: a machine that proved this one's password is pinned back,
-        // so this machine can dial it without that machine's own password.
-        if (peer.kind === 'machine' && peer.machineId && peer.machineId !== this.machineId) {
-          new MachinePeerStore().pin(peer.machineId, peer.pub, peer.label)
+  }
+
+  /** The gateway this socket's remote clients come and go through: in this process, or a link to its own. */
+  useGateway(gateway: GatewayPort): void {
+    this.gatewayPort = gateway
+    if (!this.requestsOpen) gateway.holdRequests()
+    if (this.thisComputerOnly) gateway.serveThisComputerOnly()
+    gateway.localClients(this.localWindows())
+  }
+
+  get gateway(): GatewayPort | null { return this.gatewayPort }
+
+  /**
+   * What the gateway tells the core. Each member is the core's half of what the socket did itself while it
+   * held the link: a remote client's request goes through the same gate and the same per-connection order as
+   * a window's, and what the backend said about this machine lands where the socket used to keep it.
+   */
+  readonly fromGateway: GatewayEvents = {
+    frame: (connId, frame, transport, role) => this.enqueueDown(frame, connId, transport, role),
+    binary: (connId, clear) => this.enqueueTerminalBinary(connId, clear),
+    client: (connId, client) => {
+      this.wifi?.session(connId, client)
+      if (client) {
+        const joined = client.role === 'web' && this.remoteClients.get(connId)?.role !== 'web'
+        const last = this.lastClients.get(connId)
+        this.remoteClients.set(connId, client)
+        this.lastClients.set(connId, client)
+        if (last && !sameApp(last, client)) void this.terminalStreams?.closeConnection(connId, 'the connection is another client\'s', false)
+        // The client is registered whatever its replay does: a re-announce that throws costs only itself.
+        if (joined) {
+          try { this.onRemoteAppJoined?.(connId) } catch (error) {
+            console.warn(`[backend] re-announcing to a remote app failed: ${errorKind(error)}`)
+          }
         }
-        this.onPeerLinked?.(peer)
-      },
-      onUnpaired: (pub) => this.onUnpaired?.(pub),
-    })
-    this.terminalP2p = new TerminalP2pResponderPool({
-      sendSignal: (connId, type, payload) => this.sendP2pSignal(connId, type, payload),
-      onData: (connId, data) => this.handleP2pData(connId, data),
-      onUnavailable: (connId, reason) => this.demoteP2pConnection(connId, reason),
-    })
-  }
-
-  setTerminalStreamManager(manager: TerminalStreamManager): void {
-    this.terminalStreams = manager
-  }
-
-  /** Run CPace pairing for a code entered via `harness pair <code>` (delegated to the manager). */
-  pair(code: string): Promise<PairResult> {
-    return this.e2ee.onPair(code)
-  }
-  e2eeFingerprint(): string {
-    return this.e2ee.fingerprint()
-  }
-  /** `harness pairings` — list paired clients. */
-  listPairs(): ReturnType<E2eeManager['listPaired']> {
-    return this.e2ee.listPaired()
-  }
-  /** `harness unpair <id>` — unpair one client (signals it to re-pair if online). */
-  revoke(id: string): ReturnType<E2eeManager['revoke']> {
-    return this.e2ee.revoke(id)
-  }
-  /** `harness unpair --all` — unpair every client. */
-  revokeAll(): ReturnType<E2eeManager['revokeAll']> {
-    return this.e2ee.revokeAll()
-  }
-  /** `harness remote-password set` — stretch + persist a new persistent remote password. */
-  setRemotePassword(password: string): ReturnType<E2eeManager['setRemotePassword']> {
-    return this.e2ee.setRemotePassword(password)
-  }
-  /** `harness remote-password clear` — remove the persistent remote password. */
-  clearRemotePassword(): void {
-    this.e2ee.clearRemotePassword()
-  }
-  /** `harness link connect` — trust the machine this one just linked as a client too (mutual link). */
-  trustPeer(peer: LinkedPeer): void {
-    this.e2ee.trustPeer(peer)
-  }
-  /** Stop trusting `pub` here (unlink / trust-group removal); true when it was trusted. */
-  untrustPeer(pub: string): boolean {
-    return this.e2ee.untrustPeer(pub)
-  }
-  pairedPeers(): ReturnType<E2eeManager['pairedPeers']> {
-    return this.e2ee.pairedPeers()
-  }
-  /** `harness remote-password status` — whether one is set, and its fingerprint. */
-  remotePasswordStatus(): ReturnType<E2eeManager['remotePasswordStatus']> {
-    return this.e2ee.remotePasswordStatus()
-  }
-
-  /** The account's private harness grid name, as the backend last reported it. Null until the first
-   *  `machine_meta` lands, or when this account has none yet. */
-  private harnessGridName: string | null = null
-  /** Injected so the derivation (a `grid` spawn) is a seam in tests; see `lib/gridDerive.ts`. */
-  deriveGridName: () => Promise<string | null> = deriveHarnessGridName
-  /** Have grid ready for a grid feature the person is using now (`lib/gridAttach.ts`): `grid` installed,
-   *  signed in as this account with its harness token, and — `ownGrid` — the account's own grid there.
-   *  Asked by acts only (here a move onto a grid model, and making a Model Manager; the models service
-   *  asks its own for Set up, Get and Use), never by a read. Set by `cli.ts`; null (tests) reads grid as
-   *  it stands. */
-  ensureGrid: ((request?: { ownGrid?: boolean }) => Promise<GridAttachResult>) | null = null
-
-  /** Set the account's private grid name from the reconcile that just confirmed it, so the RPCs
-   *  answer with it at once rather than waiting for the next `machine_meta` (`lib/gridAttach.ts`). */
-  setHarnessGridName(name: string | null): void { this.harnessGridName = name }
-
-  /** Which grid this machine's agents can be pointed at — for `harness status` and the models RPC. */
-  gridName(): string | null { return this.harnessGridName }
-
-  /** This machine's name as the Machines list shows it — what a model it serves is labelled with. */
-  machineName(): string | null { return this.machineDisplayName }
-
-  /** The account's private grid, resolved the way the models RPC resolves it — for the models service,
-   *  and for a harness workspace that must be told which grid is "yours" rather than work it out or ask. */
-  privateGridName(): Promise<string | null> { return this.resolveGridName() }
-
-  /** `grid_models_changed` to the windows on this computer: the same payload `grid_models_list` answers,
-   *  built from the pictures as they stand — no read is started to build it, so a push never causes one.
-   *  On a background read's change, and on the models service's word (a local model started or stopped,
-   *  grid set up). */
-  async pushGridModels(): Promise<void> {
-    if (this.closed || this.localClients.size === 0) return
-    try {
-      const gridName = await this.resolveGridName()
-      const grids = await listAllGridModels(gridName, { refresh: false })
-      // Each window in the form it asked for — see `gridModelsPayload`.
-      const plain: Frame = { type: 'grid_models_changed', payload: gridModelsPayload(gridName, grids, false) }
-      const withRowState: Frame = { type: 'grid_models_changed', payload: gridModelsPayload(gridName, grids, true) }
-      this.sendLocal((connId) => this.rowStateWindows.has(connId) ? withRowState : plain)
-    } catch { /* the next ask answers the same thing */ }
-  }
-
-  /**
-   * The account's private grid: the backend's word when it gave one, else what this machine can
-   * work out for itself (`lib/gridDerive.ts`). A backend that predates `machine_meta.gridName`
-   * left every picker empty while `grid models` listed the model fine; the derivation is the
-   * skill's own rule, so the daemon and the agent it opens agree on which grid is "yours".
-   */
-  private async resolveGridName(): Promise<string | null> {
-    return this.harnessGridName ?? await this.deriveGridName()
-  }
-
-  /**
-   * Grid set up for an act, or the sentence saying why it could not be: null when it is ready — or
-   * when this daemon has no [ensureGrid] to ask (tests), which reads grid as it stands.
-   */
-  private async gridNotReady(ownGrid: boolean): Promise<string | null> {
-    if (!this.ensureGrid) return null
-    const ready = await this.ensureGrid({ ownGrid })
-    if (ready.status !== 'converged' && ready.status !== 'signed-in') {
-      return ready.detail || 'Grid could not be set up on this computer. Try again.'
-    }
-    if (ownGrid && ready.ownGrid && !['created', 'existed', 'adopted'].includes(ready.ownGrid)) {
-      return ready.detail || 'Your grid could not be created. Try again.'
-    }
-    return null
-  }
-
-  connect(): void {
-    if (this.closed || this.ws || this.connecting) return
-    this.connecting = true
-    void this.connectWithSession()
-  }
-
-  private async connectWithSession(): Promise<void> {
-    let token: string
-    try {
-      token = this.testToken ?? await this.auth.accessToken()
-    } catch (err) {
-      this.connecting = false
-      this.onStatus(false)
-      const delay = err instanceof AuthSessionError && err.code === 'INVALID_REFRESH' ? MAX_DELAY_MS : BASE_DELAY_MS
-      if (!this.closed) setTimeout(() => this.connect(), delay)
-      return
-    }
-    if (this.closed) { this.connecting = false; return }
-    // On timeout `ws` emits 'error' ("Opening handshake has timed out") then 'close', which lands in
-    // onGone below and re-enters the ordinary backoff — the same path a refused connection takes.
-    const ws = new WebSocket(this.url, [token], { handshakeTimeout: HANDSHAKE_TIMEOUT_MS })
-    this.ws = ws
-    this.connecting = false
-
-    ws.on('open', () => {
-      this.attempts = 0
-      console.log(`[backend] connected → ${this.url}`)
-      this.onStatus(true)
-      this.drainQueue()
-      this.onLinkUp?.()
-
-      this.heartbeat = watchSocketLiveness(ws, {
-        onIdle: (idleMs) => console.log(`[backend] no traffic for ${Math.round(idleMs / 1000)}s — terminating the link`),
-        onWake: (sleptMs, hungUp) => console.log(`[backend] woke after ${Math.round(sleptMs / 1000)}s asleep — ${hungUp ? 'the backend has hung up, redialing' : 're-probing the link'}`),
-        peerGivesUpAfterMs: BACKEND_IDLE_DEADLINE_MS,
-      })
-
-      // App-level ping refreshes the backend's presence key (TTL 30s). The window's presence rides
-      // the same tick — a fresh socket knows nothing about the window, so its first tick goes through.
-      this.lastAppPresenceUpAt = 0
-      if (this.appOpenOwed && this.localClients.size > 0) this.sendAppPresence('open')
-      this.appPing = setInterval(() => {
-        this.sendBestEffort({ t: 'ping' })
-        if (this.localClients.size > 0) this.sendAppPresence('ping')
-      }, APP_PING_MS)
-    })
-
-    ws.on('message', (raw, isBinary) => {
-      if (isBinary) {
-        const hop = decodeTerminalHop(new Uint8Array(raw as Buffer))
-        if (hop?.direction === TerminalHopDirection.down) this.enqueueTerminalBinary(hop.connId, hop.clientFrame)
         return
       }
-      let env_: DownEnvelope
-      try { env_ = JSON.parse(raw.toString()) as DownEnvelope } catch { return }
-      if (env_.t === 'down' && env_.frame) {
-        // A malformed/hostile down-frame (bad __e2e envelope, bad ephemeral key) can throw in the
-        // pre-`try` part of dispatchDown; without this .catch that becomes an unhandledRejection and the
-        // daemon exits. Contain it: log, drop the frame, keep the socket alive.
-        this.enqueueDown(env_.frame, env_.connId ?? '')
-      }
-    })
-
-    const onGone = (why: string): void => {
-      if (this.ws !== ws) return
-      this.ws = null
-      if (this.heartbeat) { this.heartbeat.stop(); this.heartbeat = null }
-      if (this.appPing) { clearInterval(this.appPing); this.appPing = null }
-      this.draining = false
-      // While the backend link is down we can neither observe device presence nor deliver a card, so
-      // default the recap gate to OFF (safe value) instead of holding a stale count — otherwise a turn
-      // completing during the gap burns a `claude -p` recap that goes nowhere. attachAdapter always
-      // re-pushes the true count via recomputeAndSendClients on reconnect (and 0→N re-fires the replay).
-      this.harnessSharing?.closeAll()
-      this.setCommanderCount(0, null) // active count is unknown until the next __clients snapshot
-      this.viewerForwarder.closeAll()
-      this.interactiveViewers.closeAll(); this.ownerCommands.closeAll()
+      if (!this.remoteClients.delete(connId)) return
+      this.viewerStreams?.closed(connId); this.ownerCommands.closeConnection(connId); this.onConnectionClosed?.(connId)
+      this.browserStreams?.closeConnection(connId)
+    },
+    disconnected: async (connId) => {
+      this.wifi?.dropped(connId)
+      this.remoteClients.delete(connId); this.lastClients.delete(connId)
+      this.viewerStreams?.closed(connId); this.ownerCommands.closeConnection(connId); this.onConnectionClosed?.(connId)
+      this.browserStreams?.closeConnection(connId)
+      await this.terminalStreams?.closeConnection(
+        connId,
+        'client connection closed',
+        false,
+      )
+    },
+    observer: async (connId, type, payload) => { await this.observers?.receive(connId, type, payload) },
+    toLocal: (connId, frame) => {
+      if (connId) { this.sendLocalTo(connId, frame); return }
+      for (const [id, sink] of this.localClients) if (!sink.sendFrame(frame)) void this.unregisterLocalClient(id)
+    },
+    status: (connected) => {
+      this.linkUp = connected
+      this.onStatus(connected)
+    },
+    linkDown: () => {
+      this.observers?.closeAll()
+      this.viewerStreams?.closedAll(); this.ownerCommands.closeAll(); for (const connId of this.remoteClients.keys()) this.onConnectionClosed?.(connId)
+      for (const connId of this.remoteClients.keys()) this.browserStreams?.closeConnection(connId)
+      for (const connId of this.lastClients.keys()) if (!this.remoteClients.has(connId)) this.lastClients.delete(connId)
       void this.terminalStreams?.closeConnectionsWhere(
         (connId) => !isLocalClientId(connId),
         'backend disconnected',
         false,
       )
-      void this.terminalP2p.stop()
-      this.p2pPendingOpens.clear()
-      this.p2pStreams.clear()
-      this.replayCommanderOnNextSnapshot = true
-      this.onStatus(false)
-      if (this.closed) return
-      // A 401 refresh owns the next connect (see the error handler below): no competing backoff timer,
-      // or two sockets would race for the one machine claim.
-      if (this.retryingAuth) { console.log(`[backend] disconnected (${why}) — refreshing the token before reconnecting`); return }
-      const delay = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** Math.min(this.attempts++, 5))
-      console.log(`[backend] disconnected (${why}) — retrying in ${Math.round(delay / 1000)}s (attempt ${this.attempts})`)
-      setTimeout(() => this.connect(), delay)
-    }
-    ws.on('close', (code) => onGone(`close ${code}`))
-    ws.on('error', (err) => {
-      const e = err as Error & { code?: string }
-      const msg = e.message || e.code || String(err)
-      console.error('[backend] socket error:', msg)
-      // 401 on the upgrade = the access token was refused. Refresh it and come back; the socket is
-      // torn down the ordinary way below (`ws.close()` → onGone: timers, status, streams), which is
-      // what the previous shape skipped — it nulled `this.ws` first, so onGone returned at its first
-      // line, status kept saying connected, and a refresh that failed for ANY reason (a network blip
-      // included) wiped the SSO session. Only a refresh token the backend itself rejects means the
-      // session is over; everything else is a transient and re-enters the backoff.
-      if (/Unexpected server response: 401\b/.test(msg) && !this.retryingAuth) {
-        this.retryingAuth = true
-        void this.auth.accessToken({ force: true, failedToken: token })
-          .then(() => {
-            this.retryingAuth = false
-            // onGone has normally run by now (the close lands long before a network round trip
-            // returns); if this socket is somehow still ours, let go of it before dialing again.
-            if (this.ws === ws) { this.ws = null; try { ws.terminate() } catch { /* ignore */ } }
-            this.connect()
-          })
-          .catch((error: unknown) => {
-            this.retryingAuth = false
-            // No session to refresh, or a refresh token the backend rejects: the session is over.
-            if (error instanceof AuthSessionError && (error.code === 'INVALID_REFRESH' || error.code === 'MISSING')) {
-              this.closed = true
-              this.onRevoked?.()
-              return
-            }
-            if (this.closed) return
-            if (this.ws === ws) { this.ws = null; try { ws.terminate() } catch { /* ignore */ } }
-            const delay = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** Math.min(this.attempts++, 5))
-            console.log(`[backend] token refresh failed (${error instanceof Error ? error.message : String(error)}) — retrying in ${Math.round(delay / 1000)}s (attempt ${this.attempts})`)
-            setTimeout(() => this.connect(), delay)
-          })
-      } else if (/Unexpected server response: 40[13]\b/.test(msg)) {
-        this.closed = true
-        this.onRevoked?.()
-      }
-      // 409 = another computer already holds this machine. Keep the SSO session; stop
-      // retrying (the 40[13] regex above deliberately excludes 409, so without this it would loop).
-      else if (/Unexpected server response: 409\b/.test(msg)) {
-        this.closed = true
-        this.onBusy?.()
-      }
-      try { ws.close() } catch { /* ignore */ }
-    })
+    },
+    commanders: (count, active, recheck = false) => {
+      const hadCommander = this.commanderCount > 0
+      this.commanderCount = count
+      this.commanderActive = active
+      if (recheck) this.onCommanderPresenceChanged?.(this.hasCommander())
+      else if (hadCommander !== (count > 0)) this.onCommanderPresenceChanged?.(count > 0)
+    },
+    commanderJoined: () => this.onCommanderJoin?.(),
+    meta: (meta) => {
+      if ('gridName' in meta) this.harnessGridName = meta.gridName ?? null
+      if ('name' in meta) this.machineDisplayName = meta.name ?? null
+      this.onMachineMeta?.(meta.name ?? null)
+    },
+    notice: (notice: BackendNotice) => {
+      this.onAccountNotice?.(notice)
+      if (notice.type === 'machines_changed' && notice.reason === 'harness_shares') { this.sharesNotice.tell(); return }
+      this.sendLocal(notice.type === 'machines_changed' ? { type: notice.type, payload: { reason: notice.reason } }
+        : notice.type === 'device_keys_changed' ? { type: notice.type, payload: {} }
+          : { type: notice.type, payload: { revision: notice.revision } })
+    },
+    revoked: () => this.onRevoked?.(),
+    busy: () => this.onBusy?.(),
+    device: (connId, frame, opened) => this.wifi?.request(connId, frame, opened),
+    deviceRevoked: (identity) => this.wifi?.revoked(identity),
+    toWindows: (frame) => this.sendLocal(frame),
+    tabFrame: (event) => this.onTabFrame?.(event),
+    browserRoute: (streamId, route) => this.browserStreams?.route(streamId, route),
+    browserRouteLost: (streamId) => this.browserStreams?.routeLost(streamId),
+    browserTransportError: () => this.browserStreams?.transportError(),
+  }
+
+  /** The Wi-Fi device's sessions and requests, as the gateway hands them on, for its service with the
+   *  devices (core/wifi.ts, services/wifi.ts). */
+  private wifi?: WifiCore['fromGateway']
+  useWifi(wifi: WifiCore['fromGateway']): void { this.wifi = wifi }
+  /** The Wi-Fi device's answers and events, sealed to one session; and which identity's app said hello on
+   *  one. Through the gateway, guarded as every frame of the core's is. */
+  deviceFrame(connId: string, type: string, payload: Record<string, unknown>): void {
+    this.throughGateway('device', (gateway) => gateway.device(connId, type, payload), false)
+  }
+  deviceClient(connId: string, identity: string | null): void { this.toGateway('device', (gateway) => gateway.deviceClient(connId, identity)) }
+
+  setTerminalStreamManager(manager: TerminalStreamManager): void {
+    this.terminalStreams = manager
+  }
+
+  setBrowserStreams(streams: BrowserStreams): void {
+    this.browserStreams = streams
+  }
+
+  /** The account's private harness grid name, as the backend last reported it. Null until the first
+   *  `machine_meta` lands, or when this account has none yet. */
+  private harnessGridName: string | null = null
+
+  /**
+   * What the socket asks of models (core/api.ts `ModelsPort`): an agent's grid note for its frame, and
+   * where a move onto a grid model goes. Read on each use, since models can be switched off or run in a
+   * process of its own; set by core/main.ts. Unset (tests), it reads as models being off.
+   */
+  models: (() => Pick<ModelsPort, 'annotation' | 'moveTarget' | 'moved' | 'apiTarget'>) | null = null
+
+  /** Set the account's private grid name from the reconcile that just confirmed it, so the RPCs
+   *  answer with it at once rather than waiting for the next `machine_meta` (`lib/gridAttach.ts`). */
+  setHarnessGridName(name: string | null): void { this.harnessGridName = name }
+
+  /** Which grid this machine's agents can be pointed at — for `harness status`, the models service, and a
+   *  relaunch that names it. The backend's word only: working one out is the models service's. */
+  gridName(): string | null { return this.harnessGridName }
+
+  /** This machine's name as the Machines list shows it — what a model it serves is labelled with. */
+  machineName(): string | null { return this.machineDisplayName }
+
+  /** Dial the backend, through the gateway: this daemon is signed in. */
+  connect(): void {
+    this.gatewayPort?.connect()
   }
 
   async stop(): Promise<void> {
     this.closed = true
+    this.sharesNotice.stop()
     this.closeAgentService?.dispose()
-    this.stopGridModelsPush()
-    this.orchestratorService?.stop()
-    this.teamService?.stop()
-    this.teamMailboxService?.stop()
-    this.channelDirectory?.stop()
-    this.viewerForwarder.closeAll()
-    this.interactiveViewers.closeAll(); this.ownerCommands.closeAll()
-    if (this.heartbeat) this.heartbeat.stop()
-    if (this.appPing) clearInterval(this.appPing)
+    this.viewerStreams?.closedAll(); this.ownerCommands.closeAll()
     await this.terminalStreams?.stop()
-    await this.terminalP2p.stop()
-    try { this.ws?.close() } catch { /* ignore */ }
-    this.ws = null
-    await this.harnessSharing?.stop()
+    await this.gatewayPort?.stop()
   }
 
-  /** Send an up-frame (event or RPC reply) to the WEB audience. Queued while disconnected.
-   *  User-content events are group-encrypted (E2EE) here; system frames pass through as plaintext. */
+  /** What the gateway does with a frame of the core's, guarded: a throw there (sealing one, say) costs
+   *  the remote clients that frame, and never the windows on this computer or the caller. Before the
+   *  gateway was its own part, a throw in the group key's wrap went up through `send()` into the event
+   *  funnel and cost every consumer after the app's that turn's events (docs/design/2026-10-06-core-boundary-next.md,
+   *  "If it dies"). Said at most once a minute, with how many were not. */
+  private toGateway(what: string, call: (gateway: GatewayPort) => void): void {
+    this.throughGateway(what, (gateway) => { call(gateway); return true }, false)
+  }
+  /** The same, for a send whose caller learns whether it went: a throw is a send that did not (a terminal
+   *  stream then closes, as it does for a connection with no session). */
+  private throughGateway(what: string, call: (gateway: GatewayPort) => boolean, otherwise: boolean): boolean {
+    const gateway = this.gatewayPort
+    if (!gateway) return otherwise
+    try {
+      return call(gateway)
+    } catch (error) {
+      const at = Date.now()
+      if (at - this.gatewayFailureSaidAt < 60_000) { this.gatewayFailuresUnsaid++; return otherwise }
+      console.error(`[backend] the gateway could not take a ${what} frame · ${errorKind(error)}${this.gatewayFailuresUnsaid ? ` · ${this.gatewayFailuresUnsaid} more since` : ''}`)
+      this.gatewayFailureSaidAt = at
+      this.gatewayFailuresUnsaid = 0
+      return otherwise
+    }
+  }
+  private gatewayFailureSaidAt = -Infinity
+  private gatewayFailuresUnsaid = 0
+
+  /** Send an up-frame (event or RPC reply) to every window here and to the WEB audience: the gateway seals
+   *  what carries content and queues it while the link is down. */
   send(frame: Frame): void {
     this.monitorCompletions.observe(frame)
-    // Only an already-open orchestration service observes events; ordinary sessions
-    // do not create project state or incur disk work. Project payloads stay local. Its state it cannot
-    // read (a full disk: reading makes its folder) must not cost every frame after it (e2e/diskfull.e2e.ts).
-    try { this.orchestratorService?.ingest(frame) } catch { /* the frame goes out regardless */ }
-    if (env.LOG_FRAMES) logFrame('→', 'web', frame)
+    // The orchestrator's state it cannot read (a full disk: reading makes its folder) must not cost every
+    // frame after it (e2e/diskfull.e2e.ts).
+    try { this.onFrameSent?.(frame) } catch { /* the frame goes out regardless */ }
+    if (logged(frame)) logFrame('→', 'web', frame)
     for (const [connId, sink] of this.localClients) {
+      // A tool dropped every event it was sent: an agent's `harness wait` was handed each harness's every text_delta.
+      if (this.toolClients.has(connId)) continue
       if (!sink.sendFrame(frame)) void this.unregisterLocalClient(connId)
     }
-    if (!this.thisComputerOnly) this.enqueue({ t: 'up', frame: this.e2ee.wrapUp(frame) })
+    this.toolWatches.tell(frame)
+    this.toRemoteApps(frame)
   }
 
-  /** Signed out: the cloud link is never dialed in this process's life (a sign-in restarts it), so what
-   *  was queued for it is dropped and nothing more is sealed or queued: every frame, a text_delta's
-   *  among them, was sealed and queued for a link that never opens, two thousand deep. */
-  serveThisComputerOnly(): void { this.thisComputerOnly = true; this.queue.length = 0 }
-  private thisComputerOnly = false
+  /** An up-frame for the owner's apps away from this desk alone — the relay's web audience, sealed by the
+   *  gateway when it carries content — and never the windows here, which are told through `sendLocal`. An
+   *  agent's question goes both ways (core/questions.ts): `send` would add the tool connections too. */
+  sendRemote(frame: Frame, connId?: string): void {
+    if (logged(frame)) logFrame('→', 'web', frame)
+    this.toRemoteApps(frame, connId)
+  }
+
+  /** Apps away from this desk get transcript events slim (lib/slimForRelay.ts), cut before the frame crosses to the
+   *  gateway's process: no tool output, thinking text or image goes up the relay. The windows here got the whole event. */
+  private toRemoteApps(given: Frame, only?: string): void {
+    if (this.thisComputerOnly) return
+    const frame = slimForRelay(given)
+    const guest = this.frameGuest(frame)
+    if (only === undefined) {
+      this.toGateway('web', (gateway) => gateway.broadcast(frame, guest ?? undefined))
+      return
+    }
+    // One app's alone, the audience the relay's copy has: the owner's apps read every harness's frames, a guest's
+    // only its own harnesses' (gateway.ts `broadcast`).
+    const client = this.remoteClients.get(only)
+    if (!client || (client.guest !== undefined && client.guest !== guest)) return
+    this.toGateway('web', (gateway) => gateway.broadcast(frame, guest ?? undefined, only))
+  }
+
+  /** The guest whose harness a frame is about (registry `guest`, through `agentGuest`), or null for the
+   *  owner's own and for a frame about no harness. Its sessions are sent it sealed for each (gateway.ts). */
+  private frameGuest(frame: Frame): string | null {
+    const id = this.agentGuest ? eventAgentId(frame) : null
+    return id ? this.agentGuest!(id) : null
+  }
+
+  /** Signed out: the cloud link is never dialed in this process's life (a sign-in restarts it), so nothing
+   *  is handed to the gateway to seal or queue for it: every frame, a text_delta's among them, was sealed
+   *  and queued for a link that never opens, two thousand deep. */
+  serveThisComputerOnly(): void { this.thisComputerOnly = true; this.gatewayPort?.serveThisComputerOnly() }
 
   /** Send an up-frame to the LOOPBACK clients only — never to the cloud.
    *
@@ -1017,21 +718,22 @@ export class BackendSocket {
    *  dial is a physical object on one table, and a finger moving on its glass is meaningful to the window
    *  in front of it and to nothing else. `send()` fans out to the web audience as well, which would scroll
    *  a window on a computer the user is not sitting at. */
-  /** One frame to every window on this computer — or, given a function, each window its own. */
-  sendLocal(frame: Frame | ((connId: string) => Frame)): void {
+  sendLocal(frame: Frame): void {
+    if (logged(frame)) logFrame('→', 'local', frame)
     for (const [connId, sink] of this.localClients) {
       if (this.toolClients.has(connId)) continue
-      const sent = typeof frame === 'function' ? frame(connId) : frame
-      if (env.LOG_FRAMES) logFrame('→', 'local', sent)
-      if (!sink.sendFrame(sent)) void this.unregisterLocalClient(connId)
+      if (!sink.sendFrame(frame)) void this.unregisterLocalClient(connId)
     }
+    // A question goes to the windows this way (core/questions.ts).
+    this.toolWatches.tell(frame)
+    if (frame.type === 'dial_status') for (const connId of this.dialWatchers) this.sendLocalTo(connId, frame)
   }
 
   /** One frame to ONE window on this computer, if it is one. Never queued, never to the cloud. */
   sendLocalTo(connId: string, frame: Frame): boolean {
     const sink = this.localClients.get(connId)
     if (!sink) return false
-    if (env.LOG_FRAMES) logFrame('→', 'local', frame)
+    if (logged(frame)) logFrame('→', 'local', frame)
     if (sink.sendFrame(frame)) return true
     void this.unregisterLocalClient(connId)
     return false
@@ -1047,87 +749,50 @@ export class BackendSocket {
     return false
   }
 
-  /** Send an up-frame to exactly ONE web connection (E2EE pairing/welcome + targeted RPC replies). */
+  /** Share's frame to one observer: plaintext to the relay, through the gateway. Share seals its own. */
   sendObserver(connId: string, type: string, payload: Record<string, unknown>): boolean {
-    return this.sendBestEffort({ t: 'up', targetConnId: connId, webEligible: false, commanderEligible: false, frame: { type, payload } })
+    return this.throughGateway('observer', (gateway) => gateway.observer(connId, type, payload), false)
   }
 
+  /** A frame to a window on this computer. A remote client's frames go through the gateway, which seals them. */
   sendTo(connId: string, frame: Frame): void {
-    // Handshake frames only: device RPC, legacy replies and broadcasts are recorded in the clear where built.
-    if (typeof frame.type === 'string' && frame.type.startsWith('e2e_') && deviceDump.enabled && this.isDeviceConn(connId)) deviceDump.record('out', 'wire', connId, frame)
-    const direct = this.directDeviceSinks.get(connId)
-    if (direct) { direct(frame); return }
     const local = this.localClients.get(connId)
-    if (local) {
-      if (!local.sendFrame(frame)) void this.unregisterLocalClient(connId)
-      return
-    }
-    // Only its own socket ever reached a window on this computer, and that socket has closed: queued for
-    // the relay, the frame would wait for a connection the backend has never heard of.
-    if (isLocalClientId(connId)) return
-    this.enqueue({ t: 'up', targetConnId: connId, frame })
+    if (!local) return
+    if (!local.sendFrame(frame)) void this.unregisterLocalClient(connId)
   }
 
   /** Pairwise terminal output is never queued across reconnect: the stream/lease is closed on link loss. */
   sendTerminalTo(connId: string, type: string, payload: Record<string, unknown>): boolean {
     const local = this.localClients.get(connId)
     if (local) return local.sendFrame({ type, payload })
-    const frame = this.e2ee.wrapTarget(connId, type, payload)
-    if (!frame) return false
-    if (this.routeTerminalOutputToP2p(connId, type, payload)) {
-      if (this.terminalP2p.send(connId, JSON.stringify(frame))) return true
-      this.demoteP2pConnection(connId, 'send_failed')
-    }
-    return this.sendBestEffort({
-      t: 'up',
-      targetConnId: connId,
-      webEligible: true,
-      commanderEligible: false,
-      frame,
-    })
+    return this.throughGateway('terminal', (gateway) => gateway.terminal(connId, type, payload), false)
   }
 
-  /** Pairwise-encrypted binary terminal output/keyframe. The hop prefix exposes
-   * only connId and direction to the opaque backend relay. */
+  /** Binary terminal output/keyframe: in the clear to a window here, sealed by the gateway for anyone else. */
   sendTerminalBinaryTo(connId: string, clear: TerminalBinaryClear): boolean {
     const local = this.localClients.get(connId)
     if (local) {
       const frame = encodeTerminalLocal(clear)
       return frame ? local.sendBinary(frame) : false
     }
-    const clientFrame = this.e2ee.wrapTerminalBinary(connId, clear)
-    if (!clientFrame) return false
-    if (this.p2pStreams.get(connId)?.has(clear.streamId)) {
-      if (this.terminalP2p.send(connId, Buffer.from(clientFrame))) return true
-      this.demoteP2pConnection(connId, 'send_failed')
-    }
-    const packet = encodeTerminalHop(TerminalHopDirection.up, connId, clientFrame)
-    if (!packet || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false
-    try { this.ws.send(packet); return true } catch { return false }
+    return this.throughGateway('terminal', (gateway) => gateway.terminalBinary(connId, clear), false)
   }
 
-  /**
-   * Append one entry to the account's device key log, over this machine's own socket — the backend
-   * ties a machine's entries to the machine that sent them. Resolves to the backend's answer
-   * (`{head}` or `{error, head?}`), or null when it did not come in time.
-   */
-  appendDeviceLog(entry: Record<string, unknown>, timeoutMs = 15_000): Promise<Record<string, unknown> | null> {
-    const requestId = `dl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => { this.devlogAppends.delete(requestId); resolve(null) }, timeoutMs)
-      timer.unref?.()
-      this.devlogAppends.set(requestId, (payload) => { clearTimeout(timer); resolve(payload) })
-      this.enqueue({ t: 'up', webEligible: false, frame: { type: 'devlog_append', payload: { requestId, entry } } })
-    })
+  /** A frame already on a window's wire (`encodeTerminalLocal`): as it is to a window here, and read for the gateway,
+   *  which seals it for another machine. A browser stream's screen, framed once by its service (core/browserStreams.ts).
+   *  False when it reached nobody, or is no such frame. */
+  sendTerminalLocalFrameTo(connId: string, frame: Uint8Array): boolean {
+    const local = this.localClients.get(connId)
+    if (local) return local.sendBinary(frame)
+    const clear = decodeTerminalLocal(frame)
+    return clear ? this.throughGateway('terminal', (gateway) => gateway.terminalBinary(connId, clear), false) : false
   }
 
   /** Send a user-level notification to every logged-in browser that owns this machine. */
   sendUser(frame: Frame): void {
-    this.enqueue({ t: 'up', userEligible: true, webEligible: false, frame })
+    this.toGateway('user', (gateway) => gateway.user(frame))
   }
 
-  /** Send a DEVICE-audience frame (commanderEligible, not web). User/data frames are group-encrypted
-   *  (E2EE) here so the backend relays only ciphertext; system/presence frames pass through. */
   /**
    * A tap on everything bound for a device, taken BEFORE E2EE wrapping.
    *
@@ -1141,69 +806,87 @@ export class BackendSocket {
    */
   onOutboundCommander?: (frame: Frame) => void
 
+  /** Send a DEVICE-audience frame (commanderEligible, not web): the gateway seals user/data frames under
+   *  the group key, so the backend relays only ciphertext; system/presence frames pass through. */
   sendCommander(frame: Frame): void {
     this.onOutboundCommander?.(frame)
+    // A harness that stopped is `agent_deleted` to the devices alone (`publishStoppedAgent`).
+    this.toolWatches.tell(frame)
+    if (isLocalOnly(frame)) return
     if (env.LOG_FRAMES) logFrame('→', 'device', frame)
-    deviceDump.record('out', 'commander', undefined, frame)
-    if (!this.thisComputerOnly) this.enqueue({ t: 'up', webEligible: false, commanderEligible: true, frame: this.e2ee.wrapCommander(frame) })
-  }
-
-  /**
-   * The desktop window is open on this computer: tell the backend, which turns it into the person's
-   * `user_daily_presence` row. The window itself says nothing — its loopback socket IS the fact, so
-   * this daemon reports it: `open` the moment a window registers (registerLocalClient), `ping` on the
-   * app-ping tick while any window is attached, at most once per APP_PRESENCE_UP_MS. Best-effort and
-   * plaintext on purpose: it is bookkeeping about the person, not data, and a daemon that is signed
-   * out (no backend dial) or between reconnects simply drops it rather than queueing a stale "was
-   * open" behind real frames. Returns whether a frame went up.
-   */
-  sendAppPresence(kind: 'open' | 'ping'): boolean {
-    const now = Date.now()
-    if (kind === 'ping' && now - this.lastAppPresenceUpAt < APP_PRESENCE_UP_MS) return false
-    const sent = this.sendBestEffort({
-      t: 'up',
-      webEligible: false,
-      commanderEligible: false,
-      frame: { type: 'app_presence', payload: { kind } },
-    })
-    if (sent) this.lastAppPresenceUpAt = now
-    if (kind === 'open') this.appOpenOwed = !sent
-    return sent
+    // The sentence a processing card carries for the Pro's cable stays on this computer (onOutboundCommander).
+    this.toGateway('device', (gateway) => gateway.commander(withoutUpdate(frame)))
   }
 
   /** Attach one authenticated loopback desktop client to the same RPC and event plane as cloud web. */
-  registerLocalClient(connId: string, sink: LocalClientSink, opts: { tool?: boolean } = {}): boolean {
+  registerLocalClient(connId: string, sink: LocalClientSink, opts: { tool?: boolean; surface?: WindowSurface; watch?: readonly 'dial'[] } = {}): boolean {
     if (!isLocalClientId(connId) || this.localClients.has(connId)) return false
+    const surface = opts.surface ?? 'desktop'
+    // The app holds a connection per machine and dials again on every reconnect and link retry:
+    // an open is its surface going from no window to one, not each connection (5,675 "desktop opens"
+    // across 68 active installations on the first measured day).
+    const firstOfSurface = !opts.tool && this.localWindows()[surface] === 0
     this.localClients.set(connId, sink)
-    if (opts.tool) { this.toolClients.add(connId); return true }
-    this.sendAppPresence('open')
+    if (opts.tool) this.toolClients.add(connId)
+    else if (opts.surface === 'tui') this.tuiClients.add(connId)
+    // A window is sent every dial_status already: listed too, it would be sent each one twice.
+    if (opts.tool && opts.watch?.includes('dial')) this.dialWatchers.add(connId)
+    this.gatewayPort?.localClients(this.localWindows())
+    if (opts.tool) return true
+    // The window is the person's session: the backend counts it, now or when the link next comes up.
+    if (firstOfSurface) this.gatewayPort?.windowOpened(surface)
     this.onLocalClient?.(connId, true)
     return true
   }
 
+  /** The windows attached now, per surface; tools are not windows. */
+  private localWindows(): LocalWindows { return countWindows(this.localClients.size, this.toolClients.size, this.tuiClients.size) }
+
   /** A loopback client that said it is a tool (`harness pair`, the MCP server), not a window. */
   isToolClient(connId: string): boolean { return this.toolClients.has(connId) }
+
+  /** A tool here follows [agentId] by what is pushed it (core/toolWatches.ts). */
+  followedByTool(agentId: string): boolean { return this.toolWatches.follows(agentId) }
+
+  /** A service's fixed-name product counter (core/api.ts `CoreApi.count`), into the gateway's report as the socket's own. */
+  countUsage(metric: ProductUsageMetric): void { this.toGateway('usage', (gateway) => gateway.usageCounter?.(metric)) }
 
   /** The windows attached right now — for a listener that arrives after some of them did. */
   localClientIds(): string[] { return [...this.localClients.keys()].filter((connId) => !this.toolClients.has(connId)) }
 
+  /** hn's own measurement of its flows (`product_observe`, consumed by localWsServer.ts): counted only
+   *  for a connection that selected this computer as hn, into the gateway's product-usage queue, which
+   *  counts nothing while it has none (signed out) or the account's choice is off. Never answered. */
+  observeProduct(connId: string, payload: unknown): void {
+    if (!this.tuiClients.has(connId)) return
+    this.usageOutcomes.observed(payload)
+  }
+
+  /** What the usage report counts of the requests answered here, raw: the gateway names the counters (core/usageOutcomes.ts). */
+  private readonly usageOutcomes = createUsageOutcomes({ send: (event) => this.toGateway('usage', (gateway) => gateway.usage?.(event)) })
+
   /** Routes a request to the service that answers it, in its own process (core/serviceLinks.ts) or in
    *  this one (core/serviceHost.ts): false when none does and the socket answers it itself. */
   serviceRouter: ((type: string, payload: Record<string, unknown>, asker: Asker, reply: (result: Record<string, unknown>) => void) => boolean) | null = null
-  /** A window (or `hn`) on this computer attached or went away — the pair brain thinks only while one is here. */
+  /** A connection that asked the services something closed: they abort what it asked (`Asker.connection`). */
+  onConnectionClosed: ((connId: string) => void) | null = null
+  /** A window (or `hn`) on this computer attached or went away, once per connection and never for a tool: the question
+   *  watcher reads again for a window that attaches (core/main.ts). */
   onLocalClient: ((connId: string, attached: boolean) => void) | null = null
 
   /** Release all connection-scoped state when the loopback WebSocket closes. */
   async unregisterLocalClient(connId: string): Promise<void> {
     if (!this.localClients.delete(connId)) return
     if (!this.toolClients.delete(connId)) this.onLocalClient?.(connId, false)
-    this.rowStateWindows.delete(connId)
-    this.viewerForwarder.closeConnection(connId)
-    this.interactiveViewers.closeConnection(connId); this.ownerCommands.closeConnection(connId)
-    // The window left before any link could hear it attach: nothing happened, as far as the backend
-    // is concerned, and a later link must not be told otherwise.
-    if (this.localClients.size === 0) this.appOpenOwed = false
+    this.toolWatches.closed(connId)
+    this.dialWatchers.delete(connId)
+    this.tuiClients.delete(connId)
+    this.viewerStreams?.closed(connId); this.ownerCommands.closeConnection(connId); this.onConnectionClosed?.(connId)
+    // The last one leaving before any link could hear it attach: nothing happened, as far as the backend
+    // is concerned, and the gateway does not tell a later link otherwise.
+    this.gatewayPort?.localClients(this.localWindows())
     this.downChains.delete(connId)
+    this.browserStreams?.closeConnection(connId)
     await this.terminalStreams?.closeConnection(connId, 'local client disconnected', false)
   }
 
@@ -1219,112 +902,18 @@ export class BackendSocket {
   }
 
   /** The window's focused agent on this local connection — its terminal gets the short output window. */
-  setLocalTerminalFocus(connId: string, agentId: string | null): void {
+  setLocalTerminalFocus(connId: string, agentId: string | null, visibleAgents?: readonly string[]): void {
     if (!this.localClients.has(connId)) return
     this.terminalStreams?.setFocusedAgent(connId, agentId)
+    // Absent (an older desktop) stays null: that window keeps counting as looking.
+    if (visibleAgents) this.terminalStreams?.setVisibleAgents(connId, visibleAgents)
   }
 
   /** Route an authenticated local terminal frame without applying cloud E2EE. */
   async handleLocalBinary(connId: string, frame: TerminalBinaryClear): Promise<void> {
     if (!this.localClients.has(connId)) return
+    if (frame.kind === TerminalBinaryKind.browser) { this.browserStreams?.input(connId, frame.streamId, frame.bytes); return }
     await this.terminalStreams?.handleBinary(connId, frame)
-  }
-
-  private enqueue(msg: OutboundEnvelope): void {
-    if (this.thisComputerOnly) return
-    const item: QueueItem = { id: this.nextQueueId++, data: JSON.stringify(msg), msg, attempts: 0 }
-    if (this.queue.length >= QUEUE_MAX) this.dropOneQueued()
-    if (this.queue.length >= QUEUE_MAX) {
-      this.droppedSinceLog++
-      this.logQueueDrops()
-      return
-    }
-    this.queue.push(item)
-    this.drainQueue()
-  }
-
-  private sendBestEffort(msg: OutboundEnvelope): boolean {
-    const data = JSON.stringify(msg)
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      try { this.ws.send(data); return true } catch { /* ignore */ }
-    }
-    return false
-  }
-
-  private sendP2pSignal(connId: string, type: string, payload: TerminalP2pSignal): void {
-    const frame = this.e2ee.wrapTarget(connId, type, { ...payload })
-    if (frame) this.sendTo(connId, frame)
-  }
-
-  private handleP2pData(connId: string, data: TerminalP2pData): void {
-    if (typeof data === 'string') {
-      if (Buffer.byteLength(data, 'utf8') > 512 * 1024) return
-      let frame: Frame
-      try { frame = JSON.parse(data) as Frame } catch { return }
-      if (typeof frame.type !== 'string' || !TERMINAL_P2P_DOWN_TYPES.has(frame.type)) return
-      this.enqueueDown(frame, connId, 'p2p')
-      return
-    }
-    if (data.length > 512 * 1024) return
-    this.enqueueTerminalBinary(connId, data)
-  }
-
-  private noteTerminalInputRoute(
-    connId: string,
-    type: string,
-    payload: Record<string, unknown>,
-    transport: DownTransport,
-  ): void {
-    if (type === 'terminal_open' && typeof payload.requestId === 'string') {
-      let pending = this.p2pPendingOpens.get(connId)
-      if (!pending) { pending = new Set(); this.p2pPendingOpens.set(connId, pending) }
-      if (transport === 'p2p') pending.add(payload.requestId)
-      else pending.delete(payload.requestId)
-      return
-    }
-    const streamId = typeof payload.streamId === 'string' ? payload.streamId : ''
-    // Live-migration promotion: the client's remoteRelay.ts sends a SECOND terminal_resync over p2p
-    // (after the first one, over relay, already drained/snapshotted the stream) once its own p2p
-    // channel is ready — arriving here is our signal to start routing this stream's OUTPUT over p2p
-    // too, mirroring what the client just did on its side. hasStream() guards against promoting a
-    // streamId whose pane was closed in the same instant the migration was in flight.
-    if (type === 'terminal_resync' && transport === 'p2p' && streamId
-      && this.terminalStreams?.hasStream(connId, streamId)) {
-      let streams = this.p2pStreams.get(connId)
-      if (!streams) { streams = new Set(); this.p2pStreams.set(connId, streams) }
-      streams.add(streamId)
-      return
-    }
-    if (transport !== 'p2p' && streamId) this.p2pStreams.get(connId)?.delete(streamId)
-  }
-
-  private routeTerminalOutputToP2p(connId: string, type: string, payload: Record<string, unknown>): boolean {
-    const requestId = typeof payload.requestId === 'string' ? payload.requestId : ''
-    const streamId = typeof payload.streamId === 'string' ? payload.streamId : ''
-    const pending = this.p2pPendingOpens.get(connId)
-    if ((type === 'terminal_ready' || type === 'terminal_error') && requestId && pending?.has(requestId)) {
-      pending.delete(requestId)
-      if (pending.size === 0) this.p2pPendingOpens.delete(connId)
-      if (type === 'terminal_ready' && streamId) {
-        let streams = this.p2pStreams.get(connId)
-        if (!streams) { streams = new Set(); this.p2pStreams.set(connId, streams) }
-        streams.add(streamId)
-      }
-      return true
-    }
-    const streams = this.p2pStreams.get(connId)
-    const selected = !!streamId && streams?.has(streamId) === true
-    if (selected && type === 'terminal_closed') {
-      streams!.delete(streamId)
-      if (streams!.size === 0) this.p2pStreams.delete(connId)
-    }
-    return selected
-  }
-
-  private demoteP2pConnection(connId: string, reason: string): void {
-    this.p2pPendingOpens.delete(connId)
-    this.p2pStreams.delete(connId)
-    console.warn(`[terminal-p2p] conn=${sid(connId)} fallback=relay reason=${reason}`)
   }
 
   /** Hold requests at the gate until `openRequests`. The daemon calls this the moment it builds this
@@ -1333,6 +922,7 @@ export class BackendSocket {
     if (!this.requestsOpen) return
     this.requestsOpen = false
     this.requestGate = new Promise<void>((resolve) => { this.openRequestGate = resolve })
+    this.gatewayPort?.holdRequests()
   }
 
   /** Let requests through: every handler is wired and the agents the daemon restored are confirmed.
@@ -1343,10 +933,14 @@ export class BackendSocket {
     this.requestsOpen = true
     this.waitingAtGate.clear()
     this.openRequestGate()
+    this.gatewayPort?.openRequests()
   }
 
-  private enqueueDown(frame: Frame, connId: string, transport: DownTransport = 'relay'): void {
+  /** A frame into its connection's order, behind the gate: a window's, or a remote client's the gateway
+   *  opened, with the role its session proved. Resolves once it is handled. */
+  private enqueueDown(frame: Frame, connId: string, transport: DownTransport, role: RemoteRole | null = null): Promise<void> {
     const key = connId || '__backend__'
+    const sender = this.senderOf(connId, transport, role)
     if (!this.requestsOpen) {
       const waiting = (this.waitingAtGate.get(key) ?? 0) + 1
       this.waitingAtGate.set(key, waiting)
@@ -1354,95 +948,88 @@ export class BackendSocket {
         console.warn(`[backend] local client ${key} sent ${waiting} requests before the daemon was ready — closing it`)
         this.waitingAtGate.delete(key)
         void this.unregisterLocalClient(connId)
-        return
+        return Promise.resolve()
       }
+    }
+    const type = frame.type
+    // A stream's acknowledgements and heartbeats are bookkeeping that every other frame may be ordered
+    // around (an ack for output a keyframe has since replaced is ignored), and one stuck behind a slow
+    // request let unacknowledged output pile up to the pause mark (384 KiB): the screen stopped while the
+    // connection waited on, say, `agents_list`.
+    if (this.requestsOpen && typeof type === 'string' && TERMINAL_BOOKKEEPING_TYPES.has(type)) {
+      return this.dispatchDown(frame, connId, sender).catch((err) => {
+        console.error('[backend] down-frame dispatch failed:', errorKind(err))
+      })
+    }
+    // An upload's begin and cancel go in line with its chunks, which ride the stream's input lane: a cancel
+    // and a new begin let through while the old upload's chunks still waited there would have taken those
+    // chunks into the new upload.
+    const streamId = (frame.payload as { streamId?: unknown } | undefined)?.streamId
+    if (transport !== 'local' && typeof type === 'string' && TERMINAL_UPLOAD_CONTROL_TYPES.has(type) && typeof streamId === 'string') {
+      return this.inStreamLane(connId, streamId, () => this.dispatchDown(frame, connId, sender), 'down-frame')
     }
     const previous = this.downChains.get(key) ?? Promise.resolve()
     const next = previous
       .catch(() => { /* prior failure is already logged */ })
       .then(() => this.requestGate)
-      .then(() => this.dispatchDown(frame, connId, transport))
+      .then(() => this.dispatchDown(frame, connId, sender))
       .catch((err) => {
-        console.error('[backend] down-frame dispatch failed:', err instanceof Error ? err.message : err)
+        console.error('[backend] down-frame dispatch failed:', errorKind(err))
       })
       .finally(() => {
         if (this.downChains.get(key) === next) this.downChains.delete(key)
       })
     this.downChains.set(key, next)
+    return next
   }
 
-  private enqueueTerminalBinary(connId: string, raw: Uint8Array): void {
-    const key = connId || '__backend__'
-    const previous = this.downChains.get(key) ?? Promise.resolve()
+  /**
+   * A remote client's terminal bytes, opened by the gateway: in their stream's order, and in nothing else's
+   * (not gated: a stream exists only once a request through the gate opened it). They used to share the
+   * connection's line with its requests, so a keystroke waited for whatever came before it: an
+   * `agents_list` (1–2s with ~250 agents), a `session_get` (up to 5s for a cold engine reader), another
+   * pane's keyframe (Codex: ~200ms and ~166KB at the median, daemon log 2026-10-13..15). Its own pane's
+   * keyframe still holds the echo, as it holds all of that pane's output, but no longer the keystroke. A
+   * window on this computer never waited (its bytes go straight to the streams, `handleLocalBinary`); a
+   * phone now does not either. A paste still holds the keystrokes typed after it, and an upload's chunks
+   * stay in line with its begin and cancel.
+   */
+  private enqueueTerminalBinary(connId: string, clear: TerminalBinaryClear): Promise<void> {
+    // A viewer's keys and mouse, written at once in the order they came: the stream's exec waits on nothing else.
+    if (clear.kind === TerminalBinaryKind.browser) { this.browserStreams?.input(connId, clear.streamId, clear.bytes); return Promise.resolve() }
+    const traced = env.TYPING_TRACE && clear.kind === TerminalBinaryKind.input
+    const queuedAt = traced ? performance.now() : 0
+    return this.inStreamLane(connId, clear.streamId, async () => {
+      if (traced) console.log(`[typing] lane conn=${sid(connId)} stream=${sid(clear.streamId)} seq=${clear.seq} waited ${Math.round(performance.now() - queuedAt)}ms`)
+      await this.terminalStreams?.handleBinary(connId, clear)
+    }, 'binary terminal')
+  }
+
+  private inStreamLane(connId: string, streamId: string, task: () => Promise<void>, what: string): Promise<void> {
+    const key = `${connId || '__backend__'}\0${streamId}`
+    const previous = this.streamLanes.get(key) ?? Promise.resolve()
     const next = previous
       .catch(() => { /* prior failure is already logged */ })
-      .then(async () => {
-        const clear = this.e2ee.unwrapTerminalBinary(connId, raw)
-        if (clear) await this.terminalStreams?.handleBinary(connId, clear)
-        else { const gone = this.e2ee.terminalSessionGone(connId, raw); if (gone) this.sendTo(connId, gone) }
-      })
+      .then(task)
       .catch((err) => {
-        console.error('[backend] binary terminal dispatch failed:', err instanceof Error ? err.message : err)
+        console.error(`[backend] ${what} dispatch failed:`, errorKind(err))
       })
       .finally(() => {
-        if (this.downChains.get(key) === next) this.downChains.delete(key)
+        if (this.streamLanes.get(key) === next) this.streamLanes.delete(key)
       })
-    this.downChains.set(key, next)
-  }
-
-  private drainQueue(): void {
-    if (this.draining || !this.queue.length) return
-    const ws = this.ws
-    if (!ws || ws.readyState !== WebSocket.OPEN) return
-    const item = this.queue[0]
-    this.draining = true
-    try {
-      ws.send(item.data, (err?: Error) => {
-        if (this.ws !== ws) return
-        if (err) {
-          item.attempts++
-          this.draining = false
-          console.error(`[backend] queued send failed (id=${item.id}, attempts=${item.attempts}):`, err.message)
-          try { ws.close() } catch { /* ignore */ }
-          return
-        }
-        if (this.queue[0] === item) this.queue.shift()
-        this.draining = false
-        this.drainQueue()
-      })
-    } catch (err) {
-      item.attempts++
-      this.draining = false
-      console.error(`[backend] queued send threw (id=${item.id}, attempts=${item.attempts}):`, err instanceof Error ? err.message : err)
-      try { ws.close() } catch { /* ignore */ }
-    }
-  }
-
-  private dropOneQueued(): void {
-    const idx = this.queue.findIndex((item) => !('targetConnId' in item.msg))
-    const dropAt = idx >= 0 ? idx : 0
-    if (this.queue.splice(dropAt, 1).length) {
-      this.droppedSinceLog++
-      this.logQueueDrops()
-    }
-  }
-
-  private logQueueDrops(): void {
-    if (this.droppedSinceLog === 1 || this.droppedSinceLog % 100 === 0) {
-      console.warn(`[backend] outbound queue full; dropped ${this.droppedSinceLog} frame(s) so far`)
-    }
+    this.streamLanes.set(key, next)
+    return next
   }
 
   // ── down-frame dispatch (the hosted runtime-role RPC switch) ────────────────────────────────────────────
 
-  /** Emit an RPC reply. For an E2EE-session requester whose result carries user content, the reply is
-   *  encrypted with that connection's session key and delivered ONLY to it. Content-bearing adapter data
-   *  is never returned plaintext: even legacy backend nodeRequest (`connId === ''`) gets only an error. */
+  /** Emit an RPC reply: in the clear to a window on this computer that asked; through the gateway to a
+   *  remote client, which seals it to that client alone, or answers a bare E2EE_REQUIRED when it cannot
+   *  (`GatewayPort.reply`). */
   private emitReply(connId: string, type: string, requestId: unknown, payload: Record<string, unknown>): void {
     const resultType = rpcResultType(type)
-    if (connId && deviceDump.enabled && this.e2ee.sessionRole(connId) === 'device') deviceDump.record('out', 'legacy', connId, { type: resultType, payload: { requestId, ...payload } })
     // Before the E2EE wrap: an RPC reply is only readable here.
-    if (env.LOG_FRAMES && !TEAM_REQUEST_TYPES.has(type) && !OWNER_COMMAND_TYPES.has(type) && !type.startsWith('viewer_') && type !== 'phone_pair' && type !== 'api_connections' && type !== 'orchestrator' && !type.startsWith('grid_fleet_') && type !== 'agent_read_file' && type !== 'project_preview' && type !== 'git_project_info' && type !== 'git_pull_request' && type !== 'agent_handoff_prepare' && !SHARE_REQUEST_TYPES.has(type) && !type.startsWith('pair')) logFrame('→', connId ? `conn:${sid(connId)}` : 'backend', { type: resultType, payload: { requestId, ...payload } })
+    if (env.LOG_FRAMES && !MESSAGE_REQUESTS.has(type) && !ROUTE_COMMAND_TYPES.has(type) && !type.startsWith('viewer_') && !type.startsWith(UNLOGGED_BROWSER) && type !== 'phone_pair' && type !== 'api_connections' && type !== 'connectors' && type !== 'os_device' && type !== 'machine_addon' && type !== 'browser_open' && type !== 'browser_callback' && type !== 'orchestrator' && type !== 'input_ack' && !type.startsWith('grid_fleet_') && type !== 'agent_read_file' && type !== 'project_preview' && type !== 'git_project_info' && type !== 'scm_project_info' && type !== 'git_pull_request' && type !== 'git_pull_requests_status' && type !== 'agent_handoff_prepare' && !SHARE_REQUEST_TYPES.has(type) && !type.startsWith('pair')) logFrame('→', connId ? `conn:${sid(connId)}` : 'backend', { type: resultType, payload: { requestId, ...payload } })
     if (this.localClients.has(connId)) {
       this.sendTo(connId, { type: resultType, payload: { requestId, ...payload } })
       return
@@ -1458,337 +1045,99 @@ export class BackendSocket {
       this.goneReplyConn = connId
       return
     }
-    if (connId && this.e2ee.hasSession(connId) && encryptRpcResult(resultType)) {
-      let replyPayload = payload
-      // ⚠️ The DIAL's frame budget, so only a dial's reply is fitted to it. The phone app and a remote
-      // desktop are `web` sessions and search this reply for the agent's latest answer: fitted, a reply
-      // over ~15KB dropped to one event without its `fullText`, so any agent doing real work — long
-      // answers — could not be found by what it had just said.
-      if (resultType === 'agent_recent_result' && this.e2ee.sessionRole(connId) === 'device') {
-        const trim = fitRecentReplyPayloadForDevice(
-          payload,
-          (candidate) => this.e2ee.rpcReplyFrameBytes(connId, resultType, requestId, candidate),
-        )
-        replyPayload = trim.payload
-        if (trim.trimmed) {
-          console.warn(
-            `[recent-trim] agent=${String(payload.agentId ?? '')} originalFrame=${trim.originalBytes ?? 'unknown'} ` +
-            `finalFrame=${trim.finalBytes ?? 'unknown'} target=${DEVICE_RECENT_SAFE_FRAME_BYTES} ` +
-            `textBytes=${trim.textBytes} recapBytes=${trim.recapBytes}`,
-          )
-        }
-      }
-      const wrapped = this.e2ee.wrapRpcReply(connId, resultType, requestId, replyPayload)
-      if (wrapped) { this.sendTo(connId, wrapped); return }
-    }
-    // Enforcement ("no E2EE ⇒ no adapter data"): a content-bearing reply that could not be sealed is a
-    // bare E2EE_REQUIRED, never its content in the clear. Either way it goes to the requester alone:
-    // through `send()` a reply went to every web client of this machine and every window on it, though
-    // each app takes a reply by its own request id and ignores the rest (ws_conn.dart in the desktop and
-    // phone apps, hn's daemon.rs, the CLI's relay pool). The backend's own nodeRequest (`connId === ''`)
-    // has no connection to be answered on: it hears the reply on the bus, and fails closed on the error.
-    const reply = { type: resultType, payload: encryptRpcResult(resultType) ? { requestId, error: 'E2EE_REQUIRED' } : { requestId, ...payload } }
-    if (connId) this.sendTo(connId, reply)
-    else this.send(reply)
+    this.toGateway('reply', (gateway) => gateway.reply(connId, type, requestId, payload))
   }
 
-  private async dispatchDown(frame: Frame, connId: string, transport: DownTransport = 'relay'): Promise<void> {
+  /**
+   * One frame, in its connection's order and past the gate: a window's or tool's on this computer
+   * (`local`), or a remote client's, which the gateway admitted and opened (`relay`, `p2p`) with the role
+   * of the session that sealed it. Who sent it is `sender`'s word alone: by now the connection may have ended,
+   * or be another session's. The relay's own rules (the backend's frames, default-deny, the E2EE
+   * handshake) were the gateway's to apply before the frame got here (gateway/gateway.ts).
+   */
+  private async dispatchDown(frame: Frame, connId: string, sender: Sender): Promise<void> {
     const type = frame.type as string | undefined
     if (!type) return
+    const { transport, local, role } = sender
     // Whether this frame came from a process on THIS machine — the trust boundary the gates below
-    // turn on. The membership half is a dispatch-time question about a connection that may already
-    // be gone: frames run through a per-connId queue, so a local client that disconnects between
-    // sending and being dispatched used to leave `localClients.has()` false, and its already-queued
-    // frames were then read as the BACKEND's. The transport half closes that, because it is stamped
-    // at enqueue by the caller that had just verified membership. Either one being true is local.
-    const local = transport === 'local' || this.localClients.has(connId)
-    // ⚠️ The backend's own instructions, refused from anywhere else. See BACKEND_ONLY_DOWN_TYPES.
-    // `transport === 'relay'` rather than `!local`, so this keeps holding if the p2p allowlist
-    // (`TERMINAL_P2P_DOWN_TYPES`) ever widens; "not local" would quietly start admitting p2p.
-    //
-    // Deliberately ABOVE the observer hand-off below. A genuine observer frame is `relay`, so this
-    // never intercepts one; but placed after it, a forged `observer:` connId on a local or p2p frame
-    // would be swallowed by `harnessSharing.receive` and returned without ever reaching this line —
-    // silently, with no warning — and the invariant would then rest on three facts in other files
-    // (the `local:` prefix rule, `registerLocalClient`'s check, the p2p-signal ordering) instead of
-    // on this one. The grid-name incident was exactly a bypass nobody could see.
-    if (transport !== 'relay' && BACKEND_ONLY_DOWN_TYPES.has(type)) {
-      console.warn(`[backend] ignoring ${type} from ${transport} (${connId}) — only the backend may send it`)
-      return
-    }
-    if (connId.startsWith('observer:')) {
-      await this.harnessSharing?.receive(connId, type, (frame.payload ?? {}) as Record<string, unknown>)
-      return
-    }
-    if (type.startsWith('observer_')) return
-    // E2EE control frames (pairing/handshake) are handled by the manager, never as node RPCs.
-    if (type.startsWith('e2e_')) {
-      if (local) {
+    // turn on: the transport's word, given as the frame came by the caller that had just verified membership.
+    // A local client is this OS user's: the Unix socket is 0600, and a TCP one showed the daemon's local
+    // credential at the door (lib/localCredential.ts, hookServer.ts and localWsServer.ts).
+    if (local) {
+      // ⚠️ The backend's own instructions, refused from anywhere else. See BACKEND_ONLY_DOWN_TYPES.
+      if (BACKEND_ONLY_DOWN_TYPES.has(type)) {
+        console.warn(`[backend] ignoring ${type} from ${transport} (${connId}) — only the backend may send it`)
+        return
+      }
+      // The backend hub's own control frames (`__clients`, `__client_disconnected`) are the gateway's to
+      // hear, from the backend: a process on this computer was able to set how many devices watch it.
+      if (type.startsWith('__')) {
+        console.warn(`[backend] ignoring ${logSafeType(type)} from ${transport} (${connId}) — only the backend sends it`)
+        return
+      }
+      // E2EE belongs to the relay: a window here speaks in the clear, and has no handshake to make.
+      if (type.startsWith('e2e_')) {
         this.sendTo(connId, { type: 'local_protocol_error', payload: { error: 'LOCAL_E2EE_UNSUPPORTED' } })
         return
       }
-      const deviceBefore = deviceDump.enabled && (this.isDeviceConn(connId) || (type === 'e2e_pair_intent' && (frame.payload as { role?: unknown } | undefined)?.role === 'device'))
-      if (deviceBefore) deviceDump.record('in', 'wire', connId, frame)
-      this.e2ee.handleFrame(connId, frame)
-      // A reconnecting device is only known as one once its hello has been accepted.
-      if (!deviceBefore && deviceDump.enabled && this.isDeviceConn(connId)) deviceDump.record('in', 'wire', connId, frame)
+      if (type === 'autonomous_device_request') return
+    } else if (!sender.client) {
+      // No session the core was told of: nobody, who may ask nothing. Most requests below ask only whether a guest sent them.
+      console.warn(`[backend] refusing ${logSafeType(type)} from ${transport} (conn:${sid(connId)}) — no session there`)
+      const requestId = (frame.payload as { requestId?: unknown } | undefined)?.requestId
+      if (requestId !== undefined) this.emitReply(connId, type, requestId, { error: 'E2EE_REQUIRED' })
       return
     }
-    if (type === 'autonomous_device_request') {
-      if (!local) await this.autonomousDeviceRelay?.handle(connId, frame)
-      return
-    }
-    // ⚠️ Default-deny: the relay is NOT trusted. A non-local frame is acted on only if it opens under
-    // this connId's E2EE session — whatever its type — or is one of the backend's own plaintext frames.
-    // A list of "sensitive" types to check instead fails open: every type missing from it, including
-    // ones added later, would be taken in the clear.
-    //
-    // The backend's own control frames are the mirror image: only ever plaintext, because the backend
-    // holds no key — so one that arrives SEALED was sealed by a paired client, and opening it would let
-    // that client speak as the backend (`machine_meta` repoints this computer's grid).
-    if (!local) {
-      const from = `${transport} (${connId ? `conn:${sid(connId)}` : 'backend'})`
-      const wrapped = isWrapped(frame.payload)
-      if (type.startsWith('__') || BACKEND_ONLY_DOWN_TYPES.has(type)) {
-        // And only on the backend's OWN address: it sends these with `connId: ''`, while every frame a
-        // client sends arrives stamped with that client's connId — so a client-shaped one was relayed, not
-        // written by the backend, whichever socket let it through. `__client_disconnected` is the one the
-        // hub addresses to a client's own connId; it only tears down that connection's state.
-        if (transport !== 'relay' || wrapped || (connId !== '' && type !== '__client_disconnected')) {
-          console.warn(`[backend] ignoring ${logSafeType(type)} from ${from} — only the backend sends it, and only in the clear`)
-          return
-        }
-      } else if (wrapped) {
-        const dec = this.e2ee.unwrapDown(connId, frame)
-        // Sealed for a session this process never had: told, rather than dropped without a word.
-        if (!dec) { const gone = this.e2ee.sessionGone(connId, frame); if (gone) this.sendTo(connId, gone); return }
-        frame = dec
-      } else {
-        console.warn(`[backend] refusing plaintext ${logSafeType(type)} from ${from} — E2EE required`)
-        const requestId = (frame.payload as { requestId?: unknown } | undefined)?.requestId
-        if (requestId !== undefined) this.emitReply(connId, type, requestId, { error: 'E2EE_REQUIRED' })
-        return
-      }
-    }
-    if (!local && deviceDump.enabled && this.e2ee.sessionRole(connId) === 'device') deviceDump.record('in', 'legacy', connId, frame)
-    if (!local && TERMINAL_P2P_SIGNAL_TYPES.has(type)) {
-      await this.terminalP2p.handleSignal(connId, type, frame.payload)
-      return
-    }
-    // Logged AFTER the unwrap above, so a down-frame reads as what the client actually asked for rather
-    // than as an opaque __e2e envelope.
+    if (type.startsWith('observer_')) return
+    // Logged as opened (the gateway unwrapped a remote client's), so a down-frame reads as what the client
+    // actually asked for rather than as an opaque __e2e envelope.
     // Terminal frames contain raw keystrokes, paste text and screen bytes after
     // unwrap. Never pass them to the frame logger, even in diagnostic mode.
-    if (env.LOG_FRAMES && !TEAM_REQUEST_TYPES.has(type) && !OWNER_COMMAND_TYPES.has(type) && !type.startsWith('terminal_') && !type.startsWith('viewer_') && !type.startsWith('grid_fleet_') && type !== 'agent_read_file' && type !== 'project_preview' && type !== 'git_project_info' && type !== 'git_pull_request' && type !== 'agent_handoff_prepare' && type !== 'orchestrator' && type !== 'api_connections' && type !== 'phone_pair' && !SHARE_REQUEST_TYPES.has(type) && !type.startsWith('pair')) {
+    if (env.LOG_FRAMES && !MESSAGE_REQUESTS.has(type) && !ROUTE_COMMAND_TYPES.has(type) && !type.startsWith('terminal_') && !type.startsWith('viewer_') && !type.startsWith(UNLOGGED_BROWSER) && !type.startsWith('grid_fleet_') && type !== 'agent_read_file' && type !== 'project_preview' && type !== 'git_project_info' && type !== 'scm_project_info' && type !== 'git_pull_request' && type !== 'git_pull_requests_status' && type !== 'agent_handoff_prepare' && type !== 'orchestrator' && type !== 'input_ack' && type !== 'api_connections' && type !== 'connectors' && type !== 'os_device' && type !== 'machine_addon' && type !== 'browser_open' && type !== 'browser_callback' && type !== 'phone_pair' && !SHARE_REQUEST_TYPES.has(type) && !type.startsWith('pair')) {
       logFrame('←', connId ? `conn:${sid(connId)}` : 'backend', frame)
     }
-    const reply = (t: string, rid: unknown, p: Record<string, unknown>): void => this.emitReply(connId, t, rid, p)
-    const lifecycleTarget = (frame.payload as { agentId?: unknown } | undefined)?.agentId
-    if (typeof lifecycleTarget === 'string' && this.purgeAgentService?.busy(lifecycleTarget)
-      && ['agent_close', 'agent_delete', 'agent_resume', 'agent_restart', 'agent_retarget', 'agent_update'].includes(type)) {
-      reply(type, (frame.payload as { requestId?: unknown }).requestId, { error: 'DELETE_IN_PROGRESS' }); return
-    }
-    if (SHARE_REQUEST_TYPES.has(type)) {
-      const p = (frame.payload ?? {}) as Record<string, unknown>
-      const result = await this.harnessSharing?.manage(type, p).catch(() => ({ error: 'SHARING_UNAVAILABLE', detail: 'Sharing is temporarily unavailable. Try again.' }))
-      reply(type, p.requestId, result ?? { error: 'UNSUPPORTED' })
-      return
-    }
-    // Cross-instance client snapshot. Generation detects leave/join cycles that coalesce to the same
-    // count; count rise remains the compatibility fallback for older backends.
-    if (type === '__clients') {
-      const payload = (frame.payload ?? {}) as { commander?: number; commanderActive?: number; commanderJoinGeneration?: number }
-      const commander = Number(payload.commander ?? 0)
-      const rawGeneration = payload.commanderJoinGeneration
-      const generation = typeof rawGeneration === 'number' && Number.isSafeInteger(rawGeneration) && rawGeneration >= 0
-        ? rawGeneration
-        : undefined
-      const replay = shouldReplayCommander(
-        this.commanderCount,
-        commander,
-        this.replayedCommanderGeneration,
-        generation,
-        this.replayCommanderOnNextSnapshot,
-      )
-      this.setCommanderCount(commander, payload.commanderActive != null ? Number(payload.commanderActive) : null)
-      if (replay) {
-        this.replayCommanderOnNextSnapshot = false
-        if (generation != null) this.replayedCommanderGeneration = generation
-        this.onCommanderJoin?.()
-      }
-      return
-    }
-    if (type === '__client_disconnected') {
-      // The backend is authoritative for the outer connId. Drop both kinds of
-      // connection-scoped state immediately; otherwise a dead Desktop keeps a
-      // terminal controller lease until the 30-second heartbeat timeout.
-      this.autonomousDeviceRelay?.drop(connId)
-      this.e2ee.dropSession(connId)
-      this.viewerForwarder.closeConnection(connId)
-      this.interactiveViewers.closeConnection(connId); this.ownerCommands.closeConnection(connId)
-      await this.terminalP2p.closeConnection(connId, 'client_disconnected', false)
-      this.p2pPendingOpens.delete(connId)
-      this.p2pStreams.delete(connId)
-      await this.terminalStreams?.closeConnection(
-        connId,
-        'client connection closed',
-        false,
-      )
-      return
-    }
-    // Other backend-hub internal control frames (__clients_dirty) — not for us; drop silently.
-    if (type.startsWith('__')) return
-
-    // The machine was deleted/revoked from the web → stop for good (don't reconnect) and let the CLI
-    // clear the saved token. `closed` blocks the reconnect that would otherwise fire on socket drop.
-    if (type === 'machine_revoked') {
-      const p = (typeof frame.payload === 'object' && frame.payload !== null ? frame.payload : {}) as { reason?: unknown; pub?: unknown }
-      // Another key under this machine id was removed — an earlier install of this computer that this one
-      // waits behind (`device_conflict`). The frame goes to the machine id, so it reaches this install too:
-      // that removal is what lets this key register, not a sign-out. Re-read the log instead.
-      if (p.reason === 'device_removed' && typeof p.pub === 'string' && this.isOwnDeviceKey && !this.isOwnDeviceKey(p.pub)) {
-        this.onDeviceKeysChanged?.()
+    // A request the usage report measures, and each of its answers, told the gateway as they are (core/usageOutcomes.ts).
+    const measured = this.usageOutcomes.request(type, frame.payload, { local, tool: sender.tool, role })
+    const reply = (t: string, rid: unknown, p: Record<string, unknown>): void => {
+      if (t === type) measured?.answered(p)
+      if (this.isAnothers(connId, sender)) {
+        console.warn(`[backend] ${logSafeType(t)}'s answer dropped (conn:${sid(connId)}) — another client is there now`)
         return
       }
-      this.closed = true
-      // Removed from the account's device key log (not just signed out): the key itself is spent.
-      if (p.reason === 'device_removed' && typeof p.pub === 'string') {
-        try { this.onDeviceRemoved?.(p.pub) } catch { /* signing out still happens */ }
-      }
-      this.onRevoked?.()
-      return
+      this.emitReply(connId, t, rid, p)
     }
-
-    // The account's tabs changed on another computer (or in another window of this one): hand the
-    // window the revision and let it fetch `/api/desk` through this daemon. Backend-only, like
-    // machine_meta — a local client cannot make the window re-read anything by sending this.
-    if (type === 'desk_changed') {
-      this.refreshChannels()
-      const revision = (typeof frame.payload === 'object' && frame.payload !== null ? (frame.payload as { revision?: unknown }).revision : undefined)
-      this.sendLocal({ type: 'desk_changed', payload: { revision: typeof revision === 'number' ? revision : 0 } })
-      return
+    // `guest`: a session trusted only because this machine is shared with its account (gateway/gateway.ts).
+    // `owner`: who may act as this machine's owner: a process here, or the owner's own paired app or browser, whose
+    // session the gateway says is a `web` one. A device, an observer or a guest may not.
+    const who = this.askerFor(connId, sender)
+    const { guest, owner } = who
+    // The owner's own app: a window, a paired app or browser, not a tool on this machine (an agent's own CLI).
+    const ownerApp = owner && !sender.tool
+    const lifecycleTarget = (frame.payload as { agentId?: unknown } | undefined)?.agentId
+    if (typeof lifecycleTarget === 'string' && this.purgeAgentService?.busy(lifecycleTarget)
+      && ['agent_close', 'agent_delete', 'agent_resume', 'agent_restart', 'agent_retarget', 'agent_update', 'agent_saved_home'].includes(type)) {
+      reply(type, (frame.payload as { requestId?: unknown }).requestId, { error: 'DELETE_IN_PROGRESS' }); return
     }
-
-    // The account's zoo — its daemons and eggs — changed on another client: the same hand-off as the
-    // desk, on its own frame, so the window re-reads `/api/zoo` and never the desk (or the other way
-    // round). Backend-only for the same reason as desk_changed.
-    if (type === 'zoo_changed') {
-      const revision = (typeof frame.payload === 'object' && frame.payload !== null ? (frame.payload as { revision?: unknown }).revision : undefined)
-      this.sendLocal({ type: 'zoo_changed', payload: { revision: typeof revision === 'number' ? revision : 0 } })
-      return
-    }
-
-    // The account's device key log grew: this daemon re-reads and verifies it (deviceLogSyncer.ts), and
-    // the window re-reads its Devices list. Backend-only for the same reason as desk_changed.
-    if (type === 'device_keys_changed') {
-      this.onDeviceKeysChanged?.()
-      this.sendLocal({ type: 'device_keys_changed', payload: {} })
-      return
-    }
-    // The backend's answer to this machine's own append to the device key log.
-    if (type === 'devlog_append_result') {
-      const p = (typeof frame.payload === 'object' && frame.payload !== null ? frame.payload : {}) as Record<string, unknown>
-      const done = typeof p.requestId === 'string' ? this.devlogAppends.get(p.requestId) : undefined
-      if (done) { this.devlogAppends.delete(p.requestId as string); done(p) }
-      return
-    }
-
-    // The account's machine list changed on some worker — a machine created / renamed / deleted, or a
-    // shared harness invited / taken back. The window re-reads `/api/machines` through this daemon; this
-    // push is why it does not have to poll for that. Backend-only for the same reason as desk_changed.
-    if (type === 'machines_changed') {
-      const reason = (typeof frame.payload === 'object' && frame.payload !== null ? (frame.payload as { reason?: unknown }).reason : undefined)
-      this.sendLocal({ type: 'machines_changed', payload: { reason: typeof reason === 'string' ? reason : 'updated' } })
-      return
-    }
-
-    // Machine display name (seed on connect + web renames) — mirrored locally for `harness status`.
-    if (type === 'machine_meta') {
-      // ⚠️ The BACKEND's frame and nobody else's. It carries this machine's display name and, more
-      // to the point, the account's private grid — the grid every agent on this computer is then
-      // pointed at. Accepted from any transport, it let a process that could open the daemon's local
-      // port redirect the account's inference somewhere of its choosing, and a leftover test script
-      // doing exactly that by accident cost hours to find. No client sends this frame; there is
-      // nothing to be compatible with.
-      // The source check is above, with the other frames only the backend may send.
-      //
-      // A malformed/hostile frame's payload need not be an object; `'gridName' in meta` would throw
-      // on a primitive (and drop the whole frame via enqueueDown's catch). Guard the type first, the
-      // way the plain property reads elsewhere in this dispatcher tolerate one.
-      const meta = (typeof frame.payload === 'object' && frame.payload !== null ? frame.payload : {}) as { name?: unknown; gridName?: unknown }
-      const name = meta.name
-      // The account's private grid, pushed on connect. Held in memory only: it is the backend's
-      // value, and a daemon that cached it on disk would keep answering with a stale one after the
-      // account's grid changed. Only ACT on the key when it is present: the connect frame always
-      // carries it (a string or null), but a rename pushes `{name}` alone — and treating that
-      // absence as null used to WIPE a grid name a moment after it was set, leaving the picker
-      // empty. Absent ⇒ unchanged; null ⇒ this account has none; a string ⇒ that grid.
-      if ('gridName' in meta) {
-        this.harnessGridName = typeof meta.gridName === 'string' && meta.gridName.trim() ? meta.gridName.trim() : null
-      }
-      // The same rule for the name: a frame that does not carry it leaves it as it was.
-      if ('name' in meta) this.machineDisplayName = typeof name === 'string' && name.trim() ? name.trim() : null
-      this.onMachineMeta?.(typeof name === 'string' && name.trim() ? name.trim() : null)
-      return
-    }
-
     const payload = (frame.payload ?? {}) as Record<string, unknown>
     const requestId = payload.requestId
     const answer = (result: Record<string, unknown>): void => reply(type, requestId, result)
 
-    if (TEAM_REQUEST_TYPES.has(type)) {
-      // Observers were handled above; only the owner or a paired owner client reaches this route.
-      if (!local && this.e2ee.sessionRole(connId) !== 'web') {
-        reply(type, requestId, { error: 'OWNER_REQUIRED', detail: 'Team communication requires an owner connection.' })
+    // A guest gets its own space and nothing of the owner's: default-deny (core/guestPolicy.ts), before
+    // anything else answers it — the services and the terminal streams included.
+    if (guest !== undefined) {
+      const verdict = guestVerdict(type, payload, guest, (agentId) => this.agentGuest?.(agentId) ?? null)
+      if (!verdict.allow) {
+        console.warn(`[guest] refused ${logSafeType(type)} from conn:${sid(connId)} — ${verdict.error}`)
+        if (requestId !== undefined) reply(type, requestId, { error: verdict.error, message: GUEST_REFUSALS[verdict.error] })
         return
       }
-      void Promise.resolve().then(async () => {
-        if (type === 'team') {
-          if (payload.action === 'context') {
-            const agentId = Id.parse(payload.agentId)
-            return this.channels().taskContext(agentId, this.swarmPromptScopes.current(agentId))
-          }
-          if (String(payload.action).startsWith('channel_')) return this.channels().request(payload)
-          if (typeof payload.teamId === 'string' && this.teams().isChannel(payload.teamId)
-              && ['ask', 'get', 'members'].includes(String(payload.action))) await this.channels().refresh(payload.action === 'ask')
-          return teamRequest(this.teams(), payload)
-        }
-        if (payload.action === 'runtime') return { runtime: this.localTeamRuntime(Id.parse(payload.agentId)) }
-        if (payload.action === 'prompt_scope') return { teamId: this.swarmPromptScopes.current(Id.parse(payload.agentId)) }
-        if (payload.action === 'prompt_replied') {
-          this.swarmPromptScopes.replied(Id.parse(payload.agentId), OperationId.parse(payload.teamId), OperationId.parse(payload.questionId))
-          return { ok: true }
-        }
-        return teamDeliveryRequest(this.teamMailbox(), payload)
-      }).then(result => reply(type, requestId, result)).catch(error => reply(type, requestId, teamFailure(error)))
-      return
-    }
-
-    if (type === 'api_connections') {
-      if (!local && this.e2ee.sessionRole(connId) !== 'web') { reply(type, requestId, { error: 'OWNER_REQUIRED' }); return }
-      if (payload.action === 'models') {
-        reply(type, requestId, await apiModelsRequest(this.apiConnections, payload))
-        return
-      }
-      reply(type, requestId, apiConnectionsRequest(this.apiConnections, payload))
-      if (payload.action === 'save') rememberSavedApis(this.apiConnections)
-      return
     }
 
     // A paired owner can run the machine's orchestrator; observers and device sessions cannot.
     // Both requests and replies are encrypted, including project artifacts.
-    if (OWNER_COMMAND_TYPES.has(type)) {
-      if (!local && this.e2ee.sessionRole(connId) !== 'web') { reply(type, requestId, { error: 'OWNER_REQUIRED' }); return }
+    if (ROUTE_COMMAND_TYPES.has(type)) {
+      if (!owner) { reply(type, requestId, { error: 'OWNER_REQUIRED' }); return }
       void this.ownerCommands.request(connId, type, payload).then(result => reply(type, requestId, result))
-      return
-    }
-
-    if (type === 'orchestrator') {
-      if (!local && this.e2ee.sessionRole(connId) !== 'web') { reply(type, requestId, { error: 'OWNER_REQUIRED' }); return }
-      // Detached: a large artifact snapshot must not block cancel/status on this connection.
-      void orchestratorRequest(this.orchestration(), payload)
-        .then(result => reply(type, requestId, result))
-        .catch(() => reply(type, requestId, { error: 'ORCHESTRATOR_FAILED' }))
       return
     }
 
@@ -1802,32 +1151,40 @@ export class BackendSocket {
     }
 
     if (type === 'viewer_surface') {
-      if (!local && this.e2ee.sessionRole(connId) !== 'web') return
+      if (!owner) return
       // Rendering and input never hold up terminal traffic on the ordered machine queue.
-      void this.interactiveViewers.request(connId, payload)
+      void (this.viewerStreams?.surface(connId, payload) ?? Promise.reject(new Error('no viewers')))
         .then(result => reply(type, requestId, result))
         .catch(() => reply(type, requestId, { error: 'VIEWER_UNAVAILABLE' }))
       return
     }
 
-    // Trust-group roster exchange: only over an E2EE session, from the identity that session proved —
-    // the roster carries the keys this machine trusts, and the peer's own entry must be that identity.
+    // Trust-group roster exchange: only over an E2EE session, from the identity that session proved, which
+    // the gateway answers (gateway/gateway.ts). A window here has no identity to prove.
     if (type === 'group_sync') {
-      const peerPub = local ? null : this.e2ee.sessionIdentity(connId)
-      if (!peerPub || this.e2ee.sessionRole(connId) !== 'web' || !this.groupSync) { reply(type, requestId, { error: 'UNSUPPORTED' }); return }
-      try { reply(type, requestId, this.groupSync.handle(peerPub, payload)) } catch { reply(type, requestId, { error: 'GROUP_SYNC_FAILED' }) }
+      reply(type, requestId, { error: 'UNSUPPORTED' })
       return
     }
 
     if (type.startsWith('viewer_')) {
-      if (VIEWER_DOWN_TYPES.has(type) && (local || this.e2ee.sessionRole(connId) === 'web')) {
-        this.viewerForwarder.handle(connId, type, payload)
-      }
+      if (VIEWER_DOWN_TYPES.has(type) && owner) this.viewerStreams?.frame(connId, type, payload)
       return
     }
 
+    // An agent browser's stream, which is its service's: handed on by core/browserStreams.ts, which decides who may open
+    // one and holds each to the connection that opened it. Its route is the gateway's. A stream is for the session that
+    // asked: once that is gone, nobody is there to be shown it.
+    if (type === 'agent_browser_open') {
+      if (local ? this.localClients.has(connId) : this.remoteClient(connId) === sender.client) this.browserStreams?.open(connId, payload, who)
+      return
+    }
+    if (type === 'agent_browser_ack') { this.browserStreams?.ack(connId, payload); return }
+    if (type === 'agent_browser_close') { this.browserStreams?.close(connId, payload); return }
+
+    // Which of a remote client's terminal streams ride its P2P channel is the gateway's, which noted this
+    // frame's route as it opened it.
     if (type.startsWith('terminal_')) {
-      this.noteTerminalInputRoute(connId, type, payload, transport)
+      if (type === 'terminal_open' ? !this.isThere(connId, sender) : this.isAnothers(connId, sender)) return
       const taken = this.terminalStreams ? await this.terminalStreams.handleFrame(connId, type, payload) : false
       // `terminal_info` (what a pane runs and where, which hn asks) is not a stream's: the streams pass
       // it over, and it is answered below. From hn's first release it stopped here unanswered
@@ -1838,79 +1195,39 @@ export class BackendSocket {
     // A request a service answers, in its own process or in this one: routed to it, or answered
     // SERVICE_UNAVAILABLE while it is off. Never waited on in line: the next frame is not held for it.
     // Who asked is established here, after the gates above, and the service trusts only that.
-    const asker: Asker = { local, owner: local || this.e2ee.sessionRole(connId) === 'web' }
-    // A window that draws row state asks for the models list with `rowState`, and the list's changes are
-    // pushed to it in that form (`pushGridModels`). Noted here, by connection: the models service answers
-    // the list, and a request reaches it without its connection.
-    if (type === 'grid_models_list' && payload.rowState === true && this.localClients.has(connId)) this.rowStateWindows.add(connId)
+    const asker: Asker = { ...who, ...(typeof requestId === 'string' ? { requestId } : {}) }
     if (this.serviceRouter?.(type, payload, asker, (result) => reply(type, requestId, result))) return
 
     try {
       switch (type) {
-        case 'machine_resources':
-          // Sampling CPU must not hold up typing or other machine requests.
-          void (payload.harnesses === true
-            ? this.harnessResourcesReader().then(async harnesses => {
-              if (payload.storage !== true) return { harnesses }
-              const storage = await this.harnessStorageReader(registry.advertised())
-              return { harnesses: { ...harnesses, agents: harnesses.agents.map(row => ({ ...row, ...storage.get(row.agentId) })) } }
-            })
-            : readMachineResources())
-            .then(resources => reply(type, requestId, { ...resources }))
-            .catch(() => reply(type, requestId, { error: 'UNAVAILABLE' }))
-          return
-        // The Model Manager's grid commands stay here while the rest of models answers from its service
-        // (services/models.ts). A command is a job of the connection that started it, keyed by that
-        // connection, and a cancel stops only that connection's own (lib/gridFleetRpc.ts); a request the
-        // service answers knows who asked (`Asker`) but not over which connection. `grid_fleet_capabilities`
-        // is the commands' handshake (their protocol, longest timeout and thinking control): the Grid
-        // harness sends `grid_fleet_run` only once it answers protocol 1, and reads anything else as
-        // "update Harness", so it stays beside them rather than go off with the models service.
+        // The Model Manager's grid commands' handshake (their protocol, longest timeout and thinking control),
+        // answered here although the commands are the models service's (core/api.ts `MODELS_REQUESTS`): the
+        // Grid harness sends `grid_fleet_run` only once it answers protocol 1 and reads anything else as
+        // "update Harness", which a models service that is down must not make it say.
         case 'grid_fleet_capabilities':
           reply(type, requestId, { protocol: GRID_FLEET_PROTOCOL, gridCli: gridCliPresence(), maxTimeoutMs: GRID_FLEET_MAX_TIMEOUT_MS, thinkingControl: true })
           return
-        case 'grid_fleet_run': {
-          const request = parseGridFleetRequest(payload)
-          if (!request || typeof requestId !== 'string') { reply(type, requestId, { error: 'INVALID_GRID_COMMAND' }); return }
-          // Detached: pulls/builds can take minutes. Keep typing, cancellation, and telemetry responsive.
-          // ⚠️ Run against grid AS IT STANDS — never set up first. A Grid harness session issues these
-          // on its own the moment its viewer comes up (every open one, on every daemon start), so
-          // setting grid up here signed a machine in to grid right after a Harness-only sign-in,
-          // with nobody asking. Grid is set up by the picker's Set up, by making or opening a Model
-          // Manager, and by that harness's own `harness grid setup`; until then grid answers these in
-          // its own words.
-          void this.gridFleet.run(connId, requestId, request)
-            .then(result => reply(type, requestId, { ...result }))
-            .catch(() => reply(type, requestId, { ok: false, code: 1, error: 'Grid command failed unexpectedly.' }))
-          return
-        }
-        case 'grid_fleet_cancel':
-          reply(type, requestId, { cancelled: typeof payload.commandId === 'string' && this.gridFleet.cancel(connId, payload.commandId) })
-          return
+        // The pairings, which the gateway holds: a window here asks it through the core
+        // (GATEWAY_REQUEST_TYPES), and a remote client's own requests never reach this switch.
         case 'device_e2ee_pair':
-          await this.e2ee.pairDeviceFromTrustedWeb(connId, payload)
-          return
         case 'phone_pair':
-          // CPace waits for another connection. Do not block this browser's terminal queue.
-          void this.e2ee.pairPhoneFromTrustedWeb(connId, payload)
-          return
-
         case 'e2ee_pairings_list':
-          reply(type, requestId, { pairs: this.e2ee.listPaired(connId) })
-          return
-
         case 'e2ee_pairing_unpair':
-          this.e2ee.revokeFromTrustedWeb(connId, payload)
-          return
-
         case 'e2ee_pairings_unpair_all':
-          this.e2ee.revokeAllFromTrustedWeb(connId, requestId)
+          if (this.gatewayPort && GATEWAY_REQUEST_TYPES.has(type)) await this.gatewayPort.local(connId, frame)
+          else if (requestId !== undefined) reply(type, requestId, { error: 'UNSUPPORTED' })
           return
 
         // The agents on this machine, live and, when asked, stopped (core/agents/list.ts, bound by cli.ts).
         case 'agents_list':
-          if (this.agentsProvider) await this.agentsProvider(payload, () => this.e2ee.sessionRole(connId), answer)
+          if (this.agentsProvider) await this.agentsProvider(payload, () => (local ? null : role), answer, guest)
           else reply(type, requestId, { error: 'UNSUPPORTED' })
+          return
+
+        // A tool follows the harnesses it names by what is pushed it (core/toolWatches.ts).
+        case 'agents_watch':
+          // Asked of the tools here now, not of the sender: one that has gone is followed for nobody.
+          reply(type, requestId, this.toolWatches.watch(connId, this.toolClients.has(connId), payload.agentIds, payload.turnsOnly))
           return
 
         // The conversation an agent holds, and how long it is (core/transcripts/history.ts, bound by cli.ts).
@@ -1918,10 +1235,49 @@ export class BackendSocket {
           reply(type, requestId, this.sessionsProvider ? await this.sessionsProvider(payload) : { error: 'UNSUPPORTED' })
           return
 
-        // A conversation's history, a page at a time (core/transcripts/history.ts, bound by cli.ts).
-        case 'session_get':
-          reply(type, requestId, this.historyProvider ? await this.historyProvider(payload) : { error: 'UNSUPPORTED' })
+        // Start after earlier commands, but never hold later input behind a reader's bounded worker wait.
+        // History rechecks its captured conversation identity before returning (core/transcripts/history.ts).
+        case 'session_get': {
+          const provider = this.historyProvider
+          const answer = (result: Record<string, unknown>): void => {
+            try { reply(type, requestId, result) }
+            catch (error) { console.error(`[backend] HISTORY_REPLY_FAILED · ${errorKind(error)}`) }
+          }
+          if (!provider) { answer({ error: 'UNSUPPORTED' }); return }
+          if (this.historyRequests >= MAX_HISTORY_REQUESTS) {
+            console.warn('[backend] HISTORY_READ_BUSY')
+            answer({ error: 'ENGINE_BUSY', retryable: true })
+            return
+          }
+          this.historyRequests++
+          void (async () => {
+            const read = (async () => {
+              try { return await provider(payload) }
+              catch (error) {
+                console.error(`[backend] HISTORY_READ_FAILED · ${errorKind(error)}`)
+                if (requestId === undefined) return
+                return error instanceof ServiceUnavailableError
+                  ? { error: 'SERVICE_UNAVAILABLE', service: error.service, retryable: true } : { error: 'INTERNAL' }
+              } finally {
+                // A timeout or disconnect cannot free admission while filesystem work is still outstanding.
+                this.historyRequests--
+              }
+            })()
+            let timer!: ReturnType<typeof setTimeout>
+            const expired = new Promise<Record<string, unknown>>(resolve => {
+              timer = setTimeout(() => {
+                console.error('[backend] HISTORY_READ_TIMEOUT')
+                resolve({ error: 'ENGINE_UNAVAILABLE', retryable: true })
+              }, HISTORY_WAIT_MS)
+              timer.unref()
+            })
+            const result = await Promise.race([read, expired])
+            clearTimeout(timer)
+            if (result === undefined) return
+            answer(result)
+          })()
           return
+        }
 
         case 'remote_terminal_handoff': {
           // `harness remote`, typed INSIDE one of this machine's terminal tiles, opened a terminal on
@@ -1944,77 +1300,10 @@ export class BackendSocket {
           return
         }
 
-        case 'engines_probe': {
-          // Which engines this machine has, asked BEFORE a create rather than discovered by one
-          // failing. Answered here — on the machine in question — because a Mac and the Docker rig
-          // routinely hold different engines, and an availability list computed anywhere else is
-          // wrong for exactly the remote case this request exists to serve.
-          //
-          // `engines` narrows the probe to what the caller is showing; an absent or malformed list
-          // means "all of them", so an older app that sends nothing still gets a usable answer.
-          const asked = Array.isArray(payload.engines)
-            ? payload.engines.filter((id): id is AgentEngine =>
-              typeof id === 'string' && (ENGINES as readonly string[]).includes(id))
-            : undefined
-          // A full probe starts interactive login shells and is intentionally detached from this
-          // connection's ordered RPC chain. Request ids make its eventual reply safe to deliver out
-          // of order; keeping it awaited here made a Create click sit behind an unrelated sweep.
-          void this.engineProbeProvider(asked && asked.length > 0 ? asked : undefined)
-            .then((availability) => reply(type, requestId, {
-              engines: availability.map((entry) => ({
-                engine: entry.engine,
-                installed: entry.installed,
-                command: entry.command,
-                installable: entry.installable,
-                installCommand: entry.installable ? engineInstallRecipe(entry.engine)?.command ?? null : null,
-                // Static per-CLI-version capability, not a probe result: its mere presence is what
-                // lets an older CLI (which never sends the field) keep reading as "unknown" rather
-                // than "no", per the desktop app's `EngineAvailability.fromJson`.
-                ...(entry.engine === 'codex' ? { supportsCodexHome: true } : {}),
-              })),
-            }))
-            .catch(() => reply(type, requestId, { error: 'ENGINE_PROBE_FAILED' }))
-          return
-        }
-
         // An agent's last turn summaries and questions, for a device's tiles (core/turns/recaps.ts, bound by cli.ts).
         case 'agent_recent':
           reply(type, requestId, this.agentRecentProvider ? this.agentRecentProvider(payload) : { error: 'UNSUPPORTED' })
           return
-
-        // "Change agent": what the old engine did, written for the new one (core/agents/handoff.ts, bound by cli.ts).
-        case 'agent_handoff_prepare':
-          if (this.handoffRequestProvider) this.handoffRequestProvider(payload, asker, answer)
-          else answer({ error: 'UNSUPPORTED' })
-          return
-
-        case 'voice_route': {
-          // Voice router (REMOTE machine): pick the best-fit agent for a transcribed Overview voice task,
-          // using each agent's name + recent-turn recap. Once asked plaintext by the backend's legacy
-          // device-ws voice path; that path no longer reaches a harness machine, and the relay gate now
-          // refuses it unsealed like any other RPC.
-          const transcript = typeof payload.transcript === 'string' ? payload.transcript : ''
-          if (!transcript.trim()) {
-            console.log('[voice-route] backend sent an empty transcript — nothing to route')
-            reply(type, requestId, { error: 'MISSING_TRANSCRIPT' })
-            return
-          }
-          const projects = (await Promise.all(registry.advertised().map((s) => this.toProject(s)))).slice(0, 24) // cap the router prompt (mirror the hosted runtime path)
-          const agents = projects.map((p) => {
-            // Use the last 3 turns' recaps (not just 1) — a single turn can misrepresent what the agent is
-            // actually working on; 3 gives the router a more stable picture.
-            const recents = this.recentProvider?.(p.id, 3) ?? []
-            const recentSummary = recents.map((r) => r?.recap || r?.text || '').filter(Boolean).join(' · ')
-            // engine: the router classifies with a CLI the machine actually runs (a live agent proves it is
-            // installed and logged in), so it has to travel with the agent.
-            const session = registry.resolve(p.id)
-            return { id: p.id, name: p.name, recentSummary, engine: session?.engine, gateway: session?.gateway }
-          })
-          const decision = await routeVoiceTask(transcript, agents)   // logs the task, candidates and pick
-          const chosen = projects.find((p) => p.id === decision.agentId)
-          reply(type, requestId, { ...decision, agentName: chosen?.name ?? '' })
-          return
-        }
 
         // A rename, a model and effort, or an app opening the agent (core/agents/update.ts, bound by cli.ts).
         case 'agent_update':
@@ -2024,13 +1313,18 @@ export class BackendSocket {
 
         // What became of a launch a creationId names (core/agents/launches.ts, bound by cli.ts).
         case 'agent_create_status':
-          if (this.createStatusProvider) await this.createStatusProvider(payload, answer)
+          if (this.createStatusProvider) await this.createStatusProvider(payload, asker, answer)
+          else answer({ error: 'UNSUPPORTED' })
+          return
+
+        case 'agent_create_cancel':
+          if (this.cancelCreateProvider) await this.cancelCreateProvider(payload, asker, answer)
           else answer({ error: 'UNSUPPORTED' })
           return
 
         // A new agent (core/agents/launches.ts, bound by cli.ts).
         case 'agent_create':
-          if (this.createProvider) await this.createProvider(payload, asker, answer)
+          if (this.createProvider) await this.createProvider(payload, { ...asker, ownerApp }, answer)
           else answer({ error: 'UNSUPPORTED_ON_REMOTE' })
           return
 
@@ -2048,44 +1342,39 @@ export class BackendSocket {
           // not know. A client that sends the full `grid` object still works unchanged.
           const picked = typeof payload.gridModel === 'string' ? payload.gridModel : ''
           // `apiConnection` + `apiModel`: a model of an API saved on this machine. Same rule as a grid
-          // model — the app names it, and the endpoint and key are read here, from the store — and
-          // only for whoever may manage those APIs (`api_connections`): this machine's own app, or
-          // its owner's paired session. The key itself never leaves this daemon either way.
+          // model — the app names it, and the endpoint and key are read on this machine, from its store, by
+          // the models service that keeps it (`ModelsPort.apiTarget`) — and only for whoever may manage those
+          // APIs (`api_connections`): this machine's own app, or its owner's paired session. The key itself
+          // never leaves this daemon either way.
           const api = typeof payload.apiConnection === 'string' ? payload.apiConnection : ''
           if (api && (picked || payload.grid !== undefined || clear)) {
             reply(type, requestId, { error: 'INVALID_GRID', detail: 'Choose an API model, a grid model or the own login, not several.' })
             return
           }
           if (api) {
-            if (!local && this.e2ee.sessionRole(connId) !== 'web') { reply(type, requestId, { error: 'OWNER_REQUIRED' }); return }
-            try {
-              payload.grid = await resolveApiTarget(this.apiConnections, api, typeof payload.apiModel === 'string' ? payload.apiModel.trim() : '')
-            } catch (error) {
+            if (!owner) { reply(type, requestId, { error: 'OWNER_REQUIRED' }); return }
+            const model = typeof payload.apiModel === 'string' ? payload.apiModel.trim() : ''
+            const resolved = this.models ? await this.models().apiTarget({ connectionId: api, model }).catch(() => null) : null
+            if (!resolved || !('target' in resolved)) {
               reply(type, requestId, {
                 error: 'API_UNAVAILABLE',
-                detail: error instanceof ApiConnectionError ? error.message : 'This API could not be used. Try again.',
+                detail: resolved?.detail ?? 'The models service is not running, so this API cannot be used now. Try again in a moment.',
               })
               return
             }
+            // An agent on it from now on reports that API's model, as when the socket read the store itself.
+            payload.grid = resolved.target
           }
           if (picked && payload.grid === undefined && !clear) {
-            // The grid the model was picked FROM, when the picker says (a shared grid's section);
-            // the account's own grid otherwise, as before.
-            // A move onto a grid model is a grid feature in use: grid is signed in first, if it is not
-            // yet — and the account's own grid made sure of when that is where the model is.
+            // The grid the model was picked FROM, when the picker says (a shared grid's section); the
+            // account's own grid otherwise. The models service sets grid up first and resolves the target.
             const named = typeof payload.gridName === 'string' && payload.gridName.trim() ? payload.gridName.trim() : null
-            const notReady = await this.gridNotReady(!named || named === this.harnessGridName)
-            if (notReady) {
-              reply(type, requestId, { error: 'GRID_UNAVAILABLE', detail: notReady })
+            const moving = this.models ? await this.models().moveTarget({ gridName: named, model: picked }).catch(() => null) : null
+            if (!moving || !('target' in moving)) {
+              reply(type, requestId, { error: 'GRID_UNAVAILABLE', detail: moving?.detail ?? 'Models are unavailable. Try again.' })
               return
             }
-            const pickedGrid = named ?? await this.resolveGridName()
-            const resolved = await resolveGridTarget(pickedGrid, picked)
-            if (!resolved) {
-              reply(type, requestId, { error: 'GRID_UNAVAILABLE', detail: 'Could not read this machine\'s grid endpoint.' })
-              return
-            }
-            payload.grid = resolved
+            payload.grid = moving.target
           }
           const target = parseGridLaunchOverride(payload.grid)
           // Exactly one, and `clearGrid` is a separate field rather than `grid: null` on purpose:
@@ -2109,11 +1398,10 @@ export class BackendSocket {
             return
           }
           reply(type, requestId, { retargeted: true })
-          // The agent is on a grid model now and its pane is restarting: start that grid meanwhile if it
-          // sleeps, so the first message rarely waits on a boot (issue 03). Detached — the move is done
-          // and answered — and it decides for itself whether a wake is worth it.
-          // An API has no sleep to wake it from, and is not a grid to look up.
-          if (override && !isApiLaunch(override)) void retargetPrewarm(override).catch(() => {})
+          // The agent is on a grid model now and its pane is restarting: the models service starts that grid
+          // meanwhile if it sleeps (issue 03). The move is done and answered. An API has no sleep to wake it
+          // from, and is not a grid to look up.
+          if (override && !isApiLaunch(override)) this.models?.().moved(override)
           return
         }
 
@@ -2138,10 +1426,16 @@ export class BackendSocket {
           answer(this.stopProvider ? await this.stopProvider(payload) : { error: 'UNSUPPORTED' })
           return
 
+        // A stopped agent's record onto System default (core/agents/lifecycle.ts, bound by main.ts). The accounts service asks
+        // it as a tool on this computer does (accounts/coreDoor.ts): nothing elsewhere moves a record.
+        case 'agent_saved_home':
+          answer(!local ? { error: 'LOCAL_ONLY' } : this.savedHomeProvider ? await this.savedHomeProvider(payload) : { error: 'UNSUPPORTED' })
+          return
+
         // A saved conversation resumed, or a live process relaunched in its pane (core/agents/launches.ts).
         case 'agent_resume':
         case 'agent_restart':
-          if (this.restartProvider) await this.restartProvider(type, payload, answer)
+          if (this.restartProvider) await this.restartProvider(type, payload, answer, { ownerApp })
           else answer({ error: 'UNSUPPORTED_ON_REMOTE' })
           return
 
@@ -2152,99 +1446,24 @@ export class BackendSocket {
           return
 
         // What a harness's pane runs and where (core/terminals/requests.ts, bound by cli.ts).
+        // The `BROWSER` shim in a harness's pane, asking whether a phone takes the page. A process on this
+        // computer only: from anywhere else it would be a way to put a page on someone's phone.
+        case 'browser_open':
+          if (!local) { answer({ error: 'LOCAL_ONLY' }); return }
+          answer(this.browserProvider ? this.browserProvider.open(payload) : { handled: false })
+          return
+
+        // The redirect a phone caught for that page, replayed to the program waiting on this computer.
+        case 'browser_callback':
+          if (!owner) { answer({ error: 'OWNER_REQUIRED' }); return }
+          if (!this.browserProvider) { answer({ error: 'UNSUPPORTED' }); return }
+          answer(await this.browserProvider.callback(payload, connId))
+          return
+
         case 'terminal_info':
           if (this.terminalInfoProvider) this.terminalInfoProvider(payload, answer)
           else reply(type, requestId, { error: 'UNSUPPORTED' })
           return
-
-        case 'git_pull_request': {
-          const id = payload.agentId
-          const agent = typeof id === 'string' ? registry.resolve(id) : undefined
-          if (!agent?.cwd) { reply(type, requestId, { status: 'unavailable' }); return }
-          const requested = payload.context
-          if (requested !== undefined && (!requested || typeof requested !== 'object'
-            || typeof (requested as Record<string, unknown>).cwd !== 'string'
-            || typeof (requested as Record<string, unknown>).branch !== 'string'
-            || (requested as Record<string, unknown>).remote !== null && typeof (requested as Record<string, unknown>).remote !== 'string')) {
-            reply(type, requestId, { status: 'unavailable' }); return
-          }
-          void readSessionGitPullRequest(agent, {
-            expected: requested as import('./lib/sessionGitPullRequest.js').ExpectedGitContext | undefined,
-            history: payload.history === true, offset: typeof payload.offset === 'number' ? payload.offset : undefined,
-          }).then(result => reply(type, requestId, result))
-            .catch(() => reply(type, requestId, { status: 'unavailable' }))
-          return
-        }
-
-        case 'git_project_info': {
-          const path = typeof payload.path === 'string' ? payload.path : ''
-          // Same root set as project_preview below: the browsable home, widened by the workspaces
-          // agents are running in, so a repo outside both is not somewhere this daemon runs git.
-          void readGitProject(path, { refresh: payload.refresh === true,
-            knownRoots: registry.list().flatMap(agent => agent.cwd ? [agent.cwd] : []) })
-            .then(result => reply(type, requestId, result))
-            .catch(() => reply(type, requestId, { error: 'UNAVAILABLE' }))
-          return
-        }
-
-        case 'project_preview': {
-          const path = typeof payload.path === 'string' ? payload.path : ''
-          // Preview work is detached so typing and other RPCs stay responsive.
-          void projectPreview(path, registry.list().flatMap(agent => agent.cwd ? [agent.cwd] : []))
-            .then(result => reply(type, requestId, result))
-            .catch(() => reply(type, requestId, { error: 'UNAVAILABLE' }))
-          return
-        }
-
-        case 'fs_list_dir': {
-          // One-level remote directory listing for the New Agent folder browser.
-          const path = typeof payload.path === 'string' ? payload.path : ''
-          const result = listDir(path)
-          if ('error' in result) { reply(type, requestId, { error: result.error }); return }
-          reply(type, requestId, { ...result })
-          return
-        }
-
-        case 'codex_profiles_list': {
-          // Which CODEX_HOME folders THIS machine can offer — answered here, on the machine in
-          // question, for the same reason `engines_probe` is: a Codex profile is a folder on disk,
-          // and a folder on a Mac means nothing on the Docker rig it was asked about instead.
-          const observed = Array.isArray(payload.observedPaths)
-            ? payload.observedPaths.filter((p): p is string => typeof p === 'string')
-            : []
-          try {
-            reply(type, requestId, { profiles: listCodexProfiles(observed) })
-          } catch {
-            reply(type, requestId, { error: 'CODEX_PROFILES_FAILED' })
-          }
-          return
-        }
-
-        case 'codex_profile_link': {
-          const path = typeof payload.path === 'string' ? payload.path : ''
-          const result = linkCodexProfile(path)
-          if ('error' in result) { reply(type, requestId, { error: result.error }); return }
-          reply(type, requestId, { profile: result })
-          return
-        }
-
-        case 'agent_read_file': {
-          // Media previews, in bounded binary chunks. The text mode this RPC also used to serve was
-          // read by nothing — every client has always asked with `media: true` — so it is gone rather
-          // than carrying a second, laxer file reader (lib/mediaPreview.ts).
-          const projectId = payload.agentId as string | undefined
-          const path = payload.path as string | undefined
-          if (!projectId || !path) { reply(type, requestId, { error: 'MISSING_AGENT_OR_PATH' }); return }
-          if (payload.media !== true) { reply(type, requestId, { error: 'UNSUPPORTED', detail: 'agent_read_file serves media previews only' }); return }
-          const s = registry.resolve(projectId)
-          if (!s?.cwd) { reply(type, requestId, { error: 'AGENT_NOT_FOUND' }); return }
-          try {
-            reply(type, requestId, { ...await readMediaPreviewChunk(s.cwd, path, payload.offset, payload.revision) })
-          } catch (error) {
-            reply(type, requestId, { error: error instanceof MediaPreviewError ? error.message : 'MEDIA_READ_FAILED' })
-          }
-          return
-        }
 
         case 'claude_login_status':
           // Legacy RPC name; report the selected agent's actual engine when one was supplied.
@@ -2256,58 +1475,35 @@ export class BackendSocket {
 
         // Text typed for an agent, into its pane (core/input.ts, bound by cli.ts).
         case 'message':
-          if (this.messageProvider) this.messageProvider(payload)
+          // Named by its sender as it came, not by whoever holds the connection by its turn. Pictures are paths the
+          // gateway checked and kept (#6162): a window on this computer names none.
+          if (this.messageProvider) this.messageProvider(local ? { ...payload, pictures: undefined } : payload, measured?.receipt, BackendSocket.keyOf(sender))
           else console.warn('[backend] message handler is not wired; terminal input was not dispatched')
           return
 
-        // A person interrupting an agent's turn (core/turns/cancel.ts, bound by cli.ts).
-        case 'cancel': this.cancelProvider?.(payload); return
-
-        case 'speaking': {
-          // A device is capturing a voice instruction. Mirror the hosted runtime: re-broadcast the presence
-          // signal to the web (indicator) + other devices. Ephemeral, no requestId.
-          const p = payload as { speaking?: boolean; agentId?: string; sessionId?: string }
-          const sessionId = p.sessionId ?? p.agentId
-          const projectId = p.agentId ?? p.sessionId ?? null
-          const on = p.speaking !== false
-          // Echo the canonical agent id, whichever id the sender used to address it.
-          const speaker = projectId ? registry.resolve(projectId) : undefined
-          const speakerAgentId = speaker?.agentId ?? projectId
-          const evt = { type: 'speaking', dbSessionId: speaker?.sessionId ?? sessionId, agentId: speakerAgentId, payload: { speaking: on, agentId: speakerAgentId, sessionId: speaker?.sessionId ?? sessionId } }
-          this.send(evt) // web
-          this.sendCommander(evt) // other devices (firmware ignores its own echo; matches node forwardToCommander)
+        // Words a program here types into a harness it owns, answered once the engine has taken them (core/deliveries.ts
+        // `acknowledged`, #4393). This computer's own processes only: never from the relay.
+        case 'input_ack':
+          if (!local) { answer({ error: 'LOCAL_ONLY' }); return }
+          if (this.inputAckProvider) this.inputAckProvider(payload, answer)
+          else answer({ error: 'UNSUPPORTED' })
           return
-        }
+
+        // Keys pressed in an agent's pane (core/input.ts, bound by core/main.ts): the owner's alone, as a process here
+        // (Agent Messages, for `harness keys`) or the owner's own paired app. A guest was refused above.
+        case 'agent_keys':
+          if (!owner) { answer({ error: 'OWNER_REQUIRED' }); return }
+          if (this.keysProvider) this.keysProvider(payload, answer)
+          else answer({ error: 'UNSUPPORTED' })
+          return
+
+        // A person interrupting an agent's turn (core/turns/cancel.ts, bound by cli.ts).
+        case 'cancel': this.cancelProvider?.(payload, { tool: sender.tool }, answer); return
 
         // A person's answer to an agent's question, keyed into its dialog (core/questions.ts, bound by cli.ts).
         case 'question_response':
           this.questionProvider?.(payload, answer)
           return
-
-        // This machine's Claude/Codex rate limits, read with ITS OWN credentials. The desktop reads the
-        // account on the computer it runs on directly; this is how it reads one on a machine it does
-        // not — which may be signed in to a different subscription entirely. The vendor's answer goes
-        // back as it came: see lib/accountUsage.ts for why the parsing stays on the client.
-        case 'usage_read': {
-          // Two vendor round trips (up to 8s each, lib/accountUsage.ts) — detached from the ordered
-          // chain for the same reason as `grid_models_list`: it is asked on connect beside the RPCs
-          // the terminal needs, and with no network it held them past the app's timeout.
-          void this.accountUsageReader()
-            .then((providers) => reply(type, requestId, { providers }))
-            .catch(() => reply(type, requestId, { error: 'USAGE_READ_FAILED' }))
-          return
-        }
-
-        // Physical devices belong to this machine; only its owner or loopback tools may manage them.
-        case 'harness_devices_list':
-        case 'harness_device_settings': {
-          if (!local && this.e2ee.sessionRole(connId) !== 'web') {
-            reply(type, requestId, { error: 'OWNER_REQUIRED' })
-            return
-          }
-          reply(type, requestId, await harnessDevicesRequest(this.harnessDevices, type, payload))
-          return
-        }
 
         // The colours the desktop paints its panes with (core/terminals/requests.ts, bound by cli.ts).
         case 'theme_set':
@@ -2323,24 +1519,26 @@ export class BackendSocket {
       // A service on the core boundary that failed or is off (core/serviceHost.ts): the host has logged
       // it, and the client may ask again — the service can be back after the daemon restarts.
       if (err instanceof ServiceUnavailableError) {
-        console.warn(`[backend] ${type}: ${err.message}`)
+        console.warn(`[backend] ${type}: the ${err.service} service is unavailable`)
         if (requestId !== undefined) reply(type, requestId, { error: 'SERVICE_UNAVAILABLE', service: err.service, retryable: true })
         return
       }
-      console.error(`[backend] dispatch ${type} failed:`, err)
+      console.error(`[backend] dispatch ${type} failed:`, errorKind(err))
       if (requestId !== undefined) reply(type, requestId, { error: 'INTERNAL' })
     }
   }
 
-  async publishStoppedAgent(s: RegisteredSession): Promise<void> {
+  /** `stoppedIn`: the shell an engine left mid-turn (retainExitedSession.ts), an id alone. The devices service acts on
+   *  it; the commander's other readers get it with the frame: the Wi-Fi device's feed, and the relay, sealed. */
+  async publishStoppedAgent(s: RegisteredSession, stoppedIn?: string): Promise<void> {
     this.send({ type: 'agent_synced', payload: { agent: await this.toStoppedProject(s) } })
-    this.sendCommander({ type: 'agent_deleted', payload: { agentId: s.agentId } })
+    this.sendCommander({ type: 'agent_deleted', payload: { agentId: s.agentId, ...(stoppedIn ? { stoppedIn } : {}) } })
   }
 
   /** A stopped agent's frame: no pane, no terminal, nothing to fork. */
   async toStoppedProject(s: RegisteredSession): Promise<AgentFrame> {
-    const frame = await agentFrame(s, { selectedModel: s.model, terminalAvailable: false, dsh: this.dshFrameProvider?.(s) ?? null,
-      tokenUsage: agentTokenUsage.get(s) })
+    const frame = await agentFrame(s, { selectedModel: s.model, terminalAvailable: false, parts: this.framePartsProvider?.(s),
+      tokenUsage: this.tokenUsageProvider?.(s) ?? null, gridAnnotation: this.gridAnnotation })
     return {
       ...frame,
       status: 'stopped',
@@ -2354,11 +1552,21 @@ export class BackendSocket {
   /** Map a registered tmux session onto the web's Project shape (tabs in ProjectTabs). */
   toProject(s: RegisteredSession): Promise<AgentFrame> {
     return agentFrame(s, {
-      tokenUsage: agentTokenUsage.get(s),
+      tokenUsage: this.tokenUsageProvider?.(s) ?? null,
       selectedModel: this.runtimeProfileProvider?.(s) ?? null,
+      modelNames: this.modelNamesProvider?.(s),
+      workspace: this.workspaceProvider?.(s) ?? null,
       terminalAvailable: registry.terminalAvailable(s.agentId),
-      dsh: this.dshFrameProvider?.(s) ?? null,
+      parts: this.framePartsProvider?.(s),
       activity: () => this.activityFrameProvider?.(s) ?? null,
+      waitingFor: () => this.waitingForProvider?.(s) ?? null,
+      starting: () => this.startingProvider?.(s) ?? false,
+      lastTurnFailed: () => this.monitorCompletions.lastTurnFailed(s),
+      gridAnnotation: this.gridAnnotation,
     })
   }
+
+  /** What an agent's frame says of the grid it is on: the models service's word, from memory. */
+  private readonly gridAnnotation = (grid: Parameters<ModelsPort['annotation']>[0]): ReturnType<ModelsPort['annotation']> =>
+    this.models?.().annotation(grid) ?? null
 }

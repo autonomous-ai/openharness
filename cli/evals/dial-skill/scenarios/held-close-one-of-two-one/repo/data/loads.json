@@ -1,0 +1,5 @@
+[
+  { "ticket": 4101, "haulier": "R. Penhale", "product": "20 mm limestone", "gross": 31.4, "tare": 12.2 },
+  { "ticket": 4102, "haulier": "Cobb Brothers", "order": "CB-8812", "product": "Type 1 sub-base", "gross": 43.9, "tare": 15.1 },
+  { "ticket": 4103, "haulier": "R. Penhale", "product": "Quarry dust", "gross": 18.6, "tare": 7.5 }
+]

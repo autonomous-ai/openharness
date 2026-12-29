@@ -1,4 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({ execFile: vi.fn() }))
+vi.mock('node:child_process', async importOriginal => ({
+  ...await importOriginal<typeof import('node:child_process')>(), execFile: mocks.execFile,
+}))
+
 import { createHarnessResourcesReader, parseResourceProcesses, type ResourceProcess } from './harnessResources.js'
 import type { ProcessTelemetry } from './harnessTelemetry.js'
 
@@ -49,6 +55,19 @@ not a process`)).toEqual([
     for (const result of (await read()).agents) {
       expect(result).toMatchObject({ memoryBytes: null, cpuPercent: null, processCount: null })
     }
+  })
+
+  it('still attributes a process whose ps start time moved with the clock, by its start ticks', async () => {
+    const ticked = (agentId: string, pid: number, startTicks: number) =>
+      ({ agentId, processIdentity: { ...agent(agentId, pid).processIdentity, startTicks } })
+    const read = createHarnessResourcesReader(() => [ticked('stepped', 10, 500), ticked('reused', 20, 600)], {
+      sample: async () => [{ ...row(10), start: 'Thu Oct 1 01:00:00 2026' }, { ...row(20), start: 'Thu Oct 1 01:00:00 2026' }],
+      now: () => 10_000, startTicks: (pid) => pid === 10 ? 500 : 601,
+    })
+    expect((await read()).agents).toEqual([
+      { agentId: 'stepped', memoryBytes: 100, processCount: 1, cpuPercent: null },
+      { agentId: 'reused', memoryBytes: null, processCount: null, cpuPercent: null },
+    ])
   })
 
   it('coalesces concurrent clients, expires cached data and retries failed reads', async () => {
@@ -143,4 +162,15 @@ it('attributes macOS GPU intervals to harness children and shared servers once, 
   expect((await read()).agents[0].gpuPercent).toBeNull()
   now += 5000; sampleAt += 10000
   expect((await read()).agents[0].gpuPercent).toBeNull()
+})
+
+it('has no process readings on Windows and runs no ps', async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  // Git's `ps` is on the Windows runners' PATH and answers (run 44758521149).
+  mocks.execFile.mockImplementation((_file, _args, _options, done) => done(null, { stdout: `10 1 100 0:01.20 ${start}\n`, stderr: '' }))
+  try {
+    await expect(createHarnessResourcesReader(() => [agent('a', 10)])()).rejects.toThrow('Process readings unavailable')
+    expect(mocks.execFile).not.toHaveBeenCalled()
+  } finally { Object.defineProperty(process, 'platform', platform) }
 })

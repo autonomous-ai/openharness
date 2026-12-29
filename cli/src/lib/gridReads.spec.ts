@@ -8,12 +8,36 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { installFakeGrid, type FakeGrid, type FakeGridPlan, type FakeGridTurn } from './__fixtures__/fakeGrid.js'
-import { forgetGridModels, gridInventory, listAllGridModels, listGridModels, resetGridModels, type GridModelsService, type GridSection } from './gridModels.js'
+import { forgetGridModels, gridInventory, gridServingNodes, listAllGridModels, listGridModels, resetGridModels, type GridModelsService, type GridSection } from './gridModels.js'
+
+// Pass-through, recording what replaced a file and what was opened by name through fs/promises; `sync`: each rename's
+// target and each path opened through node:fs's synchronous calls, which a save that must not block its event loop never
+// makes.
+const disk = vi.hoisted(() => ({ renamed: [] as Array<[string, string]>, opened: [] as string[], sync: [] as string[] }))
+vi.mock('node:fs', async original => {
+  const actual = await original<typeof import('node:fs')>()
+  return { ...actual,
+    renameSync: (...args: Parameters<typeof actual.renameSync>) => { disk.sync.push(`rename ${String(args[1])}`); return actual.renameSync(...args) },
+    openSync: (...args: Parameters<typeof actual.openSync>) => { disk.sync.push(`open ${String(args[0])}`); return actual.openSync(...args) },
+  }
+})
+vi.mock('node:fs/promises', async original => {
+  const actual = await original<typeof import('node:fs/promises')>()
+  return { ...actual,
+    rename: (...args: Parameters<typeof actual.rename>) => {
+      disk.renamed.push([String(args[0]), String(args[1])])
+      return actual.rename(...args)
+    },
+    open: (...args: Parameters<typeof actual.open>) => { disk.opened.push(String(args[0])); return actual.open(...args) },
+  }
+})
+/** The synchronous writes of [file]: onto it, or of its temporary file. */
+const syncWrites = (file: string): string[] => disk.sync.filter(event => event === `rename ${file}` || event.startsWith(`open ${file}.`))
 
 const OWN = 'mine', OWN_ID = 'net-own', TEAM = 'team', TEAM_ID = 'net-team'
 const EMAIL = 'me@example.com'
@@ -53,11 +77,12 @@ const reads = (gridId: string, path = OVERVIEW): number => seen.filter((r) => r.
 const section = (sections: GridSection[], name: string): GridSection => sections.find((s) => s.name === name)!
 const ids = (s: GridSection): string[] => s.models.map((m) => m.id)
 
-/** Ask as a picker does, then let every read it started land, then ask again for what they produced. */
+/** Ask as a picker does, then let every read it started land, then ask again for what they produced: on the same
+ *  clock, so nothing is due and the second ask reads nothing. */
 async function look(own: string | null = OWN): Promise<GridSection[]> {
   await listAllGridModels(own)
   await service.settled()
-  return listAllGridModels(own, { refresh: false })
+  return listAllGridModels(own)
 }
 
 /** Move the clock past every memo a read could be sitting in. */
@@ -81,6 +106,13 @@ beforeEach(async () => {
   seen = []
   answers = new Map()
   server = createServer((req, res) => {
+    // Only what was sent to a grid's address is this test's. Under load a request with Node's own User-Agent
+    // ('node', which no grid read sends) reached this port, from outside the code under test: ports are
+    // reused across the suite's workers.
+    if (!req.url?.startsWith('/g/')) {
+      res.writeHead(404).end()
+      return
+    }
     seen.push({ method: req.method ?? '', path: req.url ?? '', headers: req.headers })
     const found = answers.get(req.url ?? '') ?? { status: 404, body: { detail: 'Not Found' } }
     setTimeout(() => {
@@ -168,10 +200,9 @@ describe('what an answer means', () => {
   it('a refused connection reads "not answering", keeps the list, and falls back to `grid` once, with --no-wake', async () => {
     answer(TEAM_ID, OVERVIEW, awake([node('rig', ['big-model'])], ['Big-Model']))
     await look()
-    const closed = createServer()
-    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve))
-    const refused = `http://127.0.0.1:${(closed.address() as { port: number }).port}`
-    await new Promise<void>((resolve) => closed.close(() => resolve()))
+    // Port 1, not a port freed a moment ago that another listener can take: nothing listens there, and
+    // Node's fetch refuses the port before it dials, so the read fails at once every time.
+    const refused = 'http://127.0.0.1:1'
     grid.replan(plan({ teamUrl: refused, models: { exit: 1, stderr: 'Could not reach grid team\n' } }))
     forgetGridModels()
 
@@ -299,6 +330,41 @@ describe('the picture', () => {
     expect(ids(section(await look(), TEAM))).toEqual([])
   })
 
+  // Stopped on another computer while the grid kept answering: no wake's blank, so not 150s more on this one.
+  it('a model that leaves while the grid keeps answering is gone by the second answer without it', async () => {
+    answer(TEAM_ID, OVERVIEW, awake([node('rig', ['big-model', 'small-model'])]))
+    await look()
+    later(16)
+    answer(TEAM_ID, OVERVIEW, awake([node('rig', ['small-model'])]))
+    // One answer without it could be a blip: kept.
+    expect(ids(section(await look(), TEAM))).toEqual(['small-model', 'big-model'])
+    later(16)
+    expect(ids(section(await look(), TEAM))).toEqual(['small-model'])
+  })
+
+  it('so does the only model of a grid whose only machine left, though the grid then answers empty', async () => {
+    answer(TEAM_ID, OVERVIEW, awake([node('harness', ['qwen3.8-27b'])]))
+    await look()
+    later(16)
+    answer(TEAM_ID, OVERVIEW, awake([]))
+    expect(ids(section(await look(), TEAM))).toEqual(['qwen3.8-27b'])
+    later(16)
+    expect(ids(section(await look(), TEAM))).toEqual([])
+  })
+
+  it('a grid that was asleep and answers empty on waking keeps its models the full 150s', async () => {
+    answer(TEAM_ID, OVERVIEW, awake([node('rig', ['big-model'])]))
+    await look()
+    later(16)
+    answer(TEAM_ID, OVERVIEW, asleep())
+    expect(ids(section(await look(), TEAM))).toEqual(['big-model'])
+    later(125) // past the asleep memo: the next look reads it woken
+    answer(TEAM_ID, OVERVIEW, awake([]))
+    expect(ids(section(await look(), TEAM))).toEqual(['big-model'])
+    later(16); expect(ids(section(await look(), TEAM))).toEqual(['big-model'])
+    later(140); expect(ids(section(await look(), TEAM))).toEqual([])
+  })
+
   it('a sleep record older than the last awake read does not replace it; a newer one does', async () => {
     answer(TEAM_ID, OVERVIEW, awake([node('rig', ['big-model'])]))
     await look()
@@ -332,7 +398,7 @@ describe('the picture', () => {
     expect(first).toMatchObject({ state: 'unknown', models: [], lastKnownAge: null })
 
     await service.settled()
-    expect(section(await listAllGridModels(OWN, { refresh: false }), OWN)).toMatchObject({ state: 'awake', models: [{ id: 'small-q4', node: 'mac' }] })
+    expect(section(await listAllGridModels(OWN), OWN)).toMatchObject({ state: 'awake', models: [{ id: 'small-q4', node: 'mac' }] })
     await vi.waitFor(() => expect(changed).toEqual([1]))
   })
 
@@ -346,7 +412,7 @@ describe('the picture', () => {
     // The first answer is the persisted picture; the read it started lands behind it.
     expect(ids(section(await listAllGridModels(OWN), TEAM))).toEqual(['big-model'])
     await service.settled()
-    expect(section(await listAllGridModels(OWN, { refresh: false }), TEAM).state).toBe('asleep')
+    expect(section(await listAllGridModels(OWN), TEAM).state).toBe('asleep')
   })
 })
 
@@ -374,7 +440,7 @@ describe('this computer\'s own models while a grid is not awake (servedHere)', (
     await ownAwakeThenAsleep([node('mac', ['small-q4']), node('studio', ['big-model'])])
     removeRecord(OWN_ID, 'remote.json')
 
-    expect(ids(section(await listAllGridModels(OWN, { refresh: false }), OWN))).toEqual(['big-model'])
+    expect(ids(section(await listAllGridModels(OWN), OWN))).toEqual(['big-model'])
   })
 
   it('takes it out at once when its process died, and while the grid is awake too', async () => {
@@ -394,7 +460,7 @@ describe('this computer\'s own models while a grid is not awake (servedHere)', (
     await ownAwakeThenAsleep([node('mac', ['small-q4']), node('studio', ['small-q4'])])
     removeRecord(OWN_ID, 'remote.json')
 
-    expect(section(await listAllGridModels(OWN, { refresh: false }), OWN).models).toEqual([{ id: 'Small-Q4', node: 'studio' }])
+    expect(section(await listAllGridModels(OWN), OWN).models).toEqual([{ id: 'Small-Q4', node: 'studio' }])
   })
 
   it.each<[string, () => Promise<void>]>([
@@ -446,7 +512,7 @@ describe('this computer\'s own models while a grid is not awake (servedHere)', (
     }],
   ])('removes nothing for %s', async (_name, arrange) => {
     await arrange()
-    expect(ids(section(await listAllGridModels(OWN, { refresh: false }), TEAM)).map((id) => id.toLowerCase())).toEqual(['small-q4'])
+    expect(ids(section(await listAllGridModels(OWN), TEAM)).map((id) => id.toLowerCase())).toEqual(['small-q4'])
   })
 })
 
@@ -462,39 +528,62 @@ describe('the grid list', () => {
   })
 })
 
-describe('Jev (System One) decision models', () => {
-  const kinds = (s: GridSection) => Object.fromEntries(s.models.map((m) => [m.id, m.kind ?? 'chat']))
-
-  it('are the rows the overview lists in a node\'s systemone_models; every other row is chat', async () => {
-    answer(TEAM_ID, OVERVIEW, awake([node('rig', ['qwen', 'laya-english'], { systemone_models: ['laya-english'] })]))
-
-    expect(kinds(section(await look(), TEAM))).toEqual({ qwen: 'chat', 'laya-english': 'decision' })
-  })
-
-  it('keep the mark while a missed read retains them, lose it once listed as chat, and never gain it unlisted', async () => {
-    answer(TEAM_ID, OVERVIEW, awake([node('rig', ['laya'], { systemone_models: ['laya', 'ghost'] })]))
+describe('a saved picture', () => {
+  it('the save goes through a temporary file renamed onto the target, and never blocks the event loop', async () => {
+    answer(TEAM_ID, OVERVIEW, awake([node('rig', ['qwen'])]))
+    disk.renamed = []; disk.opened = []; disk.sync = []
     await look()
-    later(20)
-    answer(TEAM_ID, OVERVIEW, awake([]))
-    expect(kinds(section(await look(), TEAM))).toEqual({ laya: 'decision' })
-
-    later(20)
-    answer(TEAM_ID, OVERVIEW, awake([node('rig', ['laya'])]))
-    expect(kinds(section(await look(), TEAM))).toEqual({ laya: 'chat' })
+    const folder = join(root, 'data', 'grid-pictures')
+    const files = readdirSync(folder).filter((n) => n.endsWith('.json')).map((n) => join(folder, n))
+    expect(files.length).toBeGreaterThan(0)
+    for (const file of files) {
+      expect(disk.renamed.filter(([, to]) => to === file).map(([from]) => from)).toEqual([expect.stringMatching(/\.tmp$/)])
+      expect(disk.renamed.find(([, to]) => to === file)![0].startsWith(`${file}.`)).toBe(true)
+      expect(disk.opened).not.toContain(file)
+      expect(syncWrites(file)).toEqual([])
+    }
   })
+})
 
-  it('keep the mark through the CLI fallback, which cannot tell, and through a daemon restart', async () => {
-    answer(TEAM_ID, OVERVIEW, awake([node('rig', ['Laya'], { systemone_models: ['laya'] })]))
+describe('a picture an older build saved', () => {
+  // Builds that listed some models apart kept their ids in the saved picture, as `decisions`. Such a picture is
+  // still read after a restart; the field is ignored, and its rows are listed like every other.
+  it('is still read after a restart, its old marks ignored', async () => {
+    answer(TEAM_ID, OVERVIEW, awake([node('rig', ['qwen', 'laya-english'])]))
     await look()
-    grid.replan(plan({ teamUrl: 'ftp://nowhere.example', models: { stdout: JSON.stringify([
-      { model: 'Laya', engine: 'llama.cpp', node: 'rig' },
-    ]) } }))
-    forgetGridModels()
-    later()
-    expect(kinds(section(await look(), TEAM))).toEqual({ Laya: 'decision' })
-
+    const folder = join(root, 'data', 'grid-pictures')
+    for (const name of readdirSync(folder).filter((n) => n.endsWith('.json'))) {
+      const saved = JSON.parse(readFileSync(join(folder, name), 'utf8'))
+      writeFileSync(join(folder, name), JSON.stringify({ ...saved, picture: { ...saved.picture, decisions: ['laya-english'] } }))
+    }
     service = resetGridModels({ now: () => clock, dataDir: () => join(root, 'data'), gridHome: () => gridHome, email: () => EMAIL })
-    expect(kinds(section(await listAllGridModels(OWN), TEAM))).toEqual({ Laya: 'decision' })
+    answer(TEAM_ID, OVERVIEW, asleep())
+    later()
+
+    // The first answer is the saved picture.
+    expect(section(await listAllGridModels(OWN), TEAM).models).toEqual([{ id: 'qwen', node: 'rig' }, { id: 'laya-english', node: 'rig' }])
+  })
+})
+
+describe('another grid read for what this computer serves there', () => {
+  it('answers its nodes as a picker reads them, never taking it for the own grid', async () => {
+    answer(TEAM_ID, OVERVIEW, awake([node('rig', ['qwen'])]))
+    // Answered at once from what is known — nothing yet — and read in the background: never waited for.
+    expect(await gridServingNodes(TEAM)).toMatchObject({ nodes: [] })
+    await service.settled()
+    const read = await gridServingNodes(TEAM)
+    expect(read.state).toBe('awake')
+    expect(read.nodes.map((n) => n.name)).toEqual(['rig'])
+    expect((await look()).map((s) => [s.name, s.own])).toEqual([[OWN, true], [TEAM, false]])
+  })
+
+  it('answers a sleeping grid asleep, with no nodes, and does not wake it', async () => {
+    answer(TEAM_ID, OVERVIEW, asleep())
+    await gridServingNodes(TEAM)
+    await service.settled()
+    const read = await gridServingNodes(TEAM)
+    expect(read).toMatchObject({ state: 'asleep', nodes: [] })
+    expect(grid.calls().some((argv) => argv.includes('wake'))).toBe(false)
   })
 })
 

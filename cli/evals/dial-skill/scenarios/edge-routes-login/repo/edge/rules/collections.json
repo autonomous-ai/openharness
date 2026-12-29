@@ -1,0 +1,4 @@
+[
+  { "source": "/collections/summer-2025", "destination": "/shop/c/outdoor-dining", "permanent": false },
+  { "source": "/collections/:name", "destination": "/shop/c/:name", "permanent": true, "preserveQuery": true }
+]

@@ -1,0 +1,13 @@
+{
+  "name": "awningcroft-stalls",
+  "version": "0.9.2",
+  "private": true,
+  "description": "Awningcroft Market's stall applications: what each market charges, and the applications we send to Boothreeve",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -8,9 +8,12 @@ import { ENGINES } from '../engines/types.js'
 import type { RegisteredSession } from './registry.js'
 import { TerminalStreamManager } from './terminalStreamManager.js'
 import type { TerminalBackendCoordinator } from './terminalBackendCoordinator.js'
+import { TMUX_SERVER_FORMAT } from './paneServers.js'
+import { pasteRawIntoTmux } from './tmux.js'
 import { TmuxControlStream } from './tmuxStream.js'
 import { tmuxFeatures } from './tmuxVersion.js'
 import { TerminalBinaryKind, type TerminalBinaryClear } from './terminalBinary.js'
+import { killServer } from '../testing/spawnedRuns.js'
 
 const run = process.env.RUN_REAL_TMUX_STREAM === '1' ? describe : describe.skip
 
@@ -19,6 +22,9 @@ function tmux(args: string[]): Promise<string> {
     execFile('tmux', ['-f', '/dev/null', ...args], { timeout: 3_000 }, (error, stdout) => error ? reject(error) : resolve(stdout.trim()))
   })
 }
+
+/** The private server these panes are on. */
+const server = (): Promise<string> => tmux(['display-message', '-p', TMUX_SERVER_FORMAT])
 
 async function eventually(predicate: () => boolean | Promise<boolean>, timeoutMs = 3_000): Promise<void> {
   // A predicate that throws has not come true yet: a file the pane's process is about to create reads
@@ -43,9 +49,11 @@ run('TmuxControlStream real tmux', () => {
   })
 
   afterAll(async () => {
-    await tmux(['kill-server']).catch(() => {})
+    // Its panes gone before the folder they write into is (#5028). The folder goes even when one is left, then that fails.
+    const panes = await killServer((...args) => tmux(args)).then(() => null, (error: unknown) => error)
     vi.unstubAllEnvs()
     await rm(socketRoot, { recursive: true, force: true })
+    if (panes) throw panes
   })
 
   beforeEach(async () => {
@@ -59,7 +67,7 @@ run('TmuxControlStream real tmux', () => {
   it('captures, streams raw output, accepts input, and resizes one-pane windows', async () => {
     const chunks: Buffer[] = []
     let closedReason = ''
-    const opened = await TmuxControlStream.open(paneId, { cols: 96, rows: 28 }, {
+    const opened = await TmuxControlStream.open(paneId, await server(), { cols: 96, rows: 28 }, {
       onData: (bytes) => chunks.push(Buffer.from(bytes)),
       onClose: (reason) => { closedReason = reason },
     })
@@ -112,7 +120,7 @@ run('TmuxControlStream real tmux', () => {
   })
 
   it('opens and resizes narrow and short panes without flooring them to desktop dimensions', async () => {
-    const opened = await TmuxControlStream.open(paneId, { cols: 30, rows: 8 }, {
+    const opened = await TmuxControlStream.open(paneId, await server(), { cols: 30, rows: 8 }, {
       onData: () => {}, onClose: () => {},
     })
     expect(opened.state).toBe('succeeded')
@@ -136,13 +144,199 @@ run('TmuxControlStream real tmux', () => {
     }
   })
 
+  // A reply laid out for a desktop's width, after a phone took the pane: tmux re-wraps its history by the cell.
+  it('seeds a conversation\'s whole history re-wrapped by word, and any other pane\'s last screens as tmux has them', async () => {
+    const opened = await TmuxControlStream.open(paneId, await server(), { cols: 120, rows: 10 }, { onData: () => {}, onClose: () => {} })
+    expect(opened.state).toBe('succeeded')
+    try {
+      if (opened.state !== 'succeeded') return
+      const reply = join(socketRoot, 'reply.txt')
+      await writeFile(reply, `• I work right on your machine: I read and edit files, and run terminal commands. The main things:\n${
+        Array.from({ length: 800 }, (_, index) => `filler ${index}`).join('\n')}\n`)
+      await tmux(['send-keys', '-t', paneId, '-l', `cat '${reply}'`])
+      await tmux(['send-keys', '-t', paneId, 'Enter'])
+      await eventually(async () => (await tmux(['capture-pane', '-p', '-t', paneId])).includes('filler 799'))
+      expect((await opened.value.resize({ cols: 40, rows: 10 })).state).toBe('succeeded')
+      const keyframe = async (options?: { conversationHistory?: boolean }) => {
+        opened.value.beginSnapshot()
+        const snapshot = await opened.value.snapshot(options)
+        opened.value.endSnapshot()
+        expect(snapshot.state).toBe('succeeded')
+        return snapshot.state === 'succeeded' ? Buffer.from(snapshot.value.bytes).toString('utf8') : ''
+      }
+      // 800 rows of filler under the reply: the last 500 rows of history leave the reply out, the conversation's all.
+      const plain = await keyframe()
+      expect(plain).not.toContain('I work right on your machine')
+      expect(plain).toContain('filler 799')
+      const conversation = await keyframe({ conversationHistory: true })
+      // tmux cut it at 40 columns as `… I read a` / `nd edit files …`.
+      expect(conversation).not.toMatch(/I read a\u001b\[0m\r\nnd edit/)
+      expect(conversation).toContain('• I work right on your machine: I read\u001b[0m\r\n  and edit files, and run terminal\u001b[0m\r\n'
+        + '  commands. The main things:\u001b[0m\r\n')
+    } finally {
+      if (opened.state === 'succeeded') await opened.value.close()
+    }
+  })
+
+  // Codex in its scrollback answers a resize about 80 ms later by clearing the screen and its scrollback, then
+  // printing its transcript again in one synchronized update; a phone drew the cleared screen at every raise and
+  // lower of its keyboard. At work it redraws its status line every few ms, so its output never pauses.
+  it('holds the keyframe after a resize until the print an engine declares ends, and the viewer never gets its clear', async () => {
+    const script = join(socketRoot, 'repaint.sh')
+    await writeFile(script, [
+      `trap 'sleep 0.08; printf "\\033[2J\\033[3J\\033[H\\033[?2026hREPAINTED\\n\\033[?2026l"' WINCH`,
+      `printf 'ready\\n'`,
+      `while :; do printf '\\033[?2026h\\rworking %s\\033[?2026l' "$RANDOM"; sleep 0.02; done`,
+    ].join('\n') + '\n')
+    await tmux(['respawn-pane', '-k', '-t', paneId, 'bash', script])
+    await eventually(async () => (await tmux(['capture-pane', '-p', '-t', paneId])).includes('ready'))
+    const live: Buffer[] = []
+    const opened = await TmuxControlStream.open(paneId, await server(), { cols: 80, rows: 20 }, { onData: (bytes) => { live.push(Buffer.from(bytes)) }, onClose: () => {} })
+    expect(opened.state).toBe('succeeded')
+    try {
+      if (opened.state !== 'succeeded') return
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      const repaint = { clears: '\u001b[3J', ends: '\u001b[?2026l', withinMs: 250 }
+      for (const [rows, options] of [[12, undefined], [20, { repaint }]] as const) {
+        expect((await opened.value.resize({ cols: 80, rows })).state).toBe('succeeded')
+        live.length = 0
+        opened.value.beginSnapshot()
+        const began = Date.now()
+        const snapshot = await opened.value.snapshot(options)
+        const took = Date.now() - began
+        opened.value.endSnapshot()
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        const after = Buffer.concat(live).toString('latin1')
+        expect(snapshot.state).toBe('succeeded')
+        if (options) {
+          // Ended by the print's own end, not by a pause the status line never leaves.
+          expect(took).toBeLessThan(400)
+          expect(after).not.toContain('\u001b[3J')
+          expect(snapshot.state === 'succeeded' && Buffer.from(snapshot.value.bytes).toString('utf8')).toContain('REPAINTED')
+        } else {
+          expect(after).toContain('\u001b[3J')
+        }
+      }
+    } finally {
+      if (opened.state === 'succeeded') await opened.value.close()
+    }
+  })
+
+  // The print began before the capture's cut and had not ended at it, after the wait for it had given up: the keyframe
+  // held a cleared, half-printed screen, and the rest of the print came as output with no clear in it (review of #1310).
+  it('takes the keyframe again when an engine\'s print was under way at the capture\'s cut', async () => {
+    const script = join(socketRoot, 'late-repaint.sh')
+    await writeFile(script, [
+      `trap 'printf "\\033[2J\\033[3J\\033[H\\033[?2026hHALF\\n"; sleep 0.5; printf "REPAINTED\\n\\033[?2026l"' WINCH`,
+      `printf 'ready\\n'`,
+      'while :; do sleep 0.02; done',
+    ].join('\n') + '\n')
+    await tmux(['respawn-pane', '-k', '-t', paneId, 'bash', script])
+    await eventually(async () => (await tmux(['capture-pane', '-p', '-t', paneId])).includes('ready'))
+    const live: Buffer[] = []
+    // The session's own size: opening does not resize it, and sets off no print of its own.
+    const opened = await TmuxControlStream.open(paneId, await server(), { cols: 80, rows: 24 }, { onData: (bytes) => { live.push(Buffer.from(bytes)) }, onClose: () => {} })
+    expect(opened.state).toBe('succeeded')
+    try {
+      if (opened.state !== 'succeeded') return
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      opened.value.beginSnapshot()
+      expect((await opened.value.resize({ cols: 80, rows: 12 })).state).toBe('succeeded')
+      // Past the 250 ms the snapshot waits from a resize for the print to begin, which it did, and still under way.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      const screen = await tmux(['capture-pane', '-p', '-t', paneId])
+      expect(screen).toContain('HALF')
+      expect(screen).not.toContain('REPAINTED')
+      live.length = 0
+      const snapshot = await opened.value.snapshot({ repaint: { clears: '\u001b[3J', ends: '\u001b[?2026l', withinMs: 250 } })
+      opened.value.endSnapshot()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(snapshot.state).toBe('succeeded')
+      expect(snapshot.state === 'succeeded' && Buffer.from(snapshot.value.bytes).toString('utf8')).toContain('REPAINTED')
+      expect(Buffer.concat(live).toString('latin1')).not.toContain('REPAINTED')
+    } finally {
+      if (opened.state === 'succeeded') await opened.value.close()
+    }
+  })
+
+  // The stream manager reads the output a keyframe held back as it reads live output, and begins the keyframe for
+  // Codex's print from it: what follows the clear precedes that keyframe's cut, and must not reach the viewer after it.
+  it('gives a keyframe the cursor of the grid it captured, while the pane is still printing', async () => {
+    // Keys are echoed while their own pane's keyframe is taken (backendSocket.ts `enqueueTerminalBinary`): a
+    // cursor read before the grid, a round trip earlier, sat behind the echo it came with, and the receiver
+    // drew the next one over it.
+    const opened = await TmuxControlStream.open(paneId, await server(), { cols: 200, rows: 10 }, { onData: () => {}, onClose: () => {} })
+    expect(opened.state).toBe('succeeded')
+    if (opened.state !== 'succeeded') return
+    try {
+      await opened.value.writeRaw(Buffer.from(`clear; for i in $(seq 1 150); do printf x; sleep 0.005; done; printf '\\nDONE\\n'\r`))
+      await eventually(async () => (await tmux(['capture-pane', '-p', '-t', paneId])).startsWith('xx'))
+      const mismatches: string[] = []
+      let judged = 0
+      for (let attempt = 0; attempt < 20; attempt++) {
+        opened.value.beginSnapshot()
+        const shot = await opened.value.snapshot()
+        opened.value.endSnapshot()
+        expect(shot.state).toBe('succeeded')
+        if (shot.state !== 'succeeded') return
+        const text = Buffer.from(shot.value.bytes).toString('latin1')
+        const cursor = /\u001b\[(\d+);(\d+)H\u001b\[\?7h\u001b\[\?25[hl]$/.exec(text)
+        const firstRow = /\u001b\[1;1H(?:\u001b\[[0-9;]*m)*([^\u001b]*)/.exec(text)?.[1] ?? ''
+        const printed = /^x*/.exec(firstRow)![0].length
+        // Only while the loop is still printing on the first row: once done the prompt moves the cursor on.
+        if (cursor?.[1] !== '1' || printed >= 150) break
+        judged++
+        if (Number(cursor[2]) !== printed + 1) mismatches.push(`grid has ${printed} x, cursor at column ${cursor[2]}`)
+      }
+      expect(judged).toBeGreaterThan(3)
+      expect(mismatches).toEqual([])
+    } finally {
+      await opened.value.close()
+    }
+  })
+
+  it('holds what is left of the output a snapshot releases behind the next one its sink begins', async () => {
+    const delivered: string[] = []
+    let regate: (() => void) | null = null
+    const opened = await TmuxControlStream.open(paneId, await server(), { cols: 80, rows: 20 }, {
+      onData: (bytes) => {
+        delivered.push(Buffer.from(bytes).toString('utf8'))
+        const begin = regate
+        regate = null
+        begin?.()
+      },
+      onClose: () => {},
+    })
+    expect(opened.state).toBe('succeeded')
+    try {
+      if (opened.state !== 'succeeded') return
+      opened.value.beginSnapshot()
+      expect((await opened.value.snapshot()).state).toBe('succeeded')
+      const script = join(socketRoot, 'chunks.sh')
+      await writeFile(script, "printf 'one,'; sleep 0.1; printf 'two,'; sleep 0.1; printf 'three'; sleep 30\n")
+      await tmux(['respawn-pane', '-k', '-t', paneId, 'bash', script])
+      await eventually(async () => (await tmux(['capture-pane', '-p', '-t', paneId])).includes('one,two,three'))
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      delivered.length = 0
+      regate = () => opened.value.beginSnapshot()
+      opened.value.endSnapshot()
+      // The first chunk began a snapshot: the rest are held behind it, and released with it, in order.
+      expect(delivered).toHaveLength(1)
+      opened.value.endSnapshot()
+      expect(delivered.length).toBeGreaterThan(1)
+      expect(delivered.join('')).toContain('one,two,three')
+    } finally {
+      if (opened.state === 'succeeded') await opened.value.close()
+    }
+  })
+
   it('streams large styled Unicode and control-byte output without losing or changing bytes', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'harness-stream-bytes-'))
     const path = join(directory, 'payload.bin')
     const payload = Buffer.from(`BEGIN_STREAM_BYTES\n${'\x1b[38;5;112m─世界🚀\\\0\x1b[0m\r\n'.repeat(4_000)}END_STREAM_BYTES\n`)
     await writeFile(path, payload)
     const chunks: Buffer[] = []
-    const opened = await TmuxControlStream.open(paneId, { cols: 96, rows: 28 }, {
+    const opened = await TmuxControlStream.open(paneId, await server(), { cols: 96, rows: 28 }, {
       onData: bytes => chunks.push(Buffer.from(bytes)), onClose: () => {},
     })
     try {
@@ -177,7 +371,7 @@ run('TmuxControlStream real tmux', () => {
       'bash', '--noprofile', '--norc', '-c', `stty raw -echo; head -c ${typed.length} > ${sink}`,
     ])
     try {
-      const opened = await TmuxControlStream.open(typedPane, { cols: 120, rows: 30 }, { onData: () => {}, onClose: () => {} })
+      const opened = await TmuxControlStream.open(typedPane, await server(), { cols: 120, rows: 30 }, { onData: () => {}, onClose: () => {} })
       expect(opened.state).toBe('succeeded')
       if (opened.state !== 'succeeded') return
       // The pane's `stty raw` must land before the first byte, or the tty would still edit lines.
@@ -205,7 +399,7 @@ run('TmuxControlStream real tmux', () => {
     ])
 
     try {
-      const opened = await TmuxControlStream.open(pastePane, { cols: 120, rows: 30 }, {
+      const opened = await TmuxControlStream.open(pastePane, await server(), { cols: 120, rows: 30 }, {
         onData: () => { /* echo is irrelevant; the file is the assertion */ },
         onClose: () => { /* torn down below */ },
       })
@@ -242,7 +436,7 @@ run('TmuxControlStream real tmux', () => {
     ])
 
     try {
-      const opened = await TmuxControlStream.open(pastePane, { cols: 120, rows: 30 }, {
+      const opened = await TmuxControlStream.open(pastePane, await server(), { cols: 120, rows: 30 }, {
         onData: () => { /* echo is irrelevant; the file is the assertion */ },
         onClose: () => { /* torn down below */ },
       })
@@ -283,8 +477,8 @@ run('TmuxControlStream real tmux', () => {
       const frames: Array<{ type: string; payload: Record<string, unknown> }> = []
       const binaryFrames: TerminalBinaryClear[] = []
       const terminals = {
-        openStream: async (_session: RegisteredSession, size: { cols: number; rows: number }, sink: Parameters<typeof TmuxControlStream.open>[2]) =>
-          TmuxControlStream.open(paneId, size, sink),
+        openStream: async (_session: RegisteredSession, size: { cols: number; rows: number }, sink: Parameters<typeof TmuxControlStream.open>[3]) =>
+          TmuxControlStream.open(paneId, await server(), size, sink),
       } as unknown as TerminalBackendCoordinator
       const manager = new TerminalStreamManager({
         terminals,
@@ -338,7 +532,7 @@ run('TmuxControlStream real tmux', () => {
 
   it('never mistakes the control client handshake for the first snapshot command', async () => {
     for (let attempt = 0; attempt < 12; attempt++) {
-      const opened = await TmuxControlStream.open(paneId, { cols: 100, rows: 30 }, {
+      const opened = await TmuxControlStream.open(paneId, await server(), { cols: 100, rows: 30 }, {
         onData: () => {},
         onClose: () => {},
       })
@@ -351,4 +545,32 @@ run('TmuxControlStream real tmux', () => {
       await opened.value.close()
     }
   })
+
+  it('keeps the tmux server up while terminals open and close side by side and messages are pasted', async () => {
+    // Before tmux 3.7 a notification for every control client (one going, a paste buffer set or deleted)
+    // that met one still attaching crashed the server, every agent's pane with it (tmux issue 4980,
+    // tmuxControlGate.ts). This is windows.e2e.ts's churn, which found it: on Ubuntu 24.04's tmux 3.4,
+    // without the gate, the server segfaulted within the first few hundred of these rounds.
+    const beside = `${session}-beside`
+    const besidePane = await tmux(['new-session', '-d', '-P', '-F', '#{pane_id}', '-s', beside, 'cat'])
+    const sink = { onData: () => {}, onClose: () => {} }
+    const openAndClose = async (pane: string, readOnly: boolean) => {
+      const opened = await TmuxControlStream.open(pane, await server(), { cols: 90, rows: 25 }, sink, readOnly)
+      expect(opened.state, opened.state === 'failed' ? opened.reason : '').toBe('succeeded')
+      if (opened.state === 'succeeded') await opened.value.close()
+    }
+    try {
+      for (let round = 0; round < 300; round++) {
+        await Promise.all([
+          openAndClose(paneId, false),
+          openAndClose(besidePane, true),
+          openAndClose(paneId, true),
+          pasteRawIntoTmux(besidePane, `round ${round}\n`),
+        ])
+      }
+      expect(await tmux(['display-message', '-p', '-t', paneId, '#{pane_id}'])).toBe(paneId)
+    } finally {
+      await tmux(['kill-session', '-t', beside]).catch(() => { /* best effort */ })
+    }
+  }, 120_000)
 })

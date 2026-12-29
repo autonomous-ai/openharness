@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,12 +12,58 @@ import 'package:harness/shortcuts/shortcuts_browser.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shortcuts/key_cap.dart';
 import 'package:harness/terminal/terminal_text.dart';
+import 'package:harness/widgets/laid_out_list.dart';
 import 'package:xterm/xterm.dart';
 
 import 'keymap_host_test.dart' show key;
 import 'support/real_fonts.dart';
 
 void main() {
+  testWidgets(
+    'Windows New Tab lists the everywhere key before its marked alias',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: grid.buildAppTheme(brightness: Brightness.dark),
+          home: const Scaffold(body: ShortcutsBrowser()),
+        ),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('shortcuts-search')),
+        'New Tab',
+      );
+      await tester.pumpAndSettle();
+      final row = find
+          .ancestor(of: find.text('New Tab'), matching: find.byType(TextButton))
+          .first;
+      final chords = tester
+          .widgetList<KeyChordView>(
+            find.descendant(of: row, matching: find.byType(KeyChordView)),
+          )
+          .toList();
+      expect(chords.expand((view) => view.chords).toList(), [
+        ['Ctrl', 'Shift', 'T'],
+        ['Ctrl', 'T'],
+      ]);
+      expect(
+        find.descendant(of: row, matching: find.text('Outside a terminal')),
+        findsOneWidget,
+      );
+      final semantics = tester.widget<Semantics>(
+        find.ancestor(of: row, matching: find.byType(Semantics)).first,
+      );
+      expect(
+        semantics.properties.label,
+        contains('Ctrl+T (outside a terminal)'),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+
   for (final (size, scale, brightness) in [
     (const Size(1000, 700), 1.0, Brightness.dark),
     (const Size(1000, 700), 1.0, Brightness.light),
@@ -148,7 +195,7 @@ void main() {
             await key(tester, direction);
             await tester.pumpAndSettle();
             expect(selected, findsOneWidget);
-            final viewport = tester.getRect(find.byType(ListView));
+            final viewport = tester.getRect(find.byType(LaidOutListView));
             expect(viewport.contains(tester.getCenter(selected)), isTrue);
             expect(tester.takeException(), isNull);
           }

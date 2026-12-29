@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
-import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/session_content_search.dart';
 import 'package:harness/state/swarm_navigation.dart';
 import 'package:harness/state/swarm_search.dart';
@@ -410,9 +410,9 @@ void main() {
       final app = createApp(connected: true);
       addTearDown(app.dispose);
       app.machineStates['m']!.agents = app.machineStates['m']!.agents
-          .take(AppNotifier.maxPanes)
+          .take(deskMaxPanes)
           .toList();
-      for (var i = 0; i < AppNotifier.maxPanes; i++) {
+      for (var i = 0; i < deskMaxPanes; i++) {
         app.adoptSessionForTest(terminal('a$i', []));
       }
       final fullTab = app.activeSwarm;
@@ -429,15 +429,15 @@ void main() {
       );
       expect(full.search.capacity, 0);
       expect(full.search.rows, isEmpty);
+      // The footer says so once; the empty list says nothing.
+      expect(find.textContaining('This tab is full'), findsOneWidget);
       expect(
-        find.text(
-          'This tab is full (${AppNotifier.maxPanes} panes). Open a new tab to add more.',
-        ),
+        find.text('This tab is full. Open a new tab to add more.'),
         findsOneWidget,
       );
       await key(tester, LogicalKeyboardKey.enter);
       expect(full.chosen, isEmpty);
-      expect(fullTab.panes, hasLength(AppNotifier.maxPanes));
+      expect(fullTab.panes, hasLength(deskMaxPanes));
 
       app.newSwarm(name: 'Another task');
       final available = await _mount(
@@ -452,12 +452,12 @@ void main() {
         showPreview: false,
       );
       await _query(tester, 'Agent 0');
-      expect(available.search.capacity, AppNotifier.maxPanes);
+      expect(available.search.capacity, deskMaxPanes);
       expect(find.textContaining('This tab is full'), findsNothing);
       await key(tester, LogicalKeyboardKey.enter);
       expect(available.chosen.single.destination.agentId, 'a0');
       expect(available.search.targetId, app.activeSwarmId);
-      expect(fullTab.panes, hasLength(AppNotifier.maxPanes));
+      expect(fullTab.panes, hasLength(deskMaxPanes));
       expect(tester.takeException(), isNull);
     },
   );

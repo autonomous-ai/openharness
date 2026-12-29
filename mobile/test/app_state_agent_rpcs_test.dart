@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/project_folder.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -98,33 +99,73 @@ void main() {
       },
     );
 
-    test(
-      'a Codex profile is sent only where the machine can take one',
-      () async {
-        final rig = await signedInWith({'m': []});
-        addTearDown(rig.app.dispose);
+    test('a terminal with no folder is sent no cwd at all, and the machine '
+        'opens it at home', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
+      rig.conn('m').answers['agent_create'] = (p) => created(p, 'shell');
 
-        expect(
-          await rig.app.createAgent(
-            'm',
-            engine: 'claude',
-            folder: '/work',
-            codexHome: '/home/.codex-work',
-          ),
-          'Choose a Codex profile only for Codex',
-        );
-        expect(
-          await rig.app.createAgent(
-            'm',
-            engine: 'codex',
-            folder: '/work',
-            codexHome: '/home/.codex-work',
-          ),
-          contains('Update the harness CLI'),
-        );
-        expect(rig.conn('m').payloadsOf('agent_create'), isEmpty);
-      },
-    );
+      final error = await measured(
+        rig,
+        'm',
+        rig.app.createAgent('m', engine: 'terminal', folder: null),
+      );
+
+      expect(error, isNull);
+      final asked = rig.conn('m').payloadsOf('agent_create').single;
+      expect(asked['engine'], 'terminal');
+      // Absent, not empty: the CLI opens a terminal at home only when cwd is missing, and
+      // refuses an empty one as INVALID_CWD.
+      expect(asked.containsKey('cwd'), isFalse);
+      expect(asked['bypassPermission'], isFalse);
+      expect(asked.containsKey('permissionMode'), isFalse);
+    });
+
+    test('a given folder is sent as it is, an empty one too', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
+      rig.conn('m').answers['agent_create'] = (p) =>
+          p['cwd'] == '' ? throw refusal('INVALID_CWD') : created(p, 'shell');
+
+      await measured(
+        rig,
+        'm',
+        rig.app.createAgent('m', engine: 'terminal', folder: '/work'),
+      );
+      // An agent with no folder and nothing to make one is sent the empty cwd it always was, and
+      // the machine refuses it — null is a terminal's, never "anywhere".
+      await rig.app.createAgent('m', engine: 'claude', folder: '');
+
+      final [terminal, agent] = rig.conn('m').payloadsOf('agent_create');
+      expect(terminal['cwd'], '/work');
+      expect(agent['cwd'], '');
+    });
+
+    test('a Codex account is sent only where the machine can take one, in the '
+        'Desktop\'s words', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
+
+      expect(
+        await rig.app.createAgent(
+          'm',
+          engine: 'claude',
+          folder: '/work',
+          codexHome: '/home/.codex-work',
+        ),
+        'Choose a Codex account only for Codex',
+      );
+      expect(
+        await rig.app.createAgent(
+          'm',
+          engine: 'codex',
+          folder: '/work',
+          codexHome: '/home/.codex-work',
+        ),
+        pickUpdateLine(rig.app.stateOf('m')!.machine.displayName),
+      );
+      expect(rig.conn('m').payloadsOf('agent_create'), isEmpty);
+    });
 
     const selectedModel = GridModel(
       id: 'coder',
@@ -280,7 +321,10 @@ void main() {
         folder: '/gone',
         attempt: attempt,
       );
-      expect(error, contains('project folder is unavailable'));
+      expect(
+        error,
+        'That folder is no longer on Machine m. Choose another project.',
+      );
       expect(attempt.awaitingConfirmation, isFalse);
 
       // The same attempt again answers the same, without asking the machine.
@@ -299,7 +343,9 @@ void main() {
     for (final (code, says) in [
       ('TMUX_UNAVAILABLE', 'needs tmux'),
       ('UNSUPPORTED', 'Update the harness CLI'),
-      ('INVALID_ENGINE', 'Create harness failed'),
+      ('PTY_HOST_UNAVAILABLE', 'could not open a terminal'),
+      ('ENGINE_LAUNCH_REFUSED', 'cannot start on'),
+      ('INVALID_ENGINE', 'Update the harness CLI on Machine m'),
     ]) {
       test('$code is worded for a person', () async {
         final rig = await signedInWith({'m': []});
@@ -310,6 +356,308 @@ void main() {
           await rig.app.createAgent('m', engine: 'claude', folder: '/work'),
           contains(says),
         );
+      });
+    }
+
+    test('ENGINE_LAUNCH_REFUSED shows the machine\'s own sentence', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
+      const long =
+          "CODEX_HOME names a network or device path, which Harness does not use for an engine home on Windows. Set it to a folder on this computer's drive, such as C:\\Users\\ann\\.codex.";
+      rig.conn('m').answers['agent_create'] = (_) =>
+          throw refusal('ENGINE_LAUNCH_REFUSED', detail: long);
+      expect(
+        await rig.app.createAgent('m', engine: 'codex', folder: '/work'),
+        long,
+      );
+    });
+
+    test('ENGINE_LAUNCH_REFUSED with an empty detail falls back', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
+      rig.conn('m').answers['agent_create'] = (_) =>
+          throw refusal('ENGINE_LAUNCH_REFUSED', detail: '');
+      expect(
+        await rig.app.createAgent('m', engine: 'codex', folder: '/work'),
+        contains('cannot start on'),
+      );
+    });
+
+    test('an engine refused with its own reason says it', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
+      // The sample's machine runs two engines, and says so.
+      rig.conn('m').answers['agent_create'] = (_) => throw refusal(
+        'INVALID_ENGINE',
+        detail: 'The sample runs Claude Code and Codex.',
+      );
+
+      expect(
+        await rig.app.createAgent('m', engine: 'cursor', folder: '/work'),
+        'The sample runs Claude Code and Codex.',
+      );
+    });
+
+    // Every refusal the CLI makes before a pane exists that the phone used to
+    // read as a lost reply, with what the machine says and what the phone then
+    // says. Machine m is the rig's machine's name.
+    for (final (code, detail, says) in <(String, String?, String)>[
+      ('INVALID_PROJECT_SOURCE', 'Choose a project.', 'Choose a project.'),
+      (
+        'INVALID_REPOSITORY',
+        'Enter a GitHub URL or owner/repository.',
+        'Enter a GitHub URL or owner/repository.',
+      ),
+      (
+        'PROJECT_EXISTS',
+        '“app” already exists. Select that folder from your projects.',
+        '“app” already exists. Select that folder from your projects.',
+      ),
+      (
+        'GRID_UNAVAILABLE',
+        'The selected model is unavailable. Choose another model or refresh '
+            'the list.',
+        'Create harness failed: The selected model is unavailable. Choose '
+            'another model or refresh the list.',
+      ),
+      (
+        'INVALID_DSH',
+        'blender is not installed on this machine',
+        'This harness is not installed on Machine m. blender is not installed '
+            'on this machine',
+      ),
+      (
+        'PROMPT_UNSUPPORTED',
+        'cursor cannot be started with a first message',
+        'This engine cannot be opened with a first message on Machine m.',
+      ),
+      (
+        'PROMPT_TOO_LONG',
+        'prompt is longer than 2000 characters',
+        'This first task is too long for Machine m. Shorten it and try again.',
+      ),
+      (
+        'INVALID_PROMPT',
+        'prompt must be a string',
+        'Create harness failed: prompt must be a string',
+      ),
+      (
+        'AGENT_UNSUPPORTED',
+        null,
+        'This engine cannot be opened as a named agent on Machine m.',
+      ),
+      (
+        'INVALID_AGENT',
+        'agent must be 1-64 letters, digits, `-` or `_`',
+        'This engine cannot be opened as that named agent on Machine m.',
+      ),
+      (
+        'INVALID_PERMISSION_MODE',
+        'claude has no permission mode "yolo"',
+        'This engine has no such permission mode on Machine m.',
+      ),
+      (
+        'CODEX_CLI_TOO_OLD',
+        'The codex CLI on this machine does not support --ask-for-approval, '
+            'which Harness uses for this permission mode.',
+        'The codex CLI on this machine does not support --ask-for-approval, '
+            'which Harness uses for this permission mode.',
+      ),
+    ]) {
+      test('$code is a refusal, said and final', () async {
+        final rig = await signedInWith({'m': []});
+        addTearDown(rig.app.dispose);
+        rig.conn('m').answers['agent_create'] = (_) =>
+            throw refusal(code, detail: detail);
+        final attempt = AgentCreationAttempt();
+
+        final error = await rig.app.createAgent(
+          'm',
+          engine: 'claude',
+          folder: '/work',
+          attempt: attempt,
+        );
+
+        expect(error, says);
+        expect(error, isNot(contains('has not confirmed')));
+        expect(
+          attempt.awaitingConfirmation,
+          isFalse,
+          reason: 'nothing started, so there is nothing to check on',
+        );
+        // The same attempt again answers the same, without asking the machine.
+        expect(
+          await rig.app.createAgent(
+            'm',
+            engine: 'claude',
+            folder: '/work',
+            attempt: attempt,
+          ),
+          says,
+        );
+        expect(rig.conn('m').payloadsOf('agent_create'), hasLength(1));
+        expect(rig.conn('m').payloadsOf('agent_create_status'), isEmpty);
+      });
+
+      test('$code in a failed receipt is said the same way', () async {
+        final rig = await signedInWith({'m': []});
+        addTearDown(rig.app.dispose);
+        rig.conn('m').answers['agent_create'] = (p) => {
+          'creationId': p['creationId'],
+          'state': 'failed',
+          'failure': {'code': code, 'detail': ?detail},
+        };
+        final attempt = AgentCreationAttempt();
+
+        expect(
+          await rig.app.createAgent(
+            'm',
+            engine: 'claude',
+            folder: '/work',
+            attempt: attempt,
+          ),
+          says,
+        );
+        expect(attempt.awaitingConfirmation, isFalse);
+      });
+    }
+
+    // Making the folder itself, which only a receipt reports: the machine's
+    // sentence names what to change.
+    for (final code in [
+      'PROJECT_PREPARATION_FAILED',
+      'CLONE_FAILED',
+      'CLONE_TIMEOUT',
+      'GIT_PROJECT_UNAVAILABLE',
+      'INVALID_BRANCH',
+      'BRANCH_SWITCH_FAILED',
+      'WORKTREE_FAILED',
+      'GIT_UNAVAILABLE',
+    ]) {
+      test('$code says why the project folder was not made', () async {
+        final rig = await signedInWith({'m': []});
+        addTearDown(rig.app.dispose);
+        String? detail = 'Check the URL and connection, then retry.';
+        rig.conn('m').answers['agent_create'] = (p) => {
+          'creationId': p['creationId'],
+          'state': 'failed',
+          'failure': {'code': code, 'detail': ?detail},
+        };
+        final request = ProjectFolderRequest.remote(
+          GitHubRepository.parse('owner/app')!,
+        );
+
+        expect(
+          await rig.app.createAgent(
+            'm',
+            engine: 'claude',
+            folder: '',
+            projectFolder: request,
+          ),
+          'Check the URL and connection, then retry.',
+        );
+        detail = null;
+        expect(
+          await rig.app.createAgent(
+            'm',
+            engine: 'claude',
+            folder: '',
+            projectFolder: request,
+          ),
+          'Could not prepare the project folder on Machine m.',
+        );
+      });
+    }
+
+    test('a folder named after the task, taken on an older machine, says how to get a new one', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
+      // A machine that predates `projectNameMode` refuses the name the phone
+      // made up, in words written for a name somebody typed.
+      const taken =
+          '“robot-talks-to-gemini” already exists. Select that folder from '
+          'your projects.';
+      rig.conn('m').answers['agent_create'] = (_) =>
+          throw refusal('PROJECT_EXISTS', detail: taken);
+      final attempt = AgentCreationAttempt();
+
+      final error = await rig.app.createAgent(
+        'm',
+        engine: 'claude',
+        folder: '',
+        projectFolder: ProjectFolderRequest.forTask('Robot talks to Gemini'),
+        prompt: 'Robot talks to Gemini',
+        attempt: attempt,
+      );
+
+      expect(error, contains('named after this task already exists'));
+      expect(error, contains('update Harness there'));
+      expect(attempt.awaitingConfirmation, isFalse);
+      expect(
+        rig.conn('m').payloadsOf('agent_create').single['projectNameMode'],
+        'suggested',
+      );
+
+      // The same, when the refusal arrives as the receipt.
+      rig.conn('m').answers['agent_create'] = (p) => {
+        'creationId': p['creationId'],
+        'state': 'failed',
+        'failure': {'code': 'PROJECT_EXISTS', 'detail': taken},
+      };
+      expect(
+        await rig.app.createAgent(
+          'm',
+          engine: 'claude',
+          folder: '',
+          projectFolder: ProjectFolderRequest.forTask('Robot talks to Gemini'),
+          prompt: 'Robot talks to Gemini',
+        ),
+        error,
+      );
+    });
+
+    test('an old engine with no reason names the way out', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
+      rig.conn('m').answers['agent_create'] = (_) =>
+          throw refusal('CODEX_CLI_TOO_OLD');
+
+      final error = await rig.app.createAgent(
+        'm',
+        engine: 'codex',
+        folder: '/work',
+        permissionMode: 'auto',
+      );
+      expect(error, contains('too old for Auto-approve'));
+      expect(error, contains('Ask first under Approvals'));
+    });
+
+    // Nothing proves that these did not start a harness, so each is checked
+    // rather than called final.
+    for (final (name, failure) in <(String, Object)>[
+      ('INTERNAL', refusal('INTERNAL')),
+      ('CREATION_CONFLICT', refusal('CREATION_CONFLICT')),
+      ('a code no machine sends yet', refusal('SOMETHING_NEW')),
+      ('a timeout', const WsRequestTimeout('agent_create')),
+      ('a dropped socket', StateError('socket closed')),
+    ]) {
+      test('$name leaves the harness unconfirmed', () async {
+        final rig = await signedInWith({'m': []});
+        addTearDown(rig.app.dispose);
+        rig.conn('m').answers['agent_create'] = (_) => throw failure;
+        final attempt = AgentCreationAttempt();
+
+        expect(
+          await rig.app.createAgent(
+            'm',
+            engine: 'claude',
+            folder: '/work',
+            attempt: attempt,
+          ),
+          'Machine m has not confirmed the new harness yet. '
+          'Check status before creating another.',
+        );
+        expect(attempt.awaitingConfirmation, isTrue);
       });
     }
 
@@ -378,6 +726,88 @@ void main() {
       },
     );
 
+    test('Check status asks about the request as it was made', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
+      rig.conn('m').answers['agent_create'] = (_) =>
+          throw const WsRequestTimeout('agent_create');
+      final attempt = AgentCreationAttempt();
+      await rig.app.createAgent(
+        'm',
+        engine: 'claude',
+        folder: '/work',
+        attempt: attempt,
+      );
+
+      rig.conn('m').answers['agent_create_status'] = (p) => created(p, 'new');
+      expect(
+        await measured(rig, 'm', rig.app.checkAgentCreation(attempt)),
+        isNull,
+      );
+      expect(rig.conn('m').payloadsOf('agent_create'), hasLength(1));
+      expect(rig.conn('m').payloadsOf('agent_create_status').single, {
+        'creationId': rig
+            .conn('m')
+            .payloadsOf('agent_create')
+            .single['creationId'],
+      });
+      expect(attempt.agentId, 'new');
+    });
+
+    // A machine too old to make a project ignores `projectSource`, finds no
+    // `cwd` and refuses INVALID_CWD: the fix is on that machine, not a folder.
+    test(
+      'INVALID_CWD for a project the machine was to make names the update',
+      () async {
+        final rig = await signedInWith({'m': []});
+        addTearDown(rig.app.dispose);
+        rig.conn('m').answers['agent_create'] = (_) =>
+            throw refusal('INVALID_CWD');
+
+        expect(
+          await rig.app.createAgent(
+            'm',
+            engine: 'codex',
+            folder: '',
+            projectFolder: const ProjectFolderRequest.newProject(),
+          ),
+          'Update Harness on Machine m to create a project there.',
+        );
+        expect(
+          await rig.app.createAgent('m', engine: 'codex', folder: '/work'),
+          'The project folder is unavailable on Machine m. '
+          'Choose another folder and try again.',
+        );
+      },
+    );
+
+    test('Check status never makes a harness', () async {
+      final rig = await signedInWith({'m': []});
+      addTearDown(rig.app.dispose);
+      rig.conn('m').answers['agent_create'] = (_) =>
+          throw refusal('CWD_NOT_FOUND');
+
+      // Never sent: there is nothing to ask about, and asking must not send it.
+      expect(
+        await rig.app.checkAgentCreation(AgentCreationAttempt()),
+        contains('never sent'),
+      );
+      expect(rig.conn('m').payloadsOf('agent_create'), isEmpty);
+      expect(rig.conn('m').payloadsOf('agent_create_status'), isEmpty);
+
+      // Refused for good: the answer stands, and the machine is not asked again.
+      final refused = AgentCreationAttempt();
+      final error = await rig.app.createAgent(
+        'm',
+        engine: 'claude',
+        folder: '/gone',
+        attempt: refused,
+      );
+      expect(await rig.app.checkAgentCreation(refused), error);
+      expect(rig.conn('m').payloadsOf('agent_create'), hasLength(1));
+      expect(rig.conn('m').payloadsOf('agent_create_status'), isEmpty);
+    });
+
     test('two presses of one request share one answer', () async {
       final rig = await signedInWith({'m': []});
       addTearDown(rig.app.dispose);
@@ -417,7 +847,7 @@ void main() {
         {
           'failure': {'code': 'CWD_NOT_FOUND'},
         },
-        contains('project folder is unavailable'),
+        contains('is no longer on Machine m'),
       ),
       ('failed', {'failure': 'garbled'}, contains('has not confirmed')),
       ('something new', {}, contains('has not confirmed')),
@@ -664,6 +1094,10 @@ void main() {
   });
 
   group('stopping, renaming, restarting', () {
+    /// The desktop's sentence for a restart nobody can vouch for either way.
+    const restartUnconfirmed =
+        'Could not confirm the restart. Check the terminal before restarting again.';
+
     test('a stop takes the agent off the phone and out of its tab', () async {
       final rig = await signedInWith({
         'm': ['a', 'b'],
@@ -692,6 +1126,66 @@ void main() {
       expect(await rig.app.deleteAgent('ghost', 'a'), 'Machine not found');
 
       expect(rig.app.stateOf('m')!.agents.single.id, 'a');
+    });
+
+    test(
+      'a stop the machine says to ask again is asked again, then goes',
+      () async {
+        // IDENTITY_UNAVAILABLE: the conversation file changed under the machine's lookup.
+        final rig = await signedInWith({
+          'm': ['a', 'b'],
+        });
+        addTearDown(rig.app.dispose);
+        rig.app.stopRetryDelays = const [Duration.zero, Duration.zero];
+        var asked = 0;
+        rig.conn('m').answers['agent_delete'] = (_) => ++asked == 1
+            ? {'error': 'IDENTITY_UNAVAILABLE', 'held': true, 'retryable': true}
+            : {'deleted': true};
+
+        expect(await rig.app.deleteAgent('m', 'a'), isNull);
+
+        expect(rig.conn('m').payloadsOf('agent_delete'), hasLength(2));
+        expect(rig.app.stateOf('m')!.agents.map((a) => a.id), ['b']);
+      },
+    );
+
+    test('asks again at most twice, then says why', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      rig.app.stopRetryDelays = const [Duration.zero, Duration.zero];
+      rig.conn('m').answers['agent_delete'] = (_) => {
+        'error': 'IDENTITY_UNAVAILABLE',
+        'retryable': true,
+      };
+
+      expect(
+        await rig.app.deleteAgent('m', 'a'),
+        'Delete failed: IDENTITY_UNAVAILABLE',
+      );
+
+      expect(rig.conn('m').payloadsOf('agent_delete'), hasLength(3));
+      expect(rig.app.stateOf('m')!.agents.single.id, 'a');
+    });
+
+    test('a stop it could not confirm is not asked again', () async {
+      // STOP_UNCONFIRMED asks for a look at the harness first, not another stop.
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      rig.app.stopRetryDelays = const [Duration.zero, Duration.zero];
+      rig.conn('m').answers['agent_delete'] = (_) => {
+        'error': 'STOP_UNCONFIRMED',
+      };
+
+      expect(
+        await rig.app.deleteAgent('m', 'a'),
+        'Delete failed: STOP_UNCONFIRMED',
+      );
+
+      expect(rig.conn('m').payloadsOf('agent_delete'), hasLength(1));
     });
 
     test('a rename is trimmed, sent, and shown', () async {
@@ -816,17 +1310,258 @@ void main() {
         (await rig.app.restartAgent('m', 'a')).error,
         'Restart failed: NOPE',
       );
+      // No answer is not a refusal: the restart may have happened (see the tests below).
       rig.conn('m').answers['agent_restart'] = (_) => throw StateError('down');
-      expect(
-        (await rig.app.restartAgent('m', 'a')).error,
-        startsWith('Restart failed'),
-      );
+      expect((await rig.app.restartAgent('m', 'a')).error, restartUnconfirmed);
       rig.conn('m').answers['agent_restart'] = (_) => {
         'agent': {'bad': true},
       };
       final odd = await rig.app.restartAgent('m', 'a');
       expect(odd.error, isNull);
       expect(odd.resumed, isTrue, reason: 'absent reads as resumed');
+    });
+
+    // ⚠️ The machine works through one connection's requests in order, so a second
+    // `agent_restart` sent while the first runs is a second restart once the first is done — the
+    // engine that just came back is replaced again.
+    test('a second restart while one runs joins it, sending nothing', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final reply = Completer<Map<String, dynamic>>();
+      rig.conn('m').answers['agent_restart'] = (_) => reply.future;
+
+      final first = rig.app.restartAgent('m', 'a');
+      final second = rig.app.restartAgent('m', 'a');
+      await settle();
+
+      expect(rig.conn('m').payloadsOf('agent_restart'), hasLength(1));
+      expect(identical(first, second), isTrue);
+
+      reply.complete({'agent': agentJson('a'), 'resumed': false});
+      final results = await Future.wait([first, second]);
+      expect([for (final result in results) result.resumed], [false, false]);
+      expect([for (final result in results) result.error], [null, null]);
+      expect(rig.conn('m').payloadsOf('agent_restart'), hasLength(1));
+    });
+
+    test('a restart on its way is told, and is over once it answers', () async {
+      final rig = await signedInWith({
+        'm': ['a', 'b'],
+      });
+      addTearDown(rig.app.dispose);
+      final reply = Completer<Map<String, dynamic>>();
+      rig.conn('m').answers['agent_restart'] = (_) => reply.future;
+      var heard = 0;
+      rig.app.addListener(() => heard++);
+
+      final restart = rig.app.restartAgent('m', 'a');
+
+      expect(rig.app.agentRestarting('m', 'a'), isTrue);
+      expect(heard, isPositive, reason: 'the menu hears that it started');
+      expect(rig.app.agentRestarting('m', 'b'), isFalse);
+      expect(rig.app.agentRestarting('other', 'a'), isFalse);
+      final before = heard;
+
+      reply.complete({'resumed': true});
+      await restart;
+      await settle();
+
+      expect(rig.app.agentRestarting('m', 'a'), isFalse);
+      expect(heard, greaterThan(before), reason: 'and that it ended');
+    });
+
+    test('a machine that is not there is never restarting', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+
+      final restart = rig.app.restartAgent('ghost', 'a');
+
+      expect(rig.app.agentRestarting('ghost', 'a'), isFalse);
+      expect((await restart).error, 'Machine not found');
+    });
+
+    test('a restart that ended — done, refused or unanswered — can be pressed '
+        'again', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final answers = rig.conn('m').answers;
+
+      answers['agent_restart'] = (_) => {'resumed': true};
+      expect((await rig.app.restartAgent('m', 'a')).error, isNull);
+      expect(rig.app.agentRestarting('m', 'a'), isFalse);
+
+      answers['agent_restart'] = (_) => throw refusal('AGENT_BUSY');
+      expect((await rig.app.restartAgent('m', 'a')).error, isNotNull);
+      expect(rig.app.agentRestarting('m', 'a'), isFalse);
+
+      answers['agent_restart'] = (_) =>
+          throw const WsRequestTimeout('agent_restart');
+      expect((await rig.app.restartAgent('m', 'a')).error, restartUnconfirmed);
+      expect(rig.app.agentRestarting('m', 'a'), isFalse);
+
+      answers['agent_restart'] = (_) => {'resumed': true};
+      expect((await rig.app.restartAgent('m', 'a')).error, isNull);
+      expect(
+        rig.conn('m').payloadsOf('agent_restart'),
+        hasLength(4),
+        reason: 'each one sent, none joined to one already over',
+      );
+    });
+
+    test('other agents, and the same agent on another machine, restart on '
+        'their own', () async {
+      final rig = await signedInWith({
+        'm': ['a', 'b'],
+        'n': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final reply = Completer<Map<String, dynamic>>();
+      rig.conn('m').answers['agent_restart'] = (_) => reply.future;
+      rig.conn('n').answers['agent_restart'] = (_) => reply.future;
+
+      final restarts = [
+        rig.app.restartAgent('m', 'a'),
+        rig.app.restartAgent('m', 'b'),
+        rig.app.restartAgent('n', 'a'),
+      ];
+      await settle();
+
+      expect(
+        [
+          for (final asked in rig.conn('m').payloadsOf('agent_restart'))
+            asked['agentId'],
+        ],
+        ['a', 'b'],
+      );
+      expect(rig.conn('n').payloadsOf('agent_restart'), hasLength(1));
+      expect(rig.app.agentRestarting('m', 'b'), isTrue);
+      expect(rig.app.agentRestarting('n', 'a'), isTrue);
+      reply.complete({'resumed': true});
+      await Future.wait(restarts);
+    });
+
+    test('a refused restart is told in the desktop\'s words, not as the '
+        'socket\'s error', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      Future<String?> refusedWith(WsRequestFailure failure) async {
+        rig.conn('m').answers['agent_restart'] = (_) => throw failure;
+        return (await rig.app.restartAgent('m', 'a')).error;
+      }
+
+      expect(
+        await refusedWith(refusal('AGENT_BUSY')),
+        'Another operation is changing this harness. Wait for it to finish, then retry.',
+      );
+      expect(
+        await refusedWith(refusal('UNSUPPORTED_ON_REMOTE')),
+        'Update the harness CLI on this machine to restart a harness.',
+      );
+      expect(
+        await refusedWith(refusal('UNSUPPORTED')),
+        'Update the harness CLI on this machine to restart a harness.',
+      );
+      // The machine's own sentence, when it sends one.
+      expect(
+        await refusedWith(
+          refusal(
+            'CWD_NOT_FOUND',
+            detail: 'The saved project folder is no longer available.',
+          ),
+        ),
+        'The saved project folder is no longer available.',
+      );
+      expect(
+        await refusedWith(refusal('NO_ACTIVE_PROCESS')),
+        'Restart failed: NO_ACTIVE_PROCESS',
+      );
+    });
+
+    test('a restart whose outcome is unknown is not called a failure', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      Future<String?> answeredWith(
+        FutureOr<Map<String, dynamic>> Function(Map<String, dynamic>) answer,
+      ) async {
+        rig.conn('m').answers['agent_restart'] = answer;
+        return (await rig.app.restartAgent('m', 'a')).error;
+      }
+
+      // The reply did not come in time: the machine may be restarting it still.
+      expect(
+        await answeredWith(
+          (_) => throw const WsRequestTimeout('agent_restart'),
+        ),
+        restartUnconfirmed,
+      );
+      // The socket dropped under the request.
+      expect(
+        await answeredWith((_) => throw Exception('connection closed')),
+        restartUnconfirmed,
+      );
+      // A relaunch the machine did not see come up, which may still have — the desktop's reading.
+      expect(
+        await answeredWith(
+          (_) => throw refusal(
+            'RESTART_FAILED',
+            detail: 'claude did not come back up after restart',
+          ),
+        ),
+        restartUnconfirmed,
+      );
+      expect(
+        await answeredWith((_) => throw refusal('INTERNAL')),
+        restartUnconfirmed,
+      );
+      expect(
+        await answeredWith((_) => throw refusal('CREATION_STORAGE_FAILED')),
+        restartUnconfirmed,
+      );
+      expect(
+        await answeredWith((_) => {'error': 'RESTART_FAILED'}),
+        restartUnconfirmed,
+      );
+    });
+
+    // Getting the new engine up can take the machine longer than the 20s a request waits by
+    // default — and a phone that gave up there said the restart had failed while it still ran.
+    test('a restart waits longer than a request usually does', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+
+      await rig.app.restartAgent('m', 'a');
+
+      expect(
+        rig.conn('m').timeouts['agent_restart'],
+        greaterThan(const Duration(seconds: 30)),
+      );
+    });
+
+    test('a restart that answers after the app let go is harmless', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      final reply = Completer<Map<String, dynamic>>();
+      rig.conn('m').answers['agent_restart'] = (_) => reply.future;
+
+      final restart = rig.app.restartAgent('m', 'a');
+      await settle();
+      rig.app.dispose();
+      reply.complete({'agent': agentJson('a', name: 'late'), 'resumed': true});
+
+      expect((await restart).error, isNull);
     });
   });
 
@@ -1129,6 +1864,21 @@ void main() {
         contains('still responding'),
       );
 
+      rig.conn('m').answers['agent_retarget'] = (_) =>
+          throw refusal('ENGINE_LAUNCH_REFUSED', detail: 'Use another engine.');
+      expect(
+        await rig.app.retargetAgentToGridModel('m', 'a', 'qwen'),
+        'Use another engine.',
+      );
+      rig.conn('m').answers['agent_retarget'] = (_) => throw refusal(
+        'PTY_HOST_UNAVAILABLE',
+        detail: 'harness-pty is not installed',
+      );
+      expect(
+        await rig.app.clearAgentGrid('m', 'a'),
+        "This machine's terminals did not answer. Run harness start there, then try again.",
+      );
+
       // Silence is not a refusal: the machine may have done it.
       rig.conn('m').answers['agent_retarget'] = (_) => throw StateError('down');
       expect(await rig.app.clearAgentGrid('m', 'a'), isNull);
@@ -1233,7 +1983,7 @@ void main() {
     });
 
     test(
-      'folders, Git and Codex profiles are read there, failing softly',
+      'folders, Git and Codex folders are read there, failing softly',
       () async {
         final rig = await signedInWith({
           'm': ['a'],
@@ -1243,9 +1993,6 @@ void main() {
         conn.answers['fs_list_dir'] = (p) => {'path': p['path'] ?? '~'};
         conn.answers['git_project_info'] = (p) => {'isGit': true};
         conn.answers['codex_profiles_list'] = (p) => {'profiles': []};
-        conn.answers['codex_profile_link'] = (p) => {
-          'profile': {'path': p['path']},
-        };
 
         expect(await rig.app.listRemoteFolder('m', null), {'path': '~'});
         expect(await rig.app.listRemoteFolder('m', '/w'), {'path': '/w'});
@@ -1259,15 +2006,11 @@ void main() {
         expect(conn.payloadsOf('codex_profiles_list').single['observedPaths'], [
           '/c',
         ]);
-        expect((await rig.app.linkCodexProfile('m', '/c'))['profile'], {
-          'path': '/c',
-        });
 
         for (final type in [
           'fs_list_dir',
           'git_project_info',
           'codex_profiles_list',
-          'codex_profile_link',
         ]) {
           conn.answers[type] = (_) => throw StateError('down');
         }
@@ -1278,25 +2021,33 @@ void main() {
           'error': 'UNAVAILABLE',
         });
         expect(await rig.app.listCodexProfiles('m'), {'error': 'UNREACHABLE'});
-        expect(await rig.app.linkCodexProfile('m', '/c'), {
-          'error': 'UNREACHABLE',
-        });
       },
     );
 
-    test(
-      'a model subscription reading asks only its selected computer',
-      () async {
-        final rig = await signedInWith({'m': [], 'n': []});
-        addTearDown(rig.app.dispose);
-        await rig.app.readRemoteUsage(machineId: 'n');
-        expect(rig.conn('m').asked, isNot(contains('usage_read')));
-        expect(rig.conn('n').asked, contains('usage_read'));
-      },
-    );
+    // The machine's `{error}` arrives as a refusal (ws_conn.dart `_dispatch`). Read as UNREACHABLE,
+    // New never heard NOT_FOUND for a folder gone from the computer, and kept sending it as `cwd`.
+    test('a folder the machine refuses to list says why', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      rig.conn('m').answers['fs_list_dir'] = (_) => throw refusal('NOT_FOUND');
+
+      expect(await rig.app.listRemoteFolder('m', '/gone'), {
+        'error': 'NOT_FOUND',
+      });
+    });
+
+    test('a usage reading asks only the machine it names', () async {
+      final rig = await signedInWith({'m': [], 'n': []});
+      addTearDown(rig.app.dispose);
+      await rig.app.readMachineUsage('n');
+      expect(rig.conn('m').asked, isNot(contains('usage_read')));
+      expect(rig.conn('n').asked, contains('usage_read'));
+    });
 
     test(
-      'usage is read from each connected machine, and silence adds nothing',
+      'usage may be read from each connected machine, and silence adds nothing',
       () async {
         final rig = await signedInWith({
           'm': ['a'],
@@ -1320,9 +2071,13 @@ void main() {
         rig.conn('n').answers['usage_read'] = (_) =>
             throw const WsRequestTimeout('usage_read');
 
-        final usage = await rig.app.readRemoteUsage();
+        expect(rig.app.usageMachineIds, ['m', 'n']);
+        final usage = [
+          for (final machineId in rig.app.usageMachineIds)
+            await rig.app.readMachineUsage(machineId),
+        ];
 
-        expect(usage.map((u) => u.machineName), ['Machine m']);
+        expect(usage.map((u) => u?.machineName), ['Machine m', null]);
         expect(rig.conn('o').asked, isNot(contains('usage_read')));
       },
     );
@@ -1399,6 +2154,35 @@ void main() {
   });
 
   group('the machine itself', () {
+    test('a Harness OS computer\'s refusal keeps its own code and words; '
+        'only no answer is unavailable', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+
+      rig.conn('m').answers['os_device'] = (_) => throw const WsRequestFailure(
+        responseType: 'os_device_result',
+        code: 'BUSY',
+      );
+      expect(await rig.app.osDevice('m', {'action': 'update'}), {
+        'error': 'BUSY',
+      });
+      rig.conn('m').answers['os_device'] = (_) => throw const WsRequestFailure(
+        responseType: 'os_device_result',
+        code: 'WRONG_PASSWORD',
+        message: 'That is not the computer\'s password.',
+      );
+      expect(await rig.app.osDevice('m', {'action': 'password'}), {
+        'error': 'WRONG_PASSWORD',
+        'message': 'That is not the computer\'s password.',
+      });
+      rig.conn('m').answers['os_device'] = (_) => throw StateError('gone');
+      expect(await rig.app.osDevice('m', {'action': 'update'}), {
+        'error': 'UNAVAILABLE',
+      });
+    });
+
     test('a rename goes to the account and shows at once', () async {
       final rig = await signedInWith({
         'm': ['a'],
@@ -1410,7 +2194,10 @@ void main() {
       expect(rig.app.machines.single.displayName, 'Studio');
 
       expect(await rig.app.renameMachine('m', ' '), 'Name cannot be empty');
-      expect(await rig.app.renameMachine('ghost', 'x'), 'Machine not found');
+      expect(
+        await rig.app.renameMachine('ghost', 'x'),
+        'This computer is no longer on your account.',
+      );
       rig.api.renameFailure = StateError('403');
       expect(
         await rig.app.renameMachine('m', 'x'),
@@ -1427,9 +2214,15 @@ void main() {
       await openAgent(rig, 'm', 'a');
 
       rig.api.deleteFailure = StateError('403');
-      expect(await rig.app.deleteMachine('m'), startsWith('Delete failed'));
+      expect(
+        await rig.app.deleteMachine('m'),
+        startsWith('Could not remove it'),
+      );
       rig.api.deleteFailure = null;
-      expect(await rig.app.deleteMachine('ghost'), 'Machine not found');
+      expect(
+        await rig.app.deleteMachine('ghost'),
+        'This computer is no longer on your account.',
+      );
 
       expect(await rig.app.deleteMachine('m'), isNull);
       expect(rig.api.deleted, ['m']);

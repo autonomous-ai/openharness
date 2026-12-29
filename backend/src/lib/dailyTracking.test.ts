@@ -1,187 +1,191 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+const record = vi.hoisted(() => vi.fn())
+const mark = vi.hoisted(() => vi.fn())
+const command = vi.hoisted(() => vi.fn())
+const warn = vi.hoisted(() => vi.fn())
+vi.mock('./productUsage.js', () => ({ recordRelayUsage: record, markActivity: mark }))
+vi.mock('./prisma.js', () => ({ prisma: { $runCommandRaw: command } }))
+vi.mock('../utils/logger.js', () => ({ logger: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
+import { CLIENT_SURFACES, TUI_SURFACES, machineConnectChanges, mobileOpenMetrics, presenceTracker, presenceWriteDue, recordRemoteUsage, recordTurnStarted, touchClientOnlineDay, touchDeviceOnlineDay, touchMachineOnlineDay, touchUserOnlineDay } from './dailyTracking.js'
 
-const db = vi.hoisted(() => ({
-  userPresenceUpsert: vi.fn(),
-  machinePresenceUpsert: vi.fn(),
-  agentPresenceUpsert: vi.fn(),
-  devicePresenceUpsert: vi.fn(),
-}))
+beforeEach(() => {
+  record.mockReset(); record.mockResolvedValue(undefined); mark.mockReset(); mark.mockResolvedValue(undefined)
+  command.mockReset(); command.mockResolvedValue({ ok: 1, value: { lastSeenAt: { $date: '2026-10-28T09:00:00.000Z' } } })
+  warn.mockReset()
+})
+it('forwards only the choice identity and a fixed metric, never device, agent or location', async () => {
+  const now = new Date('2026-10-13T12:00:00Z')
+  await touchUserOnlineDay('account', 'PRIVATE_MACHINE', now, { isNewConnection: true })
+  await touchClientOnlineDay('account', 'mobile', now, { isNewConnection: true })
+  await touchDeviceOnlineDay('account', 'PRIVATE_DEVICE', now, { isNewConnection: true, countryCode: 'VN' })
+  await touchMachineOnlineDay('account', 'PRIVATE_MACHINE', now, { isNewConnection: true, countryCode: 'VN' })
+  await recordRemoteUsage('account', 'PRIVATE_MACHINE', now)
+  await recordTurnStarted('account', now)
+  expect(record.mock.calls.map(c => c[2])).toEqual(['relay_desktop_opens', 'relay_mobile_opens', 'relay_device_connections', 'relay_machine_connections', 'relay_remote_sessions', 'relay_turns_started'])
+  expect(JSON.stringify(record.mock.calls)).not.toContain('PRIVATE_')
+  expect(JSON.stringify(record.mock.calls)).not.toContain('VN')
+})
+describe('a phone open, by release and apart for a debug or simulator build', () => {
+  const now = new Date('2026-10-20T12:00:00Z')
+  const open = (build?: Parameters<typeof touchClientOnlineDay>[3]['build']) =>
+    touchClientOnlineDay('account', 'mobile', now, { isNewConnection: true, ...(build ? { build } : {}) })
 
-vi.mock('./prisma.js', () => ({
-  prisma: {
-    userDailyPresence: { upsert: db.userPresenceUpsert },
-    machineDailyPresence: { upsert: db.machinePresenceUpsert },
-    agentDailyPresence: { upsert: db.agentPresenceUpsert },
-    userDailyDevicePresence: { upsert: db.devicePresenceUpsert },
-  },
-}))
-
-import { presenceWriteDue, recordTurnStarted, touchDeviceOnlineDay, touchMachineOnlineDay, touchUserOnlineDay } from './dailyTracking.js'
-import { utcDayStart } from '../types/analytics.js'
-
-describe('touchUserOnlineDay', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    db.userPresenceUpsert.mockResolvedValue({})
+  it('counts under its release, beside the unchanged total', async () => {
+    await open({ release: '1.0.8' })
+    expect(record.mock.calls).toEqual([['account', now, 'relay_mobile_opens', ['breakdown:release:phone:1.0.8:relay_mobile_opens']]])
   })
 
-  it('an app `open` upserts the (user, machine, UTC day) row and bumps connections', async () => {
-    const now = new Date('2026-09-16T10:15:30.000Z')
-    await touchUserOnlineDay('user-1', 'machine-a', now, { isNewConnection: true })
-
-    expect(db.userPresenceUpsert).toHaveBeenCalledTimes(1)
-    const call = db.userPresenceUpsert.mock.calls[0][0]
-    expect(call.where).toEqual({
-      userId_machineId_dayUtc: { userId: 'user-1', machineId: 'machine-a', dayUtc: utcDayStart(now) },
-    })
-    expect(call.create).toEqual({
-      userId: 'user-1', machineId: 'machine-a', dayUtc: utcDayStart(now),
-      connections: 1, firstSeenAt: now, lastSeenAt: now,
-    })
-    expect(call.update).toEqual({ lastSeenAt: now, connections: { increment: 1 } })
+  it('counts a debug or simulator build apart, and not under a release', async () => {
+    await open({ release: '1.0.8', debug: true })
+    expect(record.mock.calls).toEqual([['account', now, 'relay_mobile_opens', ['relay_mobile_debug_opens']]])
+    expect(JSON.stringify(record.mock.calls)).not.toContain('1.0.8')
   })
 
-  it('an app `ping` only touches lastSeenAt — a session spanning midnight opens no connection that day', async () => {
-    const now = new Date('2026-09-16T00:00:20.000Z')
-    await touchUserOnlineDay('user-1', 'machine-a', now, { isNewConnection: false })
+  it('counts an app that sends neither as an unknown release, not a debug build', async () => {
+    await open()
+    await open({})
+    await open({ release: null, debug: false })
+    expect(record.mock.calls.map(c => [c[2], c[3]])).toEqual(
+      Array(3).fill(['relay_mobile_opens', ['breakdown:release:phone:unknown:relay_mobile_opens']]))
+  })
 
-    const call = db.userPresenceUpsert.mock.calls[0][0]
-    expect(call.update).toEqual({ lastSeenAt: now })
-    expect(call.create.connections).toBe(0)
+  it.each(['', '1.0', '1.0.8+72', '1.0.8-dev', 'latest', '1.0.8.1', '01.0.8', '1000.0.0', ' 1.0.8', 'PRIVATE_BUILD'])(
+    'does not turn %j into a label', async release => {
+      await open({ release })
+      expect(record.mock.calls[0]![3]).toEqual(['breakdown:release:phone:unknown:relay_mobile_opens'])
+    })
+
+  it('adds a margin only to the phone, and only for an open', async () => {
+    for (const surface of ['tui', 'web', 'harness-os'] as const) {
+      await touchClientOnlineDay('account', surface, now, { isNewConnection: true, build: { release: '1.0.8', debug: true } })
+    }
+    expect(record.mock.calls.map(c => [c[2], c[3]])).toEqual([['relay_tui_opens', undefined], ['relay_web_opens', undefined], ['relay_harness-os_opens', undefined]])
+    record.mockClear()
+    await touchClientOnlineDay('account', 'mobile', now, { isNewConnection: false, build: { release: '1.0.8' } })
+    expect(record).not.toHaveBeenCalled()
+  })
+
+  it('names only fixed metrics and a public release', () => {
+    expect(mobileOpenMetrics({ release: '1.0.9' })).toEqual(['breakdown:release:phone:1.0.9:relay_mobile_opens'])
+    expect(mobileOpenMetrics({ debug: true })).toEqual(['relay_mobile_debug_opens'])
+    expect(mobileOpenMetrics()).toEqual(['breakdown:release:phone:unknown:relay_mobile_opens'])
+  })
+})
+it('idle heartbeats add no relay totals but keep the person active', async () => {
+  const now = new Date()
+  await touchUserOnlineDay('a', 'm', now, { isNewConnection: false })
+  await touchClientOnlineDay('a', 'tui', now, { isNewConnection: false })
+  await touchDeviceOnlineDay('a', 'd', now, { isNewConnection: false })
+  await touchMachineOnlineDay('a', 'm', now, { isNewConnection: false })
+  expect(record).not.toHaveBeenCalled()
+  expect(mark.mock.calls).toEqual([['a', now, { surface: 'desktop' }], ['a', now, { surface: 'tui' }]])
+})
+
+describe('a machine\'s last-seen time', () => {
+  const now = new Date('2026-10-28T09:00:00Z')
+
+  const STAMP = { stampAfterMs: 270_000 }
+  const stamp = { $cond: [{ $lte: [{ $ifNull: ['$lastSeenAt', { $date: '2026-10-28T08:55:30.000Z' }] }, { $date: '2026-10-28T08:55:30.000Z' }] },
+    { $date: '2026-10-28T09:00:00.000Z' }, '$lastSeenAt'] }
+  const commandOf = (set: object) => [{ findAndModify: 'machines', query: { machineId: 'machine-1' }, update: [{ $set: set }], new: true, fields: { _id: 0, lastSeenAt: 1 }, maxTimeMS: 5_000 }]
+
+  it('is stamped by one command that leaves a stamp which is not due as it is', async () => {
+    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: false, ...STAMP })
+    expect(command.mock.calls).toEqual([commandOf({ lastSeenAt: stamp })])
+  })
+
+  it('writes the changed connection facts and the stamp in one command, a name never as an expression', async () => {
+    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, changes: { name: '$name' }, ...STAMP })
+    expect(command.mock.calls).toEqual([commandOf({ name: { $literal: '$name' }, lastSeenAt: stamp })])
+  })
+
+  it('writes nothing to the machine when no fact changed and it is not to be stamped, and still counts the connect', async () => {
+    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, changes: {} })
+    expect(command).not.toHaveBeenCalled()
+    expect(record.mock.calls.map(c => c[2])).toEqual(['relay_machine_connections'])
+  })
+
+  it('writes a changed fact without a stamp', async () => {
+    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, changes: { hostname: 'new-host' } })
+    expect(command.mock.calls).toEqual([commandOf({ hostname: { $literal: 'new-host' } })])
+  })
+
+  it.each([
+    ['the database is down', () => { throw new Error('mongo down') }, 'mongo down'],
+    ['too few members have it', () => ({ ok: 1, value: {}, writeConcernError: { code: 64 } }), 'last seen not written (64)'],
+    ['the machine was removed', () => ({ ok: 1, value: null }), 'no such row'],
+  ])('rejects when %s', async (_, answer, message) => {
+    command.mockImplementation(async () => answer())
+    await expect(touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: false, ...STAMP })).rejects.toThrow(message)
+  })
+
+  it('is stamped even when the connect total fails', async () => {
+    record.mockRejectedValue(new Error('totals down'))
+    await expect(touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, ...STAMP })).rejects.toThrow('totals down')
+    expect(command).toHaveBeenCalledOnce()
   })
 })
 
-describe('touchDeviceOnlineDay', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    db.devicePresenceUpsert.mockResolvedValue({})
-  })
-
-  it('a connect upserts the (user, device, UTC day) row, bumps connections and stamps the country', async () => {
-    const now = new Date('2026-09-23T10:15:30.000Z')
-    await touchDeviceOnlineDay('user-1', 'device-a', now, { isNewConnection: true, countryCode: 'VN' })
-
-    const call = db.devicePresenceUpsert.mock.calls[0][0]
-    expect(call.where).toEqual({
-      userId_deviceId_dayUtc: { userId: 'user-1', deviceId: 'device-a', dayUtc: utcDayStart(now) },
-    })
-    expect(call.create).toEqual({
-      userId: 'user-1', deviceId: 'device-a', dayUtc: utcDayStart(now),
-      connections: 1, firstSeenAt: now, lastSeenAt: now, countryCode: 'VN',
-    })
-    expect(call.update).toEqual({ lastSeenAt: now, connections: { increment: 1 }, countryCode: 'VN' })
-  })
-
-  it('a refresh on an open socket only moves lastSeenAt — and a row it creates after midnight counts no connection', async () => {
-    const now = new Date('2026-09-23T00:05:00.000Z')
-    await touchDeviceOnlineDay('user-1', 'device-a', now, { isNewConnection: false })
-
-    const call = db.devicePresenceUpsert.mock.calls[0][0]
-    expect(call.update).toEqual({ lastSeenAt: now })
-    expect(call.create.connections).toBe(0)
-    expect(call.create.countryCode).toBeUndefined()
-  })
+it('marks the person, not the machine, agent or device', async () => {
+  const now = new Date('2026-10-13T12:00:00Z')
+  await touchUserOnlineDay('account', 'PRIVATE_MACHINE', now, { isNewConnection: true })
+  await touchClientOnlineDay('account', 'mobile', now, { isNewConnection: true })
+  await touchDeviceOnlineDay('account', 'PRIVATE_DEVICE', now, { isNewConnection: true, countryCode: 'VN' })
+  await recordTurnStarted('account', now)
+  expect(mark.mock.calls).toEqual([
+    ['account', now, { surface: 'desktop' }], ['account', now, { surface: 'mobile' }], ['account', now, { worked: true }],
+  ])
+  expect(JSON.stringify(mark.mock.calls)).not.toContain('PRIVATE_')
 })
 
-describe('touchMachineOnlineDay', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    db.machinePresenceUpsert.mockResolvedValue({})
-  })
-
-  it('upserts the (machine, UTC day) row and bumps connections on a new connection', async () => {
-    const now = new Date('2026-09-16T10:15:30.000Z')
-    await touchMachineOnlineDay('user-1', 'machine-a', now, { isNewConnection: true })
-
-    expect(db.machinePresenceUpsert).toHaveBeenCalledTimes(1)
-    const call = db.machinePresenceUpsert.mock.calls[0][0]
-    expect(call.where).toEqual({ machineId_dayUtc: { machineId: 'machine-a', dayUtc: utcDayStart(now) } })
-    expect(call.create).toEqual({
-      machineId: 'machine-a', userId: 'user-1', dayUtc: utcDayStart(now),
-      connections: 1, firstSeenAt: now, lastSeenAt: now,
-    })
-    expect(call.update).toEqual({ lastSeenAt: now, connections: { increment: 1 } })
-  })
-
-  it('only touches lastSeenAt on a heartbeat/close (no connections increment)', async () => {
-    const now = new Date('2026-09-16T23:59:59.000Z')
-    await touchMachineOnlineDay('user-1', 'machine-a', now, { isNewConnection: false })
-
-    const call = db.machinePresenceUpsert.mock.calls[0][0]
-    expect(call.update).toEqual({ lastSeenAt: now })
-    // First write of a new UTC day from a session that spans midnight: the row exists, but no
-    // connection was opened on that day.
-    expect(call.create.connections).toBe(0)
-  })
-
-  it('carries the Cloudflare country into both create and update (last write of the day wins)', async () => {
-    const now = new Date('2026-09-16T10:15:30.000Z')
-    await touchMachineOnlineDay('user-1', 'machine-a', now, { isNewConnection: false, countryCode: 'VN' })
-
-    const call = db.machinePresenceUpsert.mock.calls[0][0]
-    expect(call.create.countryCode).toBe('VN')
-    expect(call.update).toEqual({ lastSeenAt: now, countryCode: 'VN' })
-  })
-
-  it('never clears a country: a touch without one leaves the column out of the write', async () => {
-    const now = new Date('2026-09-16T10:15:30.000Z')
-    await touchMachineOnlineDay('user-1', 'machine-a', now, { isNewConnection: true })
-
-    const call = db.machinePresenceUpsert.mock.calls[0][0]
-    expect(call.create).not.toHaveProperty('countryCode')
-    expect(call.update).not.toHaveProperty('countryCode')
-  })
-
-  it('propagates a DB failure so the caller can log it and keep its guard unchanged', async () => {
-    db.machinePresenceUpsert.mockRejectedValueOnce(new Error('mongo down'))
-    await expect(
-      touchMachineOnlineDay('user-1', 'machine-a', new Date(), { isNewConnection: true }),
-    ).rejects.toThrow('mongo down')
-  })
+it('a failing mark never reaches the socket', async () => {
+  mark.mockRejectedValue(new Error('PRIVATE'))
+  await expect(touchUserOnlineDay('a', 'm', new Date(), { isNewConnection: true })).resolves.toBeUndefined()
 })
 
-describe('recordTurnStarted', () => {
-  const now = new Date('2026-09-16T10:15:30.000Z')
+describe('presenceTracker', () => {
+  const floors = { pingFloorMs: 5 * 60_000, openFloorMs: 10_000 }
+  const flush = () => new Promise((r) => setTimeout(r, 0))
 
-  beforeEach(() => {
-    vi.clearAllMocks()
-    db.machinePresenceUpsert.mockResolvedValue({})
-    db.agentPresenceUpsert.mockResolvedValue({})
+  it('writes an open at once, holds pings to the floor, and never two writes at a time', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-07T08:00:00.000Z'))
+    const writes: boolean[] = []
+    let release: () => void = () => {}
+    const write = vi.fn((_now: Date, isNew: boolean) => {
+      writes.push(isNew)
+      return new Promise<void>((r) => { release = r })
+    })
+    const touch = presenceTracker(write, vi.fn(), floors)
+
+    touch('open')
+    touch('ping') // a write is in flight
+    expect(writes).toEqual([true])
+    release(); await flush()
+
+    touch('ping') // within the floor
+    expect(writes).toEqual([true])
+    vi.setSystemTime(new Date('2026-10-07T08:05:00.000Z'))
+    touch('ping')
+    expect(writes).toEqual([true, false])
+    release(); await flush()
+
+    touch('open') // a reconnect storm is not a session per dial
+    vi.setSystemTime(new Date('2026-10-07T08:05:05.000Z'))
+    touch('open')
+    expect(writes).toEqual([true, false, true])
+    vi.useRealTimers()
   })
 
-  it('bumps turnsStarted on the machine row without counting a connection', async () => {
-    await recordTurnStarted('user-1', 'machine-a', 'agent-x', now)
-
-    expect(db.machinePresenceUpsert).toHaveBeenCalledTimes(1)
-    const call = db.machinePresenceUpsert.mock.calls[0][0]
-    expect(call.where).toEqual({ machineId_dayUtc: { machineId: 'machine-a', dayUtc: utcDayStart(now) } })
-    expect(call.create).toEqual({
-      machineId: 'machine-a', userId: 'user-1', dayUtc: utcDayStart(now),
-      connections: 0, turnsStarted: 1, firstSeenAt: now, lastSeenAt: now,
-    })
-    expect(call.update).toEqual({ lastSeenAt: now, turnsStarted: { increment: 1 } })
-  })
-
-  it('bumps the (machine, agent, day) row', async () => {
-    await recordTurnStarted('user-1', 'machine-a', 'agent-x', now)
-
-    expect(db.agentPresenceUpsert).toHaveBeenCalledTimes(1)
-    const call = db.agentPresenceUpsert.mock.calls[0][0]
-    expect(call.where).toEqual({
-      machineId_agentId_dayUtc: { machineId: 'machine-a', agentId: 'agent-x', dayUtc: utcDayStart(now) },
-    })
-    expect(call.create).toEqual({
-      machineId: 'machine-a', agentId: 'agent-x', userId: 'user-1', dayUtc: utcDayStart(now),
-      turnsStarted: 1, firstSeenAt: now, lastSeenAt: now,
-    })
-    expect(call.update).toEqual({ lastSeenAt: now, turnsStarted: { increment: 1 } })
-  })
-
-  it('propagates a failure from either upsert', async () => {
-    db.agentPresenceUpsert.mockRejectedValueOnce(new Error('agent row failed'))
-    await expect(recordTurnStarted('user-1', 'machine-a', 'agent-x', now)).rejects.toThrow('agent row failed')
-    // The machine write was still attempted — the two are independent.
-    expect(db.machinePresenceUpsert).toHaveBeenCalledTimes(1)
+  it('hands a failed write to onError, and the next ping is still due', async () => {
+    const onError = vi.fn()
+    const write = vi.fn(async () => { throw new Error('mongo down') })
+    const touch = presenceTracker(write, onError, floors)
+    touch('ping')
+    await flush()
+    expect(onError).toHaveBeenCalledWith('ping', expect.any(Error))
+    touch('ping')
+    expect(write).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -208,5 +212,50 @@ describe('presenceWriteDue', () => {
     const lateNight = new Date('2026-09-16T23:59:50.000Z')
     const last = { dayKey: '2026-09-16', wroteAt: lateNight.getTime() }
     expect(presenceWriteDue(last, new Date('2026-09-17T00:00:05.000Z'), FIVE_MIN)).toBe(true)
+  })
+})
+
+describe('a machine row read at a connect', () => {
+  it('rewrites only the connection facts that differ from the row', () => {
+    const row = { hostname: 'mac', name: 'Mac', clientVersion: '0.5.13', computerId: 'c1', countryCode: 'VN', sessionKind: 'computer' }
+    expect(machineConnectChanges(row, { hostname: 'mac', clientVersion: '0.5.13', computerId: 'c1', countryCode: 'VN', sessionKind: 'computer' })).toEqual({})
+    expect(machineConnectChanges(row, { hostname: 'mac', clientVersion: '0.5.14', computerId: 'c1', sessionKind: 'computer' })).toEqual({ clientVersion: '0.5.14' })
+    expect(machineConnectChanges({ ...row, sessionKind: null, countryCode: null }, { sessionKind: 'computer', countryCode: 'SG' }))
+      .toEqual({ sessionKind: 'computer', countryCode: 'SG' })
+  })
+
+  it('leaves out a fact the connect did not send', () => {
+    expect(machineConnectChanges({ hostname: 'mac' }, { hostname: undefined, sessionKind: 'computer' })).toEqual({ sessionKind: 'computer' })
+  })
+})
+
+it('keeps Harness OS and Orange Pi connections separate without storing identity', async () => {
+  expect([...TUI_SURFACES]).toEqual(['tui', 'harness-os', 'harness-os-pi'])
+  for (const surface of TUI_SURFACES) expect(CLIENT_SURFACES.has(surface)).toBe(true)
+  for (const other of ['desktop', 'mobile', 'web', 'orangepi', '']) expect(TUI_SURFACES.has(other)).toBe(false)
+  const now = new Date('2026-10-13T08:00:00.000Z')
+  await touchClientOnlineDay('account', 'harness-os', now, { isNewConnection: true })
+  await touchClientOnlineDay('account', 'harness-os-pi', now, { isNewConnection: true })
+  expect(record.mock.calls).toEqual([
+    ['account', now, 'relay_harness-os_opens'], ['account', now, 'relay_harness-os-pi_opens'],
+  ])
+})
+
+// Every turn is the person's own work: no Swarm agent runs on their Mac any more (Swarms are gone, 2026-11-14).
+describe('a turn', () => {
+  const now = new Date('2026-11-04T12:00:00Z')
+
+  it('marks the person\'s day worked, and counts the turn', async () => {
+    await recordTurnStarted('owner', now)
+    expect(mark.mock.calls).toEqual([['owner', now, { worked: true }]])
+    expect(record.mock.calls.map(c => c[2])).toEqual(['relay_turns_started'])
+  })
+
+  it('still counts the turn when its mark fails, and says so without ids', async () => {
+    mark.mockRejectedValue(new Error('down'))
+    await expect(recordTurnStarted('PRIVATE_OWNER', now)).resolves.toBeUndefined()
+    expect(record.mock.calls.map(c => c[2])).toEqual(['relay_turns_started'])
+    expect(warn).toHaveBeenCalledOnce()
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('PRIVATE_')
   })
 })

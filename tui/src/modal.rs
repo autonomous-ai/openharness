@@ -10,7 +10,7 @@ use crate::app::App;
 use crate::terminal_themes::TERMINAL_THEMES;
 use crate::fleet::{ago, Reach, State};
 use crate::picker::{Picker, Row};
-use crate::theme::{self, engine_label, engine_mark, fg, state_mark};
+use crate::theme::{self, engine_label, engine_mark, fg};
 
 /// Which harnesses a list shows. Only All is reachable from a key today.
 #[allow(dead_code)]
@@ -34,6 +34,7 @@ pub struct What { pub engine: String, pub dsh: Option<String>, pub label: String
 
 #[derive(Clone, Debug)]
 pub enum PickerKind {
+    ShellContext,
     /// Harnesses — optionally inside one machine or one project folder.
     Open { filter: Filter, machine: Option<String>, project: Option<String> },
     Palette,
@@ -50,8 +51,9 @@ pub enum PickerKind {
     Commands,
     /// Keybinds: the prefixes and each command's key after them — Enter on one changes it.
     Keybinds,
-    /// A task routed to a harness; [voice]: the dial's spoken task it answers.
-    Route { text: String, voice: Option<String> },
+    /// A task routed to a harness; [voice]: the dial's spoken task it answers; [typed]: the person
+    /// typed it in hn's Send box (not `send-task` from a command), so the message is marked theirs.
+    Route { text: String, voice: Option<String>, typed: bool },
     /// `show-messages`, `list-keys`, `choose-buffer`.
     Messages,
     Keys,
@@ -61,11 +63,17 @@ pub enum PickerKind {
     // ── machines & devices ──
     /// Connect a machine, Add phone, Machines & devices: the desktop's machine screens in the panel.
     Devices(crate::devices::View),
+    /// Optional Harness account and its browser/phone sign-in flow.
+    Account,
+    /// Software selection for one captured harness, sharing the desktop handoff lifecycle.
+    AgentSwitch,
+    /// Physical USB devices on owned computers; distinct from machine connections.
+    Hardware,
 }
 
 #[derive(Clone, Debug)]
 pub enum PromptKind {
-    RenameTab,
+    RenameTab { session: u32, window: String, owner: String },
     RenameHarness { machine: String, agent: String },
     Send,
     Broadcast,
@@ -86,9 +94,12 @@ pub enum PromptKind {
     /// A prompt of choose-tree's for the tree in [pane]: search, filter, kill (one key), a
     /// command for the tagged items.
     Tree { pane: u64, ask: crate::tree::Ask },
+    /// One step of adding or editing a saved API in the Models view: its name, its URL or its key.
+    Api(Box<crate::models::ApiDraft>),
 }
 
-/// A line typed in the status line, tmux-style: `(rename-window) name`, `:split-window -h`.
+/// A line typed: tmux's in the status line (`(rename-window) name`, `:split-window -h`), hn's own
+/// in a dialog ([Prompt::dialog]).
 #[derive(Clone, Debug)]
 pub struct Prompt {
     pub kind: PromptKind,
@@ -105,11 +116,38 @@ pub struct Prompt {
     pub vi_normal: bool,
     /// What C-w last cut (prompt_saved): C-y puts it back before the newest paste buffer.
     pub saved: Option<String>,
+    /// hn's own questions ([Prompt::dialog]): the input's label, the line above it, whether the
+    /// keys are on the buttons (Tab) and which one is chosen (0 Cancel, 1 the action).
+    pub field: String,
+    pub body: String,
+    pub buttons: bool,
+    pub chosen: usize,
+    /// What was wrong with the last answer, under the input in the danger colour; typing clears it.
+    pub error: String,
 }
 
 impl Prompt {
     pub fn status(kind: PromptKind, label: &str, initial: &str) -> Prompt {
-        Prompt { kind, title: String::new(), label: label.to_string(), hint: String::new(), value: initial.to_string(), secret: false, cursor: initial.chars().count(), history_at: None, vi_normal: false, saved: None }
+        Prompt { kind, title: String::new(), label: label.to_string(), hint: String::new(), value: initial.to_string(), secret: false, cursor: initial.chars().count(), history_at: None, vi_normal: false, saved: None, field: String::new(), body: String::new(), buttons: false, chosen: 1, error: String::new() }
+    }
+
+    /// hn's own questions are dialogs; tmux's (command-prompt, choose-tree's) keep the status line.
+    pub fn dialog(&self) -> bool {
+        matches!(self.kind, PromptKind::RenameTab { .. } | PromptKind::RenameHarness { .. } | PromptKind::Send | PromptKind::Broadcast | PromptKind::Answer { .. } | PromptKind::Message { .. } | PromptKind::Api(_))
+    }
+
+    /// The dialog's `[ Cancel ]  [ Rename ]` (Send, Broadcast, Answer), the chosen button only
+    /// while the keys are on them.
+    pub fn row(&self) -> crate::buttons::Row {
+        let action = match self.kind {
+            PromptKind::RenameTab { .. } | PromptKind::RenameHarness { .. } => "Rename",
+            PromptKind::Broadcast => "Broadcast",
+            PromptKind::Answer { .. } => "Answer",
+            PromptKind::Api(ref d) => if d.step == crate::models::ApiStep::Key { "Save" } else { "Next" },
+            _ => "Send",
+        };
+        let button = |label: &str| crate::buttons::Button { label: label.into(), key: None };
+        crate::buttons::Row { buttons: vec![button("Cancel"), button(action)], chosen: if self.buttons { self.chosen } else { usize::MAX }, hint: crate::buttons::KEYS.into() }
     }
 }
 
@@ -138,6 +176,11 @@ pub struct Menu {
     /// A prompt's completion menu (status_prompt_complete_list_menu): the prompt under it, back
     /// when it closes, the chosen word put in it.
     pub complete: Option<Box<Complete>>,
+    /// Harness menus reflow from their original labels when the terminal changes size.
+    /// Explicit tmux display-menu coordinates keep tmux's existing behavior.
+    pub responsive: Option<Box<crate::workspace_menu::Layout>>,
+    /// A confirmation's buttons, drawn on the row under the notes.
+    pub buttons: Option<crate::workspace_menu::Buttons>,
 }
 
 /// What a completion menu completes: the prompt, the words its items stand for, the flag they
@@ -167,47 +210,52 @@ pub enum Modal {
     Copy { pane: u64 },
 }
 
-pub const ENGINES: [&str; 14] = ["claude", "codex", "opencode", "cursor", "pi", "amp", "hermes", "kilo", "grok", "devin", "copilot", "commandcode", "muse", "terminal"];
+pub const ENGINES: [&str; 16] = ["claude", "codex", "opencode", "cursor", "pi", "amp", "hermes", "openclaw", "kilo", "grok", "devin", "copilot", "commandcode", "muse", "agy", "terminal"];
 
 /// The palette's commands: (id, title, keys, hint, group).
 pub const COMMANDS: &[(&str, &str, &str, &str, &str)] = &[
-    ("open", "Harnesses…", "⌥P", "every harness on every machine", "Harness"),
-    ("projects", "Projects…", "⌥O", "a project, then one of its harnesses", "Harness"),
-    ("models", "Models…", "⌥I", "local, shared, subscriptions, APIs — use one on this harness", "Harness"),
-    ("new", "New harness…", "⌥N", "", "Harness"),
-    ("terminal", "New terminal", "⌥⇧T", "a shell on this pane's machine", "Harness"),
+    ("account", "Account…", "", "sign in, sign out, connect computers, sync your workspace and add your phone", "General"),
+    ("signout", "Sign out", "", "leave your Harness account here — harnesses on this computer keep running", "General"),
+    // (Together with the rows above: one General group, not two. Listed to a search only.)
+    ("take", "Take control", "", "reclaim all panes across every tab", "General"),
+    ("open", "Open harness…", "⌥P", "every harness on every machine", "Harness"),
+    ("projects", "Open project…", "⌥O", "a project, then one of its harnesses", "Harness"),
+    ("models", "Open models…", "⌥I", "local, shared, subscriptions, APIs — use one on this harness", "Harness"),
+    ("change-agent", "Change agent…", "", "continue this project with another agent", "Harness"),
+    ("terminal", "New pane", "⌥N", "a shell on this pane's machine", "Harness"),
     ("inbox", "Harnesses needing input", "⌥⇧I", "", "Harness"),
     ("next-waiting", "Next harness waiting on you", "⌥A", "oldest question first", "Harness"),
     ("send", "Send to harness…", "⌥B", "type a task — Harness picks who", "Harness"),
-    ("broadcast", "Broadcast to this swarm…", "", "one message to every harness in the swarm", "Harness"),
+    ("broadcast", "Broadcast to this tab…", "", "one message to every harness in the tab", "Harness"),
     ("clone", "Clone harness", "⌥⇧N", "a second one with this one's history", "Harness"),
     ("restart", "Restart harness", "⌥⇧E", "", "Harness"),
     ("pause", "Pause harness", "", "stop the engine, keep the conversation", "Harness"),
     ("rename", "Rename harness…", "", "", "Harness"),
-    ("take", "Take control", "", "reclaim all panes across every tab", "General"),
-    ("tab", "New swarm", "⌥T", "", "Swarms"),
-    ("rename-tab", "Rename swarm…", "⌥⇧R", "", "Swarms"),
-    ("close-tab", "Close swarm", "⌥⇧W", "harnesses keep running", "Swarms"),
-    ("next-tab", "Next swarm", "⌥}", "", "Swarms"),
-    ("prev-tab", "Previous swarm", "⌥{", "", "Swarms"),
-    ("tab-left", "Move swarm left", "⌥<", "", "Swarms"),
-    ("tab-right", "Move swarm right", "⌥>", "", "Swarms"),
+    ("tab", "New Tab", "⌥T", "", "Tabs"),
+    ("rename-tab", "Rename Tab…", "⌥⇧R", "", "Tabs"),
+    ("close-tab", "Close Tab", "⌥⇧W", "save and stop; confirm active work", "Tabs"),
+    ("next-tab", "Next Tab", "⌥}", "", "Tabs"),
+    ("prev-tab", "Previous Tab", "⌥{", "", "Tabs"),
+    ("tab-left", "Move Tab left", "⌥<", "", "Tabs"),
+    ("tab-right", "Move Tab right", "⌥>", "", "Tabs"),
     ("split-right", "Split right", "⌥\\", "", "Panes"),
     ("split-down", "Split down", "⌥-", "", "Panes"),
-    ("close-pane", "Close pane", "⌥W", "the harness keeps running", "Panes"),
+    ("close-pane", "Stop harness", "⌥W", "save its history; confirm active work", "Panes"),
     ("zoom", "Zoom pane", "⌥Z", "", "Panes"),
     ("layout", "Layout…", "⌥L", "grid, columns, main + stack…", "Panes"),
     ("equalize", "Equalize panes", "⌥=", "", "Panes"),
-    ("pane-tab", "Move pane to a new swarm", "", "", "Panes"),
+    ("pane-tab", "Move pane to a new tab", "", "", "Panes"),
     ("find", "Find in pane…", "⌥⇧F", "search this pane's history", "Panes"),
     // (Not "keyboard": `keyb` is Keybinds.)
     ("copy-mode", "Copy mode", "⌥V", "move over the pane's text, select and copy", "Panes"),
-    ("machines", "Machines", "⌥M", "", "Machines"),
+    // (The machines and what runs on each; Connect machines… is where one is linked, its password
+    // asked — the one way in: a separate "Connect a computer…" only went there.)
+    ("machines", "List machines", "⌥M", "your machines and the harnesses on each", "Machines"),
     ("store", "Harness store", "⌥S", "", "Machines"),
     // ── machines & devices ──
-    ("connect-machine", "Connect a computer…", "", "a computer not linked yet, with its remote password", "Machines"),
+    ("devices", "Connect machines…", "", "link a machine, this computer's password, your machines and links", "Machines"),
     ("add-phone", "Add phone…", "", "a QR code your phone scans to sign in and pair", "Machines"),
-    ("devices", "Machines & devices…", "", "this computer's password, your machines, links, add a machine", "Machines"),
+    ("hardware-devices", "Devices…", "", "Harness hardware, brightness, sound and voice language", "Machines"),
     // (hn itself: how it looks, its keys, and closing it.)
     ("theme", "Appearance…", "", "theme, status bar, borders, focus, layout — settings", "Settings & help"),
     ("keybinds", "Keybinds…", "", "every command's key after the prefix — Enter changes one", "Settings & help"),
@@ -222,51 +270,56 @@ fn span(text: impl Into<String>, style: Style) -> Span<'static> { Span::styled(t
 #[derive(Clone, Debug, Default)]
 pub struct PopupLook { pub lines: String, pub style: String, pub border_style: String }
 
+/// The folder a harness works in, as its group heading names it: its project, else the last
+/// part of where it works.
+fn folder_of(a: &crate::fleet::Agent) -> String {
+    if !a.project.is_empty() { return a.project.clone() }
+    std::path::Path::new(&a.cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "No folder".into())
+}
+
+/// How long since a harness was last touched before it folds under `▸ N older`.
+const OLDER_THAN_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// What a `▸ N older` row's id starts with, the rest the key its folded rows share ([Row::older]).
+pub const OLDER_ROW: &str = "older:";
+
 pub fn agent_rows(app: &App, filter: Filter, machine: Option<&str>, project: Option<&str>) -> Vec<Row> {
-    let many = app.fleet.visible_machines().filter(|m| m.usable()).count() > 1;
-    // The project in each row when the harnesses work in more than one.
-    let projects = { let mut p: Vec<&str> = app.fleet.agents.values().map(|a| a.project.as_str()).filter(|p| !p.is_empty()).collect(); p.sort(); p.dedup(); p.len() > 1 };
-    let open: Vec<(String, String)> = app.panes.values().map(|p| (p.machine_id.clone(), p.agent_id.clone())).collect();
-    // As the desktop's Cmd-P lists them ("Recently active"): the one active last first — a query
-    // ranks by how well it matches, this order breaking ties. (C-b A lists those waiting on you.)
+    // (A project's own list, or a filtered one, was asked for by name: nothing folds there.)
+    let folds = filter == Filter::All && project.is_none();
+    let now = crate::fleet::now_ms();
+    let shown: Vec<(String, String)> = app.panes.values().map(|p| (p.machine_id.clone(), p.agent_id.clone())).collect();
+    // By the time each row shows, the shortest first (the one that came to be as it is last) — a
+    // query ranks by how well it matches, this order breaking ties. (C-b A lists those waiting
+    // on you.)
+    let since = |a: &crate::fleet::Agent| a.state_since(app.fleet.state_of(a));
     let mut agents: Vec<&crate::fleet::Agent> = app.fleet.agents.values().collect();
-    agents.sort_by(|a, b| b.recency().cmp(&a.recency()).then_with(|| a.name.cmp(&b.name)).then_with(|| a.id.cmp(&b.id)));
-    agents.into_iter()
+    agents.sort_by(|a, b| since(b).cmp(&since(a)).then_with(|| a.name.cmp(&b.name)).then_with(|| a.id.cmp(&b.id)));
+    let rows: Vec<Row> = agents.into_iter()
         .filter(|a| machine.map(|m| a.machine_id == m).unwrap_or(true))
         .filter(|a| project.map(|p| a.project_root == p || a.cwd == p).unwrap_or(true))
         .filter(|a| filter.keeps(app.fleet.state_of(a)))
         .map(|a| {
             let state = app.fleet.state_of(a);
-            let (dot, _, color) = state_mark(state, app.tick);
-            let (mark, mark_color) = engine_mark(&a.engine);
-            // (No headings by state: the list is one, the one active last first — its mark says
-            // what each is doing.)
-            let is_open = open.contains(&a.key());
-            // Its one line: the question it asks, what it is doing now, what its last turn came to,
-            // why it failed — the rest in the finder's dim.
-            let (line, loud) = match state {
-                State::NeedsInput => (a.question.as_ref().map(|q| q.prompt.clone()).unwrap_or_default(), true),
-                State::Working => (a.doing.clone().unwrap_or_else(|| "Working".into()), false),
-                State::Done => (a.did.clone().unwrap_or_else(|| "Finished".into()), false),
-                State::Failed => (Some(a.launch_error.clone()).filter(|e| !e.is_empty()).or_else(|| a.did.clone()).unwrap_or_else(|| "Failed to start".into()), true),
-                State::Starting => ("Starting".into(), false),
-                _ => (a.did.clone().unwrap_or_default(), false),
-            };
-            let quiet = matches!(state, State::Ready | State::Paused | State::Offline);
-            // An idle one's line is where it works (its last turn in the preview).
-            let line = if quiet && line.is_empty() { [a.project.clone(), a.branch.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ") } else { line };
-            let detail = vec![span(line, if loud { fg(theme::ATTENTION) } else if quiet { fg(theme::MUTED) } else { Style::default() })];
-            // Where it works and how long it has been as it is (waiting on you since its question,
-            // working since its turn began, done since it ended).
+            let (mark, _) = engine_mark(&a.engine);
+            // Headed by where it works — its machine, then its folder under it (the folder alone in
+            // one machine's list) — so a row is its agent's icon, its name, and how it is in a word
+            // by how long it has been so (`idle 15s`: waiting on you since its question, working
+            // since its turn began, done since it ended); what it is doing is in the preview. Only
+            // one waiting on you keeps its question in its row, as M-1…9 answer it from here with
+            // the preview hidden too.
+            let question = a.question.as_ref().filter(|_| state == State::NeedsInput).map(|q| q.prompt.clone()).unwrap_or_default();
+            let folder = folder_of(a);
             let since = a.state_since(state);
-            // Right: the machine (when there are several) and how long — the name and its line
-            // come first; where it works is searchable and in the preview's title.
-            // Its pull request, where it has one (what it cost is in the preview).
+            // Folded under its folder's `▸ N older`: last touched over a week ago, nothing going on
+            // in it and not on screen. A search still finds it.
+            let active = matches!(state, State::NeedsInput | State::Working | State::Starting);
+            let older = (folds && !active && !shown.contains(&a.key()) && now.saturating_sub(since) > OLDER_THAN_MS)
+                .then(|| format!("{}\t{folder}", a.machine_id));
             let pr = a.pr.as_ref().map(|p| p.label()).unwrap_or_default();
-            let _ = is_open;
             let narrow = ago(since);
-            let right = [pr.clone(), if projects { a.project.clone() } else { String::new() }, if many { app.fleet.machine_name(&a.machine_id) } else { String::new() }, ago(since)]
-                .into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ");
+            let status = match state {
+                State::NeedsInput => "waiting", State::Failed => "failed", State::Done => "done", State::Working => "working",
+                State::Starting => "starting", State::Unknown => "unknown", State::Ready => "idle", State::Paused => "paused", State::Offline => "offline",
+            };
             let live = !matches!(state, State::Paused | State::Offline);
             // What a query finds it by besides its name: where it works, its engine, its pull
             // request, and its state in words ('failed, 'done, 'waiting, 'working, 'idle).
@@ -276,18 +329,64 @@ pub fn agent_rows(app: &App, filter: Filter, machine: Option<&str>, project: Opt
             };
             // Its pull request's state in words too: 'pr, 'open, 'merged.
             let pr_words = a.pr.as_ref().map(|p| format!("pr {}", p.state.to_lowercase())).unwrap_or_default();
-            Row::new(format!("{}:{}", a.machine_id, a.id), a.name.clone())
+            let mut row = Row::new(format!("{}:{}", a.machine_id, a.id), a.name.clone()).group(folder);
+            if machine.is_none() { row.section = Some(app.fleet.machine_name(&a.machine_id)) }
+            row.older = older;
+            row
                 .boost(if state == State::NeedsInput { 60 } else if live { 30 } else { 0 })
-                .extra(format!("{} {} {} {} {} {} {} {} {}", a.project, a.branch, app.fleet.machine_name(&a.machine_id), a.engine, engine_label(&a.engine), a.dsh, pr, pr_words, words))
-                // What it is doing now and how long it has been as it is change as you look.
-                .volatile(matches!(state, State::Working | State::Starting), narrow.chars().count())
-                .lead(vec![span(dot, fg(color)), span(" ", Style::default()), span(mark, fg(mark_color)), span(" ", Style::default())])
-                .detail(detail)
-                .right(right)
-                .right_narrow(narrow)
-                .line_first(loud)
+                .extra(format!("{} {} {} {} {} {} {} {} {} {}", a.project, a.branch, a.cwd, app.fleet.machine_name(&a.machine_id), a.engine, engine_label(&a.engine), a.dsh, pr, pr_words, words))
+                // How long it has been as it is changes as you look.
+                .volatile(false, narrow.chars().count())
+                .lead(vec![span(mark, theme::engine_style(&a.engine)), span(" ", Style::default())])
+                .detail(vec![span(question, fg(theme::ATTENTION))])
+                .right(format!("{status} {narrow}"))
+                .line_first(true)
         })
-        .collect()
+        .collect();
+    with_older_rows(grouped_in_order(rows))
+}
+
+/// [rows] with the heading of each folder that has rows folded away as a row of its own, its name
+/// and `▸ N older` on one line: the button that shows them, opening its folder (see
+/// settings::list_layout, which draws no other heading for it).
+fn with_older_rows(rows: Vec<Row>) -> Vec<Row> {
+    let mut out: Vec<Row> = Vec::with_capacity(rows.len());
+    let mut start = 0;
+    let close = |out: &mut Vec<Row>, start: usize| {
+        let folded = || out[start..].iter().filter_map(|r| r.older.as_ref());
+        let Some(key) = folded().next().cloned() else { return };
+        let n = folded().count();
+        let first = &out[start];
+        let title = first.group.clone().unwrap_or_default();
+        let mut row = Row::new(format!("{OLDER_ROW}{key}"), title.clone()).right(format!("▸ {n} older"));
+        row.label_dim = title.chars().count();
+        row.section = first.section.clone();
+        row.group = first.group.clone();
+        out.insert(start, row);
+    };
+    for row in rows {
+        if out.last().is_some_and(|l| l.section != row.section || l.group != row.group) {
+            close(&mut out, start);
+            start = out.len();
+        }
+        out.push(row);
+    }
+    close(&mut out, start);
+    out
+}
+
+/// [rows] with each section's rows together and each group's within it, in the order of each one's
+/// first row (the one active last's first), each group's rows in their own order, under the heading
+/// row it has if it has folded ones.
+pub fn grouped_in_order(mut rows: Vec<Row>) -> Vec<Row> {
+    let mut sections: Vec<Option<String>> = Vec::new();
+    let mut groups: Vec<(Option<String>, Option<String>)> = Vec::new();
+    for r in &rows {
+        if !sections.contains(&r.section) { sections.push(r.section.clone()) }
+        if !groups.iter().any(|(s, g)| *s == r.section && *g == r.group) { groups.push((r.section.clone(), r.group.clone())) }
+    }
+    rows.sort_by_key(|r| (sections.iter().position(|s| *s == r.section), groups.iter().position(|(s, g)| *s == r.section && *g == r.group), !r.id.starts_with(OLDER_ROW)));
+    rows
 }
 
 /// The Claude Code and Codex conversations Harness did not start that C-b s's query found by what
@@ -295,19 +394,22 @@ pub fn agent_rows(app: &App, filter: Filter, machine: Option<&str>, project: Opt
 /// harness; one open in another terminal or app is marked so, and not opened twice.
 pub fn external_rows(app: &App) -> Vec<Row> {
     let many = app.fleet.visible_machines().filter(|m| m.usable()).count() > 1;
-    app.said.iter().filter_map(|s| s.external.as_ref()).map(|x| {
-        let (mark, mark_color) = engine_mark(&x.engine);
-        let folder = x.cwd.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string();
+    app.said.iter().chain(app.shell_context.catalog.iter().filter(|_| app.shell_context.sessions_machine.is_some())).filter_map(|s| s.external.as_ref())
+        .filter(|x| !app.fleet.agents.values().any(|a| a.machine_id == x.machine && a.session_id == x.session_id)).map(|x| {
+        let (mark, _) = engine_mark(&x.engine);
+        let folder = crate::sys::path_name(&x.cwd).to_string();
         let title = if x.title.is_empty() { folder.clone() } else { x.title.clone() };
-        let note = if x.open { "open elsewhere" } else { "not in Harness" };
+        let note = if x.open { "open elsewhere" } else if x.cwd.is_empty() { "folder unavailable" } else { "saved" };
         let right = [note.to_string(), if many { app.fleet.machine_name(&x.machine) } else { String::new() }, ago(x.last_at)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  ");
-        Row::new(format!("external:{}:{}", x.machine, x.session_id), title)
+        let mut row = Row::new(format!("external:{}:{}", x.machine, x.session_id), title)
             .extra(format!("{} {} {} {}", x.cwd, x.engine, engine_label(&x.engine), app.fleet.machine_name(&x.machine)))
-            .group("Not in Harness")
-            .lead(vec![span("‖", fg(theme::MUTED)), span(" ", Style::default()), span(mark, fg(mark_color)), span(" ", Style::default())])
+            .group("Saved conversations")
+            .lead(vec![span("‖", fg(theme::MUTED)), span(" ", Style::default()), span(mark, theme::engine_style(&x.engine)), span(" ", Style::default())])
             .detail(vec![span(folder, fg(theme::MUTED))])
             .right(right)
-            .right_narrow(ago(x.last_at))
+            .right_narrow(ago(x.last_at));
+        row.disabled = x.cwd.is_empty();
+        row
     }).collect()
 }
 
@@ -379,15 +481,16 @@ pub fn is_launcher(kind: &PickerKind) -> bool {
 /// (title, placeholder) for a launcher mode.
 pub fn launcher_title(app: &App, kind: &PickerKind) -> (String, String) {
     match kind {
+        PickerKind::Open { .. } if app.shell_context.sessions_machine.is_some() => ("Sessions on this computer".into(), "Search sessions".into()),
         PickerKind::Open { machine: Some(m), project: None, .. } => (format!("harnesses · @{}", app.fleet.machine_name(m)), "Search this machine's harnesses — esc back".into()),
-        PickerKind::Open { project: Some(p), .. } => (format!("harnesses · #{}", p.rsplit('/').next().unwrap_or(p)), "Search this project's harnesses — esc back".into()),
+        PickerKind::Open { project: Some(p), .. } => (format!("harnesses · #{}", crate::sys::path_name(p)),"Search this project's harnesses — esc back".into()),
         PickerKind::Open { .. } => ("harnesses".into(), "Search harnesses   > commands   @ machines   # projects   : models   * store   ? help".into()),
         PickerKind::Palette => ("commands".into(), "Run anything by name".into()),
         PickerKind::Machines => ("machines".into(), "Choose a machine, then one of its harnesses".into()),
         PickerKind::Projects => ("projects".into(), "Choose a project, then one of its harnesses".into()),
         // (Which harness Enter moves, in the title: the focused one, or the only one on screen.)
         PickerKind::Models => (crate::models::target(app).and_then(|t| app.fleet.agent(&t.machine, &t.agent)).map(|a| format!("models · for {}", a.name)).unwrap_or_else(|| "models".into()),
-            "Search models — Enter uses one on the focused harness".into()),
+            "Search models — Enter uses one on this harness".into()),
         PickerKind::Store => ("store".into(), "Find a harness in the Store".into()),
         PickerKind::Help => ("quick access".into(), "What this box can do".into()),
         _ => (String::new(), String::new()),
@@ -417,7 +520,7 @@ pub fn project_rows(app: &App) -> Vec<Row> {
     }
     let many = app.fleet.visible_machines().filter(|m| m.usable()).count() > 1;
     let mut rows: Vec<(u64, Row)> = groups.into_iter().map(|((machine, root), (all, live, recent))| {
-        let name = root.rsplit('/').next().unwrap_or(&root).to_string();
+        let name = crate::sys::path_name(&root).to_string();
         let home = app.homes.get(&machine).cloned().unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
         let short = if !home.is_empty() && root.starts_with(&home) { format!("~{}", &root[home.len()..]) } else { root.clone() };
         // Its harnesses in counts (who needs you there), then how many.
@@ -438,6 +541,9 @@ pub fn mode_rows(app: &App) -> Vec<Row> {
         ("#", "projects", "a project folder, then its harnesses", String::new()), (":", "models", "local, shared, subscriptions, APIs", hint("choose-tree -i")),
         ("*", "store", "the Harness Store", hint("choose-tree -S"))];
     let mut rows: Vec<Row> = modes.iter().map(|(p, t, d, k)| Row::new(format!("mode:{p}"), format!("{p} {t}")).detail(vec![span(*d, Style::default().add_modifier(ratatui::style::Modifier::DIM))]).right(k.clone())).collect();
+    // The harness list's keys: its own line shows only the main ones, and points here.
+    const LIST_KEYS: [(&str, &str); 13] = [("enter", "add pane"), ("C-t", "new window"), ("C-v", "beside"), ("C-x", "below"), ("M-enter", "here"), ("tab", "mark"), ("M-1..9", "answer"), ("M-a", "type an answer"), ("M-m", "read"), ("M-s", "message"), ("M-r", "restart"), ("M-p", "pause"), ("C-/", "preview")];
+    rows.extend(LIST_KEYS.iter().map(|(k, what)| Row::new(format!("listkey:{k}"), format!("{k:<7} {what}")).extra("harness list").right("harness list")));
     let prefix = crate::keys::name(&app.keymap.prefix);
     // Each key as part of its line (as fzf would be given it): searched for as any word is
     // (`C-b z`, `PPage`), lit only where the query matches.
@@ -455,12 +561,12 @@ pub fn inbox_rows(app: &App) -> Vec<Row> {
         // a question, answered where it stands (M-1…9, M-a).
         let who = [a.name.clone(), a.project.clone(), app.fleet.machine_name(&a.machine_id)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
         let options = q.options.iter().enumerate().map(|(i, o)| format!("{} {o}", i + 1)).collect::<Vec<_>>().join(" · ");
-        let (mark, mark_color) = engine_mark(&a.engine);
+        let (mark, _) = engine_mark(&a.engine);
         let since = crate::fleet::now_ms().saturating_sub(q.since.elapsed().as_millis() as u64);
         let mut detail = vec![span(who.clone(), fg(theme::MUTED))];
         if !options.is_empty() { detail.push(span(format!("  {options}"), fg(theme::accent()))) }
         rows.push(Row::new(format!("{}:{}#", a.machine_id, a.id), q.prompt.clone()).extra(format!("{who} {} {options}", a.branch))
-            .lead(vec![span("? ", fg(theme::ATTENTION).add_modifier(ratatui::style::Modifier::BOLD)), span(mark, fg(mark_color)), span(" ", Style::default())])
+            .lead(vec![span("? ", fg(theme::ATTENTION).add_modifier(ratatui::style::Modifier::BOLD)), span(mark, theme::engine_style(&a.engine)), span(" ", Style::default())])
             .detail(detail)
             .right(ago(since)));
     }
@@ -481,18 +587,19 @@ pub fn command_rows(app: &App) -> Vec<Row> {
     let own = COMMANDS.iter().map(|(id, title, _, hint, group)| {
         let key = own_key(app, id).unwrap_or_default();
         // (Tier 0: searched, listed above every tmux command that matches — `appe` is Appearance,
-        // not a word in set-buffer's description.)
-        Row::new(format!("cmd:{id}"), *title).extra(format!("{id} {hint} {group}")).detail(vec![span(*hint, fg(theme::MUTED))]).right(key).group(*group)
+        // not a word in set-buffer's description. A row shows its name and key only: the hint is
+        // searched, not printed, so the list is not a wall of text.)
+        Row::new(format!("cmd:{id}"), title.trim_end_matches('…')).extra(format!("{id} {hint} {group}")).right(key).group(*group)
     });
     // tmux's after them, grouped (Windows, Panes…), and none one of hn's runs already (Copy mode is
     // copy-mode): each group's rows together, in TMUX_GROUPS' order.
     let ours: Vec<&str> = COMMANDS.iter().filter_map(|(id, ..)| runs_of(id)).collect();
-    let mut tmux: Vec<(usize, Row)> = crate::commands::COMMANDS.iter().filter(|(name, ..)| !ours.contains(name)).map(|(name, alias, about)| {
+    let mut tmux: Vec<(usize, Row)> = crate::commands::COMMANDS.iter().filter(|(name, ..)| !ours.contains(name)).map(|(name, alias, _)| {
         let key = app.keymap.key_for_name(name).unwrap_or_default();
         let group = tmux_group(name);
-        // (Found by its name and alias: its description is shown, not searched — a word in it
+        // (Found by its name and alias: its description is neither shown nor searched — a word in it
         // would outrank what you meant, `appe` → set-buffer's "appends".)
-        let row = Row::new(format!("tmux:{name}"), *name).extra(alias.to_string()).detail(vec![span(*about, fg(theme::MUTED))]).right(key).group(format!("tmux · {group}")).tier(1);
+        let row = Row::new(format!("tmux:{name}"), *name).extra(alias.to_string()).right(key).group(format!("tmux · {group}")).tier(1);
         (TMUX_GROUPS.iter().position(|g| *g == group).unwrap_or(TMUX_GROUPS.len()), row)
     }).collect();
     tmux.sort_by_key(|(g, _)| *g);
@@ -517,14 +624,16 @@ fn tmux_group(name: &str) -> &'static str {
 }
 
 /// The command list as it shows: hn's own commands and one row for tmux's — searched, tmux's too,
-/// after hn's (their tier); [in_tmux] (Enter on that row): tmux's alone, grouped.
+/// after hn's (their tier); [in_tmux] (Enter on that row): tmux's alone, grouped. The Panes
+/// commands show only to a search: a harness is a pane already, and their keys stay as they are.
 pub fn command_rows_for(app: &App, searching: bool, in_tmux: bool) -> Vec<Row> {
     let all = command_rows(app);
     if in_tmux { return all.into_iter().filter(|r| r.id.starts_with("tmux:")).collect() }
-    let n = crate::commands::COMMANDS.len();
-    let more = Row::new("cmd:tmux-commands", "tmux commands…").extra("tmux every command")
-        .detail(vec![span(format!("every tmux command, grouped — {n} of them"), fg(theme::MUTED))]).group("Settings & help");
-    let (own, tmux): (Vec<Row>, Vec<Row>) = all.into_iter().partition(|r| r.id.starts_with("cmd:"));
+    let more = Row::new("cmd:tmux-commands", "tmux commands").extra("tmux every command").group("Settings & help");
+    // (Sign out is in the Account panel already, and Take control is a rare repair: both are listed
+    // only to a search, as the Panes commands are.)
+    let rare = |r: &Row| matches!(r.id.as_str(), "cmd:signout" | "cmd:take");
+    let (own, tmux): (Vec<Row>, Vec<Row>) = all.into_iter().filter(|r| searching || (r.group.as_deref() != Some("Panes") && !rare(r))).partition(|r| r.id.starts_with("cmd:"));
     // (The row for tmux's after hn's own settings, before Close hn.)
     let at = own.iter().position(|r| r.id == "cmd:quit").unwrap_or(own.len());
     let mut rows = own;
@@ -563,9 +672,9 @@ pub const KEYBINDS: &[(&str, &str, &str)] = &[
     ("Pane right", "select-pane -R", "Navigation"),
     ("Pane up", "select-pane -U", "Navigation"),
     ("Pane down", "select-pane -D", "Navigation"),
-    ("Next swarm", "next-window", "Navigation"),
-    ("Previous swarm", "previous-window", "Navigation"),
-    ("Last swarm", "last-window", "Navigation"),
+    ("Next Tab", "next-window", "Navigation"),
+    ("Previous Tab", "previous-window", "Navigation"),
+    ("Last Tab", "last-window", "Navigation"),
     ("Split right", "split-window -h", "Panes"),
     ("Split down", "split-window", "Panes"),
     ("Close pane", "kill-pane", "Panes"),
@@ -574,11 +683,11 @@ pub const KEYBINDS: &[(&str, &str, &str)] = &[
     ("Next layout", "next-layout", "Panes"),
     ("Copy mode", "copy-mode", "Panes"),
     ("Find in pane…", "find-window", "Panes"),
-    ("New swarm", "new-window", "Swarms (windows)"),
-    ("Rename swarm…", "rename-window", "Swarms (windows)"),
-    ("Close swarm", "kill-window", "Swarms (windows)"),
-    ("Move pane to a new swarm", "break-pane", "Swarms (windows)"),
-    ("New harness…", "new-harness", "Harnesses"),
+    ("New Tab", "new-window", "Tabs (tmux windows)"),
+    ("Rename Tab…", "rename-window", "Tabs (tmux windows)"),
+    ("Close Tab", "kill-window", "Tabs (tmux windows)"),
+    ("Move pane to a new tab", "break-pane", "Tabs (tmux windows)"),
+    ("New Harness…", "new-harness", "Harnesses"),
     ("New terminal", "new-terminal", "Harnesses"),
     ("Models…", "choose-tree -i", "Harnesses"),
     ("Send to harness…", "send-task", "Harnesses"),
@@ -631,7 +740,6 @@ pub fn machine_rows(app: &App) -> Vec<Row> {
         // (The harnesses' marks, no round ones: `✓` connected, a spinner connecting, `?` to link…)
         let (dot, color) = theme::machine_mark(&m.reach, m.online(), app.tick);
         let word: String = match &m.reach {
-            _ if m.local && m.reach == Reach::Ready => "this computer".into(),
             Reach::Ready => "connected".into(),
             Reach::Connecting => "connecting…".into(),
             Reach::NeedsLink => "not linked — M-l links it".into(),
@@ -685,6 +793,11 @@ pub fn theme_sections(app: &App) -> Vec<Row> {
         // ── status bar ──
         sec("section:bar", "Status bar", "status_bar", status_bar_of(app)),
         sec("section:boxes", "Borders", "every pane its own box", if border_style_of(app) == "box" { "on" } else { "off" }),
+        // ── status bar tabs ──
+        sec("section:tab", "Tab", "how the current tab is marked", tab_active_of(app)),
+        // (No "Tab name": a tab shows the selected pane's title, or auto rename's name. `@hn-window-name
+        // tmux` in a tmux.conf or tui.toml still shows the window's name instead.)
+        sec("section:autorename", "Auto rename", "a window named for its repo and its work", if app.options.auto_rename() { "on" } else { "off" }),
         // (Keys are Keybinds', a panel of their own in Commands.)
     ]
 }
@@ -696,6 +809,9 @@ fn status_bar_of(app: &App) -> &'static str { match app.options.status_bar() { "
 
 /// How panes are set apart: `box` unless `@hn-border line`.
 fn border_style_of(app: &App) -> &'static str { app.options.border_style() }
+
+/// How the current tab is marked: `star` (default) | `filled` (`@hn-window-active`).
+fn tab_active_of(app: &App) -> &'static str { if app.options.get("@hn-window-active", "", None).as_deref() == Some("filled") { "filled" } else { "star" } }
 
 /// The look/theme picker, level two: the options of one section. Enter on one applies it (and the
 /// ▼ moves to it); Left/Esc returns to the section list.
@@ -738,6 +854,19 @@ pub fn theme_options(app: &App, section: &str) -> Vec<Row> {
         "boxes" => { let cur = border_style_of(app);
             [("box", "on", "every pane its own box"), ("line", "off", "tmux's lines between panes")]
                 .iter().map(|(v, label, hint)| opt(format!("border_style:{v}"), label, cur == *v, hint)).collect() }
+        "tab" => { let cur = tab_active_of(app);
+            // (`pane`, an older tui.toml's word, is `short`.)
+            let named = match o.get("@hn-window-name", "", None).as_deref() { Some("full") => "full", Some("tmux") => "tmux", _ => "short" };
+            let short = format!("names cut to {} columns, as tmux's", crate::options::TAB_NAME_COLS);
+            [("star", "star", "the current tab is marked *"), ("filled", "filled", "the current tab is filled (inverted)")]
+                .iter().map(|(v, label, hint)| opt(format!("window_active:{v}"), label, cur == *v, hint))
+                .chain([("short", "short names", short.as_str()), ("full", "full names", "each tab's whole name")]
+                    .iter().map(|(v, label, hint)| opt(format!("window_name:{v}"), label, named == *v, hint)))
+                .collect() }
+        "autorename" => { let cur = if o.auto_rename() { "on" } else { "off" };
+            [("on", "a window with a repo is named for it and its work, by a small model, in the background (Harness TUI LMStudio)"),
+             ("off", "windows keep the names they have")]
+                .iter().map(|(v, hint)| opt(format!("auto_rename:{v}"), v, cur == *v, hint)).collect() }
         _ => vec![],
     }
 }
@@ -749,18 +878,17 @@ pub fn new_machine_rows(app: &App, prefer: &str) -> Vec<Row> {
         let running = app.fleet.agents.values().filter(|a| a.machine_id == m.id && a.status == "active").count();
         Row::new(m.id.clone(), app.fleet.machine_name(&m.id))
             .lead(vec![span(if m.id == prefer { "✓ " } else { "  " }, fg(theme::accent()))])
-            .detail(vec![span(format!("{}{running} running", if m.local { "this computer · " } else { "" }), fg(theme::MUTED))])
+            .detail(vec![span(format!("{running} running"), fg(theme::MUTED))])
     }).collect();
     rows.sort_by_key(|r| r.id != prefer);
     rows
 }
 
 pub fn new_what_rows(catalog: &[Value]) -> Vec<Row> {
-    let mut rows: Vec<Row> = ENGINES.iter().map(|e| {
-        let (mark, color) = engine_mark(e);
+    let mut rows: Vec<Row> = ENGINES.iter().filter(|e| **e != "terminal").map(|e| {
+        let (mark, _) = engine_mark(e);
         Row::new(format!("engine:{e}"), engine_label(e)).extra(*e).group("Agents")
-            .lead(vec![span(mark, fg(color)), span(" ", Style::default())])
-            .detail(vec![span(if *e == "terminal" { "a plain shell" } else { "" }, fg(theme::MUTED))])
+            .lead(vec![span(mark, theme::engine_style(e)), span(" ", Style::default())])
     }).collect();
     for row in catalog {
         if row.get("installed").and_then(Value::as_bool) == Some(false) || row.get("kind").and_then(Value::as_str) == Some("viewer") { continue }
@@ -768,6 +896,7 @@ pub fn new_what_rows(catalog: &[Value]) -> Vec<Row> {
         let name = row.get("name").and_then(Value::as_str).unwrap_or(id);
         let description = row.get("description").and_then(Value::as_str).unwrap_or("");
         let engine = row.get("engine").and_then(Value::as_str).unwrap_or("claude");
+        if engine == "terminal" { continue }
         rows.push(Row::new(format!("dsh:{id}:{engine}"), name).extra(format!("{id} {description}")).group("From the Store")
             .lead(vec![span("◆ ", fg(theme::TEAL))]).detail(vec![span(description.to_string(), fg(theme::MUTED))]));
     }
@@ -792,15 +921,205 @@ pub fn route_rows(reply: &Value) -> Vec<Row> {
     let mut rows: Vec<Row> = reply.get("candidates").and_then(Value::as_array).cloned().unwrap_or_default().iter().filter_map(|c| {
         let agent = c.get("agentId")?.as_str()?;
         let machine = c.get("machineId")?.as_str()?;
-        let (mark, color) = engine_mark(c.get("engine").and_then(Value::as_str).unwrap_or(""));
+        let engine = c.get("engine").and_then(Value::as_str).unwrap_or("");
+        let mark = engine_mark(engine).0;
         let confidence = c.get("confidence").and_then(Value::as_f64).unwrap_or(0.0);
         Some(Row::new(format!("{machine}:{agent}"), c.get("name").and_then(Value::as_str).unwrap_or(agent).to_string())
-            .lead(vec![span(mark, fg(color)), span(" ", Style::default())])
+            .lead(vec![span(mark, theme::engine_style(engine)), span(" ", Style::default())])
             .detail(vec![span(c.get("recent").and_then(Value::as_str).unwrap_or("").to_string(), fg(theme::MUTED))])
             .right(format!("{}  {}", c.get("machine").and_then(Value::as_str).unwrap_or(""), if confidence > 0.0 { format!("{}%", (confidence * 100.0) as u32) } else { String::new() })))
     }).collect();
     rows.sort_by_key(|r| !r.id.ends_with(best) || best.is_empty());
     rows
+}
+
+#[cfg(test)]
+mod agent_row_tests {
+    use super::*;
+    use crate::app::App;
+    use serde_json::json;
+
+    /// studio (this computer) and lab, harnesses in webapp and api on both, one with no folder.
+    fn app() -> App {
+        let (sink, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(19789, sink, (150, 42));
+        app.fleet.local_id = "local".into();
+        for (id, name) in [("local", "studio"), ("lab", "lab")] {
+            app.fleet.machines.push(crate::fleet::Machine { shared: false, id: id.into(), name: name.into(), local: id == "local", status: "online".into(), reach: crate::fleet::Reach::Ready });
+        }
+        let at = |minute: u32| format!("2026-01-30T09:{minute:02}:00.000Z");
+        let in_folder = |name: &str| json!({"name": name, "cwd": format!("/src/{name}"), "branch": "main"});
+        app.fleet.merge_roster("local", &[
+            json!({"id": "a1", "name": "fix login", "engine": "claude", "project": in_folder("webapp"), "updatedAt": at(50)}),
+            json!({"id": "a2", "name": "rate limit", "engine": "codex", "project": in_folder("api"), "updatedAt": at(40)}),
+            json!({"id": "a3", "name": "release notes", "engine": "claude", "project": in_folder("webapp"), "updatedAt": at(30)}),
+            json!({"id": "a4", "name": "scratch", "engine": "claude", "updatedAt": at(5)}),
+        ]);
+        app.fleet.merge_roster("lab", &[
+            json!({"id": "b1", "name": "train", "engine": "codex", "project": in_folder("webapp"), "updatedAt": at(45)}),
+            json!({"id": "b2", "name": "ops shell", "engine": "terminal", "project": {"cwd": "/home/me/ops"}, "updatedAt": at(20)}),
+        ]);
+        app
+    }
+
+    fn by_group(rows: &[Row]) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+        for r in rows {
+            let g = r.group.clone().unwrap_or_default();
+            match out.last_mut() { Some((last, names)) if *last == g => names.push(r.label.clone()), _ => out.push((g, vec![r.label.clone()])) }
+        }
+        out
+    }
+
+    /// C-b s: the machine with the newest harness first, each machine's folders under it, the
+    /// newest folder first, a folder of the same name on two machines kept apart.
+    #[test]
+    fn harnesses_are_grouped_by_machine_then_folder_newest_first() {
+        let app = app();
+        let rows = agent_rows(&app, Filter::All, None, None);
+        let got: Vec<(String, String, Vec<String>)> = {
+            let mut out: Vec<(String, String, Vec<String>)> = Vec::new();
+            // (Their fixed dates are long past: each folder also closes with its `▸ N older`.)
+            for r in rows.iter().filter(|r| !r.id.starts_with(OLDER_ROW)) {
+                let (s, g) = (r.section.clone().unwrap_or_default(), r.group.clone().unwrap_or_default());
+                match out.last_mut() { Some((ls, lg, names)) if *ls == s && *lg == g => names.push(r.label.clone()), _ => out.push((s, g, vec![r.label.clone()])) }
+            }
+            out
+        };
+        let s = |t: &str| t.to_string();
+        assert_eq!(got, vec![
+            (s("studio"), s("webapp"), vec![s("fix login"), s("release notes")]),
+            (s("studio"), s("api"), vec![s("rate limit")]),
+            (s("studio"), s("No folder"), vec![s("scratch")]),
+            (s("lab"), s("webapp"), vec![s("train")]),
+            (s("lab"), s("ops"), vec![s("ops shell")]),
+        ]);
+    }
+
+    fn make_old(app: &mut App, machine: &str, id: &str) {
+        let a = app.fleet.agents.get_mut(&(machine.to_string(), id.to_string())).unwrap();
+        a.updated_at = crate::fleet::now_ms() - 30 * 24 * 60 * 60 * 1000;
+        a.active_at = 0;
+    }
+
+    fn opened(rows: Vec<Row>) -> Picker {
+        let mut p = Picker::new("t", "t");
+        p.live = true;
+        p.set_rows(rows);
+        p
+    }
+
+    fn visible_labels(p: &Picker) -> Vec<String> { p.visible.iter().map(|(i, _)| { let r = &p.rows[*i]; if r.id.starts_with(OLDER_ROW) { r.right.clone() } else { r.label.clone() } }).collect() }
+
+    /// A harness untouched for over a week folds under its folder's `▸ N older`; Enter's unfolding
+    /// brings it back, a search finds it with no such row, and one active or on screen never folds.
+    #[test]
+    fn old_harnesses_fold_until_opened_or_searched() {
+        let mut app = app();
+        for a in app.fleet.agents.values_mut() { a.updated_at = crate::fleet::now_ms(); }
+        make_old(&mut app, "local", "a1");
+        make_old(&mut app, "local", "a2");
+        assert_eq!(agent_rows(&app, Filter::All, None, None).iter().filter(|r| r.id.starts_with(OLDER_ROW)).count(), 2, "one for webapp, one for api");
+        let mut p = opened(agent_rows(&app, Filter::All, None, None));
+        // The folder's heading is the button: first in its folder, its name and its count.
+        let at = p.rows.iter().position(|r| r.right == "▸ 1 older" && r.group.as_deref() == Some("webapp")).unwrap();
+        assert_eq!(p.rows[at].label, "webapp");
+        assert_eq!(p.rows[at + 1].group.as_deref(), Some("webapp"));
+        assert!(at == 0 || p.rows[at - 1].section != p.rows[at].section || p.rows[at - 1].group != p.rows[at].group);
+        let names = visible_labels(&p);
+        assert!(names.contains(&"▸ 1 older".to_string()), "{names:?}");
+        assert!(!names.contains(&"fix login".to_string()) && !names.contains(&"rate limit".to_string()), "{names:?}");
+
+        let key = p.rows.iter().find(|r| r.label == "fix login").and_then(|r| r.older.clone()).unwrap();
+        p.unfolded.insert(key);
+        p.refilter();
+        let names = visible_labels(&p);
+        assert!(names.contains(&"fix login".to_string()) && !names.contains(&"rate limit".to_string()), "{names:?}");
+
+        let mut p = opened(agent_rows(&app, Filter::All, None, None));
+        p.query = "rate".into();
+        p.refilter();
+        let names = visible_labels(&p);
+        assert!(names.contains(&"rate limit".to_string()) && !names.iter().any(|n| n.contains("older")), "{names:?}");
+
+        app.fleet.agents.get_mut(&("local".to_string(), "a2".to_string())).unwrap().working = true;
+        let p = opened(agent_rows(&app, Filter::All, None, None));
+        assert!(visible_labels(&p).contains(&"rate limit".to_string()));
+    }
+
+    /// A project's own list shows all its harnesses: it was asked for by name.
+    #[test]
+    fn a_projects_list_does_not_fold() {
+        let mut app = app();
+        make_old(&mut app, "lab", "b1");
+        let root = app.fleet.agents[&("lab".to_string(), "b1".to_string())].cwd.clone();
+        let rows = agent_rows(&app, Filter::All, Some("lab"), Some(&root));
+        assert!(rows.iter().all(|r| r.older.is_none() && !r.id.starts_with(OLDER_ROW)));
+    }
+
+    /// A row is its status, name and time: where it works is its heading, not said again in it.
+    #[test]
+    fn a_row_says_no_machine_or_folder() {
+        let mut app = app();
+        app.fleet.agents.get_mut(&("local".to_string(), "a1".to_string())).unwrap().pr = Some(crate::fleet::Pr { number: 4812, state: "Open".into(), url: String::new() });
+        let rows = agent_rows(&app, Filter::All, None, None);
+        let row = rows.iter().find(|r| r.label == "fix login").unwrap();
+        for word in ["studio", "webapp", "4812"] { assert!(!row.right.contains(word), "{word} in {:?}", row.right); }
+        assert!(row.detail.iter().all(|s| s.content.is_empty()), "{:?}", row.detail);
+        assert!(!row.right.is_empty(), "how long it has been as it is");
+        // Still found by where it works and its pull request.
+        assert!(row.extra.contains("studio") && row.extra.contains("webapp") && row.extra.contains("4812"), "{}", row.extra);
+    }
+
+    /// A harness waiting on you keeps its question in its row: M-1…9 answer it from the list, the
+    /// preview hidden or not.
+    #[test]
+    fn a_waiting_harness_keeps_its_question() {
+        let mut app = app();
+        app.fleet.agents.get_mut(&("local".to_string(), "a2".to_string())).unwrap().question = Some(crate::fleet::Question {
+            request_id: "r1".into(), answer_key: String::new(), prompt: "Use Redis?".into(), options: vec![], multi: false, since: std::time::Instant::now(),
+        });
+        let rows = agent_rows(&app, Filter::All, None, None);
+        let line = |name: &str| rows.iter().find(|r| r.label == name).unwrap().detail.iter().map(|s| s.content.to_string()).collect::<String>();
+        assert_eq!(line("rate limit"), "Use Redis?");
+        assert_eq!(line("fix login"), "");
+    }
+
+    /// A row leads with its agent's icon alone; how it is, in a word, comes before the time
+    /// (`idle 15s`), not as a mark.
+    #[test]
+    fn a_rows_status_is_a_word_by_its_time() {
+        let mut app = app();
+        app.fleet.agents.get_mut(&("local".to_string(), "a2".to_string())).unwrap().working = true;
+        let rows = agent_rows(&app, Filter::All, None, None);
+        let row = |name: &str| rows.iter().find(|r| r.label == name).unwrap();
+        let lead: String = row("fix login").lead.iter().map(|s| s.content.to_string()).collect();
+        assert_eq!(lead, format!("{} ", engine_mark("claude").0));
+        assert!(row("fix login").right.starts_with("idle "), "{}", row("fix login").right);
+        assert!(row("rate limit").right.starts_with("working "), "{}", row("rate limit").right);
+        assert!(row("rate limit").right.ends_with(&ago(app.fleet.agents[&("local".to_string(), "a2".to_string())].state_since(State::Working))));
+    }
+
+    /// The list goes by the time each row shows: the shortest first (a turn that just began
+    /// before one last active a while ago), and its heading with it.
+    #[test]
+    fn the_shortest_time_comes_first() {
+        let mut app = app();
+        let a2 = app.fleet.agents.get_mut(&("local".to_string(), "a2".to_string())).unwrap();
+        a2.working = true;
+        a2.since = crate::fleet::now_ms();
+        let groups = by_group(&agent_rows(&app, Filter::All, None, None));
+        assert_eq!(groups[0], ("api".to_string(), vec!["rate limit".to_string()]));
+        assert_eq!(groups[1].0, "webapp");
+    }
+
+    /// One machine's harnesses (from the machines list) are headed by their folder alone.
+    #[test]
+    fn one_machines_list_heads_by_folder() {
+        let app = app();
+        let groups: Vec<String> = by_group(&agent_rows(&app, Filter::All, Some("lab"), None)).into_iter().map(|(g, _)| g).collect();
+        assert_eq!(groups, ["webapp", "ops"]);
+    }
 }
 
 #[cfg(test)]
@@ -813,7 +1132,7 @@ mod theme_row_tests {
         let (sink, _) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(19789, sink, (150, 42));
         app.fleet.local_id = "local".into();
-        app.fleet.machines.push(crate::fleet::Machine {
+        app.fleet.machines.push(crate::fleet::Machine { shared: false,
             id: "local".into(), name: "studio".into(), local: true, status: "online".into(), reach: crate::fleet::Reach::Ready,
         });
         app.homes.insert("local".into(), "/home/dev".into());
@@ -827,7 +1146,7 @@ mod theme_row_tests {
         let ids: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec!["section:theme", "section:status", "section:focus",
             // ── status bar ──
-            "section:bar", "section:boxes"]);
+            "section:bar", "section:boxes", "section:tab", "section:autorename"]);
         // Each section shows its current value and opens onto a non-empty option list.
         assert!(rows.iter().all(|r| !r.right.is_empty()), "each section shows a value");
         for r in &rows {
@@ -872,6 +1191,40 @@ mod theme_row_tests {
         assert!(theme_options(&app, "split").is_empty());
     }
 
+    #[test]
+    fn the_tab_section_lists_its_choices_and_there_is_no_tab_name_section() {
+        let a0 = app();
+        let tab_rows = theme_options(&a0, "tab");
+        let tab_ids: Vec<&str> = tab_rows.iter().map(|r| r.id.as_str()).collect();
+        // (How long a tab's name is shown is in the same section: short, the default, or full.)
+        assert_eq!(tab_ids, vec!["window_active:star", "window_active:filled", "window_name:short", "window_name:full"]);
+        assert!(tab_rows[2].lead.iter().any(|s| s.content.contains('✓')), "short names by default");
+        // The mark follows the option in use.
+        let mut a1 = app();
+        let global = crate::options::SetFlags { global: true, ..Default::default() };
+        let _ = a1.options.set("@hn-window-active", Some("filled"), &global, "", 0);
+        let filled = theme_options(&a1, "tab");
+        let idx = filled.iter().position(|r| r.id == "window_active:filled").unwrap();
+        assert!(filled[idx].lead.iter().any(|s| s.content.as_ref() == "✓ "));
+        // No Tab name: a tab shows the selected pane's title, or auto rename's name.
+        assert!(theme_options(&a0, "tabname").is_empty());
+        assert!(!theme_sections(&a0).iter().any(|r| r.id == "section:tabname"));
+    }
+
+    /// Auto rename is a switch of its own in Appearance, off until turned on, and saved to tui.toml.
+    #[test]
+    fn auto_rename_is_a_switch_off_until_turned_on() {
+        let mut app = app();
+        let section = |app: &App| theme_sections(app).into_iter().find(|r| r.id == "section:autorename").map(|r| r.right).unwrap();
+        assert_eq!(section(&app), "off");
+        assert_eq!(theme_options(&app, "autorename").iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["auto_rename:on", "auto_rename:off"]);
+        assert_eq!(app.set_look("auto_rename", "on"), "auto rename: on");
+        assert!(app.options.auto_rename());
+        assert_eq!(section(&app), "on");
+        let look = crate::config::Look { auto_rename: Some("on".into()), ..Default::default() };
+        assert!(look.assignments().contains(&("@hn-auto-rename".into(), "on".into())), "tui.toml's auto_rename turns it on at start");
+    }
+
     // ── keys ──
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -906,12 +1259,15 @@ mod theme_row_tests {
         let own: Vec<&Row> = rows.iter().filter(|r| r.id.starts_with("cmd:")).collect();
         assert!(rows.iter().all(|r| r.id.starts_with("cmd:")), "tmux's are behind their one row");
         assert!(own.iter().any(|r| r.id == "cmd:tmux-commands"));
+        // The Panes commands only to a search (a harness is a pane already).
+        assert!(!rows.iter().any(|r| r.group.as_deref() == Some("Panes")), "no Panes until searched");
+        assert!(command_rows_for(&app, true, false).iter().any(|r| r.id == "cmd:split-right"), "searched, Split right is there");
         let inside = command_rows_for(&app, false, true);
         assert!(inside.iter().all(|r| r.id.starts_with("tmux:")), "inside: tmux's only");
         let tmux: Vec<&Row> = inside.iter().collect();
         // Sentence case: no word after the first starts with a capital (but hn and names).
         for r in &own {
-            let caps: Vec<&str> = r.label.split_whitespace().skip(1).filter(|w| w.starts_with(|c: char| c.is_uppercase())).collect();
+            let caps: Vec<&str> = r.label.split_whitespace().skip(1).filter(|w| w.starts_with(|c: char| c.is_uppercase()) && !["Tab", "Tab…", "Harness…"].contains(w)).collect();
             assert!(caps.is_empty(), "{:?} {caps:?}", r.label);
         }
         // Grouped: each group's rows together, every group named for tmux.
@@ -921,13 +1277,49 @@ mod theme_row_tests {
         // Never twice: copy-mode, new-window, clone-harness are hn's own already.
         for name in ["copy-mode", "new-window", "clone-harness", "kill-pane"] { assert!(!tmux.iter().any(|r| r.label == name), "{name} twice") }
         assert!(tmux.iter().any(|r| r.label == "select-layout"));
-        // Searched: hn's matches before tmux's, whatever they score.
+        // Searched: rows whose name shows what you typed first, hn's before tmux's whatever they
+        // score; then the rows only their hidden words name.
         let mut p = crate::picker::Picker::new("Commands", "");
+        p.search_extra = true; // as the panel opens it: a row's hint is searched, not shown
         p.set_rows(command_rows_for(&app, true, false));
         p.set_query("lay");
-        let shown: Vec<&str> = p.visible.iter().map(|(i, _)| p.rows[*i].id.as_str()).collect();
-        let first_tmux = shown.iter().position(|id| id.starts_with("tmux:")).unwrap();
-        assert!(shown[..first_tmux].contains(&"cmd:layout") && shown[first_tmux..].iter().all(|id| id.starts_with("tmux:")), "{shown:?}");
+        let shown: Vec<(&str, bool)> = p.visible.iter().map(|(i, _)| (p.rows[*i].id.as_str(), p.rows[*i].label.to_lowercase().contains("lay"))).collect();
+        let named = shown.iter().take_while(|(_, says)| *says).count();
+        assert!(named > 1 && shown[named..].iter().all(|(_, says)| !says), "every row named `lay…` comes first: {shown:?}");
+        let first_tmux = shown[..named].iter().position(|(id, _)| id.starts_with("tmux:")).unwrap_or(named);
+        assert!(shown[first_tmux..named].iter().all(|(id, _)| id.starts_with("tmux:")), "hn's before tmux's: {shown:?}");
+        assert_eq!(shown.first().map(|(id, _)| *id), Some("cmd:layout"), "{shown:?}");
+    }
+
+    /// The list is names and keys: no description beside a row. Account is one row (Sign out is in
+    /// it), so Sign out is listed only to a search, and both words find their way.
+    #[test]
+    fn commands_show_names_and_keys_only_and_sign_out_is_found_by_search() {
+        let app = app();
+        for searching in [false, true] {
+            for row in command_rows_for(&app, searching, false).iter().chain(command_rows_for(&app, searching, true).iter()) {
+                assert!(row.detail.is_empty(), "{} has text beside it", row.label);
+            }
+        }
+        let listed = command_rows_for(&app, false, false);
+        assert!(listed.iter().any(|r| r.id == "cmd:account" && r.label == "Account"), "one Account row, without a sign-in suffix");
+        assert!(listed.iter().all(|r| !r.label.ends_with('…')), "names only, no trailing ellipsis");
+        assert!(!listed.iter().any(|r| r.id == "cmd:signout" || r.id == "cmd:take"), "Sign out and Take control are not listed");
+        for searching in [false, true] {
+            let mut groups: Vec<String> = Vec::new();
+            for g in command_rows_for(&app, searching, false).iter().filter(|r| r.id.starts_with("cmd:")).filter_map(|r| r.group.clone()) { if groups.last() != Some(&g) { groups.push(g) } }
+            assert_eq!(groups.iter().filter(|g| *g == "General").count(), 1, "one General heading (searching {searching}): {groups:?}");
+        }
+        let find = |query: &str| {
+            let mut p = crate::picker::Picker::new("Commands", "");
+            p.search_extra = true;
+            p.set_rows(command_rows_for(&app, true, false));
+            p.set_query(query);
+            p.visible.iter().map(|(i, _)| p.rows[*i].id.clone()).collect::<Vec<_>>()
+        };
+        assert!(find("sign out").contains(&"cmd:signout".to_string()), "searching finds Sign out");
+        assert!(find("sign in").contains(&"cmd:account".to_string()), "searching finds Account");
+        assert!(find("take control").contains(&"cmd:take".to_string()), "searching finds Take control");
     }
 
     /// Keybinds: the prefix and the second one first, then the commands grouped with their keys
@@ -940,7 +1332,7 @@ mod theme_row_tests {
         assert_eq!((rows[1].id.as_str(), rows[1].right.as_str()), ("prefix2", "none"));
         let mut groups: Vec<String> = Vec::new();
         for g in rows.iter().filter_map(|r| r.group.clone()) { if groups.last() != Some(&g) { groups.push(g) } }
-        assert_eq!(groups, ["Prefix", "Navigation", "Panes", "Swarms (windows)", "Harnesses", "General"]);
+        assert_eq!(groups, ["Prefix", "Navigation", "Panes", "Tabs (tmux windows)", "Harnesses", "General"]);
         assert_eq!(right(&app, "Split right"), "C-b %");
         assert!(theme_sections(&app).iter().all(|r| r.id != "section:keys") && theme_options(&app, "keys").is_empty());
     }
@@ -985,7 +1377,7 @@ mod theme_row_tests {
         assert_eq!(runs(&app, KeyCode::Char('%'), KeyModifiers::NONE), None);
         assert_eq!(right(&app, "Split right"), "C-b h");
         assert!(app.capturing.is_none());
-        let _ = change(&mut app, "Rename swarm…");
+        let _ = change(&mut app, "Rename Tab…");
         press(&mut app, KeyCode::F(5), KeyModifiers::NONE);
         assert!(runs(&app, KeyCode::F(5), KeyModifiers::NONE).is_some_and(|c| c.contains("command-prompt") && c.contains("rename-window")));
         assert_eq!(runs(&app, KeyCode::Char(','), KeyModifiers::NONE), None);
@@ -997,14 +1389,14 @@ mod theme_row_tests {
     fn a_key_in_use_needs_a_second_press() {
         let mut app = app();
         let _ = change(&mut app, "Split right");
-        assert_eq!(press(&mut app, KeyCode::Char('n'), KeyModifiers::NONE), "C-b n is Next swarm — n again to replace · Esc to keep");
+        assert_eq!(press(&mut app, KeyCode::Char('n'), KeyModifiers::NONE), "C-b n is Next Tab — n again to replace · Esc to keep");
         assert!(app.capturing.is_some(), "still waiting");
         assert_eq!(runs(&app, KeyCode::Char('n'), KeyModifiers::NONE).as_deref(), Some("next-window"));
         assert_eq!(runs(&app, KeyCode::Char('%'), KeyModifiers::NONE).as_deref(), Some("split-window -h"));
         assert!(press(&mut app, KeyCode::Char('n'), KeyModifiers::NONE).starts_with("Split right: C-b n"));
         assert!(app.capturing.is_none());
         assert_eq!(runs(&app, KeyCode::Char('n'), KeyModifiers::NONE).as_deref(), Some("split-window -h"));
-        assert_ne!(right(&app, "Next swarm"), "C-b n");
+        assert_ne!(right(&app, "Next Tab"), "C-b n");
         // A command with no title of its own is named by its command.
         let _ = change(&mut app, "Split down");
         assert!(press(&mut app, KeyCode::Char('t'), KeyModifiers::NONE).starts_with("C-b t is clock-mode — t again"));

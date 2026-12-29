@@ -6,28 +6,44 @@ import 'package:flutter/services.dart';
 
 import '../core/models.dart';
 import '../core/test_run.dart';
+import '../harness_os/harness_os.dart';
+import '../harness_os/intern_manage_dialog.dart';
+import '../harness_os/intern_setup_dialog.dart';
+import '../harness_os/intern_unlock_dialog.dart';
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
 import '../models/api_connections_controller.dart'
     show ApiModels, contextWindowLabel;
 import '../models/local_model.dart';
 import '../models/model_search_catalog.dart';
+import '../core/relative_time.dart';
 import '../shared/theme/app_theme.dart' as grid;
+import '../shared/widgets/fingerprint_text.dart';
+import '../state/account_devices.dart';
 import '../state/app_state.dart';
+import '../state/machine_devices.dart';
+import '../state/harness_activity.dart';
 import '../state/harness_sessions.dart';
 import '../state/harness_placement.dart';
 import '../state/swarm_navigation.dart';
 import '../state/swarm_search.dart';
+import 'visible_tick.dart';
 import '../terminal/terminal_text.dart';
+import 'finger_target.dart';
 import '../terminal/terminal_theme.dart';
 import '../terminal/terminal_theme_store.dart';
+import 'account_device_detail.dart'
+    show confirmDeviceAction, removeDeviceDetail;
 import 'machine_picker_form.dart';
+import 'machine_sharing_form.dart';
 import 'api_picker_form.dart';
+import 'close_children_dialog.dart';
 import 'swarm_search_preview.dart';
 import 'swarm_preview_scroll.dart';
 import 'terminal_text_action.dart';
 import 'desktop_chrome.dart';
 import 'key_hints.dart';
+import 'laid_out_list.dart';
 
 const resourcePickerCommands = {
   'picker.resource_toggle',
@@ -48,6 +64,16 @@ const resourcePickerCommands = {
   'picker.machine_cli',
 };
 
+/// Whether the focused control is in a form the preview has open — Rename…,
+/// Share…, an API's — which takes Escape for itself before anything around it.
+bool resourcePreviewFormFocused() {
+  final context = FocusManager.instance.primaryFocus?.context;
+  return context != null &&
+      (context.findAncestorWidgetOfExactType<MachinePickerForm>() != null ||
+          context.findAncestorWidgetOfExactType<MachineSharingForm>() != null ||
+          context.findAncestorWidgetOfExactType<ApiPickerForm>() != null);
+}
+
 /// Shortcuts act on the current result without moving focus out of search.
 class SearchPreviewControls {
   bool Function(String command)? dispatch;
@@ -58,13 +84,6 @@ class SearchPreviewControls {
     dispatch = null;
     commands = null;
   }
-}
-
-/// A block of text a person copies as it is — a command — drawn monospace and selectable by
-/// [_SwarmResourcePreviewState._details].
-class _Code {
-  const _Code(this.text);
-  final String text;
 }
 
 class _ResourceAction {
@@ -112,7 +131,8 @@ class SwarmResourcePreview extends StatefulWidget {
   State<SwarmResourcePreview> createState() => _SwarmResourcePreviewState();
 }
 
-class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
+class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
+    with WidgetsBindingObserver, VisibleTick<SwarmResourcePreview> {
   AppNotifier get app => widget.search.app;
   SwarmDestination? get row => widget.search.selected;
   ModelSearchEntry? get model => widget.search.models?.entries[row?.modelId];
@@ -121,12 +141,14 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
   late SwarmPreviewScrollController _scroll;
   final _actionFocus = FocusNode(debugLabel: 'Resource controls');
   final _buttonFocus = <String, FocusNode>{};
-  Timer? _resourceTimer;
   String? _focusedResource;
   bool _readingResources = false;
   MachinePickerFormKind? _machineForm;
   String? _formResource;
   var _formKey = GlobalKey<MachinePickerFormState>();
+  // The machine's sharing (MachineSharingForm), open in place of a machine form.
+  bool _sharing = false;
+  var _sharingKey = GlobalKey<MachineSharingFormState>();
   final _messages = <String, String>{};
   bool _apiFormOpen = false, _apiRemoving = false;
   String? _apiResource, _apiConnectionId;
@@ -136,22 +158,84 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
   bool get _machineSetup =>
       row?.isCreate == true && widget.search.isMachineMode;
   bool get _isManagement =>
-      row?.isMachine == true || row?.isModel == true || _machineSetup;
-  bool get _editingMachine => _machineForm != null && _formResource == row?.id;
+      row?.isMachine == true ||
+      row?.isModel == true ||
+      row?.isAccountDevice == true ||
+      _machineSetup;
+
+  MachineDevices? get _devices => widget.search.machineDevices;
+
+  /// The account's key for the selected row: the device itself, or the key of the machine it is.
+  AccountDevice? get _device {
+    final selected = row;
+    final devices = _devices;
+    if (selected == null || devices == null) return null;
+    if (selected.devicePub case final pub?) return devices.byPub(pub);
+    if (selected.isMachine) return devices.forMachine(selected.machineId!);
+    return null;
+  }
+
+  /// A dialog over the workspace: the picker steps aside while it is up, and takes the keys back after.
+  Future<T> _modal<T>(Future<T> Function() dialog) async {
+    widget.onModalChanged(true);
+    try {
+      return await dialog();
+    } finally {
+      widget.onModalChanged(false);
+      if (mounted) widget.onRefocus();
+    }
+  }
+
+  Future<bool> _confirm(String title, String detail, String action) => _modal(
+    () =>
+        confirmDeviceAction(context, title, detail, action, destructive: true),
+  );
+
+  /// Signs a phone, browser or a computer with no machine record out of the account, after asking.
+  Future<void> _removeDevice(AccountDevice device) async {
+    final devices = _devices;
+    if (devices == null) return;
+    final name = device.label.trim().isEmpty
+        ? 'this device'
+        : device.label.trim();
+    if (!await _confirm('Remove $name?', removeDeviceDetail, 'Remove')) return;
+    if (!mounted) return;
+    await devices.remove(device);
+  }
+
+  void _mine(AccountDevice device) => unawaited(_devices?.mine(device));
+  bool get _editingMachine =>
+      (_machineForm != null || _sharing) && _formResource == row?.id;
 
   void _editMachine(MachinePickerFormKind kind) {
     setState(() {
       _formKey = GlobalKey<MachinePickerFormState>();
       _machineForm = kind;
+      _sharing = false;
       _formResource = row?.id;
     });
   }
+
+  void _shareMachine() {
+    setState(() {
+      _sharingKey = GlobalKey<MachineSharingFormState>();
+      _machineForm = null;
+      _sharing = true;
+      _formResource = row?.id;
+    });
+  }
+
+  /// Add a machine shared with this account's domain, from Add machine. A machine shared with this
+  /// account, by its domain or by email alike, is never taken back off its list from here.
+  void _addSharedMachine(Machine machine) =>
+      unawaited(_run(() => app.addSharedMachine(machine.machineId)));
 
   void _closeMachineForm(String? message) {
     if (!mounted) return;
     setState(() {
       if (message != null && row != null) _messages[row!.id] = message;
       _machineForm = null;
+      _sharing = false;
       _formResource = null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -171,6 +255,58 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
       machine.nodeOnline != false &&
       !machine.needsLink &&
       machine.connectionStatus == ConnectionStatus.connected;
+
+  /// Only its owner manages an Intern 3 (CLI osDevice.ts refuses anyone else), and a browser
+  /// cannot reach its hotspot.
+  bool _ownsIntern(MachineState machine) =>
+      app.viewer == null &&
+      !machine.isLocalMachine &&
+      !machine.machine.isShared &&
+      !machine.machine.isSharedMachine;
+
+  Future<void> _manageIntern(String machineId) => _modal(
+    () => showInternManage(
+      context,
+      app,
+      machineId,
+      onUnlock: () => unawaited(_unlockIntern(machineId)),
+    ),
+  );
+
+  Future<void> _unlockIntern(String machineId) =>
+      _modal(() => showInternUnlock(context, app, machineId));
+
+  /// What the machine's Intern 3 status says, asked when it is shown, at most every few minutes
+  /// ([HarnessOs.refresh]).
+  List<Object> _internFacts(MachineState machine) {
+    final id = machine.machine.machineId;
+    final os = app.harnessOs;
+    if (_ownsIntern(machine)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(os.load());
+        if (_isOnline(machine)) unawaited(os.refresh(id));
+      });
+    }
+    // Offline, its last status is no longer what it is: switched off, or waiting at its password.
+    if (machine.nodeOnline == false) {
+      return [
+        if (os.encrypted(id))
+          'If it restarted, it waits for its password. Unlock it over its Wi-Fi “${os.hotspot(id)}”.',
+      ];
+    }
+    if (!os.runsHarnessOs(id)) return const [];
+    final release = os.parts(id)['os']?['running'];
+    return [
+      '',
+      (
+        'Intern 3',
+        release is String ? 'Harness OS ${HarnessOs.releaseOf(release)}' : '',
+      ),
+      if (os.wifi(id) case final ssid?) ('Wi-Fi', ssid),
+      if (os.updateAvailable(id)) ('Update', 'New version'),
+    ];
+  }
 
   /// Scope the picker to this machine's harnesses — the same list Enter on
   /// a project/machine group opens, so Rename/Delete are not the only doors.
@@ -248,9 +384,10 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
         if (mounted) widget.onRefocus();
       });
     }
-    if (_machineForm != null && _formResource != row?.id) {
+    if ((_machineForm != null || _sharing) && _formResource != row?.id) {
       // A click/query change closes the old editor before any later reply.
       _machineForm = null;
+      _sharing = false;
       _formResource = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) widget.onRefocus();
@@ -264,11 +401,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
   }
 
   Future<void> _readResources() async {
-    if (_readingResources ||
-        !widget.search.isMachineMode ||
-        !app.inForeground) {
-      return;
-    }
+    if (_readingResources || !widget.search.isMachineMode) return;
     _readingResources = true;
     try {
       await widget.search.refreshMachineResources();
@@ -284,15 +417,21 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
     widget.controls.dispatch = _dispatch;
     widget.controls.commands = _commands;
     widget.search.addListener(_searchChanged);
-    final interval =
-        widget.resourcePollInterval ??
-        (kUnderTest ? null : const Duration(seconds: 10));
-    if (interval != null) {
-      _resourceTimer = Timer.periodic(
-        interval,
-        (_) => unawaited(_readResources()),
-      );
-    }
+    // Machine metrics every 10 seconds while the preview can be seen, and once as it is seen
+    // again: a hidden window asks no machine.
+    if (_resourceEvery case final every?) visibleTick(every);
+  }
+
+  late final _resourceEvery =
+      widget.resourcePollInterval ??
+      (kUnderTest ? null : const Duration(seconds: 10));
+
+  @override
+  void onTick() => unawaited(_readResources());
+
+  @override
+  void onScreenChanged(bool onScreen) {
+    if (onScreen && _resourceEvery != null) onTick();
   }
 
   SwarmPreviewScrollController _scrollController() =>
@@ -331,7 +470,6 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
     if (widget.controls.dispatch == _dispatch) widget.controls.dispatch = null;
     if (widget.controls.commands == _commands) widget.controls.commands = null;
     widget.search.removeListener(_searchChanged);
-    _resourceTimer?.cancel();
     _actionFocus.dispose();
     for (final node in _buttonFocus.values) {
       node.dispose();
@@ -358,7 +496,10 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
     }
     if (_editingMachine &&
         widget.search.managing &&
-        _formKey.currentState?.handle(command) == true) {
+        (_sharing
+                ? _sharingKey.currentState?.handle(command)
+                : _formKey.currentState?.handle(command)) ==
+            true) {
       return true;
     }
     if (command == 'picker.resource_add_api' && widget.search.isModelMode) {
@@ -407,17 +548,6 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
           final selected = row!;
           unawaited(_run(() => widget.search.getModel(selected)));
         }
-        // A Jev model has nothing to Use: Enter starts one of yours that is downloaded, and copies
-        // how to call one that is on a grid.
-        if (row != null && widget.search.canStartJev(row)) {
-          final selected = row!;
-          unawaited(_run(() => widget.search.startJev(selected)));
-        } else if (widget.search.models?.entries[row?.modelId] case final jev?
-            when jev.isJev &&
-                jev.gridModel != null &&
-                !widget.search.canGetModel(row)) {
-          _copyJevRequest(jev);
-        }
         if (row?.isCreate == true) _addApi();
         // Model rows perform Use/Get directly; unavailable rows stay put.
         return true;
@@ -458,7 +588,9 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
     if (_editingApi) {
       _apiFormKey.currentState?.focus();
     } else if (_editingMachine) {
-      _formKey.currentState?.focus();
+      _sharing
+          ? _sharingKey.currentState?.focus()
+          : _formKey.currentState?.focus();
     } else {
       _focusActions();
     }
@@ -575,7 +707,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
         (pane) =>
             pane.machineId == selected.machineId && pane.agentId == agent.id,
       ),
-      working: machine.processingAgentIds.contains(agent.id),
+      activity: harnessActivity(app, selected.machineId!, agent.id),
       question: machine.blockedAgents[agent.id],
     );
   }
@@ -592,7 +724,24 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
     unawaited(
       _run(() async {
         try {
-          return await app.pauseAgent(session.machineId, session.agent.id);
+          // A harness that started others warns first (#5704), counted
+          // before the warning holds the screen.
+          final warning = await askChildrenWarning(app, [
+            (session.machineId, session.agent),
+          ]);
+          if (!mounted) return null;
+          final warned = warning == null
+              ? const CloseChildrenResult(CloseChildren.none)
+              : await _modal(() => showChildrenWarning(context, app, warning));
+          if (warned.choice == CloseChildren.cancel) return null;
+          final error = await app.pauseAgent(
+            session.machineId,
+            session.agent.id,
+          );
+          // The computers that did not keep its harnesses are said where
+          // Pause says its own.
+          return error ??
+              (warned.notKept.isEmpty ? null : warned.notKept.join(' '));
         } finally {
           search.releaseRow(session.id);
         }
@@ -607,6 +756,11 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
         catalog.refresh(force: true),
         catalog.manager.apis.refresh(),
         catalog.subscriptions.refresh(),
+        if (model?.account case final account?)
+          app.accounts.refresh(
+            catalog.accountsMachineId!,
+            id: model!.isPanesOwn ? null : account.id,
+          ),
       ]);
       return model?.controller?.error ??
           catalog.manager.error ??
@@ -659,16 +813,19 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
         );
         return Semantics(
           liveRegion: action.label == 'Working…',
-          child: DesktopPill(
-            key: ValueKey('resource-action:${action.command}'),
-            focusNode: node,
-            label: action.label,
-            compact: true,
-            onPressed: invoke,
-            foregroundColor: action.command == 'picker.resource_remove'
-                ? Theme.of(context).colorScheme.error
-                : null,
-            tooltip: [action.label, ?shortcut].join(' · '),
+          child: fingerTarget(
+            enabled: workspaceIsCompact(context),
+            DesktopPill(
+              key: ValueKey('resource-action:${action.command}'),
+              focusNode: node,
+              label: action.label,
+              compact: true,
+              onPressed: invoke,
+              foregroundColor: action.command == 'picker.resource_remove'
+                  ? Theme.of(context).colorScheme.error
+                  : null,
+              tooltip: [action.label, ?shortcut].join(' · '),
+            ),
           ),
         );
       }
@@ -689,6 +846,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
       },
       child: Wrap(
         key: const ValueKey('swarm-search-resource-actions'),
+        alignment: WrapAlignment.start,
         spacing: desktop ? 8 : cell.width * 2,
         runSpacing: desktop ? 8 : cell.height,
         children: [for (final action in _visibleActions()) button(action)],
@@ -745,17 +903,10 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
               widget.search.canGetModel(row) ||
               widget.search.isModelDownloadsRow(row) ||
               widget.search.isGridSetupRow(row) ||
-              widget.search.canExpandApi(row) ||
-              widget.search.isJevRow(row))
+              widget.search.canExpandApi(row))
         '$enter ${managing
             ? 'select'
-            : widget.search.isJevRow(row)
-            ? widget.search.actionLabel(row)
-            : widget.search.canSelectModel(row)
-            ? 'Use'
-            : widget.search.canGetModel(row)
-            ? 'Get'
-            : widget.search.isModelDownloadsRow(row) || widget.search.isGridSetupRow(row) || widget.search.canExpandApi(row)
+            : widget.search.canSelectModel(row) || widget.search.canGetModel(row) || widget.search.isModelDownloadsRow(row) || widget.search.isGridSetupRow(row) || widget.search.canExpandApi(row)
             ? widget.search.actionLabel(row)
             : _isManagement
             ? _machineSetup
@@ -832,6 +983,20 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
             () => _editMachine(MachinePickerFormKind.cli),
             command: 'picker.machine_cli',
           ),
+          // A browser cannot reach the box's hotspot page: Set up Intern 3 is the apps' own.
+          if (app.viewer == null)
+            _ResourceAction(
+              'Intern 3',
+              () => unawaited(_modal(() => showInternSetup(context, app))),
+              command: 'picker.machine_intern',
+            ),
+          // Machines shared with this account's domain: one click adds each.
+          for (final shared in app.machinesToAdd)
+            _ResourceAction(
+              'Add ${shared.displayName}',
+              busy ? null : () => _addSharedMachine(shared),
+              command: 'picker.machine_add_shared:${shared.machineId}',
+            ),
         ];
       }
       if (search.isModelMode) {
@@ -861,46 +1026,24 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
       final local = model?.local;
       final api = model?.api;
       final owner = model?.controller ?? catalog.manager;
-      if (model case final jev? when jev.isJev) {
-        final mine = jev.local;
-        final operating =
-            mine != null && owner.operationFor(mine)?.active == true;
+      if (local != null && owner.downloading(local)) {
+        // A download under way: cancelling it is the one action open while it runs.
         return [
-          if (mine != null && mine.canStop)
-            _ResourceAction(
-              'Stop',
-              busy || operating || owner.busy
-                  ? null
-                  : () => unawaited(
-                      _run(() async {
-                        await owner.control(mine, 'stop');
-                        return owner.error;
-                      }),
-                    ),
-              command: 'picker.model_stop',
-            )
-          else if (mine != null && !mine.downloaded)
-            _ResourceAction(
-              'Get',
-              !busy && search.canGetModel(selected)
-                  ? () => unawaited(_run(() => search.getModel(selected)))
-                  : null,
-              command: 'picker.model_download',
-            )
-          else if (mine != null)
-            _ResourceAction(
-              'Start',
-              !busy && search.canStartJev(selected)
-                  ? () => unawaited(_run(() => search.startJev(selected)))
-                  : null,
-              command: 'picker.model_start',
-            ),
-          if (jev.gridModel != null)
-            _ResourceAction(
-              'Copy request',
-              () => _copyJevRequest(jev),
-              command: 'picker.accept',
-            ),
+          _ResourceAction(
+            'Cancel download',
+            !busy &&
+                    owner.pendingId == null &&
+                    owner.machine?.connectionStatus ==
+                        ConnectionStatus.connected
+                ? () => unawaited(
+                    _run(() async {
+                      await owner.cancelDownload(local);
+                      return owner.error;
+                    }),
+                  )
+                : null,
+            command: 'picker.model_stop',
+          ),
         ];
       }
       if (local != null) {
@@ -974,8 +1117,10 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
           ),
         ];
       }
-      if (model?.subscription != null) {
+      if (model?.subscription != null || model?.account != null) {
         return [
+          if (search.accountPick(selected) case final pick?)
+            _ResourceAction(pick, _open, command: 'picker.accept'),
           _ResourceAction(
             'Refresh',
             busy ? null : _refreshModels,
@@ -991,6 +1136,25 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
         ),
       ];
     }
+    if (selected.isAccountDevice) {
+      final device = _device;
+      if (device == null) return const [];
+      final removing = _devices?.removing.contains(device.pub) == true;
+      return [
+        if (_devices?.canBeMine(device) == true)
+          _ResourceAction(
+            'It’s mine',
+            removing ? null : () => _mine(device),
+            command: 'picker.device_mine',
+          ),
+        if (!device.self)
+          _ResourceAction(
+            removing ? 'Removing…' : 'Remove',
+            removing ? null : () => unawaited(_removeDevice(device)),
+            command: 'picker.resource_remove',
+          ),
+      ];
+    }
     if (selected.isMachine) {
       final machine = app.stateOf(selected.machineId!);
       if (machine == null) return [];
@@ -1004,13 +1168,28 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
           ),
         ...secondary.where((a) => a.command == 'picker.resource_connect'),
         ...secondary.where((a) => a.command == 'picker.resource_settings'),
-        if (!machine.machine.isShared)
+        ...secondary.where(
+          (a) =>
+              a.command == 'picker.resource_intern' ||
+              a.command == 'picker.resource_unlock',
+        ),
+        if (!machine.machine.isShared && !machine.machine.isSharedMachine)
           _ResourceAction(
             'Rename',
             busy ? null : () => _editMachine(MachinePickerFormKind.rename),
             command: 'picker.resource_rename',
           ),
+        // Sharing it with other accounts is its owner's, signed in.
+        if (!machine.machine.isShared &&
+            !machine.machine.isSharedMachine &&
+            !app.isGuest)
+          _ResourceAction(
+            'Share',
+            busy ? null : _shareMachine,
+            command: 'picker.resource_share',
+          ),
         ...secondary.where((a) => a.command == 'picker.resource_remove'),
+        ...secondary.where((a) => a.command == 'picker.device_mine'),
         if (app.machineListError != null)
           _ResourceAction(
             'Retry',
@@ -1122,7 +1301,10 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
           ),
         ],
       ] else if (selected?.isMachine == true && machine != null) ...[
+        // A machine shared with this account is reached by its key, never a password: it links as
+        // soon as both daemons have read the sharing.
         if (!machine.isLocalMachine &&
+            !machine.machine.isSharedMachine &&
             machine.needsLink &&
             machine.nodeOnline != false)
           _ResourceAction(
@@ -1136,11 +1318,39 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
             () => _editMachine(MachinePickerFormKind.password),
             command: 'picker.resource_settings',
           ),
-        if (!machine.isLocalMachine && !machine.machine.isShared)
+        // An Intern 3 of this account: managed while it is online, unlocked over its hotspot while
+        // it waits at its disk's password after a restart.
+        if (_ownsIntern(machine) &&
+            _isOnline(machine) &&
+            app.harnessOs.runsHarnessOs(machine.machine.machineId))
           _ResourceAction(
-            'Delete',
+            'Manage',
+            () => unawaited(_manageIntern(machine.machine.machineId)),
+            command: 'picker.resource_intern',
+          ),
+        if (_ownsIntern(machine) &&
+            machine.nodeOnline == false &&
+            app.harnessOs.encrypted(machine.machine.machineId))
+          _ResourceAction(
+            'Unlock',
+            () => unawaited(_unlockIntern(machine.machine.machineId)),
+            command: 'picker.resource_unlock',
+          ),
+        if (!machine.isLocalMachine &&
+            _devices?.isThisComputer(machine.machine.machineId) != true &&
+            _device?.self != true &&
+            !machine.machine.isShared &&
+            !machine.machine.isSharedMachine)
+          _ResourceAction(
+            'Remove',
             () => _editMachine(MachinePickerFormKind.delete),
             command: 'picker.resource_remove',
+          ),
+        if (_device case final device? when _devices?.canBeMine(device) == true)
+          _ResourceAction(
+            'It’s mine',
+            () => _mine(device),
+            command: 'picker.device_mine',
           ),
         _ResourceAction(
           'Add machine',
@@ -1175,7 +1385,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
           _ResourceAction(
             'Filter: ${switch (search.sessionFilter) {
               SessionFilter.all => 'All',
-              SessionFilter.needsInput => 'Needs input',
+              SessionFilter.needsInput => 'Needs you',
               SessionFilter.running => 'Running',
               SessionFilter.paused => 'Stopped',
             }}',
@@ -1239,7 +1449,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
               ]
             : [
                 'More models',
-                'The rest of the models the grid catalog ranks for this machine, best first.',
+                'The rest of the models that fit this machine, best first.',
               ],
         controls: true,
       );
@@ -1263,7 +1473,6 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
     final opActive = operation?.active == true;
     // API entries have their own dedicated preview; keep main's dispatch.
     if (entry.api != null) return _apiPreview(entry);
-    if (entry.isJev) return _jevPreview(entry);
 
     String windowLabel(double? seconds) {
       if (seconds == null) return '—';
@@ -1345,7 +1554,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
       );
     }
 
-    return ListView(
+    return LaidOutListView(
       controller: _scroll,
       padding: EdgeInsets.symmetric(
         horizontal: cell.width * 2,
@@ -1353,7 +1562,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
       ),
       children: [
         Text(
-          entry.name,
+          entry.title,
           style: desktop
               ? DesktopChrome.text(size: 15, medium: true)
               : terminalContentStyle(color: theme.foreground)
@@ -1361,14 +1570,23 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
         ),
         SizedBox(height: cell.height),
         Text(
-          inUse ? '$statusWord · this harness is on it' : statusWord,
+          [
+            if (statusWord.isNotEmpty) statusWord,
+            if (inUse)
+              entry.account != null && widget.search.modelsPane == null
+                  ? 'new agents start on it'
+                  : 'this harness is on it',
+          ].join(' · '),
           style: desktop
               ? DesktopChrome.text(size: 12, color: DesktopChrome.muted)
               : terminalContentStyle(color: theme.foreground),
         ),
         if (widget.search.modelUseErrorId == entry.id &&
             widget.search.modelUseError != null)
-          errorLine(widget.search.modelUseError!),
+          Semantics(
+            liveRegion: true,
+            child: errorLine(widget.search.modelUseError!),
+          ),
         SizedBox(height: cell.height),
         if (local != null) ...[
           // A model another app downloaded starts in that app, joined to the grid from there.
@@ -1383,7 +1601,18 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
                   '${gigabytesLabel(owner.freeDiskBytes!)} free',
               ].join(' · '),
             ),
-          if ((local.sizeBytes, owner.memoryBytes) case (
+          // An NVIDIA machine's against the VRAM its card has for models, which the catalog fits to.
+          if (owner.fitsInVram) ...[
+            if ((local.sizeBytes, owner.fitBytes) case (
+              final size?,
+              final room?,
+            ))
+              labelValue(
+                'VRAM',
+                '${size <= room ? 'fits' : 'needs ${gigabytesLabel(size)}'} · '
+                    'its GPU has ${gigabytesLabel(room)} for models',
+              ),
+          ] else if ((local.sizeBytes, owner.memoryBytes) case (
             final size?,
             final memory?,
           ))
@@ -1446,6 +1675,9 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
               entry.node ??
                   (entry.source == 'Local' ? machineTitle : entry.source),
             ),
+          if (entry.account case final account?)
+            for (final limit in catalog.limitsOf(account))
+              labelValue('Detail', limit),
           if (entry.subscription case final subscription?) ...[
             ...((subscription['details'] as List?) ?? const [])
                 .map((d) => '$d')
@@ -1573,88 +1805,6 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
     ], controls: true);
   }
 
-  /// A Jev model's pane: what it is, and how to call it — no harness runs on it.
-  Widget _jevPreview(ModelSearchEntry entry) {
-    final served = entry.gridModel;
-    final local = entry.local;
-    final catalog = widget.search.models!;
-    final owner = entry.controller ?? catalog.manager;
-    final grid = served?.grid ?? '';
-    final state = catalog.manager.sections
-        .where((section) => section.name == grid)
-        .firstOrNull
-        ?.state;
-    final operation = local == null ? null : owner.operationFor(local);
-    final here = thisComputerName();
-    final machine = local != null
-        ? '${here[0].toUpperCase()}${here.substring(1)}'
-        : entry.node;
-    return _details([
-      entry.name,
-      ['Jev model', ?machine, if (grid.isNotEmpty) grid].join(' · '),
-      '',
-      'Answers questions about a state with probabilities: a choice between named options, '
-          'yes or no, or a score. It does not chat, so no harness runs on it.',
-      if (local != null) ...[
-        '',
-        if (operation?.active == true)
-          catalog.localStatus(local, controller: owner)
-        else if (operation?.error case final error?)
-          error
-        else if (local.running)
-          'Running on $here, on your grid.'
-        else if (local.downloaded)
-          'Downloaded. Start runs it on your grid, beside the models already running there.'
-        else
-          'Get downloads it${local.sizeBytes == null ? '' : ' (${gigabytesLabel(local.sizeBytes!)})'}, '
-              'updates Grid\'s model engine first if it is too old to serve Jev models, and runs it '
-              'on your grid, beside the models already running there.',
-        '',
-        if (local.sizeBytes case final size?) ('Size', gigabytesLabel(size)),
-        ('Runs in', 'Grid\'s llama.cpp'),
-      ],
-      if (served == null)
-        ...[]
-      else if (served.unavailable case final away?) ...[
-        '',
-        '${away.machine} seems offline. It answers again when that computer is back.',
-      ] else if (state == GridSectionState.asleep ||
-          state == GridSectionState.waking) ...[
-        '',
-        'Its grid is resting. Your first request wakes it, which takes a few seconds.',
-      ],
-      if (served != null) ...[
-        '',
-        ('Model', entry.name),
-        if (grid.isNotEmpty) ('Grid', grid),
-        ('Endpoint', 'POST \$OPENAI_BASE_URL/systemone'),
-        '',
-        'Call it from a terminal:',
-        _Code(jevRequest(grid, entry.name)),
-        ?_messages[row!.id],
-        '',
-        'The first line loads this grid\'s address and key into your shell; the key is never '
-            'shown here. Each question is a choice (named options), a noul (yes or no) or a score '
-            '(2–10 ordered levels).',
-      ],
-    ], controls: true);
-  }
-
-  void _copyJevRequest(ModelSearchEntry entry) {
-    final id = row?.id;
-    unawaited(
-      Clipboard.setData(
-        ClipboardData(
-          text: jevRequest(entry.gridModel?.grid ?? '', entry.name),
-        ),
-      ).then((_) {
-        if (mounted && id != null) {
-          setState(() => _messages[id] = 'Copied. Paste it into a terminal.');
-        }
-      }),
-    );
-  }
-
   Widget _machinePreview() {
     final machine = app.stateOf(row!.machineId!);
     if (machine == null) return _details([row!.title, 'Unavailable']);
@@ -1677,15 +1827,103 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
         status,
         if (machine.isLocalMachine) 'This computer',
         if (machine.machine.isShared) 'View only',
+        if (machine.machine.machineShare case final share?)
+          'Shared by ${share.owner}',
       ].join(' · '),
       '',
+      // A guest's harnesses run as their own account there, on the owner's plans
+      // (docs/plans/2026-10-19-guest-machine-sharing-plan.md).
+      if (machine.machine.machineShare case final share?) ...[
+        'You have your own space on it and use ${share.owner}’s Claude and ChatGPT plans. '
+            'You see only the harnesses you start there.',
+        '',
+      ],
       if (resources?.cpuPercent case final cpu?) 'CPU ${cpu.round()}%',
       if (resources?.memoryUsedBytes != null &&
           resources?.memoryTotalBytes != null)
         'RAM ${(resources!.memoryUsedBytes! / (1024 * 1024 * 1024)).toStringAsFixed(1)} / ${(resources.memoryTotalBytes! / (1024 * 1024 * 1024)).toStringAsFixed(0)} GB',
+      ?machine.linkAskLine ??
+          switch (_device) {
+            final device? => _devices?.waitsLine(device),
+            null => null,
+          },
       '${machine.agents.length} ${machine.agents.length == 1 ? 'harness' : 'harnesses'}',
+      ..._internFacts(machine),
+      ..._deviceFacts(_device),
+      ..._ownCodeFacts(row!.machineId!),
       ?app.machineListError,
       ?_messages[row!.id],
+      ?_devices?.error,
+    ], controls: true);
+  }
+
+  /// This computer's own code while its key is not on the account's list.
+  List<Object> _ownCodeFacts(String machineId) {
+    final code = _devices?.ownCodeOf(machineId);
+    if (code == null) return const [];
+    final list = _devices!.devices!;
+    return [
+      '',
+      ('Code', ''),
+      FingerprintText(
+        code,
+        large: false,
+        copyKey: const ValueKey('device-code-copy:own'),
+      ),
+      if (list.conflict != null)
+        'This device’s code. Another key holds its place on your account.'
+      else if (list.devices.isEmpty)
+        'This device’s code.'
+      else
+        'This device’s code. It isn’t on your account’s list.',
+    ];
+  }
+
+  /// What the account's device list says about [device]: when it joined and was last active, and
+  /// its key code to compare on the device itself.
+  List<Object> _deviceFacts(AccountDevice? device) {
+    if (device == null) return const [];
+    final now = DateTime.now();
+    return [
+      '',
+      ('Added', fullDateTime(device.addedAt)),
+      if (device.lastSeen case final seen?)
+        ('Last active', device.self ? 'Now' : relativeAgo(seen, now)),
+      if (device.fingerprint.isNotEmpty) ...[
+        ('Code', ''),
+        FingerprintText(
+          device.fingerprint,
+          large: false,
+          copyKey: ValueKey('device-code-copy:${device.pub}'),
+        ),
+        device.self
+            ? 'This device’s code. Your other devices show the same code for it.'
+            : fingerprintHowToCompare(computer: device.isMachine),
+      ],
+      if (device.suspended)
+        'Not trusted here: added after this device’s list and another’s split. '
+            'Review the list to trust it again.',
+    ];
+  }
+
+  Widget _devicePreview() {
+    final device = _device;
+    if (device == null) {
+      return _details([row!.title, 'No longer on your account']);
+    }
+    return _details([
+      row!.title,
+      [
+        device.isMachine ? 'Computer' : 'App',
+        if (device.self) 'This device',
+        if (device.suspended)
+          'Suspended'
+        else if (_devices?.isNew(device) == true)
+          'New',
+      ].join(' · '),
+      ?_devices?.waitsLine(device),
+      ..._deviceFacts(device),
+      ?_devices?.error,
     ], controls: true);
   }
 
@@ -1727,7 +1965,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
   /// pair is a labelled row — [_kDetailLabelColumns] terminal columns of label.
   Widget _details(List<Object> lines, {bool controls = false}) {
     if (DesktopChrome.of(context)) {
-      return ListView(
+      return LaidOutListView(
         controller: _scroll,
         padding: const EdgeInsets.all(18),
         children: [
@@ -1738,21 +1976,9 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
                 label,
                 value,
               ),
-              final _Code code => Container(
-                margin: const EdgeInsets.only(top: 4, bottom: 4),
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: DesktopChrome.field,
-                  border: Border.all(color: DesktopChrome.rim),
-                  borderRadius: BorderRadius.circular(
-                    DesktopChrome.controlRadius,
-                  ),
-                ),
-                child: SelectableText(
-                  code.text,
-                  style: DesktopChrome.text(size: 11.5)
-                      .copyWith(fontFamily: grid.AppType.monoFamily),
-                ),
+              final Widget widget => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: widget,
               ),
               final line => Padding(
                 padding: EdgeInsets.only(bottom: i == 0 ? 5 : 3),
@@ -1777,7 +2003,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
       terminalThemeStore.value,
     );
     final muted = terminalContentStyle(color: theme.muted);
-    return ListView(
+    return LaidOutListView(
       controller: _scroll,
       padding: EdgeInsets.symmetric(
         horizontal: cell.width * 2,
@@ -1787,10 +2013,6 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
         for (var i = 0; i < lines.length; i++)
           switch (lines[i]) {
             '' => SizedBox(height: cell.height),
-            final _Code code => SelectableText(
-              code.text,
-              style: terminalContentStyle(color: theme.foreground),
-            ),
             (final String label, final String value) => Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1806,6 +2028,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
                 ),
               ],
             ),
+            final Widget widget => widget,
             final line => Text(
               '$line',
               style: i == 0
@@ -1820,7 +2043,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
 
   Widget _typeHints() {
     if (DesktopChrome.of(context)) {
-      return ListView(
+      return LaidOutListView(
         controller: _scroll,
         padding: const EdgeInsets.all(18),
         children: [
@@ -1865,7 +2088,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
       grid.AppTheme.palette.value,
       terminalThemeStore.value,
     );
-    return ListView(
+    return LaidOutListView(
       controller: _scroll,
       padding: EdgeInsets.symmetric(
         horizontal: cell.width * 2,
@@ -2019,12 +2242,38 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
                         onFocusChanged: widget.search.setManaging,
                         onSwitchPane: _switchPane,
                       )
+                    : _editingMachine && _sharing
+                    ? MachineSharingForm(
+                        key: _sharingKey,
+                        app: app,
+                        machineId: row!.machineId!,
+                        onClose: _closeMachineForm,
+                        onFocusChanged: widget.search.setManaging,
+                        onSwitchPane: _switchPane,
+                        onModalChanged: widget.onModalChanged,
+                      )
                     : _editingMachine
                     ? MachinePickerForm(
                         key: _formKey,
                         app: app,
                         kind: _machineForm!,
                         machineId: row?.machineId,
+                        signsOut:
+                            _machineForm == MachinePickerFormKind.delete &&
+                            (_device != null ||
+                                _devices?.computerRemovalAsked(
+                                      row!.machineId!,
+                                    ) ==
+                                    true),
+                        remove:
+                            _machineForm == MachinePickerFormKind.delete &&
+                                _devices != null
+                            ? () => _devices!.removeComputer(
+                                machineId: row!.machineId!,
+                                name: row!.title,
+                                device: _device,
+                              )
+                            : null,
                         onClose: _closeMachineForm,
                         onFocusChanged: widget.search.setManaging,
                         onSwitchPane: _switchPane,
@@ -2043,6 +2292,12 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
                     : row?.isCreate == true
                     ? _details([
                         ...widget.search.createDescription.split('\n'),
+                        if (_machineSetup && app.machinesToAdd.isNotEmpty) ...[
+                          '',
+                          'Shared with your team:',
+                          for (final shared in app.machinesToAdd)
+                            '${shared.displayName} · ${shared.machineShare?.owner ?? ''}',
+                        ],
                       ], controls: _machineSetup)
                     : widget.search.isStoreMode
                     ? _details([
@@ -2059,6 +2314,8 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview> {
                       ])
                     : row?.isMachine == true
                     ? _machinePreview()
+                    : row?.isAccountDevice == true
+                    ? _devicePreview()
                     : widget.search.isModelMode
                     ? _modelPreview()
                     : SwarmSearchPreview(

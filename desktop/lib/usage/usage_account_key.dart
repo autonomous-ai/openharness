@@ -19,10 +19,19 @@ import 'usage_window.dart';
 /// different account, so the strip prints one subscription twice. Both suites
 /// pin the same vector (`test/usage_account_key_test.dart` here,
 /// `accountUsage.spec.ts` there) for exactly that reason.
-String usageAccountKey(UsageProvider provider, String accountId) {
-  final digest = const DartSha256().hashSync(
-    utf8.encode('${provider.name}:$accountId'),
-  );
+String usageAccountKey(UsageProvider provider, String accountId) =>
+    _sha16('${provider.name}:$accountId');
+
+/// An engine account, as the CLI, the phone and this app all name it: the first
+/// 16 hex characters of sha256(`:<engine>:<path>`), or `:<engine>:default` for
+/// System default. No computer's id is in it, so an account has one id on every
+/// computer. Same contract as the CLI's `profileId` (`claudeHomes.ts`); all
+/// three suites pin the shared vector (`account-id-vectors.json`).
+String accountId(String engine, String pathOrDefault) =>
+    _sha16(':$engine:$pathOrDefault');
+
+String _sha16(String text) {
+  final digest = const DartSha256().hashSync(utf8.encode(text));
   final hex = StringBuffer();
   for (final byte in digest.bytes) {
     hex.write(byte.toRadixString(16).padLeft(2, '0'));

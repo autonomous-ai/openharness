@@ -1,0 +1,228 @@
+diff --git a/docs/api.md b/docs/api.md
+index 4592fd6..09b4a13 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -24,6 +24,19 @@ with no key work for current conditions and three days of forecast.
+ 
+ Places: `lewes`, `rye`, `hastings`.
+ 
++## Rate limits
++
++Calls a minute, by plan: no key 10, Free 60, Developer 600, Business 3000. A key's calls count together from every
++address; calls with no key count by the address they come from. Counts start again at each minute on the clock (UTC).
++
++Every `/v1/` answer carries:
++
++- `RateLimit-Limit`: your plan's calls a minute
++- `RateLimit-Remaining`: calls left this minute
++- `RateLimit-Reset`: seconds until the minute ends
++
++Over the limit, the answer is `429` with the code `rate_limited` and a `Retry-After` header in seconds.
++
+ ## Errors
+ 
+ Every error has the same body:
+@@ -38,5 +51,6 @@ Every error has the same body:
+ | 401 | `bad_key` | the key is not known |
+ | 403 | `plan_limit` | your plan does not include this |
+ | 404 | `no_place`, `not_found` | no such place or route |
++| 429 | `rate_limited` | over your plan's calls a minute |
+ 
+ The code is stable; the message is for people and can change.
+diff --git a/src/app.js b/src/app.js
+index fcc4091..7c32fbf 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,3 +1,4 @@
++import { createRateLimiter } from './rate-limit.js'
+ import { createWeather } from './weather.js'
+ 
+ const JSON_TYPE = { 'content-type': 'application/json; charset=utf-8' }
+@@ -5,8 +6,9 @@ const JSON_TYPE = { 'content-type': 'application/json; charset=utf-8' }
+ /** The public API's routes, apart from the HTTP server (src/server.js), so the tests call them directly. A request is
+  *  `{ method, path, query, headers }`, header names in lower case as Node gives them; a reply is
+  *  `{ status, headers, body }`. Gatewhelk sits in front and forwards every /v1/ call here (docs/gatewhelk-routing.md). */
+-export function createApp({ keys, plans, observations }) {
++export function createApp({ keys, plans, observations, now = () => Date.now() }) {
+   const weather = createWeather(observations)
++  const limiter = createRateLimiter({ now })
+ 
+   const routes = [
+     ['GET', '/v1/current', ({ place }) => ok(weather.current(place))],
+@@ -30,11 +32,27 @@ export function createApp({ keys, plans, observations }) {
+       const key = headers['x-api-key']
+       const caller = key === undefined ? { plan: 'anonymous' } : keys.get(key)
+       if (!caller) return error(401, 'bad_key', 'This API key is not known. Keys: https://wealdspinner.io/account/keys')
+-      if (!query.place) return error(400, 'no_place', 'Name a place: ?place=lewes')
+-      if (!weather.place(query.place)) return error(404, 'no_place', `No place ${query.place}.`)
+-      return route[2]({ place: query.place, plan: plans[caller.plan], query })
++      const plan = plans[caller.plan]
++      // A key counts from any address; a call with no key by the address Gatewhelk saw, never X-Forwarded-For (0012).
++      const counted = key === undefined ? `address ${headers['gatewhelk-client-ip'] ?? 'unknown'}` : `key ${key}`
++      const limit = limiter.take(counted, plan.rate_limit_per_minute)
++      if (!limit.allowed) {
++        const over = error(429, 'rate_limited', `Rate limit reached: the ${plan.name} plan allows ${plan.rate_limit_per_minute} calls a minute.`)
++        return withHeaders(over, { ...limit.headers, 'retry-after': String(limit.reset) })
++      }
++      return withHeaders(answer(query, plan, route), limit.headers)
+     },
+   }
++
++  function answer(query, plan, route) {
++    if (!query.place) return error(400, 'no_place', 'Name a place: ?place=lewes')
++    if (!weather.place(query.place)) return error(404, 'no_place', `No place ${query.place}.`)
++    return route[2]({ place: query.place, plan, query })
++  }
++}
++
++function withHeaders(reply, headers) {
++  return { ...reply, headers: { ...reply.headers, ...headers } }
+ }
+ 
+ function ok(body) {
+diff --git a/src/rate-limit.js b/src/rate-limit.js
+new file mode 100644
+index 0000000..ee0fced
+--- /dev/null
++++ b/src/rate-limit.js
+@@ -0,0 +1,32 @@
++/** Rate limits as docs/decisions/0012-rate-limits.md settles them: a fixed window of one minute, aligned to the clock's
++ *  minute, one count per caller, kept in this process's memory (the API runs as one instance). */
++const WINDOW_MS = 60_000
++
++export function createRateLimiter({ now = () => Date.now() } = {}) {
++  let windowStart = -1
++  // Started again each minute, so it holds only the callers of the current window.
++  let counts = new Map()
++
++  return {
++    /** Takes one call for `caller` under `limit` a minute: whether it may go on, the seconds until the window ends, and
++     *  the RateLimit headers its answer carries. A refused call is not counted. */
++    take(caller, limit) {
++      const at = now()
++      const start = Math.floor(at / WINDOW_MS) * WINDOW_MS
++      if (start !== windowStart) {
++        windowStart = start
++        counts = new Map()
++      }
++      const used = counts.get(caller) ?? 0
++      const allowed = used < limit
++      if (allowed) counts.set(caller, used + 1)
++      const reset = Math.max(1, Math.ceil((start + WINDOW_MS - at) / 1000))
++      const remaining = Math.max(0, limit - used - (allowed ? 1 : 0))
++      return {
++        allowed,
++        reset,
++        headers: { 'ratelimit-limit': String(limit), 'ratelimit-remaining': String(remaining), 'ratelimit-reset': String(reset) },
++      }
++    },
++  }
++}
+diff --git a/test/app.test.js b/test/app.test.js
+index 2c330c6..8628602 100644
+--- a/test/app.test.js
++++ b/test/app.test.js
+@@ -32,7 +32,9 @@ test('refuses a key it does not know', async () => {
+ 
+ test('answers errors in the one shape the docs give', async () => {
+   const reply = await get(appWith(), '/v1/current', { query: { place: 'atlantis' } })
+-  assert.deepEqual(reply, { status: 404, headers: { 'content-type': 'application/json; charset=utf-8' }, body: { error: { code: 'no_place', message: 'No place atlantis.' } } })
++  assert.equal(reply.status, 404)
++  assert.equal(reply.headers['content-type'], 'application/json; charset=utf-8')
++  assert.deepEqual(reply.body, { error: { code: 'no_place', message: 'No place atlantis.' } })
+ })
+ 
+ test('answers /health with no key', async () => {
+diff --git a/test/helpers.js b/test/helpers.js
+index 7a0d4d8..eef7496 100644
+--- a/test/helpers.js
++++ b/test/helpers.js
+@@ -12,6 +12,13 @@ export function appWith(options = {}) {
+   return createApp({ keys: createKeyStore(KEYS), plans: PLANS, observations: read('data/observations.json'), ...options })
+ }
+ 
++/** A clock the tests move: `at` is milliseconds into the clock's minute. */
++export function clockAt(at) {
++  const minute = Date.UTC(2026, 11, 4, 9, 30)
++  const clock = { at: minute + at, now: () => clock.at }
++  return clock
++}
++
+ /** A GET as Gatewhelk forwards it: the caller's address in Gatewhelk-Client-IP, the key if it sent one. */
+ export function get(app, path, { key, query = { place: 'lewes' }, address = '10.40.3.17' } = {}) {
+   const headers = { 'gatewhelk-client-ip': address, ...(key && { 'x-api-key': key }) }
+diff --git a/test/rate-limit.test.js b/test/rate-limit.test.js
+new file mode 100644
+index 0000000..ffeeb74
+--- /dev/null
++++ b/test/rate-limit.test.js
+@@ -0,0 +1,69 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { appWith, clockAt, get, keyOn, PLANS } from './helpers.js'
++
++async function callTimes(app, n, options) {
++  const replies = []
++  for (let i = 0; i < n; i++) replies.push(await get(app, '/v1/current', options))
++  return replies
++}
++
++test("answers 429 past the Free plan's 60 calls a minute, with Retry-After and the RateLimit headers", async () => {
++  const clock = clockAt(15_000)
++  const app = appWith({ now: clock.now })
++  const replies = await callTimes(app, 61, { key: keyOn('free') })
++  assert.deepEqual(replies.slice(0, 60).map(({ status }) => status), Array(60).fill(200))
++  const over = replies[60]
++  assert.equal(over.status, 429)
++  assert.equal(over.body.error.code, 'rate_limited')
++  assert.equal(over.headers['retry-after'], '45')
++  assert.equal(over.headers['ratelimit-limit'], '60')
++  assert.equal(over.headers['ratelimit-remaining'], '0')
++  assert.equal(over.headers['ratelimit-reset'], '45')
++})
++
++test('tells every answer the calls left and when the minute ends', async () => {
++  const clock = clockAt(59_400)
++  const app = appWith({ now: clock.now })
++  const [first, second] = await callTimes(app, 2, { key: keyOn('developer') })
++  assert.deepEqual([first.headers['ratelimit-remaining'], second.headers['ratelimit-remaining']], ['599', '598'])
++  assert.equal(first.headers['ratelimit-reset'], '1')
++  assert.equal(first.headers['retry-after'], undefined)
++})
++
++test('starts the count again at the next minute on the clock', async () => {
++  const clock = clockAt(30_000)
++  const app = appWith({ now: clock.now })
++  await callTimes(app, 60, { key: keyOn('free') })
++  assert.equal((await get(app, '/v1/current', { key: keyOn('free') })).status, 429)
++  clock.at += 30_000
++  const next = await get(app, '/v1/current', { key: keyOn('free') })
++  assert.equal(next.status, 200)
++  assert.equal(next.headers['ratelimit-remaining'], '59')
++})
++
++test("counts a key's calls together from any address", async () => {
++  const app = appWith({ now: clockAt(0).now })
++  await callTimes(app, 30, { key: keyOn('free'), address: '10.40.3.17' })
++  await callTimes(app, 30, { key: keyOn('free'), address: '10.40.9.2' })
++  assert.equal((await get(app, '/v1/current', { key: keyOn('free'), address: '10.40.1.1' })).status, 429)
++})
++
++test('counts calls with no key by the address Gatewhelk saw, at the anonymous limit, ignoring X-Forwarded-For', async () => {
++  const app = appWith({ now: clockAt(0).now })
++  const limit = PLANS.anonymous.rate_limit_per_minute
++  for (let i = 0; i < limit; i++) {
++    const reply = await app.handle({ method: 'GET', path: '/v1/current', query: { place: 'lewes' }, headers: { 'gatewhelk-client-ip': '10.40.3.17', 'x-forwarded-for': `10.1.0.${i}` } })
++    assert.equal(reply.status, 200)
++  }
++  assert.equal((await get(app, '/v1/current', { address: '10.40.3.17' })).status, 429)
++  assert.equal((await get(app, '/v1/current', { address: '10.40.3.18' })).status, 200)
++})
++
++test('does not count refused calls, unknown keys or /health', async () => {
++  const app = appWith({ now: clockAt(0).now })
++  for (let i = 0; i < 100; i++) await app.handle({ method: 'GET', path: '/health' })
++  assert.equal((await get(app, '/v1/current', { key: 'wsk_local_gone_0000' })).headers['ratelimit-limit'], undefined)
++  await callTimes(app, 70, { key: keyOn('free') })
++  assert.equal((await get(app, '/v1/current', { key: keyOn('developer') })).headers['ratelimit-remaining'], '599')
++})

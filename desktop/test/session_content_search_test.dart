@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
@@ -182,38 +184,43 @@ void main() {
   });
 
   group('SessionContentSearch', () {
-    test('asks every machine once per pause in typing and keeps the best hit per harness', () async {
-      final asked = <(String, String)>[];
-      final gate = Completer<void>();
-      final search = SessionContentSearch(
-        machines: () => ['m', 'n'],
-        debounce: const Duration(milliseconds: 5),
-        ask: (machine, query, _) async {
-          asked.add((machine, query));
-          if (machine == 'n') await gate.future;
-          return machine == 'm'
-              ? [
-                  hit('a1', together: false, score: .9),
-                  hit('a1', together: true, score: .2),
-                ]
-              : [hit('b1', machineId: 'n')];
-        },
-      );
-      addTearDown(search.dispose);
-      search.search('d');
-      search.search('di');
-      search.search('dia');
-      search.search('dial');
-      await settle();
-      expect(asked, [('m', 'dial'), ('n', 'dial')]);
-      // One harness, its best conversation: all words together beats spread.
-      expect(search.hits.keys, [agentDestinationId('m', 'a1')]);
-      expect(search.hits.values.single.together, isTrue);
-      expect(search.answered, 'dial');
-      gate.complete();
-      await settle();
-      expect(search.hits.keys, hasLength(2));
-    });
+    test(
+      'asks every machine once per pause in typing and keeps the best hit per harness',
+      () => fakeAsync((clock) {
+        final asked = <(String, String)>[];
+        final gate = Completer<void>();
+        final search = SessionContentSearch(
+          machines: () => ['m', 'n'],
+          debounce: const Duration(milliseconds: 5),
+          ask: (machine, query, _) async {
+            asked.add((machine, query));
+            if (machine == 'n') await gate.future;
+            return machine == 'm'
+                ? [
+                    hit('a1', together: false, score: .9),
+                    hit('a1', together: true, score: .2),
+                  ]
+                : [hit('b1', machineId: 'n')];
+          },
+        );
+        addTearDown(search.dispose);
+        search.search('d');
+        search.search('di');
+        search.search('dia');
+        search.search('dial');
+        clock.elapse(const Duration(milliseconds: 4));
+        expect(asked, isEmpty);
+        clock.elapse(const Duration(milliseconds: 1));
+        expect(asked, [('m', 'dial'), ('n', 'dial')]);
+        // One harness, its best conversation: all words together beats spread.
+        expect(search.hits.keys, [agentDestinationId('m', 'a1')]);
+        expect(search.hits.values.single.together, isTrue);
+        expect(search.answered, 'dial');
+        gate.complete();
+        clock.flushMicrotasks();
+        expect(search.hits.keys, hasLength(2));
+      }),
+    );
 
     test(
       'drops a late answer to an older question and clears for new words',
@@ -468,71 +475,77 @@ void main() {
       },
     );
 
-    test('a time narrows Open Harness to what was worked on then', () async {
-      final now = DateTime.now();
-      final connection = SearchConnection({
-        '': [
-          {
-            'agentId': 'vouched',
-            'sessionId': 's',
-            'field': 'ask',
-            'snippet': 'what I asked then',
-            'together': true,
-            'score': 1,
-          },
-        ],
-      });
-      final app = createApp(
-        connected: true,
-        connectionForTest: (_) => connection,
-      );
-      app.machineStates['m']!.agents = [
-        Agent(
-          id: 'then',
-          name: 'Then',
-          engine: 'codex',
-          terminalAvailable: true,
-          lastActivityAt: DateTime(now.year, now.month, now.day - 1, 12),
-        ),
-        Agent(
-          id: 'old',
-          name: 'Old',
-          engine: 'codex',
-          terminalAvailable: true,
-          lastActivityAt: now.subtract(const Duration(days: 20)),
-        ),
-        // Last active just now, but a machine saw it worked on in the window.
-        Agent(
-          id: 'vouched',
-          name: 'Vouched',
-          engine: 'codex',
-          terminalAvailable: true,
-          lastActivityAt: now,
-        ),
-      ];
-      addTearDown(app.dispose);
-      final search = SwarmSearchController(
-        app,
-        const [],
-        adding: true,
-        offersCreate: true,
-        activityFirst: true,
-        placement: HarnessPlacement.newTab,
-      );
-      addTearDown(search.dispose);
-      search.setQuery('yesterday');
-      expect(search.wordsQuery, '');
-      await answered();
-      expect(connection.asked, ['']);
-      expect(
-        search.rows.where((row) => !row.isCreate).map((row) => row.agentId),
-        ['vouched', 'then'],
-      );
-      expect(
-        search.contentHitFor(agentDestinationId('m', 'vouched'))!.snippet,
-        'what I asked then',
-      );
-    });
+    // The search's clock, fixed: read from the real one, a run that crossed
+    // midnight made "yesterday" the day the agents were worked on (#5419).
+    final searchNow = DateTime(2026, 12, 14, 15);
+    test(
+      'a time narrows Open Harness to what was worked on then',
+      () => withClock(Clock.fixed(searchNow), () async {
+        final now = DateTime(2026, 12, 14, 15);
+        final connection = SearchConnection({
+          '': [
+            {
+              'agentId': 'vouched',
+              'sessionId': 's',
+              'field': 'ask',
+              'snippet': 'what I asked then',
+              'together': true,
+              'score': 1,
+            },
+          ],
+        });
+        final app = createApp(
+          connected: true,
+          connectionForTest: (_) => connection,
+        );
+        app.machineStates['m']!.agents = [
+          Agent(
+            id: 'then',
+            name: 'Then',
+            engine: 'codex',
+            terminalAvailable: true,
+            lastActivityAt: DateTime(now.year, now.month, now.day - 1, 12),
+          ),
+          Agent(
+            id: 'old',
+            name: 'Old',
+            engine: 'codex',
+            terminalAvailable: true,
+            lastActivityAt: now.subtract(const Duration(days: 20)),
+          ),
+          // Last active just now, but a machine saw it worked on in the window.
+          Agent(
+            id: 'vouched',
+            name: 'Vouched',
+            engine: 'codex',
+            terminalAvailable: true,
+            lastActivityAt: now,
+          ),
+        ];
+        addTearDown(app.dispose);
+        final search = SwarmSearchController(
+          app,
+          const [],
+          adding: true,
+          offersCreate: true,
+          activityFirst: true,
+          placement: HarnessPlacement.newTab,
+        );
+        addTearDown(search.dispose);
+        search.setQuery('yesterday');
+        expect(search.wordsQuery, '');
+        await answered();
+        expect(connection.asked, ['']);
+        expect(
+          search.rows.where((row) => !row.isCreate).map((row) => row.agentId),
+          ['vouched', 'then'],
+        );
+        expect(
+          search.contentHitFor(agentDestinationId('m', 'vouched'))!.snippet,
+          'what I asked then',
+        );
+      }),
+    );
 
     test('a restored draft searches what was said too', () async {
       final connection = SearchConnection({

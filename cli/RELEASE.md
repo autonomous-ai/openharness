@@ -27,6 +27,14 @@ last tag. Bumping from tags alone there would produce a version LOWER than what'
 every daemon refuses it (`shouldUpdate` / `semverGt` in `src/lib/selfUpdate.ts`) while the release
 still reports success.
 
+**A release contains the one before it.** The script refuses a checkout that lacks the last release's
+commit (the highest `v*_cli` tag, and the tag of the version the manifest serves): it is still on
+`origin/main`, so nothing else stopped it, and it would publish older code under a newer version to
+every daemon. `v0.3.82_cli` was tagged that way on October 12, 2026, from a checkout three commits
+behind `v0.3.81_cli`; its run was cancelled before it published. Update the checkout
+(`git fetch origin && git checkout --detach origin/main`). A rollback, which means to do exactly this,
+is `make release-cli ARGS="--allow-older"`. The desktop, backend and web release scripts check the same.
+
 Unlike `autonomous-harness-desktop`'s `make release`, there is no `--minor` flag: `shouldUpdate` is a
 plain "strictly newer" check with no major/minor-triggers-a-forced-update concept, so every release
 just needs to outrank what's live.
@@ -54,9 +62,12 @@ What the script does, for reading the workflow:
 
 1. Reads the current version from the live manifest (falling back to `package.json` if the manifest is
    unreadable), then bumps or takes the version it was given.
-2. Bundles with `ADAPTER_VERSION="$VERSION" npm run bundle` and asserts `node dist/cli.js version`
-   reads back that exact string before uploading anything.
-3. Uploads `cli.js` and `notify.mjs` to `harness/cli/<version>/`, then download-merge-reuploads
+2. Bundles with `HARNESS_REQUIRE_PROCESS_IMAGES=1 ADAPTER_VERSION="$VERSION" npm run bundle`, which ends without the
+   native helpers' artifact (`HARNESS_PROCESS_IMAGES_ARTIFACT`, from the workflow's own job), and asserts
+   `node dist/cli.js version` reads back that exact string, and that `node dist/inbox.mjs device claude inbox not-a-session-id` answers
+   `{"off":true}` and exits 0 in a throwaway home within 15 s (`scripts/check-inbox-bundle.mjs`), before uploading
+   anything.
+3. Uploads `cli.js`, `notify.mjs` and `inbox.mjs` to `harness/cli/<version>/`, then download-merge-reuploads
    `metadata.json` in a single write, touching only the `cli` key.
 
 A failed build stops the release; nothing is uploaded and no version is consumed.
@@ -79,11 +90,38 @@ Its command contract (flags, exit codes, what it refuses) is pinned by `cli/src/
 which runs with the rest of `make cli-test`. Not to be confused with `cli/scripts/install-cli.sh`, the
 local dev loop below.
 
+## The npm wrapper of `harness mcp`
+
+`cli/packages/harness-mcp` is `@autonomous-ai/harness-mcp`, for MCP clients and directories that install servers
+with `npx`. It is not the CLI: it runs `harness mcp` from the installed CLI, and where there is none it offers one
+tool that says how to install it. Its `mcpName` ties it to the Official MCP Registry entry. It changes rarely, and
+apart from the CLI's releases:
+
+```bash
+npm login                                   # an account in the npm organization autonomous-ai
+cd cli/packages/harness-mcp && npm publish --access public
+```
+
+Its tests are `cli/src/agentClient/mcpPackage.spec.ts`, in `make cli-test`.
+
+`harness-mcp.mcpb`, the same server as an MCP Bundle (Claude Desktop, the Official MCP Registry, Smithery), goes on
+a CLI release as an asset, by hand, after the release workflow has cut it:
+
+```bash
+make mcpb ARGS="X.Y.Z"                      # writes cli/packages/harness-mcp/mcpb/dist/ and prints the sha256
+gh release upload vX.Y.Z_cli cli/packages/harness-mcp/mcpb/dist/harness-mcp.mcpb --repo autonomous-ai/openharness
+```
+
+Publishing it, and every other listing, is in
+[docs/research/2026-10-11-listing-submissions.md](../docs/research/2026-10-11-listing-submissions.md).
+
 ## Local install (no upload)
 
 `bash cli/scripts/install-cli.sh` bundles **this working tree** into `~/.harness/cli` — the same
 layout the public installer produces — and restarts the daemon on it, so `harness` on this machine
-means your code without publishing anything:
+means your code without publishing anything. On a Mac every bundle built from source makes its own
+native helper, which takes Xcode's command line tools (`xcode-select --install`); without them the
+build ends and nothing on the computer changes:
 
 ```bash
 make install-cli                    # bundle + install + restart the daemon
@@ -101,6 +139,7 @@ version ships — then the daemon quietly swaps back to it. `--no-updates` pins 
 gs://s3-autonomous-upgrade-3/harness/cli/metadata.json
 gs://s3-autonomous-upgrade-3/harness/cli/<version>/cli.js
 gs://s3-autonomous-upgrade-3/harness/cli/<version>/notify.mjs
+gs://s3-autonomous-upgrade-3/harness/cli/<version>/inbox.mjs
 ```
 
 The manifest is always read straight off the GCS origin (`CDN_ASSET_BASE_URL` in `upload-cli.sh` does
@@ -113,12 +152,21 @@ files it points at are the opposite: immutable once published, so their `url` fi
 {
   "cli": {
     "version": "0.1.72",
-    "url": "https://cdn.autonomous.ai/harness/cli/0.1.72/cli.js",
-    "sha256": "<64 hex>",
-    "size": 2103552
+    "cli": { "url": "https://cdn.autonomous.ai/harness/cli/0.1.72/cli.js", "sha256": "<64 hex>", "size": 2103552 },
+    "notify": { "url": "https://cdn.autonomous.ai/harness/cli/0.1.72/notify.mjs", "sha256": "<64 hex>", "size": 5120 },
+    "inbox": { "url": "https://cdn.autonomous.ai/harness/cli/0.1.72/inbox.mjs", "sha256": "<64 hex>", "size": 99000 }
   }
 }
 ```
+
+`inbox.mjs` is the dial's inbox follower on its own, which `harness.exe` runs on Windows instead of the whole
+`cli.js`. One manifest serves every OS; `inbox` is optional, and a reader ignores it when it is absent or
+malformed.
+
+A known behavior of the first release with `inbox.mjs`: a Windows machine that an older CLI updates to it gets a
+version folder without `inbox.mjs`, since the older updaters stage only `cli.js` and `notify.mjs`, and the new daemon
+does not add it until the next release. So `inbox.mjs` reaches Windows from the second release on; until then the
+follower runs on `cli.js`'s short path.
 
 The bucket must be public-read — that is bucket policy, not something the scripts set.
 
@@ -127,8 +175,8 @@ The bucket must be public-read — that is bucket policy, not something the scri
 1. Polls `ADAPTER_UPDATE_URL` every `ADAPTER_UPDATE_CHECK_MS` (default 60 s) — see `src/config/env.ts`.
 2. Compares the manifest's `cli.version` against its own — strictly newer only (`semverGt`), so
    republishing an old build can never downgrade a fleet.
-3. Downloads `cli.js` + `notify.mjs` and verifies each sha256/size against the manifest **before**
-   anything is swapped in. A mismatch is discarded.
+3. Downloads `cli.js` + `notify.mjs` (on Windows also `inbox.mjs`, when the manifest names it) and verifies
+   each sha256/size against the manifest **before** anything is swapped in. A mismatch is discarded.
 4. Swaps the bundle in when the daemon is idle and restarts, with rollback on a bad build.
 
 **There is no undo.** A bad release is rolled back by publishing a *higher* version containing the
@@ -143,9 +191,9 @@ checksum, size and executable-version checks. Replacing the binary is atomic; op
 keep running and the next launch uses the update. Failures retry without blocking CLI updates.
 `harness update` also checks hn even if the CLI is already current.
 
-An hn release still uses `release-tui.yml`; publishing a CLI does not rebuild or republish hn.
-The CLI updater discovers whichever hn release is latest, so an hn-only release reaches
-existing installations too. `ADAPTER_UPDATE_DISABLE=true` covers both automatic updaters.
+hn is no longer released: the TUI is not maintained, and installations keep the last published hn.
+Publishing a CLI does not rebuild or republish it.
+`ADAPTER_UPDATE_DISABLE=true` covers both automatic updaters.
 Checkout/local CLI builds, `HARNESS_TUI_BIN` overrides, symlinked managed binaries and hn development
 version labels are left alone. A missing managed binary is repaired on the next update check when
 the managed `hn` launcher is present; otherwise first use or the installer downloads it.

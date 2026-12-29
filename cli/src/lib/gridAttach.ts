@@ -23,6 +23,7 @@
 import { gridJson } from './gridExec.js'
 import type { GridHandoffResult } from './gridHandoff.js'
 import type { EnsureResult, EnsureStatus } from './gridEnsure.js'
+import { errorKind } from './log.js'
 
 export type GridAttachStatus =
   /** No `grid` on this machine — there is nothing to attach a sign-in to. */
@@ -105,7 +106,7 @@ export async function reconcileGridAttach(
   try {
     name = await deps.mintName()
   } catch (err) {
-    deps.log(`could not read this account's grid name (${msg(err)}) — will try again on the next start`)
+    deps.log(`could not read this account's grid name (${errorKind(err)}) — will try again on the next start`)
     return { status: 'no-name', name: null, detail: msg(err) }
   }
   if (!name) {
@@ -128,12 +129,14 @@ export async function reconcileGridAttach(
     } catch (err) {
       // Could not read the local registry. That cannot PROVE the machine is set up, so it falls
       // through to the hand-off below — which rewrites that registry, so the next start reads it.
-      deps.log(`could not read this machine's grid list (${msg(err)}) — signing in again to rebuild it`)
+      deps.log(`could not read this machine's grid list (${errorKind(err)}) — signing in again to rebuild it`)
     }
   }
   if (email && names.includes(name)) {
     deps.onName(name)
-    deps.log(`already signed in with grid '${name}' — nothing to do`)
+    // The log says "the account's grid", never its name: the name starts as the email does, and is short enough
+    // that a hash of it is guessed.
+    deps.log("already signed in with the account's grid — nothing to do")
     return { status: 'converged', name, detail: '', ...(ownGrid ? { ownGrid: 'existed' as const } : {}) }
   }
   // Signed in as this account earlier in this daemon's life, and nothing here needs the account's own
@@ -157,23 +160,23 @@ export async function reconcileGridAttach(
     try {
       token = await deps.accessToken()
     } catch (err) {
-      deps.log(`no harness token to hand to grid (${msg(err)})`)
+      deps.log(`no harness token to hand to grid (${errorKind(err)})`)
       return { status: 'handoff-failed', name, detail: msg(err) }
     }
     const handoff = await deps.handoff(token)
     if (handoff.code !== 'OK') {
-      deps.log(`grid sign-in did not happen: ${handoff.message}`)
+      deps.log(`grid sign-in did not happen: ${handoff.code}`)
       return { status: 'handoff-failed', name, detail: handoff.message }
     }
   }
   if (!ownGrid) {
     deps.onName(name)
-    deps.log(`signed grid in as this account ('${name}' not needed yet)`)
+    deps.log("signed grid in as this account (the account's grid not needed yet)")
     return { status: 'signed-in', name, detail: '' }
   }
   const ensured = await deps.ensure(name)
   deps.onName(name)
-  deps.log(`signed grid in and ensured '${name}': ${ensured.status}${ensured.message ? ` — ${ensured.message}` : ''}`)
+  deps.log(`signed grid in and ensured the account's grid: ${ensured.status}`)
   return { status: 'signed-in', name, detail: ensured.message, ownGrid: ensured.status }
 }
 
@@ -187,7 +190,13 @@ export interface GridAccessOptions {
    *  since forgets what this daemon remembered. */
   signedIn: () => boolean
   log: (line: string) => void
+  /** Injected for the tests. */
+  now?: () => number
 }
+
+/** How long a failure is answered as it is before grid is asked again: a minute, doubled for each failure in a row. */
+const FAILURE_HOLD_MS = 60_000
+const MAX_FAILURE_HOLD_MS = 10 * 60_000
 
 export interface GridAccess {
   /** Have grid ready for what the caller is about to do: signed in as this account, and — `ownGrid` —
@@ -204,30 +213,41 @@ export interface GridAccess {
  * - **Remembered.** A sign-in as this account, and the account's grid once it is there, hold for the
  *   daemon's life — until `grid` no longer holds a sign-in at all, which a hand-run `grid logout`
  *   leaves behind.
- * - **Failures are not remembered.** Every ask is a person acting, so the next one simply tries again.
+ * - **A failure is held.** Not every ask is a person acting: a held start asks every 2 seconds
+ *   (core/agents/pendingLaunches.ts), and each ask that failed ran grid's installer again. A failure answers as it is for a minute, twice as long after each failure in a
+ *   row up to ten; a success clears it.
  */
 export function createGridAccess(opts: GridAccessOptions): GridAccess {
+  const now = opts.now ?? Date.now
   let signedIn = false
   let ownGridThere = false
   let last: GridAttachResult | null = null
+  let failure: { result: GridAttachResult; until: number; hold: number } | null = null
   let queue: Promise<unknown> = Promise.resolve()
+
+  const failed = (result: GridAttachResult): GridAttachResult => {
+    const hold = failure ? Math.min(failure.hold * 2, MAX_FAILURE_HOLD_MS) : FAILURE_HOLD_MS
+    failure = { result, until: now() + hold, hold }
+    return result
+  }
 
   const once = async (ownGrid: boolean): Promise<GridAttachResult> => {
     if (!opts.signedIn()) signedIn = ownGridThere = false
     if (last && signedIn && (!ownGrid || ownGridThere)) return last
+    if (failure && now() < failure.until) return failure.result
     let result: GridAttachResult
     try {
       result = await opts.attempt({ ownGrid, signedInThisRun: signedIn })
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err)
-      opts.log(`attempt failed: ${detail}`)
-      return { status: 'handoff-failed', name: null, detail }
+      opts.log(`attempt failed: ${errorKind(err)}`)
+      return failed({ status: 'handoff-failed', name: null, detail })
     }
-    if (result.status === 'converged' || result.status === 'signed-in') {
-      signedIn = true
-      if (result.ownGrid && OWN_GRID_THERE.has(result.ownGrid)) ownGridThere = true
-      last = result
-    }
+    if (result.status !== 'converged' && result.status !== 'signed-in') return failed(result)
+    failure = null
+    signedIn = true
+    if (result.ownGrid && OWN_GRID_THERE.has(result.ownGrid)) ownGridThere = true
+    last = result
     return result
   }
 
@@ -237,22 +257,6 @@ export function createGridAccess(opts: GridAccessOptions): GridAccess {
       queue = next.catch(() => {})
       return next
     },
-  }
-}
-
-/**
- * Start a grid set-up and wait for it at most [waitMs]. Past that it carries on — the access queue
- * remembers it when it lands, and a later `ensure` waits for it — so a caller that must answer in seconds
- * (a Model Manager being created) is never held for a first install. Never throws: what failed is said by
- * the next thing that uses grid.
- */
-export async function setUpWithin(setUp: () => Promise<unknown>, waitMs: number): Promise<'done' | 'pending'> {
-  let timer: NodeJS.Timeout | undefined
-  const waited = new Promise<'pending'>((resolve) => { timer = setTimeout(() => resolve('pending'), waitMs) })
-  try {
-    return await Promise.race([setUp().then(() => 'done' as const, () => 'done' as const), waited])
-  } finally {
-    clearTimeout(timer)
   }
 }
 

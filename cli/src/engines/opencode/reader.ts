@@ -8,32 +8,45 @@
  * engines use.
  *
  * opencode 1.18.6 writes the legacy `message`/`part` tables (the newer `session_message`/`seq` tables
- * exist but are empty), so those are the primary cursor.
+ * exist but are empty), so those are the primary cursor. OpenCode 2 is the other way round: its conversation is
+ * in `session_v2`/`session_message`, and the legacy tables only keep what v1 wrote (measured on 2.0.29: 27 recent
+ * sessions with messages in `session_message` and none in `message`). A session is read from `session_message`
+ * when it has rows there, else from the legacy tables, and the cursor of a v2 session is the row's `time_created`
+ * with `seq` tying within the millisecond (`time_created` and `seq` disagree in real stores, so time leads).
  */
 
 import type { LiveEvent } from '../../lib/normalize.js'
+import { oversizeRow, readStorePages, type StorePage } from '../../lib/sqlitePage.js'
 import { sqliteReadAll } from '../../lib/sqliteRead.js'
 import {
-  MAX_OUTPUT, MAX_THINKING, clip, object, str,
+  MAX_OUTPUT, MAX_THINKING, OC_V2_TURN_TYPES, clip, object, str, ocMessageFromV2,
   opencodeToolName, toolOutputText, toolSummary, userMessageText,
   isTaskPart, taskStartEvent, taskEndEvent,
-  type OcMessage, type OcPart, type ChildStats,
+  type OcMessage, type OcPart, type OcV2Row, type ChildStats,
 } from './normalizer.js'
 
 const ID_RE = /^[A-Za-z0-9_]+$/
 const POLL_MS = 1_000
-const MAX_BUFFER = 32 * 1024 * 1024
 
 function parseJson(text: unknown): Record<string, unknown> {
   if (typeof text !== 'string') return object(text) ?? {}
   try { return object(JSON.parse(text)) ?? {} } catch { return {} }
 }
 
-interface Cursor { tc: number; id: string }
+/** Where a read left off. `seq` is set when the session is OpenCode 2's, ordered by `time_created` first, `seq` breaking its ties. */
+interface Cursor { tc: number; id: string; seq?: number }
+
+function cursorOf(msg: OcMessage): Cursor {
+  return { tc: msg.timeCreated, id: msg.id, seq: msg.seq }
+}
 
 /**
- * Read messages (+ their parts) for one session from opencode.db.
- * `after` restricts to messages strictly after that boundary (for incremental polling).
+ * Read messages (+ their parts) for one session from opencode.db: from OpenCode 2's `session_message` when the
+ * session has rows there, else from the legacy `message`/`part` tables. Either way the result is the v1 shape.
+ * `after` restricts to messages strictly after that boundary (for incremental polling); a cursor with a `seq`
+ * belongs to a v2 session and one without to a v1 session, so it picks the table it continues in.
+ * Read a page at a time, bounded by bytes (lib/sqlitePage.ts): one read of a session past 32 MiB was refused on every
+ * poll, so its reader never seeded and its history never loaded (#4188).
  * Read-only, with a short busy timeout, so it never contends with opencode's writer.
  * Throws `OpencodeSqliteMissing` when this machine has no way to read SQLite at all.
  */
@@ -42,32 +55,117 @@ export async function readOpencodeMessages(
   sessionId: string,
   after?: Cursor | null,
 ): Promise<OcMessage[]> {
-  if (!ID_RE.test(sessionId)) return []
-  const bounded = !!after && ID_RE.test(after.id) && Number.isFinite(after.tc)
-  const cond = bounded
-    ? 'AND (m.time_created > ? OR (m.time_created = ? AND m.id > ?)) '
-    : ''
-  const sql =
-    'SELECT m.id AS mid, m.time_created AS mtc, m.data AS mdata, p.id AS pid, p.data AS pdata ' +
-    'FROM message m LEFT JOIN part p ON p.message_id = m.id ' +
-    `WHERE m.session_id = ? ${cond}` +
-    'ORDER BY m.time_created, m.id, p.time_created, p.id;'
-  const params = bounded
-    ? [sessionId, Math.trunc(after!.tc), Math.trunc(after!.tc), after!.id]
-    : [sessionId]
+  return await loadOpencodeMessages(dbPath, sessionId, after) ?? []
+}
 
-  const result = await sqliteReadAll(dbPath, sql, params, { maxBuffer: MAX_BUFFER })
+/** As [readOpencodeMessages], but null when the store did not answer (locked, mid-write, past its deadline). */
+async function loadOpencodeMessages(
+  dbPath: string,
+  sessionId: string,
+  after?: Cursor | null,
+): Promise<OcMessage[] | null> {
+  if (!ID_RE.test(sessionId)) return []
+  if (!after || after.seq !== undefined) {
+    const afterSeq = Number.isFinite(after?.seq) ? Math.trunc(after!.seq!) : -1
+    const afterTimeCreated = after?.seq !== undefined ? after.tc : undefined
+    const v2 = await readV2Messages(dbPath, sessionId, afterSeq, afterTimeCreated)
+    if (v2 === null || v2.length > 0 || after) return v2
+  }
+  return readLegacyMessages(dbPath, sessionId, after ?? null)
+}
+
+const V2_PARTS: NonNullable<StorePage['parts']> = {
+  table: 'session_part', on: 'p.message_id = t.id', order: ['pord'],
+  columns: [{ as: 'pord', sql: 'p.ordinal' }, { as: 'pdata', sql: 'p.data' }],
+}
+/** Each store's answer about `session_part`: true once it has the table, else when it was last found without it. */
+const v2PartStores = new Map<string, true | number>()
+const PARTS_RECHECK_MS = 60_000
+
+/** Whether the store keeps OpenCode 2.4's `session_part`; null when it did not answer. */
+async function hasV2Parts(dbPath: string): Promise<boolean | null> {
+  const known = v2PartStores.get(dbPath)
+  if (known === true) return true
+  if (known !== undefined && Date.now() - known < PARTS_RECHECK_MS) return false
+  const read = await sqliteReadAll(dbPath, "SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'session_part';")
+  if (!read.ok) {
+    if (read.reason === 'missing') throw new OpencodeSqliteMissing()
+    return null
+  }
+  v2PartStores.set(dbPath, read.rows.length > 0 ? true : Date.now())
+  return read.rows.length > 0
+}
+
+/**
+ * The user, assistant and idle rows of an OpenCode 2 session after `afterSeq`, in order. Empty for a v1 session, null
+ * when the store did not answer.
+ */
+async function readV2Messages(dbPath: string, sessionId: string, afterSeq: number, afterTimeCreated?: number): Promise<OcMessage[] | null> {
+  const types = OC_V2_TURN_TYPES.map((type) => `'${type}'`).join(', ')
+  const page: StorePage = {
+    table: 'session_message', where: `t.session_id = ? AND t.type IN (${types})`, params: [sessionId],
+    key: [{ as: 'mtc', sql: 't.time_created' }, { as: 'mseq', sql: 't.seq' }],
+    columns: [{ as: 'mid', sql: 't.id' }, { as: 'mtype', sql: 't.type' }, { as: 'mdata', sql: 't.data' }],
+  }
+  const cursor = afterTimeCreated !== undefined ? [afterTimeCreated, afterSeq] : null
+  // OpenCode 2.4 keeps an assistant step's text, reasoning and tools in `session_part`, one row each, and leaves the
+  // step's own `content` empty (measured on 2.4.1, Harness OS, 2026-11-26: Chat UI showed the question and no answer).
+  // 1.x and 2.0 have no such table, which a store is asked once for, and again a while after it said no: an OpenCode
+  // update adds it while we run. Unanswered, the read waits for the next poll: a step read without its parts would be
+  // passed by the cursor with its answer left out.
+  const parts = await hasV2Parts(dbPath)
+  if (parts === null) return null
+  const result = await readStorePages(dbPath, parts ? { ...page, parts: V2_PARTS } : page, cursor)
   if (!result.ok) {
     if (result.reason === 'missing') throw new OpencodeSqliteMissing()
-    return [] // db locked / transient — retry next tick
+    // A store with no `session_message` table (OpenCode 1) reads from the legacy tables; anything else is retried.
+    return /no such table/.test(String(result.error?.message)) ? [] : null
   }
-  const rows = result.rows
+  const rows: Array<{ row: OcV2Row; parts: unknown[] }> = []
+  for (const row of result.rows) {
+    // A row past the row cap comes back without its data: left out, said once, and the read goes on past it.
+    if (Number(row.page_big)) { oversizeRow('opencode', sessionId, `seq ${row.mseq}`); continue }
+    if (Number(row.page_part)) { rows.at(-1)?.parts.push(parseJson(row.pdata)); continue }
+    rows.push({
+      row: { id: str(row.mid), type: str(row.mtype), seq: Number(row.mseq) || 0, timeCreated: Number(row.mtc) || 0, data: parseJson(row.mdata) },
+      parts: [],
+    })
+  }
+  const messages: OcMessage[] = []
+  for (const { row, parts } of rows) {
+    const content = Array.isArray(row.data.content) && row.data.content.length > 0 ? row.data.content : parts
+    const message = ocMessageFromV2({ ...row, data: { ...row.data, content } })
+    if (message && message.id) messages.push(message)
+  }
+  return messages
+}
+
+/** The legacy `message`/`part` tables: OpenCode 1's conversation. */
+async function readLegacyMessages(dbPath: string, sessionId: string, after: Cursor | null): Promise<OcMessage[] | null> {
+  const bounded = !!after && ID_RE.test(after.id) && Number.isFinite(after.tc)
+  // A page's unit is a message with all of its parts, so a message is never split across pages. Its own row comes
+  // first and carries its data, once; its part rows follow in their order and carry the part alone.
+  const page: StorePage = {
+    table: 'message', where: 't.session_id = ?', params: [sessionId],
+    key: [{ as: 'mtc', sql: 't.time_created' }, { as: 'mid', sql: 't.id' }], columns: [{ as: 'mdata', sql: 't.data' }],
+    parts: {
+      table: 'part', on: 'p.message_id = t.id', order: ['ptc', 'pid'],
+      columns: [{ as: 'ptc', sql: 'p.time_created' }, { as: 'pid', sql: 'p.id' }, { as: 'pdata', sql: 'p.data' }],
+    },
+  }
+  const result = await readStorePages(dbPath, page, bounded ? [Math.trunc(after!.tc), after!.id] : null)
+  if (!result.ok) {
+    if (result.reason === 'missing') throw new OpencodeSqliteMissing()
+    return null // db locked / transient — retry next tick
+  }
 
   const byId = new Map<string, OcMessage>()
   const order: string[] = []
-  for (const row of rows) {
+  for (const row of result.rows) {
     const mid = str(row.mid)
     if (!mid) continue
+    // A message past the row cap comes back as its own row alone, without data: left out, said once, read past.
+    if (Number(row.page_big)) { oversizeRow('opencode', sessionId, `id ${mid}`); continue }
     let msg = byId.get(mid)
     if (!msg) {
       const mdata = parseJson(row.mdata)
@@ -81,7 +179,14 @@ export async function readOpencodeMessages(
       msg.parts.push({ id: pid, type: str(pdata.type), data: pdata })
     }
   }
-  return order.map((id) => byId.get(id)!)
+  return order.map((id) => {
+    const msg = byId.get(id)!
+    // A turn the person ended has no `step-finish` of its own: only this error says so (1.19.6).
+    if (str(object(msg.data.error)?.name) === 'MessageAbortedError') {
+      msg.parts.push({ id: `${id}:stop`, type: 'step-finish', data: { type: 'step-finish', reason: 'stop', aborted: true } })
+    }
+    return msg
+  })
 }
 
 export class OpencodeSqliteMissing extends Error {
@@ -109,6 +214,8 @@ export class OpencodeReader {
   private open = false
   private thinking = 0
   private cursor: Cursor | null = null
+  /** Whether the session's rows were read once and seeded; until then nothing is emitted (#4065). */
+  private hydrated = false
   private readonly emittedText = new Map<string, number>() // partId → chars already emitted
   private readonly thinkingIds = new Map<string, string>() // reasoning partId → stable thinkingId
   private readonly toolStarted = new Set<string>()
@@ -123,17 +230,30 @@ export class OpencodeReader {
   /** Hydrate silently (no replay), then start polling. */
   async start(): Promise<void> {
     try {
-      const all = await readOpencodeMessages(this.deps.dbPath, this.deps.sessionId, null)
-      const opening = this.hydrate(all)
-      if (opening.length) this.deps.onEvents(opening)
+      await this.seed()
     } catch (err) {
       if (err instanceof OpencodeSqliteMissing) { this.deps.onFatal?.(err); return }
     }
     this.timer = setInterval(() => { void this.tick() }, this.deps.pollMs ?? POLL_MS)
   }
 
+  /** A read of the store now, as its poll makes: what a drain of the session asks (engines/others/streams.ts). */
+  poll(): Promise<void> { return this.tick() }
+
   stop(): void {
     if (this.timer) { clearInterval(this.timer); this.timer = null }
+  }
+
+  /**
+   * Read the whole session and seed from it. A store that does not answer leaves the reader unseeded, and the next tick
+   * reads in full again: with no cursor yet, an incremental read would emit the whole history as new (#4065).
+   */
+  private async seed(): Promise<void> {
+    const all = await loadOpencodeMessages(this.deps.dbPath, this.deps.sessionId, null)
+    if (!all) return
+    this.hydrated = true
+    const opening = this.hydrate(all)
+    if (opening.length) this.deps.onEvents(opening)
   }
 
   /**
@@ -169,7 +289,7 @@ export class OpencodeReader {
     let boundary = -1
     for (let i = messages.length - 1; i >= 0; i--) { if (isDone(messages[i])) { boundary = i; break } }
     const done = boundary >= 0 ? messages[boundary] : null
-    this.cursor = done ? { tc: done.timeCreated, id: done.id } : null
+    this.cursor = done ? cursorOf(done) : null
     for (const msg of messages) {
       if (msg.role === 'user') this.seenUser.add(msg.id)
       for (const part of msg.parts) this.seedPart(part)
@@ -202,13 +322,14 @@ export class OpencodeReader {
     if (this.polling) return
     this.polling = true
     try {
+      if (!this.hydrated) { await this.seed(); return }
       const batch = await readOpencodeMessages(this.deps.dbPath, this.deps.sessionId, this.cursor)
       if (batch.length === 0) return
       const events: LiveEvent[] = []
       for (const msg of batch) events.push(...await this.processMessage(msg))
       // Advance the cursor past the trailing run of closed messages; keep an in-flight tail for re-read.
       for (let i = batch.length - 1; i >= 0; i--) {
-        if (isDone(batch[i])) { this.cursor = { tc: batch[i].timeCreated, id: batch[i].id }; break }
+        if (isDone(batch[i])) { this.cursor = cursorOf(batch[i]); break }
       }
       if (events.length) this.deps.onEvents(events)
     } catch (err) {
@@ -315,7 +436,7 @@ export class OpencodeReader {
     if (part.type === 'step-finish' && str(part.data.reason) === 'stop') {
       if (!this.open) return []
       this.open = false
-      return [{ type: 'turn_ended', payload: {} }]
+      return [{ type: 'turn_ended', payload: part.data.aborted ? { aborted: true } : {} }]
     }
     return []
   }

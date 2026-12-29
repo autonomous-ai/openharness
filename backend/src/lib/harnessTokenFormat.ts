@@ -10,6 +10,12 @@ import { createHash, randomBytes } from 'node:crypto'
  */
 export const HARNESS_ACCESS_PREFIX = 'hna_'
 export const HARNESS_REFRESH_PREFIX = 'hnr_'
+/**
+ * A Harness Team account's, issued until Team accounts went (2026-11-10). Still known, so an old Team daemon's token is
+ * refused here (lib/harnessSession.ts) and never sent to the account service. Until 2026-12-10.
+ */
+export const HARNESS_TEAM_ACCESS_PREFIX = 'hta_'
+export const HARNESS_TEAM_REFRESH_PREFIX = 'htr_'
 export const HARNESS_HANDOFF_PREFIX = 'hnh_'
 /** In a computer's sign-in QR: what the phone that scans it approves. */
 export const HARNESS_QR_PREFIX = 'hnq_'
@@ -21,8 +27,11 @@ const BODY = /^[A-Za-z0-9_-]{43}$/
 const shaped = (token: unknown, prefix: string): token is string =>
   typeof token === 'string' && token.startsWith(prefix) && BODY.test(token.slice(prefix.length))
 
-export const isHarnessAccessToken = (token: unknown): token is string => shaped(token, HARNESS_ACCESS_PREFIX)
-export const isHarnessRefreshToken = (token: unknown): token is string => shaped(token, HARNESS_REFRESH_PREFIX)
+export const isTeamAccessToken = (token: unknown): token is string => shaped(token, HARNESS_TEAM_ACCESS_PREFIX)
+export const isTeamRefreshToken = (token: unknown): token is string => shaped(token, HARNESS_TEAM_REFRESH_PREFIX)
+/** Any access token Harness issued itself, a Team account's old one included. */
+export const isHarnessAccessToken = (token: unknown): token is string => shaped(token, HARNESS_ACCESS_PREFIX) || isTeamAccessToken(token)
+export const isHarnessRefreshToken = (token: unknown): token is string => shaped(token, HARNESS_REFRESH_PREFIX) || isTeamRefreshToken(token)
 export const isHarnessHandoffCode = (token: unknown): token is string => shaped(token, HARNESS_HANDOFF_PREFIX)
 export const isHarnessQrCode = (token: unknown): token is string => shaped(token, HARNESS_QR_PREFIX)
 export const isHarnessQrPollToken = (token: unknown): token is string => shaped(token, HARNESS_QR_POLL_PREFIX)

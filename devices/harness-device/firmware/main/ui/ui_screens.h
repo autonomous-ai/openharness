@@ -8,23 +8,12 @@
 #include <stddef.h>   // size_t (ui_project_id_at)
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"   // TaskHandle_t — ui_set_reload_waiter
-#include "ui_metrics.h"   // UI_DESK_GRID — which face this build is for, and so which of these exist
 #include "config_store.h"
 #include "../cable_machines.h"   // cable_machine_t — the wheel's row, already parsed and diffed
 #include "../cable_client.h"     // cable_swarm_t — one of the window's tabs, as the wire carries it
+#include "habitat/needs.h"       // ht_need_t — one Needs you row, parsed
 
 struct cJSON;
-
-// Per-agent Mode/Model control chips: TEMPORARILY hidden (0) until the prod backend supports voice_start
-// "mode" + the agent_update model RPC. Flip to 1 to re-enable — this also re-narrows touch.c's notif
-// pull-zone (so taps on the chips above the name land) and shows the chips in ui_screens.c.
-#define AGENT_CTL_CHIPS 1
-
-// The Effort chip on the agent tile. OFF (0) since the recap screen became the "Done" screen
-// (mockup/recap-done.html): effort is set before a turn runs, and that tile is what you read after one
-// finished. The wheel behind it is still built and still sends the same agent_update — only the way in
-// is gone, so this is a one-character restore.
-#define AGENT_EFFORT_CHIP 0
 
 void ui_init(void);
 
@@ -32,32 +21,19 @@ void ui_init(void);
 // Call after ui_init(). The Settings brightness slider and the boot restore both use this.
 void ui_set_brightness(uint8_t level);
 
-// --- Full-screen states ---
-// The one full-screen state left from what used to be a setup flow: a spinner and a line of text, shown
-// while the dial has not heard from a daemon yet. Provisioning, the setup chooser, the WiFi portal and
-// the pairing screens all belonged to a device that had to get itself onto a network and prove who it
-// was. A cable answers both by existing.
-void ui_show_pairing(const char *user_code, int seconds_left); // big code + countdown
-// E2EE pairing (remote machine): show the 6-char code the user types into `machine pair <code>`; and the
-// post-pair fingerprint confirmation (auto-advances to the projects screen). Driven by the e2ee manager.
-void ui_show_e2ee_pair(const char *code, int seconds_left);
-void ui_show_e2ee_paired(const char *fingerprint);
-void ui_show_connecting(const char *step);
-
 // Settings → Wifi: open the picker (switch between saved networks; "New wifi" opens the setup portal).
 // app_main drains a pending wifi switch (user tapped a saved network in the picker). Returns true once
 // and copies the chosen network into *out; app_main then remembers it (front of the list) and reboots.
 void ui_show_error(const char *title, const char *detail);
-// Brief pre-reboot splash (spinner + "New update" / "Restarting…") shown just before rebooting into the
-// dedicated OTA updater. No progress — nothing is downloading yet.
+// The update's pages (fw_update.c): "Getting ready" from the offer, before the erase; the percent of every
+// slice (a repeat draws nothing); "Restarting" once the image is written and checked.
 void ui_show_ota_restarting(void);
-void ui_show_unpaired(void);   // brief splash before rebooting to the pair screen after account revoke
-// Minimal OTA boot-mode progress screen (self-contained, no ui_init needed) — used by ota_boot_check.
 void ui_ota_boot_show(const char *version);
 void ui_ota_boot_pct(int pct);
-// If the error screen is currently shown, return to the projects view (used on commander reconnect
-// so a transient WS close doesn't leave the device stuck on a stale error).
-void ui_leave_error_screen(void);
+// An update that ends without a restart: "Update stopped", then home by itself 4 s later.
+void ui_ota_stopped(void);
+// The boot that confirmed `version`: "Updated to <version>" over the home face for 3 s once it shows.
+void ui_ota_updated(const char *version);
 
 // --- Projects tileview (swipe left/right between an agent's projects) ---
 // Switch to the tileview state (shows whatever project tiles exist).
@@ -67,15 +43,18 @@ void ui_show_projects(void);
 // machine's agents load, ui_land_after_reload slides to agent 0 — or stays on the Overview tile if it's empty.
 void ui_enter_boot_loading(void);
 void ui_land_after_reload(void);
-// Remote adapter node is unavailable: clear stale agents and show the Overview join guide. When it
-// reconnects, switch the guide to the agent-list spinner; ui_land_after_reload restores the normal UI.
-void ui_enter_remote_offline(void);
-// The selected machine is reachable but this daemon holds no pinned key for it, so nothing on it can be
-// read. An INSTRUCTION state, not an error: the Overview shows the two commands that fix it.
-void ui_enter_link_guide(void);
-void ui_leave_remote_offline_loading(void);
 // Global commander connection indicator (shown on every tile's header).
 void ui_set_connected(bool connected);
+// Where the dial is stuck while not connected, drawn dim under the wordmark. NONE is 0: the screen's
+// zeroed state and the session layer's first one agree, so nothing is sent until the hint changes.
+typedef enum {
+    UI_LINK_HINT_NONE,
+    UI_LINK_HINT_NO_COMPUTER,   // no USB host on the cable
+    UI_LINK_HINT_OPEN_APP,      // a host, but no daemon has spoken for a while
+} ui_link_hint_t;
+void ui_set_link_hint(ui_link_hint_t hint);
+// The custom pets changed (pet.map, a finished pack, pet.drop): redraw so the dial applies them at the next scene.
+void ui_pets_changed(void);
 // Node (paired machine) online↔offline from the `node_status` frame — distinct from ui_set_connected
 // Ensure a tile exists for project_id (creates one if new). Safe to call repeatedly.
 // Set/refresh the human name shown on a project's tile.
@@ -87,8 +66,19 @@ void ui_project_set_engine(const char *project_id, const char *engine);
 // line shows and what a machine row uses to find the first agent to land on.
 void ui_project_set_machine(const char *project_id, const char *machine_id, const char *machine);
 
-// Fill only agents whose engine is still unknown (used when machine connected.engine arrives after list).
-void ui_project_fill_missing_engine(const char *engine);
+// Where an agent runs (the daemon's short id: orca, ghostty, ...) and which of CABLE_CAP_* the dial may
+// use on it. An agent outside Harness can be watched, not spoken to, so a face tap without voice shows
+// "See it in {Host}" instead of opening the microphone.
+void ui_project_set_host_caps(const char *project_id, const char *host, uint8_t caps);
+// `view: machine` on the roster: it is this computer's agents rather than a tab's, so each face names
+// where its agent lives under the agent's name.
+void ui_fleet_set_view(bool machine);
+// The `apps` frame: the apps this dial can show with no window and the one shown. Known from the first frame, even
+// an empty one, until forgotten when the session ends: an older daemon sends none, and the dial then reads as before.
+// Memory only. Safe from the reader task.
+void ui_apps_replace(const cable_app_t *rows, int count, const char *shown);
+void ui_apps_forget(void);
+
 // Runtime model/effort (remote machines): store the opaque runtime-v1 profile and repaint the Model/Effort
 // chips. set_ is authoritative (agent_synced, clears the optimistic hold); reconcile_ is the guarded poll
 // path (keeps a just-made local change on-screen until the adapter catches up).
@@ -116,92 +106,17 @@ void ui_projects_bulk_end(void);
 bool ui_project_id_at(int i, char *buf, size_t n);
 // Number of project tiles currently shown (for naming "Project N").
 int ui_project_count(void);
-// Current focused project index, or -1 when the carousel is on Settings/Machines/empty.
-int ui_get_active_project_index(void);
-// True once this project already has a card/model event, so refresh_task can skip a lazy recent fetch.
-bool ui_project_has_event(const char *project_id);
 // True when a tile for this agent already exists. An UNKNOWN id must not be turned into a tile from an
-// event frame — see the commander_client handlers, which ask for the authoritative list instead.
+// event frame — see the cable_client handlers, which ask for the authoritative list instead.
 bool ui_project_known(const char *project_id);
-// True while the project's live turn is processing. Historical recap restore must not replace this state.
-bool ui_project_is_busy(const char *project_id);
 // Clear any "Working…" tile orphaned when its turn-done was lost or never produced. Acts on heartbeat
 // absence: a live turn re-emits 'processing' every ~5s (adapter + node), so a tile silent for >25s is gone.
 // A genuinely-live turn keeps stamping and is never cut short. Call from the ~1s refresh loop. Returns #cleared.
 int ui_prune_stale_busy(void);
-// True when the projects tileview is the active screen (gate the long-press create trigger).
-bool ui_is_projects_active(void);
-// True while the full-text detail reader screen is active (touch.c gives it a tight, reader-only gesture set).
-bool ui_reader_is_open(void);
-// Height (px) of the top notification pull-down zone for the CURRENT tile: narrow (44) on an agent tile so
-// the Mode/Model chips still get taps, full band (90) on Overview/Settings/Machines. touch.c reads it per press.
-int ui_notif_pull_zone_px(void);
-/** True while a chooser wheel covers the face — its own controls own the top band, not the pull-down. */
-bool ui_picker_is_open(void);
-// Circular swipe (driven by touch.c): begin records the tile at press-down; end(+1 right / -1 left)
-// wraps first-project↔Settings when the swipe was an edge swipe (position unchanged since press-down).
-void ui_swipe_begin(void);
-void ui_swipe_end(int dir);
-// Vertical edge-swipe (touch.c): +1 = up (project → open detail reader), -1 = down (reader top → close).
 // True while a vertical drag should be reported to the computer as a scroll — an agent tile (where the
 // dial itself has nothing to scroll) or the detail reader (where both surfaces move). See the definition
 // for why every other screen says no.
 bool ui_scroll_reportable(void);
-// "Home" gesture (touch.c): a swipe-up that STARTED at the bottom edge → jump to the Overview tile from
-// any screen (closes the notif drawer / leaves the reader/wifi/picker, then centers ring 0).
-void ui_home_overview(void);
-
-// The desk grid: the tab's agents drawn in the arrangement the Mac has them in, one tile each, tap to
-// open. Present only on a face with room for a recognisable shape (UI_DESK_GRID in ui_metrics.h); on the
-// round dial these are no-ops and the carousel remains home.
-void ui_desk_open(void);
-void ui_desk_close(void);
-bool ui_desk_is_open(void);
-// Voice-state queries for the gesture layer: is_recording = actively capturing (a tap stops it);
-// is_active = recording OR the clip still uploading (blocks a new start).
-bool ui_voice_is_recording(void);
-/** Tick at which the current voice turn began — lets a gesture tell "already running" from "I just started it". */
-uint32_t ui_voice_start_tick(void);
-bool ui_voice_is_active(void);
-// True when a screen-space touch begins inside one of the round actions — the Overview's row or an agent
-// tile's three arc marks. touch.c uses this to keep the screen-wide double-tap / hold gestures from firing
-// on top of a normal LVGL button press.
-bool ui_action_hit(uint16_t x, uint16_t y);
-// A plain tap (touch.c, when not recording): on the detail reader → back to projects; else no-op.
-// A resolved single tap, at its PRESS coordinates in screen space. The point decides what it opens:
-// only a tap landing on the "Done" block opens the detail reader.
-void ui_tap(int32_t x, int32_t y);
-// Notification centre (touch.c drives open/close): open = pull-down from the top edge, or a tap on the
-// bell; close = swipe-up / tap. is_open lets the gesture layer route input to the drawer instead of
-// voice/detail. Opens over any carousel page (a tile, the Overview, Settings).
-void ui_notif_open(void);
-
-// True while the TABS picker covers the face. touch.c keeps the pull-down band and the tap-to-open from
-// acting under it. (Named for the agent switcher it once also gated — that picker is gone; see
-// ui_screens.c "agent switcher: gone".)
-bool ui_switch_is_open(void);
-void ui_notif_close(void);
-bool ui_notif_is_open(void);
-// True when a press lands on the bell pill. touch.c asks before capturing the top band, so the one
-// button that lives inside that band can be pressed — a tap on the bell reaches LVGL and opens the
-// drawer; a pull that starts anywhere else in the band opens it too.
-bool ui_notif_pill_hit(uint16_t x, uint16_t y);
-/* First y the notification pull-down may start on: the bottom of the fixed tab line, which owns the top
- * of the Pro's face. Declared only where UI_DESK_GRID — the round face has no line and no floor, and its
- * touch path must compile to exactly what it did before. */
-#if UI_DESK_GRID
-int ui_notif_band_top_px(void);
-#endif
-// A swipe-up inside the open drawer → close it, but only if the list is already scrolled to the top
-// (otherwise the gesture is just scrolling the list).
-void ui_notif_swipe_up(void);
-// Settings-tile action requests, drained by app_main's refresh_task (blocking work off the LVGL task):
-// "Change WiFi" (→ enter_portal). Return true once per tap.
-bool ui_take_portal_req(void);
-// No-WiFi "Retry" tap → app_main should retry the saved networks immediately. Returns true once per tap.
-bool ui_take_wifi_retry_req(void);
-// Show/hide the "Creating…" loading indicator while a new project is being created.
-void ui_set_creating(bool on);
 
 // --- The machine wheel (the carousel's last ring) ---
 //
@@ -213,9 +128,6 @@ void ui_set_creating(bool on);
 // on the reader task, before any of this is called. Nothing here re-checks that, and nothing here should
 // be called for an unchanged list: an unguarded rebuild on every arriving greeting measured out at 31
 // session restarts an hour, with the agent list wiped each time.
-
-// Open the wheel (the last carousel ring). Used by the error path to show the user where they are.
-void ui_show_machines(void);
 
 // Replace the whole wheel from one streamed list. `selected` is the machine whose agents are on screen;
 // `previous` is what it was, so a switch can be told from a refresh without a second call.
@@ -242,36 +154,14 @@ void ui_machine_selected_ack(const char *machine_id);
 // `NEEDS_LINK` opens the link guide (an instruction, not an error), everything else is a toast.
 void ui_machine_select_error(const char *machine_id, const char *code, const char *message);
 
-// Re-render the wheel if it is the visible page.
-void ui_machines_refresh(void);
-
-// --- Swarms (the window's tabs; see the block in ui_screens.c) ---
+// --- Swarms (the window's tabs; see the block in ui_habitat.c) ---
 // Replace the whole list from one `swarms` frame. `selected` names the one the window has on screen; it
 // is what every tile's swarm line draws. count 0 hides the line. Safe from the reader task.
 void ui_swarms_replace(const cable_swarm_t *rows, int count, const char *selected);
-/* The grid of the tab named by `swarm_id`, as the window laid it out.
- *
- * THE ID IS NOT DECORATION. These rectangles describe the APP's active tab, and this device can be
- * looking at a different one — it lights a tab the moment you press it and only learns whether the
- * window agreed a beat later. A shape drawn under the wrong tab puts agents in seats that belong to
- * another tab's panes, which is what "3 agents, 2 tiles" was. `count` 0, or an id that is not the tab
- * on screen, both mean the same thing: fall back to deriving a shape from what this tab holds. */
-void ui_tiles_replace(const cable_tile_t *tiles, int count, const char *swarm_id);
-
-// Whether the selected machine is the computer at the other end of this cable. Everything that acts on
-// "this desk" — the focus report, the scroll report — asks this first.
-bool ui_selected_machine_is_local(void);
 
 // Drain the select deadline. Called from refresh_task, off the LVGL task; drops the spinner and shows the
 // reason when the daemon never answered.
 void ui_tick_machine_select(void);
-
-// A machine was (re)selected → app_main should reload the agent tiles for it. Set by the client on the
-// `machine_selected` ack; drained once per request by app_main's refresh_task.
-// Which way a drag on an agent tile moves the window's scrollback. Read by touch.c, which signs the report
-// before it leaves the device; set from Settings › Scroll and persisted in NVS. False = the text follows
-// the finger (the original behaviour and the default), true = the view does.
-bool ui_scroll_is_reversed(void);
 
 void ui_request_agent_reload(void);
 // The task that applies a pushed list (app_main's refresh_task). Given its own handle so a push can WAKE
@@ -291,11 +181,6 @@ bool ui_peek_agent_reload_req(void);   // non-consuming check (a slow per-agent 
 // with one is an empty tab; without one it is a shut app — see no_agents_apply).
 void ui_fleet_set(int total, bool has_window);
 
-// Tell the window where the dial is looking, on purpose. ONLY for a move a person made through something
-// other than a swipe (a notification): those go through code, and code-driven moves are
-// deliberately silent — see carousel_goto in ui_screens.c.
-void ui_report_active_agent(void);
-
 void ui_project_apply_order(const char *const *ids, int n);
 // Drop every agent tile from the current machine model (used when no machine remains selected).
 void ui_project_clear_all(void);
@@ -307,9 +192,6 @@ void ui_focus_project(const char *project_id);
 // commander_route_confirm. `need_new` = no agent fit. Runs on the commander-WS task (takes the display lock).
 void ui_voice_routed(bool auto_sent, bool need_new, const char *route_id, const char *agent_id,
                      const char *agent_name, double confidence);
-// Backend abandoned an Overview route voice (empty transcript / STT or router error) → drop the loading
-// overlay now instead of waiting out the routing watchdog. No-op unless a route voice is waiting.
-void ui_voice_route_abort(void);
 // One short line from the cabled Mac (a routing refusal, a send that did not land). Releases the routing
 // overlay first, then shows the message for ~2s over whatever is on screen.
 void ui_cable_toast(const char *msg);
@@ -330,20 +212,15 @@ void ui_cable_toast(const char *msg);
  * tab carousel follows the finger by position and never reads it. A row in the app for a setting the
  * glass ignores is worse than no row.
  */
-typedef struct {
-    char id[16], uid[65], name[25], version[4];
-    uint32_t seed;
-    int8_t colour; // -1: approved species illustration; otherwise roster colour index
-    uint8_t mark;
-} ui_companion_t;
+// The id the app knows Focus by (its deviceFaces). The firmware's own id is 0; this is what the wire says.
+enum { UI_CHARACTER_FOCUS_WIRE = 2 };
 typedef struct {
     uint8_t brightness;   // 0..100, the number a person reads, not the 0..255 stored
-    uint8_t character;    // ht_character_id_t
+    uint8_t character;    // always UI_CHARACTER_FOCUS_WIRE: Focus is the only face
     uint16_t face;        // the glass, in pixels across — named so a support line can read it
+    // straight_title and focus_face are INERT: the glass always draws Focus straight across, and nothing
+    // reads these two. They stay on the wire (straightTitle, focusFace) because an older app still sends them.
     bool muted, quiet, straight_title, focus_face, scroll_reversed, round;
-    bool follow_companion;
-    char companion[16];   // active desktop species, empty while using the saved skin; never persisted
-    ui_companion_t companion_details;
     char voicelang[CFG_VLANG_MAX];
 } ui_settings_t;
 
@@ -355,7 +232,6 @@ enum {
     UI_SETTING_QUIET      = 1u << 4, UI_SETTING_STRAIGHT_TITLE = 1u << 5,
     UI_SETTING_FOCUS_FACE = 1u << 6, UI_SETTING_SCROLL         = 1u << 7,
     UI_SETTING_VOICELANG  = 1u << 8,
-    UI_SETTING_FOLLOW_COMPANION = 1u << 9,
 };
 
 // The settings as they stand. Takes the display lock.
@@ -365,10 +241,6 @@ void ui_settings_read(ui_settings_t *out);
  * the caller answers with the settings read back either way, so a refusal still corrects the app.
  */
 bool ui_settings_apply(const ui_settings_t *want, uint32_t fields, char *error, size_t cap);
-// NULL restores the saved skin. Unknown species are refused without changing it.
-bool ui_set_companion(const char *species);
-bool ui_set_companion_identity(const ui_companion_t *identity);
-bool ui_companion_celebrate(const ui_companion_t *identity, const char *kind, const char *token);
 // A local change the app has not heard about yet (a factory reset, a pattern just drawn). Wakes the
 // cable's reporter; safe from any task.
 void ui_settings_changed(void);
@@ -381,20 +253,23 @@ void ui_form_state(const struct cJSON *payload);
 void ui_carry_state(const struct cJSON *payload);
 void ui_visit_state(const struct cJSON *payload);
 void ui_voice_error(const char *msg);
-// Backend daily voice quota. Status caps the current recording to the remaining allowance; exceeded
-// stops capture, restores the previous screen and shows a short non-fatal toast.
-void ui_voice_quota_status(int remaining_seconds);
-void ui_voice_quota_exceeded(void);
-// A turn finished for this agent → record it in the drawer, badge, and wake the screen if it was off.
+// A turn finished for this agent → file a drawer row and wake the screen if it was off. The round counts the row
+// nowhere: its pill counts only the Needs you rows.
 // `name`, `machine` and `recap` come from the frame: the dial holds one tab, and the agent may be on
 // another — the row has nobody else to ask. Any may be NULL; a held tile's own model wins when present.
-void ui_notify_task_done(const char *project_id, const char *name, const char *machine, const char *recap);
-// The WINDOW looked at this agent → drop its FINISHED-turn row here, as a tap on that row does.
+// A live `summary`. TIER is the wire's "alert" | "list" | "silent"; NULL or unknown falls back to the old
+// flags (silent, then quiet, else alert). Returns true when the caller should beep: an alert the drawer
+// took, and not for the pane already on the face. A list entry is a drawer row only; silent files nothing.
+bool ui_notify_summary(const char *project_id, const char *name, const char *machine, const char *recap,
+                       const char *tier, bool quiet, bool silent);
+// A failed turn: an alert. Files a drawer row, shows the error for 8 s. True when the caller should beep: the
+// drawer took the row and the pane is not on the face.
+bool ui_turn_error(const char *project_id, const char *message);
+// The WINDOW looked at this agent → drop its FINISHED-turn row here.
 //
-// The two screens take a notification away on different gestures — a tap here, a tab coming to the
-// front over there — and each has to reach the other or the pill and the badge stop agreeing the
-// first time either is used. The tap's half already travels (cable_client_send_open); this is the
-// return leg. No-op when no row names this agent. Safe from the reader task.
+// The window takes a notification away when its tab comes to the front; without this the dial's drawer
+// keeps a row the window has already read. The round shows no list, so nothing here takes one away
+// on a tap. No-op when no row names this agent. Safe from the reader task.
 void ui_notif_seen(const char *project_id);
 void ui_notif_read(const char *project_id, const char *read_token);
 // Replace the WHOLE drawer with what the window still has unread, newest first.
@@ -404,6 +279,15 @@ void ui_notif_read(const char *project_id, const char *read_token);
 // it the two screens read different numbers from that moment on, with nothing to bring them back.
 // Safe from the reader task.
 void ui_notif_replace(const cable_notif_t *rows, int count);
+// The Needs you rows, the daemon's newest first, replaced whole; copied, so the caller may reuse `rows`. True when the caller should
+// beep: some row rings. Safe from the reader task, as the two below are.
+bool ui_needs_replace(const ht_need_t *rows, int count, int total);
+// The rows belonged to a daemon that is gone, or to one that no longer says it takes an answer to them.
+void ui_needs_forget(void);
+// The answer to cable_client_clarify. `message`, when there is one, is shown verbatim at the top of the page's text (N2).
+void ui_clarify_result(const char *id, const char *request, bool ok, const char *message);
+// The answer to cable_client_needs_text: a row's whole text, copied. Safe from the reader task.
+void ui_needs_text(const char *id, const char *text);
 // Append a commander event to a project's tile as a readable text card (keeps the last 2).
 // kind: "say" | "act" | "ask" | "done" | "error". session_id is the dbSessionId for voice resume.
 // `recap` (optional, may be NULL): a short headline shown on the tile at a glance; `text` is the
@@ -412,70 +296,30 @@ void ui_project_emit(const char *project_id, const char *session_id, const char 
 // Restore a persisted historical card without changing the live busy lifecycle for this project.
 void ui_project_restore_event(const char *project_id, const char *kind, const char *text, const char *recap);
 void ui_project_clear_event(const char *project_id);
-// Ack of a cancel we sent: clear the matching project's transient "processing" status (the killed
-// turn won't emit a 'done'). Matches by session_id; no-op if not found.
-void ui_cancel_acked(const char *session_id);
-// Update the live output-token count shown in a project's working-status row while it's processing.
-void ui_project_set_busy_tokens(const char *project_id, int tokens);
-// Render the working Todo checklist (below the project name) from the processing event's `todos`
-// array ([{c,s}]). NULL/empty clears it. Windows to 5 rows centred on the in_progress task.
-void ui_project_set_todos(const char *project_id, const struct cJSON *todos);
-
-// Set the live "current tool" block shown just above the Working… status while processing. Two lines,
-// overwritten each call: line 1 = `tool_name` (colored with `color_hex`, e.g. "#64d2ff") + `title`
-// (muted, may be NULL/empty); line 2 = `detail` (muted raw arg — the query/command/url — NULL/empty
-// hides it, wraps up to 3 lines then "…"). Backend pre-formats everything. Cleared when the turn ends.
-void ui_project_set_tool(const char *project_id, const char *tool_name, const char *title, const char *color_hex, const char *detail);
-
-// Render the sub-agent (Task/Agent delegation) list above Working… from the backend's `agents` array
-// ([{text, title, color}]). Running rows are "› type" (orange) + description; done rows "✓ type" (green)
-// + "N tools · Xs". Backend sends the full list each change; NULL/empty clears it. While processing only.
-void ui_project_set_agents(const char *project_id, const struct cJSON *agents);
 
 // --- AskUserQuestion (agent asks; user answers from the device) ---
 // Show the question screen: tap an option row to answer (single/multi-select). Tap-only — there is no
 // voice answer. `questions` is the cJSON array from the `commander_question` frame; copied out
 // synchronously, so the caller may free the JSON right after this returns.
-// Also records it behind the bell: a blocked agent is counted, and stays counted until the question is
-// ANSWERED rather than until somebody looks at it. Not gated on the window having the agent on screen —
+// Also files it as a drawer row, which stays until the question is ANSWERED rather than until somebody
+// looks at it; the round counts it nowhere (its pill counts only the Needs you rows). Not gated on the
+// window having the agent on screen —
 // showing a question asks the window to bring it forward, so that gate could never open.
-void ui_question_show(const char *project_id, const char *agent_name, const char *machine, const char *request_id, const struct cJSON *questions);
+// `list`: a question the dial was told before, back on the daemon's drawer. Its row is filed with no wake and no
+// beep, and stays read when the dial already read that agent's question in the same words.
+// True when the caller should beep: never for `list`, nor for the pane already on the face.
+bool ui_question_show(const char *project_id, const char *agent_name, const char *machine, const char *request_id, const struct cJSON *questions, bool list);
 // That question was answered somewhere else (the app, or the pane by hand) — leave the screen instead of
 // waiting for an answer that can no longer be delivered. No-op unless THIS request is the one on screen.
 void ui_question_close(const char *project_id, const char *request_id);
 
 
-// --- Voice (hold-to-talk) ---
-// (No setup call: voice streams over the commander WS, so it needs no address or credential of its own.)
-// projectId of the currently-visible tile (or "" if none).
-const char *ui_get_active_project_id(void);
-// latest sessionId for the currently-visible tile (or "" if none seen yet).
-const char *ui_get_active_session_id(void);
-// Start/stop streaming voice for the active project (called by the physical PTT button
-// or the on-screen mic button). Safe to call from a non-LVGL task.
-void ui_voice_start(void);
-void ui_voice_start_goal(void);   // long-press 3s → record a GOAL command (voice_start header goal:true)
-void ui_voice_stop(void);
-
-// Cancel the running turn of the visible project. No-op if the active tile isn't processing. Safe to
-// call from a non-LVGL task.
-void ui_stop_active_turn(void);
-
 // Physical BOOT button pressed. Routes to "back" (cancel voice / dismiss the question) while a
-// question is on screen, otherwise to ui_stop_active_turn(). Safe from a non-LVGL task.
-void ui_boot_pressed(void);
-
-// --- Screen lock (3×3 pattern passcode) ---
-// Wire the sleep/wake power hook and lock now if a passcode is set (called once at the end of ui_init).
-void ui_lock_init_gate(void);
-// Settings entry: set a new passcode, or — if one already exists — draw the current pattern to disable it.
-void ui_lock_setup(void);
-// True while the unlock overlay is blocking the UI.
-bool ui_lock_active(void);
-
-// One line on the log whenever what covers the face changes (screen, overlay, drawer, lock, sleep).
-// Called from the LVGL task every loop; cheap when nothing changed.
-void ui_log_state_if_changed(void);
+// question is on screen, otherwise offers to stop the Lead at work on this computer. `woke`: the press woke the glass, and
+// does nothing to a needs page or a message over one. Safe from any task.
+void ui_boot_pressed(bool woke);
+// Let go, and not held to turn the glass off: on a needs page, or a message over one, the press counts now. Safe from any task.
+void ui_boot_released(void);
 
 void ui_question_state(const struct cJSON *payload);
 void ui_answer_receipt(const struct cJSON *payload);

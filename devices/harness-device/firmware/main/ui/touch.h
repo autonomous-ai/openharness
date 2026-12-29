@@ -13,11 +13,12 @@ void touch_init(void);
 // programmatic display activity do not affect it, so callers can cheaply detect real user interaction.
 uint32_t touch_activity_generation(void);
 
-// What the heartbeat prints about touch (display.c, once a minute): whether the controller answers,
+// What the heartbeat prints about touch (display_habitat.c, once a minute): whether the controller answers,
 // how many presses the glass has seen, and how long ago the last one was. Cheap; no lock.
 typedef struct {
     uint32_t presses;
     uint32_t last_press_ms_ago;
+    uint32_t last_down_ms_ago;  // since a finger was last on the glass, in a contact the UI is told of or not
     uint32_t read_failures;
     uint32_t inferred_releases; // releases the chip never reported, declared from its silence
     bool     controller_ok;

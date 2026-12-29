@@ -195,6 +195,72 @@ void main() {
     await finish(tester);
   });
 
+  /// The tile blames the machine's CLI only when the machine answered the
+  /// capability question without offering `noTakeover`; an unanswered or failed
+  /// question leaves the flag false too, and that is not "older".
+  Future<void> tileSays(
+    WidgetTester tester, {
+    required bool loaded,
+    String? error,
+    required String says,
+    required String doesNotSay,
+  }) async {
+    seedMachine(noTakeover: false);
+    app.stateOf('m')!
+      ..terminalCapabilityLoaded = loaded
+      ..terminalCapabilityError = error;
+    api.doc = DeskDoc(
+      revision: 1,
+      tabs: [
+        _tab('d1', ['a0']),
+      ],
+    );
+    await app.deskStartForTest();
+    await tester.pump(const Duration(milliseconds: 60));
+    app.selectSwarm('d1');
+    await mount(tester);
+    await deskSays(tester, ['a0', 'a1']);
+
+    expect(find.textContaining(says), findsWidgets);
+    expect(find.textContaining(doesNotSay), findsNothing);
+    expect(find.text('Open here'), findsWidgets);
+    await finish(tester);
+  }
+
+  testWidgets('a machine that answered without noTakeover runs an older CLI', (
+    tester,
+  ) async {
+    await tileSays(
+      tester,
+      loaded: true,
+      says: 'runs an older Harness CLI',
+      doesNotSay: 'has not confirmed',
+    );
+  });
+
+  testWidgets('a machine whose answer failed is not called older', (
+    tester,
+  ) async {
+    await tileSays(
+      tester,
+      loaded: true,
+      error: 'Could not negotiate terminal protocol',
+      says: 'has not confirmed how it opens terminals',
+      doesNotSay: 'older Harness CLI',
+    );
+  });
+
+  testWidgets('a machine that has not answered yet is not called older', (
+    tester,
+  ) async {
+    await tileSays(
+      tester,
+      loaded: false,
+      says: 'has not confirmed how it opens terminals',
+      doesNotSay: 'older Harness CLI',
+    );
+  });
+
   testWidgets('a person choosing the pane takes the terminal', (tester) async {
     seedMachine(noTakeover: false);
     // Not awaited: the attach waits for the tile to measure itself, which only
@@ -208,9 +274,11 @@ void main() {
     // the terminal — which is the frame this checks.
     expect(conn.opens, isEmpty, reason: 'nothing left to open');
     expect(
-      opened.single.containsKey('takeover'),
-      isFalse,
-      reason: 'absent is the takeover an open has always been',
+      opened.single['takeover'],
+      isTrue,
+      // Said explicitly since #5035; the daemon reads `takeover !== false`,
+      // so a person's open takes the terminal as it always has.
+      reason: 'a person\'s open asks for the terminal itself',
     );
     await finish(tester);
   });
@@ -256,8 +324,8 @@ void main() {
     await session.reopen(force: true);
     expect(sent, hasLength(2), reason: 'it asked again');
     expect(
-      sent.last.containsKey('takeover'),
-      isFalse,
+      sent.last['takeover'],
+      isTrue,
       reason: 'and asked for the terminal itself this time',
     );
   });
@@ -281,15 +349,19 @@ void main() {
     for (final pane in app.panes) {
       final session = pane.session;
       if (session == null) continue;
-      await session.handleFrame('terminal_ready', {
-        'requestId': conn.opens.lastWhere(
-          (o) => o['agentId'] == pane.agentId,
-        )['requestId'],
-        'protocolVersion': 3,
-        'streamId': 'stream-${pane.agentId}',
-        'agentId': pane.agentId,
-        'readOnly': true,
-      });
+      // Arriving at the tab opened each tile politely, so its read-only answer
+      // takes with one forced open; that one loses the race too.
+      for (final stream in ['stream', 'retake']) {
+        await session.handleFrame('terminal_ready', {
+          'requestId': conn.opens.lastWhere(
+            (o) => o['agentId'] == pane.agentId,
+          )['requestId'],
+          'protocolVersion': 3,
+          'streamId': '$stream-${pane.agentId}',
+          'agentId': pane.agentId,
+          'readOnly': true,
+        });
+      }
       session.status = TerminalSessionStatus.controlling;
     }
     expect(app.panes.every((p) => p.session?.watching == true), isTrue);
@@ -300,11 +372,169 @@ void main() {
 
     expect(conn.opens, hasLength(2), reason: 'both asked again');
     expect(
-      conn.opens.any((o) => o.containsKey('takeover')),
-      isFalse,
+      conn.opens.every((o) => o['takeover'] == true),
+      isTrue,
       reason: 'and asked for the terminals themselves',
     );
     await finish(tester);
+  });
+
+  group('Add Phone\'s card and a pane\'s band', () {
+    /// A computer that has not put the card away, its tab [tabs] first, and
+    /// `a0` live there: the card stands in the window's top-right, where that
+    /// lone pane's band has its button. [watched]: another app holds `a0`,
+    /// and its band offers Take control.
+    Future<TerminalSession> underTheCard(
+      WidgetTester tester,
+      List<DeskTab> tabs, {
+      bool watched = true,
+    }) async {
+      app.dispose();
+      app = createApp(store: MemoryStore(), connectionForTest: (_) => conn)
+        ..api = api
+        ..status = AppStatus.authenticated
+        ..signedIn = false;
+      seedMachine();
+      await app.offerPhoneForTest(atLaunch: true);
+      expect(app.phoneOfferShowing, isTrue);
+      api.doc = DeskDoc(revision: 1, tabs: tabs);
+      await app.deskStartForTest();
+      await tester.pump(const Duration(milliseconds: 60));
+      app.selectSwarm(tabs.first.id);
+      await mount(tester);
+      final session = app.panes
+          .firstWhere((pane) => pane.agentId == 'a0')
+          .session!;
+      // Arriving at the tab opened `a0` politely, so a read-only answer takes
+      // with one forced open; that one loses the race too.
+      for (final stream in watched ? ['stream', 'retake'] : ['stream']) {
+        await session.handleFrame('terminal_ready', {
+          'requestId': conn.opens.lastWhere(
+            (open) => open['agentId'] == 'a0',
+          )['requestId'],
+          'protocolVersion': 3,
+          'streamId': '$stream-a0',
+          'agentId': 'a0',
+          'readOnly': watched,
+        });
+      }
+      session
+        ..status = TerminalSessionStatus.controlling
+        ..notifyListeners();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(session.watching, watched);
+      // The corner yields on the frame after the band's.
+      await tester.pump();
+      return session;
+    }
+
+    final card = find.byKey(const Key('phone-offer-card'));
+
+    /// `a0`'s machine says how its launch stands, and the window redraws.
+    Future<void> launch(WidgetTester tester, String state) async {
+      app.stateOf('m')!.agents = [
+        Agent(
+          id: 'a0',
+          name: 'A0',
+          terminalAvailable: true,
+          launchState: state,
+        ),
+        const Agent(id: 'a1', name: 'A1', terminalAvailable: true),
+      ];
+      app.notifyListeners();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+    }
+
+    // The card makes way for a press, not for every band: one with nothing
+    // to press (Starting, Connecting…) can sit under it, and one with a
+    // press elsewhere in the tab cannot be told from one under it (#5035).
+    testWidgets('a band with nothing to press leaves the card; one with a '
+        'press takes it', (tester) async {
+      await underTheCard(tester, [
+        _tab('d1', ['a0']),
+      ], watched: false);
+      expect(card, findsOneWidget);
+
+      await launch(tester, 'starting');
+      expect(find.text('Starting'), findsWidgets);
+      expect(card, findsOneWidget, reason: 'Starting has nothing to press');
+
+      await launch(tester, 'failed');
+      expect(find.text('Restart'), findsOneWidget);
+      expect(card, findsNothing, reason: 'Restart is pressed on the band');
+      await finish(tester);
+    });
+
+    testWidgets('a band in a pane hidden by zoom leaves the card', (
+      tester,
+    ) async {
+      await underTheCard(tester, [
+        _tab('d1', ['a0', 'a1']),
+      ]);
+      expect(card, findsNothing);
+
+      app.focusPane(app.panes.firstWhere((pane) => pane.agentId == 'a1').id);
+      app.toggleZoomPane();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+
+      expect(card, findsOneWidget, reason: 'the band behind the zoom');
+      await finish(tester);
+    });
+
+    testWidgets('Take control is pressed, not the card over it', (
+      tester,
+    ) async {
+      final session = await underTheCard(tester, [
+        _tab('d1', ['a0']),
+      ]);
+      conn.opens.clear();
+
+      // As a person does: a press where the button is drawn, which lands on
+      // whatever is on top there.
+      await tester.tap(find.text('Take control'), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(conn.opens, hasLength(1), reason: 'the press reached the band');
+      expect(conn.opens.single['takeover'], isTrue);
+
+      await session.handleFrame('terminal_ready', {
+        'requestId': conn.opens.single['requestId'],
+        'protocolVersion': 3,
+        'streamId': 'stream-a0-2',
+        'agentId': 'a0',
+      });
+      session
+        ..status = TerminalSessionStatus.controlling
+        ..notifyListeners();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(find.text('Take control'), findsNothing);
+      expect(
+        card,
+        findsOneWidget,
+        reason: 'the card comes back once the band is gone',
+      );
+      await finish(tester);
+    });
+
+    testWidgets('a band on a tab behind leaves the card in its corner', (
+      tester,
+    ) async {
+      await underTheCard(tester, [
+        _tab('d1', ['a0']),
+        _tab('d2', ['a1']),
+      ]);
+      expect(card, findsNothing);
+
+      app.selectSwarm('d2');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+
+      expect(card, findsOneWidget, reason: 'the band behind covers nothing');
+      await finish(tester);
+    });
   });
 
   group('opening the app is itself the gesture', () {
@@ -352,6 +582,26 @@ void main() {
       return started;
     }
 
+    /// What each of [agentId]'s opens claimed, in order.
+    List<Object?> claimsOf(String agentId) => conn.opens
+        .where((o) => o['agentId'] == agentId)
+        .map((o) => o['takeover'])
+        .toList();
+
+    /// The daemon answers [session]'s latest open as a watcher: another Mac
+    /// holds its terminal.
+    Future<void> anotherMacHolds(TerminalSession session) =>
+        session.handleFrame('terminal_ready', {
+          'requestId': conn.opens.lastWhere(
+            (o) => o['agentId'] == session.agentId,
+          )['requestId'],
+          'protocolVersion': 3,
+          'streamId': 'stream-${session.agentId}',
+          'agentId': session.agentId,
+          'readOnly': true,
+          'heldBy': {'kind': 'desktop', 'name': 'MacBook Pro'},
+        });
+
     /// The machine answering — the sweep that actually attaches a restored
     /// tile, and the same one a reconnect runs later.
     Future<void> machineAnswers(
@@ -384,10 +634,19 @@ void main() {
 
       expect(conn.opens, hasLength(2), reason: 'both tiles opened');
       expect(
-        conn.opens.any((o) => o.containsKey('takeover')),
-        isFalse,
-        reason: 'and both asked for the terminal itself',
+        conn.opens.every((o) => o['takeover'] == false),
+        isTrue,
+        reason: 'each asked first: nobody here has seen who holds it',
       );
+
+      for (final pane in app.panes) {
+        await anotherMacHolds(pane.session!);
+      }
+      expect(claimsOf('a0'), [false, true]);
+      expect(claimsOf('a1'), [
+        false,
+        true,
+      ], reason: 'and each took it once another Mac was named');
       await finish(tester);
     });
 
@@ -438,14 +697,13 @@ void main() {
         const Agent(id: 'a1', name: 'A1', terminalAvailable: true),
       ];
       await machineAnswers(tester);
+      expect(claimsOf('a0'), [false], reason: 'it asks first');
 
-      final opened0 = conn.opens.where((o) => o['agentId'] == 'a0');
-      expect(opened0, hasLength(1));
-      expect(
-        opened0.single.containsKey('takeover'),
-        isFalse,
-        reason: 'a refusal must not spend the claim',
-      );
+      await anotherMacHolds(app.paneOfAgent('m', 'a0')!.session!);
+      expect(claimsOf('a0'), [
+        false,
+        true,
+      ], reason: 'a refusal must not spend the claim');
       await finish(tester);
     });
 
@@ -456,14 +714,9 @@ void main() {
       await mount(tester);
       await machineAnswers(tester, about: 'a1');
 
-      expect(
-        conn.opens
-            .where((o) => o['agentId'] == 'a0')
-            .single
-            .containsKey('takeover'),
-        isFalse,
-        reason: 'the tab in front took its terminal',
-      );
+      expect(claimsOf('a0'), [
+        false,
+      ], reason: 'the tab in front asked for its terminal');
       expect(
         conn.opens.any((o) => o['agentId'] == 'a1'),
         isFalse,
@@ -492,13 +745,12 @@ void main() {
       app.selectSwarm('swarm-2');
       await tester.pump(const Duration(milliseconds: 200));
 
-      final asked = conn.opens.where((o) => o['agentId'] == 'a1');
-      expect(asked, hasLength(1), reason: 'the tile asked again');
-      expect(
-        asked.single.containsKey('takeover'),
-        isFalse,
-        reason: 'and this time it asked for the terminal itself',
-      );
+      expect(claimsOf('a1'), [false], reason: 'the tile asked again');
+      await anotherMacHolds(app.paneOfAgent('m', 'a1')!.session!);
+      expect(claimsOf('a1'), [
+        false,
+        true,
+      ], reason: 'and this time it took the terminal itself');
       expect(
         app.swarms
             .firstWhere((s) => s.id == 'swarm-2')
@@ -569,15 +821,19 @@ void main() {
           .firstWhere((s) => s.id == 'swarm-2')
           .panes
           .single;
-      await behind.session!.handleFrame('terminal_ready', {
-        'requestId': conn.opens.lastWhere(
-          (o) => o['agentId'] == 'a1',
-        )['requestId'],
-        'protocolVersion': 3,
-        'streamId': 'stream-a1',
-        'agentId': 'a1',
-        'readOnly': true,
-      });
+      // Arriving opened it politely, so the read-only answer takes with one
+      // forced open; that one loses the race too.
+      for (final stream in ['stream', 'retake']) {
+        await behind.session!.handleFrame('terminal_ready', {
+          'requestId': conn.opens.lastWhere(
+            (o) => o['agentId'] == 'a1',
+          )['requestId'],
+          'protocolVersion': 3,
+          'streamId': '$stream-a1',
+          'agentId': 'a1',
+          'readOnly': true,
+        });
+      }
       behind.session!.status = TerminalSessionStatus.controlling;
       expect(behind.session!.watching, isTrue);
       app.selectSwarm('swarm-1');
@@ -590,9 +846,51 @@ void main() {
       final asked = conn.opens.where((o) => o['agentId'] == 'a1');
       expect(asked, hasLength(1), reason: 'arriving asked again');
       expect(
-        asked.single.containsKey('takeover'),
-        isFalse,
+        asked.single['takeover'],
+        isTrue,
         reason: 'and asked for the terminal itself this time',
+      );
+      await finish(tester);
+    });
+
+    testWidgets('arriving at the tab leaves a guest the terminal they hold', (
+      tester,
+    ) async {
+      final storage = await savedTwoTabs();
+      app.dispose();
+      app = await opened(storage: storage);
+      await mount(tester);
+      await machineAnswers(tester, about: 'a1');
+      // The second tab's tile watches a guest of a shared harness typing.
+      app.selectSwarm('swarm-2');
+      await tester.pump(const Duration(milliseconds: 200));
+      final behind = app.swarms
+          .firstWhere((s) => s.id == 'swarm-2')
+          .panes
+          .single;
+      await behind.session!.handleFrame('terminal_ready', {
+        'requestId': conn.opens.lastWhere(
+          (o) => o['agentId'] == 'a1',
+        )['requestId'],
+        'protocolVersion': 3,
+        'streamId': 'stream-a1',
+        'agentId': 'a1',
+        'readOnly': true,
+        'heldBy': {'kind': 'guest', 'name': 'Dana'},
+      });
+      behind.session!.status = TerminalSessionStatus.controlling;
+      expect(behind.session!.heldByGuest, isTrue);
+      app.selectSwarm('swarm-1');
+      await tester.pump(const Duration(milliseconds: 200));
+      conn.opens.clear();
+
+      app.selectSwarm('swarm-2');
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(
+        conn.opens.where((o) => o['agentId'] == 'a1'),
+        isEmpty,
+        reason: 'only Take control on that pane takes it from the guest',
       );
       await finish(tester);
     });

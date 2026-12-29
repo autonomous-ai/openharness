@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/widgets/engine_identity.dart';
 
+import 'find_row.dart';
 import 'phone_destination.dart';
 import 'phone_prompt_context.dart';
 import 'phone_search_row_trailing.dart';
@@ -16,10 +18,12 @@ import 'search_result_text.dart';
 /// line drawn as segments with their own glyphs rather than written out as
 /// `Codex · work · box`.
 ///
-/// ⚠️ **No leading mark and no trailing age.** Both were the phone's own, and
-/// both are what made the two lists look like different features. The engine is
-/// said by `>_ Claude` at the head of the identity line, exactly where the
-/// desktop says it; a machine or a project says its kind in its own detail.
+/// ⚠️ **An agent's engine is its mark at the left, and there is no trailing
+/// age.** The mark is the Desktop History's and Cmd-P's, and Find's: 18 points,
+/// both lines to the right of it, in place of the `>_ Claude` that headed the
+/// identity line and was cut to `Clau…` once an account was named. A screen
+/// reader hears the engine's name from it ([EngineMark.agent]). The age was the
+/// phone's own, and made the two lists look like different features.
 class PhoneSearchRow extends StatefulWidget {
   const PhoneSearchRow({
     super.key,
@@ -112,6 +116,16 @@ class _PhoneSearchRowState extends State<PhoneSearchRow> {
           opacity: widget.openable ? 1 : 0.55,
           child: Row(
             children: [
+              if (row.entry?.agent case final agent?) ...[
+                // Inside the row's dimming, so a stopped one is dimmed with it, once.
+                SizedBox.square(
+                  dimension: FindRow.markSize,
+                  child: Center(
+                    child: EngineMark.agent(agent, size: FindRow.markSize),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
               Expanded(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,

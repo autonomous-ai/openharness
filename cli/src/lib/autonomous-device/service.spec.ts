@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { screen } from '../../engines/claude/screen.js'
 import { AUTONOMOUS_DEVICE_CAPABILITIES, AutonomousDeviceService, type AutonomousDeviceFrame } from './service.js'
 
 // Legacy-engine fixture retains the original lifecycle contract; native evidence has its own results suite.
@@ -201,7 +203,8 @@ describe('Autonomous device local-agent service', () => {
         agents: () => [{ agentId: 'a', name: 'A', engine: 'claude', state: 'idle' }],
         submit: vi.fn(), stop: async () => true, answer: async () => true, cancelDelivery: () => true, recent: () => [] })
       const base = { type: 'focus.step', idempotencyKey: 'k', direction: 'next', focusRevision: noApp.focusSnapshot().focusRevision }
-      expect((await noApp.request('device', { ...base, requestId: randomUUID() })).error).toMatchObject({ code: 'FOCUS_UNAVAILABLE' })
+      expect((await noApp.request('device', { ...base, requestId: randomUUID() })).error)
+        .toMatchObject({ code: 'FOCUS_UNAVAILABLE', message: 'Open Tim to select an agent' })
       const f = stepFixture()
       expect((await f.step('next', { direction: 'sideways' })).error).toMatchObject({ code: 'INVALID_REQUEST' })
       expect((await f.step('next', { focusRevision: undefined })).error).toMatchObject({ code: 'INVALID_REQUEST' })
@@ -242,6 +245,24 @@ describe('Autonomous device local-agent service', () => {
     expect(f.service.receipt('another-device', 'intent1')).toBeNull()
     expect((await f.service.request('device', f.send())).receipt).toMatchObject({ state: 'unknown' })
     expect(f.submit).toHaveBeenCalledTimes(1)
+  })
+  // Typed into a running turn, which holds it as its follow-up (lib/sessionInput.ts TYPED_MID_TURN): written, no turn of its
+  // own to come. The lamp's receipt has no `taken`, and `started` would tie it to that turn, usually the person's.
+  it('keeps a delivery typed into a running turn delivered, with no error', async () => {
+    const f = fixture(); await f.service.request('device', f.send())
+    const deliveryId = f.submit.mock.calls[0][2]
+    f.service.delivery({ deliveryId, sessionId: 'agent', state: 'delivered' })
+    f.service.delivery({ deliveryId, sessionId: 'agent', state: 'unknown', reason: 'typed_mid_turn' })
+    expect(f.service.receipt('device', 'intent1')).toMatchObject({ state: 'delivered', error: null })
+    f.service.turnEnded('agent')
+    expect(f.service.receipt('device', 'intent1')).toMatchObject({ state: 'delivered', error: null })
+  })
+  it('settles any other unknown delivery unknown', async () => {
+    const f = fixture(); await f.service.request('device', f.send())
+    const deliveryId = f.submit.mock.calls[0][2]
+    f.service.delivery({ deliveryId, sessionId: 'agent', state: 'delivered' })
+    f.service.delivery({ deliveryId, sessionId: 'agent', state: 'unknown', reason: 'prompt_mismatch' })
+    expect(f.service.receipt('device', 'intent1')).toMatchObject({ state: 'unknown', error: { code: 'prompt_mismatch' } })
   })
   it('correlates completion only to the delivery whose start was observed', async () => {
     const f = fixture(); await f.service.request('device', f.send())
@@ -292,6 +313,15 @@ describe('Autonomous device local-agent service', () => {
       expect(status.openQuestion).toEqual({ requestId: 'q', questions: [] })
     })
 
+  // A dialog the engine waits on (#5479) is answered on the computer alone: no question the device could answer.
+  it('opens no question for a dialog the engine waits on', async () => {
+    const f = fixture()
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'd_1', questions: [], dialog: 'account' } })
+    expect(f.events.filter(e => e.kind === 'question.open')).toEqual([])
+    const status = await f.service.request('device', { type: 'status', requestId: randomUUID(), machineId: 'machine', agentId: 'agent' })
+    expect(status.openQuestion).toBeNull()
+  })
+
   it('rejects stale questions and validates all answer fields', async () => {
     const f = fixture()
     const req = { type: 'question.answer', requestId: randomUUID(), machineId: 'machine', agentId: 'agent', idempotencyKey: 'q1', questionRequestId: 'question1', answers: { branch: 'main' } }
@@ -300,6 +330,70 @@ describe('Autonomous device local-agent service', () => {
     expect((await f.service.request('device', { ...req, requestId: randomUUID() })).receipt).toMatchObject({ state: 'completed' })
     expect((await f.service.request('device', { ...req, requestId: randomUUID(), answers: { branch: 'other' } })).error).toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' })
     expect(f.answer).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The Wi-Fi device answers any row of any open question. Claude Code's usage-limit menu is one: Harness never types a row
+// after its first two for a device (#6018), as on the credits form that row spends.
+describe("Claude Code's usage-limit menu answered from the Wi-Fi device (#6018)", () => {
+  const Q = 'What do you want to do?'
+  const STOP = 'Stop and wait for limit to reset', WAIT = 'Wait here, then continue automatically at Dec 26 at 8am'
+  /** The funds form as Claude Code 2.1.357 drew it, at 60 columns, where its wait row wraps. */
+  const funds = screen.inspect(readFileSync(new URL('../../engines/claude/__fixtures__/usage-limit-menu-funds-2.1.357-60x20.txt',
+    import.meta.url), 'utf8')).question
+  const FORMS: Array<[string, string[]]> = [
+    ['upgrade', [STOP, WAIT, 'Upgrade your plan']],
+    ['credits', [STOP, WAIT, 'Switch to usage credits']],
+    ['funds', funds?.kind === 'question' ? funds.rows.map((row) => row.label) : []],
+    ['credits and upgrade', [STOP, WAIT, 'Switch to usage credits', 'Upgrade your plan']],
+  ]
+  function opened(options: string[], extra: Record<string, unknown> = {}) {
+    const f = fixture()
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'menu', questions: [{ key: Q, q: Q, options, multi: false, ...extra }] } })
+    const reply = (answers: Record<string, string>, idempotencyKey: string = randomUUID()) => f.service.request('device', { type: 'question.answer',
+      requestId: randomUUID(), machineId: 'machine', agentId: 'agent', idempotencyKey, questionRequestId: 'menu', answers })
+    const pick = (row: string, idempotencyKey?: string) => reply({ [Q]: row }, idempotencyKey)
+    return { ...f, reply, pick }
+  }
+
+  it.each(FORMS)('%s: each row after the first two is refused, types nothing and keeps no receipt', async (_form, options) => {
+    expect(options.length).toBeGreaterThan(2)
+    const f = opened(options)
+    for (const [i, row] of options.slice(2).entries()) {
+      expect((await f.pick(row, `past${i}`)).error).toEqual({ code: 'INVALID_REQUEST', message: 'Answer it on your computer.' })
+      expect(f.service.receipt('device', `past${i}`)).toBeNull()
+    }
+    expect(f.answer).not.toHaveBeenCalled()
+  })
+
+  // The core takes an answer under a key it was not asked with by its place, and one in other case by its words
+  // (lib/questionController.ts pickAnswer): every value is read, whatever its key.
+  it.each(FORMS)('%s: a row after the first two under any other key is refused too', async (_form, options) => {
+    const f = opened(options)
+    for (const row of options.slice(2)) {
+      for (const answers of [{ other: row }, { [Q.toUpperCase()]: row }, { [Q]: options[0]!, other: row }] as Array<Record<string, string>>) {
+        expect((await f.reply(answers)).error).toEqual({ code: 'INVALID_REQUEST', message: 'Answer it on your computer.' })
+      }
+    }
+    expect(f.answer).not.toHaveBeenCalled()
+  })
+
+  it.each(FORMS)('%s: Stop and Wait still go', async (_form, options) => {
+    for (const row of options.slice(0, 2)) {
+      const f = opened(options)
+      expect((await f.pick(row)).receipt).toMatchObject({ state: 'completed' })
+      expect(f.answer).toHaveBeenCalledWith('agent', 'menu', { [Q]: row })
+    }
+  })
+
+  it("an ordinary question's third row, and an agent's own question in the menu's words, go", async () => {
+    const own = opened([STOP, WAIT, 'Switch to usage credits'], { canText: true })
+    expect((await own.pick('Switch to usage credits')).receipt).toMatchObject({ state: 'completed' })
+    const f = fixture()
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'q', questions: [{ key: 'Which branch?', q: 'Which branch?', options: ['main', 'dev', 'next'], multi: false }] } })
+    expect((await f.service.request('device', { type: 'question.answer', requestId: randomUUID(), machineId: 'machine', agentId: 'agent',
+      idempotencyKey: 'q', questionRequestId: 'q', answers: { 'Which branch?': 'next' } })).receipt).toMatchObject({ state: 'completed' })
+    expect(f.answer).toHaveBeenCalledWith('agent', 'q', { 'Which branch?': 'next' })
   })
 })
 
@@ -361,6 +455,63 @@ describe('Autonomous device turn.summary carries the complete answer', () => {
     const f = fixture(undefined, undefined)
     f.service.commander(card)
     expect(f.events.find(e => e.kind === 'turn.summary')!.payload).not.toHaveProperty('fullText')
+  })
+})
+
+describe('Autonomous device cards and permissions mask a key', () => {
+  // Joined at run time, never whole on one line (GitHub push protection).
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  it('an agent.error text with a key is masked', () => {
+    const f = fixture()
+    f.service.commander({ type: 'commander_event', agentId: 'agent', payload: { kind: 'error', text: `401 for key ${KEY}` } })
+    const text = (f.events.find(e => e.kind === 'agent.error')!.payload as { text: string }).text
+    expect(text).toBe('401 for key [secret]')
+    expect(leaks(text, KEY)).toBe(false)
+  })
+
+  it('a turn.summary\'s full text at its 8192 B cap ending mid-key shows no fragment', () => {
+    // The stored copy as the recaps cut it: 8192 B, ending in `…` right after the key's first 7 characters.
+    const raw = `${'w '.repeat(4090)}w ${KEY.slice(0, 7)}…`
+    expect(Buffer.byteLength(raw)).toBe(8192)
+    const f = fixture(undefined, raw)
+    f.service.commander({ type: 'commander_event', agentId: 'agent', payload: { kind: 'summary', text: 'preview' } })
+    const fullText = (f.events.find(e => e.kind === 'turn.summary')!.payload as { fullText: string }).fullText
+    expect(leaks(fullText, KEY)).toBe(false)
+    expect(fullText.endsWith('w…')).toBe(true)
+  })
+
+  it('a permission prompt\'s dialog with a key is masked in question.open and status', async () => {
+    const f = fixture()
+    const permission = { dialog: `Run export OPENAI_API_KEY=${KEY} && printf hi?`, resolution: 'desktop' }
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'p1', questions: [], permission } })
+    const opened = (f.events.find(e => e.kind === 'question.open')!.payload as { permission: { dialog: string } }).permission.dialog
+    const status = await f.service.request('device', { type: 'status', requestId: randomUUID(), machineId: 'machine', agentId: 'agent' })
+    const held = (status.openQuestion as { permission: { dialog: string } }).permission.dialog
+    for (const dialog of [opened, held]) {
+      expect(dialog).toContain('[secret]')
+      expect(leaks(dialog, KEY)).toBe(false)
+    }
+  })
+
+  // The pane broke the command at its edge, mid-key: each part alone is too short for a shape.
+  const LONG = fake('sk-proj-', 'Ab3dEf6hIj9lMn2pQr5tUv8x'.repeat(4))
+  it.each([
+    ['a bearer token', fake('abcdef12', '34567890ABCDEFGHijkl'), '   curl -H \'Authorization: Bearer abcdef12\n   34567890ABCDEFGHijkl\' https://api.example.com'],
+    ['an API key', LONG, `   curl -H 'x-api-key: ${LONG.slice(0, 12)}\n   ${LONG.slice(12)}' https://api.example.com`],
+  ])('a permission prompt\'s dialog with %s the pane broke over two lines shows no part of it, its other lines as they were', async (_name, key, command) => {
+    const f = fixture()
+    const dialog = ` Bash command\n\n${command}\n   Fetch the price\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'p1', questions: [], permission: { dialog, resolution: 'desktop' } } })
+    const opened = (f.events.find(e => e.kind === 'question.open')!.payload as { permission: { dialog: string } }).permission.dialog
+    const status = await f.service.request('device', { type: 'status', requestId: randomUUID(), machineId: 'machine', agentId: 'agent' })
+    const held = (status.openQuestion as { permission: { dialog: string } }).permission.dialog
+    for (const shown of [opened, held]) {
+      expect(leaks(shown, key)).toBe(false)
+      expect(shown).toMatch(/^ Bash command\n\n {3}curl -H '[^\n]*\[secret\]' https:\/\/api\.example\.com\n {3}Fetch the price\n\n Do you want to proceed\?\n ❯ 1\. Yes\n {3}2\. No$/)
+    }
   })
 })
 

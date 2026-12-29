@@ -1,3 +1,4 @@
+import { externalEvidenceActive, externalReadFailed } from '../evidence.js'
 /**
  * Cursor (`cursor-agent`, also `agent`): a chat is `<configDir>/chats/<md5(folder)>/<id>/`, holding its
  * `store.db` (SQLite, WAL) and `meta.json`, which says its title, when it last moved, the folder it
@@ -19,14 +20,14 @@
  */
 
 import { createHash } from 'node:crypto'
+import type { Dirent } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { agentCommandOwnershipSnapshot } from '../../engineBin.js'
-import { builtinSqlite } from '../../sqliteRead.js'
-import { argvTokens, engineProcessMatch, resumeSessionId } from '../../tmux.js'
-import { absoluteFolder, entries, fileStamp, parseLine, readJson, readTail, record, text, UUID } from './support.js'
+import { builtinSqlite } from '../../sqliteBuiltin.js'
+import { argvTokens, commandOf, engineProcessMatch, resumeSessionId } from '../../processTable.js'
+import { absoluteFolder, entries, fileStamp, parseLine, readJson, readTail, record, text, UUID, ownershipOf } from './support.js'
 import type { ExternalProvider, ExternalSession, OwnerClaim, ProcessView, RunningProcess, ScanContext } from './types.js'
 
 /** The read-only SQLite a chat store is read with; `node:sqlite`'s `DatabaseSync` in production. */
@@ -39,6 +40,9 @@ export interface CursorOptions {
   dataDir: string
   /** How a chat with no `meta.json` has its store read; null when this Node has no SQLite. Tests set it. */
   database?: CursorDatabase | null
+  /** How the walk for a lost folder lists a folder; the file system's own (`entries`) unless a test shows it
+   *  less: the walk starts at `/`, and a test's folders sit beside every other in a shared temp folder. */
+  listFolder?: (dir: string) => Promise<Dirent[]>
 }
 
 /** A chat's own account of itself, from `meta.json` or, when that is missing, its store. */
@@ -124,7 +128,7 @@ export async function readStoreMeta(storePath: string, Database: CursorDatabase 
 
 /** The first answer [pick] gives, reading lines back from the end of [path]. */
 async function fromEnd<T>(path: string, pick: (line: string) => T | null): Promise<T | null> {
-  const size = (await stat(path).catch(() => null))?.size ?? 0
+  const size = (await stat(path).catch(error => { externalReadFailed(error, 'record'); return null }))?.size ?? 0
   for (const bytes of TAIL_BYTES) {
     const lines = (await readTail(path, bytes)).split('\n')
     // A window that starts mid-file starts mid-line.
@@ -191,14 +195,14 @@ async function transcriptOf(
  * The folder whose bucket is [bucket] and whose slug is [slug], walked down to from `/` through real
  * folders whose slugs lead to it. The md5 decides: a slug alone never names a folder.
  */
-async function walkToFolder(slug: string, bucket: string): Promise<string | null> {
+async function walkToFolder(slug: string, bucket: string, list: (dir: string) => Promise<Dirent[]> = entries): Promise<string | null> {
   let reads = WALK_READS
   const walk = async (dir: string): Promise<string | null> => {
     const own = cursorSlug(dir)
     if (own === slug && cursorBucket(dir) === bucket) return dir
     if (own && own !== slug && !slug.startsWith(`${own}-`)) return null
     if (reads-- <= 0) return null
-    for (const entry of await entries(dir)) {
+    for (const entry of await list(dir)) {
       if (!entry.isDirectory()) continue
       const found = await walk(join(dir, entry.name))
       if (found) return found
@@ -227,14 +231,15 @@ export async function readChat(ctx: ScanContext, chatDir: string, Database: () =
     read = await ctx.memo(`cursor:${chatDir}`, `${meta?.stamp ?? '-'}|${db.stamp}|${wal?.stamp ?? '-'}`, async () => {
       // A `meta.json` Cursor is still writing is not JSON yet, and throws: nothing is remembered, and
       // the next scan reads it again. One that is not a sidecar is read past, as Cursor reads past it.
-      const source = await readFile(join(chatDir, 'meta.json'), 'utf8').catch(() => null)
+      const source = await readFile(join(chatDir, 'meta.json'), 'utf8').catch(error => { externalReadFailed(error, 'record'); return null })
       return (source === null ? null : parseCursorMeta(JSON.parse(source))) ?? readStoreMeta(store, Database())
     })
-  } catch {
+  } catch (error) {
+    externalReadFailed(error, 'conversation metadata')
     // Half-written, or a store that could not be opened: read again next scan.
     read = null
   }
-  if (!read) return { kind: 'skip', reason: 'unreadable' }
+  if (!read) { externalReadFailed(new Error('unreadable'), 'conversation metadata'); return { kind: 'skip', reason: 'unreadable' } }
   if (read.isSubagent) return { kind: 'skip', reason: 'subagent' }
   if (!read.hasConversation) return { kind: 'skip', reason: 'empty' }
   return { kind: 'chat', chat: { sessionId: basename(chatDir), meta: read, movedAt: read.updatedAt ?? Math.max(db.mtime, wal?.mtime ?? 0) } }
@@ -245,7 +250,7 @@ function persistent(row: RunningProcess, byPid: ReadonlyMap<number, RunningProce
   let parent = byPid.get(row.ppid)
   for (let depth = 0; parent && depth < 4; depth++) {
     const tokens = argvTokens(parent.args)
-    const tmux = basename(parent.executable) === 'tmux' || basename(tokens[0] ?? '') === 'tmux'
+    const tmux = basename(commandOf(parent)) === 'tmux' || basename(tokens[0] ?? '') === 'tmux'
     if (tmux && tokens.some((token, i) => /^-Lcursor/.test(token) || (token === '-L' && /^cursor/.test(tokens[i + 1] ?? '')))) return true
     parent = byPid.get(parent.ppid)
   }
@@ -292,7 +297,7 @@ export function cursorProvider(options: CursorOptions): ExternalProvider {
             const project = (await transcriptOf(options.dataDir, chat.sessionId, null, index))?.project
             if (!project || tried.has(project)) continue
             tried.add(project)
-            const folder = await walkToFolder(project, bucket.name)
+            const folder = await walkToFolder(project, bucket.name, options.listFolder)
             if (folder) return folder
           }
           return null
@@ -309,11 +314,11 @@ export function cursorProvider(options: CursorOptions): ExternalProvider {
     },
     async owners(view: ProcessView): Promise<OwnerClaim[]> {
       const rows = await view.list()
-      const ownership = agentCommandOwnershipSnapshot()
+      const ownership = await ownershipOf(view)
       const cursor = rows.filter((row) => engineProcessMatch(row, 'cursor', ownership).score > 0 && view.alive(row.pid))
       if (!cursor.length) return []
       const byPid = new Map(rows.map((row) => [row.pid, row]))
-      const roots = new Set([chatsRoot, join(await realpath(options.configDir).catch(() => options.configDir), 'chats')])
+      const roots = new Set([chatsRoot, join(await realpath(options.configDir).catch(error => { externalReadFailed(error, 'folder'); return options.configDir }), 'chats')])
       const files = await view.openFiles(cursor.map((row) => row.pid))
       const claims: OwnerClaim[] = []
       for (const row of cursor) {
@@ -324,11 +329,13 @@ export function cursorProvider(options: CursorOptions): ExternalProvider {
           const chatDir = dirname(store)
           const sessionId = basename(chatDir)
           if (basename(store) !== 'store.db' || !UUID.test(sessionId) || !BUCKET.test(basename(dirname(chatDir)))) continue
-          if (!roots.has(dirname(dirname(chatDir))) || held.has(sessionId)) continue
-          held.add(sessionId)
+          const key = externalEvidenceActive() ? store : sessionId
+          if (!roots.has(dirname(dirname(chatDir))) || held.has(key)) continue
+          held.add(key)
           claims.push({ sessionId, pid: row.pid, record: store, ...app })
         }
         if (held.size) continue
+        externalReadFailed(new Error('no current open store for a live process'), 'current owner')
         // No chat store open (yet, or `lsof` could not say): the chat its arguments name.
         const resumed = resumeSessionId('cursor', row.args)
         // A guess: an in-app `/resume` leaves the arguments naming the first chat. Never stopped on it.

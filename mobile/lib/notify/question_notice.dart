@@ -7,23 +7,19 @@
 /// What the dial does: a NEW question wakes the panel, takes the screen and
 /// beeps; the same request heard again — the daemon re-announces every open
 /// question after a reconnect — does nothing; a question answered anywhere
-/// else is taken down. The phone takes the same three steps, except that it
-/// never takes the screen from the agent somebody is looking at: a phone's
-/// terminal is the whole screen, and swapping it out under a thumb is not a
-/// notice, it is losing your place. The mark and the count say where to go.
+/// else is taken down. The phone marks a new question and takes the mark down
+/// with it, and nothing louder (#6195): it never takes the screen from the
+/// agent somebody is looking at, and the mark and the count say where to go.
 library;
 
 import 'package:harness_mobile/core/last_opened_agent.dart';
 
-import 'agent_notice.dart';
-
 /// Which question each agent was last announced for.
 ///
-/// Its own memory, and NOT the notifier's `blockedAgents`: that map is emptied
-/// whenever a machine's socket drops — which a phone does every time it goes
-/// into a pocket — and the daemon re-announces every open question on the way
-/// back. Read from there, each return to the app would buzz again for every
-/// question already known. Only the question's own end forgets it here.
+/// Its own memory, and NOT the notifier's `blockedAgents`: that map lets go of
+/// a question at its turn's end too, and the daemon re-announces every open
+/// question on each new line. Read from there, a return to the app could mark
+/// again one already known. Only the question's own end forgets it here.
 class AskedQuestions {
   final _asked = <String, String>{};
 
@@ -38,6 +34,12 @@ class AskedQuestions {
     _asked[key] = requestId;
     return true;
   }
+
+  /// Whether a question is open on [ref] right now.
+  bool asking(AgentRef ref) => _asked.containsKey(_key(ref));
+
+  /// The request open on [ref] right now, or null.
+  String? openOn(AgentRef ref) => _asked[_key(ref)];
 
   /// The question stopped being on screen — answered, or its turn ended. An
   /// empty or null [requestId] means whichever one was open; a different one
@@ -55,16 +57,15 @@ class AskedQuestions {
     return true;
   }
 
-  void clear() => _asked.clear();
-}
+  /// The question each of [machineId]'s agents was last announced for.
+  Map<AgentRef, String> askedOn(String machineId) {
+    final prefix = '$machineId/';
+    return {
+      for (final MapEntry(:key, :value) in _asked.entries)
+        if (key.startsWith(prefix))
+          (machineId: machineId, agentId: key.substring(prefix.length)): value,
+    };
+  }
 
-/// What a question is worth. Only a NEW one is news; after that it is the same
-/// escalation a finished turn gets.
-AgentNotice decideQuestionNotice({
-  required bool isNew,
-  required bool inFront,
-  required bool watching,
-}) {
-  if (!isNew) return AgentNotice.none;
-  return escalate(inFront: inFront, watching: watching);
+  void clear() => _asked.clear();
 }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { TerminalActionResult } from '../../lib/terminalTypes.js'
+import type { TerminalControlLease } from '../../lib/terminalBackendCoordinator.js'
 import { createTerminalControl, type TerminalControlBackend } from './control.js'
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
@@ -15,7 +16,7 @@ function backend() {
     acquire: true,
     valid: true,
     action: ok,
-    captured: { state: 'succeeded', value: 'screen' } as { state: 'succeeded'; value: string } | { state: 'failed'; reason: string },
+    captured: { state: 'succeeded', value: 'screen' } as { state: 'succeeded'; value: string; pane?: { cols: number; rows: number; alternate: boolean } } | { state: 'failed'; reason: string },
     alive: true,
   }
   const terminals = {
@@ -49,6 +50,91 @@ const resolve = (target: string): RegisteredSession | undefined =>
   target === 'agent-1' || target === 'session-1' ? session : undefined
 
 describe('terminal control', () => {
+  it('a sized capture asks how the pane is drawn and gives it with the text; a plain one asks for none', async () => {
+    const { fake, terminals } = backend()
+    const control = createTerminalControl({ resolve, terminals })
+    const pane = { cols: 43, rows: 40, alternate: true }
+    fake.captured = { state: 'succeeded', value: 'screen', pane }
+    expect(await control.captureSized('agent-1', 60)).toEqual({ text: 'screen', pane })
+    expect(terminals.capture).toHaveBeenLastCalledWith(session, { historyLines: 60, sized: true })
+    expect(await control.captureTerminal('agent-1', 60)).toBe('screen')
+    expect(terminals.capture).toHaveBeenLastCalledWith(session, { historyLines: 60 })
+    fake.captured = { state: 'failed', reason: 'gone' }
+    expect(await control.captureSized('agent-1', 60)).toBeNull()
+  })
+
+  it('refuses new control immediately while an uncertain move holds the agent', async () => {
+    const { terminals } = backend()
+    const control = createTerminalControl({ resolve, terminals, refused: () => true })
+    expect(await control.typeTerminal('agent-1', 'held')).toBe(false)
+    expect(terminals.acquireLease).not.toHaveBeenCalled()
+    expect(terminals.typeLiteralLease).not.toHaveBeenCalled()
+  })
+
+  it('refuses a cached lease whose validation finishes after the move becomes uncertain', async () => {
+    const { terminals } = backend()
+    let refused = false
+    const control = createTerminalControl({ resolve, terminals, refused: () => refused })
+    expect(await control.typeTerminal('agent-1', 'before')).toBe(true)
+    vi.mocked(terminals.validateLease).mockImplementationOnce(async () => { refused = true; return true })
+    expect(await control.typeTerminal('agent-1', 'held')).toBe(false)
+    expect(terminals.typeLiteralLease).toHaveBeenCalledTimes(1)
+  })
+
+  it('carries refusal to the physical literal write', async () => {
+    const { terminals } = backend()
+    let refused = false
+    vi.mocked(terminals.typeLiteralLease).mockImplementationOnce(async (_lease, _text, current) => {
+      expect(current?.()).toBe(true)
+      refused = true
+      expect(current?.()).toBe(false)
+      return { state: 'failed', dispatch: 'not_started', reason: 'held' }
+    })
+    const control = createTerminalControl({ resolve, terminals, refused: () => refused })
+    expect(await control.typeTerminal('agent-1', 'held')).toBe(false)
+  })
+  it.each(['submit', 'type', 'key'] as const)('refuses %s after a pending lease is superseded by an uncertain move', async action => {
+    const { terminals } = backend()
+    let refused = false, finish!: () => void, entered!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve }), started = new Promise<void>(resolve => { entered = resolve })
+    vi.mocked(terminals.acquireLease).mockImplementation(async () => { entered(); await pending; return { state: 'succeeded', value: { id: 1 } } as never })
+    const control = createTerminalControl({ resolve, terminals, refused: () => refused })
+    const result = action === 'submit' ? control.submitTerminalAction('agent-1', 'held')
+      : action === 'type' ? control.typeTerminal('agent-1', 'held') : control.keyTerminalAction('agent-1', 'Enter')
+    await started; refused = true; finish(); await result
+    expect(terminals.submitTextForLease).not.toHaveBeenCalled()
+    expect(terminals.typeLiteralLease).not.toHaveBeenCalled()
+    expect(terminals.sendLegacyKeyLease).not.toHaveBeenCalled()
+    expect(control.pinTerminalControl('agent-1')).toBeNull()
+  })
+
+  it('refuses a key when the move becomes uncertain after the lease returned', async () => {
+    const { terminals } = backend()
+    let refused = false, checks = 0
+    const control = createTerminalControl({ resolve, terminals, refused: () => {
+      if (++checks === 2) void Promise.resolve().then(() => { refused = true })
+      return refused
+    } })
+    expect(await control.keyTerminalAction('agent-1', 'Enter')).toMatchObject({ state: 'failed', dispatch: 'not_started' })
+    expect(terminals.sendLegacyKeyLease).not.toHaveBeenCalled()
+  })
+
+  it('carries permanent refusal through a waiting key backend', async () => {
+    const { terminals } = backend()
+    let refused = false, finish!: () => void, entered!: () => void, sent = false
+    const waiting = new Promise<void>(resolve => { finish = resolve }), started = new Promise<void>(resolve => { entered = resolve })
+    vi.mocked(terminals.sendLegacyKeyLease).mockImplementation((async (_lease: unknown, _key: string, allowed?: () => boolean) => {
+      entered(); await waiting
+      if (allowed?.() === false) return { state: 'failed', dispatch: 'not_started', reason: 'revoked' }
+      sent = true; return ok
+    }) as typeof terminals.sendLegacyKeyLease)
+    const control = createTerminalControl({ resolve, terminals, refused: () => refused })
+    const result = control.keyTerminalAction('agent-1', 'Enter')
+    await started; refused = true; finish()
+    expect(await result).toMatchObject({ state: 'failed', dispatch: 'not_started' })
+    expect(sent).toBe(false)
+  })
+
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
@@ -82,6 +168,43 @@ describe('terminal control', () => {
       'capture -',
       'capture -',
     ])
+  })
+
+  it.each([false, true])('discards an old pane after its binding changes while capture is pending (leased: %s)', async leased => {
+    for (const change of ['session', 'route', 'process', 'replacement', 'removed'] as const) {
+      const { terminals } = backend()
+      let current: RegisteredSession | undefined = { ...session, engine: 'codex', boundAt: 1,
+        tmuxPane: '%1', primaryRuntimeKey: 'tmux\u0000%1', runtimes: [{ backend: 'tmux', paneId: '%1' }],
+        processIdentity: { pid: 123, startMarker: 'before', executable: 'codex' } }
+      const control = createTerminalControl({ resolve: () => current, terminals })
+      if (leased) await control.submitTerminal(current.agentId, 'first')
+      let finish!: (result: { state: 'succeeded'; value: string }) => void
+      const pending = new Promise<{ state: 'succeeded'; value: string }>(resolve => { finish = resolve })
+      const capture = vi.mocked(leased ? terminals.captureLease : terminals.capture).mockReturnValueOnce(pending)
+      const reading = control.captureTerminal(current.agentId)
+      await vi.waitFor(() => expect(capture).toHaveBeenCalled())
+      if (change === 'session') { current.sessionId = 'session-2'; current.boundAt = 2 }
+      if (change === 'route') current.runtimes[0]!.paneId = '%2'
+      if (change === 'process') current.processIdentity!.startMarker = 'after'
+      if (change === 'replacement') current = { ...current, engine: 'claude' }
+      if (change === 'removed') current = undefined
+      finish({ state: 'succeeded', value: 'old pane' })
+      await expect(reading, change).resolves.toBeNull()
+    }
+  })
+
+  it('does not begin a capture after the binding changes during lease validation', async () => {
+    const { terminals } = backend()
+    const current = { ...session }
+    const control = createTerminalControl({ resolve: () => current, terminals })
+    await control.submitTerminal(current.agentId, 'first')
+    vi.mocked(terminals.validateLease).mockImplementationOnce(async () => {
+      current.sessionId = 'session-2'
+      return true
+    })
+    expect(await control.captureTerminal(current.agentId)).toBeNull()
+    expect(terminals.captureLease).not.toHaveBeenCalled()
+    expect(terminals.capture).not.toHaveBeenCalled()
   })
 
   it('keeps a lease while it is used, and takes a new one once it lapses or stops validating', async () => {
@@ -180,6 +303,14 @@ describe('terminal control', () => {
     }
   })
 
+  it('has a pane\'s own scroll mode left before a key only where asked to', async () => {
+    const { terminals } = backend()
+    const control = createTerminalControl({ resolve, terminals })
+    await control.keyTerminalAction('agent-1', 'Escape', undefined, true)
+    await control.keyTerminalAction('agent-1', 'Escape')
+    expect(vi.mocked(terminals.sendLegacyKeyLease).mock.calls.map(([, key, , ...scroll]) => [key, ...scroll])).toEqual([['Escape', true], ['Escape']])
+  })
+
   it('lets an unpinned pane go on after an action that did not go through', async () => {
     const { fake, terminals } = backend()
     const control = createTerminalControl({ resolve, terminals })
@@ -222,5 +353,85 @@ describe('terminal control', () => {
     expect(await control.terminalGone(session)).toBe(false)
     vi.mocked(terminals.validate).mockResolvedValueOnce({ state: 'unknown', reason: 'tmux runtime probe failed' })
     expect(await control.validateTerminal(session)).toBe(false)
+  })
+})
+
+it.each(['key', 'submit'] as const)('checks revoked %s authority after awaited terminal validation', async kind => {
+  const { terminals } = backend()
+  const control = createTerminalControl({ resolve, terminals })
+  const release = control.pinTerminalControl('agent-1')!
+  await control.keyTerminal('agent-1', 'Enter')
+  let permitted = true
+  vi.mocked(terminals.validateLease).mockImplementationOnce(async () => { permitted = false; return true })
+  const result = kind === 'key'
+    ? await control.keyTerminalAction('agent-1', 'Enter', () => permitted)
+    : await control.submitTerminalAction('agent-1', '/model next', { allowed: () => permitted })
+  expect(result).toMatchObject({ state: 'failed', dispatch: 'not_started', reason: 'terminal control revoked' })
+  expect(terminals.sendLegacyKeyLease).toHaveBeenCalledTimes(1)
+  expect(terminals.submitTextLease).not.toHaveBeenCalled()
+  release()
+})
+
+it('passes a live submission guard through to paste/Enter, and permits a guarded key', async () => {
+  const { terminals } = backend(), control = createTerminalControl({ resolve, terminals }), allowed = () => true
+  expect(await control.submitTerminal('agent-1', '/model next', { allowed })).toBe(true)
+  expect(terminals.submitTextForLease).toHaveBeenCalledWith(session, expect.anything(), '/model next', { allowed: expect.any(Function) })
+  expect(vi.mocked(terminals.submitTextForLease).mock.calls[0]![3]!.allowed!()).toBe(true)
+  expect(await control.keyTerminal('agent-1', 'Enter', allowed)).toBe(true)
+})
+
+// #6067: a plain Terminal has no engine for a lease to be checked against, so a person's message to it asks for its shell.
+describe('a plain Terminal\'s shell', () => {
+  const lease = { agentId: 'sh' } as unknown as TerminalControlLease
+  function shell(leased: TerminalControlLease | 'ended' | 'unknown' = lease) {
+    const { terminals } = backend()
+    const t = { row: { agentId: 'sh', engine: 'terminal' } as RegisteredSession | undefined, refused: false, current: true }
+    terminals.leaseShell = vi.fn(async () => leased)
+    terminals.leaseIsCurrent = vi.fn(() => t.current)
+    const control = createTerminalControl({ resolve: () => t.row, terminals, refused: () => t.refused })
+    return Object.assign(t, { terminals, control })
+  }
+
+  it.each(['ended', 'unknown'] as const)('says it is %s, giving no way to type', async (state) => {
+    expect(await shell(state).control.terminalShell('sh')).toBe(state)
+  })
+
+  it.each<[string, (t: ReturnType<typeof shell>) => void]>([
+    ['an engine is there', (t) => { t.row!.engine = 'claude' }],
+    ['the row is gone', (t) => { t.row = undefined }],
+    ['an uncertain move refuses it', (t) => { t.refused = true }],
+    ['a caller has its control pinned', (t) => { t.control.pinTerminalControl('sh') }],
+  ])('is not asked for, nor typed into once it was found, when %s', async (_what, change) => {
+    const before = shell()
+    change(before)
+    expect(await before.control.terminalShell('sh')).toBe('unknown')
+    expect(before.terminals.leaseShell).not.toHaveBeenCalled()
+    const after = shell()
+    const type = await after.control.terminalShell('sh')
+    if (typeof type === 'string') throw new Error(type)
+    await type('ls')
+    const { allowed } = vi.mocked(after.terminals.submitTextLease).mock.calls[0]![2]!
+    expect(allowed!()).toBe(true)
+    change(after)
+    expect(allowed!()).toBe(false)
+  })
+
+  it('is typed into through its own pane, asked again whether it is still that pane, with the check before the Enter handed on', async () => {
+    const t = shell(), beforeEnter = async () => null
+    const type = await t.control.terminalShell('sh')
+    if (typeof type === 'string') throw new Error(type)
+    expect(await type('ls', { beforeEnter })).toBe(ok)
+    expect(t.terminals.submitTextLease).toHaveBeenCalledExactlyOnceWith(lease, 'ls', { beforeEnter, allowed: expect.any(Function) })
+    t.current = false
+    expect(vi.mocked(t.terminals.submitTextLease).mock.calls[0]![2]!.allowed!()).toBe(false)
+    t.current = true
+    // Its sender was answered as Harness stopped, say (#6058).
+    let may = true
+    await type('ls', { allowed: () => may })
+    const { allowed } = vi.mocked(t.terminals.submitTextLease).mock.calls[1]![2]!
+    expect(allowed!()).toBe(true)
+    may = false
+    expect(allowed!()).toBe(false)
+    expect(t.terminals.acquireLease).not.toHaveBeenCalled()
   })
 })

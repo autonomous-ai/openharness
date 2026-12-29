@@ -1,11 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { mkdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import type { AgentEngine } from '../engines/types.js'
-import { readPrivateStateFile, secureStateDirectory } from '../lib/secureState.js'
+import { checkFolder, checkFolderAgain } from '../lib/folderCheck.js'
+import { errorKind } from '../lib/log.js'
+import { atomicWriteFile, readPrivateStateFile, secureStateDirectory } from '../lib/secureState.js'
 import type { SessionInputDelivery } from '../lib/sessionInput.js'
+import { FOLDER_NOT_ANSWERING } from '../lib/workspaceCheck.js'
 import { materializeInputs, snapshotArtifacts } from './artifacts.js'
 import { OrchestratorError, Run, RunId, StartSpec, TaskSpec, requireThat, validatePlan, type Task } from './model.js'
 import { directorPrompt, workerPrompt, type HarnessChoice } from './prompts.js'
@@ -88,7 +91,7 @@ export class OrchestratorService {
         this.runs.set(run.id, run)
       } catch (error) {
         // Keep corrupt files untouched and refuse a new start with the same id.
-        console.warn(`[orchestrator] could not read ${name}: ${error instanceof Error ? error.message : 'invalid state'}`)
+        console.warn(`[orchestrator] could not read ${name}: ${errorKind(error)}`)
       }
     }
     this.loaded = true
@@ -104,10 +107,7 @@ export class OrchestratorService {
     const timer = this.dirty.get(run.id)
     if (timer) clearTimeout(timer)
     this.dirty.delete(run.id)
-    const path = join(this.deps.stateDir, `${run.id}.json`)
-    const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
-    writeFileSync(temporary, JSON.stringify(run), { mode: 0o600, flag: 'wx' })
-    renameSync(temporary, path)
+    atomicWriteFile(join(this.deps.stateDir, `${run.id}.json`), JSON.stringify(run), 'cache')
   }
   private changed(run: Run, durable = true): void {
     run.revision++
@@ -179,6 +179,10 @@ export class OrchestratorService {
     let parent = this.deps.workspaceDir
     if (spec.cwd) {
       requireThat(isAbsolute(spec.cwd) && !/[\x00-\x1f]/.test(spec.cwd), 'INVALID_CWD', 'Choose an absolute project folder.')
+      // A person's request, asked with a call before the stat and the synchronous checks and writes after it: on Windows
+      // in the core's process, where a call on a share whose computer does not answer holds it for 43 s
+      // (lib/folderCheck.ts).
+      requireThat(await checkFolderAgain(spec.cwd) !== 'not-answering', 'INVALID_CWD', FOLDER_NOT_ANSWERING)
       const folder = await stat(spec.cwd).catch(() => null)
       requireThat(folder?.isDirectory(), 'INVALID_CWD', 'Choose an existing project folder.')
       parent = join(await realpath(spec.cwd), '.harness-projects')
@@ -203,6 +207,7 @@ export class OrchestratorService {
   }
   private async launchDirector(run: Run): Promise<void> {
     try {
+      // not a state file: the director's prompt, created once and only read by the agent
       writeFileSync(join(run.root, 'ORCHESTRATOR.md'), directorPrompt(run, this.catalog(), this.deps.command), { mode: 0o600, flag: 'wx' })
       const result = await this.deps.create({
         engine: run.engine, cwd: run.root, dsh: null, bypassPermission: run.bypassPermission,
@@ -261,11 +266,15 @@ export class OrchestratorService {
   private async launchTask(run: Run, task: Task, inputs: Task[]): Promise<void> {
     let creating = false
     try {
+      // The project's folder may be on a share whose computer stopped answering since its start: asked first, as the
+      // inputs' copies and the prompt's synchronous write follow (lib/folderCheck.ts). A retry asks again.
+      requireThat(await checkFolder(run.root) !== 'not-answering', 'ORCHESTRATOR_FAILED', FOLDER_NOT_ANSWERING)
       await mkdir(task.cwd, { recursive: true, mode: 0o700 })
       for (const input of inputs) await materializeInputs(this.artifactRoot(run, input), join(task.cwd, 'inputs', input.id), input.artifacts)
       if (task.state !== 'launching' || run.state !== 'active') return
       const harness = this.catalog().find(h => h.id === task.harness)
       requireThat(harness || task.harness === `engine:${run.engine}`, 'HARNESS_UNAVAILABLE', `${task.harness} is no longer installed.`)
+      // not a state file: the worker's prompt, created once and only read by the agent
       writeFileSync(join(task.cwd, 'ORCHESTRATOR_TASK.md'), workerPrompt(run, task, this.deps.command), { mode: 0o600, flag: 'wx' })
       creating = true
       const result = await this.deps.create({
@@ -431,7 +440,10 @@ export class OrchestratorService {
     for (const run of this.runs.values()) {
       const message = run.messages.find(m => m.id === event.deliveryId && m.targetAgentId === event.sessionId)
       if (!message) continue
-      message.delivery = event.state === 'rejected' ? 'failed' : event.state
+      // Typed into the running turn of an engine that takes typing mid-turn (lib/sessionInput.ts, #4836), it is written as a
+      // person's follow-up is: delivered, though no turn of its own comes to confirm it.
+      message.delivery = event.state === 'rejected' ? 'failed'
+        : event.state === 'unknown' && event.reason === 'typed_mid_turn' ? 'delivered' : event.state
       message.deliveryReason = event.reason
       this.changed(run)
       return
@@ -442,7 +454,7 @@ export class OrchestratorService {
       // Storage failures must not crash the entire daemon or allow more launches.
       run.state = 'paused'
       run.error = `Project paused after a background error: ${error instanceof Error ? error.message : 'unknown error'}. Inspect existing agents before resuming.`
-      console.error(`[orchestrator] ${run.error}`)
+      console.error(`[orchestrator] project paused after a background error · ${errorKind(error)}`)
       this.changed(run, false)
     })
   }

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="desktop/assets/app_icon.png" width="88" alt="">
+  <img src="docs/branding/app-logo/harness-app-icon-256.png" width="88" alt="">
 </p>
 
-<h1 align="center">Harness like a boss.</h1>
+<h1 align="center">Tmux IMproved</h1>
 
 <p align="center">
   <b>The ultimate harness for coding agents and beyond.</b><br>
@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://harness.autonomous.ai/desktop"><b>Download</b></a> ·
+  <a href="https://harness.autonomous.ai/download?utm_source=github&utm_medium=readme"><b>Download</b></a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#beyond-code">Beyond code</a> ·
   <a href="#domain-specific-harnesses-dsh">Harnesses</a> ·
@@ -40,6 +40,10 @@ No SSH keys. No Tailscale. No port forwarding.
 ### End-to-end encrypted
 
 Code, keys and keystrokes are sealed on your machine. The relay forwards bytes it can't read.
+
+Voice is not end-to-end encrypted: our server receives the audio and Deepgram transcribes it, or ElevenLabs
+(through OpenRouter) when Deepgram fails or hears no words. A task with no agent named can also go, with your
+agents' names and recent prompts, to a routing model.
 
 <p align="center"><img src=".github/assets/readme/e2ee.gif" width="960" alt="On the left, an agent rotates a secret and redeploys. On the right, the same harness as the relay sees it: numbered frames of ciphertext."></p>
 
@@ -73,8 +77,8 @@ for workloads, slow tails, connection failures and raw data.
 In the workspace, a **harness** is one running session of an agent such as Codex
 or Claude Code, with its own conversation and working context. A **tab** groups
 harnesses. Use **New Harness** to start one and **New Tab** to group work.
-Enable **Settings → Experimental → Tab collaboration** to let their agents
-consult peers in the same tab; it is off by default.
+Every harness of your account, in any tab and on any computer, can message the others with `harness send`: **Agent Messages**,
+an experiment of your account, off by default and turned on in Settings ▸ Experimental.
 
 The Store offers **harnesses** with instructions, tools, and optional viewers for
 specific crafts. Install a harness, then start it in your workspace. See the
@@ -119,7 +123,7 @@ The [architecture guide](docs/architecture.md) has the details.
 
 ## Get started
 
-**[Download the app](https://harness.autonomous.ai/desktop)** for macOS or Linux.
+**[Download the app](https://harness.autonomous.ai/download?utm_source=github&utm_medium=readme)** for macOS or Linux.
 
 Add a machine. Run this on it, then **Machines → Link Machine** in the app:
 
@@ -139,10 +143,21 @@ curl -fsSL https://harness.autonomous.ai/cli/install.sh | bash
 hn
 ```
 
+**For agents:** Claude Code and Codex can start, wait for and read other harnesses with the `harness` skill
+([harness.autonomous.ai/agents](https://harness.autonomous.ai/agents), which has the Codex lines too):
+
+```bash
+claude plugin marketplace add autonomous-ai/openharness --sparse .claude-plugin plugins
+claude plugin install harness@openharness
+```
+
+Where Harness Device already set up Claude Code, `openharness` is there: run only
+`claude plugin install harness@openharness`.
+
 <details>
 <summary><b>Build from source</b></summary>
 
-Needs Node.js 20+, tmux, Xcode and Flutter 3.47+ / Dart 3.13+:
+Needs Node.js 22.15 to 26 (`cli/package.json`'s `engines.node`), tmux, Xcode and Flutter 3.47+ / Dart 3.13+:
 
 ```bash
 git clone https://github.com/autonomous-ai/openharness.git
@@ -211,12 +226,6 @@ tools of a craft. You steer in a live viewer. Every clip below is a real session
 
 <p align="center"><img src=".github/assets/readme/beyond/typst.gif" width="800" alt="A Typst PDF under review: notes are pinned to an area and a sentence, then carried to the next draft."></p>
 
-### Beyond code: Data
-
-**[Jev Sheets](store/agents/jev-sheets/).** Test a question on a few frozen rows before you ask the whole sheet. Compare two wordings side by side.
-
-<p align="center"><img src=".github/assets/readme/beyond/jev-sheets.gif" width="800" alt="Question Lab in Jev Sheets: two wordings of a question are compared on frozen rows, recorded with practice data."></p>
-
 ## Domain-specific harnesses (DSH)
 
 Code is the common medium. Geometry scripts make parts. Netlists make boards. Animation code makes film.
@@ -229,20 +238,21 @@ The agent does the reasoning. The harness supplies the tools and the view. It's 
 `harness.json`, so adding a craft never touches the app.
 
 <!-- store-catalog:start -->
-### 50 harnesses in the Store
+### 49 harnesses in the Store
 
 | Category | Agents and harnesses |
 |---|---|
-| **Coding** | [Claude Code, Codex, Cursor, OpenCode, Pi, Hermes, Command Code, Devin, Muse Code, Amp, Antigravity, GitHub Copilot, Grok Build, Kilo Code](docs/engines.md), [Harness Monitor](store/agents/harness-monitor/), [Machine Monitor](store/agents/machine-monitor/), [Trail of Bits Skills](store/agents/trailofbits-skills/) |
+| **Coding** | [Claude Code, Codex, Cursor, OpenCode, Pi, Hermes, Command Code, Devin, Muse Code, Amp, Antigravity, GitHub Copilot, Grok Build, Kilo Code](docs/engines.md), [Machine Monitor](store/agents/machine-monitor/), [Trail of Bits Skills](store/agents/trailofbits-skills/) |
+| Essentials | [Harness Monitor](store/agents/harness-monitor/), [Memories](store/agents/memories/) |
 | Design | [Autonomous Workshop](store/agents/autonomous-workshop/), [Blender](store/agents/blender/), [Bonsai MCP](store/agents/bonsai-mcp/), [Creative Direction](store/agents/creative-direction/), [Excalidraw](store/agents/excalidraw/), [FreeCAD](store/agents/freecad/), [Generative Art](store/agents/generative-art/), [OpenSCAD](store/agents/openscad/), [text-to-cad](store/agents/text-to-cad/) |
 | Engineering | [Autonomous Circuit](store/agents/autonomous-circuit/), [CircuitJS](store/agents/circuitjs/), [Home Assistant](store/agents/home-assistant/), [KiCad](store/agents/kicad/), [Orca Slicer](store/agents/orca-slicer/), [Yosys](store/agents/yosys/) |
 | Media | [Comfy MCP](store/agents/comfy-mcp/), [Manim](store/agents/manim/), [OpenMontage](store/agents/openmontage/), [Remotion](store/agents/remotion/) |
 | Music | [Ableton AI](store/agents/ableton-ai/), [JUCE Agent Toolkit](store/agents/juce-agent-toolkit/), [Music Studio](store/agents/music-studio/), [Score](store/agents/score/), [Strudel](store/agents/strudel/) |
-| Productivity | [Jev Sheets](store/agents/jev-sheets/), [Marp](store/agents/marp/), [Typst](store/agents/typst/) |
+| Productivity | [Marp](store/agents/marp/), [Typst](store/agents/typst/) |
 | Science & Data | [autoresearch-mlx](store/agents/autoresearch-mlx/), [Data Studio](store/agents/data-studio/), [Lab Bench](store/agents/lab-bench/), [marimo](store/agents/marimo/), [RDKit](store/agents/rdkit/) |
 | Simulation | [DimOS](store/agents/dimos/), [Drone Pilot](store/agents/drone-pilot/), [Foam-Agent](store/agents/foam-agent/), [MuJoCo](store/agents/mujoco/), [SimSkill](store/agents/simskill/) |
 | Games | [Game Master](store/agents/game-master/), [Godogen](store/agents/godogen/), [Phaser](store/agents/phaser/), [Voxel Worlds](store/agents/voxel-worlds/) |
-| Research | [Jev Browser](store/agents/jev-browser/), [Roundtable](store/agents/roundtable/) |
+| Research | [Roundtable](store/agents/roundtable/) |
 | Local AI | [MLX-LM](store/agents/mlx-lm/), [Model Manager](store/agents/autonomous-grid/), [Ollama](store/agents/ollama/), [vLLM](store/agents/vllm/) |
 
 Upstream open-source tools and original workflows. 10 [shared viewers](store/viewers/) install alongside

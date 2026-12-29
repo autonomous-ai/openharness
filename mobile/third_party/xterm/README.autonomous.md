@@ -36,6 +36,13 @@ fix and the regression in `test/terminal_session_test.dart` passes against it.
   Ordinary clicks and drag selection keep their existing behavior. Regressions:
   `test/terminal_link_gesture_test.dart`, `test/terminal_panel_links_test.dart`.
 
+- **Host-handled long presses** (`lib/src/terminal_view.dart`,
+  `lib/src/ui/gesture/gesture_handler.dart`). `TerminalView.onLongPressStart`
+  gets the touch long press first; returning true skips the word selection and
+  the drag-to-extend that follows it. The phone uses it to select a whole agent
+  message (`lib/terminal/output_blocks.dart`), and to open the prompt's Paste
+  menu. Without the callback, a long press selects the word as before.
+
 Each of these has to survive an upstream bump — the tests named are what catch
 it if one is dropped.
 
@@ -229,3 +236,158 @@ it if one is dropped.
     without the keyboard seeing them; left holding the old words, the keyboard
     would edit them again — Telex re-marks the word it believes is being typed
     and would rub out characters the prompt no longer holds.
+
+17. **A scroll replays lines instead of drawing them** (`lib/src/ui/painter.dart`,
+    `lib/src/ui/line_picture_cache.dart`, `lib/src/ui/glyph_run.dart`,
+    `lib/src/ui/render.dart`, `lib/src/core/buffer/line.dart`). A scroll moves
+    every line on screen each frame and changes none, yet every frame drew each
+    one again cell by cell. `TerminalPainter.paintLineCached` records a line
+    once into a `Picture` (`LinePictureCache`) and replays it while
+    `BufferLine.paintVersion` — a new counter, bumped by every mutation of the
+    line, colour included — is unchanged; at most 256 lines are kept, least
+    recently drawn out first, and all of them go when the font, scale, theme or
+    emulator changes. `paintLine` itself now fills a run of same-coloured cells
+    with one rectangle, and draws a run of printable ASCII in one style as one
+    paragraph (`GlyphRun`; ligatures, contextual alternates and kerning off, so
+    each character stays on its cell); wide, non-ASCII and underlined cells
+    keep a paragraph each.
+    A line's top is snapped to the device's pixel grid rather than truncated to
+    whole logical pixels, which moved a slow scroll in three-pixel steps on a
+    3× phone.
+
+18. **The alternate buffer's scroll takes the embedder's physics**
+    (`lib/src/terminal_view.dart`, `lib/src/ui/scroll_handler.dart`,
+    `lib/src/ui/infinite_scroll_view.dart`). `TerminalView.altBufferScrollPhysics`
+    reaches the `Scrollable` that turns a drag into wheel events, layered over
+    the platform's physics. Its extents are infinite, so a platform fling there
+    never meets an end, and its slow tail arrives as a line at a time; the
+    phone keeps the platform's fling and ends it once it is slower than about
+    ten lines a second (`mobile/lib/terminal/remote_scroll_physics.dart`).
+    Null keeps the platform's physics, as upstream.
+
+19. **The alternate buffer's scroll waits for the program**
+    (`lib/src/terminal_view.dart`, `lib/src/ui/scroll_handler.dart`). With
+    `TerminalView.altBufferScrollPaced`, the wheel events of a scroll go out in
+    batches, at most two of them unanswered by a write from the program; lines
+    scrolled meanwhile join the next batch, at most a screen of them, and a
+    turn back drops what still waits. A batch with no answer in 120 ms counts
+    as answered — a program at the end of its history redraws nothing. A remote
+    program redraws at the far end of a link: a wheel event per line, sent as
+    fast as a fling scrolls, queued behind the redraws before it and moved its
+    screen long after the fling had stopped. False sends each line as it is
+    scrolled, as upstream.
+
+20. **A full-screen program's scroll slides into place**
+    (`lib/src/ui/remote_scroll_animator.dart`, `lib/src/ui/scroll_shift.dart`,
+    `lib/src/ui/render.dart`, `lib/src/ui/line_picture_cache.dart`,
+    `lib/src/ui/painter.dart`, `lib/src/ui/scroll_handler.dart`,
+    `lib/src/terminal_view.dart`). On the alternate screen a scroll is the
+    program's redraw, landing a line or more on from the last at uneven moments,
+    so the text jumped. With `TerminalView.altBufferScrollAnimated`, a redraw
+    within 400 ms of a wheel event is compared with the screen before it, one
+    signature per row (`detectScrollShift`): when at least three rows, and most
+    of those that could show it, agree on one shift and no other comes close,
+    the rows that moved are drawn that far back — where they were — and eased to
+    their place (e^-1 per 40 ms), clipped to the rows that changed so the fixed
+    rows stay put. The rows that left are drawn from their last recording, taken
+    out of the line cache (`LinePictureCache.take`) as they slide out. Purely
+    visual: emulator, hit-testing and selection see the new screen at once. A
+    change that is not a recognisable scroll ends any slide on the spot, as the
+    screen behaved before. False draws each redraw as it lands, as upstream.
+
+21. **A full-screen program's scroll is drawn from rows kept here**
+    (`lib/src/ui/remote_scroll_mirror.dart`, `TerminalView.altBufferScrollMirror`).
+    The finger moves a document of the program's rows; the program is asked to
+    scroll ahead of it — a page at a time once the finger is fast, the next
+    page sent before the finger reaches the edge of what is known, several
+    pages together where they land among rows already known — and each frame
+    it draws is placed in the document. With page keys on (Claude Code), which
+    rows scroll is read off its prompt box while it is quiet, so the first
+    scroll of an agent is drawn from the document at once; the blank row over
+    the box never joins the rows that scroll. No key goes to the program unless
+    a person scrolls: a scroll cut short — a keyframe, the app in the
+    background — with the screen on the program's own newest row (a frame
+    this scroll showed it there, no "Jump to bottom" over it) owes it the rows
+    back to it, sent as Page Downs of the grid its next frame in front draws
+    (the keyboard's is shorter), with the rows that grid lost and a page over.
+    They are dropped once another app may have had the terminal (taken, let
+    go, the line lost), a question stands in place of the prompt, or 3 s have
+    passed. "Quiet" waits a little over how long the
+    program has lately taken to answer, so a slow link does not have it asked
+    twice. Catching up — still gliding, or let go of the edge of what is
+    known — the screen still moves with the finger, the spring taking in only
+    what lies between them, not trailing the finger by its speed. A page up
+    that goes nowhere marks the top of the transcript. A frame placed far off,
+    and rows set aside to be found again, are
+    looked up by row text (`bestPlacing`, `rowsBySignature`) rather than tried
+    at every placing. Regressions: `mobile/test/remote_scroll_mirror_test.dart`,
+    against a fake Claude Code; measured on a phone by
+    `mobile/integration_test/claude_scroll_test.dart`, results in
+    `mobile/integration_test/claude_scroll/RESULTS.md`.
+
+22. **Private-use icons are drawn with a symbol face, fitted to the cell**
+    (`lib/src/ui/painter.dart`, `lib/src/ui/terminal_text_style.dart`).
+    Claude Code and shell prompts print Nerd Font icons from the private-use
+    area as one column, and the stock text faces have none of them, so they
+    showed as empty boxes. `TerminalStyle.symbolFontFamily` names a face for
+    them (the app bundles Symbols Nerd Font Mono, and leaves it out when the
+    terminal font is a Nerd Font itself). Only the code points that face has
+    (`isBundledSymbol`) use it; any other private-use character, such as SF
+    Mono's Apple logo at U+F8FF, stays on the text face at its size. An icon
+    is one em wide, wider than the cell, so it is drawn at the size that fits
+    the cell width (measured once the face has loaded; paragraphs laid out
+    before then are dropped), centred, and clipped to its cell. Powerline
+    separators (U+E0B0–U+E0D7) join the coloured cells beside them instead:
+    each is stretched so its ink (`powerlineSeparatorInk`, read from the
+    bundled face) fills the cell edge to edge and top to bottom. The filled
+    ones (the triangles and thick half circles) are drawn as paths instead
+    (`powerlineSeparatorPath`): the face puts their corners outside its em, so
+    a corner began half a pixel inside the cell, and Linux's rasteriser left
+    that pixel empty. An underlined
+    icon draws its underline as an underlined U+00A0 in the text face, level
+    with the text beside it. Regression:
+    `mobile/test/terminal_glyph_presentation_test.dart`,
+    which rasterises through the real painter.
+
+- **CSI numbers read as tmux reads them** (`lib/src/core/escape/parser.dart`,
+  `lib/src/terminal.dart`). Upstream read `ESC[Ps;PsH` only with both
+  numbers, so the row-only `ESC[nH` that Claude Code 2.1.352 draws with put
+  every row on row 1 (#5806). A missing, empty or zero number now means what it
+  means in tmux 3.7 for every CSI command; a leading `;` is an empty first
+  number, not a private marker. A scroll region (`r`) with a private marker or
+  an intermediate byte, or with no room to scroll once clamped to the screen, is
+  ignored, and one that is set homes the cursor to the screen's top-left.
+  Regression: `mobile/test/terminal_cursor_position_test.dart`, a table of each
+  sequence with the screen and cursor tmux gave.
+
+- **SGR colours, colon numbers, counts and the size of CSI and string
+  sequences read as tmux reads them** (`lib/src/core/escape/parser.dart`,
+  `lib/src/terminal.dart`, `lib/src/core/buffer/buffer.dart`). Upstream read a
+  cut colour (`ESC[38;5m`) past its numbers, which threw a RangeError (this
+  copy's `_sgrExtendedColor` guard, which drew it unlike tmux, is replaced),
+  read colon forms (`ESC[4:3m`, `ESC[38:5:196m`, `ESC[38:2::r:g:bm`) as other
+  numbers, and kept an unfinished CSI, OSC or DCS whole, reading it again
+  from its start on every write (#5817). A cut colour now resets or is
+  skipped as in tmux 3.7; a colon form is split into its parts, `4:1` to
+  `4:5` drawn as the one underline there is and `58` read but not drawn; any
+  other command with a number split by `:` does nothing only when its handler
+  reads that number, and the modes skip just that one. A CSI past tmux's
+  limits (63 bytes of digits, `:` and `;`, 23 parameters, a number above
+  2147483647) is read to its final byte and does nothing; an OSC past
+  1048575 bytes (tmux's input-buffer-size) is read to its end and does
+  nothing, and only that much of it is held; a DCS, APC, PM or SOS body is
+  not held at all. A write that ends inside a CSI or string goes on from where
+  it stopped, so each write costs only its own bytes. REP (`ESC[nb`) had no
+  cap, so `ESC[2147483647b` froze a pane for half a minute: it now repeats at
+  most to the end of the cursor's line, as tmux does (`Buffer.columnsToEnd`),
+  and every other count (ICH, DCH, ECH, IL, DL, SU, SD, CUU, CUD, CUF, CUB,
+  CNL, CPL) is capped at the screen's width or height before it runs. REP
+  also repeated a character printed long before; as in tmux, the parser now
+  forgets it at every control character and after every escape sequence and
+  CSI tmux knows (REP itself too), and keeps it across one tmux does not
+  know or drops. `ESC[8;rows;cols t` resized the terminal to any size it
+  named, up to two billion rows; it is now ignored, as tmux ignores it, and
+  `resize` left the escape handler.
+  Regression:
+  `mobile/test/terminal_sgr_and_limits_test.dart`, a table of each sequence
+  with the style or screen tmux gave, also written one character at a time.

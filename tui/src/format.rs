@@ -126,12 +126,10 @@ impl<'a> Es<'a> {
 #[derive(Default)]
 pub struct Job { expanded: String, out: Option<String>, running: bool, started: i64, last: i64, generation: u64, pub pid: Option<i32>, updated: bool }
 
-unsafe extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
-
 /// Every `#()` job still running, ended (job_free's SIGTERM, to its process group), as tmux's
 /// server ends its jobs when it goes.
 pub fn kill_jobs(app: &crate::app::App) {
-    for job in app.jobs.borrow_mut().values_mut() { if let Some(pid) = job.pid.take() { unsafe { kill(-pid, 15); } } }
+    for job in app.jobs.borrow_mut().values_mut() { if let Some(pid) = job.pid.take() { crate::sys::end_group(pid); } }
 }
 
 /// The output of `cmd` (its latest line), running it if it is due: the first time, when its
@@ -154,7 +152,7 @@ fn job_get(es: &mut Es, cmd: &str) -> String {
         let run = force || due;
         if run {
             // (New text for it: the run before ends, as format_job_get frees it.)
-            if force { if let Some(pid) = job.pid.take() { unsafe { kill(-pid, 15); } } }
+            if force { if let Some(pid) = job.pid.take() { crate::sys::end_group(pid); } }
             job.expanded = expanded.clone();
             job.running = true;
             job.updated = false;
@@ -173,10 +171,12 @@ fn job_get(es: &mut Es, cmd: &str) -> String {
         // As tmux runs one: /bin/sh -c, nothing on stdin, the client's folder, the server's
         // environment; HN_SOCKET (and a `tmux` that is hn) so a command inside it talks to
         // this client. A group of its own, so ending it ends what it started.
-        let mut c = tokio::process::Command::new("/bin/sh");
+        let mut c = tokio::process::Command::new(crate::sys::sh());
         c.arg("-c").arg(&expanded);
         crate::ipc::set_job_env(&mut c, &env);
-        c.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).process_group(0).kill_on_drop(false);
+        c.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).kill_on_drop(false);
+        #[cfg(unix)]
+        c.process_group(0);
         match c.spawn() {
             Ok(mut child) => {
                 if let Some(job) = app.jobs.borrow_mut().get_mut(&key) { job.pid = child.id().map(|p| p as i32) }
@@ -635,7 +635,7 @@ fn basename(p: &str) -> String {
     if p.is_empty() { return ".".into() }
     let t = p.trim_end_matches('/');
     if t.is_empty() { return "/".into() }
-    t.rsplit('/').next().unwrap_or(t).to_string()
+    crate::sys::path_name(t).to_string()
 }
 
 fn dirname(p: &str) -> String {
@@ -686,6 +686,15 @@ fn matches(fm: &Mod, pattern: &str, text: &str) -> String {
 }
 
 /// tmux uses the platform's POSIX extended expressions, including its escape rules.
+#[cfg(windows)]
+fn posix_match(pattern: &str, text: &str, icase: bool) -> bool {
+    // Windows has no regcomp. The regex crate reads the same extended syntax, with Perl's `(?…)` groups beside it, which an
+    // extended expression has none of: as on a Mac, those match nothing.
+    if pattern.contains("(?") { return false }
+    regex::RegexBuilder::new(pattern).case_insensitive(icase).build().is_ok_and(|re| re.is_match(text))
+}
+
+#[cfg(unix)]
 fn posix_match(pattern: &str, text: &str, icase: bool) -> bool {
     let (Ok(pattern), Ok(text)) = (std::ffi::CString::new(pattern), std::ffi::CString::new(text)) else { return false };
     let mut re = std::mem::MaybeUninit::<libc::regex_t>::uninit();
@@ -995,11 +1004,14 @@ pub fn now_secs() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| 
 fn started(app: &App) -> i64 { now_secs() - app.started.elapsed().as_secs() as i64 }
 
 /// localtime(3): a time's parts in this computer's zone, for the date the time is on (its DST).
-fn local_tm(t: i64) -> libc::tm {
+pub(crate) fn local_tm(t: i64) -> libc::tm {
     // SAFETY: localtime_r only writes the struct it is given.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let tt = t as libc::time_t;
+    #[cfg(unix)]
     unsafe { libc::localtime_r(&tt, &mut tm) };
+    #[cfg(windows)]
+    unsafe { crate::sys::localtime(&mut tm, &tt) };
     tm
 }
 
@@ -1010,10 +1022,17 @@ fn strftime(_app: &App, fmt: &str, t: i64) -> String { strftime_at(fmt, t) }
 /// strftime(3) of a time in seconds, in local time.
 pub fn strftime_at(fmt: &str, t: i64) -> String {
     let tm = local_tm(t);
+    #[cfg(windows)]
+    let fmt = crate::sys::strftime_format(fmt);
+    #[cfg(windows)]
+    let fmt = fmt.as_str();
     let Ok(cfmt) = std::ffi::CString::new(fmt) else { return fmt.to_string() };
     let mut buf = vec![0u8; 8192];
     // SAFETY: the buffer's length is passed, and strftime writes at most that.
+    #[cfg(unix)]
     let n = unsafe { libc::strftime(buf.as_mut_ptr() as *mut libc::c_char, buf.len(), cfmt.as_ptr(), &tm) };
+    #[cfg(windows)]
+    let n = unsafe { crate::sys::strftime(buf.as_mut_ptr() as *mut libc::c_char, buf.len(), cfmt.as_ptr(), &tm) };
     buf.truncate(n);
     String::from_utf8_lossy(&buf).into_owned()
 }
@@ -1080,7 +1099,7 @@ fn quota_remaining<'a>(readings: impl Iterator<Item = (&'a str, &'a crate::fleet
     }).collect::<Vec<_>>().join("  ")
 }
 
-/// A subscription's provider as its engine's icon, in the engine's colour (`✳` Claude, `◎`
+/// A subscription's provider as its engine's icon, in the engine's colour (`✳` Claude, `☁`
 /// Codex/OpenAI…); a provider with no engine of its own, its name.
 fn quota_icon(provider: &str) -> String {
     let engine = match provider.to_ascii_lowercase().as_str() { "anthropic" | "claude" => "claude", "openai" | "chatgpt" | "codex" => "codex", _ => return quota_provider(provider) };
@@ -1156,14 +1175,15 @@ pub fn clip_middle(text: &str, cols: usize) -> String {
 
 /// Columns available to pane-border-format inside its frame.
 fn pane_heading_columns(app: &App, window: usize, pane: u64) -> usize {
-    if app.options.pane_look() {
+    let columns = if app.options.pane_look() {
         let Some(tab) = app.tabs.get(window) else { return 0 };
         let Some(tile) = tab_rect(app, window, pane) else { return 0 };
         crate::pane_frame::frame(tile, app.window_area(tab), app.box_inner(tab), app.pane_status(tab)).title
             .map(|r| r.width.saturating_sub(2) as usize).unwrap_or(0)
     } else {
         content_rect(app, window, pane).map(|r| r.width.saturating_sub(4) as usize).unwrap_or(0)
-    }
+    };
+    columns.saturating_sub(crate::workspace_controls::title_reserve(app, window, pane, columns as u16) as usize)
 }
 
 fn pane_heading(app: &App, window: usize, pane: u64) -> String {
@@ -1278,6 +1298,8 @@ fn table(app: &App, name: &str, window: usize, pane_id: Option<u64>) -> Option<V
         // The name in whole words within 20 columns, … after what is cut: a harness is named for its
         // task, and the window list has room for a few words of each.
         "window_short_name" => tab.map(|t| short_name(&t.name, 20)).unwrap_or_default(),
+        // Named by auto rename now (autoname.rs): its repo and its work.
+        "window_auto_named" => (tab.is_some() && crate::autoname::named(app, window)).then_some("1").unwrap_or("0").into(),
         "window_flags" => flags(app, window).replacen('#', "##", 1),
         "window_raw_flags" => flags(app, window),
         "window_active" => (window == app.active).then_some("1").unwrap_or("0").into(),
@@ -1289,6 +1311,8 @@ fn table(app: &App, name: &str, window: usize, pane_id: Option<u64>) -> Option<V
         "pane_index" => focus.and_then(|f| tab.and_then(|t| t.panes().iter().position(|p| *p == f))).map(|i| (i + app.pane_base(window)).to_string()).unwrap_or_default(),
         "pane_title" => focus.map(|f| pane_title(app, window, f)).unwrap_or_else(|| host.clone()),
         "pane_heading" => focus.map(|f| pane_heading(app, window, f)).unwrap_or_default(),
+        "hn_controls" => crate::workspace_controls::status(app),
+        "shell_context" => crate::shell_context::status(app, focus),
         "pane_id" => focus.map(crate::pane::tag).unwrap_or_default(),
         // What tmux on the pane's machine says (terminal_info), then what the shell said (OSC 7),
         // then where the harness started.
@@ -1334,8 +1358,8 @@ fn table(app: &App, name: &str, window: usize, pane_id: Option<u64>) -> Option<V
             (lines * g.columns() * 5 + lines * 48).to_string()
         }).unwrap_or_default(),
         "line" => app.format_line.map(|n| n.to_string()).unwrap_or_default(),
-        "uid" | "client_uid" => unsafe { libc::getuid() }.to_string(),
-        "client_user" | "user" => { let pw = unsafe { libc::getpwuid(libc::getuid()) }; if pw.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr((*pw).pw_name) }.to_string_lossy().into_owned() } }
+        "uid" | "client_uid" => crate::sys::uid().to_string(),
+        "client_user" | "user" => crate::sys::username(),
         "pane_marked" => (focus.is_some() && app.marked == focus && app.marked_session == Some(app.session_id)).then_some("1").unwrap_or("0").into(),
         "pane_marked_set" => app.marked.is_some().then_some("1").unwrap_or("0").into(),
         "window_id" => tab.map(|t| format!("@{}", t.wid())).unwrap_or_default(),
@@ -1347,7 +1371,7 @@ fn table(app: &App, name: &str, window: usize, pane_id: Option<u64>) -> Option<V
         "socket_path" => crate::ipc::here().map(|p| p.display().to_string()).unwrap_or_default(),
         "client_session" => app.session_name(),
         "client_name" | "client_tty" => crate::app::tty_name(),
-        "pane_mode" => pane.and_then(|p| if clock_on(app, focus) { Some("clock-mode") } else if p.tree_top() { Some(crate::tree::MODE_NAME) } else { p.modes.last().map(|m| if m.view { "view-mode" } else { "copy-mode" }) }).unwrap_or("").into(),
+        "pane_mode" => pane.and_then(|p| if clock_on(app, focus) { Some("clock-mode") } else if p.tree_top() { Some(crate::tree::MODE_NAME) } else if p.files_top() { Some(crate::files::MODE_NAME) } else { p.modes.last().map(|m| if m.view { "view-mode" } else { "copy-mode" }) }).unwrap_or("").into(),
         // window_copy_formats: a pane in copy or view mode has them (some only with a selection
         // or a search); others none.
         "scroll_position" | "rectangle_toggle" | "copy_cursor_x" | "copy_cursor_y" | "selection_start_x" | "selection_start_y" | "selection_end_x" | "selection_end_y"
@@ -1449,7 +1473,7 @@ fn table(app: &App, name: &str, window: usize, pane_id: Option<u64>) -> Option<V
         "usage_remaining" | "usage_remaining_mark" => quota_remaining(
             app.usage.iter().flat_map(|(machine, readings)| readings.iter().map(move |u| (machine.as_str(), u))),
             &app.fleet.local_id, |id| app.fleet.machine_name(id), name == "usage_remaining_mark", false),
-        // The same, each subscription by its engine's icon (`✳ 43%  ◎ 80%`): the side bar's.
+        // The same, each subscription by its engine's icon (`✳ 43%  ☁ 80%`): the side bar's.
         "usage_remaining_icons" => quota_remaining(
             app.usage.iter().flat_map(|(machine, readings)| readings.iter().map(move |u| (machine.as_str(), u))),
             &app.fleet.local_id, |id| app.fleet.machine_name(id), true, true),
@@ -1770,7 +1794,7 @@ mod tests {
         let (sink, _) = tokio::sync::mpsc::unbounded_channel();
         let mut app = crate::app::App::new(19789, sink, (200, 60));
         app.fleet.local_id = "render-test".into();
-        app.fleet.machines.push(crate::fleet::Machine { id: "render-test".into(), name: "Render test".into(), local: true, status: "running".into(), reach: crate::fleet::Reach::Ready });
+        app.fleet.machines.push(crate::fleet::Machine { shared: false, id: "render-test".into(), name: "Render test".into(), local: true, status: "running".into(), reach: crate::fleet::Reach::Ready });
         for i in 0..agents {
             let row = serde_json::json!({ "id": format!("agent-{i}"), "name": format!("Review project {i}"), "engine": "codex", "status": "active" });
             let mut agent = crate::fleet::agent_from("render-test", &row, None);
@@ -1816,6 +1840,36 @@ mod tests {
             "Project 0=label-0/1/Project 0=label-0/0/1/%0;Project 1=label-1/1/Project 1=label-1/0/1/%1;");
         app.active = 1;
         assert_eq!(super::expand(&app, "#{window_name}/#{window_active}/#{pane_id}", 1, Some(2), false), "Project 1/1/%1");
+    }
+
+    /// What the status line renders when the current window is `filled` and the tab name is `pane`.
+    #[test]
+    fn default_tab_format_includes_the_working_state_after_its_name() {
+        // This compares two expansions, not animation timing. Hold the spinner
+        // still so a wall-clock frame boundary cannot change the expected icon.
+        crate::theme::begin_animation_frame(false);
+        let mut app = status_fixture(1, 1);
+        app.tabs[0].root = Some(crate::layout::Node::new(1, 80, 24));
+        let fmt = crate::options::status_window_format("tmux", true);
+        let mark = super::expand(&app, "#{window_agent_icon}", 0, Some(1), false);
+        assert!(!mark.is_empty());
+        assert_eq!(super::expand(&app, &fmt, 0, Some(1), false), format!("0:Project 0* {mark}"));
+    }
+
+    #[test]
+    fn window_status_overrides_reach_the_status_line() {
+        let mut app = status_fixture(2, 2);
+        let global = crate::options::SetFlags { global: true, ..Default::default() };
+        let overrides = crate::options::window_status_overrides("pane", "filled");
+        for (o, v) in &overrides { let _ = app.options.set(o, Some(v), &global, "", 0); }
+        let fmt = app.options.get("status-format[0]", &app.tabs[0].id, None).unwrap();
+        let out = super::expand(&app, &fmt, 0, Some(1), true);
+        // The current window is marked filled: no `*`, its cell takes the swapped status-line
+        // colours (the theme's background on the theme's foreground), and in `pane` mode it is
+        // named for its active pane — not the window's auto-renamed name.
+        assert!(!out.contains('*'), "no star marker: {out}");
+        assert!(out.contains("list=focus") && out.contains("bg="), "the current window is filled: {out}");
+        assert!(out.contains("Review project 0") && !out.contains("0:Project 0"), "the pane's title, not the window's: {out}");
     }
 
     #[test]

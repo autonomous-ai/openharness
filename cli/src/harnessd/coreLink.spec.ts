@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { connectToMaster, HEARTBEAT_INTERVAL_MS, heartbeatInterval, processChannel, processLoopDelay, type LoopDelay, type MasterChannel } from './coreLink.js'
+
+// Whether the core starts an event-loop delay monitor: one samples on a 20 ms timer, 50 wakeups a second.
+const loopMonitors = vi.hoisted(() => ({ started: 0 }))
+vi.mock('node:perf_hooks', async (original) => {
+  const real = await original<typeof import('node:perf_hooks')>()
+  return { ...real, monitorEventLoopDelay: (...args: Parameters<typeof real.monitorEventLoopDelay>) => { loopMonitors.started++; return real.monitorEventLoopDelay(...args) } }
+})
+import { connectToMaster, HEARTBEAT_INTERVAL_MS, heartbeatInterval, processChannel, type MasterChannel } from './coreLink.js'
 import { HARNESSD_PROTOCOL, type CoreMessage } from './protocol.js'
 
 class FakeChannel implements MasterChannel {
@@ -12,26 +19,12 @@ class FakeChannel implements MasterChannel {
   send?: (message: CoreMessage) => unknown = (message) => { this.sent.push(message) }
   once(_event: 'disconnect', listener: () => void): void { this.disconnect.push(listener) }
   on(_event: 'message', listener: (message: unknown) => void): void { this.messageListeners.push(listener) }
-  memoryUsage(): { rss: number; heapUsed: number } { return { rss: this.rss, heapUsed: this.rss / 2 } }
+  memoryUsage(): { rss: number; heapUsed: number; external: number } { return { rss: this.rss, heapUsed: this.rss / 2, external: this.rss / 4 } }
   say(message: unknown): void { for (const listener of this.messageListeners) listener(message) }
   leave(): void { for (const listener of this.disconnect) listener() }
 }
 
 const supervised = { HARNESSD_SUPERVISED: '1' }
-
-/** Loop delays that read back as given, one per beat, and remember being stopped. */
-const delays = (...values: number[]) => {
-  const made: Array<LoopDelay & { stopped: boolean }> = []
-  return {
-    made,
-    factory: () => {
-      const queue = [...values]
-      const delay = { stopped: false, take: () => queue.shift() ?? 0, stop: () => { delay.stopped = true } }
-      made.push(delay)
-      return delay
-    },
-  }
-}
 
 describe('connectToMaster', () => {
   beforeEach(() => vi.useFakeTimers())
@@ -47,19 +40,23 @@ describe('connectToMaster', () => {
       link.startHeartbeat()
       const gone = vi.fn()
       link.onMasterGone(gone)
+      const update = vi.fn()
+      link.onUpdate(update)
+      channel.say({ type: 'harnessd:update', version: '9.9.9' })
       channel.leave()
       vi.advanceTimersByTime(60_000)
       expect(gone).not.toHaveBeenCalled()
+      expect(update).not.toHaveBeenCalled()
       expect(link.status()).toBeNull()
       link.close()
     }
     expect(channel.sent).toEqual([])
   })
 
-  it('says it is bound, then ready, then beats with its memory and loop delay until closed', () => {
+  it('says it is bound, then ready, then beats with its memory until closed, and wakes for nothing between beats', () => {
+    loopMonitors.started = 0
     const channel = new FakeChannel()
-    const loop = delays(4, 250)
-    const link = connectToMaster(channel, supervised, 1_000, loop.factory)
+    const link = connectToMaster(channel, supervised, 1_000)
     expect(link.supervised).toBe(true)
     expect(link.masterPid).toBe(4242)
     // Reparented once the master is gone: the master it had is still the one it names.
@@ -77,16 +74,16 @@ describe('connectToMaster', () => {
     expect(channel.sent).toEqual([
       { type: 'harnessd:bound', protocol: HARNESSD_PROTOCOL, port: 18473 },
       { type: 'harnessd:ready' },
-      { type: 'harnessd:heartbeat', rssBytes: 100, heapUsedBytes: 50, loopDelayMs: 4 },
-      { type: 'harnessd:heartbeat', rssBytes: 200, heapUsedBytes: 100, loopDelayMs: 250 },
+      { type: 'harnessd:heartbeat', rssBytes: 100, heapUsedBytes: 50, externalBytes: 25 },
+      { type: 'harnessd:heartbeat', rssBytes: 200, heapUsedBytes: 100, externalBytes: 50 },
     ])
-    expect(loop.made).toHaveLength(1)
-    expect(loop.made[0].stopped).toBe(true)
+    // No event-loop delay monitor: its 20 ms timer cost an idle process 0.075% of a core, for a figure nobody read.
+    expect(loopMonitors.started).toBe(0)
   })
 
   it('beats well inside the silence its master allows', () => {
     const channel = new FakeChannel()
-    const link = connectToMaster(channel, { ...supervised, HARNESSD_WATCHDOG_MS: '3000' }, undefined, delays().factory)
+    const link = connectToMaster(channel, { ...supervised, HARNESSD_WATCHDOG_MS: '3000' })
     link.startHeartbeat()
     vi.advanceTimersByTime(2_999)
     link.close()
@@ -94,10 +91,73 @@ describe('connectToMaster', () => {
     expect(channel.sent.filter((message) => message.type === 'harnessd:heartbeat')).toHaveLength(3)
   })
 
+  it('asks its master for an experiment\'s process, and asks nothing without one', () => {
+    const channel = new FakeChannel()
+    connectToMaster(channel, supervised).want('orchestrator')
+    connectToMaster(channel, {}).want('orchestrator')
+    expect(channel.sent).toEqual([{ type: 'harnessd:want', service: 'orchestrator' }])
+  })
+
+  it('asks its master to stop everything, and says when there is no master to ask', () => {
+    const channel = new FakeChannel()
+    expect(connectToMaster(channel, supervised).stopAll()).toBe(true)
+    expect(channel.sent).toEqual([{ type: 'harnessd:stop' }])
+    expect(connectToMaster(new FakeChannel(), {}).stopAll()).toBe(false)
+  })
+
+  it('hears the master ask it to leave, before or after it listens, once', async () => {
+    const channel = new FakeChannel()
+    const link = connectToMaster(channel, supervised)
+    const early = vi.fn()
+    channel.say({ type: 'harnessd:shutdown' })
+    link.onShutdown(early)
+    await Promise.resolve()
+    expect(early).toHaveBeenCalledOnce()
+    const other = new FakeChannel()
+    const late = vi.fn()
+    const second = connectToMaster(other, supervised)
+    second.onShutdown(late)
+    other.say({ type: 'harnessd:shutdown' })
+    other.say({ type: 'harnessd:shutdown' })
+    expect(late).toHaveBeenCalledOnce()
+    // Without a master it listens for nothing.
+    const alone = vi.fn()
+    connectToMaster(new FakeChannel(), {}).onShutdown(alone)
+    expect(alone).not.toHaveBeenCalled()
+  })
+
   it('says why when start-up gave way to safe mode', () => {
     const channel = new FakeChannel()
     connectToMaster(channel, supervised).ready('no tmux')
     expect(channel.sent).toEqual([{ type: 'harnessd:ready', safeMode: 'no tmux' }])
+  })
+
+  it('hears an update the master asks for, kept until something listens', async () => {
+    const channel = new FakeChannel()
+    const link = connectToMaster(channel, supervised)
+    // Asked before start-up got as far as listening: not lost.
+    channel.say({ type: 'harnessd:update', version: '9.9.8' })
+    channel.say({ type: 'harnessd:update', version: '9.9.9' })
+    const update = vi.fn()
+    link.onUpdate(update)
+    expect(update).not.toHaveBeenCalled()
+    await Promise.resolve()
+    expect(update.mock.calls).toEqual([['9.9.9']])
+    channel.say({ type: 'harnessd:update', version: '9.9.10' })
+    expect(update.mock.calls).toEqual([['9.9.9'], ['9.9.10']])
+    expect(link.status()).toBeNull()
+    // Nothing kept, nothing said to a listener that comes later.
+    const later = vi.fn()
+    link.onUpdate(later)
+    await Promise.resolve()
+    expect(later).not.toHaveBeenCalled()
+  })
+
+  it('ignores a shutdown for now: nothing listens for it yet', () => {
+    const channel = new FakeChannel()
+    const link = connectToMaster(channel, supervised)
+    channel.say({ type: 'harnessd:shutdown' })
+    expect(link.status()).toBeNull()
   })
 
   it('keeps what the master says about itself, and hears when the master goes', () => {
@@ -156,14 +216,6 @@ describe('connectToMaster', () => {
     expect(processChannel.parentPid).toBe(process.ppid)
   })
 
-  it('measures this process\'s loop delay, in whole milliseconds, from nothing after each reading', () => {
-    vi.useRealTimers()
-    const delay = processLoopDelay()
-    const first = delay.take()
-    expect(Number.isInteger(first) && first >= 0).toBe(true)
-    expect(delay.take()).toBeGreaterThanOrEqual(0)
-    delay.stop()
-  })
 })
 
 describe('heartbeatInterval', () => {

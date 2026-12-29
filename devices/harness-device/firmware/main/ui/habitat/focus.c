@@ -2,22 +2,24 @@
 #include "pets.h"
 #include "focus_faces.h"
 #include "theme.h"
+#include "../../pet_store.h"
+#include "../../elapsed.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 /*
- * THE FOCUS FACE — the agent screen, laid out like the octopus's (owner, 2026-10-01).
+ * THE FOCUS FACE — the agent screen (owner, 2026-10-01).
  *
- * The session's name curves along the top edge in the octopus's own arc, in Inter Medium 26 laid out
+ * The session's name curves along the top edge, in Inter Medium 26 laid out
  * glyph by glyph along it (ht_arc_title_face, ht_arc_inter_prop; the lower-arc status and the Listening
  * sweep wear the same face on the lower curve, ht_arc_inter_lower);
- * the engine's mark stands where the octopus does, 56 px (focus_marks.c) — for an engine with a pet
+ * the engine's mark stands in the middle of the glass, 56 px (focus_marks.c) — for an engine with a pet
  * (Claude, Codex: pets.c) it is the animated pet instead, centred in the same box. Under it the recap
  * is set in the "Kindle dark" layout (owner, 2026-10-02, K3: mockup/kindle_options.py), now in Inter, SF Compact's
- * open look-alike (owner, 2026-10-03): no card,
- * soft white Inter 30 (inter_30, focus_faces.c) on the black ground, each line centred
- * on x 233 in a 364 px column at x 51, 43 px apart, up to four lines — as many as the octopus reads — and a longer recap
+ * open look-alike (owner, 2026-10-03), soft white Inter 30 (inter_30, focus_faces.c), back in a card (owner, 2026-10-07,
+ * mockup/recap_box.py A, recap_pad.py P1): the LVGL firmware's card at 80 %, rimmed, 384 px wide, as tall as its lines, each line centred
+ * on x 233 in a 364 px column at x 51, 43 px apart, up to four lines, and a longer recap
  * ends in "…". The block is centred vertically in a fixed area (y 176..376), so the mark never moves
  * with its length. A question takes the recap's place and look. With no recap, the working line or a
  * resting line ("Let's build it", …) is centred on the glass. The mark stands halfway between the
@@ -32,12 +34,15 @@
  *
  * ht_damage() diffs run index against run index and repaints the whole 466x466 the moment the count
  * or the order changes (terminal.c). So the home face emits the SAME ELEVEN RUNS IN THE SAME ORDER on
- * every frame — name, mark, card (an invisible placeholder since the "Kindle dark" recap, kept so the count and
+ * every frame — name, mark, card (drawn under a recap, an invisible placeholder otherwise, so the count and
  * order never move), recap ×4, status, resting line ×2, lower-arc status — each empty
  * where it has nothing to say. Do not make one conditional. The lower arc is a working scene's
- * status line (arc_status below); every other state, and every other engine, leaves it empty. A scene's
- * overlay (Codex's sandbox bubble) takes the first recap line's slot, which a working scene (no recap)
- * leaves empty, and is emitted after the scene's own run so it draws over it.
+ * status line (arc_status below), or a relaxing scene's quiet line; every other state, and every other engine,
+ * leaves it empty. A scene's overlay (Codex's sandbox bubble, its paper plane) takes the first recap line's slot,
+ * which a working or relaxing scene (no recap) leaves empty, and is emitted after the scene's own run so it draws
+ * over it. A relaxing scene with SHAPES (Claude's balls, Muse's beach ball: pets.h ht_pet_shapes_t) emits them after
+ * the eleven, `count` ring arcs on every step of it (an empty slot keeps a shape's place), so on that face the
+ * runs are 11 + count, the same on every frame of it.
  */
 // The text column of the working and resting lines: 384 px at x 41. The recap has its own: 364 px at
 // x 51 (233 - 182), each line centred in it (LVGL's centring, as every label here), up to four lines 43 px apart, centred vertically in the area
@@ -46,12 +51,17 @@
 // where the mark is measured from.
 enum { MARK_SIZE = 56, TITLE_BOTTOM = HT_ARC_Y + HT_ARC_CELL_HEIGHT, COL_X = 41, COL_W = 384,
        RECAP_X = 51, RECAP_W = 364, RECAP_LINES = 4, RECAP_PITCH = 43, RECAP_BASELINE = 30,
-       RECAP_AREA_Y = 176, RECAP_AREA_H = 200, RECAP_CAP = 22, EMPTY_W = 276,
+       RECAP_AREA_Y = 176, RECAP_AREA_H = 200, RECAP_CAP = 22, EMPTY_W = 276, EMPTY_CAP = 26,
+       CARD_R = 24,
        SCENE_LINE_Y = 334 };   // the working scene ends at y 325
 #define FOCUS_RECAP   0xd6d6d2u   // the "Kindle dark" layout's soft white
+#define FOCUS_CARD    0x1c1e26u   // the recap's card: the LVGL firmware's #23252f at 80 % (owner, 2026-10-07: a little
+                                  // fainter), and its rim (#a6a6a6 at 20 %)
+#define FOCUS_CARD_RIM 0x3d3f47u
 #define FOCUS_FG      0xeaeaf0u
 #define FOCUS_EMPTY   0x585863u
 #define FOCUS_VOICE   0x00ff2fu
+#define FOCUS_REST    0x9a9aa6u   // the relaxing face's lower-arc line: the working line's arc and font, quiet grey
 
 /*
  * WHAT AN AGENT WITH NOTHING YET SAYS, in place of "No activity yet" (owner, 2026-10-01): an
@@ -60,10 +70,12 @@ enum { MARK_SIZE = 56, TITLE_BOTTOM = HT_ARC_Y + HT_ARC_CELL_HEIGHT, COL_X = 41,
  * 2026-10-02). It holds while that face stays up, so a redraw never swaps it. Each fits two lines of
  * inter_36 at EMPTY_W. The lines that teach the dial come up more often (owner, 2026-10-03): a line
  * listed k times is k times as likely — "Tap to talk" 10, "Hold to switch tabs" 5, "Tap the name to
- * switch panes" 5, every other line once.
+ * switch panes" 5, every other line once. Where a hold opens APPS, "Hold to switch tabs" names the apps, as often
+ * (the PM, 2026-11-15).
  */
 #define TAP_TO_TALK "Tap to talk"
 #define HOLD_FOR_TABS "Hold to switch tabs"
+#define HOLD_FOR_APPS "Hold to switch apps"   // HOLD_FOR_TABS where a hold opens APPS (resting_line)
 #define TAP_THE_NAME "Tap the name to switch panes"
 static const char *const RESTING[] = {
     "Let's build it", "Do anything", "What's next?", "Ready when you are",
@@ -73,35 +85,89 @@ static const char *const RESTING[] = {
     HOLD_FOR_TABS, HOLD_FOR_TABS, HOLD_FOR_TABS, HOLD_FOR_TABS, HOLD_FOR_TABS,
     TAP_THE_NAME, TAP_THE_NAME, TAP_THE_NAME, TAP_THE_NAME, TAP_THE_NAME,
 };
+/*
+ * THE RELAXING FACE'S LINES (owner, 2026-10-09: mockup/relaxing.html): one short line on the lower arc, two or three
+ * words, picked the same way — "Tap to talk" 10, "Hold for tabs" 5, "Tap name for panes" 5, every other line once.
+ * Each fits the lower arc's 390 px (Tap name for panes, the longest, is 248).
+ */
+#define TAP_TALK "Tap to talk"
+#define HOLD_TABS "Hold for tabs"
+#define HOLD_APPS "Hold for apps"   // HOLD_TABS where a hold opens APPS (relaxing_line)
+#define TAP_NAME "Tap name for panes"
+static const char *const RELAXING[] = {
+    TAP_TALK, TAP_TALK, TAP_TALK, TAP_TALK, TAP_TALK, TAP_TALK, TAP_TALK, TAP_TALK, TAP_TALK, TAP_TALK,
+    HOLD_TABS, HOLD_TABS, HOLD_TABS, HOLD_TABS, HOLD_TABS,
+    TAP_NAME, TAP_NAME, TAP_NAME, TAP_NAME, TAP_NAME,
+    "What's next?", "Your move", "Say the word", "Ask away",
+};
+/*
+ * AN AGENT WITHOUT VOICE (caps lack V: it lives in another app): a tap only says where it lives, so every line above
+ * that asks it for something would invite what the dial then refuses. It keeps the lines that teach the dial.
+ */
+static const char *const RESTING_MUTE[] = {HOLD_FOR_TABS, TAP_THE_NAME};
+static const char *const RELAXING_MUTE[] = {HOLD_TABS, TAP_NAME};
+/*
+ * A DIAL NO ONE CAN TOUCH (board.h TOUCH_NONE, #5669): every line that teaches a tap or a hold asks for what it cannot
+ * do. It keeps the lines that ask nothing of the hands: RESTING's first seven and RELAXING's last four. An agent
+ * without voice there has no line left, and its face says none.
+ */
+enum { RESTING_SAID = 7, RELAXING_SAID = 4 };
+#define RELAXING_SAID_AT (RELAXING + sizeof RELAXING / sizeof RELAXING[0] - RELAXING_SAID)
+// With no agents at all (#5669): what to do, the same each time.
+#define NO_AGENTS_LINE "Start one on your computer."
+static bool voice_ok = true;
+void ht_focus_set_voice(bool can_talk) { voice_ok = can_talk; }
+static bool hold_apps;
+void ht_focus_set_hold_apps(bool apps) { hold_apps = apps; }
+static bool touch_ok = true, no_agents;
+void ht_focus_set_touch(bool can_touch) { touch_ok = can_touch; }
+void ht_focus_set_no_agents(bool none) { no_agents = none; }
 static struct {
     bool showing;           // the last home face drawn was a resting one
     char who[64];           // ... for this recipient
+    const char *const *list;   // ... from this list (RESTING or RELAXING)
     const char *line;
     uint32_t seed;
 } resting;
-static const char *resting_line(const ht_character_face_t *f)
+static const char *pick_line(const ht_character_face_t *f, const char *const *list, unsigned n)
 {
     const char *who = f->recipient ? f->recipient : "";
-    if (!resting.showing || !resting.line || strncmp(resting.who, who, sizeof resting.who - 1)) {
-        const unsigned n = sizeof RESTING / sizeof RESTING[0];
+    if (!resting.showing || !resting.line || resting.list != list || strncmp(resting.who, who, sizeof resting.who - 1)) {
         // An LCG stirred with the clock: no entropy source is needed to look random on a dial.
         resting.seed = resting.seed * 1664525u + 1013904223u + f->clock_ms;
         unsigned pick = (resting.seed >> 16) % n;
         // Never the same words twice running: past every copy of the last line (copies are adjacent).
-        while (resting.line && !strcmp(RESTING[pick], resting.line)) pick = (pick + 1) % n;
-        resting.line = RESTING[pick];
+        while (resting.line && !strcmp(list[pick], resting.line)) pick = (pick + 1) % n;
+        resting.line = list[pick];
+        resting.list = list;
         snprintf(resting.who, sizeof resting.who, "%s", who);
     }
     resting.showing = true;
     return resting.line;
 }
+static const char *resting_line(const ht_character_face_t *f)
+{
+    if (no_agents) return NO_AGENTS_LINE;
+    if (!touch_ok) return voice_ok ? pick_line(f, RESTING, RESTING_SAID) : "";
+    const char *line = voice_ok ? pick_line(f, RESTING, sizeof RESTING / sizeof RESTING[0])
+                                : pick_line(f, RESTING_MUTE, sizeof RESTING_MUTE / sizeof RESTING_MUTE[0]);
+    return hold_apps && !strcmp(line, HOLD_FOR_TABS) ? HOLD_FOR_APPS : line;
+}
+static const char *relaxing_line(const ht_character_face_t *f)
+{
+    if (!touch_ok) return voice_ok ? pick_line(f, RELAXING_SAID_AT, RELAXING_SAID) : "";
+    const char *line = voice_ok ? pick_line(f, RELAXING, sizeof RELAXING / sizeof RELAXING[0])
+                                : pick_line(f, RELAXING_MUTE, sizeof RELAXING_MUTE / sizeof RELAXING_MUTE[0]);
+    // The hint says what a hold does (the PM, 2026-11-15): where it opens APPS it names the apps, as often as the tabs.
+    return hold_apps && !strcmp(line, HOLD_TABS) ? HOLD_APPS : line;
+}
 
 /*
  * THE ENGINE'S OWN MARK.
  *
- * Order matches ENGINES in scripts/gen_habitat_fonts.py, which is what assigns the codepoints; the
- * two lists are one list in two files and must be changed together. `engine` is twelve bytes on the
- * wire (cable_client.c) and was stored and drawn nowhere until this face.
+ * Order matches the engine marks in gen_lvgl_assets.py (ht_icon_engine20) and gen_focus_marks.py
+ * (ht_icon_engine56); the lists are one list in several files and must be changed together. `engine`
+ * is twelve bytes on the wire (cable_client.c).
  *
  * An unknown engine gets no badge rather than a wrong one — a mark that means "some engine" teaches
  * a person to stop reading it.
@@ -110,25 +176,6 @@ static const char *const ENGINES[] = {
     "claude", "codex", "cursor", "opencode", "grok", "copilot", "amp",
     "devin", "kilo", "pi", "hermes", "muse", "agy", "commandcode",
 };
-
-/*
- * And the colour it is drawn in — one per engine, in the order above.
- *
- * A badge is a single text cell, and ht_run_t.colors is per CELL, so a mark gets exactly one colour;
- * a two-tone logo (the Codex ring, the Antigravity gradient) is flattened to its dominant hue and
- * that is a real limit, not a choice. What IS a choice is which colour, and the old firmware's answer
- * is the one kept here: it recoloured Claude alone, to 0xcc7c5e, and let every other vendored asset
- * keep its own — which for ten of these fourteen meant white. Measured off those assets, only Codex,
- * Kilo, Muse and Antigravity ever carried a hue at all. Painting all fourteen in the accent, as the
- * first draft of this face did, made every engine look like the same lilac smudge and told a person
- * nothing; 0 here means "no colour of its own", and the mark is drawn in the row's ink.
- */
-static const uint32_t ENGINE_INK[] = {
-    0xcc7c5e, 0x7090f0, 0, 0, 0, 0, 0,
-    0, 0xf0f070, 0, 0, 0x2d9bf0, 0x3080f0, 0,
-};
-_Static_assert(sizeof ENGINE_INK / sizeof ENGINE_INK[0] == sizeof ENGINES / sizeof ENGINES[0],
-               "one ink per engine");
 
 int ht_focus_engine_index(const char *engine)
 {
@@ -158,10 +205,14 @@ static bool pet_holds(const ht_character_face_t *f)
     return !f->clock_ms || f->mood == HT_CHARACTER_ASLEEP || f->mood == HT_CHARACTER_OFFLINE;
 }
 
-// The pet of the face's engine, or NULL: the face draws the engine's mark.
+// The pet of the face's engine, or NULL: the face draws the engine's mark. A pack the person sent (pet_store.c:
+// the engine's own, else "all") wins over the built-in pet; its pointers stay good until ui_habitat.c's next
+// pet_store_release_frame, which comes only after the frame built from them has been painted.
 static const ht_pet_t *pet_for(const ht_character_face_t *f)
 {
     if (!f->engine) return NULL;
+    const ht_pet_t *custom = pet_store_lookup(f->engine);
+    if (custom) return custom;
     for (unsigned i = 0; i < ht_pet_count; i++)
         if (!strcmp(f->engine, ht_pets[i].engine)) return &ht_pets[i];
     return NULL;
@@ -170,54 +221,133 @@ static const ht_pet_t *pet_for(const ht_character_face_t *f)
 /*
  * THE WORKING SCENE: a pet with one (Claude's cooking Clawd) plays it, large, in place of the small
  * pet and the centred working line, while it is working on a plain working line — not asking, not a
- * recap, not the listening meter, not held. NULL otherwise.
+ * recap, not the listening meter, not held. NULL otherwise. A pet with a second one (Claude's builder,
+ * owner 2026-10-16: mockup/clawd_build.py) plays that instead when the face says so (f->working_alt).
  */
 static const ht_pet_scene_t *working_scene(const ht_character_face_t *f, const char *recap)
 {
     const ht_pet_t *pet = pet_for(f);
     if (!pet || !pet->working_scene || pet_holds(f) || f->mood == HT_CHARACTER_LISTENING) return NULL;
-    return pet_state(f, recap) == HT_PET_WORKING ? pet->working_scene : NULL;
+    if (pet_state(f, recap) != HT_PET_WORKING) return NULL;
+    return f->working_alt && pet->working_alt ? pet->working_alt : pet->working_scene;
 }
-bool ht_focus_scene_shown(const ht_character_face_t *f, const char *recap)
+void ht_focus_pick_working(ht_focus_working_pick_t *p, ht_character_face_t *f, const char *recap, const char *agent,
+                           uint32_t (*rnd)(void))
 {
-    return working_scene(f, recap) != NULL;
+    f->working_alt = false;
+    const ht_pet_t *pet = pet_for(f);
+    bool shown = working_scene(f, recap) != NULL;
+    if (shown && (!p->shown || strncmp(p->agent, agent ? agent : "", sizeof p->agent - 1))) {
+        p->alt = pet && pet->working_alt && (rnd() & 1u);
+        snprintf(p->agent, sizeof p->agent, "%s", agent ? agent : "");
+    }
+    p->shown = shown;
+    f->working_alt = shown && p->alt;
 }
-static void scene_origin(const ht_pet_scene_t *sc, int bias, int *x, int *y);
 /*
- * THE ALERT (owner, 2026-10-05: no bell on the working face; the pet tells you, then a blue dot at 12 o'clock): a
- * notice that arrives while the working scene shows plays the pet's alert scene ONCE from f->notice_ms, in the
- * working scene's place, its bubble the overlay. NULL when there is none to play now.
+ * THE RELAXING SCENE (owner, 2026-10-09: mockup/relaxing.html): the resting face of an agent with nothing to show —
+ * no recap, no question, no working line, no status of its own, idle — laid out like the working face when its pet
+ * has one: the name on the upper arc, the scene in the mark's slot placed as a working scene is, no text in the
+ * middle, one quiet line on the lower arc (RELAXING). Claude juggles, Codex plays with its paper plane, Muse keeps a
+ * beach ball up off its head (mockup/muse-play.html D); a custom pack of version 2 may carry one. A pet without one keeps today's resting face. Not while
+ * held (clock 0, asleep, offline), as the working scene.
  */
-static const ht_pet_scene_t *alert_scene(const ht_character_face_t *f, const char *recap, uint32_t *step)
+static const ht_pet_scene_t *relaxing_scene(const ht_character_face_t *f, const char *recap)
 {
-    const ht_pet_scene_t *work = working_scene(f, recap);
     const ht_pet_t *pet = pet_for(f);
-    if (!work || !pet->alert_scene || !f->notice_ms) return NULL;
-    const ht_pet_scene_t *a = pet->alert_scene;
-    uint32_t age = f->clock_ms - f->notice_ms;
-    if (age >= (uint32_t)a->steps * a->step_ms) return NULL;
-    if (step) *step = age / a->step_ms;
-    return a;
+    if (!pet || !pet->relaxing_scene || f->voice || pet_holds(f) || f->mood == HT_CHARACTER_LISTENING) return NULL;
+    if ((recap && *recap) || (f->activity && *f->activity) || (f->status && *f->status)) return NULL;
+    // Done with no recap relaxes too: an agent whose turn just ended rests in DONE, which is where most resting
+    // faces are (owner, 2026-10-09: the Devices tab's Codex kept the old face after its turn).
+    const ht_pet_state_t state = pet_state(f, recap);
+    return state == HT_PET_IDLE || state == HT_PET_DONE ? pet->relaxing_scene : NULL;
 }
-uint32_t ht_focus_alert_ms(const ht_character_face_t *f, const char *recap)
+// Does row `r` of a cell frame hold ink? Read in place, plain or packed (terminal.h): ht_cell_at unpacks the whole row
+// for each cell it is asked, too slow for every pose of a loop on every frame drawn.
+static bool cell_row_inked(const ht_cell_frame_t *fr, int r)
 {
-    const ht_pet_t *pet = pet_for(f);
-    if (!working_scene(f, recap) || !pet->alert_scene) return 0;
-    return (uint32_t)pet->alert_scene->steps * pet->alert_scene->step_ms;
+    if (fr->cols > HT_CELL_COLS_MAX) return false;
+    if (!fr->row_at) {
+        const uint8_t *row = fr->cells + (size_t)r * fr->cols;
+        for (int c = 0; c < fr->cols; c++)
+            if (row[c]) return true;
+        return false;
+    }
+    const uint8_t *p = fr->cells + fr->row_at[r];
+    for (int c = 0; c < fr->cols;) {
+        int skip = p[0], n = p[1];
+        p += 2;
+        for (int i = 0; i < n; i++)
+            if (p[i]) return true;
+        if (skip + n == 0) break;
+        p += n;
+        c += skip + n;
+    }
+    return false;
 }
-void ht_focus_alert_from(const ht_character_face_t *f, int *x, int *y)
+// The first and one past the last row of a cell frame that holds ink; both 0 when it holds none.
+static void cell_ink_rows(const ht_cell_frame_t *fr, int *first, int *end)
 {
-    // The bubble's centre on its last step: the overlay frame's middle, from the scene's origin (scene_origin, bias 4).
-    const ht_pet_t *pet = pet_for(f);
-    *x = HT_WIDTH / 2; *y = HT_HEIGHT / 2;
-    if (!pet || !pet->alert_scene || !pet->alert_scene->overlay) return;
-    const ht_pet_scene_t *a = pet->alert_scene;
-    unsigned last = a->steps - 1;
-    const ht_cell_frame_t *b = &a->overlay->frames[a->overlay->loop[last]];
-    int ox, oy;
-    scene_origin(a, 4, &ox, &oy);
-    *x = ox + a->overlay->at[last][0] + b->cols * b->cell / 2;
-    *y = oy + a->overlay->at[last][1] + b->rows * b->cell / 2;
+    int r0 = 0, r1 = fr->rows;
+    while (r0 < r1 && !cell_row_inked(fr, r0)) r0++;
+    while (r1 > r0 && !cell_row_inked(fr, r1 - 1)) r1--;
+    *first = r0 < r1 ? r0 : 0;
+    *end = r0 < r1 ? r1 : 0;
+}
+// The rows a state's loop inks at zoom `z` (eighths of the 2x drawing), from its origin, each pose with its hop: the
+// highest and one past the lowest over every step; both 0 when no frame holds ink.
+static void loop_ink(const ht_pet_t *pet, ht_pet_state_t state, int z, int *lo, int *hi)
+{
+    *lo = *hi = 0;
+    bool any = false;
+    for (unsigned k = 0; k < ht_pet_steps(pet); k++) {
+        const ht_pet_step_t *p = &pet->loops[state][k];
+        const ht_cell_frame_t *fr = &pet->cells[p->frame];
+        int r0, r1;
+        cell_ink_rows(fr, &r0, &r1);
+        if (r1 == 0) continue;
+        int dy = p->dy * z / 4, a = r0 * fr->cell * z / 8 + dy, b = (r1 * fr->cell * z + 7) / 8 + dy;
+        if (!any || a < *lo) *lo = a;
+        if (!any || b > *hi) *hi = b;
+        any = true;
+    }
+}
+/*
+ * The name's ink foot over a drawing `half` px either side of the glass's centre (owner, 2026-10-07: "the gap from the
+ * name to the pet's head should match the pet's feet to the text"). The name runs on a circle about the centre, its
+ * cells' foot at TITLE_BOTTOM at the top of the curve, so over a wide pet it reaches lower: measured at 2x, 65 px
+ * over Claude's shoulders against 44 at the top, which left 18 px above the head and 70 under the feet. Only as far
+ * out as the name goes: a short one stays high.
+ */
+static int title_foot(const ht_scene_t *s, int run, int half)
+{
+    ht_rect_t b = ht_run_bounds(&s->runs[run]);
+    int reach = b.w ? HT_WIDTH / 2 - b.x : 0, r = HT_HEIGHT / 2 - TITLE_BOTTOM;
+    if (half > reach) half = reach;
+    if (half >= r) half = r - 1;
+    return HT_HEIGHT / 2 - (int)sqrtf((float)(r * r - half * half));
+}
+/*
+ * One past the grey line's lowest ink over columns [x0, x1), found by drawing the scene a row at a time up from the
+ * foot of the line's box `box` to row `stop`; `stop` when no row there holds ink. The box is conservative (terminal.c
+ * arc_prop_walk: a pixel of halo and three of rounding), up to 4 px under the ink, and the built-in pets stand in those
+ * rows clear of the ink (Codex over two lines: ink from 76, the box's foot 80). Called only for a pet inside the box,
+ * while the scene holds the name and the line: the name's ink over the pet is above `stop`, its foot there.
+ */
+static int line_ink_foot(const ht_scene_t *s, ht_rect_t box, int x0, int x1, int stop)
+{
+    static uint16_t row[HT_WIDTH];
+    // ht_raster's ground: the background in the panel's byte order.
+    const uint16_t ground = (uint16_t)(s->background << 8 | s->background >> 8);
+    if (x0 < 0) x0 = 0;
+    if (x1 > HT_WIDTH) x1 = HT_WIDTH;
+    if (stop < box.y) stop = box.y;
+    for (int y = box.y + box.h - 1; y >= stop && x0 < x1; y--) {
+        ht_raster(s, (ht_rect_t){(int16_t)x0, (int16_t)y, (int16_t)(x1 - x0), 1}, row);
+        for (int i = 0; i < x1 - x0; i++)
+            if (row[i] != ground) return y + 1;
+    }
+    return stop;
 }
 static unsigned scene_step(const ht_pet_scene_t *sc, uint32_t clock_ms)
 {
@@ -297,6 +427,15 @@ static void scene_wave(ht_scene_t *s, const ht_pet_scene_t *sc, int bias, int si
     for (int i = 0; i < 3; i++) c[i] = (unsigned)floorf((float)w->rgb[i] * a + 0.5f);
     ht_ring_arc(s, cx16, cy16, r16, w->w16, side ? 180 : 0, w->half_deg, ht_rgb(c[0] << 16 | c[1] << 8 | c[2]));
 }
+// A scene's shape k at this clock (pets.h ht_pet_shapes_t) as one ring arc over the scene's origin; an empty slot
+// (w16 0) is an empty ring at its centre. The frame's step_dy moves the frame alone, not its shapes.
+static void scene_shape(ht_scene_t *s, const ht_pet_scene_t *sc, int bias, unsigned k, uint32_t clock_ms)
+{
+    const ht_pet_shape_t *p = &sc->shapes->at[scene_step(sc, clock_ms) * sc->shapes->count + k];
+    int x, y;
+    scene_origin(sc, bias, &x, &y);
+    ht_ring_arc(s, x * 16 + p->cx16, y * 16 + p->cy16, p->r16, p->w16, p->mid_deg, p->half_deg, p->rgb);
+}
 /*
  * THE LISTENING WORD on the lower arc of the voice face (owner, 2026-10-02: rhythm B, mockup/listening_arc.py):
  * the word at 30 % brightness, a band two letters wide sweeping left to right in 900 ms, then 400 ms at rest —
@@ -342,11 +481,18 @@ static const ht_pet_scene_t *sending_scene(const ht_character_face_t *f)
     const ht_pet_t *pet = pet_for(f);
     return pet && f->voice && f->mood != HT_CHARACTER_LISTENING && !pet_holds(f) ? pet->sending_scene : NULL;
 }
-// Whether steps a and b of the loop starting at `at` draw the same: the scene's frame and its overlay's.
+// Whether steps a and b of the loop starting at `at` draw the same: the scene's frame, its overlay's and its shapes.
 static bool step_same(const ht_pet_scene_t *sc, unsigned at, unsigned a, unsigned b)
 {
     if (sc->loop[at + a] != sc->loop[at + b]) return false;
     if (sc->step_dy && sc->step_dy[at + a] != sc->step_dy[at + b]) return false;
+    if (sc->shapes)
+        for (unsigned k = 0; k < sc->shapes->count; k++) {
+            const ht_pet_shape_t *p = &sc->shapes->at[(at + a) * sc->shapes->count + k],
+                                 *q = &sc->shapes->at[(at + b) * sc->shapes->count + k];
+            if (p->cx16 != q->cx16 || p->cy16 != q->cy16 || p->r16 != q->r16 || p->w16 != q->w16 ||
+                p->mid_deg != q->mid_deg || p->half_deg != q->half_deg || p->rgb != q->rgb) return false;
+        }
     const ht_pet_overlay_t *o = sc->overlay;
     return !o || (o->loop[at + a] == o->loop[at + b] && o->at[at + a][0] == o->at[at + b][0] &&
                   o->at[at + a][1] == o->at[at + b][1]);
@@ -383,35 +529,19 @@ uint32_t ht_focus_pet_next_ms(const ht_character_face_t *f, const char *recap)
         const ht_pet_scene_t *ss = sending_scene(f);
         return ss ? scene_next_ms(ss, 0, f->clock_ms) : 0;
     }
-    uint32_t alert_step;
-    const ht_pet_scene_t *alert = alert_scene(f, recap, &alert_step);
-    if (alert) return f->notice_ms + (alert_step + 1) * alert->step_ms;   // its next step, or the work again after the last
     const ht_pet_scene_t *sc = working_scene(f, recap);
     if (sc) return scene_next_ms(sc, 0, f->clock_ms);
+    const ht_pet_scene_t *rs = relaxing_scene(f, recap);
+    if (rs) return scene_next_ms(rs, 0, f->clock_ms);
     ht_pet_state_t state = pet_state(f, recap);
     uint32_t each = pet->step_ms[state], now = f->clock_ms / each;
-    const ht_pet_step_t *cur = &pet->loops[state][now % HT_PET_STEPS];
-    for (unsigned i = 1; i <= HT_PET_STEPS; i++) {
-        const ht_pet_step_t *p = &pet->loops[state][(now + i) % HT_PET_STEPS];
+    unsigned steps = ht_pet_steps(pet);
+    const ht_pet_step_t *cur = &pet->loops[state][now % steps];
+    for (unsigned i = 1; i <= steps; i++) {
+        const ht_pet_step_t *p = &pet->loops[state][(now + i) % steps];
         if (p->frame != cur->frame || p->dy != cur->dy) return (now + i) * each;
     }
     return 0;
-}
-
-bool ht_focus_engine_mark(const char *engine, char out[4], uint32_t *ink)
-{
-    if (!engine || !*engine) return false;
-    for (unsigned i = 0; i < sizeof ENGINES / sizeof ENGINES[0]; i++) {
-        if (strcmp(engine, ENGINES[i])) continue;
-        uint32_t cp = HT_ENGINE_FIRST + i;
-        *ink = ENGINE_INK[i];
-        out[0] = (char)(0xe0 | (cp >> 12));
-        out[1] = (char)(0x80 | ((cp >> 6) & 0x3f));
-        out[2] = (char)(0x80 | (cp & 0x3f));
-        out[3] = 0;
-        return true;
-    }
-    return false;
 }
 
 /*
@@ -422,7 +552,7 @@ bool ht_focus_engine_mark(const char *engine, char out[4], uint32_t *ink)
  * whole job is to show that it is hearing you. So this branch emits the face's eight runs with the
  * other six empty, which is what keeps ht_damage() on its cheap path; see the note at the top.
  *
- * Nine bars from six heights, indexed by the 0..4 level that already reaches every skin through
+ * Nine bars from six heights, indexed by the 0..4 level that reaches the face through
  * pose.level. The shape is a hill: loud makes it taller, not wider.
  */
 /*
@@ -478,7 +608,7 @@ static void voice_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t fram
     // A pet with a listening scene (Claude's headphones Clawd) draws it, nodding with the mic level,
     // in place of the seven bars; its step follows the face's clock (140 ms), 0 when there is none.
     const ht_pet_scene_t *scene = listening ? listening_scene(f) : NULL;
-    // Sending with one (Claude's rocket Clawd) takes the same slot, centred, and the sparkles go empty.
+    // Sending with one (Claude's Clawd posting a letter) takes the same slot, centred, and the sparkles go empty.
     const ht_pet_scene_t *launch = listening ? NULL : sending_scene(f);
 
     /*
@@ -557,7 +687,7 @@ static void voice_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t fram
 /*
  * The microphone level, in one run.
  *
- * Nine cells, indexed by the 0..4 level that already reaches every skin through pose.level (fed from
+ * Nine cells, indexed by the 0..4 level that reaches the face through pose.level (fed from
  * audio_client_input_level()). Deliberately NOT a background-filled bar whose width tracks the
  * level: a run whose `w` changes every frame trips the reshape path in ht_damage() and forfeits
  * banded damage for the entire scene. A fixed-width string changes only its cells.
@@ -598,11 +728,10 @@ static void label_runs(ht_scene_t *s, const ht_lv_label_t *l, int runs, int x, i
     }
 }
 
-// "34s", then "1m 05s" — the old firmware's fmt_elapsed.
-static void elapsed_text(char *out, size_t cap, unsigned sec)
+// The shared elapsed format (main/elapsed.c): "0:34", "1:05", "1h 5m", "2d 3h". 0 = unknown, not drawn.
+static void elapsed_text(char *out, size_t cap, uint32_t sec)
 {
-    if (sec < 60) snprintf(out, cap, "%us", sec);
-    else snprintf(out, cap, "%um %02us", sec / 60, sec % 60);
+    fmt_elapsed(out, cap, sec);
 }
 
 /*
@@ -650,7 +779,7 @@ static void status_fitted(char *out, size_t cap, const ht_character_face_t *f, c
 }
 
 /*
- * The recap as the face reads it: cut to the octopus's ninety codepoints, then a glyph at a time until
+ * The recap as the face reads it: cut to ninety codepoints, then a glyph at a time until
  * it fits four lines with its "…" — measured, since ninety short words can still need five.
  */
 static void recap_cut(char *out, size_t cap, const char *recap, const ht_font_t *font, int width)
@@ -698,6 +827,7 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
     else if (retry) snprintf(status, sizeof status, "%s", f->status);
     bool empty = !has_recap && !status[0];
     if (!empty) resting.showing = false;
+    const ht_pet_scene_t *relax = empty ? relaxing_scene(f, recap) : NULL;
 
     // The body, laid out first.
     ht_lv_label_t body;
@@ -711,6 +841,8 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
         recap_n = n;
     } else if (status[0]) {
         ht_lv_label(&body, sf, status, COL_W, 1, true);
+    } else if (relax) {
+        body.lines = 0;                                  // nothing in the middle: the line is on the lower arc
     } else {
         ht_lv_label(&body, ef, resting_line(f), EMPTY_W, 2, false);
     }
@@ -722,49 +854,101 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
      * THE MARK BETWEEN THE NAME AND THE RECAP (owner, 2026-10-05): a short recap is centred in the four lines' area,
      * so a mark halfway to the AREA's top left a wide gap under it. It is centred between the name and the recap's
      * first line as drawn (its capitals' top), and a pet grows into the room a short recap leaves: 2x over one line,
-     * 1.75x over two, 1.5x over three (one 2x drawing, zoomed: pets.h `cells`). Without a recap, halfway to the line.
+     * 1.75x over two, 1.5x over three (one 2x drawing, zoomed: pets.h `cells`). Without a recap, halfway to the line,
+     * or resting, where a four-line recap puts it.
      */
-    int below = has_recap ? body_y + ht_pfont(rf)->ascent - RECAP_CAP : body_y;
-    int size = has_recap && recap_n >= 1 && recap_n <= 3 ? 3 - recap_n : -1;    // 0 1.5x, 1 1.75x, 2 2x; -1 1x
+    // Resting (no recap, no line of status) the mark stands where a full recap's does (design 2026-10-06, focus-
+    // project.html "Rest": "same position as Recap"); a pet is centred over the resting line itself, its capitals'
+    // top, like over a recap, and over a working line its capitals too (owner, 2026-10-07: from the full recap's place
+    // it stood 35 px under the name and 66 over "Tap to talk").
+    int full_cap = RECAP_AREA_Y + (RECAP_AREA_H - RECAP_LINES * RECAP_PITCH) / 2 + RECAP_BASELINE - RECAP_CAP;
+    int rest_cap = body_y + ht_pfont(ef)->ascent - EMPTY_CAP;
+    // A status of its own ("Try again" after a failed voice turn) is one line in the middle: the mark sizes and sits
+    // as over a one-line recap (owner, 2026-10-06).
+    // The recap's card: the full column, as tall as its lines (owner, 2026-10-07: "not fixed at four like before"), with
+    // as much room over the first line's capitals and under the last line's baseline as from one line's baseline to the
+    // next one's capitals (43 - 22 = 21 px; recap_pad.py P1). What stands above it is measured to its top.
+    int card_pad = RECAP_PITCH - RECAP_CAP;
+    int card_top = body_y + ht_pfont(rf)->ascent - RECAP_CAP - card_pad;
+    int card_h = RECAP_CAP + (recap_n - 1) * RECAP_PITCH + 2 * card_pad;
+    int below = has_recap ? card_top : retry ? body_y + ht_pfont(rf)->ascent - RECAP_CAP : empty ? full_cap : body_y;
+    int size = retry ? 2 : has_recap && recap_n >= 1 && recap_n <= 3 ? 3 - recap_n : -1;   // 0 1.5x, 1 1.75x, 2 2x; -1 1x
+    // Claude's block of a body reads larger than the others at the same size (owner, 2026-10-06): it stays at 1.5x
+    // resting and over a recap of one to three lines, and 1x over four.
+    if (f->engine && !strcmp(f->engine, "claude") && ((has_recap && recap_n <= 3) || empty || retry)) size = 0;
+    // Codex's robot reads small at 1x over a full recap, and 1.5x was too big (owner, 2026-10-06): over four lines it is
+    // 1.25x (the eighths nearest the asked 1.3x), placed like the sizes over a shorter recap.
+    bool codex_full = f->engine && !strcmp(f->engine, "codex") && has_recap && recap_n >= 4;
+    if (codex_full) size = 0;
+    // Codex with no activity yet is 2x, as over a one-line recap (owner, 2026-10-07: 1x read small there).
+    if (f->engine && !strcmp(f->engine, "codex") && empty) size = 2;
     int mark_top = TITLE_BOTTOM + (below - TITLE_BOTTOM - MARK_SIZE) / 2;
 
-    // The name on the top curve, the octopus's arc; a tap there opens the pane list.
+    // The name on the top curve; a tap there opens the pane list.
+    int title_run = s->count;
     ht_arc_title_face(s, ht_rgb(FOCUS_FG), f->recipient && *f->recipient ? f->recipient : "\xe2\x80\xa6",
                       &ht_arc_inter_prop);
+    // The face's grey line, smaller on the curve under it, in the gap above the pet (option A, 2026-10-28): in the machine
+    // view, the app an agent runs in.
+    static const ht_arc_face_t chat_face = {.prop = &ht_lv_inter_20, .mid = 12};
+    int chat_run = s->count;
+    if (f->chat && *f->chat) ht_arc_inner_face(s, ht_rgb(HT_THEME_SECONDARY), f->chat, &chat_face);
+    // Its laid-out box and that box's foot, 0 without one: conservative, line_ink_foot finds the ink inside it.
+    ht_rect_t chat_box = s->count > chat_run ? ht_run_bounds(&s->runs[chat_run]) : (ht_rect_t){0, 0, 0, 0};
+    int chat_foot = chat_box.h ? chat_box.y + chat_box.h : 0;
 
-    // The engine's mark, where the octopus stands. An unknown engine leaves the place empty.
+    // The engine's mark, in the middle of the glass. An unknown engine leaves the place empty.
     int engine = ht_focus_engine_index(f->engine);
     int mark_x = (HT_WIDTH - MARK_SIZE) / 2;
     const ht_pet_t *pet = pet_for(f);
     const ht_pet_scene_t *scene = working_scene(f, recap);
-    uint32_t alert_step = 0;
-    const ht_pet_scene_t *alert = alert_scene(f, recap, &alert_step);
-    if (alert) {
-        // A notice just came: the pet's alert in the working scene's place, once.
+    if (scene || relax) {
+        // The working (or relaxing) scene in the mark's slot: centred on the glass, a touch low for its hat.
+        const ht_pet_scene_t *sc = scene ? scene : relax;
         int sx, sy;
-        scene_origin(alert, 4, &sx, &sy);
-        ht_cell_sprite(s, sx, sy + (alert->step_dy ? alert->step_dy[alert_step] : 0), &alert->frames[alert->loop[alert_step]]);
-    } else if (scene) {
-        // The working scene in the mark's slot: centred on the glass, a touch low for its hat.
-        int sx, sy;
-        scene_origin(scene, 4, &sx, &sy);
-        ht_cell_sprite(s, sx, sy + scene_dy(scene, 0, f->clock_ms), scene_frame(scene, 0, f->clock_ms));
+        scene_origin(sc, 4, &sx, &sy);
+        ht_cell_sprite(s, sx, sy + scene_dy(sc, 0, f->clock_ms), scene_frame(sc, 0, f->clock_ms));
     } else if (pet) {
         // The engine's pet, centred in the mark's box, lifted by its step's hop.
         bool hold = pet_holds(f);
         ht_pet_state_t state = hold ? HT_PET_IDLE : pet_state(f, recap);
-        unsigned step = hold ? 0 : (f->clock_ms / pet->step_ms[state]) % HT_PET_STEPS;
+        unsigned step = hold ? 0 : (f->clock_ms / pet->step_ms[state]) % ht_pet_steps(pet);
         const ht_pet_step_t *p = &pet->loops[state][step];
         if (pet->cells) {
             // One 2x drawing, shown at 1x — or larger over a short recap, centred between the name and the recap's
             // first line, its hop scaled with it (zoom in eighths of the drawing: 4 = 1x, 6, 7, 8 = 2x).
             static const uint8_t zooms[4] = {4, 6, 7, 8};
             const ht_cell_frame_t *fr = &pet->cells[p->frame];
-            int z = zooms[size + 1];
-            int pw = (fr->cols * fr->cell * z + 7) / 8, ph = (fr->rows * fr->cell * z + 7) / 8;
-            int px = (HT_WIDTH - pw) / 2;
-            int py = (size >= 0 ? TITLE_BOTTOM + (below - TITLE_BOTTOM - ph) / 2 : mark_top + (MARK_SIZE - ph) / 2) + p->dy * z / 4;
-            ht_cell_sprite_zoom(s, px, py, fr, (unsigned)z);
+            int zi = size + 1, z = codex_full ? 5 : zooms[zi];
+            int foot = empty ? rest_cap : status[0] && !has_recap && !retry ? body_y + ht_pfont(sf)->ascent - RECAP_CAP : below;
+            // Centred under the name, then moved down only where the loop would touch the grey line (#5142, decision
+            // b: the pets stay where they were): just clear of its ink, measured over every pose of the loop, hop
+            // included. Pushed onto the card or the line under it, the pet is drawn a step smaller, down to 1x, centred
+            // and pushed again.
+            int pw, ph, px, py;
+            for (;;) {
+                pw = (fr->cols * fr->cell * z + 7) / 8;
+                ph = (fr->rows * fr->cell * z + 7) / 8;
+                int top = title_foot(s, title_run, pw / 2);
+                // Centred by its ink, not its box (Codex's robot has empty rows over its head), and by the loop's
+                // first frame, so a pose that reaches higher does not move the pet.
+                int r0, r1;
+                cell_ink_rows(&pet->cells[pet->loops[state][0].frame], &r0, &r1);
+                int ink_top = r0 * fr->cell * z / 8, ink_h = (r1 - r0) * fr->cell * z / 8;
+                if (ink_h <= 0) { ink_top = 0; ink_h = ph; }
+                px = (HT_WIDTH - pw) / 2;
+                py = top + (foot - top - ink_h) / 2 - ink_top;
+                if (!chat_foot) break;
+                int lo, hi;
+                loop_ink(pet, state, z, &lo, &hi);
+                if (py + lo >= chat_foot) break;   // clear of even the line's box: nothing to measure
+                int line = line_ink_foot(s, chat_box, px, px + pw, top);
+                if (py + lo >= line) break;
+                py = line - lo;
+                if (py + hi <= foot || z <= 4) break;
+                z = z == 5 ? 4 : zooms[--zi];
+            }
+            ht_cell_sprite_zoom(s, px, py + p->dy * z / 4, fr, (unsigned)z);
         } else {
             int px = (HT_WIDTH - pet->w) / 2, py = mark_top + (MARK_SIZE - pet->h) / 2 + p->dy;
             ht_icon(s, px, py, &pet->frames[p->frame]);
@@ -772,24 +956,21 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
     } else if (engine >= 0) ht_icon(s, mark_x, mark_top, &ht_icon_engine56[engine]);
     else no_text(s, rf);
 
-    // No card: its run stays, invisible, so the run count and order never change.
-    no_box(s);
+    // The card under a recap; without one its run stays, invisible, so the run count and order never change.
+    if (has_recap) ht_box(s, COL_X, card_top, COL_W, card_h, CARD_R, ht_rgb(FOCUS_CARD), ht_rgb(FOCUS_CARD_RIM));
+    else no_box(s);
 
     if (has_recap) label_runs(s, &body, RECAP_LINES, RECAP_X, body_y, RECAP_PITCH, rf, ht_rgb(FOCUS_RECAP),
-                              s->background);
+                              ht_rgb(FOCUS_CARD));
     else for (int n = 0; n < RECAP_LINES; n++) {
-        // The scene's overlay (Codex's sandboxes) takes the first line's slot, empty without a recap.
-        if (n == 0 && alert) {   // the alert's bubble, in the overlay's slot
-            int sx, sy;
-            scene_origin(alert, 4, &sx, &sy);
-            ht_cell_sprite(s, sx + alert->overlay->at[alert_step][0], sy + alert->overlay->at[alert_step][1],
-                           &alert->overlay->frames[alert->overlay->loop[alert_step]]);
-        } else if (n == 0 && scene && scene->overlay) scene_overlay(s, scene, 4, 0, f->clock_ms, rf);
+        // The scene's overlay takes the first line's slot, empty without a recap; the other slots stay empty.
+        if (n == 0 && (scene ? scene : relax) && (scene ? scene : relax)->overlay)
+            scene_overlay(s, scene ? scene : relax, 4, 0, f->clock_ms, rf);
         else no_text(s, rf);
     }
 
-    // The scene's status: on the lower curve (the bell pill is raised clear of it), or — when a footer
-    // control has the bottom edge — a straight line under the scene, in this same slot.
+    // The scene's status: on the lower curve, or — when something has the bottom edge (footer_action) — a straight
+    // line under the scene, in this same slot.
     bool taken = f->footer_action;
     if (scene && taken) {
         const ht_font_t *lf = &ht_lv_inter_30.base;
@@ -803,9 +984,15 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
                    ht_rgb(retry ? FOCUS_FG : FOCUS_VOICE), s->background);
     else no_text(s, sf);
 
-    // Nothing yet: said in the resting grey.
-    if (empty) label_runs(s, &body, 2, (HT_WIDTH - EMPTY_W) / 2, body_y, ef->height, ef,
-                          ht_rgb(FOCUS_EMPTY), s->background);
+    // Nothing yet: said in the resting grey. With nothing standing above it (no pet, no mark: design 2026-10-06
+    // "No pane"), its lines are 50 px apart and centred on the glass, each baseline where a browser puts Inter's.
+    bool bare = !pet && engine < 0;
+    if (empty && bare) {
+        int n = body.lines < 2 ? body.lines : 2, top = HT_HEIGHT / 2 - n * 50 / 2;
+        label_runs(s, &body, 2, (HT_WIDTH - EMPTY_W) / 2, top + 25 + 36 * 93 / 256 - ht_pfont(ef)->ascent, 50, ef,
+                   ht_rgb(FOCUS_EMPTY), s->background);
+    } else if (empty && !relax) label_runs(s, &body, 2, (HT_WIDTH - EMPTY_W) / 2, body_y, ef->height, ef,
+                                     ht_rgb(FOCUS_EMPTY), s->background);
     else { no_text(s, ef); no_text(s, ef); }
 
     // The scene's status on the lower curve (or in the slot above when a footer has the bottom); an empty slot otherwise (the count never moves).
@@ -814,17 +1001,16 @@ void ht_focus_face(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, u
         char arc[HT_TEXT_BYTES];
         status_fitted(arc, sizeof arc, f, NULL, &ht_arc_inter_lower, HT_ARC_SPAN);
         ht_arc_status_face(s, ht_rgb(FOCUS_VOICE), arc, &ht_arc_inter_lower);
-    }
+    } else if (relax && !f->footer_action)
+        // The relaxing face's one line, in the working line's arc and font, quiet grey. Left out (an empty slot) when
+        // something has the lower edge (footer_action: a footer control at y 389..439, or what ui_habitat.c draws
+        // there).
+        ht_arc_status_face(s, ht_rgb(FOCUS_REST), relaxing_line(f), &ht_arc_inter_lower);
     if (s->count == before) no_text(s, sf);
-}
 
-void ht_focus_portrait(ht_scene_t *s, const ht_character_face_t *f, uint8_t frame, uint16_t ink,
-                       ht_character_size_t size, int y)
-{
-    (void)frame;
-    (void)size;
-    const char *name = f->recipient ? f->recipient : "";
-    ht_center(s, y, &ht_mono_28, ink, name);
+    // The relaxing scene's shapes (Claude's balls, Muse's beach ball), after the eleven: the same count every step.
+    if (relax && relax->shapes)
+        for (unsigned k = 0; k < relax->shapes->count; k++) scene_shape(s, relax, 4, k, f->clock_ms);
 }
 
 bool ht_focus_motion_tick(ht_character_motion_t *m, uint32_t now, ht_character_mood_t mood,
@@ -835,7 +1021,7 @@ bool ht_focus_motion_tick(ht_character_motion_t *m, uint32_t now, ht_character_m
      * Fifteen frames, and only the voice screen spends them.
      *
      * Nothing on the home face moves but the pet, which runs on clock_ms, not on these
-     * frames — a skin whose subject is the work should not fidget. These are
+     * frames — a face whose subject is the work should not fidget. These are
      * the recording meter and the sending sweep, both of which the old firmware animated, and the
      * duration is picked so each lands on the cadence it had there.
      *

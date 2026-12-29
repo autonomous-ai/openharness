@@ -18,6 +18,11 @@ monospace elsewhere when it helps readability.
 Do not recreate, resize, or send input to a terminal merely because app chrome
 opens or closes. Preserve terminal ownership, pending streams, viewer-owner
 relationships, and pane state. Closing a pane removes its view immediately.
+When a session is shown in another pane or tab, Close removes only the chosen
+view and keeps the shared terminal alive. Closing the last view saves and stops
+the session, using the existing confirmation when it is working. A tab close
+applies this rule separately to each session. Recheck remaining views after
+any wait for inspection or confirmation, before requesting a stop.
 
 ## Keep the workspace structure
 
@@ -29,6 +34,12 @@ Leave an 8-point control gap before Store. On macOS, notifications live in the
 system menu bar; the window keeps Search and Store. Linux and browser bars
 retain their notification bell. Show a count badge only when something is unread.
 Tooltips explain icon actions and resolve shortcuts from the live keymap.
+
+A tab in List draws one terminal: the selected row's. The others stay mounted with
+their sessions attached and keep receiving output, scrollback included. Each is
+laid out at the size it gets when its row is selected, so a switch never resizes
+its pty or reflows its program. The daemon is told only the shown pane is on
+screen.
 
 The footer shows a global harness count, local host CPU/RAM/GPU and subscription
 allowance used on the left, all in neutral ink with whole percentages. Its
@@ -79,7 +90,7 @@ All panes stay at full contrast by default. **Cmd+Shift+F** toggles shading on
 and off while working (**Ctrl+Alt+F** on Linux; **Alt+Shift+F** in the browser).
 When enabled, panes outside the current focus receive the approved 30%
 neutral-gray veil; Graphite's inactive background is RGB 64,64,64.
-Customize Harness → Appearance → **Shade inactive panes** toggles this veil
+Appearance → Workspace → **Shade inactive panes** toggles this veil
 through the same saved preference and shows the current shortcut, including
 remaps. **Toggle pane shading** is also available in the command search and
 keyboard shortcuts. Turning it off leaves

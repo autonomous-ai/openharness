@@ -1,0 +1,1304 @@
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import * as nativeReads from 'node:fs/promises'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { OTHER_ENGINE_STATES } from '../../engines/otherEngines.js'
+import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
+import { liveFor } from '../../engines/live.js'
+import { CopilotNormalizer } from '../../engines/copilot/normalizer.js'
+import { LIVE_PREPARE, LIVE_READ, LIVE_VERSION } from '../../engines/worker/liveProtocol.js'
+import { engineLiveRequests } from '../../engines/worker/liveRequests.js'
+import type { RegisteredSession } from '../../lib/registry.js'
+import { DONE_QUIET_MS } from '../../lib/agentNotifications.js'
+import { builtinSqlite, closeSqliteHandles } from '../../lib/sqliteBuiltin.js'
+import { TRANSCRIPT_BACK } from '../../lib/transcriptControls.js'
+import { createRecaps } from '../../services/recaps.js'
+import { fakeCore } from '../../testing/fakeCore.js'
+import { Watcher } from '../../watcher/watcher.js'
+import { createLiveTransport } from '../engines/liveTransport.js'
+import { createLiveWatcher } from '../engines/liveWatcher.js'
+import { createCancel } from '../turns/cancel.js'
+import type { StopOver } from '../../lib/sessionInput.js'
+import { createTurnHooks, STOP_HOOK_GRACE_MS } from '../turns/turnHooks.js'
+import { createAttach } from './attach.js'
+import { createIngest } from './ingest.js'
+import { createSessionNormalizers } from './normalizers.js'
+import { notAFile } from '../../testing/notAFile.js'
+import { inProcessOtherStreams } from '../../testing/otherStreamsInProcess.js'
+
+/** A Stop that pressed its key and read nothing of the screen. */
+const stopOver = async (_id: string, over?: (stop: StopOver) => Promise<void>): Promise<boolean> => { await over?.({ read: false }); return true }
+
+vi.mock('node:fs/promises', async original => {
+  const actual = await original<typeof import('node:fs/promises')>()
+  return { ...actual, open: vi.fn(actual.open) }
+})
+
+const win = process.platform === 'win32'
+const prompt = (text: string) => JSON.stringify({ type: 'user', uuid: text, message: { role: 'user', content: text } }) + '\n'
+const record = (text: string) => JSON.stringify({ type: 'user.message', data: { content: text }, id: text, parentId: '' }) + '\n'
+const continuation = JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, condition: 'finish' } }) + '\n'
+const done = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [], stop_reason: 'end_turn' } }) + '\n'
+const cleanups: Array<() => Promise<void>> = []
+const realTimeout = setTimeout
+/** Until it is so, and no longer than it can take, whatever timers are faked. */
+const until = async (so: () => unknown, next = async () => {}) => {
+  for (const from = performance.now(); !so();) {
+    if (performance.now() - from > 20_000) throw new Error('it did not come to be so')
+    await next()
+    await new Promise(done => realTimeout(done, 1))
+  }
+}
+afterEach(async () => {
+  vi.useRealTimers()
+  for (const clean of cleanups.splice(0)) await clean()
+  vi.restoreAllMocks()
+  vi.mocked(nativeReads.open).mockReset()
+})
+/** `holds`: whether a refused read can hold the row, and whether a Stop owns it. `store`: a database engine's. `pane`: what it shows. */
+function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: boolean; stopping?: boolean; store?: string; pane?: string } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'attach-control-')), file = join(root, 'session.jsonl')
+  writeFileSync(file, content)
+  const row = { agentId: 'agent', sessionId: 'session', engine: 'claude', transcriptPath: file,
+    cwd: root, model: null, cliVersion: null, evidenceRevision: 0 } as RegisteredSession
+  // The other engines' streams, their worker in this process (testing/otherStreamsInProcess.ts).
+  const others = inProcessOtherStreams({ bySession: () => row, frame: (session, frame) => ingest.acceptStreamFrame(session, frame),
+    refused: session => ingest.holdTranscript(session),
+    // As the daemon's own wiring (core/main.ts): the reader's holds come and go, and no other cause's.
+    held: (_session, held, rewritten) => {
+      const states = OTHER_ENGINE_STATES, reason = rewritten === 'lost' ? states.lost : rewritten ? states.rewritten : states.unavailable
+      if (row.identityHold && !(Object.values(states) as string[]).includes(row.identityHold)) return
+      if (row.identityHold === (held ? reason : undefined)) return
+      if (held) row.identityHold = reason; else delete row.identityHold
+      row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
+    },
+    reattach: session => { void attach.attachSession(session, true) } })
+  const normalizers = createSessionNormalizers(others.streams, { open: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(), settled = vi.fn()
+  let worker = engineLiveRequests('claude')
+  const asking = new Set<{ type: string; at: number }>()
+  const transport = createLiveTransport({ call: async (_service, type, payload) => {
+    const ask = { type, at: performance.now() }
+    asking.add(ask)
+    try { return await worker[type](payload, { owner: true, local: true }) as Record<string, unknown> } finally { asking.delete(ask) }
+  } })
+  transport.connected('engine-claude')
+  const local = new Watcher()
+  const refused = vi.fn((session: RegisteredSession) => ingest.holdTranscript(session)), announce = vi.fn()
+  const { watcher, live } = createLiveWatcher(local, { handles: () => mode === 'worker', transport,
+    bySession: () => row, frame: (session, frame) => ingest.acceptFrame(session.sessionId, session.engine, frame),
+    reattach: session => attach.attachSession(session, true), hold: (session, reason) => attach.holdInterpretation(session, reason),
+    refused: session => ingest.holdTranscript(session) }, others.streams)
+  const profile = { ingest: vi.fn(), commit: vi.fn(), config: vi.fn(async () => {}) }
+  const attach = createAttach({ liveFor, normalizers, others: others.streams, remoteLive: live, watcher, resolve: () => row,
+    setInterpretationHold: (_id, revision, reason, create) => {
+      if (row.identityHold || row.evidenceRevision !== revision || (!row.interpretationHold && !(create && reason))) return false
+      if (!row.interpretationHold) row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
+      if (reason) row.interpretationHold = reason; else delete row.interpretationHold
+      return true
+    }, announceSession: vi.fn(), terminalGone: async () => false,
+    runtimeProfiles: { transcriptFields: () => [], beginHydrate: () => profile, hydrate: vi.fn(), hydrateEvidence: vi.fn(), ingest: () => false,
+      ingestConfig: async () => false, ingestPane: () => false, capturePane: async () => null },
+    cursorDiscovery: { add: async () => {} }, device: () => undefined, captureTerminal: async () => holds.pane ?? null,
+    emit, settled, tokenUsage: { changed: () => {} }, questionWatcher: { linger: vi.fn() }, terminalLabel: () => 'private fixture',
+    storeOf: async () => holds.store ?? null, concurrency: 1, refused })
+  const ingest = createIngest({ liveFor, has: () => true, bySession: () => row, normalizers,
+    tokenUsage: { changed: vi.fn() }, device: () => undefined, runtimeProfiles: { ingest: () => false, evidence: () => false },
+    announceTurnAborted: vi.fn(), emit, attachSession: attach.attachSession, announceSession: announce,
+    stopping: () => holds.stopping ? Promise.resolve() : undefined,
+    setIdentityHold: (_id, reason) => {
+      if (!holds.on || row.identityHold === reason) return false
+      row.identityHold = reason; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
+      return true
+    } })
+  ingest.wireWatcher(watcher)
+  const cancels = { input: { cancel: vi.fn(stopOver), cancelConfirmed: vi.fn(stopOver) }, device: { turnEnded: vi.fn() },
+    stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn(), linger: vi.fn() }, mirror: { cancel: vi.fn() }, turnActivity: { observe: vi.fn() },
+    turnStartedAt: new Map<string, number>(), tell: vi.fn() }
+  const cancel = createCancel({ ...cancels, drain: async () => watcher.pollSession(row.sessionId), emit, device: () => cancels.device, resolve: () => row, beforeCancel: attach.beforeCancel, normalizers })
+  const stopLog = vi.fn()
+  const hooks = createTurnHooks({ resolve: () => row, normalizers, others: others.streams, holdStop: attach.holdStop, afterStop: attach.afterStop,
+    emit, drain: async () => watcher.pollSession(row.sessionId), announceTurnAborted: vi.fn(),
+    armWaitWatch: vi.fn(), clearWaitWatch: vi.fn(), mirror: { noteEngineStopped: vi.fn() },
+    turnActivity: { withdraw: vi.fn(), snapshot: vi.fn() }, tell: vi.fn(), awaitDialog: vi.fn(), startHeartbeat: vi.fn(), log: stopLog })
+  const hold = () => { row.identityHold = 'native evidence unavailable'; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1 }
+  const recover = (words = 'recovering') => { delete row.identityHold; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1; row.interpretationHold = words }
+  cleanups.push(async () => { attach.forget(row.sessionId); await watcher.stop(); await others.stop(); rmSync(root, { recursive: true, force: true }) })
+  return { row, file, normalizers, emit, settled, stopLog, attach, cancel, cancels, hooks, profile, watcher, live, hold, recover, others, refused, announce,
+    /** The oldest request to its worker still waiting on its answer, under a deadline on whatever clock is faked. */
+    asking: () => asking.values().next().value,
+    restartWorker: () => { worker = engineLiveRequests('claude') },
+    failReads: (error: string) => {
+      const reply = async () => ({ version: LIVE_VERSION, error })
+      worker = { ...worker, [LIVE_PREPARE]: reply, [LIVE_READ]: reply }
+    } }
+}
+
+// Closed before the engine's own line was read, a stopped turn's end was told by nobody, and its row said working on (#6216).
+it.each((['inline', 'worker'] as const).flatMap((mode) => ([['as it stops', 1], ['after the Stop told it', 2]] as const).map(([when, reads]) => [mode, when, reads] as const)))(
+  '%s tells a stopped turn\'s end once, Claude Code writing its own line %s', async (mode, _when, reads) => {
+    const t = setup(mode), interrupted = prompt('[Request interrupted by user]')
+    await t.attach.attachSession(t.row)
+    t.emit.mockClear()
+    t.cancels.turnStartedAt.set(t.row.sessionId, 1)
+    t.emit.mockImplementation((id: string, events: Array<{ type: string }>) => { if (events.some((event) => event.type === 'turn_ended')) t.cancels.turnStartedAt.delete(id) })
+    t.cancels.input.cancel.mockImplementationOnce(async (id, over) => { if (reads === 1) appendFileSync(t.file, interrupted); return stopOver(id, over) })
+    expect(await t.cancel(t.row.agentId)).toBe(true)
+    if (reads === 2) { appendFileSync(t.file, interrupted); await t.watcher.pollSession(t.row.sessionId) }
+    expect(t.emit.mock.calls.flatMap(([, events]) => events).filter((event: { type: string }) => event.type === 'turn_ended')).toEqual([{ type: 'turn_ended', payload: { aborted: true } }])
+    expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  })
+
+it.each(['inline', 'worker'] as const)('%s preserves Cancel → failed recovery → later prompt ordering', async mode => {
+  const t = setup(mode)
+  await t.attach.attachSession(t.row)
+  t.hold(); await t.cancel(t.row.agentId); t.recover()
+  t.profile.config.mockRejectedValueOnce(new Error('configuration unavailable'))
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeTruthy()
+  appendFileSync(t.file, prompt('T2'))
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+  t.restartWorker(); await t.watcher.pollSession(t.row.sessionId)
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+})
+it.each(['inline', 'worker'] as const)('%s applies repeated cancellation before each goal continuation, including worker reconstruction', async mode => {
+  const t = setup(mode)
+  await t.attach.attachSession(t.row)
+  t.hold(); await t.cancel(t.row.agentId)
+  appendFileSync(t.file, continuation)
+  await t.cancel(t.row.agentId)
+  appendFileSync(t.file, continuation)
+  t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.liveParsers.get(t.row.sessionId)?.snapshot()).toMatchObject({ turnOpen: true, continued: true })
+  t.restartWorker(); await t.watcher.pollSession(t.row.sessionId)
+  appendFileSync(t.file, done); await t.watcher.pollSession(t.row.sessionId)
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+})
+it.each(['inline', 'worker'] as const)('%s keeps delayed and cold Stop intent held even with empty or older closed history', async mode => {
+  const t = setup(mode, '')
+  t.hold(); t.hooks.onTurnStop({ sessionId: t.row.sessionId, firedAt: 100 })
+  t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toContain('Stop could not be matched')
+  appendFileSync(t.file, prompt('T1') + done + prompt('T2'))
+  t.hooks.onPromptHook(t.row.sessionId, 200) // Its delayed arrival cannot authorize the old Stop.
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toContain('Stop could not be matched')
+  expect(t.emit).not.toHaveBeenCalled()
+  await t.cancel(t.row.agentId) // Explicit current control safely supersedes the unknown completion.
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+})
+it.each(['inline', 'worker'] as const)('%s holds a replaced file rather than moving its cancellation cutoff', async mode => {
+  const t = setup(mode)
+  t.hold(); await t.cancel(t.row.agentId)
+  renameSync(t.file, t.file + '.old'); writeFileSync(t.file, prompt('T2'))
+  t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toContain('control boundary')
+  expect(t.emit).not.toHaveBeenCalled()
+})
+
+it.each(['inline', 'worker'] as const)('%s retains cancellation across repeated recovery and never settles cancelled history', async mode => {
+  const t = setup(mode)
+  await t.attach.attachSession(t.row)
+  t.hold(); await t.cancel(t.row.agentId); t.recover()
+  await t.attach.attachSession(t.row)
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  t.hold(); t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  expect(t.settled).not.toHaveBeenCalled()
+  await t.attach.attachSession(t.row, true) // Ordinary compact/reset must also keep the cancellation.
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  expect(t.settled).not.toHaveBeenCalled()
+  appendFileSync(t.file, prompt('T2') + done)
+  t.hold(); t.recover(); await t.attach.attachSession(t.row)
+  expect(t.settled).toHaveBeenCalledOnce()
+})
+it.each(['inline', 'worker'] as const)('%s preserves Stop and Cancel obligations across a repaired path', async mode => {
+  const t = setup(mode)
+  t.hold(); t.hooks.onTurnStop({ sessionId: t.row.sessionId })
+  const repaired = t.file + '.repaired'; writeFileSync(repaired, prompt('T2'))
+  t.row.transcriptPath = repaired
+  t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toContain('Stop could not be matched')
+  await t.cancel(t.row.agentId)
+  const again = t.file + '.again'; writeFileSync(again, prompt('T3'))
+  t.row.transcriptPath = again
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toContain('control boundary')
+  expect(t.emit).not.toHaveBeenCalled()
+})
+it.each(['inline', 'worker'] as const)('%s retains a Stop whose drain outlasts a complete hold and recovery cycle', async mode => {
+  const t = setup(mode)
+  await t.attach.attachSession(t.row)
+  let finish!: () => void
+  vi.spyOn(t.watcher, 'pollSession').mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  t.hooks.onTurnStop({ sessionId: t.row.sessionId })
+  t.hold(); t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  finish()
+  await vi.waitFor(() => expect(t.row.interpretationHold).toContain('Stop could not be matched'))
+})
+it('holds rewritten worker evidence visibly and accepts a later explicit cancellation of the new incarnation', async () => {
+  const t = setup('worker')
+  t.hold(); await t.cancel(t.row.agentId); t.recover(); await t.attach.attachSession(t.row)
+  // Recovery starts a detached tail read. Finish it before replacing the file so the assertion
+  // below observes the restarted worker's request, not that earlier read during the rename.
+  await t.watcher.pollSession(t.row.sessionId)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  renameSync(t.file, t.file + '.old'); writeFileSync(t.file, prompt('T2'))
+  t.restartWorker()
+  await expect(t.watcher.pollSession(t.row.sessionId)).rejects.toThrow('ENGINE_CONTROL_BOUNDARY_CHANGED')
+  await vi.waitFor(() => expect(t.row.interpretationHold).toBeTruthy())
+  await t.cancel(t.row.agentId)
+  appendFileSync(t.file, prompt('T3'))
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+})
+it.each(['inline', 'worker'] as const)('%s refuses a different replay descriptor even when the path verifies before and after', async mode => {
+  const t = setup(mode)
+  t.hold(); await t.cancel(t.row.agentId); t.recover()
+  const other = t.file + '.other'; writeFileSync(other, prompt('T2'))
+  const { open } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  const verifyFile = vi.spyOn(await import('../../lib/transcriptBoundary.js'), 'verifyTranscriptHandle')
+  const redirected = new Set<Awaited<ReturnType<typeof open>>>()
+  vi.spyOn(nativeReads, 'open').mockImplementation(async (path, flags, access) => {
+    const handle = await open(path === t.file ? other : path, flags, access)
+    if (path === t.file) redirected.add(handle)
+    return handle
+  })
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeTruthy()
+  expect(t.emit).not.toHaveBeenCalled()
+  expect(t.settled).not.toHaveBeenCalled()
+  expect(verifyFile).toHaveBeenCalled()
+  // A watcher read already in flight can verify its original descriptor first.
+  // Check the handles redirected by this test, independent of that scheduling.
+  const redirectedChecks = verifyFile.mock.calls.flatMap(([handle], index) =>
+    redirected.has(handle) ? [verifyFile.mock.results[index]?.value] : [])
+  expect(redirectedChecks.length).toBeGreaterThan(0)
+  for (const check of redirectedChecks) await expect(check).rejects.toThrow('ENGINE_CONTROL_BOUNDARY_CHANGED')
+})
+
+it.each(['inline', 'worker'] as const)('%s retains a later ordinary Cancel without replacing its live parser', async mode => {
+  const t = setup(mode)
+  t.hold(); await t.cancel(t.row.agentId); t.recover(); await t.attach.attachSession(t.row)
+  appendFileSync(t.file, prompt('T2')); await t.watcher.pollSession(t.row.sessionId)
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+  const live = t.normalizers.liveParsers.get(t.row.sessionId)
+  await t.cancel(t.row.agentId)
+  expect(t.normalizers.liveParsers.get(t.row.sessionId)).toBe(live)
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  t.hold(); t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  expect(t.settled).not.toHaveBeenCalled()
+})
+it.each(['inline', 'worker'] as const)('%s preserves positive stale Stop evidence while held', async mode => {
+  const t = setup(mode)
+  t.hold()
+  t.hooks.onPromptHook(t.row.sessionId, 200)
+  t.hooks.onTurnStop({ sessionId: t.row.sessionId, firedAt: 100 })
+  t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+})
+
+it.each(['inline', 'worker'] as const)('%s holds a later ordinary cancellation whose file boundary is incomplete', async mode => {
+  const t = setup(mode)
+  t.hold(); await t.cancel(t.row.agentId); t.recover(); await t.attach.attachSession(t.row)
+  appendFileSync(t.file, '{')
+  await t.cancel(t.row.agentId)
+  expect(t.row.interpretationHold).toBeTruthy()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  writeFileSync(t.file, prompt('T2'))
+  await t.cancel(t.row.agentId)
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+})
+
+it.each(['inline', 'worker'] as const)('%s preserves an ordinary Cancel through the first later binding recovery', async mode => {
+  const t = setup(mode)
+  await t.attach.attachSession(t.row)
+  const live = t.normalizers.liveParsers.get(t.row.sessionId)
+  await t.cancel(t.row.agentId)
+  expect(t.normalizers.liveParsers.get(t.row.sessionId)).toBe(live)
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  t.hold(); t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  expect(t.settled).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['inline', false], ['worker', false], ['inline', true], ['worker', true],
+] as const)('%s retains an ordinary successful Stop through first recovery (later turn=%s)', async (mode, later) => {
+  const t = setup(mode)
+  await t.attach.attachSession(t.row)
+  const live = t.normalizers.liveParsers.get(t.row.sessionId)
+  t.hooks.onTurnStop({ sessionId: t.row.sessionId })
+  await vi.waitFor(() => expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false), { timeout: 3_000 })
+  expect(t.normalizers.liveParsers.get(t.row.sessionId)).toBe(live)
+  expect(t.row.interpretationHold).toBeUndefined()
+  if (later) {
+    appendFileSync(t.file, prompt('T2'))
+    await t.watcher.pollSession(t.row.sessionId)
+    expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+  }
+  const sent = t.emit.mock.calls.length
+  t.hold(); t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toContain('Stop could not be matched')
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(later)
+  expect(t.emit).toHaveBeenCalledTimes(sent)
+  await t.cancel(t.row.agentId)
+  appendFileSync(t.file, prompt('T3'))
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+})
+
+
+it.each([false, true])('preserves the known legacy open turn through a held Stop and recovery (retained=%s)', async retained => {
+  const t = setup('inline', record('T1'))
+  t.row.engine = 'copilot'
+  // Its stream, in its worker: the fold of T1 leaves its turn open, as Copilot's records do until its agentStop.
+  await t.attach.attachSession(t.row)
+  const normalizer = t.others.worker.all()[0].normalizer!
+  if (retained) {
+    t.hooks.onTurnStop({ sessionId: t.row.sessionId })
+    await vi.waitFor(() => expect(normalizer.turnOpen).toBe(false), { timeout: 3_000 })
+    appendFileSync(t.file, record('T2'))
+    await t.watcher.pollSession(t.row.sessionId)
+    expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+  }
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+  const sent = t.emit.mock.calls.length
+  t.hold(); t.hooks.onTurnStop({ sessionId: t.row.sessionId })
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+  expect(normalizer.turnOpen).toBe(true)
+  t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toContain('Stop could not be matched')
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+  expect(normalizer.turnOpen).toBe(true)
+  expect(t.emit).toHaveBeenCalledTimes(sent)
+  expect(t.settled).not.toHaveBeenCalled()
+})
+
+/** A Stop and a drain on a row whose recovery is held by an earlier Stop: nothing is told, its turn stays open, it stays held. */
+async function heldStopAndDrain(mode: 'inline' | 'worker' | 'copilot') {
+  const turn = mode === 'copilot' ? record : prompt
+  const t = setup(mode === 'copilot' ? 'inline' : mode, turn('T1')), { sessionId } = t.row
+  if (mode === 'copilot') t.row.engine = 'copilot'
+  await t.attach.attachSession(t.row)
+  t.hold(); t.hooks.onTurnStop({ sessionId })
+  t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toContain('Stop could not be matched')
+  if (mode === 'copilot') expect(t.others.worker.all().at(-1)!.held).toBe(true)
+  const sent = t.emit.mock.calls.length
+  appendFileSync(t.file, turn('T2'))
+  t.hooks.onTurnStop({ sessionId })
+  await t.attach.attachSession(t.row) // It joins the recovery that Stop starts.
+  await t.watcher.pollSession(sessionId)
+  expect(t.emit).toHaveBeenCalledTimes(sent)
+  expect(t.normalizers.sessionTurnOpen(sessionId)).toBe(true)
+  expect(t.row.interpretationHold).toContain('Stop could not be matched')
+  return { ...t, sessionId, sent, turn }
+}
+
+it.each(['inline', 'worker', 'copilot'] as const)('%s: a Stop and a drain while its recovery is held close no turn and tell nothing', async mode => {
+  await heldStopAndDrain(mode)
+})
+
+// Not copilot: an other engine's reader cannot yet replay a Cancel's boundary, so its row stays held after one
+// ('cannot yet replay ordered cancellation boundaries', attach.ts).
+it.each(['inline', 'worker'] as const)('%s: a Stop and a drain while its recovery is held close no turn and tell nothing, and after its Cancel the next turn is told once', async mode => {
+  const t = await heldStopAndDrain(mode)
+  await t.cancel(t.row.agentId)
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  appendFileSync(t.file, t.turn('T3'))
+  // The core's own tailer reads when asked: this fixture never starts its file watch.
+  await t.watcher.pollSession(t.sessionId)
+  await vi.waitFor(() => expect(t.normalizers.sessionTurnOpen(t.sessionId)).toBe(true))
+  const told = t.emit.mock.calls.slice(t.sent).flatMap(([, events]) => events as Array<{ type: string; payload: { aborted?: boolean } }>)
+  expect(told.filter(event => event.type === 'turn_started')).toHaveLength(1)
+  expect(told.filter(event => event.type === 'turn_ended' && !event.payload.aborted)).toEqual([])
+})
+
+it.each([
+  ['ENGINE_TRANSCRIPT_REFUSED', undefined], ['ENGINE_TRANSCRIPT_REFUSED', 'recovering'],
+  ['ENGINE_UNAVAILABLE', undefined], ['ENGINE_UNAVAILABLE', 'recovering'],
+])('a refused re-read says nothing beside its row\'s hold, any other failure as before: %s, recovery %s', async (code, recovering) => {
+  const t = setup('worker'); await t.attach.attachSession(t.row)
+  const kept = t.normalizers.liveParsers.get(t.row.sessionId), said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const release = vi.fn(), retry = vi.spyOn(t.live, 'retry')
+  vi.spyOn(t.watcher, 'hold').mockResolvedValue({ offset: 1, expired: false, release })
+  t.failReads(code); if (recovering) t.row.interpretationHold = recovering
+  const revision = t.row.evidenceRevision
+  expect(await t.attach.attachSession(t.row, true)).toBe(true)
+  const refused = code === 'ENGINE_TRANSCRIPT_REFUSED'
+  expect(said.mock.calls.flat().filter(line => String(line).includes('the re-read'))).toHaveLength(refused ? 0 : 1)
+  expect(t.row.interpretationHold).toBe(refused || !recovering ? recovering : 'Waiting for transcript interpretation: the re-read could not reach its engine worker.')
+  expect(t.row.evidenceRevision).toBe(revision)
+  expect(release).toHaveBeenCalled(); expect(retry).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session' }))
+  if (!recovering) expect(t.normalizers.liveParsers.get(t.row.sessionId)).toBe(kept)
+})
+
+it.skipIf(win).each([undefined, 'recovering'])('a refused re-read in this process says nothing either, recovery %s', async recovering => {
+  const t = setup('inline'); await t.attach.attachSession(t.row)
+  const kept = t.normalizers.liveParsers.get(t.row.sessionId), said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  rmSync(t.file); mkdirSync(t.file)
+  if (recovering) t.row.interpretationHold = recovering
+  const revision = t.row.evidenceRevision
+  expect(await t.attach.attachSession(t.row, true)).toBe(true)
+  expect(said.mock.calls).toEqual([])
+  expect(t.row.interpretationHold).toBe(recovering)
+  expect(t.row.evidenceRevision).toBe(revision)
+  if (!recovering) expect(t.normalizers.liveParsers.get(t.row.sessionId)).toBe(kept)
+})
+
+const refusedLine = '[transcript] refused · not-a-file · claude · session'
+
+it.skipIf(win).each(['inline', 'worker'] as const)('%s: a Cancel of a transcript that is not a regular file holds its row in its words, and so does its recovery', async mode => {
+  const t = setup(mode, prompt('T1'), { on: true }); await t.attach.attachSession(t.row)
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  rmSync(t.file); mkdirSync(t.file)
+  await t.cancel(t.row.agentId)
+  expect([t.row.identityHold, t.row.interpretationHold]).toEqual([TRANSCRIPT_REPLACED, undefined])
+  expect(t.announce).toHaveBeenCalledExactlyOnceWith(t.row)
+  t.recover()
+  expect(await t.attach.attachSession(t.row)).toBe(true)
+  expect([t.row.identityHold, t.row.interpretationHold]).toEqual([TRANSCRIPT_REPLACED, 'recovering'])
+  expect(said.mock.calls).toEqual([[refusedLine], [refusedLine]])
+})
+
+it.skipIf(win).each(['inline', 'worker'] as const)('%s: a Cancel of a transcript that is not a regular file, while its row recovers, holds it in its words too', async mode => {
+  const t = setup(mode, prompt('T1'), { on: true }); await t.attach.attachSession(t.row)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  rmSync(t.file); mkdirSync(t.file)
+  t.row.interpretationHold = 'recovering'
+  await t.cancel(t.row.agentId)
+  expect([t.row.identityHold, t.row.interpretationHold]).toEqual([TRANSCRIPT_REPLACED, 'recovering'])
+})
+
+it.skipIf(win).each(['inline', 'worker'] as const)('%s: a Cancel of a transcript that is not a regular file leaves another hold its row has', async mode => {
+  const t = setup(mode, prompt('T1'), { on: true }); await t.attach.attachSession(t.row)
+  t.hold(); rmSync(t.file); mkdirSync(t.file)
+  await t.cancel(t.row.agentId)
+  expect(t.row.identityHold).toBe('native evidence unavailable')
+  expect(t.refused).not.toHaveBeenCalled()
+})
+
+it.skipIf(win).each([
+  ['inline', false], ['worker', false], ['inline', true], ['worker', true],
+] as const)('%s: a reset that applies a retained Cancel to a transcript that is not a regular file holds its row in its words, once; a Stop owns it: %s', async (mode, stopping) => {
+  const holds = { on: true, stopping }
+  const t = setup(mode, prompt('T1'), holds); await t.attach.attachSession(t.row)
+  await t.cancel(t.row.agentId)
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => {}), removed = vi.spyOn(t.watcher, 'removeSession')
+  rmSync(t.file); mkdirSync(t.file)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  expect(await t.attach.attachSession(t.row, true)).toBe(true) // As a compaction asks.
+  if (stopping) {
+    expect([t.row.identityHold, t.row.interpretationHold]).toEqual([undefined, 'Reapplying retained turn control.'])
+    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.waitFor(() => expect(t.refused.mock.calls.length).toBeGreaterThan(1))
+    expect(said.mock.calls).toEqual([])
+    holds.stopping = false
+    await vi.waitFor(() => expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED), { interval: 100, timeout: 5_000 })
+  }
+  expect([t.row.identityHold, t.row.interpretationHold]).toEqual([TRANSCRIPT_REPLACED, 'Reapplying retained turn control.'])
+  expect(said.mock.calls).toEqual([[refusedLine]])
+  expect(t.announce).toHaveBeenCalledExactlyOnceWith(t.row)
+  const tries = removed.mock.calls.length
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(removed).toHaveBeenCalledTimes(tries)
+})
+
+/** The recovery of a row whose transcript is not a regular file, with the words an earlier read left on it. */
+async function refusedRecovery(mode: 'inline' | 'worker', holds: { on: boolean; stopping?: boolean }) {
+  const t = setup(mode, prompt('T1'), holds); await t.attach.attachSession(t.row)
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => {}), removed = vi.spyOn(t.watcher, 'removeSession')
+  rmSync(t.file); mkdirSync(t.file)
+  t.row.interpretationHold = 'Waiting for transcript interpretation: the re-read was superseded while reading.'
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  expect(await t.attach.attachSession(t.row, true)).toBe(true)
+  return { ...t, said, removed, shown: () => t.row.identityHold || t.row.interpretationHold }
+}
+
+it.skipIf(win)('a recovery read refused in this process holds its row once, in its words, and is not asked again each second', async () => {
+  const t = await refusedRecovery('inline', { on: true })
+  expect(t.shown()).toBe(TRANSCRIPT_REPLACED)
+  expect(t.refused).toHaveBeenCalledOnce()
+  expect(t.said.mock.calls).toEqual([[refusedLine]])
+  expect(t.announce).toHaveBeenCalledExactlyOnceWith(t.row)
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect(t.removed).toHaveBeenCalledOnce()
+})
+
+it.skipIf(win)('a recovery read refused in this process while a Stop owns its row is asked again, and holds it once the Stop has settled', async () => {
+  const holds = { on: true, stopping: true }
+  const t = await refusedRecovery('inline', holds)
+  await vi.advanceTimersByTimeAsync(1_000)
+  await vi.waitFor(() => expect(t.refused.mock.calls.length).toBeGreaterThan(1))
+  expect(t.row.identityHold).toBeUndefined()
+  expect(t.said.mock.calls).toEqual([])
+  holds.stopping = false
+  await vi.waitFor(() => expect(t.shown()).toBe(TRANSCRIPT_REPLACED), { interval: 100, timeout: 5_000 })
+  expect(t.said.mock.calls).toEqual([[refusedLine]])
+  expect(t.announce).toHaveBeenCalledExactlyOnceWith(t.row)
+})
+
+it.skipIf(win)('a recovery read refused by its worker holds its row by the link\'s own word alone', async () => {
+  const t = await refusedRecovery('worker', { on: true })
+  expect(t.shown()).toBe(TRANSCRIPT_REPLACED)
+  expect(t.refused).not.toHaveBeenCalled()
+  expect(t.said.mock.calls).toEqual([[refusedLine]])
+  expect(t.announce).toHaveBeenCalledExactlyOnceWith(t.row)
+})
+
+/** A row a Stop owns, whose transcript is not a regular file; `back` makes it one again, holding `content`. */
+function refusedUnderStop(content: string) {
+  const holds = { on: true, stopping: true }, t = setup('inline', content, holds)
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const replace = () => { rmSync(t.file); mkdirSync(t.file) }
+  /** Its next attach, a second later, however long the read of it takes. */
+  const next = async () => {
+    await vi.advanceTimersByTimeAsync(1_000)
+    do await new Promise(done => setImmediate(done)); while (t.attach.attaches.attaching().length)
+  }
+  return { ...t, holds, said, replace, next, back: (now: string) => { rmSync(t.file, { recursive: true }); writeFileSync(t.file, now) } }
+}
+const userTurns = (t: { emit: ReturnType<typeof vi.fn> }) => t.emit.mock.calls.flatMap(([, events]) =>
+  (events as Array<{ type: string; payload: { userMessage?: string } }>).filter(event => event.type === 'turn_started').map(event => event.payload.userMessage))
+
+it.skipIf(win)('a first read refused while a Stop owns its row installs nothing, and once it is a transcript again only what is new is live', async () => {
+  const t = refusedUnderStop(prompt('T1') + done)
+  t.replace()
+  expect(await t.attach.attachSession(t.row)).toBe(true)
+  expect(t.refused).toHaveBeenCalledOnce()
+  expect([t.normalizers.liveParsers.has(t.row.sessionId), t.watcher.tails(t.row.sessionId, t.file)]).toEqual([false, false])
+  t.back(prompt('T1') + done); t.holds.stopping = false
+  await t.next()
+  expect(t.watcher.tails(t.row.sessionId, t.file)).toBe(true)
+  appendFileSync(t.file, prompt('T2')); await t.watcher.pollSession(t.row.sessionId)
+  expect(userTurns(t)).toEqual(['T2'])
+  expect([t.row.identityHold, t.refused.mock.calls.length, t.said.mock.calls]).toEqual([undefined, 1, []])
+})
+
+it.skipIf(win)('a first read refused while a Stop owns its row holds it at the next one the Stop has settled by, and is then read no more', async () => {
+  const t = refusedUnderStop(prompt('T1'))
+  t.replace()
+  await t.attach.attachSession(t.row)
+  t.holds.stopping = false
+  await t.next()
+  expect([t.row.identityHold, t.refused.mock.calls.length, t.said.mock.calls]).toEqual([TRANSCRIPT_REPLACED, 2, [[refusedLine]]])
+  expect(t.watcher.tails(t.row.sessionId, t.file)).toBe(false)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(t.refused).toHaveBeenCalledTimes(2)
+})
+
+it.skipIf(win).each([false, true])('a transcript refused between its read and its tail gets no tail, and once it is one again it goes on from where it was read, recovery %s', async recovery => {
+  const t = refusedUnderStop(prompt('T1') + done)
+  if (recovery) t.row.interpretationHold = 'recovering'
+  t.profile.config.mockImplementationOnce(async () => t.replace())
+  expect(await t.attach.attachSession(t.row)).toBe(true)
+  expect(t.watcher.tails(t.row.sessionId, t.file)).toBe(false)
+  expect(t.row.interpretationHold).toBe(recovery ? 'recovering' : undefined)
+  if (!recovery) expect(t.normalizers.liveParsers.has(t.row.sessionId)).toBe(false)
+  t.back(prompt('T1') + done + prompt('T2')); t.holds.stopping = false
+  await t.next()
+  expect([t.watcher.tails(t.row.sessionId, t.file), t.row.identityHold, t.row.interpretationHold]).toEqual([true, undefined, undefined])
+  vi.useRealTimers()
+  await t.watcher.pollSession(t.row.sessionId)
+  // A recovery reads all that is there as history.
+  expect(userTurns(t)).toEqual(recovery ? [] : ['T2'])
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+  expect(t.said.mock.calls).toEqual([])
+})
+
+it.skipIf(win).each([true, false])('a transcript found later, and refused then, is tailed as it would have been once it is one; nothing read of it before: %s', async unseen => {
+  const t = refusedUnderStop(prompt('T1') + done)
+  t.row.transcriptPath = null
+  await t.attach.attachSession(t.row)
+  expect(t.attach.neverFoldedHistory.has(t.row.sessionId)).toBe(true)
+  if (!unseen) t.attach.neverFoldedHistory.clear()
+  t.row.transcriptPath = t.file; t.replace()
+  expect(await t.attach.attachSession(t.row)).toBe(true)
+  expect(t.watcher.tails(t.row.sessionId, t.file)).toBe(false)
+  t.back(prompt('T1') + done); t.holds.stopping = false
+  await t.next()
+  await t.watcher.pollSession(t.row.sessionId)
+  expect(t.watcher.tails(t.row.sessionId, t.file)).toBe(true)
+  expect(userTurns(t)).toEqual(unseen ? ['T1'] : [])
+})
+
+it.skipIf(win)('a transcript found later whose refusal holds its row is not attached again', async () => {
+  const t = refusedUnderStop(prompt('T1'))
+  t.row.transcriptPath = null
+  await t.attach.attachSession(t.row)
+  t.row.transcriptPath = t.file; t.replace(); t.holds.stopping = false
+  expect(await t.attach.attachSession(t.row)).toBe(true)
+  expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+const recordDone = JSON.stringify({ type: 'assistant.turn_end', data: {}, id: 'end', parentId: '' }) + '\n'
+/** A row whose transcript, read and tailed, is replaced by what is not a regular file, and held in its words by the
+ *  next read. `back` makes it one again, as a new file holding `content`, and the row recovers as a discovery pass asks. */
+async function replacedRow(mode: 'inline' | 'worker' | 'copilot', content: string) {
+  const t = setup(mode === 'copilot' ? 'inline' : mode, content, { on: true })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const failed = vi.spyOn(console, 'error').mockImplementation(() => {})
+  if (mode === 'copilot') t.row.engine = 'copilot'
+  await t.attach.attachSession(t.row)
+  t.emit.mockClear()
+  const replace = () => { renameSync(t.file, `${t.file}.was`); mkdirSync(t.file) }
+  const read = async () => { await t.watcher.pollSession(t.row.sessionId).catch(() => {}) }
+  const back = async (now: string) => {
+    // Made while what was there still is: Linux may give a removed file's inode to the next one, which is then that file.
+    writeFileSync(`${t.file}.new`, now)
+    rmSync(t.file, { recursive: true, force: true }); renameSync(`${t.file}.new`, t.file)
+    t.recover(t.row.identityHold === TRANSCRIPT_REPLACED ? TRANSCRIPT_BACK : 'recovering')
+    await t.attach.attachSession(t.row, true)
+  }
+  /** What is written from now on is live. */
+  const later = async (line: string) => {
+    appendFileSync(t.file, line); await t.watcher.pollSession(t.row.sessionId)
+    return userTurns(t)
+  }
+  return { ...t, failed, replace, read, back, later }
+}
+/** It goes on: no hold is left, its turn is as the transcript says, and the next one is live. */
+async function goesOn(t: Awaited<ReturnType<typeof replacedRow>>, open: boolean, next: string) {
+  expect([t.row.identityHold, t.row.interpretationHold]).toEqual([undefined, undefined])
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(open)
+  expect(await t.later(next)).toEqual(['next'])
+}
+
+const replacedModes = [['inline', prompt, done], ['worker', prompt, done], ['copilot', record, recordDone]] as const
+it.skipIf(win).each(replacedModes)('%s: a Stop of a row held so is about history, and its turn is read back once the transcript is one again', async (mode, turn, end) => {
+  const t = await replacedRow(mode, turn('T1'))
+  t.replace(); await t.read()
+  expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
+  t.hooks.onTurnStop({ sessionId: t.row.sessionId, firedAt: Date.now() })
+  await t.back(turn('T1') + end)
+  expect(t.settled).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)
+  await goesOn(t, false, turn('next'))
+})
+
+it.skipIf(win).each(replacedModes)('%s: two turns ended while a row is held so are both history', async (mode, turn, end) => {
+  const t = await replacedRow(mode, turn('T1'))
+  t.replace(); await t.read()
+  for (let turns = 0; turns < 2; turns++) t.hooks.onTurnStop({ sessionId: t.row.sessionId, firedAt: Date.now() })
+  await t.back(turn('T1') + end + turn('T2') + end)
+  expect(t.settled).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)
+  await goesOn(t, false, turn('next'))
+})
+
+it.skipIf(win).each(replacedModes)('%s: a Stop whose own read holds its row so is about history too', async (mode, turn, end) => {
+  const t = await replacedRow(mode, turn('T1'))
+  t.replace()
+  t.hooks.onTurnStop({ sessionId: t.row.sessionId, firedAt: Date.now() })
+  await vi.waitFor(() => expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED))
+  // Claude Code's, refused by its worker, says so and ends; the others' find their row held.
+  await vi.waitFor(() => expect(mode === 'worker' ? t.failed.mock.calls.length : 1).toBe(1))
+  await t.back(turn('T1') + end)
+  await goesOn(t, false, turn('next'))
+})
+
+it.skipIf(win).each(replacedModes.flatMap(([mode, turn, end]) => (['replaced', 'missing', 'a transcript again'] as const)
+  .map(is => [mode, is, turn, end] as const)))('%s: a Cancel of a row held so does all a Cancel does, and leaves nothing to resolve: its transcript is %s', async (mode, is, turn, end) => {
+  const t = await replacedRow(mode, turn('T1'))
+  t.replace(); await t.read()
+  if (is !== 'replaced') rmSync(t.file, { recursive: true })
+  if (is === 'a transcript again') writeFileSync(t.file, turn('T1'))
+  t.cancels.turnStartedAt.set(t.row.sessionId, 1)
+  expect(await t.cancel(t.row.agentId)).toBe(true)
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  expect(t.cancels.input.cancel).toHaveBeenCalledExactlyOnceWith(t.row.agentId, expect.any(Function), 'app')
+  expect(t.cancels.device.turnEnded).toHaveBeenCalledExactlyOnceWith(t.row.agentId, true)
+  for (const told of [t.cancels.stopHeartbeat, t.cancels.mirror.cancel, t.cancels.tell]) {
+    expect(told).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)
+  }
+  // Its key read nothing of the screen: a question asked is read as at a turn's end (#6141).
+  expect(t.cancels.questionWatcher.linger).toHaveBeenCalledExactlyOnceWith(t.row.sessionId, 'turn')
+  expect(t.cancels.turnActivity.observe).toHaveBeenCalledExactlyOnceWith(t.row.sessionId, 'turn_ended')
+  expect(t.cancels.turnStartedAt.size).toBe(0)
+  expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
+  await t.back(turn('T1') + end)
+  await goesOn(t, false, turn('next'))
+})
+
+// Its transcript may hold no end of the turn it ended: the engine wrote that elsewhere, or not at all.
+it.skipIf(win).each((['inline', 'worker'] as const).flatMap(mode => ([
+  ['open when it was made', -60_000, false], ['begun after it', 60_000, true], ['begun nobody says when', undefined, true],
+] as const).map(([turn, at, open]) => [mode, turn, at, open] as const)))('%s: a Cancel of a row held so ends the turn %s, or leaves it', async (mode, _turn, at, open) => {
+  const t = await replacedRow(mode, prompt('T1'))
+  t.replace(); await t.read()
+  await t.cancel(t.row.agentId)
+  const line = JSON.stringify({ ...JSON.parse(prompt('T1')), ...(at === undefined ? {} : { timestamp: new Date(Date.now() + at).toISOString() }) }) + '\n'
+  await t.back(line)
+  expect(t.settled).not.toHaveBeenCalled()
+  await goesOn(t, open, prompt('next'))
+  t.restartWorker(); await t.watcher.pollSession(t.row.sessionId)
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+})
+
+it.skipIf(win).each(['inline', 'worker'] as const)('%s: the turn a Cancel of a row held so ended is over at each later reading too: a reset\'s, and another hold\'s recovery', async mode => {
+  const t = await replacedRow(mode, prompt('T1'))
+  t.replace(); await t.read()
+  await t.cancel(t.row.agentId)
+  await t.back(JSON.stringify({ ...JSON.parse(prompt('T1')), timestamp: new Date(Date.now() - 60_000).toISOString() }) + '\n')
+  await t.attach.attachSession(t.row, true) // As a compaction asks.
+  expect([t.row.interpretationHold, t.normalizers.sessionTurnOpen(t.row.sessionId)]).toEqual([undefined, false])
+  t.hold(); t.recover(); await t.attach.attachSession(t.row, true)
+  await goesOn(t, false, prompt('next'))
+})
+
+it.skipIf(win).each(replacedModes)('%s: a Cancel of a row held so resolves what an earlier Stop and Cancel left', async (mode, turn, end) => {
+  const t = await replacedRow(mode, turn('T1'))
+  t.attach.afterStop(t.row); await t.cancel(t.row.agentId); t.attach.afterStop(t.row)
+  t.replace(); await t.read()
+  await t.cancel(t.row.agentId)
+  await t.back(turn('T1') + end)
+  await goesOn(t, false, turn('next'))
+})
+
+it.skipIf(win).each(['inline', 'worker'] as const)('%s: a Cancel that itself finds the transcript replaced leaves nothing to resolve, held or while a Stop owns its row', async mode => {
+  for (const stopping of [false, true]) {
+    const holds = { on: true, stopping }, t = setup(mode, prompt('T1'), holds)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await t.attach.attachSession(t.row)
+    renameSync(t.file, `${t.file}.was`); mkdirSync(t.file)
+    await t.cancel(t.row.agentId)
+    expect(t.row.identityHold).toBe(stopping ? undefined : TRANSCRIPT_REPLACED)
+    rmSync(t.file, { recursive: true }); writeFileSync(t.file, prompt('T1') + done)
+    holds.stopping = false
+    t.recover(); await t.attach.attachSession(t.row, true)
+    expect([t.row.identityHold, t.row.interpretationHold]).toEqual([undefined, undefined])
+    t.attach.forget(t.row.sessionId)
+  }
+})
+
+/** The ends of a turn an attach told, and how. */
+const toldEnds = (t: { emit: ReturnType<typeof vi.fn> }) => t.emit.mock.calls.flatMap(([, events, read]) =>
+  (events as Array<{ type: string; payload: unknown }>).filter(event => event.type === 'turn_ended').map(event => [event.payload, read]))
+
+it.skipIf(win).each(replacedModes)('%s: a turn that ended while its row was held so is told over, as history, before anything new, and then settled', async (mode, turn, end) => {
+  const t = await replacedRow(mode, turn('T1'))
+  t.replace(); await t.read()
+  t.profile.config.mockRejectedValueOnce(new Error('configuration unavailable'))
+  await t.back(turn('T1') + end)
+  if (mode !== 'copilot') { // Its first try failed.
+    expect([toldEnds(t), typeof t.row.interpretationHold]).toEqual([[], 'string'])
+    t.row.interpretationHold = 'Waiting for transcript interpretation: another failure.'
+    await t.attach.attachSession(t.row, true)
+  }
+  expect(toldEnds(t)).toEqual([[{}, { replay: true }]])
+  expect(t.settled).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)
+  expect(t.settled.mock.invocationCallOrder[0]).toBeGreaterThan(t.emit.mock.invocationCallOrder[0])
+  await goesOn(t, false, turn('next'))
+})
+
+it.skipIf(win).each(replacedModes)('%s: a Stop of a row held so has its turn told over, another cause holding the row by the time it recovers too', async (mode, turn, end) => {
+  const t = await replacedRow(mode, turn('T1'))
+  t.replace(); await t.read()
+  t.hooks.onTurnStop({ sessionId: t.row.sessionId, firedAt: Date.now() })
+  t.hold()
+  await t.back(turn('T1') + end)
+  expect(toldEnds(t)).toEqual([[{}, { replay: true }]])
+  await goesOn(t, false, turn('next'))
+})
+
+it.skipIf(win)('copilot: a turn aborted while its row was held so is told aborted, and not settled', async () => {
+  const t = await replacedRow('copilot', record('T1'))
+  t.replace(); await t.read()
+  await t.back(record('T1') + JSON.stringify({ type: 'abort', data: { reason: 'user_abort' }, id: 'abort', parentId: '' }) + '\n')
+  expect(toldEnds(t)).toEqual([[{ aborted: true }, { replay: true }]])
+  expect(t.settled).not.toHaveBeenCalled()
+})
+
+it.skipIf(win).each(replacedModes.flatMap(([mode, turn, end]) => ([
+  ['it is still open', turn('T1'), false, true], ['a later one is open', turn('T1') + end + turn('T2'), false, true], ['it was cancelled', turn('T1') + end, true, true],
+  ['it had ended before', turn('T1') + end, false, true], ['its row was held for another cause', turn('T1') + end, false, false],
+] as const).map(([why, now, cancelled, replaced]) => [mode, why, now, cancelled, replaced, turn, end] as const)))('%s: no turn is told over when %s', async (mode, why, now, cancelled, replaced, turn, end) => {
+  const t = await replacedRow(mode, why === 'it had ended before' ? turn('T1') + end : turn('T1'))
+  if (replaced) { t.replace(); await t.read() } else t.hold()
+  if (cancelled) await t.cancel(t.row.agentId)
+  await t.back(now)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(t.emit).not.toHaveBeenCalled()
+})
+
+it.skipIf(win).each(replacedModes.flatMap(([mode, turn, end]) => (['begun before', 'begun and ended', 'begun before, and another'] as const)
+  .map(when => [mode, when, turn, end] as const)))('%s: the recap of a turn %s while its row was held so reaches the person, as history', async (mode, when, turn, end) => {
+  const before = when !== 'begun and ended', t = await replacedRow(mode, before ? turn('T1') : '')
+  const core = fakeCore({ dataDir: mkdtempSync(join(tmpdir(), 'attach-recaps-')) })
+  cleanups.push(async () => rmSync(core.dataDir, { recursive: true, force: true }))
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.mocked(core.transcripts.lastTurn).mockResolvedValue({ assistantText: 'The fix is in.', userMessage: 'what is the fix?' } as never)
+  const recaps = createRecaps(core, { recapForce: false, recapWithoutDevice: () => true, decideTier: async () => ({ tier: 'list', by: 'test', detail: '', ms: 0 }) })
+  const about = { sessionId: t.row.sessionId, agentId: t.row.agentId, name: 'app', subagent: false }, watchers = { device: true, active: true }
+  const told = (events: unknown, replay: boolean) => recaps.port.lifecycle({ kind: 'events', session: about, events: events as never, replay }, watchers)
+  if (before) told([{ type: 'turn_started', payload: { userMessage: 'what is the fix?' } }], false)
+  t.emit.mockImplementation((_id: string, events: unknown, read?: { replay?: boolean }) => told(events, !!read?.replay))
+  t.settled.mockImplementation(() => recaps.port.lifecycle({ kind: 'settled', session: about }, watchers))
+  t.replace(); await t.read()
+  t.hooks.onTurnStop({ sessionId: t.row.sessionId, firedAt: Date.now() })
+  await t.back(turn('T1') + end + (when === 'begun before, and another' ? turn('T2') + end : ''))
+  await vi.waitFor(() => expect(recaps.port.recaps(t.row.sessionId)).toMatchObject({ busy: false, history: [expect.any(String)] }), { timeout: DONE_QUIET_MS + 5_000 })
+  const cards = vi.mocked(core.clients.turnCard).mock.calls.map(([frame]) => frame.payload as { kind: string; text?: string; notification?: unknown })
+  expect(cards.filter(card => card.kind === 'summary')).toEqual([expect.objectContaining({ text: 'The fix is in.', notification: null })])
+})
+
+// Every other hold is as it was.
+it.skipIf(win).each(['inline', 'worker'] as const)('%s: a Stop and a Cancel of a row held for another cause wait to be resolved, its transcript replaced or not', async mode => {
+  for (const replaced of [false, true]) {
+    for (const control of ['stop', 'cancel'] as const) {
+      const t = await replacedRow(mode, prompt('T1'))
+      if (replaced) t.replace()
+      t.hold()
+      if (control === 'stop') t.hooks.onTurnStop({ sessionId: t.row.sessionId, firedAt: Date.now() })
+      else await t.cancel(t.row.agentId)
+      await t.back(prompt('T1') + done)
+      const words = control === 'stop' ? 'Stop could not be matched' : replaced ? 'the transcript was replaced or truncated' : 'control boundary'
+      expect(t.row.interpretationHold, `${control} ${replaced}`).toContain(words)
+      t.attach.forget(t.row.sessionId)
+    }
+  }
+})
+
+it.skipIf(win).each(['inline', 'worker'] as const)('%s: a Stop once the row recovers is matched as any', async mode => {
+  const t = await replacedRow(mode, prompt('T1'))
+  t.replace(); await t.read()
+  rmSync(t.file, { recursive: true }); writeFileSync(t.file, prompt('T1'))
+  t.recover()
+  t.hooks.onTurnStop({ sessionId: t.row.sessionId, firedAt: Date.now() })
+  expect(t.row.interpretationHold).toContain('Stop could not be matched')
+})
+
+it.skipIf(win).each(['inline', 'worker'] as const)('%s: a row whose hold could not be announced is held, and its refused read is as any', async mode => {
+  const t = setup(mode, prompt('T1'), { on: true })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  t.announce.mockImplementation(() => { throw new Error('no one to tell') })
+  rmSync(t.file); mkdirSync(t.file)
+  if (mode === 'worker') await expect(t.live.prepare(t.row, { live: false }, () => {})).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
+  else expect(await t.attach.attachSession(t.row)).toBe(true)
+  expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
+})
+
+// Its worker may connect again before a discovery pass finds the transcript regular, and then follows it: while the row
+// is held nothing of that is taken, so it is history to the stream its recovery opens.
+it.skipIf(win).each(['the same file', 'another file'])('what another engine\'s worker that connected again reads before its row recovers is history: %s at its path', async which => {
+  const t = setup('inline', record('T1'), { on: true })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  t.row.engine = 'copilot'
+  await t.attach.attachSession(t.row)
+  const sent = userTurns(t)
+  renameSync(t.file, `${t.file}.was`); mkdirSync(t.file)
+  await t.others.streams.drain(t.row.sessionId)
+  expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
+  t.others.streams.disconnected()
+  rmSync(t.file, { recursive: true })
+  if (which === 'the same file') renameSync(`${t.file}.was`, t.file)
+  else writeFileSync(t.file, record('T1'))
+  appendFileSync(t.file, record('T2'))
+  const load = vi.spyOn(t.others.worker, 'open')
+  t.others.streams.connected()
+  await vi.waitFor(() => expect(load.mock.settledResults[0]?.type).toBe(which === 'the same file' ? 'fulfilled' : 'rejected'))
+  appendFileSync(t.file, record('T3'))
+  await t.others.streams.drain(t.row.sessionId)
+  t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  expect(userTurns(t)).toEqual(sent)
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
+  appendFileSync(t.file, record('T4'))
+  await t.others.streams.drain(t.row.sessionId)
+  expect(userTurns(t)).toEqual([...sent, 'T4'])
+})
+
+it.skipIf(win)('a first read refused in this process holds its row and leaves nothing installed for it', async () => {
+  const t = setup('inline', prompt('T1'), { on: true }), said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  rmSync(t.file); mkdirSync(t.file)
+  expect(await t.attach.attachSession(t.row)).toBe(true)
+  expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
+  expect(said.mock.calls).toEqual([[refusedLine]])
+  expect(t.normalizers.liveParsers.has(t.row.sessionId)).toBe(false)
+  expect(t.watcher.tails(t.row.sessionId, t.file)).toBe(false)
+})
+
+// The engines whose Stop closes their turn, and those whose records alone do. None of these says that it is over.
+const line = (value: unknown) => JSON.stringify(value) + '\n'
+const ownRecords = {
+  cursor: (text: string) => line({ role: 'user', message: { content: [{ type: 'text', text }] } }),
+  copilot: record,
+  agy: (text: string) => line({ step_index: 0, type: 'USER_INPUT', content: `<USER_REQUEST>${text}</USER_REQUEST>` }),
+  commandcode: (text: string) => line({ type: 'message', id: text, message: { role: 'user', content: [{ type: 'text', text }], meta: { source: 'user' } } }),
+  devin: (text: string) => line({ message_id: text, role: 'user', content: text }),
+  grok: (text: string) => line({ params: { update: { sessionUpdate: 'user_message_chunk', content: { text } } } }),
+  pi: (text: string) => line({ type: 'message', message: { role: 'user', content: text } }),
+  omp: (text: string) => line({ type: 'message', message: { role: 'user', content: text } }),
+  amp: (text: string) => line({ t: 'turn_start', message: text }),
+  muse: (text: string) => line({ payload: { kind: 'run', event: { kind: 'started', prompt: text } } }),
+} as const
+type OwnEngine = keyof typeof ownRecords
+const stopEngines = ['cursor', 'copilot', 'agy', 'commandcode', 'devin'] as const, noStopEngines = ['grok', 'pi', 'omp', 'amp', 'muse'] as const
+const fileEngines = stopEngines.filter(engine => engine !== 'devin')
+
+/** A row of theirs, followed, a turn begun in it. Devin's has a store, and no transcript. */
+async function ownRow(engine: OwnEngine, pane?: string) {
+  const root = mkdtempSync(join(tmpdir(), 'attach-store-')), store = join(root, 'sessions.db')
+  const turn = ownRecords[engine], t = setup('inline', '', { on: true, pane, ...(engine === 'devin' ? { store } : {}) })
+  cleanups.push(async () => { closeSqliteHandles(); rmSync(root, { recursive: true, force: true }) })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  t.row.engine = engine
+  const sql = (statement: string) => {
+    const db = new (builtinSqlite()!)(store, { readOnly: false })
+    try { db.exec(statement) } finally { db.close() }
+  }
+  if (engine === 'devin') {
+    t.row.transcriptPath = null
+    sql('CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, chat_message TEXT NOT NULL)')
+  }
+  const writes = (text: string) => engine === 'devin'
+    ? sql(`INSERT INTO message_nodes (session_id, chat_message) VALUES ('${t.row.sessionId}', '${text.trim()}')`) : appendFileSync(t.file, text)
+  const read = () => t.others.streams.drain(t.row.sessionId)
+  const own = { ...t, writes, read, turn,
+    begins: async (text: string) => { writes(turn(text)); await read() },
+    readsAgain: () => t.attach.attachSession(t.row, true),
+    recovers: async (words?: string) => { t.recover(words); await t.attach.attachSession(t.row, true) },
+    held: () => t.row.identityHold ?? t.row.interpretationHold,
+    open: () => t.normalizers.sessionTurnOpen(t.row.sessionId),
+    cancels: () => t.cancel(t.row.agentId),
+    stop: async () => t.hooks.onTurnStop({ sessionId: t.row.sessionId }),
+    /** Its Stop, until it has closed its turn. */
+    stops: async () => {
+      const closed = t.stopLog.mock.calls.length
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await own.stop()
+      await until(() => t.stopLog.mock.calls.length > closed, async () => { await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS) })
+      vi.useRealTimers()
+      expect(own.open()).toBe(false)
+    } }
+  await t.attach.attachSession(t.row)
+  await own.begins('T1')
+  expect([userTurns(t), own.open()]).toEqual([['T1'], true])
+  return own
+}
+type OwnRow = Awaited<ReturnType<typeof ownRow>>
+/** No attach of it is left. */
+const settled = (t: { attach: ReturnType<typeof createAttach> }) => until(() => !t.attach.attaches.attaching().length)
+/** Its transcript is replaced, and its row held so by the next read. */
+const replaced = async (t: OwnRow) => {
+  renameSync(t.file, `${t.file}.was`); notAFile(t.file)
+  await t.read()
+  expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
+}
+/** It is back, and its row recovers as a discovery pass asks. */
+const isBack = async (t: OwnRow) => { renameSync(`${t.file}.was`, t.file); await t.recovers(TRANSCRIPT_BACK) }
+/** It is back, and this comes once it is opened, before its row has recovered. */
+const backAs = async (t: OwnRow, comes: () => Promise<unknown>) => {
+  const { open } = t.others.streams
+  vi.spyOn(t.others.streams, 'open').mockImplementationOnce(async (...args) => {
+    const opened = await open(...args)
+    await comes()
+    return opened
+  })
+  await isBack(t)
+}
+/** It is back, its first read fails, and this comes then. */
+const backUnread = async (t: OwnRow, comes: () => Promise<unknown>) => {
+  vi.spyOn(t.others.streams, 'open').mockRejectedValueOnce(new Error('its reader failed'))
+  await isBack(t)
+  expect(t.row.interpretationHold).toBe('Waiting for transcript interpretation: its reader failed')
+  await comes()
+}
+const controls: Record<string, (t: OwnRow) => Promise<unknown>> = {
+  'its turn closed by its Stop': async t => { await t.stops(); await replaced(t); await isBack(t) },
+  'its turn closed by its Stop, then a Cancel': async t => { await t.stops(); await t.cancels(); await replaced(t); await isBack(t) },
+  'its turn cancelled': async t => { await t.cancels(); await replaced(t); await isBack(t) },
+  'its turn closed by its Stop, and one as it is read again': async t => { await t.stops(); await replaced(t); await backAs(t, t.stop) },
+  'its turn closed by its Stop, and one after a read that failed': async t => { await t.stops(); await replaced(t); await backUnread(t, t.stop) },
+  'its turn closed by its Stop, and a Cancel as it is read again': async t => { await t.stops(); await replaced(t); await backAs(t, t.cancels) },
+  'its turn closed by its Stop, and a Cancel after a read that failed': async t => { await t.stops(); await replaced(t); await backUnread(t, t.cancels) },
+  'a Stop as it is read again': async t => { await replaced(t); await backAs(t, t.stop) },
+  'a Stop after a read that failed': async t => { await replaced(t); await backUnread(t, t.stop) },
+  'a Cancel as it is read again': async t => { await replaced(t); await backAs(t, t.cancels) },
+  'a Cancel after a read that failed': async t => { await replaced(t); await backUnread(t, t.cancels) },
+  'a Cancel as it is read again, half a record at its end': async t => {
+    await replaced(t)
+    await backAs(t, async () => { t.writes('{'); await t.cancels(); t.writes('}\n') })
+  },
+}
+it.skipIf(win).each(fileEngines.flatMap(engine => Object.keys(controls).map(control => [engine, control] as const)))('%s: a transcript that was replaced, then is back, holds its row no more, and the next turn is live: %s', async (engine, control) => {
+  const t = await ownRow(engine)
+  await controls[control](t)
+  // A Stop asks for another read itself, and any read that failed is tried again a second later.
+  await settled(t)
+  if (t.row.interpretationHold) await t.readsAgain()
+  expect(t.held()).toBeUndefined()
+  expect([userTurns(t), toldEnds(t).length]).toEqual([['T1'], control.startsWith('its turn closed') ? 1 : 0])
+  expect(t.settled).not.toHaveBeenCalled()
+  await t.begins('next')
+  expect([t.open(), userTurns(t)]).toEqual([true, ['T1', 'next']])
+  await t.stops()
+})
+
+it.skipIf(win).each(fileEngines.flatMap(engine => [[engine, 'its first'], [engine, 'the one after another its Stop closed']] as const))('%s: a turn running when its transcript was replaced is open once it is back, and ends by its Stop: %s', async (engine, which) => {
+  const t = await ownRow(engine), turns = which === 'its first' ? ['T1'] : ['T1', 'T2']
+  if (turns.length > 1) { await t.stops(); await t.begins('T2') }
+  await replaced(t); await isBack(t)
+  expect(t.held()).toBeUndefined()
+  expect([t.open(), userTurns(t), toldEnds(t).length]).toEqual([true, turns, turns.length - 1])
+  await t.stops()
+  expect([userTurns(t), toldEnds(t).length]).toEqual([turns, turns.length])
+})
+
+it.skipIf(win).each(fileEngines)('%s: a Cancel while its row is held so leaves nothing held, and nothing of the turn is told again', async engine => {
+  const t = await ownRow(engine)
+  await replaced(t)
+  await t.cancels()
+  expect(t.open()).toBe(false)
+  await isBack(t)
+  // It is kept: no later reading of the row tells the turn as begun again either.
+  for (let reads = 0; reads < 2; reads++) {
+    expect([t.held(), t.open(), userTurns(t), toldEnds(t)]).toEqual([undefined, true, ['T1'], []])
+    await t.readsAgain()
+  }
+  await t.begins('next')
+  expect([t.open(), userTurns(t)]).toEqual([true, ['T1', 'next']])
+})
+
+it.skipIf(win).each(noStopEngines)('%s: a Cancel before its transcript was replaced holds its row no more once it is back', async engine => {
+  const t = await ownRow(engine)
+  await t.cancels()
+  await replaced(t); await isBack(t)
+  expect([t.held(), userTurns(t), toldEnds(t)]).toEqual([undefined, ['T1'], []])
+  await t.begins('next')
+  expect([t.open(), userTurns(t)]).toEqual([true, ['T1', 'next']])
+})
+
+const befores: Record<string, (t: OwnRow) => Promise<unknown>> = {
+  'nothing before': async () => {},
+  'its turn closed by its Stop': t => t.stops(),
+  'a Cancel': t => t.cancels(),
+}
+it.skipIf(win).each(fileEngines.flatMap(engine => Object.keys(befores).map(before => [engine, before] as const)))('%s: a turn not read yet is told as begun when the row is read again, its transcript back: %s', async (engine, before) => {
+  const t = await ownRow(engine)
+  await befores[before](t)
+  await replaced(t); await isBack(t)
+  t.writes(t.turn('T2'))
+  await t.readsAgain()
+  await settled(t)
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T1', 'T2']])
+})
+
+/** What says that a turn is over, once its transcript is back: its own record, or an idle pane. */
+const ownEnds = { cursor: line({ type: 'turn_ended', status: 'success' }), copilot: recordDone, agy: '',
+  commandcode: line({ type: 'message', id: 'a', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stopReason: 'stop' } }) }
+it.skipIf(win).each(fileEngines.flatMap(engine => (['Stop', 'Cancel'] as const).map(which => [engine, which] as const)))('%s: a turn that ended while its row was held so is told over once, as history, whatever an earlier %s left', async (engine, which) => {
+  const t = await ownRow(engine, '? for shortcuts')
+  await (which === 'Stop' ? t.stops() : t.cancels())
+  await t.begins('T2')
+  t.emit.mockClear()
+  await replaced(t)
+  appendFileSync(`${t.file}.was`, ownEnds[engine])
+  await t.stop()
+  await isBack(t)
+  expect([t.held(), t.open(), userTurns(t), toldEnds(t)]).toEqual([undefined, false, [], [[{}, { replay: true }]]])
+  expect(t.settled).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)
+  await t.begins('next')
+  expect([userTurns(t), toldEnds(t).length]).toEqual([['next'], 1])
+})
+
+it.skipIf(win).each(fileEngines)('%s: a Stop after its transcript was read again holds its row as any does, at its next recovery', async engine => {
+  const t = await ownRow(engine)
+  await replaced(t)
+  // Kept, and what came before it with it.
+  await t.cancels()
+  await isBack(t)
+  await t.begins('T2')
+  await t.stops()
+  await t.recovers(recovering)
+  expect(t.held()).toBe(unmatched)
+})
+
+const waits = (why: string) => `Waiting for transcript interpretation: ${why}`
+const unmatched = waits('Stop could not be matched to its turn; Cancel can resolve this hold')
+/** Claude Code's keep what they had to resolve: its reader replays a Cancel where it came. */
+const claudeModes = ['inline', 'worker'] as const
+/** How long a Stop waits on its worker's answer, in real time: well within `until`'s own limit, so a stuck request is named. */
+const ANSWER_MS = 10_000
+async function claudeRow(mode: typeof claudeModes[number], stopped: boolean) {
+  const t = setup(mode, prompt('T1'), { on: true })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await t.attach.attachSession(t.row)
+  if (stopped) {
+    // Its reads are slow, as on a loaded machine. The clock moves on only while its worker owes no answer: a read the
+    // worker is still making would otherwise pass its deadline on this clock, and the worker would exit (#4992).
+    const { open } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    vi.mocked(nativeReads.open).mockImplementation(async (...args) => { await new Promise(done => realTimeout(done, 50)); return open(...args) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    t.hooks.onTurnStop({ sessionId: t.row.sessionId })
+    await until(() => !t.normalizers.sessionTurnOpen(t.row.sessionId), async () => {
+      const ask = t.asking()
+      if (!ask) await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      else if (performance.now() - ask.at > ANSWER_MS) throw new Error(`its worker did not answer ${ask.type} in ${ANSWER_MS} ms`)
+    })
+    vi.useRealTimers()
+    vi.mocked(nativeReads.open).mockReset()
+  }
+  return { ...t, held: () => t.row.identityHold ?? t.row.interpretationHold, open: () => t.normalizers.sessionTurnOpen(t.row.sessionId),
+    replaced: async () => {
+      renameSync(t.file, `${t.file}.was`); notAFile(t.file)
+      await t.watcher.pollSession(t.row.sessionId).catch(() => {})
+      expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
+    },
+    back: async () => { renameSync(`${t.file}.was`, t.file); t.recover(TRANSCRIPT_BACK); await t.attach.attachSession(t.row, true) } }
+}
+it.skipIf(win).each(claudeModes.flatMap(mode => (['before it was replaced', 'as it is read again', 'after a read of it that failed'] as const)
+  .map(when => [mode, when] as const)))('%s: a Stop %s is kept as it was: the row is held for it, and a Cancel clears it', async (mode, when) => {
+  const t = await claudeRow(mode, when === 'before it was replaced'), stop = () => t.hooks.onTurnStop({ sessionId: t.row.sessionId })
+  await t.replaced()
+  if (when === 'as it is read again') t.profile.config.mockImplementationOnce(async () => stop())
+  if (when === 'after a read of it that failed') t.profile.config.mockRejectedValueOnce(new Error('configuration unavailable'))
+  await t.back()
+  if (when === 'after a read of it that failed') { expect(t.row.interpretationHold).toBeTruthy(); stop() }
+  await settled(t)
+  await t.attach.attachSession(t.row, true)
+  expect(t.held()).toBe(unmatched)
+  await t.cancel(t.row.agentId)
+  await t.attach.attachSession(t.row, true)
+  expect([t.held(), t.open()]).toEqual([undefined, false])
+})
+it.skipIf(win).each(claudeModes.flatMap(mode => (['before it was replaced', 'as it is read again', 'after a read of it that failed'] as const)
+  .map(when => [mode, when] as const)))('%s: a Cancel %s is kept as it was: the turn it ended is over, at each later reading too', async (mode, when) => {
+  const t = await claudeRow(mode, false), cancel = () => t.cancel(t.row.agentId)
+  if (when === 'before it was replaced') await cancel()
+  await t.replaced()
+  if (when === 'as it is read again') t.profile.config.mockImplementationOnce(async () => { await cancel() })
+  if (when === 'after a read of it that failed') t.profile.config.mockRejectedValueOnce(new Error('configuration unavailable'))
+  await t.back()
+  if (when === 'after a read of it that failed') { expect(t.row.interpretationHold).toBeTruthy(); await cancel() }
+  for (let times = 0; times < 2; times++) {
+    await t.attach.attachSession(t.row, true)
+    expect([t.held(), t.open()]).toEqual([undefined, false])
+  }
+  expect(t.settled).not.toHaveBeenCalled()
+})
+
+/** Its reader's hold, kept until it goes: its reader tries again after a second. */
+const readerHolds = async (t: OwnRow, state: keyof typeof OTHER_ENGINE_STATES, comes: () => unknown) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  await comes()
+  await until(() => t.row.identityHold === OTHER_ENGINE_STATES[state])
+}
+const readerBack = async (t: OwnRow) => {
+  await vi.advanceTimersByTimeAsync(1_000)
+  await until(() => !t.row.identityHold && !t.attach.attaches.attaching().length, async () => { await vi.advanceTimersByTimeAsync(10) })
+  vi.useRealTimers()
+}
+const notReplayed = waits('the native reader cannot yet replay ordered cancellation boundaries'), noFile = waits('the native store has no file cancellation boundary')
+/** What a row has unresolved when it recovers, and the words it is held in then: a transcript's, and Devin's. */
+const unresolved = {
+  'a Stop before it': { before: (t: OwnRow) => t.stops(), words: unmatched, store: unmatched },
+  'a Stop under it': { under: (t: OwnRow) => t.stop(), words: unmatched, store: unmatched },
+  // Nothing is kept of a Cancel of a row with no transcript while nothing holds it.
+  'a Cancel before it': { before: (t: OwnRow) => t.cancels(), words: notReplayed, store: undefined },
+  'a Cancel under it': { under: (t: OwnRow) => t.cancels(), words: notReplayed, store: noFile },
+}
+type Unresolved = keyof typeof unresolved
+type Words = Partial<Record<Unresolved, string | null>>
+interface Cause { engines?: readonly OwnEngine[]; words?: Words; store?: Words; comes(t: OwnRow): unknown; goes(t: OwnRow): Promise<unknown> }
+const recovering = 'Waiting for transcript interpretation to recover.', incomplete = waits('the transcript boundary is an incomplete record')
+const none: Words = { 'a Stop before it': null, 'a Stop under it': null, 'a Cancel before it': null, 'a Cancel under it': null }
+/** Every other cause that holds a row of theirs: as it comes, as it goes, and where its words are others (null: none). */
+const causes: Record<string, Cause> = {
+  'native evidence that cannot be read': { comes: t => t.hold(), goes: t => t.recovers(recovering) },
+  'a binding another process wrote': { comes: t => { t.hold(); t.row.identityHold = 'Waiting for native evidence after a concurrent binding write.' },
+    goes: t => t.recovers(recovering) },
+  // It goes on from where it was taken: nothing is read again.
+  'its reader, gone': { words: none, store: none,
+    comes: t => readerHolds(t, 'unavailable', () => t.others.streams.disconnected()), goes: t => { t.others.streams.connected(); return readerBack(t) } },
+  'its reader, gone as it was asked': { comes: t => readerHolds(t, 'unavailable', () => {
+    vi.spyOn(t.others.worker, 'open').mockImplementationOnce(async () => null)
+    return t.readsAgain()
+  }), goes: readerBack },
+  'its stream, lost by its reader': { comes: t => readerHolds(t, 'lost', () => {
+    t.others.worker.forget(t.others.worker.all()[0].token)
+    return t.read()
+  }), goes: readerBack },
+  'its transcript, changed while its reader was gone': { engines: fileEngines, words: { 'a Cancel before it': waits('the transcript no longer matches the control boundary') },
+    comes: t => readerHolds(t, 'rewritten', () => {
+      t.others.streams.disconnected()
+      writeFileSync(t.file, t.turn('T0') + t.turn('T1'))
+      t.others.streams.connected()
+    }), goes: readerBack },
+  'a recovery': { comes: t => t.recover(recovering), goes: t => t.readsAgain() },
+  'a recovery that failed': { comes: async t => {
+    vi.spyOn(t.others.streams, 'open').mockRejectedValueOnce(new Error('its reader failed'))
+    await t.recovers(recovering)
+  }, goes: t => t.readsAgain() },
+  'a Cancel kept through a reset': { engines: fileEngines, words: { 'a Stop before it': notReplayed, 'a Stop under it': notReplayed }, comes: async t => {
+    await t.cancels()
+    await t.readsAgain()
+  }, goes: t => t.readsAgain() },
+  'a Cancel whose place cannot be read': { engines: fileEngines, words: { 'a Stop before it': incomplete, 'a Stop under it': incomplete, 'a Cancel before it': incomplete },
+    comes: async t => {
+      t.writes('{')
+      await t.cancels()
+      await settled(t)
+      t.writes('}\n')
+    }, goes: t => t.readsAgain() },
+  'a Stop admitted late': { store: { 'a Cancel before it': unmatched }, comes: t => expect(t.attach.holdAdmissionStop(t.row, true)).toBe(true), goes: t => t.readsAgain() },
+}
+it.each(Object.keys(causes).flatMap(cause => (causes[cause].engines ?? stopEngines).flatMap(engine => (Object.keys(unresolved) as Unresolved[])
+  // A Cancel kept holds the row before its reader is asked.
+  .filter(control => !(cause === 'its reader, gone as it was asked' && control === 'a Cancel before it' && engine !== 'devin'))
+  .map(control => [engine, cause, control] as const))))('%s: a row held by %s is held as it was once it recovers, with %s', async (engine, cause, control) => {
+  const t = await ownRow(engine), { comes, goes } = causes[cause], left: { before?(t: OwnRow): unknown; under?(t: OwnRow): unknown } = unresolved[control]
+  await left.before?.(t)
+  await comes(t)
+  expect(t.held()).toBeTruthy()
+  await left.under?.(t)
+  await goes(t)
+  await settled(t)
+  const kept = engine === 'devin' ? 'store' : 'words', own = causes[cause][kept]?.[control]
+  expect(t.held()).toBe(own === undefined ? unresolved[control][kept] : own ?? undefined)
+})
+
+// Codex names a resumed rollout by its real path while its restart follows an account's linked `sessions`: a turn that
+// ended between the restart's attach and the hook's was folded as history by the hook's, and never told (#6088). Under a
+// master the engine worker tails Claude Code and Codex (core/engines/liveSessions.ts), and it takes the same rule.
+it.each(['inline', 'worker'] as const)("%s: a turn that ended before the hook's attach, on the other spelling, is told live once (#6088)", async mode => {
+  const answer = (id: string) => JSON.stringify({ type: 'assistant', uuid: id, message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' } }) + '\n'
+  const t = setup(mode, prompt('first') + answer('a1'))
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const alias = join(t.file, '..', 'alias')
+  symlinkSync(join(t.file, '..'), alias, win ? 'junction' : 'dir')
+  const restarted = join(alias, 'session.jsonl')
+  t.row.transcriptPath = restarted
+  expect(await t.attach.attachSession(t.row)).toBe(true)
+  appendFileSync(t.file, prompt('and now?') + answer('a2'))
+  // The registry took the hook's path for the same conversation: SessionStart attaches it again (agents/bind.ts).
+  t.row.transcriptPath = t.file
+  expect(await t.attach.attachSession(t.row, true)).toBe(true)
+  await t.watcher.pollSession(t.row.sessionId)
+  const live = t.emit.mock.calls.filter(([, , read]) => !read?.replay && !read?.resumed && !read?.over)
+    .flatMap(([, events]) => events as Array<{ type: string; payload: { userMessage?: string } }>)
+  expect(live.filter(event => event.type === 'turn_started').map(event => event.payload.userMessage)).toEqual(['and now?'])
+  expect(live.filter(event => event.type === 'turn_ended')).toHaveLength(1)
+  expect(userTurns(t)).toEqual(['and now?'])
+  expect([t.watcher.tails(t.row.sessionId, t.file), t.watcher.tails(t.row.sessionId, restarted)]).toEqual([true, true])
+})

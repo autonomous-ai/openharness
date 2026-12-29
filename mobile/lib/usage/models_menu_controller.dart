@@ -16,13 +16,21 @@ import 'usage_window.dart';
 /// picker — one shape, so a percentage read on the phone and the one read on
 /// the laptop cannot disagree. The seam under it differs by device and not
 /// here: [UsageController] on a phone reads no local credentials at all, only
-/// `usage_read` over the relay, and the reason is written on that class.
+/// `usage_read` over the relay, one machine at a time, and the reason is
+/// written on that class.
 class ModelsMenuController extends ChangeNotifier {
   ModelsMenuController({
     UsageController? usage,
-    Future<List<MachineUsage>> Function()? remote,
+    Future<MachineUsage?> Function(String machineId)? readMachine,
+    Iterable<String> Function()? machineIds,
     DateTime Function()? now,
-  }) : _usage = usage ?? UsageController(remote: remote, autoStart: false),
+  }) : _usage =
+           usage ??
+           UsageController(
+             readMachine: readMachine,
+             machineIds: machineIds,
+             now: now,
+           ),
        _ownsUsage = usage == null,
        _now = now ?? DateTime.now {
     _usage.addListener(_changed);
@@ -103,16 +111,16 @@ class ModelsMenuController extends ChangeNotifier {
     final String status;
     final details = <String>[];
     if (valid) {
-      // Show the limit that will stop work first. Weekly-only summaries can
-      // look healthy while a shorter window is already exhausted.
-      final limiting = reading.tightest!;
-      status = '${_remaining(limiting)} remaining';
-      details.add('Limiting window: ${limiting.label}');
+      // The account's week, the one figure on every screen, or Limited while a spent limit stops it (#6267); each
+      // window has its own line.
+      status = reading.figureLine(now)!;
       for (final window in windows) {
-        final reset = window.resetsInLabel(now: now);
         details.add(
-          '${window.label} — ${_remaining(window)} remaining'
-          '${reset == null ? '' : ' · resets in $reset'}',
+          withReset(
+            '${window.label} — ${window.usedLabel}',
+            window.resetsAt,
+            now,
+          ),
         );
       }
     } else {
@@ -147,12 +155,5 @@ class ModelsMenuController extends ChangeNotifier {
       return key.substring(0, 6);
     }
     return '';
-  }
-
-  static String _remaining(UsageWindow window) {
-    final left = (100 - window.usedPercent).clamp(0, 100);
-    // Never round a positive remainder to zero (or a partial balance to 100).
-    if (left > 0 && left < 1) return '<1%';
-    return '${left.floor()}%';
   }
 }

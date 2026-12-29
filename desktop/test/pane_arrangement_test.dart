@@ -2,19 +2,20 @@ import 'dart:ui';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 
 void main() {
   for (final axis in PaneResizeAxis.values) {
     test(
-      'small ${axis.name} splits grow linearly through the pane capacity',
+      'small ${axis.name} splits grow linearly up to the tiles split by hand',
       () {
         const viewport = Size(1280, 768);
         const floor = Size(400, 240);
         var extent = viewport;
         var layout = PaneArrangement(PanePreset.middleMain.tilesFor(5));
-        for (var count = 5; count < 64; count++) {
+        for (var count = 5; count < deskMaxArrangedTiles; count++) {
           final next = layout.split(
             count - 1,
             axis,
@@ -63,7 +64,12 @@ void main() {
             greaterThanOrEqualTo(floor.height - .001),
           );
         }
-        expect(layout.split(63, axis, minimum: Size.zero), isNull);
+        // Past [deskMaxArrangedTiles] tiles nothing is split (#5612).
+        expect(layout.tiles, hasLength(deskMaxArrangedTiles));
+        expect(
+          layout.split(deskMaxArrangedTiles - 1, axis, minimum: Size.zero),
+          isNull,
+        );
       },
     );
   }

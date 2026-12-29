@@ -16,18 +16,28 @@
  * The relay never sees plaintext user content: only ciphertext envelopes + public PAKE messages.
  */
 import * as C from './core.js'
-import {
-  deriveTerminalBinaryKey,
-  openTerminalBinary,
-  parseTerminalBinaryEnvelope,
-  sealTerminalBinary,
-  type TerminalBinaryClear,
-} from '../terminalBinary.js'
+import { parseTerminalBinaryEnvelope, type TerminalBinaryClear } from '../terminalBinary.js'
+import { deriveTerminalBinaryKey, openTerminalBinary, sealTerminalBinary } from './terminalSeal.js'
 import { E2eeStore, type PeerKind } from './store.js'
+import { errorKind } from '../log.js'
+import { StateFileUnreadable } from '../secureState.js'
 import { pwCpaceGenerator, pwContext } from './passwordPake.js'
 import { ReplayWindow } from './replayWindow.js'
 
 type Frame = Record<string, unknown>
+
+/**
+ * `up` frames the web audience is sent sealed although core.ts's `ENCRYPTED_UP_TYPES` does not name them.
+ * `commander_question` carries the question and its option labels — user content, as a recap is — and since
+ * 2026-10-21 it goes to the owner's apps over the relay too (core/questions.ts), so a phone hears an agent
+ * waiting on it. Kept here rather than in core.ts, as `wrapCommander` keeps it for the devices: core.ts is
+ * hashed and pinned, while every reader opens by the envelope (any `payload.__e2e`: the phone's and the
+ * desktop's relay_session_crypto.dart `unwrapIncoming`), so none of them changes. Its close carries only a
+ * request id, and goes as the devices are sent it: in the clear.
+ * `message_outcome` carries Harness's words about a person's message and the app's id for it (#6057).
+ */
+const SEALED_FOR_WEB: ReadonlySet<string> = new Set(['commander_question', 'message_outcome'])
+const sealsForWeb = (type: string | undefined): type is string => !!type && (C.isEncryptedUpType(type) || SEALED_FOR_WEB.has(type))
 
 export type PairResult =
   | { ok: true; label: string; fingerprint: string }
@@ -82,6 +92,10 @@ const ROUND_TIMEOUT_MS = 15_000
 const RATE_WINDOW_MS = 5 * 60_000
 const RATE_MAX = 3
 const MAX_SESSIONS = 64
+/** How long a hello from a key not paired here waits for `onUnknownHello` (a re-read of the account's
+ *  device key log) before it is denied: one backend round trip, with room, and the client waiting on its
+ *  hello is answered either way. */
+const UNKNOWN_HELLO_WAIT_MS = 4_000
 
 // Persistent remote-password linking (`harness remote-password set` + `harness link connect`) — a
 // SEPARATE state machine from PairSlot above: no human "arm" step (a correct password is the only
@@ -118,12 +132,21 @@ export interface E2eeManagerDeps {
   onIdentityRevoked?: (identityPub: string) => void
   /** Release connection-scoped resources on revoke, eviction, replacement and disconnect. */
   onSessionDropped?: (connId: string) => void
+  /** A connection proved a paired identity with its hello: its session is open, under that identity's
+   *  role, and its welcome has gone, so the client can open what is sent on it from here. The gateway
+   *  registers it with the core from this (gateway/gateway.ts). */
+  onSessionOpened?: (connId: string, role: C.PairRole, identityPub: string) => void
   /** A peer just proved this machine's remote password (it is already trusted here as a client). A
    *  machine joiner carries its machineId so the caller can pin it back and sync the trust group. */
   onPeerLinked?: (peer: LinkedPeer) => void
   /** A person unpaired `identityPub` (`harness unpair`, or a trusted client's unpair RPC) — not called
    *  for the trust group's own removals, so the group can keep an unpairing from being undone. */
   onUnpaired?: (identityPub: string) => void
+  /** A hello signed by a key not paired here. The account's device key log may name it already and this
+   *  machine has not adopted it yet (a browser that signed in before this machine did): the caller reads
+   *  the log and trusts it if so. The hello waits for it, at most UNKNOWN_HELLO_WAIT_MS, then is answered
+   *  as the key stands. Absent, such a hello is denied at once. */
+  onUnknownHello?: (identityPub: string) => Promise<void>
 }
 
 export interface LinkedPeer {
@@ -131,6 +154,8 @@ export interface LinkedPeer {
   machineId?: string   // set when kind is 'machine'
   kind?: PeerKind      // absent for an older joiner that did not say
   label: string
+  shared?: boolean     // another account's machine this one is shared with (gateway/sharedTrust.ts)
+  sharedWith?: string  // with `shared`: the account (email) it is shared with — whose guest its sessions are
 }
 
 const MACHINE_ID_RE = /^[a-f0-9]{32}$/
@@ -144,9 +169,13 @@ function parseJoiner(p: { machineId?: unknown; kind?: unknown; label?: unknown }
   return { kind: kind === 'machine' && !machineId ? undefined : kind, machineId, label }
 }
 
+const FINISH_EVERY_MS = 60_000
+
 export class E2eeManager {
   private store = new E2eeStore()
   private groupKey: Uint8Array
+  private finishing: ReturnType<typeof setInterval> | null = null
+  private stopped = false
   private epoch: string
   private groupCounter = 0
   private slot: PairSlot | null = null
@@ -154,11 +183,11 @@ export class E2eeManager {
   private attempts: number[] = [] // timestamps of FAILED pairings — anti online-guessing rate limit
   private pwSlots = new Map<string, PwPairSlot>() // connId -> in-progress password-PAKE attempt
   private sessionGoneTold = new Map<string, number>() // connId -> when it was last told its session is gone
+  /** connId -> the hello waiting on `onUnknownHello` there. A newer hello, or the connection going, ends
+   *  the wait: the reply to the older one would open a session the client has moved on from. */
+  private helloWaits = new Map<string, number>()
+  private helloSeq = 0
   private now: () => number
-  /** Local dashboard port (loopback) — surfaced to the web in e2e_status so it can link there to
-   *  approve pairing. Not sensitive (a localhost port); set by the adapter after the hook server binds. */
-  dashboardPort: number | null = null
-
   constructor(private deps: E2eeManagerDeps, now: () => number = () => Date.now()) {
     this.store.init()
     this.groupKey = crypto32()
@@ -185,18 +214,31 @@ export class E2eeManager {
   /** Trust `pub` as a client of this machine (idempotent; keeps the original pairedAt). Used for the
    *  mutual half of a password link — the machine whose password the joiner proved is trusted back — and
    *  for members learned from a trust-group sync. */
-  trustPeer(peer: LinkedPeer, at = this.now()): void {
+  trustPeer(peer: LinkedPeer, linkedAt = 0): void {
     const existing = this.store.pairedPeer(peer.pub)
-    if (existing && existing.label === peer.label && existing.machineId === peer.machineId && existing.kind === peer.kind) return
-    this.store.addPaired(peer.pub, peer.label, existing?.pairedAt ?? at, existing?.role ?? 'web', { machineId: peer.machineId, kind: peer.kind })
+    const newest = Math.max(existing?.linkedAt ?? 0, linkedAt)
+    if (existing && existing.label === peer.label && existing.machineId === peer.machineId && existing.kind === peer.kind
+      && !!existing.shared === !!peer.shared && existing.sharedWith === peer.sharedWith && (existing.linkedAt ?? 0) === newest) return
+    this.store.addPaired(peer.pub, peer.label, existing?.pairedAt ?? this.now(), existing?.role ?? 'web',
+      { machineId: peer.machineId, kind: peer.kind, shared: peer.shared, sharedWith: peer.sharedWith, byPerson: existing?.byPerson, linkedAt: newest })
   }
-  /** Stop trusting `pub` (a no-op when it is not paired): the same path as `harness unpair`. */
+  /** Stop trusting `pub` (a no-op when neither this nor paired.json holds it): the same path as `harness unpair`. */
   untrustPeer(pub: string): boolean {
-    if (!this.store.isPaired(pub)) return false
+    if (!this.store.named().some((p) => p.identityPub === pub)) return false
     this.revokeIdentity(pub)
     return true
   }
   pairedPeers(): ReturnType<E2eeStore['list']> { return this.store.list() }
+  /** paired.json changed under this manager (accountTrust.ts moved another account's keys in): read it
+   *  again, and close every session of a key no longer paired, as an unpair would — a browser of the
+   *  account this machine left must not keep its session, nor the group key. */
+  reloadPaired(): void {
+    const before = this.store.list().map((p) => p.identityPub)
+    this.store.reloadPaired()
+    const gone = before.filter((pub) => !this.store.isPaired(pub))
+    for (const pub of gone) this.denyAndDropSessionsFor(pub)
+    if (gone.length) this.rotateGroupKey()
+  }
   hasSession(connId: string): boolean { return this.sessions.has(connId) }
   sessionIdentity(connId: string): string | null { return this.sessions.get(connId)?.webIdentityPub ?? null }
   sessionRole(connId: string): C.PairRole | null { return this.sessions.get(connId)?.role ?? null }
@@ -212,7 +254,7 @@ export class E2eeManager {
     }
   }
 
-  /** A browser currently waiting to pair (for the local dashboard), or null. `active` = CPace running. */
+  /** A browser currently waiting to pair (for `/api/status`), or null. `active` = CPace running. */
   pendingConnection(): string | null { return this.slot?.connId ?? null }
   pendingPair(): PendingPairInfo | null {
     if (!this.slot) return null
@@ -237,7 +279,7 @@ export class E2eeManager {
   }
 
   private findPaired(selector: string): { ok: true; identityPub: string; label: string; fingerprint: string } | { ok: false; error: 'NOT_FOUND' | 'AMBIGUOUS' } {
-    const paired = this.store.list()
+    const paired = this.store.named()
     const norm = (s: string): string => s.toUpperCase().replace(/[·\s-]/g, '')
     const sel = norm(selector)
     const idx = /^\d+$/.test(selector) ? Number(selector) - 1 : -1
@@ -253,10 +295,16 @@ export class E2eeManager {
   }
 
   private revokeIdentity(identityPub: string): void {
-    this.store.removePaired(identityPub)
-    try { this.deps.onIdentityRevoked?.(identityPub) } catch { /* Optional device cleanup must not interrupt trust revocation. */ }
-    this.denyAndDropSessionsFor(identityPub)
-    this.rotateGroupKey()
+    try {
+      this.store.removePaired(identityPub)
+    } catch (err) {
+      this.finishLater()
+      throw err
+    } finally { // its session ends whatever the disk says
+      try { this.deps.onIdentityRevoked?.(identityPub) } catch { /* Optional device cleanup must not interrupt trust revocation. */ }
+      this.denyAndDropSessionsFor(identityPub)
+      this.rotateGroupKey()
+    }
   }
 
   /** Revoke ONE paired browser, selected by fingerprint (full or unique prefix, case/·-insensitive) or
@@ -264,8 +312,7 @@ export class E2eeManager {
   revoke(selector: string): { ok: true; label: string; fingerprint: string } | { ok: false; error: 'NOT_FOUND' | 'AMBIGUOUS' } {
     const found = this.findPaired(selector)
     if (!found.ok) return found
-    this.revokeIdentity(found.identityPub)
-    this.noteUnpaired(found.identityPub)
+    try { this.revokeIdentity(found.identityPub) } finally { this.noteUnpaired(found.identityPub) }
     return { ok: true, label: found.label, fingerprint: found.fingerprint }
   }
 
@@ -276,8 +323,7 @@ export class E2eeManager {
     if (payload.ok) {
       const reply = this.wrapRpcReply(connId, 'e2ee_pairing_unpair_result', requestId, { ok: true, label: payload.label, fingerprint: payload.fingerprint })
       if (reply) this.deps.sendTo(connId, reply)
-      this.revokeIdentity(payload.identityPub)
-      this.noteUnpaired(payload.identityPub)
+      try { this.revokeIdentity(payload.identityPub) } finally { this.noteUnpaired(payload.identityPub) }
       return
     }
     const reply = this.wrapRpcReply(connId, 'e2ee_pairing_unpair_result', requestId, { error: payload.error })
@@ -287,18 +333,58 @@ export class E2eeManager {
   /** Revoke every paired browser. Signals all online sessions to re-pair + rotates the group key. */
   revokeAll(): { count: number } {
     const count = this.store.count()
-    const unpaired = this.store.list().map((p) => p.identityPub)
+    const unpaired = this.store.named().map((p) => p.identityPub)
     // Device cleanup first: it needs the live session to seal a pair.revoke frame before deny drops it.
     for (const paired of this.store.list()) { try { this.deps.onIdentityRevoked?.(paired.identityPub) } catch { /* Continue revoking every stored identity. */ } }
     for (const s of [...this.sessions.entries()]) { this.deny(s[0]); this.dropSession(s[0]) }
-    this.store.clear()
-    this.rotateGroupKey()
-    for (const pub of unpaired) this.noteUnpaired(pub)
+    try {
+      this.store.clear()
+    } catch (err) {
+      this.finishLater()
+      throw err
+    } finally {
+      this.rotateGroupKey()
+      for (const pub of unpaired) this.noteUnpaired(pub)
+    }
     return { count }
   }
 
+  /** Whether paired.json names no device taken out any more; it is written now if it does. Before the account's files are
+   *  put away, or the device would be back with them. */
+  finishUnpairing(): boolean {
+    try { this.store.finishLeaving() } catch { return false }
+    return true
+  }
+
+  /** The gateway stops: paired.json may be another manager's from here on. */
+  stop(): void {
+    this.stopped = true
+    this.finishUnpairing()
+    if (this.finishing) clearInterval(this.finishing)
+    this.finishing = null
+  }
+
+  /** paired.json could not be written, and names a device taken out: tried again each minute until it can. */
+  private finishLater(): void {
+    if (this.stopped || this.finishing || !this.store.isLeaving()) return // a file that cannot be read took nobody out
+    console.log('[e2ee] a device taken out could not be saved as that: trying again each minute')
+    this.finishing = setInterval(() => {
+      if (!this.finishUnpairing()) return
+      clearInterval(this.finishing!)
+      this.finishing = null
+      console.log('[e2ee] the device taken out is saved as that')
+    }, FINISH_EVERY_MS)
+    this.finishing.unref?.()
+  }
+
   private noteUnpaired(identityPub: string): void {
-    try { this.deps.onUnpaired?.(identityPub) } catch { /* the unpairing itself stands */ }
+    try {
+      this.deps.onUnpaired?.(identityPub)
+    } catch (error) {
+      // The unpairing itself stands; what the rest of the daemon did not finish (the trust group's block) is said by
+      // its kind.
+      console.warn(`[e2ee] ${C.fingerprint(C.b64d(identityPub))} is unpaired, but not all of it was done: ${errorKind(error)}`)
+    }
   }
 
   revokeAllFromTrustedWeb(connId: string, requestId: unknown): void {
@@ -323,9 +409,38 @@ export class E2eeManager {
     this.epoch = hex8()
     this.groupCounter = 0
     for (const [connId, s] of this.sessions.entries()) {
-      const enc = C.aeadSeal(s.s2c, s.s2cCounter++, C.utf8('e2e-rekey'), C.utf8(JSON.stringify({ groupKey: C.b64e(this.groupKey), epoch: this.epoch })))
+      const enc = C.aeadSeal(s.s2c, s.s2cCounter++, C.utf8('e2e-rekey'), C.utf8(JSON.stringify({ groupKey: C.b64e(this.groupKeyFor(s.webIdentityPub)), epoch: this.epoch })))
       this.deps.sendTo(connId, { type: 'e2e_rekey', payload: { enc: C.b64e(enc), n: s.s2cCounter - 1 } })
     }
+  }
+
+  /** The group key a session is handed: the machine's, except for a GUEST (a key trusted only because the
+   *  machine is shared, gateway/sharedTrust.ts), which gets a throwaway one. A guest must not open the
+   *  owner's broadcasts; what concerns its own harnesses is sealed for its session alone (`wrapFor`),
+   *  and the backend sends it nothing else (backend/src/lib/hub.ts). */
+  private groupKeyFor(identityPub: string): Uint8Array {
+    return this.store.pairedPeer(identityPub)?.shared ? crypto32() : this.groupKey
+  }
+
+  /** The sessions of the guest `email` (docs/plans/2026-10-19-guest-machine-sharing-plan.md). */
+  guestSessions(email: string): string[] {
+    if (!email) return []
+    const out: string[] = []
+    for (const [connId, s] of this.sessions.entries()) {
+      const peer = this.store.pairedPeer(s.webIdentityPub)
+      if (peer?.shared && peer.sharedWith === email) out.push(connId)
+    }
+    return out
+  }
+
+  /** An `up` event sealed for ONE session: its content under that session's key, as a reply is. Null
+   *  without a session. A frame that carries no content passes through as `wrapUp` passes it. */
+  wrapFor(connId: string, frame: Frame): Frame | null {
+    const s = this.sessions.get(connId)
+    if (!s) return null
+    const type = frame.type as string | undefined
+    if (!sealsForWeb(type)) return frame
+    return { ...frame, payload: C.wrapPayload(s.s2c, 'p', s.s2cCounter++, type, frame.dbSessionId as string | undefined, frame.payload) }
   }
 
   // ── outbound wrapping ──────────────────────────────────────────────────────────────────────────
@@ -333,7 +448,7 @@ export class E2eeManager {
   /** Encrypt a broadcast `up` event under the group key if it carries user content; else pass through. */
   wrapUp(frame: Frame): Frame {
     const type = frame.type as string | undefined
-    if (!type || !C.isEncryptedUpType(type)) return frame
+    if (!sealsForWeb(type)) return frame
     const wrapped = C.wrapPayload(this.groupKey, 'g', this.groupCounter++, type, frame.dbSessionId as string | undefined, frame.payload, this.epoch)
     return { ...frame, payload: wrapped }
   }
@@ -484,7 +599,6 @@ export class E2eeManager {
         enabled: true, // mandatory: user events are always group-encrypted
         paired: identityPub ? this.store.isPaired(identityPub) : false,
         fingerprint: this.fingerprint(),
-        dashboardPort: this.dashboardPort, // so the web can link to the local dashboard to approve
       },
     })
     return true
@@ -602,7 +716,7 @@ export class E2eeManager {
     reply(result.ok ? { ok: true, label: result.label, fingerprint: result.fingerprint } : { error: result.error })
   }
 
-  /** Called by the hook server when the user runs `harness pair <code>`. Resolves when done/failed. */
+  /** Called by the gateway's route of the door when the user runs `harness pair <code>` (gateway/keyRoutes.ts). Resolves when done/failed. */
   onPair(code: string): Promise<PairResult> {
     return new Promise<PairResult>((resolve) => {
       // rate limit
@@ -658,7 +772,8 @@ export class E2eeManager {
         const webId = JSON.parse(new TextDecoder().decode(opened)) as { id: string; sig: string }
         if (!C.pairBindVerify(C.b64d(webId.id), slot.active.th, C.b64d(webId.sig))) { this.failPair('CODE_MISMATCH'); return true }
         // pin the paired client identity
-        this.store.addPaired(webId.id, slot.label, this.now(), slot.role)
+        const at = this.now()
+        this.store.addPaired(webId.id, slot.label, at, slot.role, { linkedAt: at })
         this.deps.onIdentityPaired?.(connId, webId.id)
         const fp = this.fingerprint()
         this.deps.sendTo(connId, { type: 'e2e_pake', payload: { pairId: slot.pairIdB64, round: 5, ok: true, fingerprint: fp } })
@@ -668,8 +783,11 @@ export class E2eeManager {
         resolve({ ok: true, label: slot.label, fingerprint: fp })
         return true
       }
-    } catch {
-      this.failPair('CODE_MISMATCH')
+    } catch (error) {
+      if (!(error instanceof StateFileUnreadable)) { this.failPair('CODE_MISMATCH'); return true }
+      // This machine's own file failed, not the code: no wrong-code answer, and no try of the rate limit used.
+      console.warn(`[e2ee] the pairing could not be saved: ${errorKind(error)}`)
+      this.failPair('TIMEOUT', false)
     }
     return true
   }
@@ -749,7 +867,8 @@ export class E2eeManager {
         // A newer joiner also says what it is: a machine gets pinned back (mutual link — it can be dialed
         // from here without its own password).
         const joiner = parseJoiner(joinerId)
-        this.store.addPaired(joinerId.id, joiner.label, this.now(), 'web', { machineId: joiner.machineId, kind: joiner.kind })
+        const at = this.now()
+        this.store.addPaired(joinerId.id, joiner.label, at, 'web', { machineId: joiner.machineId, kind: joiner.kind, byPerson: true, linkedAt: at })
         this.store.notePwSuccess()
         try { this.deps.onPeerLinked?.({ pub: joinerId.id, ...joiner }) } catch { /* the link itself stands */ }
         const fp = this.fingerprint()
@@ -757,8 +876,11 @@ export class E2eeManager {
         this.clearPwSlot(connId)
         return true
       }
-    } catch {
-      this.failPwPair(connId, 'WRONG_PASSWORD', true)
+    } catch (error) {
+      if (!(error instanceof StateFileUnreadable)) { this.failPwPair(connId, 'WRONG_PASSWORD', true); return true }
+      // This machine's own file failed, not the password: no wrong-password answer, and nothing toward the lockout.
+      console.warn(`[e2ee] the pairing could not be saved: ${errorKind(error)}`)
+      this.failPwPair(connId, 'TIMEOUT')
     }
     return true
   }
@@ -806,14 +928,46 @@ export class E2eeManager {
     const sigB64 = String(p.sig ?? '')
     if (!identityPub || !ephPubB64 || !sigB64) return true
     const webEphPub = C.b64d(ephPubB64)
-    const role = this.store.pairedRole(identityPub)
-    if (!role) {
-      this.deps.sendTo(connId, { type: 'e2e_denied', payload: { webEphPub: ephPubB64, reason: 'unpaired' } })
-      return true
-    }
+    // The signature first: only a hello the key's holder signed may make this machine re-read the log, and
+    // a forged one must not end the wait of a real one on the same connection.
     if (!C.helloVerify(C.b64d(identityPub), this.deps.machineId, webEphPub, C.b64d(sigB64))) {
       this.deps.sendTo(connId, { type: 'e2e_denied', payload: { webEphPub: ephPubB64, reason: 'bad_sig' } })
       return true
+    }
+    this.helloWaits.delete(connId)
+    const role = this.store.pairedRole(identityPub)
+    const unknownHello = this.deps.onUnknownHello
+    if (role || !unknownHello) {
+      this.answerHello(connId, identityPub, ephPubB64, webEphPub, role)
+      return true
+    }
+    void this.answerUnknownHello(connId, identityPub, ephPubB64, webEphPub, unknownHello)
+    return true
+  }
+
+  /** A browser that signed in before this machine did is in the account's device key log, and the first
+   *  hello it sent here was denied as unpaired: the log is read only on its own schedule, so the browser
+   *  showed "Link required" until it was. Its hello now waits for that read. */
+  private async answerUnknownHello(connId: string, identityPub: string, ephPubB64: string, webEphPub: Uint8Array, unknownHello: (identityPub: string) => Promise<void>): Promise<void> {
+    const seq = ++this.helloSeq
+    this.helloWaits.set(connId, seq)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      Promise.resolve().then(() => unknownHello(identityPub)).catch(() => { /* answered as the key stands */ }),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, UNKNOWN_HELLO_WAIT_MS) }),
+    ])
+    clearTimeout(timer)
+    if (this.helloWaits.get(connId) !== seq) return
+    this.helloWaits.delete(connId)
+    this.answerHello(connId, identityPub, ephPubB64, webEphPub, this.store.pairedRole(identityPub))
+  }
+
+  /** A verified hello, answered under the role its key is paired with: a session, its welcome and then
+   *  whatever its opening has to say (`onSessionOpened`), or `unpaired` with none. */
+  private answerHello(connId: string, identityPub: string, ephPubB64: string, webEphPub: Uint8Array, role: C.PairRole | null): void {
+    if (!role) {
+      this.deps.sendTo(connId, { type: 'e2e_denied', payload: { webEphPub: ephPubB64, reason: 'unpaired' } })
+      return
     }
     const eph = C.newEphemeral()
     // webEphPub is attacker-controlled: a wrong-length or low-order / invalid curve point makes
@@ -823,7 +977,7 @@ export class E2eeManager {
       keys = C.sessionKeys(eph.priv, webEphPub, this.deps.machineId, webEphPub, eph.pub)
     } catch {
       this.deps.sendTo(connId, { type: 'e2e_denied', payload: { webEphPub: ephPubB64, reason: 'bad_key' } })
-      return true
+      return
     }
     this.evictIfFull()
     this.dropSession(connId)
@@ -841,7 +995,7 @@ export class E2eeManager {
     })
     const id = this.store.getIdentity()
     const enc = C.aeadSeal(keys.s2c, 0, C.utf8('e2e-welcome'), C.utf8(JSON.stringify({
-      groupKey: C.b64e(this.groupKey),
+      groupKey: C.b64e(this.groupKeyFor(identityPub)),
       epoch: this.epoch,
       // strictDown: this daemon opens a sealed frame of ANY type and refuses unsealed ones from the relay,
       // so a client may seal the types older daemons took in the clear (STRICT_DOWN_TYPES).
@@ -856,13 +1010,24 @@ export class E2eeManager {
         enc: C.b64e(enc),
       },
     })
-    return true
+    // After the welcome: a client opens nothing before it. With the gateway in the core's process the questions still
+    // open are sent inside this call (core/questions.ts `reannounceRemote`), and sent first they were lost (#6126).
+    try {
+      this.deps.onSessionOpened?.(connId, role, identityPub)
+    } catch (error) {
+      // The core answers a client by what it was told of it, so a session it may not know is not kept. The client's next
+      // frame is refused by name, as any sent on a session gone (`sessionGone`).
+      console.warn(`[e2ee] a session could not be opened: ${errorKind(error)}`)
+      this.dropSession(connId)
+    }
   }
 
   /** Drop a session when its web connection closes (called from backendSocket on down close is n/a —
    *  connections are relayed; sessions are pruned by LRU + overwrite-on-new-hello). Also cleans up any
-   *  in-progress password-PAKE attempt on this connId — the joiner may have disconnected mid-round. */
+   *  in-progress password-PAKE attempt on this connId — the joiner may have disconnected mid-round — and
+   *  a hello waiting on the device key log there, which would open a session for a connection gone. */
   dropSession(connId: string): void {
+    this.helloWaits.delete(connId)
     if (this.sessions.delete(connId)) this.deps.onSessionDropped?.(connId)
     this.clearPwSlot(connId)
   }
@@ -873,10 +1038,11 @@ export class E2eeManager {
     if (slot.active?.roundTimer) clearTimeout(slot.active.roundTimer)
     if (slot.active) slot.active.roundTimer = setTimeout(() => this.failPair('TIMEOUT'), ROUND_TIMEOUT_MS)
   }
-  private failPair(error: Extract<PairResult, { ok: false }>['error']): void {
+  /** `counted`: false only for a failure that proves nothing about the code (this machine could not save it). */
+  private failPair(error: Extract<PairResult, { ok: false }>['error'], counted = true): void {
     const slot = this.slot
     if (!slot?.active) return
-    this.attempts.push(this.now()) // a failed handshake counts toward the anti-guessing rate limit
+    if (counted) this.attempts.push(this.now()) // a failed handshake counts toward the anti-guessing rate limit
     const resolve = slot.active.resolve
     if (error === 'CODE_MISMATCH') {
       this.deps.sendTo(slot.connId, { type: 'e2e_pake', payload: { pairId: slot.pairIdB64, round: 5, error } })

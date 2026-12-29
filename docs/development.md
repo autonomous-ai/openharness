@@ -42,7 +42,7 @@ This is tracked work, not a claim that account-free startup is already available
 ```bash
 # cli
 cd cli && npm install && npm run typecheck && npm test
-make install-cli          # bundle this tree into ~/.harness/cli and restart the daemon on it
+make install-cli          # bundle this tree into Harness's cli folder and restart the daemon on it
 
 # desktop (Flutter ≥ 3.47 / Dart ≥ 3.13; SPM on for macOS)
 cd desktop && flutter pub get && flutter analyze && flutter test
@@ -58,21 +58,17 @@ cd provider/e2e && npm install && npm test
 make device-test
 ```
 
-Harness package updates have a dedicated coverage gate and a desktop-to-daemon integration test:
+Harness's `cli` folder is `~/.harness/cli`; on Linux it is in the data root
+([where Harness keeps its files](cli.md#where-harness-keeps-its-files)).
+
+Harness package updates have a dedicated coverage gate:
 
 ```bash
 cd cli && npm run test:dsh-updates
-cd ../desktop
-DSH_UPDATE_CLI_ROOT="$PWD/../cli" flutter test test/store_update_e2e_test.dart
 ```
 
 The coverage gate requires 100% statements, branches, functions and lines in the updater, version
 comparison, package locks and daemon mutation handler, and runs in the on-demand CI workflow.
-The integration test uses temporary local Git packages and a real WebSocket connection: click Update,
-reject a broken release, retry successfully,
-update a shared viewer, then reopen the preserved workspace and fetch its rendered preview. It needs
-Node and the CLI dependencies, with no account or model calls. Its fixture is
-`cli/scripts/smoke-dsh-updates.ts`; `DSH_UPDATE_CLI_ROOT` makes this integration run explicit.
 
 Each product releases on its own tag and the suffix routes the workflow: `vX.Y.Z_cli` bundles and
 publishes the daemon (running daemons pick it up within a minute), `vX.Y.Z_backend` builds the image,
@@ -87,8 +83,8 @@ brings up a second machine in Docker so the remote path can be exercised from on
 
 A dev CLI uses the production backend and existing machine identity unless explicitly configured
 otherwise. Running it from a repository does not load that repository's `.env`. For an intentional
-local/staging daemon, export the settings or set `HARNESS_ENV_FILE` to an absolute config path
-(see [CLI configuration](../cli/README.md)). Keep its
+local/staging daemon, export the settings or set `HARNESS_ENV_FILE` to a config path, absolute,
+or relative to your home (see [CLI configuration](../cli/README.md)). Keep its
 `ADAPTER_DATA_DIR`, `HARNESS_AUTH_DIR`, `ADAPTER_COMPUTER_ID_FILE` and port separate from the
 everyday daemon. `harness status` reports the running daemon's backend and account environment.
 

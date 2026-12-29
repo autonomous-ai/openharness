@@ -49,6 +49,10 @@ and disablement. Platform text scaling may grow the containing control; terminal
 font size never changes the surrounding app icons. Identity artwork and
 illustrations have their own layout dimensions.
 
+On the phone, icons beside text draw at 20 points and standalone icons at 24,
+each with a 44-point touch target; see Phone in the
+[desktop design system](desktop-design-system.md#phone).
+
 The pane close target has a 4-point trailing inset. Tabs retain their 8-point
 inset. Glyphs stay centered inside the target; do not move the drawing itself
 to compensate for excess container padding.
@@ -65,8 +69,8 @@ to compensate for excess container padding.
 - Keep a selected state legible without color: checkmarks, labels and shape
   changes carry meaning. Zoom becomes Restore; loading can animate only while
   work is actually pending, respecting Reduce Motion.
-- Subscription allowance values use `usageLow` at 6–20% remaining and
-  `usageCritical` at 5% or less; healthy and unknown figures stay neutral.
+- Subscription allowance values use `usageLow` at 80–94% used and
+  `usageCritical` at 95% or more and at a limit; healthy and unknown figures stay neutral.
   Provider artwork retains its identity colors. Values and tooltip status text
   carry the meaning alongside color. Flutter and AppKit share contrast-adjusted
   ink with at least 4.5:1 text contrast on the selected workspace surface.
@@ -86,12 +90,15 @@ These are content or identities, not a second action-icon library:
   number. Layout thumbnails use the real pane geometry. Connection dots,
   progress indicators and activity marks encode state.
 - Harness activity has one vocabulary in `harness_activity.dart`: `?`, `✗`,
-  `✓`, the ten-frame Braille spinner, `◌`, `||`, `⊘`, and unmarked idle. Native
-  tabs and menu notifications share `HarnessNativeActivity`; Dart pane headers
-  share `ActivityMark`. Bridge payloads use `nativeActivityPayload` and the
-  same `activityColor`, including the monochrome preference. Do not substitute
-  SF Symbols or add status pills to a different Harness surface. A notification
-  mark describes its unread receipt; a tab/pane mark describes current activity.
+  `✓`, the ten-frame Braille spinner, `◌`, `■`, `⊘`, and unmarked idle and
+  Background. Native tabs and menu notifications share `HarnessNativeActivity`;
+  Dart pane headers share `ActivityMark`. In Flutter, `ActivityMark` draws Failed as
+  `AppIcons.triangleAlert` in its cell rather than `✗`: an X means close
+  (task #4461). Native tabs and terminal text keep `✗`.
+- Bridge payloads use `nativeActivityPayload` and the same `activityColor`,
+  including the monochrome preference. Do not substitute SF Symbols or add
+  status pills to a different Harness surface. A notification mark describes its
+  unread receipt; a tab/pane mark describes current activity.
 - QR codes, companion artwork, explanatory diagrams, wallpaper, terminal
   output and user-selected status/Powerline artwork are content. Keep their
   function and authorship; do not round QR modules or replace terminal glyphs.
@@ -130,6 +137,14 @@ appearances, at 14/16/20/24 points. Inspect every page at actual size. Review
 changed symbols in their real screens too: dense grids, menus, long labels,
 hover/focus/disabled states, Increase Contrast and text scaling. A contact
 sheet does not replace interaction checks.
+
+The [elements gallery](desktop-design-system.md#elements-gallery) holds its
+elements against checked-in images; it runs in every suite, and an intended
+change regenerates its images:
+
+```sh
+flutter test --no-pub --update-goldens test/elements_gallery_test.dart
+```
 
 ## Audit record — 2026-09-30
 

@@ -7,13 +7,15 @@
  * The relay is the spy: nothing here recomputes what the daemon sends, it reads what arrived.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BackendSocket } from './backendSocket.js'
+import { relaySocket } from './testing/relaySocket.js'
 import { env } from './config/env.js'
-import { emptyPorts, MODELS_FALLBACKS } from './core/api.js'
+import { emptyPorts, MODELS_FALLBACKS, MODELS_OFF } from './core/api.js'
 import { createServiceHost } from './core/serviceHost.js'
 import { fakeGridAnswers, installFakeGrid, type FakeGrid, type FakeGridPlan } from './lib/__fixtures__/fakeGrid.js'
 import { clearGridMcpUrlCache } from './lib/gridMcpUrl.js'
@@ -22,14 +24,26 @@ import { MODELS_REQUESTS, startModels } from './services/models.js'
 import { fakeCore } from './testing/fakeCore.js'
 
 const OWN = 'mine', OWN_ID = 'net-own'
+const externalFetch = globalThis.fetch.bind(globalThis)
+
+// Grid's set-up, which a move onto a grid model asks the models service for first: the fake grid here is
+// set up already, as on a machine that has used it before.
+vi.mock('./lib/gridAttach.js', async (real) => ({
+  ...await real<object>(),
+  createGridAccess: () => ({ ensure: async () => ({ status: 'converged', name: 'mine', detail: 'set up already' }) }),
+}))
 const OVERVIEW = '/relay/v1/grid/overview'
 
 let server: Server, base: string, seen: Array<{ path: string; headers: IncomingHttpHeaders }>
 let overview: { status: number; body: unknown }
 /** The relay's signed-in `/models` — what a person's act reads, held as long as a test says. */
 let modelsDelayMs: number
+/** The grid overview read, held as long as a test says. */
+let overviewDelayMs: number
 let root: string, gridHome: string, previousData: string, grid: FakeGrid, service: GridModelsService, clock: number
 let socket: BackendSocket, frames: Array<{ type: string; payload: Record<string, unknown> }>
+/** Every read the daemon has sent the fake relay and not yet seen end, so the cleanup can wait them out. */
+const relayReads = new Set<Promise<unknown>>()
 
 const TOKEN = fakeGridAnswers().token
 
@@ -54,6 +68,24 @@ async function ask(type: string, payload: Record<string, unknown> = {}): Promise
   return frames.find((f) => f.payload.requestId === requestId)!.payload
 }
 
+/**
+ * Removes a test's folder with [remove], tried again while something still finishes writing into it:
+ * the agent_retarget prewarm runs on purpose after the move answers, and the fake grid it may start
+ * appends to its call log (#2917's CI, 11-04: ENOTEMPTY).
+ */
+async function removeSettling(remove: () => void, attempts = 10): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      remove()
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (attempt >= attempts || (code !== 'ENOTEMPTY' && code !== 'EBUSY')) throw error
+      await new Promise((resolve) => setTimeout(resolve, 20 * attempt))
+    }
+  }
+}
+
 function expectNoCredential(): void {
   for (const request of seen) {
     expect(request.headers.authorization).toBeUndefined()
@@ -63,20 +95,40 @@ function expectNoCredential(): void {
 
 beforeEach(async () => {
   seen = []
+  const clientId = randomUUID()
   overview = { status: 200, body: { nodes: [{ name: 'mac', engine: 'llama.cpp', models: ['small-q4'], online: true }], models: [{ id: 'Small-Q4' }] } }
   modelsDelayMs = 0
+  overviewDelayMs = 0
   server = createServer((req, res) => {
+    // Quiet-machine QA found local discovery probing this port. Identify the test client, so
+    // unrelated probes cannot pollute its log while every path that it requests remains visible.
+    if (req.headers['x-harness-test-client'] !== clientId) {
+      req.resume()
+      res.writeHead(404).end()
+      return
+    }
     seen.push({ path: req.url ?? '', headers: req.headers })
     const models = req.url === `/g/${OWN_ID}/relay/v1/models`
     const found = req.url === `/g/${OWN_ID}${OVERVIEW}` ? overview : models ? { status: 200, body: { data: [] } } : { status: 404, body: {} }
     const timer = setTimeout(() => {
       res.writeHead(found.status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(found.body))
-    }, models ? modelsDelayMs : 0)
+    }, models ? modelsDelayMs : found === overview ? overviewDelayMs : 0)
     res.on('close', () => clearTimeout(timer))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  const relayOrigin = base
+  vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = input instanceof Request ? input.url : input.toString()
+    if (new URL(url).origin !== relayOrigin) return externalFetch(input, init)
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+    headers.set('x-harness-test-client', clientId)
+    const read = externalFetch(input, { ...init, headers })
+    const tracked = read.catch(() => {}).finally(() => relayReads.delete(tracked))
+    relayReads.add(tracked)
+    return read
+  })
   root = mkdtempSync(join(tmpdir(), 'grid-reads-rpc-'))
   gridHome = join(root, 'grid-home')
   mkdirSync(gridHome, { recursive: true })
@@ -84,41 +136,66 @@ beforeEach(async () => {
   previousData = env.ADAPTER_DATA_DIR
   env.ADAPTER_DATA_DIR = join(root, 'data')
   clock = Date.parse('2026-09-24T10:00:00Z')
-  // Before the socket and the models service, which subscribe to the service they find: the socket for its
-  // `grid_models_changed` push, models for the agents' frames.
+  // Before the models service, which subscribes to the service it finds, for the agents' frames.
   service = resetGridModels({
     now: () => clock, dataDir: () => join(root, 'data'), gridHome: () => gridHome, email: () => null,
     // An explicit wake's 3 s pauses move the clock instead of the test.
     sleep: async (ms) => { clock += ms },
   })
   grid = installFakeGrid(plan())
-  socket = new BackendSocket('token')
+  socket = relaySocket('token')
   socket.setHarnessGridName(OWN)
-  const models = createServiceHost(emptyPorts(), { log: () => {} })
+  const ports = emptyPorts()
+  const models = createServiceHost(ports, { log: () => {} })
+  // This test's socket, not the variable's, which the next test replaces.
+  const here = socket
   models.start('models', startModels, fakeCore({
     dataDir: join(root, 'data'),
-    account: { privateGridName: () => socket.privateGridName(), machineName: () => socket.machineName() },
-    clients: { gridModelsChanged: () => { void socket.pushGridModels() } },
+    account: { privateGridName: async () => here.gridName(), machineName: () => here.machineName() },
   }), MODELS_FALLBACKS, MODELS_REQUESTS)
   socket.serviceRouter = (type, payload, asker, reply) => models.route(type, payload, asker, reply)
+  socket.models = () => ports.models ?? MODELS_OFF
   frames = []
   socket.registerLocalClient('local:grid-reads', { sendFrame: (frame) => { frames.push(frame as typeof frames[number]); return true }, sendBinary: () => true })
 })
 
 afterEach(async () => {
+  // A read still held (agent_retarget's prewarm, which the move does not wait on) ends here, and the
+  // service has nothing left to save, before anything is removed.
+  server.closeAllConnections()
+  await Promise.allSettled([...relayReads])
   await service.settled()
   await socket.unregisterLocalClient('local:grid-reads')
   await socket.stop()
-  grid.dispose()
+  // The fake grid a background read started may still be appending to its call log.
+  await removeSettling(() => grid.dispose())
   clearGridMcpUrlCache()
   env.ADAPTER_DATA_DIR = previousData
   vi.unstubAllEnvs()
-  server.closeAllConnections()
   await new Promise<void>((resolve) => server.close(() => resolve()))
-  rmSync(root, { recursive: true, force: true })
+  vi.unstubAllGlobals()
+  await removeSettling(() => rmSync(root, { recursive: true, force: true }))
 })
 
 describe('grid_models_list', () => {
+  it('keeps another client probing the port out of the model service request log', async () => {
+    // Found by QA on a quiet machine: local discovery sent /v1/models to this fake relay.
+    const probe = await externalFetch(`${base}/v1/models`)
+    expect(probe.status).toBe(404)
+    await probe.arrayBuffer()
+    const reply = await ask('grid_models_list')
+    expect(reply).toMatchObject({ gridName: OWN, models: [{ id: 'Small-Q4', node: 'mac' }] })
+    expect(seen.map((request) => request.path)).toEqual([`/g/${OWN_ID}${OVERVIEW}`])
+    expectNoCredential()
+  })
+
+  it('still records an unsupported path sent by this test client', async () => {
+    const reply = await fetch(`${base}/v1/models`)
+    expect(reply.status).toBe(404)
+    await reply.arrayBuffer()
+    expect(seen.map((request) => request.path)).toEqual(['/v1/models'])
+  })
+
   it('answers in the old shape with the three new fields, and reads the grid with no credential', async () => {
     const reply = await ask('grid_models_list')
 
@@ -131,20 +208,26 @@ describe('grid_models_list', () => {
     expectNoCredential()
   })
 
-  it('pushes grid_models_changed when a read it did not wait for changes the list', async () => {
-    await ask('grid_models_list')
+  it('a read it did not wait for changes the list: a row-state window is told nothing, and its next ask has the change', async () => {
+    const changes = vi.fn()
+    service.onChange(changes)
+    await ask('grid_models_list', { rowState: true })
+    // The first read changed the list too (empty to Small-Q4); wait it out, so the change below is the
+    // second read's and the order does not race the held overview.
+    await vi.waitFor(() => expect(changes).toHaveBeenCalledTimes(1), { timeout: 5_000 })
     clock += 20_000
     overview = { status: 200, body: { nodes: [{ name: 'mac', engine: 'llama.cpp', models: ['small-q4', 'big-q8'] }], models: [] } }
+    overviewDelayMs = 400
 
-    const reply = await ask('grid_models_list')
-    // Answered at once from the picture; the read it started lands behind it and is pushed.
+    const reply = await ask('grid_models_list', { rowState: true })
+    // Answered at once from the picture; the read it started lands behind it, for the next ask.
     expect((reply.models as unknown[]).length).toBe(1)
-    await vi.waitFor(() => expect(frames.some((f) => f.type === 'grid_models_changed')).toBe(true), { timeout: 5_000 })
+    await vi.waitFor(() => expect(changes).toHaveBeenCalledTimes(2), { timeout: 5_000 })
 
-    const pushed = frames.find((f) => f.type === 'grid_models_changed')!.payload
-    expect(pushed).not.toHaveProperty('requestId')
-    expect(pushed).toMatchObject({ gridName: OWN, models: [{ id: 'Small-Q4', node: 'mac' }, { id: 'big-q8', node: 'mac' }], supportsModelLaunch: true })
+    expect((await ask('grid_models_list', { rowState: true })).models).toEqual([{ id: 'Small-Q4', node: 'mac' }, { id: 'big-q8', node: 'mac' }])
+    expect(frames.filter((f) => f.type === 'grid_models_changed')).toEqual([])
     // Two overview reads, and one of provider discovery: `big-q8` had no spelling from any other source.
+    // The third ask read nothing.
     expect(seen.map((r) => r.path)).toEqual([`/g/${OWN_ID}${OVERVIEW}`, `/g/${OWN_ID}${OVERVIEW}`, `/g/${OWN_ID}/nodes/discover`])
     expectNoCredential()
   })
@@ -163,9 +246,7 @@ describe('grid_fleet_models_list (the Model Manager) on a sleeping own grid', ()
     const reply = await ask('grid_fleet_models_list', { refresh: true })
 
     expect(reply.error).not.toBe('Running models could not be checked. Try again.')
-    // (The Jev models offered to get are not this grid's engines; they are listed whatever it runs.)
-    expect((reply.models as Array<{ kind?: string }>).filter((m) => m.kind !== 'decision'))
-      .toEqual([expect.objectContaining({ id: 'local:Small-Q4.gguf', state: 'running', gridAsleep: true, canStop: true })])
+    expect(reply.models).toEqual([expect.objectContaining({ id: 'local:Small-Q4.gguf', state: 'running', gridAsleep: true, canStop: true })])
     expect(seen.map((r) => r.path)).toEqual([`/g/${OWN_ID}${OVERVIEW}`])
     expectNoCredential()
     // The owner status is asked once and remembered, not asked on every tick.
@@ -191,10 +272,11 @@ describe('grid_models_list — a person\'s explicit wake (issue 03)', () => {
     await vi.waitFor(() => expect(modelReads()).toHaveLength(1), { timeout: 5_000 })
     expect(modelReads()[0]!.headers.authorization).toBe(`Bearer ${TOKEN}`)
     expect(modelReads()[0]!.headers['user-agent']).toMatch(/^autonomous-harness\/\S+ \(wake\)$/)
-    // It ends, and says so to the window without being asked.
+    // It ends, and the window's next ask says how.
     await service.settled()
-    await vi.waitFor(() => expect(frames.some((f) => f.type === 'grid_models_changed'
-      && (f.payload.grids as Array<Record<string, unknown>>)[0]?.wakeOutcome === 'not_started')).toBe(true), { timeout: 5_000 })
+    const next = await ask('grid_models_list', { rowState: true })
+    expect((next.grids as Array<Record<string, unknown>>)[0]).toMatchObject({ name: OWN, wakeOutcome: 'not_started' })
+    expect(frames.filter((f) => f.type === 'grid_models_changed')).toEqual([])
   })
 })
 
@@ -219,30 +301,6 @@ describe('grid_models_list — computers of mine that seem offline (issue 03)', 
       { id: 'big-model', node: 'studio', unavailable: { reason: 'offline', machine: 'Studio', since: new Date(clock - 60_000).toISOString() } },
     ])
     expect(rows(await ask('grid_models_list'))).toEqual([{ id: 'big-model', node: 'Studio · seems offline' }])
-  })
-
-  it('pushes each window the form it asked for', async () => {
-    await studioServingThenAsleep()
-    const old: typeof frames = []
-    socket.registerLocalClient('local:old-build', { sendFrame: (frame) => { old.push(frame as typeof frames[number]); return true }, sendBinary: () => true })
-    await ask('grid_models_list', { rowState: true })
-    frames.length = 0
-
-    observeMachineList(studioOffline, 'computer-here')
-    clock += 60_000
-    observeMachineList(studioOffline, 'computer-here')
-
-    // Setup can already have pushed the serving/asleep picture to either window.
-    // The coalesced offline update must reach both; their first push need not be it.
-    await vi.waitFor(() => {
-      const current = frames.filter((f) => f.type === 'grid_models_changed').at(-1)
-      const legacy = old.filter((f) => f.type === 'grid_models_changed').at(-1)
-      expect(current).toBeDefined()
-      expect(legacy).toBeDefined()
-      expect(rows(current!.payload)).toEqual([expect.objectContaining({ node: 'studio', unavailable: expect.anything() })])
-      expect(rows(legacy!.payload)).toEqual([{ id: 'big-model', node: 'Studio · seems offline' }])
-    }, { timeout: 5_000 })
-    await socket.unregisterLocalClient('local:old-build')
   })
 })
 
@@ -294,5 +352,26 @@ describe('agent_retarget', () => {
     expect(await ask('agent_retarget', { agentId: 'agent-1', gridModel: 'Small-Q4', gridName: OWN })).toMatchObject({ error: 'ENGINE_NOT_CAPABLE' })
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(modelReads()).toEqual([])
+  })
+})
+
+describe('a test folder something still writes into', () => {
+  it('is removed once the write lands, not left behind with an error', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'grid-reads-late-'))
+    let late = true
+    // A write that lands between a removal emptying the folder and removing it, as the fake grid's did.
+    await removeSettling(() => {
+      if (late) {
+        late = false
+        writeFileSync(join(folder, 'calls.jsonl'), '["info"]\n')
+        throw Object.assign(new Error(`ENOTEMPTY: directory not empty, rmdir '${folder}'`), { code: 'ENOTEMPTY' })
+      }
+      rmSync(folder, { recursive: true, force: true })
+    })
+    expect(existsSync(folder)).toBe(false)
+  })
+
+  it('still fails on anything else', async () => {
+    await expect(removeSettling(() => { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }) })).rejects.toThrow('EACCES')
   })
 })

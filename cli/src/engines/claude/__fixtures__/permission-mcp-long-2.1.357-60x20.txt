@@ -1,0 +1,20 @@
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:mcp__release_notes_server_with_a_long_name__publish_re[39m 
+  [38;5;231mlease_notes_with_a_long_name {"version":"1.2.0"}[39m          
+
+[38;5;248m[49m●[39m Calling release_notes_server_with_a_long_name…
+
+[38;5;153m────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mTool use[0m[39m[49m                                                   
+ [1mrelease_notes_server_with_a_long_name — Publish… To…[0m[38;5;248m[49m (MCP)
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [38;5;248mversion: [39m"1.2.0"
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [3mAbout the [1mrelease_notes_server_with_a_long_name — Publish…
+[0m[39m[49m [2m│[0m[39m[49m [3m[38;5;248mPublish the notes[0m[39m[49m                                      
+
+ Do you want to proceed?                                    
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes[39m                                                   
+   [38;5;248m2. [39mNo                                            
+
+ [38;5;248mtab to amend · esc to cancel[39m                       

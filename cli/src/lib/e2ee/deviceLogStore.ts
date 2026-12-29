@@ -6,9 +6,11 @@
  * daemon and a short-lived `harness devices …` process both read and write it. Beside it,
  * devlog.archive.json: the files of accounts this machine was signed in to before, by account id.
  */
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { env } from '../../config/env.js'
+import { atomicWriteFile, jsonObject, requireState, type TrustFile } from '../secureState.js'
+import type { DevLogToldBy } from './deviceHistory.js'
 import { parseDevLogEntry, type DevLogEntry, type DevLogHead, type DevLogState } from './deviceLog.js'
 
 /** How many of the newest entries are kept verbatim, for a peer that is behind. */
@@ -55,10 +57,20 @@ export interface DevLogDeparted {
   removedByLabel: string
   /** It removed itself (signed out). */
   selfRemoved: boolean
+  /** The device the signer was told by (deviceHistory.ts). */
+  toldBy?: DevLogToldBy
 }
 
 /** How many departed keys are kept; the oldest goes first. */
 export const DEVLOG_DEPARTED = 32
+
+/** Another of the person's trusted devices said "It's mine" for a key that was new here (deviceAck.ts),
+ *  so it is not New here any more: which device, what it was called then, and when this machine read it. */
+export interface DevLogConfirmed {
+  by: string
+  label: string
+  at: number
+}
 
 export interface DevLogFile {
   state: DevLogState | null
@@ -97,6 +109,9 @@ export interface DevLogFile {
   joining?: boolean
   /** New keys removed before anyone looked (oldest first, at most DEVLOG_DEPARTED). */
   departed?: DevLogDeparted[]
+  /** New keys another trusted device confirmed, by pub: "Confirmed on <label>" where a banner would have
+   *  been. Only ever the reason a key left `pending`; it trusts nothing. */
+  confirmed?: Record<string, DevLogConfirmed>
 }
 
 const empty = (): DevLogFile => ({ state: null, recent: [], frozen: null, notifiedUpTo: 0 })
@@ -118,6 +133,24 @@ const isDeparted = (v: unknown): v is DevLogDeparted => {
     && typeof d.machineId === 'string' && typeof d.fingerprint === 'string' && typeof d.addedAt === 'number'
     && typeof d.removedAt === 'number' && typeof d.removedBy === 'string' && typeof d.removedByLabel === 'string'
     && typeof d.selfRemoved === 'boolean'
+}
+
+const isToldBy = (v: unknown): v is DevLogToldBy => {
+  if (!v || typeof v !== 'object') return false
+  const t = v as Record<string, unknown>
+  return typeof t.pub === 'string' && typeof t.label === 'string' && typeof t.fingerprint === 'string' && typeof t.flagged === 'boolean'
+}
+
+const isConfirmed = (v: unknown): v is DevLogConfirmed => {
+  if (!v || typeof v !== 'object') return false
+  const c = v as Record<string, unknown>
+  return typeof c.by === 'string' && typeof c.label === 'string' && typeof c.at === 'number'
+}
+
+/** The confirmed marks of a stored file, each one checked; anything else is dropped. */
+function parseConfirmed(raw: unknown): { confirmed?: Record<string, DevLogConfirmed> } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  return { confirmed: Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, DevLogConfirmed] => isConfirmed(e[1]))) }
 }
 
 /** How many other accounts' files are kept (devlog.archive.json); the oldest goes first. */
@@ -146,7 +179,8 @@ function parseFile(value: unknown): DevLogFile {
     ...(typeof raw.owner === 'string' && raw.owner ? { owner: raw.owner } : {}),
     ...(raw.joining === true ? { joining: true } : {}),
     ...(isConflict(raw.conflict) ? { conflict: raw.conflict } : {}),
-    ...(Array.isArray(raw.departed) ? { departed: raw.departed.filter(isDeparted) } : {}),
+    ...(Array.isArray(raw.departed) ? { departed: raw.departed.filter(isDeparted).map(({ toldBy, ...d }) => (isToldBy(toldBy) ? { ...d, toldBy } : d)) } : {}),
+    ...parseConfirmed(raw.confirmed),
   }
 }
 
@@ -157,18 +191,32 @@ const trimmed = (next: DevLogFile): DevLogFile => ({
   ...(next.departed ? { departed: next.departed.slice(-DEVLOG_DEPARTED) } : {}),
 })
 
+const liveFile = (): string => join(env.ADAPTER_DATA_DIR, 'e2e', 'devlog.json')
+const archiveOf = (file: string): string => file.replace(/(\.json)?$/, '.archive.json')
+
+/** The live log and the archive, for whoever names the trust files that cannot be read. */
+export function deviceLogFiles(): TrustFile[] {
+  const live = liveFile()
+  return [{ file: live, parse: jsonObject }, { file: archiveOf(live), parse: jsonObject }]
+}
+
 export class DeviceLogStore {
   private readonly archiveFile: string
 
-  constructor(private readonly file = join(env.ADAPTER_DATA_DIR, 'e2e', 'devlog.json')) {
-    this.archiveFile = file.replace(/(\.json)?$/, '.archive.json')
+  constructor(private readonly file = liveFile()) {
+    this.archiveFile = archiveOf(file)
   }
 
+  /** The empty log when there is no file. A file that cannot be read throws StateFileUnreadable: the log has no safe
+   *  empty value, and one read as empty would drop the freeze and the rollback protection with its next write. */
   read(): DevLogFile {
-    try { return parseFile(JSON.parse(readFileSync(this.file, 'utf-8'))) } catch { return empty() }
+    const raw = requireState(this.file, jsonObject)
+    return raw ? parseFile(raw) : empty()
   }
 
   write(next: DevLogFile): void {
+    // Read first: a file that cannot be read is never replaced.
+    requireState(this.file, jsonObject)
     this.writeJson(this.file, trimmed(next))
   }
 
@@ -178,7 +226,7 @@ export class DeviceLogStore {
     return next
   }
 
-  /** Keep `file` — the log of an account this machine is leaving — to restore if it comes back. */
+  /** Keep the departing log, in place of an older archived copy. */
   archive(file: DevLogFile): void {
     if (!file.state) return
     const all = this.archived()
@@ -208,6 +256,11 @@ export class DeviceLogStore {
     return kept?.state && kept.state.acct === acct ? kept : null
   }
 
+  /** The kept accounts whose list names `pub`. */
+  archivedNaming(pub: string): string[] {
+    return Object.entries(this.archived()).filter(([, f]) => !!f.state?.active[pub]).map(([acct]) => acct)
+  }
+
   /** A suspension lifted here holds for every kept account too: none of them keeps the key out. */
   unsuspendArchived(pubs: readonly string[]): void {
     if (!pubs.length) return
@@ -225,23 +278,15 @@ export class DeviceLogStore {
     return [...new Set(Object.values(this.archived()).flatMap((f) => f.suspended ?? []))]
   }
 
+  /** Throws StateFileUnreadable as `read` does: read as empty, the archive would lose every kept suspension. */
   private archived(): Record<string, DevLogFile> {
-    try {
-      const raw = JSON.parse(readFileSync(this.archiveFile, 'utf-8')) as unknown
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-      return Object.fromEntries(Object.entries(raw as Record<string, unknown>).map(([acct, f]) => [acct, parseFile(f)]))
-    } catch { return {} }
+    const raw = requireState(this.archiveFile, jsonObject) ?? {}
+    return Object.fromEntries(Object.entries(raw).map(([acct, f]) => [acct, parseFile(f)]))
   }
 
-  /** Written whole or not at all: a torn file would read as no file, and start the log over. */
+  /** Written whole or not at all: the daemon and a `harness devices …` process read it any time. */
   private writeJson(path: string, value: unknown): void {
     mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 })
-    const temp = `${path}.${process.pid}.${Date.now()}.tmp`
-    try {
-      writeFileSync(temp, JSON.stringify(value), { mode: 0o600 })
-      renameSync(temp, path)
-    } finally {
-      try { rmSync(temp, { force: true }) } catch { /* gone with the rename */ }
-    }
+    atomicWriteFile(path, JSON.stringify(value), 'trust')
   }
 }

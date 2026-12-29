@@ -20,6 +20,7 @@ import 'dart:isolate';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../core/runtime_platform.dart';
 import 'ledger_scanner.dart';
 import 'ledger_types.dart';
 
@@ -39,8 +40,10 @@ class OpenCodeLedgerScanner implements LedgerScanner {
   LedgerProvider get provider => LedgerProvider.opencode;
 
   /// Where OpenCode keeps its data — XDG first, as OpenCode itself resolves it.
+  /// Resolved here, on the calling isolate: the scan's own isolate would see
+  /// the process's environment, not the app's (a test's own home, #5923).
   static String? _resolveDataDirectory([Map<String, String>? environment]) {
-    final env = environment ?? Platform.environment;
+    final env = environment ?? RuntimePlatform.environment;
     final xdg = env['XDG_DATA_HOME']?.trim();
     if (xdg != null && xdg.isNotEmpty) return '$xdg/opencode';
     final home = homeDirectory(env);
@@ -136,6 +139,14 @@ class OpenCodeLedgerScanner implements LedgerScanner {
       }
     } on FileSystemException catch (error) {
       if (error.osError?.errorCode == 2) return const [];
+      // Windows uses ERROR_PATH_NOT_FOUND for a missing directory and for
+      // enumerating a file. Only the former means no local usage is present.
+      if (Platform.isWindows &&
+          error.osError?.errorCode == 3 &&
+          await FileSystemEntity.type(directory, followLinks: false) ==
+              FileSystemEntityType.notFound) {
+        return const [];
+      }
       rethrow;
     }
     files.sort((a, b) {

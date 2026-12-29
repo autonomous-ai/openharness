@@ -1,0 +1,13 @@
+{
+  "name": "thornlattice-shop-search",
+  "version": "2.3.0",
+  "private": true,
+  "description": "Product search for the Thornlattice shop",
+  "scripts": {
+    "test": "node --test",
+    "reindex": "node scripts/build-records.js && skimvole index push products build/records.json"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

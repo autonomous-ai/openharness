@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parseProjectFolder, prepareProjectFolder, ProjectFolderError, projectsRoot } from './projectFolder.js'
+import { parseProjectFolder, prepareNewFolder, ProjectFolderError, projectsRoot } from './projectFolder.js'
 
 describe('project folder preparation', () => {
   let root: string
@@ -24,10 +24,10 @@ describe('project folder preparation', () => {
   const now = () => new Date(2026, 8, 3, 9, 5, 7)
 
   it('names a new project after its agent and the time, every part two digits so folders sort', async () => {
-    expect(await prepareProjectFolder({ source: 'new' }, { root, label: 'Codex', now })).toBe(join(root, 'codex-2026-09-03-09-05'))
-    expect(await prepareProjectFolder({ source: 'new' }, { root, label: 'Autonomous Circuit', now })).toBe(join(root, 'autonomous-circuit-2026-09-03-09-05'))
-    expect(await prepareProjectFolder({ source: 'new' }, { root, label: '  ', now })).toBe(join(root, 'harness-2026-09-03-09-05'))
-    expect(await prepareProjectFolder({ source: 'new' }, { root, label: '!!', now })).toBe(join(root, 'harness-2026-09-03-09-05-07'))
+    expect(await prepareNewFolder({ source: 'new' }, { root, label: 'Codex', now })).toBe(join(root, 'codex-2026-09-03-09-05'))
+    expect(await prepareNewFolder({ source: 'new' }, { root, label: 'Autonomous Circuit', now })).toBe(join(root, 'autonomous-circuit-2026-09-03-09-05'))
+    expect(await prepareNewFolder({ source: 'new' }, { root, label: '  ', now })).toBe(join(root, 'harness-2026-09-03-09-05'))
+    expect(await prepareNewFolder({ source: 'new' }, { root, label: '!!', now })).toBe(join(root, 'harness-2026-09-03-09-05-07'))
   })
 
   it('gives a named new project that folder, slugged again here, and never a changed name', async () => {
@@ -36,11 +36,22 @@ describe('project folder preparation', () => {
     expect(parseProjectFolder({ projectSource: 'new', projectName: '../../etc' })).toEqual({ source: 'new', name: 'etc' })
     expect(parseProjectFolder({ projectSource: 'new', projectName: ' .. ' })).toEqual({ source: 'new' })
     expect(parseProjectFolder({ projectSource: 'new', projectName: 7 })).toEqual({ source: 'new' })
-    expect(await prepareProjectFolder({ source: 'new', name: 'My-Game-v2' }, { root, label: 'Codex', now })).toBe(join(root, 'My-Game-v2'))
+    expect(await prepareNewFolder({ source: 'new', name: 'My-Game-v2' }, { root, label: 'Codex', now })).toBe(join(root, 'My-Game-v2'))
     // Asking again is refused rather than answered with "My-Game-v2-2": the folder is theirs to pick.
-    await expect(prepareProjectFolder({ source: 'new', name: 'My-Game-v2' }, { root, label: 'Codex', now }))
+    await expect(prepareNewFolder({ source: 'new', name: 'My-Game-v2' }, { root, label: 'Codex', now }))
       .rejects.toMatchObject({ code: 'PROJECT_EXISTS' })
     expect(await readdir(root)).toEqual(['My-Game-v2'])
+  })
+
+  it('names the folder a typed name found, so an app can offer it, and no folder when what is there is a file', async () => {
+    await mkdir(join(root, 'payments'))
+    await expect(prepareNewFolder({ source: 'new', name: 'payments' }, { root, label: 'Codex', now }))
+      .rejects.toMatchObject({ code: 'PROJECT_EXISTS', folder: join(root, 'payments') })
+    await writeFile(join(root, 'notes'), 'a file, not a project')
+    const refusal = await prepareNewFolder({ source: 'new', name: 'notes' }, { root, label: 'Codex', now }).catch((error: unknown) => error)
+    expect(refusal).toMatchObject({ code: 'PROJECT_EXISTS' })
+    expect((refusal as ProjectFolderError).folder).toBeUndefined()
+    expect(await readFile(join(root, 'notes'), 'utf8')).toBe('a file, not a project')
   })
 
   it('numbers a suggested name past a folder that exists, instead of refusing it', async () => {
@@ -51,13 +62,13 @@ describe('project folder preparation', () => {
       .toEqual({ source: 'new', name: 'robot' })
     const suggested = { source: 'new', name: 'robot-noi-chuyen', suggested: true } as const
     await writeFile(join(root, 'robot-noi-chuyen-2'), 'a file takes the name too')
-    expect(await prepareProjectFolder(suggested, { root, label: 'Codex', now })).toBe(join(root, 'robot-noi-chuyen'))
-    expect(await prepareProjectFolder(suggested, { root, label: 'Codex', now })).toBe(join(root, 'robot-noi-chuyen-3'))
+    expect(await prepareNewFolder(suggested, { root, label: 'Codex', now })).toBe(join(root, 'robot-noi-chuyen'))
+    expect(await prepareNewFolder(suggested, { root, label: 'Codex', now })).toBe(join(root, 'robot-noi-chuyen-3'))
   })
 
   it('gives two projects in the same minute the seconds, then a suffix, and never takes a file’s name', async () => {
     await writeFile(join(root, 'codex-2026-09-03-09-05'), 'keep')
-    const folders = await Promise.all([1, 2, 3].map(() => prepareProjectFolder({ source: 'new' }, { root, label: 'Codex', now })))
+    const folders = await Promise.all([1, 2, 3].map(() => prepareNewFolder({ source: 'new' }, { root, label: 'Codex', now })))
     expect(new Set(folders)).toEqual(new Set([
       join(root, 'codex-2026-09-03-09-05-07'), join(root, 'codex-2026-09-03-09-05-07-2'), join(root, 'codex-2026-09-03-09-05-07-3'),
     ]))
@@ -66,40 +77,8 @@ describe('project folder preparation', () => {
   })
 
   it('uses the clock when no time is given', async () => {
-    const folder = await prepareProjectFolder({ source: 'new' }, { root, label: 'Pi' })
+    const folder = await prepareNewFolder({ source: 'new' }, { root, label: 'Pi' })
     expect(folder).toMatch(/\/pi-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$/)
-  })
-
-  it('publishes a complete clone and never replaces existing files or starts a second clone', async () => {
-    const project = parseProjectFolder({ projectSource: 'remote', repositoryUrl: 'owner/repo' })!
-    const clone = vi.fn(async (url: string, destination: string) => {
-      expect(url).toBe('https://github.com/owner/repo.git')
-      await mkdir(destination)
-      await writeFile(join(destination, 'README.md'), 'saved checkout')
-    })
-    const folder = await prepareProjectFolder(project, { root, clone })
-    expect(folder).toBe(join(root, 'repo'))
-    expect(await readFile(join(folder, 'README.md'), 'utf8')).toBe('saved checkout')
-    expect(await readdir(root)).toEqual(['repo'])
-    await expect(prepareProjectFolder(project, { root, clone })).rejects.toMatchObject({ code: 'PROJECT_EXISTS' })
-    expect(clone).toHaveBeenCalledTimes(1)
-    expect(await readFile(join(folder, 'README.md'), 'utf8')).toBe('saved checkout')
-  })
-
-  it('cleans only its private staging on failure and preserves a concurrently created destination', async () => {
-    const project = parseProjectFolder({ projectSource: 'remote', repositoryUrl: 'owner/repo' })!
-    await expect(prepareProjectFolder(project, { root, clone: async (_, destination) => {
-      await mkdir(destination)
-      throw new ProjectFolderError('CLONE_FAILED', 'Could not clone')
-    } })).rejects.toMatchObject({ code: 'CLONE_FAILED' })
-    expect(await readdir(root)).toEqual([])
-    await expect(prepareProjectFolder(project, { root, clone: async (_, destination) => {
-      await mkdir(destination)
-      await mkdir(join(root, 'repo'))
-      await writeFile(join(root, 'repo', 'draft'), 'keep me')
-    } })).rejects.toMatchObject({ code: 'PROJECT_EXISTS' })
-    expect(await readFile(join(root, 'repo', 'draft'), 'utf8')).toBe('keep me')
-    expect(await readdir(root)).toEqual(['repo'])
   })
 })
 

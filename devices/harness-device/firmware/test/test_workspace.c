@@ -6,6 +6,11 @@
 static void carousel(void)
 {
     ht_tab_carousel_t c={0};
+    // 24 desk tabs page as one list; more than that is cut.
+    ht_tab_carousel_reset(&c,24,23);
+    assert(c.count==24 && ht_tab_carousel_index(&c)==23);
+    ht_tab_carousel_reset(&c,25,24);
+    assert(c.count==24 && ht_tab_carousel_index(&c)==23);
     ht_tab_carousel_reset(&c,0,0);
     ht_tab_carousel_begin(&c,233,100);
     assert(!c.touching && !ht_tab_carousel_end(&c,233,false,175));

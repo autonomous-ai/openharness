@@ -1,0 +1,44 @@
+/**
+ * `harness keys`: from any harness of the account into another, on this computer or another of the person's own
+ * (docs/plans/2026-12-08-leader-sends-keys-design.md, docs/plans/2026-12-10-account-agent-messages-design.md,
+ * docs/plans/2026-12-11-remove-tab-leader-design.md). Run in the sender's own pane, as `harness send` is: the pane says
+ * who is sending, and the daemon that made it judges the command.
+ */
+import { paneCommand, type PaneCommandDeps } from './command.js'
+import { KEYS_LIMITS, KEYS_TIMES } from './keys.js'
+import { MESSAGE_LINES } from './messageLines.js'
+import { MessageError } from './model.js'
+import { lineOf } from '../lib/knownLine.js'
+
+const KEYS_FILL = { count: KEYS_LIMITS.perCommand }
+
+export const KEYS_USAGE = lineOf(MESSAGE_LINES, 'keys_usage', KEYS_FILL)
+
+export interface KeysArgs { name: string; keys: string[]; json: boolean }
+
+/** The keys pass through as typed: the daemon judges them (messages/keys.ts `checkKeys`), so a refused key is counted on
+ *  the sending computer, the one place a command is counted. A line with no teammate or no key is no command: refused
+ *  here, with the usage, and counted nowhere. */
+export function parseKeysArgs(argv: readonly string[]): KeysArgs {
+  let json = false
+  const words: string[] = []
+  for (const value of argv) {
+    if (value === '--json') json = true
+    else if (value.startsWith('-')) throw new MessageError('keys_usage', KEYS_FILL)
+    else words.push(value)
+  }
+  const [name, ...keys] = words
+  if (!name || !keys.length) throw new MessageError('keys_usage', KEYS_FILL)
+  return { name, keys, json }
+}
+
+export function keysCommand(argv: readonly string[], deps: PaneCommandDeps = {}): Promise<number> {
+  return paneCommand(argv, deps, {
+    name: 'keys',
+    parse: parseKeysArgs,
+    payload: (args, pane) => ({ action: 'keys', pane, to: args.name, keys: args.keys }),
+    print: () => 'sent',
+    // Past the daemon's own time for a command: never the generic timeout while a press may still happen.
+    timeoutMs: KEYS_TIMES.wait,
+  })
+}

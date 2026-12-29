@@ -1,30 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
-import type { AgentEngine } from '../engines/types.js'
-import type { AgentCommandOwnershipSnapshot } from './engineBin.js'
-import type { ProcessRow } from './tmux.js'
-import type { RegisteredSession } from './registry.js'
-import {
-  TmuxAgentReconciler,
-  discoverTmuxAgentsFromSnapshot,
-  parsePanes,
-  runtimeKey,
-  type DiscoveredTmuxAgent,
-  type TmuxAgentProbe,
-} from './tmuxAgentDiscovery.js'
-
-const START = 'Mon Aug 10 12:00:00 2026'
-const pane = { tmuxPane: '%1', rootPid: 1, tmuxSessionName: 'harness-claude-1', cwd: '/work/demo' }
-const row = (pid: number, parentPid: number, executable: string, args = executable): ProcessRow => ({
-  pid, parentPid, executable, args, startMarker: START,
-})
-const ownership = (cursor: string[] = [], grok: string[] = []): AgentCommandOwnershipSnapshot => ({
-  cursorFileKeys: new Set(cursor),
-  grokFileKeys: new Set(grok),
-  conflictingFileKeys: new Set(cursor.filter((key) => grok.includes(key))),
-  agentCandidates: [],
-  cursorAgentCandidates: [],
-  grokCandidates: [],
-})
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
+import { cleanPaneTitle } from './tmux.js'
+import { WAITING_PANE_FORMAT } from './nativePaneHold.js'
+import { listTmuxPanes, paneFormat, parsePanes } from './tmuxAgentDiscovery.js'
+import { resetTmuxVersionCache } from './tmuxVersion.js'
 
 it('parses printable tmux separators without truncating a pipe in cwd, and the owner tag after it', () => {
   expect(parsePanes('%1|42|harness-claude-1|/work/a|b|\n%2|84|mysession|/tmp|0123abcd\n')).toEqual([
@@ -37,483 +18,107 @@ it('parses printable tmux separators without truncating a pipe in cwd, and the o
   ])
 })
 
-describe('tmux process agent snapshot discovery', () => {
-  const fixtures: Array<[AgentEngine, string, string]> = [
-    ['claude', 'claude', 'claude'],
-    ['codex', 'codex', 'codex'],
-    ['cursor', 'cursor-agent', 'cursor-agent'],
-    ['opencode', 'opencode', 'opencode'],
-    ['pi', 'pi', 'pi'],
-    ['hermes', 'python', '/opt/hermes-agent/hermes'],
-    ['hermes', 'python3', "python3 -I -I -c import sys, runpy; sys.path.insert(0, '/opt/custom'); runpy.run_module('hermes_cli.main', run_name='__main__')"],
-    ['commandcode', '⌘ Project', '⌘ Project'],
-    ['devin', 'devin', 'devin'],
-    ['muse', 'muse-bin-1.2.3', 'muse-bin-1.2.3'],
-    ['amp', 'amp', 'amp'],
-    ['kilo', 'kilo', 'kilo'],
-    ['grok', 'grok', 'grok'],
-    ['agy', 'agy', 'agy'],
-    ['copilot', 'copilot', 'copilot'],
-  ]
+// Which server a pane is on, read in the same listing: another server than the last one's means the last one's panes
+// ended with it (#5407).
+it('reads the server each pane is on after its root pid', () => {
+  expect(parsePanes('%1|42:4242|harness-claude-1|/work|0123abcd\n')).toEqual([
+    { tmuxPane: '%1', rootPid: 42, server: '4242', tmuxSessionName: 'harness-claude-1', cwd: '/work', owner: '0123abcd' },
+  ])
+  // A server it cannot read names none: the pane is still listed.
+  expect(parsePanes('%1|42:x|s|/w|o\n%2|43:|s|/w|o\n')).toEqual([
+    { tmuxPane: '%1', rootPid: 42, tmuxSessionName: 's', cwd: '/w', owner: 'o' },
+    { tmuxPane: '%2', rootPid: 43, tmuxSessionName: 's', cwd: '/w', owner: 'o' },
+  ])
+})
 
-  it.each(fixtures)('recognizes the plain %s CLI process', (engine, executable, args) => {
-    const result = discoverTmuxAgentsFromSnapshot([pane], [row(1, 0, 'zsh'), row(2, 1, executable, args)], 900)
-    expect(result.agents).toHaveLength(1)
-    expect(result.agents[0]).toMatchObject({ engine, tmuxPane: '%1', cwd: '/work/demo' })
+// The title rides in discovery's own listing, so no second `list-panes` reads it (#5674). The pane's id is listed again
+// before it: a cwd ends at the first `|<pane id>|`, and the title runs from there to the owner tag after the last `|`.
+describe('each pane\'s title, from the one listing', () => {
+  it('says whether each pane is a waiting shell only in the listing that asks', () => {
+    expect(paneFormat(true, true)).toBe(paneFormat(true).replace('#{start_time}|', `#{start_time}:${WAITING_PANE_FORMAT}|`))
+    expect(parsePanes('%1|42:7:1766000000:0|s|/w|o\n%2|43:7:1766000000:1|s|/w|o\n%3|44:7:1766000000|s|/w|o\n').map(({ server, waiting }) => [server, waiting]))
+      .toEqual([['7:1766000000', false], ['7:1766000000', true], ['7:1766000000', undefined]])
   })
 
-  it('classifies each vendor agent alias from the executable file identity', () => {
-    const commands = ownership(['cursor-file'], ['grok-file'])
-    const cursorRow = { ...row(2, 1, 'agent'), imageFileKey: 'cursor-file' }
-    const grokRow = { ...row(2, 1, 'agent'), imageFileKey: 'grok-file' }
-
-    expect(discoverTmuxAgentsFromSnapshot([pane], [row(1, 0, 'zsh'), cursorRow], 900, commands)
-      .agents[0]?.engine).toBe('cursor')
-    expect(discoverTmuxAgentsFromSnapshot([pane], [row(1, 0, 'zsh'), grokRow], 900, commands)
-      .agents[0]?.engine).toBe('grok')
-  })
-
-  it('does not guess an unresolved agent alias and lets a pane-scoped vendor hook resolve it', () => {
-    const commands = ownership(['cursor-file'], ['grok-file'])
-    const rows = [row(1, 0, 'zsh'), row(2, 1, 'agent')]
-    const unresolved = discoverTmuxAgentsFromSnapshot([pane], rows, 900, commands)
-    expect(unresolved.agents).toEqual([])
-    expect(unresolved.ambiguousPanes.has('%1')).toBe(true)
-
-    const hinted = discoverTmuxAgentsFromSnapshot(
-      [pane], rows, 900, commands, new Map([['%1', 'grok']]),
-    )
-    expect(hinted.agents[0]?.engine).toBe('grok')
-
-    const conflict = ownership(['same-file'], ['same-file'])
-    const conflicted = discoverTmuxAgentsFromSnapshot(
-      [pane], [row(1, 0, 'zsh'), { ...row(2, 1, 'agent'), imageFileKey: 'same-file' }],
-      900, conflict, new Map([['%1', 'grok']]),
-    )
-    expect(conflicted.agents).toEqual([])
-    expect(conflicted.ambiguousPanes.has('%1')).toBe(true)
-  })
-
-  it('does not let a nested sub-agent steal a pane from an unresolved top-level agent alias', () => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, 'agent'), row(3, 2, 'codex')],
-      900,
-      ownership(),
-    )
-    expect(result.agents).toEqual([])
-    expect(result.ambiguousPanes.has('%1')).toBe(true)
-  })
-
-  it('keeps a file-identified Grok parent while agent-named sub-agent PIDs churn', () => {
-    const commands = ownership(['cursor-file'], ['grok-file'])
-    const first = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), { ...row(2, 1, 'agent'), imageFileKey: 'grok-file' }, row(3, 2, 'cursor-agent')],
-      900,
-      commands,
-    )
-    const second = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), { ...row(2, 1, 'agent'), imageFileKey: 'grok-file' }, row(30, 2, 'cursor-agent')],
-      900,
-      commands,
-    )
-    expect(first.agents[0]?.engine).toBe('grok')
-    expect(first.agents[0]?.processIdentity.pid).toBe(2)
-    expect(runtimeKey(first.agents[0])).toBe(runtimeKey(second.agents[0]))
-  })
-
-  const wrappers: Array<[AgentEngine, string, string]> = [
-    ['claude', 'node', '/opt/lib/node_modules/@anthropic-ai/claude-code/cli.js'],
-    ['codex', 'node', '/opt/lib/node_modules/@openai/codex/bin/codex.js'],
-    ['cursor', 'node', '/opt/cursor-agent/versions/1.2.3/index.js'],
-    ['opencode', 'opencode.exe', '/opt/lib/node_modules/opencode-ai/bin/opencode.exe'],
-    ['pi', 'node', '/opt/lib/node_modules/pi-coding-agent/dist/cli.js'],
-    ['hermes', 'python3', '/opt/hermes-agent/hermes'],
-    ['commandcode', 'node', '/opt/lib/node_modules/command-code/dist/index.mjs'],
-    ['devin', 'python3', '/opt/devin/cli/_versions/1.2.3/bin/devin'],
-    ['muse', 'muse-bin-0.1.0-R708.1', 'muse-bin-0.1.0-R708.1'],
-    ['amp', 'node', '/opt/.amp/bin/amp'],
-    ['kilo', 'node', '/opt/lib/node_modules/@kilocode/cli/bin/kilo'],
-    ['grok', 'node', '/opt/.grok/bin/grok'],
-    ['agy', 'agy', '/home/demo/.local/bin/agy'],
-    ['copilot', 'node', '/opt/lib/node_modules/@github/copilot/npm-loader.js'],
-  ]
-
-  it.each(wrappers)('recognizes the installed/wrapper form for %s', (engine, executable, args) => {
-    const result = discoverTmuxAgentsFromSnapshot([pane], [row(1, 0, 'zsh'), row(2, 1, executable, args)], 900)
-    expect(result.agents).toHaveLength(1)
-    expect(result.agents[0].engine).toBe(engine)
-  })
-
-  it('discovers a native Claude version target before it rewrites argv to claude', () => {
-    const native = '/home/demo/.local/share/claude/versions/2.1.246'
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, '2.1.246', native)],
-      900,
-    )
-    expect(result.agents).toHaveLength(1)
-    expect(result.agents[0]).toMatchObject({ engine: 'claude', tmuxPane: '%1' })
-  })
-
-  const installPrefixes = [
-    '/usr/local',
-    '/opt/homebrew',
-    '/nix/store/abc123-agent-cli',
-    '/home/test/.local/share/pnpm/global/5',
-  ]
-
-  it.each(wrappers.flatMap(([engine, executable, args]) => installPrefixes.map((prefix) => [
-    engine,
-    executable,
-    args.replace('/opt', prefix),
-  ] as const)))('recognizes %s under arbitrary install prefix (%s)', (engine, executable, args) => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, executable, args)],
-      900,
-    )
-    expect(result.agents[0]?.engine).toBe(engine)
-  })
-
-  it('recognizes an interpreter entrypoint under a quoted install prefix with spaces', () => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, 'node', 'node "/Applications/Agent Tools/lib/node_modules/@openai/codex/bin/codex.js"')],
-      900,
-    )
-    expect(result.agents[0]?.engine).toBe('codex')
-  })
-
-  it('honors a configured engine path with a custom executable name', () => {
-    const previous = process.env.CODEX_PATH
-    process.env.CODEX_PATH = '/srv/company-tools/company-coding-agent'
-    try {
-      const result = discoverTmuxAgentsFromSnapshot(
-        [pane],
-        [row(1, 0, 'zsh'), row(2, 1, 'company-coding-agent', '/srv/company-tools/company-coding-agent')],
-        900,
-      )
-      expect(result.agents[0]?.engine).toBe('codex')
-    } finally {
-      if (previous === undefined) delete process.env.CODEX_PATH
-      else process.env.CODEX_PATH = previous
-    }
-  })
-
-  it('never treats engine names in prompt arguments as process entrypoints', () => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, 'python3', 'python3 /work/runner.py compare claude codex agent opencode pi hermes cmd devin muse amp kilo grok')],
-      900,
-    )
-    expect(result.agents).toEqual([])
-  })
-
-  it('does not infer an agent from an engine-named repository path', () => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, 'node', 'node /work/codex/tests/runner.js')],
-      900,
-    )
-    expect(result.agents).toEqual([])
-  })
-
-  it('does not treat inline shell source as the process entrypoint', () => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, 'bash', 'bash -c "printf claude codex kilo"')],
-      900,
-    )
-    expect(result.agents).toEqual([])
-  })
-
-  it.each(['kilo', 'kilocode'])('recognizes the public %s wrapper command', (command) => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, 'node', `node /any/prefix/bin/${command}`)],
-      900,
-    )
-    expect(result.agents[0]?.engine).toBe('kilo')
-  })
-
-  it('recognizes Command Code after it rewrites its process title', () => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, '⌘ Implement lifecycle plan', '⌘ Implement lifecycle plan')],
-      900,
-    )
-    expect(result.agents[0]?.engine).toBe('commandcode')
-  })
-
-  it('creates independent agents for two panes running the same engine', () => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane, { tmuxPane: '%2', rootPid: 10, tmuxSessionName: 'harness-claude-2', cwd: '/work/other' }],
-      [row(1, 0, 'zsh'), row(2, 1, 'claude'), row(10, 0, 'zsh'), row(11, 10, 'claude')],
-      900,
-    )
-    expect(result.agents.map((agent) => [agent.tmuxPane, agent.engine])).toEqual([
-      ['%1', 'claude'], ['%2', 'claude'],
+  it('parses each pane\'s title from the one listing', () => {
+    expect(paneFormat(true)).toBe(`#{pane_id}|#{pane_pid}:#{pid}:#{start_time}|#{session_name}|#{pane_current_path}|#{pane_id}|#{s/^(${'.'.repeat(160)}).*/\\1/:pane_title}|#{@harness_daemon}`)
+    expect(parsePanes('%1|42:7:1766000000|harness-claude-1|/work/a|%1|✳ Fix the login test|daemon-a\n%2|43:7:1766000000|harness-codex-2|/work/b|%2||daemon-a\n')).toEqual([
+      { tmuxPane: '%1', rootPid: 42, server: '7:1766000000', tmuxSessionName: 'harness-claude-1', cwd: '/work/a', title: '✳ Fix the login test', owner: 'daemon-a' },
+      { tmuxPane: '%2', rootPid: 43, server: '7:1766000000', tmuxSessionName: 'harness-codex-2', cwd: '/work/b', title: '', owner: 'daemon-a' },
     ])
   })
 
-  it('keeps the shallow supported parent and ignores a nested supported sub-agent', () => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, 'claude'), row(3, 2, 'codex')],
-      900,
-    )
-    expect(result.agents.map((agent) => agent.engine)).toEqual(['claude'])
+  // An engine sets its pane's title (OSC 0/2): text from outside, which must never say whose pane it is or where it works.
+  it.each([
+    ['a "|"', 'Fix | login'],
+    ['the pane\'s own id between bars', 'Fix |%9| login'],
+    ['an owner-like tail', 'Fix login|daemon-b'],
+    ['all of them', '|%9|/elsewhere|%9|t|daemon-b|'],
+  ])('a title holding %s moves neither the cwd nor the owner', (_what, title) => {
+    expect(parsePanes(`%9|42:7:1766000000|harness-claude-1|/work/a|%9|${title}|daemon-a\n`)).toEqual([
+      { tmuxPane: '%9', rootPid: 42, server: '7:1766000000', tmuxSessionName: 'harness-claude-1', cwd: '/work/a', title, owner: 'daemon-a' },
+    ])
   })
 
-  it('keeps the same parent identity while nested sub-agent PIDs churn', () => {
-    const first = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [
-        row(1, 0, 'zsh'),
-        row(2, 1, 'claude'),
-        row(3, 2, 'node', 'node /work/helper.js'),
-        row(4, 3, 'codex'),
-      ],
-      900,
-    )
-    const second = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [
-        row(1, 0, 'zsh'),
-        row(2, 1, 'claude'),
-        row(30, 2, 'node', 'node /work/helper.js'),
-        row(40, 30, 'agent'),
-      ],
-      900,
-    )
-    expect(first.agents[0]?.processIdentity.pid).toBe(2)
-    expect(second.agents[0]?.processIdentity.pid).toBe(2)
-    expect(runtimeKey(first.agents[0])).toBe(runtimeKey(second.agents[0]))
-  })
-
-  it('excludes recap/voice/one-shot descendants of the harness daemon', () => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(20, 1, 'node', 'node cli.js __run'), row(21, 20, 'codex', 'codex exec recap')],
-      20,
-    )
-    expect(result.agents).toEqual([])
-  })
-
-  it('does not guess when two top-level supported processes tie', () => {
-    const result = discoverTmuxAgentsFromSnapshot(
-      [pane],
-      [row(1, 0, 'zsh'), row(2, 1, 'claude'), row(3, 1, 'codex')],
-      900,
-    )
-    expect(result.agents).toEqual([])
-    expect(result.ambiguousPanes.has('%1')).toBe(true)
+  it('a cwd holding "|" keeps its title', () => {
+    expect(parsePanes('%3|42:7:1766000000|harness-claude-1|/work/a|b|%3|Write the docs|daemon-a\n')).toEqual([
+      { tmuxPane: '%3', rootPid: 42, server: '7:1766000000', tmuxSessionName: 'harness-claude-1', cwd: '/work/a|b', title: 'Write the docs', owner: 'daemon-a' },
+    ])
   })
 })
 
-function observed(pid: number, engine: AgentEngine = 'claude'): DiscoveredTmuxAgent {
-  return {
-    engine,
-    tmuxPane: '%1',
-    cwd: '/work/demo',
-    processIdentity: { pid, executable: engine, startMarker: `${START} ${pid}` },
-    args: engine,
-    resumeSessionId: null,
+// The listing covers every pane on the server, the person's own too, and Node kills a child that writes over 1 MiB: one
+// program's title of 1 MB made every pane unreadable for as long as it stood (#5674, tmux 3.7c).
+describe('a title as long as tmux keeps, in a pane Harness does not own', () => {
+  let server: IsolatedTmux
+  beforeEach(async () => {
+    resetTmuxVersionCache()
+    server = await isolatedTmux()
+    // The listing's own bare `tmux` reaches this private server and no other.
+    vi.stubEnv('TMUX', undefined)
+    vi.stubEnv('TMUX_PANE', undefined)
+    vi.stubEnv('TMUX_TMPDIR', server.root)
+  })
+  afterEach(async () => {
+    await server.close()
+    vi.unstubAllEnvs()
+  })
+
+  /** A session whose program prints [title] (OSC 2), and its pane once tmux has read it. */
+  const titled = async (session: string, title: string): Promise<string> => {
+    const file = join(server.root, session)
+    writeFileSync(file, `\x1b]2;${title}\x1b\\ready`)
+    const pane = await server.run('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', session, `cat '${file}'; exec sleep 600`)
+    await vi.waitFor(async () => expect(await server.run('capture-pane', '-p', '-t', pane)).toContain('ready'), { timeout: 10_000 })
+    return pane
   }
-}
 
-function registered(agent: DiscoveredTmuxAgent, agentId = 'agent-1'): RegisteredSession {
-  return {
-    schemaVersion: 2,
-    active: true,
-    agentId,
-    sessionId: '',
-    boundAt: null,
-    engine: agent.engine,
-    transcriptPath: null,
-    projectDir: 'demo',
-    cwd: agent.cwd,
-    tmuxPane: agent.tmuxPane,
-    runtimes: [{ backend: 'tmux', paneId: agent.tmuxPane }],
-    primaryRuntimeKey: `tmux\u0000${agent.tmuxPane}`,
-    source: null,
-    title: null,
-    model: null,
-    cliVersion: null,
-    processIdentity: agent.processIdentity,
-    registeredAt: 1,
-    touchedAt: 1,
-    lastHookAt: 1,
-    lastTranscriptAt: 1,
-  }
-}
+  // tmux's own width cut (`#{=N:}`) counts cells: it lets the last two through whole.
+  it.each([
+    ['letters', 'x'.repeat(600_000)],
+    ['characters with no width', `a${'\u200b'.repeat(200_000)}`],
+    ['a tmux style', `#[${'z'.repeat(600_000)}]`],
+  ])('leaves every other pane readable (%s)', async (_what, title) => {
+    await titled('mine', title)
+    await titled('mine-too', title)
+    const pane = await titled('harness-claude-1', '✳ Fix the login test')
 
-const success = (agents: DiscoveredTmuxAgent[], panes = new Set(['%1'])): TmuxAgentProbe => ({
-  ok: true,
-  agents,
-  panes,
-  ambiguousPanes: new Set(),
-})
+    expect(await listTmuxPanes('daemon-a')).toMatchObject({ ok: true, panes: [{ tmuxPane: pane, title: '✳ Fix the login test' }] })
+  }, 30_000)
 
-describe('tmux process agent lifecycle reconciliation', () => {
-  it('creates on the first positive scan and removes only after two confirmed misses', async () => {
-    let current: RegisteredSession[] = []
-    const live = observed(10)
-    const probes = [success([live]), success([]), success([])]
-    const removed: string[] = []
-    const reconciler = new TmuxAgentReconciler({
-      current: () => current,
-      probe: async () => probes.shift()!,
-      onDiscovered: (agent) => { current = [registered(agent)] },
-      onObserved: () => {},
-      onRemoved: (agent) => { removed.push(agent.agentId); current = [] },
-    })
-    await reconciler.trigger()
-    expect(current).toHaveLength(1)
-    await reconciler.trigger()
-    expect(removed).toEqual([])
-    await reconciler.trigger()
-    expect(removed).toEqual(['agent-1'])
-  })
+  it.each([
+    ['letters', '✳ Fix the login test '.repeat(50)],
+    ['wide characters', `✳ ${'日本語の題名'.repeat(50)}`],
+    ['emoji', '👩\u200d👩\u200d👧 🇻🇳 '.repeat(50)],
+    ['combining marks', 'नमस्ते दुनिया '.repeat(50)],
+    ['number signs', `${'### a ## b # c '.repeat(50)}`],
+  ])('a cut title names the harness as the whole one does (%s)', async (_what, title) => {
+    await titled('harness-claude-1', title)
 
-  it('does not count a failed probe as a miss', async () => {
-    const live = observed(10)
-    let current = [registered(live)]
-    const probes: TmuxAgentProbe[] = [
-      { ok: false, error: 'ps timed out' },
-      success([]),
-      success([]),
-    ]
-    const removed = vi.fn(() => { current = [] })
-    const reconciler = new TmuxAgentReconciler({
-      current: () => current,
-      probe: async () => probes.shift()!,
-      onDiscovered: () => {},
-      onObserved: () => {},
-      onRemoved: removed,
-    })
-    await reconciler.trigger()
-    await reconciler.trigger()
-    expect(removed).not.toHaveBeenCalled()
-    await reconciler.trigger()
-    expect(removed).toHaveBeenCalledTimes(1)
-  })
+    const listed = await listTmuxPanes('daemon-a')
 
-  it('holds the current agent through a detached same-depth sub-agent ambiguity', async () => {
-    const live = observed(10)
-    const current = [registered(live)]
-    const ambiguous: TmuxAgentProbe = {
-      ok: true,
-      agents: [],
-      panes: new Set(['%1']),
-      ambiguousPanes: new Set(['%1']),
-    }
-    const probes = [ambiguous, ambiguous, success([live])]
-    const discovered = vi.fn()
-    const removed = vi.fn()
-    const observedAgain = vi.fn()
-    const reconciler = new TmuxAgentReconciler({
-      current: () => current,
-      probe: async () => probes.shift()!,
-      onDiscovered: discovered,
-      onObserved: observedAgain,
-      onRemoved: removed,
-    })
-
-    await reconciler.trigger()
-    await reconciler.trigger()
-    expect(discovered).not.toHaveBeenCalled()
-    expect(removed).not.toHaveBeenCalled()
-    await reconciler.trigger()
-    expect(observedAgain).toHaveBeenCalledWith(live, current[0])
-    expect(removed).not.toHaveBeenCalled()
-  })
-
-  it('serializes scans and coalesces every trigger received during one slow pass', async () => {
-    let releaseFirst!: () => void
-    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve })
-    let calls = 0
-    let active = 0
-    let maxActive = 0
-    const reconciler = new TmuxAgentReconciler({
-      current: () => [],
-      probe: async () => {
-        calls++
-        active++
-        maxActive = Math.max(maxActive, active)
-        if (calls === 1) await firstGate
-        active--
-        return success([])
-      },
-      onDiscovered: () => {},
-      onObserved: () => {},
-      onRemoved: () => {},
-    })
-
-    const first = reconciler.trigger()
-    const second = reconciler.trigger()
-    const third = reconciler.trigger()
-    expect(calls).toBe(1)
-    releaseFirst()
-    await Promise.all([first, second, third])
-    expect(calls).toBe(2)
-    expect(maxActive).toBe(1)
-  })
-
-  it('replaces a changed process in the same pane immediately', async () => {
-    const old = observed(10)
-    const replacement = observed(11, 'codex')
-    let current = [registered(old)]
-    const order: string[] = []
-    const reconciler = new TmuxAgentReconciler({
-      current: () => current,
-      probe: async () => success([replacement]),
-      onDiscovered: (agent) => { order.push('add'); current = [registered(agent, 'agent-2')] },
-      onObserved: () => {},
-      onRemoved: () => { order.push('remove'); current = [] },
-    })
-    await reconciler.trigger()
-    expect(order).toEqual(['remove', 'add'])
-    expect(current[0]).toMatchObject({ agentId: 'agent-2', engine: 'codex' })
-  })
-
-  it('treats PID reuse with a new start marker as immediate replacement', async () => {
-    const old = observed(10)
-    const replacement = { ...observed(10), processIdentity: { ...observed(10).processIdentity, startMarker: `${START} reused` } }
-    let current = [registered(old)]
-    const order: string[] = []
-    const reconciler = new TmuxAgentReconciler({
-      current: () => current,
-      probe: async () => success([replacement]),
-      onDiscovered: (agent) => { order.push('add'); current = [registered(agent, 'agent-2')] },
-      onObserved: () => {},
-      onRemoved: () => { order.push('remove'); current = [] },
-    })
-    await reconciler.trigger()
-    expect(order).toEqual(['remove', 'add'])
-    expect(current[0].agentId).toBe('agent-2')
-  })
-
-  it('suppresses a deleted runtime until that exact identity disappears', async () => {
-    const live = observed(10)
-    let current: RegisteredSession[] = []
-    const probes = [success([live]), success([]), success([observed(11)])]
-    const added: string[] = []
-    const reconciler = new TmuxAgentReconciler({
-      current: () => current,
-      probe: async () => probes.shift()!,
-      onDiscovered: (agent) => { added.push(runtimeKey(agent)); current = [registered(agent)] },
-      onObserved: () => {},
-      onRemoved: () => { current = [] },
-    })
-    reconciler.suppress(live)
-    await reconciler.trigger()
-    expect(added).toEqual([])
-    await reconciler.trigger()
-    await reconciler.trigger()
-    expect(added).toEqual([runtimeKey(observed(11))])
-  })
+    const [pane] = listed.ok ? listed.panes : []
+    expect(pane.title!.length).toBeLessThan(title.length)
+    expect(cleanPaneTitle(pane.title!)).toBe(cleanPaneTitle(title))
+  }, 30_000)
 })

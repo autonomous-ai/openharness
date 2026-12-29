@@ -1,11 +1,16 @@
 import { spawn } from 'node:child_process'
-import { accessSync, chmodSync, constants, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 
 import { env } from '../config/env.js'
-import { gridChildEnv, managedGridPath, meetsVersionFloor } from './gridExec.js'
-import { managedNodePath } from './nodeRuntime.js'
+import { gridAvailable, gridChildEnv, gridCommand, gridVersion, managedGridPath, meetsVersionFloor } from './gridExec.js'
+import { installGrid } from './gridInstall.js'
+import { followWindowsGridPin } from './gridWindowsPin.js'
+import { MINIMUM_NODE_MAJOR, compareNodeVersions, managedNodePath, nodeVersionOf } from './nodeRuntime.js'
+import { removeQuietly } from './removePath.js'
+import { atomicWriteFile } from './secureState.js'
 import { RUNTIME_DOWNLOAD_LIMITS, downloadVerified } from './selfUpdate.js'
+import { systemProgram } from './windows/powershell.js'
 
 /**
  * Provisioning the Node the CLI runs on, from inside the CLI.
@@ -14,18 +19,43 @@ import { RUNTIME_DOWNLOAD_LIMITS, downloadVerified } from './selfUpdate.js'
  * so a computer installed before the product owned its Node keeps a launcher that execs a bare `node`
  * (or an absolute path to a system Node that may since have been removed), and stays broken until
  * somebody re-runs an installer by hand. Doing it here means `harness start` and the post-update
- * restart repair the machine themselves.
+ * restart repair the machine themselves, and the updater moves an installed managed Node to the
+ * version the runtime manifest pins ([ensureNodeFollowsPin]).
  *
  * Everything in this file is best-effort and returns rather than throws: a daemon must not fail to
  * start because a download failed. It keeps running on the interpreter it already has, and tries
  * again next start.
  */
 
-/** `darwin-arm64` | `darwin-x64` | `linux-arm64` | `linux-x64`, or null off those platforms. */
-function platformKey(): string | null {
-  const os = process.platform === 'darwin' ? 'darwin' : process.platform === 'linux' ? 'linux' : null
-  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : null
-  return os && arch ? `${os}-${arch}` : null
+/** `darwin-*` | `linux-*` | `win32-*` for arm64 and x64: the keys every runtime manifest uses. Null elsewhere. */
+export function platformKey(platform: NodeJS.Platform = process.platform, arch: string = process.arch): string | null {
+  const os = platform === 'darwin' || platform === 'linux' || platform === 'win32' ? platform : null
+  const cpu = arch === 'arm64' ? 'arm64' : arch === 'x64' ? 'x64' : null
+  return os && cpu ? `${os}-${cpu}` : null
+}
+
+/**
+ * How a runtime's archive is unpacked. On Unix it is nodejs.org's `.tar.gz` with /usr/bin/tar. On Windows it is
+ * the `.zip`, unpacked by the bsdtar that Windows has shipped in System32 since 1803, which reads zip. It is never
+ * a `tar` found on PATH: Git for Windows puts GNU tar there, which cannot read a zip.
+ */
+export function unpackCommand(
+  archive: string,
+  into: string,
+  platform: NodeJS.Platform = process.platform,
+): { file: string; args: string[] } {
+  if (platform === 'win32') return { file: systemProgram('tar.exe'), args: ['-xf', archive, '-C', into] }
+  return { file: '/usr/bin/tar', args: ['-xzf', archive, '-C', into] }
+}
+
+/**
+ * What differs on Windows: nodejs.org's archive is a zip with `node.exe` at its root folder, not `bin/node`. The
+ * pointer line ends in CRLF there, as install.ps1 writes it (installLayout.ts writePointer).
+ */
+export function runtimeLayout(platform: NodeJS.Platform = process.platform): { archiveSuffix: '.zip' | '.tar.gz'; nodeBinary: string; eol: string } {
+  return platform === 'win32'
+    ? { archiveSuffix: '.zip', nodeBinary: 'node.exe', eol: '\r\n' }
+    : { archiveSuffix: '.tar.gz', nodeBinary: join('bin', 'node'), eol: '\n' }
 }
 
 interface RuntimeArtifact {
@@ -113,14 +143,19 @@ interface ManagedArchive {
   /** What this daemon already resolved to under the runtime dir, or null when nothing is there. */
   installed: () => string | null
   /**
-   * Whether an installed runtime that is not the manifest's version is replaced. Node stops at "one
-   * is installed" — which version is the installer's business, and a daemon must not swap the
-   * interpreter it is running on. The grid follows the PIN: the manifest names the version this build
-   * of the CLI drives, and a pin that moved must reach a machine that already has an older one.
+   * Whether an installed runtime that is not the manifest's version is replaced: a pin that moved must
+   * reach a machine that already has an older one. The grid always follows it: the manifest names the
+   * version this build of the CLI drives. Node follows it only in the updater, and only up
+   * ([ensureNodeFollowsPin]): a daemon must not swap the interpreter it is running on, so the new Node is
+   * named only together with a staged build, on its probation. A start only installs a Node where there
+   * is none ([ensureManagedRuntime]).
    */
   followsPin: boolean
   /** A version the manifest may not go below — this daemon's floor, which a manifest cannot lower. */
   acceptsVersion?: (version: string) => boolean
+  /** Whether the installed runtime is moved to the manifest's [version]; left out, to any but its own. Node is never
+   *  moved down, nor to the version it has ([ensureNodeFollowsPin]). */
+  movesTo?: (version: string) => boolean
   /** Does the laid-down binary run on this computer? Asked before the pointer is written. */
   runs: (binary: string) => Promise<boolean>
   /**
@@ -129,17 +164,24 @@ interface ManagedArchive {
    * write to is what makes that fail loudly instead of overwriting the pin.
    */
   readOnly?: boolean
+  /** Whether the runtimes this one replaces, but the last, are removed (see [retireSuperseded]). */
+  retiresSuperseded: boolean
+  /** Whether `current-<name>` is left as it is: the caller names the new runtime there itself, when it is time. */
+  leavesPointer?: boolean
+  /** How long the manifest may take to answer; [MANIFEST_TIMEOUT_MS] unless the caller has less time. */
+  manifestTimeoutMs?: number
   log: (message: string) => void
 }
 
-/**
- * Install [spec]'s runtime from its manifest, or move to the version the manifest pins, or leave it
- * be. Returns the binary this daemon should use — which is whatever it already had whenever the
- * manifest, the download or the unpacked binary cannot be trusted — or null when there is nothing.
- *
- * Everything here is best-effort and returns rather than throws: a daemon must not fail to start
- * because a download failed.
- */
+/** A manifest that does not answer must not hold up a start or an update for as long as the OS keeps a socket. */
+const MANIFEST_TIMEOUT_MS = 15_000
+
+/** Why a runtime was not moved to what the manifest names. 'unmanaged' is [ensureNodeFollowsPin]'s alone. */
+export type NodeMigrationReason = 'no-manifest-entry' | 'manifest-unreachable' | 'download-failed' | 'does-not-run' | 'unmanaged'
+
+/** `version`: the manifest's, once it was read and accepted; null before. */
+type ArchiveResult = { path: string | null; reason: Exclude<NodeMigrationReason, 'unmanaged'> | null; version: string | null }
+
 /**
  * The staging folders of processes that are gone: a core that exited in the middle of an unpack (an
  * update's handoff, a master's restart) left its `.<name>-staging-<pid>-<time>`, the archive and a
@@ -153,7 +195,8 @@ function sweepStaging(name: string): void {
     if (!entry.startsWith(prefix)) continue
     const pid = Number(entry.slice(prefix.length).split('-')[0])
     if (Number.isSafeInteger(pid) && pid > 0 && processAlive(pid)) continue
-    try { rmSync(join(env.ADAPTER_RUNTIME_DIR, entry), { recursive: true, force: true }) } catch { /* the next start tries again */ }
+    // The next start tries again.
+    removeQuietly(join(env.ADAPTER_RUNTIME_DIR, entry))
   }
 }
 
@@ -161,50 +204,71 @@ function processAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM' }
 }
 
-async function ensureManagedArchive(spec: ManagedArchive): Promise<string | null> {
+/**
+ * Install [spec]'s runtime from its manifest, or move to the version the manifest pins, or leave it
+ * be. `path` is the binary this daemon should use — which is whatever it already had whenever the
+ * manifest, the download or the unpacked binary cannot be trusted — or null when there is nothing;
+ * `reason` says why it stopped short of the manifest's, and is null when it did not; `version` is the
+ * manifest's.
+ *
+ * Everything here is best-effort and returns rather than throws: a daemon must not fail to start
+ * because a download failed.
+ */
+async function ensureManagedArchive(spec: ManagedArchive): Promise<ArchiveResult> {
   sweepStaging(spec.name)
   const installed = spec.installed()
-  if (installed && !spec.followsPin) return installed
+  let version: string | null = null
+  const kept = (reason: ArchiveResult['reason']): ArchiveResult => ({ path: installed, reason, version })
+  if (installed && !spec.followsPin) return kept(null)
   const key = platformKey()
-  if (!key) return installed
+  if (!key) return kept('no-manifest-entry')
+  const layout = runtimeLayout()
 
+  // What a throw means depends on how far it got: reading the manifest, or laying the runtime down.
+  let failure: ArchiveResult['reason'] = 'manifest-unreachable'
   try {
-    const response = await fetch(spec.manifestUrl)
-    if (!response.ok) return installed
+    const response = await fetch(spec.manifestUrl, { signal: AbortSignal.timeout(spec.manifestTimeoutMs ?? MANIFEST_TIMEOUT_MS) })
+    if (!response.ok) return kept('manifest-unreachable')
     const artifact = artifactFor(await response.json(), spec.name, key)
-    if (!artifact) return installed
-    if (spec.acceptsVersion && !spec.acceptsVersion(artifact.version)) return installed
+    if (!artifact) return kept('no-manifest-entry')
+    if (spec.acceptsVersion && !spec.acceptsVersion(artifact.version)) return kept('no-manifest-entry')
+    version = artifact.version
+    if (installed && spec.movesTo && !spec.movesTo(artifact.version)) return kept(null)
+    failure = 'download-failed'
 
     const target = join(env.ADAPTER_RUNTIME_DIR, `${spec.name}-${artifact.version}-${key}`)
     const binary = join(target, spec.binary)
     // The pin is what is installed: nothing to fetch, nothing to write.
-    if (installed === binary) return installed
+    if (installed === binary) return kept(null)
     if (!existsSync(binary)) {
       spec.log(`▸ installing the Harness ${spec.label} runtime (${artifact.version}, ${key})…`)
       // downloadVerified checks the sha256 but not the length, so check it here: a truncated body
       // that somehow collided would be caught by the hash anyway, but a mismatch here is the cheaper
       // and clearer failure.
       const bytes = await downloadVerified(artifact, RUNTIME_DOWNLOAD_LIMITS)
-      if (artifact.size !== undefined && bytes.length !== artifact.size) return installed
+      if (artifact.size !== undefined && bytes.length !== artifact.size) return kept('download-failed')
 
       mkdirSync(env.ADAPTER_RUNTIME_DIR, { recursive: true, mode: 0o700 })
       const staging = join(env.ADAPTER_RUNTIME_DIR, `.${spec.name}-staging-${process.pid}-${Date.now()}`)
       try {
         mkdirSync(staging, { recursive: true, mode: 0o700 })
-        const archive = join(staging, `${spec.name}.tar.gz`)
+        const archive = join(staging, `${spec.name}${layout.archiveSuffix}`)
+        // not a state file: a one-shot download, unpacked and removed
         writeFileSync(archive, bytes)
-        if (!await finishesCleanly('/usr/bin/tar', ['-xzf', archive, '-C', staging], 120_000)) return installed
+        const unpack = unpackCommand(archive, staging)
+        if (!await finishesCleanly(unpack.file, unpack.args, 120_000)) return kept('download-failed')
         const unpacked = join(staging, artifact.archiveRoot)
-        if (!existsSync(join(unpacked, spec.binary))) return installed
+        if (!existsSync(join(unpacked, spec.binary))) return kept('download-failed')
         // Another start may have won the race; theirs is as good as ours.
         if (!existsSync(target)) renameSync(unpacked, target)
       } finally {
-        rmSync(staging, { recursive: true, force: true })
+        removeQuietly(staging)
       }
     }
     // After the rename, never in staging: a read-only directory cannot be emptied, and staging must
     // always be.
-    if (spec.readOnly) {
+    // Never on Windows: a read-only folder there cannot be removed by retireSuperseded, and nothing updates grid in place there (it is not installed).
+    if (spec.readOnly && process.platform !== 'win32') {
       chmodSync(binary, 0o555)
       chmodSync(dirname(binary), 0o555)
     }
@@ -213,21 +277,22 @@ async function ensureManagedArchive(spec: ManagedArchive): Promise<string | null
     // is asked on every daemon start, and without this a wrong-arch or broken build would cost a
     // hung exec each time until the manifest moved. A new pin is a new directory, and starts clean.
     const unrunnable = join(target, '.unrunnable')
-    if (spec.followsPin && existsSync(unrunnable)) return installed
+    if (spec.followsPin && existsSync(unrunnable)) return kept('does-not-run')
     if (!await spec.runs(binary)) {
       if (spec.followsPin) {
-        try { writeFileSync(unrunnable, `${new Date().toISOString()}\n`, { mode: 0o600 }) } catch { /* the retry is the cost */ }
+        try { atomicWriteFile(unrunnable, `${new Date().toISOString()}\n`, 'cache') } catch { /* the retry is the cost */ }
       }
-      return installed
+      return kept('does-not-run')
     }
     // Written last, and only once the binary has answered: Desktop Harness and the hook installer
-    // both read this file to decide what to execute, so it must never name something that cannot run.
-    writeFileSync(join(env.ADAPTER_RUNTIME_DIR, `current-${spec.name}`), `${binary}\n`, { mode: 0o600 })
-    spec.log(`  ✓ ${spec.label} runtime ready → ${target}`)
-    if (spec.followsPin) retireSuperseded(spec.name, key, target, installed)
-    return binary
+    // both read this file to decide what to execute, so it must never name something that cannot run. Flushed: one a
+    // power cut emptied names nothing to run until a reinstall.
+    if (!spec.leavesPointer) atomicWriteFile(join(env.ADAPTER_RUNTIME_DIR, `current-${spec.name}`), `${binary}${layout.eol}`, 'cache', { durable: true })
+    spec.log(`  ✓ ${spec.label} runtime ready (${artifact.version})`)
+    if (spec.retiresSuperseded) retireSuperseded(spec.name, key, target, installed)
+    return { path: binary, reason: null, version }
   } catch {
-    return installed
+    return kept(failure)
   }
 }
 
@@ -256,27 +321,72 @@ function retireSuperseded(name: string, key: string, target: string, previous: s
   }
 }
 
+/** The Node every managed-Node ensure lays down, from the runtime manifest. */
+function nodeArchive(log: (message: string) => void): Omit<ManagedArchive, 'followsPin'> {
+  return {
+    name: 'node',
+    label: 'Node',
+    manifestUrl: env.ADAPTER_RUNTIME_METADATA_URL,
+    binary: runtimeLayout().nodeBinary,
+    installed: () => {
+      const existing = managedNodePath()
+      return existing.startsWith(env.ADAPTER_RUNTIME_DIR + sep) ? existing : null
+    },
+    runs: (node) => runs(node),
+    // Engines installed with `npm i -g` live inside the Node folder they were installed with, and are
+    // still found there after a switch; no Node folder is ever removed.
+    retiresSuperseded: false,
+    log,
+  }
+}
+
 /**
  * The managed Node, installing it when this computer has not got one. Returns its path, or null when
  * no runtime could be provisioned — callers keep whatever interpreter they already have.
  *
  * Idempotent and cheap once installed: [managedNodePath] returning a path under the runtime directory
- * means the work is already done, and nothing is fetched.
+ * means the work is already done, and nothing is fetched. It never moves an installed Node: that is the
+ * updater's, with a staged build ([ensureNodeFollowsPin]).
  */
 export async function ensureManagedRuntime(log: (message: string) => void = () => {}): Promise<string | null> {
-  return ensureManagedArchive({
-    name: 'node',
-    label: 'Node',
-    manifestUrl: env.ADAPTER_RUNTIME_METADATA_URL,
-    binary: join('bin', 'node'),
-    installed: () => {
-      const existing = managedNodePath()
-      return existing.startsWith(env.ADAPTER_RUNTIME_DIR + sep) ? existing : null
-    },
-    followsPin: false,
-    runs: (node) => runs(node),
-    log,
+  return (await ensureManagedArchive({ ...nodeArchive(log), followsPin: false })).path
+}
+
+/**
+ * Lay down the Node the runtime manifest pins when the managed one is below it: an installed Node follows the pin up,
+ * never down, and never to a major below [MINIMUM_NODE_MAJOR]. `node` is the managed Node to run on next: the new one,
+ * once it has answered `--version`, or the one already there, when it is the pin or above it, or on any failure, with
+ * `reason` saying why it stayed. `pin` is the manifest's version, once it was read and accepted. Only the manifest is
+ * read while the installed Node is at or above the pin. A computer on a Node the product did not lay down (one on
+ * PATH, or anywhere outside the runtime folder) is left alone, and `reason` is 'unmanaged' when that Node ([running],
+ * this process's) is too old.
+ *
+ * `current-node` is left as it is: what starts the daemon next reads it, so it may name the new Node only together
+ * with a build staged on probation, whose rollback takes it back (lib/selfUpdate.ts `startSelfUpdater`).
+ */
+export async function ensureNodeFollowsPin(
+  log: (message: string) => void,
+  { timeoutMs, running = process.versions.node }: { timeoutMs?: number; running?: string } = {},
+): Promise<{ node: string | null; reason: NodeMigrationReason | null; pin: string | null }> {
+  const spec = nodeArchive(log)
+  const installed = spec.installed()
+  if (!installed) {
+    const tooOld = Number(running.split('.')[0]) < MINIMUM_NODE_MAJOR
+    if (tooOld) log(`  ✗ Node ${running} is not the Harness runtime, and is older than ${MINIMUM_NODE_MAJOR}`)
+    return { node: null, reason: tooOld ? 'unmanaged' : null, pin: null }
+  }
+  // A managed Node in a folder of another name has no version to compare: the pin is laid down beside it.
+  const at = nodeVersionOf(installed)
+  const result = await ensureManagedArchive({
+    ...spec,
+    followsPin: true,
+    acceptsVersion: (version) => compareNodeVersions(version, `${MINIMUM_NODE_MAJOR}.0.0`) >= 0,
+    movesTo: (version) => at === null || compareNodeVersions(version, at) > 0,
+    manifestTimeoutMs: timeoutMs,
+    leavesPointer: true,
   })
+  if (result.reason) log(`  ✗ Node stays on the one installed: ${result.reason}`)
+  return { node: result.path, reason: result.reason, pin: result.version }
 }
 
 /**
@@ -292,7 +402,23 @@ export async function ensureManagedRuntime(log: (message: string) => void = () =
  */
 export async function ensureManagedGrid(log: (message: string) => void = () => {}): Promise<string | null> {
   if (process.env.HARNESS_GRID_BIN?.trim()) return null
-  return ensureManagedArchive({
+  // No managed grid build on Windows: grid's own installer lays the pinned release down there, and there is no
+  // managed binary to return (gridWindowsPin.ts).
+  if (process.platform === 'win32') {
+    await followWindowsGridPin({
+      key: platformKey(),
+      manifest: async () => {
+        const response = await fetch(env.ADAPTER_GRID_RUNTIME_METADATA_URL, { signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS) })
+        if (!response.ok) throw new Error(`manifest answered ${response.status}`)
+        return response.json()
+      },
+      installedVersion: () => gridAvailable() ? gridVersion() : Promise.resolve(null),
+      install: (version) => installGrid(version),
+      log,
+    })
+    return null
+  }
+  return (await ensureManagedArchive({
     name: 'grid',
     label: 'grid',
     manifestUrl: env.ADAPTER_GRID_RUNTIME_METADATA_URL,
@@ -301,10 +427,16 @@ export async function ensureManagedGrid(log: (message: string) => void = () => {
     followsPin: true,
     acceptsVersion: (version) => meetsVersionFloor(version),
     // A minute, not fifteen seconds: a onefile grid unpacks itself the first time it runs.
-    runs: (grid) => runs(grid, 60_000, gridChildEnv()),
+    // `gridCommand` steps past an unsigned launcher and runs the signed python it names, so this
+    // probe never asks Smart App Control to start the very file it would refuse (windows-rules.md §2).
+    runs: (grid) => {
+      const command = gridCommand(grid, ['--version'])
+      return finishesCleanly(command.file, command.args, 60_000, gridChildEnv())
+    },
     readOnly: true,
+    retiresSuperseded: true,
     log,
-  })
+  })).path
 }
 
 /** How often a running daemon re-reads the managed `grid` pin. */
@@ -334,78 +466,6 @@ export function startGridPinRecheck(options: { ensure?: () => Promise<unknown>; 
   return () => clearInterval(timer)
 }
 
-/** The trailing `exec …` line, which is the only line any launcher we ship varies. */
-const EXEC_LINE = /^exec .*$/m
-
-/**
- * Repoints the `harness` launcher at [node].
- *
- * Three launcher shapes have shipped — the public installer's two-liner, `install-cli.sh`'s, and its
- * `--no-updates` variant carrying a comment block and `ADAPTER_UPDATE_DISABLE=true`. All three end in
- * a single `exec … cli.js "$@"` line with everything else preamble, so replacing ONLY that line
- * handles all three and preserves a developer's pin for free: the interpreter is repaired, and the
- * promise that no release reaches that computer on its own is untouched.
- */
-export function ensureLauncher(node: string, log: (message: string) => void = () => {}): void {
-  try {
-    const launcher = join(env.HARNESS_BIN_DIR, 'harness')
-    const current = readFileSync(launcher, 'utf-8')
-    const cli = join(env.ADAPTER_CLI_DIR, 'cli.js')
-    const exec = EXEC_LINE.exec(current)
-    // Only ever rewrite a launcher that runs OUR bundle. Anything else at this path belongs to
-    // somebody else, and a missing launcher means the CLI is being run some other way — writing one
-    // nobody asked for is a different feature.
-    if (!exec || !exec[0].includes(cli)) return
-
-    const next = current.replace(EXEC_LINE, `exec ${shellQuote(node)} ${shellQuote(cli)} "$@"`)
-    if (next === current) return
-
-    const temporary = `${launcher}.tmp-${process.pid}`
-    writeFileSync(temporary, next, { mode: 0o755 })
-    renameSync(temporary, launcher)
-    log(`  ✓ repointed ${launcher} at ${node}`)
-  } catch {
-    // A read-only bin dir, a launcher owned by another user — none of it is worth failing a start.
-  }
-}
-
-/**
- * Add the short terminal command to an existing installation. Self-update replaces only the JS
- * bundles, so machines installed before hn shipped never re-run the installer's launcher step.
- * Run this on entry to the installed bundle, including daemon handoffs and an already-current
- * `harness update`. A checkout or update canary must never change the real installation.
- *
- * Delegate through the existing harness launcher so runtime repairs and --no-updates pins apply
- * equally to hn. Publish the complete script without replacing any existing file or symlink.
- */
-export function ensureHnLauncher(scriptPath: string): boolean {
-  let temporary: string | undefined
-  try {
-    const cli = join(env.ADAPTER_CLI_DIR, 'cli.js')
-    if (realpathSync(scriptPath) !== realpathSync(cli)) return false
-    const hn = join(env.HARNESS_BIN_DIR, 'hn')
-    try { lstatSync(hn); return false } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false
-    }
-    const launcher = join(env.HARNESS_BIN_DIR, 'harness')
-    accessSync(launcher, constants.X_OK)
-    const exec = EXEC_LINE.exec(readFileSync(launcher, 'utf8'))
-    if (!exec || !(exec[0].includes(cli) || exec[0].includes(shellQuote(cli)))) return false
-
-    temporary = mkdtempSync(join(env.HARNESS_BIN_DIR, '.hn-'))
-    const staged = join(temporary, 'hn')
-    writeFileSync(staged, `#!/bin/sh\nexec ${shellQuote(launcher)} tui "$@"\n`, { mode: 0o755 })
-    // link, unlike rename, fails if another process or the user has already created hn.
-    linkSync(staged, hn)
-    return true
-  } catch {
-    // A read-only bin dir or a racing install must not prevent the CLI or daemon from running.
-    return false
-  } finally {
-    if (temporary) { try { rmSync(temporary, { recursive: true, force: true }) } catch { /* best effort */ } }
-  }
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`
-}
+// The launchers are launchers.ts's: the hn updater, which the core runs, repairs them without loading the
+// managed runtimes' code, which grid's half of is the models service's (docs/design/2026-10-06-core-boundary-next.md, step 7).
+export { ensureHnLauncher, ensureLauncher } from './launchers.js'

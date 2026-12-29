@@ -11,13 +11,16 @@ import {
   switchOpencodeSessionModel,
   type OpencodeApiRun,
 } from './sessionModel.js'
+import * as sqliteBuiltin from '../../lib/sqliteBuiltin.js'
 
 const hasSqlite = (() => {
   try { execFileSync('sqlite3', ['-version'], { stdio: 'ignore' }); return true } catch { return false }
 })()
 const d = hasSqlite ? describe : describe.skip
 
-const SID = 'ses_testABC123'
+let sessionNumber = 0
+let SID = 'ses_testABC123'
+beforeEach(() => { SID = `ses_testABC${++sessionNumber}` })
 const OTHER = 'ses_otherXYZ789'
 const OLD = { providerID: 'opencode', modelID: 'big-pickle' }
 const NEW = { providerID: 'minhduccm90-cecb9724', modelID: 'Qwen3.6-35B-A3B' }
@@ -148,7 +151,60 @@ d('setOpencodeSessionModel (sqlite3 CLI)', () => {
     await expect(setOpencodeSessionModel(db, "ses_x'; --", NEW)).resolves.toMatchObject({ ok: false, code: 'OPENCODE_SESSION_NOT_FOUND' })
   })
 
-  it('reports OPENCODE_SQLITE_MISSING when the CLI is not on PATH, and writes nothing', async () => {
+  // node:sqlite would wait out busy_timeout (5 s) on the daemon's own thread while opencode holds the write lock;
+  // the CLI waits in its own process, so the daemon keeps serving and the write lands once the lock is let go.
+  it('prefers the sqlite3 CLI, so opencode holding the write lock does not stop the caller\'s thread', async () => {
+    schema(db)
+    seed(db)
+    const opencode = new (sqliteBuiltin.builtinSqlite()!)(db, { readOnly: false })
+    opencode.exec('BEGIN IMMEDIATE')
+    const started = Date.now()
+    const write = setOpencodeSessionModel(db, SID, NEW)
+    const returnedAfter = Date.now() - started
+    await new Promise((settle) => setTimeout(settle, 200))
+    opencode.exec('COMMIT')
+    opencode.close()
+    await expect(write).resolves.toEqual({ ok: true })
+    expect(returnedAfter).toBeLessThan(1000)
+    expect(messageData(db, 'u2')).toEqual({ role: 'user', model: NEW, text: 'second' })
+  }, 15_000)
+
+  // Windows ships no sqlite3 CLI; the installers' Node has node:sqlite, which writes the same transaction.
+  it('writes through node:sqlite when the sqlite3 CLI is not on PATH', async () => {
+    expect(sqliteBuiltin.builtinSqlite()).not.toBeNull()
+    schema(db)
+    seed(db)
+    const empty = mkdtempSync(join(tmpdir(), 'no-sqlite-'))
+    try {
+      process.env.PATH = empty
+      await expect(setOpencodeSessionModel(db, SID, NEW)).resolves.toEqual({ ok: true })
+    } finally {
+      process.env.PATH = realPath
+      rmSync(empty, { recursive: true, force: true })
+    }
+    expect(messageData(db, 'u2')).toEqual({ role: 'user', model: NEW, text: 'second' })
+    expect(sessionModel(db, SID)).toEqual({ id: NEW.modelID, providerID: NEW.providerID, variant: 'default' })
+    expect(messageData(db, 'u1')).toEqual({ role: 'user', model: OLD, text: 'first' })
+    expect(sessionModel(db, OTHER)).toEqual({ id: OLD.modelID, providerID: OLD.providerID, variant: 'default' })
+  })
+
+  it('through node:sqlite, a session with no user message is not found, and nothing is written', async () => {
+    schema(db)
+    insertSession(db, SID, { id: OLD.modelID, providerID: OLD.providerID, variant: 'default' })
+    insertMessage(db, SID, 'a1', 1, assistantMsg())
+    const empty = mkdtempSync(join(tmpdir(), 'no-sqlite-'))
+    try {
+      process.env.PATH = empty
+      await expect(setOpencodeSessionModel(db, SID, NEW)).resolves.toMatchObject({ ok: false, code: 'OPENCODE_SESSION_NOT_FOUND' })
+    } finally {
+      process.env.PATH = realPath
+      rmSync(empty, { recursive: true, force: true })
+    }
+    expect(sessionModel(db, SID)).toEqual({ id: OLD.modelID, providerID: OLD.providerID, variant: 'default' })
+  })
+
+  it('reports OPENCODE_SQLITE_MISSING when Node has no node:sqlite and the CLI is not on PATH, and writes nothing', async () => {
+    vi.spyOn(sqliteBuiltin, 'builtinSqlite').mockReturnValue(null)
     schema(db)
     seed(db)
     const empty = mkdtempSync(join(tmpdir(), 'no-sqlite-'))
@@ -233,11 +289,12 @@ describe('switchOpencodeSessionModel (opencode v2, `opencode api`)', () => {
       .resolves.toMatchObject({ ok: false, code: 'OPENCODE_SESSION_NOT_FOUND', detail: expect.stringContaining('Session not found') })
   })
 
-  it('refuses when the session still reads back on another model after a second try', async () => {
+  it('holds when the session still reads back on another model after a second read', async () => {
     const { run, calls } = fakeApi({ get: () => JSON.stringify({ data: { id: SID, model: { id: OLD.modelID, providerID: OLD.providerID } } }) })
     await expect(switchOpencodeSessionModel(SID, NEW, { run, retryDelayMs: 0 }))
       .resolves.toMatchObject({ ok: false, code: 'OPENCODE_MODEL_SWITCH_FAILED', detail: expect.stringContaining('opencode/big-pickle') })
-    expect(calls.filter((c) => c[1] === 'session.switchModel')).toHaveLength(2)
+    expect(calls.filter((c) => c[1] === 'session.switchModel')).toHaveLength(1)
+    expect(calls.filter((c) => c[1] === 'session.get')).toHaveLength(2)
   })
 
   // `provider/model#variant` is opencode's own way to name an effort (`opencode run -m`): on v2 the
@@ -251,7 +308,7 @@ describe('switchOpencodeSessionModel (opencode v2, `opencode api`)', () => {
       .resolves.toMatchObject({ ok: false, code: 'OPENCODE_MODEL_SWITCH_FAILED' })
   })
 
-  it('tries once more when the first switch did not land, and is done when the second does', async () => {
+  it('reads once more when the first observation lags behind the switch', async () => {
     let reads = 0
     const { run, calls } = fakeApi({ get: () => {
       reads += 1
@@ -259,7 +316,8 @@ describe('switchOpencodeSessionModel (opencode v2, `opencode api`)', () => {
       return JSON.stringify({ data: { id: SID, model: { id: m.modelID, providerID: m.providerID } } })
     } })
     await expect(switchOpencodeSessionModel(SID, NEW, { run, retryDelayMs: 0 })).resolves.toEqual({ ok: true })
-    expect(calls.filter((c) => c[1] === 'session.switchModel')).toHaveLength(2)
+    expect(calls.filter((c) => c[1] === 'session.switchModel')).toHaveLength(1)
+    expect(calls.filter((c) => c[1] === 'session.get')).toHaveLength(2)
   })
 
   it('does not try again where a second try cannot help (no such session)', async () => {
@@ -277,13 +335,13 @@ describe('switchOpencodeSessionModel (opencode v2, `opencode api`)', () => {
     expect(calls.map((c) => c[1])).toEqual(['model.list'])
   })
 
-  it('switches without the check when the catalogue cannot be read, or was not asked for (a grid declared per pane)', async () => {
+  it('holds for an unreadable required catalog; a grid declared per pane does not ask for the catalog', async () => {
     const { run, calls } = fakeApi({ list: () => { throw exitError('', 'HTTP 500') } })
-    await expect(switchOpencodeSessionModel(SID, NEW, { run, checkCatalog: true })).resolves.toEqual({ ok: true })
+    await expect(switchOpencodeSessionModel(SID, NEW, { run, checkCatalog: true })).resolves.toMatchObject({ ok: false })
     const plain = fakeApi({ list: () => JSON.stringify({ data: [] }) })
     await expect(switchOpencodeSessionModel(SID, NEW, { run: plain.run })).resolves.toEqual({ ok: true })
     expect(plain.calls.map((c) => c[1])).not.toContain('model.list')
-    expect(calls.map((c) => c[1])).toContain('session.switchModel')
+    expect(calls.map((c) => c[1])).toEqual(['model.list'])
   })
 
   it('refuses when opencode is not installed, or the id is not a session id', async () => {

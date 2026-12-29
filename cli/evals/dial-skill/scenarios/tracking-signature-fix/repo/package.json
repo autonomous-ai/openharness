@@ -1,0 +1,10 @@
+{
+  "name": "crateholm-shipments",
+  "version": "2.3.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "test": "node --test"
+  }
+}

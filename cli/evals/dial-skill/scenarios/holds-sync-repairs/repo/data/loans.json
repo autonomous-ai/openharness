@@ -1,0 +1,9 @@
+{
+  "exported_at": "2026-12-04T10:00:00Z",
+  "loans": [
+    { "title": "Prophet Song", "card": "29000012344821", "due_date": "2026-12-03" },
+    { "title": "Tomorrow, and Tomorrow, and Tomorrow", "card": "29000012340090", "due_date": "2026-11-27" },
+    { "title": "The Book of Bread", "card": "29000012347713", "due_date": "2026-12-04" },
+    { "title": "Birdwatching in the Dales", "card": "29000012341256", "due_date": "2026-12-11" }
+  ]
+}

@@ -11,19 +11,30 @@
  * Process-boundary tests, in the shape of cliCommand.spec.ts: a real `harness login --force --json`,
  * a real `harness start` landing mid-wait, a fake backend that records the token every call
  * carried, and a stand-in daemon (a child that idles until it is stopped) for the stop to kill.
+ *
+ * A repo run starts the daemon inline, in the CLI's own process (cli.ts `launch`), and both runs here
+ * get that far. The stand-in's private socket is what ends each of those boots at its first step
+ * (core/main.ts `refuseServedDataFolder`). They used to end at the control port, PORT=1, after
+ * booting nearly the whole daemon: two at once, in one data folder, against this machine's tmux
+ * server and the connectors' fixed port 51793. That part, which nothing here checks, took up to 10 s
+ * of this test on a loaded Mac, and the test timed out at 30 s on Linux CI (run 42939916854).
  */
 import { spawn, type ChildProcess } from 'child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
-import { createServer, type IncomingMessage, type Server } from 'http'
+import { createServer, type IncomingMessage, type RequestListener, type Server } from 'http'
 import type { AddressInfo } from 'net'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { listenLocalSocket, localSocketPath } from './lib/localSocket.js'
 
 const CLI_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CLI_SOURCE = join(CLI_ROOT, 'src', 'cli.ts')
 const TSX = join(CLI_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs')
+/** The daemon's control port here. Nothing listens on 1, so a `start` in here can never take this
+ *  machine's real daemon for the one under test; the stand-in's socket is named after it. */
+const CONTROL_PORT = 1
 const dirs: string[] = []
 const servers: Server[] = []
 const children: ChildProcess[] = []
@@ -42,12 +53,17 @@ afterEach(async () => {
 
 /** A throwaway HOME for one scenario; every path the CLI writes is under it. */
 function tempRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), 'harness-login-race-'))
+  const root = mkdtempSync(join(tmpdir(), 'hn-login-race-'))
   dirs.push(root)
   return root
 }
 
 function envFor(root: string, backendBase: string): NodeJS.ProcessEnv {
+  // A dev run narrows its own environment, which takes the test runner's mark that keeps the real `gh` from running
+  // (lib/github.ts); the env file puts it back, as the product says such a variable goes
+  // (docs/plans/2026-11-17-daemon-minimal-env-design.md).
+  const envFile = join(root, 'test.env')
+  writeFileSync(envFile, 'VITEST=true\n')
   return {
     ...process.env,
     HOME: root,
@@ -57,13 +73,16 @@ function envFor(root: string, backendBase: string): NodeJS.ProcessEnv {
     ADAPTER_COMPUTER_ID_FILE: join(root, 'computer-id'),
     ADAPTER_UPDATE_DISABLE: 'true',
     BACKEND_WS_URL: backendBase,
-    // The daemon's control port. Nothing listens on 1, so a `start` in here can never take this
-    // machine's real daemon for the one under test.
-    PORT: '1',
+    PORT: String(CONTROL_PORT),
+    // cli/AGENTS.md rule 6: no tmux server of this machine's, whatever a run here reaches.
+    TMUX: undefined,
+    TMUX_PANE: undefined,
+    TMUX_TMPDIR: root,
     // The sign-in's grid half: no installer, no binary — it reports a missing `grid` and moves on,
     // rather than handing a made-up token to whatever `grid` this machine has on PATH.
     DISABLE_GRID_INSTALL: 'true',
     HARNESS_GRID_BIN: join(root, 'no-grid'),
+    HARNESS_ENV_FILE: envFile,
   }
 }
 
@@ -78,36 +97,64 @@ function seedSession(root: string, account: { accessToken: string; machineId: st
 /** A daemon as `login --force` and `start` see one: a live process named by the pid file. It idles
  *  until it is stopped, which is all a stand-in has to do — the stop needs something to kill. */
 function idleDaemon(root: string): { pid: number; exited: Promise<void> } {
-  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+  const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000)"], { stdio: 'ignore' })
   children.push(child)
   mkdirSync(join(root, 'data'), { recursive: true })
   writeFileSync(join(root, 'data', 'adapter.pid'), `${child.pid}\n`)
   return { pid: child.pid ?? -1, exited: new Promise((resolve) => child.once('exit', () => resolve())) }
 }
 
+/** The stand-in daemon's private socket, as a live daemon serves it: its status names a live pid. A
+ *  daemon booting on this data folder leaves at once beside it, refusing to displace it. Served by
+ *  this process, so it outlives the stop, and every relaunch in the scenario meets it. */
+async function serveDataFolder(root: string): Promise<void> {
+  const handler: RequestListener = (_req, res) => {
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({ version: '0.0.0-test', pid: process.pid, corePid: process.pid }))
+  }
+  const dir = join(root, 'data')
+  mkdirSync(dir, { recursive: true })
+  // Beside the data folder, where the CLI looks too: a path too long for that would fall back to a
+  // folder under this process's HOME, which the CLI, under its own HOME, would never find.
+  const path = localSocketPath(dir, CONTROL_PORT)
+  if (!path?.startsWith(dir)) throw new Error(`the data folder's socket is not beside it: ${path}`)
+  const socket = await listenLocalSocket(handler, path)
+  servers.push(socket.server)
+}
+
 interface CliRun {
   stdout: () => string
+  stderr: () => string
+  respond: (line: string) => void
+  closeInput: () => void
   /** Exit status, once every stdio pipe has drained. */
   exit: Promise<number | null>
   /** Resolves once stdout satisfies `test`; rejects if the process ends without it ever doing so. */
   until: (test: (stdout: string) => boolean) => Promise<void>
 }
 
-function runCli(root: string, args: string[], backendBase: string): CliRun {
+function runCli(root: string, args: string[], backendBase: string, acceptsInput = false): CliRun {
   const child = spawn(process.execPath, [TSX, CLI_SOURCE, ...args], {
-    cwd: CLI_ROOT, env: envFor(root, backendBase), stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: CLI_ROOT, env: envFor(root, backendBase), stdio: [acceptsInput ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   })
   children.push(child)
   let stdout = ''
+  let stderr = ''
   const watchers = new Set<() => void>()
-  child.stdout.on('data', (chunk: Buffer) => {
+  child.stdout?.on('data', (chunk: Buffer) => {
     stdout += chunk.toString()
     for (const watch of [...watchers]) watch()
   })
-  child.stderr.on('data', () => { /* drained: a full pipe would stall the child */ })
+  child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
   const exit = new Promise<number | null>((resolve) => child.once('close', (code) => resolve(code)))
   return {
     stdout: () => stdout,
+    stderr: () => stderr,
+    respond: (line) => {
+      if (!child.stdin) throw new Error('this CLI run does not accept input')
+      child.stdin.write(line)
+    },
+    closeInput: () => child.stdin?.end(),
     exit,
     until: (test) => new Promise((resolve, reject) => {
       const watch = (): void => {
@@ -162,6 +209,7 @@ describe('login --force beside a start that lands mid-sign-in', () => {
     const root = tempRoot()
     seedSession(root, { accessToken: 'tok_old', machineId: 'm_old' })
     const daemon = idleDaemon(root)
+    await serveDataFolder(root)
     let redirectUri = ''
     let resolvedForNew = 0
     const backend = await fakeBackend((req, body) => {
@@ -173,13 +221,15 @@ describe('login --force beside a start that lands mid-sign-in', () => {
           return { data: { token: 'tok_new', refreshToken: 'refresh_new', expiresIn: 3600, autonomousEnv: 'prod' } }
         case '/api/machines/resolve-computer':
           // The login's own resolve — the first to carry the new token — is answered. Every other
-          // resolve is refused: a `start` that got past it would boot a daemon inside this test
-          // (a repo run has no bundle to spawn, so it runs the daemon inline), and which session it
-          // acted on is already on record in the token it presented.
+          // resolve is refused: which session a process acted on is on record in the token it
+          // presented, and nothing here may go further on it.
           if (req.headers.authorization === 'Bearer tok_new' && resolvedForNew++ === 0) {
             return { data: { machine: { machineId: 'm_new' } } }
           }
           return { status: 503, error: 'no daemon in this test' }
+        case '/api/auth/me':
+          // Asked under the token the sign-in just got: the account the new session was made to.
+          return req.headers.authorization === 'Bearer tok_new' ? { data: { user: { id: 'acct_new' } } } : { data: { user: { id: 'acct_old' } } }
         default:
           return { status: 404, error: 'not stubbed' }
       }
@@ -197,19 +247,72 @@ describe('login --force beside a start that lands mid-sign-in', () => {
     await Promise.race([start.exit, start.until((out) => out.includes('waiting for it to finish'))])
     await fetch(`${redirectUri}?code=code_1&state=state_1`)
 
-    expect(await login.exit).toBe(0)
-    await start.exit
+    // The daemon the login stopped is started again on the new account, and the start goes on to
+    // start it too. Here each boot meets the stand-in's socket and leaves (`serveDataFolder`), so the
+    // login exits with it, after its result line.
+    expect(await login.exit).toBe(1)
+    expect(await start.exit).toBe(1)
+    expect(login.stdout()).toContain('starting the daemon again on this account')
+    expect(login.stderr()).toContain('Failed to start adapter: EADDRINUSE · another Harness daemon serves this data folder')
+    expect(start.stderr()).toContain('Failed to start adapter: EADDRINUSE · another Harness daemon serves this data folder')
 
-    // Nothing acted on the old account once its daemon was stopped: the start resolved its machine
-    // with the NEW session or not at all.
-    const resolves = backend.calls.filter((call) => call.path === '/api/machines/resolve-computer')
-    expect(resolves.map((call) => call.bearer)).not.toContain('Bearer tok_old')
+    // Nothing acted on the old account once its daemon was stopped: no call to the backend, the
+    // start's included, carried the old session's token.
+    expect(backend.calls.map((call) => call.bearer)).not.toContain('Bearer tok_old')
     expect(start.stdout()).toContain('the daemon is being signed in')
     // The login's pinned contract holds: exactly one result line, and a success.
-    const results = login.stdout().trim().split('\n').map((line) => JSON.parse(line) as { type: string })
+    const results = login.stdout().trim().split('\n').filter((line) => line.startsWith('{'))
+      .map((line) => JSON.parse(line) as { type: string }).filter((line) => line.type === 'result')
+    expect(results).toEqual([expect.objectContaining({ type: 'result', status: 'success' })])
+    expect(JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8')))
+      .toMatchObject({ accessToken: 'tok_new', machineId: 'm_new', signInEpoch: expect.stringMatching(/^[0-9a-f]{32}@\d+$/), signInAcct: 'acct_new' })
+  }, 30_000)
+})
+
+describe('login after a running daemon exits cleanly during sign-in', () => {
+  it('harness login --code starts it again after the new session is saved', async () => {
+    const root = tempRoot()
+    const daemon = idleDaemon(root)
+    await serveDataFolder(root)
+    let approve = false
+    const backend = await fakeBackend((req, body) => {
+      switch (req.url) {
+        case '/api/auth/qr/start':
+          return { data: { code: 'hnq_code', pollToken: 'poll_1', expiresIn: 300, spokenCode: '123456' } }
+        case '/api/auth/qr/poll':
+          return { data: approve ? { status: 'approved', email: 'new@example.test' } : { status: 'pending' } }
+        case '/api/auth/qr/claim':
+          return { data: { token: 'tok_new', refreshToken: 'refresh_new', expiresIn: 3600, autonomousEnv: 'prod', email: 'new@example.test' } }
+        case '/api/auth/me':
+          return { data: { user: { id: 'acct_new' } } }
+        case '/api/machines/resolve-computer':
+          return { data: { machine: { machineId: 'm_new' } } }
+        default:
+          return { status: 404, error: 'not stubbed' }
+      }
+    })
+
+    const login = runCli(root, ['login', '--code', '--json'], backend.base, true)
+    await login.until((out) => out.includes('"type":"code"'))
+
+    // The daemon exits cleanly after the account changes; a successful exit keeps the unit stopped.
+    process.kill(daemon.pid, 'SIGTERM')
+    await daemon.exited
+    approve = true
+    await login.until((out) => out.includes('"type":"confirm"'))
+    login.respond('yes\n')
+    await login.until((out) => out.includes('"type":"result","status":"success"'))
+    login.closeInput()
+    // Its boot meets the stand-in's socket and leaves (`serveDataFolder`).
+    expect(await login.exit).toBe(1)
+
+    expect(login.stdout()).toContain('starting the daemon again on this account')
+    expect(login.stderr()).toContain('Failed to start adapter: EADDRINUSE · another Harness daemon serves this data folder')
+    const results = login.stdout().trim().split('\n').filter((line) => line.startsWith('{'))
+      .map((line) => JSON.parse(line) as { type: string; status?: string })
       .filter((line) => line.type === 'result')
     expect(results).toEqual([expect.objectContaining({ type: 'result', status: 'success' })])
     expect(JSON.parse(readFileSync(join(root, 'auth', 'session.json'), 'utf8')))
-      .toMatchObject({ accessToken: 'tok_new', machineId: 'm_new', signInEpoch: expect.stringMatching(/^[0-9a-f]{32}@\d+$/) })
+      .toMatchObject({ accessToken: 'tok_new', machineId: 'm_new', signInAcct: 'acct_new' })
   }, 30_000)
 })

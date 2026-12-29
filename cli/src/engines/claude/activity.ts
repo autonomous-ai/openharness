@@ -1,0 +1,142 @@
+import type { ScreenReading } from '../facets/screen.js'
+import { screenLines } from '../kit/composer.js'
+import { claudeBox, claudeBoxBottom, stripAnsi, typedToken } from '../kit/pane.js'
+
+/** Claude Code's own row under its box: its permission mode, or its shortcut hint. */
+const FOOTER = /^ {2}(?:[⏵⏸]+ |\? for shortcuts)/
+/** What it says still runs, one part of that row. With a sub-agent at work among them it is `2 background tasks`: no count. */
+const RUNNING = /^\d+ (?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*$/
+/** Its hint in that row while a turn is at work, also cut at the pane's edge. */
+const INTERRUPT = /^(?:es?|esc(?: to?(?: i[a-z]*)?)?) ?…?$/
+/** A row at the screen's edge with its spinner's glyph: a turn or sub-agents at work (`✻ Waiting for 1 background agent to
+ *  finish`), or how its last turn ended. An answer's rows start with `●`, or two columns in. */
+const SPINNER = /^[✢✳✶✻✽·*] /u
+/** The one that says a turn is over: `✻ Brewed for 1m 9s · done 8:41 AM`. */
+const DONE = /^\S \p{L}+ for \d+[dhms](?: \d+[dhms])*(?: ·|$)/u
+
+/**
+ * How many commands Claude Code's footer says run on after its turn (`⏵⏵ auto mode on · 1 shell, 1 monitor · ↓ to manage`,
+ * 2.1.357), read on Windows, where the process table can't tell (#6127). 0 while a turn or a sub-agent is at work: the last
+ * row over the box with the spinner's glyph says so, unless it is one that ends a turn. Not by [activity], which misses a
+ * name with a path in it and a row that wraps, and takes an answer's list for a spinner.
+ */
+export function backgroundCommands(capture: string): number {
+  // Most idle screens name neither, and are not taken apart for it.
+  if (!/\d (?:shell|monitor)/.test(capture)) return 0
+  const { lines } = screenLines(capture)
+  const bottom = claudeBoxBottom(lines)
+  if (bottom < 0) return 0
+  const last = lines.slice(0, bottom).findLast((line) => SPINNER.test(line))
+  if (last !== undefined && !DONE.test(last)) return 0
+  // The last such row: a status line of the person's is drawn over it.
+  const parts = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))?.trim().split(' · ') ?? []
+  if (parts.some((part) => INTERRUPT.test(part))) return 0
+  const counts = parts.find((part) => RUNNING.test(part))?.match(/\d+/g) ?? []
+  return counts.reduce((sum, count) => sum + Number(count), 0)
+}
+
+/** A row Claude Code itself or the person's message starts at the screen's edge, what a Stop ended among them (`∷ Background
+ *  agents stopped`). */
+const AT_EDGE = /^[⏺●•❯✢✳✶✻✽·*∷]/u
+/** Its spinner in reduced motion: `●` in the glyph's place, as an answer's bullet is, but glyph and words in one colour. An
+ *  answer's words come after its bullet in the text's own colour, or a code span's. */
+const STILL_SPINNER = /^(?:\u001b\[[\d;]*m)*?(\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m)(?:\u001b\[[\d;]*m)*●(?:\u001b\[[\d;]*m)* \1/u
+/** What else a spinner's row says at work, on older versions: `...` for `…`, or the key that ends the turn. */
+const WORKING = /\.{3}|\besc to interrupt\b/
+/** Its turn over, with nothing but sub-agents of it at work: that row whole, as a step can be named like its start. */
+const AGENTS = /^\S Waiting for [1-9]\d* background agents? to finish$/u
+/** A wait for that or anything else it left at work. */
+const WAITS = /^\S Waiting for \d/u
+/** The row picked in a list over the box, as 2.1.358 draws the `/` list; indented, as no message of the person's is. */
+const PICKED = /^ +❯ \S/
+/** Drawn over the row above its notices', or above a mod's band there, in its middle, while its view is scrolled up (`Jump to
+ *  bottom (ctrl+end) ↓`). */
+const SCROLLED = / (?:Jump to bottom|\d+ new messages?) \([^)]+\) ↓(?: |$)/
+
+/** What it says at the edge once a Stop, or its key, ended a turn or its sub-agents. */
+const STOPPED = /^∷ (?:Interrupted\b|Background agents stopped)/u
+/** The same said under the last row there, or under the question declined. */
+const STOPPED_UNDER = /^ {2}⎿ {2}Interrupted · /, DECLINED = /^● Declined to answer Claude's questions/u
+/** A row of its own under one at the edge, in its colour from the first column on: an answer's are two plain columns in. */
+const OWN_UNDER = /^(?:\u001b\[[\d;]*m)*?\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m(?:\u001b\[[\d;]*m)* {2}⎿ /
+/** Under a message that waits, whose own rows are in that colour too: none of them says a turn ended. */
+const QUEUED = /^ {2}⎿ {2}Queued · /
+/** A command of its own as it was typed: it begins no turn once it has said something under it. */
+const COMMAND = /^❯ \//u
+/** Its banner's picture, which a new conversation has over its first prompt. */
+const BANNER = /^ ?[▐▝][▛▜▝]/u
+
+/** Under a dialog drawn over words in the box, which keeps them. */
+const OVER_WORDS = /\bctrl\+s to stash\b/
+/** The columns ` · es` takes, the least of the hint that shows: with that much room left after it, a footer is whole. */
+const HINT_ROOM = 5
+
+/**
+ * Claude Code's own turn as a Stop reads it (ScreenReading.turn, #6216): its spinner is the last row at the edge over its box,
+ * or its footer has the hint, which words in the box, vim's insert mode or sub-agents may take from it. An answer has no
+ * spinner once its first paragraph is out, its view scrolled up shows the hint alone, and a list may cover the spinner: null
+ * then, without the hint. Over is said only where the hint would show, or by the row that ends a turn; `gone` where a sign of
+ * it seen before would show still, but for a footer with no room or that view. Not by [activity], which misses a name with a
+ * path in it and a row that wraps. None at a wait it doesn't know, or where its box isn't found, a dialog in its place.
+ */
+export function ownTurn(capture: string): ScreenReading['turn'] {
+  const { lines, raw } = screenLines(capture)
+  // Its placeholder is told from typed words by its colours alone.
+  const box = claudeBox(raw), bottom = claudeBoxBottom(lines)
+  if (!box || bottom < 0) return undefined
+  const { top } = box
+  // The row right over the box is Claude Code's for its notices, the effort level or a hint it may cut with `…`: none of its
+  // turn's. [near]: the rows over that one up to a blank, a mod's band among them.
+  const over = lines.slice(0, top), near = over.slice(over.lastIndexOf('', -2) + 1, -1)
+  const list = /^[/@]/.test(typedToken(lines.slice(top + 1, bottom).join(' ').trim()))
+    && over.slice(over.lastIndexOf('') + 1).some((line) => PICKED.test(line))
+  const last = over.findLastIndex((line) => AT_EDGE.test(line))
+  // With the rows a narrow pane wraps it onto, and none of what is drawn under it. Its `…` is looked for in all of them: a
+  // step's name can wrap onto a row that starts as those do, or read as a finished turn's, which has none.
+  const rows = last < 0 ? [] : over.slice(last, -1), blank = rows.indexOf('')
+  const whole = blank < 0 ? rows : rows.slice(0, blank), under = whole.findIndex((line) => /^ +[⎿◻◼✔☐☒]/u.test(line))
+  const said = whole.slice(0, under < 0 ? whole.length : under).join(' ').replace(/ {2,}/g, ' ')
+  const footer = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))
+  const spins = SPINNER.test(said) || STILL_SPINNER.test(raw[last] ?? ''), agents = spins && AGENTS.test(said)
+  if (footer?.trim().split(' · ').some((part) => INTERRUPT.test(part))
+    || (spins && !agents && (whole.join('').includes('…') || (!DONE.test(said) && WORKING.test(said))))) return { drawn: true, ...(list && { list }) }
+  const waits = spins && WAITS.test(said)
+  const room = !!footer && !footer.endsWith('…') && footer.length + HINT_ROOM <= lines[bottom]!.length - 2
+  // Where a turn at work would have the hint.
+  const hinted = room && !box.typed && !footer.includes('↓ to manage')
+  if (list || near.some((line) => SCROLLED.test(line))) {
+    const gone = !list && last >= 0 && !waits && hinted
+    return { drawn: null, ...(list && { list }), ...(gone && { gone }) }
+  }
+  const empty = !box.typed && { empty: true as const }
+  if (agents) return { drawn: false, agents, ...empty }
+  if (waits || near.some((line) => OVER_WORDS.test(line))) return undefined
+  const queued = over.some((line, index) => index > last && QUEUED.test(line))
+  const own = (index: number) => !queued && OWN_UNDER.test(raw[index] ?? '')
+  const ended = last < 0 ? over.some((line) => BANNER.test(line)) : (spins && DONE.test(said)) || STOPPED.test(over[last]!)
+    || (DECLINED.test(said) && own(last + 1)) || (COMMAND.test(said) && under > 0 && own(last + under)) || over.some((line, index) => index > last && STOPPED_UNDER.test(line) && own(index))
+  if (!footer || !(hinted || ended)) return { drawn: null }
+  return room ? { drawn: false, ...empty } : { gone: true }
+}
+
+/** Native live indicator, read only from the current footer. */
+export function activity(screen: string): { label: string; indicator: string } | null {
+  const lines = stripAnsi(screen).split(/\r?\n/)
+  let end = lines.length
+  // The expanded agent tree sits BELOW the prompt and can push the live
+  // spinner out of the last 16 rows. Anchor to the actual input/footer pair,
+  // retaining a short search above it instead of scanning old output.
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 64); i--) {
+    if (/^\s*[❯›>](?:\s|$)/u.test(lines[i]) &&
+        lines.slice(i + 1, i + 9).some(line => /shift\+tab to cycle|esc to interrupt/i.test(line))) {
+      end = i
+      break
+    }
+  }
+  for (let i = end - 1; i >= Math.max(0, end - 16); i--) {
+    const line = lines[i].trim()
+    const match = /^[✢✳✶✻✽·*]\s+([\p{L}][\p{L}\p{N} '\u2019-]{0,55}(?:…|\.{3}))(?:\s+\([^\n]*\))?\s*$/u.exec(line)
+    if (match) return { label: match[1].trim().replace(/…/g, '...'), indicator: line }
+  }
+  return null
+}

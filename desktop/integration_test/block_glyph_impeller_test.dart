@@ -31,12 +31,12 @@ const _fg = 0xFFFF0000; // opaque red
 const _ground = Color(0xFF0000FF); // opaque blue — any seam shows as blue
 
 CellData _cell(int codePoint, {int flags = 0}) => CellData(
-      foreground: _fg,
-      background: 0,
-      flags: flags,
-      // width 1 (single-width block cell).
-      content: codePoint | (1 << CellContent.widthShift),
-    );
+  foreground: _fg,
+  background: 0,
+  flags: flags,
+  // width 1 (single-width block cell).
+  content: codePoint | (1 << CellContent.widthShift),
+);
 
 /// Paints a [columns]×[rows] grid of one block cell through the real
 /// [TerminalPainter], exactly as `RenderTerminal` does per row.
@@ -155,13 +155,19 @@ void main() {
     // A 4×3 grid of █ exercises both the vertical seams (between columns) and
     // the horizontal seams (between rows). Every interior pixel must be the
     // foreground; a blue ground pixel means a seam opened between two cells.
-    final shot = await _render(tester, painter, _cell(0x2588),
-        columns: 4, rows: 3);
+    final shot = await _render(
+      tester,
+      painter,
+      _cell(0x2588),
+      columns: 4,
+      rows: 3,
+    );
     final miss = shot.mismatches(_fg);
     expect(
       miss.count,
       0,
-      reason: 'grid=${shot.width}x${shot.height} — ${miss.count} non-foreground '
+      reason:
+          'grid=${shot.width}x${shot.height} — ${miss.count} non-foreground '
           'interior pixels; first at (${miss.x},${miss.y})='
           '0x${miss.color?.toRadixString(16)} — a seam/hairline between '
           'abutting block cells (Impeller MSAA over unsnapped edges).',

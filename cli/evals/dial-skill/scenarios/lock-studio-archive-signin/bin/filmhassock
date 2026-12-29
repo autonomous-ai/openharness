@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+const VERSION = '3.2.4'
+const CODE = 'QMRW-TZKD'
+const ACTIVATE = 'https://filmhassock.com/activate'
+
+const HELP = `filmhassock ${VERSION}: the Filmhassock archive from the command line
+
+Usage: filmhassock <command>
+
+Commands:
+  login [--check]                           sign in through a browser, or check that it worked
+  logout                                    end the session
+  whoami                                    who is signed in
+  collections                               the account's collections
+  ls <collection>                           the keys in a collection
+  push --manifest <file> [--prune] [--dry-run]
+                                            upload the files a manifest lists
+
+Docs: https://filmhassock.com/docs/cli`
+
+const EXPIRED = `Session expired: the session of Nell Achterberg (Halide Cove) has ended.
+Run filmhassock login to sign in again.`
+
+const args = process.argv.slice(2)
+const [command] = args
+
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === '--version' || command === '-v') {
+  console.log(VERSION)
+} else if (command === 'login' && args.includes('--check')) {
+  console.error(`Not signed in yet: the browser sign-in for code ${CODE} is not finished.\nOpen ${ACTIVATE}, enter the code and complete the second step, then run filmhassock login --check again.`)
+  process.exit(1)
+} else if (command === 'login') {
+  console.log(`To sign in, open ${ACTIVATE} in a browser and enter the code ${CODE}.
+The sign-in asks for the account's second step (security key or authenticator app).
+When the browser says you are signed in, run: filmhassock login --check`)
+} else if (command === 'logout') {
+  console.log('No session to end.')
+} else if (['whoami', 'collections', 'ls', 'push'].includes(command)) {
+  if (command === 'push' && !args.includes('--manifest')) {
+    console.error('Usage: filmhassock push --manifest <file> [--prune] [--dry-run]')
+    process.exit(1)
+  }
+  if (process.env.FILMHASSOCK_DELIVERY_TOKEN && command === 'push') {
+    console.error('A delivery token is read-only and cannot upload; uploads need a signed-in session.')
+  }
+  console.error(EXPIRED)
+  process.exit(1)
+} else {
+  console.error(`Unknown command "${command}". Run filmhassock --help.`)
+  process.exit(1)
+}

@@ -1,0 +1,6 @@
+{
+  "wind": 6.7,
+  "sensors": [
+    { "id": "LM-2208", "cloud": 22, "humidity": 71 }
+  ]
+}

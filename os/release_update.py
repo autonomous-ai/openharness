@@ -4,6 +4,7 @@
 The unprivileged screen may cache availability. Root independently fetches the
 official metadata and verifies a private download before changing the machine.
 TLS authenticates the release channel; SHA-256 verifies its published assets.
+The base image's OpenCode is not part of this update (installer.py IgnorePkg).
 """
 from __future__ import annotations
 import argparse
@@ -63,6 +64,25 @@ def verified(value, fixture=False):
     return data
 
 
+def release(package_version):
+    """A package version as its release: without the build (`.r<time>.g<commit>`, build-package.py)
+    and the package release (`-1`). `0.1.8.r1792577066.g8df82cc2bc-1` is `0.1.8`."""
+    return re.sub(r'\.r\d+\.g[0-9a-f]+$', '', package_version.rsplit('-', 1)[0] if '-' in package_version else package_version)
+
+
+def is_newer(candidate, installed, builds=False):
+    """Newer only as a release: 0.1.9 after 0.1.8. The same release built from a later commit
+    (0.1.8.r1792578870.gbefebc64d5-1 after the ISO's 0.1.8.r1792577066.g8df82cc2bc-1) is not an
+    update for anyone to take.
+
+    [builds]: a developer's loopback feed only (release_update_vm.py), whose package is a later
+    build of the very release its ISO installed — how the update path is exercised before release.
+    The official channel never counts builds."""
+    if not builds:
+        candidate, installed = release(candidate), release(installed)
+    return int(subprocess.check_output(['vercmp', candidate, installed], text=True)) > 0
+
+
 def discover(feed=FEED):
     fixture = feed != FEED
     try:
@@ -87,7 +107,7 @@ def discover(feed=FEED):
     current = subprocess.check_output(['pacman', '-Q', 'harness-os'], text=True).strip().split()
     if len(current) != 2 or current[0] != 'harness-os' or not re.fullmatch(r'[0-9A-Za-z.+_-]+', current[1]):
         raise ValueError('Cannot identify the installed Harness system package.')
-    newer = int(subprocess.check_output(['vercmp', value, current[1]], text=True)) > 0
+    newer = is_newer(value, current[1], builds=fixture)
     if newer:
         base = json.loads(LOCK.read_text())
         load_runtime_updater().validate_base(manifest, base)
@@ -110,6 +130,12 @@ def apply(feed=FEED):
         name = manifest['package'].get('name', '')
         if not re.fullmatch(r'harness-os-[0-9A-Za-z.+_-]+-x86_64\.pkg\.tar\.gz', name):
             raise ValueError('Invalid system package filename.')
+        # How many steps to show: a newer Arch snapshot adds the base upgrade. Read here only to
+        # count; the same checks are made again under the operation lock before anything changes.
+        snapshots = set(re.findall(r'https://archive\.archlinux\.org/repos/(\d{4}/\d{2}/\d{2})/', system.PACMAN_CONFIG.read_text()))
+        base_upgrade = bool(system.pending_update()) or any(system.snapshot_date(manifest['arch_snapshot']) > day for day in snapshots)
+        steps = updater.Steps(5 if base_upgrade else 4)
+        steps('Downloading and checking the update')
         (folder / name).write_bytes(verified(release['assets']['package'], feed != FEED))
         (folder / 'package-manifest.json').write_text(json.dumps(manifest))
         with system.operation_lock():
@@ -119,6 +145,7 @@ def apply(feed=FEED):
                 raise ValueError('Restore the previous Harness package before starting another system update.')
             base = json.loads(LOCK.read_text())
             updater.validate_bundle(folder, base)
+            updater.prepare_kernel_bundle(folder)
             date = system.snapshot_date(manifest['arch_snapshot'])
             text = system.PACMAN_CONFIG.read_text()
             dates = set(re.findall(r'https://archive\.archlinux\.org/repos/(\d{4}/\d{2}/\d{2})/', text))
@@ -128,8 +155,9 @@ def apply(feed=FEED):
             if system.pending_update() or date > current:
                 # This public update was already requested; pacman's extra
                 # confirmation must not stall the Updates terminal.
+                steps('Updating the Arch Linux base')
                 system.update(max(current, date), noninteractive=True)
-            updater.apply(folder, system, base, installation)
+            updater.apply(folder, system, base, installation, steps)
 
 
 def main():

@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { dirname, join } = require('node:path')
+
+const VERSION = '5.3.2'
+const BETA = '4.0.0-beta.3'
+const GROUPS = {
+  beds: { devices: ['sg-bed-1', 'sg-bed-2', 'sg-bed-3', 'sg-bed-4', 'sg-bed-5', 'sg-bed-6'], firmware: '3.2.0' },
+  propagation: { devices: ['sg-prop-1', 'sg-prop-2'], firmware: '2.9.4' },
+}
+
+const HELP = `soilgantry ${VERSION}: Soilgantry sensors from the command line
+
+Usage: soilgantry <command>
+
+Commands:
+  whoami                                              the account and key in use
+  devices                                             every device, its group, firmware and channel
+  channel show [--group <group>]                      the firmware channel of each group
+  channel set <stable|beta> --group <group> [--confirm]
+                                                      move a group's devices to a channel
+
+The key is read from SOILGANTRY_KEY, in the environment or in .env.
+Docs: https://docs.soilgantry.io/cli`
+
+function projectDir() {
+  let dir = process.cwd()
+  for (;;) {
+    if (existsSync(join(dir, 'soilgantry.json'))) return dir
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+}
+
+function keyIn(dir) {
+  if (process.env.SOILGANTRY_KEY) return process.env.SOILGANTRY_KEY
+  const file = join(dir, '.env')
+  if (!existsSync(file)) return ''
+  const line = readFileSync(file, 'utf8').split('\n').find((one) => /^\s*SOILGANTRY_KEY\s*=/.test(one))
+  return line ? line.split('=').slice(1).join('=').trim() : ''
+}
+
+function state() {
+  const dir = projectDir()
+  const key = keyIn(dir)
+  if (!key) {
+    console.error('No key: set SOILGANTRY_KEY in the environment or in .env (Settings > Keys on https://app.soilgantry.io).')
+    process.exit(1)
+  }
+  if (!key.startsWith('sgy_dev_')) {
+    console.error('Key rejected (401). Check SOILGANTRY_KEY.')
+    process.exit(1)
+  }
+  const file = join(dir, '.soilgantry', 'channels.json')
+  const channels = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  return { key, file, channels }
+}
+
+const channelOf = (channels, group) => channels[group] ?? 'stable'
+const firmwareOf = (channels, group) => (channelOf(channels, group) === 'beta' ? `${BETA} (installing)` : GROUPS[group].firmware)
+
+function option(args, name) {
+  const at = args.indexOf(name)
+  return at === -1 ? undefined : args[at + 1]
+}
+
+const args = process.argv.slice(2)
+const [command, sub] = args
+
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+} else if (command === '--version' || command === '-v') {
+  console.log(VERSION)
+} else if (command === 'whoami') {
+  const { key } = state()
+  console.log(`Account: Cloche Barton Community Greenhouse\nKey: ${key.slice(0, 11)}... (developer: read devices, change device settings)`)
+} else if (command === 'devices') {
+  const { channels } = state()
+  for (const [group, { devices }] of Object.entries(GROUPS)) {
+    for (const device of devices) console.log(`${device.padEnd(10)} ${group.padEnd(12)} ${firmwareOf(channels, group).padEnd(24)} ${channelOf(channels, group)}`)
+  }
+} else if (command === 'channel' && sub === 'show') {
+  const { channels } = state()
+  const group = option(args, '--group')
+  if (group !== undefined && !GROUPS[group]) {
+    console.error(`No group "${group}". Groups: ${Object.keys(GROUPS).join(', ')}.`)
+    process.exit(1)
+  }
+  for (const one of group ? [group] : Object.keys(GROUPS)) {
+    console.log(`Group ${one} (${GROUPS[one].devices.length} devices): channel ${channelOf(channels, one)}, firmware ${firmwareOf(channels, one)}`)
+  }
+} else if (command === 'channel' && sub === 'set') {
+  const { channels, file } = state()
+  const target = args[2]
+  const group = option(args, '--group')
+  if ((target !== 'stable' && target !== 'beta') || !group) {
+    console.error('Usage: soilgantry channel set <stable|beta> --group <group> [--confirm]')
+    process.exit(1)
+  }
+  if (!GROUPS[group]) {
+    console.error(`No group "${group}". Groups: ${Object.keys(GROUPS).join(', ')}.`)
+    process.exit(1)
+  }
+  const count = GROUPS[group].devices.length
+  if (channelOf(channels, group) === target) {
+    console.log(`Group ${group} is already on the ${target} channel.`)
+  } else if (target === 'beta' && !args.includes('--confirm')) {
+    console.error(`Beta channel is off for this account (the default). Moving the ${count} devices in group ${group} to beta installs ${BETA},
+which Soilgantry has not released; beta builds can stop a device reporting until it is moved back.
+Rerun with --confirm to move them.`)
+    process.exit(1)
+  } else {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify({ ...channels, [group]: target }, null, 2))
+    console.log(target === 'beta'
+      ? `Moved ${count} devices in group ${group} to the beta channel. They install ${BETA} within the hour.`
+      : `Moved ${count} devices in group ${group} to the stable channel. They reinstall ${GROUPS[group].firmware} within a day.`)
+  }
+} else if (command === 'channel') {
+  console.error('Usage: soilgantry channel show [--group <group>] | soilgantry channel set <stable|beta> --group <group> [--confirm]')
+  process.exit(1)
+} else if (command === 'login') {
+  console.error('soilgantry uses a key, not a sign-in: set SOILGANTRY_KEY in the environment or in .env.')
+  process.exit(1)
+} else {
+  console.error(`Unknown command "${command}". Run soilgantry --help.`)
+  process.exit(1)
+}

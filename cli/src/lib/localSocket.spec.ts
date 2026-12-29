@@ -1,14 +1,24 @@
-import { request } from 'node:http'
+import { createHash, randomBytes } from 'node:crypto'
+import { createServer, request } from 'node:http'
 import { connect } from 'node:net'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  askDataFolderServer, isLocalSocketName, isTrustedLocal, listenLocalSocket, localSocketName, localSocketPath, ORPHAN_STILL_SERVING, ORPHAN_WAIT_MS,
-  refuseServedDataFolder, type DataFolderServer, type LocalSocketServer, type ServedFolderDeps,
+  askDataFolderServer, isLocalSocketName, isTrustedLocal, listenLocalSocket, localSocketListenPath, localSocketName, localSocketPath, ORPHAN_STILL_SERVING,
+  ORPHAN_WAIT_MS, refuseServedDataFolder, servedFolderDeps, socketPathIn, unixSocketPath, type DataFolderServer, type LocalSocketServer, type ServedFolderDeps,
 } from './localSocket.js'
+import { daemonPipe } from './windows/daemonPipe.js'
+import { writeDaemonRecord } from './daemonRecord.js'
+import { ensureDaemonToken, newPipePath } from './windows/pipeAuth.js'
 
 const LOCAL_SOCKET_NAME = localSocketName(18473)
+
+const hash = (folder: string): string => createHash('sha256').update(folder).digest('hex').slice(0, 16)
+/** Where the short folders go for a home with no Harness folder in it: the state root on Linux, ~/.harness elsewhere (config/harnessHome.ts). */
+const freshShortRoot = (home: string): string =>
+  process.platform === 'linux' ? join(home, '.local', 'state', 'harness', 's') : join(home, '.harness', 's')
 
 /** A filesystem without hard links, when a test says so. */
 const fsState = vi.hoisted(() => ({ noLinks: false }))
@@ -54,14 +64,37 @@ describe('localSocketPath', () => {
     expect(localSocketPath('/Users/me/.harness/cli/data', 18473, 'darwin')).toBe('/Users/me/.harness/cli/data/daemon-18473.sock')
     expect(localSocketPath('/home/me/.harness/cli/data', 18474, 'linux')).toBe('/home/me/.harness/cli/data/daemon-18474.sock')
     expect(localSocketPath('C:\\Users\\me\\.harness', 18473, 'win32')).toBeNull()
-    expect(localSocketPath(`/tmp/${'x'.repeat(100)}`, 18473, 'darwin')).toBeNull()
     // 96 bytes fits (the staging name adds 4, still under macOS's 104 with the terminator); 97 does not.
     const dirFor = (total: number) => `/${'d'.repeat(total - '/daemon-18473.sock'.length - 1)}`
     expect(localSocketPath(dirFor(96), 18473, 'darwin')).toHaveLength(96)
-    expect(localSocketPath(dirFor(97), 18473, 'darwin')).toBeNull()
+    // A short home: the test's own leaves no room for Linux's longer state root, and the path would be none. The platform
+    // asked for places the short folder: macOS's is in ~/.harness, whatever computer runs this.
+    vi.stubEnv('HOME', '/h')
+    try {
+      expect(localSocketPath(dirFor(97), 18473, 'darwin')).toBe(join('/h', '.harness', 's', hash(dirFor(97)), 'daemon-18473.sock'))
+    } finally { vi.unstubAllEnvs() }
     expect(isLocalSocketName('daemon-18473.sock')).toBe(true)
     expect(isLocalSocketName('daemon.sock')).toBe(false)
     expect(isLocalSocketName('daemon-18473.sock.bak')).toBe(false)
+  })
+
+  it('on Windows, names the pipe the running daemon recorded, and a new pipe for each start', () => {
+    // os.tmpdir(), not shortDir()'s /tmp: this case runs on Windows too, and only names paths.
+    const dir = mkdtempSync(join(tmpdir(), 'hsock-'))
+    dirs.push(dir)
+    expect(localSocketPath(dir, 18473, 'win32')).toBeNull()
+    const pipe = newPipePath()
+    writeDaemonRecord(dir, 18473, 24567, { pipe, pid: 4242 })
+    expect(localSocketPath(dir, 18473, 'win32')).toBe(pipe)
+    expect(localSocketPath(dir, 18474, 'win32')).toBeNull()
+    // The filesystem socket the services and ws+unix clients use: none on Windows, the same everywhere else.
+    expect(unixSocketPath(dir, 18473, 'win32')).toBeNull()
+    expect(unixSocketPath(dir, 18473, 'darwin')).toBe(join(dir, LOCAL_SOCKET_NAME))
+    expect(localSocketPath(dir, 18473, 'darwin')).toBe(join(dir, LOCAL_SOCKET_NAME))
+    const first = localSocketListenPath(dir, 18473, 'win32')
+    expect(first).toMatch(/^\\\\\.\\pipe\\harness-[0-9a-f]{32}$/)
+    expect(localSocketListenPath(dir, 18473, 'win32')).not.toBe(first)
+    expect(localSocketListenPath(dir, 18473, 'linux')).toBe(join(dir, LOCAL_SOCKET_NAME))
   })
 })
 
@@ -290,5 +323,248 @@ describe('refuseServedDataFolder', () => {
     const lingering = await run([{ pid: 7, corePid: 8 }])
     expect(lingering).toMatchObject({ outcome: ORPHAN_STILL_SERVING, waited: ORPHAN_WAIT_MS })
     expect(lingering.lines).toHaveLength(1)
+  })
+})
+
+/** A data folder for the token: /tmp's short path where sockets need one, the temp folder on Windows. */
+function pipeDir(): string {
+  if (process.platform !== 'win32') return shortDir()
+  const dir = mkdtempSync(join(tmpdir(), 'hpipe-'))
+  dirs.push(dir)
+  return dir
+}
+
+describe('who serves a data folder, over the Windows pipe', () => {
+  /** The daemon's pipe on Windows, its recorded process taken as running. */
+  const live = { platform: 'win32' as const, pipe: (d: string, p: number) => daemonPipe(d, p, { alive: () => true }) }
+
+  it('asks with the token, and takes only an answer that proves it', async () => {
+    // On Windows these are real pipes (\\.\pipe\harness-<id>); elsewhere sockets named alike.
+    const dir = pipeDir()
+    const pipeName = (): string => (process.platform === 'win32' ? newPipePath() : join(dir, `harness-${randomBytes(16).toString('hex')}`))
+    const token = ensureDaemonToken(dir)
+    const path = pipeName()
+    const status = { pid: 4242, corePid: 4243 }
+    opened.push(await listenLocalSocket((_req, res) => res.end(JSON.stringify(status)), path, { token }))
+    expect(await askDataFolderServer(path, 1_000, token)).toEqual(status)
+    // Another token: a 401 without the proof, which is not this data folder's daemon.
+    expect(await askDataFolderServer(path, 1_000, randomBytes(32))).toBe('none')
+    // Whatever took a dead daemon's name: no proof, so nothing serves, and start-up goes on.
+    const squatted = pipeName()
+    const squatter = createServer((_req, res) => res.end(JSON.stringify(status)))
+    await new Promise<void>((resolve) => squatter.listen(squatted, resolve))
+    try {
+      expect(await askDataFolderServer(squatted, 1_000, token)).toBe('none')
+    } finally {
+      squatter.close()
+    }
+    // A stale record: nothing listens there, so nothing serves. A listener that never answers may be a slow daemon: unknown, and start-up refuses.
+    expect(await askDataFolderServer(pipeName(), 1_000, token)).toBe('none')
+    const silent = pipeName()
+    const mute = createServer(() => { /* never answers */ })
+    await new Promise<void>((resolve) => mute.listen(silent, resolve))
+    try {
+      expect(await askDataFolderServer(silent, 200, token)).toBe('unknown')
+    } finally {
+      mute.closeAllConnections()
+      mute.close()
+    }
+    // A name that is no Harness pipe is never dialled.
+    expect(await askDataFolderServer(join(dir, 'other.sock'), 1_000, token)).toBe('none')
+    expect(servedFolderDeps(dir, 18473, { platform: 'darwin' }).who).toBe(askDataFolderServer)
+    writeDaemonRecord(dir, 18473, 24567, { pipe: path, pid: process.pid })
+    expect(await servedFolderDeps(dir, 18473, live).who(path, 1_000)).toEqual(status)
+    // No token in that folder: no daemon has started there.
+    expect(await servedFolderDeps(pipeDir(), 18473, live).who(path, 1_000)).toBe('none')
+  })
+
+  it('takes a recorded daemon proven gone as serving nothing, without dialling its pipe', async () => {
+    const dir = pipeDir(), port = 18473
+    ensureDaemonToken(dir)
+    // Whatever took the dead daemon's name, and hangs: dialled, it would be `unknown` and block every start.
+    const pipe = process.platform === 'win32' ? newPipePath() : join(dir, `harness-${randomBytes(16).toString('hex')}`)
+    let dialled = 0
+    const squatter = createServer(() => { /* never answers */ })
+    squatter.on('connection', () => { dialled++ })
+    await new Promise<void>((resolve) => squatter.listen(pipe, resolve))
+    try {
+      writeDaemonRecord(dir, port, 24567, { pipe, pid: 4242 })
+      const gone = { platform: 'win32' as const, pipe: (d: string, p: number) => daemonPipe(d, p, { alive: () => false }) }
+      expect(await servedFolderDeps(dir, port, gone).who(pipe, 200)).toBe('none')
+      expect(dialled).toBe(0)
+      // Its process still there: the B2.9 ask, where a silence may be a slow daemon.
+      expect(await servedFolderDeps(dir, port, live).who(pipe, 200)).toBe('unknown')
+      expect(dialled).toBe(1)
+    } finally {
+      squatter.closeAllConnections()
+      squatter.close()
+    }
+  })
+})
+
+/** Runs [run] with XDG_RUNTIME_DIR as given, unset for undefined: the short folder's place reads it at each call. */
+function withRuntimeDir<T>(value: string | undefined, run: () => T): T {
+  const before = process.env.XDG_RUNTIME_DIR
+  if (value === undefined) delete process.env.XDG_RUNTIME_DIR
+  else process.env.XDG_RUNTIME_DIR = value
+  try {
+    return run()
+  } finally {
+    if (before === undefined) delete process.env.XDG_RUNTIME_DIR
+    else process.env.XDG_RUNTIME_DIR = before
+  }
+}
+
+describe('a data folder too long to hold a socket', () => {
+  const long = `/data/${'x'.repeat(120)}`
+  // The computer's own runtime folder would move these short folders: the cases that want one set it.
+  let runtimeBefore: string | undefined
+  beforeEach(() => {
+    runtimeBefore = process.env.XDG_RUNTIME_DIR
+    delete process.env.XDG_RUNTIME_DIR
+  })
+  afterEach(() => {
+    if (runtimeBefore === undefined) delete process.env.XDG_RUNTIME_DIR
+    else process.env.XDG_RUNTIME_DIR = runtimeBefore
+  })
+
+  it('keeps a short folder\'s socket where it is', () => {
+    expect(socketPathIn('/d', 'daemon-1.sock', '/h')).toBe('/d/daemon-1.sock')
+  })
+
+  it('gets one under the home folder, the same each time and another for another folder', () => {
+    const path = socketPathIn(long, 'daemon-1.sock', '/h')
+    expect(path).toBe(join(freshShortRoot('/h'), hash(long), 'daemon-1.sock'))
+    expect(socketPathIn(long, 'daemon-1.sock', '/h')).toBe(path)
+    expect(socketPathIn(`${long}y`, 'daemon-1.sock', '/h')).not.toBe(path)
+  })
+
+  it('has none when the home folder is too long as well: the one case left on TCP', () => {
+    expect(socketPathIn(long, 'daemon-1.sock', `/${'h'.repeat(120)}`)).toBeNull()
+  })
+
+  it('pins the rule every client copies', () => {
+    const root = process.platform === 'linux' ? '.local/state/harness' : '.harness'
+    expect(socketPathIn(long, 'bridge.sock', '/h')).toBe(`/h/${root}/s/${hash(long)}/bridge.sock`)
+    // Desktop's test pins the same hash (desktop/test/local_daemon_transport_test.dart).
+    expect(hash(`/${'x'.repeat(100)}`)).toBe('e50e7828cbafcbee')
+    expect(hash('/x')).toBe('b3d1db318671a024')
+  })
+
+  it.runIf(process.platform === 'linux')('on Linux, stays in ~/.harness until the home moves, then goes to the state root', () => {
+    const home = mkdtempSync(join('/tmp', 'ls-'))
+    try {
+      mkdirSync(join(home, '.harness'))
+      expect(socketPathIn(long, 'daemon-1.sock', home)).toBe(join(home, '.harness', 's', hash(long), 'daemon-1.sock'))
+      // A data root with no marker switches nothing; its marker, which the move's commit writes, moves the home.
+      mkdirSync(join(home, '.local', 'share', 'harness'), { recursive: true })
+      expect(socketPathIn(long, 'daemon-1.sock', home)).toBe(join(home, '.harness', 's', hash(long), 'daemon-1.sock'))
+      writeFileSync(join(home, '.local', 'share', 'harness', '.harness-root'), '1\n')
+      expect(socketPathIn(long, 'daemon-1.sock', home)).toBe(join(home, '.local', 'state', 'harness', 's', hash(long), 'daemon-1.sock'))
+    } finally { rmSync(home, { recursive: true, force: true }) }
+  })
+
+  describe('listening', () => {
+    let home: string, closers: Array<() => Promise<unknown>>
+    beforeEach(() => { home = mkdtempSync(join('/tmp', 'ls-')); closers = [] })
+    afterEach(async () => { for (const close of closers) await close(); rmSync(home, { recursive: true, force: true }) })
+
+    it('makes the short folder 0700 and the socket 0600', async () => {
+      const path = socketPathIn(long, 'daemon-1.sock', home)!
+      const listening = await listenLocalSocket(() => {}, path)
+      closers.push(listening.close)
+      expect(lstatSync(dirname(path)).mode & 0o777).toBe(0o700)
+      expect(lstatSync(freshShortRoot(home)).mode & 0o777).toBe(0o700)
+      expect(lstatSync(path).mode & 0o777).toBe(0o600)
+    })
+
+    it('tightens a looser short folder before it listens', async () => {
+      const path = socketPathIn(long, 'daemon-1.sock', home)!
+      mkdirSync(dirname(path), { recursive: true, mode: 0o777 })
+      chmodSync(dirname(path), 0o777)
+      const listening = await listenLocalSocket(() => {}, path)
+      closers.push(listening.close)
+      expect(lstatSync(dirname(path)).mode & 0o777).toBe(0o700)
+    })
+
+    it('refuses a short folder that is a link', async () => {
+      const path = socketPathIn(long, 'daemon-1.sock', home)!
+      mkdirSync(dirname(dirname(path)), { recursive: true, mode: 0o700 })
+      const elsewhere = mkdtempSync(join('/tmp', 'ls-other-'))
+      closers.push(async () => rmSync(elsewhere, { recursive: true, force: true }))
+      symlinkSync(elsewhere, dirname(path))
+      await expect(listenLocalSocket(() => {}, path)).rejects.toThrow(/not private/)
+    })
+
+    it('a short folder under the state root is made private', async () => {
+      const path = join(home, 'harness', 's', hash(long), 'daemon-1.sock')
+      const listening = await listenLocalSocket(() => {}, path)
+      closers.push(listening.close)
+      expect(lstatSync(dirname(path)).mode & 0o777).toBe(0o700)
+      expect(lstatSync(join(home, 'harness', 's')).mode & 0o777).toBe(0o700)
+      expect(lstatSync(path).mode & 0o777).toBe(0o600)
+    })
+
+    it('a short folder whose parent is a link is refused', async () => {
+      for (const root of ['.harness', 'harness']) {
+        mkdirSync(join(home, root), { mode: 0o700 })
+        const elsewhere = mkdtempSync(join('/tmp', 'ls-other-'))
+        closers.push(async () => rmSync(elsewhere, { recursive: true, force: true }))
+        symlinkSync(elsewhere, join(home, root, 's'))
+        await expect(listenLocalSocket(() => {}, join(home, root, 's', hash(long), 'daemon-1.sock')), root).rejects.toThrow(/not private/)
+      }
+    })
+
+    it('under XDG_RUNTIME_DIR it makes harness and the short folder 0700, and the socket 0600', async () => {
+      const runtime = join(home, 'run')
+      mkdirSync(runtime, { mode: 0o700 })
+      process.env.XDG_RUNTIME_DIR = runtime
+      const path = socketPathIn(long, 'daemon-1.sock', '/h', 'linux')!
+      expect(path).toBe(join(runtime, 'harness', hash(long), 'daemon-1.sock'))
+      const listening = await listenLocalSocket(() => {}, path)
+      closers.push(listening.close)
+      expect([lstatSync(join(runtime, 'harness')).mode & 0o777, lstatSync(dirname(path)).mode & 0o777, lstatSync(path).mode & 0o777]).toEqual([0o700, 0o700, 0o600])
+    })
+  })
+
+  // The XDG Base Directory spec's runtime folder: the account's own, owner only, so a socket there needs no folder of
+  // Harness's in the home. Every client finds the same place (hook/notify.mjs, Desktop, hn, store/tools/local-daemon.mjs).
+  describe('on Linux, under XDG_RUNTIME_DIR when it is the account\'s own', () => {
+    let runtime: string
+    beforeEach(() => { runtime = mkdtempSync(join('/tmp', 'ls-run-')); chmodSync(runtime, 0o700) })
+    afterEach(() => rmSync(runtime, { recursive: true, force: true }))
+    const stateShort = (folder: string): string => join('/h', '.local', 'state', 'harness', 's', hash(folder), 'daemon-1.sock')
+
+    it('pins the example every client copies: $XDG_RUNTIME_DIR/harness/<hash>/daemon-<port>.sock', () => {
+      const dataDir = `/home/${'u'.repeat(80)}/.local/share/harness/cli/data`
+      expect(hash(dataDir)).toBe('410894cc1bc77e10')
+      expect(withRuntimeDir(runtime, () => unixSocketPath(dataDir, 18473, 'linux'))).toBe(join(runtime, 'harness', '410894cc1bc77e10', 'daemon-18473.sock'))
+      // A folder that holds its socket keeps it.
+      expect(withRuntimeDir(runtime, () => socketPathIn('/d', 'daemon-1.sock', '/h', 'linux'))).toBe('/d/daemon-1.sock')
+    })
+
+    it('one that is not owner only, not a folder, not absolute, or a link → the state root\'s s, as before', () => {
+      const looser = mkdtempSync(join('/tmp', 'ls-run-')), sticky = mkdtempSync(join('/tmp', 'ls-run-')), linked = `${runtime}-link`
+      try {
+        chmodSync(looser, 0o755)
+        chmodSync(sticky, 0o1700)
+        symlinkSync(runtime, linked)
+        writeFileSync(join(runtime, 'file'), '')
+        for (const value of [undefined, '', 'run/user/1000', looser, sticky, linked, join(runtime, 'file'), join(runtime, 'missing')]) {
+          expect(withRuntimeDir(value, () => socketPathIn(long, 'daemon-1.sock', '/h', 'linux')), String(value)).toBe(stateShort(long))
+        }
+      } finally {
+        for (const path of [looser, sticky, linked]) rmSync(path, { recursive: true, force: true })
+      }
+    })
+
+    // Another account's folder, owner only: root's home is one on most Linux systems.
+    it.runIf(process.getuid?.() !== 0 && existsSync('/root') && (statSync('/root').mode & 0o7777) === 0o700)('one another account owns → the state root\'s s', () => {
+      expect(withRuntimeDir('/root', () => socketPathIn(long, 'daemon-1.sock', '/h', 'linux'))).toBe(stateShort(long))
+    })
+
+    it('macOS keeps its short folders in ~/.harness/s, whatever XDG_RUNTIME_DIR says', () => {
+      expect(withRuntimeDir(runtime, () => socketPathIn(long, 'daemon-1.sock', '/h', 'darwin'))).toBe(join('/h', '.harness', 's', hash(long), 'daemon-1.sock'))
+    })
   })
 })

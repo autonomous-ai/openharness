@@ -10,7 +10,6 @@ import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/account_devices.dart';
 import 'package:harness/state/app_state.dart';
-import 'package:harness/viewer/device_history.dart' show DeviceDepartedCopy;
 import 'package:harness/viewer/device_log.dart' show DevLogHead;
 import 'package:harness/ws/ws_conn.dart';
 
@@ -36,7 +35,7 @@ class _QuietConn extends WsConn {
   }) => Future.value({});
 }
 
-/// A socket that is up: the local machine's link is live, so a frame from it heals an "offline" mark.
+/// A socket that is up: this computer's machine is live again on it.
 class _ReadyConn extends _QuietConn {
   @override
   bool get isReady => true;
@@ -48,18 +47,19 @@ class _DaemonApi extends ApiClient {
   Map<String, dynamic>? listing;
   Map<String, dynamic>? history;
 
-  /// Whether marking DEVICES seen succeeds; "Got it" on the baseline panel is a write of its own.
-  bool dismissWorks = true;
-  bool baselineWorks = true;
-  final dismissed = <({String? pub, List<String>? pubs, bool baseline})>[];
+  final dismissed =
+      <({String? pub, List<String>? pubs, bool baseline, bool confirm})>[];
   final rebaselines = <({bool confirm, Map<String, Object?>? head})>[];
   Map<String, dynamic>? rebaselineAnswer;
 
   /// When set, each read waits on the next of these, so reads can be made to answer out of order.
   List<Completer<Map<String, dynamic>?>>? held;
 
+  int reads = 0;
+
   @override
   Future<Map<String, dynamic>?> daemonDevices() async {
+    reads++;
     if (held case final queue?) {
       final gate = Completer<Map<String, dynamic>?>();
       queue.add(gate);
@@ -73,9 +73,10 @@ class _DaemonApi extends ApiClient {
     String? pub,
     List<String>? pubs,
     bool baseline = false,
+    bool confirm = false,
   }) async {
-    dismissed.add((pub: pub, pubs: pubs, baseline: baseline));
-    if (dismissWorks && !baseline && listing?['pending'] is List) {
+    dismissed.add((pub: pub, pubs: pubs, baseline: baseline, confirm: confirm));
+    if (!baseline && listing?['pending'] is List) {
       listing!['pending'] = [
         for (final p in listing!['pending'] as List)
           if (pub != p && !(pubs?.contains(p) ?? false)) p,
@@ -91,7 +92,7 @@ class _DaemonApi extends ApiClient {
         ];
       }
     }
-    return baseline ? baselineWorks : dismissWorks;
+    return true;
   }
 
   @override
@@ -155,106 +156,29 @@ void main() {
     'payload': <String, dynamic>{},
   });
 
-  test('what the daemon kept as pending becomes the new devices, oldest first, with their key codes', () async {
-    api.listing = {
-      'members': [
-        _member('me', 1, self: true),
-        _member('b', 4),
-        _member('a', 3),
-        _member('old', 2),
-      ],
-      'pending': ['a', 'b', 'gone'],
-      'conflict': {
-        'pub': 'holder',
-        'label': 'H',
-        'fingerprint': 'HH',
-        'addedAt': 9,
-        'afterJoin': false,
-      },
-    };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices.map((d) => d.pub), ['a', 'b']);
-    expect(app.newDevices.first.fingerprint, 'FP3');
-    expect(app.deviceConflict?.pub, 'holder');
-    // Once the daemon stops reporting the holder, the band goes.
+  test('the link to this computer’s own daemon coming back reads the devices again; another machine’s does not', () async {
+    const other = Machine(
+      machineId: 'other',
+      authMode: MachineAuthMode.remote,
+      name: 'Box',
+    );
+    app.machines = [_machine, other];
+    app.machineStates['other'] = MachineState(other);
     api.listing = {
       'members': [_member('me', 1, self: true)],
-      'pending': <String>[],
+      'registerError': 'TOO_MANY',
     };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices, isEmpty);
-    expect(app.deviceConflict, isNull);
-  });
-
-  test('a daemon without pending leaves the in-memory notices exactly as they were', () async {
-    api.listing = {
-      'members': [_member('me', 1, self: true)],
-    };
-    await app.handleEventForTest('m', {
-      'type': 'device_key_added',
-      'payload': {'pub': 'p', 'label': 'iPad', 'kind': 'viewer'},
-    });
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices.map((d) => d.pub), ['p']);
-  });
-
-  Map<String, Object?> departed(
-    String pub, {
-    String by = 'box',
-    bool self = false,
-    int removedAt = 50,
-  }) => {
-    'pub': pub,
-    'label': 'Phone',
-    'kind': 'viewer',
-    'machineId': '',
-    'fingerprint': 'FP·$pub',
-    'addedAt': 10,
-    'removedAt': removedAt,
-    'removedBy': self ? pub : by,
-    'removedByLabel': self ? 'Phone' : 'Box',
-    'selfRemoved': self,
-  };
-
-  test('the link to this computer\'s own daemon coming back reads the listing again: what arose while it was down shows', () async {
-    api.listing = {
-      'members': [_member('me', 1, self: true)],
-      'pending': <String>[],
-    };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices, isEmpty);
-    expect(app.departedDevices, isEmpty);
-    expect(app.deviceConflict, isNull);
-
-    // While the link was down the daemon found a held computer id, a new key and a departed one; the
-    // frames that said so reached nobody.
-    api.listing = {
-      'members': [_member('me', 1, self: true), _member('p', 2)],
-      'pending': ['p'],
-      'departed': [departed('gone')],
-      'conflict': {
-        'pub': 'holder',
-        'label': 'H',
-        'fingerprint': 'HH',
-        'addedAt': 9,
-        'afterJoin': false,
-      },
-    };
+    final before = app.devicesRevision;
+    app.onMachineConnectedForTest('other');
+    await pumpEventQueue();
+    expect((api.reads, app.devicesRevision), (0, before));
     app.onMachineConnectedForTest('m');
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices.map((d) => d.pub), ['p']);
-    expect(app.departedDevices.map((d) => d.pub), ['gone']);
-    expect(app.deviceConflict?.pub, 'holder');
+    await pumpEventQueue();
+    expect(app.devicesRevision, greaterThan(before));
+    expect(app.deviceListTooMany, isTrue);
   });
 
-  test('this computer\'s machine healed from "offline" by a live local socket reads the listing again too', () async {
-    // The other way the daemon's link comes back: no reconnect, the socket was live all along and a
-    // frame from it restores the machine (_healLocalMachine).
+  test('this computer healed from "offline" by a live local socket reads them again too', () async {
     app.dispose();
     app = AppNotifier(
       config: AppConfig.dev,
@@ -270,184 +194,52 @@ void main() {
       ..localEndpoint = null;
     app.ownDaemonMachineIdForTest('m');
     api.listing = {
-      'members': [_member('me', 1, self: true), _member('p', 2)],
-      'pending': ['p'],
-      'conflict': {
-        'pub': 'holder',
-        'label': 'H',
-        'fingerprint': 'HH',
-        'addedAt': 9,
-        'afterJoin': false,
-      },
+      'members': [_member('me', 1, self: true)],
+      'registerError': 'TOO_MANY',
     };
+    final before = app.devicesRevision;
     await frame('test_unrelated_frame');
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
+    await pumpEventQueue();
     expect(app.machineStates['m']!.nodeOnline, isTrue);
-    expect(app.newDevices.map((d) => d.pub), ['p']);
-    expect(app.deviceConflict?.pub, 'holder');
-  });
-
-  test('another machine connecting is not the daemon: it reads nothing (its frames are anyone\'s)', () async {
-    const other = Machine(
-      machineId: 'other',
-      authMode: MachineAuthMode.remote,
-      name: 'Box',
-    );
-    app.machines = [_machine, other];
-    app.machineStates['other'] = MachineState(other);
-    api.listing = {
-      'members': [_member('me', 1, self: true), _member('p', 2)],
-      'pending': ['p'],
-    };
-    app.onMachineConnectedForTest('other');
-    await Future<void>.delayed(Duration.zero);
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices, isEmpty);
-  });
-
-  test('a key that joined and left before anyone looked is read from the daemon, and outlasts a restart', () async {
-    api.listing = {
-      'members': [_member('me', 1, self: true)],
-      'pending': <String>[],
-      'departed': [
-        departed('gone'),
-        {'garbage': true},
-      ],
-    };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.departedDevices.map((d) => d.pub), ['gone']);
-    expect(
-      app.departedDevices.single.sentence(red: false),
-      'Phone joined your account and left before you looked. Removed by Box.',
-    );
-    expect(app.departedIsRed(app.departedDevices.single), isFalse);
-
-    // Another read says the same: nothing changes (no rebuild churn), and the flag stays.
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.departedDevices.map((d) => d.pub), ['gone']);
-  });
-
-  test('a daemon that predates the field has no departed keys', () async {
-    api.listing = {
-      'members': [_member('me', 1, self: true)],
-      'pending': <String>[],
-    };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.departedDevices, isEmpty);
-  });
-
-  test('red when the key that took it out is itself new, or itself left unseen; never for its own sign-out', () async {
-    api.listing = {
-      'members': [_member('me', 1, self: true), _member('new', 5)],
-      'pending': ['new'],
-      'departed': [
-        departed('a', by: 'new'),
-        departed('b', by: 'a'),
-        departed('c', by: 'known'),
-        departed('d', self: true),
-      ],
-    };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    final red = {
-      for (final d in app.departedDevices) d.pub: app.departedIsRed(d),
-    };
-    expect(red, {'a': true, 'b': true, 'c': false, 'd': false});
-    expect(
-      app.departedDevices[0].sentence(red: true),
-      'Phone joined your account and left before you looked. Removed by Box, a new device you haven’t looked at.',
-    );
-    expect(
-      app.departedDevices[3].sentence(red: false),
-      'Phone joined your account and left before you looked.',
-    );
-  });
-
-  test('Got it on a departed key is written to the daemon as seen, and a read from before cannot bring it back', () async {
-    api.listing = {
-      'members': [_member('me', 1, self: true)],
-      'pending': <String>[],
-      'departed': [departed('gone')],
-    };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    app.dismissDeparted('gone');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.departedDevices, isEmpty);
-    expect(api.dismissed.single.pubs, ['gone']);
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.departedDevices, isEmpty);
-    expect(
-      (api.listing!['departed'] as List),
-      isEmpty,
-      reason: 'the daemon cleared it',
-    );
+    expect(app.devicesRevision, greaterThan(before));
+    expect(app.deviceListTooMany, isTrue);
   });
 
   test(
-    'Got it on a band of several clears them all in one write to the daemon',
+    'only the newest read counts, and none from before a sign-out',
     () async {
-      api.listing = {
+      final full = {
         'members': [_member('me', 1, self: true)],
-        'pending': <String>[],
-        'departed': [departed('gone'), departed('gone2')],
+        'registerError': 'TOO_MANY',
       };
+      final fine = {
+        'members': [_member('me', 1, self: true)],
+      };
+      final held = api.held = [];
       await frame('device_keys_changed');
-      await Future<void>.delayed(Duration.zero);
-      app.dismissDepartedAll(['gone', 'gone2']);
-      await Future<void>.delayed(Duration.zero);
-      expect(app.departedDevices, isEmpty);
-      expect(api.dismissed.single.pubs, unorderedEquals(['gone', 'gone2']));
       await frame('device_keys_changed');
-      await Future<void>.delayed(Duration.zero);
-      expect(app.departedDevices, isEmpty);
+      held[1].complete(full);
+      await pumpEventQueue();
+      held[0].complete(fine);
+      await pumpEventQueue();
+      expect(app.deviceListTooMany, isTrue);
+
+      await frame('device_keys_changed');
+      app.clearDeviceNoticeStateForTest();
+      held[2].complete(full);
+      await pumpEventQueue();
+      expect(app.deviceListTooMany, isFalse);
     },
   );
-
-  test(
-    'a dismissal the daemon could not write stays dismissed in memory',
-    () async {
-      api.listing = {
-        'members': [_member('me', 1, self: true)],
-        'pending': <String>[],
-        'departed': [departed('gone')],
-      };
-      api.dismissWorks = false;
-      await frame('device_keys_changed');
-      await Future<void>.delayed(Duration.zero);
-      app.dismissDeparted('gone');
-      await Future<void>.delayed(Duration.zero);
-      await frame('device_keys_changed');
-      await Future<void>.delayed(Duration.zero);
-      expect(app.departedDevices, isEmpty);
-    },
-  );
-
-  test('signing out forgets the departed keys of the old account', () async {
-    api.listing = {
-      'members': [_member('me', 1, self: true)],
-      'pending': <String>[],
-      'departed': [departed('gone')],
-    };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    app.clearDeviceNoticeStateForTest();
-    expect(app.departedDevices, isEmpty);
-  });
 
   test('a daemon without pending counts as read: the recovery tick does not ask again', () async {
     api.listing = {
       'members': [_member('me', 1, self: true)],
     };
-    expect(app.pendingBootReadDoneForTest, isFalse);
+    expect(app.deviceListStateReadForTest, isFalse);
     await frame('device_keys_changed');
     await Future<void>.delayed(Duration.zero);
-    expect(app.pendingBootReadDoneForTest, isTrue);
+    expect(app.deviceListStateReadForTest, isTrue);
   });
 
   test(
@@ -456,279 +248,40 @@ void main() {
       api.listing = null;
       await frame('device_keys_changed');
       await Future<void>.delayed(Duration.zero);
-      expect(app.pendingBootReadDoneForTest, isFalse);
+      expect(app.deviceListStateReadForTest, isFalse);
     },
   );
 
-  test('seen is written to the daemon, one device or all; a daemon that cannot keeps it in memory', () async {
-    api.listing = {
-      'members': [
-        _member('me', 1, self: true),
-        _member('a', 3),
-        _member('b', 4),
-      ],
-      'pending': ['a', 'b'],
-    };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    app.dismissNewDevice('a');
-    await Future<void>.delayed(Duration.zero);
-    // The banner's "It's mine" goes through `pubs`: a fork's suspension on the key is kept.
-    expect(api.dismissed.single.pub, isNull);
-    expect(api.dismissed.single.pubs, ['a']);
-    expect(app.newDevices.map((d) => d.pub), ['b']);
-
-    // The daemon predates dismiss: it still lists both as pending, but what was seen stays seen.
-    api.dismissWorks = false;
-    app.seenNewDevices();
-    await Future<void>.delayed(Duration.zero);
-    expect(api.dismissed.last.pubs, ['b']);
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices, isEmpty);
-  });
-
-  test('a fork-suspended entry is marked so on the banner, and follows the listing', () async {
-    api.listing = {
-      'members': [
-        _member('me', 1, self: true),
-        _member('a', 3, suspended: true),
-        _member('b', 4),
-      ],
-      'pending': ['a', 'b'],
-    };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices.map((d) => (d.pub, d.suspended)), [
-      ('a', true),
-      ('b', false),
-    ]);
-    // Reviewed and lifted elsewhere: the same pending pubs, but no longer suspended.
-    api.listing = {
-      'members': [
-        _member('me', 1, self: true),
-        _member('a', 3),
-        _member('b', 4),
-      ],
-      'pending': ['a', 'b'],
-    };
-    await frame('device_keys_changed');
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices.map((d) => (d.pub, d.suspended)), [
-      ('a', false),
-      ('b', false),
-    ]);
-  });
-
-  test(
-    'the device page lifts a suspension (single pub); the banner does not',
-    () async {
-      api.listing = {
-        'members': [_member('me', 1, self: true), _member('a', 3)],
-        'pending': ['a'],
-      };
-      await frame('device_keys_changed');
-      await Future<void>.delayed(Duration.zero);
-      app.dismissNewDevice('a', liftSuspension: true);
-      await Future<void>.delayed(Duration.zero);
-      expect(api.dismissed.single.pub, 'a');
-      expect(api.dismissed.single.pubs, isNull);
-    },
-  );
-
-  test(
-    'the boot read is kept when the profile arrives while it is in flight',
-    () async {
-      api.held = [];
-      await frame('device_keys_changed');
-      expect(app.currentUser, isNull);
-      // /api/auth/me answers before the daemon's listing does.
-      app.currentUser = const CurrentUserProfile(id: 'u1', email: 'a@b.c');
-      api.held![0].complete({
-        'members': [_member('me', 1, self: true), _member('a', 3)],
-        'pending': ['a'],
-        'conflict': {
-          'pub': 'holder',
-          'label': 'H',
-          'fingerprint': 'HH',
-          'addedAt': 9,
-          'afterJoin': false,
-        },
-      });
-      await Future<void>.delayed(Duration.zero);
-      expect(app.newDevices.map((d) => d.pub), ['a']);
-      expect(app.deviceConflict?.pub, 'holder');
-    },
-  );
-
-  test('a read in flight when the account signs out does not write the old listing', () async {
-    api.held = [];
-    await frame('device_keys_changed');
-    app.clearDeviceNoticeStateForTest();
-    api.held![0].complete({
-      'members': [_member('me', 1, self: true), _member('a', 3)],
-      'pending': ['a'],
-    });
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices, isEmpty);
-  });
-
-  test('an older read answering last cannot take back a device the newer read reported', () async {
-    api.held = [];
-    // The log grew (a read starts), then the daemon announced what it read (a second read starts).
-    await frame('device_keys_changed');
-    await app.handleEventForTest('m', {
-      'type': 'device_key_added',
-      'payload': {'pub': 'a', 'label': 'A', 'kind': 'viewer'},
-    });
-    expect(api.held!.length, 2);
-    final members = [_member('me', 1, self: true), _member('a', 3)];
-    api.held![1].complete({
-      'members': members,
-      'pending': ['a'],
-    });
-    await Future<void>.delayed(Duration.zero);
-    // The first read, from before the daemon accepted it, answers last.
-    api.held![0].complete({
-      'members': [members.first],
-      'pending': <String>[],
-    });
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices.map((d) => d.pub), ['a']);
-  });
-
-  test('opening the list writes back what it read as pending even with no banner up', () async {
+  test('It’s mine tells the other devices; only where a suspension is shown does it lift one (single pub)', () async {
     api.listing = {
       'members': [_member('me', 1, self: true), _member('a', 3)],
       'pending': ['a'],
     };
-    app.seenNewDevices(pending: ['a']);
+    await frame('device_keys_changed');
     await Future<void>.delayed(Duration.zero);
-    // Exactly what was shown — never "everything".
-    expect(api.dismissed.single.pubs, ['a']);
-    expect(api.dismissed.single.pub, isNull);
-    // And nothing to write back is no write at all.
-    final fresh = AppNotifier(
-      config: AppConfig.dev,
-      authSession: AuthSession(),
-      configStore: null,
-    );
-    addTearDown(fresh.dispose);
-    final other = _DaemonApi();
-    fresh.api = other;
-    fresh.seenNewDevices();
+    app.dismissNewDevice('a', liftSuspension: true);
     await Future<void>.delayed(Duration.zero);
-    expect(other.dismissed, isEmpty);
+    await app.dismissNewDevice('a');
+    expect(api.dismissed.first, (
+      pub: 'a',
+      pubs: null,
+      baseline: false,
+      confirm: true,
+    ));
+    expect(api.dismissed.last.pub, isNull);
+    expect(api.dismissed.last.pubs, ['a']);
+    expect(api.dismissed.last.confirm, isTrue);
   });
 
   test('"Got it" on the baseline panel is written to the daemon', () async {
     await app.seeDeviceBaseline();
-    expect(api.dismissed.single, (pub: null, pubs: null, baseline: true));
+    expect(api.dismissed.single, (
+      pub: null,
+      pubs: null,
+      baseline: true,
+      confirm: false,
+    ));
     expect(app.baselineSeenLocally, isTrue);
-  });
-
-  test(
-    'a device that joined after the list was read is not marked seen with it',
-    () async {
-      api.listing = {
-        'members': [
-          _member('me', 1, self: true),
-          _member('a', 3),
-          _member('late', 4),
-        ],
-        'pending': ['a'],
-      };
-      await frame('device_keys_changed');
-      await Future<void>.delayed(Duration.zero);
-      app.seenNewDevices(pending: ['a']);
-      await Future<void>.delayed(Duration.zero);
-      expect(api.dismissed.single.pubs, ['a']);
-      expect(api.dismissed.single.pubs, isNot(contains('late')));
-    },
-  );
-
-  test(
-    '"Got it" on the baseline panel keeps an unsaved "It’s mine" dismissal',
-    () async {
-      api.dismissWorks = false;
-      api.listing = {
-        'members': [_member('me', 1, self: true), _member('a', 3)],
-        'pending': ['a'],
-      };
-      await frame('device_keys_changed');
-      await Future<void>.delayed(Duration.zero);
-      app.dismissNewDevice('a');
-      await Future<void>.delayed(Duration.zero);
-      await app.seeDeviceBaseline();
-      await frame('device_keys_changed');
-      await Future<void>.delayed(Duration.zero);
-      expect(app.newDevices, isEmpty);
-    },
-  );
-
-  test(
-    'a read that started before "It’s mine" cannot bring the device back',
-    () async {
-      api.held = [];
-      final members = [_member('me', 1, self: true), _member('a', 3)];
-      await app.handleEventForTest('m', {
-        'type': 'device_key_added',
-        'payload': {'pub': 'a', 'label': 'A', 'kind': 'viewer'},
-      });
-      expect(app.newDevices.map((d) => d.pub), ['a']);
-      app.dismissNewDevice('a');
-      api.dismissWorks = false;
-      // The read from before the dismissal answers still listing it as pending.
-      api.held![0].complete({
-        'members': members,
-        'pending': ['a'],
-      });
-      await Future<void>.delayed(Duration.zero);
-      expect(app.newDevices, isEmpty);
-    },
-  );
-
-  test('a read that started before the list was opened cannot bring a seen device back', () async {
-    api.held = [];
-    final members = [_member('me', 1, self: true), _member('a', 3)];
-    await app.handleEventForTest('m', {
-      'type': 'device_key_added',
-      'payload': {'pub': 'a', 'label': 'A', 'kind': 'viewer'},
-    });
-    expect(app.newDevices.map((d) => d.pub), ['a']);
-    app.seenNewDevices(pending: ['a']);
-    // The seen is written (so nothing is held back in memory any more)…
-    await Future<void>.delayed(Duration.zero);
-    expect(api.dismissed.single.pubs, ['a']);
-    // …and only then does the read from before it answer, still listing it as pending.
-    api.held![0].complete({
-      'members': members,
-      'pending': ['a'],
-    });
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices, isEmpty);
-  });
-
-  test('a read answering after the account was left is dropped', () async {
-    api.held = [];
-    await frame('device_keys_changed');
-    expect(api.held!.length, 1);
-    app.ownDaemonMachineIdForTest('m');
-    app.clearDeviceNoticeStateForTest();
-    api.held![0].complete({
-      'members': [_member('me', 1, self: true), _member('a', 3)],
-      'pending': ['a'],
-      'conflict': {
-        'pub': 'h',
-        'label': 'H',
-        'fingerprint': 'HH',
-        'addedAt': 9,
-        'afterJoin': false,
-      },
-    });
-    await Future<void>.delayed(Duration.zero);
-    expect(app.newDevices, isEmpty);
-    expect(app.deviceConflict, isNull);
   });
 
   test('the baseline panel lists what the daemon says, not what seq <= joinedSeq would', () async {

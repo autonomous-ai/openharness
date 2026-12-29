@@ -1,25 +1,51 @@
-import 'host_platform.dart';
-
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import '../logging/cli_transcript.dart';
+import 'harness_home.dart';
+import 'hidden_process.dart';
+import 'home_dir.dart';
+import 'runtime_platform.dart';
+import 'test_run.dart';
+import 'windows_layout.dart';
 
 /// Runs the Harness CLI owned by this desktop app without depending on a
 /// terminal shell, its rc files, or Finder's inherited PATH.
 ///
-/// The normal path is the managed tier: `~/.harness/runtime/current-node` — a
+/// The normal path is the managed tier: `runtime/current-node` — a
 /// private, checksum-verified Node that the `harness` installer provisions and
-/// records — paired with the `~/.harness/cli/cli.js` bundle,
+/// records — paired with the `cli/cli.js` bundle,
 /// invoked as `<node> <cli.js> …` with no shell in between. Because both are
-/// absolute paths beneath [harnessHome], launching Harness from Finder and from
-/// Terminal have identical runtime behavior; PATH never enters into it.
+/// absolute paths beneath Harness's [roots] (`~/.harness`; on Linux the node
+/// under the state root, cli.js under the data root), launching Harness from
+/// Finder and from Terminal have identical runtime behavior; PATH never enters
+/// into it.
 ///
 /// Behind that come the installed `~/.local/bin/harness` launcher and finally
 /// bare `harness` on PATH, which cover a developer-managed install and the
 /// window before the first provisioning run has finished.
+///
+/// Windows has three tiers of its own, over the layout `install.ps1` writes
+/// (B §1, "Layout"):
+/// 1. `runtime\current-node` with `cli\current`, run as
+///    `<node.exe> cli\<version>\cli.js …` ([managedWindowsCli], B's rules);
+/// 2. `bin\harness.exe`, B's console launcher, which reads the same pointers;
+/// 3. a `harness.exe` in one of PATH's folders, looked up here because
+///    `CreateProcessW` would try the working folder first.
+/// Every path is handed over as one argument and never re-parsed by a shell, so
+/// a profile such as `C:\Users\Nguyễn Văn A'` reaches the child unchanged.
 class HarnessCliRunner {
-  final Directory harnessHome;
   final Map<String, String> environment;
+
+  /// A folder a test handed in, both roots at once; null follows the rule.
+  final Directory? _fixedHome;
+
+  /// How the rule looks at this computer; null is this platform's own look.
+  final HomeLook? _look;
+
+  /// Which tiers [resolve] tries. Windows has its own install layout.
+  final bool _isWindows;
 
   /// How long one CLI command may take before the app stops waiting on it. Every command this app
   /// runs answers in well under a second (`auth status`, `link list`) or a few seconds (`start`
@@ -42,7 +68,9 @@ class HarnessCliRunner {
 
   HarnessCliRunner({
     Directory? harnessHome,
+    this._look,
     Map<String, String>? environment,
+    bool? isWindows,
     this.runTimeout = defaultRunTimeout,
     Future<ProcessResult> Function(
       String executable,
@@ -56,43 +84,67 @@ class HarnessCliRunner {
       Map<String, String>? environment,
     })?
     startProcess,
-  }) : environment = environment ?? Platform.environment,
-       harnessHome = harnessHome ?? Directory(_defaultHarnessHome()),
-       _runProcess = runProcess ?? Process.run,
-       _startProcess = startProcess ?? Process.start;
+  }) : environment = environment ?? RuntimePlatform.environment,
+       _isWindows = isWindows ?? Platform.isWindows,
+       _fixedHome = harnessHome,
+       _runProcess = runProcess ?? runHidden,
+       _startProcess = startProcess ?? startHidden,
+       _realRun = runProcess == null,
+       _realStart = startProcess == null;
 
-  static String _defaultHarnessHome() {
-    // HOME, then USERPROFILE: Windows sets only the latter, so a launch from Explorer threw here
-    // before any UI existed to report it.
-    final home = Platform.environment['HOME'];
-    final profile = Platform.environment['USERPROFILE'];
-    final resolved = home != null && home.isNotEmpty
-        ? home
-        : (profile != null && profile.isNotEmpty ? profile : containerHome);
-    if (resolved == null || resolved.isEmpty) {
-      throw StateError('Could not resolve the current user home directory');
-    }
-    return '$resolved${Platform.pathSeparator}.harness';
+  /// Whether [run] and [start] would spawn the real CLI: no process functions were given. Under
+  /// flutter test they refuse instead ([_refuseUnderTest]).
+  final bool _realRun, _realStart;
+
+  /// 10-27: a test reached this computer's real CLI, and its `harness logout` signed the whole
+  /// computer out. A test supplies its own process functions, or gets what a computer without the
+  /// CLI gives (CI): a [ProcessException].
+  void _refuseUnderTest(bool real, List<String> arguments) {
+    if (!real || !kUnderTest) return;
+    throw ProcessException(
+      'harness',
+      arguments,
+      'The real Harness CLI is never run under flutter test: give the runner its own process '
+          'functions.',
+    );
   }
 
-  Directory get _runtimeDirectory =>
-      Directory('${harnessHome.path}${Platform.pathSeparator}runtime');
+  /// Harness's roots: the folder a test handed in, or this computer's by the
+  /// rule, looked up again at each use so a move under a running app is
+  /// followed at its next command.
+  HarnessHome get roots {
+    final fixed = _fixedHome;
+    if (fixed != null) return HarnessHome.at(fixed.path);
+    // homeDir, not HOME: Windows sets only USERPROFILE, and Git Bash's HOME is not where the
+    // CLI lives.
+    final home = homeDir(environment: environment, isWindows: _isWindows);
+    // The Linux rule never runs for a Windows profile, whatever the host: no
+    // Windows profile has the XDG roots.
+    if (_isWindows) return HarnessHome.at(p.join(home, harnessHomeName));
+    return HarnessHome.of(
+      home,
+      look: _look ?? platformHomeLook(environment: environment),
+    );
+  }
 
-  File get _currentNodeFile =>
-      File('${_runtimeDirectory.path}${Platform.pathSeparator}current-node');
-
-  File get _cliFile => File(
-    '${harnessHome.path}${Platform.pathSeparator}cli${Platform.pathSeparator}cli.js',
-  );
+  /// The data root, where the CLI is; the one `.harness` folder on macOS and
+  /// Windows, whose layout the Windows tiers read.
+  Directory get harnessHome => Directory(roots.root(HarnessRootKind.data));
 
   /// Builds the direct invocation used by [run] and [start]. Public for
   /// focused tests and diagnostics; callers should generally call [run].
   Future<HarnessCliInvocation> resolve(List<String> arguments) async {
-    final node = await _managedNode();
-    if (node != null && await _cliFile.exists()) {
+    if (_isWindows) return _resolveWindows(arguments);
+    // One look for both, so the node and cli.js never come from two layouts.
+    final roots = this.roots;
+    final node = await _managedNode(roots);
+    final cli = File(
+      '${roots.path(HarnessEntry.cli)}${Platform.pathSeparator}cli.js',
+    );
+    if (node != null && await cli.exists()) {
       return HarnessCliInvocation(
         executable: node.path,
-        arguments: [_cliFile.path, ...arguments],
+        arguments: [cli.path, ...arguments],
         environment: _commandEnvironment(),
         source: HarnessCliSource.managed,
       );
@@ -121,7 +173,62 @@ class HarnessCliRunner {
     );
   }
 
+  /// [resolve] on Windows: B's pointers, then its `bin\harness.exe`, then a
+  /// `harness.exe` in one of PATH's folders.
+  Future<HarnessCliInvocation> _resolveWindows(List<String> arguments) async {
+    final managed = await managedWindowsCli(harnessHome);
+    if (managed != null) {
+      return HarnessCliInvocation(
+        executable: managed.node,
+        arguments: [managed.cliJs, ...arguments],
+        environment: _commandEnvironment(),
+        source: HarnessCliSource.managed,
+      );
+    }
+    final launcher = File(p.join(roots.path(HarnessEntry.bin), 'harness.exe'));
+    if (await launcher.exists()) {
+      return HarnessCliInvocation(
+        executable: launcher.path,
+        arguments: arguments,
+        environment: _commandEnvironment(),
+        source: HarnessCliSource.launcher,
+      );
+    }
+    return HarnessCliInvocation(
+      executable: _onPath('harness.exe') ?? 'harness.exe',
+      arguments: arguments,
+      environment: _commandEnvironment(),
+      source: HarnessCliSource.path,
+    );
+  }
+
+  /// The first [name] in one of PATH's absolute folders. `CreateProcessW`
+  /// would search the app's folder and the working folder before PATH, so a
+  /// `harness.exe` left in Downloads would win there.
+  String? _onPath(String name) {
+    final path = environment[_pathKey(environment)] ?? '';
+    for (final entry in path.split(';')) {
+      final folder = entry.trim().replaceAll('"', '');
+      if (folder.isEmpty || !p.isAbsolute(folder)) continue;
+      final candidate = p.join(folder, name);
+      if (File(candidate).existsSync()) return candidate;
+    }
+    return null;
+  }
+
+  /// PATH's own key. Windows names it `Path`, and a variable's name is
+  /// case-insensitive there: writing `PATH` beside an inherited `Path` would
+  /// hand the child two of them.
+  String _pathKey(Map<String, String> variables) {
+    if (!_isWindows) return 'PATH';
+    for (final key in variables.keys) {
+      if (key.toUpperCase() == 'PATH') return key;
+    }
+    return 'PATH';
+  }
+
   Future<ProcessResult> run(List<String> arguments) async {
+    _refuseUnderTest(_realRun, arguments);
     final invocation = await resolve(arguments);
     return logProcessRun(
       _displayLine(arguments),
@@ -144,6 +251,7 @@ class HarnessCliRunner {
   }
 
   Future<Process> start(List<String> arguments) async {
+    _refuseUnderTest(_realStart, arguments);
     final invocation = await resolve(arguments);
     return logProcessStart(
       _displayLine(arguments),
@@ -163,12 +271,16 @@ class HarnessCliRunner {
   static String _displayLine(List<String> arguments) =>
       'harness ${arguments.join(' ')}';
 
-  Future<File?> _managedNode() async {
+  /// The Node `runtime/current-node` names, when it is a file in that same
+  /// `runtime` folder: on Linux, the state root's.
+  Future<File?> _managedNode(HarnessHome roots) async {
+    final runtime = Directory(roots.path(HarnessEntry.runtime));
     try {
-      final raw = (await _currentNodeFile.readAsString()).trim();
+      final raw = (await File(
+        '${runtime.path}${Platform.pathSeparator}current-node',
+      ).readAsString()).trim();
       if (raw.isEmpty) return null;
-      final runtimeRoot =
-          '${_runtimeDirectory.absolute.path}${Platform.pathSeparator}';
+      final runtimeRoot = '${runtime.absolute.path}${Platform.pathSeparator}';
       if (!raw.startsWith(runtimeRoot)) return null;
       final node = File(raw);
       return await node.exists() ? node : null;
@@ -177,34 +289,39 @@ class HarnessCliRunner {
     }
   }
 
-  String? _home() {
-    final home = environment['HOME'];
-    if (home != null && home.isNotEmpty) return home;
-    final profile = environment['USERPROFILE'];
-    return profile != null && profile.isNotEmpty ? profile : null;
+  String? _home() =>
+      maybeHomeDir(environment: environment, isWindows: _isWindows);
+
+  /// The folder the CLI's own launcher is in, put first on the child's PATH so
+  /// that `harness` names it: `~/.local/bin`, or on Windows `bin` in
+  /// [harnessHome], where install.ps1 writes `harness.exe`.
+  String? _launcherDirectory() {
+    if (_isWindows) return roots.path(HarnessEntry.bin);
+    final home = _home();
+    return home == null || home.isEmpty
+        ? null
+        : '$home${Platform.pathSeparator}.local${Platform.pathSeparator}bin';
   }
 
   Map<String, String> _commandEnvironment() {
-    final home = _home();
-    final launcherDirectory = home == null || home.isEmpty
-        ? null
-        : '$home${Platform.pathSeparator}.local${Platform.pathSeparator}bin';
-    final path = environment['PATH'] ?? '';
-    // PATH is ';'-separated on Windows. Joining with ':' there does not just fail to prepend the
-    // launcher directory — it welds it onto the first real entry and destroys that one too.
-    final pathSeparator = Platform.isWindows ? ';' : ':';
-    final commandEnvironment = <String, String>{
-      ...environment,
-      if (launcherDirectory != null)
-        'PATH': path.isEmpty
-            ? launcherDirectory
-            : '$launcherDirectory$pathSeparator$path',
-    };
+    final commandEnvironment = <String, String>{...environment};
+    final launcherDirectory = _launcherDirectory();
+    if (launcherDirectory != null) {
+      final key = _pathKey(commandEnvironment);
+      final path = commandEnvironment[key] ?? '';
+      // PATH is ';'-separated on Windows. Joining with ':' there does not just fail to prepend the
+      // launcher directory — it welds it onto the first real entry and destroys that one too.
+      final separator = _isWindows ? ';' : ':';
+      commandEnvironment[key] = path.isEmpty
+          ? launcherDirectory
+          : '$launcherDirectory$separator$path';
+    }
     final configuredLocale =
         commandEnvironment['LC_ALL'] ??
         commandEnvironment['LC_CTYPE'] ??
         commandEnvironment['LANG'];
-    if ((Platform.isMacOS || Platform.isLinux) &&
+    if (!_isWindows &&
+        (Platform.isMacOS || Platform.isLinux) &&
         (configuredLocale == null ||
             !RegExp(
               r'utf-?8',

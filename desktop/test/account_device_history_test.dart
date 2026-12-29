@@ -1,7 +1,7 @@
-// Settings ▸ Your devices ▸ History…: the log's adds and removes, newest first.
+// Machines ▸ History…: the log's adds and removes, newest first.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/settings/sections/account_device_history.dart';
+import 'package:harness/widgets/account_device_history.dart';
 import 'package:harness/state/account_devices.dart';
 import 'package:harness/theme/app_theme.dart' show AppColors;
 import 'package:harness/viewer/device_history.dart';
@@ -119,10 +119,9 @@ void main() {
         find.text('1 Oct 2026, 14:05 · App · AAAA·BBBB'),
         findsNWidgets(4),
       );
-      double top(int seq) =>
-          tester.getTopLeft(find.byKey(ValueKey('device-history-$seq'))).dy;
-      expect(top(5), lessThan(top(4)));
-      expect(top(2), lessThan(top(1)));
+      double top(String said) => tester.getTopLeft(find.text(said)).dy;
+      expect(top('Phone signed out'), lessThan(top('Old Mac renamed to Mac')));
+      expect(top('Test iPad added'), lessThan(top('MacBook added')));
       expect(find.byKey(const Key('device-history-incomplete')), findsNothing);
     },
   );
@@ -144,7 +143,7 @@ void main() {
         ],
       );
       app.devices = AccountDevices(
-        devices: [fakeDevice('new', label: 'Test iPad')],
+        devices: [fakeDevice('new', label: 'Test iPad', pending: true)],
       );
       await open(tester);
       await tester.tap(find.text('Test iPad added'));

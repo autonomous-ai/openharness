@@ -23,7 +23,6 @@ import 'package:harness/terminal/terminal_font_store.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/widgets/harness_customize_pane.dart';
-import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:xterm/xterm.dart';
 
 import 'support/real_fonts.dart';
@@ -134,6 +133,55 @@ void main() {
     await reopened.load();
     expect(reopened.value, const AppearancePrefs());
   });
+
+  testWidgets(
+    'the panel is Appearance, as every way in calls it, and its tabs say what they hold',
+    (tester) async {
+      final store = AppearancePrefsStore(storage: _Storage());
+      addTearDown(store.dispose);
+      tester.view.physicalSize = const Size(440, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: grid.buildAppTheme(brightness: Brightness.light),
+          home: Scaffold(
+            body: HarnessCustomizePane(store: store, onClose: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Not Appearance › Appearance: the title once, and no tab under it of the same name.
+      expect(find.text('Appearance'), findsOneWidget);
+      expect(find.text('Customize Harness'), findsNothing);
+      expect(find.byTooltip('Close Appearance'), findsOneWidget);
+      final tabs = [
+        for (final key in [
+          'customize-prompt',
+          'customize-appearance',
+          'customize-wallpaper',
+          'customize-terminal',
+        ])
+          tester
+              .widget<Text>(
+                find.descendant(
+                  of: find.byKey(ValueKey(key)),
+                  matching: find.byType(Text),
+                ),
+              )
+              .data,
+      ];
+      expect(tabs, ['Status', 'Workspace', 'Wallpaper', 'Terminal']);
+      // Workspace: the theme, the panes' shading and the tabs' names.
+      await tester.tap(find.byKey(const ValueKey('customize-appearance')));
+      await tester.pumpAndSettle();
+      expect(find.text('Fade inactive panes'), findsOneWidget);
+      expect(find.text('Pane style'), findsOneWidget);
+      expect(find.text('Auto rename'), findsOneWidget);
+      expect(find.text('Theme'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'prompt choices preview, accept keyboard input and survive reopening',
@@ -314,7 +362,7 @@ void main() {
         matching: find.text('Robbyrussell'),
       );
       final beforeStyle = tester.widget<Text>(otherLabel).style!;
-      final beforeHeader = tester.getSize(find.text('Customize Harness'));
+      final beforeHeader = tester.getSize(find.text('Appearance'));
       expect(beforeStyle.fontFamily, grid.AppType.sansFamily);
       expect(
         beforeStyle.color,
@@ -327,7 +375,7 @@ void main() {
       terminalFontStore.value = terminalFontStore.value.copyWith(fontSize: 24);
       await tester.pumpAndSettle();
       expect(tester.widget<Text>(otherLabel).style, beforeStyle);
-      expect(tester.getSize(find.text('Customize Harness')), beforeHeader);
+      expect(tester.getSize(find.text('Appearance')), beforeHeader);
       final sample = find.byKey(const ValueKey('prompt-example-standard'));
       final sampleText = tester.widget<Text>(
         find.descendant(of: sample, matching: find.byType(Text)),
@@ -374,13 +422,6 @@ void main() {
       } finally {
         semantics.dispose();
       }
-      final button = tester.widget<TextButton>(
-        find.descendant(of: other, matching: find.byType(TextButton)),
-      );
-      expect(
-        button.style!.side!.resolve({WidgetState.focused})!.color,
-        DesktopChrome.accent,
-      );
       await _capture(tester, boundary, 'desktop-$name-focus-large-terminal');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
@@ -470,7 +511,8 @@ void main() {
           await chord(tester, LogicalKeyboardKey.comma);
           await tester.pumpAndSettle();
           expect(find.byType(SettingsScreen), findsOneWidget);
-          await tester.tap(find.text('Customize'));
+          // The rail's Appearance row (was Customize) opens the same panel.
+          await tester.tap(find.text('Appearance'));
         } else {
           await chord(tester, LogicalKeyboardKey.keyP, shift: true);
           await tester.enterText(
@@ -730,7 +772,7 @@ void main() {
       }
       await tester.tap(find.byKey(const ValueKey('customize-appearance')));
       await tester.pumpAndSettle();
-      expect(find.text('Color palette'), findsOneWidget);
+      expect(find.text('Theme'), findsOneWidget);
       expect(find.byKey(const ValueKey('palette-graphite')), findsOneWidget);
       expect(find.byKey(const Key('appearance-ui-size-field')), findsNothing);
       expect(tester.takeException(), isNull);

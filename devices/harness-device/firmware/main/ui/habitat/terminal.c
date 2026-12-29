@@ -1,6 +1,11 @@
 #include "terminal.h"
 #include <stdio.h>
 #include <string.h>
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#else
+#include <stdlib.h>
+#endif
 #include "arc_geometry.inc"
 #include "display_fallbacks.inc"
 
@@ -14,7 +19,7 @@ static int imax(int a, int b) { return a > b ? a : b; }
  * framebuffer in the SoC's own little-endian order, and it swaps nothing.
  *
  * Getting this wrong is not subtle and it is not a crash: #181818 read the other way round is
- * rgb(192,96,192), so the whole face comes up bright purple with a yellow-green octopus on it. That is
+ * rgb(192,96,192), so the whole face comes up bright purple with a yellow-green face on it. That is
  * exactly what the first Pro build did. The function was called panel16() then, which is why this one is
  * not — a name that promises a swap it no longer always performs is worse than no name at all.
  */
@@ -317,7 +322,7 @@ void ht_center(ht_scene_t *s, int y, const ht_font_t *font, uint16_t fg, const c
     ht_text(s, (HT_WIDTH - w) / 2, y, w, font, fg, s->background, visible);
 }
 // ── PROPORTIONAL TEXT ──────────────────────────────────────────────────────────────────────────
-// The Focus skin's faces carry a glyph per codepoint with its own advance. Everything below is the
+// The Focus faces carry a glyph per codepoint with its own advance. Everything below is the
 // fixed-cell code's counterpart measured in pixels; nothing above changes for a mono atlas.
 // One looked-up glyph: which face drew it (the run's, or its fallback) and its index there.
 typedef struct { const ht_pfont_t *face; const ht_glyph_t *g; int index; } pglyph_t;
@@ -338,6 +343,23 @@ static bool plookup(const ht_pfont_t *f, uint32_t cp, pglyph_t *out)
     if (f->fallback && (i = pindex(f->fallback, cp)) >= 0) {
         *out = (pglyph_t){f->fallback, &f->fallback->glyphs[i], i};
         return true;
+    }
+    // A letter the face was cut without (Latin Extended-A outside Vietnamese): its ASCII base letter, when
+    // the display fallback table has exactly one and the face carries it.
+    if (cp >= 0x80) {
+        char base[12];
+        // Strokes the display table (a decomposition) has no entry for: L-stroke, H-stroke, dotless i, T-stroke, n preceded by apostrophe.
+        static const struct { uint16_t cp; char ch; } stroked[] = {
+            {0x126,'H'},{0x127,'h'},{0x131,'i'},{0x141,'L'},{0x142,'l'},{0x149,'n'},{0x166,'T'},{0x167,'t'}};
+        const char *text = NULL;
+        for (unsigned k = 0; k < sizeof stroked / sizeof *stroked && !text; k++)
+            if (stroked[k].cp == cp) { base[0] = stroked[k].ch; base[1] = 0; text = base; }
+        if (!text) text = display_fallback(cp, base);
+        if (text[0] && !text[1] && (unsigned char)text[0] < 0x80) {
+            const ht_pfont_t *face = f;
+            if ((i = pindex(f, (unsigned char)text[0])) < 0 && f->fallback) { face = f->fallback; i = pindex(face, (unsigned char)text[0]); }
+            if (i >= 0) { *out = (pglyph_t){face, &face->glyphs[i], i}; return true; }
+        }
     }
     if (cp != '?' && (i = pindex(f, '?')) >= 0) { *out = (pglyph_t){f, &f->glyphs[i], i}; return true; }
     return false;
@@ -438,32 +460,44 @@ static int lv_width(const ht_font_t *f, const char *txt, size_t len)
     }
     return w;
 }
-static int lv_layout(ht_lv_label_t *l, const ht_font_t *f, int width, int lines, bool dots)
+// Lays `text` out into its first `cap` lines; returns how many it needs and their widest in `wide`.
+static int lv_layout(const char *text, ht_lv_line_t *line, int cap, int *wide, const ht_font_t *f, int width,
+                     int lines, bool dots)
 {
-    l->lines = l->w = 0;
-    for (const char *p = l->text; *p;) {
-        bool last = dots && l->lines == lines - 1;
+    int n = 0;
+    *wide = 0;
+    for (const char *p = text; *p;) {
+        bool last = dots && n == lines - 1;
         const char *end = lv_next_line(p, width, f, last);
-        if (l->lines < HT_LV_LINES) {
-            ht_lv_line_t *ln = &l->line[l->lines];
-            ln->at = (uint16_t)(p - l->text);
+        if (n < cap) {
+            ht_lv_line_t *ln = &line[n];
+            ln->at = (uint16_t)(p - text);
             ln->len = (uint16_t)(end - p);
             ln->w = (int16_t)lv_width(f, p, ln->len);
             ln->x = (int16_t)((width - ln->w) / 2);
-            if (ln->w > l->w) l->w = ln->w;
+            if (ln->w > *wide) *wide = ln->w;
         }
-        l->lines++;
+        n++;
         p = end;
     }
-    return l->lines;
+    return n;
+}
+static int lv_label_layout(ht_lv_label_t *l, const ht_font_t *f, int width, int lines, bool dots)
+{
+    return l->lines = lv_layout(l->text, l->line, HT_LV_LINES, &l->w, f, width, lines, dots);
+}
+int ht_lv_lines(const ht_font_t *font, const char *text, int width, ht_lv_line_t *line, int max)
+{
+    int wide;
+    return lv_layout(text ? text : "", line, max, &wide, font, width, 0, false);
 }
 int ht_lv_label(ht_lv_label_t *l, const ht_font_t *font, const char *text, int width, int lines,
                 bool dots)
 {
     snprintf(l->text, sizeof l->text, "%s", text ? text : "");
     if (lines > HT_LV_LINES) lines = HT_LV_LINES;
-    int need = lv_layout(l, font, width, lines, false);
-    if (dots) lv_layout(l, font, width, lines, true);
+    int need = lv_label_layout(l, font, width, lines, false);
+    if (dots) lv_label_layout(l, font, width, lines, true);
     size_t cps = 0;
     for (const char *p = l->text; *p; ht_utf8_next(&p)) cps++;
     /*
@@ -487,7 +521,7 @@ int ht_lv_label(ht_lv_label_t *l, const ht_font_t *font, const char *text, int w
         size_t k = 0;
         for (; k < 3 && l->text[id + k]; k++) l->text[id + k] = '.';
         l->text[id + k] = 0;
-        lv_layout(l, font, width, lines, dots);
+        lv_label_layout(l, font, width, lines, dots);
     }
     if (l->lines > lines) l->lines = lines;
     return need;
@@ -533,13 +567,34 @@ bool ht_icon(ht_scene_t *s, int x, int y, const ht_icon_t *icon)
 }
 bool ht_cell_sprite(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f)
 {
-    if (s->count >= HT_RUNS || !f || !f->cols || !f->rows || !f->cell) return false;
+    if (s->count >= HT_RUNS || !f || !f->cols || f->cols > HT_CELL_COLS_MAX || !f->rows || !f->cell) return false;
     ht_run_t *r = &s->runs[s->count++];
     memset(r, 0, sizeof *r);
     r->x = x; r->y = y; r->w = f->cols * f->cell; r->font = &ht_mono_16;
     r->sprite = (ht_sprite_t){.width = r->w, .height = f->rows * f->cell, .cells = f->cells,
-                              .palette = f->palette, .cell = f->cell};
+                              .palette = f->palette, .row_at = f->row_at, .cell = f->cell};
     return true;
+}
+// A frame's row `sy` (in cells) as `cols` palette indices: the plain grid's own row, or a packed row unpacked
+// into `buf`.
+static const uint8_t *cell_row(const uint8_t *cells, const uint16_t *row_at, int cols, int sy, uint8_t *buf)
+{
+    if (!row_at) return cells + (size_t)sy * cols;
+    const uint8_t *p = cells + row_at[sy];
+    for (int x = 0; x < cols;) {
+        int skip = *p++, n = *p++;
+        memset(buf + x, 0, (size_t)skip);
+        x += skip;
+        memcpy(buf + x, p, (size_t)n);
+        p += n; x += n;
+    }
+    return buf;
+}
+uint8_t ht_cell_at(const ht_cell_frame_t *f, int col, int row)
+{
+    uint8_t buf[HT_CELL_COLS_MAX];
+    if (!f || f->cols > HT_CELL_COLS_MAX || col < 0 || row < 0 || col >= f->cols || row >= f->rows) return 0;
+    return cell_row(f->cells, f->row_at, f->cols, row, buf)[col];
 }
 bool ht_cell_sprite_zoom(ht_scene_t *s, int x, int y, const ht_cell_frame_t *f, unsigned zoom)
 {
@@ -564,6 +619,21 @@ bool ht_box(ht_scene_t *s, int x, int y, int w, int h, int radius, uint16_t fill
     if (radius > w / 2) radius = w / 2;
     if (radius > h / 2) radius = h / 2;
     r->box.h = (uint16_t)h; r->box.fill = fill; r->box.border = border; r->box.radius = (uint8_t)radius;
+    return true;
+}
+void ht_clip(ht_run_t *r, int y0, int y1)
+{
+    r->clip.y0 = (int16_t)y0;
+    r->clip.y1 = (int16_t)y1;
+}
+bool ht_fade(ht_scene_t *s, int x, int y, int w, int h, bool up)
+{
+    if (s->count >= HT_RUNS || w <= 0 || h <= 0 || h > 255) return false;
+    ht_run_t *r = &s->runs[s->count++];
+    memset(r, 0, sizeof *r);
+    // Not text, but the rest of the compositor reads every run's font; it is never drawn.
+    r->x = x; r->y = y; r->w = w; r->font = &ht_mono_16;
+    r->fade.h = (uint8_t)h; r->fade.up = up;
     return true;
 }
 
@@ -646,6 +716,9 @@ bool ht_ring_arc(ht_scene_t *s, int cx16, int cy16, int radius16, int width16, i
  * bounds can never be smaller than the ink.
  */
 enum { ARC_PROP_MID = 11, ARC_PROP_RADIUS = 205, ARC_PROP_LOWER = 202, ARC_PROP_SPAN16 = HT_ARC_SPAN * 16 };
+// The inner upper arc (ht_arc_inner_face): its caps' middle 33 px inside the title's, and a span of about 30 degrees each
+// side of 12 o'clock, so the face's grey line stays in the gap above the pet (option A of the mockup, 2026-10-28).
+enum { ARC_PROP_INNER = 172, ARC_INNER_SPAN16 = 176 * 16 };
 #ifdef DEVICE_LAYOUT_BENCH
 static bool arc_tight;   // defined below with the mask cache
 #endif
@@ -687,6 +760,8 @@ static void arc_prop_walk(const ht_run_t *r, const ht_pfont_t *f,
         pen += adv;
         if (!gl->w || !gl->h) continue;
         int mag = s16 < 0 ? -s16 : s16;
+        // The table steps 1 px of arc on the 205 px curve: on the inner one the same length is a wider angle.
+        if (r->arc == 3) mag = mag * ARC_PROP_RADIUS / ARC_PROP_INNER;
         if (mag > limit) mag = limit;
         int i = mag >> 4, fr = mag & 15;
         arc_pplace_t pl = {.g = g, .index = at};
@@ -694,7 +769,7 @@ static void arc_prop_walk(const ht_run_t *r, const ht_pfont_t *f,
         pl.cs = (arc_prop_trig[i][1] * (16 - fr) + arc_prop_trig[i + 1][1] * fr) >> 4;
         if (s16 < 0) pl.sn = -pl.sn;
         bool lower = r->arc == 2;
-        int radius = lower ? ARC_PROP_LOWER : ARC_PROP_RADIUS;
+        int radius = lower ? ARC_PROP_LOWER : r->arc == 3 ? ARC_PROP_INNER : ARC_PROP_RADIUS;
         pl.cx = (233 - r->x) * 256 + (radius * pl.sn * 256 >> 14);
         pl.cy = (233 - r->y) * 256 + (lower ? 1 : -1) * (radius * pl.cs * 256 >> 14);
         if (lower) pl.sn = -pl.sn;   // the lower arc reads left to right with upright letters
@@ -722,7 +797,12 @@ static void arc_prop_walk(const ht_run_t *r, const ht_pfont_t *f,
 // `text` cut to what fits the span: whole, else at the last word when that keeps at least half the span
 // (as the mono rule keeps half the columns), else per character, before "…" (none when `bare`).
 // Newlines are spaces.
+static void arc_prop_fit_span(char *dst, size_t cap, const ht_pfont_t *f, const char *text, bool bare, int span16);
 static void arc_prop_fit(char *dst, size_t cap, const ht_pfont_t *f, const char *text, bool bare)
+{
+    arc_prop_fit_span(dst, cap, f, text, bare, ARC_PROP_SPAN16);
+}
+static void arc_prop_fit_span(char *dst, size_t cap, const ht_pfont_t *f, const char *text, bool bare, int span16)
 {
     char flat[HT_TEXT_BYTES];
     size_t len = strlen(text), n = len < sizeof flat - 4 ? len : sizeof flat - 4;
@@ -736,7 +816,7 @@ static void arc_prop_fit(char *dst, size_t cap, const ht_pfont_t *f, const char 
         memcpy(dst, flat, n);
         dst[n] = 0;
         if (cut && !bare) strcpy(dst + n, "\xe2\x80\xa6");
-        if (arc_prop_width16(f, dst) <= ARC_PROP_SPAN16 || !n) return;
+        if (arc_prop_width16(f, dst) <= span16 || !n) return;
         size_t k = n, word = 0;
         while (k && flat[k - 1] != ' ') k--;
         if (k) {
@@ -744,7 +824,7 @@ static void arc_prop_fit(char *dst, size_t cap, const ht_pfont_t *f, const char 
             while (word && flat[word - 1] == ' ') word--;
             memcpy(dst, flat, word);
             dst[word] = 0;
-            if (arc_prop_width16(f, dst) < ARC_PROP_SPAN16 / 2) word = 0;   // too little left: cut letters
+            if (arc_prop_width16(f, dst) < span16 / 2) word = 0;   // too little left: cut letters
         }
         if (word) n = word;
         else do n--; while (n && ((uint8_t)flat[n] & 0xc0) == 0x80);
@@ -804,15 +884,19 @@ static void arc_union_visit(void *ctx, const arc_pplace_t *g)
     u->x0 = imin(u->x0, g->x0); u->y0 = imin(u->y0, g->y0);
     u->x1 = imax(u->x1, g->x1); u->y1 = imax(u->y1, g->y1);
 }
-static void arc_text(ht_scene_t *s, uint16_t fg, const char *text, bool bottom,
+// `kind`: 1 the upper arc, 2 the lower, 3 the inner upper arc (proportional faces only).
+static void arc_text(ht_scene_t *s, uint16_t fg, const char *text, uint8_t kind,
                      const ht_arc_face_t *face)
 {
     if (!text || !*text) return;
     if (!face) face = &ht_arc_geist;
+    if (kind == 3 && !face->prop) return;
+    bool bottom = kind == 2;
     char visible[HT_TEXT_BYTES];
     if (face->prop) {
         // The run carries the pfont's base as its font; a proportional run is fitted by the caller.
-        arc_prop_fit(visible, sizeof visible, face->prop, text, face->bare);
+        if (kind == 3) arc_prop_fit_span(visible, sizeof visible, face->prop, text, face->bare, ARC_INNER_SPAN16);
+        else arc_prop_fit(visible, sizeof visible, face->prop, text, face->bare);
         if (!ht_text(s, HT_ARC_X, HT_ARC_Y, HT_ARC_WIDTH, &face->prop->base, fg, s->background, visible)) return;
     } else {
         bool complete = ht_display_text(visible,sizeof visible,text,face->mono);
@@ -826,7 +910,7 @@ static void arc_text(ht_scene_t *s, uint16_t fg, const char *text, bool bottom,
         }
     }
     ht_run_t *r = &s->runs[s->count - 1];
-    r->arc = bottom ? 2 : 1;
+    r->arc = kind;
     r->y = bottom ? HT_HEIGHT - HT_ARC_Y - HT_ARC_HEIGHT : HT_ARC_Y;
     r->w = HT_ARC_WIDTH;
     if (face->prop) {
@@ -842,21 +926,25 @@ static void arc_text(ht_scene_t *s, uint16_t fg, const char *text, bool bottom,
             r->ink_box = (ht_rect_t){r->x + u.x0, r->y + u.y0, u.x1 - u.x0, u.y1 - u.y0};
     }
 }
-void ht_arc_title(ht_scene_t *s, uint16_t fg, const char *text) { arc_text(s, fg, text, false, &ht_arc_geist); }
+void ht_arc_title(ht_scene_t *s, uint16_t fg, const char *text) { arc_text(s, fg, text, 1, &ht_arc_geist); }
 void ht_arc_title_face(ht_scene_t *s, uint16_t fg, const char *text, const ht_arc_face_t *face)
 {
-    arc_text(s, fg, text, false, face);
+    arc_text(s, fg, text, 1, face);
 }
-void ht_arc_status(ht_scene_t *s, uint16_t fg, const char *text) { arc_text(s, fg, text, true, &ht_arc_geist); }
+void ht_arc_status(ht_scene_t *s, uint16_t fg, const char *text) { arc_text(s, fg, text, 2, &ht_arc_geist); }
 void ht_arc_status_face(ht_scene_t *s, uint16_t fg, const char *text, const ht_arc_face_t *face)
 {
-    arc_text(s, fg, text, true, face);
+    arc_text(s, fg, text, 2, face);
+}
+void ht_arc_inner_face(ht_scene_t *s, uint16_t fg, const char *text, const ht_arc_face_t *face)
+{
+    arc_text(s, fg, text, 3, face);
 }
 void ht_arc_status_sweep(ht_scene_t *s, uint16_t fg, const char *text, const ht_arc_face_t *face,
                          const uint8_t *gain)
 {
     int before = s->count;
-    arc_text(s, fg, text, true, face);
+    arc_text(s, fg, text, 2, face);
     if (!gain || s->count == before || !face || !face->prop) return;
     ht_run_t *r = &s->runs[s->count - 1];
     r->gained = 1;
@@ -951,6 +1039,7 @@ ht_rect_t ht_run_bounds(const ht_run_t *r)
     if (r->ring.set) return r->ink ? r->ink_box : (ht_rect_t){0, 0, 0, 0};
     if (r->sprite.width) return (ht_rect_t){r->x,r->y,r->sprite.width,r->sprite.height};
     if (r->box.h) return (ht_rect_t){r->x, r->y, r->w, (int16_t)r->box.h};
+    if (r->fade.h) return (ht_rect_t){r->x, r->y, r->w, r->fade.h};
     if (r->arc && ht_pfont(r->font)) {
         if (r->ink) return r->ink_box;   // laid out once, by arc_text
         // A hand-built run (no stored bounds): lay it out here.
@@ -972,6 +1061,11 @@ ht_rect_t ht_run_bounds(const ht_run_t *r)
         int bottom = 233 - (205 * cs >> 14) + half_h + 1;
         return (ht_rect_t){left, r->arc == 2 ? HT_HEIGHT - bottom : HT_ARC_Y,
             2 * (233 - left), bottom - HT_ARC_Y};
+    }
+    if (ht_pfont(r->font) && r->clip.y1 > r->clip.y0) {
+        int top = imax(r->y, r->clip.y0), bottom = imin(r->y + r->font->height, r->clip.y1);
+        if (top >= bottom) return (ht_rect_t){0, 0, 0, 0};
+        return (ht_rect_t){r->x, top, r->w, bottom - top};
     }
     return (ht_rect_t){r->x, r->y, r->w, r->font->height};
 }
@@ -1004,7 +1098,7 @@ static ht_rect_t united(ht_rect_t a, ht_rect_t b)
 // and fits a byte exactly — which is why this was a byte array and why the comment used to say so. At
 // 720 the same values reach 360: the right edge of any damage band past x=510 wrapped to a small
 // number, damage_rows_finish() emitted a band far narrower than the change, and the right of the
-// screen simply never repainted. On the glass that is an octopus drawn on top of the last octopus and
+// screen simply never repainted. On the glass that is one face drawn on top of the last face and
 // a menu with the old screen still behind it — not a crash, and nothing in the logs.
 //
 // The dial keeps its byte array: 360 entries of uint16_t is 1,440 bytes of render-task stack, and the
@@ -1122,9 +1216,10 @@ void ht_damage(const ht_scene_t *a, const ht_scene_t *b, ht_damage_t *d)
                     continue;
                 }
                 // Fixed-cell text only: a proportional run's glyphs move when one before them
-                // changes width, and a box has no cells. Both repaint their whole bounds instead.
+                // changes width, and a box or a fade has no cells. Each repaints its whole bounds instead.
                 if (!old->sprite.width && !next->sprite.width && !old->arc && !next->arc &&
-                    !old->ring.set && !next->ring.set && !old->box.h && !next->box.h && !ht_pfont(old->font) && !ht_pfont(next->font) &&
+                    !old->ring.set && !next->ring.set && !old->box.h && !next->box.h &&
+                    !old->fade.h && !next->fade.h && !ht_pfont(old->font) && !ht_pfont(next->font) &&
                     old->x == next->x && old->y == next->y && old->w == next->w &&
                     old->font == next->font && old->fg == next->fg && old->bg == next->bg) {
                     const char *p = old->text, *q = next->text;
@@ -1200,12 +1295,12 @@ static uint16_t blend(uint16_t fg, uint16_t bg, unsigned alpha)
 /*
  * THE CACHE HAS TO BE BIG ENOUGH FOR THE BIGGEST CELL IT IS MEANT TO SERVE.
  *
- * 50 pixels is font_10 exactly — 5 x 10 — which was the largest octopus atlas while there was only a
+ * 50 pixels is font_10 exactly — 5 x 10 — which was the largest cell atlas while there was only a
  * round dial. The Pro draws its companion in font_16 (8 x 16 = 128 px) and its carrying state in
  * font_14 (98), so BOTH were rejected by the size guard below and the cache sat idle over the one
  * surface on that board that redraws sixty-three times a loop.
  *
- * The creature's alphabet is ten symbols and there are twenty-four slots, so every cell of it is a
+ * The cell art's alphabet is ten symbols and there are twenty-four slots, so every cell of it is a
  * hit once the size fits. The dial keeps 50: it has no atlas that needs more, and 24 x 128 x 2 is
  * 6 KB of internal RAM against its 2.4.
  */
@@ -1281,6 +1376,21 @@ typedef struct {
 } arc_cache_t;
 _Static_assert(ARC_HALF <= UINT8_MAX, "arc span coordinates must fit in a byte");
 static arc_cache_t arc_caches[2];
+// The inner arc's cache: 10.6 KB the dial spends only once a chat name is drawn, in PSRAM, beside the two above.
+static arc_cache_t *arc_inner;
+bool ht_arc_inner_cache_made(void) { return arc_inner != NULL; }
+static arc_cache_t *arc_cache_for(const ht_run_t *r)
+{
+    if (r->arc != 3) return &arc_caches[r->arc == 2];
+    if (!arc_inner) {
+#ifdef ESP_PLATFORM
+        arc_inner = heap_caps_calloc(1, sizeof *arc_inner, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+        arc_inner = calloc(1, sizeof *arc_inner);
+#endif
+    }
+    return arc_inner;   // NULL when PSRAM is out: the chat name is not drawn, nothing else changes
+}
 static uint32_t arc_builds;
 uint32_t ht_arc_cache_builds(void) { return arc_builds; }
 #ifdef DEVICE_LAYOUT_BENCH
@@ -1290,12 +1400,14 @@ void ht_arc_tight_bounds(bool enabled)
     arc_tight = enabled;
     arc_caches[0].face = arc_caches[1].face = NULL;
     arc_caches[0].prop = arc_caches[1].prop = NULL;
+    if (arc_inner) arc_inner->face = NULL, arc_inner->prop = NULL;
 }
 void ht_arc_fast_sampling(bool enabled)
 {
     arc_fast = enabled;
     arc_caches[0].face = arc_caches[1].face = NULL;
     arc_caches[0].prop = arc_caches[1].prop = NULL;
+    if (arc_inner) arc_inner->face = NULL, arc_inner->prop = NULL;
 }
 static unsigned glyph_alpha_reference(const uint8_t *glyph, int x, int y)
 {
@@ -1512,7 +1624,8 @@ static void arc_prepare(const ht_run_t *r, arc_cache_t *cache)
 }
 static void arc_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
-    arc_cache_t *cache = &arc_caches[r->arc == 2];
+    arc_cache_t *cache = arc_cache_for(r);
+    if (!cache) return;
     arc_prepare(r, cache);
     if (!cache->mask_bytes) return;
     // Colour a cached mask: no glyph rotation, allocations or extra text runs. The 4-bit (proportional)
@@ -1571,15 +1684,19 @@ static void sprite_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
         // Zoomed: in units where a frame pixel is `zoom` wide and a glass pixel 8, each glass pixel is the mean of the
         // frame pixels it overlaps, weighted by the overlap (a transparent one counts as the black ground).
         int cols=s->src_w/s->cell,z=s->zoom;
+        static uint8_t unpacked[9][HT_CELL_COLS_MAX];   // the frame rows one glass row covers (8 / zoom + 1 at most)
         for(int y=top;y<bottom;y++){
             int v0=(y-r->y)*8,v1=v0+8;
             uint16_t *dst=out+(y-clip.y)*clip.w+left-clip.x;
+            const uint8_t *rows[9];
+            for(int sy=v0/z,k=0;sy*z<v1&&sy<s->src_h&&k<9;sy++,k++)
+                rows[k]=cell_row(s->cells,s->row_at,cols,sy/s->cell,unpacked[k]);
             for(int x=left;x<right;x++,dst++){
                 int u0=(x-r->x)*8,u1=u0+8;
                 unsigned rr=0,gg=0,bb=0,cover=0;
                 for(int sy=v0/z;sy*z<v1&&sy<s->src_h;sy++){
                     int wy=imin(v1,(sy+1)*z)-imax(v0,sy*z);
-                    const uint8_t *row=s->cells+(size_t)(sy/s->cell)*cols;
+                    const uint8_t *row=rows[sy-v0/z];
                     for(int sx=u0/z;sx*z<u1&&sx<s->src_w;sx++){
                         unsigned i=row[sx/s->cell];
                         if(!i)continue;
@@ -1597,8 +1714,9 @@ static void sprite_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     if(s->cells){
         // Cells: a run of `cell` px per palette index, 0 leaves the frame as it is.
         int cols=s->width/s->cell;
+        static uint8_t unpacked[HT_CELL_COLS_MAX];
         for(int y=top;y<bottom;y++){
-            const uint8_t *row=s->cells+(size_t)((y-r->y)/s->cell)*cols;
+            const uint8_t *row=cell_row(s->cells,s->row_at,cols,(y-r->y)/s->cell,unpacked);
             uint16_t *dst=out+(y-clip.y)*clip.w+left-clip.x;
             for(int x=left;x<right;){
                 int c=(x-r->x)/s->cell,end=imin(right,r->x+(c+1)*s->cell),n=end-x;
@@ -1655,13 +1773,14 @@ static uint16_t lv_mix24_16(uint16_t src, uint16_t dst, unsigned a)
  * `top + (line - base) - box_h - ofs_y` (precomputed as oy), its 4-bit coverage as opacity v * 17,
  * blended into whatever is already on the frame — so text laid on a card blends into the card. The
  * pen moves by the pair advance, kerning included. Nothing is filled behind the run. Clipped to the
- * run's bounds, which are also its damage.
+ * run's bounds, which are also its damage, and to its own vertical clip.
  */
 static void prop_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
     const ht_pfont_t *f = ht_pfont(r->font);
     int x1 = imax(clip.x, r->x), x2 = imin(clip.x + clip.w, r->x + r->w);
     int y1 = imax(clip.y, r->y), y2 = imin(clip.y + clip.h, r->y + f->base.height);
+    if (r->clip.y1 > r->clip.y0) { y1 = imax(y1, r->clip.y0); y2 = imin(y2, r->clip.y1); }
     if (x1 >= x2 || y1 >= y2) return;
     int pen = r->x;
     for (const char *p = r->text; *p && pen < x2;) {
@@ -1683,6 +1802,22 @@ static void prop_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             }
         }
         pen += adv;
+    }
+}
+/*
+ * A FADE: each row of its box mixed toward the ground by its distance from the dark edge, all ground on that row and
+ * 1/h of it on the far one, blended in the panel's byte order as a proportional run's glyphs are.
+ */
+static void fade_raster(const ht_run_t *r, uint16_t ground, ht_rect_t clip, uint16_t *out)
+{
+    int h = r->fade.h;
+    int x1 = imax(clip.x, r->x), x2 = imin(clip.x + clip.w, r->x + r->w);
+    int y1 = imax(clip.y, r->y), y2 = imin(clip.y + clip.h, r->y + h);
+    for (int y = y1; y < y2; y++) {
+        int from_dark = r->fade.up ? y - r->y : r->y + h - 1 - y;
+        uint8_t m = (uint8_t)(255 * (h - from_dark) / h);
+        uint16_t *dst = out + (y - clip.y) * clip.w + x1 - clip.x;
+        for (int x = x1; x < x2; x++, dst++) *dst = panel16(lv_mix16(ground, panel16(*dst), m));
     }
 }
 static uint32_t isqrt(uint32_t v)
@@ -1742,7 +1877,15 @@ static void box_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
  * A RING ARC, analytically: each pixel's centre against the band (its distance from the circle's centre within
  * half the width of the radius; a one-pixel linear ramp is the coverage, in sixteenths) and against the slice
  * (the squared dot product with the middle direction against |d|^2 cos^2(half), so no angle is ever computed). Blended
- * onto what is there; one isqrt per pixel of the bounds, a few thousand at most, nothing on the heap.
+ * onto what is there; nothing on the heap.
+ *
+ * The full ring's bounds are the whole glass, so every area repainted under it comes through here (a pet frame too):
+ * a pixel the band cannot reach is told by its squared distance v alone, before the isqrt. Coverage needs
+ * |d - rad| <= half + 7, d = isqrt(v) the floor of sqrt(v): d >= rad - half - 7 exactly when v >= (rad - half - 7)^2,
+ * and d <= rad + half + 7 exactly when v <= (rad + half + 8)^2 - 1. All in 32 unsigned bits: rad - half - 7 is below
+ * 65536 (r16 is 16 bits), so its square fits; rad + half + 8 can pass 65535, and then no v is past the band. v itself
+ * is exact for a clip on the glass: |vx|, |vy| <= 465 * 16 + 8 + 0x7FFF (the farthest centre ht_ring_arc takes) =
+ * 40215, so v < 3.24e9 < 2^32.
  */
 static void ring_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
@@ -1750,18 +1893,22 @@ static void ring_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     int x1 = imax(clip.x, b.x), x2 = imin(clip.x + clip.w, b.x + b.w);
     int y1 = imax(clip.y, b.y), y2 = imin(clip.y + clip.h, b.y + b.h);
     int half = r->ring.w16 / 2, rad = r->ring.r16;
+    int in_r = rad - half - 7, out_r = rad + half + 8;
+    uint32_t first = in_r > 0 ? (uint32_t)in_r * (uint32_t)in_r : 0,
+             last = out_r > 0xFFFF ? UINT32_MAX : (uint32_t)out_r * (uint32_t)out_r - 1;
     for (int y = y1; y < y2; y++) {
         uint16_t *row = out + (y - clip.y) * clip.w - clip.x;
         int vy = r->ring.cy16 - (y * 16 + 8);
         for (int x = x1; x < x2; x++) {
             int vx = x * 16 + 8 - r->ring.cx16;
-            int d = (int)isqrt((uint32_t)(vx * vx + vy * vy));
-            int cov = half - (d > rad ? d - rad : rad - d) + 8;   // 16 inside the band, 0 a pixel out
-            if (cov <= 0) continue;
+            uint32_t v = (uint32_t)vx * (uint32_t)vx + (uint32_t)vy * (uint32_t)vy;
+            if (v < first || v > last) continue;
+            int d = (int)isqrt(v);
+            int cov = half - (d > rad ? d - rad : rad - d) + 8;   // 16 inside the band, at least 1 past the skip above
             // Inside the slice when cos(angle from mid) >= cos(half), compared squared and exactly (no truncated
             // distance): (ux, uy) is unit to 1e-5, hence the 1/4096 of slack at the two ends.
             int64_t dot = (int64_t)vx * r->ring.ux + (int64_t)vy * r->ring.uy;
-            int64_t lhs = dot * dot, rhs = (int64_t)(vx * vx + vy * vy) * r->ring.cosh * r->ring.cosh;
+            int64_t lhs = dot * dot, rhs = (int64_t)v * r->ring.cosh * r->ring.cosh;
             bool in = r->ring.cosh >= 0 ? dot >= 0 && lhs + (lhs >> 12) >= rhs : dot >= 0 || lhs <= rhs + (rhs >> 12);
             if (!in) continue;
             if (cov >= 16) row[x] = panel16(r->ring.colour);
@@ -1782,6 +1929,7 @@ void ht_raster(const ht_scene_t *s, ht_rect_t clip, uint16_t *out)
         if (r->ring.set) { ring_raster(r, clip, out); continue; }
         if (r->box.h) { box_raster(r, clip, out); continue; }
         if (r->arc) { arc_raster(r, clip, out); continue; }
+        if (r->fade.h) { fade_raster(r, s->background, clip, out); continue; }
         if (ht_pfont(f)) { prop_raster(r, clip, out); continue; }
         int y1 = imax(clip.y, r->y), y2 = imin(clip.y + clip.h, r->y + f->height),
             x1 = imax(clip.x, r->x), x2 = imin(clip.x + clip.w, r->x + r->w);

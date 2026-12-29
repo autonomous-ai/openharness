@@ -3,7 +3,7 @@
  * Services MUST be disposable. Every daemon, browser, identity, terminal and project belongs to this run.
  */
 import assert from 'node:assert/strict'
-import { spawn, execFile, type ChildProcess } from 'node:child_process'
+import { spawn, execFile, type ChildProcess, type ExecFileOptions } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { createWriteStream } from 'node:fs'
@@ -17,10 +17,24 @@ import { WebSocket } from 'ws'
 import { b64e, newEphemeral } from '../src/lib/e2ee/core.js'
 import { recipientHandshake, type ObserverCipher } from '../src/sharing/crypto.js'
 import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../src/lib/terminalBinary.js'
+import { readDaemonRecord } from '../src/lib/daemonRecord.js'
+import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
+import { localDaemonFetch, notYet, openLocalDaemonWs } from '../src/testing/localDaemon.js'
+import { recordFixture, teardownStack } from './lib/stackTeardown.js'
+import { stackDaemonEnv } from '../src/testing/stackDaemonEnv.js'
 
 if (!process.env.HARNESS_SHARE_E2E_SERVICES) throw new Error('Set HARNESS_SHARE_E2E_SERVICES to disposable service URLs.')
 const exec = promisify(execFile), repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const root = await mkdtemp(join(tmpdir(), 'harness-share-e2e-'))
+// tsx by its path: the daemon passes its flags on to the processes it starts from its own folder, where a bare
+// `--import tsx` would not resolve.
+const loader = fileURLToPath(import.meta.resolve('tsx'))
+// Short: each daemon's socket lies under it (`<root>/owner/data/daemon-<port>.sock`, 91 bytes under macOS's
+// `os.tmpdir()`), and a socket path has room for 96.
+const root = await mkdtemp(join(tmpdir(), 'hshare-'))
+// Each fixture the daemons start records itself here as it starts, a socket named `<name>-<pid>`: the teardown ends
+// those still answering, as a daemon starts the viewer detached, out of reach of its own group's stop (#5011).
+const pids = join(root, 'pids')
+await mkdir(pids)
 const services = JSON.parse(await readFile(process.env.HARNESS_SHARE_E2E_SERVICES, 'utf8'))
 const mongo = new URL(services.mongo), redis = new URL(services.redis)
 assert.equal(mongo.hostname, '127.0.0.1'); assert.equal(redis.hostname, '127.0.0.1')
@@ -35,6 +49,9 @@ async function until(label: string, check: () => boolean | Promise<boolean>, tim
   while (Date.now() < end) { if (await check()) return; await delay(60) }
   throw new Error(`Timed out: ${label}. Logs: ${root}`)
 }
+// Only the PORT a daemon is configured with: it names the daemon's socket and its record. The port the daemon binds is
+// read from that record, as the backend's is from its log: a port picked ahead can be taken before the bind, as one
+// was in cli-e2e run 43568618113 (shard 2).
 async function freePort() {
   const server = createServer()
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -42,7 +59,31 @@ async function freePort() {
   await new Promise<void>(resolve => server.close(() => resolve()))
   return port
 }
+// The port the daemon of `env` bound, from its own record on every attempt: a first start has none yet, and a start
+// again may write another. Its status is read over the daemon's socket: its TCP port wants the local credential.
+async function daemonPort(label: string, env: NodeJS.ProcessEnv) {
+  const daemon = localDaemonFetch(env.ADAPTER_DATA_DIR!, Number(env.PORT))
+  let port: number | undefined
+  await until(label, async () => (port = readDaemonRecord(env.ADAPTER_DATA_DIR!, Number(env.PORT))?.port) !== undefined
+    && daemon(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) }).then(r => r.json()).then((r: any) => r.connected === true).catch(notYet))
+  return port!
+}
+// Every process the run starts ends with it, and none starts once it is ending: an interrupt runs endRun beside the
+// steps still under way, so a daemon started then was not in the list the teardown read, and a command still running,
+// a browser check for minutes, outlived a SIGTERM to the script (#5011).
+const halted = new AbortController()
+// The abort only sends each its SIGTERM: the teardown waits for them, then SIGKILLs and names one still there.
+const commands: ChildProcess[] = []
+function starting() {
+  if (ending) throw new Error('The run is ending: nothing more starts.')
+}
+function command(file: string, args: string[], options: ExecFileOptions = {}) {
+  starting()
+  const pending = exec(file, args, { ...options, signal: halted.signal })
+  commands.push(pending.child); return pending
+}
 function run(name: string, cwd: string, args: string[], env: NodeJS.ProcessEnv) {
+  starting()
   const child = spawn(process.execPath, args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const log = createWriteStream(join(root, `${name}.log`)); child.stdout!.pipe(log); child.stderr!.pipe(log)
   children.push(child); return child
@@ -93,8 +134,8 @@ class Peer {
     ws.on('close', code => { this.closedCode = code; clearInterval(this.heartbeat) })
     this.heartbeat = setInterval(() => { if (this.stream) this.send('terminal_alive', { streamId: this.stream }) }, 5000)
   }
-  static async connect(port: number, machineId: string, shareId?: string) {
-    const peer = new Peer(new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`))
+  static async connect(machine: { data: string; configuredPort: number }, machineId: string, shareId?: string) {
+    const peer = new Peer(openLocalDaemonWs(machine.data, machine.configuredPort))
     await new Promise<void>((resolve, reject) => { peer.ws.once('open', resolve); peer.ws.once('error', reject) })
     peer.send('machine_select', { machineId, localProtocolVersion: 1, ...(shareId ? { shareId } : {}) })
     await until('local peer admission', () => peer.frames.some(f => f.type === 'connected') || peer.closedCode !== undefined)
@@ -135,22 +176,43 @@ const sso = createServer((req, res) => {
   if (!user) { res.writeHead(401); res.end('{}'); return }
   res.end(JSON.stringify({ status: 1, data: { id: user.id, email: user.email } }))
 })
+let ending: Promise<void> | undefined
+/** Ends everything this run started, once. Throws, naming any process left running (#5011). */
+function endRun(): Promise<void> {
+  return ending ??= (async () => {
+    halted.abort()
+    for (const ws of sockets) ws.terminate()
+    const leftover = await teardownStack(children, pids, { commands }).then(() => null, (error: unknown) => error)
+    for (const socket of tmuxSockets) await exec('tmux', ['-S', socket, 'kill-server'], { timeout: 3000 }).catch(() => {})
+    sso.closeAllConnections()
+    await new Promise<void>(resolve => sso.close(() => resolve()))
+    if (leftover) throw leftover
+  })()
+}
+// An interrupted run never reaches `finally`, and its detached daemons and fixtures outlived it.
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+  process.once(signal, () => {
+    console.error(`${signal}: ending the run. Sharing E2E logs: ${root}`)
+    void endRun().catch(error => console.error(error)).finally(() => process.exit(code))
+  })
+}
 let success = false
 try {
   await new Promise<void>(resolve => sso.listen(0, '127.0.0.1', resolve))
-  const backendPort = process.env.HARNESS_SHARE_BACKEND_PORT ? Number(process.env.HARNESS_SHARE_BACKEND_PORT) : await freePort()
-  const proxyPort = await freePort()
-  backendUrl = `http://127.0.0.1:${backendPort}`
-  const backendEnv = { ...process.env, NODE_ENV: 'test', PORT: String(backendPort), PORT_APP_PROXY: String(proxyPort),
+  const backendEnv = { ...process.env, NODE_ENV: 'test', PORT: process.env.HARNESS_SHARE_BACKEND_PORT ?? '0', PORT_APP_PROXY: '0',
     DATABASE_URL: mongo.href, REDIS_URL: redis.href, HARNESS_BILLING_ENABLED: 'false', MESH_ENABLED: 'false',
     SSO_PROFILE_URL: `http://127.0.0.1:${(sso.address() as { port: number }).port}/profile`,
     SSO_IDENTITY_URL: '', // the stand-in SSO has only /profile; never prove rig tokens against the real BFF
     TERMINAL_P2P_ROLLOUT_PERCENT: '0', HARNESS_CREDENTIAL_ENCRYPTION_KEY: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' }
-  await exec(join(repo, 'backend/node_modules/.bin/prisma'), ['db', 'push', '--skip-generate'], { cwd: join(repo, 'backend'), env: backendEnv, timeout: 60_000 })
+  await command(join(repo, 'backend/node_modules/.bin/prisma'), ['db', 'push', '--skip-generate'], { cwd: join(repo, 'backend'), env: backendEnv, timeout: 60_000 })
   run('backend', join(repo, 'backend'), ['--import', 'tsx', 'src/server.ts'], backendEnv)
-  await until('backend', async () => fetch(`${backendUrl}/api/health`).then(r => r.ok).catch(() => false))
+  // Ready, not only alive: /api/health answers before its Redis is connected (cli/e2e/harness/realBackend.ts).
+  let backendPort: number | null = null
+  await until('backend', async () => (backendPort = backendListeningPortIn(join(root, 'backend.log'))) !== null
+    && fetch(`http://127.0.0.1:${backendPort}/api/ready`, { signal: AbortSignal.timeout(5_000) }).then(r => r.ok).catch(() => false))
+  backendUrl = `http://127.0.0.1:${backendPort}`
   const engine = join(root, 'codex')
-  await writeFile(engine, `#!${process.execPath}\nif (process.argv.includes('--version')) { console.log('codex-cli 1.0.0'); process.exit(0) }\nif (process.argv.includes('--help')) { console.log('--approve-for-me --dangerously-bypass-approvals-and-sandbox --ask-for-approval'); process.exit(0) }\nconst { appendFileSync } = require('node:fs'); process.title = 'codex'; process.stdin.setRawMode?.(true); console.log('SHARING_READY'); process.stdin.on('data', x => { appendFileSync(${JSON.stringify(join(root, 'fixture-input.bin'))}, x); process.stdout.write('ECHO:' + x + '\\r\\n'); }); setInterval(() => {}, 1000);\n`, { mode: 0o700 })
+  await writeFile(engine, `#!${process.execPath}\nif (process.argv.includes('--version')) { console.log('codex-cli 1.0.0'); process.exit(0) }\nif (process.argv.includes('status')) process.exit(0) // its sign-in status, which nothing of Harness's ends (lib/engineAccount.ts)\nif (process.argv.includes('--help')) { console.log('--approve-for-me --dangerously-bypass-approvals-and-sandbox --ask-for-approval'); process.exit(0) }\nconst { appendFileSync } = require('node:fs'); ${recordFixture(pids, 'codex')}; process.title = 'codex'; process.stdin.setRawMode?.(true); console.log('SHARING_READY'); process.stdin.on('data', x => { appendFileSync(${JSON.stringify(join(root, 'fixture-input.bin'))}, x); process.stdout.write('ECHO:' + x + '\\r\\n'); }); setInterval(() => {}, 1000);\n// Asked for its rate limits, which nothing of Harness's ends (lib/codexRateLimits.ts).\nprocess.stdin.on('end', () => process.exit(0));\n`, { mode: 0o700 })
   const fixture = join(root, 'harness-source')
   await mkdir(join(fixture, 'template'), { recursive: true })
   await writeFile(join(fixture, 'harness.json'), JSON.stringify({ spec: 1, id: 'fixture/sharing', name: 'Sharing demo', engine: 'codex',
@@ -159,38 +221,38 @@ try {
   await writeFile(join(fixture, 'AGENTS.md'), 'Share harness test fixture.\n')
   await writeFile(join(fixture, 'template/result.txt'), 'Sharing demo')
   const viewerPage = `<html><body style="margin:0;background:#152238;color:white;font:40px sans-serif"><h1 style="position:absolute;left:20px;top:20px;margin:0;font-size:36px">Live harness</h1><button style="position:absolute;left:20px;top:100px;width:200px;height:56px;font-size:24px" onclick="fetch('/event?click=1')">Click me</button><input aria-label="Viewer text" style="position:absolute;left:20px;top:180px;width:400px;height:56px;font-size:24px" oninput="fetch('/event?text='+encodeURIComponent(this.value))"><p id="clock" style="position:absolute;left:20px;top:250px"></p><script>setInterval(() => document.getElementById('clock').textContent=Date.now(), 200)</script></body></html>`
-  await writeFile(join(fixture, 'viewer.mjs'), `#!${process.execPath}\nimport { createServer } from 'node:http';\nimport { appendFileSync } from 'node:fs';\ncreateServer((req, res) => { if (req.url.startsWith('/event?')) { appendFileSync(${JSON.stringify(join(root, 'viewer-events.log'))}, req.url + '\\n'); res.end('ok'); return; } res.setHeader('Content-Type', 'text/html'); res.end(${JSON.stringify(viewerPage)}); }).listen(Number(process.env.HARNESS_VIEWER_PORT), '127.0.0.1');\n`, { mode: 0o700 })
-  const machines: Array<{ machineId: string; port: number; env: NodeJS.ProcessEnv; child: ChildProcess; socket: string; workspace: string }> = []
+  await writeFile(join(fixture, 'viewer.mjs'), `#!${process.execPath}\nimport { createServer } from 'node:http';\nimport { appendFileSync } from 'node:fs';\n${recordFixture(pids, 'viewer')}\ncreateServer((req, res) => { if (req.url.startsWith('/event?')) { appendFileSync(${JSON.stringify(join(root, 'viewer-events.log'))}, req.url + '\\n'); res.end('ok'); return; } res.setHeader('Content-Type', 'text/html'); res.end(${JSON.stringify(viewerPage)}); }).listen(Number(process.env.HARNESS_VIEWER_PORT), '127.0.0.1');\n`, { mode: 0o700 })
+  const machines: Array<{ machineId: string; port: number; data: string; configuredPort: number; env: NodeJS.ProcessEnv; child: ChildProcess; socket: string; workspace: string }> = []
   for (const account of accounts.slice(0, 3)) {
     const folder = join(root, account.name), data = join(folder, 'data'), auth = join(folder, 'auth'), workspace = join(folder, 'project')
     for (const dir of [data, auth, workspace]) await mkdir(dir, { recursive: true })
-    const computerId = randomUUID(), port = await freePort(), socket = join(folder, 'tmux.sock')
+    const computerId = randomUUID(), configuredPort = await freePort(), socket = join(folder, 'tmux.sock')
     tmuxSockets.push(socket)
     const registered = await api(account, '/api/machines/resolve-computer', 'POST', { computerId, label: `${account.name} test machine` })
     assert.equal(registered.status, 200, JSON.stringify(registered))
     const machineId = registered.body.data.machine.machineId
     await writeFile(join(auth, 'session.json'), JSON.stringify({ version: 1, accessToken: account.token, refreshToken: 'fixture-refresh',
       expiresAt: Date.now() + 3_600_000, autonomousEnv: 'prod', computerId, machineId, updatedAt: Date.now() }), { mode: 0o600 })
-    await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'])
-    const env = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LANG: 'en_US.UTF-8',
-      NODE_ENV: 'test', HARNESS_SHARE_TEST_HOME: folder, LOG_FRAMES: 'true',
-      NODE_OPTIONS: `--require=${join(repo, 'cli/scripts/share-harness-e2e-preload.cjs')}`,
+    const env = await stackDaemonEnv(folder, { LANG: 'en_US.UTF-8', NODE_ENV: 'test', LOG_FRAMES: 'true',
       HARNESS_GRID_BIN: join(folder, 'no-grid'), DISABLE_GRID_INSTALL: 'true',
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
-      TMUX: `${socket},0,0`, PORT: String(port), HARNESS_AUTH_DIR: auth,
+      TMUX: `${socket},0,0`, PORT: String(configuredPort), HARNESS_AUTH_DIR: auth,
       ADAPTER_COMPUTER_ID: computerId, ADAPTER_COMPUTER_ID_FILE: join(folder, 'computer-id'), ADAPTER_DATA_DIR: data,
       ADAPTER_RUNTIME_DIR: join(folder, 'runtime'), DSH_DIR: join(folder, 'dsh'), CODEX_PATH: engine,
       BACKEND_WS_URL: `ws://127.0.0.1:${backendPort}`, WEB_URL: backendUrl, HARNESS_STORE_CATALOG_URL: 'http://127.0.0.1:9/catalog',
       DISABLE_HOOK_INSTALL: 'true', ADAPTER_UPDATE_DISABLE: 'true', ANALYTICS_ENABLED: 'false', RECAP_FORCE: 'false',
       RECAP_WITHOUT_DEVICE: 'false', CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true', TERMINAL_BACKENDS: 'tmux',
-      CLAUDE_PROJECTS_DIR: join(folder, 'claude-projects') }
-    if (account.name === 'owner') await exec(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'dsh', 'install', fixture, '--link'], { cwd: join(repo, 'cli'), env, timeout: 30_000 })
-    const child = run(account.name, join(repo, 'cli'), ['--import', 'tsx', 'src/cli.ts', '__run'], env)
-    await until(`${account.name} daemon`, async () => fetch(`http://127.0.0.1:${port}/api/status`, { headers: { 'x-adapter-local': '1' } }).then(r => r.json()).then((r: any) => r.connected === true).catch(() => false))
-    machines.push({ machineId, port, env, child, socket, workspace })
+      CLAUDE_PROJECTS_DIR: join(folder, 'claude-projects') })
+    // A tmux server keeps the environment it started with and gives it to every pane: the daemon's, so its agents have
+    // the daemon's home too.
+    await command('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'], { env })
+    if (account.name === 'owner') await command(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'dsh', 'install', fixture, '--link'], { cwd: join(repo, 'cli'), env, timeout: 30_000 })
+    const child = run(account.name, join(repo, 'cli'), ['--import', loader, 'src/cli.ts', '__run'], env)
+    const port = await daemonPort(`${account.name} daemon`, env)
+    machines.push({ machineId, port, data, configuredPort, env, child, socket, workspace })
   }
   const [host, kenMachine, diegoMachine] = machines
-  let owner = await Peer.connect(host.port, host.machineId)
+  let owner = await Peer.connect(host, host.machineId)
   const created = await owner.rpc('agent_create', { creationId: randomUUID(), engine: 'codex', cwd: host.workspace, dsh: 'fixture/sharing' })
   assert.equal(created.state, 'created', JSON.stringify(created)); const agentId = created.agent.id
   console.log('Created owner harness', agentId)
@@ -201,15 +263,16 @@ try {
   const workspaceCheck = process.env.HARNESS_WORKSPACE_BROWSER_CHECK
   if (workspaceCheck) {
     const password = `Fixture-only-${randomUUID()}`
-    const response = await fetch(`http://127.0.0.1:${host.port}/api/remote-password/set`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-adapter-local': '1' },
+    const daemon = localDaemonFetch(host.data, host.configuredPort)
+    const response = await daemon(`http://127.0.0.1:${host.port}/api/remote-password/set`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ password }),
     })
     assert.equal(response.status, 200, await response.text())
     const path = join(root, 'browser-workspace.json')
     await writeFile(path, JSON.stringify({ origin: process.env.HARNESS_SHARE_BROWSER_ORIGIN,
       backendUrl, token: accounts[0].token, machineId: host.machineId, agentId, password, root }), { mode: 0o600 })
-    const result = await exec(process.execPath, [workspaceCheck, path], { env: process.env, timeout: 240_000 })
+    const result = await command(process.execPath, [workspaceCheck, path], { env: process.env, timeout: 240_000 })
     console.log(result.stdout)
     // The browser took control and resized this terminal. Reclaim it explicitly before the
     // observer assertions below; viewers must inherit the controller's dimensions.
@@ -261,7 +324,7 @@ try {
     const path = join(root, `browser-${mode}.json`)
     await writeFile(path, JSON.stringify({ mode, origin: process.env.HARNESS_SHARE_BROWSER_ORIGIN,
       backendUrl, url: privateLink.url, token: mode === 'denied' ? accounts[3].token : accounts[1].token, root }))
-    await exec(process.execPath, [check, path], { env: process.env, timeout: 120_000 })
+    await command(process.execPath, [check, path], { env: process.env, timeout: 120_000 })
     console.log(`PASS browser ${mode}`)
   }
   await browserCheck('public')
@@ -272,8 +335,8 @@ try {
   await browserCheck('denied')
   await invited.close()
   console.log('Account discovery verified; connecting observers')
-  let ken = await Peer.connect(kenMachine.port, host.machineId, kenShare)
-  const diego = await Peer.connect(diegoMachine.port, host.machineId, diegoShare)
+  let ken = await Peer.connect(kenMachine, host.machineId, kenShare)
+  const diego = await Peer.connect(diegoMachine, host.machineId, diegoShare)
   for (const peer of [ken, diego]) {
     const ready = await peer.open(agentId, 200, 100)
     assert.equal(ready.readOnly, true)
@@ -294,7 +357,7 @@ try {
   await until('viewer visibly updates', () => ken.frames.some(f => f.type === 'observer_viewer' && f.payload.data && f.payload.data !== firstImage))
   assert.equal((await owner.rpc('harness_share_list', { agentId })).shares.reduce((n: number, s: any) => n + s.watching, 0), 2)
   await ken.close()
-  ken = await Peer.connect(kenMachine.port, host.machineId, kenShare); await ken.open(agentId)
+  ken = await Peer.connect(kenMachine, host.machineId, kenShare); await ken.open(agentId)
   owner.input('reconnected-observer')
   await until('observer reconnect catches up', () => ken.text.includes('ECHO:reconnected-observer'))
   await owner.rpc('harness_share_remove', { agentId, id: kenShare })
@@ -303,17 +366,17 @@ try {
   owner.input('only-diego-now')
   await until('Diego continues while Ken loses access', () => diego.text.includes('ECHO:only-diego-now'))
   assert.ok(!ken.text.includes('only-diego-now'))
-  const denied = await Peer.connect(kenMachine.port, host.machineId, kenShare)
+  const denied = await Peer.connect(kenMachine, host.machineId, kenShare)
   assert.equal(denied.closedCode, 4403)
   await owner.close(); await stop(host.child)
   await until('owner disconnect is recoverable', () => diego.closedCode === 1012)
   await until('offline grant stays discoverable', async () => (await api(accounts[2], '/api/harness-shares')).body.data.machines[0]?.status === 'offline')
-  host.child = run('owner-restarted', join(repo, 'cli'), ['--import', 'tsx', 'src/cli.ts', '__run'], host.env)
-  await until('owner restarted', async () => fetch(`http://127.0.0.1:${host.port}/api/status`, { headers: { 'x-adapter-local': '1' } }).then(r => r.json()).then((r: any) => r.connected === true).catch(() => false))
-  owner = await Peer.connect(host.port, host.machineId)
+  host.child = run('owner-restarted', join(repo, 'cli'), ['--import', loader, 'src/cli.ts', '__run'], host.env)
+  host.port = await daemonPort('owner restarted', host.env)
+  owner = await Peer.connect(host, host.machineId)
   assert.equal((await owner.rpc('harness_share_list', { agentId })).shares.length, 1)
   assert.equal((await owner.rpc('harness_share_comments', { agentId })).comments[0].text, 'Fixture collaboration')
-  const rejoined = await Peer.connect(diegoMachine.port, host.machineId, diegoShare); await rejoined.open(agentId)
+  const rejoined = await Peer.connect(diegoMachine, host.machineId, diegoShare); await rejoined.open(agentId)
   await owner.open(agentId); owner.input('after-daemon-restart')
   await until('durable permission reconnect', () => rejoined.text.includes('ECHO:after-daemon-restart'))
   await owner.rpc('harness_share_remove', { agentId, id: diegoShare })
@@ -329,11 +392,11 @@ try {
   console.error(error)
   throw error
 } finally {
-  for (const ws of sockets) ws.terminate()
-  await Promise.all(children.reverse().map(stop))
-  for (const socket of tmuxSockets) await exec('tmux', ['-S', socket, 'kill-server'], { timeout: 3000 }).catch(() => {})
-  sso.closeAllConnections()
-  await new Promise<void>(resolve => sso.close(() => resolve()))
-  if (success && process.env.HARNESS_SHARE_KEEP !== '1') await rm(root, { recursive: true, force: true })
+  let ended = true, leftover: unknown
+  await endRun().catch((error: unknown) => { ended = false; leftover = error })
+  // A process left running fails the run, and its logs stay for it.
+  if (success && ended && process.env.HARNESS_SHARE_KEEP !== '1') await rm(root, { recursive: true, force: true })
   else console.error(`Sharing E2E logs: ${root}`)
+  // A run that failed already fails with its own error: thrown from `finally`, the leftover would have replaced it.
+  if (!ended) { if (success) throw leftover; console.error(leftover) }
 }

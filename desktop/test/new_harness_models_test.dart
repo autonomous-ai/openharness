@@ -8,9 +8,8 @@ import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/remote_usage.dart';
 import 'package:harness/usage/usage_accounts.dart';
-import 'package:harness/usage/usage_controller.dart';
-import 'package:harness/usage/usage_source.dart';
 import 'package:harness/usage/usage_window.dart';
 import 'package:harness/widgets/new_agent_dialog.dart';
 import 'package:harness/widgets/new_harness_form.dart';
@@ -19,6 +18,7 @@ import 'package:harness/ws/ws_conn.dart';
 import 'support/agent_picker.dart';
 import 'support/launch_menu.dart';
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 Map<String, dynamic> catalog() => {
@@ -65,6 +65,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'grid_models_list':
         modelReads++;
@@ -109,20 +110,15 @@ class _Connection extends WsConn {
   }
 }
 
-class _Source implements UsageSource {
-  _Source(this.provider, this.account);
-  @override
-  final UsageProvider provider;
-  final String account;
-  @override
-  Future<ProviderUsage> read() async => ProviderUsage(
-    provider: provider,
-    status: UsageStatus.ok,
-    account: account,
-    fetchedAt: DateTime.now(),
-    windows: const [UsageWindow(label: 'Session', usedPercent: 25)],
-  );
-}
+/// [provider]'s subscription on [account], as a machine's daemon reports it.
+ProviderUsage _subscription(UsageProvider provider, String account) =>
+    ProviderUsage(
+      provider: provider,
+      status: UsageStatus.ok,
+      account: account,
+      fetchedAt: DateTime.now(),
+      windows: const [UsageWindow(label: 'Session', usedPercent: 25)],
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -219,8 +215,8 @@ void main() {
     await load(box);
     expect(box.options.where((o) => !o.synthetic).map((o) => o.group), [
       'Subscription',
-      'On your machines',
-      'Shared · team-grid',
+      'Your models',
+      'Shared with you',
     ]);
     final remote = localChoice(box, 'team-grid');
     box.applyOption(remote);
@@ -327,7 +323,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.byKey(const Key('new-agent-codex-profile-field')),
+          find.byKey(const Key('new-agent-codex-account-field')),
           findsNothing,
         );
         if (terminal) {
@@ -386,6 +382,49 @@ void main() {
     expect(connections['m']!.creates.single.keys, isNot(contains('gridName')));
   });
   testWidgets(
+    'the desktop Model chooser heads each list, a line above every list after the first',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 800);
+      addTearDown(tester.view.reset);
+      final box = controller();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NewHarnessForm(
+              controller: box,
+              onClose: () {},
+              onCreated: () {},
+              desktop: true,
+              embedded: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('new-harness-field-model')));
+      await tester.pumpAndSettle();
+      expect(box.field, NewHarnessField.model);
+      Border? lineAbove(String heading) =>
+          (tester
+                          .widget<Container>(
+                            find
+                                .ancestor(
+                                  of: find.text(heading),
+                                  matching: find.byType(Container),
+                                )
+                                .first,
+                          )
+                          .decoration
+                      as BoxDecoration?)
+                  ?.border
+              as Border?;
+      expect(lineAbove('Subscription'), isNull);
+      expect(lineAbove('Your models')?.top.width, greaterThan(0));
+      expect(lineAbove('Shared with you')?.top.width, greaterThan(0));
+    },
+  );
+  testWidgets(
     'switching from a model to Terminal clears routing and still opens a shell',
     (tester) async {
       final box = controller();
@@ -424,7 +463,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
-  test('subscription details identify the selected Codex profile and retain it when returning from a model', () async {
+  test('subscription details identify the selected Codex account and retain it when returning from a model', () async {
     final box = controller(
       draft: const NewHarnessDraft(
         machineId: 'm',
@@ -546,42 +585,52 @@ void main() {
     await box.refreshModels();
   });
   test('subscription usage matches the engine and selected machine, never another account', () async {
-    final usage = UsageController(
-      sources: [
-        _Source(UsageProvider.codex, '1111111111111111'),
-        _Source(UsageProvider.claude, '2222222222222222'),
-      ],
-      remote: () async => [
-        MachineUsage(
-          machineName: 'M2',
-          readings: [
-            ProviderUsage(
-              provider: UsageProvider.codex,
-              status: UsageStatus.ok,
-              account: '3333333333333333',
-              fetchedAt: DateTime.now(),
-              windows: const [UsageWindow(label: 'Session', usedPercent: 40)],
-            ),
-          ],
-        ),
-      ],
-      autoStart: false,
+    final menu = ModelsMenuController(
+      machines: () => const ['local', 'm2'],
+      readMachine: (id) async => MachineUsageRead(
+        MachineUsageOutcome.answered,
+        id == 'local'
+            ? MachineUsage(
+                machineName: 'This Mac',
+                isLocal: true,
+                readings: [
+                  _subscription(UsageProvider.codex, '1111111111111111'),
+                  _subscription(UsageProvider.claude, '2222222222222222'),
+                ],
+              )
+            : MachineUsage(
+                machineName: 'M2',
+                readings: [
+                  ProviderUsage(
+                    provider: UsageProvider.codex,
+                    status: UsageStatus.ok,
+                    account: '3333333333333333',
+                    fetchedAt: DateTime.now(),
+                    windows: const [
+                      UsageWindow(label: 'Session', usedPercent: 40),
+                    ],
+                  ),
+                ],
+              ),
+      ),
     );
-    final menu = ModelsMenuController(usage: usage);
     addTearDown(menu.dispose);
-    addTearDown(usage.dispose);
     await menu.refresh();
     expect(
-      menu.subscriptionFor('codex', local: true, machineName: '')?['account'],
-      '111111',
+      menu.subscriptionFor(
+        'codex',
+        local: true,
+        machineName: '',
+      )?['accountKey'],
+      '1111111111111111',
     );
     expect(
       menu.subscriptionFor(
         'codex',
         local: false,
         machineName: 'M2',
-      )?['account'],
-      '333333',
+      )?['accountKey'],
+      '3333333333333333',
     );
     expect(
       menu.subscriptionFor('claude', local: false, machineName: 'M2'),
@@ -590,11 +639,13 @@ void main() {
     final box = controller(usage: menu);
     await load(box);
     expect(box.options.first.title, 'OpenAI');
-    expect(box.options.first.detail, contains('60% remaining'));
+    // A plan with no week says which window its figure is (#6267).
+    expect(box.options.first.meta, 'Session 40% used');
+    expect(box.options.first.detail, isNot(contains('used')));
     select(box, NewHarnessField.agent, 'claude');
     await load(box);
     expect(box.options.first.title, 'Anthropic');
-    expect(box.options.first.detail, isNot(contains('60%')));
+    expect(box.options.first.meta, isNot(contains('60%')));
   });
   for (final width in [1100.0, 600.0]) {
     testWidgets(
@@ -630,8 +681,8 @@ void main() {
         expect(positions, orderedEquals([...positions]..sort()));
         await openLaunchRow(tester, 'model');
         expect(find.text('Subscription'), findsOneWidget);
-        expect(find.text('On your machines'), findsOneWidget);
-        expect(find.text('Shared · team-grid'), findsOneWidget);
+        expect(find.text('Your models'), findsOneWidget);
+        expect(find.text('Shared with you'), findsOneWidget);
         await typeHarnessQuery(tester, 'studio');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
@@ -667,7 +718,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(connections['m']!.modelReads, greaterThan(beforeRefresh));
         await tester.scrollUntilVisible(
-          find.text('Manage Models…'),
+          find.text('Your models…'),
           60,
           scrollable: find.descendant(
             of: find.byKey(const ValueKey('new-harness-choices')),
@@ -678,7 +729,7 @@ void main() {
             ),
           ),
         );
-        await tester.tap(find.text('Manage Models…'));
+        await tester.tap(find.text('Your models…'));
         await tester.pumpAndSettle();
         expect(managed, 1);
         await startHarness(tester);

@@ -1,0 +1,5 @@
+[
+  { "land": "church-meadow", "name": "Church Meadow", "owner": "The parish council", "agreed": true },
+  { "land": "hanger-wood", "name": "Hanger Wood", "owner": "Isolde Marchbank", "agreed": true },
+  { "land": "lower-barn", "name": "Lower Barn", "owner": "Ted Tully", "agreed": false }
+]

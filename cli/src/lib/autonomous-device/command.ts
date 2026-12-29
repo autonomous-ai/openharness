@@ -1,4 +1,6 @@
+import { daemonFetch } from '../localTransport.js'
 import { readHookCredential } from '../hookAuth.js'
+import { runAddonCommand } from './addonCommand.js'
 
 /** Native UI writes the displayed device code to stdin so it never appears in process arguments. */
 async function stdinCode(): Promise<string> {
@@ -10,6 +12,7 @@ async function stdinCode(): Promise<string> {
   return value.trim()
 }
 export async function runAutonomousDeviceCommand(argv: string[], dataDir: string, port: number): Promise<number> {
+  if (argv[0] === 'addon') return runAddonCommand(argv.slice(1), dataDir, port)
   const json = argv.includes('--json'), args: string[] = []
   let device: string | undefined
   const flags = new Set<string>()
@@ -25,7 +28,7 @@ export async function runAutonomousDeviceCommand(argv: string[], dataDir: string
   const print = (value: unknown) => console.log(JSON.stringify(value, null, json ? undefined : 2))
   if (invalid || !route || (verb === 'pair' && !device) || ((fromStdin || device !== undefined) && verb !== 'pair')
     || args.length !== (verb === 'pair' ? fromStdin ? 1 : 2 : verb === 'revoke' ? 2 : args[0] ? 1 : 0)) {
-    print({ error: { code: 'INVALID_ARGUMENT', message: 'Usage: harness autonomous-device pair <code> --device <id> | pair --code-stdin --device <id> | discover | pair-status | list | status | revoke <fingerprint> [--json]' } })
+    print({ error: { code: 'INVALID_ARGUMENT', message: 'Usage: harness autonomous-device pair <code> --device <id> | pair --code-stdin --device <id> | discover | pair-status | list | status | revoke <fingerprint> | addon state|propose|proposal [--json]' } })
     return 1
   }
   const credential = readHookCredential(dataDir)
@@ -34,7 +37,7 @@ export async function runAutonomousDeviceCommand(argv: string[], dataDir: string
   try {
     const body = verb === 'pair' ? { code: fromStdin ? await stdinCode() : args[1], ...(device ? { device } : {}) }
       : verb === 'revoke' ? { id: args[1] } : {}
-    const result = await fetch(`http://127.0.0.1:${port}/api/autonomous-device/${route}`, {
+    const result = await daemonFetch(dataDir, port)(`http://127.0.0.1:${port}/api/autonomous-device/${route}`, {
       method: mutation ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(45_000),
       headers: { Authorization: `Bearer ${credential}`, ...(mutation ? { 'Content-Type': 'application/json' } : {}) },
       ...(mutation ? { body: JSON.stringify(body) } : {}),

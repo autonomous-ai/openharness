@@ -2,16 +2,32 @@
 // agent's frame names a viewer, navigated when that URL changes, left closed
 // once the person closes it, and taken down with the agent.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:harness/settings/settings_screen.dart';
+import 'package:harness/state/new_harness.dart';
+import 'package:harness/widgets/new_harness_form.dart';
+
+import 'keymap_host_test.dart' show key, MemoryKeymap;
+import 'keymap_runtime_test.dart' as configured;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/open_in_browser.dart';
+import 'package:harness/core/runtime_platform.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/harness_monitor_controller.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/widgets/agent_drag.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
+import 'package:harness/widgets/pane_menu.dart';
+import 'package:harness/widgets/transient_menus.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
+import 'support/fake_webview.dart';
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -22,16 +38,19 @@ Map<String, dynamic> _frame(
   String? viewerError,
   String? viewerName,
   Map<String, dynamic>? verdict,
+  Object? background,
+  String dsh = 'autonomous/autonomous-circuit',
 }) => {
   'id': id,
   'name': 'Agent $id',
   'engine': 'claude',
-  'dsh': 'autonomous/autonomous-circuit',
+  'dsh': dsh,
   'dshName': 'Autonomous Circuit',
   'viewerUrl': ?viewerUrl,
   'viewerError': ?viewerError,
   'viewerName': ?viewerName,
   'verdict': ?verdict,
+  'background': ?background,
   'terminal': {
     'available': terminalAvailable,
     if (terminalAvailable)
@@ -49,6 +68,8 @@ Future<void> _synced(
   String? viewerError,
   String? viewerName,
   Map<String, dynamic>? verdict,
+  Object? background,
+  String? dsh,
 }) => app.handleEventForTest('m', {
   'type': 'agent_synced',
   'payload': {
@@ -59,6 +80,8 @@ Future<void> _synced(
       viewerError: viewerError,
       viewerName: viewerName,
       verdict: verdict,
+      background: background,
+      dsh: dsh ?? 'autonomous/autonomous-circuit',
     ),
   },
 });
@@ -325,6 +348,36 @@ void main() {
     expect(app.panes.map((p) => p.isWeb), [true, false]);
   });
 
+  testWidgets(
+    'the Flutter fallback remains behind dialogs and after dismissal',
+    (tester) async {
+      final app = createApp();
+      addTearDown(app.dispose);
+      app.stateOf('m')!.nodeOnline = true;
+      app.adoptSessionForTest(terminal('a0', <TerminalBinaryFrame>[]));
+      await mount(tester, app);
+      await _synced(app, 'a0', viewerUrl: 'http://127.0.0.1:4179/');
+      await tester.pump();
+      final context = tester.element(find.byType(WebPanePanel));
+      final placeholder = find.byKey(const ValueKey('web-pane-placeholder'));
+      expect(placeholder, findsOneWidget);
+      final dialog = showDialog<void>(
+        context: context,
+        builder: (_) => const AlertDialog(title: Text('Close tab?')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Close tab?'), findsOneWidget);
+      // Flutter notices composite beneath routes normally; only the native
+      // WebViewWidget needs detaching (covered by the webview route test).
+      expect(placeholder, findsOneWidget);
+      Navigator.of(tester.element(find.text('Close tab?'))).pop();
+      await dialog;
+      await tester.pumpAndSettle();
+      expect(placeholder, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('the tile renders a header and, under test, the URL in words', (
     tester,
   ) async {
@@ -338,6 +391,24 @@ void main() {
     await tester.pump();
     expect(WebPanePanel.webviewAvailable, isFalse);
     expect(find.byType(WebPanePanel), findsOneWidget);
+    if (RuntimePlatform.isLinux) {
+      // The native GTK overlay hides itself under any rounded ancestor clip.
+      expect(
+        find.ancestor(
+          of: find.byType(WebPanePanel),
+          matching: find.byType(ClipRRect),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.ancestor(
+          of: find.byType(WebPanePanel),
+          matching: find.byType(ClipRect),
+        ),
+        findsWidgets,
+      );
+    }
+
     expect(find.byKey(const ValueKey('web-pane-placeholder')), findsOneWidget);
     expect(find.textContaining('http://127.0.0.1:4179/'), findsOneWidget);
     // With no embedded webview the page opens in the browser instead
@@ -454,9 +525,8 @@ void main() {
   testWidgets(
     'a working agent\'s viewer says Working, keeps the last check for its tooltip, and goes back when the turn ends',
     (tester) async {
-      final app = createApp();
+      final app = createApp(connected: true);
       addTearDown(app.dispose);
-      app.stateOf('m')!.nodeOnline = true;
       final input = <TerminalBinaryFrame>[];
       app.adoptSessionForTest(terminal('a0', input));
       await mount(tester, app);
@@ -498,6 +568,54 @@ void main() {
         findsOneWidget,
       );
 
+      // It asks something in the middle of the turn, which stays open (#6127).
+      await app.handleEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': 'a0',
+        'payload': {
+          'requestId': 'd_x',
+          'questions': <dynamic>[],
+          'dialog': 'account',
+        },
+      });
+      await tester.pump();
+      expect(app.stateOf('m')!.blockedAgents, contains('a0'));
+      expect(
+        find.descendant(of: status, matching: find.text('Working')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: status, matching: find.text('Ready')),
+        findsNothing,
+      );
+      await app.handleEventForTest('m', {
+        'type': 'commander_question_close',
+        'agentId': 'a0',
+        'payload': {'requestId': 'd_x'},
+      });
+      await tester.pump();
+
+      // Its engine holds the turn open only to wait for its commands (#6127),
+      // then it works again, a command beside it.
+      for (final (background, label) in [
+        ({'count': 1, 'waits': true}, 'Ready'),
+        ({'count': 1}, 'Working'),
+      ]) {
+        await _synced(
+          app,
+          'a0',
+          viewerUrl: 'http://127.0.0.1:4179/',
+          verdict: {'ready': true, 'summary': 'deck.pdf · 5 slides'},
+          background: background,
+        );
+        await tester.pump();
+        expect(
+          find.descendant(of: status, matching: find.text(label)),
+          findsOneWidget,
+          reason: '$background',
+        );
+      }
+
       await turn('turn_ended');
       await tester.pump();
       expect(
@@ -509,4 +627,512 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  group('with a webview', () {
+    late FakeWebViewPlatform platform;
+    setUp(() {
+      final previous = WebViewPlatform.instance;
+      platform = FakeWebViewPlatform();
+      WebViewPlatform.instance = platform;
+      WebPanePanel.webviewAvailableForTest = true;
+      addTearDown(() {
+        WebPanePanel.webviewAvailableForTest = null;
+        if (previous != null) WebViewPlatform.instance = previous;
+      });
+    });
+
+    Future<AppNotifier> open(
+      WidgetTester tester, {
+      String? dsh,
+      bool shortcuts = false,
+      String url = 'http://127.0.0.1:4179/',
+      Map<String, dynamic>? verdict,
+    }) async {
+      final app = createApp();
+      addTearDown(app.dispose);
+      app.stateOf('m')!.nodeOnline = true;
+      app.adoptSessionForTest(terminal('a0', <TerminalBinaryFrame>[]));
+      if (shortcuts) {
+        await configured.mount(tester, app, MemoryKeymap());
+      } else {
+        await mount(tester, app);
+      }
+      await _synced(app, 'a0', viewerUrl: url, dsh: dsh, verdict: verdict);
+      await tester.pump();
+      return app;
+    }
+
+    testWidgets(
+      'New Harness detaches the native page and restores its controller',
+      (tester) async {
+        final prior = newHarnessOpensInBox;
+        newHarnessOpensInBox = true;
+        addTearDown(() => newHarnessOpensInBox = prior);
+        final app = await open(tester, shortcuts: true);
+        app.machineStates['m']!.localOnly = true;
+        app.gitProjectReaderForTest = (_, _) async => {'isGit': false};
+        await app.agentPreference.remember('codex');
+        await app.projectHistory.select('m', '/work/openharness');
+        final controller = platform.controllers.single;
+        controller.delegate!.onPageFinished!('http://127.0.0.1:4179/');
+        await tester.pumpAndSettle();
+        final loads = controller.loads.length;
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsOneWidget,
+        );
+        await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+        await tester.pumpAndSettle();
+        expect(find.byType(NewHarnessForm), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const ValueKey('new-harness-close')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(platform.controllers.single, same(controller));
+        expect(controller.loads, hasLength(loads));
+      },
+      skip: !RuntimePlatform.isLinux && !RuntimePlatform.isWindows,
+    );
+
+    testWidgets(
+      'inactive tabs and Settings detach native pages without reloading',
+      (tester) async {
+        final app = await open(tester);
+        final controller = platform.controllers.single;
+        controller.delegate!.onPageFinished!('http://127.0.0.1:4179/');
+        await tester.pumpAndSettle();
+        final tab = app.activeSwarm.id;
+        final loads = controller.loads.length;
+        app.newSwarm(name: 'New Tab');
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsNothing,
+        );
+        app.selectSwarm(tab);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsOneWidget,
+        );
+        final context = tester.element(find.byType(WebPanePanel));
+        unawaited(
+          showSettingsScreen(context, app, source: 'native-viewer-regression'),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsNothing,
+        );
+        await tester.tap(find.text('Back to app'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+          findsOneWidget,
+        );
+        expect(platform.controllers.single, same(controller));
+        expect(controller.loads, hasLength(loads));
+      },
+      skip: !RuntimePlatform.isLinux && !RuntimePlatform.isWindows,
+    );
+
+    testWidgets(
+      'a web harness\'s pane reads as a browser: the page\'s path, back, forward, typed paths, and no other host',
+      (tester) async {
+        const gateway =
+            'http://127.0.0.1:61000/__harness_viewer/tok?path=%2Fmenu';
+        await open(
+          tester,
+          dsh: 'autonomous/web-studio',
+          url: gateway,
+          verdict: {'ready': false, 'preview': 'http://127.0.0.1:8123/'},
+        );
+        final controller = platform.controllers.single;
+        expect(
+          find.byKey(const ValueKey('web-pane-browser-bar')),
+          findsOneWidget,
+        );
+        // The page under the bar is told so, and a viewer's own toolbar hides (preview.html): each new document,
+        // and only then.
+        Iterable<String> told() => controller.scripts.where(
+          (s) => s.contains("setAttribute('data-harness-browser-bar'"),
+        );
+        controller.delegate!.onPageFinished!(gateway);
+        await tester.pump();
+        final stamps = told().length;
+        expect(stamps, greaterThan(0));
+        await tester.pump();
+        expect(told(), hasLength(stamps), reason: 'nothing new to say');
+        controller.delegate!.onPageFinished!(gateway);
+        expect(told(), hasLength(stamps + 1), reason: 'a reload is a new page');
+        // Carried by its header like a terminal: the viewer beside the terminal moves too.
+        expect(
+          find.descendant(
+            of: find.byType(WebPanePanel),
+            matching: find.byWidgetPredicate(
+              (w) => w is Draggable<PaneDragRef>,
+            ),
+          ),
+          findsOneWidget,
+        );
+        // The gateway redirects to the page; the bar names the page's path on the agent's machine.
+        controller.backward = true;
+        controller.delegate!.onUrlChange!(
+          const UrlChange(url: 'http://127.0.0.1:61000/menu?day=mon'),
+        );
+        await tester.pump();
+        final address = tester.widget<TextField>(
+          find.byKey(const ValueKey('web-pane-address')),
+        );
+        expect(
+          tester
+              .widget<Text>(find.byKey(const ValueKey('viewer-pane-title')))
+              .data,
+          'Preview',
+        );
+        // The full address, at the agent's own dev server, as its terminal names it.
+        expect(address.controller!.text, 'http://127.0.0.1:8123/menu?day=mon');
+        await tester.tap(find.byKey(const ValueKey('web-pane-back')));
+        expect(controller.backs, 1);
+        // Forward cannot go anywhere yet.
+        await tester.tap(find.byKey(const ValueKey('web-pane-forward')));
+        expect(controller.forwards, 0);
+        // A typed path opens on the same page's host; another host stays out of the pane.
+        await tester.enterText(
+          find.byKey(const ValueKey('web-pane-address')),
+          '/about',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        expect(
+          controller.loads.last,
+          Uri.parse('http://127.0.0.1:61000/about'),
+        );
+        // The agent's own full address of a page opens that page here, through the gateway.
+        await tester.enterText(
+          find.byKey(const ValueKey('web-pane-address')),
+          'http://127.0.0.1:8123/contact#map',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        expect(
+          controller.loads.last,
+          Uri.parse('http://127.0.0.1:61000/contact#map'),
+        );
+        final loads = controller.loads.length;
+        await tester.enterText(
+          find.byKey(const ValueKey('web-pane-address')),
+          'example.com',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump();
+        expect(controller.loads, hasLength(loads));
+        await tester.tap(find.byKey(const ValueKey('web-pane-reload-page')));
+        expect(controller.reloads, 1);
+        // A phone's and a tablet's width, and back to the whole pane, on the same webview.
+        double pageWidth() =>
+            tester.getSize(find.byKey(const ValueKey('web-pane-page'))).width;
+        final full = pageWidth();
+        await tester.tap(find.byKey(const ValueKey('web-pane-size-mobile')));
+        await tester.pump();
+        expect(pageWidth(), full < 390 ? full : 390);
+        await tester.tap(find.byKey(const ValueKey('web-pane-size-tablet')));
+        await tester.pump();
+        expect(pageWidth(), full < 820 ? full : 820);
+        await tester.tap(find.byKey(const ValueKey('web-pane-size-desktop')));
+        await tester.pump();
+        expect(pageWidth(), full);
+        expect(platform.controllers, [controller]);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('a viewer that is not a web page keeps its header alone', (
+      tester,
+    ) async {
+      await open(tester);
+      expect(find.byKey(const ValueKey('web-pane-browser-bar')), findsNothing);
+      final controller = platform.controllers.single;
+      controller.delegate!.onPageFinished!(controller.loads.single.toString());
+      await tester.pump();
+      expect(
+        controller.scripts.where((s) => s.contains('data-harness-browser-bar')),
+        isEmpty,
+        reason: 'a viewer with no bar over it keeps its own toolbar',
+      );
+      // The terminal's resize is coalesced against the wall clock, so a layout soon after the first one leaves its
+      // 50 ms timer pending; the session (and its dispose) belongs to the app, torn down only after this check.
+      await tester.pump(const Duration(milliseconds: 50));
+    });
+
+    testWidgets('Linux pane menu detaches the viewer and restores its page', (
+      tester,
+    ) async {
+      await open(tester);
+      final controller = platform.controllers.single;
+      controller.delegate!.onPageFinished!(controller.loads.single.toString());
+      await tester.pump();
+      final initialLoads = controller.loads.length;
+      final context = tester.element(find.byType(WebPanePanel));
+      final menu = showPaneMenu<String>(
+        context: context,
+        position: const RelativeRect.fromLTRB(20, 100, 20, 0),
+        children: (close) => [
+          paneMenuItem(
+            onTap: () => close('keep'),
+            child: const Text('Keep viewer open'),
+          ),
+        ],
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('pane-menu-surface')), findsOneWidget);
+      expect(transientMenusVisible.value, isTrue);
+      if (RuntimePlatform.isLinux) {
+        expect(find.byKey(const ValueKey('fake-webview')), findsNothing);
+      }
+      await tester.tap(find.text('Keep viewer open'));
+      expect(await menu, 'keep');
+      await tester.pumpAndSettle();
+      expect(transientMenusVisible.value, isFalse);
+      expect(find.byKey(const ValueKey('fake-webview')), findsOneWidget);
+      expect(platform.controllers, [controller]);
+      expect(controller.loads, hasLength(initialLoads));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Linux dialogs and routes preserve the loaded controller', (
+      tester,
+    ) async {
+      await open(tester);
+      final controller = platform.controllers.single;
+      controller.delegate!.onPageFinished!(controller.loads.single.toString());
+      await tester.pump();
+      final initialLoads = controller.loads.length;
+      final context = tester.element(find.byType(WebPanePanel));
+      final navigator = Navigator.of(context);
+      final dialog = showDialog<void>(
+        context: context,
+        builder: (_) => const AlertDialog(title: Text('Close tab?')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Close tab?'), findsOneWidget);
+      if (RuntimePlatform.isLinux) {
+        expect(find.byKey(const ValueKey('fake-webview')), findsNothing);
+      }
+      navigator.pop();
+      await dialog;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fake-webview')), findsOneWidget);
+      final route = navigator.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text('Other page')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      navigator.pop();
+      await route;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('fake-webview')), findsOneWidget);
+      expect(platform.controllers, [controller]);
+      expect(controller.loads, hasLength(initialLoads));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'Harness Monitor loads its page once, though the tile rebuilds while its channel is added',
+      (tester) async {
+        final gate = platform.channelGate = Completer<void>();
+        final app = await open(tester, dsh: harnessMonitorId);
+        final controller = platform.controllers.single;
+        // The workspace repaints before the native channel call returns.
+        app.notifyListeners();
+        await tester.pump();
+        gate.complete();
+        await tester.pump();
+
+        // A second load cancelled the first (-999), and that read as a failed viewer load.
+        expect(controller.loads, [Uri.parse('http://127.0.0.1:4179/')]);
+        // Let the terminal's batched resize run out.
+        await tester.pump(const Duration(milliseconds: 300));
+      },
+    );
+
+    testWidgets(
+      'Harness Monitor is told when it is out of sight, so its page stops reading the fleet',
+      (tester) async {
+        final app = await open(tester, dsh: harnessMonitorId);
+        final controller = platform.controllers.single;
+        const url = 'http://127.0.0.1:4179/';
+        controller.delegate!
+          ..onPageStarted!(url)
+          ..onPageFinished!(url);
+        await tester.pump();
+        // What the page last heard: `data-host-visible` on its root, then the event it listens for.
+        bool? told() {
+          for (final script in controller.scripts.reversed) {
+            final match = RegExp(
+              r"dataset\.hostVisible='(true|false)';document\.dispatchEvent\(new Event\('harness-host-visibility'\)\)",
+            ).firstMatch(script);
+            if (match != null) return match[1] == 'true';
+          }
+          return null;
+        }
+
+        expect(told(), isTrue, reason: 'a page that loads in front is told so');
+        final monitorTab = app.activeSwarm.id;
+
+        app.newSwarm(name: 'Other');
+        await tester.pump();
+        expect(told(), isFalse, reason: 'another tab in front');
+
+        app.selectSwarm(monitorTab);
+        await tester.pump();
+        expect(told(), isTrue);
+
+        app.appLifecycleChanged(AppLifecycleState.inactive);
+        await tester.pump();
+        expect(
+          told(),
+          isTrue,
+          reason: 'a window behind another app can still be seen',
+        );
+        app.appLifecycleChanged(AppLifecycleState.hidden);
+        await tester.pump();
+        expect(told(), isFalse, reason: 'a minimised or hidden window cannot');
+        app.appLifecycleChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        expect(told(), isTrue);
+
+        final stamps = controller.scripts.length;
+        app.notifyListeners();
+        await tester.pump();
+        expect(
+          controller.scripts,
+          hasLength(stamps),
+          reason: 'nothing new to say, nothing said',
+        );
+
+        // A reload is a new page: it hears where it stands.
+        controller.delegate!
+          ..onPageStarted!(url)
+          ..onPageFinished!(url);
+        await tester.pump();
+        expect(controller.scripts.length, greaterThan(stamps));
+        expect(told(), isTrue);
+        await tester.pump(const Duration(milliseconds: 300));
+      },
+    );
+
+    testWidgets(
+      "closing the Monitor's tab takes its page down, and with it the page's connection",
+      (tester) async {
+        final app = await open(tester, dsh: harnessMonitorId);
+        expect(find.byKey(const ValueKey('fake-webview')), findsOneWidget);
+        final tab = app.activeSwarm;
+        unawaited(app.requestCloseSwarm(tab.id));
+        await tester.pumpAndSettle();
+        expect(app.swarms, isNot(contains(tab)));
+        expect(find.byType(WebPanePanel), findsNothing);
+        expect(find.byKey(const ValueKey('fake-webview')), findsNothing);
+        expect(
+          app.stateOf('m')!.agents.firstWhere((a) => a.id == 'a0').isStopped,
+          isFalse,
+          reason: 'its assistant stays for the next open',
+        );
+      },
+    );
+
+    testWidgets('a viewer other than the Monitor is not told anything', (
+      tester,
+    ) async {
+      final app = await open(tester);
+      final controller = platform.controllers.single;
+      const url = 'http://127.0.0.1:4179/';
+      controller.delegate!
+        ..onPageStarted!(url)
+        ..onPageFinished!(url);
+      await tester.pump();
+      app.newSwarm(name: 'Other');
+      await tester.pump();
+      expect(
+        controller.scripts.where((s) => s.contains('hostVisible')),
+        isEmpty,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+
+    testWidgets(
+      'a viewer that refuses is tried again by itself; a cancelled navigation shows nothing',
+      (tester) async {
+        await open(tester);
+        final controller = platform.controllers.single;
+        final delegate = controller.delegate!;
+        const url = 'http://127.0.0.1:4179/';
+        expect(controller.loads, [Uri.parse(url)]);
+
+        delegate.onPageStarted!(url);
+        delegate.onWebResourceError!(
+          const WebResourceError(
+            errorCode: -999,
+            description: 'cancelled',
+            isForMainFrame: true,
+            url: url,
+          ),
+        );
+        await tester.pump();
+        expect(find.byKey(const ValueKey('web-pane-waiting')), findsNothing);
+
+        delegate.onWebResourceError!(
+          const WebResourceError(
+            errorCode: -1004,
+            description: 'Could not connect to the server.',
+            isForMainFrame: true,
+            url: url,
+          ),
+        );
+        await tester.pump();
+        expect(find.byKey(const ValueKey('web-pane-waiting')), findsOneWidget);
+        expect(find.text('Could not connect to the server.'), findsOneWidget);
+        if (RuntimePlatform.isLinux || RuntimePlatform.isWindows) {
+          expect(
+            find.byKey(const ValueKey('fake-webview'), skipOffstage: false),
+            findsNothing,
+          );
+        }
+
+        await tester.pump(const Duration(seconds: 1));
+        expect(controller.loads, [Uri.parse(url), Uri.parse(url)]);
+
+        delegate.onPageStarted!(url);
+        delegate.onPageFinished!(url);
+        await tester.pump();
+        expect(find.byKey(const ValueKey('web-pane-waiting')), findsNothing);
+        await tester.pump(const Duration(milliseconds: 300));
+      },
+    );
+
+    testWidgets(
+      "Reload loads the pane's address, never the webview's own reload",
+      (tester) async {
+        await open(tester);
+        final controller = platform.controllers.single;
+        const url = 'http://127.0.0.1:4179/';
+        controller.delegate!
+          ..onPageStarted!(url)
+          ..onPageFinished!(url);
+        await tester.pump();
+
+        await tester.tap(find.byTooltip(RegExp(r'^Reload viewer(?: · .+)?$')));
+        await tester.pump();
+
+        expect(controller.reloads, 0);
+        expect(controller.loads, [Uri.parse(url), Uri.parse(url)]);
+        await tester.pump(const Duration(milliseconds: 300));
+      },
+    );
+  });
 }

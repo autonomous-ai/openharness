@@ -19,6 +19,7 @@ class TerminalNamePrompt extends StatefulWidget {
     required this.fieldLabel,
     this.detail,
     this.maxLength,
+    this.optional = false,
     this.save,
     this.pending,
   });
@@ -26,6 +27,9 @@ class TerminalNamePrompt extends StatefulWidget {
   final Key fieldKey;
   final String? detail;
   final int? maxLength;
+
+  /// An empty name is one too: it takes the name off.
+  final bool optional;
   final Future<String?> Function(String name)? save;
   final Future<String?>? pending;
 
@@ -101,7 +105,9 @@ class _TerminalNamePromptState extends State<TerminalNamePrompt> {
   void _save() {
     if (_saving || _composing) return;
     final name = _text.text.trim();
-    if (name.isEmpty) return _failed('Name cannot be empty');
+    if (name.isEmpty && !widget.optional) {
+      return _failed('Name cannot be empty');
+    }
     if (widget.maxLength case final limit?) {
       if (name.characters.length > limit) {
         return _failed('Use at most $limit characters.');
@@ -188,13 +194,16 @@ class _TerminalNamePromptState extends State<TerminalNamePrompt> {
                     focusNode: _input,
                     readOnly: _saving,
                     maxLength: widget.maxLength,
-                    style: DesktopChrome.text(size: 14),
+                    style: DesktopChrome.text(size: 13),
                     cursorColor: DesktopChrome.accent,
                     textAlignVertical: TextAlignVertical.center,
                     textInputAction: TextInputAction.done,
                     decoration: InputDecoration(
                       hintText: widget.fieldLabel,
-                      hintStyle: DesktopChrome.text(color: DesktopChrome.muted),
+                      hintStyle: DesktopChrome.text(
+                        size: 13,
+                        color: DesktopChrome.hint,
+                      ),
                       counterText: '',
                       suffixText:
                           widget.maxLength != null &&

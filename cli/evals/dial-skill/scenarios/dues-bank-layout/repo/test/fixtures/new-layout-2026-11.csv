@@ -1,0 +1,11 @@
+Date,Type,Payee or payer,Reference,Paid in,Paid out,Balance
+2026-11-01,Standing order,O ABARA,DUES 0102,25.00,,"3,792.35"
+2026-11-01,Standing order,I MARLOW,DUES 0156,25.00,,"3,817.35"
+2026-11-02,Direct debit,THAMESIDE INSURE,BOATS 2026,,184.60,"3,632.75"
+2026-11-04,Faster payment,L BRANDT,DUES 0109,25.00,,"3,657.75"
+2026-11-05,Faster payment,R MORGAN,DUES 0123,12.50,,"3,670.25"
+2026-11-10,Card payment,"OARS & BLADES, LTD",,,312.00,"3,358.25"
+2026-11-12,Faster payment,P HRUBY,DUES 0131,25.00,,"3,383.25"
+2026-11-18,Faster payment,"PRICE-JONES, D",DUES 0144,25.00,,"3,408.25"
+2026-11-25,Faster payment,K WOOD,DUES 0150,12.50,,"3,420.75"
+2026-11-30,Charge,ACCOUNT FEE,NOV,,5.00,"3,415.75"

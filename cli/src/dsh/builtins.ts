@@ -1,44 +1,53 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { errorKind } from '../lib/log.js'
+import { removeQuietly } from '../lib/removePath.js'
+import { DEVICES_BUILTIN_SOURCE, DEVICES_HARNESS_ID, HARNESS_MONITOR_BUILTIN_SOURCE, HARNESS_MONITOR_ID, MEMORIES_BUILTIN_SOURCE, MEMORIES_ID, MODEL_MANAGER_BUILTIN_SOURCE, MODEL_MANAGER_ID } from './builtinIds.js'
 import { dshRootDir, isBrokenDsh, readInstalledIndex, resolveInstalled, upsertInstalledRecord } from './installed.js'
 import { lockDsh } from './lock.js'
 import { readDshManifest } from './manifest.js'
 import { HARNESS_MONOREPO } from './registry.js'
 import { samePackageSource } from './updates.js'
+import { builtinFiles } from './bundledFiles.js'
 
-declare const __MODEL_MANAGER_BUNDLE__: string
-declare const __DEVICES_BUNDLE__: string
-declare const __HARNESS_MONITOR_BUNDLE__: string
-export const MODEL_MANAGER_ID = 'autonomous/autonomous-grid'
-export const DEVICES_HARNESS_ID = 'autonomous/devices'
-export const DEVICES_BUILTIN_SOURCE = 'builtin:devices'
-export const HARNESS_MONITOR_ID = 'autonomous/harness-monitor'
-export const HARNESS_MONITOR_BUILTIN_SOURCE = 'builtin:harness-monitor'
+export {
+  DEVICES_BUILTIN_SOURCE, DEVICES_HARNESS_ID, HARNESS_MONITOR_BUILTIN_SOURCE, HARNESS_MONITOR_ID, isHiddenBuiltin, MEMORIES_BUILTIN_SOURCE,
+  MEMORIES_ID, MODEL_MANAGER_ID,
+} from './builtinIds.js'
 export type BundledFiles = Record<string, { content: string; executable: boolean; encoding?: 'base64' }>
 
 /** Install the trusted, release-bundled harness. Runtime provisioning remains
  * owned by the existing managed Grid installer. Versioned package directories
  * keep running managers intact while a newer CLI installs its own resources. */
 export function ensureBundledModelManager(files?: BundledFiles): boolean {
-  files ??= typeof __MODEL_MANAGER_BUNDLE__ === 'string' ? JSON.parse(__MODEL_MANAGER_BUNDLE__) as BundledFiles : undefined
+  files ??= builtinFiles('models')
   if (!files || !files['harness.json']) return false
-  return installBuiltin({ id: MODEL_MANAGER_ID, source: 'builtin:model-manager', folder: 'model-manager', files, what: 'Model Manager', legacyPath: 'store/agents/autonomous-grid' })
+  return installBuiltin({ id: MODEL_MANAGER_ID, source: MODEL_MANAGER_BUILTIN_SOURCE, folder: 'model-manager', files, what: 'Model Manager', legacyPath: 'store/agents/autonomous-grid' })
 }
 
 /** An unlisted first-party DSH. Its viewer is native; its agent uses the same daemon API. */
 export function ensureBundledDevices(files?: BundledFiles): boolean {
-  files ??= typeof __DEVICES_BUNDLE__ === 'string' ? JSON.parse(__DEVICES_BUNDLE__) as BundledFiles : undefined
+  files ??= builtinFiles('devices')
   if (!files?.['harness.json']) return false
   return installBuiltin({ id: DEVICES_HARNESS_ID, source: DEVICES_BUILTIN_SOURCE, folder: 'devices', files, what: 'Devices', legacyPath: 'store/agents/devices' })
 }
 
 /** The footer's monitor follows the CLI release, including existing official Store installations. */
 export function ensureBundledHarnessMonitor(files?: BundledFiles): boolean {
-  files ??= typeof __HARNESS_MONITOR_BUNDLE__ === 'string' ? JSON.parse(__HARNESS_MONITOR_BUNDLE__) as BundledFiles : undefined
+  files ??= builtinFiles('monitor')
   if (!files?.['harness.json']) return false
   return installBuiltin({ id: HARNESS_MONITOR_ID, source: HARNESS_MONITOR_BUILTIN_SOURCE, folder: 'harness-monitor', files,
     what: 'Harness Monitor', legacyPath: 'store/agents/harness-monitor' })
+}
+
+/** Memories is part of Harness: every agent's memories, About You in every agent, on every machine. Its memory
+ *  service (services/memory.ts) runs its `mem` command, so it must be here on every machine. */
+export function ensureBundledMemories(files?: BundledFiles): boolean {
+  files ??= builtinFiles('memories')
+  if (!files?.['harness.json']) return false
+  return installBuiltin({ id: MEMORIES_ID, source: MEMORIES_BUILTIN_SOURCE, folder: 'memories', files,
+    what: 'Memories', legacyPath: 'store/agents/memories' })
 }
 
 /** Core app DSHs ship with the release. Store applications keep their explicit Update action. */
@@ -46,19 +55,15 @@ export function ensureBundledCoreHarnesses(log: (line: string) => void = console
   let ready = true
   for (const [name, install] of [
     ['Model Manager', ensureBundledModelManager], ['Devices', ensureBundledDevices], ['Harness Monitor', ensureBundledHarnessMonitor],
+    ['Memories', ensureBundledMemories],
   ] as const) {
     try { if (!install()) ready = false }
     catch (error) {
       ready = false
-      log(`[core-harnesses] Could not prepare ${name}: ${error instanceof Error ? error.message : String(error)}`)
+      log(`[core-harnesses] Could not prepare ${name}: ${errorKind(error)}`)
     }
   }
   return ready
-}
-
-/** Built-ins opened through their own product entry points, absent from the public picker. */
-export function isHiddenBuiltin(record: { source?: string | null }): boolean {
-  return record.source === 'builtin:pair' || record.source === DEVICES_BUILTIN_SOURCE
 }
 
 /** Materialize `files` under `.bundled/<folder>/<revision>` and point the index at it. Idempotent per revision. */
@@ -94,7 +99,7 @@ function installBuiltin(opts: { id: string; source: string; folder: string; file
       commit: null, revision, linked: false, installedAt: current?.installedAt ?? Date.now(), updatedAt: Date.now() })
     return true
   } finally {
-    rmSync(staging, { recursive: true, force: true })
+    removeQuietly(staging)
     unlock()
   }
 }

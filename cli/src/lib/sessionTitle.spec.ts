@@ -1,8 +1,35 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cleanCodexTitle, codexThreadName, engineSessionTitle, namingTitle, resetCodexThreadNames } from './sessionTitle.js'
+import * as opener from '../engines/kit/transcriptOpen.js'
+import { inChild } from '../testing/inChild.js'
+import { notAFile } from '../testing/notAFile.js'
+import { cleanCodexTitle, cleanOmpTitle, codexThreadName, engineSessionTitle, namingTitle, ompSessionTitle, resetCodexThreadNames } from './sessionTitle.js'
+
+// The real filesystem, with exports a case can watch: how much of an index is read.
+vi.mock('node:fs', async importOriginal => ({ ...await importOriginal<typeof import('node:fs')>() }))
+// The real opener, with exports a case can watch: a path opened as a share on Windows.
+vi.mock('../engines/kit/transcriptOpen.js', async importOriginal => ({ ...await importOriginal<typeof opener>() }))
+
+/** The bytes read from files while `run` runs, whole or in part. */
+function bytesRead(run: () => void): number {
+  let bytes = 0
+  const whole = fs.readFileSync, part = fs.readSync
+  vi.spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof fs.readFileSync>) => {
+    const read = whole(...args)
+    bytes += read.length
+    return read
+  }) as typeof fs.readFileSync)
+  vi.spyOn(fs, 'readSync').mockImplementation(((...args: Parameters<typeof fs.readSync>) => {
+    const read = part(...args)
+    bytes += read
+    return read
+  }) as typeof fs.readSync)
+  try { run() } finally { vi.restoreAllMocks() }
+  return bytes
+}
 
 describe('namingTitle: the engine’s title, when it names the session', () => {
   const harness = { engine: 'claude', cwd: '/Users/example/harnesses/harness-43', defaultName: 'harness-43' }
@@ -114,21 +141,94 @@ describe('codexThreadName: Codex’s own name for a thread', () => {
     expect(codexThreadName('t1', join(home, 'missing'))).toBeNull()
   })
 
+  // Asked of every Codex session at each terminal sweep: read whole, an index grows with every thread ever named.
+  it('reads a long index from its end, then only what Codex appends', () => {
+    const line = (id: string, name: string) => JSON.stringify({ id, thread_name: name }) + '\n'
+    let text = line('t-first', 'Named long ago')
+    for (let i = 0; text.length < 2 * 1024 * 1024; i++) text += line(`t${i}`, `Thread number ${i}`)
+    text += line('t-last', 'Named just now')
+    writeFileSync(join(home, 'session_index.jsonl'), text)
+    let name: string | null = null
+    // Its last MiB, and the byte before it: a newline there makes the first line in it whole.
+    expect(bytesRead(() => { name = codexThreadName('t-last', home) })).toBeLessThanOrEqual(1024 * 1024 + 1)
+    expect(name).toBe('Named just now')
+    // Older than the end it read: no name from the index (the registry keeps the one it was given then).
+    expect(bytesRead(() => { name = codexThreadName('t-first', home) })).toBe(0)
+    expect(name).toBeNull()
+    const renamed = line('t-first', 'After /rename')
+    appendFileSync(join(home, 'session_index.jsonl'), renamed)
+    expect(bytesRead(() => { name = codexThreadName('t-first', home) })).toBe(renamed.length)
+    expect(name).toBe('After /rename')
+    // A name being written, with no newline yet, is taken now and read again once whole.
+    appendFileSync(join(home, 'session_index.jsonl'), JSON.stringify({ id: 't-new', thread_name: 'Half' }))
+    expect(codexThreadName('t-new', home)).toBe('Half')
+    appendFileSync(join(home, 'session_index.jsonl'), '\n' + line('t-new', 'Whole'))
+    expect(codexThreadName('t-new', home)).toBe('Whole')
+    // Rewritten rather than appended to, it is read again from its end.
+    writeFileSync(join(home, 'session_index.jsonl'), line('t-last', 'Rewritten'))
+    expect(codexThreadName('t-last', home)).toBe('Rewritten')
+    expect(codexThreadName('t-new', home)).toBeNull()
+  })
+
+  it('keeps the first line of its read when the read begins where a line does', () => {
+    // Lines of 128 bytes, about Codex's own, so the read of the last MiB begins exactly at the start of line 100.
+    const line = (i: number) => {
+      const text = JSON.stringify({ id: `t${i}`, thread_name: `Thread ${i}` })
+      return text.slice(0, -1) + ' '.repeat(127 - text.length) + '}\n'
+    }
+    let text = ''
+    for (let i = 0; i < 1024 * 1024 / 128 + 100; i++) text += line(i)
+    writeFileSync(join(home, 'session_index.jsonl'), text)
+    expect(codexThreadName('t100', home)).toBe('Thread 100')
+    expect(codexThreadName('t99', home)).toBeNull()
+  })
+
+  it('a line longer than a read costs that line alone, and the ones after it are read', () => {
+    writeFileSync(join(home, 'session_index.jsonl'), JSON.stringify({ id: 't1', thread_name: 'First' }) + '\n'
+      + `{"id":"t-long","thread_name":"${'x'.repeat(1_200_000)}`)
+    expect(codexThreadName('t1', home)).toBeNull()
+    appendFileSync(join(home, 'session_index.jsonl'), '"}\n' + JSON.stringify({ id: 't2', thread_name: 'After the long one' }) + '\n')
+    expect(codexThreadName('t2', home)).toBe('After the long one')
+    expect(codexThreadName('t-long', home)).toBeNull()
+  })
+
+  it('keeps each Codex home it reads, so agents in two homes do not read both again at every sweep', () => {
+    const other = mkdtempSync(join(tmpdir(), 'codex-home-'))
+    try {
+      index([JSON.stringify({ id: 't1', thread_name: 'In the first home' })])
+      writeFileSync(join(other, 'session_index.jsonl'), JSON.stringify({ id: 't2', thread_name: 'In the second home' }) + '\n')
+      expect(codexThreadName('t1', home)).toBe('In the first home')
+      expect(codexThreadName('t2', other)).toBe('In the second home')
+      expect(bytesRead(() => {
+        for (let sweep = 0; sweep < 3; sweep++) {
+          expect(codexThreadName('t1', home)).toBe('In the first home')
+          expect(codexThreadName('t2', other)).toBe('In the second home')
+        }
+      })).toBe(0)
+    } finally { rmSync(other, { recursive: true, force: true }) }
+  })
+
   it('is no name when the index cannot be read', () => {
     mkdirSync(join(home, 'session_index.jsonl')) // stat succeeds, reading a directory fails
     expect(codexThreadName('t1', home)).toBeNull()
   })
 
-  it('falls back to ~/.codex when neither the agent nor the environment names a Codex home', () => {
+  it('falls back to ~/.codex when neither the agent nor the environment names a Codex home', async () => {
     const savedUserHome = process.env.HOME
+    const savedProfile = process.env.USERPROFILE
     delete process.env.CODEX_HOME
     process.env.HOME = home
+    process.env.USERPROFILE = home
     try {
       mkdirSync(join(home, '.codex'))
       writeFileSync(join(home, '.codex', 'session_index.jsonl'), JSON.stringify({ id: 't1', thread_name: 'Default home' }) + '\n')
-      expect(codexThreadName('t1')).toBe('Default home')
+      // Configuration is captured at process startup; give this fresh HOME a fresh config module too.
+      vi.resetModules()
+      const fresh = await import('./sessionTitle.js')
+      expect(fresh.codexThreadName('t1')).toBe('Default home')
     } finally {
       process.env.HOME = savedUserHome
+      if (savedProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = savedProfile
     }
   })
 })
@@ -144,5 +244,56 @@ describe('engineSessionTitle: what the terminal sweep records', () => {
     expect(engineSessionTitle({ engine: 'codex', sessionId: 's2', codexHome: home }, 'Working | harness-40')).toBe('Working | harness-40')
     expect(engineSessionTitle({ engine: 'codex', sessionId: 's2', codexHome: home }, undefined)).toBeNull()
     expect(engineSessionTitle({ engine: 'claude', sessionId: 's1', codexHome: home }, '✳ Plan the launch')).toBe('✳ Plan the launch')
+  })
+})
+
+it.skipIf(process.platform === 'win32')('a transcript or an index that is not a regular file gives no title', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-title-'))
+  try {
+    const other = join(home, 'other.jsonl')
+    notAFile(other)
+    notAFile(join(home, 'session_index.jsonl'))
+    const run = inChild(`const s = await src('lib/sessionTitle.ts'), r = await src('engines/sessionFiles.ts')
+      say({ omp: s.ompSessionTitle(args[0]), codex: s.codexThreadName('id', args[1]), first: r.sessionMetaOf('codex', args[0]) })`, [other, home], 8_000)
+    expect(run).toMatchObject({ ended: true, said: { omp: null, codex: null, first: null } })
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})
+
+// On POSIX `//tmp/x` is `/tmp/x`: a share's shape with a file there.
+it.skipIf(process.platform === 'win32')('on Windows a Codex index on a share gives its names, as today, and a transcript there gives none', () => {
+  const home = mkdtempSync(join(tmpdir(), 'session-title-'))
+  const open = opener.openTranscriptSync
+  vi.spyOn(opener, 'openTranscriptSync').mockImplementation((path, options) => open(`/${path}`, { ...options, platform: 'win32' }))
+  try {
+    writeFileSync(join(home, 'session_index.jsonl'), JSON.stringify({ id: 'a', thread_name: 'Fix login' }) + '\n')
+    writeFileSync(join(home, 's.jsonl'), JSON.stringify({ type: 'title', title: 'Fix login' }) + '\n')
+    expect(codexThreadName('a', home)).toBe('Fix login')
+    expect(ompSessionTitle(join(home, 's.jsonl'))).toBeNull()
+  } finally {
+    vi.restoreAllMocks()
+    resetCodexThreadNames()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+describe('omp titles', () => {
+  it('strips the π name, the status or spinner mark and the topic icon', () => {
+    for (const raw of ['π ⠴ \u{F08F3} Login: Fix redirect', 'π ⠙ \u{F08F3} Login: Fix redirect', 'π > \u{F08F3} Login: Fix redirect', 'π * \u{F08F3} Login: Fix redirect', '\u{F08F3} Login: Fix redirect', 'Login: Fix redirect']) {
+      expect(cleanOmpTitle(raw)).toBe('Login: Fix redirect')
+    }
+    expect(cleanOmpTitle('π ⠴ ')).toBeNull()
+    expect(cleanOmpTitle('')).toBeNull()
+  })
+
+  it('reads the title line at the head of an omp session file, falling back to it without a terminal title', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omp-title-'))
+    const file = join(dir, 's.jsonl')
+    writeFileSync(file, JSON.stringify({ type: 'title', v: 1, title: '\u{F08F3} Login: Fix the redirect loop', source: 'auto', pad: '   ' }) + '\n'
+      + JSON.stringify({ type: 'session', id: 'x' }) + '\n')
+    expect(ompSessionTitle(file)).toBe('Login: Fix the redirect loop')
+    expect(ompSessionTitle(join(dir, 'missing.jsonl'))).toBeNull()
+    expect(engineSessionTitle({ engine: 'omp', transcriptPath: file }, undefined)).toBe('Login: Fix the redirect loop')
+    expect(engineSessionTitle({ engine: 'omp', transcriptPath: file }, 'π ⠋ Renamed topic')).toBe('Renamed topic')
+    rmSync(dir, { recursive: true, force: true })
   })
 })

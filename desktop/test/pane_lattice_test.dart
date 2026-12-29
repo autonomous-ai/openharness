@@ -10,7 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/state/app_state.dart';
-import 'package:harness/state/pane_layout_store.dart';
+import 'package:harness/state/desk_sync.dart';
+import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/widgets/pane_grid.dart';
 
@@ -26,13 +27,20 @@ AppNotifier _withPanes(int n) {
   return notifier;
 }
 
-Future<void> _pump(WidgetTester tester, int n, Size size) async {
+Future<void> _pump(
+  WidgetTester tester,
+  int n,
+  Size size, {
+  PanePreset? preset,
+}) async {
+  final notifier = _withPanes(n);
+  if (preset != null) notifier.setPreset(n, preset);
   await tester.binding.setSurfaceSize(size);
   await tester.pumpWidget(
     MaterialApp(
       home: ColoredBox(
         color: const Color(0xFF181818),
-        child: PaneGrid(notifier: _withPanes(n)),
+        child: PaneGrid(notifier: notifier),
       ),
     ),
   );
@@ -44,9 +52,8 @@ bool hasScrollableContent(WidgetTester tester) => tester
     .any((state) => state.position.maxScrollExtent > 0);
 
 void main() {
-  test('machine starters can contain more than nine agents', () {
-    expect(PaneLayoutStore.maxPanes, 9);
-    expect(AppNotifier.maxPanes, greaterThan(PaneLayoutStore.maxPanes));
+  test('a tab holds 128 panes, one cap signed in or out (#5612)', () {
+    expect(deskMaxPanes, 128);
   });
 
   for (final n in [5, 6, 7, 8, 9]) {
@@ -72,6 +79,35 @@ void main() {
       expect(hasScrollableContent(tester), isTrue);
     },
   );
+
+  for (final (count, presets) in [
+    (
+      deskMaxArrangedTiles,
+      [PanePreset.auto, PanePreset.mainAndGrid, PanePreset.mainOverGrid],
+    ),
+    // Past [deskMaxArrangedTiles] a tab is Main left or List.
+    (deskMaxPanes, [PanePreset.mainAndGrid, PanePreset.list]),
+  ]) {
+    for (final preset in presets) {
+      for (final size in [const Size(880, 600), const Size(1750, 900)]) {
+        testWidgets('$count tiles lay out without overflowing · ${preset.id} · '
+            '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+          // The canvas grows past the window and scrolls rather than
+          // squeezing a tile under the terminal's 40x12 floor.
+          await _pump(tester, count, size, preset: preset);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  }
+
+  testWidgets('a window too short to hold $deskMaxPanes rows scrolls', (
+    tester,
+  ) async {
+    await _pump(tester, deskMaxPanes, const Size(1750, 420));
+    expect(tester.takeException(), isNull);
+    expect(hasScrollableContent(tester), isTrue);
+  });
 
   testWidgets('a window with the room does not scroll', (tester) async {
     await _pump(tester, 6, const Size(1750, 900));

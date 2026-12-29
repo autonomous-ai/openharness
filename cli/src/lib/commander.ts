@@ -12,24 +12,41 @@
  *                             and handed to the NEXT turn's summariser as its previous recap)
  *   turn_ended (no device)  → local recap + desktop notification when notifyWithoutDevice is on
  *   turn_ended (empty text) → {kind:'done'}                          (clear busy)
+ *   turn_ended (quiet)      → {kind:'done'}, and the apps a silent tier alone (no recap, no notification)
  *
  * Every frame carries top-level `agentId` + `dbSessionId` (= the tmux session id). The recap
  * writer (`summarize`) is injected so it's unit-testable with a stub; the daemon's is an excerpt. Mirrors the hosted runtime's
  * device-gated recap (recap.ts / manager.ts triggerTurnRecap / websocket.ts handleBrainSummaryEvent).
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { mkdirSync } from 'fs'
 import { join } from 'path'
 import type { LastTurnText, LiveEvent } from './normalize.js'
 import { AgentNotifications } from './agentNotifications.js'
 import { deriveTurnSummary } from './deviceRecap.js'
-import { atomicWriteJson } from './registry.js'
+import { RECENT_TURNS, lastFullText, recentAsks, recentRecaps, splitSummary, type RecentRecap, type SessionRecaps } from './recapReads.js'
+import { atomicWriteJson, jsonObject, readState } from './secureState.js'
+import { fallbackTier, type Tier, type TierInput } from './notifyTier.js'
+import { TurnStats } from '../cable/turnStats.js'
+import { errorKind } from './log.js'
+import { maskSecrets } from './secretMask.js'
+import { maskCut } from './secretMaskCut.js'
+import { FULL_TEXT_MAX_BYTES } from './recapMask.js'
 
 export type CommanderFrame = {
   type: 'commander_event'
   agentId: string
   dbSessionId: string
   payload: Record<string, unknown>
+}
+
+/** A finished turn that is news, as the recaps hand it to `decideTier`. */
+export interface TierTurn {
+  sessionId: string
+  recap: string
+  /** From its live `turn_started`; null for one picked back up at attach, whose start was not seen. */
+  durationS: number | null
+  stats: TierInput['stats']
 }
 
 export interface CommanderMirrorOpts {
@@ -86,10 +103,28 @@ export interface CommanderMirrorOpts {
   recapForce?: boolean
   /** A function when the setting can change while the daemon runs. */
   alwaysGenerate?: boolean | (() => boolean)
+  /**
+   * What this session's recaps hold, or whether its card is busy, may have changed: the recaps' process
+   * tells the core what it now holds (services/recapsProcess.ts), which answers from it in line.
+   */
+  changed?: (sessionId: string) => void
+  /**
+   * How loudly a finished turn that is news tells (lib/notifyTier.ts), decided once here for every screen: the
+   * `summary` card and the apps' `turn_summary` both wait for it and carry it as `tier`. Null: nobody to tell
+   * (services/recaps.ts), and the frames carry none. Absent: no tier at all, and nothing waits.
+   */
+  decideTier?: (turn: TierTurn) => Promise<Tier | null>
 }
 
 interface SessionState {
   lastAssistantText: string
+  /** The assistant's prose since its last tool call, for the Pro's action line (see latestUpdate). */
+  playerUpdate: string
+  /** `playerUpdate` lost its head to the 4096 cap: its first run may be the end of a key (see replyLine). */
+  playerUpdateCut: boolean
+  playerTextContinues: boolean
+  /** The reply line last read and what it was read from: a delta reads it twice and its card once more. */
+  replyRead: { from: string; cut: boolean; tail: boolean; text: string } | null
   /** The user's prompt for the current turn (from turn_started) — fed to the recap so it leads with
    *  the direct answer to what was asked. */
   lastUserMessage: string
@@ -100,6 +135,10 @@ interface SessionState {
   summarizing: boolean
   lastTool: Record<string, unknown> | null
   lastTodos: Array<{ c: string; s: string }> | null
+  /** Top-level shell commands awaiting their result, by tool id: the turn stats' input (kind 'tool_end'). */
+  commands: Map<string, { tool: string; command: string }>
+  /** When the live turn started, for its duration; null when its start was a replay. */
+  startedAt: number | null
   /** Sub-agents this turn spawned, in the order they started — the device's list above "Working…". */
   agents: Array<{ id: string; desc: string; startedAt: number; doneMs: number | null; carried?: true }>
   /** A turn_ended is being HELD because sub-agents this turn spawned are still running (see below). */
@@ -111,13 +150,17 @@ interface SessionState {
   /** Backstop: a sub-agent that never reports back must not cost the turn its recap. */
   endDeadline: NodeJS.Timeout | null
   abort: AbortController | null
+  /** The turn's end was said quiet (`ingest`'s `quiet`): set at that end, so a held end keeps it until it is
+   *  let go; cleared by the next turn_started, so it never reaches the turn after. */
+  quiet: boolean
+  /** The person's questions as they were before this turn's own was recorded: what a quiet end puts back. */
+  asksBefore: string[] | undefined
 }
 
 interface TodoInput {
   todos?: Array<{ content?: string; subject?: string; status?: string }>
 }
 
-const MAX_PART = 2000
 
 // Stable per-tool colors (device renders the tool name in this color); hash fallback for others.
 const TOOL_COLORS: Record<string, string> = {
@@ -141,15 +184,26 @@ function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + '…' : s
 }
 
+/** The most of a tool input's value that is masked: its step shows 200 characters of it at most. */
+const STEP_MASK_MAX = 1024
+
+// A tool's input reaches a dial as a step: each value is masked before it is flattened and cut, since a cut could leave
+// part of a key that no shape matches any more. Only its first KB is masked, the run at that cut dropped: a whole file's
+// content masked on each tool start cost the hot path for 200 characters.
+function flatMasked(v: string): string {
+  const cut = v.length > STEP_MASK_MAX
+  return maskCut(cut ? v.slice(0, STEP_MASK_MAX) : v, { tail: cut }).text.replace(/\s+/g, ' ').trim()
+}
+
 function primaryArg(input: unknown): string {
   if (!input || typeof input !== 'object') return ''
   const obj = input as Record<string, unknown>
   for (const key of PRIMARY_KEYS) {
     const v = obj[key]
-    if (typeof v === 'string' && v.trim()) return truncate(v.replace(/\s+/g, ' ').trim(), 60)
+    if (typeof v === 'string' && v.trim()) return truncate(flatMasked(v), 60)
   }
   for (const v of Object.values(obj)) {
-    if (typeof v === 'string' && v.trim()) return truncate(v.replace(/\s+/g, ' ').trim(), 60)
+    if (typeof v === 'string' && v.trim()) return truncate(flatMasked(v), 60)
   }
   return ''
 }
@@ -159,7 +213,7 @@ function compactArgs(input: unknown): string {
   const obj = input as Record<string, unknown>
   const parts: string[] = []
   for (const [k, v] of Object.entries(obj)) {
-    if (typeof v === 'string' && v.trim()) parts.push(`${k}: ${v.replace(/\s+/g, ' ').trim()}`)
+    if (typeof v === 'string' && v.trim()) parts.push(`${k}: ${flatMasked(v)}`)
     if (parts.join(' · ').length > 200) break
   }
   return truncate(parts.join(' · '), 200)
@@ -231,30 +285,6 @@ function holdsTurn(a: SessionState['agents'][number]): boolean {
   return a.doneMs === null && !a.carried
 }
 
-/** Split a persisted "recap\n\nbody" into its parts (mirror websocket.ts:540 / getRecentEvents). */
-function splitSummary(summary: string): { recap: string; body: string } {
-  const nl = summary.indexOf('\n\n')
-  const recap = (nl >= 0 ? summary.slice(0, nl) : summary).replace(/\s+/g, ' ').trim().slice(0, MAX_PART)
-  const body = (nl >= 0 ? summary.slice(nl + 2) : summary).replace(/\s+/g, ' ').trim().slice(0, MAX_PART)
-  return { recap, body }
-}
-
-/** How many turn summaries are kept per session. Three is what the voice router reads: enough to tell one
- *  agent's subject from another's, few enough that one chatty agent cannot crowd the others out. */
-const RECENT_TURNS = 3
-
-/**
- * The cap on ONE stored final answer, in bytes of UTF-8.
- *
- * Not a taste judgement — it is arithmetic against the narrowest transport that carries this. The
- * Autonomous device link opens its socket with `maxPayload: 65536` (lib/autonomous-device/direct.ts),
- * a `recap` may ask for five turns at once, and every payload is sealed and base64'd on the way out
- * (wrapPayload → roughly +37%). Five of these is 40 KiB, which lands near 55 KiB on the wire and still
- * fits. Raising it without redoing that multiplication is how frames start disappearing with no error
- * anywhere: an oversized one is dropped by the socket, not rejected by anything that logs.
- */
-const FULL_TEXT_MAX_BYTES = 8192
-
 /**
  * How much of the user's own words is kept per turn.
  *
@@ -323,10 +353,19 @@ export class CommanderMirror {
    * of. The question carries the topic; the answer usually does not.
    */
   private asks = new Map<string, string[]>()
+  private revisions = new Map<string, number>()
+  /** Each session's turn's tests and commits, read off its shell results: what `decideTier` is told. */
+  private readonly turnStats = new TurnStats()
   private file: string
   private historyFile: string
   private fullTextFile: string
   private askFile: string
+  /** The recap files the load could not read: no save goes over them until a save's read of them again succeeds. */
+  private readonly unread = new Set<string>()
+  /** Sessions deleted while a file was unread: once it can be read, its rows for them stay deleted. */
+  private readonly deleted = new Set<string>()
+  /** The controllers of the catch-ups (`catchUp`), to tell one still reading from a turn's recap. */
+  private readonly catchUps = new WeakSet<AbortController>()
   private saveTimer: NodeJS.Timeout | null = null
 
   constructor(private opts: CommanderMirrorOpts) {
@@ -341,25 +380,34 @@ export class CommanderMirror {
   private stateFor(sessionId: string): SessionState {
     let st = this.states.get(sessionId)
     if (!st) {
-      st = { lastAssistantText: '', lastUserMessage: '', turnOpen: false, everOpened: false, summarizing: false, lastTool: null, lastTodos: null, agents: [], endPending: false, abandoned: false, endSettle: null, endDeadline: null, abort: null }
+      st = { lastAssistantText: '', playerUpdate: '', playerUpdateCut: false, playerTextContinues: false, replyRead: null, lastUserMessage: '', turnOpen: false, everOpened: false, summarizing: false, lastTool: null, lastTodos: null, commands: new Map(), startedAt: null, agents: [], endPending: false, abandoned: false, endSettle: null, endDeadline: null, abort: null, quiet: false, asksBefore: undefined }
       this.states.set(sessionId, st)
     }
     return st
   }
 
   private emit(sessionId: string, payload: Record<string, unknown>): void {
+    // A turn's start passes both gates below: the devices on this computer close the rows it ends at it (a quota stop's,
+    // #5681), dial attached or not, and a dial that attaches later would be told a stale row. It never leaves the
+    // computer (isLocalOnly: BackendSocket.sendCommander keeps it off the relay, core/main.ts onOutboundCommander off the
+    // Wi-Fi device), and no dial is shown it. Marked `unstreamed` when no device streams this computer, so the devices
+    // count only the starts they counted before.
+    const start = payload.kind === 'turn_started'
+    if (start && !this.streams()) payload = { ...payload, unstreamed: true }
     // Bandwidth gate (mirrors the hosted runtime’s emitCommanderEvent empty-pool early-return): with no device
     // connected every card would ride adapter→backend just to be dropped by deliverUpLocal. Gate the
     // SEND only — ingest() keeps folding state (lastTool/lastTodos/lastAssistantText) regardless, so a
     // device joining mid-turn still gets a correct replay (onCommanderJoin) and turn-end recap.
-    if (!this.opts.hasDevice() && !this.opts.recapForce) return
+    if (!start && !this.opts.hasDevice() && !this.opts.recapForce) return
     // Multi-attach: the turn-done `summary` card reaches ANY connected commander (a BACKGROUND machine badges
     // from it). Streaming cards (processing/tool/todos/done) reach only the ACTIVELY-rendered machine — a
     // background machine gets just its summary, not the live stream. Single-machine firmware defaults active to
     // hasDevice, so attached == active and everything streams exactly like before.
     const terminal = payload.kind === 'summary'
-    const active = this.opts.active ? this.opts.active() : this.opts.hasDevice()
-    if (!terminal && !active && !this.opts.recapForce) return
+    if (!terminal && !start && !this.streams()) return
+    // The latest paragraph rides on the processing card; only a Pro asks for it (cableSession `activity: steps-v1`).
+    const update = payload.kind === 'processing' ? this.latestUpdate(sessionId) : payload.kind === 'reply_text' ? this.replyTail(sessionId) : ''
+    if (update) payload = { ...payload, update }
     // Agent name on the summary's outer frame → background-machine device notif line 2 (see nameFor).
     const name = terminal && this.opts.nameFor ? this.opts.nameFor(sessionId) : undefined
     // A sub-agent's turn end is not announced: the flag rides the terminal cards only, so the live stream
@@ -369,13 +417,25 @@ export class CommanderMirror {
     this.opts.send({ type: 'commander_event', agentId: this.opts.agentIdFor?.(sessionId) ?? sessionId, dbSessionId: sessionId, ...(name ? { name } : {}), payload: subagent ? { ...payload, subagent: true } : payload })
   }
 
-  /** Recap diagnostics stay in the adapter log; the web only gets summary pending/done state. */
+  /** Whether a live card (any but the turn's `summary`) reaches a device now: one is attached and rendering this
+   *  machine (`active`, which defaults to attached), or the test override sends it anyway. */
+  private streams(): boolean {
+    return !!this.opts.recapForce || (this.opts.hasDevice() && (this.opts.active ? this.opts.active() : true))
+  }
+
+  /** Recap diagnostics stay in the adapter log; the web only gets summary pending/done state. Lengths and ids
+   *  only, never an ask, an answer or a recap: the log outlives `harness delete`. */
   private trace(_sessionId: string, line: string, isError = false): void {
     ;(isError ? console.error : console.log)(`[recap] ${line}`)
   }
 
-  /** Fold one session's LiveEvents into device commander_event frames (live cards + async recap). */
-  ingest(events: LiveEvent[], sessionId: string, options?: { replay?: boolean }): void {
+  /**
+   * Fold one session's LiveEvents into device commander_event frames (live cards + async recap).
+   *
+   * `quiet`: the turn that ends in this batch was started by a line typed for the agent alone (a delivery marked
+   * quiet, core/api.ts `DeliveryOptions`): nobody asked for it, so its end makes no recap and no notification.
+   */
+  ingest(events: LiveEvent[], sessionId: string, options?: { replay?: boolean; quiet?: boolean }): void {
     const st = this.stateFor(sessionId)
     if (!options?.replay && st.turnOpen) this.notifications.continued(sessionId)
     for (const e of events) {
@@ -390,6 +450,9 @@ export class CommanderMirror {
           st.endPending = false
           st.summarizing = false
           st.lastAssistantText = ''
+          st.playerUpdate = ''
+          st.playerUpdateCut = false
+          st.playerTextContinues = false
           st.lastUserMessage = e.payload.userMessage || ''
           // RECORDED HERE, WHEN IT IS ASKED — not when the answer is summarised.
           //
@@ -402,12 +465,21 @@ export class CommanderMirror {
           //
           // The question is a fact about the TURN, not about the recap, so it is kept on its own list
           // and no longer has to wait for, or stay in step with, anything else.
+          st.asksBefore = this.asks.get(sessionId)
           this.rememberAsk(sessionId, e.payload.userMessage || '')
+          this.stored(sessionId)
+          st.quiet = false
           st.turnOpen = true
           st.everOpened = true
           st.abandoned = false
           st.lastTool = null
           st.lastTodos = null
+          st.commands.clear()
+          st.startedAt = options?.replay ? null : Date.now()
+          this.turnStats.take(sessionId)
+          // Local-only: the devices drop the last turn's stats and close the rows it ends. A replay's start is history read
+          // at an attach, no turn starting now: only a device streaming this computer is told it, as before (#5681).
+          if (!options?.replay || this.streams()) this.emit(sessionId, { kind: 'turn_started' })
           // Drop the previous turn's finished rows, KEEP the ones still running. Two reasons, both
           // measured: cursor's tool-start HOOK beats its transcript-derived turn_started by ~60ms, so a
           // blanket reset deleted the sub-agent that had just been announced (two Tasks collapsed into
@@ -424,14 +496,34 @@ export class CommanderMirror {
           if (hadAgents) this.emit(sessionId, { kind: 'agents', agents: agentRows(st.agents) })
           break
 
-        case 'text_delta':
+        case 'text_delta': {
+          // The reply line is masked whole, so it is read only when its card can go: a turn no device shows paid for it on
+          // every delta, 10,000 of them in about a second.
+          const live = !options?.replay && st.turnOpen && this.streams()
+          const shown = live ? this.replyTail(sessionId) : ''
+          if (!st.playerTextContinues) {
+            st.playerUpdate = ''
+            st.playerUpdateCut = false
+            // A new block after a tool or a turn's end: joined with nothing between, a key that ended the last block
+            // glued to this one's first word and no shape matched it.
+            if (st.lastAssistantText) st.lastAssistantText += '\n\n'
+          }
+          st.playerTextContinues = true
+          const reply = st.playerUpdate + e.payload.content
+          st.playerUpdateCut ||= reply.length > 4096
+          st.playerUpdate = reply.slice(-4096)
           st.lastAssistantText += e.payload.content
           // The wrap-up text landed while the turn-end was held: this IS what the hold was waiting for,
           // so drop to a short debounce (more blocks of the same message may still follow).
           if (st.endSettle) this.armSettle(sessionId, st, SUBAGENT_TEXT_SETTLE_MS)
+          // The Pro's working screen shows the reply as it streams: a local-only card, sent when the paragraph
+          // changed (the device path throttles it), instead of waiting for the next 5 s heartbeat.
+          if (live && this.replyTail(sessionId) !== shown) this.emit(sessionId, { kind: 'reply_text' })
           break
+        }
 
         case 'tool_start': {
+          st.playerTextContinues = false
           const tool = e.payload.tool || 'Tool'
           // AskUserQuestion is not a tool card — it's a question the user answers on the device's question
           // screen (QuestionWatcher pushes it live off the pane). By the time this line reaches the
@@ -445,6 +537,8 @@ export class CommanderMirror {
             detail: compactArgs(e.payload.input),
           }
           st.lastTool = toolPayload
+          const command = (e.payload.input as { command?: unknown } | undefined)?.command
+          if (!e.payload.parentToolUseId && typeof command === 'string') st.commands.set(String(e.payload.id), { tool, command })
           this.emit(sessionId, toolPayload)
           // A sub-agent is not just a card: the device keeps a live LIST of them above "Working…", which
           // nothing ever fed — the firmware has been able to render it since it shipped, and never got data.
@@ -454,12 +548,16 @@ export class CommanderMirror {
             if (!st.agents.some((a) => a.id === id)) st.agents.push({ id, desc, startedAt: Date.now(), doneMs: null })
             this.emit(sessionId, { kind: 'agents', agents: agentRows(st.agents) })
             const running = st.agents.filter((a) => a.doneMs === null).length
-            console.log(`[subagents] ${sessionId.slice(0, 8)} ${running}/${st.agents.length} running · "${desc.slice(0, 40)}"`)
+            console.log(`[subagents] ${sessionId.slice(0, 8)} ${running}/${st.agents.length} running`)
           }
           if (tool === 'TodoWrite') {
             const todos = (e.payload.input as TodoInput | undefined)?.todos
             if (Array.isArray(todos)) {
-              const mapped = todos.map((t) => ({ c: t?.content ?? t?.subject ?? '', s: t?.status ?? 'pending' }))
+              const mapped = todos.map((t) => {
+                // An engine's input, not checked: an item's words that are not text show as none.
+                const c: unknown = t?.content ?? t?.subject
+                return { c: typeof c === 'string' ? maskSecrets(c).text : '', s: t?.status ?? 'pending' }
+              })
               st.lastTodos = mapped
               this.emit(sessionId, { kind: 'processing', text: 'Processing', todos: mapped })
             }
@@ -468,7 +566,13 @@ export class CommanderMirror {
         }
 
         case 'turn_ended':
+          // The reply's last word is whole, so it shows (replyLine), also while the end is held; a wrap-up after it is
+          // a new block.
+          st.playerTextContinues = false
           if (options?.replay) this.notifications.cancelled(sessionId)
+          // A held end is stamped when the hold lets it go: that is when the person's answer is in.
+          else if (!e.payload.aborted && !st.agents.some(holdsTurn)) this.notifications.ended(sessionId)
+          if (options?.quiet) st.quiet = true
           // A killed turn takes the cancel path, not the recap path: clear the tile and stay silent. There
           // is nothing to summarize, and a beep for output the user just threw away is worse than nothing.
           if (e.payload.aborted) {
@@ -485,14 +589,21 @@ export class CommanderMirror {
           break
 
         case 'tool_end': {
-          // Only sub-agents are tracked here; every other tool_end stays web-only.
+          // A top-level shell result goes to the devices alone, for the turn stats (isLocalOnly keeps it off
+          // the Wi-Fi relay). Every other tool_end except a sub-agent's stays web-only.
+          const ran = st.commands.get(String(e.payload.id))
+          if (ran) {
+            st.commands.delete(String(e.payload.id))
+            this.turnStats.toolResult(sessionId, ran.command, e.payload.isError, e.payload.outputTail ?? '')
+            this.emit(sessionId, { kind: 'tool_end', id: String(e.payload.id), ...ran, isError: e.payload.isError, ...(e.payload.outputTail !== undefined ? { outputTail: e.payload.outputTail } : {}) })
+          }
           const done = st.agents.find((a) => a.id === String(e.payload.id))
           if (!done || done.doneMs !== null) break
           // An async launch ack is not a finish — that one arrives later as `subagent_finished`.
           if (ASYNC_LAUNCH_ACK.test(e.payload.output || '')) break
           done.doneMs = e.payload.durationSeconds ? e.payload.durationSeconds * 1000 : Date.now() - done.startedAt
           this.emit(sessionId, { kind: 'agents', agents: agentRows(st.agents) })
-          this.onSubagentDone(sessionId, st, done.desc)
+          this.onSubagentDone(sessionId, st)
           break
         }
 
@@ -501,7 +612,7 @@ export class CommanderMirror {
           if (!done || done.doneMs !== null) break
           done.doneMs = Date.now() - done.startedAt
           this.emit(sessionId, { kind: 'agents', agents: agentRows(st.agents) })
-          this.onSubagentDone(sessionId, st, done.desc)
+          this.onSubagentDone(sessionId, st)
           break
         }
 
@@ -509,6 +620,7 @@ export class CommanderMirror {
           break // thinking/user_message — web-only
       }
     }
+    this.opts.changed?.(sessionId)
   }
 
   private clearEndTimers(st: SessionState): void {
@@ -552,8 +664,7 @@ export class CommanderMirror {
         this.armDeadline(sessionId, st, heldAt)
         return
       }
-      const stuck = held.map((a) => a.desc).join(', ')
-      console.log(`[subagents] ${sessionId.slice(0, 8)} turn-end RELEASED by timeout · still running: ${stuck}`)
+      console.log(`[subagents] ${sessionId.slice(0, 8)} turn-end RELEASED by timeout · ${held.length} still running`)
       // Given up on, not done: the person did not get their answer, and a beep for that is the very ring
       // this exists to remove. The tile still gets the recap.
       st.abandoned = true
@@ -580,9 +691,9 @@ export class CommanderMirror {
   }
 
   /** A sub-agent finished: log it, and if it was the last one, let the held turn-end go through. */
-  private onSubagentDone(sessionId: string, st: SessionState, desc: string): void {
+  private onSubagentDone(sessionId: string, st: SessionState): void {
     const running = st.agents.filter(holdsTurn).length
-    console.log(`[subagents] ${sessionId.slice(0, 8)} ${running}/${st.agents.length} still running · done "${desc.slice(0, 40)}"`)
+    console.log(`[subagents] ${sessionId.slice(0, 8)} ${running}/${st.agents.length} still running · one done`)
     if (!st.endPending || running > 0) return
     this.armSettle(sessionId, st)
   }
@@ -597,6 +708,7 @@ export class CommanderMirror {
     if (!st.endPending) return
     this.clearEndTimers(st)
     st.endPending = false
+    this.notifications.ended(sessionId)
     this.onTurnEnded(sessionId, st)
   }
 
@@ -617,6 +729,10 @@ export class CommanderMirror {
           true,
         )
       }
+      return
+    }
+    if (st.quiet) {
+      this.endQuietly(sessionId, st)
       return
     }
     const fallbackText = st.lastAssistantText.trim()
@@ -651,6 +767,7 @@ export class CommanderMirror {
     const ac = new AbortController()
     st.abort = ac
     st.summarizing = true
+    this.opts.changed?.(sessionId)
     const t0 = Date.now()
 
     void this.resolveTurnText(sessionId, fallbackText, fallbackUserMessage)
@@ -660,9 +777,57 @@ export class CommanderMirror {
       })
       .catch((err) => {
         if (ac.signal.aborted) return
-        this.trace(sessionId, `${sid} JSON session read failed: ${err instanceof Error ? err.message : String(err)} — no verified final result`, true)
+        this.trace(sessionId, `${sid} JSON session read failed: ${errorKind(err)} — no verified final result`, true)
         this.startSummary(sessionId, st, ac, t0, sid, '', fallbackUserMessage, device, 'session-json', localOnly)
       })
+  }
+
+  /**
+   * The end of a turn a line typed for the agent alone started. Nobody asked for it, so it is nobody's news: the
+   * turn closes and the card clears as an empty turn's end does, and nothing is read, cut or kept, so the agent's
+   * last recap stays its last real turn's. The apps hear one silent tier and no notification: Desktop alerts only
+   * on a notification, and a phone that waits for a tier files nothing for `silent` instead of telling the end by
+   * its own rule. The line is not the person's question either, so the questions a router reads are put back.
+   */
+  private endQuietly(sessionId: string, st: SessionState): void {
+    st.quiet = false
+    st.turnOpen = false
+    st.lastTool = null
+    st.lastTodos = null
+    st.lastAssistantText = ''
+    this.notifications.cancelled(sessionId) // a second close of this turn cannot ring
+    if (st.asksBefore) this.asks.set(sessionId, st.asksBefore)
+    else this.asks.delete(sessionId)
+    this.stored(sessionId)
+    this.trace(sessionId, `${sessionId.slice(0, 8)} turn-end · quiet → done, no recap`)
+    this.emit(sessionId, { kind: 'done', text: 'done' })
+    this.opts.sendWeb({ type: 'turn_summary', agentId: this.opts.agentIdFor?.(sessionId) ?? sessionId,
+      dbSessionId: sessionId, payload: { sessionId, tier: 'silent' } })
+  }
+
+  /**
+   * [tell] once `decideTier` answers (by fixed rules, at once: lib/notifyTier.ts). A newer turn, a cancel or a forget
+   * waits for nothing: the recap goes out at once at the fallback's tier, from inside the abort, so it still
+   * lands before the next turn's first card — the dial would otherwise draw the old recap over "Working…".
+   */
+  private tellOnceDecided(
+    decide: (turn: TierTurn) => Promise<Tier | null>,
+    ac: AbortController,
+    turn: TierTurn,
+    tell: (tier: Tier | null) => void,
+  ): void {
+    const { sessionId } = turn
+    let told = false
+    const once = (tier: Tier | null, why: string): void => {
+      if (told) return
+      told = true
+      ac.signal.removeEventListener('abort', early)
+      this.trace(sessionId, `${sessionId.slice(0, 8)} tier ${tier ?? 'none'} · ${why}`)
+      tell(tier)
+    }
+    const early = (): void => once(fallbackTier(turn.durationS), 'superseded before it was decided')
+    ac.signal.addEventListener('abort', early, { once: true })
+    decide(turn).then((tier) => once(tier, 'decided'), () => once(fallbackTier(turn.durationS), 'decider failed'))
   }
 
   private async resolveTurnText(
@@ -702,17 +867,16 @@ export class CommanderMirror {
       // No assistant TEXT block accumulated this turn (thinking/tools don't count) → nothing to
       // summarize. Happens when: a new prompt closed the turn before any text arrived (back-to-back
       // messages), or a tools/thinking-only turn ended with no final text. Graceful: clear busy, no recap.
-      const ask = userMessage.replace(/\s+/g, ' ').trim().slice(0, 60)
       st.summarizing = false
-      this.trace(sessionId, `${sid} turn-end · empty assistant text → done · source=${source}${ask ? ` · ask="${ask}"` : ' · (no user prompt captured this turn)'}`)
+      this.opts.changed?.(sessionId)
+      this.trace(sessionId, `${sid} turn-end · empty assistant text → done · source=${source} · askLen=${userMessage.length}`)
       this.emit(sessionId, { kind: 'done', text: 'done' })
       return
     }
 
-    const ask = userMessage.replace(/\s+/g, ' ').trim().slice(0, 60)
     // Read BEFORE the new summary is stored below, or the "previous" recap is this turn's own.
     const previousRecap = this.summaries.get(sessionId)
-    this.trace(sessionId, `${sid} summarizing · source=${source} · textLen=${text.length} · device=${device}${this.opts.recapForce ? ' · recapForce' : ''}${ask ? ` · ask="${ask}"` : ''} · prev=${previousRecap ? 'yes' : 'none'}`)
+    this.trace(sessionId, `${sid} summarizing · source=${source} · textLen=${text.length} · device=${device}${this.opts.recapForce ? ' · recapForce' : ''} · askLen=${userMessage.length} · prev=${previousRecap ? 'yes' : 'none'}`)
     // Device: busy "Summarizing…" card. Web: the "Summarizing for device…" indicator (mirrors the
     // node's handleBrainSummaryEvent — the web ignores the summary text, only toggles the flag).
     //
@@ -725,9 +889,12 @@ export class CommanderMirror {
       this.opts.sendWeb({ type: 'turn_summary_pending', dbSessionId: sessionId, payload: { sessionId } })
     }
 
+    // Masked before the recap's and body's cuts, which could split a key past matching; the full text is kept raw for
+    // a fork and masked where it is read back.
+    const masked = maskSecrets(text).text
     const summary = localOnly
-      ? Promise.resolve(deriveTurnSummary(text))
-      : this.opts.summarize(text, ac.signal, userMessage, sessionId, previousRecap)
+      ? Promise.resolve(deriveTurnSummary(masked))
+      : this.opts.summarize(masked, ac.signal, userMessage, sessionId, previousRecap)
     summary
       .then((summary) => {
         const ms = Date.now() - t0
@@ -739,19 +906,40 @@ export class CommanderMirror {
           // Recorded in the SAME branch as the summary, so the two arrays cannot drift out of step —
           // a turn that produced no summary produces no row in either.
           this.rememberFullText(sessionId, text)
+          this.stored(sessionId)
           this.saveSoon()
           const { recap, body } = splitSummary(summary)
-          const notification = this.notifications.completed(sessionId, body || recap,
-            (this.opts.isSubagent?.(sessionId) ?? false) || st.abandoned)
-          this.trace(sessionId, `${sid} done in ${ms}ms · recap="${recap}" · bodyLen=${body.length}`)
+          this.trace(sessionId, `${sid} done in ${ms}ms · recapLen=${recap.length} · bodyLen=${body.length}`)
           this.emit(sessionId, { kind: 'done', text: 'done' })
-          // One decision feeds both clients. A silent recap still updates the
-          // device's tile; only real completed results create inbox entries.
-          this.emit(sessionId, { kind: 'summary', text: body || recap, recap,
-            notification, ...(!notification ? { subagent: true } : {}) })
-          this.opts.sendWeb({ type: 'turn_summary', agentId: this.opts.agentIdFor?.(sessionId) ?? sessionId,
-            dbSessionId: sessionId, payload: { summary, sessionId, notification } })
+          const durationS = st.startedAt === null ? null : Math.round((Date.now() - st.startedAt) / 1000)
+          const stats = this.turnStats.take(sessionId)
+          // The recap waits with its notification out the quiet window. A next turn opening inside it tells null at
+          // once (lib/agentNotifications.ts), so the recap still lands, silent, before that turn's first card.
+          const silent = (this.opts.isSubagent?.(sessionId) ?? false) || st.abandoned
+          this.notifications.decide(sessionId, body || recap, silent, (notification, notNews) => {
+            // One decision feeds both clients. A silent recap still updates the
+            // device's tile; only real completed results create inbox entries.
+            // Told from the window's timer or a tier's promise, where a throw would take the whole host down.
+            const tell = (tier: Tier | null): void => {
+              try {
+                this.emit(sessionId, { kind: 'summary', text: body || recap, recap,
+                  notification, ...(!notification ? { subagent: true, notNews } : {}), ...(tier ? { tier } : {}) })
+                this.opts.sendWeb({ type: 'turn_summary', agentId: this.opts.agentIdFor?.(sessionId) ?? sessionId,
+                  dbSessionId: sessionId, payload: { summary, sessionId, notification, ...(tier ? { tier } : {}) } })
+              } catch (err) {
+                this.trace(sessionId, `${sid} recap not sent: ${errorKind(err)}`, true)
+              }
+            }
+            const decide = this.opts.decideTier
+            if (!notification) this.trace(sessionId, `${sid} not news · ${notNews}`)
+            if (!decide) tell(null)
+            // Not news (a sub-agent's, a replay, a question still open at its end): silent, and nobody is asked.
+            else if (!notification) tell('silent')
+            // The recap first, as the dial's decision always read it (services/devices.ts).
+            else this.tellOnceDecided(decide, ac, { sessionId, recap: recap || body, durationS, stats }, tell)
+          })
         } else {
+          this.opts.changed?.(sessionId)
           this.trace(sessionId, `${sid} summarizer returned NULL after ${ms}ms → done`)
           this.emit(sessionId, { kind: 'done', text: 'done' })
           if (!local) {
@@ -763,10 +951,58 @@ export class CommanderMirror {
         const ms = Date.now() - t0
         if (ac.signal.aborted) return
         st.summarizing = false
-        this.trace(sessionId, `${sid} FAILED after ${ms}ms: ${err instanceof Error ? err.message : String(err)}`, true)
+        this.opts.changed?.(sessionId)
+        this.trace(sessionId, `${sid} FAILED after ${ms}ms: ${errorKind(err)}`, true)
         this.emit(sessionId, { kind: 'done', text: 'done' })
         this.opts.sendWeb({ type: 'turn_summary_pending', dbSessionId: sessionId, payload: { sessionId, done: true } })
       })
+  }
+
+  /**
+   * A turn that ended while nobody was listening: the session attached with its last turn already over (it
+   * finished while the daemon was stopped, say — a restart, an update, a flash). The fold reads such a turn
+   * as history, so no `turn_ended` reached `ingest` and the turn would have no recap: the dial restored the
+   * agent blank ("Tap to talk") with the answer sitting in the transcript.
+   *
+   * Recapped here, as history: stored like any recap and drawn on the tile, but no notification, no beep and
+   * no drawer entry (`restored`) — the person was not waiting on a turn they never saw end. Nothing when the
+   * newest stored turn already is this one, so every attach can ask. Nor while one is still reading: the
+   * recaps' process hears every attach held for it back to back as it connects (core/recapsLink.ts), and a
+   * second catch-up beside the first recapped the turn twice, and outlived a purge that aborted only it.
+   */
+  catchUp(sessionId: string): void {
+    const st = this.stateFor(sessionId)
+    if (st.turnOpen || st.summarizing || !this.opts.readLastTurn) return
+    if (st.abort && this.catchUps.has(st.abort)) return
+    const alwaysGenerate = typeof this.opts.alwaysGenerate === 'function' ? this.opts.alwaysGenerate() : this.opts.alwaysGenerate
+    if (!this.opts.summarizeIsLocal && !this.opts.hasDevice() && !this.opts.recapForce && !alwaysGenerate) return
+    const sid = sessionId.slice(0, 8)
+    const ac = new AbortController()
+    this.catchUps.add(ac)
+    st.abort = ac
+    void this.opts.readLastTurn(sessionId)
+      .then(async (turn) => {
+        const text = turn?.assistantText.trim() ?? ''
+        if (ac.signal.aborted || !text || st.turnOpen) return
+        if (this.fullTexts.get(sessionId)?.[0] === clipBytes(text, FULL_TEXT_MAX_BYTES)) return
+        const userMessage = turn?.userMessage ?? ''
+        // Masked as startSummary's; the dedupe above and the stored full text below stay raw.
+        const summary = await this.opts.summarize(maskSecrets(text).text, ac.signal, userMessage, sessionId, this.summaries.get(sessionId))
+        if (ac.signal.aborted || !summary) return
+        if (userMessage && this.asks.get(sessionId)?.[0] !== userMessage) this.rememberAsk(sessionId, userMessage)
+        this.summaries.set(sessionId, summary)
+        this.remember(sessionId, summary)
+        this.rememberFullText(sessionId, text)
+        this.stored(sessionId)
+        this.saveSoon()
+        const { recap, body } = splitSummary(summary)
+        this.trace(sessionId, `${sid} caught up a turn that ended unseen · recapLen=${recap.length} · bodyLen=${body.length}`)
+        this.emit(sessionId, { kind: 'summary', text: body || recap, recap, notification: null, restored: true })
+      })
+      .catch((err) => {
+        this.trace(sessionId, `${sid} catch-up failed: ${errorKind(err)}`, true)
+      })
+      .finally(() => { if (st.abort === ac) st.abort = null })
   }
 
   /** Converge on commander (re)join — fires when a device joins OR when the adapter reconnects to the backend
@@ -776,6 +1012,28 @@ export class CommanderMirror {
    *  device that missed it is stuck "Working…" forever. A bare `done` clears that stale busy WITHOUT a beep or
    *  recap card, and is a harmless no-op on a tile that isn't busy; the device's recent-poll restores the
    *  stored summary text afterwards. */
+  /**
+   * What a dial attaching now must be shown of the turns in progress: the cards `heartbeat` would send for
+   * each busy session, returned rather than sent, and not gated on a device watching (the dial is). The
+   * devices restart in a process of their own and come back to a dial whose tiles were mid-turn; without
+   * these the tile reads idle until the next heartbeat, or the next turn.
+   */
+  liveCards(): Array<Record<string, unknown>> {
+    const cards: Array<Record<string, unknown>> = []
+    for (const [sessionId, st] of this.states) {
+      const card = (payload: Record<string, unknown>) =>
+        cards.push({ type: 'commander_event', agentId: this.opts.agentIdFor?.(sessionId) ?? sessionId, dbSessionId: sessionId, payload })
+      if (st.turnOpen) {
+        if (this.opts.verifiedWorking?.(sessionId) === false) continue
+        card(st.lastTodos ? { kind: 'processing', text: 'Processing', todos: st.lastTodos } : { kind: 'processing', text: 'Processing' })
+        if (st.lastTool) card(st.lastTool)
+      } else if (st.summarizing) {
+        card({ kind: 'processing', text: 'Summarizing…' })
+      }
+    }
+    return cards
+  }
+
   replayAll(): void {
     for (const sessionId of this.states.keys()) {
       // Busy session → re-assert its live processing/summarizing state (shared with heartbeat()).
@@ -793,6 +1051,44 @@ export class CommanderMirror {
    *  complete, which is what a fork needs. */
   isBusy(sessionId: string): boolean {
     return this.states.get(sessionId)?.turnOpen === true
+  }
+
+  /** Latest assistant-authored paragraph, independent of tool execution and busy state. */
+  latestUpdate(sessionId: string): string {
+    return clipBytes(this.replyLine(sessionId), 188)
+  }
+
+  /**
+   * The reply's last paragraph on one line, masked before either 188-byte cut. A key may be split where the 4096 cap
+   * dropped the head, or still be arriving at the end while the text streams: the run at that cut is dropped
+   * (maskCut), so the last word shows once white space follows it, a tool starts or the turn ends.
+   */
+  private replyLine(sessionId: string): string {
+    const st = this.states.get(sessionId)
+    if (!st) return ''
+    const tail = st.turnOpen && st.playerTextContinues && !/\s/.test(st.playerUpdate.slice(-1))
+    const read = st.replyRead
+    if (read && read.from === st.playerUpdate && read.cut === st.playerUpdateCut && read.tail === tail) return read.text
+    const paragraphs = st.playerUpdate.split(/\n\s*\n/)
+    const last = paragraphs.findLastIndex((p) => /\S/.test(p))
+    const head = st.playerUpdateCut && last === 0
+    const text = last < 0 ? '' : maskCut(paragraphs[last], { head, tail }).text.replace(/[\r\n\t]+/g, ' ').trim()
+    st.replyRead = { from: st.playerUpdate, cut: st.playerUpdateCut, tail, text }
+    return text
+  }
+
+  /**
+   * What the device shows while the reply streams: the END of the current paragraph. `latestUpdate` keeps the
+   * head, which stops changing once a paragraph passes the clip; the tail keeps moving. At most 188 bytes
+   * including the leading "\u2026" that marks the cut, cut on a codepoint boundary.
+   */
+  private replyTail(sessionId: string): string {
+    const paragraph = this.replyLine(sessionId)
+    const bytes = Buffer.from(paragraph, 'utf8')
+    if (bytes.length <= 188) return paragraph
+    let start = bytes.length - (188 - 3)
+    while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++
+    return `\u2026${bytes.subarray(start).toString('utf8')}`
   }
 
   heartbeat(sessionId: string): boolean {
@@ -819,30 +1115,10 @@ export class CommanderMirror {
    *
    * `n` is honoured now. It used to be ignored and this always returned one, which made every caller
    * asking for more a promise nobody kept: the router in particular was told it had three turns of
-   * context and was given one.
-   *
-   * Falls back to the single latest summary when the history is empty, so the recaps already on disk from
-   * before this existed are usable on the first run rather than after three more turns.
+   * context and was given one. The rule is lib/recapReads.ts's, which the core reads with too.
    */
-  recent(sessionId: string, n = 2): Array<{ kind: string; text: string; recap?: string; fullText?: string }> {
-    const want = Math.max(1, n)
-    const stored = this.history.get(sessionId) ?? []
-    const latest = this.summaries.get(sessionId)
-    // The latest lives in both places once a turn has run under this build; dedupe so it is not read twice.
-    const usingHistory = stored.length > 0
-    const all = usingHistory ? stored : latest ? [latest] : []
-    const fulls = this.fullTexts.get(sessionId) ?? []
-    return all
-      .slice(0, want)
-      // PAIRED BEFORE FILTERING, not after. The filter below drops empty summaries, and dropping them
-      // from one array while reading the other by position is how a turn ends up carrying the previous
-      // turn's answer — wrong in the one way nobody would think to check.
-      .map((summary, at) => ({ summary, full: fulls[usingHistory ? at : 0] }))
-      .filter(({ summary }) => summary && summary.trim())
-      .map(({ summary, full }) => {
-        const { recap, body } = splitSummary(summary)
-        return { kind: 'summary', text: body || recap, recap, ...(full ? { fullText: full } : {}) }
-      })
+  recent(sessionId: string, n = 2): RecentRecap[] {
+    return recentRecaps(this.snapshot(sessionId), n)
   }
 
   /**
@@ -854,12 +1130,45 @@ export class CommanderMirror {
    * one belongs — every time a turn ended without a summary.
    */
   recentAsks(sessionId: string, n = RECENT_TURNS): string[] {
-    return (this.asks.get(sessionId) ?? []).filter(Boolean).slice(0, Math.max(1, n))
+    return recentAsks(this.snapshot(sessionId), n)
   }
 
   /** The newest turn's complete final answer, for a consumer that reads rather than glances. */
   lastFullText(sessionId: string): string | undefined {
-    return this.fullTexts.get(sessionId)?.[0]
+    return lastFullText(this.snapshot(sessionId))
+  }
+
+  /** A turn is open on this session, or its recap is being cut: the devices' card for it is busy. */
+  busy(sessionId: string): boolean {
+    const st = this.states.get(sessionId)
+    return !!st && (st.turnOpen || st.summarizing)
+  }
+
+  /** Bumped whenever what is stored for a session changes, so a reader can tell cheaply that it did. */
+  revision(sessionId: string): number {
+    return this.revisions.get(sessionId) ?? 0
+  }
+
+  /** What is held for one session; null when nothing is, stored or live. */
+  snapshot(sessionId: string): SessionRecaps | null {
+    const busy = this.busy(sessionId)
+    const latest = this.summaries.get(sessionId) ?? null
+    const history = this.history.get(sessionId) ?? []
+    const fullTexts = this.fullTexts.get(sessionId) ?? []
+    const asks = this.asks.get(sessionId) ?? []
+    if (!busy && latest === null && !history.length && !fullTexts.length && !asks.length) return null
+    return { latest, history, fullTexts, asks, busy }
+  }
+
+  /** Every session anything is held for, stored or live. */
+  sessions(): string[] {
+    return [...new Set([...this.states.keys(), ...this.summaries.keys(), ...this.history.keys(), ...this.fullTexts.keys(), ...this.asks.keys()])]
+  }
+
+  /** What is stored for this session changed: counted, and said. */
+  private stored(sessionId: string): void {
+    this.revisions.set(sessionId, this.revision(sessionId) + 1)
+    this.opts.changed?.(sessionId)
   }
 
   /** The user's own words for a turn, clipped — the topic signal the recap cannot carry. */
@@ -880,8 +1189,8 @@ export class CommanderMirror {
     this.fullTexts.set(sessionId, kept)
   }
 
-  /** Turn cancelled (web/device C-c). The claude turn is killed with no end_turn line, so no turn_ended
-   *  fires and the recap flow never closes the device's busy tile — it would spin "Working…" forever. Abort
+  /** Turn stopped by the person: an end told as aborted comes here, and so does a Stop with no end to tell
+   *  (core/turns/cancel.ts). It gets no recap, which is what closes the device's busy tile otherwise. Abort
    *  any in-flight recap (so a killed turn can't emit a late summary + beep) and send a bare `done`, which
    *  the device treats as "clear the processing status, keep the last card" (no recap, no beep). The session
    *  stays alive; the next prompt reopens a fresh turn. Mirrors forget() but WITHOUT dropping the state. */
@@ -898,6 +1207,7 @@ export class CommanderMirror {
     // A cancel outranks a held turn-end: the user threw the turn away, sub-agents and all.
     this.clearEndTimers(st)
     st.endPending = false
+    this.opts.changed?.(sessionId)
     this.emit(sessionId, { kind: 'done', text: 'done' })
   }
 
@@ -920,6 +1230,7 @@ export class CommanderMirror {
     const pastFull = this.fullTexts.get(fromSessionId)
     if (pastFull?.length && !this.fullTexts.get(toSessionId)?.length) this.fullTexts.set(toSessionId, pastFull)
     this.save()
+    this.stored(toSessionId)
   }
 
   /** Session metadata was unbound or its process agent was removed: abort any in-flight recap and drop
@@ -934,6 +1245,7 @@ export class CommanderMirror {
     if (st) this.clearEndTimers(st)
     this.states.delete(sessionId)
     // NB: intentionally do NOT delete this.summaries[sessionId] — reuse it on the next resume.
+    this.opts.changed?.(sessionId)
     this.emit(sessionId, { kind: 'done', text: 'done' })
   }
 
@@ -946,34 +1258,53 @@ export class CommanderMirror {
     this.history.delete(sessionId)
     this.fullTexts.delete(sessionId)
     this.asks.delete(sessionId)
-    this.save(true)
+    if (this.unread.size) this.deleted.add(sessionId)
+    // Flushed: a deletion is asked for once, and a power cut after it must not bring the recaps back.
+    this.save({ strict: true, durable: true })
+    this.stored(sessionId)
   }
 
-  private load(): void {
-    try {
-      const obj = JSON.parse(readFileSync(this.file, 'utf-8')) as Record<string, string>
-      for (const [k, v] of Object.entries(obj)) if (typeof v === 'string') this.summaries.set(k, v)
-    } catch { /* no file yet */ }
-    try {
-      const obj = JSON.parse(readFileSync(this.historyFile, 'utf-8')) as Record<string, unknown>
-      for (const [k, v] of Object.entries(obj)) {
-        if (Array.isArray(v)) this.history.set(k, v.filter((x): x is string => typeof x === 'string').slice(0, RECENT_TURNS))
-      }
-    } catch { /* no history yet — recent() falls back to the latest summary */ }
-    try {
-      const obj = JSON.parse(readFileSync(this.fullTextFile, 'utf-8')) as Record<string, unknown>
-      for (const [k, v] of Object.entries(obj)) {
-        // Re-clipped on the way in: the cap may have been lowered since this was written, and a stored
-        // row is not evidence that it still fits the wire.
-        if (Array.isArray(v)) this.fullTexts.set(k, v.filter((x): x is string => typeof x === 'string').slice(0, RECENT_TURNS).map(t => clipBytes(t, FULL_TEXT_MAX_BYTES)))
-      }
-    } catch { /* no full answers yet — recap simply omits the field */ }
-    try {
-      const obj = JSON.parse(readFileSync(this.askFile, 'utf-8')) as Record<string, unknown>
-      for (const [k, v] of Object.entries(obj)) {
-        if (Array.isArray(v)) this.asks.set(k, v.filter((x): x is string => typeof x === 'string').slice(0, RECENT_TURNS).map((t) => t.slice(0, ASK_MAX_CHARS)))
-      }
-    } catch { /* no questions stored yet — the router falls back to recaps alone */ }
+  /**
+   * The last save, as the process stops cleanly: the one waiting on its timer, now, flushed to the disk. The timer's
+   * saves are not flushed, so without this a power cut after a stop could still cost recaps a restart would have kept.
+   */
+  saveBeforeStop(): void {
+    // Cleared, or its save would put an unflushed file over the flushed one.
+    if (this.saveTimer) clearTimeout(this.saveTimer)
+    this.saveTimer = null
+    this.save({ durable: true })
+  }
+
+  /**
+   * The recap files, or only [files]: a save reads again those its load could not, and takes in the rows the run does
+   * not hold already (what it holds is newer) and did not delete.
+   */
+  private load(files?: ReadonlySet<string>): void {
+    // A file that cannot be parsed is set aside, never written over by the next save: its bytes stay for a person. One
+    // that cannot be read now (EACCES, EMFILE, a scanner holding it on Windows) may hold every recap: it is left, and no
+    // save goes over it until one reads it again.
+    const read = (file: string): Array<[string, unknown]> => {
+      if (files && !files.has(file)) return []
+      const state = readState(file, 'cache', jsonObject)
+      if (state.state === 'unreadable') { this.unread.add(file); return [] }
+      this.unread.delete(file)
+      return Object.entries(state.state === 'ok' ? state.value : {}).filter(([k]) => !this.deleted.has(k))
+    }
+    for (const [k, v] of read(this.file)) if (typeof v === 'string' && !this.summaries.has(k)) this.summaries.set(k, v)
+    // No history yet: recent() falls back to the latest summary.
+    for (const [k, v] of read(this.historyFile)) {
+      if (Array.isArray(v) && !this.history.has(k)) this.history.set(k, v.filter((x): x is string => typeof x === 'string').slice(0, RECENT_TURNS))
+    }
+    for (const [k, v] of read(this.fullTextFile)) {
+      // Re-clipped on the way in: the cap may have been lowered since this was written, and a stored
+      // row is not evidence that it still fits the wire.
+      if (Array.isArray(v) && !this.fullTexts.has(k)) this.fullTexts.set(k, v.filter((x): x is string => typeof x === 'string').slice(0, RECENT_TURNS).map(t => clipBytes(t, FULL_TEXT_MAX_BYTES)))
+    }
+    // No questions stored yet: the router falls back to recaps alone.
+    for (const [k, v] of read(this.askFile)) {
+      if (Array.isArray(v) && !this.asks.has(k)) this.asks.set(k, v.filter((x): x is string => typeof x === 'string').slice(0, RECENT_TURNS).map((t) => t.slice(0, ASK_MAX_CHARS)))
+    }
+    if (!this.unread.size) this.deleted.clear()
   }
 
   private saveSoon(): void {
@@ -981,28 +1312,26 @@ export class CommanderMirror {
     this.saveTimer = setTimeout(() => this.save(), 200)
   }
 
-  private save(strict = false): void {
+  /**
+   * Each file whole or not at all, so a full disk never truncates another session's recaps. `strict` throws instead
+   * of logging, so a deletion that did not land can be tried again. `durable` flushes each file and the folder, which a
+   * cache write otherwise skips for its cost (lib/secureState.ts): only a deletion and the last save before a stop ask for it.
+   */
+  private save({ strict = false, durable = false } = {}): void {
     try {
+      if (this.unread.size) this.load(new Set(this.unread))
       mkdirSync(this.opts.dataDir, { recursive: true, mode: 0o700 })
-      if (strict) {
-        // Cleanup is often requested on a full disk. Never truncate other sessions' shared
-        // history while rewriting these files; failed atomic writes remain safely retryable.
-        atomicWriteJson(this.file, Object.fromEntries(this.summaries))
-        atomicWriteJson(this.historyFile, Object.fromEntries(this.history))
-        atomicWriteJson(this.fullTextFile, Object.fromEntries(this.fullTexts))
-        atomicWriteJson(this.askFile, Object.fromEntries(this.asks))
-        return
-      }
-      writeFileSync(this.file, JSON.stringify(Object.fromEntries(this.summaries), null, 2))
-      writeFileSync(this.historyFile, JSON.stringify(Object.fromEntries(this.history), null, 2))
-      writeFileSync(this.fullTextFile, JSON.stringify(Object.fromEntries(this.fullTexts), null, 2))
-      writeFileSync(this.askFile, JSON.stringify(Object.fromEntries(this.asks), null, 2))
+      const files: Array<[string, Map<string, unknown>]> = [
+        [this.file, this.summaries], [this.historyFile, this.history], [this.fullTextFile, this.fullTexts], [this.askFile, this.asks],
+      ]
+      for (const [file, rows] of files) if (!this.unread.has(file)) atomicWriteJson(file, Object.fromEntries(rows), 'cache', { durable })
     } catch (err) {
       if (strict) throw err
-      console.error('[commander] save summaries failed:', err)
+      console.error('[commander] save summaries failed:', errorKind(err))
     }
   }
 }
 
 // Used by other modules only for potential reuse — kept exported.
 export { splitSummary }
+export type { SessionRecaps }

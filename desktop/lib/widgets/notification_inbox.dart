@@ -6,23 +6,46 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../shared/theme/app_theme.dart' as grid;
-import '../shared/widgets/app_dialog.dart';
 import '../state/app_state.dart';
 import '../state/harness_activity.dart';
 import '../state/notification_inbox.dart';
 import 'desktop_chrome.dart';
+import 'pane_menu.dart';
 
+/// The bell's inbox, a titlebar dropdown ([showPaneMenu]): an overlay with no
+/// veil, so a click outside closes it and lands where it was aimed, and it
+/// never holds the titlebar.
 Future<void> showNotificationInbox(
   BuildContext context, {
   required AppNotifier app,
   required Future<bool> Function(InboxNotification) onOpen,
   double topInset = 0,
-}) => showAppDialog<void>(
-  context: context,
-  veilTint: Colors.transparent,
-  builder: (_) =>
-      NotificationInbox(app: app, onOpen: onOpen, topInset: topInset),
-);
+  void Function(void Function() close)? onOpened,
+  bool Function(Offset position)? ownsPointer,
+}) {
+  // A harness the list opened keeps the keyboard it was given; only a list
+  // closed without a result gives it back to whoever had it.
+  var restoreFocus = true;
+  return showPaneMenu<void>(
+    context: context,
+    position: RelativeRect.fromLTRB(0, topInset + 16, 16, 0),
+    minWidth: NotificationInbox.width,
+    maxWidth: NotificationInbox.width,
+    focusFirst: false,
+    onOpen: onOpened == null ? null : (_, close) => onOpened(close),
+    ownsPointer: ownsPointer,
+    shouldRestoreFocus: () => restoreFocus,
+    body: (close) => NotificationInbox(
+      app: app,
+      onOpen: (row) async {
+        final opened = await onOpen(row);
+        if (opened) restoreFocus = false;
+        return opened;
+      },
+      onClose: () => close(null),
+    ),
+  );
+}
 
 /// The existing unread notifications in a quiet, live list beside the bell.
 class NotificationInbox extends StatefulWidget {
@@ -30,12 +53,14 @@ class NotificationInbox extends StatefulWidget {
     super.key,
     required this.app,
     required this.onOpen,
-    this.topInset = 0,
+    required this.onClose,
   });
 
   final AppNotifier app;
   final Future<bool> Function(InboxNotification) onOpen;
-  final double topInset;
+  final VoidCallback onClose;
+
+  static const width = 440.0;
 
   @override
   State<NotificationInbox> createState() => _NotificationInboxState();
@@ -45,6 +70,9 @@ class _NotificationInboxState extends State<NotificationInbox> {
   final _scroll = ScrollController();
   final _focus = FocusNode(debugLabel: 'Notifications');
   List<InboxNotification> _rows = [];
+
+  /// Each row's read token as it was last drawn ([_markRead]).
+  Map<String, String?> _shown = {};
   String? _selected, _opening, _error;
 
   @override
@@ -53,6 +81,8 @@ class _NotificationInboxState extends State<NotificationInbox> {
     _refresh();
     widget.app.addListener(_changed);
     widget.app.agentUnread.addListener(_changed);
+    // An account's name can come after its agent's frame.
+    widget.app.accounts.addListener(_changed);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focus.requestFocus();
     });
@@ -64,10 +94,31 @@ class _NotificationInboxState extends State<NotificationInbox> {
     // the popup is open; selection follows identity rather than an index.
     _rows = [for (final row in _rows) ?next.remove(row.id), ...next.values];
     if (!_rows.any((row) => row.id == _selected)) _selected = null;
+    // A failure belongs to the rows it was shown under: once they are all
+    // gone, a new one does not arrive under it.
+    if (_rows.isEmpty) _error = null;
   }
 
   void _changed() {
     if (mounted) setState(_refresh);
+  }
+
+  /// Reads every row as it was shown, as the menu bar's Mark all read did
+  /// before the Desktop had none (#5341): a newer result, or a new row, that
+  /// arrived since stays unread, and a pending question stays pending
+  /// ([AppNotifier.readAgentNotification]).
+  void _markRead() {
+    final shown = _shown;
+    for (final row in [..._rows]) {
+      // A row not drawn yet is not read: its token being null would read it
+      // unchecked (a question's drawn token is null too, so the key decides).
+      if (!shown.containsKey(row.id)) continue;
+      widget.app.readAgentNotification(
+        row.machineId,
+        row.agentId,
+        readToken: shown[row.id],
+      );
+    }
   }
 
   void _move(int delta) {
@@ -106,7 +157,7 @@ class _NotificationInboxState extends State<NotificationInbox> {
       final opened = await widget.onOpen(current);
       if (!mounted) return;
       if (opened) {
-        Navigator.of(context).pop();
+        widget.onClose();
       } else {
         setState(() => _error = 'Could not open this harness. Try again.');
       }
@@ -123,21 +174,27 @@ class _NotificationInboxState extends State<NotificationInbox> {
   void dispose() {
     widget.app.removeListener(_changed);
     widget.app.agentUnread.removeListener(_changed);
+    widget.app.accounts.removeListener(_changed);
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
   }
 
-  double _lineHeight(TextStyle style) {
+  double _lineHeight(TextStyle? style) => _lineSize('Ag', style).height;
+
+  Size _lineSize(String text, TextStyle? style) {
     final painter = TextPainter(
-      text: TextSpan(text: 'Ag', style: style),
+      text: TextSpan(text: text, style: style),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
-    final height = painter.height.ceilToDouble();
+    final size = Size(
+      painter.width.ceilToDouble(),
+      painter.height.ceilToDouble(),
+    );
     painter.dispose();
-    return height;
+    return size;
   }
 
   double get _rowExtent =>
@@ -178,106 +235,69 @@ class _NotificationInboxState extends State<NotificationInbox> {
   @override
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
+    // What the person sees: Mark read reads these, not a result that arrived
+    // before the next frame.
+    _shown = {
+      for (final row in _rows)
+        row.id: widget.app.agentUnread.readTokenFor(row.machineId, row.agentId),
+    };
+    // The pane menu's surface draws the one rim; Escape is its too.
     return DesktopChrome(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final width = math.min(
-            440.0,
-            math.max(0.0, constraints.maxWidth - 32),
-          );
-          final available = math.max(
-            0.0,
-            constraints.maxHeight - widget.topInset - 32,
-          );
-          return Dialog(
-            alignment: Alignment.topRight,
-            insetPadding: EdgeInsets.fromLTRB(16, widget.topInset + 16, 16, 16),
-            backgroundColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            constraints: BoxConstraints(maxWidth: width),
-            child: SizedBox(
-              key: const ValueKey('notification-inbox'),
-              width: width,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: math.min(520, available),
-                ),
-                child: DesktopDialogSurface(
-                  radius: 12,
-                  elevation: 12,
-                  child: Semantics(
-                    scopesRoute: true,
-                    namesRoute: true,
-                    explicitChildNodes: true,
-                    label: 'Notifications',
-                    child: Focus(
-                      focusNode: _focus,
-                      autofocus: true,
-                      onKeyEvent: _onKey,
-                      child: ListenableBuilder(
-                        listenable: _focus,
-                        builder: (context, _) => Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _header(),
-                            Divider(height: 1, color: DesktopChrome.rim),
-                            Flexible(
-                              child: _rows.isEmpty
-                                  ? Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 24,
-                                        vertical: 40,
-                                      ),
-                                      child: Text(
-                                        'No notifications',
-                                        textAlign: TextAlign.center,
-                                        style: DesktopChrome.control(
-                                          color: DesktopChrome.muted,
-                                        ),
-                                      ),
-                                    )
-                                  : ListView.builder(
-                                      controller: _scroll,
-                                      shrinkWrap: true,
-                                      itemCount: _rows.length,
-                                      padding: const EdgeInsets.all(8),
-                                      itemExtent: _rowExtent,
-                                      itemBuilder: (context, index) =>
-                                          _notificationRow(_rows[index]),
-                                    ),
-                            ),
-                            if (_error != null && _rows.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  20,
-                                  4,
-                                  20,
-                                  16,
-                                ),
-                                child: Semantics(
-                                  liveRegion: true,
-                                  child: Text(
-                                    _error!,
-                                    style: DesktopChrome.control(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .error,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
+      child: SizedBox(
+        key: const ValueKey('notification-inbox'),
+        width: NotificationInbox.width,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 520),
+          child: Semantics(
+            scopesRoute: true,
+            namesRoute: true,
+            explicitChildNodes: true,
+            label: 'Notifications',
+            child: Focus(
+              focusNode: _focus,
+              autofocus: true,
+              onKeyEvent: _onKey,
+              child: ListenableBuilder(
+                listenable: _focus,
+                builder: (context, _) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _header(),
+                    // An empty list shows nothing: the heading and its close.
+                    if (_rows.isNotEmpty) ...[
+                      Divider(height: 1, color: DesktopChrome.rim),
+                      Flexible(
+                        child: ListView.builder(
+                          controller: _scroll,
+                          shrinkWrap: true,
+                          itemCount: _rows.length,
+                          padding: const EdgeInsets.all(8),
+                          itemExtent: _rowExtent,
+                          itemBuilder: (context, index) =>
+                              _notificationRow(_rows[index]),
                         ),
                       ),
-                    ),
-                  ),
+                      if (_error != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              _error!,
+                              style: DesktopChrome.control(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ],
                 ),
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
@@ -289,7 +309,7 @@ class _NotificationInboxState extends State<NotificationInbox> {
         Expanded(
           child: Semantics(
             header: true,
-            label: 'Notifications${_rows.isEmpty ? '' : ', ${_rows.length}'}',
+            label: 'Notifications, ${_rows.isEmpty ? 'none' : _rows.length}',
             excludeSemantics: true,
             child: Row(
               children: [
@@ -309,11 +329,21 @@ class _NotificationInboxState extends State<NotificationInbox> {
             ),
           ),
         ),
+        if (_rows.isNotEmpty) ...[
+          const SizedBox(width: 8),
+          DesktopPill(
+            key: const ValueKey('notification-inbox-mark-read'),
+            label: 'Mark read',
+            quiet: true,
+            compact: true,
+            onPressed: _markRead,
+          ),
+        ],
         const SizedBox(width: 12),
         IconButton(
           key: const ValueKey('notification-inbox-close'),
           tooltip: 'Close notifications',
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: widget.onClose,
           icon: const Icon(AppIcons.close, size: 18),
           constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
           padding: const EdgeInsets.all(6),
@@ -322,13 +352,56 @@ class _NotificationInboxState extends State<NotificationInbox> {
     ),
   );
 
+  /// How many whole lines an entry's tooltip has room for in a third of the
+  /// window's height, where it fits above or below its entry.
+  int get _tooltipLines {
+    final theme = TooltipTheme.of(context);
+    final height =
+        MediaQuery.sizeOf(context).height / 3 -
+        (theme.padding?.vertical ?? 0) -
+        2; // Its rim.
+    return math.max(2, height ~/ _lineHeight(theme.textStyle));
+  }
+
+  /// An entry's [name], cut where it is long, then its [place], which has all
+  /// that the name leaves, and up to two thirds of the line from a long one.
+  Widget _nameAndPlace(Text name, Text place) => LayoutBuilder(
+    builder: (context, line) {
+      final placeWidth = _lineSize(
+        place.data!,
+        DefaultTextStyle.of(context).style.merge(place.style),
+      ).width;
+      // Two sizes on one baseline stand a little taller than the name alone,
+      // and every entry is as tall as one with its name alone here.
+      return SizedBox(
+        height: _lineHeight(name.style),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: math.max(
+                  line.maxWidth - placeWidth,
+                  line.maxWidth / 3,
+                ),
+              ),
+              child: name,
+            ),
+            Flexible(child: place),
+          ],
+        ),
+      );
+    },
+  );
+
   Widget _notificationRow(InboxNotification row) {
     final opening = row.id == _opening;
     final activity = opening
         ? HarnessActivity.starting
         : switch (row.unavailable) {
             null => row.activity,
-            'Starting' => HarnessActivity.starting,
+            'Starting' || 'Waiting' => HarnessActivity.starting,
             'Start failed' => HarnessActivity.failed,
             _ => HarnessActivity.offline,
           };
@@ -342,8 +415,28 @@ class _NotificationInboxState extends State<NotificationInbox> {
         : null;
     final selected = row.id == _selected;
     final focused = selected && _focus.hasPrimaryFocus;
+    final need = row.need;
+    final name = Text(
+      row.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      // No gap between the `…` of a long name and its place.
+      textWidthBasis: TextWidthBasis.longestLine,
+      style: DesktopChrome.control(
+        medium: true,
+        color: row.unavailable == null
+            ? DesktopChrome.foreground
+            : DesktopChrome.muted,
+      ),
+    );
+    Text quiet(String words) => Text(
+      words,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: DesktopChrome.metadata(),
+    );
     return Semantics(
-      label: '${row.title}, $statusLabel, ${row.detail}',
+      label: '${row.title}, $statusLabel, ${row.line}',
       button: true,
       excludeSemantics: true,
       enabled: onTap != null,
@@ -380,29 +473,27 @@ class _NotificationInboxState extends State<NotificationInbox> {
                 children: [
                   Expanded(
                     child: Tooltip(
-                      message: '${row.title}\n${row.detail}',
+                      // Where it is comes before a need, which can be long.
+                      richMessage: WidgetSpan(
+                        child: Text(
+                          [row.title, row.detail, ?row.need].join('\n'),
+                          maxLines: _tooltipLines,
+                          overflow: TextOverflow.ellipsis,
+                          // The tooltip scales what a span holds.
+                          textScaler: TextScaler.noScaling,
+                        ),
+                      ),
+                      ignorePointer: true,
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            row.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DesktopChrome.control(
-                              medium: true,
-                              color: row.unavailable == null
-                                  ? DesktopChrome.foreground
-                                  : DesktopChrome.muted,
-                            ),
-                          ),
+                          if (need == null)
+                            name
+                          else
+                            _nameAndPlace(name, quiet(' · ${row.detail}')),
                           const SizedBox(height: 4),
-                          Text(
-                            row.detail,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DesktopChrome.metadata(),
-                          ),
+                          quiet(need ?? row.detail),
                         ],
                       ),
                     ),

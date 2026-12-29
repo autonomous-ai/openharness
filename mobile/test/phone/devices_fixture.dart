@@ -40,12 +40,14 @@ DeviceLogRow row(
   bool self = false,
   bool pending = false,
   bool suspended = false,
+  bool unconfirmed = false,
 }) => DeviceLogRow(
   m,
   fingerprint: fpOf(m.pub),
   self: self,
   pending: pending,
   suspended: suspended,
+  unconfirmed: unconfirmed,
 );
 
 DevLogHistoryRow historyRow(
@@ -55,6 +57,7 @@ DevLogHistoryRow historyRow(
   String label = 'Device',
   String? previousLabel,
   DevLogHistoryBy? by,
+  DevLogToldBy? toldBy,
   bool thisDevice = false,
   bool pending = false,
   bool active = true,
@@ -70,6 +73,7 @@ DevLogHistoryRow historyRow(
   previousLabel: previousLabel,
   fingerprint: fpOf(pub),
   by: by,
+  toldBy: toldBy,
   at: at,
   thisDevice: thisDevice,
   afterJoin: true,
@@ -99,8 +103,8 @@ class DevicesApp extends AppNotifier {
   /// What the listing names as the "already on your account" set; empty = not named.
   List<String> baseline = const [];
 
-  /// What the listing names as departed: new keys removed before anyone looked.
-  List<DeviceLogDeparted> departed = const [];
+  /// The keys the listing says were taken off it.
+  Set<String> off = {};
 
   /// A frozen list (offers Review / Trust again) and the log that answers it.
   DeviceLogFreeze? frozen;
@@ -116,6 +120,9 @@ class DevicesApp extends AppNotifier {
 
   /// What [removeDevice] answers: null is done, else why not.
   String? removeError;
+
+  /// The same, for one device.
+  final removeErrors = <String, String>{};
   final removed = <String>[];
 
   /// When set, a removal waits on it — to see the page while the removal is in flight.
@@ -144,8 +151,12 @@ class DevicesApp extends AppNotifier {
     joinedSeq: joinedSeq,
     baseline: baseline,
     baselineSeen: baselineSeen,
-    departed: departed,
+    off: off,
+    registerError: registerError,
   );
+
+  /// Why the backend last refused this phone a place in the log.
+  String? registerError;
 
   /// When set, [deviceHistory] waits for it before answering (a read still in flight).
   Completer<void>? historyGate;
@@ -157,49 +168,22 @@ class DevicesApp extends AppNotifier {
     return history;
   }
 
-  /// What each [seenNewDevices] was handed as the list's own `pending`, and as the banner's set.
-  final seenPending = <List<String>>[];
-  final seenShown = <List<String>?>[];
-
-  @override
-  void seenNewDevices({
-    Iterable<String> pending = const [],
-    Iterable<String>? shown,
-  }) {
-    seenPending.add(pending.toList());
-    seenShown.add(shown?.toList());
-    super.seenNewDevices(pending: pending, shown: shown);
-  }
-
   /// The pubs each [dismissNewDevice] was given, and whether it lifted a suspension.
   final dismissed = <({String pub, bool liftSuspension})>[];
 
   @override
   void dismissNewDevice(String pub, {bool liftSuspension = false}) {
     dismissed.add((pub: pub, liftSuspension: liftSuspension));
-    super.dismissNewDevice(pub, liftSuspension: liftSuspension);
+    rows = [
+      for (final r in rows)
+        if (r.member.pub == pub) row(r.member, self: r.self) else r,
+    ];
+    devicesRevision++;
+    notifyListeners();
   }
 
   /// Tell the page the app changed (a test edited it directly).
   void poke() => notifyListeners();
-
-  /// The pubs each [dismissDeparted] was given.
-  final dismissedDeparted = <String>[];
-
-  @override
-  void dismissDeparted(String pub) {
-    dismissedDeparted.add(pub);
-    super.dismissDeparted(pub);
-  }
-
-  /// The banner entries the (canned) log holds as suspended.
-  final suspendedNew = <String>{};
-
-  @override
-  bool newDeviceSuspended(String pub) => suspendedNew.contains(pub);
-
-  /// Held: the page's last-seen read waits on it.
-  Completer<void>? seenGate;
 
   @override
   Future<void> seeDeviceBaseline() async {
@@ -211,21 +195,24 @@ class DevicesApp extends AppNotifier {
   }
 
   @override
-  Future<Map<String, int>> devicesLastSeen() async {
-    await seenGate?.future;
-    return seen;
-  }
+  Future<Map<String, int>> devicesLastSeen() async => seen;
 
   @override
-  Future<String?> removeDevice(String pub) async {
+  Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     removed.add(pub);
     await removeGate?.future;
+    final removeError = removeErrors[pub] ?? this.removeError;
+    if (removeError == 'UNCONFIRMED') {
+      rows = [
+        for (final r in rows)
+          r.member.pub == pub ? row(r.member, unconfirmed: true) : r,
+      ];
+    }
     if (removeError == null) {
       rows = [
         for (final r in rows)
           if (r.member.pub != pub) r,
       ];
-      newDevices.removeWhere((d) => d.pub == pub);
     }
     devicesRevision++;
     notifyListeners();
@@ -272,22 +259,3 @@ class ScriptedDeviceLog extends ViewerDeviceLog {
     if (seeBaselineThrows) throw StateError('disk');
   }
 }
-
-DeviceLogDeparted departedKey(
-  String pub, {
-  String label = 'iPad',
-  String removedBy = '',
-  String removedByLabel = '',
-  bool selfRemoved = false,
-}) => DeviceLogDeparted(
-  pub: pub,
-  label: label,
-  kind: 'viewer',
-  machineId: '',
-  fingerprint: fpOf(pub),
-  addedAt: 1000,
-  removedAt: 2000,
-  removedBy: removedBy,
-  removedByLabel: removedByLabel,
-  selfRemoved: selfRemoved,
-);

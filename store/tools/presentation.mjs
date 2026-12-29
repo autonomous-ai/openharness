@@ -32,7 +32,7 @@ const engines = [
   ['claude','Claude Code'],['codex','Codex'],['cursor','Cursor'],['opencode','OpenCode'],
   ['pi','Pi'],['hermes','Hermes'],['commandcode','Command Code'],['devin','Devin'],
   ['muse','Muse Code'],['amp','Amp'],['agy','Antigravity'],['copilot','GitHub Copilot'],
-  ['grok','Grok Build'],['kilo','Kilo Code'],
+  ['grok','Grok Build'],['kilo','Kilo Code'],['openclaw','OpenClaw'],
 ];
 function output(path, content) {
   const full = resolve(root, path);
@@ -81,7 +81,7 @@ function mark(id, label, x, y, size) {
   const vector = `store/branding/${id.replace('autonomous/', '')}.svg`;
   // The new original marks stay vectors in the diagram, and are also bundled
   // as PNGs for the app. No letter placeholders for featured packages.
-  if (['autonomous/roundtable', 'autonomous/jev-browser', 'autonomous/godogen'].includes(id)) {
+  if (['autonomous/roundtable', 'autonomous/godogen'].includes(id)) {
     const body = read(vector).replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '').replace(/<title[\s\S]*?<\/title>/, '').trim();
     return `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="0 0 64 64">${body}</svg>`;
   }

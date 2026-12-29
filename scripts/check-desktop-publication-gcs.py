@@ -4,16 +4,28 @@
 Requires GitHub run/attempt IDs. Never accepts a production metadata path, and
 always removes only its own fixture prefix. No application is built or released.
 """
+import atexit
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).with_name("tests")))
-from desktop_publication_fixture import artifact_upload_script, make_parts, publisher
+# Python reads compiled files only from a new, empty folder, so what runs is the reviewed source (#5260).
+sys.pycache_prefix = tempfile.mkdtemp()
+sys.dont_write_bytecode = True
+atexit.register(shutil.rmtree, sys.pycache_prefix, True)
+
+spec = importlib.util.spec_from_file_location("desktop_publication_fixture",
+                                              Path(__file__).with_name("desktop_publication_fixture.py"))
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+FixtureSigner, artifact_upload_script, make_parts, publisher = (
+    fixture.FixtureSigner, fixture.artifact_upload_script, fixture.make_parts, fixture.publisher)
 
 
 def must_reject(operation):
@@ -37,57 +49,75 @@ def main():
         with tempfile.TemporaryDirectory(prefix="desktop-publication-check-") as folder:
             root = Path(folder)
             parts = root / "parts"
+            # A throwaway key signs the Linux fakes, and only this run's verify trusts it: the release key never leaves sign-linux.
+            signer = FixtureSigner(root / "signer")
             for version in ("0.0.1", "0.0.3"):
-                entries = make_parts(parts, version, f"https://storage.googleapis.com/{bucket}/{prefix}/{version}")
-                files = [str(parts / key) for key in entries]
-                publisher.gcloud("storage", "cp", *files, f"{base}/{version}/", "--if-generation-match=0")
-                publisher.publish(uri, version, parts, allow_initialize=True)
-                receipt = publisher.verification.verify(version, f"https://storage.googleapis.com/{bucket}/{prefix}/metadata.json")
+                address = f"https://storage.googleapis.com/{bucket}/{prefix}/{version}"
+                entries = make_parts(parts, version, address, signer)
+                files = [str(parts / publisher.FILES[key]) for key in entries]
+                publisher.manifests.gcloud("storage", "cp", *files, f"{base}/{version}/", "--if-generation-match=0")
+                publisher.publish(uri, version, parts, publisher.recorded_line(entries), address, allow_initialize=True)
+                receipt = publisher.verification.verify(version, f"https://storage.googleapis.com/{bucket}/{prefix}/metadata.json",
+                                                        public_key=signer.public_key)
                 assert receipt["status"] == "passed", receipt
-                print(f"PASS: publish and verify all six {version} fixtures", flush=True)
+                print(f"PASS: publish and verify all {len(entries)} {version} fixtures", flush=True)
 
             live, generation = publisher.read_live(uri)
+            never = "https://fixture.invalid/never-uploaded"
             for version in ("0.0.2", "0.0.3"):
-                make_parts(parts, version, "https://fixture.invalid/never-uploaded")
-                must_reject(lambda: publisher.publish(uri, version, parts))
+                recorded = publisher.recorded_line(make_parts(parts, version, never, signer))
+                must_reject(lambda: publisher.publish(uri, version, parts, recorded, never))
             assert publisher.read_live(uri) == (live, generation)
             print("PASS: late older and duplicate releases preserve the current version", flush=True)
 
-            make_parts(parts, "0.0.4", "https://fixture.invalid/never-uploaded")
+            # The desktop-* keys stay frozen at the bridge release: a part naming one is refused before anything is read.
+            recorded = publisher.recorded_line(make_parts(parts, "0.0.4", never, signer))
+            (parts / "harness-linux-x64.json").write_text(json.dumps({"desktop-linux-x64": json.loads((parts / "linux-x64.json").read_text())["tim-linux-x64"]}))
+            must_reject(lambda: publisher.publish(uri, "0.0.4", parts, recorded, never))
+            (parts / "harness-linux-x64.json").unlink()
+            assert publisher.read_live(uri) == (live, generation)
+            print("PASS: a desktop-* part is refused and the manifest stays as it was", flush=True)
+
+            recorded = publisher.recorded_line(make_parts(parts, "0.0.4", never, signer))
             (parts / "linux-arm64.json").unlink()
-            must_reject(lambda: publisher.publish(uri, "0.0.4", parts))
+            must_reject(lambda: publisher.publish(uri, "0.0.4", parts, recorded, never))
             assert publisher.read_live(uri) == (live, generation)
             print("PASS: incomplete platform sets never change the manifest", flush=True)
 
             # An external writer wins after the publisher reads. The stale writer
             # must get a real GCS precondition failure and preserve those changes.
-            concurrent = dict(live, fixture_concurrent_write=True)
-            publisher.write_manifest(uri, concurrent, generation)
-            must_reject(lambda: publisher.write_manifest(uri, live, generation))
-            assert publisher.read_live(uri)[0] == concurrent
+            # The publisher writes with --at the generation it checked (gcs_manifest.py, #5434): the first write over
+            # it lands, and a second one over the same generation is refused by GCS itself.
+            mark = {"written": True}
+            publisher.manifests.write(uri, [("key", "fixture_concurrent_write", mark)], {"at": int(generation)})
+            must_reject(lambda: publisher.manifests.write(uri, [("key", "fixture_stale_write", mark)], {"at": int(generation)}))
+            assert publisher.read_live(uri)[0] == dict(live, fixture_concurrent_write=mark)
             print("PASS: stale generation cannot overwrite a concurrent writer", flush=True)
 
-            # Use the production shell helper AND each actual upload call site.
-            # Bypass the advisory exists check to exercise the atomic race guard.
+            # Each actual upload call site and the check it runs before the upload (#5382): the same bytes again
+            # skip, so a rerun of a release is safe; other bytes fail and the first bytes stay.
             payload = root / "artifact"
-            for script, variable in (("upload-desktop.sh", "ZIP"), ("upload-desktop.sh", "DMG"), ("upload-desktop-linux.sh", "OUTPUT")):
+            for script, variable in (("upload-desktop.sh", "ZIP"), ("upload-desktop.sh", "DMG"), ("upload-desktop-linux.sh", "OUTPUT"),
+                                     ("upload-desktop-windows.sh", "FILE")):
                 payload.write_text("original fixture bytes")
                 path = f"{prefix}/immutable-{variable}"
                 env = dict(os.environ, **{variable: str(payload)}, GCS_BUCKET=bucket, GCS_PATH=path, DMG_GCS_PATH=path)
                 command = ["bash", "-eu", "-c", artifact_upload_script(script, variable)]
                 subprocess.run(command, env=env, check=True, capture_output=True, text=True, timeout=90)
+                again = subprocess.run(command, env=env, check=True, capture_output=True, text=True, timeout=90)
+                assert "already uploaded" in again.stdout, again.stdout
                 payload.write_text("replacement fixture bytes")
                 result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=90)
                 assert result.returncode != 0, result.stdout
-                assert publisher.gcloud("storage", "cat", f"gs://{bucket}/{path}") == "original fixture bytes"
-            print("PASS: macOS ZIP/DMG and Linux upload commands refuse immutable overwrites", flush=True)
+                assert publisher.manifests.gcloud("storage", "cat", f"gs://{bucket}/{path}") == "original fixture bytes"
+            print("PASS: macOS ZIP/DMG, Linux and Windows upload commands skip the same bytes and refuse other bytes", flush=True)
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(summary, "a") as stream:
-                stream.write("Desktop publication contract passed against disposable GCS fixtures: six-platform publication/downloads, superseded and duplicate versions, incomplete builds, concurrent manifest writes, and immutable artifacts.\n")
+                stream.write("Desktop publication contract passed against disposable GCS fixtures: every platform's publication/downloads, superseded and duplicate versions, incomplete builds, concurrent manifest writes, and immutable artifacts.\n")
     finally:
         # The prefix is constructed above from numeric run/attempt IDs, never user
         # input or the production metadata_path. An empty/root cleanup is impossible.
-        publisher.gcloud("storage", "rm", "--recursive", base + "/")
+        publisher.manifests.gcloud("storage", "rm", "--recursive", base + "/")
     return 0
 
 

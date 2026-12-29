@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
@@ -20,6 +22,7 @@ import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/state/workspace_status.dart';
 import 'package:harness/screens/swarm_screen.dart';
+import 'package:harness/settings/sections/accounts/accounts_section.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/widgets/workspace_subscription_usage.dart';
 import 'package:harness/widgets/desktop_search_panel.dart';
@@ -28,11 +31,13 @@ import 'package:xterm/xterm.dart' show TerminalStyle;
 import 'package:harness/widgets/grid_model_picker.dart';
 import 'package:harness/widgets/workspace_bar_control.dart';
 import 'package:harness/widgets/pane_header_text_button.dart';
+import 'package:harness/widgets/pane_list.dart' show paneListClock;
 import 'package:harness/widgets/terminal_panel.dart';
 import 'package:harness/widgets/agent_drag.dart';
 import 'package:harness/widgets/status_line.dart';
 import 'package:harness/widgets/workspace_pull_request_label.dart';
 import 'package:harness/shared/theme/pull_request_icon.dart';
+import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/widgets/pull_request_badge.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -52,17 +57,18 @@ class _FooterSubscriptions extends ModelsMenuController {
   }
 }
 
+/// A subscription's row with [left] percent of it left, as ⌘K ▸ Models says it: what is used.
 Map<String, Object?> subscription(
   String engine,
   String account,
-  num? remaining, {
+  num? left, {
   String? status,
 }) => {
   'engine': engine,
   'title': engine == 'claude' ? 'Anthropic' : 'OpenAI',
   'account': account,
-  'remainingPercent': remaining,
-  'status': status ?? '$remaining% remaining',
+  'usedPercent': left == null ? null : 100 - left,
+  'status': status ?? '${100 - (left ?? 0)}% used',
   'details': ['Weekly limit'],
 };
 
@@ -92,6 +98,191 @@ class _PRConnection extends WsConn {
       'state': 'Merged',
       'url': 'https://github.com/acme/repo/pull/298',
     };
+  }
+}
+
+/// A daemon that answers `window_name` from [replies] in order, the last one
+/// for every question after it, and remembers what it was asked.
+class _WindowNameConnection extends _PRConnection {
+  final asked = <List<String>>[];
+  final replies = <Map<String, dynamic>>[];
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type != 'window_name') {
+      return super.request(type, payload: payload, timeout: timeout);
+    }
+    asked.add([...(payload['agentIds'] as List).cast<String>()]);
+    if (replies.isEmpty) return {'name': null};
+    return replies.length == 1 ? replies.first : replies.removeAt(0);
+  }
+}
+
+/// An account of this computer with [used] percent of its session used, read and starting over so many minutes from now,
+/// and with [week], that percent of its week used, starting over in days.
+Map<String, dynamic> _usedAccount(
+  String id, {
+  required int at,
+  required int resetsAt,
+  int? limitedUntil,
+  double used = 61,
+  double? week,
+}) {
+  int time(int minutes) =>
+      clock.now().add(Duration(minutes: minutes)).millisecondsSinceEpoch;
+  return {
+    'id': id,
+    'name': id,
+    'key': id,
+    'state': 'in',
+    'limitedUntil': limitedUntil == null ? null : time(limitedUntil),
+    'usage': [
+      {
+        'window': 'five_hour',
+        'usedPercent': used,
+        'resetsAt': time(resetsAt),
+        'at': time(at),
+      },
+      if (week != null)
+        {
+          'window': 'seven_day',
+          'usedPercent': week,
+          'resetsAt': time(5000),
+          'at': time(at),
+        },
+    ],
+  };
+}
+
+/// This computer with the Codex accounts [accounts], the first in use and the last the one its agents run on.
+class _AccountsConnection extends _PRConnection {
+  _AccountsConnection(this.accounts);
+  final List<Map<String, dynamic>> accounts;
+  @override
+  bool get isReady => true;
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type != 'accounts_list') return {};
+    if (payload.containsKey('agentId')) {
+      return {'agentId': payload['agentId'], 'account': accounts.last['id']};
+    }
+    return {
+      'engines': [
+        {
+          'engine': 'codex',
+          'newAgents': accounts.first['id'],
+          'accounts': [
+            for (final each in accounts)
+              {...each, 'inUse': each == accounts.first},
+          ],
+        },
+      ],
+    };
+  }
+}
+
+/// The workspace over an agent's pane, opened a second into a minute, with what was read of its accounts in the footer.
+class _AgingFooter {
+  _AgingFooter._(this.tester, this.app, this.native);
+  final WidgetTester tester;
+  final AppNotifier app;
+  final bool native;
+  final _updates = <Map>[];
+
+  static Future<_AgingFooter> show(
+    WidgetTester tester,
+    List<Map<String, dynamic>> Function() accounts, {
+    required bool native,
+  }) async {
+    const minute = Duration.millisecondsPerMinute;
+    final into = clock.now().millisecondsSinceEpoch % minute;
+    await tester.pump(Duration(milliseconds: minute - into + 1000));
+    final connection = _AccountsConnection(accounts());
+    final app = createApp(
+      connected: true,
+      connectionForTest: (_) => connection,
+    );
+    app.machineStates['m']!.localOnly = true;
+    app.adoptSessionForTest(terminal('a0', []));
+    final footer = _AgingFooter._(tester, app, native);
+    const channel = MethodChannel('harness/swarm_tabs');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'update') footer._updates.add(call.arguments as Map);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await mount(tester, app, nativeTabs: native);
+    await app.accounts.refreshAll();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    return footer;
+  }
+
+  /// How many times the workspace is redrawn in each of the next [count] minutes.
+  Future<List<int>> minutes(int count) async {
+    final builds = <int>[];
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is SwarmScreen) builds.last++;
+    };
+    try {
+      for (var minute = 0; minute < count; minute++) {
+        builds.add(0);
+        await tester.pump(const Duration(minutes: 1));
+      }
+    } finally {
+      debugOnRebuildDirtyWidget = null;
+    }
+    return builds;
+  }
+
+  Map get _nativeStrip =>
+      (_updates.last['subscriptionUsage']['fields'] as List).single as Map;
+  WorkspaceSubscriptionStrip get _strip =>
+      tester.widget(find.byType(WorkspaceSubscriptionStrip));
+
+  /// What the footer says is used of the account in use.
+  String get strip => native
+      ? _nativeStrip['text'] as String
+      : _strip.usage.accounts.single.figures;
+
+  /// The colour it says it in.
+  int get stripInk => native
+      ? (_nativeStrip['segments'] as List).first['foreground'] as int
+      : _strip.usage.accounts.single
+            .paint(_strip.foreground, _strip.surface)
+            .first
+            .foreground
+            .toARGB32();
+
+  /// What it says of the focused pane's account.
+  String get pane => native
+      ? ((_updates.last['focusedContext'] as Map)['fields'] as List)
+                .singleWhere((field) => field['field'] == 'account')['text']
+            as String
+      : [
+          for (final text in tester.widgetList<RichText>(
+            find.descendant(
+              of: find.byKey(const ValueKey('workspace-context-account')),
+              matching: find.byType(RichText),
+            ),
+          ))
+            text.text.toPlainText(),
+        ].join();
+
+  Future<void> close() async {
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
   }
 }
 
@@ -340,9 +531,9 @@ void main() {
         Finder selector(String agent) =>
             find.byKey(ValueKey(('pane-model', 'm', agent)));
         expect(selectors, findsNWidgets(2));
-        expect(find.text('GPT-6 Astra'), findsOneWidget);
-        expect(find.text('Fable'), findsOneWidget);
-        expect(find.textContaining('High'), findsNothing);
+        // Each with the effort its engine reported (#6271).
+        expect(find.text('GPT-6 Astra · High'), findsOneWidget);
+        expect(find.text('Fable · High'), findsOneWidget);
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('workspace-status-bar')),
@@ -418,67 +609,81 @@ void main() {
     );
   }
 
-  test(
-    'footer distinguishes exhausted, unknown and separate subscriptions',
-    () {
-      expect(
-        WorkspaceSubscriptionUsage.fromRows([
-          subscription('claude', 'aaaaaa', 0),
-          subscription('codex', 'bbbbbb', 50),
-        ]).text,
-        'Claude Code 0%   Codex 50%',
-      );
-      final all = WorkspaceSubscriptionUsage.fromRows([
+  test('footer says what is used, and tells full, unknown and separate subscriptions apart', () {
+    expect(
+      WorkspaceSubscriptionUsage.fromRows([
         subscription('claude', 'aaaaaa', 0),
-        subscription('claude', 'cccccc', .3, status: '<1% remaining'),
-        subscription('codex', 'bbbbbb', null, status: 'Usage unavailable'),
-      ]);
-      expect(all.text, 'Claude Code 0%   Claude Code <1%   Codex —');
-      expect(all.accounts, hasLength(3));
-      expect(all.accounts[1].detail, contains('Account: cccccc'));
-      expect(all.accounts.last.detail, contains('Usage unavailable'));
-      expect(all.segments.map((part) => part.tone), [
-        WorkspaceUsageTone.normal,
-        WorkspaceUsageTone.exhausted,
-        WorkspaceUsageTone.normal,
-        WorkspaceUsageTone.exhausted,
-        WorkspaceUsageTone.normal,
-        WorkspaceUsageTone.normal,
-      ]);
-      expect(all.detail, contains('Weekly limit'));
-      expect(
-        WorkspaceSubscriptionUsage.fromRows([
-          subscription('claude', '', null, status: 'Not signed in'),
-        ]).text,
-        'Subscriptions',
-      );
-    },
-  );
+        subscription('codex', 'bbbbbb', 27),
+      ]).text,
+      'Claude Code 100%   Codex 73%',
+    );
+    final all = WorkspaceSubscriptionUsage.fromRows([
+      subscription('claude', 'aaaaaa', 0),
+      subscription('claude', 'cccccc', .3, status: '99% used'),
+      subscription('codex', 'bbbbbb', null, status: 'Usage unavailable'),
+      subscription('codex', 'dddddd', 99.6),
+    ]);
+    expect(
+      all.text,
+      'Claude Code 100%   Claude Code 99%   Codex —   Codex <1%',
+    );
+    expect(all.accounts, hasLength(4));
+    expect(all.accounts[1].detail, contains('Account: cccccc'));
+    expect(all.accounts[2].detail, contains('Usage unavailable'));
+    expect(all.segments.map((part) => part.tone), [
+      WorkspaceUsageTone.normal,
+      WorkspaceUsageTone.exhausted,
+      WorkspaceUsageTone.normal,
+      WorkspaceUsageTone.exhausted,
+      WorkspaceUsageTone.normal,
+      WorkspaceUsageTone.normal,
+      WorkspaceUsageTone.normal,
+      WorkspaceUsageTone.normal,
+    ]);
+    expect(all.detail, contains('Weekly limit'));
+    expect(all.detail, contains('100% used · Limit reached'));
+    expect(
+      '${all.text} ${all.detail} ${all.segments}',
+      isNot(contains(RegExp('left|remaining|allowance'))),
+    );
+    expect(
+      WorkspaceSubscriptionUsage.fromRows([
+        subscription('claude', '', null, status: 'Not signed in'),
+      ]).text,
+      'Subscriptions',
+    );
+  });
 
-  test(
-    'rounded allowance thresholds and account identities stay consistent',
-    () {
-      final usage = WorkspaceSubscriptionUsage.fromRows([
-        {
-          ...subscription('claude', 'aaaaaa', 20.9),
-          'accountKey': 'aaaaaa0000000001',
-        },
-        {
-          ...subscription('claude', 'aaaaaa', 5.9),
-          'accountKey': 'aaaaaa0000000002',
-        },
-        subscription('codex', 'b', double.nan),
-      ]);
-      expect(usage.accounts.map((a) => a.figure), ['20%', '5%', '—']);
-      expect(usage.accounts.map((a) => a.tone), [
-        WorkspaceUsageTone.low,
-        WorkspaceUsageTone.exhausted,
-        WorkspaceUsageTone.normal,
-      ]);
-      expect(usage.accounts.map((a) => a.searchId).toSet(), hasLength(3));
-      expect(usage.detail, isNot(contains('aaaaaa0000000001')));
-    },
-  );
+  test('its tones start at 80% and 95% used, and no id names anybody', () {
+    final usage = WorkspaceSubscriptionUsage.fromRows([
+      {
+        ...subscription('claude', 'ada@example.invalid', 21),
+        'accountKey': 'aaaaaa0000000001',
+      },
+      {
+        ...subscription('claude', 'ada@example.invalid', 20),
+        'accountKey': 'aaaaaa0000000002',
+      },
+      subscription('claude', 'c', 6),
+      subscription('claude', 'd', 5),
+      subscription('codex', 'b', double.nan),
+    ]);
+    expect(usage.accounts.map((a) => (a.figure, a.tone)), [
+      ('79%', WorkspaceUsageTone.normal),
+      ('80%', WorkspaceUsageTone.low),
+      ('94%', WorkspaceUsageTone.low),
+      ('95%', WorkspaceUsageTone.exhausted),
+      ('—', WorkspaceUsageTone.normal),
+    ]);
+    expect(usage.accounts.map((a) => a.id), [
+      'claude:0',
+      'claude:1',
+      'claude:2',
+      'claude:3',
+      'codex:0',
+    ]);
+    expect(usage.detail, isNot(contains('aaaaaa0000000001')));
+  });
 
   test(
     'only low and critical percentages change ink, with readable contrast',
@@ -519,7 +724,7 @@ void main() {
 
   for (final native in [false, true]) {
     testWidgets(
-      'footer shows inventory and remaining accounts beside focused work (native=$native)',
+      'footer shows inventory and what is used beside focused work (native=$native)',
       (tester) async {
         final updates = <Map>[];
         const channel = MethodChannel('harness/swarm_tabs');
@@ -559,7 +764,7 @@ void main() {
             expect(updates.last['subscriptionUsage']['fields'], hasLength(3));
             expect(
               updates.last['subscriptionUsage']['fields'][0]['text'],
-              '68%',
+              '32%',
             );
             expect(
               updates.last['subscriptionUsage']['fields'][1]['detail'],
@@ -601,6 +806,30 @@ void main() {
               lessThan(tester.getRect(context).left),
             );
             if (width == 1280) {
+              final cellWidth = workspaceBarCellSizeOf(tester.element(monitor))
+                  .width;
+              for (final (control, wordLength) in [
+                (monitor, 9),
+                (find.byKey(const ValueKey('workspace-machines')), 8),
+              ]) {
+                final paragraph = tester.renderObject<RenderParagraph>(
+                  find.descendant(of: control, matching: find.byType(RichText)),
+                );
+                final word = paragraph
+                    .getBoxesForSelection(
+                      TextSelection(baseOffset: 0, extentOffset: wordLength),
+                    )
+                    .last;
+                final count = paragraph
+                    .getBoxesForSelection(
+                      TextSelection(
+                        baseOffset: wordLength + 1,
+                        extentOffset: wordLength + 2,
+                      ),
+                    )
+                    .first;
+                expect(count.left - word.right, greaterThan(cellWidth));
+              }
               await captureControls(tester, 'inventory-allowance-footer');
             }
           }
@@ -619,21 +848,48 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('workspace-models')));
           await tester.pumpAndSettle();
-          expect(picker().search.query, ':local');
+          // Nothing typed for the person to delete: Models opens on its
+          // section (local_model_picker_test) instead of filtering to it.
+          expect(picker().search.query, ':');
           picker().onClose();
+          await tester.pumpAndSettle();
+          tester.view.physicalSize = const Size(480, 800);
           await tester.pumpAndSettle();
           await tester.tap(
-            find.byKey(
-              const ValueKey('workspace-subscription:claude:cccccc:0'),
-            ),
+            find.byKey(const ValueKey('workspace-subscriptions-overflow')),
           );
           await tester.pumpAndSettle();
+          // Every one, with what is used of it: no list of accounts says whose to use.
+          expect(find.byType(DesktopSearchPanel), findsNothing);
+          final menu = find.byKey(const ValueKey('accounts-menu'));
+          Finder says(String text) =>
+              find.descendant(of: menu, matching: find.text(text));
+          expect(says('32% used'), findsOneWidget);
+          expect(says('82% used · Running low'), findsOneWidget);
+          expect(says('96% used · Nearly at limit'), findsOneWidget);
           expect(
-            picker().search.selected?.id,
-            'model:subscription:claude:Anthropic:cccccc',
+            find.descendant(
+              of: menu,
+              matching: find.textContaining(RegExp('left|remaining')),
+            ),
+            findsNothing,
           );
-          expect(picker().search.previewVisible, isTrue);
-          picker().onClose();
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(menu, findsNothing);
+          tester.view.physicalSize = const Size(1280, 800);
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.byKey(const ValueKey('workspace-subscription:codex:0')),
+          );
+          await tester.pumpAndSettle();
+          expect(says('96% used · Nearly at limit'), findsOneWidget);
+          expect(says('32% used'), findsNothing);
+          await tester.tap(says('Manage accounts…'));
+          await tester.pumpAndSettle();
+          expect(menu, findsNothing);
+          expect(find.byType(AccountsSection), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await tester.pumpAndSettle();
         }
         subscriptions.update([subscription('codex', 'bbbbbb', 27)]);
@@ -641,7 +897,7 @@ void main() {
         if (native) {
           expect(
             updates.last['subscriptionUsage']['fields'].single['text'],
-            '27%',
+            '73%',
           );
         }
         expect(app.focusedPane, same(pane));
@@ -649,6 +905,160 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       },
     );
+  }
+
+  for (final native in [false, true]) {
+    testWidgets(
+      'a minute that moves nothing in the footer redraws nothing (native=$native)',
+      (tester) async {
+        const channel = MethodChannel('harness/swarm_tabs');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (_) async => true);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final subscriptions = _FooterSubscriptions()
+          ..values = [subscription('codex', 'bbbbbb', 68)];
+        final app = createApp();
+        app.adoptSessionForTest(terminal('a0', []));
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: grid.buildAppTheme(brightness: Brightness.dark),
+            home: SwarmScreen(
+              notifier: app,
+              nativeTabs: native,
+              modelsMenu: subscriptions,
+            ),
+          ),
+        );
+        // The window's first minute, which the search render tests count.
+        await tester.pump(const Duration(minutes: 1));
+        var minutes = 0, builds = 0;
+        void turned() => minutes++;
+        paneListClock.addListener(turned);
+        debugOnRebuildDirtyWidget = (element, _) {
+          if (element.widget is SwarmScreen) builds++;
+        };
+        try {
+          subscriptions.update([subscription('codex', 'bbbbbb', 27)]);
+          await tester.pump();
+          expect(builds, 1, reason: 'What was read is drawn');
+          for (var minute = 1; minute <= 3; minute++) {
+            await tester.pump(const Duration(minutes: 1));
+            expect(minutes, minute);
+            expect(builds, 1, reason: 'Nothing moved in minute $minute');
+          }
+        } finally {
+          debugOnRebuildDirtyWidget = null;
+          paneListClock.removeListener(turned);
+        }
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+        subscriptions.dispose();
+      },
+    );
+
+    testWidgets(
+      'an old figure stays as it is, and goes at its reset, at its own minute (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [_usedAccount('default', at: -58, resetsAt: 6)],
+          native: native,
+        );
+        expect(footer.strip, '61%');
+        expect(await footer.minutes(7), [0, 0, 0, 0, 0, 0, 1]);
+        expect(footer.strip, '—');
+        await footer.close();
+      },
+    );
+
+    testWidgets(
+      'the focused pane\'s account says no age as it grows old (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [
+            _usedAccount('default', at: 0, resetsAt: 90),
+            _usedAccount('work', at: -58, resetsAt: 90),
+          ],
+          native: native,
+        );
+        expect(footer.pane, 'work 61%');
+        expect(await footer.minutes(4), [0, 0, 0, 0]);
+        expect(footer.pane, 'work 61%');
+        await footer.close();
+      },
+    );
+
+    testWidgets(
+      'a limit that lifts takes its colour off at its own minute (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [_usedAccount('default', at: 0, resetsAt: 90, limitedUntil: 3)],
+          native: native,
+        );
+        final limited = footer.stripInk;
+        // Said in place of the figure while it stands (#6267).
+        expect(footer.strip, 'Limited');
+        expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+        expect(footer.strip, '61%');
+        expect(footer.stripInk, isNot(limited));
+        await footer.close();
+      },
+    );
+
+    testWidgets(
+      'a spent 5-hour window says Limited in red until it starts over (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [
+            _usedAccount('default', at: 0, resetsAt: 3, used: 100, week: 8),
+          ],
+          native: native,
+        );
+        final limited = footer.stripInk;
+        // No agent has stopped at it yet: the lab's answer says it (#6267).
+        expect(footer.strip, 'Limited');
+        expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+        expect(footer.strip, '8%');
+        expect(footer.stripInk, isNot(limited));
+        await footer.close();
+      },
+    );
+
+    // The strip draws four accounts: a fifth is drawn as the pane's alone.
+    for (final (whose, limited, count) in [
+      ('another account', 1, 3),
+      ('the focused pane\'s account', 4, 5),
+    ]) {
+      testWidgets(
+        'a limit of $whose lifts at its own minute (native=$native)',
+        (tester) async {
+          final footer = await _AgingFooter.show(
+            tester,
+            () => [
+              for (var i = 0; i < count; i++)
+                _usedAccount(
+                  'account $i',
+                  at: 0,
+                  resetsAt: 90,
+                  limitedUntil: i == limited ? 3 : null,
+                ),
+            ],
+            native: native,
+          );
+          // The focused pane's says Limited while it stands (#6267).
+          expect(
+            footer.pane,
+            'account ${count - 1} ${limited == count - 1 ? 'Limited' : '61%'}',
+          );
+          expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+          expect(footer.pane, 'account ${count - 1} 61%');
+          await footer.close();
+        },
+      );
+    }
   }
 
   testWidgets('visible close belongs to its pane without moving the title', (
@@ -670,7 +1080,7 @@ void main() {
       find.descendant(of: close.first, matching: find.byIcon(AppIcons.close)),
     );
     expect(restingIcon.size, AppIcons.closeSize);
-    expect(restingIcon.color!.a, .45);
+    expect(restingIcon.color!.a, AppIcons.closeInk);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
     await mouse.moveTo(tester.getCenter(titles.first));
@@ -1176,6 +1586,362 @@ void main() {
     expect(workspaceTabNames(app).values.single, 'Test host');
   });
 
+  group('Auto rename', () {
+    late AppearancePrefs saved;
+    setUp(() => saved = appearancePrefsStore.value);
+    tearDown(() => appearancePrefsStore.value = saved);
+    void autoRename(bool on) => appearancePrefsStore.value =
+        appearancePrefsStore.value.copyWith(autoRenameTabs: on);
+
+    const repo = AgentProject(
+      name: 'harness',
+      cwd: '/harness',
+      root: '/harness',
+      branch: 'main',
+    );
+    const folder = AgentProject(name: 'notes', cwd: '/notes');
+    Agent agent(
+      String id, {
+      String? name,
+      AgentProject? project = repo,
+      String engine = 'claude',
+    }) => Agent(
+      id: id,
+      name: name ?? 'Work $id',
+      engine: engine,
+      project: project,
+    );
+    TerminalPane pane(int id, String machineId, String agentId) =>
+        TerminalPane(id: id, machineId: machineId, agentId: agentId);
+
+    /// Machine `m` and a second connected machine `b`, each answered by its
+    /// own daemon in [daemons]. Both are local unless [relayed] says `b` is
+    /// reached through the relay.
+    AppNotifier appWith(
+      Map<String, _WindowNameConnection> daemons, {
+      bool relayed = false,
+    }) {
+      final app = createApp(
+        connectionForTest: (id) =>
+            daemons.putIfAbsent(id, _WindowNameConnection.new),
+        connected: true,
+      );
+      const box = Machine(
+        machineId: 'b',
+        authMode: MachineAuthMode.remote,
+        name: 'Box',
+      );
+      app.machines = [...app.machines, box];
+      app.machineStates['m']!.localOnly = true;
+      app.machineStates['b'] = MachineState(box)
+        ..localOnly = !relayed
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected
+        ..agentLoadStatus = AgentLoadStatus.loaded;
+      return app;
+    }
+
+    List<List<String>> asked(
+      Map<String, _WindowNameConnection> daemons,
+      String machineId,
+    ) => daemons[machineId]?.asked ?? const [];
+
+    test('off asks nothing and leaves every label as it was', () async {
+      final daemons = <String, _WindowNameConnection>{};
+      final app = appWith(daemons);
+      addTearDown(app.dispose);
+      app.stateOf('m')!.agents = [agent('x'), agent('y')];
+      app.activeSwarm.panes.addAll([pane(1, 'm', 'x'), pane(2, 'm', 'y')]);
+      final id = app.activeSwarmId;
+      autoRename(false);
+      expect(workspaceTabNames(app)[id], 'code');
+      await pumpEventQueue();
+      expect(asked(daemons, 'm'), isEmpty);
+
+      // A daemon with no name for it keeps the label too, and is not asked
+      // again for the same panes.
+      autoRename(true);
+      expect(workspaceTabNames(app)[id], 'code');
+      await pumpEventQueue();
+      expect(workspaceTabNames(app)[id], 'code');
+      await pumpEventQueue();
+      expect(asked(daemons, 'm'), hasLength(1));
+
+      daemons['m']!.replies.add({'name': 'Harness Tabs'});
+      app.stateOf('m')!.agents = [agent('x', name: 'Fix tabs'), agent('y')];
+      autoRename(false);
+      expect(workspaceTabNames(app)[id], 'code');
+      await pumpEventQueue();
+      expect(asked(daemons, 'm'), hasLength(1));
+    });
+
+    test('on asks the machine of the repo panes, in pane order, and shows its name', () async {
+      final daemons = <String, _WindowNameConnection>{};
+      final app = appWith(daemons);
+      addTearDown(app.dispose);
+      app.stateOf('m')!.agents = [
+        agent('t', engine: 'terminal'),
+        agent('x'),
+        agent('y', engine: 'codex'),
+      ];
+      app.stateOf('b')!.agents = [agent('z', project: folder)];
+      app.activeSwarm.panes.addAll([
+        pane(1, 'm', 't'),
+        pane(2, 'b', 'z'),
+        pane(3, 'm', 'x'),
+        TerminalPane(
+          id: 4,
+          machineId: 'm',
+          kind: PaneKind.web,
+          ownerAgentId: 'x',
+        ),
+        pane(5, 'm', 'y'),
+      ]);
+      final id = app.activeSwarmId;
+      daemons.putIfAbsent('m', _WindowNameConnection.new).replies.add({
+        'name': 'Harness TUI LMStudio',
+      });
+      autoRename(true);
+      var notified = 0;
+      app.addListener(() => notified++);
+      final today = workspaceTabNames(app)[id];
+      expect(today, isNot('Harness TUI LMStudio'));
+      // Read again before the answer: still one question in flight.
+      expect(workspaceTabNames(app)[id], today);
+      await pumpEventQueue();
+      expect(asked(daemons, 'm'), [
+        ['t', 'x', 'y'],
+      ]);
+      expect(asked(daemons, 'b'), isEmpty);
+      expect(notified, greaterThan(0));
+      expect(workspaceTabNames(app)[id], 'Harness TUI LMStudio');
+      await pumpEventQueue();
+      expect(asked(daemons, 'm'), hasLength(1));
+
+      autoRename(false);
+      expect(workspaceTabNames(app)[id], today);
+    });
+
+    test('a custom name wins and is never asked about', () async {
+      final daemons = <String, _WindowNameConnection>{};
+      final app = appWith(daemons);
+      addTearDown(app.dispose);
+      app.stateOf('m')!.agents = [agent('x')];
+      app.activeSwarm.panes.add(pane(1, 'm', 'x'));
+      final id = app.activeSwarmId;
+      app.renameSwarm(id, 'My release');
+      daemons.putIfAbsent('m', _WindowNameConnection.new).replies.add({
+        'name': 'Harness Tabs',
+      });
+      autoRename(true);
+      expect(workspaceTabNames(app)[id], 'My release');
+      await pumpEventQueue();
+      expect(asked(daemons, 'm'), isEmpty);
+      expect(workspaceTabNames(app)[id], 'My release');
+    });
+
+    test('pending is asked again once, five seconds later', () {
+      fakeAsync((async) {
+        final daemons = <String, _WindowNameConnection>{};
+        final app = appWith(daemons);
+        app.stateOf('m')!.agents = [agent('x')];
+        app.activeSwarm.panes.add(pane(1, 'm', 'x'));
+        final id = app.activeSwarmId;
+        daemons.putIfAbsent('m', _WindowNameConnection.new).replies.addAll([
+          {'name': null, 'pending': true},
+          {'name': 'Mobile Test'},
+        ]);
+        autoRename(true);
+        final today = workspaceTabNames(app)[id];
+        async.flushMicrotasks();
+        expect(asked(daemons, 'm'), hasLength(1));
+        for (var i = 0; i < 20; i++) {
+          expect(workspaceTabNames(app)[id], today);
+          async.elapse(const Duration(milliseconds: 200));
+        }
+        expect(asked(daemons, 'm'), hasLength(1));
+        async.elapse(const Duration(seconds: 1));
+        workspaceTabNames(app);
+        async.flushMicrotasks();
+        expect(asked(daemons, 'm'), hasLength(2));
+        expect(workspaceTabNames(app)[id], 'Mobile Test');
+        app.dispose();
+      });
+    });
+
+    test('no name is asked about again only after ten minutes', () {
+      fakeAsync((async) {
+        final daemons = <String, _WindowNameConnection>{};
+        final app = appWith(daemons);
+        app.stateOf('m')!.agents = [agent('x')];
+        app.activeSwarm.panes.add(pane(1, 'm', 'x'));
+        final id = app.activeSwarmId;
+        daemons.putIfAbsent('m', _WindowNameConnection.new).replies.addAll([
+          {'name': null},
+          {'name': 'Harness Tabs'},
+        ]);
+        autoRename(true);
+        final today = workspaceTabNames(app)[id];
+        async.flushMicrotasks();
+        async.elapse(const Duration(minutes: 9));
+        expect(workspaceTabNames(app)[id], today);
+        async.flushMicrotasks();
+        expect(asked(daemons, 'm'), hasLength(1));
+        async.elapse(const Duration(minutes: 1));
+        workspaceTabNames(app);
+        async.flushMicrotasks();
+        expect(asked(daemons, 'm'), hasLength(2));
+        expect(workspaceTabNames(app)[id], 'Harness Tabs');
+        app.dispose();
+      });
+    });
+
+    test('an error keeps the label and quiets that machine for a while', () {
+      fakeAsync((async) {
+        final daemons = <String, _WindowNameConnection>{};
+        final app = appWith(daemons);
+        app.stateOf('m')!.agents = [agent('x'), agent('y')];
+        app.activeSwarm.panes.add(pane(1, 'm', 'x'));
+        app.newSwarm();
+        app.activeSwarm.panes.add(pane(2, 'm', 'y'));
+        daemons.putIfAbsent('m', _WindowNameConnection.new).replies.add({
+          'name': null,
+          'error': 'UNSUPPORTED',
+        });
+        autoRename(false);
+        final today = workspaceTabNames(app);
+        autoRename(true);
+        expect(workspaceTabNames(app), today);
+        async.flushMicrotasks();
+        // Both tabs asked at once; neither, nor anything after, again.
+        expect(asked(daemons, 'm'), hasLength(2));
+        for (var i = 0; i < 30; i++) {
+          expect(workspaceTabNames(app), today);
+          async.elapse(const Duration(seconds: 1));
+        }
+        app.stateOf('m')!.agents = [agent('x', name: 'Fix tabs'), agent('y')];
+        expect(workspaceTabNames(app), today);
+        async.flushMicrotasks();
+        expect(asked(daemons, 'm'), hasLength(2));
+
+        async.elapse(const Duration(minutes: 10));
+        workspaceTabNames(app);
+        async.flushMicrotasks();
+        expect(asked(daemons, 'm'), hasLength(4));
+        app.dispose();
+      });
+    });
+
+    test('a pane title change asks again', () async {
+      final daemons = <String, _WindowNameConnection>{};
+      final app = appWith(daemons);
+      addTearDown(app.dispose);
+      app.stateOf('m')!.agents = [agent('x'), agent('y')];
+      app.activeSwarm.panes.addAll([pane(1, 'm', 'x'), pane(2, 'm', 'y')]);
+      final id = app.activeSwarmId;
+      daemons.putIfAbsent('m', _WindowNameConnection.new).replies.addAll([
+        {'name': 'Harness Tabs'},
+        {'name': 'Harness Rename'},
+      ]);
+      autoRename(true);
+      workspaceTabNames(app);
+      await pumpEventQueue();
+      expect(workspaceTabNames(app)[id], 'Harness Tabs');
+
+      app.stateOf('m')!.agents = [agent('x', name: 'Rename tabs'), agent('y')];
+      // The old name stays while the new question is out.
+      expect(workspaceTabNames(app)[id], 'Harness Tabs');
+      await pumpEventQueue();
+      expect(asked(daemons, 'm'), [
+        ['x', 'y'],
+        ['x', 'y'],
+      ]);
+      expect(workspaceTabNames(app)[id], 'Harness Rename');
+    });
+
+    test('the machine with the most repo panes is asked, not the one with the most panes', () async {
+      final daemons = <String, _WindowNameConnection>{};
+      final app = appWith(daemons);
+      addTearDown(app.dispose);
+      app.stateOf('m')!.agents = [
+        agent('p', project: folder),
+        agent('q', project: null),
+        agent('s', engine: 'terminal'),
+      ];
+      app.stateOf('b')!.agents = [agent('r'), agent('v')];
+      app.activeSwarm.panes.addAll([
+        pane(1, 'm', 'p'),
+        pane(2, 'm', 'q'),
+        pane(3, 'm', 's'),
+        pane(4, 'b', 'r'),
+      ]);
+      // A tie goes to the machine of the first repo pane.
+      app.newSwarm();
+      app.stateOf('m')!.agents = [...app.stateOf('m')!.agents, agent('w')];
+      app.activeSwarm.panes.addAll([pane(5, 'b', 'v'), pane(6, 'm', 'w')]);
+      autoRename(true);
+      workspaceTabNames(app);
+      await pumpEventQueue();
+      expect(asked(daemons, 'b'), [
+        ['r'],
+        ['v'],
+      ]);
+      expect(asked(daemons, 'm'), isEmpty);
+    });
+
+    test(
+      'a relayed machine is not asked until window_name is sealed',
+      () async {
+        final daemons = <String, _WindowNameConnection>{};
+        final app = appWith(daemons, relayed: true);
+        addTearDown(app.dispose);
+        app.stateOf('b')!.agents = [agent('r')];
+        app.activeSwarm.panes.add(pane(1, 'b', 'r'));
+        final id = app.activeSwarmId;
+        daemons.putIfAbsent('b', _WindowNameConnection.new).replies.add({
+          'name': 'Harness Tabs',
+        });
+        autoRename(false);
+        final today = workspaceTabNames(app)[id];
+        autoRename(true);
+        expect(workspaceTabNames(app)[id], today);
+        await pumpEventQueue();
+        expect(asked(daemons, 'b'), isEmpty);
+        expect(workspaceTabNames(app)[id], today);
+      },
+    );
+
+    test('a tab with no harness in a repo asks nothing', () async {
+      final daemons = <String, _WindowNameConnection>{};
+      final app = appWith(daemons);
+      addTearDown(app.dispose);
+      app.stateOf('m')!.agents = [
+        agent('p', project: folder),
+        agent('q', project: null),
+        agent('s', engine: 'terminal'),
+        agent(
+          'u',
+          project: const AgentProject(
+            name: 'harness',
+            cwd: '/harness',
+            branch: '',
+          ),
+        ),
+      ];
+      app.activeSwarm.panes.addAll([
+        for (final (index, id) in ['p', 'q', 's', 'u'].indexed)
+          pane(index + 1, 'm', id),
+      ]);
+      final id = app.activeSwarmId;
+      autoRename(false);
+      final today = workspaceTabNames(app)[id];
+      autoRename(true);
+      expect(workspaceTabNames(app)[id], today);
+      await pumpEventQueue();
+      expect(asked(daemons, 'm'), isEmpty);
+    });
+  });
+
   test('status presets retain real metadata and omit missing Git context', () {
     const expected = {
       StatusLineStyle.standard: 'OpenAI  M2:app  (main)',
@@ -1347,27 +2113,21 @@ void main() {
       for (final element in barControls.evaluate()) {
         final control = element.widget as WorkspaceBarControl;
         final rect = tester.getRect(find.byWidget(control));
+        // Harness Store is an icon like the rest (2026-10-11): its name is
+        // its tooltip's, and it has the row's one height.
         if (control.label == 'Harness Store') {
-          final label = find.descendant(
-            of: find.byWidget(control),
-            matching: find.text('Harness Store'),
-          );
           expect(
-            tester.widget<Text>(label).style!.fontFamily,
-            grid.AppType.sansFamily,
-          );
-          expect(
-            rect.height,
-            greaterThanOrEqualTo(tester.getSize(label).height + 12),
-          );
-        } else {
-          expect(
-            rect.height,
-            control.selectedBackground == null
-                ? 28
-                : tester.getSize(bar).height,
+            find.descendant(
+              of: find.byWidget(control),
+              matching: find.byType(Text),
+            ),
+            findsNothing,
           );
         }
+        expect(
+          rect.height,
+          control.selectedBackground == null ? 28 : tester.getSize(bar).height,
+        );
         if (control.selected == true) {
           final fill = find.descendant(
             of: find.byWidget(control),
@@ -1392,7 +2152,8 @@ void main() {
         reason: 'tabs stop growing at the shared maximum in a roomy window',
       );
       expect(find.byKey(const ValueKey('swarm-search-button')), findsOneWidget);
-      expect(find.byKey(const ValueKey('swarm-store-button')), findsOneWidget);
+      // In the avatar's menu (Quiet Swarm, screen 0).
+      expect(find.byKey(const ValueKey('swarm-store-button')), findsNothing);
       for (final old in ['harnesses', 'machines', 'models', 'help']) {
         expect(find.byKey(ValueKey('swarm-$old-button')), findsNothing);
       }
@@ -1425,6 +2186,8 @@ void main() {
       }
       await captureControls(tester, 'workspace-bottom-bar');
       final workspace = tester.widget<SwarmScreen>(find.byType(SwarmScreen));
+      // A computer with no account: the row then ends in Sign in.
+      app.signedIn = false;
       for (final scale in [1.0, 2.0]) {
         await tester.pumpWidget(
           MaterialApp(
@@ -1439,21 +2202,22 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 100));
-        final store = find.byKey(const ValueKey('swarm-store-button'));
+        // The row's one word is Sign in, which follows the window's text size.
+        final signIn = find.byKey(const ValueKey('swarm-sign-in-button'));
         expect(
-          MediaQuery.textScalerOf(tester.element(store)).scale(13),
+          MediaQuery.textScalerOf(tester.element(signIn)).scale(13),
           13 * scale,
         );
         final label = find.descendant(
-          of: store,
-          matching: find.text('Harness Store'),
+          of: signIn,
+          matching: find.text('Sign in'),
         );
         expect(
           tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
           isFalse,
         );
         expect(
-          tester.getSize(store).height,
+          tester.getSize(signIn).height,
           greaterThanOrEqualTo(tester.getSize(label).height + 12),
         );
         expect(

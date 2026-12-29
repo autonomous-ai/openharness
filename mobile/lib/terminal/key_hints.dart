@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:xterm/xterm.dart';
 
 import 'key_chord.dart';
@@ -23,14 +25,24 @@ class KeyHint {
 
   final KeyChord chord;
 
-  /// The key as the chrome printed it — `ctrl+]`, `⌥+↓`, `shift + ←` — for the
-  /// button to repeat word for word, so it reads as the hint beside it rather
-  /// than as a translation of it.
+  /// The key as the chrome printed it — `ctrl+]`, `⌥+↓`, `⇧←`, `shift + ←` —
+  /// for the button to repeat word for word, so it reads as the hint beside it
+  /// rather than as a translation of it.
   final String keyText;
 
   /// What the hint says the key does, as the CLI worded it — `cycle`,
   /// `main prompt`.
   final String action;
+
+  /// Whether the key strip draws this one AFTER its own keys rather than
+  /// before them — see `TerminalKeyBar.hints`.
+  ///
+  /// ⚠️ **Only Claude Code's `shift+tab to cycle`.** It is on every prompt, so
+  /// at the head of the strip it would push the arrows off the edge for good;
+  /// at the end it is a swipe away and the strip opens as it always did. Every
+  /// other hint is a key a screen is asking for right now — a queued question's
+  /// `shift+← to answer` — and leads the strip.
+  bool get trails => _trailing.hasMatch(action);
 
   @override
   bool operator ==(Object other) =>
@@ -56,6 +68,22 @@ class KeyHint {
 /// a phone-width pane.
 const int _chromeLines = 5;
 
+/// An answer of a dialog, or any numbered row.
+final RegExp _numbered = RegExp(r'^\s*(?:[❯›>]\s*)?\d+[.)]\s');
+
+/// The rule over the composer, and the row its draft starts on.
+final RegExp _rule = RegExp(r'^[─━]{6,}\s*$');
+final RegExp _draft = RegExp(r'^[❯›](?:\s|$)');
+
+/// Whether line [at] is one of a draft's in its box: the rows up from it go on to the engine's mark, right under a rule.
+/// A dialog has a blank row or words of its own over its answers.
+bool _inComposer(List<String> lines, int at) {
+  for (var i = at; i > 0 && lines[i].trim().isNotEmpty; i--) {
+    if (_draft.hasMatch(lines[i])) return _rule.hasMatch(lines[i - 1]);
+  }
+  return false;
+}
+
 /// How far up from the bottom the walk may go looking for those lines.
 ///
 /// ⚠️ A whole phone pane and more, not a handful: a short conversation leaves
@@ -70,10 +98,18 @@ const int _maxHints = 4;
 /// A key as the chrome writes one: modifiers joined to a key by `+`, or a bare
 /// function key. Modifiers are required for everything else — a plain `esc`
 /// or `tab` is a key the phone already has.
+///
+/// ⚠️ **Both spellings, old and new.** Codex 0.156.1 writes a modifier joined
+/// by `+` (`shift+←`, `⌥+↓`); 0.161.0 writes the macOS glyph straight onto
+/// the key (`⇧← to answer`), and its glyph keys too (`⇥`, `⏎`). A pattern that
+/// knew only the first read the queued question's key as no key at all: the
+/// queue was seen, and the strip offered nothing to open it with. The bare
+/// glyph and the glyph keys are added alongside, never in place of, the `+`
+/// form — either CLI may be on the far side.
 final RegExp _chord = RegExp(
   r'(?<![\w+])'
-  r'((?:(?:shift|ctrl|control|alt|option|opt|meta|[⇧⌃⌥])\s*\+\s*)+'
-  r"(?:tab|enter|return|esc|escape|space|backspace|delete|del|up|down|left|right|home|end|pageup|pagedown|pgup|pgdn|f(?:1[0-2]|[1-9])|[←→↑↓]|[a-z0-9]|[\]\[\\/.,;'`=\-])"
+  r'((?:(?:shift|ctrl|control|alt|option|opt|meta|[⇧⌃⌥])\s*\+\s*|[⇧⌃⌥])+'
+  r"(?:tab|enter|return|esc|escape|space|backspace|delete|del|up|down|left|right|home|end|pageup|pagedown|pgup|pgdn|f(?:1[0-2]|[1-9])|[←→↑↓]|[⇥⏎↵⌫]|[a-z0-9]|[\]\[\\/.,;'`=\-])"
   r'|f(?:1[0-2]|[1-9]))'
   r'(?![\w])',
   caseSensitive: false,
@@ -96,6 +132,16 @@ bool _isProcessControl(KeyChord chord) =>
     !chord.shift &&
     chord.key == null &&
     const {'c', 'd', 'z', '\\'}.contains(chord.char);
+
+/// Nor one that arrives as a letter (after Escape, with Alt), as Return or as Escape, which answer a dialog,
+/// whichever is open by the time it is pressed.
+bool _answers(KeyChord chord) =>
+    chord.key == TerminalKey.enter ||
+    chord.key == TerminalKey.escape ||
+    (chord.char != null &&
+        (chord.alt ||
+            !chord.ctrl ||
+            const {'m', 'j', '['}.contains(chord.char)));
 
 /// The hints offered as buttons, by what Codex says each one does — every
 /// other hint on the pane is left as text.
@@ -121,6 +167,10 @@ final RegExp _offered = RegExp(
   caseSensitive: false,
 );
 
+/// The [_offered] hints drawn after the key strip's own keys — see
+/// [KeyHint.trails].
+final RegExp _trailing = RegExp(r'^cycle\b', caseSensitive: false);
+
 /// Whether a phone can already press [chord] — the software keyboard or the
 /// key strip has it — so a hint for it would only repeat a key on screen.
 bool _phoneHas(KeyChord chord) {
@@ -143,14 +193,25 @@ bool _phoneHas(KeyChord chord) {
 /// The hints in the pane's live chrome that a phone cannot press itself, in
 /// reading order, one per key.
 List<KeyHint> parseKeyHints(List<String> lines) {
-  final chrome = <String>[];
-  for (
-    var i = lines.length - 1;
-    i >= 0 && lines.length - i <= _chromeScan && chrome.length < _chromeLines;
-    i--
-  ) {
-    if (lines[i].trim().isNotEmpty) chrome.insert(0, lines[i]);
+  final from = math.max(0, lines.length - _chromeScan);
+  // ⚠️ **Nothing from a dialog's answers up.** What an approval shows can hold the words of a hint, and so can an answer
+  // that names it, over the rows it wraps onto: the dialog's own keys are under the blank row below them.
+  var answer = lines.lastIndexWhere(_numbered.hasMatch);
+  while (answer >= from && _inComposer(lines, answer)) {
+    answer = answer == 0
+        ? -1
+        : lines.lastIndexWhere(_numbered.hasMatch, answer - 1);
   }
+  var top = from;
+  if (answer >= from) {
+    top = lines.indexWhere((line) => line.trim().isEmpty, answer);
+    if (top < 0) return const [];
+  }
+  final under = [
+    for (final line in lines.skip(top))
+      if (line.trim().isNotEmpty) line,
+  ];
+  final chrome = under.skip(math.max(0, under.length - _chromeLines));
   final hints = <KeyHint>[];
   for (final line in chrome) {
     for (final match in _chord.allMatches(line)) {
@@ -158,7 +219,8 @@ List<KeyHint> parseKeyHints(List<String> lines) {
       if (chord == null ||
           !chord.sendable ||
           _phoneHas(chord) ||
-          _isProcessControl(chord)) {
+          _isProcessControl(chord) ||
+          _answers(chord)) {
         continue;
       }
       final words = _action.firstMatch(line.substring(match.end));

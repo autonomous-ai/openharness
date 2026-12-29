@@ -1,3 +1,5 @@
+// localTransport.ts iterates Headers; this config's lib has no DOM.Iterable, and a tsconfig change is a shared input for every cli local gate.
+/// <reference lib="dom.iterable" />
 /**
  * Opt-in deployment integration: two CLI processes, two backend instances sharing real Mongo/Redis,
  * password linking, store viewers, browser interaction, and lifecycle failures. All roles run on
@@ -9,7 +11,7 @@ import { spawn, execFile, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createServer as netServer } from 'node:net'
 import { createWriteStream, existsSync, readFileSync } from 'node:fs'
-import { mkdtemp, mkdir, writeFile, cp, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, cp, rm, symlink } from 'node:fs/promises'
 import { tmpdir, hostname, release } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,7 +19,10 @@ import { createRequire } from 'node:module'
 import { promisify } from 'node:util'
 import { randomUUID, createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { WebSocket } from 'ws'
+import { backendListeningPortIn } from '../src/testing/backendListeningPort.js'
+import { readDaemonRecord } from '../src/lib/daemonRecord.js'
+import { localDaemonFetch, notYet, openLocalDaemonWs } from '../src/testing/localDaemon.js'
+import { stackDaemonEnv } from '../src/testing/stackDaemonEnv.js'
 
 if (process.env.HARNESS_VIEWER_STACK !== '1') throw new Error('Opt in with HARNESS_VIEWER_STACK=1')
 const servicesDir = process.env.HARNESS_E2E_SERVICES_DIR
@@ -26,9 +31,14 @@ const services = createRequire(join(resolve(servicesDir), 'package.json'))
 const { MongoMemoryReplSet } = services('mongodb-memory-server')
 const { RedisMemoryServer } = services('redis-memory-server')
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+// tsx by its path: the daemon passes its flags on to the processes it starts from its own folder, where a bare
+// `--import tsx` would not resolve.
+const loader = fileURLToPath(import.meta.resolve('tsx'))
 const { chromium } = createRequire(join(repo, 'store/agents/godogen/package.json'))('playwright')
 const exec = promisify(execFile)
-const root = await mkdtemp(join(tmpdir(), 'harness-viewer-stack-'))
+// Short: each daemon's socket lies under it (`<root>/remote/data/daemon-<port>.sock`, 91 bytes under macOS's
+// `os.tmpdir()`), and a socket path has room for 96 (socketPathRoom.ts).
+const root = await mkdtemp(join(tmpdir(), 'hview-'))
 const cleanups: Array<() => unknown | Promise<unknown>> = []
 const checks: string[] = []
 let completed = false
@@ -41,6 +51,8 @@ async function until(label: string, check: () => unknown | Promise<unknown>, ms 
     await new Promise(resolve => setTimeout(resolve, 100))
   }
 }
+// Only a daemon's configured PORT, the name of its socket and of its record: a port picked here can be taken before
+// the daemon binds it, so every address of a daemon is the port its record says.
 async function freePort(): Promise<number> {
   const server = netServer().listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -79,8 +91,8 @@ async function commandWithInput(args: string[], env: NodeJS.ProcessEnv, input: s
   assert.equal(code, 0, `CLI ${args[0]} failed: ${output}`)
   return output
 }
-async function desktop(port: number, machineId: string) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`)
+async function desktop(machine: { data: string; configuredPort: number }, machineId: string) {
+  const ws = openLocalDaemonWs(machine.data, machine.configuredPort)
   cleanups.push(() => ws.terminate())
   const frames: any[] = []
   ws.on('message', (raw, binary) => { if (!binary) frames.push(JSON.parse(raw.toString())) })
@@ -120,8 +132,7 @@ try {
   }).listen(0, '127.0.0.1')
   await once(sso, 'listening')
   cleanups.push(() => { sso.closeAllConnections(); sso.close() })
-  const backendPorts = [await freePort(), await freePort()]
-  const proxyPorts = [await freePort(), await freePort()]
+  const backendPorts: number[] = []
   const backendEnv = { ...process.env, NODE_ENV: 'test', DATABASE_URL: mongo.getUri('viewer'),
     REDIS_URL: `redis://127.0.0.1:${redisPort}`, HARNESS_BILLING_ENABLED: 'false', MESH_ENABLED: 'false',
     SSO_PROFILE_URL: `http://127.0.0.1:${(sso.address() as { port: number }).port}/profile`,
@@ -130,11 +141,20 @@ try {
   await exec(join(repo, 'backend/node_modules/.bin/prisma'), ['db', 'push', '--skip-generate'], {
     cwd: join(repo, 'backend'), env: backendEnv, timeout: 60_000,
   })
+  // A first boot binds a port of the system's choosing and its log says which: a port picked ahead can be taken before
+  // the backend binds it (cli-e2e run 43568618113, shard 2). The boot after the outage asks for the port that backend
+  // had, since its daemon's BACKEND_WS_URL names it and the checkpoint is that the daemon finds it again.
   async function bootBackend(index: number) {
     const child = run(`backend-${index}`, join(repo, 'backend'), ['--import', 'tsx', 'src/server.ts'], {
-      ...backendEnv, PORT: String(backendPorts[index]), PORT_APP_PROXY: String(proxyPorts[index]), BACKEND_INSTANCE_ID: `viewer-${index}`,
+      ...backendEnv, PORT: String(backendPorts[index] ?? 0), PORT_APP_PROXY: '0', BACKEND_INSTANCE_ID: `viewer-${index}`,
     })
-    await until('backend health', () => fetch(`http://127.0.0.1:${backendPorts[index]}/api/health`).then(r => r.ok).catch(() => false))
+    // Ready, not only alive: /api/health answers before its Redis is connected (cli/e2e/harness/realBackend.ts).
+    await until('backend readiness', () => {
+      const port = backendPorts[index] ?? backendListeningPortIn(join(root, `backend-${index}.log`))
+      if (port === null) return false
+      backendPorts[index] = port
+      return fetch(`http://127.0.0.1:${port}/api/ready`, { signal: AbortSignal.timeout(5_000) }).then(r => r.ok).catch(() => false)
+    })
     return child
   }
   await bootBackend(0)
@@ -142,16 +162,22 @@ try {
   const engine = join(root, 'claude')
   await writeFile(engine, `#!${process.execPath}
 if (process.argv.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0) }
+// Its sign-in status, which nothing of Harness's ends (lib/engineAccount.ts).
+if (process.argv.includes('status')) process.exit(0)
+// Its help, which Harness reads for the permission flag before a launch (lib/engineLaunch.ts refusePermissionFlagIfUnsupported).
+if (process.argv.includes('--help')) { console.log('  --permission-mode <mode>  Permission mode to use for the session'); process.exit(0) }
 process.title = 'claude'; process.stdin.setRawMode?.(true);
 console.log('VIEWER_STACK_READY');
 process.stdin.on('data', chunk => process.stdout.write('ECHO:' + chunk.toString() + '\\r\\n'));
 setInterval(() => {}, 1000);
+// Asked for its lists, which nothing of Harness's ends (engines/claude/lists.ts).
+process.stdin.on('end', () => process.exit(0));
 `, { mode: 0o700 })
   const harnesses = ['blender', 'marp', 'manim', 'godogen']
   const packages = [...harnesses.map(name => `agents/${name}`), ...['game', 'model', 'video'].map(name => `viewers/${name}-viewer`)]
   async function machine(name: string, index: number) {
     const dir = join(root, name), data = join(dir, 'data'), auth = join(dir, 'auth')
-    const computerId = randomUUID().replaceAll('-', ''), port = await freePort()
+    const computerId = randomUUID().replaceAll('-', ''), configuredPort = await freePort()
     const socket = join(dir, 'tmux.sock')
     for (const path of [data, auth, join(dir, 'dsh'), join(dir, 'runtime'), join(dir, 'claude')]) await mkdir(path, { recursive: true })
     const base = `http://127.0.0.1:${backendPorts[index]}`
@@ -171,23 +197,37 @@ setInterval(() => {}, 1000);
       return { id: JSON.parse(readFileSync(join(pkg, 'harness.json'), 'utf8')).id, dir: pkg,
         source: pkg, ref: null, commit: null, linked: true, installedAt: Date.now() }
     })))
-    await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'])
-    cleanups.push(() => exec('tmux', ['-S', socket, 'kill-server']).catch(() => {}))
-    const env = { ...process.env, NODE_ENV: 'test', TMUX: `${socket},0,0`, PORT: String(port),
+    const env = await stackDaemonEnv(dir, { NODE_ENV: 'test', TMUX: `${socket},0,0`, PORT: String(configuredPort),
       HARNESS_AUTH_DIR: auth, ADAPTER_COMPUTER_ID: computerId, ADAPTER_COMPUTER_ID_FILE: join(dir, 'computer-id'),
       ADAPTER_DATA_DIR: data, ADAPTER_RUNTIME_DIR: join(dir, 'runtime'), DSH_DIR: join(dir, 'dsh'), CLAUDE_PATH: engine,
       CLAUDE_CONFIG_DIR: join(dir, 'claude'), CLAUDE_PROJECTS_DIR: join(dir, 'claude/projects'),
       BACKEND_WS_URL: base.replace('http:', 'ws:'), WEB_URL: base, HARNESS_STORE_CATALOG_URL: 'http://127.0.0.1:9/catalog.json',
       DISABLE_HOOK_INSTALL: 'true', ADAPTER_UPDATE_DISABLE: 'true', ANALYTICS_ENABLED: 'false', RECAP_FORCE: 'false',
       RECAP_WITHOUT_DEVICE: 'false', CABLE_DISABLE: 'true', CABLE_FW_DISABLE: 'true', TERMINAL_BACKENDS: 'tmux',
-      TMUX_REAP_INTERVAL_MS: '5000', TERMINAL_RECONCILE_INTERVAL_MS: '5000' }
+      TMUX_REAP_INTERVAL_MS: '5000', TERMINAL_RECONCILE_INTERVAL_MS: '5000' })
+    // The root stays, with its artifacts and logs; the throwaway home and temporary folder go, once the daemon and its
+    // tmux server are stopped (cleanups run last first).
+    cleanups.push(() => Promise.all(['home', 't'].map(name => rm(join(dir, name), { recursive: true, force: true }))))
+    // A tmux server keeps the environment it started with and gives it to every pane: the daemon's, so its agents have
+    // the stack's home too.
+    await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'], { env })
+    cleanups.push(() => exec('tmux', ['-S', socket, 'kill-server']).catch(() => {}))
+    const api = localDaemonFetch(data, configuredPort)
+    let port = 0
     async function boot() {
-      const child = run(`cli-${name}`, join(repo, 'cli'), ['--import', 'tsx', 'src/cli.ts', '__run'], env)
-      await until(`${name} CLI connected`, () => fetch(`http://127.0.0.1:${port}/api/status`, { headers: { 'x-adapter-local': '1' } })
-        .then(r => r.json()).then((v: any) => v.connected && v.discoveryReady).catch(() => false))
+      const child = run(`cli-${name}`, join(repo, 'cli'), ['--import', loader, 'src/cli.ts', '__run'], env)
+      // A first start has no record yet, and a daemon started again may record another port.
+      await until(`${name} CLI connected`, () => {
+        const bound = readDaemonRecord(data, configuredPort)?.port
+        if (bound === undefined) return false
+        port = bound
+        return api(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5_000) })
+          .then(r => r.json()).then((v: any) => v.connected && v.discoveryReady).catch(notYet)
+      })
       return child
     }
-    return { id, port, dir, env, boot, child: await boot() }
+    const child = await boot()
+    return { id, port, dir, data, configuredPort, api, env, boot, child }
   }
   const remote = await machine('remote', 0)
   const local = await machine('local', 1)
@@ -195,8 +235,8 @@ setInterval(() => {}, 1000);
   await commandWithInput(['remote-password', 'set', '--stdin'], remote.env, password)
   await commandWithInput(['link', 'connect', remote.id, '--stdin', '--json'], local.env, password)
   checkpoint('real password linking across two backend instances and Redis')
-  let remoteDesktop = await desktop(local.port, remote.id)
-  const directDesktop = await desktop(remote.port, remote.id)
+  let remoteDesktop = await desktop(local, remote.id)
+  const directDesktop = await desktop(remote, remote.id)
   const browser = await chromium.launch({ headless: true,
     executablePath: process.env.HARNESS_VIEWER_BROWSER || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     args: ['--enable-unsafe-swiftshader'],
@@ -315,15 +355,15 @@ setInterval(() => {}, 1000);
   await stop(localBackend)
   await until('gateway closes on relay outage', () => fetch(restarted).then(() => false).catch(() => true))
   localBackend = await bootBackend(1)
-  remoteDesktop = await desktop(local.port, remote.id)
+  remoteDesktop = await desktop(local, remote.id)
   const reconnected = await agentUrl(remoteDesktop, slides.id)
   await slides.page.goto(reconnected)
   await slides.page.waitForFunction(() => document.body.textContent?.includes('Remote edit arrived'))
   checkpoint('backend process outage, reconnect and viewer recovery')
 
-  const localStatus = await fetch(`http://127.0.0.1:${local.port}/api/status`, { headers: { 'x-adapter-local': '1' } }).then(r => r.json()) as any
-  const revoked = await fetch(`http://127.0.0.1:${remote.port}/api/revoke`, { method: 'POST',
-    headers: { 'x-adapter-local': '1', 'content-type': 'application/json' }, body: JSON.stringify({ id: localStatus.fingerprint }) })
+  const localStatus = await local.api(`http://127.0.0.1:${local.port}/api/status`).then(r => r.json()) as any
+  const revoked = await remote.api(`http://127.0.0.1:${remote.port}/api/revoke`, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: localStatus.fingerprint }) })
   assert.equal(revoked.status, 200)
   await until('revocation closes local forwarding', () => fetch(reconnected).then(() => false).catch(() => true))
   assert.ok(!readFileSync(join(local.dir, 'data/e2e/machinePeers.json'), 'utf8').includes(remote.id))

@@ -1,22 +1,29 @@
 /** Durable associations, scoped to one conversation on its owning machine. Never cleanup authority. */
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
 import type { RegisteredSession } from './registry.js'
+import { atomicWriteFileAsync, jsonObject, readState } from './secureState.js'
 import type { SessionGitContext } from './sessionGitContext.js'
-import { validPullRequestUrl, validWorkPath, type WorkPullRequest } from './sessionWork.js'
+import { validPullRequestUrl, validWorkPath } from './sessionWorkWire.js'
+import type { WorkPullRequest } from './sessionWork.js'
 import type { PullRequestResult } from './gitPullRequest.js'
 
 export type WorkBranch = { cwd: string; remote: string | null; branch: string; at: string }
 export type RecordedPullRequest = WorkPullRequest & { result?: PullRequestResult; checkedAt?: string; aliases?: string[] }
 export type GitHistory = { branches: WorkBranch[]; pullRequests: RecordedPullRequest[]; truncated: boolean }
 type Target = Pick<RegisteredSession, 'engine' | 'sessionId' | 'agentId' | 'codexHome' | 'forkedFrom' | 'registeredAt'>
-type Entry = { value: GitHistory; loaded: Promise<void>; saving: Promise<void>; readers: number; writes: number }
+/** `unread`: its file could not be read (EACCES, EMFILE), so no save goes over what it holds; a later load tries again. */
+type Entry = { value: GitHistory; loaded: Promise<void>; saving: Promise<void>; readers: number; writes: number; unread?: true }
 const MAX = 128
 const empty = (): GitHistory => ({ branches: [], pullRequests: [], truncated: false })
-function keyFor(target: Target): string {
-  return createHash('sha256').update(JSON.stringify([target.engine, target.codexHome ?? '',
+/** No home in it (the empty place is where one was): a conversation that moves to another home keeps its history. */
+const keyFor = (target: Target): string => keyIn(target, '')
+/** Where a release before that kept it: under the row's home. */
+const earlierKeyFor = (target: Target): string => keyIn(target, target.codexHome ?? '')
+function keyIn(target: Target, home: string): string {
+  return createHash('sha256').update(JSON.stringify([target.engine, home,
     target.sessionId || target.agentId, target.forkedFrom ? target.registeredAt : null])).digest('hex')
 }
 const label = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 4096 && !/[\x00-\x1f\x7f]/.test(v)
@@ -61,20 +68,30 @@ export class SessionGitHistoryStore {
     let entry = this.entries.get(key)
     if (!entry) {
       entry = { value: empty(), loaded: Promise.resolve(), saving: Promise.resolve(), readers: 0, writes: 0 }
-      const current = entry
-      entry.loaded = (async () => {
-        try {
-          const path = join(this.directory, `${key}.json`)
-          if ((await stat(path)).size > 512 * 1024) return
-          const data: unknown = JSON.parse(await readFile(path, 'utf8'))
-          if (valid(data)) current.value = data
-        } catch { /* Missing/corrupt history remains unknown, never a reason to stop a session. */ }
-      })()
+      entry.loaded = this.load(key, earlierKeyFor(target), entry)
       this.entries.set(key, entry)
     }
     entry.readers++
     this.trim()
     return [key, entry]
+  }
+  private async load(key: string, earlierKey: string, entry: Entry): Promise<void> {
+    for (const name of new Set([key, earlierKey])) {
+      try {
+        const path = join(this.directory, `${name}.json`)
+        if ((await stat(path)).size > 512 * 1024) return
+        const read = readState(path, 'cache', jsonObject)
+        if (read.state === 'unreadable') entry.unread = true
+        if (read.state !== 'ok' || !valid(read.value)) return
+        entry.value = read.value
+        // At once, not at the next change: once the row has moved, its earlier name is not known any more.
+        if (name !== key) this.save(key, entry)
+        return
+      } catch (error) {
+        // Missing history, or a shape `valid` trips on, remains unknown, never a reason to stop a session.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+      }
+    }
   }
   async get(target: Target): Promise<GitHistory> {
     const [, entry] = this.entry(target)
@@ -138,15 +155,12 @@ export class SessionGitHistoryStore {
     } finally { entry.readers--; this.trim() }
   }
   private save(key: string, entry: Entry): void {
+    if (entry.unread) return
     const bytes = JSON.stringify(entry.value)
     entry.writes++
     entry.saving = entry.saving.then(async () => {
-      const temporary = join(this.directory, `${key}.${randomUUID()}.tmp`)
-      try {
-        await mkdir(this.directory, { recursive: true, mode: 0o700 })
-        await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' })
-        await rename(temporary, join(this.directory, `${key}.json`))
-      } finally { await unlink(temporary).catch(() => {}) }
+      await mkdir(this.directory, { recursive: true, mode: 0o700 })
+      await atomicWriteFileAsync(join(this.directory, `${key}.json`), bytes, 'cache')
     }).catch(() => { /* Display keeps the in-memory observations if disk is temporarily unavailable. */ })
       .finally(() => { entry.writes--; this.trim() })
   }

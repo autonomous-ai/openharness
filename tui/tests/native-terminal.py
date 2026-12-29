@@ -21,6 +21,7 @@ import tempfile
 import termios
 import threading
 import time
+from account_fixture import signed_in_account
 
 TUI = Path(__file__).resolve().parents[1]
 PORT = int(os.environ.get('HN_NATIVE_TEST_PORT', '19433'))
@@ -39,6 +40,7 @@ ENV = {k: os.environ[k] for k in ('PATH', 'LANG', 'LC_ALL', 'TZ') if k in os.env
 ENV.update(HOME=str(HOME), HN_TMPDIR=str(BASE), HN_SOCKET_NAME=PREFIX, PORT=str(PORT),
            SHELL='/bin/sh', TERM='xterm-256color', HARNESS_TUI_DESK='off',
            HARNESS_TUI_NOTIFY='off', HN_DESKTOP='off', PS1='$ ')
+signed_in_account(ENV, BASE)
 CONF = BASE / 'tmux.conf'
 CONF.write_text('set -g default-shell /bin/sh\nset -g @hn-look tmux\n'
                 'set -g automatic-rename off\nset -g status off\n'
@@ -441,14 +443,16 @@ try:
     both('split-window', '-d', '-t', 'work:4', 'sleep 30')
     first_id = same('list-panes', '-t', 'work:4', '-F', '#{pane_id}').splitlines()[0]
     both('select-window', '-t', 'work:0')
-    # Check whole-window replacement after the new shell is ready. Immediate
-    # exit here races the reference tmux's old-child signal reaping; rapid exits
-    # have their own paired coverage below.
-    both('respawn-window', '-k', '-t', 'work:4', 'printf "WHOLE_WINDOW\\n"; read -r status; exit 9')
-    wait(lambda: same('list-panes', '-t', 'work:4', '-F', '#{pane_id}:#{pane_dead}') == first_id + ':0'
-         and all('WHOLE_WINDOW' in cli(kind, 'capture-pane', '-p', '-t', 'work:4').stdout
-                 for kind in ('hn', 'tmux')), 'whole-window replacement ready')
-    both('send-keys', '-t', 'work:4', '9', 'Enter')
+    # Observe the replacement before asking it to exit. The reference tmux 3.4
+    # sometimes loses this rapid exit status while replacing live panes on Linux
+    # ARM64. Fast exits are covered separately below; here we verify replacement
+    # identity, output, input and final exit with an explicit readiness barrier.
+    both('respawn-window', '-k', '-t', 'work:4', 'printf "WHOLE_WINDOW\\n"; read answer; exit 9')
+    wait(lambda: same('list-panes', '-t', 'work:4', '-F', '#{pane_id}:#{pane_dead}') == first_id + ':0', 'whole-window replacement is running in the first pane')
+    for kind in ('hn', 'tmux'):
+        wait(lambda: 'WHOLE_WINDOW' in cli(kind, 'capture-pane', '-p', '-t', 'work:4').stdout,
+             f'{kind} whole-window replacement has reached its input barrier')
+    both('send-keys', '-t', 'work:4', 'Enter')
     wait(lambda: same('list-panes', '-t', 'work:4', '-F', '#{pane_id}:#{pane_dead}:#{pane_dead_status}') == first_id + ':1:9', 'whole-window respawn keeps only the first pane')
     assert same('display', '-p', '-t', 'work', '#{window_index}') == '4'
     assert 'WHOLE_WINDOW' in same('display', '-p', '-t', 'work:4', '#{pane_start_command}')

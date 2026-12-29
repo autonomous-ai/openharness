@@ -13,23 +13,27 @@ DialStatus deviceStatus(
   int brightness = 80,
   bool muted = true,
   String? updating,
+  String voiceLang = 'en',
+  String? board,
+  bool round = true,
 }) => DialStatus.fromJson({
   'id': id,
   'mac': mac ?? '00:11:22:33:$id',
   'attached': attached,
   'fw': '0.0.101',
   'updating': updating,
+  'board': board,
   'settings': {
     'brightness': brightness,
     'character': 2,
     'face': 466,
-    'round': true,
+    'round': round,
     'muted': muted,
     'quiet': false,
     'straightTitle': true,
     'focusFace': false,
     'scrollReversed': false,
-    'voiceLang': 'en',
+    'voiceLang': voiceLang,
   },
 });
 
@@ -59,6 +63,109 @@ void main() {
       dial.dispose();
     },
   );
+
+  test('a Harness Pro the daemon could not bring back says what to do on its row, until it answers again', () async {
+    final dial = DialState();
+    final controller = DevicesController(
+      dial: dial,
+      accountId: 'a',
+      sendSettings: (_, _) async => true,
+    );
+    await controller.load();
+    report(dial, [deviceStatus('E8:F6', mac: 'e8:f6')]);
+    final key = controller.devices.single.key;
+    // The daemon's row for a Pro silent since its port opened, after one reset over the cable.
+    report(dial, [
+      DialStatus.fromJson({
+        'id': 'E8:F6',
+        'attached': false,
+        'board': 'pro',
+        'problem': 'Not answering — unplug and replug',
+      }),
+    ]);
+    expect(controller.devices, hasLength(1));
+    expect(
+      controller.device(key)!.connectionLabel,
+      'Not answering — unplug and replug',
+    );
+    report(dial, [deviceStatus('E8:F6', mac: 'e8:f6')]);
+    expect(controller.device(key)!.connectionLabel, 'Connected');
+    controller.dispose();
+    dial.dispose();
+  });
+
+  test('a dial this account cannot open is listed with how to fix it', () async {
+    final dial = DialState();
+    final controller = DevicesController(
+      dial: dial,
+      accountId: 'a',
+      sendSettings: (_, _) async => true,
+    );
+    await controller.load();
+    const problem =
+        'No access to the dial. Run: sudo usermod -aG dialout \$USER, then log out and in.';
+    // Linux's row for a port this account may not open: never seen, no MAC, only the problem.
+    report(dial, [
+      DialStatus.fromJson({
+        'id': 'E2E-DIAL',
+        'attached': false,
+        'problem': problem,
+      }),
+    ]);
+    expect(controller.devices, hasLength(1));
+    expect(controller.devices.single.connectionLabel, problem);
+    report(dial, [deviceStatus('E2E-DIAL', mac: 'e2:e2')]);
+    expect(controller.devices, hasLength(1));
+    expect(controller.devices.single.connectionLabel, 'Connected');
+    controller.dispose();
+    dial.dispose();
+  });
+
+  test('a board that never greeted is shown while plugged in, never saved to the library', () async {
+    final storage = MemoryStore();
+    final dial = DialState();
+    final controller = DevicesController(
+      dial: dial,
+      accountId: 'a',
+      storage: storage,
+      sendSettings: (_, _) async => true,
+    );
+    await controller.load();
+    // Any ESP32-S3 board on the desk whose port cannot be opened: a row with only its problem, and no MAC ever.
+    report(dial, [
+      DialStatus.fromJson({
+        'id': 'ESP-BOARD',
+        'attached': false,
+        'problem': 'No access to the dial yet. Log out and in.',
+      }),
+    ]);
+    expect(controller.devices, hasLength(1));
+    await controller.settled;
+    controller.dispose();
+    report(dial, []);
+    final next = DevicesController(
+      dial: dial,
+      accountId: 'a',
+      storage: storage,
+      sendSettings: (_, _) async => true,
+    );
+    await next.load();
+    expect(next.devices, isEmpty);
+    // Once it greets with a MAC it is a dial, and kept.
+    report(dial, [deviceStatus('ESP-BOARD', mac: 'e5:e5')]);
+    await next.settled;
+    next.dispose();
+    final after = DevicesController(
+      dial: dial,
+      accountId: 'a',
+      storage: storage,
+      sendSettings: (_, _) async => true,
+    );
+    await after.load();
+    expect(after.devices.single.status.mac, 'e5:e5');
+    after.dispose();
+    dial.dispose();
+  });
 
   test('a failed library read cannot overwrite saved devices; retry merges new arrivals', () async {
     final storage = _ReadFailureStore();
@@ -166,6 +273,53 @@ void main() {
     other.dispose();
     dial.dispose();
   });
+
+  test(
+    'a new device takes its model from its board; a saved model is kept',
+    () async {
+      final storage = MemoryStore();
+      final dial = DialState();
+      final controller = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        storage: storage,
+        sendSettings: (_, _) async => true,
+      );
+      await controller.load();
+      report(dial, [
+        deviceStatus('max', board: 'max', round: false),
+        deviceStatus('pro', board: 'pro', round: false),
+        deviceStatus('round'),
+      ]);
+      final [max, pro, round] = controller.devices;
+      expect(max.model, HarnessDeviceModel.max);
+      expect(max.model.label, 'Harness Max');
+      // A Max has its own bar picture (#5091): the board picks it, and it wins
+      // over the square one its `round: false` would otherwise choose.
+      expect(max.hasBarDisplay, isTrue);
+      expect(pro.hasBarDisplay, isFalse);
+      expect(round.hasBarDisplay, isFalse);
+      expect(pro.model.label, 'Harness Pro');
+      expect(round.model.label, 'Harness');
+      // Someone set this one up as a Harness: its next greeting as a Max does not change that.
+      controller.rename(round.key, round.name, HarnessDeviceModel.harness);
+      await controller.settled;
+      controller.dispose();
+      dial.apply(DialStatus.none);
+      final restored = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        storage: storage,
+        sendSettings: (_, _) async => true,
+      );
+      await restored.load();
+      expect(restored.device(max.key)!.model, HarnessDeviceModel.max);
+      report(dial, [deviceStatus('round', board: 'max', round: false)]);
+      expect(restored.device(round.key)!.model, HarnessDeviceModel.harness);
+      restored.dispose();
+      dial.dispose();
+    },
+  );
 
   test('patches address one device and values change only when that device acknowledges', () async {
     final dial = DialState();

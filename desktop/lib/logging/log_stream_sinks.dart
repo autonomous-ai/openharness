@@ -9,6 +9,7 @@ library;
 
 import 'app_log.dart';
 import 'cli_log.dart';
+import 'log_safe_error.dart';
 import 'log_stream.dart';
 
 /// Writes one event to each of [sinks], in order.
@@ -18,9 +19,9 @@ class FanoutAppLog implements FlushableAppLog {
   final List<AppLog> sinks;
 
   @override
-  void flush() {
+  void flush({bool durable = false}) {
     for (final sink in sinks) {
-      if (sink is FlushableAppLog) sink.flush();
+      if (sink is FlushableAppLog) sink.flush(durable: durable);
     }
   }
 
@@ -66,7 +67,7 @@ class StreamAppLog implements AppLog {
       level,
       category,
       message,
-      error: error?.toString(),
+      error: error == null ? null : logErrorText(error),
       stackTrace: stackTrace?.toString(),
     );
   }

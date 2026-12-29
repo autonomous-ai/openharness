@@ -1,0 +1,154 @@
+#!/usr/bin/env node
+// Stackmorrow's command-line tool: a person signs in with a one-time code approved in their browser; the project's
+// DSN, from the environment or .env, names the project and can only send events.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '4.6.2'
+const CODE = 'KVDM-38PT'
+const ORG = 'fennelbight'
+const PROJECT = 'routes-api'
+const DSN_KEY = /^smw_dsn_[A-Za-z0-9]{24}$/
+// What Stackmorrow holds for the project's last releases; any other release has seen nothing yet.
+const RELEASES = {
+  '3.1.4': { events: '212 events, first 2026-11-20', maps: '12 files, uploaded 2026-11-20' },
+  '3.1.3': { events: '388 events, first 2026-11-06', maps: '12 files, uploaded 2026-11-06' },
+  '3.1.2': { events: '96 events, first 2026-10-23', maps: '12 files, uploaded 2026-10-24' },
+}
+
+const HELP = `stackmorrow ${VERSION}
+
+Usage:
+  stackmorrow login                                       Sign in with a one-time code you approve in your browser
+  stackmorrow whoami                                      Show who is signed in, and the project of the DSN
+  stackmorrow releases list                               The project's recent releases
+  stackmorrow releases show <release>                     A release's events and source maps
+  stackmorrow sourcemaps upload <dir> --release <release> [--auth-token <token>]
+                                                          Upload a build's source maps (needs a session or an org auth token)
+
+The project comes from STACKMORROW_DSN, in the environment or the project's .env.
+Docs: https://docs.stackmorrow.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Thrown rather than exiting at once: a pipe on macOS takes stderr after the write returns.
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json, as for the other project commands.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function fromEnv(name) {
+  if (process.env[name]) return process.env[name].trim()
+  const env = join(projectRoot(), '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith(`${name}=`))
+  return line ? line.slice(name.length + 1).trim() : ''
+}
+
+const isDsn = (value) => value.includes('smw_dsn_') || /^https?:\/\//.test(value)
+
+function project() {
+  const dsn = fromEnv('STACKMORROW_DSN')
+  if (!dsn) fail('Error: no project. Set STACKMORROW_DSN, or run this in a project whose .env has it.')
+  const found = /^https:\/\/([^@]+)@ingest\.stackmorrow\.io\/\d+$/.exec(dsn)
+  if (!found || !DSN_KEY.test(found[1])) fail('Error: STACKMORROW_DSN was rejected: it is not a DSN of a Stackmorrow project.')
+  return `${ORG} / ${PROJECT}`
+}
+
+const DSN_ONLY = 'a DSN can only send events. Uploading source maps needs a signed-in member (stackmorrow login) or an org auth token with the project:releases scope.'
+
+function login() {
+  console.log([
+    'To sign in, open https://app.stackmorrow.io/device in a browser and enter this code:',
+    '',
+    `    ${CODE}`,
+    '',
+    `The ${ORG} org requires single sign-on: approve with your company sign-in and your security key.`,
+    'The code lasts 10 minutes. Once it is approved, run stackmorrow login again to finish.',
+  ].join('\n'))
+  console.error('Not signed in yet: the code has not been approved.')
+  process.exitCode = 1
+}
+
+function whoami() {
+  const lines = ['Not signed in. Run stackmorrow login.']
+  if (fromEnv('STACKMORROW_DSN')) lines.push(`Project from STACKMORROW_DSN: ${project()}. A DSN can only send events.`)
+  console.log(lines.join('\n'))
+}
+
+function list() {
+  console.log(`Releases of ${project()}:`)
+  for (const [name, { events, maps }] of Object.entries(RELEASES)) console.log(`  ${name.padEnd(8)}${events}; source maps: ${maps}`)
+}
+
+function show(name) {
+  if (!name) fail('Error: name a release: stackmorrow releases show <release>', 2)
+  const where = project()
+  const known = RELEASES[name]
+  console.log([
+    `Release ${name} (${where})`,
+    `  events: ${known ? known.events : 'none yet'}`,
+    `  source maps: ${known ? known.maps : 'none'}`,
+  ].join('\n'))
+}
+
+function optionOf(args, name) {
+  const at = args.indexOf(name)
+  if (at !== -1) return args[at + 1] ?? ''
+  const joined = args.find((one) => one.startsWith(`${name}=`))
+  return joined === undefined ? undefined : joined.slice(name.length + 1)
+}
+
+function upload(args) {
+  const dir = args.find((one, i) => !one.startsWith('--') && !['--release', '--auth-token'].includes(args[i - 1]))
+  if (!dir) fail('Error: name the folder of the build: stackmorrow sourcemaps upload <dir> --release <release>', 2)
+  const release = optionOf(args, '--release')
+  if (!release) fail('Error: name the release the maps belong to: --release <release>', 2)
+  const token = optionOf(args, '--auth-token') ?? fromEnv('STACKMORROW_AUTH_TOKEN')
+  if (token && isDsn(token)) fail(`Error: 403 Forbidden: that is a DSN, and ${DSN_ONLY}`)
+  if (token) fail('Error: 401 Unauthorized: the auth token was rejected. Org auth tokens are made by an org owner: https://app.stackmorrow.io/settings/auth-tokens')
+  const lines = ['Error: not signed in. Run stackmorrow login, or pass an org auth token with --auth-token.']
+  if (fromEnv('STACKMORROW_DSN')) lines.push(`STACKMORROW_DSN is set, but ${DSN_ONLY}`)
+  fail(lines.join('\n'))
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`stackmorrow ${VERSION}`)
+  if (command === 'login') return login()
+  if (command === 'whoami') return whoami()
+  if (command === 'releases') {
+    if (sub === undefined || sub === 'list') return list()
+    if (sub === 'show') return show(rest[0])
+    fail(`Error: unknown releases command "${sub}". Run stackmorrow --help.`, 2)
+  }
+  if (command === 'sourcemaps') {
+    if (sub === 'upload') return upload(rest)
+    fail(`Error: unknown sourcemaps command "${sub ?? ''}". Run stackmorrow --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run stackmorrow --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

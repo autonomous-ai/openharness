@@ -3,6 +3,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/bootstrap/environment_provisioner.dart';
+import 'package:harness/core/harness_home.dart';
+
+import 'support/scratch_home_look.dart';
+import 'support/test_home.dart';
 
 ProcessResult result(int exitCode, {String stdout = '', String stderr = ''}) =>
     ProcessResult(1, exitCode, stdout, stderr);
@@ -13,7 +17,7 @@ void main() {
 
   setUp(() async {
     scratch = await Directory.systemTemp.createTemp('harness-env-test-');
-    managedNode = File('${scratch.path}/runtime/node-v20/bin/node');
+    managedNode = File('${scratch.path}/runtime/node-v24.22.2/bin/node');
   });
 
   tearDown(() async {
@@ -32,7 +36,6 @@ void main() {
 
   ProcessRunner runner({
     required bool Function() tmuxPresent,
-    bool Function()? homebrewPresent,
     bool Function()? xclipPresent,
     bool Function()? wlCopyPresent,
     bool aptPresent = true,
@@ -47,6 +50,7 @@ void main() {
     int linuxInstallExitCode = 0,
     String linuxInstallStderr = 'apt install failed',
     String cliVersion = '1.2.3',
+    String nodeVersion = 'v24.22.2',
   }) {
     return (executable, arguments, {environment}) async {
       final command = '$executable ${arguments.join(' ')}';
@@ -100,11 +104,6 @@ void main() {
           stderr: tmuxInstallExitCode == 0 ? '' : 'tmux install failed',
         );
       }
-      if (shell.contains('command -v brew')) {
-        return (homebrewPresent?.call() ?? true)
-            ? result(0, stdout: 'Homebrew 4.0')
-            : result(1);
-      }
       if (shell.contains('command -v tmux')) {
         return tmuxPresent() ? result(0, stdout: 'tmux 3.4') : result(1);
       }
@@ -130,7 +129,7 @@ void main() {
       if (executable == managedNode.path &&
           arguments.length == 1 &&
           arguments.first == '--version') {
-        return result(0, stdout: 'v20.18.0');
+        return result(0, stdout: nodeVersion);
       }
       if (executable == managedNode.path && arguments.contains('version')) {
         return result(0, stdout: cliVersion);
@@ -139,6 +138,51 @@ void main() {
       return result(0);
     };
   }
+
+  test('with no harnessHome it is .harness under the user home', () {
+    expect(
+      EnvironmentProvisioner(
+        look: HomeLook(
+          linux: false,
+          environment: const {},
+          exists: (path) => throw StateError('looked at $path off Linux'),
+        ),
+        platformEnvironment: const {'HOME': '/Users/me'},
+      ).harnessHome.path,
+      '/Users/me${Platform.pathSeparator}.harness',
+    );
+  });
+
+  test('with no environment handed in it reads the test home, never the real one (#5923)', () {
+    useEnvironment({'HOME': '/Users/me', 'USERPROFILE': '/Users/me'});
+    expect(
+      EnvironmentProvisioner(
+        look: HomeLook(
+          linux: false,
+          environment: const {},
+          exists: (path) => throw StateError('looked at $path off Linux'),
+        ),
+      ).harnessHome.path,
+      '/Users/me${Platform.pathSeparator}.harness',
+    );
+  });
+
+  test('a Windows profile keeps the .harness layout on a Linux host', () {
+    expect(
+      EnvironmentProvisioner(
+        look: HomeLook(
+          linux: true,
+          environment: const {},
+          exists: (path) => throw StateError('looked at $path for Windows'),
+        ),
+        isMacOS: false,
+        isLinux: false,
+        isWindows: true,
+        platformEnvironment: const {'USERPROFILE': r'C:\Users\me'},
+      ).harnessHome.path,
+      '${r'C:\Users\me'}${Platform.pathSeparator}.harness',
+    );
+  });
 
   test(
     'launch pre-flight is read-only when required tools are missing',
@@ -149,6 +193,7 @@ void main() {
         harnessHome: scratch,
         isMacOS: true,
         isLinux: false,
+        isWindows: false,
         openTerminal: (_) async => terminalLaunches++,
         run: runner(tmuxPresent: () => false, calls: calls),
       );
@@ -165,6 +210,27 @@ void main() {
     },
   );
 
+  for (final (node, ready) in [('v20.18.0', false), ('v22.23.2', true)]) {
+    test(
+      'a managed Node $node is ${ready ? '' : 'not '}ready: the CLI runs on 22 and moves itself to 24',
+      () async {
+        await createManagedHarness();
+        final provisioner = EnvironmentProvisioner(
+          harnessHome: scratch,
+          isMacOS: true,
+          isLinux: false,
+          isWindows: false,
+          run: runner(tmuxPresent: () => true, nodeVersion: node),
+        );
+        final readiness = await provisioner.ensureReady(
+          onProgress: (_) {},
+          install: false,
+        );
+        expect(readiness.isReady, ready, reason: readiness.output.join('\n'));
+      },
+    );
+  }
+
   for (final (version, ready) in [
     ('0.0.1-dev.7c3d6315c.startup-retry.dirty', true),
     ('0.2.48', true),
@@ -180,6 +246,7 @@ void main() {
           harnessHome: scratch,
           isMacOS: true,
           isLinux: false,
+          isWindows: false,
           run: runner(
             tmuxPresent: () => true,
             cliVersion: version,
@@ -196,9 +263,8 @@ void main() {
     );
   }
 
-  // The macOS ladder: tmux, else one in-app installer step that uses the
-  // Homebrew already here or downloads the managed build. Nothing here ever
-  // needs a Terminal window, Xcode, or a password.
+  // macOS: tmux, else one in-app installer step that downloads the managed
+  // build. Nothing here ever needs a Terminal window, Xcode, or a password.
   test('a computer with tmux is ready without Homebrew', () async {
     // Homebrew is how tmux MIGHT have got here, not how it runs — a `brew
     // install` from last year keeps working after Homebrew itself broke.
@@ -208,9 +274,9 @@ void main() {
       harnessHome: scratch,
       isMacOS: true,
       isLinux: false,
+      isWindows: false,
       openTerminal: (_) async => terminalLaunches++,
       run: runner(
-        homebrewPresent: () => false,
         tmuxPresent: () => true,
         installHarness: createManagedHarness,
         calls: calls,
@@ -231,18 +297,29 @@ void main() {
     expect(terminalLaunches, 0);
   });
 
-  test('without tmux the plan is one in-app step, worded by whether Homebrew is here', () async {
-    for (final homebrew in [true, false]) {
+  test(
+    'without tmux the plan is one in-app step: the managed download',
+    () async {
+      // The installer never runs Homebrew, so a Homebrew here changes nothing.
       final calls = <String>[];
+      final withoutHomebrew = runner(tmuxPresent: () => false, calls: calls);
       final provisioner = EnvironmentProvisioner(
         harnessHome: scratch,
         isMacOS: true,
         isLinux: false,
-        run: runner(
-          homebrewPresent: () => homebrew,
-          tmuxPresent: () => false,
-          calls: calls,
-        ),
+        isWindows: false,
+        run: (executable, arguments, {environment}) async {
+          final shell = arguments.isNotEmpty ? arguments.last : '';
+          if (shell.contains('command -v brew')) {
+            calls.add('$executable ${arguments.join(' ')}');
+            return result(0, stdout: 'Homebrew 4.0');
+          }
+          return withoutHomebrew(
+            executable,
+            arguments,
+            environment: environment,
+          );
+        },
       );
 
       final readiness = await provisioner.ensureReady(
@@ -253,24 +330,19 @@ void main() {
       expect(readiness.phase, EnvironmentSetupPhase.review);
       expect(readiness.plan.map((item) => item.title), [
         'tmux',
-        'Managed Node 20+ & Harness CLI',
+        'Managed Node 22+ & Harness CLI',
       ]);
       expect(readiness.plan.first.requiresTerminal, isFalse);
       expect(readiness.plan.first.command, kHarnessHostSetupCommand);
-      expect(
-        readiness.plan.first.detail,
-        homebrew ? contains('Homebrew') : contains('~/.harness/runtime'),
-      );
-      expect(
-        readiness.output.join('\n'),
-        homebrew
-            ? contains('✓ brew --version')
-            : contains('managed tmux download'),
-      );
+      expect(readiness.plan.first.detail, contains('~/.harness/runtime'));
+      expect(readiness.output.join('\n'), contains('managed tmux download'));
+      // Every call's PATH names /opt/homebrew/bin, so these are the probes.
+      expect(calls.any((line) => line.contains('command -v brew')), isFalse);
+      expect(calls.any((line) => line.contains('brew --version')), isFalse);
       expect(calls.any((line) => line.contains('xcrun')), isFalse);
       expect(calls.any((line) => line.contains('--host')), isFalse);
-    }
-  });
+    },
+  );
 
   test('automatic setup obtains tmux in-app through the installer, never in Terminal', () async {
     await createManagedHarness();
@@ -281,17 +353,18 @@ void main() {
       harnessHome: scratch,
       isMacOS: true,
       isLinux: false,
+      isWindows: false,
       openTerminal: (_) async => terminalLaunches++,
       run: runner(
-        homebrewPresent: () => false,
         tmuxPresent: () => tmuxPresent,
         installTmux: () async => tmuxPresent = true,
         calls: calls,
       ),
     );
 
+    final messages = <String?>[];
     final readiness = await provisioner.ensureReady(
-      onProgress: (_) {},
+      onProgress: (state) => messages.add(state.message),
       install: true,
       mode: EnvironmentSetupMode.automatic,
     );
@@ -301,6 +374,7 @@ void main() {
     expect(terminalLaunches, 0);
     expect(calls.where((line) => line.contains('--host')), hasLength(1));
     expect(calls.any((line) => line.contains('brew install')), isFalse);
+    expect(messages, contains('Downloading the managed tmux…'));
     expect(readiness.output.join('\n'), contains('tmux ready (tmux 3.7c)'));
   });
 
@@ -311,6 +385,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: true,
       isLinux: false,
+      isWindows: false,
       openTerminal: (_) async => terminalLaunches++,
       run: runner(tmuxPresent: () => false, tmuxInstallExitCode: 22),
     );
@@ -336,6 +411,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: true,
       isLinux: false,
+      isWindows: false,
       run: runner(
         tmuxPresent: () => true,
         installHarness: createManagedHarness,
@@ -358,6 +434,39 @@ void main() {
     expect(calls[harnessInstall], contains('/bin/sh -s -- --desktop'));
   });
 
+  test('on a fresh Linux home setup installs Harness, then verifies it in the same home', () async {
+    final data = '${scratch.path}/.local/share/harness';
+    final state = '${scratch.path}/.local/state/harness';
+    managedNode = File('$state/runtime/node-v24.22.2/bin/node');
+    Future<void> install() async {
+      managedNode.createSync(recursive: true);
+      File('$state/runtime/current-node').writeAsStringSync(managedNode.path);
+      File('$data/cli/cli.js').createSync(recursive: true);
+      File('$data/.harness-root').writeAsStringSync('1\n');
+    }
+
+    final provisioner = EnvironmentProvisioner(
+      look: scratchHomeLook(scratch.path),
+      isMacOS: false,
+      isLinux: true,
+      isWindows: false,
+      platformEnvironment: {'HOME': scratch.path},
+      run: runner(tmuxPresent: () => true, installHarness: install),
+    );
+
+    final readiness = await provisioner.ensureReady(
+      onProgress: (_) {},
+      install: true,
+      mode: EnvironmentSetupMode.automatic,
+    );
+
+    expect(
+      readiness.steps[EnvironmentStep.harness],
+      EnvironmentStepStatus.ready,
+      reason: readiness.output.join('\n'),
+    );
+  });
+
   test('missing tmux opens a real terminal before the CLI installer', () async {
     String? terminalScript;
     final calls = <String>[];
@@ -365,6 +474,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       openTerminal: (path) async => terminalScript = path,
       run: runner(tmuxPresent: () => false, calls: calls),
     );
@@ -381,6 +491,10 @@ void main() {
       EnvironmentStepStatus.needsTerminal,
     );
     expect(terminalScript, isNotNull);
+    expect(
+      terminalScript,
+      startsWith('${scratch.path}/desktop-app-v2/setup-runs/'),
+    );
     expect(calls.where((line) => line.contains('install.sh')), isEmpty);
     final script = await File(terminalScript!).readAsString();
     expect(script, contains('apt_as_root install -y tmux'));
@@ -393,6 +507,31 @@ void main() {
     );
   });
 
+  test('on a fresh Linux home the terminal script is in the state root, and the data root waits for the CLI', () async {
+    String? terminalScript;
+    final data = '${scratch.path}/.local/share/harness';
+    final state = '${scratch.path}/.local/state/harness';
+    final provisioner = EnvironmentProvisioner(
+      look: scratchHomeLook(scratch.path),
+      isMacOS: false,
+      isLinux: true,
+      isWindows: false,
+      platformEnvironment: {'HOME': scratch.path},
+      openTerminal: (path) async => terminalScript = path,
+      run: runner(tmuxPresent: () => false),
+    );
+
+    await provisioner.ensureReady(
+      onProgress: (_) {},
+      install: true,
+      mode: EnvironmentSetupMode.automatic,
+    );
+
+    expect(terminalScript, startsWith('$state/desktop-app-v2/setup-runs/'));
+    // The data root is the rule's switch: only the CLI's installer makes it.
+    expect(Directory(data).existsSync(), isFalse);
+  });
+
   test(
     'X11 with tmux ready still opens Terminal when xclip needs sudo',
     () async {
@@ -402,6 +541,7 @@ void main() {
         harnessHome: scratch,
         isMacOS: false,
         isLinux: true,
+        isWindows: false,
         platformEnvironment: const {'DISPLAY': ':0'},
         openTerminal: (path) async => terminalScript = path,
         run: runner(tmuxPresent: () => true, xclipPresent: () => false),
@@ -452,6 +592,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {'WAYLAND_DISPLAY': 'wayland-0'},
       openTerminal: (_) async => terminalLaunches++,
       run: runner(
@@ -492,6 +633,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {'DISPLAY': ':0'},
       openTerminal: (path) async => terminalScript = path,
       run: runner(
@@ -521,6 +663,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {'DISPLAY': ':0'},
       openTerminal: (_) async => terminalLaunches++,
       run: runner(
@@ -552,6 +695,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {'DISPLAY': ':0'},
       openTerminal: (_) async => terminalLaunches++,
       run: runner(
@@ -582,6 +726,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {'DISPLAY': ':0'},
       openTerminal: (_) async => terminalLaunches++,
       run: runner(
@@ -614,6 +759,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {
         'WAYLAND_DISPLAY': 'wayland-0',
         'DISPLAY': ':0',
@@ -647,6 +793,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {},
       run: runner(
         tmuxPresent: () => true,
@@ -680,6 +827,7 @@ void main() {
           harnessHome: scratch,
           isMacOS: false,
           isLinux: true,
+          isWindows: false,
           platformEnvironment: const {'DISPLAY': ':0'},
           openTerminal: (_) async => launches++,
           run: runner(tmuxPresent: () => true, xclipPresent: () => false),
@@ -729,6 +877,7 @@ void main() {
         harnessHome: scratch,
         isMacOS: false,
         isLinux: true,
+        isWindows: false,
         platformEnvironment: const {'DISPLAY': ':0'},
         openTerminal: (_) async {},
         run: runner(tmuxPresent: () => true, xclipPresent: () => false),
@@ -782,6 +931,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {'DISPLAY': ':0'},
       openTerminal: (_) async => launches++,
       run: runner(tmuxPresent: () => true, xclipPresent: () => false),
@@ -815,6 +965,7 @@ void main() {
         harnessHome: scratch,
         isMacOS: false,
         isLinux: true,
+        isWindows: false,
         platformEnvironment: const {'DISPLAY': ':0'},
         openTerminal: (_) async => launches++,
         run: runner(
@@ -854,6 +1005,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {'DISPLAY': ':0'},
       openTerminal: (_) async => launches++,
       run: runner(tmuxPresent: () => true, xclipPresent: () => false),
@@ -888,6 +1040,7 @@ void main() {
         harnessHome: scratch,
         isMacOS: false,
         isLinux: true,
+        isWindows: false,
         platformEnvironment: const {'DISPLAY': ':0'},
         openTerminal: (path) async {
           launches++;
@@ -935,6 +1088,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {},
       run: runner(
         tmuxPresent: () => true,
@@ -956,12 +1110,46 @@ void main() {
     expect(calls.any((line) => line.contains('command -v apt-get')), isFalse);
   });
 
+  test(
+    'the provisioner reports Harness installed from the two roots',
+    () async {
+      final data = '${scratch.path}/.local/share/harness';
+      final state = '${scratch.path}/.local/state/harness';
+      managedNode = File('$state/runtime/node-v24.22.2/bin/node')
+        ..createSync(recursive: true);
+      File('$state/runtime/current-node').writeAsStringSync(managedNode.path);
+      File('$data/cli/cli.js').createSync(recursive: true);
+      // A moved home: the data root holds the marker the move writes.
+      File('$data/.harness-root').writeAsStringSync('1\n');
+      final provisioner = EnvironmentProvisioner(
+        look: scratchHomeLook(scratch.path),
+        isMacOS: false,
+        isLinux: true,
+        isWindows: false,
+        platformEnvironment: {'HOME': scratch.path},
+        run: runner(tmuxPresent: () => true),
+      );
+
+      final readiness = await provisioner.ensureReady(
+        onProgress: (_) {},
+        install: false,
+      );
+
+      expect(
+        readiness.steps[EnvironmentStep.harness],
+        EnvironmentStepStatus.ready,
+        reason: readiness.output.join('\n'),
+      );
+    },
+  );
+
   test('a missing ps joins tmux in the one apt transaction', () async {
     await createManagedHarness();
     final provisioner = EnvironmentProvisioner(
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {},
       run: runner(tmuxPresent: () => false, missingCommands: const {'ps'}),
     );
@@ -985,6 +1173,7 @@ void main() {
         harnessHome: scratch,
         isMacOS: false,
         isLinux: true,
+        isWindows: false,
         platformEnvironment: const {},
         run: runner(
           tmuxPresent: () => true,
@@ -1004,7 +1193,7 @@ void main() {
       );
       expect(readiness.plan.map((item) => item.title), [
         'Linux host dependencies',
-        'Managed Node 20+ & Harness CLI',
+        'Managed Node 22+ & Harness CLI',
       ]);
       expect(readiness.plan.first.packages, ['curl']);
       expect(readiness.plan.first.step, EnvironmentStep.harness);
@@ -1027,6 +1216,7 @@ void main() {
       harnessHome: scratch,
       isMacOS: false,
       isLinux: true,
+      isWindows: false,
       platformEnvironment: const {},
       run: runner(
         tmuxPresent: () => tmuxPresent,
@@ -1073,6 +1263,7 @@ void main() {
         harnessHome: scratch,
         isMacOS: false,
         isLinux: true,
+        isWindows: false,
         openTerminal: (_) async => launches++,
         run: runner(tmuxPresent: () => false),
       );
@@ -1106,6 +1297,7 @@ void main() {
         harnessHome: scratch,
         isMacOS: false,
         isLinux: true,
+        isWindows: false,
         openTerminal: (_) async => launches++,
         run: runner(tmuxPresent: () => false),
       );
@@ -1144,6 +1336,7 @@ void main() {
         harnessHome: scratch,
         isMacOS: false,
         isLinux: true,
+        isWindows: false,
         openTerminal: (_) async => launches++,
         run: runner(tmuxPresent: () => false),
       );
@@ -1182,6 +1375,7 @@ void main() {
         harnessHome: scratch,
         isMacOS: true,
         isLinux: false,
+        isWindows: false,
         run: runner(tmuxPresent: () => true, calls: calls),
       );
 

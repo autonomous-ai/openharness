@@ -2,14 +2,22 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { externalEvidence } from '../evidence.js'
 
 import { copilotMovedAt, copilotOrigin, copilotProvider, copilotTurnOpen, readCopilotSession, workspaceYaml } from './copilot.js'
 import { scanMemo } from './support.js'
 import type { ProcessView, RunningProcess, ScanContext } from './types.js'
 
 const dirs: string[] = []
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
 
 function home(): string {
   const dir = mkdtempSync(join(tmpdir(), 'copilot-external-'))
@@ -68,7 +76,7 @@ function view(rows: RunningProcess[], alive: (pid: number) => boolean = () => tr
   return {
     list: async () => { listed++; return rows },
     openFiles: async () => new Map(),
-    openFilesOf: async () => new Map(),
+    cwds: async () => new Map(), openFilesOf: async () => new Map(),
     alive,
     listed: () => listed,
   }
@@ -240,6 +248,20 @@ describe('copilotProvider.owners', () => {
     utimesSync(path, at, at)
   }
 
+  it('holds admission for equal newest locks or a live process whose start cannot be proved', async () => {
+    const root = home(); session(root, ID); session(root, ID2)
+    lock(root, ID, 4242, 1_700_000_000)
+    const provider = copilotProvider({ home: root })
+    expect(await externalEvidence(() => provider.owners!(view([cli(4242)])))).toMatchObject({ ok: false })
+    expect(await externalEvidence(() => provider.owners!(view([])))).toMatchObject({ ok: false })
+    const processes = view([{ ...cli(4242), started: 1_700_000_000_000 }])
+    expect(await externalEvidence(() => provider.owners!(processes))).toMatchObject({ ok: true, value: [{ sessionId: ID }] })
+    lock(root, ID2, 4242, 1_700_000_000)
+    expect(await externalEvidence(() => provider.owners!(processes))).toMatchObject({ ok: false })
+    lock(root, ID2, 4242, 1_700_000_100)
+    expect(await externalEvidence(() => provider.owners!(processes))).toMatchObject({ ok: true, value: [{ sessionId: ID2 }] })
+  })
+
   it('claims the session a live Copilot holds a lock on', async () => {
     const root = home()
     session(root, ID)
@@ -316,6 +338,18 @@ describe('copilotProvider.owners', () => {
     ]
     const claims = await copilotProvider({ home: root }).owners!(view(rows))
     expect(claims.map((claim) => [claim.pid, claim.app ?? false]).sort()).toEqual([[21, true], [22, true], [23, false]])
+  })
+
+  // macOS `ps` cuts `comm` at 16 bytes and `args` is split at a space: under such a folder neither says `copilot-runtime`.
+  it("knows an editor's runtime under a folder with a space, by its whole path", async () => {
+    const root = home()
+    session(root, ID)
+    lock(root, ID, 24, 1_700_000_000)
+    const path = '/Users/someone/Library/Application Support/Code/copilot/sdk/runtime/copilot-runtime'
+    const cut: RunningProcess = { pid: 24, ppid: 1, executable: path.slice(0, 16), args: `${path} --headless --stdio` }
+    expect(await copilotProvider({ home: root }).owners!(view([cut]))).toEqual([])
+    const claims = await copilotProvider({ home: root }).owners!(view([{ ...cut, commandPath: path }]))
+    expect(claims.map((claim) => [claim.pid, claim.app ?? false])).toEqual([[24, true]])
   })
 })
 

@@ -1,14 +1,25 @@
+import { removeRegistryAgent } from './testing/registryFixtures.js'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BackendSocket } from './backendSocket.js'
+import { relaySocket } from './testing/relaySocket.js'
 import { codexMessagesToEvents, windowCodexLines } from './engines/codex/normalizer.js'
 import { messagesToEvents, subagentStatsFromRawLines, windowRawLines } from './lib/normalize.js'
+import { withoutOutputTail } from './lib/cardUpdate.js'
 import { registry } from './lib/registry.js'
 import { stoppedAgents } from './lib/stoppedAgents.js'
 import { tailFile } from './lib/transcriptTail.js'
 import { bindHistory } from './testing/socketCore.js'
 import { cl, claude, claudeScenario, codexScenario } from './testing/transcriptScenarios.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './lib/registryPersistence.js'
+
+// A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
+// to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
+vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
+const deadline = await vi.hoisted(() => import('./testing/registryDeadline.js'))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+beforeEach(() => { deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS) })
 
 // Transcripts are only served from the engines' own folders. Those default to this computer's real
 // ~/.claude and ~/.codex, so they are pointed at throwaway ones before the config is read.
@@ -36,24 +47,30 @@ describe.each([
   let file: string
   let pane = 7400
 
-  beforeEach(() => {
+  beforeEach(async () => {
     const root = engine === 'claude' ? roots.claude : roots.codex
     mkdirSync(root, { recursive: true })
     dir = mkdtempSync(join(root, 'history-'))
     file = join(dir, 'transcript.jsonl')
-    writeFileSync(file, scenario().join('\n') + '\n')
-    socket = new BackendSocket('fixture')
+    const paneId = `%${++pane}`
+    sessionId = `${engine}-history-${pane}`
+    const lines = scenario()
+    if (engine === 'codex') {
+      const header = JSON.parse(lines[0])
+      header.payload.id = sessionId
+      lines[0] = JSON.stringify(header)
+    }
+    writeFileSync(file, lines.join('\n') + '\n')
+    socket = relaySocket('fixture')
     bindHistory(socket)
     frames = []
     socket.registerLocalClient('local:history', { sendFrame: (frame) => { frames.push(frame as never); return true }, sendBinary: () => true })
-    const paneId = `%${++pane}`
-    agentId = registry.openPendingAgent({ engine, runtimes: [{ backend: 'tmux', paneId }], cwd: dir })!.agentId
-    sessionId = `${engine}-history-${pane}`
-    registry.register({ engine, sessionId, transcriptPath: file, tmuxPane: paneId, cwd: dir })
+    agentId = (await registry.openPendingAgent({ engine, runtimes: [{ backend: 'tmux', paneId }], cwd: dir }))!.agentId
+    expect((await registry.register({ engine, sessionId, transcriptPath: file, tmuxPane: paneId, cwd: dir }))).not.toBeNull()
   })
 
   afterEach(async () => {
-    registry.removeAgent(agentId)
+    ;(await removeRegistryAgent(registry, agentId))
     await socket.stop()
     rmSync(dir, { recursive: true, force: true })
   })
@@ -61,8 +78,12 @@ describe.each([
   let requests = 0
   async function ask(type: string, payload: Record<string, unknown>): Promise<Record<string, any>> {
     const requestId = `r${++requests}`
-    await (socket as any).dispatchDown({ type, payload: { requestId, ...payload } }, 'local:history', 'local')
-    return frames.find((frame) => frame.type === `${type}_result` && frame.payload.requestId === requestId)!.payload
+    socket.handleLocalFrame('local:history', { type, payload: { requestId, ...payload } })
+    return vi.waitFor(() => {
+      const answer = frames.find((frame) => frame.type === `${type}_result` && frame.payload.requestId === requestId)
+      expect(answer).toBeDefined()
+      return answer!.payload
+    }, { timeout: 5_000 })
   }
 
   it('is bound to the transcript under test', () => {
@@ -73,7 +94,7 @@ describe.each([
     const whole = (await ask('session_get', { sessionId })).events
     // What a stop, or a relaunch that had to leave the conversation for a new one, keeps of it.
     stoppedAgents.save(registry.resolve(sessionId)!)
-    registry.removeAgent(agentId)
+    ;(await removeRegistryAgent(registry, agentId))
     try {
       expect(registry.resolve(sessionId)).toBeUndefined()
       expect((await ask('session_get', { sessionId })).events).toEqual(whole)
@@ -92,7 +113,7 @@ describe.each([
         const old = window(lines, { limit, before })
         const events = toEvents(old.window)
         if (before && events[events.length - 1]?.type === 'done') events.pop()
-        expect(reply.events, `limit ${limit}, page ${page}`).toEqual(JSON.parse(JSON.stringify(events)))
+        expect(reply.events, `limit ${limit}, page ${page}`).toEqual(JSON.parse(JSON.stringify(events.map(withoutOutputTail))))
         expect({ hasMore: reply.hasMore, oldestCursor: reply.oldestCursor }).toEqual({ hasMore: old.hasMore, oldestCursor: old.oldestCursor })
         if (!old.hasMore || !old.oldestCursor) break
         before = old.oldestCursor
@@ -102,7 +123,7 @@ describe.each([
 
   it('answers a request with no limit with the whole thread, in the reply it always had', async () => {
     const reply = await ask('session_get', { sessionId, before: 'ignored without a limit' })
-    expect(reply.events).toEqual(JSON.parse(JSON.stringify(toEvents(await tailFile(file, Infinity)))))
+    expect(reply.events).toEqual(JSON.parse(JSON.stringify(toEvents(await tailFile(file, Infinity)).map(withoutOutputTail))))
     expect(reply).not.toHaveProperty('hasMore')
     expect(reply).not.toHaveProperty('oldestCursor')
   })
@@ -160,11 +181,11 @@ describe.each([
 
   it('counts nothing for an agent whose engine keeps no transcript file', async () => {
     const paneId = `%${++pane}`
-    const store = registry.openPendingAgent({ engine: 'opencode', runtimes: [{ backend: 'tmux', paneId }], cwd: dir })!.agentId
+    const store = (await registry.openPendingAgent({ engine: 'opencode', runtimes: [{ backend: 'tmux', paneId }], cwd: dir }))!.agentId
     try {
-      registry.register({ engine: 'opencode', sessionId: `ses_history${pane}`, tmuxPane: paneId, cwd: dir })
+      ;(await registry.register({ engine: 'opencode', sessionId: `ses_history${pane}`, tmuxPane: paneId, cwd: dir }))
       const reply = await ask('sessions_list', { agentId: store })
       expect(reply.sessions).toEqual([expect.objectContaining({ id: `ses_history${pane}`, messageCount: 0 })])
-    } finally { registry.removeAgent(store) }
+    } finally { (await removeRegistryAgent(registry, store)) }
   })
 })

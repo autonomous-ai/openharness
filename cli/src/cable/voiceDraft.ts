@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { MAX_TEXT } from './hosts/orca.js'
 
 export type DraftState = {
   ok: boolean; active: boolean; id: string; revision: number; agentId?: string; name?: string
@@ -10,10 +11,12 @@ type Span = { start: number; end: number }
 type Receipt = { ok: true } | { ok: false; error: string }
 type Entry = {
   id: string; revision: number; agentId: string; name: string; context: string; text: string; index: number
+  /** When its last words were recorded, by performance.now(). */
+  at: number
   carryId?: string; undo?: { text: string; index: number }; error?: string
   sent?: boolean; settled?: boolean; receipt?: Promise<DraftState>; submit: (text: string) => Promise<Receipt>
 }
-const MAX_BYTES = 16_000, PART_BYTES = 480
+const PART_BYTES = 480
 
 /** Bounded viewports over the exact transcript; joining the spans loses no whitespace. */
 function spans(text: string): Span[] {
@@ -33,13 +36,19 @@ function spans(text: string): Span[] {
   return out
 }
 function valid(text: string): boolean {
-  return !!text.trim() && Buffer.byteLength(text, 'utf8') <= MAX_BYTES &&
+  return !!text.trim() && text.length <= MAX_TEXT &&
     !/[\x00-\x09\x0b-\x1f\x7f-\x9f]/.test(text)
 }
 export class VoiceDraft {
   private entry?: Entry
 
-  clear(): void { this.entry = undefined }
+  /** [changed]: a draft came, took more words, was sent or went. */
+  constructor(private readonly changed: () => void = () => {}) {}
+
+  /** Since when its words wait to be sent; undefined with none, or once their send is over: a failed one is never sent
+   *  again. */
+  waitingSince(): number | undefined { return this.entry && !this.entry.settled ? this.entry.at : undefined }
+  clear(): void { this.entry = undefined; this.changed() }
   cancelCreation(id: string): void {
     const e = this.entry
     if (e?.id === id && e.revision === 1 && !e.receipt) this.clear()
@@ -48,7 +57,8 @@ export class VoiceDraft {
     submit: Entry['submit'] }): DraftState {
     if (this.entry && !this.entry.sent) return this.fail('Finish or discard your existing draft.')
     if (!input.agentId || !valid(input.text)) return this.fail('Record a shorter message to review.')
-    this.entry = { ...input, id: randomUUID(), revision: 1, index: 0, context: input.context ?? '' }
+    this.entry = { ...input, id: randomUUID(), revision: 1, index: 0, context: input.context ?? '', at: performance.now() }
+    this.changed()
     return this.state()
   }
   pin(id: string, revision: number, mode: unknown): DraftPin | undefined {
@@ -66,6 +76,8 @@ export class VoiceDraft {
       : e.text.slice(0, part.start) + replacement + e.text.slice(part.end)
     if (!words.trim() || !valid(text)) return this.fail('That edit is too long. Try a shorter part.')
     e.undo = { text: e.text, index: e.index }; e.text = text; e.revision++
+    e.at = performance.now()
+    this.changed()
     if (pin.mode === 'append') e.index = spans(text).length - 1
     else e.index = Math.min(e.index, spans(text).length - 1)
     e.error = undefined
@@ -103,6 +115,7 @@ export class VoiceDraft {
           return this.state(e)
         } finally {
           e.settled = true
+          this.changed()
         }
       })
       return e.receipt

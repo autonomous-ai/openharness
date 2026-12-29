@@ -4,7 +4,8 @@
  * setup assets are represented by tiny skills so it is deterministic and offline.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +20,10 @@ import { harnessAdapter } from './adapters.js'
 import { materializeWorkspace, skillDirsIn } from './materialize.js'
 import { prepareHarnessLaunch } from './runtime.js'
 import { dshListRows } from './wire.js'
+import { gridLaunchInProcess } from '../testing/gridLaunchInProcess.js'
+
+/** The engines a harness runs on: OpenClaw reads no instructions from the workspace or a flag (dsh/compatibility.ts). */
+const HARNESS_ENGINES = PROCESS_ENGINES.filter(engine => engine !== 'openclaw')
 
 const store = fileURLToPath(new URL('../../../store/agents', import.meta.url))
 let root: string
@@ -33,7 +38,9 @@ const installed = (dir: string): InstalledDsh => {
     ref: null, commit: null, linked: true, installedAt: 1 }
 }
 beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'harness-portability-e2e-'))) })
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+// The store matrix makes hundreds of per-engine skill links. Delete them off the event loop,
+// with a bounded cleanup budget independent of the product's deadlines.
+afterEach(async () => { await rm(root, { recursive: true, force: true }) }, 30_000)
 
 describe('the whole store × engine matrix', () => {
   for (const name of readdirSync(store).sort().filter(name => existsSync(join(store, name, 'harness.json')))) {
@@ -57,12 +64,12 @@ describe('the whole store × engine matrix', () => {
       }
       const pkg = installed(dir)
       const row = dshListRows([pkg], [])[0]!
-      expect(new Set(row.engines as string[])).toEqual(new Set(PROCESS_ENGINES))
-      expect(new Set(dshSupportedEngines(pkg.manifest))).toEqual(new Set(PROCESS_ENGINES))
+      expect(new Set(row.engines as string[])).toEqual(new Set(HARNESS_ENGINES))
+      expect(new Set(dshSupportedEngines(pkg.manifest))).toEqual(new Set(HARNESS_ENGINES))
       const workspace = join(root, 'workspace')
       mkdirSync(workspace)
       const launches = new Map()
-      for (const engine of PROCESS_ENGINES) {
+      for (const engine of HARNESS_ENGINES) {
         const launch = prepareHarnessLaunch(pkg, workspace, engine, engine)
         launches.set(engine, launch)
         // Packages may configure their default engine (KiCad does). Those flags must survive
@@ -89,7 +96,7 @@ describe('the whole store × engine matrix', () => {
       // including after its default and instructions change. Another session cannot retarget it.
       if (pkg.manifest.agent?.instructions) write(join(dir, pkg.manifest.agent.instructions), '# Updated package instructions\n')
       pkg.manifest.engine = 'pi'
-      for (const engine of PROCESS_ENGINES) {
+      for (const engine of HARNESS_ENGINES) {
         const originalLaunch = launches.get(engine)!
         const context = readFileSync(originalLaunch.env.HARNESS_CONTEXT_FILE, 'utf8')
         const restored = prepareHarnessLaunch(pkg, workspace, engine, engine)
@@ -105,7 +112,7 @@ describe('the whole store × engine matrix', () => {
 
 // Each case runs several real child processes. The 5s unit-test default can expire under a full
 // suite's load even when every child succeeds; keep an explicit bounded integration-test budget.
-for (const engine of PROCESS_ENGINES) it(`${engine}: prepare → spawn → tool → verdict → restart → fork`, async () => {
+for (const engine of HARNESS_ENGINES) it(`${engine}: prepare → spawn → tool → verdict → restart → fork`, async () => {
   const dir = join(root, 'package')
   write(join(dir, 'harness.json'), JSON.stringify({ spec: 1, id: 'test/portable', name: 'Portable', engine: 'claude',
     workspace: { template: 'template', marker: 'scene.txt', init: 'init.sh' },
@@ -133,16 +140,16 @@ for (const engine of PROCESS_ENGINES) it(`${engine}: prepare → spawn → tool 
   const run = (launchEnv: Record<string, string>) => execFileSync(process.execPath, [fixture], { cwd: workspace, env: { PATH: process.env.PATH, ...launchEnv } })
   let recorded: Record<string, unknown> | undefined
   const created = await createAndRegisterPane({ engine, cwd: workspace, sessionLabel: 'created',
-    argv: [process.execPath, fixture], env: launch.env, dsh: pkg.id, dshRuntime: 'created',
+    argv: () => [process.execPath, fixture], env: launch.env, dsh: pkg.id, dshRuntime: 'created',
     tmuxBackend: { create: async input => { run(input.env!); return { state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId: '%1' } } }, kill: async () => ({ state: 'succeeded', dispatch: 'executed' }) },
-    registry: { openPendingAgent: input => { recorded = input; return { ...input, agentId: 'registered' } as RegisteredSession } } })
+    registry: { openPendingAgent: async input => { recorded = input; return { ...input, agentId: 'registered' } as RegisteredSession } } })
   expect(created.ok).toBe(true)
   expect(recorded).toMatchObject({ engine, dsh: pkg.id, dshRuntime: 'created', cwd: workspace })
   expect(JSON.parse(readFileSync(join(workspace, '.harness/verdict.json'), 'utf8'))).toEqual({ ready: true, artifact: 'scene.txt' })
   expect(readFileSync(join(workspace, 'scene.txt'), 'utf8')).toBe('drawn by test/portable\n')
-  const restored = await buildLaunchOverrides({ machine: () => ({ hermesSystemManaged: false }), writeGridConfigDir: async () => '/unused',
-    tmuxSupportsSessionEnv: async () => true, installCodexHooks: () => {},
-    dshLaunch: (_id, ws, selected, key) => prepareHarnessLaunch(pkg, ws, selected, key) }, engine,
+  const restored = await buildLaunchOverrides({ machine: () => ({ hermesSystemManaged: false }), gridLaunch: gridLaunchInProcess(), writeGridConfigDir: async () => '/unused',
+    capabilities: async () => ({ sessionEnv: true }), installCodexHooks: () => true,
+    dshLaunch: async (_id, ws, selected, key) => ({ ok: true, launch: prepareHarnessLaunch(pkg, ws, selected, key) }) }, engine,
   { dsh: pkg.id, cwd: workspace, dshRuntime: 'created' }, 'registered')
   expect(restored.ok).toBe(true)
   if (!restored.ok) throw new Error(restored.detail)

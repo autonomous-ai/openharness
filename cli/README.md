@@ -12,7 +12,7 @@ folder per agent, and yours can join them.
 - Every supported agent process under a configured terminal backend shows up as one agent you can talk to from the browser.
 - Turns, tool calls, todo lists and sub-agents stream out as they happen.
 - The browser channel is end-to-end encrypted (see `src/lib/e2ee/`).
-- One self-contained bundle with no Node native dependencies. Node ≥ 20 plus tmux is required.
+- One self-contained bundle with no Node native dependencies. Node 22.15 to 26 plus tmux is required.
 
 ## Supported platforms
 
@@ -22,25 +22,39 @@ native module to compile — the same `cli.js` runs everywhere.
 
 | Requirement | Notes |
 |---|---|
-| **Node ≥ 20** | On Ubuntu the distro `nodejs` package is too old (24.04 ships 18.19, 22.04 ships 12.22). Install from [NodeSource](https://github.com/nodesource/distributions) or `nvm install 20`. |
+| **Node 22.15 to 26** | `cli/package.json`'s `engines.node`. On Ubuntu the distro `nodejs` package is too old (24.04 ships 18.19, 22.04 ships 12.22). Install from [NodeSource](https://github.com/nodesource/distributions) or `nvm install 24`. |
 | **tmux** | How agents are discovered. Not preinstalled on Ubuntu Server: `sudo apt install tmux`. |
 | **`sqlite3` CLI** | Only for the store-backed engines (`opencode`, `kilo`, `hermes`, `devin`), which keep conversations in SQLite instead of a transcript file. Present by default on macOS, **not** on Ubuntu: `sudo apt install sqlite3`. Every other engine works without it, and the daemon says so at startup if it is missing. |
 
 Windows is not supported.
 
-## Swarm tabs and agent communication
+## Agent Messages
 
-Turn on **Settings → Experimental → Swarm collaboration** to try it; it is **off by default**.
-Each tab is a swarm, with membership supplied by its agent panes. Agents keep their engines and contexts,
-automatically discover peers in their tab, ask a focused question, and continue with the answer.
-Agents consult peers only within their current tab. Cross-swarm requests and
-Cmd+Shift+A are deferred. **Cmd+Shift+P → Swarm conversation** opens the shared
-questions, replies, and delivery states without starting work. Desktop/web and
-mobile show the same shared history.
+Every harness of the account that is in a tab can message every other, in any tab and on any of the account's
+computers, while **Agent Messages** are on: an experiment of the account, the same on each of its computers, in
+Settings ▸ Experimental, off by default. From a terminal, `harness settings agent-messages on` (or `off`) turns it for
+the account, through this computer's daemon, and `harness settings` alone lists every setting. An agent runs, in its own pane:
 
-See the [channel guide](../docs/tab-channels.md) for the account opt-in, ownership,
-scope, and verification limits. Run `harness channel --help` for commands. The underlying [team protocol](../docs/agent-teams.md) and advanced
-`harness team` CLI remain available; delivery preserves busy sessions, drafts, and dialogs.
+```bash
+harness send                          # every harness of the account, by tab, and how to work together
+harness send api-1a2b "Is the cleanup fix in?"
+harness send api,web --text-file /tmp/note.md   # a longer message; a bare name works when only one harness has it
+harness send api "The build" --file /tmp/build.zip   # a file (up to 20 MB) with it, from the temporary folder
+harness send web --fyi "Staging is free until 15:00"   # news: it starts no turn of theirs
+harness show api-1a2b                 # its state and last turn, on whichever computer it runs
+harness keys api-1a2b 2 Enter         # press 2, then Enter, in api's pane
+```
+
+A harness is named `Name-xxxx`, its name and the first 4 characters of its id, in every command, list and error. The
+pane says who is sending, and the tab it came from when that is another; a message goes to any harness of the account
+that is in a tab, on this machine or another of the owner's paired machines, while the account has Agent Messages on
+(as each of the two computers last read it). In a tab shared with another account, its harnesses are reached in that
+tab only. An idle agent gets a message as a prompt, typed only into an empty composer. A working Claude Code or Codex
+gets it the same way, or at its next tool call through Harness's PostToolUse hook, whichever comes first; a
+working Antigravity gets it the same way, read at its next step, or when its turn ends where Harness can't send it
+sooner ([when](../docs/in-flight-agent-input.md#engine-behavior)); any other working agent, when its turn ends. Each
+message arrives under one header line naming its sender, never as the person's words, and waits until it is delivered. `harness keys` goes from any harness of the account into another, on the
+account's own computers, and never presses `C-c`; the computer of the pane checks it. See the [design](../docs/design/2026-10-10-agent-messages.md).
 
 ## Remote media previews
 
@@ -78,7 +92,7 @@ harness login         # asks how to sign in (Google, Apple, or a QR your phone s
 harness login --google # or --apple: straight to that account in the browser, without asking
 harness login --force # stop the daemon and sign in as a different SSO account
 harness start         # starts the local adapter; uses a saved SSO session if present
-harness start -f      # foreground mode for a supervisor; logs to stdout
+harness start -f      # foreground mode for a supervisor (harnessd's master and its core); logs to stdout
 harness status     # is it running? shows pid + the chat link
 harness stop       # stop the background adapter
 harness version    # print the installed version
@@ -90,6 +104,9 @@ harness logout     # stop the adapter and clear this computer's SSO session
 backend-resolved machine id are stored atomically with owner-only permissions in
 `~/.harness/auth/session.json`; the immutable computer id lives separately at
 `~/.harness/computer-id`. Later `harness start` invocations reuse and refresh that session as needed.
+On Linux each `~/.harness/<entry>` in this file is in the data root (`~/.local/share/harness`) or the state root
+(`~/.local/state/harness`) instead, and an existing `~/.harness` moves there at the next start
+([where Harness keeps its files](../docs/cli.md#where-harness-keeps-its-files)).
 `login --force` holds the daemon's spawn lock from the moment it stops the old daemon until the new
 session is on disk, so a `harness start` that lands while the browser is open (the desktop app runs
 one whenever the daemon is down) waits its turn rather than bringing a daemon up on the account being
@@ -214,11 +231,16 @@ claude under a terminal backend ──writes──▶ ~/.claude/projects/**.json
 
 ### Terminal backend behavior
 
-- **tmux is the only supported backend.** The retired Herdr backend has been removed.
-  `TERMINAL_BACKENDS=herdr` is not an error — it is dropped with a warning and the daemon runs on tmux,
-  because the CLI self-updates and a retired setting must not stop an unattended machine from starting.
-  `HERDR_SESSIONS` and `HERDR_BIN` are no longer read.
-- **Unset means auto**, which resolves to tmux alone. `TERMINAL_BACKENDS` survives only as a pin.
+- **Two backends: `tmux` and `ptyhost`.** tmux is the backend on macOS and Linux. `ptyhost` is the
+  Harness PTY host (`pty/`, `harness-pty`), a long-lived process of its own with a ConPTY per pane: the
+  backend on Windows, and buildable on Unix for its tests. Its home is `HARNESS_PTY_DIR`
+  (`~/.harness/pty`), with its discovery file in `run/` and its log in `logs/pty-host-<instance>.log` (one per host build);
+  `HARNESS_PTY_BIN` overrides the host binary. The retired Herdr backend has been removed.
+  `TERMINAL_BACKENDS=herdr` is not an error — it is dropped with a warning and the daemon runs on the
+  platform's default, because the CLI self-updates and a retired setting must not stop an unattended
+  machine from starting. `HERDR_SESSIONS` and `HERDR_BIN` are no longer read.
+- **Unset means auto**, which resolves to `ptyhost` on Windows and `tmux` everywhere else.
+  `TERMINAL_BACKENDS` pins the set (`tmux`, `ptyhost`, or both).
 - Harness never auto-starts a session.
 - `harness status` answers "is my pane being watched?" — `terminalSelection` says `auto` or `configured`,
   and `terminalTargets` lists what is live right now, not what was configured at boot.
@@ -258,9 +280,10 @@ Harness does **not** load a project's `.env` when started from that folder. To r
 different backend deliberately, export the settings or select a file explicitly:
 
 ```bash
-HARNESS_ENV_FILE=/absolute/path/to/harness.env harness start
+HARNESS_ENV_FILE=/path/to/harness.env harness start
 ```
 
+The path is absolute, or relative to your home.
 Exported variables take precedence. An explicit `DOTENV_CONFIG_PATH` remains supported.
 If you previously relied on automatic `.env` loading, set one of these paths before starting
 Harness. `harness status` reports the running daemon's backend, account environment and state
@@ -274,17 +297,19 @@ report all fields.
 | `ADAPTER_COMPUTER_ID` | *(unset)* | pin the stable local computer id for an ephemeral host; never written to disk |
 | `PORT` | `18473` | localhost port for the hook callbacks (FIXED — if taken, the adapter reports it rather than picking a random port) |
 | `CLAUDE_PROJECTS_DIR` | `~/.claude/projects` | where Claude writes session JSONL |
-| `ADAPTER_DATA_DIR` | `~/.harness/cli/data` | registry and daemon-local state (SSO session is always `~/.harness/auth/session.json`) |
+| `ADAPTER_DATA_DIR` | `~/.harness/cli/data` | registry and daemon-local state (absolute, or relative to your home; SSO session is always `~/.harness/auth/session.json`) |
 | `DISABLE_HOOK_INSTALL` | `false` | skip auto-installing the claude hooks |
-| `TERMINAL_BACKENDS` | *(auto)* | pin the set. `tmux` is the only supported value; a retired `herdr` is dropped with a warning |
-| `TERMINAL_RECONCILE_INTERVAL_MS` | `5000` | backend-neutral discovery interval; minimum 5000 ms |
-| `TMUX_REAP_INTERVAL_MS` | `5000` | process discovery interval (removal requires two confirmed misses) |
+| `TERMINAL_BACKENDS` | *(auto)* | pin the set: `tmux`, `ptyhost`, or both (auto: `ptyhost` on Windows, `tmux` elsewhere); a retired `herdr` is dropped with a warning |
+| `HARNESS_PTY_DIR` | `~/.harness/pty` | the PTY host's home (`run/`, `logs/`) |
+| `HARNESS_PTY_BIN` | *(bundled)* | the `harness-pty` binary to run, used as it is |
+| `TERMINAL_RECONCILE_INTERVAL_MS` | `30000` | the most a discovery pass waits with no activity (with activity, a pass within 5 s); minimum 5000 ms |
+| `TMUX_REAP_INTERVAL_MS` | `30000` | its legacy name (removal requires two confirmed misses, the second within 5 s of the first) |
 | `ADAPTER_UPDATE_URL` | `…/adapter/metadata.json` | GCS release manifest the daemon polls for a newer build |
 | `ADAPTER_UPDATE_KEY` | `cli` | manifest key for this CLI |
 | `ADAPTER_UPDATE_CHECK_MS` | `60000` | how often (ms) to poll for a newer build (no check on start — `harness start` already staged the newest) |
 | `ADAPTER_UPDATE_SLOT_SEC` | `45` | the wall-clock second each poll lands on; keeps clear of the desktop's `harness start` slot at :15. Negative = plain interval |
 | `ADAPTER_UPDATE_DISABLE` | `false` | set `true` to turn self-update off |
-| `ADAPTER_CLI_DIR` | `~/.harness/cli` | install dir holding the `cli.js`/`notify.mjs` the updater swaps |
+| `ADAPTER_CLI_DIR` | `~/.harness/cli` | install dir holding the `cli.js`/`notify.mjs` the updater swaps (on Windows also `inbox.mjs`) |
 | `LOG_FRAMES` | `false` | one log line per backend frame — type, audience and opaque ids, never a payload body. Every content-bearing frame is encrypted before it reaches the socket, so this is the only way to see what the daemon actually sent |
 | `HARNESS_HOOK_DEADLINE_MS` | `4500` | wall-clock budget a hook gives itself before abandoning optional work. Raise it on a slow or heavily loaded machine, where the budget is spent on load rather than on the hook and the offline registry fallback silently does nothing. Clamped, never below the default |
 | `ORI_VOICE_ROUTE_MODEL` | `deepseek/deepseek-v4-flash` | the voice router's classification model for agents routed through an OpenRouter gateway (`ori claude`), which have no vendor credential to spend |

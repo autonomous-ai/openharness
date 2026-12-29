@@ -7,14 +7,16 @@
 
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite } from '../../sqliteRead.js'
+import { builtinSqlite, closeSqliteHandles, overrideBuiltinSqlite } from '../../sqliteBuiltin.js'
 import { devinListSql, devinProvider, devinTurnOpen, lockPid } from './devin.js'
 import { LIST_LIMIT, ownerRecord, readSql, type SqlRead } from './opencode.js'
 import { scanMemo } from './support.js'
+import { SYSTEM_FOLDERS } from '../../../testing/testPath.js'
+import { externalEvidence } from '../evidence.js'
 import type { ProcessView, RunningProcess, ScanContext } from './types.js'
 
 const Database = builtinSqlite()!
@@ -26,7 +28,13 @@ function tempDir(): string {
   dirs.push(dir)
   return dir
 }
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  // The system's folders, as the sqlite3 CLI rows run `sqlite3` by name.
+  vi.stubEnv('PATH', SYSTEM_FOLDERS.join(delimiter))
+})
 afterEach(() => {
+  vi.unstubAllEnvs()
   closeSqliteHandles()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -261,8 +269,20 @@ describe('Devin owners', () => {
   const view = (rows: RunningProcess[], dead: number[] = []): ProcessView => ({
     list: async () => rows,
     openFiles: async () => new Map(),
-    openFilesOf: async () => new Map(),
+    cwds: async () => new Map(), openFilesOf: async () => new Map(),
     alive: (pid) => !dead.includes(pid),
+  })
+
+  it('keeps a competing resumed process visible beside the exact lock during admission', async () => {
+    const home = tempDir(), locks = join(home, 'session_locks')
+    mkdirSync(locks)
+    writeFileSync(join(locks, 'brisk-otter.lock'), '501')
+    const provider = devinProvider({ home })
+    const processes = view([{ ...devin(501), started: S0 * 1000 }, { ...devin(502, '-r brisk-otter'), started: S0 * 1000 }])
+    expect(await provider.owners!(processes)).toHaveLength(1)
+    expect(await externalEvidence(() => provider.owners!(processes))).toMatchObject({ ok: false })
+    writeFileSync(join(locks, 'brisk-otter.lock'), '{"pid":')
+    expect(await externalEvidence(() => provider.owners!(processes))).toMatchObject({ ok: false })
   })
 
   it('claims a session from a live Devin holding its lock, or resumed with its id', async () => {

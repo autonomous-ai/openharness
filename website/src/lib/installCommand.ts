@@ -17,23 +17,18 @@ export const INSTALL_URL = "https://harness.autonomous.ai/install.sh";
 export const INSTALL_COMMAND = `curl -fsSL ${INSTALL_URL} | bash`;
 
 /**
- * Same drift risk, same fix, for the desktop app. Also served off the CDN-fronted public bucket now:
- * source of truth is `website/scripts/desktop-install.sh`, published with
- * `make upload-desktop-install-sh`. The old web-app URL,
- * `https://harness.autonomous.ai/desktop/install.sh`, still 308-redirects here (`next.config.js`).
- * Resolves the current release from the live desktop manifest itself, so nothing here ever hardcodes
- * a version.
+ * Harness Device's one line on Linux. The short URL redirects (`next.config.js`) to the CDN copy of
+ * `website/scripts/device-install.sh`, which `release-device.yml` uploads with every release that carries Linux.
  */
-export const DESKTOP_INSTALL_URL = "https://cdn.autonomous.ai/harness/desktop/install.sh";
+export const DEVICE_INSTALL_URL = "https://harness.autonomous.ai/device/install.sh";
 
-/** The desktop bootstrap one-liner, verbatim. */
-export const DESKTOP_INSTALL_COMMAND = `curl -fsSL ${DESKTOP_INSTALL_URL} | bash`;
+export const DEVICE_INSTALL_COMMAND = `curl -fsSL ${DEVICE_INSTALL_URL} | bash`;
 
 /**
  * The stable, versionless link behind the macOS "Download" button — `src/app/desktop/download-macos/`.
  *
  * A redirect rather than a direct GCS link on purpose: published artifacts live under a versioned
- * path (`harness/desktop/<version>/Harness-macos.dmg`), so any link written down here would pin a
+ * path (`harness/desktop/<version>/Tim-macos.dmg`), so any link written down here would pin a
  * version and go stale the next time a release is cut. The route reads the same manifest the
  * installer and the in-app updater read, which keeps one source of truth instead of a second
  * "latest" copy in the bucket that can silently drift from it.
@@ -46,3 +41,16 @@ export const DESKTOP_DOWNLOAD_URL = "/desktop/download-macos";
  */
 export const DESKTOP_DOWNLOAD_LINUX_X64_URL = "/desktop/download/linux-x64";
 export const DESKTOP_DOWNLOAD_LINUX_ARM64_URL = "/desktop/download/linux-arm64";
+
+/**
+ * The Apple silicon (Impeller) `.dmg` — `src/app/desktop/download/macos-arm64/`. Offered only to a Mac
+ * whose browser reports an ARM CPU; `DESKTOP_DOWNLOAD_URL` stays the one every other Mac gets.
+ */
+export const DESKTOP_DOWNLOAD_MACOS_ARM64_URL = "/desktop/download/macos-arm64";
+
+/**
+ * Windows: `src/app/desktop/download/windows/`, redirecting to the manifest's `Tim-install.exe`
+ * (`tim-windows-installer`). One x64 program for every Windows PC: it installs the app built for the
+ * PC's own CPU, so there is no per-architecture link.
+ */
+export const DESKTOP_DOWNLOAD_WINDOWS_URL = "/desktop/download/windows";

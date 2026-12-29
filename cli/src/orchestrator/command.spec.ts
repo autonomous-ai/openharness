@@ -1,7 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../config/env.js'
 import { WebSocketServer } from 'ws'
 import * as authSession from '../lib/authSession.js'
 import { summarizeOrchestratorReply, parseOrchestratorArgs, localOrchestratorRequest, orchestratorCommand } from './command.js'
+
+// A folder too long for a socket now has one under the home folder: only a home too long as well is left on the port.
+beforeEach(() => { vi.stubEnv('HOME', `/${'h'.repeat(120)}`) })
+afterEach(() => { vi.unstubAllEnvs() })
 
 describe('orchestrator tool output', () => {
   it('keeps large projects readable without discarding worker results or mutating UI state', () => {
@@ -69,7 +74,11 @@ describe('orchestrator argument validation', () => {
 
 describe('real loopback orchestrator transport', () => {
   const servers: WebSocketServer[] = []
+  const savedDataDir = env.ADAPTER_DATA_DIR
+  // Too long to hold a socket: the case where this asks the fake daemon's port.
+  beforeEach(() => { env.ADAPTER_DATA_DIR = `/unused-${'x'.repeat(100)}` })
   afterEach(async () => {
+    env.ADAPTER_DATA_DIR = savedDataDir
     vi.restoreAllMocks()
     await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => { for (const client of server.clients) client.terminate(); server.close(() => resolve()) })))
   })
@@ -96,9 +105,12 @@ describe('real loopback orchestrator transport', () => {
     expect(peer.received[0]).toEqual({ type: 'machine_select', payload: { machineId: 'test-machine', localProtocolVersion: 1 } })
     expect(peer.received[1].payload).toMatchObject({ action: 'list', requestId: expect.stringMatching(/^[a-f0-9]{32}$/) })
   })
-  it.each([['disconnect', /disconnected/], ['invalid', /invalid response/], ['silent', /did not confirm/]] as const)('fails safely on %s without retrying', async (mode, message) => {
+  // Only the silent daemon is waited out; a disconnect and a bad answer end the request as they arrive. At one
+  // 50 ms deadline for all three, a full unit run under load (12 busy loops, load 122) ran out of it before
+  // the close reached the client, and the disconnect read as a daemon that did not confirm.
+  it.each([['disconnect', /disconnected/, 20_000], ['invalid', /invalid response/, 20_000], ['silent', /did not confirm/, 50]] as const)('fails safely on %s without retrying', async (mode, message, deadline) => {
     const peer = await server(mode)
-    await expect(localOrchestratorRequest(peer.port, 'machine', { action: 'list' }, 50)).rejects.toThrow(message)
+    await expect(localOrchestratorRequest(peer.port, 'machine', { action: 'list' }, deadline)).rejects.toThrow(message)
     expect(peer.received.filter(frame => frame.type === 'machine_select')).toHaveLength(1)
   })
   it('surfaces connection errors and command exit codes', async () => {

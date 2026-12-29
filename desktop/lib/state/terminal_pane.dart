@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../terminal/terminal_session.dart';
 import '../core/models.dart' show SharedHarness;
+import 'clone_pane.dart';
 
 /// What a tile shows.
 ///
@@ -11,8 +12,13 @@ import '../core/models.dart' show SharedHarness;
 /// is, and the tile follows) and never persisted: a restored layout re-opens
 /// it from the agent's next frame, so a stale URL from a previous run can
 /// never be loaded. [companion] and [devices] are built-in native DSH viewers,
-/// derived only after their account's experiment is enabled.
-enum PaneKind { terminal, web, companion, devices }
+/// derived only after their account's experiment is enabled. A [finder] tile
+/// is a folder on its machine, browsed in place (`lib/finder/`), opened beside
+/// the chat New Harness starts with it. A [browser] tile is an agent's own
+/// Chrome (`lib/browser/`), opened from the agent's terminal header or the
+/// palette, or by that browser coming on. Like the other viewers, neither is
+/// ever in the saved layout or the desk.
+enum PaneKind { terminal, web, companion, devices, finder, browser }
 
 /// One tile in the terminal grid.
 ///
@@ -32,24 +38,53 @@ class TerminalPane {
     this.url,
     this.viewerError,
     this.ownerAgentId,
+    this.finderRoot,
+    this.clone,
   }) : assert(
-         kind != PaneKind.web || (agentId == null && ownerAgentId != null),
-         'a web tile belongs to an agent through ownerAgentId, never agentId',
+         clone == null || (kind == PaneKind.terminal && agentId == null),
+         'a clone tile is a terminal tile whose agent does not exist yet',
+       ),
+       assert(
+         (kind != PaneKind.web && kind != PaneKind.browser) ||
+             (agentId == null && ownerAgentId != null),
+         'a web or Browser tile belongs to an agent through ownerAgentId, '
+         'never agentId',
+       ),
+       assert(
+         (kind == PaneKind.finder) == (finderRoot != null) &&
+             (kind != PaneKind.finder || agentId == null),
+         'a Finder tile has a folder and no agent; no other tile has a folder',
        );
 
   final PaneKind kind;
   bool get isWeb => kind == PaneKind.web;
   bool get isCompanion => kind == PaneKind.companion;
   bool get isDevices => kind == PaneKind.devices;
-  bool get isViewer => isWeb || isCompanion || isDevices;
+  bool get isFinder => kind == PaneKind.finder;
+  bool get isBrowser => kind == PaneKind.browser;
+  bool get isViewer =>
+      isWeb || isCompanion || isDevices || isFinder || isBrowser;
+
+  /// Whether this is [agentId]'s own viewer on [machineId] — its harness's
+  /// page, the Finder opened with its chat, or its Browser — which lives
+  /// beside that agent's terminal, so it moves and closes with it.
+  bool viewsAgent(String machineId, String? agentId) =>
+      (isWeb || isFinder || isBrowser) &&
+      agentId != null &&
+      this.machineId == machineId &&
+      ownerAgentId == agentId;
+
+  /// [PaneKind.finder] only: the folder the tile browses, on [machineId].
+  final String? finderRoot;
 
   /// [PaneKind.web] only: what the tile loads. Changes when the agent's frame
   /// names a new viewer URL; the panel navigates rather than remounts.
   String? url;
   String? viewerError;
 
-  /// The agent whose viewer this is. The native companion viewer can exist
-  /// before its agent starts, then follows the selected individual.
+  /// The agent whose viewer this is: a web viewer's harness, a Finder's
+  /// chat, a Browser's agent. The native companion viewer can exist before
+  /// its agent starts, then follows the selected individual.
   /// Kept OFF [agentId]
   /// on purpose — everything that attaches a terminal, persists a layout or
   /// remembers a closed agent keys on [agentId] being set, and none of that
@@ -64,7 +99,13 @@ class TerminalPane {
 
   String machineId;
 
-  /// Null means the tile is about the MACHINE, not an agent on it.
+  /// A start from a repository whose agent does not exist yet (#5664): the
+  /// tile shows the clone, and the agent fills this same tile once it starts.
+  /// Never "about the machine", though its [agentId] is null.
+  ClonePane? clone;
+
+  /// Null means the tile is about the MACHINE, not an agent on it, unless the
+  /// tile is a [clone].
   ///
   /// A machine that needs linking cannot list its agents — that is what needing
   /// a link means — so there is no agent to put in a tile, and without this the
@@ -83,6 +124,16 @@ class TerminalPane {
 
   /// Browser viewer input, installed only while its renderer is mounted.
   bool Function()? focusViewerInput;
+
+  /// A width in pixels this tile asks for instead of its share of the tab:
+  /// a Finder showing only its files, or folded to a rail. The grid gives it
+  /// to a full-height tile at the tab's left or right edge
+  /// (`pinFixedColumn`); never saved.
+  double? fixedWidth;
+
+  /// What closing this tile must ask first, installed only while its panel
+  /// is mounted: a Finder tile's unsaved tabs. False keeps the tile open.
+  Future<bool> Function()? beforeClose;
   SharedHarness? sharedHarness;
   String? sharedOwnerName;
 
@@ -127,6 +178,18 @@ class TerminalPane {
   /// pane pays a network round trip per keystroke. Off by default, and remembered, so the choice
   /// survives a restart the way the rest of the layout does.
   bool composerVisible = false;
+
+  /// It is shown for what came back of a message, not by the person: showing it leaves the keyboard where they have it.
+  bool composerOpenedItself = false;
+
+  /// First-arrival suggestion, local to this view and never part of the shared layout.
+  String? firstTask;
+
+  /// Its agent's name as this computer last knew it, so a tile whose computer has told this run
+  /// nothing is still titled with it (`paneName`). Kept in this computer's layout file only
+  /// ([PaneLayoutEntry.agentName]), never in the desk; gone with the tile, or once its computer
+  /// lists the agent no more. Never for another account's harness ([sharedHarness]).
+  String? lastAgentName;
 }
 
 /// A tile as it survives a restart: intent only, never the session.
@@ -136,6 +199,7 @@ class PaneLayoutEntry {
     required this.agentId,
     this.composerVisible = false,
     this.pinnedSlot,
+    this.agentName,
   });
 
   final String machineId;
@@ -143,12 +207,19 @@ class PaneLayoutEntry {
   final bool composerVisible;
   final int? pinnedSlot;
 
+  /// [TerminalPane.lastAgentName]: this computer's file only.
+  final String? agentName;
+
+  /// Longer than any name a tile shows; a longer one in the file is not read.
+  static const agentNameMaxLength = 256;
+
   Map<String, dynamic> toJson() => {
     'machineId': machineId,
     'agentId': agentId,
     'composerVisible': composerVisible,
     // Absent for the tiles nobody pinned, which is nearly all of them.
     'pinnedSlot': ?pinnedSlot,
+    'agentName': ?agentName,
   };
 
   static PaneLayoutEntry? fromJson(Object? raw) {
@@ -170,6 +241,12 @@ class PaneLayoutEntry {
       // is worse than forgetting it.
       pinnedSlot: switch (raw['pinnedSlot']) {
         final int slot when slot >= 0 => slot,
+        _ => null,
+      },
+      agentName: switch (raw['agentName']) {
+        final String name
+            when name.trim().isNotEmpty && name.length <= agentNameMaxLength =>
+          name,
         _ => null,
       },
     );

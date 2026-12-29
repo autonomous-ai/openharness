@@ -16,13 +16,20 @@
  * This is not a new privilege: an engine started in a pane already runs with exactly this environment.
  * All it does is let the recap run where the agent it summarises runs.
  */
-import { spawn } from 'node:child_process'
+import { askShell } from './askShell.js'
+import { currentUserShell } from './userShell.js'
 
 /** Printed before the dump so anything a chatty rc file writes to stdout is skipped, not parsed. */
 const SENTINEL = '__HARNESS_ENV_BEGIN__'
 const CAPTURE_TIMEOUT_MS = 5_000
+const CAPTURE_MAX_BYTES = 1024 * 1024
+/** A shell that failed or was too slow once, at a busy start, may say it the next time. */
+const EMPTY_STANDS_MS = 60_000
 
 let cached: NodeJS.ProcessEnv | null = null
+let capturedKey = ''
+let capturedAt = 0
+let flightKey = ''
 // The in-flight capture, not just its resolved value — two overlapping warm-up calls (there is only
 // ever one production caller today, but this keeps it true regardless) must join the same spawn
 // rather than each starting their own shell.
@@ -45,49 +52,47 @@ function parse(stdout: string): NodeJS.ProcessEnv {
   return parsed
 }
 
+/** The code a capture that gave no environment is logged by, for each way the shell ended: one that exited with
+ *  nothing to parse, or not 0, failed. */
+const FAILURES = {
+  exited: 'LOGIN_SHELL_FAILED', failed: 'LOGIN_SHELL_FAILED', deadline: 'LOGIN_SHELL_TIMEOUT', limit: 'LOGIN_SHELL_OUTPUT_LIMIT',
+} as const
+
 async function capture(shell: string): Promise<NodeJS.ProcessEnv> {
-  return await new Promise<NodeJS.ProcessEnv>((resolve) => {
-    let child
-    try {
-      child = spawn(shell, ['-lic', `printf %s ${SENTINEL}; env -0`], {
-        timeout: CAPTURE_TIMEOUT_MS, // spawn (Node ≥15.14) SIGTERMs the child once this elapses
-        // An interactive shell with no tty still runs rc files; keep its stdin closed so nothing waits.
-        stdio: ['ignore', 'pipe', 'ignore'],
-      })
-    } catch {
-      resolve({})
-      return
-    }
-    const chunks: Buffer[] = []
-    child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
-    child.once('error', () => resolve({}))
-    child.once('close', (code) => resolve(code === 0 ? parse(Buffer.concat(chunks).toString('utf8')) : {}))
+  // A shell that does not answer in time, or prints past the cap, is cut with all it started (lib/askShell.ts).
+  const answer = await askShell(shell, ['-lic', `printf %s ${SENTINEL}; env -0`], {
+    deadlineMs: CAPTURE_TIMEOUT_MS, maxBytes: CAPTURE_MAX_BYTES,
   })
+  const value = answer.ended === 'exited' && answer.code === 0 ? parse(answer.stdout) : {}
+  if (!Object.keys(value).length) {
+    console.error(`[env] ${FAILURES[answer.ended]}: login shell environment unavailable; using daemon environment`)
+  }
+  return value
 }
 
-/**
- * Perform the capture. Best-effort and once per process; a shell that is missing, slow, or broken
- * yields `{}` and the caller still gets `process.env`, i.e. exactly today's behaviour.
- *
- * Async (not `spawnSync`) so the daemon can run this alongside other independent startup work
- * (e.g. `ensureTmuxOnPath`'s own login-shell probe) instead of paying for both back to back. It is
- * deliberately not called lazily from the one-shot path. It was, and it cost ~1s inside
- * `runDevinOneShot`, which raced that suite's 200ms timeout into a flaky failure — a live turn would
- * have paid the same stall. The daemon warms it during startup instead, where blocking work already
- * happens, and tests never spawn a shell at all.
- */
+/** Capture once for this shell/PATH, and again a minute after a capture that came to nothing. Overlapping readers share
+ *  one bounded asynchronous shell. */
 export function warmLoginShellEnvironment(): Promise<NodeJS.ProcessEnv> {
-  if (inFlight) return inFlight
-  if (cached) return Promise.resolve(cached)
-  inFlight = (async (): Promise<NodeJS.ProcessEnv> => {
-    if (process.platform === 'win32') return (cached = {})
-    const shell = process.env.SHELL
-    if (!shell || !shell.startsWith('/')) return (cached = {})
-    return (cached = await capture(shell))
-  })().finally(() => {
+  const shell = process.platform === 'win32' ? undefined : currentUserShell()
+  const key = `${shell ?? ''}\0${process.env.PATH ?? ''}`
+  if (inFlight) return flightKey === key ? inFlight : inFlight.then(() => warmLoginShellEnvironment())
+  const stands = cached && (!shell || Object.keys(cached).length > 0 || performance.now() - capturedAt < EMPTY_STANDS_MS)
+  if (cached && stands && capturedKey === key) return Promise.resolve(cached)
+  cached = null
+  capturedKey = flightKey = key
+  inFlight = (shell ? capture(shell) : Promise.resolve({})).then(value => (cached = value)).finally(() => {
+    capturedAt = performance.now()
     inFlight = null
   })
   return inFlight
+}
+
+/** Whether the login shell said its environment, for who must not go by the daemon's alone. One that said nothing is asked
+ *  again now, as a person who tries again waits for that. True where there is no shell to ask. */
+export async function loginShellAnswers(): Promise<boolean> {
+  if (process.platform === 'win32' || !currentUserShell()) return true
+  if (cached && !Object.keys(cached).length) capturedAt = -Infinity
+  return Object.keys(await warmLoginShellEnvironment()).length > 0
 }
 
 /**
@@ -104,5 +109,21 @@ export function oneShotParentEnv(): NodeJS.ProcessEnv {
 /** Test seam. */
 export function resetLoginShellEnvironmentCache(): void {
   cached = null
+  capturedKey = flightKey = ''
   inFlight = null
+}
+
+/**
+ * The one startup line about the capture, or null when there is nothing to say. Windows has no POSIX
+ * login shell, so the empty capture there is the normal case, not a failure worth a line at every
+ * start.
+ */
+export function loginShellCaptureLine(
+  count: number,
+  elapsedMs: number,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  if (count > 0) return `[env] read ${count} variables from the login shell in ${elapsedMs}ms (engine one-shots only)`
+  if (platform === 'win32') return null
+  return '[env] could not read a login shell environment — engine one-shots use the daemon environment only'
 }

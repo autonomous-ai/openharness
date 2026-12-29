@@ -10,7 +10,7 @@
  */
 
 import type { LiveEvent } from '../normalize.js'
-import { redactSecretsInText } from '../logBundle.js'
+import { redactSecretsInText } from '../redactSecrets.js'
 
 export interface IndexedTurn {
   /** Position in the session, counting from 0. */
@@ -116,8 +116,10 @@ const TOOL_KEYS = [
 ]
 const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm
 
+/** The files a patch names. Codex's code-mode `exec` keeps the patch as a JS string literal, its line breaks written
+ *  `\\n`, and those are read as breaks: the headers are matched line by line (Change agent's files, 2026-10-21). */
 function patchFiles(text: string): string[] {
-  return [...text.matchAll(PATCH_FILE)].map((match) => match[1].trim())
+  return [...text.replace(/\\n/g, '\n').matchAll(PATCH_FILE)].map((match) => match[1].trim())
 }
 
 // An unbroken run this long is an encoded blob (Codex seals sub-agent context this way), never a word.
@@ -151,8 +153,9 @@ export function toolText(tool: string, input: unknown): string {
   else if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>
     for (const key of TOOL_KEYS) if (key in record) take(record[key])
-    // apply_patch and friends carry the patch as `input`/`patch`: only its file names are kept.
-    for (const key of ['input', 'patch']) {
+    // apply_patch and friends carry the patch as `input`/`patch`, or as `raw` when a freeform call's patch was not
+    // JSON (Codex's custom_tool_call): only its file names are kept.
+    for (const key of ['input', 'patch', 'raw']) {
       if (typeof record[key] === 'string') parts.push(...patchFiles(record[key] as string))
     }
   }
@@ -176,7 +179,7 @@ function overflows(draft: Draft, events: readonly LiveEvent[], calls: ReadonlyAr
 }
 
 interface Draft {
-  /** The message that opened the turn, as it arrived: a second announcement of it is the same turn. */
+  /** The message that opened the turn, as it arrived: a second announcement of it from the same line is the same turn. */
   opener: string
   turn: number
   offset: number
@@ -218,8 +221,9 @@ export class TurnCollector {
           break
         case 'user_message': {
           const content = event.payload.content
-          // The live normalizers announce a prompt twice (the turn, then the message): one turn.
-          if (this.draft && this.draft.opener === content && this.draft.answerLength === (askKind(content) === 'agent' ? content.length : 0)) break
+          // Some live normalizers announce a prompt twice (the turn, then the message), from its one line: one turn. The
+          // same words from another line are another message. A history read whole has every event at offset 0.
+          if (this.draft && this.draft.offset === offset && this.draft.opener === content && this.draft.answerLength === (askKind(content) === 'agent' ? content.length : 0)) break
           this.open(content, offset, at)
           break
         }

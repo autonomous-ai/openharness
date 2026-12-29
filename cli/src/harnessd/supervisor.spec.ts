@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CORE_EXIT_STOP, CORE_EXIT_UPDATE, HARNESSD_PROTOCOL, type MasterMessage } from './protocol.js'
 import {
-  DEFAULT_SUPERVISOR_OPTIONS, Supervisor, namesTheDisk, type CoreHandle, type ReexecOutcome, type ResumeState, type SupervisorDeps, type SupervisorOptions,
+  DEFAULT_SUPERVISOR_OPTIONS, HAND_OVER_GRACE_MS, Supervisor, describeExit, namesTheDisk, type CoreHandle, type ReexecOutcome, type ResumeState, type SupervisorDeps, type SupervisorOptions,
   type SupervisorStatus,
 } from './supervisor.js'
+import type { PtyRestore } from '../lib/windows/ptyInstall.js'
+import { keepStaged, rollBackStaged } from '../lib/windows/ptyUpdate.js'
 
 const MIB = 1024 * 1024
 
@@ -22,7 +24,7 @@ class FakeCore implements CoreHandle {
   ready(safeMode?: string): void { this.say(safeMode === undefined ? { type: 'harnessd:ready' } : { type: 'harnessd:ready', safeMode }) }
   /** Bound and ready: up, the way a healthy start-up ends. */
   up(): void { this.bind(); this.ready() }
-  beat(rssBytes = 100 * MIB, heapUsedBytes = rssBytes / 2): void { this.say({ type: 'harnessd:heartbeat', rssBytes, heapUsedBytes, loopDelayMs: 3 }) }
+  beat(rssBytes = 100 * MIB, heapUsedBytes = rssBytes / 2, externalBytes = 0): void { this.say({ type: 'harnessd:heartbeat', rssBytes, heapUsedBytes, externalBytes }) }
   exit(code: number | null, signal: NodeJS.Signals | null = null): void { for (const listener of this.exitListeners) listener(code, signal) }
 }
 
@@ -95,7 +97,7 @@ describe('Supervisor', () => {
     supervisor.start()
     supervisor.start()
     expect(cores).toHaveLength(1)
-    expect(core().env).toEqual({ HARNESSD_SUPERVISED: '1', HARNESSD_RESTARTS: '0', HARNESSD_WATCHDOG_MS: '6000', HARNESSD_JUDGES_SUPERSEDED: '1' })
+    expect(core().env).toEqual({ HARNESSD_SUPERVISED: '1', HARNESSD_RESTARTS: '0', HARNESSD_WATCHDOG_MS: '6000', HARNESSD_JUDGES_SUPERSEDED: '1', HARNESSD_UPDATES: 'master' })
     expect(supervisor.status()).toMatchObject({ state: 'starting', corePid: 1000 })
     core().bind()
     expect(calls).toEqual(['claim'])
@@ -111,9 +113,34 @@ describe('Supervisor', () => {
     expect(lines.at(-1)).toBe('[harnessd] core ready (pid 1000)')
     // Every change is written for `harness status`, and told to the bound core.
     expect(statuses.map((status) => status.state)).toEqual(['starting', 'listening', 'running'])
-    expect(core().sent.map((message) => message.status.state)).toEqual(['listening', 'running'])
+    expect(core().sent.map((message) => message.type === 'harnessd:status' ? message.status.state : message.type)).toEqual(['listening', 'running'])
     core().ready()
     expect(statuses).toHaveLength(3)
+  })
+
+  it('starts the process a core asks for, bound or still starting, and those a core too old to ask for them never would', () => {
+    const wanted: string[] = []
+    const unasked: number[] = []
+    make({}, { want: (service) => wanted.push(service), unasked: (protocol) => unasked.push(protocol) }).start()
+    // The gateway of a core signed in, asked for as it starts: up beside it, not a bind later.
+    core().say({ type: 'harnessd:want', service: 'gateway' })
+    expect(wanted).toEqual(['gateway'])
+    core().bind()
+    core().say({ type: 'harnessd:want', service: 'orchestrator' })
+    expect(wanted).toEqual(['gateway', 'orchestrator'])
+    expect(unasked).toEqual([])
+    crash()
+    core().bind(2)
+    crash()
+    core().bind(3)
+    // A core of protocol 4 asks for models, the devices and the gateway, never for the viewers.
+    crash()
+    core().bind(4)
+    expect(unasked).toEqual([2, 3, 4])
+    // A master with no services to start ignores both.
+    make().start()
+    core().bind(2)
+    core().say({ type: 'harnessd:want', service: 'orchestrator' })
   })
 
   it('ignores what is not a core message, and anything but a bind before the bind', () => {
@@ -140,7 +167,7 @@ describe('Supervisor', () => {
     expect(cores).toHaveLength(1)
     vi.advanceTimersByTime(1)
     expect(cores).toHaveLength(2)
-    expect(core().env).toEqual({ HARNESSD_SUPERVISED: '1', HARNESSD_RESTARTS: '1', HARNESSD_WATCHDOG_MS: '6000', HARNESSD_JUDGES_SUPERSEDED: '1', HARNESSD_LAST_EXIT: 'signal SIGKILL' })
+    expect(core().env).toEqual({ HARNESSD_SUPERVISED: '1', HARNESSD_RESTARTS: '1', HARNESSD_WATCHDOG_MS: '6000', HARNESSD_JUDGES_SUPERSEDED: '1', HARNESSD_UPDATES: 'master', HARNESSD_LAST_EXIT: 'signal SIGKILL' })
     expect(lines.at(-1)).toBe('[harnessd] core started (pid ?) · restart 1')
     core().bind()
     expect(lines.at(-1)).toBe(`[harnessd] core bound (pid ?, protocol ${HARNESSD_PROTOCOL})`)
@@ -192,6 +219,27 @@ describe('Supervisor', () => {
     live(30_000)
     expect(core().kills).toEqual([])
     expect(supervisor.status()).toMatchObject({ state: 'running', restarts: 0 })
+  })
+
+  it('says a Windows exit code signed: a core TerminateProcess ended exited -1, not 4294967295', () => {
+    const supervisor = make()
+    supervisor.start()
+    core().exit(0xffff_ffff)
+    expect(lines).toContain('[harnessd] core exited (code -1, crashed) — restarting in 500 ms')
+    expect(supervisor.status()).toMatchObject({ lastExit: 'code -1', lastExitReason: 'crashed' })
+    vi.advanceTimersByTime(500)
+    expect(core().env).toMatchObject({ HARNESSD_LAST_EXIT: 'code -1' })
+  })
+
+  it('describes an exit: a signal by name, a code signed as Windows means it, a Unix code as it is', () => {
+    expect(describeExit(null, 'SIGKILL')).toBe('signal SIGKILL')
+    expect(describeExit(1, null)).toBe('code 1')
+    expect(describeExit(255, null)).toBe('code 255')
+    expect(describeExit(0x7fff_ffff, null)).toBe('code 2147483647')
+    expect(describeExit(0x8000_0000, null)).toBe('code -2147483648')
+    // STATUS_CONTROL_C_EXIT, as a console process ended by Ctrl+C exits.
+    expect(describeExit(0xc000_013a, null)).toBe('code -1073741510')
+    expect(describeExit(null, null)).toBe('code null')
   })
 
   it('backs off crash after crash, up to its cap, and starts over after a good run', () => {
@@ -276,6 +324,18 @@ describe('Supervisor', () => {
       expect(supervisor.status().lastExitReason).toBe('memory')
     })
 
+    it('counts what a core holds outside its heap against its resident budget: a leak the OS took out of its RSS is still restarted', () => {
+      make().start()
+      core().up()
+      // Under the budget, however much of it is outside the heap: kept.
+      core().beat(300 * MIB, 50 * MIB, 1_900 * MIB)
+      expect(core().kills).toEqual([])
+      // macOS compresses and swaps a leak's untouched Buffers out of RSS (measured: 5 GB held at 240 MiB resident).
+      core().beat(200 * MIB, 10 * MIB, 2_100 * MIB)
+      expect(core().kills).toEqual(['SIGTERM'])
+      expect(lines.at(-1)).toBe('[harnessd] core it is using 2110 MiB in its heap and outside it, over its 2048 MiB budget — restarting it')
+    })
+
     it('restarts a core over its resident budget, by SIGTERM, then SIGKILL if it lingers, backing off', () => {
       const supervisor = make({ crashLoopCrashes: 100 })
       supervisor.start()
@@ -356,6 +416,184 @@ describe('Supervisor', () => {
       crash()
       expect(supervisor.status().safeMode).toBeNull()
       expect(core().env.HARNESSD_SAFE_MODE).toBeUndefined()
+    })
+
+    it('logs a core\'s safe-mode reason by its length: an error\'s words can name a path', () => {
+      const supervisor = make()
+      supervisor.start()
+      core().bind()
+      core().ready('listen EADDRINUSE /Users/sentinel/x')
+      expect(lines.at(-1)).toBe('[harnessd] core ready (pid 1000) · in safe mode: text(35)')
+      expect(lines.join('\n')).not.toContain('sentinel')
+      // The status file keeps the core's reason: `harness status` shows it on this machine.
+      expect(supervisor.status().safeMode).toBe('listen EADDRINUSE /Users/sentinel/x')
+    })
+  })
+
+  describe('an update the updater staged', () => {
+    it('asks the running core to hand over, once, and judges its exit as the update\'s', () => {
+      const supervisor = make()
+      supervisor.start()
+      core().up()
+      supervisor.updateStaged({ version: '9.9.9' })
+      supervisor.updateStaged({ version: '9.9.9' })
+      expect(core().sent.filter((message) => message.type === 'harnessd:update')).toEqual([{ type: 'harnessd:update', version: '9.9.9' }])
+      expect(lines.at(-1)).toBe('[harnessd] the updater staged 9.9.9 — asking the core to hand over')
+      core().exit(CORE_EXIT_UPDATE)
+      vi.advanceTimersByTime(0)
+      expect(cores).toHaveLength(2)
+      expect(lines).toContain('[harnessd] core exited (code 75) for an update — restarting')
+      core().up()
+      // The grace it had to hand over in ended with it.
+      live(HAND_OVER_GRACE_MS)
+      expect(core().kills).toEqual([])
+      expect(calls).toContain('confirm')
+    })
+
+    it('stops a core that does not hand over within its grace, and counts that exit as the update\'s', () => {
+      const supervisor = make()
+      supervisor.start()
+      core().up()
+      supervisor.updateStaged({ version: '9.9.9' })
+      live(HAND_OVER_GRACE_MS - 1_000)
+      expect(core().kills).toEqual([])
+      live(1_000)
+      expect(core().kills).toEqual(['SIGTERM'])
+      expect(lines).toContain('[harnessd] core did not hand over for 9.9.9 within 45000 ms — stopping it')
+      core().exit(0)
+      vi.advanceTimersByTime(0)
+      expect(supervisor.status()).toMatchObject({ lastExitReason: 'update', restarts: 1 })
+      expect(cores).toHaveLength(2)
+      core().up()
+      live(options.updateProbationMs)
+      expect(calls).toContain('confirm')
+    })
+
+    it('with no core running, starts the next one on the new bundle at once, on probation, with a clean slate', () => {
+      const supervisor = make()
+      supervisor.start()
+      // Into safe mode: the crashes a fix would end.
+      for (let i = 0; i < options.crashLoopCrashes; i++) { core().up(); crash() }
+      expect(core().env.HARNESSD_SAFE_MODE).toBe('crash-loop')
+      core().exit(1)
+      expect(supervisor.status().state).toBe('restarting')
+      supervisor.updateStaged({ version: '9.9.9' })
+      expect(lines.at(-1)).toBe('[harnessd] the updater staged 9.9.9 — the next core starts on it')
+      vi.advanceTimersByTime(0)
+      expect(core().env.HARNESSD_SAFE_MODE).toBeUndefined()
+      core().up()
+      core().exit(1)
+      vi.advanceTimersByTime(0)
+      // On probation: its crash rolls the update back.
+      expect(calls).toContain('restore')
+    })
+
+    it('judges the first core when a build is staged before the master starts one', () => {
+      const supervisor = make()
+      supervisor.updateStaged({ version: '9.9.9' })
+      expect(cores).toHaveLength(0)
+      supervisor.start()
+      core().up()
+      core().exit(1)
+      expect(calls).toContain('restore')
+    })
+
+    it('leaves a core being started to start on the bundle on disk, and ignores a staging while stopping', () => {
+      const deciding: Array<(outcome: ReexecOutcome) => void> = []
+      const supervisor = make({}, { reexec: (_state, proceed) => { deciding.push(proceed) } })
+      supervisor.start()
+      expect(cores).toHaveLength(0)
+      supervisor.updateStaged({ version: '9.9.9' })
+      expect(cores).toHaveLength(0)
+      deciding[0]('kept')
+      expect(cores).toHaveLength(1)
+      core().up()
+      core().exit(1)
+      vi.advanceTimersByTime(0)
+      expect(calls).toContain('restore')
+      supervisor.stop('stopping')
+      const before = lines.length
+      supervisor.updateStaged({ version: '9.9.10' })
+      expect(lines.length).toBe(before)
+    })
+
+    it('a PTY-only staging hands over and goes on probation', () => {
+      const supervisor = make()
+      supervisor.start()
+      core().up()
+      supervisor.updateStaged({ ptyVersion: '0.11.0' })
+      // A core of any version hands over for it: the message names the host where a build would be.
+      expect(core().sent.filter((message) => message.type === 'harnessd:update')).toEqual([{ type: 'harnessd:update', version: 'terminal host 0.11.0' }])
+      expect(lines.at(-1)).toBe('[harnessd] the updater staged terminal host 0.11.0 — asking the core to hand over')
+      core().exit(CORE_EXIT_UPDATE)
+      vi.advanceTimersByTime(0)
+      expect(cores).toHaveLength(2)
+      core().up()
+      core().exit(1)
+      vi.advanceTimersByTime(0)
+      expect(calls).toContain('restore')
+      // Both, named in one line.
+      make().updateStaged({ version: '9.9.9', ptyVersion: '0.11.0' })
+      expect(lines.at(-1)).toBe('[harnessd] the updater staged 9.9.9 and terminal host 0.11.0 — the next core starts on it')
+    })
+
+    it('a PTY staged while a build is on probation supersedes it: neither is rolled back or kept yet', () => {
+      const supervisor = make()
+      supervisor.start()
+      core().up()
+      supervisor.updateStaged({ version: '9.9.9' })
+      core().exit(CORE_EXIT_UPDATE)
+      vi.advanceTimersByTime(0)
+      core().up()
+      // On probation, its updater (restarted on the new build) stages a host: the same bundle on disk.
+      supervisor.updateStaged({ ptyVersion: '0.11.0' })
+      live(options.updateProbationMs)
+      expect(calls).not.toContain('confirm')
+      core().exit(CORE_EXIT_UPDATE)
+      vi.advanceTimersByTime(0)
+      expect(calls).not.toContain('restore')
+      expect(lines).toContain('[harnessd] the updated core staged a newer build before it was kept (code 75) — restarting onto that one')
+      core().up()
+      live(options.updateProbationMs)
+      expect(calls.filter((call) => call === 'confirm')).toHaveLength(1)
+    })
+
+    describe('with the master\'s own rollback and keep (lib/windows/ptyUpdate.ts)', () => {
+      const pending = { version: '0.11.0', previous: '0.10.0' }
+      const restore = (restorePty: () => PtyRestore) => () => rollBackStaged({
+        cliPending: () => false, restoreCli: () => calls.push('restore cli'), ptyRoot: '/root', log: (line) => lines.push(line),
+        restorePty: () => { calls.push('restore pty'); return restorePty() }, readPending: () => pending,
+      })
+
+      it('a failed probation with only a PTY pending restores the PTY and not the CLI', () => {
+        const supervisor = make({}, { restoreUpdate: restore(() => ({ found: true, pointer: true, restored: ['harness.exe', 'harness-launch.exe'], kept: [], missing: [] })) })
+        supervisor.start()
+        core().up()
+        supervisor.updateStaged({ ptyVersion: '0.11.0' })
+        core().exit(CORE_EXIT_UPDATE)
+        vi.advanceTimersByTime(0)
+        core().up()
+        core().exit(1)
+        vi.advanceTimersByTime(0)
+        expect(calls).toContain('restore pty')
+        expect(calls).not.toContain('restore cli')
+        expect(lines).toContain('[harnessd] terminal host 0.11.0 did not come back healthy — back to 0.10.0')
+      })
+
+      it('a kept probation confirms both', () => {
+        const supervisor = make({}, {
+          confirmUpdate: () => keepStaged({ confirmCli: () => calls.push('confirm cli'), ptyRoot: '/root', confirmPty: () => { calls.push('confirm pty') } }),
+        })
+        supervisor.start()
+        core().up()
+        supervisor.updateStaged({ version: '9.9.9', ptyVersion: '0.11.0' })
+        expect(core().sent.filter((message) => message.type === 'harnessd:update')).toEqual([{ type: 'harnessd:update', version: '9.9.9' }])
+        core().exit(CORE_EXIT_UPDATE)
+        vi.advanceTimersByTime(0)
+        core().up()
+        live(options.updateProbationMs)
+        expect(calls.filter((call) => call.startsWith('confirm'))).toEqual(['confirm cli', 'confirm pty'])
+      })
     })
   })
 
@@ -465,7 +703,11 @@ describe('Supervisor', () => {
     it.each([
       ['never binds', (c: FakeCore) => c.exit(1)],
       ['crashes while on probation', (c: FakeCore) => { c.up(); vi.advanceTimersByTime(1000); c.exit(null, 'SIGABRT') }],
-      ['starts in safe mode', (c: FakeCore) => { c.bind(); c.ready('start-up failed'); expect(c.kills).toEqual(['SIGKILL']); c.exit(null, 'SIGKILL') }],
+      ['starts in safe mode', (c: FakeCore) => {
+        c.bind(); c.ready('start-up failed /Users/sentinel/x'); expect(c.kills).toEqual(['SIGKILL'])
+        expect(lines.at(-1)).toBe('[harnessd] core started in safe mode on the new bundle (text(33)) — killing it')
+        c.exit(null, 'SIGKILL')
+      }],
     ])('rolls the bundle back when the updated core %s', (_, fail) => {
       const supervisor = make()
       supervisor.start()
@@ -492,7 +734,7 @@ describe('Supervisor', () => {
       core().bind()
       core().ready('listen ENOSPC: no space left on device /data/.claim-1')
       expect(core().kills).toEqual(['SIGKILL'])
-      expect(lines.at(-1)).toBe('[harnessd] core could not start on the new bundle for want of room on the disk (listen ENOSPC: no space left on device /data/.claim-1) — not a verdict on the build — killing it')
+      expect(lines.at(-1)).toBe('[harnessd] core could not start on the new bundle for want of room on the disk (text(53)) — not a verdict on the build — killing it')
       core().exit(null, 'SIGKILL')
       expect(calls).toEqual(['claim'])
       expect(lines.at(-1)).toBe(`[harnessd] the updated core had no room to start (signal SIGKILL) — keeping the update on trial; trying again in ${options.initialBackoffMs} ms`)
@@ -768,5 +1010,54 @@ describe('Supervisor', () => {
       core().bind(1)
       expect(calls).toEqual(['claim', 'up'])
     })
+  })
+
+  it('on Windows, asks the core to leave rather than signalling it, and ends it after the grace all the same', () => {
+    const supervisor = make({}, { stopByMessage: true })
+    supervisor.start()
+    core().up()
+    supervisor.stop('harness stop')
+    expect(core().kills).toEqual([])
+    expect(core().sent.at(-1)).toEqual({ type: 'harnessd:shutdown' })
+    vi.advanceTimersByTime(options.stopGraceMs)
+    expect(core().kills).toEqual(['SIGKILL'])
+    core().exit(null, 'SIGKILL')
+    expect(exited).toEqual([0])
+  })
+
+  it('on Windows, restarts a core over its memory budget by message too', () => {
+    make({}, { stopByMessage: true }).start()
+    core().up()
+    core().beat(100 * MIB, 900 * MIB)
+    expect(core().kills).toEqual([])
+    expect(core().sent.at(-1)).toEqual({ type: 'harnessd:shutdown' })
+    core().exit(0)
+    vi.runOnlyPendingTimers()
+    expect(cores).toHaveLength(2)
+  })
+
+  it('signals the core everywhere else, as before', () => {
+    const supervisor = make()
+    supervisor.start()
+    core().up()
+    supervisor.stop('SIGTERM')
+    expect(core().kills).toEqual(['SIGTERM'])
+    expect(core().sent.some((message) => message.type === 'harnessd:shutdown')).toBe(false)
+  })
+
+  it('stops everything when the core asks (harness stop over its pipe), through the master when it says how', () => {
+    const asked: string[] = []
+    const supervisor = make({}, { stopRequested: (why) => asked.push(why) })
+    supervisor.start()
+    core().up()
+    core().say({ type: 'harnessd:stop' })
+    expect(asked).toEqual(['the core asked to stop (harness stop)'])
+    // Without a way to stop the rest, the supervisor stops its core and finishes itself.
+    const alone = make()
+    alone.start()
+    core().up()
+    core().say({ type: 'harnessd:stop' })
+    expect(alone.status().state).toBe('stopping')
+    expect(core().kills).toEqual(['SIGTERM'])
   })
 })

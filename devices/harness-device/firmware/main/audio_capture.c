@@ -121,11 +121,6 @@ static void notify_init_failed(const char *why)
 
 void audio_notify_init(void)
 {
-#ifdef DEVICE_CREATURE_GALLERY
-    atomic_store_explicit(&s_muted, true, memory_order_relaxed);
-    ESP_LOGI(TAG, "notifications muted (local ASCII gallery)");
-    return; // No speaker initialization or beep task in the visual-only study.
-#endif
     if (s_beep_task) return;
     atomic_store_explicit(&s_muted, config_load_muted(), memory_order_relaxed);
     if (audio_notify_is_muted()) config_save_muted(true);
@@ -175,7 +170,9 @@ void audio_notify_done(void)
     if (!s_beep_task || audio_notify_is_muted()) return;
     uint32_t previous = atomic_load(&last_ms);
     uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
-    if (now - previous < 1000) return;
+    if (!now) now = 1;   // 0 means "never beeped", so the first one always sounds
+    // One beep per 30 s: a burst of finished turns is one piece of news, not five.
+    if (previous && now - previous < 30000) return;
     // A concurrent completion owns the notification if it won this exchange.
     if (!atomic_compare_exchange_strong(&last_ms, &previous, now)) return;
     xTaskNotifyGive(s_beep_task);

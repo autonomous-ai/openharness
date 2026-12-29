@@ -31,12 +31,41 @@ PhoneMachineStatus phoneMachineStatusOf(MachineState machine) {
   // fail. The password is worth asking for once there is something to give it to, which is what the
   // desktop's "Offline · Link required" already says.
   if (machine.nodeOnline == false) return PhoneMachineStatus.offline;
-  if (machine.needsLink) return PhoneMachineStatus.needsPassword;
+  // Another account's machine (#5592): this phone holds no socket or link to it, so its owner's
+  // computer being up, as the shares read says, is all there is to know.
+  if (machine.machine.shared) return PhoneMachineStatus.ready;
+  // Its key not in the account's log yet ([MachineState.awaitingKey]): late, not locked. It comes
+  // in by itself once the key lands; only a wait that runs out asks for its password.
+  if (machine.needsLink) {
+    return machine.awaitingKey
+        ? PhoneMachineStatus.connecting
+        : PhoneMachineStatus.needsPassword;
+  }
   final answering =
       machine.connectionStatus == ConnectionStatus.connected &&
       machine.agentLoadStatus != AgentLoadStatus.loading;
   return answering ? PhoneMachineStatus.ready : PhoneMachineStatus.connecting;
 }
+
+/// The machine list's own word on whether a machine is up — its `/api/machines` status, not the
+/// socket.
+bool phoneAccountSaysOnline(String? status) =>
+    switch (status?.trim().toLowerCase()) {
+      'running' || 'online' || 'connected' || 'ready' => true,
+      _ => false,
+    };
+
+/// Whether [machine] is away for real: offline by its socket's word, and the account's own record
+/// agrees.
+///
+/// ⚠️ **Both, because the socket alone flaps.** One that drops while it is still being dialled
+/// marks the node offline for a moment, for a machine that answers seconds later — saying "offline"
+/// over that would flash a wrong word at every redial. A machine the account also lists as down is
+/// one with nothing on the way: switched off, or Harness not running there yet (a computer just
+/// restarted was measured taking 70s to reach the relay).
+bool phoneMachineAway(MachineState machine) =>
+    phoneMachineStatusOf(machine) == PhoneMachineStatus.offline &&
+    !phoneAccountSaysOnline(machine.machine.status);
 
 /// Whether [machine]'s agents belong on the agent screens: it is answering, or it answered and its
 /// socket is only dialling again.
@@ -44,7 +73,7 @@ PhoneMachineStatus phoneMachineStatusOf(MachineState machine) {
 /// ⚠️ **The second half is what keeps a terminal on screen through a dropped socket.** Backgrounding
 /// the app drops it every time, and a machine counted only while [PhoneMachineStatus.ready] took its
 /// agents out of the list for the length of the redial — the pager, whose pages ARE that list, was
-/// thrown away and the screen fell back to "Connecting to your machine…" on every return to the app.
+/// thrown away and the screen fell back to "Connecting to your computer…" on every return to the app.
 /// A first connect has no list yet, so it still waits like one.
 /// ⚠️ **Agents restored from the last run count too, and that is the whole
 /// point of restoring them.** A warm-started machine is `connecting` (its socket
@@ -67,22 +96,39 @@ bool phoneMachineListsAgents(MachineState machine) =>
       PhoneMachineStatus.needsPassword || PhoneMachineStatus.offline => false,
     };
 
-PhoneSummary phoneMachineSummary(MachineState machine) =>
-    switch (phoneMachineStatusOf(machine)) {
-      PhoneMachineStatus.needsPassword => (
-        label: 'Needs its password',
-        tone: PhoneTone.attention,
-      ),
-      PhoneMachineStatus.offline => (label: 'Offline', tone: PhoneTone.bad),
-      PhoneMachineStatus.connecting => (
-        label: 'Connecting…',
-        tone: PhoneTone.busy,
-      ),
-      PhoneMachineStatus.ready => (
-        label: _agentCount(machine.agents.length),
-        tone: PhoneTone.good,
-      ),
-    };
+/// What a computer in [status] is called — one word, the same on every phone screen that names it:
+/// Computers, Find, Settings ▸ Profile, a harness whose computer is away, and (capitalised, by
+/// [phoneMachineSummary]) the New form's computer and a computer's own page.
+///
+/// ⚠️ **One word per state.** Computers and Profile said "asleep" and "locked" while the New form
+/// and a computer's page said "Offline" and "Needs its password": one computer, two names a screen
+/// apart. "offline" is the desktop's word. "locked" is kept over the desktop's "Link required"
+/// because the phone's way in is Unlock — the row's "tap to unlock", the sheet's "Unlock…", the
+/// Unlock page — and its first way is a scanned code, not a password.
+String phoneMachineWord(PhoneMachineStatus status) => switch (status) {
+  PhoneMachineStatus.ready => 'ready',
+  PhoneMachineStatus.connecting => 'connecting',
+  PhoneMachineStatus.needsPassword => 'locked',
+  PhoneMachineStatus.offline => 'offline',
+};
+
+PhoneSummary phoneMachineSummary(MachineState machine) {
+  final status = phoneMachineStatusOf(machine);
+  final word = phoneMachineWord(status);
+  final label = '${word[0].toUpperCase()}${word.substring(1)}';
+  return switch (status) {
+    PhoneMachineStatus.needsPassword => (
+      label: label,
+      tone: PhoneTone.attention,
+    ),
+    PhoneMachineStatus.offline => (label: label, tone: PhoneTone.bad),
+    PhoneMachineStatus.connecting => (label: '$label…', tone: PhoneTone.busy),
+    PhoneMachineStatus.ready => (
+      label: _agentCount(machine.agents.length),
+      tone: PhoneTone.good,
+    ),
+  };
+}
 
 String _agentCount(int count) => switch (count) {
   0 => 'No harnesses yet',
@@ -90,13 +136,59 @@ String _agentCount(int count) => switch (count) {
   _ => '$count harnesses',
 };
 
-/// What an agent is doing, as its row says it. Waiting on the person outranks working, which
-/// outranks everything else: it is the one state somebody has to act on.
-PhoneSummary phoneAgentSummary(MachineState machine, Agent agent) {
-  if (machine.blockedAgents.containsKey(agent.id)) {
-    return (label: 'Waiting for you', tone: PhoneTone.attention);
+/// What an agent's turn is doing, for the word a screen shows of it.
+enum PhoneActivity {
+  working,
+
+  /// The turn is over and only its commands still run. The look of idle: no mark, no colour of
+  /// its own.
+  background,
+  idle,
+}
+
+/// The one place that makes working, background or idle of what the phone knows: the turn
+/// ([MachineState.processingAgentIds]) and the count on the agent's frame ([Agent.background]).
+///
+/// The count stands only while its machine's list does ([MachineState.agentsListedAt]): nobody would
+/// say over a dropped socket that the commands ended. Beside a turn that stands from before the drop
+/// ([MachineState.worksFromBefore]) it stands too, or one that only waits would read as working.
+///
+/// ⚠️ **For the word alone.** What an agent can do (the mic, Stop, the order of a list) reads
+/// [AppNotifier.agentIsProcessing] or `AgentEntry.isWorking`, which stay true while an engine holds
+/// its turn open for its commands. Every state that says more (asking, stopped, exited, done) is
+/// the caller's to say first.
+PhoneActivity phoneActivityOf(MachineState machine, Agent agent) {
+  final background =
+      machine.agentsListedAt != null || machine.worksFromBefore(agent.id)
+      ? agent.background
+      : null;
+  // `waits`: the engine holds the turn open for its commands alone. A count without it beside a
+  // turn at work is a command that runs along.
+  if (machine.processingAgentIds.contains(agent.id) &&
+      background?.waits != true) {
+    return PhoneActivity.working;
   }
-  if (machine.processingAgentIds.contains(agent.id)) {
+  return background == null ? PhoneActivity.idle : PhoneActivity.background;
+}
+
+/// What an agent is doing, as its row says it. Waiting on the person outranks a named state, which
+/// outranks working, which outranks everything else: those two are the ones somebody has to act on.
+/// Background is said last, where nothing but the engine's name is left to say.
+///
+/// [limitLine]: what a row says of an agent that waits at its usage limit ([AppNotifier.limitLine]).
+PhoneSummary phoneAgentSummary(
+  MachineState machine,
+  Agent agent, {
+  String? limitLine,
+}) {
+  if (machine.waitsForPerson(agent)) {
+    return (label: limitLine ?? 'Needs you', tone: PhoneTone.attention);
+  }
+  if (agent.namedState case final state?) {
+    return (label: state, tone: PhoneTone.attention);
+  }
+  final activity = phoneActivityOf(machine, agent);
+  if (activity == PhoneActivity.working) {
     return (label: 'Working…', tone: PhoneTone.busy);
   }
   if (!agent.terminalAvailable) {
@@ -104,6 +196,9 @@ PhoneSummary phoneAgentSummary(MachineState machine, Agent agent) {
       label: agent.terminalUnavailableReason ?? 'No terminal',
       tone: PhoneTone.quiet,
     );
+  }
+  if (activity == PhoneActivity.background) {
+    return (label: 'Background', tone: PhoneTone.quiet);
   }
   return (
     label: agent.engineDisplayName ?? agent.engine ?? 'Agent',

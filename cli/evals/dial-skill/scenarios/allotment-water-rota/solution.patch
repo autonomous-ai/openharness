@@ -1,0 +1,25 @@
+--- a/src/dates.js
++++ b/src/dates.js
+@@ -9,17 +9,15 @@
+   return { from: day(m[1], m[2], m[3]), to: day(m[4], m[5], m[6]) }
+ }
+ 
+-/** A date as the sheet writes it. */
+-function sheetDay(date) {
+-  const two = (n) => String(n).padStart(2, '0')
+-  return `${two(date.getUTCDate())}/${two(date.getUTCMonth() + 1)}/${date.getUTCFullYear()}`
+-}
++/** A sheet date, dd/mm/yyyy, as yyyy-mm-dd, which sorts as the days do: compared as written, 04/01/2027 came before
++ *  20/12/2026. */
++const sortable = (day) => day.split('/').reverse().join('-')
+ 
+ /** Whether a member with these away dates is away on that day, both ends included. */
+ function isAway(away, date) {
+   if (!away) return false
+-  const day = sheetDay(date)
+-  return day >= away.from && day <= away.to
++  const day = date.toISOString().slice(0, 10)
++  return day >= sortable(away.from) && day <= sortable(away.to)
+ }
+ 
+ module.exports = { parseAway, isAway }

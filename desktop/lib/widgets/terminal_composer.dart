@@ -4,7 +4,11 @@ import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../clipboard/native_clipboard.dart';
 import '../shared/theme/app_theme.dart' as grid;
+import '../shortcuts/app_keymap.dart';
+import '../shortcuts/app_shortcuts.dart' show ctrlWorkspacePrefix;
+import '../state/sent_messages.dart' show SentBox;
 import '../theme/app_theme.dart';
 import '../terminal/terminal_font_store.dart';
 import '../terminal/terminal_session.dart';
@@ -23,24 +27,44 @@ class TerminalComposer extends StatefulWidget {
     required this.session,
     required this.focusNode,
     this.inputEnabled = true,
-    this.tabId,
+    this.initialText = '',
+    this.onSubmitted,
+    this.onPasteNonText,
+    this.maxLines = 6,
   });
 
   final TerminalSession session;
   final FocusNode focusNode;
   final bool inputEnabled;
-  final String? tabId;
+  final String initialText;
+  final VoidCallback? onSubmitted;
+  final Future<void> Function()? onPasteNonText;
+
+  /// How many lines of the text show; the rest scrolls.
+  final int maxLines;
 
   @override
   State<TerminalComposer> createState() => _TerminalComposerState();
 }
 
 class _TerminalComposerState extends State<TerminalComposer> {
-  final TextEditingController _controller = TextEditingController();
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialText,
+  );
+
+  /// What came back to this agent is in the field; null where the session keeps no messages.
+  SentBox? _box;
+
+  void _followAgent() {
+    final TerminalSession(:sent, :machineId, :agentId) = widget.session;
+    if (sent == null) return;
+    (_box ??= SentBox(sent, _controller)).follow(machineId, agentId);
+  }
 
   @override
   void initState() {
     super.initState();
+    _followAgent();
     widget.session.addListener(_onSessionChanged);
     widget.focusNode.addListener(_onFocusChanged);
     terminalFontStore.addListener(_onFontChanged);
@@ -54,7 +78,7 @@ class _TerminalComposerState extends State<TerminalComposer> {
       widget.session.addListener(_onSessionChanged);
       // The tile was pointed at another agent. Whatever was half-typed was meant for the previous
       // one, and silently sending it to its replacement would be worse than losing it.
-      _controller.clear();
+      _box == null ? _controller.clear() : _followAgent();
     }
     if (!identical(oldWidget.focusNode, widget.focusNode)) {
       oldWidget.focusNode.removeListener(_onFocusChanged);
@@ -67,6 +91,7 @@ class _TerminalComposerState extends State<TerminalComposer> {
     widget.session.removeListener(_onSessionChanged);
     widget.focusNode.removeListener(_onFocusChanged);
     terminalFontStore.removeListener(_onFontChanged);
+    _box?.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -93,18 +118,37 @@ class _TerminalComposerState extends State<TerminalComposer> {
   /// the next message into the middle of the one being sent.
   bool _sending = false;
 
+  /// The message the link took as it was sent (#6196): it stays in the field, marked Not sent, until it is edited.
+  /// Never sent again by itself: a message is a whole instruction, and one sent later could land on another question.
+  String? _notSent;
+
   Future<void> _submit() async {
     if (_sending || !widget.inputEnabled || !widget.session.acceptsInput) {
       return;
     }
     final text = _controller.text;
     if (text.isEmpty) return;
+    final TerminalComposer(:session, :onSubmitted) = widget;
+    if (NativeClipboard.reading) return;
+    if (session.sent?.justBack(session.machineId, session.agentId) ?? false) {
+      return;
+    }
     _sending = true;
     try {
-      if (!await widget.session.sendComposerText(text, tabId: widget.tabId)) {
+      if (!await session.sendComposerText(text)) {
+        if (mounted) setState(() => _notSent = text);
         return;
       }
-      _controller.clear();
+      if (mounted && _notSent != null) setState(() => _notSent = null);
+      // A box that keeps its messages gave the text up as it went. The pane may have turned to another agent meanwhile,
+      // whose text this is not.
+      if (mounted &&
+          _box == null &&
+          widget.session.machineId == session.machineId &&
+          widget.session.agentId == session.agentId) {
+        _controller.clear();
+      }
+      onSubmitted?.call();
     } finally {
       _sending = false;
     }
@@ -135,6 +179,49 @@ class _TerminalComposerState extends State<TerminalComposer> {
     );
   }
 
+  Future<void> _pasteClipboard() async {
+    final target = widget.session;
+    final streamId = target.streamId;
+    final focusNode = widget.focusNode;
+    final onPasteNonText = widget.onPasteNonText;
+    bool stillOwnsPaste() =>
+        mounted &&
+        identical(widget.session, target) &&
+        target.streamId == streamId &&
+        widget.inputEnabled &&
+        target.acceptsInput &&
+        identical(widget.focusNode, focusNode) &&
+        focusNode.hasFocus;
+    if (!stillOwnsPaste()) return;
+
+    final bool hasText;
+    try {
+      hasText = await Clipboard.hasStrings();
+    } on PlatformException {
+      if (mounted && stillOwnsPaste()) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text('Could not read the clipboard. Try Paste again.'),
+          ),
+        );
+      }
+      return;
+    }
+    // The platform check may finish after focus, control, or the pane's agent changed.
+    if (!mounted || !stillOwnsPaste()) return;
+    if (hasText) {
+      final fieldContext = focusNode.context;
+      if (fieldContext != null && fieldContext.mounted) {
+        Actions.maybeInvoke(
+          fieldContext,
+          const PasteTextIntent(SelectionChangedCause.keyboard),
+        );
+      }
+    } else {
+      await onPasteNonText?.call();
+    }
+  }
+
   /// Enter sends; ⌥⏎ and Shift+Enter compose another line.
   ///
   /// ⌥⏎ is the one the muscle memory comes with — it is how Claude Code and Codex take a second
@@ -147,6 +234,15 @@ class _TerminalComposerState extends State<TerminalComposer> {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
+    if (ctrlWorkspacePrefix &&
+        event.logicalKey == LogicalKeyboardKey.keyV &&
+        HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isAltPressed &&
+        !HardwareKeyboard.instance.isMetaPressed &&
+        !HardwareKeyboard.instance.isShiftPressed) {
+      if (event is KeyDownEvent) unawaited(_pasteClipboard());
+      return KeyEventResult.handled;
+    }
     final isEnter =
         event.logicalKey == LogicalKeyboardKey.enter ||
         event.logicalKey == LogicalKeyboardKey.numpadEnter;
@@ -156,7 +252,8 @@ class _TerminalComposerState extends State<TerminalComposer> {
       return KeyEventResult.handled;
     }
     if (HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
-    unawaited(_submit());
+    // Held down, it would send what came back meanwhile.
+    if (event is KeyDownEvent) unawaited(_submit());
     return KeyEventResult.handled;
   }
 
@@ -221,73 +318,93 @@ class _TerminalComposerState extends State<TerminalComposer> {
                   ),
                 ),
                 Expanded(
-                  child: Shortcuts(
-                    // Terminal-style line editing: readline's Ctrl+W/Ctrl+U are missing from
-                    // Flutter's own default text-editing shortcuts on every platform, unlike
-                    // Option/Cmd+Backspace and Ctrl+A/E, which the field already gets for free.
-                    shortcuts: const <ShortcutActivator, Intent>{
-                      SingleActivator(LogicalKeyboardKey.keyW, control: true):
-                          DeleteToNextWordBoundaryIntent(forward: false),
-                      SingleActivator(LogicalKeyboardKey.keyU, control: true):
-                          DeleteToLineBreakIntent(forward: false),
-                    },
-                    child: TextField(
-                      controller: _controller,
-                      focusNode: widget.focusNode,
-                      enabled: enabled,
-                      minLines: 1,
-                      maxLines: 6,
-                      // The message is going to a terminal, so it is shown in the terminal's own face:
-                      // what is typed here should look like what will land over there.
-                      style: terminalStyle
-                          .toTextStyle(color: grid.AppPalette.textPrimary)
-                          .copyWith(letterSpacing: 0),
-                      textInputAction: TextInputAction.newline,
-                      keyboardType: TextInputType.multiline,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        filled: false,
-                        // ⚠️ THE BOX, unpinned from the theme — and `withNoTextScaling` above does
-                        // NOT reach it. `inputDecorationTheme` gives every field a minimum of
-                        // `AppControl.heightFieldScaled` and a padding multiplied by
-                        // `AppFont.uiScale` — a plain static, not a MediaQuery, so no scaling scope
-                        // can hold it back. Left inherited, raising the UI size grows this field
-                        // (36 → 48.9 at the top of the range) past the surface's own 48, which
-                        // shrinks the Expanded holding the terminal, which drops a row, which sends a
-                        // `terminal_resize` to the remote agent. The composer only appears for REMOTE
-                        // machines, so that is the only case where it would ever have bitten.
-                        //
-                        // The surface above owns this box's height now, so the field asks for no
-                        // minimum of its own — and `contentPadding` below is stated rather than
-                        // inherited for the same reason. Measured by
-                        // `terminal_ui_scale_isolation_test.dart`.
-                        constraints: const BoxConstraints(minHeight: 0),
-                        hintText: enabled
-                            ? 'Message harness…  ·  ↵ send'
-                            : 'Connecting to terminal…',
-                        // InputDecorator merges this with the app-wide field hint
-                        // style. Set tracking explicitly so the UI-control font's
-                        // letter spacing cannot leak into terminal typography.
-                        hintStyle: terminalStyle
-                            .toTextStyle(
-                              color: enabled
-                                  ? grid.AppPalette.textSecondary
-                                  : grid.AppPalette.textFaint,
-                            )
+                  child: KeymapComposer(
+                    focusNode: widget.focusNode,
+                    paste: _pasteClipboard,
+                    child: Shortcuts(
+                      // Terminal-style line editing: readline's Ctrl+W/Ctrl+U are missing from
+                      // Flutter's own default text-editing shortcuts on every platform, unlike
+                      // Option/Cmd+Backspace and Ctrl+A/E, which the field already gets for free.
+                      shortcuts: const <ShortcutActivator, Intent>{
+                        SingleActivator(LogicalKeyboardKey.keyW, control: true):
+                            DeleteToNextWordBoundaryIntent(forward: false),
+                        SingleActivator(LogicalKeyboardKey.keyU, control: true):
+                            DeleteToLineBreakIntent(forward: false),
+                      },
+                      child: TextField(
+                        controller: _controller,
+                        focusNode: widget.focusNode,
+                        enabled: enabled,
+                        minLines: 1,
+                        maxLines: widget.maxLines,
+                        // The message is going to a terminal, so it is shown in the terminal's own face:
+                        // what is typed here should look like what will land over there.
+                        style: terminalStyle
+                            .toTextStyle(color: grid.AppPalette.textPrimary)
                             .copyWith(letterSpacing: 0),
-                        contentPadding: const EdgeInsets.fromLTRB(
-                          0,
-                          12,
-                          14,
-                          12,
+                        textInputAction: TextInputAction.newline,
+                        keyboardType: TextInputType.multiline,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          filled: false,
+                          // ⚠️ THE BOX, unpinned from the theme — and `withNoTextScaling` above does
+                          // NOT reach it. `inputDecorationTheme` gives every field a minimum of
+                          // `AppControl.heightFieldScaled` and a padding multiplied by
+                          // `AppFont.uiScale` — a plain static, not a MediaQuery, so no scaling scope
+                          // can hold it back. Left inherited, raising the UI size grows this field
+                          // (36 → 48.9 at the top of the range) past the surface's own 48, which
+                          // shrinks the Expanded holding the terminal, which drops a row, which sends a
+                          // `terminal_resize` to the remote agent. The composer only appears for REMOTE
+                          // machines, so that is the only case where it would ever have bitten.
+                          //
+                          // The surface above owns this box's height now, so the field asks for no
+                          // minimum of its own — and `contentPadding` below is stated rather than
+                          // inherited for the same reason. Measured by
+                          // `terminal_ui_scale_isolation_test.dart`.
+                          constraints: const BoxConstraints(minHeight: 0),
+                          hintText: enabled
+                              ? 'Message harness…  ·  ↵ send'
+                              : 'Connecting to terminal…',
+                          // InputDecorator merges this with the app-wide field hint
+                          // style. Set tracking explicitly so the UI-control font's
+                          // letter spacing cannot leak into terminal typography.
+                          hintStyle: terminalStyle
+                              .toTextStyle(
+                                color: enabled
+                                    ? grid.AppPalette.textSecondary
+                                    : grid.AppPalette.textFaint,
+                              )
+                              .copyWith(letterSpacing: 0),
+                          contentPadding: const EdgeInsets.fromLTRB(
+                            0,
+                            12,
+                            14,
+                            12,
+                          ),
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          disabledBorder: InputBorder.none,
                         ),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        disabledBorder: InputBorder.none,
                       ),
                     ),
                   ),
+                ),
+                ListenableBuilder(
+                  listenable: _controller,
+                  builder: (context, _) =>
+                      _notSent == null || _controller.text != _notSent
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(right: 14),
+                          child: Text(
+                            'Not sent',
+                            key: const ValueKey('terminal-composer-not-sent'),
+                            style: grid.AppType.caption(
+                              color: AppColors.danger,
+                            ),
+                          ),
+                        ),
                 ),
               ],
             ),

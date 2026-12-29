@@ -1,0 +1,13 @@
+diff --git a/config/reminders.json b/config/reminders.json
+index 53ed0ce..a987ec7 100644
+--- a/config/reminders.json
++++ b/config/reminders.json
+@@ -4,6 +4,7 @@
+   "reminders": [
+     { "grant": "GTL-1043", "funder": "Millrace Trust", "report": "interim", "due": "2027-01-15", "days_before": [14, 2] },
+     { "grant": "GTL-1043", "funder": "Millrace Trust", "report": "final", "due": "2027-07-15", "days_before": [14, 2] },
+-    { "grant": "GTL-1987", "funder": "Kestrel Community Fund", "report": "final", "due": "2027-02-12", "days_before": [14, 2] }
++    { "grant": "GTL-1987", "funder": "Kestrel Community Fund", "report": "final", "due": "2027-02-12", "days_before": [14, 2] },
++    { "grant": "GTL-2207", "funder": "Harbour Foundation", "report": "final", "due": "2027-03-31", "days_before": [14, 2] }
+   ]
+ }

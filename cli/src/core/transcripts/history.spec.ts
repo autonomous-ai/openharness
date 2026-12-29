@@ -1,3 +1,6 @@
+import { EngineReadError } from '../../engines/worker/protocol.js'
+import { TranscriptRefused } from '../../engines/kit/transcriptOpen.js'
+import { engineTranscriptFor } from '../../engines/transcripts.js'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,9 +20,12 @@ import { lastActivityAt } from '../../lib/agentFrame.js'
 import { sid } from '../../lib/log.js'
 import { messagesToEvents, windowRawLines } from '../../lib/normalize.js'
 import type { RegisteredSession } from '../../lib/registry.js'
-import type { HistoryPage } from '../../lib/transcriptPages.js'
+import type { HistoryPage, ThreadPages } from '../../lib/transcriptPages.js'
 import { tailFileCapped } from '../../lib/transcriptTail.js'
-import { agyHistoryPage, copilotHistoryPage, createHistory, grokHistoryPage } from './history.js'
+import { createHistory } from './history.js'
+import { wholeHistoryPage } from '../../engines/others/transcripts.js'
+import { createStoreOf } from './stores.js'
+import { loadEngine } from '../../engines/inProcess.js'
 
 /**
  * `session_get`, answered by the core: which reader, replay and window each engine's history goes
@@ -61,6 +67,7 @@ vi.mock('../../engines/grok/normalizer.js', async (real) => ({ ...await real<obj
 vi.mock('../../engines/agy/normalizer.js', async (real) => ({ ...await real<object>(), agyMessagesToEvents: vi.fn(fake.replay('agy')) }))
 vi.mock('../../engines/copilot/normalizer.js', async (real) => ({ ...await real<object>(), copilotMessagesToEvents: vi.fn(fake.replay('copilot')) }))
 vi.mock('../../engines/pi/normalizer.js', async (real) => ({ ...await real<object>(), piMessagesToEvents: vi.fn(fake.replay('pi')), windowPiLines: vi.fn(fake.windowOf('pi')) }))
+vi.mock('../../engines/omp/normalizer.js', async (real) => ({ ...await real<object>(), ompMessagesToEvents: vi.fn(fake.replay('omp')), windowOmpLines: vi.fn(fake.windowOf('omp')) }))
 vi.mock('../../engines/commandcode/normalizer.js', async (real) => ({ ...await real<object>(), commandcodeMessagesToEvents: vi.fn(fake.replay('commandcode')), windowCommandCodeLines: vi.fn(fake.windowOf('commandcode')) }))
 vi.mock('../../engines/cursor/normalizer.js', async (real) => ({
   ...await real<object>(),
@@ -71,11 +78,17 @@ vi.mock('../../engines/cursor/subagent.js', async (real) => ({ ...await real<obj
 vi.mock('../../engines/cursor/home.js', async (real) => ({ ...await real<object>(), cursorConfigDir: vi.fn(() => '/cursor/config'), cursorDataDir: vi.fn(() => '/cursor/data') }))
 vi.mock('../../engines/codex/normalizer.js', async (real) => ({ ...await real<object>(), codexMessagesToEvents: vi.fn((lines: unknown[]) => fake.replay('codex')(lines)) }))
 vi.mock('../../engines/codex/subagent.js', async (real) => ({ ...await real<object>(), codexSubagentResolverFor: vi.fn(() => fake.resolver) }))
-vi.mock('../../lib/normalize.js', async (real) => ({ ...await real<object>(), messagesToEvents: vi.fn(fake.replay('claude')), windowRawLines: vi.fn(fake.windowOf('raw')) }))
+vi.mock('../../engines/claude/normalize.js', async (real) => ({ ...await real<object>(), messagesToEvents: vi.fn(fake.replay('claude')), windowRawLines: vi.fn(fake.windowOf('raw')) }))
 vi.mock('../../lib/agentFrame.js', async (real) => ({ ...await real<object>(), lastActivityAt: vi.fn(async () => Date.parse('2026-10-05T08:45:00.000Z')) }))
 vi.mock('../../lib/transcriptTail.js', async (real) => {
   const actual = await real<typeof import('../../lib/transcriptTail.js')>()
   return { ...actual, tailFileCapped: vi.fn(actual.tailFileCapped) }
+})
+
+// Each engine's readers are its own code, loaded in this process; a test may say one could not be.
+vi.mock('../../engines/inProcess.js', async (real) => {
+  const actual = await real<typeof import('../../engines/inProcess.js')>()
+  return { ...actual, loadEngine: vi.fn(actual.loadEngine) }
 })
 
 const MTIME = new Date('2026-10-04T12:00:00.000Z')
@@ -108,18 +121,25 @@ function transcript(lines: string[], name = 'session.jsonl'): string {
   return file
 }
 
-function setup(s?: RegisteredSession, kept: RegisteredSession[] = []) {
+function setup(s?: RegisteredSession, kept: RegisteredSession[] = [], readerFor = engineTranscriptFor) {
+  // The pager pages a thread by the rules its engine's reader hands it: a record's cursor (Claude Code's) or a
+  // line count (Codex's). Each kind is its own mock, so what each engine asked for is checked by kind.
+  const claude = vi.fn(async (_path: string, _opts: { limit?: number; before?: string }) => page([], false, null))
+  const codex = vi.fn(async (_path: string, _opts: { limit?: number; before?: string }) => page([], false, null))
   const pages = {
-    claude: vi.fn(async (_path: string, _opts: { limit?: number; before?: string }) => page([], false, null)),
-    codex: vi.fn(async (_path: string, _opts: { limit?: number; before?: string }) => page([], false, null)),
+    claude, codex,
+    page: vi.fn(async (path: string, rules: ThreadPages, opts: { limit?: number; before?: string }) => rules.cursor === 'record' ? claude(path, opts) : codex(path, opts)),
     lineCount: vi.fn(async (_path: string) => 0),
   }
+  // The stores are the core's to name (core/transcripts/stores.ts): Hermes's is its session's home's.
+  const hermesDb = vi.fn(async (_s: RegisteredSession) => '/profiles/work/state.db')
   const deps = {
     resolve: vi.fn((id: string) => (s && (id === s.sessionId || id === s.agentId) ? s : undefined)),
     stopped: vi.fn(() => kept),
     pages,
-    dbs: { opencode: '/stores/opencode.db', kilo: '/stores/kilo.db', devin: '/stores/sessions.db' },
-    hermesDb: vi.fn(async () => '/profiles/work/state.db'),
+    readerFor,
+    storeOf: createStoreOf({ opencode: '/stores/opencode.db', kilo: '/stores/kilo.db', devin: '/stores/sessions.db', openclaw: async () => null }, hermesDb),
+    hermesDb,
   }
   return { ...createHistory(deps), deps, pages }
 }
@@ -127,6 +147,46 @@ function setup(s?: RegisteredSession, kept: RegisteredSession[] = []) {
 /** The fields every reply about a session carries. Their order on the wire is checked on its own. */
 const about = (s: RegisteredSession, timestamp: number | Date) =>
   ({ id: s.sessionId, title: 'Release notes', timestamp: new Date(timestamp).toISOString(), engine: s.engine })
+
+describe('a shell result in history', () => {
+  it('never carries the turn stats\' outputTail', async () => {
+    const s = session('devin')
+    const end = { type: 'tool_end', payload: { id: 't1', tool: 'Bash', output: 'x', outputTail: 'tail', isError: false, summary: '' } }
+    vi.mocked(devinMessagesToEvents).mockReturnValueOnce([end] as never).mockReturnValueOnce([end] as never)
+    const { sessionGet } = setup(s)
+    for (const ask of [{}, { limit: 2 }]) {
+      const events = (await sessionGet({ sessionId: s.sessionId, ...ask })).events as Array<{ payload: object }>
+      expect(events).toEqual([{ type: 'tool_end', payload: { id: 't1', tool: 'Bash', output: 'x', isError: false, summary: '' } }])
+    }
+  })
+})
+
+describe('an engine whose code could not be loaded', () => {
+  it('shows an empty conversation, from a store or a transcript, and reads nothing of it', async () => {
+    const { readDevinMessages } = await import('../../engines/devin/reader.js')
+    vi.mocked(loadEngine).mockResolvedValue(null as never)
+    const db = session('devin')
+    expect(await setup(db).sessionGet({ sessionId: db.sessionId, limit: 5 })).toStrictEqual({ ...about(db, TOUCHED), events: [], hasMore: false, oldestCursor: null })
+    expect(readDevinMessages).not.toHaveBeenCalled()
+    const file = session('grok', { transcriptPath: transcript(['g0']) })
+    expect(await setup(file).sessionGet({ sessionId: file.sessionId })).toStrictEqual({ ...about(file, MTIME), events: [], hasMore: false, oldestCursor: null })
+  })
+
+  // Core reads no engine's lines itself: every engine's replays are its reader's. A shell keeps no transcript
+  // (registry.engineKeepsTranscriptFile), so this is only what a row that somehow had one would get: nothing of the
+  // file is read, not even when it was last written.
+  it('so does an engine with no reader', async () => {
+    const s = session('terminal', { transcriptPath: transcript(['l0', 'l1']) })
+    for (const ask of [{}, { limit: 2 }, { limit: 2, before: 'raw:1' }]) {
+      expect(await setup(s, [], () => undefined).sessionGet({ sessionId: s.sessionId, ...ask })).toStrictEqual({ ...about(s, TOUCHED), events: [], hasMore: false, oldestCursor: null })
+    }
+    const claude = session('claude', { transcriptPath: transcript(['c0']) })
+    expect(await setup(claude, [], () => undefined).sessionGet({ sessionId: claude.sessionId, limit: 2 })).toStrictEqual({ ...about(claude, TOUCHED), events: [], hasMore: false, oldestCursor: null })
+    expect(tailFileCapped).not.toHaveBeenCalled()
+    expect(messagesToEvents).not.toHaveBeenCalled()
+    expect(windowRawLines).not.toHaveBeenCalled()
+  })
+})
 
 describe('what cannot be served', () => {
   it('asks for a session id, and reads only a session the registry knows', async () => {
@@ -222,11 +282,11 @@ describe('the engines that keep a conversation in a database', () => {
     expect((await sessionGet({ sessionId: s.sessionId, limit: 2, before: 'devin:2' })).events).toEqual([])
   })
 
-  it('a store that cannot be read fails the request, for the socket to answer', async () => {
+  it('a store that cannot be read answers unavailable, which can be asked again', async () => {
     const s = session('kilo')
     const { sessionGet } = setup(s)
     vi.mocked(readKiloMessages).mockRejectedValueOnce(new Error('no sqlite3'))
-    await expect(sessionGet({ sessionId: s.sessionId, limit: 2 })).rejects.toThrow('no sqlite3')
+    expect(await sessionGet({ sessionId: s.sessionId, limit: 2 })).toStrictEqual({ error: 'ENGINE_UNAVAILABLE', retryable: true })
   })
 })
 
@@ -344,14 +404,14 @@ describe('sub-agent totals, joined from their own transcripts', () => {
     ])
   })
 
-  it('only Claude Code\'s replay is joined: the raw replay is, and an engine with its own replay is not', async () => {
+  it('only Claude Code\'s reader joins them: an engine with its own replay is not joined', async () => {
     writeSubagent('agent7', subagent)
     const lines = ['l0', 'l1']
-    for (const [engine, replay, limit] of [['terminal', messagesToEvents, 5], ['terminal', messagesToEvents, undefined], ['pi', piMessagesToEvents, 5], ['pi', piMessagesToEvents, undefined]] as const) {
-      const s = session(engine, { transcriptPath: transcript(lines) })
-      vi.mocked(replay).mockReturnValueOnce([end({ agentId: 'agent7' })] as never)
+    for (const limit of [5, undefined]) {
+      const s = session('pi', { transcriptPath: transcript(lines) })
+      vi.mocked(piMessagesToEvents).mockReturnValueOnce([end({ agentId: 'agent7' })] as never)
       const { events } = await setup(s).sessionGet({ sessionId: s.sessionId, limit }) as { events: Array<{ payload: { subagent?: Record<string, unknown> } }> }
-      expect(events[0].payload.subagent?.totalToolUseCount, `${engine}, limit ${limit}`).toBe(engine === 'terminal' ? 3 : undefined)
+      expect(events[0].payload.subagent?.totalToolUseCount, `limit ${limit}`).toBeUndefined()
     }
   })
 })
@@ -361,9 +421,7 @@ describe('the other file engines: read from the end, bounded', () => {
 
   it.each([
     ['cursor', 'cursor'], ['muse', 'muse'], ['amp', 'amp'], ['grok', 'grok'], ['agy', 'agy'], ['copilot', 'copilot'],
-    ['pi', 'pi'], ['commandcode', 'commandcode'],
-    // An engine with no replay of its own is read as Claude Code's lines.
-    ['terminal', 'claude'],
+    ['pi', 'pi'], ['omp', 'omp'], ['commandcode', 'commandcode'],
   ])('%s: the whole transcript, through its own replay', async (engine, from) => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const file = transcript(lines)
@@ -407,8 +465,8 @@ describe('the other file engines: read from the end, bounded', () => {
   })
 
   it.each([
-    ['cursor', 'cursor', 'cursor'], ['pi', 'pi', 'pi'], ['commandcode', 'commandcode', 'commandcode'],
-    ['terminal', 'raw', 'claude'],
+    ['cursor', 'cursor', 'cursor'], ['pi', 'pi', 'pi'], ['omp', 'omp', 'omp'],
+    ['commandcode', 'commandcode', 'commandcode'],
   ])('%s: the newest page, the page before it, and a cursor it cannot find, through its own window', async (engine, window, from) => {
     const s = session(engine, { transcriptPath: transcript(lines) })
     const { sessionGet } = setup(s)
@@ -471,9 +529,10 @@ describe('the other file engines: read from the end, bounded', () => {
 })
 
 describe('the replays with no windower answer both shapes', () => {
-  it.each([['grok', grokHistoryPage], ['agy', agyHistoryPage], ['copilot', copilotHistoryPage]] as const)('%s', (engine, historyPage) => {
-    expect(historyPage(['l0'], false)).toStrictEqual({ events: replayed(engine, ['l0']) })
-    expect(historyPage(['l0'], true)).toStrictEqual({ events: replayed(engine, ['l0']), hasMore: false, oldestCursor: null })
+  it('a whole page for a legacy request, and one that says it is the last for a paginated one', () => {
+    const events = replayed('grok', ['l0']) as Parameters<typeof wholeHistoryPage>[0]
+    expect(wholeHistoryPage(events, false)).toStrictEqual({ events })
+    expect(wholeHistoryPage(events, true)).toStrictEqual({ events, hasMore: false, oldestCursor: null })
   })
 })
 
@@ -541,5 +600,61 @@ describe('asked by agent id', () => {
     await sessionGet({ sessionId: s.agentId, limit: 5 })
     expect(readAmpThread).toHaveBeenNthCalledWith(1, 'T-0123456789abcdef')
     expect(readAmpThread).toHaveBeenNthCalledWith(2, 'T-0123456789abcdef')
+  })
+})
+
+
+describe('history crossing a reader boundary', () => {
+  it('rejects results for a changed or removed binding, including an in-place mutation', async () => {
+    for (const change of ['mutate', 'remove']) {
+      const s = session('claude', { transcriptPath: '/read.jsonl' })
+      let finish!: () => void
+      const waiting = new Promise<void>((r) => { finish = r })
+      const adapter = { historyPage: async () => { await waiting; return { events: [], timestamp: MTIME.toISOString() } }, lastTurnText: async () => null }
+      const h = setup(s, [], () => adapter)
+      const result = h.sessionGet({ sessionId: s.sessionId })
+      if (change === 'mutate') s.transcriptPath = '/replacement.jsonl'
+      else h.deps.resolve.mockReturnValue(undefined)
+      finish()
+      expect(await result).toEqual({ error: 'ENGINE_STALE_REPLY', retryable: true })
+    }
+  })
+
+  it('answers a resumed conversation that its own process binds while the page is read, whatever its engine', async () => {
+    // A resume its own process confirmed is attached unbound (`boundAt: null`) until that process binds it: Hermes's
+    // next terminal record pass, Codex's first prompt, a Claude Code SessionStart that came late (CLI end to end run
+    // 45653603482, e2e/readerClose.e2e.ts). The same conversation, read the same way.
+    for (const engine of ['hermes', 'claude', 'codex']) {
+      const processIdentity = { pid: 7, executable: engine, startMarker: 'one' }
+      let row = session(engine, { transcriptPath: engine === 'hermes' ? null : `/${engine}.jsonl`,
+        codexHome: engine === 'codex' ? '/codex' : null, resumeOnly: true, boundAt: null, lastHookAt: 0, processIdentity })
+      let finish!: () => void
+      const waiting = new Promise<void>((r) => { finish = r })
+      const adapter = { historyPage: async () => { await waiting; return { events: [], timestamp: MTIME.toISOString() } }, lastTurnText: async () => null }
+      const h = setup(row, [], () => adapter)
+      h.deps.resolve.mockImplementation(() => row)
+      const result = h.sessionGet({ sessionId: row.agentId })
+      // The registry rebuilds the row it binds.
+      row = { ...row, boundAt: NOW, lastHookAt: NOW, processIdentity: { ...processIdentity } }
+      finish()
+      expect.soft(await result, engine).toEqual({ ...about(row, MTIME), id: row.agentId, events: [] })
+    }
+  })
+
+  it('returns explicit retry guidance and never invokes the inline pager on a failed worker read', async () => {
+    const refused = { error: 'ENGINE_TRANSCRIPT_REFUSED', retryable: false }
+    for (const [error, reply] of [
+      [new EngineReadError('ENGINE_REPLY_TOO_LARGE'), { error: 'ENGINE_REPLY_TOO_LARGE', retryable: false }],
+      [new Error('socket failed'), { error: 'ENGINE_UNAVAILABLE', retryable: true }],
+      // Read in this process, a refused transcript is the opener's own error; from a worker it is the code.
+      [new TranscriptRefused('not-a-file'), refused],
+      [new EngineReadError('ENGINE_TRANSCRIPT_REFUSED'), refused],
+    ] as const) {
+      const h = setup(session('codex', { transcriptPath: '/read.jsonl' }), [], () => ({
+        historyPage: async () => { throw error }, lastTurnText: async () => null,
+      }))
+      expect(await h.sessionGet({ sessionId: 'codex-session' })).toEqual(reply)
+      expect(h.pages.codex).not.toHaveBeenCalled()
+    }
   })
 })

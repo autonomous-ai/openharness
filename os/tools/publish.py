@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -41,6 +42,21 @@ def digest(path):
 
 def gh(*args):
     return subprocess.check_output(['gh', *map(str, args)], text=True, timeout=120).strip()
+
+
+def download_latest(repo, run, name, folder):
+    """The newest artifact named [name] in [run], into [folder]. A job run again keeps the first
+    attempt's artifact beside its own under the same name, and `gh run download --name` took the
+    first: 0.1.10's publication read the failed attempt's hardware receipt after a passing rerun."""
+    listing = json.loads(gh('api', f'repos/{repo}/actions/runs/{run}/artifacts?per_page=100&name={name}'))
+    found = [a for a in listing.get('artifacts', []) if a.get('name') == name and not a.get('expired')]
+    if not found:
+        raise ValueError(f'The image build has no {name} artifact.')
+    newest = max(found, key=lambda artifact: artifact['created_at'])
+    data = subprocess.check_output(['gh', 'api', f'repos/{repo}/actions/artifacts/{newest["id"]}/zip'], timeout=600)
+    folder.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        archive.extractall(folder)
 
 
 def read(path):
@@ -222,6 +238,16 @@ def validate_examples(folder, kind):
     return rows
 
 
+def validate_image_build(manifest, image, jobs):
+    conclusions = {job['name']: job['conclusion'] for job in jobs}
+    if image['head_sha'] != manifest['source_commit'] or conclusions.get('image') != 'success':
+        raise ValueError('The image does not match a successful build job.')
+    # hn's session and native terminal checks run beside the image build. Image
+    # runs from before that split checked them inside the image job instead.
+    if conclusions.get('runtime', 'success') != 'success':
+        raise ValueError('The image build has no successful hn runtime validation.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, required=True)
@@ -249,20 +275,19 @@ def main():
     jobs = json.loads(gh('api', f'repos/{args.repo}/actions/runs/{args.image}/jobs?filter=latest&per_page=100'))
     if run['conclusion'] != 'success' or run['status'] != 'completed' or run['path'] != '.github/workflows/os.yml':
         raise ValueError('The machine workflow did not finish successfully.')
-    if image['head_sha'] != manifest['source_commit'] or not any(j['name'] == 'image' and j['conclusion'] == 'success' for j in jobs['jobs']):
-        raise ValueError('The image does not match a successful build job.')
+    validate_image_build(manifest, image, jobs['jobs'])
     hardware = None
     if 'broadcom-offline' in manifest.get('capabilities', []):
         if not any(j['name'] == 'hardware' and j['conclusion'] == 'success' for j in jobs['jobs']):
             raise ValueError('The image build has no successful hardware installation job.')
-        gh('run', 'download', args.image, '--repo', args.repo, '--name', 'harness-os-hardware', '--dir', root / 'hardware')
+        download_latest(args.repo, args.image, 'harness-os-hardware', root / 'hardware')
         hardware = read(root / 'hardware/receipt.json')
         validate_hardware(manifest, hardware)
     nvidia = None
     if 'nvidia-offline' in manifest.get('capabilities', []):
         if not any(j['name'] == 'nvidia' and j['conclusion'] == 'success' for j in jobs['jobs']):
             raise ValueError('The image build has no successful NVIDIA installation job.')
-        gh('run', 'download', args.image, '--repo', args.repo, '--name', 'harness-os-nvidia-install', '--dir', root / 'nvidia')
+        download_latest(args.repo, args.image, 'harness-os-nvidia-install', root / 'nvidia')
         nvidia = read(root / 'nvidia/receipt.json')
         validate_nvidia(manifest, nvidia)
     examples = {}
@@ -323,7 +348,7 @@ def main():
 
 Arch Linux with the LTS kernel, labwc, foot, and an on-demand browser. No desktop panels or preinstalled development stacks.
 
-To install: follow the included `INSTALL.md` for Mac → USB → ThinkPad instructions. Verify the ISO's SHA-256, write the whole ISO to a USB stick, and boot an x86-64 PC with Secure Boot disabled. The USB opens the installer directly; installation works offline. Select the disk, enter the password twice and choose Install Harness. Shut down, remove the USB and boot the installed disk. The existing Wi-Fi page appears when disconnected, then bundled OpenCode opens on the left beside two terminal panes. Working Ethernet skips Wi-Fi setup. OpenCode retains its upstream model defaults and the local Harness guide. Super+n opens New Harness, Super+m connects a computer, and Super+t opens a shell directly. These shortcuts require no Shift; existing Ctrl+b bindings remain available. The installer erases the entire selected disk and does not resize another OS. Encryption is enabled by default.
+To install: follow the included `INSTALL.md` for Mac → USB → ThinkPad instructions. Verify the ISO's SHA-256, write the whole ISO to a USB stick, and boot an x86-64 PC with Secure Boot disabled. The USB opens the installer directly; installation works offline. Select the disk, enter the password twice and choose Install Harness. Shut down, remove the USB and boot the installed disk. The existing Wi-Fi page appears when disconnected, then bundled OpenCode opens on the left beside two terminal panes. Working Ethernet skips Wi-Fi setup. OpenCode starts on Muse Spark 1.3 Free, a free OpenCode Zen model that answers tool calls, with upstream provider defaults and the local Harness guide. Super+n opens New Harness, Super+m connects a computer, and Super+t opens a shell directly. These shortcuts require no Shift; existing Ctrl+b bindings remain available. The installer erases the entire selected disk and does not resize another OS. Encryption is enabled by default.
 
 {'The installer has four aligned fields: disk, encryption, password, repeat password. Disk choices fit on one line. Activate Install to begin; there is no second confirmation screen or minimum password length. Empty passwords are rejected. The account is me@harness. The password initially protects both the local account and, when enabled, the encrypted disk. There is no first-boot account wizard.' if interactive_install else ''}
 

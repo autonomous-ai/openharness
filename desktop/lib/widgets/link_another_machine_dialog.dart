@@ -12,6 +12,7 @@ import '../shortcuts/keymap_commands.dart' show describeKeyBinding;
 import '../state/app_state.dart';
 import '../terminal/terminal_text.dart';
 import 'box_chrome.dart';
+import 'desktop_chrome.dart' show DesktopChrome;
 import 'link_machine_dialog.dart';
 import 'link_machine_screen.dart';
 
@@ -22,6 +23,11 @@ const String kLinkServerLoginCommand = 'harness login';
 const String kLinkServerStartCommand =
     'harness start && harness remote-password set';
 final Uri kHarnessDownloadUrl = Uri.parse('https://www.autonomous.ai/harness');
+
+/// The same steps on a Windows machine, whose PowerShell has neither `curl | bash` nor, in version 5, `&&`.
+const String kLinkServerWindowsNote =
+    'On Windows, in PowerShell: irm https://cdn.autonomous.ai/harness/cli/install.ps1 | iex, '
+    'then harness login, harness start and harness remote-password set.';
 
 Future<void> showLinkAnotherMachineDialog(
   BuildContext context,
@@ -167,7 +173,7 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
       const _LinkEntry(
         'desktop',
         'Set up a desktop',
-        'macOS or Linux · install the app',
+        'macOS, Windows or Linux · install the app',
       ),
       const _LinkEntry(
         'server',
@@ -567,8 +573,16 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
               key: const Key('link-copy-all'),
             ),
           ),
+          const SizedBox(height: 8),
+          SelectableText(
+            kLinkServerWindowsNote,
+            style: boxMonoStyle(color: kBoxFaint),
+          ),
         ] else ...[
-          Text('1. Install Harness for macOS or Linux.', style: boxMonoStyle()),
+          Text(
+            '1. Install Tim for macOS, Windows or Linux.',
+            style: boxMonoStyle(),
+          ),
           const SizedBox(height: 4),
           SelectableText(
             kHarnessDownloadUrl.toString(),
@@ -578,7 +592,7 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
             spacing: 8,
             children: [
               _button(
-                'Download Harness',
+                'Download Tim',
                 () => unawaited(_download()),
                 focus: _guideFocus,
               ),
@@ -661,6 +675,7 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
             insetPadding: const EdgeInsets.fromLTRB(16, 56, 16, 18),
             elevation: 0,
             backgroundColor: Colors.transparent,
+            shape: DesktopChrome.bareDialogShape,
             child: _keys(
               Focus(
                 onKeyEvent: _key,
@@ -709,7 +724,7 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
                                 textAlignVertical: TextAlignVertical.center,
                                 decoration: InputDecoration(
                                   hintText: 'find a machine / desktop / SSH',
-                                  hintStyle: boxMonoStyle(color: kBoxFaint),
+                                  hintStyle: boxMonoStyle(color: kBoxHint),
                                   border: InputBorder.none,
                                   enabledBorder: InputBorder.none,
                                   focusedBorder: InputBorder.none,

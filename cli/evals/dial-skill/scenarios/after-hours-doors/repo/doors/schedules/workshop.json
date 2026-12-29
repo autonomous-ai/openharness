@@ -1,0 +1,10 @@
+{
+  "name": "workshop",
+  "label": "Workshop",
+  "doors": ["workshop"],
+  "days": ["mon", "tue", "wed", "thu", "fri", "sat"],
+  "from": "09:00",
+  "until": "20:00",
+  "credential": "badge",
+  "holders": "members"
+}

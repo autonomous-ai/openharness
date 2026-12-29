@@ -55,7 +55,7 @@ function daemon(reply: (payload: Json) => Json) {
 const base = (connect: (url: string) => PairSocket, over: Partial<PairCommandDeps> = {}): PairCommandDeps & { out: string[]; err: string[] } => {
   const out: string[] = []
   const err: string[] = []
-  return { port: 4242, machineId: async () => 'machine-a', connect, env: {}, output: (l) => out.push(l), error: (l) => err.push(l), out, err, ...over }
+  return { port: 4242, socketPath: null, machineId: async () => 'machine-a', connect, env: {}, output: (l) => out.push(l), error: (l) => err.push(l), out, err, ...over }
 }
 
 let dirs: string[] = []
@@ -80,8 +80,24 @@ describe('pairRequest: one request, settled once', () => {
     })
     const reply = await pairRequest(base(d.connect), { verb: 'status' })
     expect(reply).toEqual({ ok: true, n: 1 })
-    expect(d.connect).toHaveBeenCalledWith('ws://127.0.0.1:4242/api/local-ws')
+    expect(d.connect).toHaveBeenCalledWith('ws://127.0.0.1:4242/api/local-ws', {})
     expect(d.sockets[0].closes).toBe(1)
+    // Given the daemon's local credential, the loopback socket shows it: TCP upgrades without it are refused.
+    await pairRequest(base(d.connect, { localCredential: 'c'.repeat(43) }), { verb: 'status' })
+    expect(d.connect).toHaveBeenLastCalledWith('ws://127.0.0.1:4242/api/local-ws', { 'X-Harness-Local': 'c'.repeat(43) })
+  })
+
+  it('goes over the daemon\'s socket where it has one, and shows the port nothing, credential or not', async () => {
+    const d = daemon(() => ({ ok: true }))
+    await pairRequest(base(d.connect, { socketPath: '/data/daemon-4242.sock', socketPrivate: () => true, localCredential: 'c'.repeat(43) }), { verb: 'status' })
+    expect(d.connect).toHaveBeenCalledTimes(1)
+    expect(d.connect).toHaveBeenCalledWith('ws+unix:///data/daemon-4242.sock:/api/local-ws', {})
+  })
+
+  it('a socket that is missing or not private is not used, and the port is not tried', async () => {
+    const d = daemon(() => ({ ok: true }))
+    await expect(pairRequest(base(d.connect, { socketPath: '/nonexistent/daemon-4242.sock', localCredential: 'c'.repeat(43) }), { verb: 'status' })).rejects.toThrow(/not private/)
+    expect(d.connect).not.toHaveBeenCalled()
   })
 
   it('an error rejects with it; a close after it changes nothing and closes once', async () => {

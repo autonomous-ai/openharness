@@ -1,0 +1,88 @@
+{
+  "manifest_version": "0.3",
+  "name": "harness",
+  "display_name": "Harness",
+  "version": "0.0.0",
+  "description": "Start coding agents (Claude Code, Codex, and more) the person can watch and read.",
+  "long_description": "Harness runs coding agents (Claude Code, Codex, and other engines) in sessions of their own, on this computer or the person's other machines. The person can watch and join every one in Tim, the Harness app. With this extension, Claude can start harnesses, wait for them, read their answers and close them.\n\n**It needs the Harness CLI** (macOS or Linux):\n\n```\ncurl -fsSL https://harness.autonomous.ai/cli/install.sh | bash\nharness start\n```\n\nOn Linux the installer installs tmux and curl with apt-get, which asks for your password.\n\nNo account is needed for harnesses on this computer. Until the CLI is installed, the extension offers one tool, `harness_setup`, that says how to install it.\n\nClaude may give work to, and close, only the harnesses it started. The rest are the person's.",
+  "author": {
+    "name": "Autonomous",
+    "url": "https://harness.autonomous.ai"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/autonomous-ai/openharness"
+  },
+  "homepage": "https://harness.autonomous.ai/agents",
+  "documentation": "https://harness.autonomous.ai/agents",
+  "support": "https://github.com/autonomous-ai/openharness/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/bin.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/bin.mjs"]
+    }
+  },
+  "tools": [
+    {
+      "name": "harness_whoami",
+      "description": "Who you are to Harness: which agent, on which machine, whether you may start harnesses now and who can change that, and how much of your limit is left."
+    },
+    {
+      "name": "harness_list",
+      "description": "The harnesses on this machine: name, agent, state, who started each, when it was last active, its folder, and what it is about."
+    },
+    {
+      "name": "harness_search",
+      "description": "Search the conversations on this computer for the words that say them: every turn of every harness, live or stopped."
+    },
+    {
+      "name": "harness_machines",
+      "description": "The machines on this account: name, status, and which is this one, to run a harness on another of the person's machines."
+    },
+    {
+      "name": "harness_accounts",
+      "description": "The person's Claude Code and Codex accounts on each machine, by label: how much of the 5-hour and weekly limits is used, when each resets, and which harnesses run on each."
+    },
+    {
+      "name": "harness_start",
+      "description": "Start a new harness: an agent (claude, codex, opencode, pi, …) in a session of its own, working on a task in a new project Harness makes and owns (no approval) or in an existing folder (the engine asks the person to trust it). Prefer project."
+    },
+    {
+      "name": "harness_wait",
+      "description": "Wait until harnesses stop working, then say each one's state."
+    },
+    {
+      "name": "harness_read",
+      "description": "A harness's state and its last turn: what it was asked and what it answered."
+    },
+    {
+      "name": "harness_tell",
+      "description": "Give more work to a harness you started, on any machine, in the conversation it already has. Only while the person allows it."
+    },
+    {
+      "name": "harness_switch",
+      "description": "Move a Claude Code or Codex agent to another of the person's accounts on its machine, in the same conversation."
+    },
+    {
+      "name": "harness_settings",
+      "description": "What agents may do here, the person's settings: each one and whether it is on, or turn one on (once the person says yes) or off."
+    },
+    {
+      "name": "harness_close",
+      "description": "Close a harness you started, once it is done. Its conversation is kept: the person can resume it."
+    }
+  ],
+  "tools_generated": true,
+  "keywords": ["agents", "parallel", "claude-code", "codex", "orchestration", "tmux"],
+  "license": "MIT",
+  "privacy_policies": ["https://www.autonomous.ai/privacy"],
+  "compatibility": {
+    "platforms": ["darwin", "linux"],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { foldTranscript, lineToEvents, newTurnState, type LiveEvent } from './normalize.js'
+import { claudeTurnMark, foldTranscript, lineToEvents, newTurnState, type LiveEvent } from './normalize.js'
 
 const userPrompt = (text: string): string =>
   JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })
@@ -46,6 +46,30 @@ describe('folding a transcript that ends mid-turn', () => {
     // Nothing to recover: replaying here would resurrect a finished turn as a live one.
     expect(state.turnOpen).toBe(false)
     expect(events.map((event) => event.type)).toEqual(['turn_started', 'text_delta', 'turn_ended'])
+  })
+
+  // Claude Code writes each block of a message as a line of its own, each with the message's stop reason (2.1.322: every one of
+  // 86 thinking lines with `end_turn` in a transcript was followed by its message's text, also `end_turn`). Closed on the
+  // thinking, the turn ended before its answer was read: an agent's reply (Devon, 2026-11-12) had the narration from
+  // before its last tool and not its final paragraph.
+  it('ends a turn on its final message\'s text, not on the thinking line before it that carries the same stop reason', () => {
+    const state = newTurnState()
+    const thinking = (stop: string | null) => JSON.stringify({ type: 'assistant', message: { id: 'msg-9', role: 'assistant',
+      content: [{ type: 'thinking', thinking: 'What to say' }], stop_reason: stop } })
+    const final = JSON.stringify({ type: 'assistant', message: { id: 'msg-9', role: 'assistant',
+      content: [{ type: 'text', text: 'I opened #4208.' }], stop_reason: 'end_turn' } })
+    const events = [userPrompt('a question'), thinking('end_turn'), final].flatMap(line => lineToEvents(line, state))
+    const types = events.map(event => event.type)
+    expect(types.filter(type => type === 'turn_ended')).toHaveLength(1)
+    expect(types.at(-1)).toBe('turn_ended')
+    expect(types.indexOf('text_delta')).toBeLessThan(types.indexOf('turn_ended'))
+    expect(state.turnOpen).toBe(false)
+    // A turn whose last line is thinking alone stays open: the Stop hook closes it (core/turns/turnHooks.ts).
+    const alone = newTurnState()
+    const redacted = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'redacted_thinking', data: 'x' }],
+      stop_reason: 'end_turn' } })
+    for (const line of [userPrompt('another'), thinking('end_turn'), redacted]) lineToEvents(line, alone)
+    expect(alone.turnOpen).toBe(true)
   })
 
   it('keeps the turn open while a tool call is unresolved', () => {
@@ -100,6 +124,10 @@ describe('an interrupted turn', () => {
     const state = newTurnState()
     expect(lineToEvents(userPrompt(INTERRUPTS[0]), state)).toEqual([])
     expect(state.turnOpen).toBe(false)
+    // It says so: a lead that worked on after its turn's end was read is the core's to end (core/turns/turnHooks.ts).
+    expect(state.over).toBe(true)
+    lineToEvents(userPrompt('go'), state)
+    expect(state.over).toBe(false)
   })
 
   it('still treats a real prompt that only mentions an interrupt as a prompt', () => {
@@ -107,6 +135,30 @@ describe('an interrupted turn', () => {
     const events = lineToEvents(userPrompt('why do I keep seeing [Request interrupted by user]?'), state)
     expect(events[0]).toMatchObject({ type: 'turn_started' })
     expect(state.turnOpen).toBe(true)
+  })
+})
+
+// The devices read a transcript newest first when its engine died, to tell a turn it left open from one it ended (#5545):
+// the newest record with a word is the turn's state (lastAnswer.spec.ts readTurnOpen).
+describe('claudeTurnMark', () => {
+  it('a real prompt opens a turn', () => {
+    expect(claudeTurnMark(userPrompt('do a long thing'))).toBe(true)
+  })
+
+  it('the interrupt line, and its "for tool use" form, end it', () => {
+    for (const marker of ['[Request interrupted by user]', '[Request interrupted by user for tool use]']) {
+      expect(claudeTurnMark(userPrompt(marker))).toBe(false)
+    }
+  })
+
+  it('an answer, or a line that is not JSON: nothing', () => {
+    expect(claudeTurnMark(assistantText('an answer', 'end_turn'))).toBeNull()
+    expect(claudeTurnMark('not json')).toBeNull()
+  })
+
+  it('a /compact line or a !command is no prompt', () => {
+    expect(claudeTurnMark(userPrompt('/compact'))).toBeNull()
+    expect(claudeTurnMark(userPrompt('<bash-input>ls</bash-input><bash-stdout>a.txt</bash-stdout>'))).toBeNull()
   })
 })
 
@@ -251,5 +303,50 @@ describe('harness web tools render as the native cards', () => {
       assistantToolUse('t3', 'mcp__github__get_issue', { number: 1 }),
     ].flatMap((line) => lineToEvents(line, state))
     expect(events.find((e) => e.type === 'tool_start')).toMatchObject({ payload: { tool: 'mcp__github__get_issue', input: { number: 1 } } })
+  })
+})
+
+describe('the turns a transcript opens, counted', () => {
+  // What a Stop hook checks it closes only the turn it arrived during (core/turns/turnHooks.ts).
+  it('counts each turn a prompt or a blocking Stop hook opens, and nothing else', () => {
+    const state = newTurnState()
+    lineToEvents(userPrompt('one'), state)
+    lineToEvents(assistantText('done', 'end_turn'), state)
+    expect(state.opened).toBe(1)
+    lineToEvents(userPrompt('two'), state)
+    lineToEvents(JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, condition: 'tests pass', reason: 'one fails' } }), state)
+    expect(state.opened).toBe(2)
+    lineToEvents(assistantText('passed', 'end_turn'), state)
+    lineToEvents(JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, condition: 'tests pass', reason: 'one fails' } }), state)
+    expect(state.opened).toBe(3)
+  })
+})
+
+describe('tool_end outputTail', () => {
+  const assistantToolUse = (id: string, name: string, input: Record<string, unknown>): string =>
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } })
+  const result = (text: string) => JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: text }] } })
+  const endOf = (text: string, tool = 'Bash') => {
+    const state = newTurnState()
+    lineToEvents(assistantToolUse('t1', tool, { command: 'ls' }), state)
+    return lineToEvents(result(text), state).find((e) => e.type === 'tool_end')!.payload as { output: string; outputTail: string }
+  }
+
+  it('keeps the last 600 raw characters beside the clipped head', () => {
+    const raw = 'a'.repeat(4400) + 'z'.repeat(600)
+    const end = endOf(raw)
+    expect(end.output.startsWith('a'.repeat(2000))).toBe(true)
+    expect(end.outputTail).toBe('z'.repeat(600))
+  })
+
+  it('is on a shell result only', () => {
+    expect('outputTail' in endOf('Tests: 44 passed', 'Bash')).toBe(true)
+    expect('outputTail' in endOf('Tests: 44 passed', 'Read')).toBe(false)
+    expect('outputTail' in endOf('Tests: 44 passed', 'mcp__x__y')).toBe(false)
+  })
+
+  it('is the output itself when it is 600 characters or fewer', () => {
+    const end = endOf('Tests: 44 passed')
+    expect(end.outputTail).toBe(end.output)
   })
 })

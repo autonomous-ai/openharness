@@ -1,5 +1,8 @@
+import 'support/codex_accounts.dart';
+import 'support/no_accounts.dart';
 import 'support/open_harness.dart';
 import 'support/launch_menu.dart';
+import 'support/resource_picker.dart';
 
 import 'dart:async';
 
@@ -10,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/codex_profiles.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/harness_placement.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/state/pane_preset.dart';
@@ -76,6 +80,10 @@ class _Connection extends WsConn {
         ],
       });
     }
+    if (type == 'accounts_list') {
+      if (profiles.isEmpty) noAccounts();
+      return Future.value(codexAccounts(profiles));
+    }
     if (type == 'codex_profiles_list') {
       return Future.value({'profiles': profiles});
     }
@@ -92,6 +100,17 @@ class _Connection extends WsConn {
       return Future.value({});
     }
     final reply = Completer<Map<String, dynamic>>();
+    // A clone tile asks its status beside the create (#5664): held, as here
+    // the create's own answer says how it went.
+    if (type == 'agent_create_status' &&
+        requests.any(
+          (asked) =>
+              asked.type == 'agent_create' &&
+              asked.payload['creationId'] == payload['creationId'] &&
+              !asked.reply.isCompleted,
+        )) {
+      return reply.future;
+    }
     requests.add((type: type, payload: payload, reply: reply));
     return reply.future;
   }
@@ -202,20 +221,24 @@ void main() {
 
   for (final (dismiss, profile) in [
     ('escape', 'Work'),
-    ('outside', 'Default'),
+    ('outside', 'System default'),
     ('chooser', 'Work'),
   ]) {
     testWidgets(
-      'setup with $profile profile handles $dismiss without starting',
+      'setup with $profile account handles $dismiss without starting',
       (tester) async {
         newHarnessOpensInBox = true;
         addTearDown(() => newHarnessOpensInBox = false);
         final connection = _Connection(
           profiles: [
-            {'path': '/work/.codex-work', 'label': 'Work'},
+            {'id': 'work', 'path': '/work/.codex-work', 'label': 'Work'},
           ],
         );
-        final app = createApp(connectionForTest: (_) => connection);
+        // Connected, so that its accounts can be read.
+        final app = createApp(
+          connectionForTest: (_) => connection,
+          connected: true,
+        );
         addTearDown(app.dispose);
         app.machineStates['m']!.nodeOnline = true;
         app.adoptSessionForTest(terminal('a0', []));
@@ -242,7 +265,7 @@ void main() {
         await tester.tap(
           find.byKey(
             ValueKey(
-              profile == 'Default'
+              profile == 'System default'
                   ? 'new-harness-option-${NewHarnessController.defaultProfileId}'
                   : 'new-harness-option-profile:/work/.codex-work',
             ),
@@ -337,7 +360,7 @@ void main() {
         );
         expect(
           request.payload['codexHome'],
-          profile == 'Default' ? null : '/work/.codex-work',
+          profile == 'System default' ? null : '/work/.codex-work',
         );
         connection.created();
         await tester.pumpAndSettle();
@@ -561,10 +584,36 @@ void main() {
     expect(search.selected!.isCreate, isTrue);
   });
 
+  test(
+    'signed out, a tab takes the 128th harness and refuses the 129th',
+    () async {
+      final app = createApp(agents: deskMaxPanes + 1);
+      addTearDown(app.dispose);
+      for (var i = 0; i < deskMaxPanes - 1; i++) {
+        await app.addAgentToSwarm('m', 'a$i');
+      }
+
+      await app.assignAgentToPane(null, 'm', 'a${deskMaxPanes - 1}');
+      expect(app.lastError, isNull);
+      expect(app.activeSwarm.panes, hasLength(deskMaxPanes));
+
+      await app.assignAgentToPane(null, 'm', 'a$deskMaxPanes');
+      expect(
+        app.lastError,
+        'This tab holds 128 panes. Open another tab to add more.',
+      );
+      expect(app.activeSwarm.panes, hasLength(deskMaxPanes));
+      expect(
+        app.activeSwarm.panes.any((pane) => pane.agentId == 'a$deskMaxPanes'),
+        isFalse,
+      );
+    },
+  );
+
   test('new tab can open from a full tab; current tab can still focus an existing pane', () async {
-    final app = createApp();
+    final app = createApp(agents: deskMaxPanes + 1);
     addTearDown(app.dispose);
-    for (var i = 0; i < AppNotifier.maxPanes; i++) {
+    for (var i = 0; i < deskMaxPanes; i++) {
       await app.addAgentToSwarm('m', 'a$i');
     }
     final pane = picker(app, HarnessPlacement.currentTab);
@@ -577,7 +626,7 @@ void main() {
     expect(pane.actionLabel(pane.selected), 'Focus pane');
     expect(tab.canCreate, isTrue);
     expect(tab.selected!.isCreate, isTrue);
-    expect(tab.capacity, AppNotifier.maxPanes);
+    expect(tab.capacity, deskMaxPanes);
     tab.setQuery('Agent 0');
     final selected = tab.selected!.id;
     expect(tab.changePlacement(HarnessPlacement.currentTab), isTrue);
@@ -589,9 +638,40 @@ void main() {
     expect(tab.actionLabel(tab.selected), 'Focus pane');
     expect(tab.changePlacement(HarnessPlacement.newTab), isTrue);
     expect(tab.selected!.id, selected);
-    expect(tab.capacity, AppNotifier.maxPanes);
+    expect(tab.capacity, deskMaxPanes);
     expect(tab.canCreate, isTrue);
     expect(tab.actionLabel(tab.selected), 'Open in new tab');
+  });
+
+  // QA 2026-11-12: a full tab's footer said only "No room for another harness."; it says why, and what to do.
+  testWidgets('a full tab says so in the picker, and how to add more', (
+    tester,
+  ) async {
+    final app = createApp(connected: true, agents: deskMaxPanes + 1);
+    addTearDown(app.dispose);
+    for (var i = 0; i < deskMaxPanes; i++) {
+      await app.addAgentToSwarm('m', 'a$i');
+    }
+    await mount(tester, app);
+    await openHarnessPicker(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey('swarm-search-input')),
+      'Agent $deskMaxPanes',
+    );
+    await tester.pump();
+    expect(resourceSearch(tester).selected?.agentId, 'a$deskMaxPanes');
+    expect(
+      find.text('This tab is full. Open a new tab to add more.'),
+      findsOneWidget,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(app.activeSwarm.panes, hasLength(deskMaxPanes));
+    expect(
+      app.activeSwarm.panes.any((pane) => pane.agentId == 'a$deskMaxPanes'),
+      isFalse,
+    );
+    await tester.pumpWidget(const SizedBox());
   });
 
   test(
@@ -714,6 +794,7 @@ void main() {
       );
       final first = create();
       expect(app.swarms, [original]);
+      await pumpEventQueue();
       connection.requests.single.reply.completeError(
         const WsRequestTimeout('agent_create'),
       );
@@ -748,6 +829,7 @@ void main() {
         swarmId: original.id,
         placement: HarnessPlacement.currentTab,
       );
+      await pumpEventQueue();
       connection.created();
       expect(await creating, isNull);
       expect(app.swarms, [original]);
@@ -767,13 +849,14 @@ void main() {
       folder: '/missing',
       placement: HarnessPlacement.newTab,
     );
+    await pumpEventQueue();
     final request = connection.requests.single;
     request.reply.complete({
       'creationId': request.payload['creationId'],
       'state': 'failed',
       'failure': {'code': 'CWD_NOT_FOUND'},
     });
-    expect(await creating, contains('folder is unavailable'));
+    expect(await creating, contains('folder is no longer on'));
     expect(app.swarms, [original]);
     expect(original.panes.single.agentId, 'a0');
   });

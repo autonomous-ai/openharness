@@ -1,0 +1,7 @@
+[
+  { "id": "C-301", "lesson": "yard-tue", "level": "beginner", "child": "Hana Petrov", "age": 5, "phone": "01632 960 108" },
+  { "id": "C-302", "lesson": "yard-tue", "level": "beginner", "child": "Louis Adeyemi", "age": 6 },
+  { "id": "C-303", "lesson": "yard-wed", "level": "beginner", "child": "Gwen Sorley", "age": 5, "phone": "01632 960 126", "medical": "Wears a hearing aid on the left" },
+  { "id": "C-304", "lesson": "yard-fri", "level": "steady", "child": "Callum Reith", "age": 8, "phone": "01632 960 190" },
+  { "id": "C-305", "lesson": "yard-tue", "level": "beginner", "child": "Bea Tranter", "age": 5, "phone": "01632 960 144" }
+]

@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desktop onboarding · Required sign-in</title>
+<style>
+  :root {
+    --page: #0f0f0e; --text: #f5f5f0; --muted: #9a9a90; --line: rgba(255,250,240,.10);
+    --bg: #141413; --surface: #1c1c1a; --elev: #262624; --sub: #3a3a36;
+    --amber: #ff9f0a; --green: #32d74b; --red: #ff453a; --blue: #0a84ff; --rose: #e879a0; --gold: #d4a574;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 var(--sans); }
+  main { max-width: 1180px; margin: 0 auto; padding: 40px 16px 96px; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -.01em; }
+  h2 { font-size: 22px; margin: 64px 0 6px; }
+  h3 { font-size: 16px; margin: 28px 0 8px; color: var(--muted); font-weight: 600; }
+  p.lede { color: var(--muted); margin: 0 0 18px; max-width: 760px; }
+  .principles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 22px 0 6px; }
+  .principles div { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font-size: 15px; }
+  .principles b { display: block; margin-bottom: 2px; }
+  .note { color: var(--muted); font-size: 14px; margin: 10px 2px 0; max-width: 900px; }
+  .note b { color: var(--text); font-weight: 600; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .stack { display: grid; gap: 26px; }
+  @media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } }
+  .cap { margin: 8px 2px 0; font-size: 14px; color: var(--muted); }
+  .cap b { color: var(--text); }
+
+  /* A macOS window drawn at 1280x800 and scaled with its container (cqw units). */
+  .win { container-type: inline-size; width: 100%; aspect-ratio: 16 / 10; border-radius: 1cqw; overflow: hidden;
+    background: var(--bg); border: 1px solid rgba(255,255,255,.08); box-shadow: 0 2cqw 5cqw rgba(0,0,0,.55); position: relative; }
+  .win .bar { height: 4.6cqw; display: flex; align-items: center; gap: .6cqw; padding: 0 1.4cqw; border-bottom: 1px solid var(--line); background: #171716; }
+  .dots { display: flex; gap: .65cqw; margin-right: 1.6cqw; }
+  .dots i { width: 1.05cqw; height: 1.05cqw; border-radius: 50%; display: block; }
+  .dots i:nth-child(1) { background: #ff5f57; } .dots i:nth-child(2) { background: #febc2e; } .dots i:nth-child(3) { background: #28c840; }
+  .tab { font-size: 1.12cqw; color: var(--muted); padding: .6cqw 1.6cqw; border-radius: .6cqw; white-space: nowrap; display: flex; align-items: center; gap: .55cqw; }
+  .tab.on { background: var(--elev); color: var(--text); }
+  .tab img { width: 1.2cqw; height: 1.2cqw; border-radius: .25cqw; }
+  .tab .plus { font-size: 1.5cqw; color: var(--muted); }
+  .bar .sp { flex: 1; }
+  .bar .store { font-size: 1.05cqw; color: var(--muted); border: 1px solid var(--line); border-radius: 2cqw; padding: .35cqw 1.1cqw; }
+
+  /* Setup tour */
+  .tour { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .tour .stage { flex: 1; display: grid; grid-template-columns: 1fr 1.15fr; align-items: center; padding: 0 5cqw; gap: 3cqw;
+    background: radial-gradient(70cqw 50cqw at 80% 40%, rgba(255,159,10,.10), transparent 60%), radial-gradient(60cqw 40cqw at 10% 90%, rgba(232,121,160,.07), transparent 60%); }
+  .tour .kicker { font-size: 1.1cqw; letter-spacing: .14em; text-transform: uppercase; color: var(--amber); font-weight: 600; margin-bottom: 1.2cqw; }
+  .tour h4 { font-size: 3.5cqw; line-height: 1.08; margin: 0 0 1.6cqw; letter-spacing: -.02em; font-weight: 700; }
+  .tour .copy { font-size: 1.55cqw; line-height: 1.5; color: #cfcfc6; max-width: 34cqw; }
+  .tour .pager { display: flex; gap: .7cqw; margin-top: 3cqw; align-items: center; }
+  .tour .pager i { width: .75cqw; height: .75cqw; border-radius: 50%; background: var(--sub); display: block; }
+  .tour .pager i.on { width: 2.4cqw; border-radius: 1cqw; background: var(--amber); }
+  .tour .arrow { position: absolute; right: 2cqw; top: 46%; width: 3.6cqw; height: 3.6cqw; border-radius: 50%; background: rgba(255,255,255,.06);
+    border: 1px solid var(--line); display: grid; place-items: center; color: var(--text); font-size: 1.8cqw; }
+  .tour .foot { height: 7.6cqw; border-top: 1px solid var(--line); background: #121211; display: flex; flex-direction: column; justify-content: center; padding: 0 5cqw; gap: .8cqw; }
+  .tour .foot .row { display: flex; align-items: center; gap: 1cqw; font-size: 1.1cqw; color: var(--muted); }
+  .tour .foot .row .tri { font-size: .9cqw; }
+  .tour .foot .row .sp { flex: 1; }
+  .tour .foot .track { height: .45cqw; border-radius: .3cqw; background: var(--elev); overflow: hidden; }
+  .tour .foot .track i { display: block; height: 100%; background: linear-gradient(90deg, var(--amber), #ffb340); border-radius: .3cqw; }
+  .tour .foot .btn { background: var(--amber); color: #1a1205; font-weight: 700; font-size: 1.15cqw; padding: .55cqw 1.8cqw; border-radius: 2cqw; }
+  .tour .foot .log { font-family: var(--mono); font-size: .95cqw; color: var(--muted); line-height: 1.55; }
+
+  /* Illustrations */
+  .art { position: relative; height: 38cqw; }
+  .card { position: absolute; background: var(--surface); border: 1px solid var(--line); border-radius: 1.2cqw; box-shadow: 0 1.5cqw 3cqw rgba(0,0,0,.45); }
+  .mach { width: 16cqw; padding: 1.3cqw; }
+  .mach .t { font-size: 1.15cqw; font-weight: 600; display: flex; align-items: center; gap: .6cqw; }
+  .mach .t svg { width: 1.6cqw; height: 1.6cqw; }
+  .mach .s { font-size: .95cqw; color: var(--muted); margin-top: .3cqw; }
+  .mach .ag { display: flex; gap: .45cqw; margin-top: 1cqw; }
+  .mach .ag img { width: 2cqw; height: 2cqw; border-radius: .45cqw; }
+  .hub { width: 15cqw; height: 15cqw; border-radius: 50%; display: grid; place-items: center; text-align: center; font-weight: 700; font-size: 1.4cqw;
+    background: radial-gradient(circle at 35% 30%, #3a2a12, #1c1c1a 70%); border: 1px solid rgba(255,159,10,.35); box-shadow: 0 0 6cqw rgba(255,159,10,.18); }
+  .hub small { display: block; font-weight: 500; font-size: 1cqw; color: var(--muted); margin-top: .3cqw; }
+  svg.lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .panes4 { width: 42cqw; height: 30cqw; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: .6cqw; padding: .6cqw; }
+  .p { background: #161615; border: 1px solid var(--line); border-radius: .7cqw; overflow: hidden; display: flex; flex-direction: column; }
+  .p .h { display: flex; align-items: center; gap: .55cqw; font-size: .95cqw; padding: .55cqw .8cqw; border-bottom: 1px solid var(--line); color: #d4d4cc; }
+  .p .h img { width: 1.3cqw; height: 1.3cqw; border-radius: .3cqw; }
+  .p .h .m { color: var(--muted); font-family: var(--mono); font-size: .85cqw; margin-left: auto; }
+  .p .b { font-family: var(--mono); font-size: .92cqw; line-height: 1.55; padding: .7cqw .9cqw; color: #bdbdb4; flex: 1; overflow: hidden; }
+  .p .b .u { color: var(--text); }
+  .p .b .ok { color: var(--green); } .p .b .am { color: var(--amber); } .p .b .dim { color: #6b6b62; }
+  .busy { display: inline-block; width: .6cqw; height: .6cqw; border-radius: 50%; background: var(--amber); margin-right: .3cqw; box-shadow: 0 0 .8cqw var(--amber); }
+  .phone { width: 15cqw; height: 31cqw; border-radius: 2.4cqw; background: #0b0b0a; border: .5cqw solid #2c2c29; padding: 1.1cqw .9cqw; box-shadow: 0 2cqw 4cqw rgba(0,0,0,.6); }
+  .phone .notch { width: 5cqw; height: 1.1cqw; background: #2c2c29; border-radius: 1cqw; margin: 0 auto 1cqw; }
+  .phone .ask { margin-top: 1cqw; background: var(--surface); border: 1px solid rgba(255,159,10,.4); border-radius: 1cqw; padding: .9cqw; font-size: .95cqw; }
+  .phone .ask b { display: block; font-size: 1.05cqw; margin-bottom: .4cqw; }
+  .phone .btns { display: flex; gap: .5cqw; margin-top: .8cqw; }
+  .phone .btns span { flex: 1; text-align: center; padding: .45cqw 0; border-radius: .8cqw; background: var(--elev); font-size: .9cqw; }
+  .phone .btns span.y { background: var(--amber); color: #1a1205; font-weight: 700; }
+  .timeline { position: absolute; left: 0; right: 0; bottom: 1cqw; display: flex; align-items: center; gap: 1cqw; font-size: 1cqw; color: var(--muted); }
+  .timeline i { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, var(--line), transparent); }
+  .pill { font-size: .95cqw; border: 1px solid var(--line); border-radius: 2cqw; padding: .3cqw .9cqw; background: var(--surface); color: var(--text); }
+  .device img { width: 100%; height: 100%; object-fit: cover; border-radius: 1.4cqw; }
+
+  .tour .tagline { position: absolute; left: 5cqw; bottom: 9.4cqw; font-size: 1.05cqw; letter-spacing: .02em; color: var(--gold); opacity: .9; }
+  .keys { display: flex; gap: .7cqw; margin-bottom: 1.4cqw; }
+  .key { min-width: 3.6cqw; height: 3.6cqw; padding: 0 .9cqw; border-radius: .8cqw; display: grid; place-items: center; font-size: 1.8cqw; font-weight: 600;
+    background: linear-gradient(#2e2e2b, #222220); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 .35cqw 0 #111110, 0 1cqw 2cqw rgba(0,0,0,.4); }
+  .nh { background: var(--surface); border: 1px solid var(--line); border-radius: 1.1cqw; padding: 1.2cqw; box-shadow: 0 1.5cqw 3cqw rgba(0,0,0,.45); }
+  .nh .chips { display: flex; gap: .6cqw; flex-wrap: wrap; }
+  .nh .chip { font-size: 1.05cqw; }
+  .nh .field { margin-top: 1cqw; border: 1px solid rgba(255,159,10,.5); border-radius: .8cqw; padding: 1.1cqw 1.2cqw; font-size: 1.3cqw; background: #1a1916; min-height: 5.5cqw; }
+  .nh .cur, .palette .cur { display: inline-block; width: .15cqw; height: 1.4cqw; background: var(--amber); vertical-align: -.25cqw; margin-left: .15cqw; }
+  .nh .go { display: flex; justify-content: flex-end; margin-top: .8cqw; }
+  .nh .hint, .mini { font-size: 1cqw; color: var(--muted); }
+  .mini { display: flex; gap: .6cqw; margin-top: 1cqw; justify-content: center; }
+  .palette { background: var(--surface); border: 1px solid var(--line); border-radius: 1.1cqw; overflow: hidden; box-shadow: 0 1.5cqw 3cqw rgba(0,0,0,.45); }
+  .palette .q { padding: 1cqw 1.3cqw; font-size: 1.35cqw; border-bottom: 1px solid var(--line); }
+  .palette .r { display: flex; align-items: center; gap: .9cqw; padding: .75cqw 1.3cqw; font-size: 1.1cqw; }
+  .palette .r img { width: 1.6cqw; height: 1.6cqw; border-radius: .35cqw; }
+  .palette .r.on { background: rgba(255,159,10,.14); }
+  .palette .rm { font-size: .9cqw; color: var(--muted); }
+  .palette .mtag { margin-left: auto; font-size: .9cqw; color: var(--muted); border: 1px solid var(--line); border-radius: 2cqw; padding: .15cqw .7cqw; white-space: nowrap; }
+
+  .sel { background: rgba(255,159,10,.28); border-radius: .2cqw; padding: 0 .15cqw; }
+  .ghint { float: right; color: var(--muted); font-size: .85cqw; font-family: var(--sans); }
+  /* Workspace */
+  .ws { position: absolute; inset: 4.6cqw 0 0 0; display: flex; flex-direction: column; }
+  .welcome { margin: 1.2cqw 1.2cqw 0; background: linear-gradient(120deg, rgba(255,159,10,.10), rgba(232,121,160,.05) 55%, rgba(255,255,255,.02));
+    border: 1px solid rgba(255,159,10,.22); border-radius: 1cqw; padding: 1.3cqw 1.6cqw; display: flex; gap: 2cqw; align-items: center; }
+  .welcome .w1 { flex: 1.3; }
+  .welcome .w1 .t { font-size: 1.6cqw; font-weight: 700; letter-spacing: -.01em; }
+  .welcome .w1 .d { font-size: 1.12cqw; color: #cfcfc6; margin-top: .3cqw; }
+  .welcome .stats { flex: 1; display: grid; gap: .55cqw; font-size: 1.02cqw; }
+  .welcome .stats div { display: flex; align-items: center; gap: .6cqw; color: #d4d4cc; }
+  .welcome .stats img { width: 1.4cqw; height: 1.4cqw; border-radius: .3cqw; }
+  .meter { width: 7cqw; height: .5cqw; border-radius: .3cqw; background: var(--elev); overflow: hidden; flex: none; }
+  .meter i { display: block; height: 100%; border-radius: .3cqw; }
+  .welcome .x { color: var(--muted); font-size: 1.3cqw; align-self: flex-start; }
+  .panes { flex: 1; display: grid; gap: .8cqw; padding: 1.2cqw; min-height: 0; }
+  .panes .p .b { font-size: 1cqw; }
+  .composer { margin-top: .6cqw; border: 1px solid rgba(255,159,10,.45); border-radius: .7cqw; padding: .6cqw .8cqw; color: var(--text); font-family: var(--mono); font-size: 1cqw; background: #1a1916; }
+  .composer .cur { display: inline-block; width: .55cqw; height: 1.15cqw; background: var(--amber); vertical-align: -.2cqw; margin-left: .2cqw; }
+  .status { height: 2.6cqw; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 1.6cqw; padding: 0 1.4cqw; font-family: var(--mono); font-size: .9cqw; color: var(--muted); }
+  .status .sp { flex: 1; }
+  .game { background: radial-gradient(circle at 50% 30%, #1d2440, #0b0d17 70%); position: relative; flex: 1; }
+  .game .ship { position: absolute; left: 46%; bottom: 14%; width: 0; height: 0; border-left: 1.4cqw solid transparent; border-right: 1.4cqw solid transparent; border-bottom: 2.4cqw solid var(--amber); }
+  .game .rock { position: absolute; border-radius: 50%; background: #6b6b62; }
+  .game .score { position: absolute; left: 1cqw; top: .8cqw; font-family: var(--mono); font-size: 1cqw; color: var(--text); }
+  .game .star { position: absolute; width: .25cqw; height: .25cqw; background: #fff; border-radius: 50%; opacity: .7; }
+
+  /* Picker */
+  .pick { position: absolute; left: 30cqw; top: 13cqw; width: 26cqw; background: var(--surface); border: 1px solid var(--line); border-radius: 1cqw; box-shadow: 0 2cqw 4cqw rgba(0,0,0,.6); overflow: hidden; }
+  .pick .q { padding: 1cqw 1.3cqw; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 1.15cqw; }
+  .pick .r { display: flex; align-items: center; gap: .9cqw; padding: .8cqw 1.3cqw; font-size: 1.2cqw; }
+  .pick .r img { width: 1.6cqw; height: 1.6cqw; border-radius: .35cqw; }
+  .pick .r.on { background: rgba(255,159,10,.14); }
+  .pick .r .ck { margin-left: auto; color: var(--amber); }
+  .pick .sec { padding: .7cqw 1.3cqw .3cqw; font-size: .9cqw; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
+  .box { position: absolute; left: 30cqw; top: 7.5cqw; display: flex; gap: .8cqw; }
+  .chip { font-size: 1.15cqw; border: 1px solid var(--line); border-radius: 2cqw; padding: .45cqw 1.1cqw; background: var(--surface); display: flex; gap: .5cqw; align-items: center; }
+  .chip img { width: 1.4cqw; height: 1.4cqw; border-radius: .3cqw; }
+  .inline { position: absolute; inset: 7.5cqw 3cqw 4cqw 3cqw; }
+
+  /* 2026-10-11: the top right of the tab row. Icons, then Sign in or the account. */
+  .bar .ic { width: 2.6cqw; height: 2.6cqw; border-radius: .6cqw; display: grid; place-items: center; color: #cfcfc6; flex: none; }
+  .bar .ic img { width: 1.6cqw; height: 1.6cqw; display: block; }
+  .bar .ic svg { width: 1.45cqw; height: 1.45cqw; display: block; }
+  .bar .signin { margin-left: .5cqw; font-size: 1.08cqw; font-weight: 600; background: #bdcbdc; color: #14181d; border-radius: 2cqw; padding: .42cqw 1.25cqw; white-space: nowrap; }
+  .bar .avatar { margin-left: .5cqw; width: 2.2cqw; height: 2.2cqw; border-radius: 50%; background: rgba(189,203,220,.18); border: 1px solid rgba(189,203,220,.4); color: #bdcbdc;
+    display: grid; place-items: center; font-size: 1.05cqw; font-weight: 600; flex: none; }
+  .bar .oldpill { font-size: 1.05cqw; color: #bdcbdc; background: rgba(189,203,220,.10); border: 1px solid rgba(189,203,220,.14); border-radius: 2cqw;
+    padding: .38cqw 1.1cqw; display: flex; align-items: center; gap: .6cqw; white-space: nowrap; }
+  .bar .oldpill img { width: 1.4cqw; height: 1.4cqw; }
+  .acct { position: absolute; right: 1.2cqw; top: 4.9cqw; width: 21cqw; background: var(--elev); border: 1px solid rgba(255,250,240,.14); border-radius: 1cqw;
+    box-shadow: 0 1.500cqw 3.500cqw rgba(0,0,0,.6); padding: .6cqw; }
+  .acct .who { display: flex; align-items: center; gap: 1cqw; padding: .8cqw .8cqw 1cqw; border-bottom: 1px solid var(--line); margin-bottom: .5cqw; }
+  .acct .who .big { width: 3cqw; height: 3cqw; border-radius: 50%; background: rgba(189,203,220,.18); border: 1px solid rgba(189,203,220,.4); color: #bdcbdc;
+    display: grid; place-items: center; font-size: 1.35cqw; font-weight: 600; flex: none; }
+  .acct .who b { display: block; font-size: 1.2cqw; }
+  .acct .who div span { display: block; font-size: 1cqw; color: var(--muted); }
+  .acct .mi { display: flex; align-items: center; gap: .9cqw; font-size: 1.15cqw; padding: .65cqw .8cqw; border-radius: .6cqw; color: #e4e4dc; }
+  .acct .mi svg { width: 1.35cqw; height: 1.35cqw; color: var(--muted); flex: none; }
+  .acct .sep { height: 1px; background: var(--line); margin: .5cqw 0; }
+  .win.strip { aspect-ratio: auto; }
+  .win.strip .slice { height: 2.4cqw; background: var(--bg); }
+  .new { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #1a1205; background: var(--amber);
+    border-radius: 20px; padding: 2px 9px; vertical-align: 3px; margin-left: 8px; }
+  .update { background: var(--surface); border: 1px solid rgba(255,159,10,.35); border-radius: 12px; padding: 14px 16px; margin: 18px 0 6px; font-size: 15px; max-width: 900px; }
+  .update b { color: var(--text); }
+  .update a, .note a { color: var(--amber); }
+
+  /* 2026-10-11: the last step, sign in. */
+  .tour .stage.signin { grid-template-columns: 1.2fr 1fr; gap: 4cqw; }
+  .tour .stage.signin h4 { font-size: 3.1cqw; margin-bottom: 1.9cqw; }
+  .gets { display: grid; gap: 1.3cqw; }
+  .get { display: flex; gap: 1.2cqw; align-items: center; }
+  .get .gi { width: 2.9cqw; height: 2.9cqw; border-radius: .8cqw; background: rgba(255,159,10,.12); border: 1px solid rgba(255,159,10,.28);
+    display: grid; place-items: center; color: var(--amber); flex: none; }
+  .get .gi svg { width: 1.5cqw; height: 1.5cqw; }
+  .get b { display: block; font-size: 1.5cqw; font-weight: 600; }
+  .sibuttons { display: grid; gap: 1cqw; margin: 0 2cqw; }
+  .sibtn { display: flex; align-items: center; justify-content: center; gap: .9cqw; height: 4.1cqw; border-radius: 1cqw; font-size: 1.32cqw; font-weight: 600;
+    background: #fff; color: #1f1f1f; border: 1px solid #dadce0; }
+  .sibtn.apple { background: #000; color: #fff; border-color: #3a3a36; }
+  .sibtn.ghost { background: transparent; color: var(--text); border-color: rgba(255,250,240,.22); font-weight: 500; }
+  .sibtn img, .sibtn svg { width: 1.55cqw; height: 1.55cqw; }
+  .sior { display: flex; align-items: center; gap: .9cqw; color: var(--muted); font-size: .95cqw; }
+  .sior i { flex: 1; height: 1px; background: var(--line); }
+  .sihint { text-align: center; font-size: 1cqw; color: var(--muted); }
+  .siseal { text-align: center; font-size: .95cqw; color: var(--muted); border-top: 1px solid var(--line); padding-top: 1cqw; margin-top: .2cqw; }
+  .sifoot { display: flex; justify-content: center; margin-top: 1.2cqw; padding: 0 calc(2cqw + 1px); font-size: 1.15cqw; color: #bdbdb4; }
+  .zoom { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; place-items: center; z-index: 9; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Desktop onboarding: an account comes first</h1>
+  <p class="lede">Updated flow for review · 2026-10-12. Setup finishes, you sign in, then your workspace opens.
+    The screens below show each step; names and sessions are examples.</p>
+  <div class="update"><b>The flow:</b>
+    <a href="#setup-tour">1 · Setup &amp; tour</a> →
+    <a href="#signin-step">2 · Required sign-in</a> →
+    <a href="#first-workspace">3 · Your workspace</a>.<br>
+    Google, Apple or email. No Skip. <a href="#existing-users">Existing signed-out users</a> enter at sign-in;
+    signed-in installations go straight to their workspace.</div>
+  <p class="note">Desktop renders: <a href="required-sign-in.png">required sign-in</a> · <a href="command-tab-hints.png">tab shortcuts while Command is held</a>.</p>
+  <div class="principles">
+    <div><b>Teach while it installs</b>Five short slides on what Harness does, with the install as one quiet line underneath, like an OS installer.</div>
+    <div><b>One account, then your work</b>Sign in once before entering Harness. Your first workspace opens automatically after sign-in.</div>
+    <div><b>Use what they already have</b>If you have Claude Code or Codex, nothing else is downloaded, and your recent sessions open in tabs by project.</div>
+    <div><b>No status clutter</b>No Installed, Installs on start or Needs sign-in labels. An install or sign-in happens when you pick that agent.</div>
+  </div>
+
+  <!-- ===================== 1. SETUP TOUR ===================== -->
+  <h2 id="setup-tour">1. First launch: a tour while Harness sets up</h2>
+  <p class="lede">Five slides, about 6 s each, in order of importance; the arrow or dots move them by hand. Setup now includes the agents: Harness's own Node and CLI (about 30 MB), and, for someone
+    with no agents, OpenCode, Codex and Claude Code (about 290 MB). That took about 30–40 s on the VM's connection and would be nearer 2 minutes on 25 Mbit/s; on a slow connection the slides keep cycling.
+    The bottom line is the only sign of the install: one sentence, a thin bar and the real time left. ▸ opens the log; a failure turns that line red, with Retry.
+    Once everything is downloaded, the current slide finishes and the required sign-in page opens.
+    A computer already signed in goes straight to its workspace.</p>
+  <div class="stack">
+  <div class="win">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="sp"></span></div>
+    <div class="tour">
+      <div class="stage">
+        <div>
+          <div class="kicker">Welcome to Harness</div>
+          <h4>All your machines,<br>one window.</h4>
+          <div class="copy">Your laptop, the desktop under your desk, a box in the cloud. Run agents on any of them and switch between them like tabs.</div>
+          <div class="pager"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="art">
+          <svg class="lines" viewBox="0 0 100 80" preserveAspectRatio="none">
+            <path d="M50 40 L20 14" stroke="rgba(255,159,10,.45)" stroke-width=".25" stroke-dasharray="1 1" fill="none"/>
+            <path d="M50 40 L84 18" stroke="rgba(255,159,10,.45)" stroke-width=".25" stroke-dasharray="1 1" fill="none"/>
+            <path d="M50 40 L52 72" stroke="rgba(255,159,10,.45)" stroke-width=".25" stroke-dasharray="1 1" fill="none"/>
+          </svg>
+          <div class="hub" style="left:36%;top:31%;position:absolute"><div><img src="../../../desktop/assets/app_icon.png" alt="" style="width:5.5cqw;height:5.5cqw;display:block;margin:0 auto .5cqw">Harness<small>this Mac</small></div></div>
+          <div class="card mach" style="left:0;top:0"><div class="t"><svg viewBox="0 0 24 24" fill="none" stroke="#d4d4cc" stroke-width="1.6"><rect x="3" y="5" width="18" height="11" rx="1.5"/><path d="M1 19h22"/></svg>MacBook</div><div class="s">2 agents working</div><div class="ag"><img src="../../../desktop/assets/model-icons/claude.png" alt=""><img src="../../../desktop/assets/engine-icons/codex.png" alt=""></div></div>
+          <div class="card mach" style="right:0;top:3cqw"><div class="t"><svg viewBox="0 0 24 24" fill="none" stroke="#d4d4cc" stroke-width="1.6"><rect x="4" y="4" width="16" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></svg>Studio desktop</div><div class="s">1 agent working</div><div class="ag"><img src="../../../desktop/assets/engine-icons/opencode.png" alt=""></div></div>
+          <div class="card mach" style="left:36%;bottom:0"><div class="t"><svg viewBox="0 0 24 24" fill="none" stroke="#d4d4cc" stroke-width="1.6"><rect x="4" y="3" width="16" height="7" rx="1"/><rect x="4" y="14" width="16" height="7" rx="1"/><path d="M8 6.5h.01M8 17.5h.01"/></svg>Cloud box</div><div class="s">3 agents working</div><div class="ag"><img src="../../../desktop/assets/engine-icons/codex.png" alt=""><img src="../../../desktop/assets/model-icons/claude.png" alt=""><img src="../../../desktop/assets/engine-icons/pi.png" alt=""></div></div>
+        </div>
+      </div>
+      <div class="tagline">All your machines. All your agents. One command center.</div>
+      <div class="arrow">›</div>
+      <div class="foot"><div class="row"><span class="tri">▸</span><span>Setting up Harness on this Mac</span><span class="sp"></span><span>about 42 s left</span></div><div class="track"><i style="width:8%"></i></div></div>
+    </div>
+  </div>
+  <p class="cap"><b>1 · Machines.</b> The bottom line names no component: no tmux, no Node, no CLI.</p>
+
+  <div class="win">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="sp"></span></div>
+    <div class="tour">
+      <div class="stage">
+        <div>
+          <div class="kicker">Every agent</div>
+          <h4>All your agents,<br>side by side.</h4>
+          <div class="copy">Claude Code, Codex, OpenCode and a dozen more in one grid. Give each job to the agent that is best at it.</div>
+          <div class="pager"><i></i><i class="on"></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="art" style="display:grid;place-items:center">
+          <div class="card panes4" style="position:relative">
+            <div class="p"><div class="h"><img src="../../../desktop/assets/model-icons/claude.png" alt="">Claude Code<span class="m">api</span></div><div class="b"><span class="u">› add rate limits</span><br><span class="ok">✓</span> middleware.ts<br><span class="busy"></span>running tests…</div></div>
+            <div class="p"><div class="h"><img src="../../../desktop/assets/engine-icons/codex.png" alt="">Codex<span class="m">web</span></div><div class="b"><span class="u">› fix the login page</span><br><span class="ok">✓</span> 3 files changed<br>done in 41 s</div></div>
+            <div class="p"><div class="h"><img src="../../../desktop/assets/engine-icons/opencode.png" alt="">OpenCode<span class="m">docs</span></div><div class="b"><span class="u">› write the changelog</span><br><span class="busy"></span>writing…</div></div>
+            <div class="p"><div class="h"><img src="../../../desktop/assets/engine-icons/cursor.png" alt="">Cursor<span class="m">ios</span></div><div class="b"><span class="u">› review PR #212</span><br><span class="am">?</span> needs your answer</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="tagline">All your machines. All your agents. One command center.</div>
+      <div class="arrow">›</div>
+      <div class="foot"><div class="row"><span class="tri">▸</span><span>Setting up Harness on this Mac</span><span class="sp"></span><span>about 36 s left</span></div><div class="track"><i style="width:22%"></i></div></div>
+    </div>
+  </div>
+  <p class="cap"><b>2 · Agents.</b></p>
+
+
+  <div class="win">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="sp"></span></div>
+    <div class="tour">
+      <div class="stage">
+        <div>
+          <div class="kicker">Always there</div>
+          <h4>Sessions that<br>keep going.</h4>
+          <div class="copy">Close the lid, quit, restart. Every session on all your machines is where you left it, conversation and all.</div>
+          <div class="pager"><i></i><i></i><i class="on"></i><i></i><i></i></div>
+        </div>
+        <div class="art">
+          <div class="card p" style="left:2cqw;top:2cqw;width:38cqw;height:26cqw;position:absolute">
+            <div class="h"><img src="../../../desktop/assets/model-icons/claude.png" alt="">Claude Code<span class="m">api · main</span></div>
+            <div class="b"><span class="dim">Yesterday 18:02</span><br><span class="u">› migrate the users table</span><br><span class="ok">✓</span> migration 0042 written<br><span class="dim">─── Mac restarted ───</span><br><span class="dim">Today 09:14 · resumed</span><br><span class="u">› now backfill the emails</span><br><span class="busy"></span>working…</div>
+          </div>
+          <div class="timeline"><span class="pill">Mon 18:02</span><i></i><span class="pill">restart</span><i></i><span class="pill" style="border-color:rgba(255,159,10,.5)">Tue 09:14 · same session</span></div>
+        </div>
+      </div>
+      <div class="tagline">All your machines. All your agents. One command center.</div>
+      <div class="arrow">›</div>
+      <div class="foot"><div class="row"><span class="tri">▸</span><span>Setting up Harness on this Mac</span><span class="sp"></span><span>about 22 s left</span></div><div class="track"><i style="width:58%"></i></div></div>
+    </div>
+  </div>
+  <p class="cap"><b>3 · Persistent sessions.</b></p>
+
+  <div class="win">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="sp"></span></div>
+    <div class="tour">
+      <div class="stage">
+        <div>
+          <div class="kicker">On the go</div>
+          <h4>Your agents<br>in your pocket.</h4>
+          <div class="copy">The Harness phone app shows every session on all your machines. When an agent needs you, answer from anywhere.</div>
+          <div class="pager"><i></i><i></i><i></i><i class="on"></i><i></i></div>
+        </div>
+        <div class="art" style="display:grid;place-items:center">
+          <div class="phone">
+            <div class="notch"></div>
+            <div class="p" style="height:12cqw"><div class="h"><img src="../../../desktop/assets/engine-icons/codex.png" alt="">Codex<span class="m">web</span></div><div class="b" style="font-size:.85cqw"><span class="u">› ship the pricing page</span><br><span class="ok">✓</span> built<br><span class="busy"></span>deploying…</div></div>
+            <div class="ask"><b>Codex needs you</b>Deploy to production?<div class="btns"><span>Not now</span><span class="y">Deploy</span></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="tagline">All your machines. All your agents. One command center.</div>
+      <div class="arrow">›</div>
+      <div class="foot"><div class="row"><span class="tri">▸</span><span>Setting up Harness on this Mac</span><span class="sp"></span><span>about 12 s left</span></div><div class="track"><i style="width:78%"></i></div></div>
+    </div>
+  </div>
+  <p class="cap"><b>4 · The Harness phone app.</b> Could carry a QR code to get the app.</p>
+
+  <div class="win">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="sp"></span></div>
+    <div class="tour">
+      <div class="stage">
+        <div>
+          <div class="kicker">On your desk</div>
+          <h4>The Harness<br>device.</h4>
+          <div class="copy">It shows what every agent on all your machines is doing. Turn and press to answer the one that needs you.</div>
+          <div class="pager"><i></i><i></i><i></i><i></i><i class="on"></i></div>
+        </div>
+        <div class="art device" style="height:30cqw"><img src="../../../desktop/assets/devices/harness-desk.webp" alt="The Harness device on a desk"></div>
+      </div>
+      <div class="tagline">All your machines. All your agents. One command center.</div>
+      
+      <div class="foot"><div class="row"><span style="color:var(--green)">●</span><span style="color:var(--text)">Harness is ready.</span><span class="sp"></span></div><div class="track"><i style="width:100%;background:var(--green)"></i></div></div>
+    </div>
+  </div>
+  <p class="cap"><b>5 · The Harness device.</b> Everything is downloaded here. At the end of this slide,
+    the required sign-in page is next. If already signed in, the workspace opens.</p>
+
+  <div class="win">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="sp"></span></div>
+    <div class="tour">
+      <div class="stage" style="filter:brightness(.55)">
+        <div>
+          <div class="kicker">Every agent</div>
+          <h4>All your agents,<br>side by side.</h4>
+          <div class="pager"><i></i><i class="on"></i><i></i><i></i><i></i></div>
+        </div>
+        <div></div>
+      </div>
+      <div class="foot" style="height:16cqw;justify-content:flex-start;padding-top:1.4cqw">
+        <div class="row"><span class="tri">▾</span><span>Setting up Harness on this Mac</span><span class="sp"></span><span>about 36 s left</span></div>
+        <div class="track"><i style="width:22%"></i></div>
+        <div class="log">✓ Terminal tools ready<br>↓ Harness runtime 112 of 187 MB<br>↓ Agents: OpenCode ✓, Codex 61 of 137 MB, Claude Code 88 of 105 MB</div>
+      </div>
+    </div>
+  </div>
+  <p class="cap"><b>Details open.</b> Today's setup information, folded away; Copy diagnostics moves here.</p>
+  </div>
+  <p class="note"><b>Tagline:</b> "All your machines. All your agents. One command center." sits under every slide. The longer "Now all in one command center, yours to run" reads well once but is long for a line repeated under every slide; it could be the last slide's copy instead.
+    <b>Underneath:</b> the setup checklist, its first-task field and the "Next: start your first harness" footer leave the first screen.
+    OpenCode downloads only when the Mac has no Claude Code, Codex or OpenCode at all (in #1067, including programs installed but never run). Help ▸ Welcome Tour can show the slides again.</p>
+
+  <!-- ===================== 1b. SIGN IN (2026-10-11) ===================== -->
+  <h2 id="signin-step">1b. Sign in to continue <span class="new">Required</span></h2>
+  <p class="lede">One page between the tour and the first workspace. It says what signing in adds in three lines, and has two buttons, with Continue with email centered beneath them. There is no surrounding card. Sign-in is required. Nothing else.
+    It shows at the moment Harness used to open by itself: the end of the slide on screen, once setup is done.
+    Agent downloads continue during setup. The first agents start once an account arrives.</p>
+  <div class="stack">
+  <div class="win">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="sp"></span></div>
+    <div class="tour">
+      <div class="stage signin">
+        <div>
+          <h4>Sign in to take<br>your agents everywhere.</h4>
+          <div class="gets">
+            <div class="get"><div class="gi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg></div><b>All your machines, one window</b></div>
+            <div class="get"><div class="gi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg></div><b>Your agents on your phone</b></div>
+            <div class="get"><div class="gi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg></div><b>Same tabs on every computer</b></div>
+          </div>
+        </div>
+        <div>
+          <div class="sibuttons">
+            <div class="sibtn"><img src="../../../desktop/assets/sign-in/google.svg" alt="">Continue with Google</div>
+            <div class="sibtn apple"><img src="../../../desktop/assets/sign-in/apple.svg" alt="">Continue with Apple</div>
+          </div>
+          <div class="sifoot"><span>Continue with email</span></div>
+        </div>
+      </div>
+      <div class="tagline">All your machines. All your agents. One command center.</div>
+      <div class="foot"><div class="row"><span style="color:var(--green)">●</span><span style="color:var(--text)">Sign in to continue.</span><span class="sp"></span></div><div class="track"><i style="width:100%;background:var(--green)"></i></div></div>
+    </div>
+  </div>
+  <p class="cap"><b>The page.</b> Left: what an account adds. Right: Continue with Google and Continue with Apple. No background card surrounds the buttons. Continue with email is centered beneath them. No other words. Return presses Continue with Google.
+    <b>After a click</b> the page stays exactly as it is: the browser opens, and when the account arrives Harness opens, signed in.</p>
+  </div>
+  <p class="note" style="line-height:1.7"><b>Who sees it:</b> every desktop computer without an account, including existing installations and relaunches after setup. A computer already signed in (from the terminal, say) opens Harness directly, including when offline.<br>
+    <b>When:</b> at the end of the slide on screen once setup is done. On Linux, where setup has its own screen and no tour, it shows right after setup.<br>
+    <b>Ready after sign-in:</b> agent downloads finish during setup. First-arrival agents start after sign-in; saved local panes are preserved.<br>
+    <b>Sign in:</b> Google or Apple, in the browser, as today. When the account arrives, Harness opens on the same first workspace, signed in.<br>
+    <b>Continue with email:</b> opens the browser on the Autonomous sign-in page, which takes an email and the code sent to it. Kept small on purpose: waiting for a code is slower, and most people will use Google or Apple. New to the desktop app; the sign-in page and the phone app already work this way.<br>
+    <b>While the browser is open:</b> nothing on the page changes. Every control stays live: press a button again to open the browser again, or pick another way in to switch. Escape cancels the attempt. If the browser cannot open, a Copy sign-in link action appears.<br>
+    <b>Two main buttons:</b> Google and Apple, with email centered beneath. Every native sign-in uses this same page; the old fleet-map card and phone-scanning option are removed.<br>
+    <b>Required:</b> there is no Skip. Cancelling or failing sign-in leaves this page available for another attempt. Explicit sign-out and a server-rejected session return here. Saved work and running harnesses survive behind the page.<br>
+    <b>Before the first result:</b> an account is now required. If nobody is at the keyboard when setup ends, Harness waits here. Closing and reopening the app returns to this step.<br>
+    <b>Shorter tour:</b> five slides: machines, agents, persistent sessions, the phone app and the device. The ⌘P and ⌘N slides are removed. Help ▸ Welcome Tour uses the same five slides.</p>
+
+  <h2 id="existing-users">1c. Existing users: the next launch after updating</h2>
+  <p class="lede">If you used Harness without an account, this is the screen you see when you next open the updated app.
+    You go straight here, without repeating setup or the tour. It is the same required sign-in page as a new user's.</p>
+  <img src="required-sign-in.png" alt="Desktop sign-in screen: Sign in to take Harness everywhere, with Continue with Google, Continue with Apple, and centered Continue with email. The footer says Sign in to continue."
+    style="display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--line)">
+  <p class="cap"><b>Actual Desktop render.</b> Use Google, Apple or email to sign in or create an account. There is no Skip.</p>
+  <div class="principles">
+    <div><b>Open the updated app</b>Signed out: this page. Already signed in: your workspace, including when offline.</div>
+    <div><b>Sign in once</b>Finish in your browser. Cancelling or a failed attempt keeps this page ready to try again.</div>
+    <div><b>Return to your work</b>Your saved local tabs and panes are preserved. Harnesses already running on this computer keep running during sign-in.</div>
+  </div>
+  <p class="note">After signing in, your saved workspace opens. Existing users do not repeat the first-time agent setup shown below.</p>
+
+  <h2 id="session-expired">1d. If your session expires</h2>
+  <p class="lede">The same sign-in page returns, with “Your session ended. Sign in again to continue.” in the footer. Escape cancels a sign-in attempt and keeps this page open. Your saved workspace and running harnesses survive.</p>
+  <div class="win"><img src="session-expired.png" alt="The shared required sign-in page after a session expires" style="display:block;width:100%;height:auto"></div>
+  <p class="cap"><b>Offline is different:</b> a temporary network outage keeps an already signed-in workspace available, on both Desktop and TUI. Sign-in is required when the server rejects the session or you sign out.</p>
+
+  <h2 id="tui-signin">1e. Sign in from your terminal</h2>
+  <p class="lede">The TUI requires the same account. Choose Google, Apple or email to use a browser. Over SSH, copy the browser link or use a phone already signed in to Harness. Escape cancels the attempt; Ctrl+C quits without stopping your harnesses.</p>
+  <pre id="tui-sign-in-capture" style="padding:24px;background:#171819;border-radius:14px;overflow:auto;line-height:1.5;font-size:14px">Sign in to Harness
+
+All your machines. Your tabs everywhere.
+
+Your saved tabs stay here. Running harnesses keep running.
+
+
+
+
+
+› Continue with Google
+  Continue with Apple
+  Continue with email
+  Continue with your phone
+
+↑↓ choose   enter open   esc cancel   ^C quit
+</pre>
+  <p class="cap">Captured from the native terminal fixture. Successful sign-in returns to your saved tabs. A rejected session brings this page back; a temporary network outage allows an already signed-in account to keep working.</p>
+
+  <!-- ===================== 2. NEW USER ===================== -->
+  <h2 id="first-workspace">2. After sign-in: someone with no agents yet</h2>
+  <p class="lede">Your account is connected and your avatar is in the toolbar. One tab, three ordinary harness panes. OpenCode runs full height on the left, ready and focused, with a first task in its
+    message box. Codex and Claude Code, downloaded during the setup tour, simply open on the right, each on its own sign-in screen.
+    No special panes: these are the same panes ⌘N makes, and each has the usual × to close it.</p>
+  <div class="win">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="tab on">code</span><span class="tab"><span class="plus">+</span></span><span class="sp"></span><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></span><span class="ic"><img src="../../../desktop/assets/devices/harness-mark.png" alt="Devices"></span><span class="ic"><img src="../../../desktop/assets/store/polymath.png" alt="Harness Store"></span><span class="avatar">D</span></div>
+    <div class="ws">
+      <div class="panes" style="grid-template-columns: 1.25fr 1fr; grid-template-rows: 1fr 1fr">
+        <div class="p" style="grid-row: 1 / span 2">
+          <div class="h"><img src="../../../desktop/assets/engine-icons/opencode.png" alt="">OpenCode<span class="m">~/harnesses/first-project</span></div>
+          <div class="b" style="display:flex;flex-direction:column;justify-content:center;align-items:center;gap:1.2cqw">
+            <pre style="margin:0;font-family:var(--mono);font-size:.95cqw;line-height:1.05;color:#d4d4cc">                                 ▄
+█▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
+█  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
+▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀</pre>
+            <div style="width:88%;border-left:.25cqw solid #6d8cff;background:#1f1f1d;padding:1cqw 1.2cqw">
+              <div style="color:var(--text)">make a small web page that shows today's date<span class="cur" style="display:inline-block;width:.55cqw;height:1.1cqw;background:#d4d4cc;vertical-align:-.2cqw;margin-left:.2cqw"></span></div>
+              <div style="margin-top:.8cqw"><span style="color:#6d8cff">Build</span> <span class="dim">·</span> Muse Spark 1.3 Free <span class="dim">OpenCode Zen</span></div>
+            </div>
+            <div class="dim" style="width:88%;text-align:right">tab agents&nbsp;&nbsp;ctrl+p commands</div>
+            <div class="dim"><span style="color:var(--amber)">●</span> Tip Run /connect to add an AI provider and start coding</div>
+          </div>
+        </div>
+        <div class="p"><div class="h"><img src="../../../desktop/assets/engine-icons/codex.png" alt="">Codex<span class="m">first-project</span><span style="margin-left:.8cqw;color:var(--muted)">×</span></div>
+          <div class="b">Welcome to <b style="color:var(--text)">Codex</b>, OpenAI's command-line coding agent<br><br>
+            Sign in with ChatGPT to use Codex as part of your paid plan<br>or connect an API key for usage-based billing<br><br>
+            <span style="color:#5ac8fa">&gt; 1. Sign in with ChatGPT</span><br>&nbsp;&nbsp;&nbsp;2. Sign in with Device Code<br>&nbsp;&nbsp;&nbsp;3. Provide your own API key<br><br><span class="dim">Press enter to continue</span></div></div>
+        <div class="p"><div class="h"><img src="../../../desktop/assets/model-icons/claude.png" alt="">Claude Code<span class="m">first-project</span><span style="margin-left:.8cqw;color:var(--muted)">×</span></div>
+          <div class="b">Welcome to <b style="color:var(--text)">Claude Code</b><br><br>
+            Select login method:<br><br><span style="color:#e8927c">❯ 1. Claude account with subscription</span><br>&nbsp;&nbsp;&nbsp;2. Anthropic Console account<br>&nbsp;&nbsp;&nbsp;3. 3rd-party platform<br><br><span class="dim">Enter to confirm</span></div></div>
+      </div>
+      <div class="status"><span>Harnesses 3</span><span>Machines 1</span><span>Models 0</span><span class="sp"></span><span>first-project</span></div>
+    </div>
+  </div>
+  <p class="cap"><b>The first screen after signing in to Harness.</b> All three are each agent's own screen: OpenCode's start screen with a first task typed in, Codex's and Claude Code's sign-in. Each agent has its own account setup; × closes either pane.</p>
+  <p class="note"><b>Logic:</b>
+    <b>Downloads happen during the setup tour,</b> not here: OpenCode from the first second (its installer needs only curl), and Codex and Claude Code with one npm command as soon as
+    setup's own Node is in place (both are npm packages, installed into <code>~/.local</code> exactly as the panes would). The Details line in the tour lists them.
+    <b>When Harness opens</b> (as soon as Harness itself is ready), it creates three ordinary harnesses in one new project. OpenCode opens on its own default screen, focused, with a first
+    task typed into its own message box but not sent: Return sends it; to write something else, the person clears the line first (that is OpenCode's box, so Harness cannot pre-select the text).
+    Codex and Claude Code get no message, so they open on their own sign-in. Nothing in these three panes is drawn by Harness.
+    <b>On a slow network</b> the tour simply lasts longer: Harness opens only when all three agents are in place, so no pane ever shows an install.
+    <b>If a sign-in can't be reached</b> (for example Anthropic blocked on the network), the pane keeps the agent's own error as a shell instead of disappearing. Fixed today on #1052,
+    found by this flow on a VM. <b>Only for someone with none of the three agents</b>; anyone with Claude Code or Codex gets section 3, and OpenCode is not downloaded for them.</p>
+
+  <h2>3. Arrival: someone who already uses Claude Code and Codex</h2>
+  <p class="lede">Their most recent sessions that are not running anywhere open by themselves. Most recent means most recently active: the same order as ⌘P and the recent list on ⌘T, by each conversation's last activity. With both agents, tab 1 holds the most recently active Claude Code session and the most recently active Codex session side by side,
+    so the first thing they see is two agents at once; tab 2 holds the next 3 most recently active, mixing both where they can. No strip or banner: the Claude Code and Codex limits stay in the footer, with a low one in amber.</p>
+  <div class="win">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span>
+      <span class="tab on">harness-web</span><span class="tab">api-server</span><span class="tab"><span class="plus">+</span></span><span class="sp"></span><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></span><span class="ic"><img src="../../../desktop/assets/devices/harness-mark.png" alt="Devices"></span><span class="ic"><img src="../../../desktop/assets/store/polymath.png" alt="Harness Store"></span><span class="avatar">D</span></div>
+    <div class="ws">
+      <div class="panes" style="grid-template-columns: 1fr 1fr">
+        <div class="p"><div class="h"><img src="../../../desktop/assets/engine-icons/codex.png" alt="">Codex<span class="m">harness-web · main</span></div><div class="b"><span class="dim">20 min ago</span><br><span class="u">› find why the build is slow</span><br><span class="ok">✓</span> 3 fixes, build 94 s → 31 s<br>Opened PR #418. Want me to also cache the lint step?<div class="composer"><span class="cur"></span></div></div></div>
+        <div class="p"><div class="h"><img src="../../../desktop/assets/model-icons/claude.png" alt="">Claude Code<span class="m">harness-web · auth-redesign</span></div><div class="b"><span class="dim">2 h ago</span><br><span class="u">› make the sign-in page match the new brand</span><br><span class="ok">✓</span> SignIn.tsx, theme.ts updated<br>Want me to update the screenshots in the docs too?</div></div>
+      </div>
+      <div class="status"><span>Harnesses 5</span><span>Machines 1</span><span>Models 0</span><span style="display:flex;align-items:center;gap:.5cqw"><img src="../../../desktop/assets/model-icons/claude.png" alt="" style="width:1.2cqw;height:1.2cqw">64%</span><span style="display:flex;align-items:center;gap:.5cqw;color:var(--amber)"><img src="../../../desktop/assets/engine-icons/codex.png" alt="" style="width:1.2cqw;height:1.2cqw">14%</span><span class="sp"></span><span>MacBook</span><span>harness-web</span></div>
+    </div>
+  </div>
+  <p class="cap"><b>Tab 1: one Claude Code and one Codex</b>, each that agent's most recently active session. Typing in either picks the conversation up where it stopped.</p>
+  <div class="win" style="margin-top:22px">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span>
+      <span class="tab">harness-web</span><span class="tab on">api-server</span><span class="tab"><span class="plus">+</span></span><span class="sp"></span><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></span><span class="ic"><img src="../../../desktop/assets/devices/harness-mark.png" alt="Devices"></span><span class="ic"><img src="../../../desktop/assets/store/polymath.png" alt="Harness Store"></span><span class="avatar">D</span></div>
+    <div class="ws">
+      <div class="panes" style="grid-template-columns: 1.2fr 1fr; grid-template-rows: 1fr 1fr">
+        <div style="grid-row: 1 / span 2; display:grid"><div class="p"><div class="h"><img src="../../../desktop/assets/model-icons/claude.png" alt="">Claude Code<span class="m">api-server · rate-limits</span></div><div class="b"><span class="dim">yesterday</span><br><span class="u">› add per-key rate limits</span><br><span class="ok">✓</span> middleware.ts, limits.test.ts<br>All 214 tests pass. Shall I write the migration for the keys table?</div></div></div>
+        <div class="p"><div class="h"><img src="../../../desktop/assets/engine-icons/codex.png" alt="">Codex<span class="m">api-server · main</span></div><div class="b"><span class="dim">yesterday</span><br><span class="u">› why do p99 latencies spike at 9am</span><br><span class="ok">✓</span> traced to the cache warm-up job</div></div>
+        <div class="p"><div class="h"><img src="../../../desktop/assets/engine-icons/codex.png" alt="">Codex<span class="m">ios-app · checkout</span></div><div class="b"><span class="dim">3 days ago</span><br><span class="u">› write e2e tests for checkout</span><br><span class="am">?</span> stopped: needed a test card number</div></div>
+      </div>
+      <div class="status"><span>Harnesses 5</span><span>Machines 1</span><span>Models 0</span><span style="display:flex;align-items:center;gap:.5cqw"><img src="../../../desktop/assets/model-icons/claude.png" alt="" style="width:1.2cqw;height:1.2cqw">64%</span><span style="display:flex;align-items:center;gap:.5cqw;color:var(--amber)"><img src="../../../desktop/assets/engine-icons/codex.png" alt="" style="width:1.2cqw;height:1.2cqw">14%</span><span class="sp"></span><span>MacBook</span><span>harness-web</span></div>
+    </div>
+  </div>
+  <p class="cap"><b>Tab 2: the next 3 sessions, both agents where possible</b>, one large and two stacked. Tabs take Harness's usual names.</p>
+  <p class="note"><b>Logic:</b> sessions are Claude Code and Codex conversations on this Mac from the last 30 days, most recently active first: the same <code>lastActivityAt</code> order ⌘P and the ⌘T recents use (the daemon's <code>session_search</code>, as the welcome page reads it today).
+    <b>Only sessions that are not running:</b> a conversation that is open right now in a terminal, an editor or another app is left alone, so bringing sessions into Harness never interrupts
+    the person's work. Those stay in ⌘P, where they can be taken over on purpose.
+    <b>Both agents:</b> tab 1 = the most recently active Claude Code session + the most recently active Codex session. Tab 2 = the next 3 most recently active, swapping in the other agent's next one if all 3 would be the same agent.
+    <b>One agent:</b> that agent's 2 most recently active in tab 1, the next 3 in tab 2. <b>Fewer sessions:</b> tab 1 fills first; tab 2 exists only if something is left.
+    <b>Installed but no sessions yet:</b> one empty pane on that agent, focused.
+    A pane shows its conversation at once, and its agent starts when the person types in it, so 5 panes do not start 5 agents. That "start on first keystroke" pane is the one new piece of plumbing here.</p>
+
+  <!-- ===================== 4. PICKER ===================== -->
+  <h2>4. Choosing an agent: no badges</h2>
+  <p class="lede">The picker lists agents and nothing else. Anything an agent needs is handled after you pick it, inside its own pane.</p>
+  <div class="stack">
+    <div>
+      <div class="win">
+        <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="tab">harness-web</span><span class="tab on">New Tab</span><span class="tab"><span class="plus">+</span></span><span class="sp"></span></div>
+        <div class="box"><span class="chip"><img src="../../../desktop/assets/engine-icons/codex.png" alt="">Codex ⌄</span><span class="chip">This Mac ⌄</span><span class="chip">harness-web ⌄</span></div>
+        <div class="pick">
+          <div class="q">Search agents</div>
+          <div class="sec">Yours</div>
+          <div class="r on"><img src="../../../desktop/assets/engine-icons/codex.png" alt="">Codex<span class="ck">✓</span></div>
+          <div class="r"><img src="../../../desktop/assets/model-icons/claude.png" alt="">Claude Code</div>
+          <div class="sec">More agents</div>
+          <div class="r"><img src="../../../desktop/assets/engine-icons/opencode.png" alt="">OpenCode</div>
+          <div class="r"><img src="../../../desktop/assets/engine-icons/cursor.png" alt="">Cursor</div>
+          <div class="r"><img src="../../../desktop/assets/engine-icons/copilot.png" alt="">Copilot</div>
+          <div class="r"><img src="../../../desktop/assets/engine-icons/grok.png" alt="">Grok</div>
+        </div>
+      </div>
+      <p class="cap"><b>The picker:</b> agents you use first, then the rest. No status words.</p>
+    </div>
+    <div>
+      <div class="win">
+        <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="tab">harness-web</span><span class="tab on"><img src="../../../desktop/assets/engine-icons/cursor.png" alt="">Cursor</span><span class="tab"><span class="plus">+</span></span><span class="sp"></span></div>
+        <div class="ws">
+          <div class="panes" style="grid-template-columns:1fr">
+            <div class="p"><div class="h"><img src="../../../desktop/assets/engine-icons/cursor.png" alt="">Cursor<span class="m">harness-web</span></div>
+              <div class="b" style="display:grid;place-items:center;text-align:center;font-family:var(--sans);font-size:1.3cqw">
+                <div><div style="font-size:1.7cqw;color:var(--text);font-weight:600;margin-bottom:.6cqw">Getting Cursor ready…</div>
+                  <div style="width:24cqw;margin:0 auto" class="meter"><i style="width:58%;background:var(--amber)"></i></div>
+                  <div style="margin-top:.8cqw;color:var(--muted)">about 10 s · your message is waiting and goes as soon as it starts</div></div>
+              </div></div>
+          </div>
+        </div>
+      </div>
+      <p class="cap"><b>After picking one that isn't installed:</b> its pane opens at once with one progress line, and the message is sent when it starts.
+        For one that needs a sign-in, the pane shows that agent's own sign-in screen.<br>
+        <b>What exists today:</b> Store harnesses already get a progress panel like this while they install (Fetch, Set up, Check; <code>dsh_install_panel.dart</code>).
+        An <b>agent</b> install (Cursor, Copilot, Grok…) does not: its pane prints "harness: installing the engine — this pane becomes the agent when it finishes", the install command and the installer's raw output.
+        This brings the Store panel's treatment to agents. You said to build it, so it's in the build.</p>
+    </div>
+  </div>
+
+  <!-- ===================== 5. TOP RIGHT (2026-10-11) ===================== -->
+  <h2 id="top-right">5. Your account in the toolbar</h2>
+  <p class="lede">Search, Devices and Harness Store are icons, followed by your avatar.
+    The workspace opens with an account. If the server rejects the session, the required sign-in page returns. A temporary network outage keeps the signed-in workspace available.</p>
+  <div class="stack">
+  <div>
+  <div class="win strip">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="tab on">code</span><span class="tab"><span class="plus">+</span></span><span class="sp"></span><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></span><span class="oldpill"><img src="../../../desktop/assets/devices/harness-mark.png" alt="">Devices</span><span class="oldpill"><img src="../../../desktop/assets/store/polymath.png" alt="">Harness Store</span></div>
+    <div class="slice"></div>
+  </div>
+  <p class="cap"><b>Previous toolbar, for reference.</b> Search, then Devices and Harness Store as pills with their names.</p>
+  </div>
+
+  <div>
+  <div class="win strip">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="tab on">code</span><span class="tab"><span class="plus">+</span></span><span class="sp"></span><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></span><span class="ic"><img src="../../../desktop/assets/devices/harness-mark.png" alt="Devices"></span><span class="ic"><img src="../../../desktop/assets/store/polymath.png" alt="Harness Store"></span><span class="avatar">D</span></div>
+    <div class="slice"></div>
+  </div>
+  <p class="cap"><b>Normal workspace.</b> Your avatar: your initial in a circle. A click opens its menu, below.</p>
+  </div>
+  <div>
+  <div class="win strip">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="tab on">code</span><span class="tab"><span class="plus">+</span></span><span class="sp"></span><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></span><span class="ic"><img src="../../../desktop/assets/devices/harness-mark.png" alt="Devices"></span><span class="ic"><img src="../../../desktop/assets/store/polymath.png" alt="Harness Store"></span><span class="avatar">D</span></div>
+    <div class="slice" style="height:25.5cqw"></div>
+    <div class="acct">
+      <div class="who"><span class="big">D</span><div><b>Dee</b><span>dee@example.com</span></div></div>
+      <div class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg>Add Phone</div>
+      <div class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.9 1.8-1.8 0-.5-.2-.9-.5-1.200-.3-.3-.5-.7-.5-1.200 0-1 .8-1.800 1.800-1.800H17a4 4 0 0 0 4-4c0-4.400-4-8-9-8z"/><circle cx="7.500" cy="11.500" r=".9"/><circle cx="10.500" cy="7.500" r=".9"/><circle cx="15" cy="7.500" r=".9"/></svg>Customize Harness</div>
+      <div class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16v-5a6 6 0 1 1 12 0v5l1.500 2h-15L6 16z"/><path d="M10 20.500a2 2 0 0 0 4 0"/></svg>Notifications</div>
+      <div class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.500M12 18.500V21M3 12h2.500M18.500 12H21M5.600 5.600l1.800 1.800M16.600 16.600l1.800 1.800M5.600 18.400l1.800-1.800M16.600 7.400l1.800-1.800"/></svg>Settings</div>
+      <div class="sep"></div>
+      <div class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M15 8l4 4-4 4M19 12H9"/></svg>Sign out</div>
+    </div>
+  </div>
+  <p class="cap"><b>New, the avatar clicked.</b> A short menu: who is signed in, then Add Phone, Customize Harness, Notifications, Settings and Sign out. Each row opens something the app already has.</p>
+  </div>
+  </div>
+  <p class="note" style="line-height:1.7"><b>Icons:</b> each keeps its own mark and its click; the name moves to the tooltip, with the shortcut where there is one ("Explore Harness Store · ⌘S").<br>
+    <b>Session recovery:</b> A rejected session returns to the same required page as onboarding. Signing in again opens the saved workspace; there is no dismissible recovery card.<br>
+    <b>Avatar:</b> the first letter of your name, or of your email. Its tooltip is your name and email. Not your Google or Apple photo yet: the Mac title bar is native and does not load pictures from the web.<br>
+    <b>Where:</b> Mac and Linux, same order. Linux keeps its bell between Search and Devices. The browser app is not changed.<br>
+    <b>Narrow window:</b> tabs give way first, as today; Devices is the first icon to drop; the avatar always stays.<br>
+    <b>The menu:</b> Add Phone stays available once a phone is linked. Customize Harness opens customization. Notifications opens Settings ▸ Notifications. Settings opens Settings. Sign out returns to the required sign-in page and preserves saved local panes.</p>
+
+  <h2>Updated 2026-10-12</h2>
+  <p class="note"><b>Shorter flow:</b> five tour slides; ⌘P and ⌘N are removed. The sign-in buttons stand alone, with Continue with email centered below.<br><b>Required account on Desktop and TUI:</b> sign-in is mandatory, including on existing signed-out installations and the TUI bundled with Harness OS. Sign-out and rejected sessions return to required sign-in. An already signed-in account can keep working through a temporary network outage. First-arrival agents start after sign-in.<br><b>Harness OS:</b> install → OS Wi-Fi or Ethernet setup → launch TUI → sign in → workspace. The installer works offline, and Super+W can reopen network settings before sign-in. Browser behavior is unchanged.</p>
+
+  <details style="margin-top:32px"><summary style="color:var(--muted);cursor:pointer">Earlier design decisions · October 8–11 (superseded where noted above)</summary>
+  <h2>Checked: can it be built (2026-10-08)</h2>
+  <p class="note" style="font-size:15px;line-height:1.7">
+    <b>Recent sessions and their order (screen 3): yes.</b> The daemon's <code>session_search</code>, asked with a time and no words, returns recent Claude Code and Codex sessions with engine,
+    folder, title and last activity; the welcome page reads it today and sorts by <code>lastActivityAt</code>, as ⌘P does. Whether a conversation is open somewhere else is what the daemon already
+    checks before resuming one (it refuses a conversation open in another terminal).<br>
+    <b>Panes whose agent starts on the first keystroke (screen 3 only):</b> new plumbing, the largest piece of this build. Screen 2 no longer needs it.<br>
+    <b>Friendly agent install (screen 4): built</b> as #1069 and checked on a fresh VM.</p>
+
+  <h2>Decided</h2>
+  <p class="note" style="font-size:15px;line-height:1.7">
+    <b>Tour:</b> 7 slides: machines, agents, ⌘P, ⌘N, persistent sessions, the Harness phone app, the Harness device; it cycles until every download is done. Tagline "All your machines. All your agents. One command center." Harness opens by itself once Harness and all agents are downloaded; no button.<br>
+    <b>New users:</b> OpenCode, Codex and Claude Code all download during the setup tour. Then one tab: OpenCode full height on the left with a first task pre-filled; Codex and Claude Code stacked on the right on their own sign-in screens. Ordinary panes, closable. No game, no webview. Nothing is downloaded for someone who already has Claude Code or Codex.<br>
+    <b>Not in this build:</b> any webview or preview. Help ▸ Welcome Tour is in the macOS menu bar's Help menu.<br>
+    <b>Existing users:</b> only sessions not running anywhere. Tab 1 = most recently active Claude Code + most recently active Codex; tab 2 = the next 3 most recently active, both agents where possible (order = ⌘P / ⌘T recents, by last activity); one agent = its own recent sessions.
+    A pane's agent starts on the first keystroke. No welcome strip.<br>
+    <b>Pickers:</b> no status badges; agent installs get a friendly progress screen instead of installer text (built: #1069, checked on a fresh VM).<br>
+    <b>Not changed:</b> the footer and everything outside onboarding. (Footers in these renders now match the app: usage on the left after Models.)<br>
+    <b>Still open:</b> nothing; waiting for your approval.</p>
+
+  <h2>Earlier decision · 2026-10-11</h2>
+  <p class="note" style="font-size:15px;line-height:1.7">
+    <b>Sign-in page (1b):</b> the last step on a computer new to Harness that is not signed in: four things an account adds, one line each, Continue with Google, Continue with Apple, and under them Skip (left) and Continue with email (right). The first workspace is built behind it. Shown once.<br>
+    <b>Top right (5):</b> Search, Devices and Harness Store as icons; then Sign in, which becomes your avatar. Mac and Linux.<br>
+    <b>Settled with you on 2026-10-11:</b> the page's words (one headline, four lines); Google and Apple as the only buttons; Skip on the left and Continue with email on the right under the card; nothing on the page changes while the browser is open; no line before Sign in; the avatar opens a short menu: Add Phone, Customize Harness, Notifications, Settings, Sign out. No "…" on any row.<br>
+    <b>Built as proposed, say if not:</b> (a) people already using Harness without an account get the button only, never the page; (b) Linux shows the page after its setup screen; (c) the browser app stays as it is; (d) the avatar is your initial, not your photo.<br>
+    <b>Found while building:</b> the pressed button dims for the moment before its browser opens, and the line at the foot reads "Signing in…" once the browser has approved, so the wait is not silent. Continue with email is also on the sign-in that Sign in (top right) opens, except in a short window, where one more row would push the "you were signed out" line off the screen.<br>
+    <b>Supersedes:</b> "Harness opens by itself … no button" above, for a computer that is not signed in. Signed in, that still holds.</p>
+  </details>
+</main>
+</body>
+</html>

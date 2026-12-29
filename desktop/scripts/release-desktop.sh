@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cut a desktop release: work out the next version, tag it, push the tag. CI does everything else —
-# ../.github/workflows/release-desktop.yml builds macOS + Linux, publishes to GCS, and creates the
+# ../.github/workflows/release-desktop.yml builds macOS, Linux and Windows, publishes to GCS, and creates the
 # GitHub Release. The tag IS the version; CI never bumps on its own. Tags are "vX.Y.Z_desktop" — the
 # "_desktop" suffix is stripped by release-desktop.yml before anything treats it as a version; it
 # exists only so this tag never also triggers the CLI's "vX.Y.Z_cli" or the backend's "vX.Y.Z_backend"
@@ -16,6 +16,7 @@
 #                                                      # generated commit list
 #   bash scripts/release-desktop.sh --wait             # finish when this tag is live and verified
 #   bash scripts/release-desktop.sh --prepare          # package the pushed PR head during final checks; no publication
+#   bash scripts/release-desktop.sh --allow-older      # a rollback: older code under a higher version
 #
 # THE NEXT VERSION COMES FROM TWO SOURCES, AND BOTH MATTER. Git tags alone are not enough: this repo
 # had one tag (v1.0.52) while the live manifest was already serving 1.0.61, because
@@ -23,7 +24,7 @@
 # have produced 1.0.53 — a version LOWER than what users already run, which every app refuses to
 # install (semverGt in lib/update/desktop_updater.dart) while the release still looks successful. So
 # the current version is max(highest git tag, highest version in the manifest), across ALL of the
-# manifest's desktop-* keys, not just the macOS one.
+# manifest's desktop-* and tim-* keys, not just the macOS one.
 #
 # Requires: git, curl, python3, push access to origin; gh for --wait. No GCS credentials — the manifest is read
 # over public HTTPS, exactly as scripts/upload-desktop.sh reads it.
@@ -44,6 +45,7 @@ WAIT=0
 PREPARE=0
 DO_MINOR=0
 ALLOW_NO_MANIFEST=0
+ALLOW_OLDER=0
 NEW_VER=""
 NOTES_FILE=""
 
@@ -56,9 +58,10 @@ for arg in "$@"; do
     --prepare) PREPARE=1 ;;
     --minor) DO_MINOR=1 ;;
     --allow-no-manifest) ALLOW_NO_MANIFEST=1 ;;
+    --allow-older) ALLOW_OLDER=1 ;;
     --notes-file) want_notes_file=1 ;;
     --notes-file=*) NOTES_FILE="${arg#*=}" ;;
-    -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "ERROR unknown flag: $arg" >&2; exit 1 ;;
     *) NEW_VER="$arg" ;;
   esac
@@ -148,8 +151,9 @@ LAST_TAG=""
 TAG_VER="${TAG_VER:-0.0.0}"
 
 # --- current version, source 2: the highest version actually being served ---
-# Every desktop-* key, because each publisher only ever wrote its own: a linux-only publish would be
-# invisible if we read desktop-macos alone, and stepping over it is how a downgrade gets released.
+# Every desktop-* and tim-* key, because each publisher only ever wrote its own: a linux-only publish would be
+# invisible if we read one key alone, and stepping over it is how a downgrade gets released. After the bridge
+# release the desktop-* keys stay frozen at its version and Tim's carry every release (RELEASE.md).
 GCS_READ="$(curl -fsSL --connect-timeout 10 --max-time 30 "$META_URL" 2>/dev/null | python3 -c '
 import json, re, sys
 try:
@@ -160,7 +164,7 @@ if not isinstance(data, dict):
     sys.exit(0)
 best, holder = None, ""
 for key, entry in data.items():
-    if not key.startswith("desktop-") or not isinstance(entry, dict):
+    if not key.startswith(("desktop-", "tim-")) or not isinstance(entry, dict):
         continue
     version = entry.get("version")
     if not isinstance(version, str):
@@ -189,6 +193,34 @@ if [ -z "$GCS_VER" ]; then
     echo "      Re-run with --allow-no-manifest only if the bucket is genuinely down." >&2
     exit 1
   fi
+fi
+
+# --- preflight: this release must contain the one before it ---
+# HEAD on origin/$BRANCH is not enough: a checkout nobody updated is on it too, and a tag cut there ships
+# older code under a newer version, which every app installs. v1.2.36_desktop was cut that way on
+# October 1, 2026, twenty commits behind v1.2.35_desktop, and v0.3.82_cli on October 12.
+# Checked against the highest tag and against the tag of the version being served: they differ when a
+# tag's release never published. A rollback is the one release that means to do this. Not for --prepare,
+# which publishes nothing: its candidate is a PR's head, and the release itself is cut after the merge.
+contains_release() {
+  local tag="$1" sha
+  git rev-parse -q --verify "refs/tags/$tag" >/dev/null || return 0
+  sha="$(git rev-list -n1 "$tag")"
+  git merge-base --is-ancestor "$sha" "$HEAD_SHA" 2>/dev/null && return 0
+  if [ "$ALLOW_OLDER" -eq 1 ]; then
+    echo ">> WARNING HEAD (${HEAD_SHA:0:12}) does not contain $tag (${sha:0:12}) — releasing older code (--allow-older)" >&2
+    return 0
+  fi
+  echo "ERROR HEAD (${HEAD_SHA:0:12}) does not contain $tag (${sha:0:12})." >&2
+  echo "      This release would ship older code under a newer version, taking back" >&2
+  echo "      $(git rev-list --count "$HEAD_SHA..$sha") commit(s) that $tag already shipped." >&2
+  echo "      Update this checkout first: git fetch origin && git checkout --detach origin/$BRANCH" >&2
+  echo "      Re-run with --allow-older only to roll back on purpose." >&2
+  exit 1
+}
+if [ "$PREPARE" -eq 0 ]; then
+  [ -z "$LAST_TAG" ] || contains_release "$LAST_TAG"
+  contains_release "v${GCS_VER}_desktop"
 fi
 
 # --- the next version ---
@@ -233,7 +265,7 @@ if [ -n "$NOTES_FILE" ]; then
   cat "$NOTES_FILE" > "$NOTES"
 else
   {
-    printf 'Harness Desktop %s\n\n' "$VER"
+    printf 'Tim %s\n\n' "$VER"
     if [ -n "$LAST_TAG" ]; then
       git log --no-merges --pretty='- %s' "${LAST_TAG}..HEAD"
     else
@@ -246,7 +278,7 @@ fi
 # --- summary (shared by dry runs and real ones) ---
 echo ""
 echo "  last git tag       ${LAST_TAG:-（none）} ($TAG_VER)"
-echo "  live on GCS        $GCS_VER (highest of the desktop-* keys: $GCS_KEY)"
+echo "  live on GCS        $GCS_VER (highest of the desktop-* and tim-* keys: $GCS_KEY)"
 if version_gt "$GCS_VER" "$TAG_VER"; then
   echo "  NOTE               the manifest is ahead of git — versions were published without a tag."
   echo "                     Bumping from tags alone here would publish a downgrade."
@@ -277,7 +309,7 @@ git tag -a "$TAG" --cleanup=verbatim -F "$NOTES"
 git push origin "$TAG"
 
 echo ""
-echo "  pushed $TAG → CI builds macOS + Linux, publishes to GCS, and cuts the GitHub Release."
+echo "  pushed $TAG → CI builds macOS, Linux and Windows, publishes to GCS, and cuts the GitHub Release."
 echo "  watch (from repo root): python3 scripts/watch-desktop-release.py $TAG --sha $HEAD_SHA"
 echo ""
 if [ "$WAIT" -eq 1 ]; then

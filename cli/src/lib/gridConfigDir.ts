@@ -1,21 +1,22 @@
 /**
  * The private config directory an engine is given when its provider lives in a file.
  *
- * Pi is the case this exists for: it reads providers out of a directory, and `PI_CODING_AGENT_DIR`
- * moves that directory. Rather than edit `~/.pi/agent/models.json` — someone else's file, which
- * would outlive the agent and survive every uninstall — the daemon writes a directory it owns and
- * points the engine at that. The user's own configuration is never opened, and deleting the
- * directory undoes the whole thing.
+ * OpenCode's config file and Pi's provider extension are the usual cases. Rather than edit the
+ * engine's own config — someone else's file, which would outlive the agent and survive every
+ * uninstall — the daemon writes a directory it owns and points the engine at that. The user's own
+ * configuration is never opened, and deleting the directory undoes the whole thing.
  *
  * Nothing written here is secret. A provider block references the key through an environment
  * variable; the key itself lives in the process environment — and, so a relaunch can put it back
  * there, in the registry row (`RegisteredSession.gridLaunch`), never in these files.
  */
 
-import { lstat, mkdir, readdir, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readlink, rm, stat, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
-import type { GridConfigFile, GridConfigLink } from './gridLaunch.js'
+import { removeLink } from './removePath.js'
+import { atomicWriteFileAsync } from './secureState.js'
+import type { GridConfigFile, GridConfigLink } from './gridLaunchWire.js'
 
 /** Everything this module owns lives under one root, so pruning can be confident about what it is. */
 export function gridConfigRoot(): string {
@@ -67,7 +68,7 @@ async function linkInto(dir: string, name: string, target: string): Promise<void
   const existing = await lstat(path).catch(() => null)
   if (existing?.isSymbolicLink()) {
     if (await readlink(path).catch(() => null) === target) return
-    await rm(path, { force: true }).catch(() => {})
+    try { removeLink(path) } catch { /* never fatal: the symlink below fails too, and the agent still starts */ }
   } else if (existing) {
     return
   }
@@ -90,9 +91,8 @@ export async function writeGridConfigDir(
   await mkdir(dir, { recursive: true, mode: 0o700 })
   // Best-effort and never in the way: a failed prune must not cost a launch.
   await prune(root).catch(() => {})
-  for (const file of files) {
-    await writeFile(join(dir, file.name), file.content, { mode: 0o600 })
-  }
+  // Whole or not at all: an engine relaunched over a torn provider file would start without its grid.
+  for (const file of files) await atomicWriteFileAsync(join(dir, file.name), file.content, 'cache')
   for (const link of links) {
     await linkInto(dir, link.name, link.target)
   }

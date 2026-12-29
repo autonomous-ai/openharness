@@ -15,7 +15,6 @@ import '../shortcuts/app_keymap.dart';
 import '../state/swarm_catalog.dart';
 import 'machines_panel.dart';
 import 'remote_folder_picker.dart';
-import 'clone_repository_dialog.dart';
 import 'desktop_chrome.dart';
 import 'terminal_name_prompt.dart';
 import 'terminal_prompt.dart';
@@ -110,29 +109,12 @@ class _ProjectDialogState extends State<_ProjectDialog> {
     }
   }
 
-  Future<void> clone() async {
-    if (picking) return;
-    final revision = _machineRevision;
-    setState(() => picking = true);
-    final folder = await showCloneRepositoryDialog(
-      context,
-      initialFolder: path,
-    );
-    if (!mounted) return;
-    setState(() {
-      picking = false;
-      if (folder != null && revision == _machineRevision) {
-        path = folder;
-        error = null;
-      }
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     return Dialog(
       backgroundColor: Colors.transparent,
       elevation: 0,
+      shape: DesktopChrome.bareDialogShape,
       insetPadding: const EdgeInsets.all(24),
       child: SizedBox(
         width: 508,
@@ -189,14 +171,6 @@ class _ProjectDialogState extends State<_ProjectDialog> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (widget.notifier
-                                .stateOf(machineId ?? '')
-                                ?.isLocalMachine ==
-                            true)
-                          TextButton(
-                            onPressed: picking ? null : clone,
-                            child: const Text('Clone repository…'),
-                          ),
                         if (error != null)
                           Text(
                             error!,

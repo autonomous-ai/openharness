@@ -1,0 +1,42 @@
+{
+  "version": 3,
+  "inbox": "hobnailrise-support",
+  "business_hours": { "days": "Mon-Fri", "open": "09:00", "close": "17:30" },
+  "auto_close_days": null,
+  "tags": ["billing", "Billing", "delivery-late", "late-delivery", "exchange", "refund", "refunds", "repair", "sizing", "urgent", "wholesale"],
+  "macros": [
+    {
+      "name": "Refund sent",
+      "body": "Your refund is on its way. You should recieve it in 3 to 5 working days, on the card you paid with.",
+      "tags": ["refund"]
+    },
+    {
+      "name": "Address change",
+      "body": "Thanks, we have updated your address. If your parcel has already left us, we will redirect it and let you know seperately.",
+      "tags": ["delivery-late"]
+    },
+    {
+      "name": "Exchange",
+      "body": "Happy to swap them. Send the boots back unworn with the returns label in the box and we will post the new size the day they arrive.",
+      "tags": ["exchanges"]
+    },
+    {
+      "name": "Resole quote",
+      "body": "A full resole with new rubber soles is 85 pounds and takes about three weeks. Post them to the workshop with your name inside.",
+      "tags": ["repair"]
+    },
+    {
+      "name": "Size guide",
+      "body": "Our lasts run half a size small. Measure your foot in the afternoon, heel to longest toe, and use the chart on the product page.",
+      "tags": ["sizing"]
+    }
+  ],
+  "views": [
+    { "name": "Urgent queue", "tags": ["urgent "] },
+    { "name": "Workshop", "tags": ["repair"] },
+    { "name": "Trade", "tags": ["wholesale"] }
+  ],
+  "sla": {
+    "normal": { "first_reply_hours": 8 }
+  }
+}

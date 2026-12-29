@@ -1,28 +1,31 @@
+import './testIsolation.js'
 import './loadEnv.js'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'fs'
-import { homedir } from 'os'
 import { join } from 'path'
-import { EnvIssue, flag, matching, maybe, maybeNumber, number, oneOf, parseEnv, text, unlessFalse, url, type EnvField, type EnvOf } from './envFields.js'
+import { harnessPath } from './harnessHome.js'
+import { accountHome } from '../lib/accountHome.js'
+import { EnvIssue, flag, homePath, homeRelative, matching, maybe, maybeNumber, number, oneOf, parseEnv, text, unlessFalse, url, type EnvField, type EnvOf } from './envFields.js'
 import { parseTerminalBackends } from './terminalConfig.js'
 import { adoptComputerId } from '../lib/computerIdentity.js'
+import { removeQuietly } from '../lib/removePath.js'
+import { openclawDefaultStateDir } from '../engines/openclaw/contract.js'
 
 // Packaged files (cli.js/notify.mjs) live in ~/.harness/cli; mutable state in ~/.harness/cli/data.
 // `~/.harness` is the PRODUCT data root and does not move — see the naming discipline in CLAUDE.md.
-const adapterRootDir = join(homedir(), '.harness')
-const adapterCliDir = join(adapterRootDir, 'cli')
+const adapterCliDir = harnessPath('cli')
 const adapterDataDir = join(adapterCliDir, 'data')
 // The private, checksum-verified Node the installers and Desktop Harness provision. `current-node`
 // inside it names the binary in use; both writers rewrite that file whenever they lay down a runtime.
-const adapterRuntimeDir = join(adapterRootDir, 'runtime')
+const adapterRuntimeDir = harnessPath('runtime')
 // The `harness` launcher the installers write. Not under ~/.harness: it has to sit on PATH.
-const adapterBinDir = join(homedir(), '.local', 'bin')
+const adapterBinDir = join(accountHome(), '.local', 'bin')
 // The computer id lives at the PRODUCT root, one level ABOVE `cli/`, and deliberately not in the data
 // dir: `harness reset` wipes that dir, the ~/.machine adoption below force-replaces entries in it, and
 // a custom ADAPTER_DATA_DIR moves it. A computer's identity must outlive all three — the backend binds
 // a machine to it, so a regenerated id silently mints a SECOND machine for a box that already had one.
 // The SSO session is the only other product-root state (`~/.harness/auth/session.json`); both it and
 // this id intentionally survive an adapter-data reset.
-const computerIdFile = join(adapterRootDir, 'computer-id')
+const computerIdFile = harnessPath('computer-id')
 
 // ── One-time adoption of adapter state written under an older name ────────────────────────────────
 //
@@ -71,18 +74,20 @@ function migrateLegacyAdapterState(): void {
   // ADAPTER_COMPUTER_ID) somewhere else if you genuinely want a separate identity.
   // Runs BEFORE the ~/.machine force-move below so that tree can no longer REPLACE an id we already
   // adopted — see lib/computerIdentity.ts for why replacing one is a data-loss bug, not a refresh.
+  // Read before `fields` below: the same home-relative data folder they give (envFields.ts homePath).
+  const customDataDir = homePath(process.env.ADAPTER_DATA_DIR ?? '')
   const adopted = adoptComputerId(computerIdFile, [
-    join(process.env.ADAPTER_DATA_DIR || adapterDataDir, 'computer-id'),
-    join(process.env.ADAPTER_DATA_DIR || adapterDataDir, 'machine-id'),
+    join(customDataDir || adapterDataDir, 'computer-id'),
+    join(customDataDir || adapterDataDir, 'machine-id'),
     join(adapterDataDir, 'computer-id'),
     join(adapterDataDir, 'machine-id'),
-    join(homedir(), '.machine', 'cli', 'data', 'computer-id'),
-    join(homedir(), '.machine', 'cli', 'data', 'machine-id'),
+    join(accountHome(), '.machine', 'cli', 'data', 'computer-id'),
+    join(accountHome(), '.machine', 'cli', 'data', 'machine-id'),
   ])
 
   // Everything past here only applies to the default location. An explicit ADAPTER_DATA_DIR (tests,
   // custom installs) is the caller's business and must not be reshaped underneath them.
-  if (process.env.ADAPTER_DATA_DIR) return
+  if (customDataDir) return
 
   let moved = adopted
 
@@ -96,7 +101,7 @@ function migrateLegacyAdapterState(): void {
     if (adoptPath(join(adapterDataDir, current), join(adapterDataDir, legacy))) moved++
   }
 
-  const strayDataDir = join(homedir(), '.machine', 'cli', 'data')
+  const strayDataDir = join(accountHome(), '.machine', 'cli', 'data')
   if (existsSync(strayDataDir)) {
     mkdirSync(adapterDataDir, { recursive: true, mode: 0o700 })
     for (const entry of readdirSync(strayDataDir)) {
@@ -104,16 +109,30 @@ function migrateLegacyAdapterState(): void {
     }
     // Whole stray tree goes: its cli.js/notify.mjs are only a bundle copy the launcher never runs
     // (it execs ~/.harness/cli/cli.js) and the next self-update rewrites them.
-    try {
-      rmSync(join(homedir(), '.machine'), { recursive: true, force: true })
-    } catch { /* ignore */ }
-    console.warn(`[machine] moved adapter state from ~/.machine/cli/data into ${adapterDataDir}`)
+    removeQuietly(join(accountHome(), '.machine'))
+    console.warn('[machine] moved adapter state from ~/.machine/cli/data into the data folder')
   } else if (moved) {
-    console.warn(`[machine] renamed ${moved} pre-rename file(s) in ${adapterDataDir}`)
+    console.warn(`[machine] renamed ${moved} pre-rename file(s) in the data folder`)
   }
 }
 
 migrateLegacyAdapterState()
+
+/** The backend a build dials unless BACKEND_WS_URL names another. */
+const PRODUCTION_BACKEND_WS_URL = 'wss://harness-api.autonomous.ai'
+
+/**
+ * Which backend [url] dials, for a log line, in the same words in every process that dials one (the core, the gateway,
+ * the device lane): a URL names a developer's own host, and a dial's this computer's name and ids. A hash would not do:
+ * each process hashes in its own way.
+ */
+export function backendName(url: string): string {
+  try {
+    return new URL(url).origin === PRODUCTION_BACKEND_WS_URL ? 'the production backend' : 'another backend'
+  } catch {
+    return 'another backend'
+  }
+}
 
 const fields = {
   NODE_ENV: oneOf(['development', 'production', 'test'], 'development'),
@@ -131,7 +150,7 @@ const fields = {
   // SSO flow works from a box with no browser of its own. See cli/docker/remote-machine/.
   ADAPTER_LOGIN_CALLBACK_PORT: number('0'),
   // The backend the CLI dials (`/api/adapter-ws`). Local dev: ws://localhost:8090.
-  BACKEND_WS_URL: text('wss://harness-api.autonomous.ai'),
+  BACKEND_WS_URL: text(PRODUCTION_BACKEND_WS_URL),
   // SSO account plane used by native-loopback login and the adapter WebSocket.
   AUTONOMOUS_ENV: oneOf(['prod', 'stag'], 'prod'),
   // Web app base URL — used to print the agent's chat link on `adapter start`. Local: http://localhost:3000.
@@ -142,60 +161,71 @@ const fields = {
   // Off by default so a fat-fingered path or a compromised relay hop can't walk the whole filesystem.
   HARNESS_FS_BROWSE_UNRESTRICTED: maybe,
   // Where Claude Code writes its per-session JSONL transcripts.
-  CLAUDE_PROJECTS_DIR: text(join(homedir(), '.claude', 'projects')),
+  CLAUDE_PROJECTS_DIR: text(join(accountHome(), '.claude', 'projects')),
   // Codex state root. Only hook-registered rollout files beneath <CODEX_HOME>/sessions are exposed.
-  CODEX_HOME: text(join(homedir(), '.codex')),
+  // Unset or empty is ~/.codex: Codex takes an empty CODEX_HOME as none (utils/home-dir find_codex_home; codex-cli
+  // 0.172.0 signs in with CODEX_HOME= but not with an empty folder), and '' made every reader take a relative folder.
+  CODEX_HOME: (raw) => raw || join(accountHome(), '.codex'),
   // Grok state root. Conversation records live below <GROK_HOME>/sessions/<encoded-cwd>/<uuid>/updates.jsonl.
-  GROK_HOME: text(join(homedir(), '.grok')),
+  GROK_HOME: text(join(accountHome(), '.grok')),
   // Antigravity CLI state root. Conversation transcripts live below
   // <AGY_HOME>/brain/<conversationId>/.system_generated/logs/transcript_full.jsonl — the `_full`
   // sibling is the one to read: plain `transcript.jsonl` re-quotes tool arguments and truncates
   // long content. The hook payload names the same path, so this default is only the fallback.
-  AGY_HOME: text(join(homedir(), '.gemini', 'antigravity-cli')),
+  AGY_HOME: text(join(accountHome(), '.gemini', 'antigravity-cli')),
   // Where the Antigravity CLI reads its shared customization root (hooks.json lives here).
-  AGY_CONFIG_DIR: text(join(homedir(), '.gemini', 'config')),
+  AGY_CONFIG_DIR: text(join(accountHome(), '.gemini', 'config')),
   // GitHub Copilot CLI state root. Its per-session event stream lives at
   // <COPILOT_HOME>/session-state/<sessionId>/events.jsonl, and hooks are read from
   // <COPILOT_HOME>/hooks/*.json — a directory, so Harness drops in its own file.
-  COPILOT_HOME: text(join(homedir(), '.copilot')),
+  COPILOT_HOME: text(join(accountHome(), '.copilot')),
+  // OpenClaw state root, OpenClaw's own variable: agents' sessions live in
+  // <OPENCLAW_STATE_DIR>/agents/<agentId>/agent/openclaw-agent.sqlite. Used when the TUI's open files cannot be read.
+  // Resolved as OpenClaw resolves it (OPENCLAW_HOME moves the default), so a Gateway started beside Harness and
+  // Harness look in the same folder.
+  OPENCLAW_STATE_DIR: (raw: string | undefined): string =>
+    openclawDefaultStateDir({ OPENCLAW_STATE_DIR: raw, OPENCLAW_HOME: process.env.OPENCLAW_HOME }, accountHome()),
   // Legacy Cursor fallback. cursor/home.ts resolves its distinct config (chats/hooks) and data
   // (projects/transcripts) roots using CURSOR_CONFIG_DIR, XDG_CONFIG_HOME and CURSOR_DATA_DIR.
-  CURSOR_HOME: text(join(homedir(), '.cursor')),
+  CURSOR_HOME: text(join(accountHome(), '.cursor')),
   // OpenCode state root — the SQLite store lives at <OPENCODE_DATA_DIR>/opencode.db (honors
   // XDG_DATA_HOME). Sessions are polled from that DB (no per-session transcript file).
-  OPENCODE_DATA_DIR: text(join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'opencode')),
+  OPENCODE_DATA_DIR: text(join(process.env.XDG_DATA_HOME || join(accountHome(), '.local', 'share'), 'opencode')),
   // OpenCode plugin dir the adapter drops its discovery plugin into (honors XDG_CONFIG_HOME).
-  OPENCODE_PLUGIN_DIR: text(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'opencode', 'plugin')),
+  OPENCODE_PLUGIN_DIR: text(join(process.env.XDG_CONFIG_HOME || join(accountHome(), '.config'), 'opencode', 'plugin')),
   // Kilo state root — the SQLite store lives at <KILO_DATA_DIR>/kilo.db. Kilo is an opencode fork and
   // keeps the same layout, but NOT the same overrides: measured on 7.4.20 via `kilo debug paths`, it
   // honours XDG_DATA_HOME and ignores both `KILO_DATA_DIR` and `OPENCODE_DATA_DIR`. So this variable
   // steers the ADAPTER's reads only; anything that has to move KILO's own writes (the recap one-shot)
   // must set XDG_DATA_HOME on the child instead — see `KiloWorker` in lib/oneshot.ts.
-  KILO_DATA_DIR: text(join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'kilo')),
+  KILO_DATA_DIR: text(join(process.env.XDG_DATA_HOME || join(accountHome(), '.local', 'share'), 'kilo')),
   // Kilo plugin dir the adapter drops its discovery plugin into (honors XDG_CONFIG_HOME — measured).
-  KILO_PLUGIN_DIR: text(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'kilo', 'plugin')),
+  KILO_PLUGIN_DIR: text(join(process.env.XDG_CONFIG_HOME || join(accountHome(), '.config'), 'kilo', 'plugin')),
   // Pi state root. Session transcripts live under <PI_HOME>/agent/sessions/--<mangled-cwd>--/*.jsonl and
   // the adapter's discovery extension is installed into <PI_HOME>/agent/extensions.
-  PI_HOME: text(join(homedir(), '.pi')),
+  PI_HOME: text(join(accountHome(), '.pi')),
   // Hermes state root — the SQLite store is <HERMES_HOME>/state.db and the shell hooks the adapter
   // installs live in <HERMES_HOME>/config.yaml (+ shell-hooks-allowlist.json).
-  HERMES_HOME: text(join(homedir(), '.hermes')),
+  // On Windows it is under %LOCALAPPDATA% (Hermes 0.22.7, hermes_constants.py), the one engine there not in the profile.
+  HERMES_HOME: text(process.platform === 'win32'
+    ? join(process.env.LOCALAPPDATA || join(accountHome(), 'AppData', 'Local'), 'hermes')
+    : join(accountHome(), '.hermes')),
   // Command Code state root — transcripts live under <COMMANDCODE_HOME>/projects/<cwd-slug>/<id>.jsonl
   // and the adapter installs its shell hooks into <COMMANDCODE_HOME>/settings.json.
-  COMMANDCODE_HOME: text(join(homedir(), '.commandcode')),
+  COMMANDCODE_HOME: text(join(accountHome(), '.commandcode')),
   // Devin CLI state root — history is the SQLite store <DEVIN_HOME>/sessions.db (WAL, no transcript file
   // unless the user passes --export) and <DEVIN_HOME>/session_locks/<id>.lock holds the owning PID.
-  DEVIN_HOME: text(join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'devin', 'cli')),
+  DEVIN_HOME: text(join(process.env.XDG_DATA_HOME || join(accountHome(), '.local', 'share'), 'devin', 'cli')),
   // Muse Code state root. Transcripts are JSONL but the layout is DATE-SHARDED, not hashed by project
   // path: <MUSE_HOME>/sessions/YYYY/MM/DD/<session-uuid>/session.jsonl, with sub-agents one level deeper
   // under `subagent/<child-uuid>/`. The only link back to a project is `workspace_root`, carried in the
   // FIRST record of each file — which is why this engine is discovered by scanning rather than by a hook.
-  MUSE_HOME: text(join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'muse')),
-  MUSE_CONFIG_DIR: text(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'muse')),
+  MUSE_HOME: text(join(process.env.XDG_DATA_HOME || join(accountHome(), '.local', 'share'), 'muse')),
+  MUSE_CONFIG_DIR: text(join(process.env.XDG_CONFIG_HOME || join(accountHome(), '.config'), 'muse')),
   // Amp plugin dir the adapter drops its discovery plugin into (honors XDG_CONFIG_HOME). Amp calls these
   // "system plugins" and loads every `*.ts` there for EVERY thread, which is what makes one install cover
   // all projects — the project-local `.amp/plugins/` alternative would need one copy per repo.
-  AMP_PLUGIN_DIR: text(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'amp', 'plugins')),
+  AMP_PLUGIN_DIR: text(join(process.env.XDG_CONFIG_HOME || join(accountHome(), '.config'), 'amp', 'plugins')),
   // Where the Amp plugin writes the transcripts this adapter tails.
   //
   // Amp is the only supported engine that keeps NO conversation on disk: threads live on the server and
@@ -206,19 +236,34 @@ const fields = {
   AMP_SESSIONS_DIR: text(join(adapterDataDir, 'amp-sessions')),
   // Amp's own state dir, read-only for us: `session.json` there maps a tmux pane to the thread started in
   // it, which is how a re-attaching daemon re-binds a pane without guessing.
-  AMP_STATE_DIR: text(join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'amp')),
+  AMP_STATE_DIR: text(join(process.env.XDG_DATA_HOME || join(accountHome(), '.local', 'share'), 'amp')),
   // Devin's user-level config, where the adapter merges its hooks under a "hooks" key. Devin reads
   // Claude's hook schema verbatim, so the installed block is shaped exactly like ~/.claude/settings.json.
-  DEVIN_CONFIG_PATH: text(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'devin', 'config.json')),
+  DEVIN_CONFIG_PATH: text(join(process.env.XDG_CONFIG_HOME || join(accountHome(), '.config'), 'devin', 'config.json')),
   // Where the tmux-session registry and daemon-local state are persisted.
-  ADAPTER_DATA_DIR: text(adapterDataDir),
+  ADAPTER_DATA_DIR: homeRelative(adapterDataDir),
   // Logs meant to be READ and sent — the dial's `dial-YYYYMMDD.log` — beside the desktop app's own
   // `app-*.log`/`cli-*.log`, so one directory holds everything a bug report needs. Not the data dir:
   // `harness.log` there is the daemon's console, and `harness reset` wipes it.
-  HARNESS_LOGS_DIR: text(join(adapterRootDir, 'logs')),
+  HARNESS_LOGS_DIR: homeRelative(harnessPath('logs')),
+  // The Harness PTY host's `--home` (the `ptyhost` terminal backend, pty/): it writes `run/` (its discovery
+  // file and endpoint) and `logs/pty-host-<instance>.log` under it. Product-root state like the logs: the host outlives
+  // a daemon restart, and the next daemon finds it here.
+  HARNESS_PTY_DIR: homeRelative(harnessPath('pty')),
+  // The dials' own product-root state: `pets/` holds the custom pet packs and which pack stands for what.
+  // Not daemon data (`harness reset` must not lose a user's pets), and shared by this user's daemons.
+  HARNESS_DEVICES_DIR: homeRelative(harnessPath('devices')),
+  // Where each daemon on this computer records its data folder and port under the tag it puts on its
+  // panes, so an engine's hook reaches the daemon that made its pane whichever daemon installed the hook
+  // (lib/hookRoutes.ts). Product-root state, shared by every daemon of this user: not in a data folder.
+  HARNESS_HOOK_ROUTES_DIR: homeRelative(harnessPath('hook-routes')),
+  // Agent Messages' pane inboxes (messages/inbox.ts): what an engine's messages hook (hook/messages.mjs)
+  // reads at a tool call. Product-root state like the hook routes: the hook is installed once per computer,
+  // whichever daemon installed it, and a pane's message is its own whichever daemon wrote it.
+  HARNESS_AGENT_MESSAGES_DIR: homeRelative(harnessPath('agent-messages')),
   // Where domain-specific harnesses are installed (`harness dsh install`): one directory per
   // `<owner>/<name>` plus `installed.json`. Product-root state like the SSO session, not daemon data.
-  DSH_DIR: text(join(adapterRootDir, 'dsh')),
+  DSH_DIR: homeRelative(harnessPath('dsh')),
   // The ref the built-in shelf (`store/*` of the Harness monorepo) installs from, instead of the one
   // its registry entries name (`main`). For trying a store change end to end BEFORE it merges: push
   // the branch, run the daemon with HARNESS_STORE_REF=<branch>, and Get in the store fetches from it.
@@ -234,7 +279,7 @@ const fields = {
   // Setting this is a pin, not a regeneration: it is never written to disk, so unsetting it returns
   // you to the file's id. Any 16-64 hex (dashes allowed, the backend de-dashes).
   ADAPTER_COMPUTER_ID: maybe,
-  ADAPTER_COMPUTER_ID_FILE: text(computerIdFile),
+  ADAPTER_COMPUTER_ID_FILE: homeRelative(computerIdFile),
   // Set to 'true' to skip auto-installing lifecycle hooks for every supported engine.
   DISABLE_HOOK_INSTALL: flag('false'),
   // Install only these engines' hooks (comma-separated, e.g. `claude,codex`); every engine's when unset.
@@ -246,18 +291,20 @@ const fields = {
   // `harness start` and `harness login` install the `grid` CLI when the machine has none (see
   // lib/gridInstall.ts). Off for tests and for a machine whose grid is managed some other way.
   DISABLE_GRID_INSTALL: flag('false'),
-  // Terminal backends to watch. UNSET MEANS AUTO — every backend usable here, which is tmux. A value
-  // pins the set; a retired name still in someone's environment is dropped with a warning.
+  // Terminal backends to watch. UNSET MEANS AUTO — this platform's default (`defaultTerminalBackends`:
+  // ptyhost on Windows, tmux elsewhere). A value pins the set; a retired name still in someone's
+  // environment is dropped with a warning.
   TERMINAL_BACKENDS: (raw: string | undefined): ReturnType<typeof parseTerminalBackends> | undefined => {
     if (raw === undefined || raw === '') return undefined
     try { return parseTerminalBackends(raw) } catch (error) {
       throw new EnvIssue(error instanceof Error ? error.message : 'invalid terminal backends')
     }
   },
-  // Neutral discovery interval. The legacy tmux name remains a one-release fallback.
+  // The most a discovery pass waits with no activity (a pass comes within 5 s of activity). The legacy tmux name
+  // remains a one-release fallback.
   TERMINAL_RECONCILE_INTERVAL_MS: maybeNumber,
-  // How often (ms) the reaper checks tmux panes and drops dead sessions.
-  TMUX_REAP_INTERVAL_MS: number('5000'),
+  // The discovery backstop under its legacy name: 30 s, as a pass every 5 s was most of the idle core's CPU (#5674).
+  TMUX_REAP_INTERVAL_MS: number('30000'),
   // Path to the `claude` CLI for the device turn-recap one-shot (else resolved from PATH).
   CLAUDE_PATH: maybe,
   // Path to the Cursor Agent CLI for recap one-shots (else a verified `agent`/`cursor-agent` is used).
@@ -266,6 +313,8 @@ const fields = {
   OPENCODE_PATH: maybe,
   // Path to the `pi` CLI for Pi recap one-shots (else `pi` is resolved from PATH).
   PI_PATH: maybe,
+  // Path to the `omp` CLI (else `omp` is resolved from PATH).
+  OMP_PATH: maybe,
   // Path to the `hermes` CLI for Hermes recap one-shots (else `hermes` is resolved from PATH).
   HERMES_PATH: maybe,
   // Path to the `commandcode` CLI for Command Code recap one-shots (else resolved from PATH).
@@ -283,6 +332,8 @@ const fields = {
   // Path to the GitHub Copilot CLI. Two builds answer to `copilot` on a typical machine — a compiled
   // binary and the npm loader script — so an override is worth having.
   COPILOT_PATH: maybe,
+  // Path to the `openclaw` CLI (else `openclaw` is resolved from PATH).
+  OPENCLAW_PATH: maybe,
   // Path to the Antigravity CLI. Two binaries answer to `agy` on a typical PATH — the CLI itself and
   // the Antigravity IDE launcher — so an override is worth having.
   AGY_PATH: maybe,
@@ -296,6 +347,11 @@ const fields = {
   // encrypted on the wire, so a packet capture cannot answer "what did the adapter actually send".
   // Never prints message text, transcripts, tokens or payload bodies.
   LOG_FRAMES: flag('false'),
+  // Log a remote client's keystrokes on their way to the pane and back: which wire each came on, how long it
+  // waited in line, held for a missing one, and until its echo went out. OFF by default: one line per hop per
+  // keystroke. Numbers and timings only (stream, seq, size) — never what was typed. The phone's own half is
+  // `--dart-define=HARNESS_TYPING_TRACE=true` (mobile/lib/logging/typing_trace.dart).
+  TYPING_TRACE: flag('false'),
   // TEMPORARY / diagnostic. Forces iceTransportPolicy:'relay', so the ONLY candidate either peer can
   // offer is a Cloudflare TURN allocation — the way to exercise the relay path on a pair that would
   // otherwise always connect directly. Costs money per GB while it is on; never ship it enabled.
@@ -309,7 +365,7 @@ const fields = {
   ORI_VOICE_ROUTE_MODEL: text('deepseek/deepseek-v4-flash'),
   // Where `ori login` stores the key ({ createdAt, key, userId }). Only read when neither the daemon
   // env nor the agent's own process supplies one.
-  ORI_CREDENTIALS_PATH: text(join(homedir(), '.ori', 'credentials.json')),
+  ORI_CREDENTIALS_PATH: text(join(accountHome(), '.ori', 'credentials.json')),
 
   // ── self-update (the daemon polls a GCS manifest and swaps its own bundle) ──────────────────────
   // Manifest URL (same GCS bucket + metadata.json shape as the device OTA; key = ADAPTER_UPDATE_KEY).
@@ -333,11 +389,11 @@ const fields = {
    *  gives a clean process a turn. ~15 update slots; `0` keeps it up for ever. */
   ADAPTER_SAFE_MODE_MS: number('900000'),
   // Install dir holding the packaged cli.js + notify.mjs that the self-updater swaps in place.
-  ADAPTER_CLI_DIR: text(adapterCliDir),
+  ADAPTER_CLI_DIR: homeRelative(adapterCliDir),
   // Where the managed Node runtime lives. Read (never written) by this process: the hook command
   // lines have to name an interpreter by absolute path, because a hook fires in a shell whose PATH
   // we do not control — see managedNodePath() in lib/nodeRuntime.ts.
-  ADAPTER_RUNTIME_DIR: text(adapterRuntimeDir),
+  ADAPTER_RUNTIME_DIR: homeRelative(adapterRuntimeDir),
   // The runtime manifest — a DIFFERENT document from ADAPTER_UPDATE_URL's: keyed by platform
   // (`darwin-arm64`, `linux-x64`, …) with url/sha256/size/archiveRoot per entry. Deliberately the
   // same URL `install.sh` and Desktop Harness read, so all three land on identical bytes.
@@ -350,7 +406,7 @@ const fields = {
   ADAPTER_GRID_RUNTIME_METADATA_URL: text('https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/grid/metadata.json'),
   // Where the `harness` launcher lives. Same name (and default) `scripts/install-cli.sh` uses, so a
   // sandboxed install and this process agree on which launcher they are talking about.
-  HARNESS_BIN_DIR: text(adapterBinDir),
+  HARNESS_BIN_DIR: homeRelative(adapterBinDir),
   // ── the dial on the USB cable ──────────────────────────────────────────────────────────────────
   // Set 'true' to leave the serial port alone entirely. The port is exclusive, so this is what a
   // developer flips before running esptool or a serial monitor against the dial.
@@ -364,7 +420,14 @@ const fields = {
   // `make upload-circle` remains the only way a release happens — this only changes who downloads.
   CABLE_FW_MANIFEST_URL: text('https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/esp32/ota/metadata.json'),
   CABLE_FW_DISABLE: flag('false'),
+  // Set 'off' to leave the agents outside a pane alone (Claude Code in Orca, Codex in Ghostty): the dial then lists
+  // Harness's agents only. The kill switch of docs/specs/2026-11-13-device-without-the-app.md.
+  HARNESS_DEVICE_OBSERVED: (raw): boolean => raw !== 'off',
 } satisfies Record<string, EnvField<unknown>>
+
+// The allowlist a start gives the daemon (lib/startEnvironment.ts) keeps every variable this file reads, so a new
+// setting here reaches the daemon without a second list to update.
+export const ENV_FIELD_NAMES: readonly string[] = Object.keys(fields)
 
 export type Env = EnvOf<typeof fields>
 

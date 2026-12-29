@@ -1,0 +1,14 @@
+--- a/src/price.js
++++ b/src/price.js
+@@ -11,7 +11,10 @@
+ function quote(roomId, start, end) {
+   const room = rooms[roomId]
+   if (!room) throw new Error(`No room "${roomId}". Rooms: ${Object.keys(rooms).join(', ')}`)
+-  const hours = Math.ceil((minutesOf(end) - minutesOf(start)) / 30) / 2
++  let minutes = minutesOf(end) - minutesOf(start)
++  // An end at or before the start is the next morning: a party from 19:00 to 01:00.
++  if (minutes <= 0) minutes += 24 * 60
++  const hours = Math.ceil(minutes / 30) / 2
+   return { room: room.name, start, end, hours, hourly: room.hourly, hire: Math.round(hours * room.hourly), deposit: room.deposit }
+ }
+ 

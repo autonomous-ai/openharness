@@ -54,6 +54,14 @@ if (process.env.MOCK_PROJECT_SEARCH === '1') {
       `autonomous-harness-2026-${String(i).padStart(3, '0')}`, 'main'))
   }
 }
+if (process.env.MOCK_OLD_HARNESSES === '1') {
+  // A month-old history in a folder of its own, for the harness list's `▸ N older`.
+  for (let i = 0; i < 25; i++) {
+    const older = new Date(Date.parse(now) - (30 + i) * 86_400_000).toISOString()
+    agents[LOCAL].push(project({ ...agent(`old-${i}`, `Old session ${i}`, i % 2 ? 'opencode' : 'codex', 'stopped'), createdAt: older, updatedAt: older },
+      'old-repo', 'main'))
+  }
+}
 if (process.env.MOCK_SHARED_LAYOUT === '1') {
   for (let i = 1; i <= 9; i++) agents[LOCAL].push(agent(`shared-layout-${i}`, `Shared pane ${i}`, 'terminal'))
 }
@@ -177,6 +185,7 @@ const reconnect = process.env.MOCK_RECONNECT === '1'
 if (reconnect && !(port >= 19780 && port <= 19789)) throw new Error('unsafe reconnect test port')
 const creationReceipts = new Map()
 const connections = new Map()
+const unavailableMachines = new Set()
 const opens = []
 const inputs = []
 const readOnly = new Set()
@@ -222,10 +231,12 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       const f = JSON.parse(body)
       if (f.action === 'watch') readOnly.add(f.agent)
+      if (f.action === 'offline') unavailableMachines.add(f.machine)
+      if (f.action === 'online') unavailableMachines.delete(f.machine)
       for (const c of connections.values()) {
         if (f.machine && c.machine !== f.machine) continue
         if (f.action === 'hang') c.hang = true
-        if (f.action === 'disconnect') c.ws.terminate()
+        if (f.action === 'disconnect' || f.action === 'offline') c.ws.terminate()
         if (f.action === 'close') for (const [id, s] of c.streams) {
           if (f.agent && s.agent.id !== f.agent) continue
           c.streams.delete(id)
@@ -238,6 +249,8 @@ const server = http.createServer((req, res) => {
     return
   }
   if (req.url === '/api/status') return json(res, { machineId: LOCAL, signedIn: true, version: 'mock', webUrl: process.env.MOCK_WEB_URL || 'https://harness.example' })
+  // Whose account it is: the side bar's account button names the email's user (`dev.tester`).
+  if (req.url === '/api/auth/me') return json(res, { user: { email: 'dev.tester@example.test' } })
   if (req.url === '/api/machines') return json(res, { machines: [
     { machineId: LOCAL, name: process.env.MOCK_PROJECT_SEARCH === '1' ? 'M2' : DEMO ? 'studio' : 'mock-local', status: 'running' },
     { machineId: REMOTE, name: process.env.MOCK_PROJECT_SEARCH === '1' ? 'office' : DEMO ? 'gpu-box' : 'mock-remote', status: 'running' },
@@ -353,6 +366,7 @@ wss.on('connection', (ws) => {
     if (type === 'machine_select') {
       machine = payload.machineId
       connection.machine = machine
+      if (unavailableMachines.has(machine)) return ws.close(1013, 'fixture machine offline')
       if (!agents[machine]) return ws.close(4403, 'machine mismatch')
       send('connected', { machineId: machine, transport: 'local', localProtocolVersion: 1 })
       // This machine's own connections are the daemon's windows (backend.sendLocal's audience).
@@ -400,14 +414,38 @@ wss.on('connection', (ws) => {
     switch (type) {
       case 'agents_list': return reply({ agents: agents[machine].filter((a) => payload.includeStopped || a.status !== 'stopped') })
       case 'models_list': return reply({ models: [{ id: 'runtime-v1:x:claude:opus@high', displayName: 'Opus / High' }, { id: 'runtime-v1:x:claude:sonnet@high', displayName: 'Sonnet / High' }] })
-      case 'git_project_info': return reply(process.env.MOCK_NEW_UI ? { isGit: !String(payload.path).includes('plain'), branch: 'main', branches: [
+      case 'git_project_info': {
+        const result = process.env.MOCK_NEW_UI ? { isGit: !String(payload.path).includes('plain'), branch: 'main', branches: [
         { ref: 'refs/heads/main', name: 'main', remote: false },
         { ref: 'refs/heads/feature', name: 'feature', remote: false },
         { ref: 'refs/heads/already-open', name: 'already-open', remote: false, worktree: '/home/demo/worktrees/already-open' },
-      ] } : { isGit: false })
+        ] } : { isGit: false }
+        if (welcomeTest && welcome.gitDelay) return setTimeout(() => reply(result), welcome.gitDelay)
+        return reply(result)
+      }
       case 'grid_models_list': return reply({ supportsModelLaunch: true, localModelEngines: ['codex', 'claude'], grids: [
         { name: 'studio', own: true, models: [{ id: 'demo-model', node: 'studio' }] },
+        ...(process.env.MOCK_SERVING ? [
+          { name: 'Omagrid', own: false, state: 'awake', models: [{ id: 'Qwen3.8-27B-UD-Q4_K_M', node: 'Omarchy machine' }] },
+          { name: 'team', own: false, state: 'awake', models: [] },
+        ] : []),
       ] })
+      // MOCK_SERVING=<os>: this computer, on that OS grid and in its community grid Omagrid, serves Qwen on its
+      // own grid and on Omagrid — `servedOn`, `os` and `osGrid` as `LocalModels` answers them — for the Models
+      // view's serving table and its Run on dialog (Enter on gemma, downloaded, not running). MOCK_SERVING_IDLE:
+      // Qwen stopped too, so Enter on gemma runs it with no other model to stop first.
+      case 'grid_fleet_models_list': if (!process.env.MOCK_SERVING) return
+        return reply({ os: process.env.MOCK_SERVING, osGrid: 'Omagrid', busy: false, supportsDownload: true, memoryBytes: 64 * 1024 ** 3,
+          freeDiskBytes: 120 * 1024 ** 3, observedAt: now, models: [
+            { id: 'local:Qwen3.8-27B-UD-Q4_K_M.gguf', name: 'Qwen3.8-27B-UD-Q4_K_M', state: process.env.MOCK_SERVING_IDLE ? 'downloaded' : 'running',
+              sizeBytes: 17 * 1024 ** 3, canStart: !!process.env.MOCK_SERVING_IDLE, canStop: !process.env.MOCK_SERVING_IDLE,
+              app: 'Grid', servedAs: ['Qwen3.8-27B-UD-Q4_K_M'], tokensPerSecond: 41.8, contextWindow: 131072, requests: 42, windowSeconds: 86400,
+              servedOn: [
+                { grid: 'studio', requests: 42, tokensOut: 180000, tokensIn: 400000, tokensCached: 300000, windowSeconds: 86400 },
+                { grid: 'Omagrid', requests: 268, tokensOut: 1100000, tokensIn: 2400000000, tokensCached: 1800000, windowSeconds: 86400 },
+              ] },
+            { id: 'org/gemma-4-12b', name: 'gemma-4-12b', state: 'downloaded', sizeBytes: 8 * 1024 ** 3, canStart: true, canStop: false, estTokS: 70, app: 'Grid' },
+          ] })
       case 'codex_profiles_list': return reply({ profiles: [{ path: '/home/demo/.codex-work', label: 'Work' }] })
       case 'dsh_list': return reply({ dsh: process.env.MOCK_NEW_UI ? [{ id: 'example/blender', name: 'Blender', engine: 'codex', engines: ['codex', 'claude'], installed: true }] : [] })
       // The agent accounts' limits, as the vendors answer (MOCK_USAGE: Claude's 5-hour window, %).
@@ -429,7 +467,15 @@ wss.on('connection', (ws) => {
       // What tmux says a pane runs and where (the real daemon asks its tmux; here, fixed).
       case 'terminal_info': return reply({ command: 'zsh', path: '/home/demo/src', pid: 4242, tty: '/dev/ttys042' })
       // The e2e reads which harnesses were deleted (a killed pane's shell goes with it).
-      case 'agent_delete': dial.deleted = [...(dial.deleted || []), payload.agentId]; return reply({ agent: agents[machine][0], deleted: true })
+      case 'agent_delete': {
+        dial.deleted = [...(dial.deleted || []), payload.agentId]
+        const removed = agents[machine].find(a => a.id === payload.agentId)
+        if (welcomeTest) {
+          agents[machine] = agents[machine].filter(a => a.id !== payload.agentId)
+          send('agent_deleted', { agentId: payload.agentId })
+        }
+        return reply({ agent: removed, deleted: true })
+      }
       case 'agent_update': case 'agent_resume': case 'agent_restart': return reply({ agent: agents[machine][0], deleted: true })
       case 'session_search': {
         if (welcomeTest) {
@@ -448,13 +494,17 @@ wss.on('connection', (ws) => {
         const rows = turns.map(([ask, answer], turn) => ({ turn, at: Date.now() - (turns.length - turn) * HOUR, ask, answer, tools: turn === 0 ? 'Read src/main.ts\nBash npm test' : '' }))
         return reply({ sessionId: payload.sessionId, rows, hasMore: false, total: rows.length, lastAt: x ? x.lastAt : Date.now(), lastAsk: rows[rows.length - 1], ...(x ? { external: { title: x.title, cwd: x.cwd, origin: x.origin, open: x.open } } : {}) })
       }
+      case 'shell_capabilities': return reply({ protocol: 1 })
+      case 'shell_open_status':
       case 'agent_create_status': {
         dial.creationChecks = [...(dial.creationChecks || []), payload]
         const receipt = creationReceipts.get(`${machine}:${payload.creationId}`)
         if (receipt?.pendingChecks) { receipt.pendingChecks--; return reply({ creationId: payload.creationId, state: 'pending' }) }
         return reply({ creationId: payload.creationId, ...(receipt?.outcome || { state: 'missing' }) })
       }
+      case 'shell_open':
       case 'agent_create': {
+        if (type === 'shell_open') payload.engine = 'terminal'
         dial.created = [...(dial.created || []), payload]
         const receiptKey = `${machine}:${payload.creationId}`
         const { requestId: _requestId, creationId: _creationId, ...choices } = payload
@@ -491,7 +541,8 @@ wss.on('connection', (ws) => {
           return reply({ agent: resumed })
         }
         const created = agent(randomUUID(), `Mock ${payload.engine}`, payload.engine)
-        if (welcomeTest && payload.cwd) created.project = { name: payload.cwd.split('/').pop(), cwd: payload.cwd, root: payload.cwd, branch: 'main' }
+        const cwd = payload.cwd || (payload.projectSource === 'branch' ? payload.gitSource : null)
+        if (welcomeTest && cwd) created.project = { name: cwd.split('/').pop(), cwd, root: cwd, branch: 'main' }
         agents[machine].push(created)
         if (process.env.MOCK_NEW_UI === '1') {
           const outcome = { state: 'created', agent: created }

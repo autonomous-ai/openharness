@@ -16,7 +16,9 @@ const streamId = '11111111-1111-4111-8111-111111111111';
 /// `wrapRpcReply`), the group key (`wrapUp`) or the binary terminal key (`wrapTerminalBinary`),
 /// and `rotateGroupKey` sends a rekey on the pairwise counter.
 class MachineSession {
-  MachineSession._(this.identity, this.eph, this.webEphPub, this.keys);
+  MachineSession._(this.identity, this.eph, this.webEphPub, this.keys, this.id);
+
+  final String id;
 
   final E2eeIdentity identity;
   final Ephemeral eph;
@@ -38,6 +40,7 @@ class MachineSession {
   static Future<MachineSession> answer(
     Map<String, dynamic> hello, {
     E2eeIdentity? identity,
+    String id = machineId,
   }) async {
     final payload = hello['payload'] as Map<String, dynamic>;
     final webEphPub = b64d(payload['ephPub'] as String);
@@ -46,7 +49,8 @@ class MachineSession {
       identity ?? await E2eeIdentity.generate(),
       eph,
       webEphPub,
-      sessionKeys(eph, webEphPub, machineId, webEphPub, eph.pub),
+      sessionKeys(eph, webEphPub, id, webEphPub, eph.pub),
+      id,
     );
   }
 
@@ -56,7 +60,7 @@ class MachineSession {
     Map<String, Object?>? initial,
   }) async {
     final sig = await identity.sign(
-      lvCat(['e2e-welcome-v1', machineId, webEphPub, eph.pub]),
+      lvCat(['e2e-welcome-v1', id, webEphPub, eph.pub]),
     );
     final enc = aeadSeal(
       keys.s2c,

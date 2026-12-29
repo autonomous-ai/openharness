@@ -10,12 +10,15 @@ import { WebSocket } from 'ws'
 import { randomUUID } from 'crypto'
 import {
   bumpCommanderJoinGeneration,
+  forgetConnOwner,
   getAgentClientState,
   publishDown,
   publishTerminalDown,
   publishUp,
   setAgentClientCount,
   setAgentClientCountsBatch,
+  recordConnOwners,
+  subscribePod,
   subscribeUp,
   subscribeTerminalUp,
 } from './bus.js'
@@ -25,6 +28,7 @@ import type { ClientKind } from './registry.js'
 import type { Frame, UpBusMsg } from './tunnel.js'
 import { routeDown } from './providerLink.js'
 import { logger } from '../utils/logger.js'
+import { env } from '../config/env.js'
 import { decodeTerminalHop, encodeTerminalHop, TerminalHopDirection } from './terminalBinary.js'
 import { guardedSend, guardedSendJson } from './wsSend.js'
 
@@ -78,6 +82,7 @@ export function deliverUpLocal(machineId: string, msg: UpBusMsg): void {
     // frame is not a broadcast. Without this, `e2e_status_result` etc. never reach a paired device
     // (commanders are filtered by `!commanderEligible` and by the `_result` suppression).
     if (!msg.targetConnId) {
+      if (c.guest || c.relayIsolated || c.sendOnly) return             // a guest, background relay or send-only lane hears only what is addressed to it
       if (c.kind === 'web' && msg.webEligible === false) return        // device-only frame (forwardToCommander)
       if (c.kind === 'commander' && !msg.commanderEligible) return     // preserve COMMANDER_FORWARD filter
       // RPC replies (`<x>_result`) are answered to the device directly by deviceWs (trimmed); the
@@ -149,10 +154,17 @@ async function sendClientsControlNow(machineId: string, commanderJoined: boolean
 /** B_m-only: read the cross-instance total and emit `__clients` down the local manager control socket
  *  (single in-order writer → the node's last frame is always the true global state). */
 export async function recomputeAndSendClients(machineId: string): Promise<void> {
-  const { totals: { ui, commander, commanderActive }, commanderJoinGeneration } = await getAgentClientState(machineId)
+  const { totals: { ui, commander, commanderActive }, commanderJoinGeneration, failed } = await getAgentClientState(machineId)
   const frame = {
     type: CLIENTS_FRAME,
-    payload: { ui, commander, commanderActive, ...(commanderJoinGeneration != null ? { commanderJoinGeneration } : {}) },
+    // `uiGate` lets the daemon hold live events while `ui` is 0; without it the daemon sends everything, so
+    // RELAY_UI_GATE=off undoes the gate from here alone (the relay gate of 2026-11-02).
+    payload: {
+      ui, commander, commanderActive,
+      ...(commanderJoinGeneration != null ? { commanderJoinGeneration } : {}),
+      // Never on a count that could not be read: its zero would tell the daemon nobody is viewing (final review, Critical 1).
+      ...(env.RELAY_UI_GATE !== 'off' && !failed ? { uiGate: true } : {}),
+    },
   }
   const local = registry.controlSocketFor(machineId)
   if (local && local.readyState === WebSocket.OPEN) {
@@ -181,6 +193,11 @@ type Alive = WebSocket & {
   __hubLastPing?: number
   __hubDeadlineMs?: number
   __hubLivenessWired?: boolean
+  // For the timeout log only: which endpoint holds it, since when, whether it ever answered and how many pings it has not.
+  __hubClient?: string
+  __hubSince?: number
+  __hubAnswered?: boolean
+  __hubUnanswered?: number
 }
 
 // Liveness is a DEADLINE ON SILENCE, not a count of sweeps. Counting tied how fast a dead peer is noticed
@@ -203,7 +220,13 @@ export const DEVICE_IDLE_DEADLINE_MS = 35_000
 function wireLiveness(socket: WebSocket): void {
   if ((socket as Alive).__hubLivenessWired) return
   ;(socket as Alive).__hubLivenessWired = true
-  const markAlive = (): void => { (socket as Alive).__hubLastAlive = Date.now() }
+  ;(socket as Alive).__hubSince ??= Date.now()
+  const markAlive = (): void => {
+    const alive = socket as Alive
+    alive.__hubLastAlive = Date.now()
+    alive.__hubAnswered = true
+    alive.__hubUnanswered = 0
+  }
   socket.on('message', markAlive)
   socket.on('ping', markAlive)
   socket.on('pong', markAlive)
@@ -219,9 +242,10 @@ const trackedSockets = new Set<WebSocket>()
 
 /** Keep `socket` in the liveness sweep regardless of hub-client attachment, with an optional custom
  *  silence deadline (the deadline is stored ON the socket, so it still applies once clients attach).
- *  Returns the release fn. */
-export function trackSocketLiveness(socket: WebSocket, deadlineMs?: number): () => void {
+ *  `client` names its endpoint in the timeout log. Returns the release fn. */
+export function trackSocketLiveness(socket: WebSocket, client: string, deadlineMs?: number): () => void {
   ;(socket as Alive).__hubLastAlive ??= Date.now()
+  ;(socket as Alive).__hubClient = client
   if (deadlineMs != null) (socket as Alive).__hubDeadlineMs = deadlineMs
   wireLiveness(socket)
   trackedSockets.add(socket)
@@ -236,7 +260,11 @@ function pingOrTerminate(ws: Alive, info: Record<string, unknown>): boolean {
   const deadline = ws.__hubDeadlineMs ?? CLIENT_IDLE_DEADLINE_MS
   const idleMs = now - (ws.__hubLastAlive ??= now)
   if (idleMs >= deadline) {
-    logger.warn('hub client heartbeat timed out', { ...info, idleMs, deadline })
+    // The server pings and the deadline is three pings long, so an idle just past it is the sweep's own 5 s step. What
+    // tells a dead peer (a computer that slept) from a client that never answers pings is `answered` and its age
+    // (prod logs 2026-10-28: 40–78 every 10 minutes, most named only `tracked`).
+    logger.warn('hub client heartbeat timed out', { ...info, ...(ws.__hubClient ? { client: ws.__hubClient } : {}), idleMs, deadline,
+      connectedMs: now - (ws.__hubSince ?? now), answered: ws.__hubAnswered === true, unansweredPings: ws.__hubUnanswered ?? 0 })
     try { ws.terminate() } catch { /* ignore */ }
     return true
   }
@@ -244,6 +272,7 @@ function pingOrTerminate(ws: Alive, info: Record<string, unknown>): boolean {
   const pingEvery = Math.max(LIVENESS_TICK_MS, Math.floor(deadline / 3))
   if (now - (ws.__hubLastPing ?? 0) >= pingEvery) {
     ws.__hubLastPing = now
+    ws.__hubUnanswered = (ws.__hubUnanswered ?? 0) + 1
     try { ws.ping() } catch { /* ignore */ }
   }
   return true
@@ -277,7 +306,7 @@ setInterval(() => {
   for (const c of clients) {
     if (!orphaned.has(c.socket)) continue
     logger.warn('hub reaping client on a closed socket', { machineId: c.machineId, kind: c.kind, connId: c.connId })
-    detachConn(c.machineId, c.connId)
+    detachConn(c.machineId, c.connId, c.sendOnly === true)
   }
 }, LIVENESS_TICK_MS).unref?.()
 
@@ -291,6 +320,8 @@ function clientHeartbeatTick(): void {
   // for every local agent, not 2 round trips each.
   const rows = registry.localAgentIds().map((machineId) => ({ machineId, ...registry.clientCounts(machineId) }))
   void setAgentClientCountsBatch(INSTANCE_ID, rows)
+  // Each viewer's record (CONN_OWNER_TTL_MS, 60 s) outlives two missed beats; a crashed process's records expire.
+  if (podRoutes) void recordConnOwners(registry.allClients().map(c => c.connId), registry.PROCESS_ID)
   // B_m periodic resync: re-emit the summed `__clients` for every agent whose control socket lives
   // here. Field EXPIRY (a client-holding instance crashed — its fields age out of the hash after 45s)
   // has no attach/detach event to poke a recompute, so without this the node keeps the ghost count
@@ -308,14 +339,34 @@ setTimeout(() => {
   setInterval(clientHeartbeatTick, CLIENT_HEARTBEAT_MS).unref?.()
 }, Math.floor(Math.random() * 5_000)).unref?.()
 
+/** Whether this process takes frames addressed to its viewers on its own channels (lib/terminalRoute.ts): set once by
+ *  startPodRoutes, with TERMINAL_POD_ROUTES on. Off, no viewer is recorded and adapters publish as before. */
+let podRoutes = false
+export const podRoutesOn = (): boolean => podRoutes
+
+/** Records every viewer this process holds, subscribes to its own channels, and keeps both up to date (attach, detach,
+ *  the client heartbeat). Called once by server.ts. Returns its stop. */
+export async function startPodRoutes(): Promise<() => void> {
+  const unsubscribe = await subscribePod(registry.PROCESS_ID, { hop: deliverTerminalUpLocal, json: deliverUpLocal })
+  podRoutes = true
+  void recordConnOwners(registry.allClients().map(c => c.connId), registry.PROCESS_ID)
+  return () => { podRoutes = false; unsubscribe() }
+}
+
 /** Register a client socket into the hub. The caller still owns the socket's 'message' handler. */
-export function attachHubClient(socket: WebSocket, machineId: string, kind: ClientKind): HubClient {
+export function attachHubClient(
+  socket: WebSocket, machineId: string, kind: ClientKind, opts: { guest?: boolean; relayIsolated?: boolean; sendOnly?: boolean } = {},
+): HubClient {
   const connId = randomUUID()
   ;(socket as Alive).__hubLastAlive = Date.now()
   // Wired ONCE per socket because a web socket re-attaches on every agent switch. Note this does NOT
   // touch __hubDeadlineMs: a device sets its own (shorter) deadline before any machine attaches.
   wireLiveness(socket)
-  const first = registry.addClient({ connId, machineId, kind, socket })
+  const first = registry.addClient({
+    connId, machineId, kind, socket, ...(opts.guest ? { guest: true } : {}), ...(opts.relayIsolated ? { relayIsolated: true } : {}),
+    ...(opts.sendOnly ? { sendOnly: true as const } : {}),
+  })
+  if (podRoutes) void recordConnOwners([connId], registry.PROCESS_ID)
 
   if (first) {
     void subscribeUp(machineId, (msg) => {
@@ -336,6 +387,10 @@ export function attachHubClient(socket: WebSocket, machineId: string, kind: Clie
         else upSubs.set(machineId, unsub)
       })
       .catch(() => { /* logged in bus */ })
+  }
+  // A send-only client has no terminal, so it never subscribes to one; the first client after it that may have one does.
+  // A second subscribe while the first is in flight is dropped by the same check as above.
+  if (!opts.sendOnly && !terminalUpSubs.has(machineId)) {
     void subscribeTerminalUp(machineId, (packet) => deliverTerminalUpLocal(machineId, packet))
       .then((unsub) => {
         if (registry.clientsFor(machineId).length === 0 || terminalUpSubs.has(machineId)) unsub()
@@ -343,7 +398,9 @@ export function attachHubClient(socket: WebSocket, machineId: string, kind: Clie
       })
       .catch(() => { /* logged in bus */ })
   }
-  sendClientsControl(machineId, kind === 'commander')
+  // A send-only client changes no count (registry.clientCounts skips it), so it has nothing to tell the node. A
+  // commander's join would also bump the join generation, and each node would replay its live state to every commander.
+  if (!opts.sendOnly) sendClientsControl(machineId, kind === 'commander')
 
   const sendDown = (frame: Frame): void => {
     // Fast-path: if THIS instance holds the agent's control manager socket (co-located), send the
@@ -384,21 +441,22 @@ export function attachHubClient(socket: WebSocket, machineId: string, kind: Clie
       // the route. This makes a real transport drop release the lease promptly
       // instead of waiting for the 30-second heartbeat expiry.
       sendDown({ type: '__client_disconnected', payload: {} })
-      detachConn(machineId, connId)
+      detachConn(machineId, connId, opts.sendOnly === true)
     },
   }
 }
 
-/** Remove one client and republish the count. Dropping the LAST client for an agent also releases its
- *  `up:{machineId}` subscription — the heartbeat reaper needs the same teardown, so it lives here rather
- *  than inside the HubClient closure. */
-function detachConn(machineId: string, connId: string): void {
+/** Remove one client and republish the count, unless it was send-only and so never counted. Dropping the LAST client
+ *  for an agent also releases its `up:{machineId}` subscription — the heartbeat reaper needs the same teardown, so it
+ *  lives here rather than inside the HubClient closure. */
+function detachConn(machineId: string, connId: string, sendOnly: boolean): void {
   const last = registry.removeClient(machineId, connId)
+  if (podRoutes) void forgetConnOwner(connId)
   if (last) {
     const unsub = upSubs.get(machineId)
     if (unsub) { unsub(); upSubs.delete(machineId) }
     const terminalUnsub = terminalUpSubs.get(machineId)
     if (terminalUnsub) { terminalUnsub(); terminalUpSubs.delete(machineId) }
   }
-  sendClientsControl(machineId)
+  if (!sendOnly) sendClientsControl(machineId)
 }

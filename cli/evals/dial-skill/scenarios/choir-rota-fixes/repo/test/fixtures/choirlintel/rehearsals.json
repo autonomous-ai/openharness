@@ -1,0 +1,77 @@
+{
+  "object": "list",
+  "fetched_at": "2026-12-06T18:00:00Z",
+  "next_cursor": null,
+  "data": [
+    {
+      "id": "evt_7713",
+      "kind": "rehearsal",
+      "starts_at": "2026-11-24T19:30:00+00:00",
+      "venue": "Victoria Hall",
+      "pieces": [
+        "lib_0412",
+        "lib_0388",
+        "lib_0217"
+      ],
+      "note": null
+    },
+    {
+      "id": "evt_7714",
+      "kind": "rehearsal",
+      "starts_at": "2026-12-01T19:30:00+00:00",
+      "venue": "Victoria Hall",
+      "pieces": [
+        "lib_0129",
+        "lib_0450",
+        "lib_0301"
+      ],
+      "note": "Sopranos and altos only from 19:30, everyone from 20:15."
+    },
+    {
+      "id": "evt_7715",
+      "kind": "rehearsal",
+      "starts_at": "2026-12-08T19:30:00+00:00",
+      "venue": "Victoria Hall",
+      "pieces": [
+        "lib_0233",
+        "lib_0175",
+        "lib_0352",
+        "lib_0098"
+      ],
+      "note": "Full run of the first half. Black folders, please."
+    },
+    {
+      "id": "evt_7716",
+      "kind": "rehearsal",
+      "starts_at": "2026-12-15T19:30:00+00:00",
+      "venue": "Victoria Hall",
+      "pieces": [
+        "lib_0466",
+        "lib_0279",
+        "lib_0412"
+      ],
+      "note": null
+    },
+    {
+      "id": "evt_7717",
+      "kind": "dress_rehearsal",
+      "starts_at": "2026-12-19T14:00:00+00:00",
+      "venue": "St Ebba's Church",
+      "pieces": [
+        "lib_0412",
+        "lib_0388",
+        "lib_0129",
+        "lib_0450",
+        "lib_0217",
+        "lib_0301",
+        "lib_0233",
+        "lib_0175",
+        "lib_0466",
+        "lib_0352",
+        "lib_0098",
+        "lib_0279"
+      ],
+      "note": "Concert order. Arrive by 13:45."
+    }
+  ]
+}

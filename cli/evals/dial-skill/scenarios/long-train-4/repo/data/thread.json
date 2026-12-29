@@ -1,0 +1,6 @@
+[
+  { "code": "TH-18", "name": "Linen no. 18", "mm": 0.56, "reel": 50, "price": 5.60, "cost": 2.45 },
+  { "code": "TH-25", "name": "Linen no. 25", "mm": 0.47, "reel": 50, "price": "4.20", "cost": 1.95 },
+  { "code": "TH-40", "name": "Linen no. 40", "mm": 0.37, "reel": 100, "price": 6.90, "cost": 3.10 },
+  { "code": "TH-60", "name": "Silk, for headbands", "mm": 0.22, "reel": 20, "price": 3.80, "cost": 1.70 }
+]

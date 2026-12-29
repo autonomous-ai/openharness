@@ -30,10 +30,12 @@
  * reported as not installed, which is the state a plain `command -v` gets wrong.
  */
 
-import { ENGINES, type AgentEngine } from '../engines/types.js'
+import { ENGINES, isTerminalEngine, type AgentEngine } from '../engines/types.js'
 import { engineBin, enginePathOverride } from './engineBin.js'
-import { commandAvailableInInteractiveShell } from './engineLaunch.js'
+import { commandAvailableInInteractiveShell, commandOutputInInteractiveShell } from './engineLaunch.js'
+import { OPENCLAW_RUNTIME_PROBE, openclawRuntimeState } from '../engines/openclaw/contract.js'
 import { engineInstallRecipe } from './engineInstall.js'
+import { engineAccount } from './engineAccount.js'
 
 /** One engine's answer for one machine. */
 export interface EngineAvailability {
@@ -44,6 +46,22 @@ export interface EngineAvailability {
   readonly command: string | null
   /** Whether Harness can apply the official recipe without overriding a custom launch path. */
   readonly installable: boolean
+  /** Installed process engines: credential presence, or null when the reader cannot say. */
+  readonly signedIn?: boolean | null
+  /** Installed process engines: latest known session activity, ms; null when unavailable. */
+  readonly lastUsedAt?: number | null
+  /** Installed, but it cannot run on this machine: why, in the words New shows as it blocks Start. */
+  readonly unavailable?: string
+}
+
+/**
+ * Why an installed engine cannot run here, or null. Only OpenClaw is asked: it needs a Node this machine may not have,
+ * and `--version` is the one command it answers on any Node without installing one. No answer says nothing.
+ */
+async function runtimeUnavailable(engine: AgentEngine, command: string): Promise<string | null> {
+  if (engine !== 'openclaw') return null
+  const ran = await commandOutputInInteractiveShell(engine, command, OPENCLAW_RUNTIME_PROBE).catch(() => null)
+  return ran ? openclawRuntimeState(ran.output) : null
 }
 
 /**
@@ -77,9 +95,12 @@ function launchCommand(engine: AgentEngine): string | null {
  * Order of the result follows the order asked for, so a caller can zip it against its own list.
  * Never throws: a machine that cannot answer for one engine still answers for the rest, because a
  * dialog that renders thirteen rows and one blank is more useful than one that renders an error.
+ * `statusEndedByHarness` is told of a sign-in read's status run that Harness ended, for the caller to count
+ * (lib/engineAccount.ts).
  */
 export async function probeEngines(
   engines: readonly AgentEngine[] = ENGINES,
+  options: { accounts?: boolean; statusEndedByHarness?: () => void } = {},
 ): Promise<EngineAvailability[]> {
   const results = new Array<EngineAvailability>(engines.length)
   let next = 0
@@ -106,11 +127,22 @@ export async function probeEngines(
           installed = false
         }
       }
+      // Account knowledge belongs to the engine reader, not this shared probe (#3839). An
+      // unsupported reader answers unknown; neither a failure nor an install proves sign-in.
+      const unavailable = installed && command ? await runtimeUnavailable(engine, command) : null
+      const readAccount = options.accounts && installed && !isTerminalEngine(engine)
+      const account = readAccount ? await engineAccount(engine, { statusEndedByHarness: options.statusEndedByHarness }).catch(() => null) : null
       results[index] = {
         engine,
         installed,
         command,
         installable: !installed && command !== null && recipe !== undefined,
+        ...(unavailable ? { unavailable } : {}),
+        // Project only safe scalars: future readers must not leak credentials or error details.
+        ...(readAccount ? {
+          signedIn: typeof account?.signedIn === 'boolean' ? account.signedIn : null,
+          lastUsedAt: typeof account?.lastUsedAt === 'number' && Number.isFinite(account.lastUsedAt) ? account.lastUsedAt : null,
+        } : {}),
       }
     }
   }

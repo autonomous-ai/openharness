@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -24,6 +25,10 @@ class _Backend implements HttpClientAdapter {
     _,
   ) => (status: 200, body: {'success': true, 'data': <String, Object?>{}});
 
+  /// Holds a request open until it completes, after its body was read; told
+  /// the request's cancel signal.
+  Future<void> Function(_Request request, Future<void>? cancelled)? hold;
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -42,9 +47,13 @@ class _Backend implements HttpClientAdapter {
       options.uri.queryParameters,
       _Headers(options.headers),
       body,
+      host: options.uri.host,
+      followRedirects: options.followRedirects,
+      receiveTimeout: options.receiveTimeout,
     );
     final index = requests.length;
     requests.add(request);
+    await hold?.call(request, cancelFuture);
     final reply = answer(request, index);
     return ResponseBody.fromString(
       jsonEncode(reply.body),
@@ -60,8 +69,19 @@ class _Backend implements HttpClientAdapter {
 }
 
 class _Request {
-  _Request(this.method, this.path, this.query, this.headers, this.body);
-  final String method, path;
+  _Request(
+    this.method,
+    this.path,
+    this.query,
+    this.headers,
+    this.body, {
+    this.host = '',
+    this.followRedirects = true,
+    this.receiveTimeout,
+  });
+  final String method, path, host;
+  final bool followRedirects;
+  final Duration? receiveTimeout;
   final Map<String, String> query;
   final _Headers headers;
   final List<int> body;
@@ -115,6 +135,53 @@ void main() {
   );
 
   Map<String, Object?> ok(Object? data) => {'success': true, 'data': data};
+
+  group('the account name (#2655)', () {
+    test('PATCHes /api/auth/me with the name, signed as the phone, and answers the profile', () async {
+      backend.answer = (_, _) => (
+        status: 200,
+        body: ok({
+          'user': {'id': 'u', 'name': 'Ada King', 'email': 'ada@example.com'},
+        }),
+      );
+      final me = await client(_Tokens(['phone-token']))
+          .updateMe(name: 'Ada King');
+      expect((me?['user'] as Map)['name'], 'Ada King');
+      final request = backend.requests.single;
+      expect(request.method, 'PATCH');
+      expect(request.path, '/api/auth/me');
+      expect(request.headers.value('authorization'), 'Bearer phone-token');
+      expect(jsonDecode(utf8.decode(request.body)), {'name': 'Ada King'});
+    });
+
+    test(
+      "a refusal comes back in the backend's words, with its status",
+      () async {
+        backend.answer = (_, _) => (
+          status: 400,
+          body: {
+            'success': false,
+            'error': {
+              'code': 'INVALID_NAME',
+              'message': 'Use a name, not an email address.',
+            },
+          },
+        );
+        await expectLater(
+          client(_Tokens(['t'])).updateMe(name: 'a@b.c'),
+          throwsA(
+            isA<ApiException>()
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Use a name, not an email address.',
+                )
+                .having((e) => e.status, 'status', 400),
+          ),
+        );
+      },
+    );
+  });
 
   group('signing', () {
     test(
@@ -330,14 +397,16 @@ void main() {
         backend.answer = (_, _) =>
             (status: 200, body: ok({'transcript': '  hello there \n'}));
         final wav = Uint8List.fromList(List.generate(64, (i) => i));
-        final text = await client(_Tokens(['t']))
+        final answer = await client(_Tokens(['t']))
             .transcribeVoice(wav, lang: 'de');
-        expect(text, 'hello there');
+        expect(answer.transcript, 'hello there');
+        expect(answer.fallback, isFalse);
         final sent = backend.requests.single;
         expect(sent.path, '/api/voice/stt');
         expect(sent.query, {'lang': 'de'});
         expect(sent.headers.contentType!.mimeType, 'multipart/form-data');
         expect(latin1.decode(sent.body), contains('filename="voice.wav"'));
+        expect(sent.receiveTimeout, const Duration(minutes: 2));
       },
     );
 
@@ -349,18 +418,94 @@ void main() {
             : (status: 200, body: ok({'transcript': 'ok'}));
         final wav = Uint8List.fromList(List.filled(128, 7));
         expect(
-          await client(_Tokens(['a', 'b'])).transcribeVoice(wav, lang: 'en'),
+          (await client(
+            _Tokens(['a', 'b']),
+          ).transcribeVoice(wav, lang: 'en')).transcript,
           'ok',
         );
         expect(backend.requests[1].body, backend.requests[0].body);
       },
     );
 
+    test('a call called off stops before it goes up', () async {
+      final cancel = CancelToken()..cancel();
+      await expectLater(
+        client(_Tokens(['t']))
+            .transcribeVoice(Uint8List(4), lang: 'en', cancel: cancel),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.cancel,
+          ),
+        ),
+      );
+      expect(backend.requests, isEmpty);
+    });
+
     test('no transcript is an empty one', () async {
       backend.answer = (_, _) => (status: 200, body: ok(<String, Object?>{}));
       expect(
         await client(_Tokens(['t'])).transcribeVoice(Uint8List(4), lang: 'en'),
-        '',
+        (transcript: '', fallback: false),
+      );
+    });
+
+    test('an answer offering the second transcriber says so', () async {
+      backend.answer = (_, _) => (
+        status: 200,
+        body: ok({'transcript': '', 'lang': 'vi', 'fallback': true}),
+      );
+      expect(
+        await client(_Tokens(['t'])).transcribeVoice(Uint8List(4), lang: 'vi'),
+        (transcript: '', fallback: true),
+      );
+    });
+
+    test(
+      "the voice limits' 429 says which, and when the day's comes back",
+      () async {
+        final reset = DateTime.utc(2026, 12, 21, 7, 5);
+        backend.answer = (_, index) => (
+          status: 429,
+          body: {
+            'success': false,
+            'error': index == 0
+                ? {'code': 'RATE_LIMITED', 'message': 'Too many voice clips'}
+                : {
+                    'code': 'DAILY_VOICE_LIMIT_REACHED',
+                    'message': 'Daily voice limit reached',
+                    'limitSeconds': 3600,
+                    'resetAt': reset.toIso8601String(),
+                  },
+          },
+        );
+        for (final (daily, resetAt) in [(false, null), (true, reset)]) {
+          await expectLater(
+            client(_Tokens(['t'])).transcribeVoice(Uint8List(4), lang: 'en'),
+            throwsA(
+              isA<VoiceLimitException>()
+                  .having((e) => e.daily, 'daily', daily)
+                  .having((e) => e.resetAt, 'resetAt', resetAt)
+                  .having((e) => e.status, 'status', 429),
+            ),
+          );
+        }
+      },
+    );
+
+    test('a take sent again asks for the second transcriber', () async {
+      backend.answer = (_, _) =>
+          (status: 200, body: ok({'transcript': 'xin chào', 'fallback': true}));
+      final answer = await client(_Tokens(['t']))
+          .transcribeVoice(Uint8List(4), lang: 'vi', fallback: true);
+      expect(answer.transcript, 'xin chào');
+      expect(backend.requests.single.query, {'lang': 'vi', 'fallback': '1'});
+      // The second transcriber may take 90 s on a five-minute clip before the
+      // backend falls through to the first.
+      expect(
+        backend.requests.single.receiveTimeout,
+        const Duration(minutes: 3),
       );
     });
   });

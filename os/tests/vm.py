@@ -84,8 +84,63 @@ print('HN_LIVE_MEDIA=' + json.dumps(dict(mode=mode, payload=str(payload), payloa
         result['checks'].append('The mounted writable Harness USB is rejected as an installation target')
 
 
+# Harness OS requires an account before its workspace opens (#1276). The fixture signs in the way a
+# headless box does: a box ticket the account issues (backend issueBoxTicket), spent in the guest by
+# `harness login --ticket`. The account is a review account with a fixed email code; both come from
+# the repository's secrets (HARNESS_TEST_EMAIL, HARNESS_TEST_OTP), never from this public file.
+ACCOUNT_API = 'https://apiv2.autonomous.ai'
+HARNESS_API = 'https://harness-api.autonomous.ai'
+# Real model replies (--model-calls): a free model's speed and wording are another service's, so an
+# ordinary run checks only what the image does, and asks a model nothing.
+MODEL_CALLS = False
+
+
+def account_ticket():
+    """A one-time, 30-minute sign-in ticket for the test account. Never logs a token."""
+    import urllib.error
+    import urllib.request
+    email, code = os.environ.get('HARNESS_TEST_EMAIL'), os.environ.get('HARNESS_TEST_OTP')
+    if not email or not code:
+        raise RuntimeError('Harness OS requires an account: set HARNESS_TEST_EMAIL and HARNESS_TEST_OTP.')
+
+    def post(url, body, token=None):
+        headers = {'Content-Type': 'application/json', 'Accept': 'application/json', 'Location': 'en-US',
+                   'User-Agent': 'Harness-OS-VM-Test/1'}  # the account API refuses a bare client
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        request = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method='POST')
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return json.loads(response.read() or b'{}')
+        except urllib.error.HTTPError as error:
+            raise RuntimeError(f'{url} answered {error.code}') from None
+
+    post(ACCOUNT_API + '/api/v1/customers/send-login-verification', {'email': email})
+    signed = post(ACCOUNT_API + '/api/v1/customers/sign-in', {'email': email, 'otp': code, 'grant_type': 'otp'})
+    token = (signed.get('data') or {}).get('access_token') if signed.get('status') == 1 else None
+    if not token:
+        raise RuntimeError('The test account did not sign in.')
+    ticket = (post(HARNESS_API + '/api/auth/box/ticket', {}, token).get('data') or {}).get('ticket')
+    if not ticket:
+        raise RuntimeError('Harness issued no sign-in ticket for the test account.')
+    return ticket
+
+
+def form_text(path):
+    """OCR an OS form or hn page as sign_in_vm.py reads them: both draw light text, hn on a shaded
+    panel that global thresholding mistakes for ink, so the known dark palette is normalized first."""
+    from PIL import Image, ImageOps
+    readable = path.with_name(path.stem + '-ocr.png')
+    with Image.open(path) as frame:
+        ink = frame.convert('L').point(lambda value: 0 if value >= 96 else 255)
+        ink = ink.resize((frame.width * 2, frame.height * 2), Image.Resampling.NEAREST)
+        ImageOps.expand(ink, border=24, fill=255).save(readable)
+    return subprocess.check_output(['tesseract', str(readable), 'stdout', '--psm', '6'],
+                                   text=True, stderr=subprocess.DEVNULL, timeout=15)
+
+
 class VM:
-    def __init__(self, folder, iso, firmware, memory, live_transport='cdrom', cpu=None, video='virtio-vga', audio=False):
+    def __init__(self, folder, iso, firmware, memory, live_transport='cdrom', cpu=None, video='virtio-vga', audio=False, apple_model=None):
         self.folder, self.iso, self.firmware, self.memory = folder, iso, firmware, memory
         self.live_transport = live_transport
         self.cpu = cpu
@@ -93,6 +148,9 @@ class VM:
             raise ValueError('Unsupported test display: ' + video)
         self.video = video
         self.audio = audio
+        if apple_model is not None and not re.fullmatch(r'(?:MacBook(?:Air|Pro)|Macmini|MacPro|iMac|iMacPro)[0-9]+,[0-9]+', apple_model):
+            raise ValueError('Invalid synthetic Apple DMI model.')
+        self.apple_model = apple_model
         self.unlock_count = 0
         self.boot_count = 0
         self.process = None
@@ -134,6 +192,10 @@ class VM:
                 '-device', 'virtio-net-pci,netdev=net,id=hnnet', '-netdev', 'user,id=net',
                 '-serial', f'unix:{self.control_path / "serial.sock"},server=on,wait=off',
                 '-qmp', f'unix:{self.control_path / "qmp.sock"},server=on,wait=off']
+        if self.apple_model:
+            # Explicit synthetic DMI for firmware selection tests. This does
+            # not emulate the T2 bridge, physical input, radios or audio.
+            args += ['-smbios', 'type=1,manufacturer=Apple Inc.,product=' + self.apple_model.replace(',', ',,')]
         if self.audio:
             args += ['-audiodev', f'wav,id=sound,path={self.folder / ("audio-" + str(self.boot_count) + ".wav")}',
                      '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=sound']
@@ -246,7 +308,16 @@ class VM:
             raise RuntimeError(f'Guest file transfer is incomplete: {path}')
         return base64.b64decode(''.join(match.group(1).splitlines()), validate=True)
 
-    def login_installed(self, config, unlock_delay=0):
+    def write_file(self, path, data):
+        """Write exact bytes to a guest file, in pieces a serial command line takes."""
+        encoded = base64.b64encode(data).decode()
+        scratch = shlex.quote(str(path) + '.base64')
+        self.command(': > ' + scratch)
+        for start in range(0, len(encoded), 1800):
+            self.command('printf %s ' + encoded[start:start + 1800] + ' >> ' + scratch)
+        self.command('base64 -d ' + scratch + ' > ' + shlex.quote(str(path)) + ' && rm ' + scratch)
+
+    def login_installed(self, config, unlock_delay=0, wait_workspace=True):
         if config['encrypt']:
             self.unlock_count += 1
             self.wait_unlock()
@@ -276,14 +347,71 @@ class VM:
         self.shell_ready = True
         self.command('stty -echo')
         if not config['encrypt']:
-            for word in [config['username'], config['password']]:
-                for char in word:
-                    self.keys('minus' if char == '-' else char)
-                self.keys('ret')
-                time.sleep(2)
-        self.command('for n in $(seq 1 90); do systemctl --user is-active --quiet hn-screen && pgrep -x "hn|harness-tui" >/dev/null && exit 0; sleep 1; done; exit 1', timeout=110)
+            # tty1 knows its one account and asks only its password (installer.py, password.conf).
+            for char in config['password']:
+                self.keys('minus' if char == '-' else char)
+            self.keys('ret')
+            time.sleep(2)
+        if wait_workspace:
+            self.command('for n in $(seq 1 90); do systemctl --user is-active --quiet hn-screen && pgrep -x "hn|harness-tui" >/dev/null && exit 0; sleep 1; done; exit 1', timeout=110)
         self.command('/usr/lib/harness-os/wait-runtime', timeout=160)
         self.boot_event('harness-ready')
+
+    def form_shows(self, name, text, timeout=90):
+        """Wait until the framebuffer shows `text`: the OS network form runs before hn, so no
+        `hn capture-pane` can read it, and hn's sign-in page is a dialog over its panes."""
+        deadline = time.monotonic() + timeout
+        while True:
+            self.screenshot(name)
+            seen = form_text(self.folder / (name + '.png'))
+            (self.folder / (name + '.txt')).write_text(seen)
+            if text.lower() in seen.lower():
+                return
+            if time.monotonic() >= deadline:
+                raise AssertionError(f'{text} was not visible; see {name}.png')
+            time.sleep(1)
+
+    def sign_in(self, name='sign-in'):
+        """Sign the installed system in to the test account at hn's required sign-in page (#1276),
+        as a headless box is signed in. Runs as the logged-in user; needs the network."""
+        self.command('nm-online -q --timeout=60', timeout=70)
+        # Concurrent test VMs share the test account, and signed in, hn shows the account's shared
+        # tabs: another VM's windows would fill this screen. Keep this computer's tabs to itself.
+        self.command('mkdir -p ~/.config/systemd/user/hn-screen.service.d && printf "[Service]\\n'
+                     'Environment=HARNESS_TUI_DESK_SIGNED_IN=off\\n" > ~/.config/systemd/user/hn-screen.service.d/test-desk.conf && '
+                     'systemctl --user daemon-reload && systemctl --user restart hn-screen && '
+                     'for n in $(seq 1 60); do pgrep -u "$(id -u)" -x "hn|harness-tui" >/dev/null && '
+                     'tr "\\0" "\\n" < /proc/$(pgrep -u "$(id -u)" -nx "hn|harness-tui")/environ | '
+                     'grep -qx HARNESS_TUI_DESK_SIGNED_IN=off && exit 0; sleep 1; done; exit 1', timeout=75)
+        self.form_shows(name + '-required', 'Sign in to Harness')
+        output, status = self.command('harness login --json --ticket=' + shlex.quote(account_ticket()),
+                                      timeout=120, check=False)
+        # The result line shares the serial stream with shell-integration escapes and with the banner
+        # of the daemon the sign-in restarts: find it anywhere, and let the daemon have the last word.
+        results = []
+        for found in re.finditer(r'\{"type":"result"[^\r\n]*\}', output):
+            try:
+                results.append(json.loads(found.group(0)))
+            except json.JSONDecodeError:
+                pass
+        if status or any(result.get('status') == 'error' for result in results):
+            raise RuntimeError('The test account sign-in failed: ' + json.dumps(results[-1:] or output[-300:]))
+        # Asked over the daemon's own socket, as wait-runtime does: over the loopback port a caller
+        # without the local credential is told only which daemon this is, never `signedIn`.
+        self.command('for n in $(seq 1 60); do s=$(curl -s http://127.0.0.1:18473/api/status | jq -r ".localSocket // empty"); '
+                     '[ -S "$s" ] && curl -s --unix-socket "$s" http://localhost/api/status | '
+                     'grep -q \'"signedIn":true\' && exit 0; sleep 1; done; exit 1', timeout=75)
+        # Signed in from outside hn (as a phone's setup does), hn learns it at its next account check,
+        # at most a minute away: the page leaves once it has.
+        deadline = time.monotonic() + 90
+        while True:
+            self.screenshot(name + '-signed-in')
+            if 'sign in to harness' not in form_text(self.folder / (name + '-signed-in.png')).lower():
+                break
+            if time.monotonic() >= deadline:
+                raise AssertionError('Required sign-in stayed on screen after the account signed in.')
+            time.sleep(2)
+        self.boot_event('signed-in')
 
     def wait_unlock(self):
         # OCR reads the actual framebuffer; a process or serial prompt alone
@@ -300,6 +428,27 @@ class VM:
                 return
             time.sleep(2)
         raise TimeoutError('The Harness graphical unlock prompt was not rendered.')
+
+    def screen_shows(self, name, text, timeout=20):
+        """OCR the framebuffer until `text` is shown: hn's dialogs float over the panes, so
+        `hn capture-pane`, which reads a pane, never contains them."""
+        from PIL import Image, ImageOps
+        deadline = time.monotonic() + timeout
+        while True:
+            self.screenshot(name)
+            # Light text on hn's dark dialog reads as click_word reads controls: inverted, doubled.
+            readable = self.folder / (name + '-ocr.png')
+            with Image.open(self.folder / (name + '.png')) as image:
+                inverted = ImageOps.invert(image.convert('L')).resize((image.width * 2, image.height * 2))
+                ImageOps.expand(inverted, border=24, fill=255).save(readable)
+            seen = subprocess.check_output(['tesseract', str(readable), 'stdout', '--psm', '11'],
+                                           text=True, stderr=subprocess.DEVNULL, timeout=15)
+            if text.lower() in seen.lower():
+                return True
+            if time.monotonic() >= deadline:
+                (self.folder / (name + '.txt')).write_text(seen)
+                return False
+            time.sleep(1)
 
     def screenshot(self, name):
         ppm = self.folder / (name + '.ppm')
@@ -370,7 +519,13 @@ class VM:
         self.serial = self.qmp_file = self.qmp = None
 
 
-def check_graphical_keyboard(vm, name):
+def workspace_text_visible(text, *, allow_welcome=False):
+    compact = re.sub(r'\s+', '', text).lower()
+    return 'me@harness' in compact or (allow_welcome and all(
+        label in compact for label in ('startopencode', 'newterminal', 'connecttowi-fi')))
+
+
+def check_graphical_keyboard(vm, name, *, allow_welcome=False):
     """Prove the installed graphical surface accepts input and renders output."""
     started = time.monotonic()
     vm.command('pgrep -x labwc >/dev/null && pgrep -x foot >/dev/null')
@@ -378,13 +533,21 @@ def check_graphical_keyboard(vm, name):
     # first graphical frame. The saved workspace must actually be visible
     # before sending its shortcut; otherwise early keystrokes can be lost.
     deadline = time.monotonic() + 30
+    dismissed = False
     while time.monotonic() < deadline:
         vm.screenshot(name + '-ready')
         visible = subprocess.check_output(
             ['tesseract', str(vm.folder / (name + '-ready.png')), 'stdout', '--psm', '11'],
             text=True, stderr=subprocess.DEVNULL, timeout=10)
-        if 'me@harness' in re.sub(r'\s+', '', visible):
+        if workspace_text_visible(visible, allow_welcome=allow_welcome):
             break
+        # Offline for 10 s, a signed-in hn brings the Wi-Fi form forward as a tab (os_welcome
+        # offer_wifi). Escape closes it, as a person who means to work offline does, once.
+        if not dismissed and 'connecttowi-fi' in re.sub(r'\s+', '', visible).lower():
+            vm.screenshot(name + '-offline-wifi-offered')
+            vm.keys('esc')
+            dismissed = True
+            deadline = max(deadline, time.monotonic() + 15)
         time.sleep(.25)
     else:
         raise RuntimeError('The graphical workspace did not render before keyboard input.')
@@ -487,26 +650,24 @@ def check_first_use(vm, user, folder, installed=False):
     version, _ = vm.command(user('/usr/bin/opencode --version'))
     (folder / 'bundled-opencode-version.txt').write_text(version)
     defaults = json.loads(vm.read_file('/home/me/.config/opencode/opencode.json'))
-    assert not set(defaults) & {'model', 'provider', 'providers'}, 'The image must retain upstream model and provider defaults'
+    assert 'model' not in defaults, 'The image must start on upstream\'s own free model'
+    assert not set(defaults) & {'provider', 'providers'}, 'The image must retain upstream provider defaults'
     assert defaults.get('update') == 'disable', 'The packaged agent must remain managed by system updates'
     if installed:
         vm.command('test ! -e /etc/harness-live && test "$(id -un)" = me')
-        vm.command('for n in $(seq 1 40); do hn capture-pane -p | grep -q "Connect to Wi-Fi" && exit 0; sleep .5; done; exit 1', timeout=30)
-        vm.screenshot('installed-network-first')
-        vm.command('! pgrep -u 1000 -x opencode')
+        # 0.1.4 (#1276): the OS network form owns first setup, before hn and before any agent,
+        # and neither Escape nor a workspace shortcut gets past it while offline.
+        vm.form_shows('installed-network-first', 'Connect to Wi-Fi')
+        vm.command('! pgrep -u 1000 -f "^/usr/lib/harness/hn$" && ! pgrep -u 1000 -x opencode')
         vm.keys('esc')
-        vm.command('hn capture-pane -p | grep -q "Connect to Wi-Fi"')
-        # Networking must never trap the owner. Use the compositor shortcut,
-        # then prove real keyboard input reaches a shell while still offline.
         vm.keys('meta_l', 't')
-        # capture-pane trims trailing cells, including the prompt's last space.
-        vm.command("for n in $(seq 1 30); do hn capture-pane -p | grep -Eq '^\\[me@harness [^]]*\\]\\$$' && exit 0; sleep .25; done; exit 1", timeout=15)
-        vm.type_probe('echo offline-terminal-ready')
-        vm.keys('ret')
-        vm.command('for n in $(seq 1 30); do hn capture-pane -p | grep -qx offline-terminal-ready && exit 0; sleep .5; done; exit 1', timeout=20)
-        vm.screenshot('installed-offline-terminal')
-        vm.keys('ctrl', 'd')
-        vm.command('for n in $(seq 1 30); do hn capture-pane -p | grep -q "Connect to Wi-Fi" && exit 0; sleep .5; done; exit 1', timeout=20)
+        vm.form_shows('installed-network-still-required', 'Connect to Wi-Fi')
+        vm.command('! pgrep -u 1000 -x opencode')
+        # Connected, hn opens on required sign-in; the account signs in, and only then does the
+        # workspace (welcome, its terminals and the agent) begin.
+        vm.monitor('set_link', name='hnnet', up=True)
+        vm.sign_in('installed')
+        vm.screenshot('installed-signed-in')
     else:
         vm.command('test "$(uname -n)" = harness && test "$(id -nu 1000)" = me && test -f /etc/harness-live')
         vm.command('nmcli networking off')
@@ -649,20 +810,34 @@ def check_first_use(vm, user, folder, installed=False):
     vm.keys('meta_l', 'm')
     time.sleep(1)
     vm.screenshot('01d-connect-computer')
-    # Fresh USB users are signed out. The connection panel must lead to the
-    # normal local sign-in flow, with a cancellable return to the trial.
-    vm.type_probe('sign in')
-    vm.keys('ret')
-    login_process = '[/]usr/lib/harness/cli.mjs login'
-    vm.command('for n in $(seq 1 20); do pgrep -u 1000 -f ' + shlex.quote(login_process) +
-               ' >/dev/null && exit 0; sleep 1; done; exit 1', timeout=30)
-    time.sleep(2)
-    vm.screenshot('01d-connect-sign-in')
-    vm.keys('ctrl', 'c')
-    vm.command('for n in $(seq 1 20); do ! pgrep -u 1000 -f ' + shlex.quote(login_process) +
-               ' >/dev/null && exit 0; sleep 1; done; exit 1', timeout=30)
-    vm.keys('ret')
-    time.sleep(1)
+    if installed:
+        # Signed in already (required since #1276): the account page's third row is Sign out, so the
+        # signed-out walk below would end this session. Leave the connection panel as it opened.
+        vm.keys('esc')
+        time.sleep(1)
+    else:
+        # Fresh USB users are signed out. The connection panel must lead to the
+        # normal local sign-in flow, with a cancellable return to the trial.
+        vm.type_probe('sign in')
+        vm.keys('ret')
+        # Sign in opens hn's own account page (#897): Google, Apple, the phone, or keep using locally.
+        # The phone needs no browser in the VM. Its `harness login` is hn's child, and Esc cancels it.
+        assert vm.screen_shows('01d-account', 'with your phone'), 'Sign in must open the account page'
+        vm.keys('down')
+        vm.keys('down')
+        vm.keys('ret')
+        login_process = '[/]usr/lib/harness/cli.mjs login'
+        vm.command('for n in $(seq 1 20); do pgrep -u 1000 -f ' + shlex.quote(login_process) +
+                   ' >/dev/null && exit 0; sleep 1; done; exit 1', timeout=30)
+        time.sleep(2)
+        vm.screenshot('01d-connect-sign-in')
+        vm.keys('esc')
+        vm.command('for n in $(seq 1 20); do ! pgrep -u 1000 -f ' + shlex.quote(login_process) +
+                   ' >/dev/null && exit 0; sleep 1; done; exit 1', timeout=30)
+        # Back to the work it was opened over, whether Esc closed the page or only stopped sign-in.
+        if vm.screen_shows('01d-account-cancelled', 'harness account', timeout=2):
+            vm.keys('esc')
+        time.sleep(1)
     if not installed:
         # F10 reaches the dock without consuming the agent's ordinary Tab key.
         vm.keys('f10')
@@ -675,6 +850,33 @@ def check_first_use(vm, user, folder, installed=False):
         vm.command(user('sh -c ' + shlex.quote('for n in $(seq 1 30); do hn capture-pane -p | grep -q "Repeat password" && exit 0; sleep 1; done; exit 1')), timeout=40)
         vm.command('test "$(lsblk -n -o TYPE /dev/vda | wc -l)" -eq 1')
         vm.keys('esc')
+    project_name = 'first-project' if installed else 'usb-trial'
+    trial_project = agent_path + '/' + project_name + '/index.html'
+    if not MODEL_CALLS:
+        # The visible agent takes keyboard input; the project a person would have it make is written
+        # here instead, so the installation that follows still has trial work to preserve.
+        draft = 'hello harness keyboard check'
+        vm.type_probe(draft)
+        _, typed_status = vm.command(user('sh -c ' + shlex.quote(
+            'for n in $(seq 1 30); do hn capture-pane -p | grep -Fq ' + shlex.quote(draft) + ' && exit 0; '
+            'sleep 1; done; exit 1')), timeout=40, check=False)
+        vm.screenshot('01e-first-agent-input')
+        assert typed_status == 0, 'The visible bundled agent must accept keyboard input'
+        for _ in draft:
+            vm.keys('backspace')
+        vm.command(user('sh -c ' + shlex.quote(
+            'mkdir -p ' + shlex.quote(str(Path(trial_project).parent)) +
+            ' && printf "<h1>hello harness</h1>\\n" > ' + shlex.quote(trial_project))))
+        (folder / 'trial-project.html').write_bytes(vm.read_file(trial_project))
+        if installed:
+            return trial_project
+        vm.keys('ctrl', 'c')
+        time.sleep(.3)
+        vm.keys('ctrl', 'c')
+        vm.command(user('sh -c ' + shlex.quote('for n in $(seq 1 60); do '
+            'hn list-panes -a -F "#{pane_id}" | grep -Fx ' + shlex.quote(agent_pane.group(1)) +
+            ' >/dev/null || exit 0; sleep .25; done; exit 1')), timeout=20)
+        return trial_project
     # Exercise what a first-time user actually does after choosing Try: type
     # into the visible agent and receive its answer, without a CLI/API shortcut.
     vm.type_probe('what is six times seven reply with digits only')
@@ -689,7 +891,9 @@ def check_first_use(vm, user, folder, installed=False):
     assert interactive_status == 0, 'The visible bundled agent must accept keyboard input and display its reply'
     # The real agent receives the local guide, knows both shortcut layers, and
     # creates work that the later offline installation must preserve.
-    vm.type_probe('what are the os shortcuts for a new harness and connecting a computer and does ctrl b still work')
+    # Short on purpose: the check reads the agent's visible screen, and a long answer scrolls the
+    # Super shortcuts off it (run 38380548451 answered correctly, only the Ctrl+b lines still shown).
+    vm.type_probe('in three short lines what are the os shortcuts for a new harness and connecting a computer and does ctrl b still work')
     vm.keys('ret')
     _, guide_status = vm.command(user('sh -c ' + shlex.quote(
         'for n in $(seq 1 120); do hn capture-pane -p > /tmp/hn-first-guide.txt; '
@@ -701,8 +905,6 @@ def check_first_use(vm, user, folder, installed=False):
     assert guide_status == 0, 'Bundled OpenCode must explain the actual OS shortcuts from its local guide'
     # Build inside the actual per-agent project, as a person does. A sibling
     # directory would instead exercise OpenCode's external-directory permission.
-    project_name = 'first-project' if installed else 'usb-trial'
-    trial_project = agent_path + '/' + project_name + '/index.html'
     vm.type_probe('create the folder ' + project_name + ' in this project and an index html page inside it saying hello harness')
     vm.keys('ret')
     vm.command('for n in $(seq 1 120); do test -s ' + shlex.quote(trial_project) + ' && '
@@ -918,7 +1120,10 @@ def main():
     parser.add_argument('--workload-seed', type=Path, help='Previous workload artifact: preserve its generated projects and rerun acceptance')
     parser.add_argument('--workload-repair-game', action='store_true', help='With a seed, explicitly ask the agent to repair game layout before rechecking')
     parser.add_argument('--live-only', action='store_true', help='Development probe: stop after the live-session checks, without installing')
+    parser.add_argument('--model-calls', action='store_true', help='Also ask the bundled agent real questions (a free model) on first use')
     args = parser.parse_args()
+    global MODEL_CALLS
+    MODEL_CALLS = args.model_calls or args.workloads or args.dsh
     if args.expect_live_mode and args.live_transport != 'usb':
         parser.error('--expect-live-mode requires --live-transport usb')
     if args.workloads and not args.agents:
@@ -1086,6 +1291,9 @@ def main():
             result['checks'].append('Harness unlock screen renders, masks input, accepts a retry after a wrong password, and unlocks after the deliberate 100-second wait')
         result['installed_keyboard_readiness'] = check_graphical_keyboard(vm, 'installed')
         result['checks'].append('Installed graphical hn accepts physical-keyboard shell input, returns output and returns home after closing the pane')
+        from connections_vm import exercise as check_connections
+        result['connections'] = check_connections(vm)
+        result['checks'].append('Installed Connections opens in the browser and shares local credentials between command processes without device registration')
         if config['encrypt']:
             installed = json.loads(vm.read_file('/var/lib/harness-os/install.json'))
             budget = installed['pbkdf_memory_limit_kib']
@@ -1130,6 +1338,13 @@ def main():
         # A disposable failure exercises actual root + boot restoration, including
         # an encrypted root in the UEFI row. The project's separate subvolume survives.
         vm.command('printf %s ' + shlex.quote(config['password'] + '\n') + ' | sudo -S -v')
+        # The daytime release check (harness-update.timer, 2 min after login, up to 30 s later) holds the hn-os system
+        # lock while it prepares, and this check reaches its first pacman at about that time: twice on 11-09 the
+        # checkpoint hook refused with "Another hn-os system operation is running". Stopped for this boot only, and
+        # a check already running is waited out; the next boot starts the timer again.
+        vm.command('systemctl --user stop harness-update.timer; '
+                   'for n in $(seq 1 240); do systemctl --user -q is-active harness-update.service || exit 0; sleep 1; done; exit 1',
+                   timeout=250)
         update_script = base64.b64encode(Path(__file__).with_name('updates.sh').read_bytes()).decode()
         vm.command(': > /tmp/hn-os-updates.b64')
         for offset in range(0, len(update_script), 2000):

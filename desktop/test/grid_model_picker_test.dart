@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 // The pane header's model picker: two sections, the way back always offered, and a marked row that
 // says where the agent actually is.
@@ -14,10 +15,16 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/theme/app_theme.dart' show AppColors;
+import 'package:harness/usage/remote_usage.dart';
+import 'package:harness/usage/usage_accounts.dart';
+import 'package:harness/usage/usage_window.dart';
 import 'package:harness/widgets/grid_model_picker.dart';
 import 'package:harness/widgets/workspace_bar_control.dart';
 import 'package:harness/widgets/model_picker_chrome.dart';
 import 'package:harness/ws/ws_conn.dart';
+
+import 'support/capture.dart';
 
 /// A connection that answers the picker's one RPC immediately. Without it the menu waits out the
 /// request's own 12-second timeout, and a spinner that never stops means `pumpAndSettle` never
@@ -95,6 +102,35 @@ class _DelayedConn extends _Conn {
         SchedulerPhase.persistentCallbacks;
     return reply.future;
   }
+}
+
+/// A window whose one machine reads [reading] for the Models menu every picker shares.
+class _UsageApp extends AppNotifier {
+  _UsageApp(this.reading)
+    : super(
+        config: AppConfig.dev,
+        authSession: AuthSession(),
+        configStore: null,
+        connectionForTest: (_) => _Conn(const [
+          {'id': 'Qwen-Test', 'node': 'macbook'},
+        ]),
+      );
+
+  final ProviderUsage reading;
+
+  @override
+  Iterable<String> get usageMachineIds => const ['local'];
+
+  @override
+  Future<MachineUsageRead> readMachineUsage(String machineId) async =>
+      MachineUsageRead(
+        MachineUsageOutcome.answered,
+        MachineUsage(
+          machineName: 'This Mac',
+          isLocal: true,
+          readings: [reading],
+        ),
+      );
 }
 
 void main() {
@@ -336,7 +372,7 @@ void main() {
       await tester.pumpAndSettle();
       final subscription = tester
           .widgetList<ModelPickerRow>(find.byType(ModelPickerRow))
-          .singleWhere((row) => row.title == 'OpenAI');
+          .singleWhere((row) => row.title == 'Codex');
       expect(subscription.selected, isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -368,10 +404,11 @@ void main() {
 
     // A picker that can only move an agent ONTO a grid is a one-way door, so the engine's own login
     // is always the first row. It is named the way the window's own Models menu names it — by
-    // PROVIDER ('Anthropic'), not by engine ('Claude') — so the two controls agree about what the
+    // PROVIDER ('Claude'), not by engine ('Claude') — so the two controls agree about what the
     // thing is called, and it carries that menu's status text beside it.
-    expect(find.text('Anthropic').last, findsOneWidget);
-    expect(find.textContaining('usage'), findsOneWidget);
+    expect(find.text('Claude').last, findsOneWidget);
+    expect(find.textContaining('usage'), findsNothing);
+    // The fixture supplies model inventory, not a CLI usage report.
   });
 
   testWidgets(
@@ -399,7 +436,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('OpenAI'), findsNothing);
+      expect(find.text('Codex'), findsNothing);
       controller.open();
       await tester.pumpAndSettle();
       expect(find.text('local-model'), findsOneWidget);
@@ -709,8 +746,8 @@ void main() {
         .width;
     expect(
       width,
-      greaterThan(340),
-      reason: 'a row longer than the minimum asks for more',
+      greaterThanOrEqualTo(340),
+      reason: 'a long id still has the room a status clears',
     );
     expect(
       width,
@@ -874,13 +911,13 @@ void main() {
       var calls = 0;
       // Already on its own login: re-selecting it would respawn the pane for nothing.
       await open(tester, currentModel: null, onOwnLogin: () => calls++);
-      await tester.tap(find.text('Anthropic').last);
+      await tester.tap(find.text('Claude').last);
       await tester.pumpAndSettle();
       expect(calls, 0);
 
       // On a grid model: now it has somewhere to go.
       await open(tester, currentModel: 'Qwen-Test', onOwnLogin: () => calls++);
-      await tester.tap(find.text('Anthropic').last);
+      await tester.tap(find.text('Claude').last);
       await tester.pumpAndSettle();
       expect(calls, 1);
     },
@@ -900,7 +937,7 @@ void main() {
     );
     await open(tester);
 
-    for (final row in ['Anthropic', 'Qwen-Test']) {
+    for (final row in ['Claude', 'Qwen-Test']) {
       final inkWell = tester.widget<InkWell>(
         find.ancestor(of: find.text(row), matching: find.byType(InkWell)).first,
       );
@@ -932,13 +969,14 @@ void main() {
   });
 
   group('which engines are offered a picker at all', () {
-    test('the three whose switching has been driven end to end', () {
+    test('the four whose switching has been driven end to end', () {
       // Not the daemon's `localModelEngines`, which is the wider "could a Local model be handed to
       // this engine" — seven carry a launch contract. This is which ones a person is OFFERED the
-      // switch on, and it is the three that have been watched work: Claude Code and Codex move by
-      // environment, OpenCode by a config file plus its own `/models` picker.
-      expect(kModelPickerEngines, {'claude', 'codex', 'opencode'});
-      for (final engine in ['claude', 'codex', 'opencode']) {
+      // switch on, and it is the four that have been watched work: Claude Code and Codex move by
+      // environment, OpenCode by a config file plus its own `/models` picker, Pi by its own home
+      // re-pointed at the grid.
+      expect(kModelPickerEngines, {'claude', 'codex', 'opencode', 'pi'});
+      for (final engine in ['claude', 'codex', 'opencode', 'pi']) {
         expect(modelPickerSupports(engine), isTrue, reason: engine);
       }
     });
@@ -951,7 +989,6 @@ void main() {
         'cursor',
         'hermes',
         'grok',
-        'pi',
         'kilo',
         'amp',
         'devin',
@@ -1196,7 +1233,7 @@ void main() {
 
     expect(rowFor(tester, 'Qwen-Test').selected, isTrue);
     expect(rowFor(tester, 'DeepSeek-Test').selected, isFalse);
-    expect(rowFor(tester, 'Anthropic').selected, isFalse);
+    expect(rowFor(tester, 'Claude').selected, isFalse);
     expect(find.byIcon(AppIcons.check), findsOneWidget);
     expect(
       find.descendant(
@@ -1226,12 +1263,12 @@ void main() {
     );
     await open(tester);
 
-    expect(rowFor(tester, 'Anthropic').selected, isTrue);
+    expect(rowFor(tester, 'Claude').selected, isTrue);
     expect(rowFor(tester, 'Qwen-Test').selected, isFalse);
     expect(find.byIcon(AppIcons.check), findsOneWidget);
     expect(
       find.descendant(
-        of: find.byWidget(rowFor(tester, 'Anthropic')),
+        of: find.byWidget(rowFor(tester, 'Claude')),
         matching: find.byIcon(AppIcons.check),
       ),
       findsOneWidget,
@@ -1354,7 +1391,7 @@ void main() {
       isTrue,
       reason: 'a restarting pane is not an answer',
     );
-    expect(ticked(tester, 'Anthropic'), isFalse);
+    expect(ticked(tester, 'Claude'), isFalse);
 
     // And comes back up on what was asked for.
     report('gemma-4-31B-it');
@@ -1399,15 +1436,15 @@ void main() {
       );
       final report = await openLive(tester, currentModel: 'gemma-4-31B-it');
 
-      await tester.tap(find.text('Anthropic').last);
+      await tester.tap(find.text('Claude').last);
       await tester.pumpAndSettle();
       await tester.tap(find.byType(GridModelPicker));
       await tester.pumpAndSettle();
-      expect(ticked(tester, 'Anthropic'), isTrue);
+      expect(ticked(tester, 'Claude'), isTrue);
 
       report(null);
       await tester.pumpAndSettle();
-      expect(ticked(tester, 'Anthropic'), isTrue);
+      expect(ticked(tester, 'Claude'), isTrue);
       expect(ticked(tester, 'gemma-4-31B-it'), isFalse);
 
       // And the guess is RELEASED by that confirmation, not merely agreed with: the next thing the
@@ -1416,7 +1453,7 @@ void main() {
       report('gemma-4-31B-it');
       await tester.pumpAndSettle();
       expect(ticked(tester, 'gemma-4-31B-it'), isTrue);
-      expect(ticked(tester, 'Anthropic'), isFalse);
+      expect(ticked(tester, 'Claude'), isFalse);
     },
   );
 
@@ -1442,13 +1479,88 @@ void main() {
     expect(() => shared.addListener(() {}), returnsNormally);
   });
 
+  // ── what the subscription row says of the account ─────────────────────────────────────────────
+  //
+  // A spent 5-hour window stops the account though its week is low (#6267): the row says Limited, alone, over the
+  // week's bar. Running low is for a high week that stops nothing yet; a plain one says nothing under its figure.
+
+  group("the subscription row's status", () {
+    ProviderUsage reading({required double session, required double week}) {
+      final now = DateTime.now();
+      return ProviderUsage(
+        provider: UsageProvider.claude,
+        status: UsageStatus.ok,
+        account: 'aabbccddeeff0011',
+        fetchedAt: now,
+        windows: [
+          UsageWindow(
+            label: 'Session',
+            usedPercent: session,
+            resetsAt: now.add(const Duration(minutes: 21, seconds: 30)),
+          ),
+          UsageWindow(
+            label: kWeeklyWindowLabel,
+            usedPercent: week,
+            resetsAt: now.add(const Duration(days: 3, hours: 9)),
+          ),
+        ],
+      );
+    }
+
+    Future<void> openOn(WidgetTester tester, ProviderUsage usage) async {
+      notifier.dispose();
+      notifier = _UsageApp(usage);
+      await notifier.modelsMenu.refresh();
+      await open(tester);
+    }
+
+    testWidgets('a limited account says Limited alone, over its week', (
+      tester,
+    ) async {
+      final pictures = Platform.environment['HARNESS_MODELS_CAPTURE_DIR'];
+      if (pictures != null) {
+        await tester.runAsync(() => loadCaptureFonts(pictures));
+      }
+      await openOn(tester, reading(session: 100, week: 8));
+      // Its reset under it: the whole line is wider than the row's right-hand column.
+      for (final line in ['Limited', 'resets in 21m']) {
+        expect(find.text(line), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.text(line)).style?.color,
+          AppColors.warning,
+        );
+      }
+      expect(find.text('Healthy'), findsNothing);
+      expect(find.text('Running low'), findsNothing);
+      expect(find.textContaining('% used'), findsNothing);
+      final row = rowFor(tester, 'Anthropic');
+      expect(row.meter, .08);
+      expect(row.note, AppColors.warning);
+      await captureWindow(tester, pictures, 'desktop-model-picker-limited');
+    });
+
+    testWidgets('a high week says Running low', (tester) async {
+      await openOn(tester, reading(session: 40, week: 85));
+      expect(find.text('85% used'), findsOneWidget);
+      expect(find.text('Running low'), findsOneWidget);
+      expect(find.text('Healthy'), findsNothing);
+    });
+
+    testWidgets('a plain week says nothing under its figure', (tester) async {
+      await openOn(tester, reading(session: 40, week: 8));
+      expect(find.text('8% used'), findsOneWidget);
+      expect(find.text('Healthy'), findsNothing);
+      expect(find.text('Running low'), findsNothing);
+    });
+  });
+
   group('which subscription row the picker shows', () {
     Map<String, Object?> row(String account, {double? percent}) => {
       'title': 'Anthropic',
       'engine': 'claude',
       'account': account,
-      'status': percent == null ? 'Not signed in' : '$percent% remaining',
-      'remainingPercent': percent,
+      'status': percent == null ? 'Not signed in' : '$percent% used',
+      'usedPercent': percent,
     };
 
     test('prefers a live account over this Mac signed out', () {

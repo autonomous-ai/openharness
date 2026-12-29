@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { basename, extname, isAbsolute, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { basename, dirname, extname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { tempRoots, withinRoots } from './pathContainment.js'
+import { agentTmpRoot } from './agentTmp.js'
+import { checkFolder, checkFolderAgain } from './folderCheck.js'
+import { within, withinRoots } from './pathContainment.js'
+import { accountHome } from './accountHome.js'
 
 // Base64 inside an E2EE JSON envelope stays below 256 KiB per reply. The client
 // requests bounded chunks, so neither machine holds an entire video in memory.
@@ -45,15 +48,31 @@ function resolveTarget(root: string, target: string): { path: string; workspaceO
   } else if (/^[a-z][a-z0-9+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) {
     fail('MEDIA_INVALID_REQUEST')
   }
-  if (path.startsWith('~/')) path = resolve(homedir(), path.slice(2))
+  if (path.startsWith('~/')) path = resolve(accountHome(), path.slice(2))
   if (!extensions.has(extname(path).toLowerCase())) fail('MEDIA_UNSUPPORTED')
   return isAbsolute(path) ? { path, workspaceOnly: false } : { path: resolve(root, path), workspaceOnly: true }
+}
+
+/** Reads the start of an .svg file once, step by step: the XML line if there is one, any comments, then the `<svg` tag.
+ * After a first comment the tag may follow any later `-->`: what lies between is not checked, so a DOCTYPE between two
+ * comments passes. */
+function startsAsSvg(start: string): boolean {
+  // trimStart takes a byte order mark too.
+  const xml = start.trimStart().replace(/^<\?xml[^>]*>\s*/, '')
+  // Sticky: it looks at the one place it is given and no further.
+  const tag = /\s*<svg[\s>]/y
+  if (!xml.startsWith('<!--')) return tag.test(xml)
+  for (let end = xml.indexOf('-->', 4); end !== -1; end = xml.indexOf('-->', end + 3)) {
+    tag.lastIndex = end + 3
+    if (tag.test(xml)) return true
+  }
+  return false
 }
 
 /** Check content as well as the suffix, so a renamed text/credential file does
  * not become a media download. Container checks are deliberately lightweight;
  * decoding/playback remains the OS viewer's job. */
-function hasMediaHeader(bytes: Buffer, extension: string): boolean {
+export function hasMediaHeader(bytes: Buffer, extension: string): boolean {
   const starts = (...signature: number[]) => bytes.subarray(0, signature.length).equals(Buffer.from(signature))
   const text = (start: number, end: number) => bytes.toString('ascii', start, end)
   switch (extension) {
@@ -64,10 +83,7 @@ function hasMediaHeader(bytes: Buffer, extension: string): boolean {
     case '.bmp': return text(0, 2) === 'BM'
     case '.tif': case '.tiff': return starts(73, 73, 42, 0) || starts(77, 77, 0, 42)
     case '.ico': return starts(0, 0, 1, 0)
-    case '.svg': {
-      const xml = bytes.toString('utf8').replace(/^\uFEFF/, '').trimStart()
-      return /^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?:\s|>)/.test(xml)
-    }
+    case '.svg': return startsAsSvg(bytes.toString('utf8'))
     case '.avi': return text(0, 4) === 'RIFF' && text(8, 12) === 'AVI '
     case '.webm': case '.mkv': return starts(26, 69, 223, 163)
     case '.ogv': return text(0, 4) === 'OggS'
@@ -100,6 +116,17 @@ export interface MediaPreviewChunk {
 }
 
 /**
+ * Where agents drop the files they make. macOS gives each user a private `/var/folders/…` as
+ * `tmpdir()`, but an agent told to "save it to /tmp" writes to `/tmp` itself, so both are roots, beside the folder
+ * Harness keeps for its agents' files (./agentTmp.ts), which the daemon's `tmpdir()` is not. Here, beside its one
+ * reader, so the folder's code stays out of every process that checks a path (./pathContainment.ts).
+ */
+export function tempRoots(): string[] {
+  const agents = agentTmpRoot()
+  return [tmpdir(), '/tmp', ...agents ? [agents] : []]
+}
+
+/**
  * Stateless bounded reads: cancelling stops future requests, and disconnects leave no file handles or
  * transfer sessions behind on the remote machine.
  *
@@ -123,9 +150,14 @@ export async function readMediaPreviewChunk(
     fail('MEDIA_INVALID_REQUEST')
   }
   const { path: requestedPath, workspaceOnly } = resolveTarget(root, target)
+  // The folder of the file is asked with a call first, its agent's own for one inside it: on Windows in the core's
+  // process, where a call on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts). A
+  // file named by its full path elsewhere is resolved before the fence, so its own folder is asked too.
+  const folder = within(root, requestedPath) ? root : dirname(requestedPath)
+  if (await checkFolderAgain(folder) === 'not-answering') fail('MEDIA_READ_FAILED')
   try {
     const canonicalPath = await realpath(requestedPath)
-    if (!(await withinRoots(canonicalPath, workspaceOnly ? [root] : [root, ...extraRoots]))) fail('MEDIA_INVALID_REQUEST')
+    if (!(await withinRoots(canonicalPath, workspaceOnly ? [root] : [root, ...extraRoots], checkFolder))) fail('MEDIA_INVALID_REQUEST')
     // Resolve symlinks once, then refuse a last-component swap. NONBLOCK avoids
     // hanging on a FIFO before fstat can reject anything other than a file.
     const file = await open(canonicalPath, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)

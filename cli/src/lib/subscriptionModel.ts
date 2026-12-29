@@ -30,7 +30,7 @@
  * a regression, and it is recoverable by hand in the pane.
  */
 import type { AgentEngine } from '../engines/types.js'
-import { isOpencodeV2 } from '../engines/opencode/version.js'
+import { isOpencodeV2 } from '../engines/opencode/contract.js'
 
 export interface SubscriptionModelLaunch {
   env: Record<string, string>
@@ -72,11 +72,6 @@ const CONTRACTS: Partial<Record<AgentEngine, (model: string, opencodeMajor: numb
     if (!model.includes('/')) return { env: {}, args: [] }
     return { env: {}, args: isOpencodeV2(opencodeMajor) ? [] : ['-m', model], sessionModel: model }
   },
-}
-
-/** Engines that can be returned to a specific model. Everything else relaunches as it always did. */
-export function subscriptionModelEngines(): AgentEngine[] {
-  return Object.keys(CONTRACTS) as AgentEngine[]
 }
 
 /**

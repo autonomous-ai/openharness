@@ -1,17 +1,29 @@
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { placeNode } from '../testing/placeNode.js'
 import {
-  coreExecArgv, coreHandle, describeMasterStatus, heapLimitInArgv, masterDefaults, onProcessSignal, probeMaster, processExecve, processExit,
+  LOG_TRIM_INTERVAL_MS, coreExecArgv, coreHandle, describeMasterStatus, heapLimitInArgv, masterDefaults, onProcessSignal, probeMaster, processExecve, processExit,
   readStatusFile, runMaster, supervisorOptions, trimLogEvery, writeStatusFile, type MasterStatusFile,
 } from './master.js'
 import { ignoreLogWriteErrors } from '../lib/log.js'
-import { folderFingerprint } from './leanBundle.js'
-import { PROBE_ANSWER, RESUME_ENV, decodeResume, encodeResume, fingerprint, readMarker, writeMarker } from './reexec.js'
+import { LEAN_CORE_ENTRY, folderFingerprint } from './leanBundle.js'
+import {
+  PROBE_ANSWER, PROBE_HANDOVER, RESUME_ENV, decodeResume, encodeResume, fingerprint, readHandoverClaimant, readMarker, takeBackHandover, takeHandover, writeMarker,
+} from './reexec.js'
+import { HARNESSD_PROTOCOL, LEAN_CORE_SCRIPT_ENV } from './protocol.js'
 import { DEFAULT_SUPERVISOR_OPTIONS, type ResumeState } from './supervisor.js'
+
+/** The pid file at [pidFile], with a writer and a reader as plain as these tests need: the entry gives the master
+ *  atomic ones (../masterProcess.ts). */
+const pidFileAt = (pidFile: string) => ({
+  pidFile,
+  writePidFile: (pid: number) => { writeFileSync(pidFile, `${pid}\n`) },
+  readPidFile: () => { try { return Number(readFileSync(pidFile, 'utf8')) || null } catch { return null } },
+})
 
 describe('supervisorOptions', () => {
   it('reads valid overrides and keeps the defaults for anything unset or invalid', () => {
@@ -52,8 +64,13 @@ describe('the core\'s flags', () => {
   })
 
   it('gives the core exactly the heap limit its budget is a share of, or V8\'s own when that is 0', () => {
-    expect(coreExecArgv(['--import', 'tsx', '--max-old-space-size=256'], 512)).toEqual(['--import', 'tsx', '--max-old-space-size=512'])
-    expect(coreExecArgv(['--max_old_space_size=256'], 0)).toEqual([])
+    expect(coreExecArgv(['--import', 'tsx', '--max-old-space-size=256'], 512))
+      .toEqual(['--import', 'tsx', '--max-semi-space-size=4', '--max-old-space-size=512'])
+    expect(coreExecArgv(['--max_old_space_size=256'], 0)).toEqual(['--max-semi-space-size=4'])
+  })
+
+  it('keeps a young-generation size the master was given', () => {
+    expect(coreExecArgv(['--max_semi_space_size=8'], 512)).toEqual(['--max_semi_space_size=8', '--max-old-space-size=512'])
   })
 })
 
@@ -77,8 +94,23 @@ describe('the status file', () => {
     expect(existsSync(`${file}.42.tmp`)).toBe(false)
   })
 
+  it('is written on a first start, before anything has made the data folder', () => {
+    const file = join(dir, 'data', 'harnessd-status.json')
+    writeStatusFile(file, status({ state: 'starting' }))
+    expect(readStatusFile(file, 42)).toEqual(status({ state: 'starting' }))
+  })
+
   it('never stops the master over a disk it cannot write', () => {
-    expect(() => writeStatusFile(join(dir, 'missing', 'harnessd-status.json'), status())).not.toThrow()
+    // A file where the data folder should be: nothing can be written under it.
+    writeFileSync(join(dir, 'data'), '')
+    expect(() => writeStatusFile(join(dir, 'data', 'harnessd-status.json'), status())).not.toThrow()
+  })
+
+  it('leaves a folder at its temporary\'s name, with what is in it', () => {
+    const file = join(dir, 'harnessd-status.json')
+    mkdirSync(join(`${file}.42.tmp`, 'in-the-way'), { recursive: true })
+    expect(() => writeStatusFile(file, status())).not.toThrow()
+    expect(readdirSync(`${file}.42.tmp`)).toEqual(['in-the-way'])
   })
 
   it('says what the master knows when the core cannot answer', () => {
@@ -139,7 +171,7 @@ describe('trimLogEvery', () => {
 
 describe('masterDefaults', () => {
   it('takes what the config gives, and this process for the rest', () => {
-    const base = { nodePath: 'n', execArgv: [], scriptPath: 's', pidFile: 'p', restoreUpdate: () => {}, confirmUpdate: () => {} }
+    const base = { nodePath: 'n', execArgv: [], scriptPath: 's', ...pidFileAt('p'), restoreUpdate: () => {}, confirmUpdate: () => {} }
     expect(masterDefaults(base)).toEqual({ env: process.env, exit: processExit, onSignal: onProcessSignal, execve: expect.any(Function) })
     const exit = () => {}
     const onSignal = () => {}
@@ -165,21 +197,23 @@ describe('the probe a re-executing master asks a bundle', () => {
     expect(probeMaster({ env: {}, execArgv: [], version: '9.9.9' }, (line) => said.push(line))).toBe(0)
     const resume: ResumeState = { restarts: 1, lastExit: 'code 75', lastExitReason: 'update', update: 'pending', claimed: true, reexecs: 1, unproven: 1 }
     expect(probeMaster({ env: { [RESUME_ENV]: encodeResume(resume) }, execArgv: [], version: '9.9.9' }, (line) => said.push(line))).toBe(0)
-    expect(said).toEqual([`${PROBE_ANSWER} · protocol 2 · v9.9.9`, `${PROBE_ANSWER} · protocol 2 · v9.9.9`])
+    // Saying it takes a handover (Windows, ./reexec.ts): a master from before would run beside the one handing over.
+    const answer = `${PROBE_ANSWER} · protocol ${HARNESSD_PROTOCOL} · v9.9.9 · ${PROBE_HANDOVER}`
+    expect(said).toEqual([answer, answer])
   })
 
   it('refuses a state it cannot read, and says so on stdout by default', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
       expect(probeMaster({ env: { [RESUME_ENV]: '{"restarts":"many"}' }, execArgv: [], version: '9.9.9' })).toBe(1)
-      expect(log).toHaveBeenCalledWith('harnessd-probe failed: the state it would be handed is not one this master can read')
+      expect(log).toHaveBeenCalledWith('harnessd-probe failed: Error')
     } finally { log.mockRestore() }
-    // A failure that is not an Error is reported all the same: here, the answer itself could not be said.
+    // A failure that is not an Error names its kind all the same: here, the answer itself could not be said.
     const said: string[] = []
     let first = true
     const say = (line: string) => { if (first) { first = false; throw 'stdout closed' } said.push(line) }
     expect(probeMaster({ env: { HARNESSD_SERVICES: 'search' }, execArgv: [], version: '' }, say)).toBe(1)
-    expect(said).toEqual(['harnessd-probe failed: stdout closed'])
+    expect(said).toEqual(['harnessd-probe failed: string'])
   })
 })
 
@@ -201,6 +235,27 @@ describe('coreHandle', () => {
       end(child)
       expect(exits).toHaveLength(1)
     }
+  })
+
+  it('keeps the real update exit when an IPC send fails as the core is leaving', async () => {
+    // Found by QA after a quiet-machine run: CI rolled back a core exiting for an update when a
+    // status send lost its IPC channel. Node reports that send error on the child without a callback.
+    const child = fake()
+    child.send = (_message: unknown, callback?: (error: Error | null) => void) => {
+      queueMicrotask(() => {
+        const error = Object.assign(new Error('Channel closed'), { code: 'ERR_IPC_CHANNEL_CLOSED' })
+        if (callback) callback(error)
+        else child.emit('error', error)
+      })
+    }
+    const handle = coreHandle(child as unknown as ChildProcess)
+    const exits: unknown[] = []
+    handle.onExit((code, signal) => exits.push([code, signal]))
+    handle.send({ type: 'harnessd:status', status: {} as never })
+    await Promise.resolve()
+    expect(exits).toEqual([])
+    child.emit('exit', 75, null)
+    expect(exits).toEqual([[75, null]])
   })
 
   it('passes messages and signals through, and swallows them for a child that is gone', () => {
@@ -252,18 +307,66 @@ describe('a log that cannot grow', () => {
   }, 30_000)
 })
 
-describe('runMaster', () => {
+// Every test here starts real Node processes one after another (a core, services, probes) and waits on
+// what they write or say. A Node starts in about 50 ms on a quiet machine and in seconds at a load of 50
+// to 60, where vitest's 5 s for a whole test ran out before the conditions did.
+describe('runMaster', { timeout: 60_000 }, () => {
   let dir: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'harnessd-master-')) })
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 
-  const until = async (what: string, test: () => boolean, ms = 10_000) => {
+  /** Wait for [test] to hold. The deadline only names what never came, well before the test's own. */
+  /** What the children appended to [path] so far, one JSON line each: whole lines only. Polled while they
+   *  run, so a line still being appended is not read half-written (and thrown on as JSON). */
+  const jsonLines = <T = Record<string, any>>(path: string): T[] =>
+    existsSync(path) ? readFileSync(path, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line) as T) : []
+
+  const until = async (what: string, test: () => boolean, ms = 30_000) => {
     const deadline = Date.now() + ms
     while (!test()) {
       if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
   }
+
+  it('starts the core through a link named after it, so Activity Monitor tells it from node', async () => {
+    const runtime = join(dir, 'runtime')
+    const node = join(runtime, 'node-v1', 'bin', 'node')
+    placeNode(node, [join(runtime, 'node-v1', 'libexec', 'harnessd')])
+    const ran = join(dir, 'ran')
+    const core = join(dir, 'core.cjs')
+    writeFileSync(core, `
+      // The services run this script too (as \`__service <name>\`); each records its own. Written whole, then
+      // renamed: the test waits for the file to exist, and once read it empty, a service caught between the
+      // write's create and its bytes on a loaded machine.
+      const fs = require('node:fs'), mine = ${JSON.stringify(ran)} + (process.argv[3] ?? '')
+      fs.writeFileSync(mine + '.tmp', process.execPath)
+      fs.renameSync(mine + '.tmp', mine)
+      process.send({ type: 'harnessd:bound', protocol: ${HARNESSD_PROTOCOL}, port: 1 })
+      process.send({ type: 'harnessd:ready' })
+      // A device: the core asks for the devices' process, which runs only on demand.
+      if (process.argv[2] === '__run') process.send({ type: 'harnessd:want', service: 'wifi' })
+      setInterval(() => process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1, loopDelayMs: 0 }), 50)
+      process.on('SIGTERM', () => process.exit(0))
+    `)
+    const exits: number[] = []
+    const signals = new Map<string, () => void>()
+    const title = process.title
+    const supervisor = runMaster({
+      nodePath: node, runtimeDir: runtime, execArgv: [], scriptPath: core, ...pidFileAt(join(dir, 'adapter.pid')),
+      restoreUpdate: () => {}, confirmUpdate: () => {},
+      exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
+    })
+    await until('the core and a service to be running', () => supervisor.status().state === 'running' && existsSync(ran) && existsSync(`${ran}search`))
+    await until('the devices\' process the core asked for', () => existsSync(`${ran}devices,wifi,machineAddons`))
+    const libexec = join(realpathSync(runtime), 'node-v1', 'libexec', 'harnessd')
+    expect(readFileSync(ran, 'utf8')).toBe(join(libexec, 'harnessd-core'))
+    expect(readFileSync(`${ran}search`, 'utf8')).toBe(join(libexec, 'harnessd-search'))
+    expect(readFileSync(`${ran}devices,wifi,machineAddons`, 'utf8')).toBe(join(libexec, 'harnessd-devices'))
+    expect(process.title, 'the link is its only name').toBe(title)
+    signals.get('SIGTERM')!()
+    await until('the master to finish', () => exits.length > 0)
+  })
 
   it('starts the core, claims the pid file when it binds, restarts it after a crash, and stops it on a signal', async () => {
     const pidFile = join(dir, 'adapter.pid')
@@ -281,27 +384,37 @@ describe('runMaster', () => {
     const signals = new Map<string, () => void>()
     const exits: number[] = []
     const updates: string[] = []
-    const supervisor = runMaster({
-      nodePath: process.execPath,
-      execArgv: [],
-      scriptPath: core,
-      pidFile,
-      restoreUpdate: () => updates.push('restore'),
-      confirmUpdate: () => updates.push('confirm'),
-      env: { ...process.env, HARNESSD_SERVICES: 'none', HARNESSD_INITIAL_BACKOFF_MS: '10' },
-      exit: (code) => exits.push(code),
-      onSignal: (signal, listener) => signals.set(signal, listener),
-    })
-    expect([...signals.keys()]).toEqual(['SIGTERM', 'SIGINT', 'SIGHUP'])
-    await until('the pid file', () => existsSync(pidFile))
-    expect(readFileSync(pidFile, 'utf8')).toBe(`${process.pid}\n`)
-    await until('a restart', () => existsSync(runs) && readFileSync(runs, 'utf8') === '0\n1\n')
-    await until('the restarted core to bind', () => supervisor.status().state === 'running')
-    signals.get('SIGTERM')!()
-    await until('the master to finish', () => exits.length > 0)
-    expect(exits).toEqual([0])
-    expect(existsSync(pidFile)).toBe(false)
-    expect(updates).toEqual([])
+    const ups: string[] = []
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const supervisor = runMaster({
+        nodePath: process.execPath,
+        execArgv: [],
+        scriptPath: core,
+        ...pidFileAt(pidFile),
+        restoreUpdate: () => { updates.push('restore') },
+        confirmUpdate: () => updates.push('confirm'),
+        // The entry hears each core that comes up (../masterProcess.ts follows the Node it runs on). One that throws
+        // is said, and is no reason for the master to stop.
+        coreUp: (node) => { ups.push(node); if (ups.length === 1) throw new Error('the launcher is read-only') },
+        env: { ...process.env, HARNESSD_SERVICES: 'none', HARNESSD_INITIAL_BACKOFF_MS: '10' },
+        exit: (code) => exits.push(code),
+        onSignal: (signal, listener) => signals.set(signal, listener),
+      })
+      expect([...signals.keys()]).toEqual(['SIGTERM', 'SIGINT', 'SIGHUP'])
+      await until('the pid file', () => existsSync(pidFile))
+      expect(readFileSync(pidFile, 'utf8')).toBe(`${process.pid}\n`)
+      await until('a restart', () => existsSync(runs) && readFileSync(runs, 'utf8') === '0\n1\n')
+      await until('the restarted core to bind', () => supervisor.status().state === 'running' && ups.length === 2)
+      expect(ups).toEqual([process.execPath, process.execPath])
+      expect(logged.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('after its core came up'))).toEqual([
+        expect.stringMatching(/\[harnessd\] what the master does after its core came up failed: Error$/)])
+      signals.get('SIGTERM')!()
+      await until('the master to finish', () => exits.length > 0)
+      expect(exits).toEqual([0])
+      expect(existsSync(pidFile)).toBe(false)
+      expect(updates).toEqual([])
+    } finally { logged.mockRestore() }
   })
 
   it('carries on, without a pid file, when the disk will not take one', async () => {
@@ -317,13 +430,13 @@ describe('runMaster', () => {
     const exits: number[] = []
     const signals = new Map<string, () => void>()
     const supervisor = runMaster({
-      nodePath: process.execPath, execArgv: [], scriptPath: core, pidFile,
+      nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(pidFile),
       restoreUpdate: () => {}, confirmUpdate: () => {},
       exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
     })
     try {
       await until('the core to be running', () => supervisor.status().state === 'running')
-      expect(log.mock.calls.map((call) => String(call[0]))).toContainEqual(expect.stringContaining('[harnessd] could not write the pid file: ENOENT'))
+      expect(log.mock.calls.map((call) => String(call[0]))).toContainEqual(expect.stringMatching(/\[harnessd\] could not write the pid file: ENOENT$/))
       signals.get('SIGTERM')!()
       await until('the master to finish', () => exits.length > 0)
       expect(exits).toEqual([0])
@@ -345,13 +458,13 @@ describe('runMaster', () => {
     const exits: number[] = []
     const signals = new Map<string, () => void>()
     runMaster({
-      nodePath: process.execPath, execArgv: [], scriptPath: core, pidFile, statusFile, logFile: join(dir, 'harness.log'),
+      nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(pidFile), statusFile, logFile: join(dir, 'harness.log'),
       restoreUpdate: () => {}, confirmUpdate: () => {},
       env: { ...process.env, HARNESSD_SERVICES: 'none', HARNESSD_HEAP_LIMIT_MIB: '300' },
       exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
     })
     await until('the core to be ready', () => readStatusFile(statusFile, process.pid)?.state === 'running')
-    expect(JSON.parse(readFileSync(flags, 'utf8'))).toEqual(['--max-old-space-size=300'])
+    expect(JSON.parse(readFileSync(flags, 'utf8'))).toEqual(['--max-semi-space-size=4', '--max-old-space-size=300'])
     signals.get('SIGTERM')!()
     await until('the master to finish', () => exits.length > 0)
     expect(readStatusFile(statusFile, process.pid)).toMatchObject({ state: 'stopped', lastExitReason: 'stopped' })
@@ -373,7 +486,7 @@ describe('runMaster', () => {
     const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { writeFileSync(logged, `${line}\n`, { flag: 'a' }) })
     try {
       runMaster({
-        nodePath: process.execPath, execArgv: [], scriptPath: core, pidFile, statusFile,
+        nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(pidFile), statusFile,
         restoreUpdate: () => {}, confirmUpdate: () => {},
         env: { ...process.env, HARNESSD_SERVICES: 'none', HARNESSD_PLATFORM: 'launchd' },
         exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
@@ -403,35 +516,122 @@ describe('runMaster', () => {
     const exits: number[] = []
     const signals = new Map<string, () => void>()
     runMaster({
-      nodePath: process.execPath, execArgv: [], scriptPath: script, pidFile,
+      nodePath: process.execPath, execArgv: [], scriptPath: script, ...pidFileAt(pidFile),
       restoreUpdate: () => {}, confirmUpdate: () => {},
-      env: { ...process.env, HARNESSD_SERVICES: 'search,unknown', HARNESSD_SERVICE_INITIAL_BACKOFF_MS: '10' },
+      env: { ...process.env, HARNESSD_SERVICES: 'search,unknown,monitor,usage', HARNESSD_SERVICE_INITIAL_BACKOFF_MS: '10' },
       exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
     })
-    const lines = (): Array<Record<string, any>> => existsSync(seen) ? readFileSync(seen, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
+    const lines = (): Array<Record<string, any>> => jsonLines(seen)
     await until('the crashed service to be restarted', () => lines().filter((line) => line.role === 'service:search').length === 2)
+    // The light services share one process, the edge host, which runs each of those named.
+    await until('the edge host to start', () => lines().some((line) => line.role === 'service:usage,monitor'))
+    expect(lines().find((line) => line.role === 'service:usage,monitor')).toMatchObject({ name: 'edge', flags: ['--max-semi-space-size=4', '--max-old-space-size=384'] })
     const core = lines().find((line) => line.role === '__run')!
     const services = lines().filter((line) => line.role === 'service:search')
     expect(services.map((service) => service.restarts)).toEqual(['0', '1'])
-    expect(services[0]).toMatchObject({ name: 'search', flags: ['--max-old-space-size=1024'] })
+    expect(services[0]).toMatchObject({ name: 'search', flags: ['--max-semi-space-size=4', '--max-old-space-size=1024'] })
     expect(services[0].token).toMatch(/^[0-9a-f]{48}$/)
     expect(core.token).toBe(services[0].token)
     // The core is told exactly what runs out here, in a form a core from before the list reads too.
-    expect(core).toMatchObject({ processes: 'search', services: 'search' })
+    expect(core).toMatchObject({ processes: 'search,usage,monitor', services: 'search,usage,monitor' })
     expect(lines().some((line) => line.role === 'service:unknown')).toBe(false)
     signals.get('SIGTERM')!()
     await until('the master to finish', () => exits.length > 0)
     expect(exits).toEqual([0])
   })
 
-  it('starts the services from the lean bundle when given one, and the core from the CLI entry', async () => {
-    // The lean bundle cli.js carries (./leanBundle.ts): each service parses its own code, not the CLI's.
+  it('runs the updater when told to, whatever HARNESSD_SERVICES names, and has the core hand over for what it stages', async () => {
+    const pidFile = join(dir, 'adapter.pid')
+    const seen = join(dir, 'seen')
+    const script = join(dir, 'daemon.cjs')
+    writeFileSync(script, `
+      const { appendFileSync } = require('node:fs')
+      const role = process.argv[2] === '__service' ? 'service:' + process.argv[3] : process.argv[2]
+      const say = (what) => appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ role, what, restarts: process.env.HARNESSD_RESTARTS }) + '\\n')
+      say('started')
+      if (role === '__run') {
+        process.send({ type: 'harnessd:bound', protocol: 3, port: 1 }); process.send({ type: 'harnessd:ready' })
+        process.on('message', (message) => { if (message.type === 'harnessd:update') { say('asked for ' + message.version); process.exit(75) } })
+      }
+      if (role === 'service:updater') say('judges pty ' + process.env.HARNESSD_JUDGES_PTY)
+      if (role === 'service:updater' && process.env.HARNESSD_RESTARTS === '0') setTimeout(() => process.send({ type: 'harnessd:staged', version: '9.9.9' }), 100)
+      setInterval(() => process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1, loopDelayMs: 0 }), 50)
+      process.on('SIGTERM', () => process.exit(0))
+    `)
+    const exits: number[] = []
+    const signals = new Map<string, () => void>()
+    const lines: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line) })
+    try {
+      runMaster({
+        nodePath: process.execPath, execArgv: [], scriptPath: script, ...pidFileAt(pidFile), updater: true,
+        restoreUpdate: () => {}, confirmUpdate: () => {},
+        env: { ...process.env, HARNESSD_SERVICES: 'none', HARNESSD_UPDATE_PROBATION_MS: '50' },
+        exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
+      })
+      const said = (): Array<Record<string, string>> => jsonLines(seen)
+      await until('the core to hand over and a new one to start', () => said().filter((line) => line.role === '__run' && line.what === 'started').length === 2)
+      expect(said().filter((line) => line.role.startsWith('service:') && line.what === 'started').map((line) => line.role)).toEqual(['service:updater'])
+      expect(said()).toContainEqual({ role: '__run', what: 'asked for 9.9.9', restarts: '0' })
+      // The updater hears that this master judges a terminal host it stages (Windows).
+      expect(said()).toContainEqual({ role: 'service:updater', what: 'judges pty 1', restarts: '0' })
+      expect(lines.some((line) => line.endsWith('[harnessd] the updater staged 9.9.9 — asking the core to hand over'))).toBe(true)
+      expect(lines.some((line) => line.endsWith('[harnessd] core exited (code 75) for an update — restarting'))).toBe(true)
+      signals.get('SIGTERM')!()
+      await until('the master to finish', () => exits.length > 0)
+    } finally { log.mockRestore() }
+  })
+
+  it('hands over for a staged build only when the updater staged it, never another service', async () => {
+    const pidFile = join(dir, 'adapter.pid')
+    const seen = join(dir, 'seen')
+    const script = join(dir, 'daemon.cjs')
+    // Search says it staged a build, as only the updater may: the core must not be asked to hand over.
+    writeFileSync(script, `
+      const { appendFileSync } = require('node:fs')
+      const role = process.argv[2] === '__service' ? 'service:' + process.argv[3] : process.argv[2]
+      const say = (what) => appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ role, what }) + '\\n')
+      say('started')
+      if (role === '__run') {
+        process.send({ type: 'harnessd:bound', protocol: 4, port: 1 }); process.send({ type: 'harnessd:ready' })
+        process.on('message', (message) => { if (message.type === 'harnessd:update') { say('asked for ' + message.version); process.exit(75) } })
+      }
+      if (role === 'service:search') setTimeout(() => { process.send({ type: 'harnessd:staged', version: '6.6.6' }); say('staged') }, 100)
+      setInterval(() => process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1, loopDelayMs: 0 }), 50)
+      process.on('SIGTERM', () => process.exit(0))
+    `)
+    const exits: number[] = []
+    const signals = new Map<string, () => void>()
+    const lines: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line) })
+    try {
+      runMaster({
+        nodePath: process.execPath, execArgv: [], scriptPath: script, ...pidFileAt(pidFile), updater: true,
+        restoreUpdate: () => {}, confirmUpdate: () => {},
+        env: { ...process.env, HARNESSD_SERVICES: 'search' },
+        exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
+      })
+      const said = (): Array<Record<string, string>> => jsonLines(seen)
+      await until('search to say it staged a build', () => said().some((line) => line.role === 'service:search' && line.what === 'staged'))
+      // Long enough for a handover the master had asked for to reach the core.
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(said().filter((line) => line.role === '__run')).toEqual([{ role: '__run', what: 'started' }])
+      expect(lines.some((line) => line.includes('asking the core to hand over'))).toBe(false)
+      expect(lines.some((line) => line.endsWith('[harnessd] service search said it staged 6.6.6, which only the updater may — ignored'))).toBe(true)
+      signals.get('SIGTERM')!()
+      await until('the master to finish', () => exits.length > 0)
+    } finally { log.mockRestore() }
+  })
+
+  it('starts the services and the core from the lean bundle when given one, telling the core which CLI it runs for', async () => {
+    // The lean bundle cli.js carries (./leanBundle.ts): each service, and the core, parses its own code, not
+    // the CLI's. A core started from it is told the cli.js it came from, its CLI to everything it hands on.
     const pidFile = join(dir, 'adapter.pid')
     const seen = join(dir, 'seen')
     const body = (who: string) => `
       const { appendFileSync } = require('node:fs')
       const role = process.argv[2] === '__service' ? 'service:' + process.argv[3] : process.argv[2]
-      appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ role, from: ${JSON.stringify(who)} }) + '\\n')
+      appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ role, from: ${JSON.stringify(who)}, cli: process.env.${LEAN_CORE_SCRIPT_ENV} ?? null }) + '\\n')
       if (role === '__run') { process.send({ type: 'harnessd:bound', protocol: 2, port: 1 }); process.send({ type: 'harnessd:ready' }) }
       setInterval(() => process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1, loopDelayMs: 0 }), 50)
       process.on('SIGTERM', () => process.exit(0))
@@ -440,21 +640,59 @@ describe('runMaster', () => {
     const lean = join(dir, 'lean.cjs')
     writeFileSync(cli, body('cli'))
     writeFileSync(lean, body('lean'))
+    // The core's own entry, beside the services'.
+    writeFileSync(join(dir, LEAN_CORE_ENTRY), body('lean core').replace("require('node:fs')", "await import('node:fs')"))
     const lines: string[] = []
     const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line) })
     const exits: number[] = []
     const signals = new Map<string, () => void>()
     try {
       runMaster({
-        nodePath: process.execPath, execArgv: [], scriptPath: cli, serviceScriptPath: lean, pidFile,
+        nodePath: process.execPath, execArgv: [], scriptPath: cli, serviceScriptPath: lean, ...pidFileAt(pidFile),
         restoreUpdate: () => {}, confirmUpdate: () => {},
         env: { ...process.env, HARNESSD_SERVICES: 'search' },
         exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
       })
-      const roles = (): Array<Record<string, string>> => existsSync(seen) ? readFileSync(seen, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
+      const roles = (): Array<Record<string, string>> => jsonLines(seen)
       await until('the core and the service', () => roles().length >= 2)
-      expect(roles().sort((a, b) => a.role.localeCompare(b.role))).toEqual([{ role: '__run', from: 'cli' }, { role: 'service:search', from: 'lean' }])
-      expect(lines.some((line) => line.endsWith(`[harnessd] services run from ${lean}`))).toBe(true)
+      expect(roles().sort((a, b) => a.role.localeCompare(b.role))).toEqual([{ role: '__run', from: 'lean core', cli }, { role: 'service:search', from: 'lean', cli: null }])
+      expect(lines.some((line) => line.endsWith('[harnessd] services run from the lean bundle'))).toBe(true)
+      signals.get('SIGTERM')!()
+      await until('the master to finish', () => exits.length > 0)
+    } finally { log.mockRestore() }
+  })
+
+  it('starts the core from cli.js once it has died twice from the lean bundle before it beat, and judges it the same', async () => {
+    // A lean core that cannot start costs two quick restarts, never the daemon (./leanServices.ts).
+    const pidFile = join(dir, 'adapter.pid')
+    const seen = join(dir, 'seen')
+    const cli = join(dir, 'cli.cjs')
+    const lean = join(dir, 'lean.cjs')
+    writeFileSync(cli, `
+      require('node:fs').appendFileSync(${JSON.stringify(seen)}, 'cli\\n')
+      process.send({ type: 'harnessd:bound', protocol: 2, port: 1 }); process.send({ type: 'harnessd:ready' })
+      setInterval(() => process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1, loopDelayMs: 0 }), 50)
+      process.on('SIGTERM', () => process.exit(0))
+    `)
+    // The services' entry is fine; the core's, beside it, dies as it starts.
+    writeFileSync(lean, '')
+    writeFileSync(join(dir, LEAN_CORE_ENTRY), `(await import('node:fs')).appendFileSync(${JSON.stringify(seen)}, 'lean\\n'); process.exit(1)`)
+    const lines: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line) })
+    const exits: number[] = []
+    const signals = new Map<string, () => void>()
+    try {
+      const supervisor = runMaster({
+        nodePath: process.execPath, execArgv: [], scriptPath: cli, serviceScriptPath: lean, ...pidFileAt(pidFile),
+        restoreUpdate: () => {}, confirmUpdate: () => {},
+        env: { ...process.env, HARNESSD_SERVICES: 'none', HARNESSD_INITIAL_BACKOFF_MS: '0' },
+        exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
+      })
+      await until('a core from cli.js, running', () => supervisor.status().state === 'running')
+      expect(readFileSync(seen, 'utf8').trim().split('\n')).toEqual(['lean', 'lean', 'cli'])
+      expect(lines.some((line) => line.endsWith('[harnessd] the core died 2 times from the lean bundle before it beat: it starts from cli.js from now on'))).toBe(true)
+      // Two crashes, as any two: not yet the three in a row that start it in safe mode.
+      expect(supervisor.status().safeMode).toBeNull()
       signals.get('SIGTERM')!()
       await until('the master to finish', () => exits.length > 0)
     } finally { log.mockRestore() }
@@ -466,16 +704,18 @@ describe('runMaster', () => {
     // code against the new core. The lean bundle is only an optimisation (./leanServices.ts).
     const pidFile = join(dir, 'adapter.pid')
     const seen = join(dir, 'seen')
-    // Each service process beats, then ends: the master starts it again at once, from wherever it may.
+    // The test ends each service process itself, once the world has changed, and the master starts it
+    // again at once, from wherever it may. Ended by SIGTERM, as the master ends one, which is never the
+    // lean bundle's fault: a service that ended itself on a timer could end before its master had read
+    // its first beat, on a loaded machine, and two of those in a row sent it to cli.js for good.
     const body = (who: string) => `
       const { appendFileSync } = require('node:fs')
       const role = process.argv[2] === '__service' ? 'service:' + process.argv[3] : process.argv[2]
-      appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ role, from: ${JSON.stringify(who)} }) + '\\n')
+      appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ role, from: ${JSON.stringify(who)}, pid: process.pid }) + '\\n')
       if (role === '__run') { process.send({ type: 'harnessd:bound', protocol: 2, port: 1 }); process.send({ type: 'harnessd:ready' }) }
       process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1, loopDelayMs: 0 })
       setInterval(() => process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1, loopDelayMs: 0 }), 50)
-      if (role !== '__run') setTimeout(() => process.exit(1), 100)
-      process.on('SIGTERM', () => process.exit(0))
+      if (role === '__run') process.on('SIGTERM', () => process.exit(0))
     `
     const cli = join(dir, 'cli.cjs')
     const leanDir = join(dir, 'lean')
@@ -487,26 +727,34 @@ describe('runMaster', () => {
     const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line) })
     const exits: number[] = []
     const signals = new Map<string, () => void>()
-    const services = (): string[] => (existsSync(seen) ? readFileSync(seen, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [])
-      .filter((line) => line.role === 'service:search').map((line) => line.from)
+    const services = (): Array<{ from: string; pid: number }> => jsonLines<{ role: string; from: string; pid: number }>(seen)
+      .filter((line) => line.role === 'service:search')
+    /** End the service running now, and wait for the master to start the next: where it started it from. */
+    const restart = async (): Promise<string> => {
+      const before = services()
+      process.kill(before.at(-1)!.pid, 'SIGTERM')
+      await until('search started again', () => services().length > before.length)
+      return services().at(-1)!.from
+    }
     try {
       runMaster({
-        nodePath: process.execPath, execArgv: [], scriptPath: cli, serviceScriptPath: lean, leanFingerprint: folderFingerprint(leanDir)!, pidFile,
+        nodePath: process.execPath, execArgv: [], scriptPath: cli, serviceScriptPath: lean, leanFingerprint: folderFingerprint(leanDir)!, ...pidFileAt(pidFile),
         restoreUpdate: () => {}, confirmUpdate: () => {},
         env: { ...process.env, HARNESSD_SERVICES: 'search', HARNESSD_SERVICE_INITIAL_BACKOFF_MS: '0', HARNESSD_SERVICE_MAX_BACKOFF_MS: '0', HARNESSD_SERVICE_PARK_CRASHES: '1000' },
         exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
       })
-      await until('a service from the lean bundle', () => services().includes('lean'))
+      await until('a service', () => services().length > 0)
+      expect(services()[0]!.from).toBe('lean')
       rmSync(leanDir, { recursive: true })
-      await until('a service from cli.js', () => services().at(-1) === 'cli')
-      expect(lines.some((line) => line.endsWith(`[harnessd] the lean bundle ${lean} cannot be used (it is gone): services start from ${cli}`))).toBe(true)
+      expect(await restart()).toBe('cli')
+      expect(lines.some((line) => line.endsWith('[harnessd] the lean bundle cannot be used (it is gone): the core and the services start from cli.js'))).toBe(true)
       // Back as it was, and then cli.js replaced by an update this master runs no code of.
       mkdirSync(leanDir)
       writeFileSync(lean, body('lean').replace("require('node:fs')", "await import('node:fs')"))
-      await until('the service from the lean bundle again', () => services().at(-1) === 'lean')
+      expect(await restart()).toBe('lean')
       writeFileSync(cli, `${body('cli')}\n// the next release\n`)
-      await until('the service from the new cli.js', () => services().at(-1) === 'cli')
-      expect(lines.some((line) => line.endsWith(`[harnessd] the lean bundle ${lean} cannot be used (${cli} is no longer the bundle it came from): services start from ${cli}`))).toBe(true)
+      expect(await restart()).toBe('cli')
+      expect(lines.some((line) => line.endsWith('[harnessd] the lean bundle cannot be used (cli.js is no longer the bundle it came from): the core and the services start from cli.js'))).toBe(true)
       signals.get('SIGTERM')!()
       await until('the master to finish', () => exits.length > 0)
     } finally { log.mockRestore() }
@@ -521,7 +769,7 @@ describe('runMaster', () => {
     writeFileSync(core, `process.send({ type: 'harnessd:bound', protocol: 1, port: 1 }); setTimeout(() => process.exit(0), 100)`)
     const exits: number[] = []
     runMaster({
-      nodePath: process.execPath, execArgv: [], scriptPath: core, pidFile,
+      nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(pidFile),
       restoreUpdate: () => {}, confirmUpdate: () => {},
       exit: (code) => exits.push(code), onSignal: () => {},
     })
@@ -533,19 +781,414 @@ describe('runMaster', () => {
 
   it('leaves a pid file that is not its own alone', async () => {
     const pidFile = join(dir, 'adapter.pid')
+    const servicesFile = join(dir, 'services')
     const core = join(dir, 'core.cjs')
     writeFileSync(core, `
+      if (process.argv[2] === '__run') require('node:fs').writeFileSync(${JSON.stringify(servicesFile)}, process.env.HARNESSD_SERVICE_PROCESSES)
       process.send({ type: 'harnessd:bound', protocol: 1, port: 1 })
       setTimeout(() => { require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, '1\\n'); process.exit(0) }, 50)
     `)
     const exits: number[] = []
     runMaster({
-      nodePath: process.execPath, execArgv: [], scriptPath: core, pidFile,
+      nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(pidFile),
+      // Found by QA on a quiet machine: each default service ran this same writer. A service stopped
+      // between truncate and write left an empty pid file, so this cleanup check raced its fixture.
+      env: { ...process.env, HARNESSD_SERVICES: 'none' },
       restoreUpdate: () => {}, confirmUpdate: () => {},
       exit: (code) => exits.push(code), onSignal: () => {},
     })
     await until('the master to finish', () => exits.length > 0)
     expect(readFileSync(pidFile, 'utf8')).toBe('1\n')
+    expect(readFileSync(servicesFile, 'utf8')).toBe('')
+  })
+
+  it('starts the core from the build it is told is current, read before every start, and from its own without one (Windows: cli\\current)', async () => {
+    const ran = join(dir, 'ran')
+    const write = (name: string) => {
+      const file = join(dir, name)
+      writeFileSync(file, `
+        require('node:fs').appendFileSync(${JSON.stringify(ran)}, ${JSON.stringify(name)} + '\\n')
+        process.send({ type: 'harnessd:bound', protocol: ${HARNESSD_PROTOCOL}, port: 1 })
+        process.send({ type: 'harnessd:ready' })
+        setInterval(() => process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1 }), 50)
+        process.on('SIGTERM', () => process.exit(0))
+        if (process.env.HARNESSD_RESTARTS === '0') setTimeout(() => process.exit(1), 100)
+      `)
+      return file
+    }
+    const own = write('own.cjs')
+    let current: string | null = null
+    const signals = new Map<string, () => void>()
+    const exits: number[] = []
+    const supervisor = runMaster({
+      nodePath: process.execPath, execArgv: [], scriptPath: own, ...pidFileAt(join(dir, 'adapter.pid')), restoreUpdate: () => {}, confirmUpdate: () => {},
+      env: { ...process.env, HARNESSD_SERVICES: 'none', HARNESSD_INITIAL_BACKOFF_MS: '10' },
+      currentScript: () => current,
+      exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
+    })
+    await until('the first core', () => existsSync(ran))
+    current = write('second.cjs')
+    await until('the core started again', () => readFileSync(ran, 'utf8').split('\n').length >= 3)
+    expect(readFileSync(ran, 'utf8')).toBe('own.cjs\nsecond.cjs\n')
+    await until('running', () => supervisor.status().state === 'running')
+    signals.get('SIGTERM')!()
+    await until('the master to finish', () => exits.length > 0)
+  })
+
+  it('starts the services and the core from the current build when it has one, never from the lean bundle', async () => {
+    // Windows: cli\current names the build. A service process runs from it too (spawnService's currentScript branch),
+    // and is not recorded as a lean start; the core is told no lean CLI.
+    const pidFile = join(dir, 'adapter.pid')
+    const seen = join(dir, 'seen')
+    const body = (who: string) => `
+      const { appendFileSync } = require('node:fs')
+      const role = process.argv[2] === '__service' ? 'service:' + process.argv[3] : process.argv[2]
+      appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ role, from: ${JSON.stringify(who)}, cli: process.env.${LEAN_CORE_SCRIPT_ENV} ?? null }) + '\\n')
+      if (role === '__run') { process.send({ type: 'harnessd:bound', protocol: ${HARNESSD_PROTOCOL}, port: 1 }); process.send({ type: 'harnessd:ready' }) }
+      setInterval(() => process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1, loopDelayMs: 0 }), 50)
+      process.on('SIGTERM', () => process.exit(0))
+    `
+    const own = join(dir, 'cli.cjs')
+    const lean = join(dir, 'lean.cjs')
+    const current = join(dir, 'current.cjs')
+    writeFileSync(own, body('own'))
+    writeFileSync(lean, body('lean'))
+    writeFileSync(join(dir, LEAN_CORE_ENTRY), body('lean core').replace("require('node:fs')", "await import('node:fs')"))
+    writeFileSync(current, body('current'))
+    const exits: number[] = []
+    const signals = new Map<string, () => void>()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      runMaster({
+        nodePath: process.execPath, execArgv: [], scriptPath: own, serviceScriptPath: lean, ...pidFileAt(pidFile),
+        restoreUpdate: () => {}, confirmUpdate: () => {},
+        env: { ...process.env, HARNESSD_SERVICES: 'search' }, currentScript: () => current,
+        exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
+      })
+      const roles = (): Array<Record<string, string>> => jsonLines(seen)
+      await until('the core and the service', () => roles().length >= 2)
+      expect(roles().sort((a, b) => a.role.localeCompare(b.role))).toEqual([
+        { role: '__run', from: 'current', cli: null }, { role: 'service:search', from: 'current', cli: null },
+      ])
+      signals.get('SIGTERM')!()
+      await until('the master to finish', () => exits.length > 0)
+    } finally { log.mockRestore() }
+  })
+
+  it('on Windows, stops its core and its services by message, and stops everything when the core asks, writing its children\'s output where told', async () => {
+    const heard = join(dir, 'heard')
+    const serviceUp = join(dir, 'service-up')
+    const output = join(dir, 'output.log')
+    const core = join(dir, 'core.cjs')
+    writeFileSync(core, `
+      const fs = require('node:fs')
+      const who = process.argv[2] === '__service' ? 'service ' : ''
+      process.on('SIGTERM', () => { fs.appendFileSync(${JSON.stringify(heard)}, who + 'SIGTERM\\n'); process.exit(0) })
+      process.on('message', (m) => { if (m.type === 'harnessd:shutdown') { fs.appendFileSync(${JSON.stringify(heard)}, who + 'shutdown\\n'); process.exit(0) } })
+      setInterval(() => process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1, loopDelayMs: 0 }), 50)
+      if (who) fs.writeFileSync(${JSON.stringify(serviceUp)}, '')
+      else {
+        console.log('the core speaks')
+        process.send({ type: 'harnessd:bound', protocol: ${HARNESSD_PROTOCOL}, port: 1 })
+        process.send({ type: 'harnessd:ready' })
+        // harness stop, once the service listens for the master's word.
+        const asking = setInterval(() => { if (fs.existsSync(${JSON.stringify(serviceUp)})) { clearInterval(asking); process.send({ type: 'harnessd:stop' }) } }, 20)
+      }
+    `)
+    const fd = openSync(output, 'a')
+    const exits: number[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      runMaster({
+        nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(join(dir, 'adapter.pid')), restoreUpdate: () => {}, confirmUpdate: () => {},
+        env: { ...process.env, HARNESSD_SERVICES: 'search' }, stopByMessage: true, output: fd,
+        exit: (code) => exits.push(code), onSignal: () => {},
+      })
+      await until('the master to finish', () => exits.length > 0)
+    } finally { log.mockRestore(); closeSync(fd) }
+    expect(exits).toEqual([0])
+    expect(readFileSync(heard, 'utf8').split('\n').filter(Boolean).sort()).toEqual(['service shutdown', 'shutdown'])
+    expect(readFileSync(output, 'utf8')).toContain('the core speaks')
+  })
+
+  describe('handing over, where there is no exec (Windows)', () => {
+    const marker = () => join(dir, 'harnessd-reexec.json')
+    /** A core that binds, is ready and beats, or one that never binds. */
+    const coreScript = (binds = true) => {
+      const file = join(dir, 'core.cjs')
+      writeFileSync(file, `
+        ${binds ? `process.send({ type: 'harnessd:bound', protocol: ${HARNESSD_PROTOCOL}, port: 1 })
+        process.send({ type: 'harnessd:ready' })` : ''}
+        setInterval(() => process.send({ type: 'harnessd:heartbeat', rssBytes: 1, heapUsedBytes: 1 }), 50)
+        process.on('SIGTERM', () => process.exit(0))
+      `)
+      return file
+    }
+    const handedTo = (token: string, update: 'pending' | null = null, from = 999999): ResumeState => ({
+      restarts: 0, lastExit: null, lastExitReason: null, update, claimed: true, reexecs: 1, unproven: 1, handover: { from, token },
+    })
+    /** The log trimmer's interval (`trimLogEvery`): started by a master that serves, never by one that leaves. */
+    const trimmers = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(([, ms]) => ms === LOG_TRIM_INTERVAL_MS).length
+
+    it('takes over from the master that handed over: the handover and the pid file this process\'s from its start', async () => {
+      const pidFile = join(dir, 'adapter.pid')
+      const core = coreScript()
+      writeFileSync(pidFile, '999999\n')
+      // The marker names the master that handed over, gone by now: no failed re-execution to roll back for all that.
+      const handed = { pid: 999999, from: 'a', to: fingerprint(core)!, at: Date.now(), handover: 'tok' }
+      writeMarker(marker(), handed)
+      // Decisions of handovers over and done, swept; this one's kept.
+      takeBackHandover(marker(), 'old', 999999)
+      const signals = new Map<string, () => void>()
+      const exits: number[] = []
+      const updates: string[] = []
+      const lines: string[] = []
+      const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line) })
+      const intervals = vi.spyOn(globalThis, 'setInterval')
+      try {
+        runMaster({
+          nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(pidFile), reexecMarkerFile: marker(), logFile: join(dir, 'daemon.log'),
+          restoreUpdate: () => { updates.push('restore') }, confirmUpdate: () => {},
+          env: { ...process.env, HARNESSD_SERVICES: 'none', [RESUME_ENV]: encodeResume(handedTo('tok')) },
+          exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
+        })
+        expect(readHandoverClaimant(marker(), 'tok')).toBe(process.pid)
+        expect(readFileSync(pidFile, 'utf8')).toBe(`${process.pid}\n`)
+        // Left as it was: the master that handed over reads it until it leaves.
+        expect(readMarker(marker())).toEqual(handed)
+        expect(readdirSync(dir).filter((name) => name.endsWith('.handover'))).toEqual(['harnessd-reexec.json.tok.handover'])
+        expect(lines.some((line) => line.endsWith('[harnessd] took over from the master before it (pid 999999)'))).toBe(true)
+        expect(lines.some((line) => line.includes('master re-executed'))).toBe(false)
+        expect(trimmers(intervals)).toBe(1)
+        await until('its core to come up, which ends the marker', () => !existsSync(marker()))
+        expect(updates).toEqual([])
+        signals.get('SIGTERM')!()
+        await until('the master to finish', () => exits.length > 0)
+        expect(existsSync(pidFile)).toBe(false)
+      } finally { log.mockRestore(); intervals.mockRestore() }
+    })
+
+    it('takes the marker of the handover it took with it when stopped before its first core is up', async () => {
+      // The marker names the master that handed over: matched by the handover's token, not by the pid.
+      const pidFile = join(dir, 'adapter.pid')
+      const core = coreScript(false)
+      writeMarker(marker(), { pid: process.ppid, from: 'a', to: fingerprint(core)!, at: Date.now(), handover: 'tok' })
+      const signals = new Map<string, () => void>()
+      const exits: number[] = []
+      const supervisor = runMaster({
+        nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(pidFile), reexecMarkerFile: marker(), restoreUpdate: () => {}, confirmUpdate: () => {},
+        env: { ...process.env, HARNESSD_SERVICES: 'none', [RESUME_ENV]: encodeResume(handedTo('tok')) },
+        exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
+      })
+      await until('its core', () => supervisor.status().corePid !== null)
+      signals.get('SIGTERM')!()
+      await until('the master to finish', () => exits.length > 0)
+      expect(readMarker(marker())).toBeNull()
+      expect(existsSync(pidFile)).toBe(false)
+    })
+
+    it('leaves at once, starting nothing and touching neither the pid file nor the marker, when it may not take over', async () => {
+      const pidFile = join(dir, 'adapter.pid')
+      const ran = join(dir, 'ran')
+      const core = join(dir, 'core.cjs')
+      writeFileSync(core, `require('node:fs').writeFileSync(${JSON.stringify(ran)}, '')`)
+      const unwritable = join(dir, 'missing', 'adapter.pid')
+      const now = Date.now()
+      const cases: Array<{ why: string; token: string; marker: Record<string, unknown> | null; pidFile?: string; before?: () => void }> = [
+        { why: 'no marker', token: 'a', marker: null },
+        { why: 'another handover\'s marker', token: 'b', marker: { handover: 'other' } },
+        { why: 'past its cutoff', token: 'c', marker: { handover: 'c', at: 1 } },
+        { why: 'taken back', token: 'd', marker: { handover: 'd' }, before: () => takeBackHandover(marker(), 'd', 999999) },
+        { why: 'a pid file that will not write', token: 'e', marker: { handover: 'e' }, pidFile: unwritable },
+      ]
+      const lines: string[] = []
+      const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line) })
+      // Two trimmers would rewrite the one log at once: the master that handed over keeps its own.
+      const intervals = vi.spyOn(globalThis, 'setInterval')
+      try {
+        for (const { why, token, marker: over, pidFile: file = pidFile, before } of cases) {
+          rmSync(marker(), { force: true })
+          const written = over ? { pid: 999999, from: 'a', to: fingerprint(core)!, at: now, ...over } : null
+          if (written) writeMarker(marker(), written as never)
+          before?.()
+          const exits: number[] = []
+          const updates: string[] = []
+          runMaster({
+            nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(file), reexecMarkerFile: marker(), logFile: join(dir, 'daemon.log'),
+            restoreUpdate: () => { updates.push('restore') }, confirmUpdate: () => {},
+            env: { ...process.env, HARNESSD_SERVICES: 'none', [RESUME_ENV]: encodeResume(handedTo(token, 'pending')) },
+            exit: (code) => exits.push(code), onSignal: () => {},
+          })
+          expect(exits, why).toEqual([0])
+          expect(updates, why).toEqual([])
+          expect(readMarker(marker()), why).toEqual(written)
+          expect(existsSync(file), why).toBe(false)
+        }
+        expect(lines.filter((line) => line.endsWith('[harnessd] the master that started this one (pid 999999) stopped waiting for it — leaving'))).toHaveLength(4)
+        expect(lines.some((line) => line.endsWith('[harnessd] could not take over from pid 999999 (ENOENT) — leaving'))).toBe(true)
+        // Handed over to, with no marker file to take over at all.
+        const alone: number[] = []
+        runMaster({
+          nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(pidFile), restoreUpdate: () => {}, confirmUpdate: () => {},
+          env: { ...process.env, HARNESSD_SERVICES: 'none', [RESUME_ENV]: encodeResume(handedTo('f')) },
+          exit: (code) => alone.push(code), onSignal: () => {},
+        })
+        expect(alone).toEqual([0])
+        // Refused right after it wrote the pid file (here the pid file is the marker, which that write ends): it serves
+        // nothing. The master that handed over finds the pid file naming a process that ended, and stays.
+        writeMarker(marker(), { pid: 999999, from: 'a', to: fingerprint(core)!, at: now, handover: 'g' })
+        const late: number[] = []
+        runMaster({
+          nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(marker()), reexecMarkerFile: marker(), restoreUpdate: () => {}, confirmUpdate: () => {},
+          env: { ...process.env, HARNESSD_SERVICES: 'none', [RESUME_ENV]: encodeResume(handedTo('g')) },
+          exit: (code) => late.push(code), onSignal: () => {},
+        })
+        expect(late).toEqual([0])
+        expect(lines.some((line) => line.endsWith('[harnessd] the master that started this one (pid 999999) stopped waiting for it as this one took over — leaving'))).toBe(true)
+        // That master gone: the pid file names this process, which leaves, and so a process that ended.
+        expect(readFileSync(marker(), 'utf8')).toBe(`${process.pid}\n`)
+        // That master still running, having settled on the pid file before this one overwrote it: the file is its again,
+        // or `harness start --if-down` would take the machine for one with no master and start a second.
+        writeMarker(marker(), { pid: process.ppid, from: 'a', to: fingerprint(core)!, at: now, handover: 'h' })
+        const back: number[] = []
+        runMaster({
+          nodePath: process.execPath, execArgv: [], scriptPath: core, ...pidFileAt(marker()), reexecMarkerFile: marker(), restoreUpdate: () => {}, confirmUpdate: () => {},
+          env: { ...process.env, HARNESSD_SERVICES: 'none', [RESUME_ENV]: encodeResume(handedTo('h', null, process.ppid)) },
+          exit: (code) => back.push(code), onSignal: () => {},
+        })
+        expect(back).toEqual([0])
+        expect(readFileSync(marker(), 'utf8')).toBe(`${process.ppid}\n`)
+        expect(trimmers(intervals)).toBe(0)
+      } finally { log.mockRestore(); intervals.mockRestore() }
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(existsSync(ran)).toBe(false)
+      expect(existsSync(pidFile)).toBe(false)
+    })
+
+    /** A master whose core binds, with the pid file's writer and reader [given], stopped once its core runs. */
+    const serveAndStop = async (given: { writePidFile(pid: number): void; readPidFile(): number | null }) => {
+      const signals = new Map<string, () => void>()
+      const exits: number[] = []
+      const supervisor = runMaster({
+        nodePath: process.execPath, execArgv: [], scriptPath: coreScript(), pidFile: join(dir, 'adapter.pid'), ...given,
+        restoreUpdate: () => {}, confirmUpdate: () => {},
+        env: { ...process.env, HARNESSD_SERVICES: 'none' },
+        exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
+      })
+      await until('its core to run', () => supervisor.status().state === 'running')
+      signals.get('SIGTERM')!()
+      await until('the master to finish', () => exits.length > 0)
+      expect(exits).toEqual([0])
+    }
+    /** Handed over to under [token] by a master that still runs and settles on the pid file naming it as this one
+     *  writes it (its marker goes): refused once written, this one leaves. What its writer was given, in order. */
+    const refusedOnceWritten = (token: string, readPidFile: (written: number[]) => number | null): number[] => {
+      const core = coreScript()
+      writeMarker(marker(), { pid: process.ppid, from: 'a', to: fingerprint(core)!, at: Date.now(), handover: token })
+      const written: number[] = []
+      const exits: number[] = []
+      runMaster({
+        nodePath: process.execPath, execArgv: [], scriptPath: core, pidFile: join(dir, 'adapter.pid'), reexecMarkerFile: marker(),
+        writePidFile: (pid) => { written.push(pid); rmSync(marker(), { force: true }) }, readPidFile: () => readPidFile(written),
+        restoreUpdate: () => {}, confirmUpdate: () => {},
+        env: { ...process.env, HARNESSD_SERVICES: 'none', [RESUME_ENV]: encodeResume(handedTo(token, null, process.ppid)) },
+        exit: (code) => exits.push(code), onSignal: () => {},
+      })
+      expect(exits).toEqual([0])
+      return written
+    }
+
+    it('the master claims the pid file through the writer it is given', async () => {
+      const lines: string[] = []
+      const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line) })
+      try {
+        // As its core binds, its own pid. A writer that throws is said, and the master carries on without the file.
+        const claimed: number[] = []
+        await serveAndStop({ writePidFile: (pid) => { claimed.push(pid); throw new Error('no room') }, readPidFile: () => null })
+        expect(claimed).toEqual([process.pid])
+        expect(lines.some((line) => line.endsWith('[harnessd] could not write the pid file: Error'))).toBe(true)
+        // Refused once written while the master that handed over runs: the file is that master's again.
+        expect(refusedOnceWritten('w', (written) => written.at(-1) ?? null)).toEqual([process.pid, process.ppid])
+      } finally { log.mockRestore() }
+    })
+
+    it('a pid file it cannot read is neither rewritten nor removed', async () => {
+      const pidFile = join(dir, 'adapter.pid')
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        // The entry's reader could not read it (a folder, no permission, a write in flight): not this master's as far
+        // as it can tell, so left as it leaves...
+        await serveAndStop({ writePidFile: (pid) => { writeFileSync(pidFile, `${pid}\n`) }, readPidFile: () => null })
+        expect(readFileSync(pidFile, 'utf8')).toBe(`${process.pid}\n`)
+        // ...and not handed back to the master that handed over.
+        expect(refusedOnceWritten('u', () => null)).toEqual([process.pid])
+      } finally { log.mockRestore() }
+    })
+
+    /** A master on [own] whose current build is another, which hands over through a launcher [launch] plays. */
+    const handingOver = (launch: (env: NodeJS.ProcessEnv, sleeper: number, stop: () => void) => void) => {
+      const pidFile = join(dir, 'adapter.pid')
+      const own = join(dir, 'own.cjs')
+      const next = join(dir, 'next.cjs')
+      writeFileSync(own, '// this master\'s bundle')
+      writeFileSync(next, `if (process.argv[2] === '__harnessd-probe') { console.log(${JSON.stringify(`${PROBE_ANSWER} · ${PROBE_HANDOVER}`)}); process.exit(0) }`)
+      const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })
+      const launched: NodeJS.ProcessEnv[] = []
+      const exits: number[] = []
+      const signals = new Map<string, () => void>()
+      const env = { ...process.env, HARNESSD_SERVICES: 'none' }
+      runMaster({
+        nodePath: process.execPath, execArgv: [], scriptPath: own, ...pidFileAt(pidFile), reexecMarkerFile: marker(), restoreUpdate: () => {}, confirmUpdate: () => {},
+        env, currentScript: () => next, execve: null,
+        handOver: {
+          lock: async () => () => {},
+          launch: async (handed) => { launched.push(handed); launch(handed, sleeper.pid!, () => signals.get('SIGTERM')!()); return null },
+          readPid: () => Number(readFileSync(pidFile, 'utf8')) || null,
+          alive: (pid) => pid === sleeper.pid,
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          token: () => 'tok',
+        },
+        exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
+      })
+      return { pidFile, next, sleeper, launched, exits, env }
+    }
+
+    it('hands over through the launcher when the bundle on disk is another, and leaves once the new master holds the pid file', async () => {
+      const master = handingOver((_, sleeper) => {
+        // The new master: takes the handover, then the pid file.
+        expect(takeHandover(marker(), 'tok', sleeper)).toBe(true)
+        writeFileSync(master.pidFile, `${sleeper}\n`)
+      })
+      try {
+        await until('the old master to leave', () => master.exits.length > 0)
+        expect(master.exits).toEqual([0])
+        expect(decodeResume(master.launched[0]![RESUME_ENV])?.handover).toEqual({ from: process.pid, token: 'tok' })
+        // ./AGENTS.md rule 11: this master's own environment, and the state handed on.
+        expect(Object.keys(master.launched[0]!).sort()).toEqual([...Object.keys(master.env), RESUME_ENV].sort())
+        expect(readMarker(marker())).toMatchObject({ pid: process.pid, to: fingerprint(master.next), handover: 'tok' })
+        expect(readFileSync(master.pidFile, 'utf8')).toBe(`${master.sleeper.pid}\n`)
+      } finally { master.sleeper.kill() }
+    })
+
+    it('stopped as it hands over, leaves the pid file and the marker to a new master that took over, and takes them back otherwise', async () => {
+      // Taken by the new master, which writes the pid file next: neither is this master's to remove.
+      const taken = handingOver((_, sleeper, stop) => { takeHandover(marker(), 'tok', sleeper); stop() })
+      try {
+        await until('the master to finish', () => taken.exits.length > 0)
+        expect(taken.exits).toEqual([0])
+        expect(readFileSync(taken.pidFile, 'utf8')).toBe(`${process.pid}\n`)
+        expect(readMarker(marker())).toMatchObject({ handover: 'tok' })
+      } finally { taken.sleeper.kill() }
+      rmSync(`${marker()}.tok.handover`)
+      // Not taken: taken back, and both go with this master.
+      const back = handingOver((_, __, stop) => stop())
+      try {
+        await until('the master to finish', () => back.exits.length > 0)
+        expect(back.exits).toEqual([0])
+        expect(existsSync(back.pidFile)).toBe(false)
+        expect(readMarker(marker())).toBeNull()
+      } finally { back.sleeper.kill() }
+    })
   })
 
   // The defaults act on the process itself, so they are exercised in a real one: a master on its own,
@@ -556,7 +1199,7 @@ describe('runMaster', () => {
       import { runMaster } from ${JSON.stringify(join(__dirname, 'master.ts'))}
       runMaster({
         nodePath: '/nonexistent/node', execArgv: [], scriptPath: '/nonexistent/core.js',
-        pidFile: ${JSON.stringify(join(dir, 'adapter.pid'))}, restoreUpdate: () => {}, confirmUpdate: () => {},
+        pidFile: ${JSON.stringify(join(dir, 'adapter.pid'))}, writePidFile: () => {}, readPidFile: () => null, restoreUpdate: () => {}, confirmUpdate: () => {},
         env: { ...process.env, HARNESSD_SERVICES: 'none', HARNESSD_INITIAL_BACKOFF_MS: '20' },
       })
       console.log('READY')
@@ -596,8 +1239,8 @@ describe('runMaster', () => {
       const calls: string[] = []
       const signals = new Map<string, () => void>()
       const supervisor = runMaster({
-        nodePath: process.execPath, execArgv: [], scriptPath, pidFile: join(dir, 'adapter.pid'), statusFile: join(dir, 'harnessd-status.json'),
-        restoreUpdate: () => calls.push('restore'), confirmUpdate: () => calls.push('confirm'),
+        nodePath: process.execPath, execArgv: [], scriptPath, ...pidFileAt(join(dir, 'adapter.pid')), statusFile: join(dir, 'harnessd-status.json'),
+        restoreUpdate: () => { calls.push('restore') }, confirmUpdate: () => calls.push('confirm'),
         env: { ...process.env, HARNESSD_SERVICES: 'none', HARNESSD_INITIAL_BACKOFF_MS: '10', HARNESSD_UPDATE_PROBATION_MS: '100' },
         exit: (code) => exits.push(code), onSignal: (signal, listener) => signals.set(signal, listener),
         version: '1.0.0', reexecMarkerFile: join(dir, 'harnessd-reexec.json'),
@@ -645,10 +1288,14 @@ describe('runMaster', () => {
 
     it('abandons a probe still running when it is stopped, and replaces nothing', async () => {
       const script = bundle(`if (process.env.HARNESSD_RESTARTS === '0') setTimeout(() => { fs.appendFileSync(__filename, '\\n// a newer build\\n'); process.exit(75) }, 100)`,
-        `fs.writeFileSync(${JSON.stringify(join(dir, 'probing'))}, String(process.pid)); setInterval(() => {}, 1000)`)
+        `fs.writeFileSync(${JSON.stringify(join(dir, 'probing.tmp'))}, String(process.pid)); fs.renameSync(${JSON.stringify(join(dir, 'probing.tmp'))}, ${JSON.stringify(join(dir, 'probing'))}); setInterval(() => {}, 1000)`)
       const master = start(script)
+      // Written whole, then renamed into place: the file seen created but not yet written read as pid 0,
+      // and `kill(0, 0)` asks after this process's own group, which is always there. The probe was never
+      // seen gone (a full unit run under 12 busy loops, load 87).
       await until('the probe to be running', () => existsSync(join(dir, 'probing')))
       const probe = Number(readFileSync(join(dir, 'probing'), 'utf8'))
+      expect(probe).toBeGreaterThan(0)
       await master.stop()
       await until('the probe to be gone', () => { try { process.kill(probe, 0); return false } catch { return true } })
       expect(master.execs).toEqual([])
@@ -685,7 +1332,7 @@ describe('runMaster', () => {
         const same = start(script, { serviceScriptPath: join(dir, 'lean.mjs'), bundleFingerprint: fingerprint(script) })
         await until('its core', () => same.supervisor.status().state === 'running')
         expect(same.execs).toEqual([])
-        expect(lines.some((line) => line.endsWith(`[harnessd] services run from ${join(dir, 'lean.mjs')}, as this master does`))).toBe(true)
+        expect(lines.some((line) => line.endsWith('[harnessd] services run from the lean bundle, as this master does'))).toBe(true)
         await same.stop()
         const older = start(script, { bundleFingerprint: 'the bundle before' })
         await until('the master to re-execute on the bundle on disk', () => older.execs.length > 0)
@@ -729,6 +1376,92 @@ describe('runMaster', () => {
       } finally { log.mockRestore() }
     })
 
+    it('fails the probation of an update that moved it to Node 24 back onto the Node before, and re-executes on that', async () => {
+      // The master runs on the Node 24 the update moved the daemon to; the build before ran on 22.
+      const runtime = join(dir, 'runtime')
+      const v22 = join(runtime, 'node-v22.23.2-test', 'bin', 'node')
+      const v24 = join(runtime, 'node-v24.22.2-test', 'bin', 'node')
+      for (const node of [v22, v24]) placeNode(node, [join(dirname(dirname(node)), 'libexec', 'harnessd')])
+      const script = bundle('process.exit(3)')
+      const lines: string[] = []
+      const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line) })
+      try {
+        const master = start(script, {
+          nodePath: v24, runtimeDir: runtime, unjudgedUpdate: () => '2.0.0',
+          // lib/selfUpdate.ts `restore`: the build before back on disk, and the Node it ran on.
+          restoreUpdate: () => {
+            master.calls.push('restore')
+            writeFileSync(script, readFileSync(script, 'utf8') + '\n// the build before\n')
+            return v22
+          },
+        })
+        await until('the master to re-execute on the build before', () => master.execs.length > 0)
+        const link = join(runtime, 'node-v22.23.2-test', 'libexec', 'harnessd', 'harnessd')
+        expect(master.execs[0].file).toBe(link)
+        expect(master.execs[0].args).toEqual([link, script, '__harnessd'])
+        expect(master.calls).toEqual(['restore'])
+        expect(lines.filter((line) => line.includes('[harnessd] the core did not come up on Node'))).toEqual([
+          expect.stringMatching(/\[harnessd\] the core did not come up on Node v24\.22\.2; back on v22\.23\.2$/),
+        ])
+        await master.stop()
+      } finally { log.mockRestore() }
+    })
+
+    // The review of the move that gave the master's entry this hook: it points the launcher and the service file at the
+    // Node the daemon runs on. A failed update's rollback puts every core after it on the Node before; where the master
+    // could not re-execute onto that Node, its own is still the one the rollback rejected, and that is what it named.
+    it('tells its entry the Node each core came up on: after a rollback it could not re-execute for, the Node before and not its own', async () => {
+      const runtime = join(dir, 'runtime')
+      const v22 = join(runtime, 'node-v22.23.2-test', 'bin', 'node')
+      const v24 = join(runtime, 'node-v24.22.2-test', 'bin', 'node')
+      for (const node of [v22, v24]) placeNode(node, [join(dirname(dirname(node)), 'libexec', 'harnessd')])
+      // The update's build comes up and dies on its probation; the build before it, put back on disk, stays up. (The
+      // words it looks for are written apart here, so that this line is not what it finds.)
+      const script = bundle(`if (!fs.readFileSync(__filename, 'utf8').includes('the build ' + 'before')) process.exit(3)`)
+      const ups: string[] = []
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        const master = start(script, {
+          nodePath: v24, runtimeDir: runtime, unjudgedUpdate: () => '2.0.0',
+          // This Node has no way to replace the process: the master stays on the Node the update moved it to.
+          execve: null,
+          coreUp: (node: string) => { ups.push(node) },
+          restoreUpdate: () => {
+            writeFileSync(script, readFileSync(script, 'utf8') + '\n// the build before\n')
+            return v22
+          },
+        })
+        await until('the build before to come up', () => ups.length > 1)
+        // The update's core on the Node the update moved the daemon to, then the build before on the Node before.
+        expect(ups.slice(0, 2)).toEqual([v24, v22])
+        await master.stop()
+      } finally { log.mockRestore() }
+    })
+
+    it('names a Node outside a versioned folder by its path when a failed probation puts the daemon back on it', async () => {
+      const runtime = join(dir, 'runtime')
+      const system = join(runtime, 'system-node', 'bin', 'node')
+      const other = join(runtime, 'other-node', 'bin', 'node')
+      for (const node of [system, other]) placeNode(node, [join(dirname(dirname(node)), 'libexec', 'harnessd')])
+      const script = bundle('process.exit(3)')
+      const lines: string[] = []
+      const log = vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line) })
+      try {
+        const master = start(script, {
+          nodePath: other, runtimeDir: runtime, unjudgedUpdate: () => '2.0.0',
+          restoreUpdate: () => {
+            writeFileSync(script, readFileSync(script, 'utf8') + '\n// the build before\n')
+            return system
+          },
+        })
+        await until('the master to re-execute on the build before', () => master.execs.length > 0)
+        expect(lines.filter((line) => line.includes('[harnessd] the core did not come up on Node'))).toEqual([
+          expect.stringContaining(`on Node ${other}; back on ${system}`),
+        ])
+        await master.stop()
+      } finally { log.mockRestore() }
+    })
+
     it('asks whether the bundle on disk after a recovery is unjudged, not the bundle it started from', async () => {
       // A re-execution that never came up is rolled back at start; with no room to remember the build,
       // its pending note stays and names the bundle this master started from. That is not the bundle its
@@ -756,7 +1489,9 @@ describe('runMaster', () => {
     it('judges the newer build a core on probation staged, instead of rolling it back as a failure', async () => {
       // Its first core stages a build and exits for the update; the next, on probation, stages another before it is kept.
       const script = bundle(`if (process.env.HARNESSD_RESTARTS !== '2') setTimeout(() => { fs.appendFileSync(__filename, '\\n// a newer build\\n'); process.exit(75) }, process.env.HARNESSD_RESTARTS === '0' ? 100 : 20)`)
-      const master = start(script, { reexecMarkerFile: undefined })
+      // Its staging 20 ms after it starts must come inside its probation. A loaded machine can leave a
+      // process waiting for the CPU longer than the 100 ms the other tests give it, never 3 s.
+      const master = start(script, { reexecMarkerFile: undefined, env: { ...process.env, HARNESSD_SERVICES: 'none', HARNESSD_INITIAL_BACKOFF_MS: '10', HARNESSD_UPDATE_PROBATION_MS: '3000' } })
       await until('the newest build to be kept', () => master.calls.includes('confirm'))
       expect(master.calls).toEqual(['confirm'])
       expect(master.supervisor.status()).toMatchObject({ state: 'running', restarts: 2 })

@@ -13,17 +13,20 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { homePath } from '../config/envFields.js'
+import { harnessPath } from '../config/harnessHome.js'
 
 import { installedTuiPath, installTui } from './install.js'
 import { installManagedTui } from './manage.js'
 import { localDaemonStatus } from '../lib/daemonEndpoint.js'
 export { installTui, platformKey, TUI_MANIFEST_URL } from './install.js'
 
-export function findTuiBinary(): string | null {
+export function findTuiBinary(platform: NodeJS.Platform = process.platform): string | null {
   const fromEnv = process.env.HARNESS_TUI_BIN
   if (fromEnv && existsSync(fromEnv)) return fromEnv
+  // Not on Windows (#5058): `tuiCommand` says so before it looks.
+  if (platform === 'win32') return null
   if (existsSync(installedTuiPath())) return installedTuiPath()
   try {
     const here = dirname(fileURLToPath(import.meta.url))
@@ -78,10 +81,13 @@ async function daemonUp(port: number, dataDir: string, identity?: () => string):
     && (!identity || status.machineId === identity())
 }
 
-/** Start this user's local service. Signing in is a separate, explicit action. */
-function runSelf(args: string[], port: number, dataDir: string): number {
+/**
+ * Start this user's local service. Signing in is a separate, explicit action. An ADAPTER_DATA_DIR
+ * reaches it only when the person set one: naming the default would pin the daemon to today's root.
+ */
+function runSelf(args: string[], port: number): number {
   const script = process.argv[1]
-  const result = spawnSync(process.execPath, [...process.execArgv, ...(script ? [script] : []), ...args], { stdio: 'inherit', env: { ...process.env, PORT: String(port), ADAPTER_DATA_DIR: dataDir, HARNESS_SELF: '1' } })
+  const result = spawnSync(process.execPath, [...process.execArgv, ...(script ? [script] : []), ...args], { stdio: 'inherit', env: { ...process.env, PORT: String(port), HARNESS_SELF: '1' } })
   return result.status ?? 1
 }
 
@@ -92,7 +98,7 @@ function runSelf(args: string[], port: number, dataDir: string): number {
 async function ensureDaemon(port: number, dataDir: string, identity?: () => string): Promise<boolean> {
   if (await daemonUp(port, dataDir, identity)) return true
   console.log('  Starting the Harness daemon…')
-  if (runSelf(['start'], port, dataDir) !== 0) return false
+  if (runSelf(['start'], port) !== 0) return false
   for (let i = 0; i < 60; i++) {
     if (await daemonUp(port, dataDir, identity)) return true
     await new Promise((resolve) => setTimeout(resolve, 250))
@@ -101,17 +107,26 @@ async function ensureDaemon(port: number, dataDir: string, identity?: () => stri
   return false
 }
 
-export async function tuiCommand(argv: string[], opts: { port: number; dataDir?: string; identity?: () => string }): Promise<number> {
+/** The terminal app is no longer on Windows (#5058); its payload no longer carries it. */
+export const TUI_NOT_ON_WINDOWS = 'The terminal app (hn) is not available on Windows.'
+
+export async function tuiCommand(
+  argv: string[],
+  opts: { port: number; dataDir?: string; identity?: () => string; platform?: NodeJS.Platform; find?: () => string | null },
+): Promise<number> {
+  // Whatever is asked, and whatever a payload of an earlier release still holds.
+  if ((opts.platform ?? process.platform) === 'win32') { console.error(`  ✗ ${TUI_NOT_ON_WINDOWS}`); return 1 }
+  const find = opts.find ?? (() => findTuiBinary(opts.platform))
+  if (argv[0] === '--where') { console.log(find() ?? '(not installed)'); return 0 }
   if (argv[0] === '--install' || argv[0] === 'install') {
     try { await installManagedTui(process.argv[1] ?? '', (line) => console.log(line)); return 0 } catch (error) { console.error(`  ✗ ${(error as Error).message}`); return 1 }
   }
-  if (argv[0] === '--where') { console.log(findTuiBinary() ?? '(not installed)'); return 0 }
   const port = clientPort(argv, opts.port)
-  const dataDir = opts.dataDir ?? process.env.ADAPTER_DATA_DIR ?? resolve(homedir(), '.harness', 'cli', 'data')
+  const dataDir = opts.dataDir ?? (homePath(process.env.ADAPTER_DATA_DIR ?? '') || resolve(harnessPath('cli'), 'data'))
   if (port !== null && !(await ensureDaemon(port, dataDir, opts.identity))) {
     console.log('  Opening a local shell; Harness will reconnect when available.')
   }
-  let binary = findTuiBinary()
+  let binary = find()
   if (!binary) {
     try { binary = await installTui((line) => console.log(line)) } catch (error) {
       console.error(`  ✗ ${(error as Error).message}`)
@@ -121,7 +136,7 @@ export async function tuiCommand(argv: string[], opts: { port: number; dataDir?:
   const result = spawnSync(binary, argv, {
     stdio: 'inherit',
     // How the TUI runs this CLI back (`harness link connect` for a machine it has to link).
-    env: { ...process.env, PORT: String(port ?? opts.port), ADAPTER_DATA_DIR: dataDir, HARNESS_CLI: process.execPath, HARNESS_SELF: '1', HARNESS_CLI_ARGS: JSON.stringify([...process.execArgv, process.argv[1] ?? '']) },
+    env: { ...process.env, PORT: String(port ?? opts.port), HARNESS_CLI: process.execPath, HARNESS_SELF: '1', HARNESS_CLI_ARGS: JSON.stringify([...process.execArgv, process.argv[1] ?? '']) },
   })
   if (result.error) { console.error(`  ✗ Could not start ${binary}: ${result.error.message}`); return 1 }
   return result.status ?? 0

@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { MARK_CLOSE, MARK_OPEN, SessionSearchStore, makeSnippet, queryTerms, type IndexedSession } from './store.js'
+import { MARK_CLOSE, MARK_OPEN, SessionSearchStore, makeSnippet, queryTerms, wordFamily, type IndexedSession } from './store.js'
 import type { IndexedTurn } from './turns.js'
 
 const DAY = 86_400_000
@@ -32,6 +32,25 @@ function turn(index: number, ask: string, answer = '', tools = '', at: number | 
 }
 
 const plain = (snippet: string) => snippet.replaceAll(MARK_OPEN, '[').replaceAll(MARK_CLOSE, ']')
+
+describe('fuzzy picker catalog', () => {
+  it('pages every session by stable identity, including old and empty conversations', () => {
+    const store = open()
+    for (let i = 0; i < 207; i++) {
+      const sid = `s-${String(i).padStart(3, '0')}`
+      store.writeSession({ ...session(sid, `Task ${i} /work/project`, i, ''), title: `Task ${i}`, cwd: '/work/project', origin: 'cli' }, 0, [])
+    }
+    const first = store.search('', { catalogAfter:'', limit:1000 })
+    const second = store.search('', { catalogAfter:first.at(-1)!.sessionId, limit:100 })
+    const third = store.search('', { catalogAfter:second.at(-1)!.sessionId, limit:100 })
+    expect([first.length,second.length,third.length]).toEqual([100,100,7])
+    expect(new Set([...first,...second,...third].map(h=>h.sessionId)).size).toBe(207)
+    expect(first[0]).toMatchObject({turn:-1, external:{title:'Task 0',cwd:'/work/project'}})
+    expect(store.search('',{catalogAfter:third.at(-1)!.sessionId})).toEqual([])
+    expect(store.search('',{catalogAfter:"' OR 1=1 --"})).toHaveLength(100)
+    expect(store.search('')).toEqual([])
+  })
+})
 
 describe('queryTerms', () => {
   it('makes each word a prefix phrase of its parts and drops what cannot mean anything alone', () => {
@@ -111,6 +130,30 @@ describe('SessionSearchStore', () => {
       'the dial [scroll] jumps two rows',
     ])
     expect(hits.find((hit) => hit.sessionId === 'dial')).toMatchObject({ turn: 1, field: 'ask', agentId: 'agent-dial', engine: 'claude' })
+  })
+
+  // On one Mac's index (2026-10-10) "dark mode" put a desk-lamp *model* first and "mode" found only "model".
+  it('puts a word typed out above turns that only begin with it, and otherwise keeps the order', () => {
+    const store = open()
+    store.writeSession(session('lamp', 'Desk lamp', NOW), 0, [turn(0, 'model a desk lamp in the dark room')])
+    store.writeSession(session('theme', 'Theme', NOW - 5 * DAY), 0, [turn(0, 'the dark modes need more contrast')])
+    store.writeSession(session('night', 'Night', NOW - 9 * DAY), 0, [turn(0, 'dark mode by default at night')])
+    expect(store.search('dark mode', { now: NOW }).map((hit) => hit.sessionId)).toEqual(['theme', 'night', 'lamp'])
+    // A word still being typed begins every hit alike, so it moves nothing: relevance and recency decide, as
+    // before (two words in one turn, then the newer), and the lamp is no longer last.
+    expect(store.search('dark mod', { now: NOW }).map((hit) => hit.sessionId)).toEqual(['theme', 'lamp', 'night'])
+    // A turn holding the word as a word elsewhere is not one that only begins with it.
+    store.writeSession(session('both', 'Both', NOW), 0, [turn(0, 'the model picker', 'and the plan mode')])
+    expect(store.search('mode', { now: NOW, limit: 2 }).map((hit) => hit.sessionId)).toEqual(['both', 'theme'])
+  })
+
+  it('knows a word by its common endings, the index keeping words as written', () => {
+    expect(wordFamily('mode')).toEqual(['mode', 'modes', 'moded', 'moding'])
+    expect(wordFamily('search')).toEqual(['search', 'searchs', 'searches', 'searched', 'searching'])
+    expect(wordFamily('copy')).toEqual(['copy', 'copys', 'copyes', 'copyed', 'copying', 'copies', 'copied'])
+    expect(wordFamily('play')).not.toContain('plaies')
+    expect(wordFamily('v2')).toEqual(['v2'])
+    expect(wordFamily('a')).toEqual(['a'])
   })
 
   it('ranks a turn holding every word above a session that has them only in different turns', () => {
@@ -285,6 +328,71 @@ describe('SessionSearchStore', () => {
     second.writeSession(session('s', 'S', NOW), 0, [turn(0, 'rebuilt conversation')])
     expect(second.search('alpha', { now: NOW })).toEqual([])
     expect(second.search('rebuilt', { now: NOW })).toHaveLength(1)
+  })
+})
+
+describe('SessionSearchStore forgetting', () => {
+  function onDisk(): { store: SessionSearchStore; path: string } {
+    const dir = mkdtempSync(join(tmpdir(), 'session-search-'))
+    dirs.push(dir)
+    const path = join(dir, 'index.db')
+    return { store: open(path), path }
+  }
+  function shut(store: SessionSearchStore): void {
+    store.close()
+    stores.splice(stores.indexOf(store), 1)
+  }
+
+  it('erased turns leave none of their words in the database files', () => {
+    const { store, path } = onDisk()
+    for (let i = 0; i < 50; i++) store.writeSession(session(`s${i}`, 'Filler', NOW, 'a-other'), 0, [turn(0, `filler ask ${i}`, `filler answer ${i}`)])
+    store.writeSession(session('gone', 'Errand', NOW, 'a1'), 0, [turn(0, 'email zanzibarquokka about the dentist', 'sent to quokkazanzibar')])
+    store.checkpoint()
+    store.removeSession('gone')
+    store.checkpoint()
+    const bytes = Buffer.concat(['', '-wal', '-shm'].filter((suffix) => existsSync(path + suffix)).map((suffix) => readFileSync(path + suffix)))
+    for (const word of ['zanzibarquokka', 'quokkazanzibar', 'dentist']) expect(bytes.includes(word), word).toBe(false)
+  })
+
+  it('merges the index at a checkpoint only after a delete removed something: a merge rewrites the whole index', () => {
+    const { store } = onDisk()
+    const exec = vi.spyOn((store as unknown as { db: { exec(sql: string): void } }).db, 'exec')
+    const merges = () => exec.mock.calls.filter(([sql]) => sql.includes("'optimize'")).length
+    store.writeSession(session('s', 'S', NOW, 'a1'), 0, [turn(0, 'alpha')])
+    store.checkpoint()
+    store.removeSession('never-indexed')
+    store.checkpoint()
+    expect(merges()).toBe(0)
+    store.removeSession('s')
+    store.checkpoint()
+    store.checkpoint()
+    expect(merges()).toBe(1)
+  })
+
+  it("lists an agent's sessions by its id, and none for a conversation Harness did not start", () => {
+    const store = open()
+    store.writeSession(session('s1', 'One', NOW, 'a1'), 0, [])
+    store.writeSession(session('s2', 'Two', NOW, 'a1'), 0, [])
+    store.writeSession(session('s3', 'Three', NOW, 'a2'), 0, [])
+    store.writeSession(session('e1', 'Outside', NOW, ''), 0, [])
+    expect(store.sessionsOf('a1').sort()).toEqual(['s1', 's2'])
+    expect(store.sessionsOf('')).toEqual([])
+  })
+
+  it('keeps what is excluded across a reopen and a rebuild of the index', () => {
+    const { store, path } = onDisk()
+    store.writeSession(session('s', 'S', NOW), 0, [turn(0, 'alpha')])
+    store.exclude('agent:main:harness-1')
+    shut(store)
+    const reopened = open(path)
+    expect(reopened.excluded()).toEqual(new Set(['agent:main:harness-1']))
+    ;(reopened as unknown as { db: { exec(sql: string): void } }).db.exec("UPDATE meta SET value = '10' WHERE key = 'schema'")
+    shut(reopened)
+    const rebuilt = open(path)
+    expect(rebuilt.counts()).toEqual({ sessions: 0, turns: 0 })
+    expect(rebuilt.excluded()).toEqual(new Set(['agent:main:harness-1']))
+    rebuilt.include('agent:main:harness-1')
+    expect(rebuilt.excluded()).toEqual(new Set())
   })
 })
 

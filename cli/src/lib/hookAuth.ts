@@ -1,9 +1,18 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, openSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { secureStateDirectory } from './secureState.js'
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import {
+  atomicWriteFile, pauseSync, READ_TRIES, READ_WAIT_MS, requireWindowsStateFile, secureStateDirectory, StateFileUnreadable,
+  type TrustFile,
+} from './secureState.js'
 
 const FILE_NAME = 'hook-credential'
+/**
+ * What an engine's hook shows over TCP: it opens `/api/hook/*` and nothing else. A hook that can only post to a port
+ * hands its token to whoever holds that port (audit H1, docs/security/2026-11-02-team-account-boundary.md), so that
+ * token must not be the credential that drives the local API and its shell.
+ */
+const HOOK_TOKEN_FILE = 'hook-token'
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/
 
 export function hookCredentialPath(dataDir: string): string {
@@ -19,19 +28,49 @@ function secureDataDirectory(dataDir: string): boolean {
   }
 }
 
+export function hookTokenPath(dataDir: string): string {
+  return join(dataDir, HOOK_TOKEN_FILE)
+}
+
 export function readHookCredential(dataDir: string): string | null {
+  return readSecret(dataDir, hookCredentialPath(dataDir))
+}
+
+export function loadOrCreateHookCredential(dataDir: string): string {
+  return loadOrCreateSecret(dataDir, hookCredentialPath(dataDir))
+}
+
+export function loadOrCreateHookToken(dataDir: string): string {
+  return loadOrCreateSecret(dataDir, hookTokenPath(dataDir))
+}
+
+/** Both files, for whoever names the trust files that cannot be read. */
+export function hookSecretFiles(dataDir: string): TrustFile[] {
+  return [{ file: hookCredentialPath(dataDir), parse: parseSecret }, { file: hookTokenPath(dataDir), parse: parseSecret }]
+}
+
+function parseSecret(text: string): string {
+  const value = text.trim()
+  if (!TOKEN_RE.test(value)) throw new TypeError('not a hook credential')
+  return value
+}
+
+function readSecret(dataDir: string, file: string): string | null {
   let fd: number | null = null
   try {
     if (!secureDataDirectory(dataDir)) return null
-    const file = hookCredentialPath(dataDir)
+    // Windows: the file itself must be a real file in the profile (secureState.ts); its open follows links.
+    if (process.platform === 'win32') requireWindowsStateFile(file)
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     const stat = fstatSync(fd)
     const uid = typeof process.getuid === 'function' ? process.getuid() : null
     if (!stat.isFile() || stat.size > 128) return null
     if (uid !== null && stat.uid !== uid) return null
-    if ((stat.mode & 0o777) !== 0o600) return null
-    const value = readFileSync(fd, 'utf8').trim()
-    return TOKEN_RE.test(value) ? value : null
+    // Windows reports every file as 0o666 (or 0o444), so this check refused the credential the daemon had written,
+    // the next create was EEXIST and the daemon's second start ended in safe mode (Task 23, the VM E2E). There the
+    // file's protection is the folder's ACL, which secureDataDirectory checked by location (secureState.ts).
+    if (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o600) return null
+    return parseSecret(readFileSync(fd, 'utf8'))
   } catch {
     return null
   } finally {
@@ -39,8 +78,8 @@ export function readHookCredential(dataDir: string): string | null {
   }
 }
 
-export function loadOrCreateHookCredential(dataDir: string): string {
-  const existing = readHookCredential(dataDir)
+function loadOrCreateSecret(dataDir: string, file: string): string {
+  const existing = readSecret(dataDir, file)
   if (existing) return existing
   try {
     secureStateDirectory(dataDir)
@@ -48,25 +87,14 @@ export function loadOrCreateHookCredential(dataDir: string): string {
     throw new Error('hook credential directory has unsafe owner, mode, or type')
   }
   const value = randomBytes(32).toString('base64url')
-  const file = hookCredentialPath(dataDir)
-  let fd: number
-  try {
-    fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
-  } catch (error) {
-    const raced = readHookCredential(dataDir)
+  if (atomicWriteFile(file, `${value}\n`, 'trust', { exclusive: true })) return value
+  // Another daemon made it first. An older build fills its file after creating it, so it may still be empty.
+  for (let attempt = 1; ; attempt++) {
+    const raced = readSecret(dataDir, file)
     if (raced) return raced
-    throw error
+    if (attempt === READ_TRIES) throw new StateFileUnreadable(basename(file), 'unexpected content')
+    pauseSync(READ_WAIT_MS)
   }
-  try {
-    writeFileSync(fd, `${value}\n`)
-    fchmodSync(fd, 0o600)
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
-  const directoryFd = openSync(dataDir, 'r')
-  try { fsyncSync(directoryFd) } finally { closeSync(directoryFd) }
-  return value
 }
 
 export function hookCredentialMatches(expected: string, supplied: unknown): boolean {

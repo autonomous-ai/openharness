@@ -160,7 +160,7 @@ void main() {
       expect(reading.status, UsageStatus.ok);
       expect(reading.account, 'acct');
       expect(reading.windows, hasLength(2));
-      expect(reading.railWindow!.usedPercent, 64);
+      expect(reading.figure!.usedPercent, 64);
       expect(reading.windows.first.resetsAt, isNotNull);
     });
 
@@ -287,7 +287,7 @@ void main() {
 
     test('one odd timestamp costs its window, not the machine\'s answer', () {
       // The regression behind the RangeError guard in `parseResetTimestamp`:
-      // the caller (`AppNotifier.readRemoteUsage`) catches anything thrown
+      // the caller (`AppNotifier.readMachineUsage`) catches anything thrown
       // here by dropping the MACHINE, so a Claude reset time in the wrong unit
       // used to take the machine's Codex figure down with it.
       final readings = parseUsageReadResult({

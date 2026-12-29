@@ -1,0 +1,14 @@
+{
+  "name": "quiet-furrow-help",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The Quiet Furrow help centre: articles, images and site settings for Pagerook",
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/check-articles.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -428,6 +428,23 @@ void main() {
       expect(machine.terminalCapabilityAvailable, isFalse);
       expect(machine.terminalCapabilityError, contains('negotiate'));
       expect(machine.terminalNoTakeoverAvailable, isFalse);
+      expect(machine.marksPutsAvailable, isFalse);
+    });
+
+    test("a machine that reads the app's marks says so", () async {
+      final rig = viewerApp();
+      addTearDown(rig.app.dispose);
+      rig.api.onMachines = () async => [remoteMachine('m')];
+      rig.conn('m').answers['terminal_capabilities'] = (_) {
+        final said = capabilities();
+        (said['features'] as Map)['marksPuts'] = true;
+        return said;
+      };
+
+      await rig.app.bootstrap();
+      await settle();
+
+      expect(rig.app.stateOf('m')!.marksPutsAvailable, isTrue);
     });
 
     test('a negotiation that got no answer is asked again once the machine answers', () async {

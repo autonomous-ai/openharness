@@ -17,6 +17,7 @@ import 'package:harness/settings/sections/about_section.dart';
 import 'package:harness/shared/theme/app_theme.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/update/desktop_updater.dart';
+import 'package:harness/ws/daemon_node.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,22 +71,25 @@ void main() {
     (tester) async {
       await pumpAbout(tester);
 
-      expect(find.text('Harness'), findsOneWidget);
+      // The app is Tim (#5407); the machines it reaches stay Harness's.
+      expect(find.text('Tim'), findsOneWidget);
+      expect(find.text('Harness'), findsNothing);
+      expect(
+        find.text(
+          'Tim checks for a newer build when it starts, and every six hours '
+          'after that.',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('1.0.0'), findsOneWidget);
       expect(find.text('Not checked'), findsOneWidget);
       expect(find.text('Up to date'), findsNothing);
-      // Secondary actions, never a filled one — the pane is read, not operated.
-      // Two of them since the merge with main: the update check, and the dial
-      // flash, which on Linux and Windows has no native menu item to live in.
+      // A secondary action, never a filled one — the pane is read, not operated.
       expect(
         find.byKey(const Key('settings-check-updates-button')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const Key('settings-flash-firmware-button')),
-        findsOneWidget,
-      );
-      expect(find.byType(OutlinedButton), findsNWidgets(2));
+      expect(find.byType(OutlinedButton), findsOneWidget);
       expect(find.byType(FilledButton), findsNothing);
     },
   );
@@ -129,5 +133,31 @@ void main() {
     // Still an error about *this* update, so the version it failed on must not
     // read as if it were still simply on offer.
     expect(find.text('1.0.4 available'), findsNothing);
+  });
+
+  testWidgets('the status row shows the Node version and why it stayed on 22', (
+    tester,
+  ) async {
+    final notifier = await pumpAbout(tester);
+    expect(find.textContaining('Node '), findsNothing);
+
+    notifier.ownDaemonMachineIdForTest(
+      'm1',
+      node: const DaemonNode('v24.22.2'),
+    );
+    notifier.notifyListeners();
+    await tester.pump();
+    expect(find.text('Node v24.22.2'), findsOneWidget);
+
+    notifier.ownDaemonMachineIdForTest(
+      'm1',
+      node: const DaemonNode('v22.23.2', 'download-failed'),
+    );
+    notifier.notifyListeners();
+    await tester.pump();
+    expect(
+      find.text('Node v22.23.2 · stays on 22: the download failed'),
+      findsOneWidget,
+    );
   });
 }

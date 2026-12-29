@@ -6,7 +6,9 @@ import '../shared/layouts/widgets/rail_section_header.dart';
 import '../shared/layouts/widgets/sidebar_item.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/section_scaffold.dart';
+import '../widgets/finger_target.dart';
 import 'settings_section.dart';
+import '../widgets/laid_out_list.dart';
 
 /// The settings list: the way back, a field that narrows the list to what you
 /// type, then one row per screen with the open one highlighted.
@@ -17,6 +19,7 @@ class SettingsNav extends StatefulWidget {
     required this.onSelect,
     this.railWidth = SettingsNav.width,
     this.autofocusSearch = true,
+    this.compact = false,
   });
 
   final SettingsSection section;
@@ -30,9 +33,13 @@ class SettingsNav extends StatefulWidget {
   /// raises the on-screen keyboard over half the list.
   final bool autofocusSearch;
 
-  /// The machine rail's own default width, so Settings opens without the left
-  /// column jumping.
-  static const double width = 260;
+  /// True on a phone: the way back is a finger's size, and Keyboard
+  /// shortcuts is left out.
+  final bool compact;
+
+  /// The workspace sidebar's width with its rule, so Settings opens without the
+  /// left column jumping.
+  static const double width = 276;
 
   @override
   State<SettingsNav> createState() => _SettingsNavState();
@@ -88,15 +95,29 @@ class _SettingsNavState extends State<SettingsNav> {
     return KeyEventResult.handled;
   }
 
+  static List<SettingsGroup> _withoutKeyboardShortcuts(
+    List<SettingsGroup> groups,
+  ) => [
+    for (final group in groups)
+      SettingsGroup(group.title, [
+        for (final section in group.sections)
+          if (section != SettingsSection.shortcuts) section,
+      ]),
+  ];
+
   /// The groups, narrowed to the query. Matching is a plain case-insensitive
-  /// substring of the label — this list is short, so anything cleverer
-  /// would be machinery no one can feel. A group's own title matches too, so
-  /// typing "help" surfaces the whole run rather than nothing.
+  /// substring of the label or a row's keywords ([SettingsSection.matches]) —
+  /// this list is short, so anything cleverer would be machinery no one can
+  /// feel. A group's own title matches too, so typing "help" surfaces the
+  /// whole run rather than nothing.
   List<SettingsGroup> get _visible {
     final query = _query.trim().toLowerCase();
     // The list this build actually has: [settingsGroups] drops the developer
-    // rows a release build does not ship.
-    final all = settingsGroups;
+    // rows a release build does not ship. A phone has no keyboard to learn
+    // (audit finding S8).
+    final all = widget.compact
+        ? _withoutKeyboardShortcuts(settingsGroups)
+        : settingsGroups;
     if (query.isEmpty) return all;
     final groups = <SettingsGroup>[];
     for (final group in all) {
@@ -106,7 +127,7 @@ class _SettingsNavState extends State<SettingsNav> {
       }
       final rows = [
         for (final target in group.sections)
-          if (target.label.toLowerCase().contains(query)) target,
+          if (target.matches(query)) target,
       ];
       if (rows.isNotEmpty) groups.add(SettingsGroup(group.title, rows));
     }
@@ -119,7 +140,7 @@ class _SettingsNavState extends State<SettingsNav> {
     grid.AppTheme.watch(context);
     return Container(
       width: widget.railWidth,
-      color: grid.AppSurface.recess,
+      color: grid.AppPalette.swarmWelcome,
       child: Padding(
         // Rows add their own icon gutter: their glyphs and group captions sit
         // on the same 24px content inset as the section on the right.
@@ -134,13 +155,19 @@ class _SettingsNavState extends State<SettingsNav> {
             // highlights and aligns exactly like them instead of being a
             // shrink-wrapped button in its own grey.
             SizedBox(
-              height: SectionScaffold.headingHeight(context),
+              height: fingerHeight(
+                SectionScaffold.headingHeight(context),
+                enabled: widget.compact,
+              ),
               child: Center(
-                child: SidebarItem(
-                  key: const Key('settings-back-button'),
-                  icon: AppIcons.arrowLeft,
-                  label: 'Back to app',
-                  onTap: () => Navigator.of(context).maybePop(),
+                child: fingerTarget(
+                  enabled: widget.compact,
+                  SidebarItem(
+                    key: const Key('settings-back-button'),
+                    icon: AppIcons.arrowLeft,
+                    label: 'Back to app',
+                    onTap: () => Navigator.of(context).maybePop(),
+                  ),
                 ),
               ),
             ),
@@ -167,17 +194,24 @@ class _SettingsNavState extends State<SettingsNav> {
   Widget _navList() {
     final visible = _visible;
     if (visible.isEmpty) return const _NoMatches();
-    return ListView(
+    return LaidOutListView(
       padding: const EdgeInsets.only(bottom: 10),
       children: [
         for (final group in visible) ...[
-          RailSectionHeader(label: group.title),
+          if (group.title.isNotEmpty)
+            RailSectionHeader(label: group.title)
+          else if (group != visible.first)
+            const SizedBox(height: 8),
           for (final target in group.sections)
-            SidebarItem(
-              icon: target.icon,
-              label: target.label,
-              selected: target == widget.section,
-              onTap: () => widget.onSelect(target),
+            // On a phone a row is a finger's height; a mouse keeps 38.
+            fingerTarget(
+              enabled: widget.compact,
+              SidebarItem(
+                icon: target.icon,
+                label: target.label,
+                selected: target == widget.section,
+                onTap: () => widget.onSelect(target),
+              ),
             ),
         ],
       ],

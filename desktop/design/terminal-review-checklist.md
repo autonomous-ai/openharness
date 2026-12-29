@@ -10,28 +10,6 @@ Try the first twelve items without a mouse. Use a scratch agent or shell for
 the Fork, Restart, and Stop items. Any action without a listed shortcut is
 available by name in **Cmd-Shift-P** command search.
 
-## PR #136: JEV direct commands and Go back
-
-Open **Cmd-Shift-J**, type each example, and press Enter:
-
-- `Show history`, `Open settings`, or `Show me the layout options`: immediately
-  open the existing control without a provider request. Escape returns to work.
-- `Open <exact tab or agent title>`: switch directly when the title is unique.
-  **Go back** in the completion notice restores the original view and leaves
-  the destination open. Duplicate names should remain a choice.
-- `Open a new tab`: open the normal existing/new-agent chooser. Escape should
-  leave no extra tab and restore terminal typing.
-- `Show me the Harness Store`: open or focus the Store tab.
-
-The review build points to the already-running JEV service on port 18478.
-The initial credit error stopped appearing during user review; its latest
-requests return HTTP 200. The older app instance still uses the old daemon's
-missing endpoint and can show 404, so use the newly opened review build.
-Try `Which sessions are ready for review?`, `Take me back to the
-login bug`, and `Let me know when the tests pass`. Sending a task, creating an
-agent, or starting a watch must still show an explicit action card first.
-Escape or Cmd-Shift-J closes the experimental prompt.
-
 ## New: creation polish and keyboard learning
 
 - **Cmd-Shift-P → Quick start**, or Help → Quick Start. On an empty workspace,
@@ -160,15 +138,15 @@ Escape or Cmd-Shift-J closes the experimental prompt.
     different source agent/project and check that its draft is independent.
     Drafts last for the current app window; they do not survive app restart.
 11. **Agent settings.** Open Agent and highlight Codex with a different agent
-    saved. Permissions and Codex profile should appear directly underneath it.
+    saved. Permissions and Account should appear directly underneath it.
     Down moves into those settings without changing their target. Escape
-    without choosing must preserve the saved agent and profile. Choose a mode
-    or profile with typing, arrows, and Enter to commit it with Codex. It returns
+    without choosing must preserve the saved agent and account. Choose a mode
+    or account with typing, arrows, and Enter to commit it with Codex. It returns
     to Agent; Escape returns to launch, summarizing nondefault permissions
-    beside the agent name. For Codex, choose Codex profile: it lists profiles
-    on the selected machine, plus Default profile, Refresh, and Link profile
-    folder. Discovery must not change the account. Switch machines and verify
-    the old profile is cleared. Escape leaves an uncommitted choice unchanged.
+    beside the agent name. For Codex, choose Account: it lists the selected
+    machine's accounts by name, System default first, with no folder path and
+    no way to link one. Loading must not change the account. Switch machines
+    and verify the old account is cleared. Escape leaves an uncommitted choice unchanged.
     Agent and Machine pickers should have no repeated Agent/Machine/Project
     summary; that summary remains on the main launch screen.
     Cmd-period retains the full creation form; its nested agent picker must
@@ -249,7 +227,7 @@ Escape or Cmd-Shift-J closes the experimental prompt.
     the new agent should open at the original destination. The prompt explains
     conversation continuation versus a handoff when supported by the engine.
 25. **Clone Agent (⇧⌘N).** On an owned agent in Plan or Read-only mode, with a
-    Codex profile or a named agent if one is at hand. A new tile opens beside
+    Codex account or a named agent if one is at hand. A new tile opens beside
     it at once, named `<source> - clone`, in the same folder with the same mode
     (check the launch argv) and an empty conversation; the source is untouched
     and the tab count does not change. Works the same on a linked remote

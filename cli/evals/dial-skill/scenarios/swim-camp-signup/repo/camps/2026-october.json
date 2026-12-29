@@ -1,0 +1,13 @@
+{
+  "slug": "october-2026",
+  "title": "October half-term swim camp",
+  "dates": { "first": "2026-10-26", "last": "2026-10-30" },
+  "times": "09:30 to 12:30",
+  "ages": [8, 14],
+  "places": 40,
+  "price_minor": 8000,
+  "currency": "GBP",
+  "venue": "Pike Shallow Leisure Centre, main pool lanes 1-4",
+  "coaches": ["Ade Mensah", "Lior Bastable"],
+  "level": "Swimmers who can swim 25 m unaided"
+}

@@ -4,10 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { codexPageStart, windowCodexLines } from '../engines/codex/normalizer.js'
+import { inChild } from '../testing/inChild.js'
+import { notAFile } from '../testing/notAFile.js'
 import { claude, claudeScenario, codex, codexScenario } from '../testing/transcriptScenarios.js'
 import { claudePageLine, windowRawLines } from './normalize.js'
 import { tailFile } from './transcriptTail.js'
 import { LineIndex, pageBefore, TranscriptPager, type HistoryPage, type OpenFile } from './transcriptPages.js'
+import { pageOf } from '../engines/transcripts.js'
 
 let dir: string
 let files = 0
@@ -31,7 +34,7 @@ async function pageThrough(engine: Engine, file: string, limit: number): Promise
   let before: string | undefined
   for (let pages = 1; ; pages++) {
     const old = window(engine, lines, { limit, before })
-    const now = await pager[engine](file, { limit, before })
+    const now = await pageOf(pager, engine, file, { limit, before })
     expect(asOld(now), `${engine} page ${pages}, limit ${limit}, before ${before}`).toEqual(old)
     expect(now.clipped).toBe(false)
     if (!old.hasMore || old.staleCursor || old.oldestCursor === null) return pages
@@ -39,7 +42,14 @@ async function pageThrough(engine: Engine, file: string, limit: number): Promise
   }
 }
 
-describe('history pages equal the windows cut from the whole file', () => {
+/** These cases do a fixed amount of real file work, the subject here: a page read is reads of a file on disk.
+ *  One cut is up to 16 sweeps of a file page by page, and the growing-file case 600 appends, each with an
+ *  index update and a whole-file read: hundreds of reads either way. 1.2 to 3.1 s under 12 busy loops on a
+ *  12-core Mac (load 50 to 77), and past vitest's 5 s in a full run under more. Room for the reads, not a
+ *  wait for anything: none of them waits on a clock. */
+const FILE_WORK_TIMEOUT_MS = 30_000
+
+describe('history pages equal the windows cut from the whole file', { timeout: FILE_WORK_TIMEOUT_MS }, () => {
   describe.each([['claude', claudeScenario], ['codex', codexScenario]] as const)('%s', (engine, scenario) => {
     const records = scenario()
     const cuts = records.map((_, index) => index + 1)
@@ -67,13 +77,13 @@ describe('history pages equal the windows cut from the whole file', () => {
       const lines = await tailFile(file, Infinity)
       const pager = new TranscriptPager()
       for (const before of ['nothing-like-it', 'codex:x', `codex:${lines.length + 1}`, 'codex:99999999999999999999']) {
-        expect(asOld(await pager[engine](file, { limit: 5, before }))).toEqual(window(engine, lines, { limit: 5, before }))
+        expect(asOld(await pageOf(pager, engine, file, { limit: 5, before }))).toEqual(window(engine, lines, { limit: 5, before }))
       }
     })
 
     it('gives every line, oldest first, when asked for no page at all', async () => {
       const file = fresh(records.join('\n') + '\n')
-      const page = await new TranscriptPager()[engine](file, {})
+      const page = await pageOf(new TranscriptPager(), engine, file, {})
       expect(page.lines).toEqual(await tailFile(file, Infinity))
       expect(page.hasMore).toBe(false)
     })
@@ -83,17 +93,17 @@ describe('history pages equal the windows cut from the whole file', () => {
     const pager = new TranscriptPager()
     const missing = join(dir, 'gone.jsonl')
     for (const before of [undefined, 'u1']) {
-      expect(asOld(await pager.claude(missing, { limit: 5, before }))).toEqual(windowRawLines([], { limit: 5, before }))
+      expect(asOld(await pageOf(pager, 'claude', missing, { limit: 5, before }))).toEqual(windowRawLines([], { limit: 5, before }))
     }
     for (const before of [undefined, 'codex:0', 'codex:1']) {
-      expect(asOld(await pager.codex(missing, { limit: 5, before }))).toEqual(windowCodexLines([], { limit: 5, before }))
+      expect(asOld(await pageOf(pager, 'codex', missing, { limit: 5, before }))).toEqual(windowCodexLines([], { limit: 5, before }))
     }
     expect(await pager.lineCount(missing)).toBe(0)
     const locked = fresh(claudeScenario().join('\n') + '\n')
     chmodSync(locked, 0o000)
     try {
-      expect(asOld(await pager.claude(locked, { limit: 5 }))).toEqual(windowRawLines([], { limit: 5 }))
-      expect((await pager.claude(locked, { limit: 5, before: 'u1' })).staleCursor).toBe(true)
+      expect(asOld(await pageOf(pager, 'claude', locked, { limit: 5 }))).toEqual(windowRawLines([], { limit: 5 }))
+      expect((await pageOf(pager, 'claude', locked, { limit: 5, before: 'u1' })).staleCursor).toBe(true)
       expect(await pageBefore(locked, 100, 5, { startsPage: () => true })).toEqual({ lines: [], count: 0, start: 0, hasMore: false, clipped: false })
     } finally { chmodSync(locked, 0o600) }
   })
@@ -105,11 +115,11 @@ describe('history pages equal the windows cut from the whole file', () => {
     const lines = await tailFile(file, Infinity)
     const pager = new TranscriptPager()
     // Paging back from the second line leaves only the first, which has no id of its own.
-    expect(asOld(await pager.claude(file, { limit: 5, before: first }))).toEqual(windowRawLines(lines, { limit: 5, before: first }))
+    expect(asOld(await pageOf(pager, 'claude', file, { limit: 5, before: first }))).toEqual(windowRawLines(lines, { limit: 5, before: first }))
     const top = claudePageLine(records[0]).cursor
     expect(top).toBeNull()
     const withId = fresh(records.slice(1).join('\n') + '\n')
-    const page = await pager.claude(withId, { limit: 5, before: first })
+    const page = await pageOf(pager, 'claude', withId, { limit: 5, before: first })
     expect(asOld(page)).toEqual(windowRawLines(await tailFile(withId, Infinity), { limit: 5, before: first }))
     expect(page.oldestCursor).toBe(first)
   })
@@ -121,7 +131,7 @@ describe('a Claude cursor', () => {
     const records = [claude.user('one'), twice, claude.user('two'), twice, claude.user('three')]
     const file = fresh(records.join('\n') + '\n')
     const before = claudePageLine(twice).cursor!
-    const page = await new TranscriptPager().claude(file, { limit: 1, before })
+    const page = await pageOf(new TranscriptPager(), 'claude', file, { limit: 1, before })
     expect(page.lines).toEqual([records[2]])
     expect(windowRawLines(await tailFile(file, Infinity), { limit: 1, before }).window).toEqual([records[0]])
   })
@@ -130,16 +140,16 @@ describe('a Claude cursor', () => {
     const records = claudeScenario()
     const file = fresh(records.join('\n') + '\n')
     const pager = new TranscriptPager()
-    const first = await pager.claude(file, { limit: 3 })
-    const again = await pager.claude(file, { limit: 3, before: first.oldestCursor! })
-    expect(again).toEqual(await new TranscriptPager().claude(file, { limit: 3, before: first.oldestCursor! }))
+    const first = await pageOf(pager, 'claude', file, { limit: 3 })
+    const again = await pageOf(pager, 'claude', file, { limit: 3, before: first.oldestCursor! })
+    expect(again).toEqual(await pageOf(new TranscriptPager(), 'claude', file, { limit: 3, before: first.oldestCursor! }))
     // Rewritten so the byte remembered for that cursor now starts another line.
     writeFileSync(file, [claude.user('a new first line, longer than before'), ...records].join('\n') + '\n')
-    expect(await pager.claude(file, { limit: 3, before: first.oldestCursor! }))
-      .toEqual(await new TranscriptPager().claude(file, { limit: 3, before: first.oldestCursor! }))
+    expect(await pageOf(pager, 'claude', file, { limit: 3, before: first.oldestCursor! }))
+      .toEqual(await pageOf(new TranscriptPager(), 'claude', file, { limit: 3, before: first.oldestCursor! }))
     // And when the file shrank past it.
     writeFileSync(file, records.slice(0, 2).join('\n') + '\n')
-    expect((await pager.claude(file, { limit: 3, before: first.oldestCursor! })).staleCursor).toBe(true)
+    expect((await pageOf(pager, 'claude', file, { limit: 3, before: first.oldestCursor! })).staleCursor).toBe(true)
   })
 
   it('is matched as a whole id, and an id with characters JSON may escape is read the slow way', async () => {
@@ -148,9 +158,9 @@ describe('a Claude cursor', () => {
     const file = fresh(records.join('\n') + '\n')
     const lines = await tailFile(file, Infinity)
     const pager = new TranscriptPager()
-    expect(asOld(await pager.claude(file, { limit: 1, before: odd }))).toEqual(windowRawLines(lines, { limit: 1, before: odd }))
+    expect(asOld(await pageOf(pager, 'claude', file, { limit: 1, before: odd }))).toEqual(windowRawLines(lines, { limit: 1, before: odd }))
     const prefix = claudePageLine(records[2]).cursor!.slice(0, -1)
-    expect((await pager.claude(file, { limit: 1, before: prefix })).staleCursor).toBe(true)
+    expect((await pageOf(pager, 'claude', file, { limit: 1, before: prefix })).staleCursor).toBe(true)
   })
 
   it('remembers a bounded number of cursors and files', async () => {
@@ -158,9 +168,9 @@ describe('a Claude cursor', () => {
     const records = Array.from({ length: 80 }, (_, i) => claude.user(`prompt ${i}`))
     const file = fresh(records.join('\n') + '\n')
     let before: string | undefined
-    for (let i = 0; i < 70; i++) before = (await pager.claude(file, { limit: 1, before })).oldestCursor!
-    for (let i = 0; i < 3; i++) await pager.claude(fresh(records.join('\n') + '\n'), { limit: 1 })
-    expect(await pager.claude(file, { limit: 1, before })).toEqual(await new TranscriptPager().claude(file, { limit: 1, before }))
+    for (let i = 0; i < 70; i++) before = (await pageOf(pager, 'claude', file, { limit: 1, before })).oldestCursor!
+    for (let i = 0; i < 3; i++) await pageOf(pager, 'claude', fresh(records.join('\n') + '\n'), { limit: 1 })
+    expect(await pageOf(pager, 'claude', file, { limit: 1, before })).toEqual(await pageOf(new TranscriptPager(), 'claude', file, { limit: 1, before }))
   })
 })
 
@@ -211,7 +221,7 @@ describe('a page held to its size', () => {
     let before: string | undefined
     let endIndex = records.length
     for (;;) {
-      const page = await pager.codex(file, { limit: 4, before })
+      const page = await pageOf(pager, 'codex', file, { limit: 4, before })
       seen.unshift(...page.lines)
       const start = Number(page.oldestCursor!.slice('codex:'.length))
       expect(start).toBeLessThan(endIndex)
@@ -233,7 +243,7 @@ describe('a page held to its size', () => {
   })
 })
 
-describe('LineIndex', () => {
+describe('LineIndex', { timeout: FILE_WORK_TIMEOUT_MS }, () => {
   const tricky = [
     '{"a":1}', '', '   ', '\t', ' ', '　 ', '﻿', '\u0001', 'é', '{"b":2}',
     Buffer.from([0xff, 0xfe]).toString('latin1'),
@@ -376,17 +386,62 @@ describe('LineIndex', () => {
     expect(gone.count()).toBe(0)
     const pager = new TranscriptPager()
     expect(await pager.lineCount(dir)).toBe(0)
-    expect(asOld(await pager.codex(dir, { limit: 2 }))).toEqual(windowCodexLines([], { limit: 2 }))
-    expect(asOld(await pager.codex(dir, { limit: 2, before: 'codex:3' }))).toEqual(windowCodexLines([], { limit: 2, before: 'codex:3' }))
-    expect(asOld(await pager.codex(dir, {}))).toEqual(windowCodexLines([], { limit: Infinity }))
+    for (const ask of [{ limit: 2 }, { limit: 2, before: 'codex:3' }, {}]) {
+      await expect(pageOf(pager, 'codex', dir, ask)).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
+    }
+  })
+})
+
+describe('a transcript that is not a regular file', () => {
+  const win = process.platform === 'win32'
+  const refused = { code: 'ENGINE_TRANSCRIPT_REFUSED' }
+
+  it.skipIf(win)('is refused by a page of either kind, and has no lines', () => {
+    const other = join(dir, 'other.jsonl')
+    notAFile(other)
+    const run = inChild(`const { TranscriptPager } = await src('lib/transcriptPages.ts'), p = new TranscriptPager(), out = {}
+      const record = { cursor: 'record', line: () => ({ cursor: null, startsPage: true }) }, line = { cursor: 'line', prefix: 'x', startsPage: () => true }
+      for (const [name, rules, before] of [['record', record], ['before', record, 'u1'], ['line', line]]) out[name] = await within(() => p.page(args[0], rules, { limit: 5, before }))
+      out.lines = await within(() => p.lineCount(args[0]))
+      say(out)`, [other])
+    expect(run).toMatchObject({ ended: true, said: { record: refused, before: refused, line: refused, lines: { value: 0 } } })
+  })
+
+  it.skipIf(win)('is refused by the walk of a page whose length was already taken', () => {
+    const other = join(dir, 'other.jsonl')
+    notAFile(other)
+    const run = inChild(`const { pageBefore } = await src('lib/transcriptPages.ts')
+      say(await within(() => pageBefore(args[0], 100, 5, { startsPage: () => true })))`, [other])
+    expect(run).toMatchObject({ ended: true, said: refused })
+  })
+
+  it.skipIf(win)('is refused while a cursor is looked for', () => {
+    const file = fresh('one\ntwo\n')
+    const run = inChild(`const { TranscriptPager } = await src('lib/transcriptPages.ts'), { notAFile } = await src('testing/notAFile.ts'), p = new TranscriptPager()
+      const first = await p.page(args[0], { cursor: 'record', line: (line) => ({ cursor: line, startsPage: true }) }, { limit: 1 })
+      // That line no longer names the cursor, so the file is walked: what the walk opens is checked too.
+      let replaced = false
+      const line = () => { if (!replaced) { replaced = true; notAFile(args[0]) } return { cursor: null, startsPage: true } }
+      say({ first: first.oldestCursor, before: await within(() => p.page(args[0], { cursor: 'record', line }, { limit: 1, before: first.oldestCursor })), replaced })`, [file])
+    expect(run).toMatchObject({ ended: true, said: { first: 'two', before: refused, replaced: true } })
+  })
+
+  // What is empty is not what is refused.
+  it.each(['claude', 'codex'] as const)('%s: an empty transcript is a page with no lines, never refused, and its first line is read', async (engine) => {
+    const pager = new TranscriptPager(), file = fresh('')
+    expect(asOld(await pageOf(pager, engine, file, { limit: 5 }))).toEqual(window(engine, [], { limit: 5 }))
+    expect(await pager.lineCount(file)).toBe(0)
+    const [line] = engine === 'claude' ? claudeScenario() : codexScenario()
+    appendFileSync(file, line + '\n')
+    expect((await pageOf(pager, engine, file, { limit: 5 })).lines).toEqual([line])
   })
 })
 
 describe('the pager', () => {
   it('says a page is stale when the file shrank under its walk', async () => {
     const pager = new TranscriptPager({ walk: async () => false })
-    expect((await pager.claude(fresh(claudeScenario().join('\n') + '\n'), { limit: 2 })).staleCursor).toBe(true)
-    expect((await pager.codex(fresh(codexScenario().join('\n') + '\n'), { limit: 2 })).staleCursor).toBe(true)
+    expect((await pageOf(pager, 'claude', fresh(claudeScenario().join('\n') + '\n'), { limit: 2 })).staleCursor).toBe(true)
+    expect((await pageOf(pager, 'codex', fresh(codexScenario().join('\n') + '\n'), { limit: 2 })).staleCursor).toBe(true)
   })
 
   it('keeps a bounded number of indexes', async () => {
@@ -400,14 +455,14 @@ describe('the pager', () => {
     const records = [claude.user('one'), claude.assistant([claude.text('a')], 'end_turn'), claude.user('two, still being written')]
     const file = fresh(records.join('\n'))
     const pager = new TranscriptPager()
-    const first = await pager.claude(file, { limit: 1 })
+    const first = await pageOf(pager, 'claude', file, { limit: 1 })
     expect(first.lines).toEqual([records[2]])
     appendFileSync(file, '\n' + claude.user('three'))
     const lines = await tailFile(file, Infinity)
-    expect(asOld(await pager.claude(file, { limit: 1, before: first.oldestCursor! }))).toEqual(windowRawLines(lines, { limit: 1, before: first.oldestCursor! }))
+    expect(asOld(await pageOf(pager, 'claude', file, { limit: 1, before: first.oldestCursor! }))).toEqual(windowRawLines(lines, { limit: 1, before: first.oldestCursor! }))
     const unended = fresh(records.join('\n'))
-    const page = await pager.claude(unended, { limit: 1 })
-    expect(asOld(await pager.claude(unended, { limit: 1, before: page.oldestCursor! })))
+    const page = await pageOf(pager, 'claude', unended, { limit: 1 })
+    expect(asOld(await pageOf(pager, 'claude', unended, { limit: 1, before: page.oldestCursor! })))
       .toEqual(windowRawLines(await tailFile(unended, Infinity), { limit: 1, before: page.oldestCursor! }))
   })
 })

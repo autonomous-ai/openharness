@@ -1,8 +1,9 @@
 import copy
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -77,6 +78,23 @@ class ReleaseChannel(unittest.TestCase):
         with patch.object(update.subprocess, 'check_output', side_effect=['harness-os 0.1.0pre4.r3-1', '-1']):
             self.assertFalse(update.discover(self.url + '/metadata.json')['available'])
 
+    def test_only_a_newer_release_is_an_update_not_a_later_build_of_the_same_one(self):
+        self.assertEqual(update.release('0.1.8.r1792577066.g8df82cc2bc-1'), '0.1.8')
+        self.assertEqual(update.release('0.1.9-1'), '0.1.9')
+        self.assertEqual(update.release('0.1.0pre4.r3-1'), '0.1.0pre4.r3')
+        later, iso = '0.1.8.r1792578870.gbefebc64d5-1', '0.1.8.r1792577066.g8df82cc2bc-1'
+        asked = []
+        def vercmp(args, **_):
+            asked.append(args[1:])
+            return '0\n' if args[1:] == ['0.1.8', '0.1.8'] else '1\n'
+        with patch.object(update.subprocess, 'check_output', side_effect=vercmp):
+            # The official channel: the release alone.
+            self.assertFalse(update.is_newer(later, iso))
+            self.assertTrue(update.is_newer('0.1.9.r1792642003.g2086a4ac66-1', iso))
+            # A developer's loopback feed exercises the update with a later build of the same release.
+            self.assertTrue(update.is_newer(later, iso, builds=True))
+        self.assertEqual(asked, [['0.1.8', '0.1.8'], ['0.1.9', '0.1.8'], [later, iso]])
+
     def test_existing_feed_discovers_an_official_release_without_reconfiguring_the_client(self):
         self.manifest['requires_os_version'] = '0.1.0'
         self.manifest['upgrades_from'] = [self.base]
@@ -130,17 +148,25 @@ class ReleaseChannel(unittest.TestCase):
         system = SimpleNamespace(operation_lock=lambda: nullcontext(), installed=lambda: {'root_uuid': 'fixture'},
             snapshot_date=lambda date: date, PACMAN_CONFIG=config, pending_update=lambda: None,
             update=lambda date, **options: self.events.append(('system', date, options)))
-        def apply(folder, system, base, installation):
+        def apply(folder, system, base, installation, steps):
             self.assertEqual((folder / self.manifest['package']['name']).read_bytes(), self.package)
             self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
             self.events.append(('harness', folder))
+            steps('Saving a recovery point')
         return SimpleNamespace(system_module=lambda: system, validate_bundle=Mock(),
+            prepare_kernel_bundle=Mock(), Steps=update.load_runtime_updater().Steps,
             validate_base=update.load_runtime_updater().validate_base, latest=lambda: None, apply=apply)
 
     def test_root_download_is_private_and_full_base_upgrade_precedes_package_application(self):
         updater = self.fake_updater()
-        with patch.object(update.os, 'geteuid', return_value=0), patch.object(update, 'load_runtime_updater', return_value=updater):
+        shown = io.StringIO()
+        with patch.object(update.os, 'geteuid', return_value=0), patch.object(update, 'load_runtime_updater', return_value=updater), redirect_stdout(shown):
             update.apply(self.url + '/metadata.json')
+        # Numbered steps in the Updates terminal, the base upgrade counted when the snapshot moves.
+        self.assertEqual([line for line in shown.getvalue().splitlines() if line.startswith('Step ')], [
+            'Step 1 of 5 · Downloading and checking the update…',
+            'Step 2 of 5 · Updating the Arch Linux base…',
+            'Step 3 of 5 · Saving a recovery point…'])
         self.assertEqual(self.events[0], ('system', '2026/10/01', {'noninteractive': True}))
         self.assertEqual(self.events[1][0], 'harness')
         self.assertFalse(self.events[1][1].exists(), 'Root download is removed after the transaction')
@@ -154,6 +180,14 @@ class ReleaseChannel(unittest.TestCase):
                 update.apply(self.url + '/metadata.json')
         self.assertEqual(self.events, [])
         updater.validate_bundle.assert_not_called()
+
+    def test_kernel_preparation_failure_leaves_arch_and_harness_unchanged(self):
+        updater = self.fake_updater()
+        updater.prepare_kernel_bundle.side_effect = ValueError('T2 kernel download failed verification')
+        with patch.object(update.os, 'geteuid', return_value=0), patch.object(update, 'load_runtime_updater', return_value=updater):
+            with self.assertRaisesRegex(ValueError, 'T2 kernel download'):
+                update.apply(self.url + '/metadata.json')
+        self.assertEqual(self.events, [])
 
     def test_public_base_upgrade_completes_without_terminal_input(self):
         updater = self.fake_updater()

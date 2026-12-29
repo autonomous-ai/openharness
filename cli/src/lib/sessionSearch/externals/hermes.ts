@@ -5,7 +5,8 @@
  * read from the store before the list is asked for (measured: schema 22 on disk, 17 in the CLI's code).
  *
  * `sessions.source` says who started one: `cli` (the REPL, and one-shots), `tui` (the terminal UI and
- * the desktop app), `acp` (an editor). Everything else is a gateway, cron, a tool or a sub-agent.
+ * the desktop app), `acp` (an editor). Everything else is a gateway, cron, a tool or a sub-agent. Hermes
+ * 0.23's unified runtime writes `local` for each of them and the starter in `created_source`.
  * `parent_session_id` means three things: a delegation child (`_delegate_from` in `model_config`,
  * hidden), a `/branch` (listed on its own), and a compression continuation: the parent ended with
  * `end_reason = 'compression'` and the conversation carries on under the child's id. A chain is one
@@ -27,13 +28,14 @@ import { hermesMessagesToEvents, isTerminalFinish } from '../../../engines/herme
 import { HERMES_HISTORY_ID_RE, readHermesMessages } from '../../../engines/hermes/reader.js'
 import { hasSqliteReader } from '../../sqliteAvailability.js'
 import type { SqliteParam, SqliteRow } from '../../sqliteRead.js'
-import { argvTokens, resumeSessionId } from '../../tmux.js'
+import { argvTokens, resumeSessionId } from '../../processTable.js'
 import {
-  LIST_LIMIT, ancestry, argvSubcommand, engineProcess, ownerRecord, parseOwnerRecord, readSql, rowsOf, splitCounts,
+  LIST_LIMIT, ancestry, argvSubcommand, engineProcess, ownerRecord, parseOwnerRecord, readSql, checkedSql, rowsOf, splitCounts,
   storeStamp, tableColumns, tally, type Counting, type SqlRead, type Tally,
 } from './opencode.js'
-import { absoluteFolder, entries, epochMs, readJson, record, text } from './support.js'
+import { absoluteFolder, entries, epochMs, readJson, record, text, ownershipOf } from './support.js'
 import type { ExternalProvider, ExternalSession, OwnerClaim, ProcessView, RunningProcess, ScanContext } from './types.js'
+import { externalEvidenceActive, externalReadFailed } from '../evidence.js'
 
 export interface HermesOptions {
   root: string
@@ -74,7 +76,7 @@ export interface HermesHome {
 
 /** The profile `hermes profile use <name>` made sticky, or null for the default. */
 export async function activeProfile(root: string): Promise<string | null> {
-  const name = (await readFile(join(root, 'active_profile'), 'utf8').catch(() => '')).trim()
+  const name = (await readFile(join(root, 'active_profile'), 'utf8').catch(error => { externalReadFailed(error, 'record'); return '' })).trim()
   return PROFILE_ID.test(name) && name !== 'default' ? name : null
 }
 
@@ -109,12 +111,16 @@ export function hermesListSql(sessions: ReadonlySet<string>, messages: ReadonlyS
   const lastMessage = messages.has('session_id') && messages.has('timestamp')
     ? '(SELECT max(m.timestamp) FROM messages m WHERE m.session_id = s.id)'
     : 'NULL'
-  const skip = "CASE WHEN s.source IS NULL OR s.source NOT IN ('cli', 'tui', 'acp') THEN 'source'"
+  // Hermes 0.23's unified runtime keeps every local surface's session as `source='local'` and names the one that
+  // created it in `created_source`, as Hermes's own listings read it (`hermes_state_common.py` `_source_match_clause`);
+  // its placeholder 'unknown' matches no surface until the creator is stamped.
+  const who = sessions.has('created_source') ? "CASE WHEN s.source = 'local' THEN s.created_source ELSE s.source END" : 's.source'
+  const skip = `CASE WHEN ${who} IS NULL OR ${who} NOT IN ('cli', 'tui', 'acp') THEN 'source'`
     + (sessions.has('archived') ? " WHEN COALESCE(s.archived, 0) <> 0 THEN 'archived'" : '')
     + (config ? ` WHEN ${marker('_delegate_from')} IS NOT NULL THEN 'delegated'` : '')
     + " ELSE '' END"
   const columns = [
-    's.id AS id', 's.source AS source', `${col('parent_session_id')} AS parent`, `${col('started_at')} AS started`,
+    's.id AS id', `${who} AS source`, `${col('parent_session_id')} AS parent`, `${col('started_at')} AS started`,
     `${col('ended_at')} AS ended`, `${col('end_reason')} AS end_reason`, `${col('cwd')} AS cwd`,
     `${marker('cwd')} AS config_cwd`, `${col('git_repo_root')} AS repo`, `${col('title')} AS title`,
     `${col('display_name')} AS display_name`, `${marker('_branched_from')} AS branched`,
@@ -302,7 +308,7 @@ const START_SLACK_MS = 2_000
 export async function hermesLeases(home: string): Promise<HermesLease[]> {
   const file = await readJson(join(home, 'runtime', 'active_sessions.json'))
   const list = Array.isArray(file) ? file : record(file)?.entries
-  if (!Array.isArray(list)) return []
+  if (!Array.isArray(list)) { if (file !== null) externalReadFailed(new Error('invalid leases'), 'owner record'); return [] }
   const leases: HermesLease[] = []
   for (const item of list) {
     const entry = record(item)
@@ -310,9 +316,12 @@ export async function hermesLeases(home: string): Promise<HermesLease[]> {
     const pid = entry?.pid
     const started = entry?.process_start_time
     // A gateway's lease names a chat's key, not a stored session.
-    if (!HERMES_HISTORY_ID_RE.test(sessionId) || text(entry?.surface).startsWith('gateway')) continue
-    if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) continue
-    leases.push({ sessionId, pid, ...(typeof started === 'number' && started > 0 ? { started: started * 1000 } : {}) })
+    if (text(entry?.surface).startsWith('gateway')) continue
+    if (!HERMES_HISTORY_ID_RE.test(sessionId)) { externalReadFailed(new Error('invalid lease session'), 'owner record'); continue }
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) {
+      externalReadFailed(new Error('invalid lease PID'), 'owner record'); continue
+    }
+    leases.push({ sessionId, pid, ...(typeof started === 'number' && Number.isFinite(started) && started > 0 ? { started: started * 1000 } : {}) })
   }
   return leases
 }
@@ -341,7 +350,7 @@ export function hermesTurnOpen(rows: readonly SqliteRow[]): boolean | null {
 
 export function hermesProvider(options: HermesOptions): ExternalProvider & Counting {
   const { root } = options
-  const read = options.read ?? readSql
+  const read = checkedSql(options.read ?? readSql)
   const available = options.available ?? hasSqliteReader
   const now = options.now ?? Date.now
   const lastGood = new Map<string, Listed | null>()
@@ -384,7 +393,7 @@ export function hermesProvider(options: HermesOptions): ExternalProvider & Count
     lastScan: () => counts,
     async scan(ctx: ScanContext): Promise<ExternalSession[]> {
       counts = {}
-      if (!available()) return []
+      if (!available()) { externalReadFailed(new Error('SQLite unavailable'), 'conversation reader'); return [] }
       const active = await activeProfile(root)
       const sessions: HermesSession[] = []
       const failures: unknown[] = []
@@ -399,6 +408,7 @@ export function hermesProvider(options: HermesOptions): ExternalProvider & Count
           lastGood.set(home.dbPath, listed)
         } catch (error) {
           // One home locked or broken keeps what it said last time; the others still answer.
+          externalReadFailed(error, 'conversation store')
           failures.push(error)
           listed = lastGood.get(home.dbPath) ?? null
         }
@@ -414,7 +424,7 @@ export function hermesProvider(options: HermesOptions): ExternalProvider & Count
     async owners(view: ProcessView): Promise<OwnerClaim[]> {
       const processes = await view.list()
       const byPid = new Map(processes.map((row) => [row.pid, row]))
-      const isHermes = engineProcess('hermes')
+      const isHermes = engineProcess('hermes', await ownershipOf(view))
       const active = await activeProfile(root)
       const homes = await hermesHomes(root, active)
       // A plain `hermes` runs in the sticky profile: ask its store first.
@@ -432,8 +442,9 @@ export function hermesProvider(options: HermesOptions): ExternalProvider & Count
           at = { dbPath: home.dbPath, sessionId: await compressionTip(read, home.dbPath, sessionId) }
           break
         }
-        if (claims.has(at.sessionId)) return
-        claims.set(at.sessionId, {
+        const key = externalEvidenceActive() ? JSON.stringify([at.sessionId, owner.pid, at.dbPath, fromArgs, served(owner)]) : at.sessionId
+        if (claims.has(key)) return
+        claims.set(key, {
           sessionId: at.sessionId, pid: owner.pid, record: ownerRecord(at.dbPath, at.sessionId),
           ...(served(owner) ? { app: true } : {}),
           ...(fromArgs ? { fromArgs: true } : {}),
@@ -442,6 +453,9 @@ export function hermesProvider(options: HermesOptions): ExternalProvider & Count
       // A lease is exact, so it is read first and wins over the same session named in arguments.
       for (const home of homes) {
         for (const lease of await hermesLeases(home.home)) {
+          if (externalEvidenceActive() && (!Number.isFinite(lease.started) || !Number.isFinite(byPid.get(lease.pid)?.started)) && view.alive(lease.pid)) {
+            externalReadFailed(new Error('missing owner generation'), 'owner record'); continue
+          }
           if (!view.alive(lease.pid) || !leaseHeldBy(lease, byPid.get(lease.pid))) continue
           // The lease's pid is the REPL itself, or a terminal UI's gateway two levels under its
           // `hermes` (hermes → node UI → python gateway). A pid that is neither was reused.
@@ -452,6 +466,9 @@ export function hermesProvider(options: HermesOptions): ExternalProvider & Count
       // The id a process was started on: it may have moved to another conversation since (`/resume`).
       for (const row of processes) {
         if (!isHermes(row)) continue
+        if (view.alive(row.pid) && ![...claims.values()].some(claim => claim.pid === row.pid && !claim.fromArgs)) {
+          externalReadFailed(new Error('no exact lease for a live process'), 'current owner')
+        }
         const sessionId = resumeSessionId('hermes', row.args)
         if (!sessionId) continue
         const profile = argvProfile(row.args)

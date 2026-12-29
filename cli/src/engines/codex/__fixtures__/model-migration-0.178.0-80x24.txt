@@ -1,0 +1,24 @@
+[48;2;51;51;51m                                                                                
+  [1m[38;2;243;139;168mCodex just got an upgrade. Introducing GPT-6 Sol.[0m[48;2;51;51;51m                             
+                                                                                
+  We recommend switching from gpt-5.4 to gpt-6-sol.                             
+                                                                                
+  GPT-6 Sol is recommended for better performance and reliability.              
+                                                                                
+  You can continue using gpt-5.4 if you prefer.                                 
+                                                                                
+[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Try new model                                                              
+[0m[48;2;51;51;51m  2. Use existing model                                                         
+                                                                                
+  [1m[38;2;245;245;245menter/esc[0;2m[48;2;51;51;51m confirm · [0;1m[38;2;245;245;245m[48;2;51;51;51m⌃c[0;2m[48;2;51;51;51m quit[0m[48;2;51;51;51m                                                   
+                                                                                
+[49m 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 

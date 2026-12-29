@@ -1,0 +1,6 @@
+[
+  { "id": "north", "name": "North", "what": "30 cm reflector, in the dome", "min_altitude": 18, "phone_holder": false },
+  { "id": "south", "name": "South", "what": "15 cm refractor, on the lawn", "min_altitude": 5, "phone_holder": true },
+  { "id": "little", "name": "Little", "what": "20 cm on a box mount, on the lawn", "min_altitude": 0, "phone_holder": true },
+  { "id": "binoculars", "name": "Binoculars", "what": "15 by 70, on a stand", "min_altitude": 0, "phone_holder": false }
+]

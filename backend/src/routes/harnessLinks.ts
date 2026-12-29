@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { prisma, machineAlive } from '../lib/prisma.js'
+import { saveChoice, takenBack } from '../lib/saveChoice.js'
 import { getAgentPresenceMany, publishShareChanged } from '../lib/bus.js'
 import { machineBillingAllowsDataPlane } from '../lib/billingState.js'
 import { parseAutonomousEnvironment, type AutonomousEnvironment } from '../lib/autonomousEnvironment.js'
@@ -21,10 +22,15 @@ export async function recipientLink(id: string, user: AuthUser | null, autonomou
   if (!link || user && user.autonomousEnv !== autonomousEnv) return null
   if (link.visibility !== 'public') {
     if (!user) return null
-    if (user.sub !== link.ownerId && !await prisma.harnessShare.findFirst({ where: {
-      machineId: link.machineId, agentId: link.agentId, ownerId: link.ownerId, autonomousEnv,
-      recipientEmail: user.email.trim().toLowerCase(), revokedAt: null, expiresAt: { gt: new Date() },
-    } })) return null
+    if (user.sub !== link.ownerId) {
+      // One share at most for an agent and a recipient (its unique index). One an older daemon made for a Swarm is no invitation:
+      // Swarms are gone (routes/harnessShares.ts recipientShare).
+      const invitation = await prisma.harnessShare.findFirst({ where: {
+        machineId: link.machineId, agentId: link.agentId, ownerId: link.ownerId, autonomousEnv,
+        recipientEmail: user.email.trim().toLowerCase(), revokedAt: null, expiresAt: { gt: new Date() },
+      } })
+      if (!invitation || invitation.superTabId) return null
+    }
   }
   const machine = await prisma.machine.findFirst({ where: {
     machineId: link.machineId, userId: link.ownerId, autonomousEnv, ...machineAlive,
@@ -56,11 +62,17 @@ export async function harnessLinkRoutes(app: FastifyInstance): Promise<void> {
         machineId: input.machineId, userId: user.sub, autonomousEnv: user.autonomousEnv, ...machineAlive,
       } })
       if (!machine || !machineBillingAllowsDataPlane(machine)) return sendError(reply, 'This machine is not available to share.', 'FORBIDDEN', 403)
-      const old = await prisma.harnessLink.findUnique({ where: { id: req.params.id } })
-      if (old && (old.ownerId !== user.sub || old.machineId !== input.machineId || old.agentId !== input.agentId
-        || old.autonomousEnv !== user.autonomousEnv)) return sendError(reply, 'This link cannot be changed.', 'FORBIDDEN', 403)
       const data = { ...input, ownerId: user.sub, autonomousEnv: user.autonomousEnv, revokedAt: null }
-      await prisma.harnessLink.upsert({ where: { id: req.params.id }, create: { id: req.params.id, ...data }, update: data })
+      const revoked = takenBack()
+      const saved = await saveChoice(async tx => {
+        const old = await tx.harnessLink.findUnique({ where: { id: req.params.id } })
+        if (revoked(old)) return false
+        if (old && (old.ownerId !== user.sub || old.machineId !== input.machineId || old.agentId !== input.agentId
+          || old.autonomousEnv !== user.autonomousEnv)) return false
+        await tx.harnessLink.upsert({ where: { id: req.params.id }, create: { id: req.params.id, ...data }, update: data })
+        return true
+      })
+      if (!saved) return sendError(reply, 'This link cannot be changed.', 'FORBIDDEN', 403)
       await publishShareChanged(req.params.id)
       sendSuccess(reply, { id: req.params.id })
     })

@@ -24,8 +24,47 @@ import {
 } from '../lib/sso.js'
 import { parseAutonomousEnvironment, type AutonomousEnvironment } from '../lib/autonomousEnvironment.js'
 import { isHarnessRefreshToken } from '../lib/harnessTokenFormat.js'
-import { redeemHandoff, refreshHarnessSession, revokeHarnessSession, startHandoff } from '../lib/harnessSession.js'
+import { createSsoSession, redeemHandoff, refreshHarnessSession, revokeHarnessSession, startHandoff, type HarnessTokens } from '../lib/harnessSession.js'
+import { parseSsoSessionRequest, type SsoGrant, type SsoSessionRequest } from '../lib/ssoSession.js'
 import { normalizeSignInAttribution, type SignInAttribution } from '../lib/signInAttribution.js'
+import { parseAccountName } from '../lib/accountName.js'
+
+/**
+ * The Harness session a sign-in or renewal asked for (lib/ssoSession.ts), made from its SSO tokens. Null when it cannot
+ * be made — no SSO refresh token to keep, the account gone, the store or credential key failing: the caller then answers
+ * with the SSO tokens as before, so the person stays signed in either way, and a rotated SSO refresh token is never lost.
+ */
+async function harnessSessionFor(
+  userId: string,
+  asked: SsoSessionRequest,
+  grant: Partial<SsoGrant>,
+  autonomousEnv: AutonomousEnvironment,
+  clientId: ReturnType<typeof normalizeSsoClientId>,
+): Promise<HarnessTokens | null> {
+  if (!grant.accessToken || !grant.refreshToken) {
+    logger.warn('harness session not made; signed in with SSO tokens', { userId, reason: 'NO_SSO_REFRESH_TOKEN' })
+    return null
+  }
+  try {
+    const tokens = await createSsoSession(userId, asked, grant as SsoGrant, autonomousEnv, clientId)
+    if (!tokens) logger.warn('harness session not made; signed in with SSO tokens', { userId, reason: 'NO_ACCOUNT' })
+    return tokens
+  } catch (e) {
+    // The error's kind only: a store's message can quote what it was asked to write.
+    logger.warn('harness session not made; signed in with SSO tokens', { userId, reason: e instanceof Error ? e.name : 'unknown' })
+    return null
+  }
+}
+
+/** A Harness session's tokens, as a sign-in or renewal hands them back in place of the SSO ones. */
+const harnessSessionBody = (tokens: HarnessTokens) => ({
+  token: tokens.token,
+  refreshToken: tokens.refreshToken,
+  expiresIn: tokens.expiresIn,
+  kind: tokens.kind,
+  autonomousEnv: tokens.autonomousEnv,
+  harnessSession: true,
+})
 
 /** Reporting only: a sign-in whose attribution cannot be stored still signs in. */
 async function recordAttribution(userId: string, attribution: SignInAttribution): Promise<void> {
@@ -67,11 +106,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   //    then validates the access token through the profile service, mirrors the user and returns that
   //    SAME access token in the body. No backend-owned session JWT is minted.
   //    `attribution` is the `utm_*` + `rid` auth-service carried back onto the callback URL (lib/signInAttribution.ts).
-  app.post<{ Body: { code?: string; state?: string; tx?: string; attribution?: unknown } }>(
+  //    `harnessSession: { kind, label }` asks for a Harness session in place of the SSO tokens (lib/ssoSession.ts).
+  app.post<{ Body: { code?: string; state?: string; tx?: string; attribution?: unknown; harnessSession?: unknown } }>(
     '/api/auth/exchange',
     async (req, reply) => {
       const { code, state, tx: txRaw } = req.body ?? {}
       const attribution = normalizeSignInAttribution(req.body?.attribution)
+      const asked = parseSsoSessionRequest(req.body?.harnessSession)
+      if (asked === null) return sendError(reply, 'Ask for a computer or a viewer session', 'INVALID_HARNESS_SESSION', 400)
       let tx: SsoTx | null = null
       try {
         tx = txRaw ? await consumeTx(txRaw) : null
@@ -100,6 +142,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           ...(attribution ? { attribution } : {}),
         })
         if (attribution) await recordAttribution(user.sub, attribution)
+        const session = asked && await harnessSessionFor(user.sub, asked,
+          { accessToken: token, refreshToken: tokens.refresh_token, expiresIn: tokens.expires_in }, tx.autonomousEnv, tx.clientId)
+        if (session) return sendSuccess(reply, { ...harnessSessionBody(session), next: tx.next })
         return sendSuccess(reply, {
           token,
           next: tx.next,
@@ -131,7 +176,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     },
   )
 
-  app.post<{ Body: { refreshToken?: string; autonomousEnv?: AutonomousEnvironment; clientId?: string } }>(
+  //    An SSO renewal that asks for `harnessSession` is moved over to one (lib/ssoSession.ts): today's signed-in CLIs and
+  //    Desktops switch silently on their next renewal. A Harness refresh token ignores it.
+  app.post<{ Body: { refreshToken?: string; autonomousEnv?: AutonomousEnvironment; clientId?: string; harnessSession?: unknown } }>(
     '/api/auth/refresh',
     async (req, reply) => {
       const refreshToken = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken.trim() : ''
@@ -144,10 +191,16 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           if (!tokens) return sendError(reply, 'Refresh token is invalid or expired', 'REFRESH_TOKEN_INVALID', 401)
           return sendSuccess(reply, tokens)
         } catch (e) {
+          // SSO not confirming the sign-in within its grace (lib/ssoSession.ts): its own answer, which clients show as
+          // "Sign in again" and neither sign out over nor retry silently. Not a 401: the session is not over.
+          if (e instanceof SsoAuthError && e.code === 'SIGN_IN_AGAIN') return sendError(reply, e.message, e.code, 403)
           logger.error('harness session refresh failed', e)
           return sendError(reply, 'Authentication service unavailable', 'AUTH_SERVICE_UNAVAILABLE', 503)
         }
       }
+
+      const asked = parseSsoSessionRequest(req.body?.harnessSession)
+      if (asked === null) return sendError(reply, 'Ask for a computer or a viewer session', 'INVALID_HARNESS_SESSION', 400)
 
       let autonomousEnv: AutonomousEnvironment
       try { autonomousEnv = parseAutonomousEnvironment(req.body?.autonomousEnv) } catch {
@@ -156,7 +209,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
       try {
         // The client the session was issued to: a refresh under any other is refused upstream.
-        const tokens = await refreshAccessToken(refreshToken, autonomousEnv, normalizeSsoClientId(req.body?.clientId))
+        const clientId = normalizeSsoClientId(req.body?.clientId)
+        const tokens = await refreshAccessToken(refreshToken, autonomousEnv, clientId)
         const token = tokens.access_token
         if (!token) throw new SsoTokenError('SSO refresh returned no access token', 'TOKEN_SERVICE_UNAVAILABLE')
         const user = await authenticateAccessToken(token, autonomousEnv)
@@ -166,6 +220,13 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
           rotatedRefreshToken: !!tokens.refresh_token,
           expiresIn: tokens.expires_in,
         })
+        // Whatever this answers, SSO may already have rotated the refresh token: the new one is handed back either way.
+        const session = asked && await harnessSessionFor(user.sub, asked,
+          { accessToken: token, refreshToken: tokens.refresh_token || refreshToken, expiresIn: tokens.expires_in }, autonomousEnv, clientId)
+        if (session) {
+          logger.info('sso sign-in moved to a harness session', { userId: user.sub, kind: session.kind })
+          return sendSuccess(reply, harnessSessionBody(session))
+        }
         return sendSuccess(reply, {
           token,
           ...(tokens.refresh_token ? { refreshToken: tokens.refresh_token } : {}),
@@ -247,9 +308,16 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   //    its Add Phone QR; the phone that scans it redeems the code for a session of its own. An
   //    Autonomous sign-in can hand one off, and so can a computer a phone signed in by QR
   //    (routes/qrSignIn.ts) — a phone's own session cannot mint more of itself.
-  app.post('/api/auth/handoff', async (req, reply) => {
+  //    A Harness Team account's code (`{ kind: 'team' }`, with or without a computer or its Mac) is no longer minted: Team
+  //    accounts are gone (anh Dee, 2026-11-10), and the answer says so to an older CLI's `harness team`.
+  app.post<{ Body: { kind?: unknown; computerId?: unknown; hostMachineId?: unknown } | undefined }>('/api/auth/handoff', async (req, reply) => {
     if (req.user!.harnessSessionId && req.user!.harnessSessionKind !== 'computer') {
       return sendError(reply, 'Add a phone from a computer signed in to Harness', 'HANDOFF_NOT_ALLOWED', 403)
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body as { kind?: unknown; computerId?: unknown; hostMachineId?: unknown } : {}
+    if (body.kind === 'team') return sendError(reply, 'Harness Team accounts are gone.', 'TEAM_ACCOUNTS_RETIRED', 410)
+    if ((body.kind !== undefined && body.kind !== 'viewer') || body.computerId !== undefined || body.hostMachineId !== undefined) {
+      return sendError(reply, 'Ask for a phone sign-in code', 'INVALID_HANDOFF_KIND', 400)
     }
     try {
       return sendSuccess(reply, await startHandoff(req.user!.sub))
@@ -263,10 +331,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   // good for one redeem within 90 seconds, so there is nothing to guess and nothing to replay.
   app.post<{ Body: { code?: string; label?: string } }>('/api/auth/handoff/redeem', async (req, reply) => {
     const code = typeof req.body?.code === 'string' ? req.body.code.trim() : ''
-    const label = (typeof req.body?.label === 'string' ? req.body.label.trim() : '').slice(0, 80) || 'phone'
+    const label = (typeof req.body?.label === 'string' ? req.body.label.trim() : '').slice(0, 80)
     try {
       const tokens = await redeemHandoff(code, label)
-      // Expired, spent, or never ours — one answer, so a caller learns nothing from which.
+      // Expired, spent, never ours, or a Team account's — one answer, so a caller learns nothing from which.
       if (!tokens) return sendError(reply, 'That code has expired. Scan the new one.', 'HANDOFF_INVALID', 401)
       logger.info('handoff redeemed', { label })
       return sendSuccess(reply, tokens)
@@ -293,6 +361,17 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/auth/me', async (req, reply) => {
     const user = await userService.get(req.user!.sub)
     if (!user) return sendError(reply, 'user not found', 'NOT_FOUND', 404)
+    return sendSuccess(reply, { user: userService.toPublic(user), avatarUrl: null, description: null })
+  })
+
+  // The signed-in person's own account name (task #2654), the one /api/auth/me answers: the session names the row, never
+  // the body.
+  // Answers as GET /api/auth/me does, so the app shows the saved name at once.
+  app.patch<{ Body: { name?: unknown } }>('/api/auth/me', async (req, reply) => {
+    const parsed = parseAccountName(req.body?.name)
+    if (!parsed.ok) return sendError(reply, parsed.message, parsed.code, 400)
+    // A row gone since sign-in answers 404 (UserService.update's NotFoundError).
+    const user = await userService.update(req.user!.sub, { name: parsed.name })
     return sendSuccess(reply, { user: userService.toPublic(user), avatarUrl: null, description: null })
   })
 }

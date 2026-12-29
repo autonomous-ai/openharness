@@ -11,8 +11,8 @@ import 'question_pane.dart';
 /// ⚠️ **A local read, not a second source of truth.** The daemon's own watcher
 /// still runs, still drives `blockedAgents`, and still answers from wherever a
 /// person actually answers. This only tells the page it is attached to whether
-/// the pane in front of it is showing a dialog, because the daemon's frame
-/// cannot reach a phone on the relay — see [readQuestionPane].
+/// the pane in front of it is showing a dialog, which a daemon from before
+/// 2026-10-21 never sends a phone on the relay — see [readQuestionPane].
 ///
 /// ⚠️ **Debounced on both edges, and the two are not symmetric.** A redraw
 /// arrives as a burst of writes and a capture taken mid-repaint parses as
@@ -114,10 +114,18 @@ class QuestionPaneWatcher extends ChangeNotifier {
     final terminal = _terminal;
     final engine = this.engine;
     if (terminal == null || engine == null) return;
-    // One copy of the buffer for both readings.
-    final lines = questionPaneLines(terminal);
+    // One copy of the buffer for every reading.
+    final drawn = questionPaneLines(terminal);
+    final lines = plainSpaces(drawn);
     final dialog = _readDialog(
-      lines.isEmpty ? null : parseQuestionLines(lines, engine),
+      drawn.isEmpty
+          ? null
+          : parseQuestionLines(
+              drawn,
+              engine,
+              screen: terminal.viewHeight,
+              columns: terminal.viewWidth,
+            ),
     );
     final queue = _readQueued(
       engine == QuestionEngine.codex && lines.isNotEmpty
@@ -181,8 +189,18 @@ class QuestionPaneWatcher extends ChangeNotifier {
     // The same dialog redrawn — a caret moving between rows rewrites the whole
     // block. Keeping the one already held is what stops a publish on every
     // arrow key.
-    if (_view?.fingerprint == found.fingerprint) {
-      return (view: _view, again: false);
+    //
+    // ⚠️ **Unless what a tap can do changed with it.** An MCP form's caret
+    // moving from a field onto its buttons is the same dialog — same
+    // fingerprint, so nothing upstream takes it for a new question — but its
+    // answers have just become tappable, and the page has to hear that.
+    //
+    // And unless it came whole onto the screen, or left it: the same words may stand for all of it, or for a part.
+    if (_view case final view?
+        when view.isSameAs(found) &&
+            view.tappable == found.tappable &&
+            view.whole == found.whole) {
+      return (view: view, again: false);
     }
     return (view: found, again: false);
   }

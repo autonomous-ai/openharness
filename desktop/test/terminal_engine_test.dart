@@ -12,6 +12,42 @@ import 'package:harness/shortcuts/keymap_commands.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/engine_identity.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+import 'swarm_state_test.dart' show createApp;
+
+/// A machine whose list is [agent].
+class _Listing extends WsConn {
+  _Listing()
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: 'm',
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  Object? agent;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<void> connect() async {}
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async => type == 'agents_list'
+      ? {
+          'agents': [agent],
+        }
+      : {};
+}
 
 void main() {
   group('the terminal engine has a face but is not an engine to pick', () {
@@ -120,5 +156,27 @@ void main() {
         expect(notifier.panes, hasLength(1));
       },
     );
+
+    // An engine that started and ended while this computer was off the line comes with the list alone.
+    test('a list read again re-labels the open session too', () async {
+      final listing = _Listing();
+      final notifier = createApp(
+        connectionForTest: (_) => listing,
+        connected: true,
+      );
+      addTearDown(notifier.dispose);
+      final session = TerminalSession(
+        machineId: 'm',
+        agentId: 'term-1',
+        agentName: 'Terminal 1',
+        engineId: 'terminal',
+        send: (_, _) async => true,
+        sendBinary: (_) async => true,
+      );
+      notifier.adoptSessionForTest(session);
+      listing.agent = (synced('claude')['payload'] as Map)['agent'];
+      await notifier.reloadMachineData('m');
+      expect(session.engineId, 'claude');
+    });
   });
 }

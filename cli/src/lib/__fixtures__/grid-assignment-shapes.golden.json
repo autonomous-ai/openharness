@@ -1,0 +1,400 @@
+{
+  "darwin": {
+    "claude/plain": "no evidence",
+    "claude/provider-argument": "no evidence",
+    "codex/plain": null,
+    "codex/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "chosen"
+    },
+    "cursor/plain": null,
+    "cursor/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "opencode/plain": "no evidence",
+    "opencode/provider-argument": "no evidence",
+    "pi/plain": "no evidence",
+    "pi/provider-argument": "no evidence",
+    "omp/plain": null,
+    "omp/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "hermes/plain": "no evidence",
+    "hermes/provider-argument": "no evidence",
+    "commandcode/plain": null,
+    "commandcode/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "devin/plain": null,
+    "devin/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "muse/plain": null,
+    "muse/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "amp/plain": null,
+    "amp/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "kilo/plain": null,
+    "kilo/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "grok/plain": "no evidence",
+    "grok/provider-argument": "no evidence",
+    "agy/plain": null,
+    "agy/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "copilot/plain": "no evidence",
+    "copilot/provider-argument": "no evidence",
+    "openclaw/plain": null,
+    "openclaw/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "terminal/plain": null,
+    "terminal/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "codex/argv/": null,
+    "codex/argv/-c model_providers.other.base_url=https://grid.example/g/home/relay/v1": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "codex/argv/-c model_providers.other.base_url=\"https://grid.example/g/home/relay/v1\" -m chosen": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "chosen"
+    },
+    "codex/argv/-c model_providers.other.base_url=\"https://grid.example/g/home/relay/v1\" -m Auto": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "Auto"
+    },
+    "codex/argv/-c model_providers.grid.base_url=\"bad\" -m chosen": null,
+    "claude/launch-roundtrip/null": "no evidence",
+    "claude/launch-roundtrip/chosen": "no evidence",
+    "codex/launch-roundtrip/null": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "codex/launch-roundtrip/chosen": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "chosen"
+    },
+    "opencode/launch-roundtrip/null": "no evidence",
+    "opencode/launch-roundtrip/chosen": "no evidence",
+    "hermes/launch-roundtrip/null": "no evidence",
+    "hermes/launch-roundtrip/chosen": "no evidence",
+    "grok/launch-roundtrip/null": "no evidence",
+    "grok/launch-roundtrip/chosen": "no evidence",
+    "pi/launch-roundtrip/null": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "Auto"
+    },
+    "pi/launch-roundtrip/chosen": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "chosen"
+    },
+    "copilot/launch-roundtrip/null": {
+      "ok": false,
+      "error": "GRID_MODEL_REQUIRED",
+      "detail": "copilot will not start against a grid without a model. Pick one for Home and try again."
+    },
+    "copilot/launch-roundtrip/chosen": "no evidence",
+    "saved/before-save": null,
+    "saved/list": [
+      {
+        "id": "saved",
+        "provider": "custom",
+        "name": "Saved",
+        "baseUrl": "https://saved.example/inference/v1",
+        "keyEnv": "SAVED_API_KEY",
+        "authHeader": "Authorization",
+        "authPrefix": "Bearer"
+      }
+    ],
+    "saved/anthropic": {
+      "baseUrl": "https://saved.example/inference",
+      "model": "chosen"
+    },
+    "saved/openai": {
+      "baseUrl": "https://saved.example/inference/v1",
+      "model": "chosen"
+    },
+    "instructions/claude": {
+      "AGENTS.md": "# Existing rules\n",
+      "CLAUDE.md": "<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/codex": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/cursor": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/opencode": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/pi": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/omp": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/hermes": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/commandcode": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/devin": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/muse": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/amp": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/kilo": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/grok": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/agy": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/copilot": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/openclaw": {
+      "AGENTS.md": "# Existing rules\n"
+    },
+    "instructions/terminal": {
+      "AGENTS.md": "# Existing rules\n"
+    },
+    "instructions/gemini": {
+      "AGENTS.md": "# Existing rules\n",
+      "GEMINI.md": "<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "saved/after-removal": {
+      "baseUrl": "https://saved.example/inference/v1",
+      "model": "chosen"
+    },
+    "instructions/no-saved-api": [],
+    "instructions/unreadable": "Saved APIs could not be read. Your keys have not been changed.",
+    "saved/unreadable": {
+      "baseUrl": "https://saved.example/inference/v1",
+      "model": "chosen"
+    }
+  },
+  "linux": {
+    "claude/plain": "no evidence",
+    "claude/provider-argument": "no evidence",
+    "codex/plain": null,
+    "codex/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "chosen"
+    },
+    "cursor/plain": null,
+    "cursor/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "opencode/plain": "no evidence",
+    "opencode/provider-argument": "no evidence",
+    "pi/plain": "no evidence",
+    "pi/provider-argument": "no evidence",
+    "omp/plain": null,
+    "omp/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "hermes/plain": "no evidence",
+    "hermes/provider-argument": "no evidence",
+    "commandcode/plain": null,
+    "commandcode/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "devin/plain": null,
+    "devin/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "muse/plain": null,
+    "muse/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "amp/plain": null,
+    "amp/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "kilo/plain": null,
+    "kilo/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "grok/plain": "no evidence",
+    "grok/provider-argument": "no evidence",
+    "agy/plain": null,
+    "agy/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "copilot/plain": "no evidence",
+    "copilot/provider-argument": "no evidence",
+    "openclaw/plain": null,
+    "openclaw/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "terminal/plain": null,
+    "terminal/provider-argument": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "codex/argv/": null,
+    "codex/argv/-c model_providers.other.base_url=https://grid.example/g/home/relay/v1": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "codex/argv/-c model_providers.other.base_url=\"https://grid.example/g/home/relay/v1\" -m chosen": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "chosen"
+    },
+    "codex/argv/-c model_providers.other.base_url=\"https://grid.example/g/home/relay/v1\" -m Auto": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "Auto"
+    },
+    "codex/argv/-c model_providers.grid.base_url=\"bad\" -m chosen": null,
+    "claude/launch-roundtrip/null": "no evidence",
+    "claude/launch-roundtrip/chosen": "no evidence",
+    "codex/launch-roundtrip/null": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": null
+    },
+    "codex/launch-roundtrip/chosen": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "chosen"
+    },
+    "opencode/launch-roundtrip/null": "no evidence",
+    "opencode/launch-roundtrip/chosen": "no evidence",
+    "hermes/launch-roundtrip/null": "no evidence",
+    "hermes/launch-roundtrip/chosen": "no evidence",
+    "grok/launch-roundtrip/null": "no evidence",
+    "grok/launch-roundtrip/chosen": "no evidence",
+    "pi/launch-roundtrip/null": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "Auto"
+    },
+    "pi/launch-roundtrip/chosen": {
+      "baseUrl": "https://grid.example/g/home/relay/v1",
+      "model": "chosen"
+    },
+    "copilot/launch-roundtrip/null": {
+      "ok": false,
+      "error": "GRID_MODEL_REQUIRED",
+      "detail": "copilot will not start against a grid without a model. Pick one for Home and try again."
+    },
+    "copilot/launch-roundtrip/chosen": "no evidence",
+    "saved/before-save": null,
+    "saved/list": [
+      {
+        "id": "saved",
+        "provider": "custom",
+        "name": "Saved",
+        "baseUrl": "https://saved.example/inference/v1",
+        "keyEnv": "SAVED_API_KEY",
+        "authHeader": "Authorization",
+        "authPrefix": "Bearer"
+      }
+    ],
+    "saved/anthropic": {
+      "baseUrl": "https://saved.example/inference",
+      "model": "chosen"
+    },
+    "saved/openai": {
+      "baseUrl": "https://saved.example/inference/v1",
+      "model": "chosen"
+    },
+    "instructions/claude": {
+      "AGENTS.md": "# Existing rules\n",
+      "CLAUDE.md": "<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/codex": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/cursor": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/opencode": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/pi": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/omp": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/hermes": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/commandcode": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/devin": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/muse": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/amp": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/kilo": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/grok": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/agy": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/copilot": {
+      "AGENTS.md": "# Existing rules\n\n<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "instructions/openclaw": {
+      "AGENTS.md": "# Existing rules\n"
+    },
+    "instructions/terminal": {
+      "AGENTS.md": "# Existing rules\n"
+    },
+    "instructions/gemini": {
+      "AGENTS.md": "# Existing rules\n",
+      "GEMINI.md": "<!-- harness:apis -->\n## Saved APIs\n\nThe user can save API connections in Tim, the Harness app: Models, then APIs, on this computer.\nRun `harness api list --json` to discover the current connections; the list contains no keys.\nUse `harness api request <id> <path> --method POST --data @request.json` for JSON APIs,\nor `harness api run <id> -- <command> [args]` for a provider SDK/tool. The latter supplies\nthe connection's documented key variable and HARNESS_API_BASE_URL to that tool only.\nUse these APIs when needed for the user's task. Never print, paste, or save API keys in a project.\nAdding an API does not change this harness's model or subscription.\n"
+    },
+    "saved/after-removal": {
+      "baseUrl": "https://saved.example/inference/v1",
+      "model": "chosen"
+    },
+    "instructions/no-saved-api": [],
+    "instructions/unreadable": "Saved APIs could not be read. Your keys have not been changed.",
+    "saved/unreadable": {
+      "baseUrl": "https://saved.example/inference/v1",
+      "model": "chosen"
+    }
+  }
+}

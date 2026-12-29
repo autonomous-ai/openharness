@@ -19,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from account_fixture import signed_in_account
+import harness_home
 
 TUI = Path(__file__).resolve().parents[1]
 PORT = int(os.environ.get('HN_LOCAL_TEST_PORT', '19441'))
@@ -38,6 +40,7 @@ shutil.copy2(SOURCE, HN)
 ENV = {k: os.environ[k] for k in ('PATH', 'LANG', 'LC_ALL', 'USER', 'LOGNAME', 'TZ', 'NODE_PATH') if k in os.environ}
 ENV.update(HOME=str(HOME), PORT=str(PORT), HN_SOCKET_NAME=PREFIX, HN_TMPDIR=str(BASE), SHELL='/bin/sh',
            TERM='xterm-256color', HNE_REMOVE='bad', HNE_KEEP='bad', HNE_HIDDEN='bad')
+signed_in_account(ENV, BASE)
 CONF = BASE / 'tmux.conf'
 CONF.write_text('set -g default-shell /bin/sh\nset -g default-terminal tmux-256color\n'
                 'set -g pane-border-status off\nset -g status off\n'
@@ -182,14 +185,19 @@ try:
     print('PASS split, new window, popup and natural exit', flush=True)
 
     mock_log = open(BASE / 'mock.log', 'w')
-    mock = subprocess.Popen([NODE, str(TUI / 'tests/mock-daemon.mjs'), str(PORT)], env=ENV, stdout=mock_log, stderr=subprocess.STDOUT)
+    # The mock's socket sits where a daemon on this computer puts it, not at its default ~/.harness: hn finds it by
+    # its own rule.
+    mock = subprocess.Popen([NODE, str(TUI / 'tests/mock-daemon.mjs'), str(PORT)],
+                            env={**ENV, 'ADAPTER_DATA_DIR': str(harness_home.path(HOME, ENV, 'cli') / 'data')},
+                            stdout=mock_log, stderr=subprocess.STDOUT)
     wait(lambda: 'Mock Claude' in hn('list-harnesses', check=False).stdout, 'Harness daemon arrives', 15)
     send("printf 'WITH_DAEMON:%s:%s\\n' \"$$\" \"$HNE_PERSIST\"")
     wait(lambda: f'WITH_DAEMON:{pid}:remembered' in capture(), 'original local shell survives daemon arrival')
     wait(lambda: hn('display-message', '-p', '#{local_machine}|#{pane_machine}').stdout.strip() == 'mock-local|mock-local',
          'local shell and status share the machine name from the app')
-    tm('send-keys', '-t', 'outer', 'C-b', 'N')
-    wait(lambda: ' @ local' in tm('capture-pane', '-p', '-t', 'outer').stdout, 'New Harness identifies the local destination')
+    hn('workspace-menu', 'new-harness')
+    # Its own Machine row, by the name the app gave it (not "@ local" after the project).
+    wait(lambda: 'Machine     mock-local' in tm('capture-pane', '-p', '-t', 'outer').stdout, 'New Harness identifies the local destination')
     tm('send-keys', '-t', 'outer', 'Escape')
     print('PASS daemon arrival preserves local shell and identifies the local destination', flush=True)
 

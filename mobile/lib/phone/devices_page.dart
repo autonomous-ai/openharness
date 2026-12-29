@@ -5,6 +5,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
 
 import 'device_detail_page.dart';
@@ -18,19 +19,16 @@ import 'tty.dart';
 import 'tty_controls.dart';
 
 /// [pub]'s page, from what the log itself lists: the row carries the log's own `suspended` and
-/// `pending` flags, so the page says what the log says (a row made up from a notice would not — and
-/// its "It's mine" would vouch for a key the page never showed as suspended). A device the log no
-/// longer lists opens the list, which says so by not showing it; so does one that is not news when
-/// [onlyWhileNew] (a removal's signer is only worth a page while nobody has looked at it).
+/// `pending` flags, so the page says what the log says. A device the log no longer lists opens the list,
+/// which says so by not showing it.
 ///
 /// Never throws: a listing that cannot be read opens the list, and a navigator that went away while
 /// the log was being read (the app was signed out, the screen closed) is left alone.
 Future<void> openDeviceFromLog(
   NavigatorState navigator,
   AppNotifier notifier,
-  String pub, {
-  bool onlyWhileNew = false,
-}) async {
+  String pub,
+) async {
   try {
     DeviceLogListing listing;
     try {
@@ -39,19 +37,12 @@ Future<void> openDeviceFromLog(
       listing = DeviceLogListing.empty;
     }
     if (!navigator.mounted) return;
-    DeviceLogRow? found;
-    for (final row in listing.members) {
-      if (row.member.pub == pub) found = row;
-    }
-    final isNew =
-        found != null &&
-        (found.pending || notifier.newDevices.any((d) => d.pub == pub));
-    final row = found != null && (isNew || !onlyWhileNew) ? found : null;
+    final row = listing.members.where((r) => r.member.pub == pub).firstOrNull;
     await navigator.push(
       phoneRoute(
         (_) => row == null
             ? DevicesPage(notifier: notifier)
-            : DeviceDetailPage(notifier: notifier, row: row, isNew: isNew),
+            : DeviceDetailPage(notifier: notifier, row: row),
       ),
     );
   } catch (error) {
@@ -78,6 +69,9 @@ class DevicesPage extends StatefulWidget {
 
 class _DevicesPageState extends State<DevicesPage> {
   DeviceLogListing? _listing;
+
+  /// The reads begun: only the newest one shows.
+  int _loads = 0;
   Map<String, int> _seen = const {};
   bool _removingUnused = false;
   int _revision = -1;
@@ -86,12 +80,9 @@ class _DevicesPageState extends State<DevicesPage> {
   /// [_error] is advice rather than a failure (amber, not red).
   bool _errorWarns = false;
 
-  /// The devices that were new when this page opened: they keep their `New` badge for the visit,
-  /// though opening the page clears the banner that announced them.
-  late final Set<String> _newPubs;
-
-  /// The visit's devices were marked seen (once, after the first read of the list).
-  bool _seenMarked = false;
+  /// The unused app whose removal is not confirmed yet, and the [_error] that says it, until the list
+  /// settles it.
+  ({String pub, String line})? _asked;
 
   /// "Already on your account" was dismissed on this visit, saved or not.
   bool _baselineHidden = false;
@@ -102,7 +93,6 @@ class _DevicesPageState extends State<DevicesPage> {
   void initState() {
     super.initState();
     _app.addListener(_changed);
-    _newPubs = {for (final m in _app.newDevices) m.pub};
     unawaited(_load());
   }
 
@@ -118,34 +108,39 @@ class _DevicesPageState extends State<DevicesPage> {
 
   Future<void> _load() async {
     _revision = _app.devicesRevision;
+    final load = ++_loads;
     final listing = await _app.deviceListing();
-    // The banner as it is while the list is read: what the visit reviews. A device announced during the
-    // awaits below was never shown, and must stay.
-    final banner = [for (final d in _app.newDevices) d.pub];
+    // Read again, the list does not wait for the times, which the backend can take long over.
+    if (!mounted || load != _loads) return;
+    if (_listing != null) {
+      setState(() {
+        _listing = listing;
+        _settleAsked(listing);
+      });
+    }
     final seen = await _app.devicesLastSeen();
-    if (!mounted) return;
+    if (!mounted || load != _loads) return;
     setState(() {
       _listing = listing;
       _seen = seen;
-      // What was pending when the list loaded keeps its badge for the visit, though the visit clears it.
-      _newPubs.addAll(listing.pending);
     });
-    // Looking at the list IS reviewing the new devices: the banner that pointed here is done. Only
-    // once the list has been read, so the badges above were taken first.
-    if (!_seenMarked) {
-      _seenMarked = true;
-      // A key that joined and left before anyone looked is cleared by its own "Got it" only. At startup
-      // the app may not have read it as departed yet (a replayed notice put it on the banner); this
-      // list did.
-      final gone = {for (final d in listing.departed) d.pub};
-      _app.seenNewDevices(
-        pending: listing.pending,
-        shown: [
-          for (final p in banner)
-            if (!gone.contains(p)) p,
-        ],
-      );
+  }
+
+  void _settleAsked(DeviceLogListing listing) {
+    final asked = _asked;
+    if (asked == null) return;
+    final row = [
+      for (final r in listing.members)
+        if (r.member.pub == asked.pub) r,
+    ].firstOrNull;
+    if (row == null ? !listing.off.contains(asked.pub) : row.unconfirmed) {
+      return;
     }
+    _asked = null;
+    // Something else said since stays.
+    if (_error != asked.line) return;
+    _error = null;
+    _errorWarns = false;
   }
 
   Future<void> _gotIt() async {
@@ -168,8 +163,6 @@ class _DevicesPageState extends State<DevicesPage> {
           notifier: _app,
           row: row,
           lastSeen: _seen[row.member.pub],
-          isNew: _newPubs.contains(row.member.pub),
-          onMine: () => setState(() => _newPubs.remove(row.member.pub)),
         ),
       ),
     ),
@@ -205,18 +198,35 @@ class _DevicesPageState extends State<DevicesPage> {
       _removingUnused = true;
       _error = null;
       _errorWarns = false;
+      _asked = null;
     });
     var failed = 0;
+    DevLogMember? asked;
     for (final row in rows) {
-      if (await _app.removeDevice(row.member.pub) != null) failed++;
+      final error = await _app.removeDevice(row.member.pub);
+      // Nobody answers: each one after it would only wait as long.
+      if (error == 'UNCONFIRMED') {
+        asked = row.member;
+        break;
+      }
+      if (error != null) failed++;
     }
     if (!mounted) return;
     setState(() {
       _removingUnused = false;
+      _error = null;
       _errorWarns = false;
-      _error = failed == 0
-          ? null
-          : 'Couldn’t remove $failed of them. Try again.';
+      if (failed > 0) {
+        _error = 'Couldn’t remove $failed of them. Try again.';
+      } else if (asked != null) {
+        final name = asked.label.trim();
+        final line = removalAskedLine(
+          name.isEmpty ? 'an unnamed device' : name,
+        );
+        _error = line;
+        _errorWarns = true;
+        _asked = (pub: asked.pub, line: line);
+      }
     });
   }
 
@@ -312,144 +322,181 @@ class _DevicesPageState extends State<DevicesPage> {
     final frozen =
         listing != null &&
         (listing.frozen != null || listing.frozenPeers.isNotEmpty);
+    final canPop = Navigator.of(context).canPop();
     return Scaffold(
       backgroundColor: tty.ground,
       body: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            Tty.origin,
-            12,
-            Tty.origin,
-            MediaQuery.paddingOf(context).bottom + 24,
-          ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const TtyText(
-              'Your devices',
-              size: TtySize.title,
-              weight: FontWeight.w600,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Every computer and app signed in to your account. Each reaches your machines '
-              'end to end encrypted. Remove one you do not recognise.',
-              style: tty.style(color: tty.dim),
-            ),
-            if (frozen) ...[
-              const SizedBox(height: 12),
-              SettingsGroup(
-                children: [
-                  SettingsRow(
-                    title: 'The device list froze',
-                    detail: listing.frozen != null
-                        ? 'Harness served a list that does not match what this phone verified. '
-                              'No device is added until you review it.'
-                        : 'Frozen on ${listing.frozenPeers.join(', ')}. Review it on that computer.',
-                    destructive: true,
-                    detailLines: null,
-                    onTap: listing.frozen != null
-                        ? () => unawaited(_trustAgain())
-                        : null,
-                    value: listing.frozen != null ? 'Review' : null,
-                  ),
-                ],
-              ),
-            ],
-            if (listing != null &&
-                !listing.baselineSeen &&
-                !_baselineHidden) ...[
-              if (_baseline(listing) case final baseline
-                  when baseline.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                _BaselinePanel(
-                  key: const Key('account-devices-baseline'),
-                  rows: baseline,
-                  onGotIt: () => unawaited(_gotIt()),
+            // Always pushed — from Settings or the History — so it
+            // carries the way back as Settings does: above the title, and outside the list, so a
+            // long list scrolled down keeps it.
+            if (canPop)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TtyBackButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
                 ),
-              ],
-            ],
-            if (_error case final error?) ...[
-              const SizedBox(height: 12),
-              Text(
-                error,
-                key: const Key('account-devices-error'),
-                // Amber when the person has something to act on (another account, a list that moved):
-                // the same severity as the desktop. A failure is red.
-                style: tty.style(color: _errorWarns ? tty.yellow : tty.red),
               ),
-            ],
-            if (listing != null && _unused(listing).isNotEmpty) ...[
-              const SizedBox(height: 12),
-              SettingsGroup(
+            Expanded(
+              child: ListView(
+                padding: EdgeInsets.fromLTRB(
+                  Tty.origin,
+                  canPop ? 8 : 12,
+                  Tty.origin,
+                  MediaQuery.paddingOf(context).bottom + 24,
+                ),
                 children: [
-                  SettingsRow(
-                    key: const Key('account-devices-unused'),
-                    title:
-                        '${_unused(listing).length} app${_unused(listing).length == 1 ? '' : 's'} not used in 90 days',
-                    detail: 'Most likely a browser whose data was cleared.',
-                    value: _removingUnused ? 'Removing…' : 'Remove',
-                    destructive: true,
-                    onTap: _removingUnused
-                        ? null
-                        : () => unawaited(_removeUnused(_unused(listing))),
+                  const TtyText(
+                    'Your devices',
+                    size: TtySize.title,
+                    weight: FontWeight.w600,
                   ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 12),
-            if (listing == null)
-              const SizedBox.shrink()
-            else ...[
-              if (selfRow(listing.members) case final self?) ...[
-                SettingsGroup(
-                  children: [
-                    _ThisDeviceCard(
-                      key: const Key('account-device-this'),
-                      row: self,
+                  const SizedBox(height: 8),
+                  Text(
+                    'Every computer and app signed in to your account. Each reaches your machines '
+                    'end to end encrypted. Remove one you do not recognise.',
+                    style: tty.style(color: tty.dim),
+                  ),
+                  if (frozen) ...[
+                    const SizedBox(height: 12),
+                    SettingsGroup(
+                      children: [
+                        SettingsRow(
+                          title: 'The device list froze',
+                          detail: listing.frozen != null
+                              ? 'Harness served a list that does not match what this phone verified. '
+                                    'No device is added until you review it.'
+                              : 'Frozen on ${listing.frozenPeers.join(', ')}. Review it on that computer.',
+                          destructive: true,
+                          detailLines: null,
+                          onTap: listing.frozen != null
+                              ? () => unawaited(_trustAgain())
+                              : null,
+                          value: listing.frozen != null ? 'Review' : null,
+                        ),
+                      ],
                     ),
                   ],
-                ),
-                const SizedBox(height: 12),
-              ],
-              SettingsGroup(
-                children: [
-                  for (final row in orderDeviceRows(
-                    listing.members,
-                    _seen,
-                    _newPubs,
-                  ))
-                    SettingsRow(
-                      key: ValueKey('account-device-${row.member.pub}'),
-                      title: row.member.label.trim().isEmpty
-                          ? 'Unnamed device'
-                          : row.member.label,
-                      detail: deviceDetailLine(
-                        row,
-                        _seen[row.member.pub],
-                        DateTime.now(),
-                        sameName: sharedNames(listing.members)
-                            .contains(row.member.label.trim()),
-                      ),
-                      value: row.suspended
-                          ? 'Suspended'
-                          : _newPubs.contains(row.member.pub)
-                          ? 'New'
-                          : null,
-                      onTap: () => _open(row),
+                  if (listing?.registerError case final code?) ...[
+                    const SizedBox(height: 12),
+                    SettingsGroup(
+                      children: [
+                        SettingsRow(
+                          key: const ValueKey('devices-refused'),
+                          title: 'This device couldn’t join',
+                          detail: code == 'TOO_MANY'
+                              ? 'Your account has too many devices. Remove ones you no longer use.'
+                              : 'Harness refused it a place on your account’s device list ($code).',
+                          destructive: true,
+                          detailLines: null,
+                        ),
+                      ],
                     ),
+                  ],
+                  if (listing != null &&
+                      !listing.baselineSeen &&
+                      !_baselineHidden) ...[
+                    if (_baseline(listing) case final baseline
+                        when baseline.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      _BaselinePanel(
+                        key: const Key('account-devices-baseline'),
+                        rows: baseline,
+                        onGotIt: () => unawaited(_gotIt()),
+                      ),
+                    ],
+                  ],
+                  if (_error case final error?) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      error,
+                      key: const Key('account-devices-error'),
+                      // Amber when the person has something to act on (another account, a list that moved):
+                      // the same severity as the desktop. A failure is red.
+                      style: tty.style(
+                        color: _errorWarns ? tty.yellow : tty.red,
+                      ),
+                    ),
+                  ],
+                  if (listing != null && _unused(listing).isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    SettingsGroup(
+                      children: [
+                        SettingsRow(
+                          key: const Key('account-devices-unused'),
+                          title:
+                              '${_unused(listing).length} app${_unused(listing).length == 1 ? '' : 's'} not used in 90 days',
+                          detail:
+                              'Most likely a browser whose data was cleared.',
+                          value: _removingUnused ? 'Removing…' : 'Remove',
+                          destructive: true,
+                          onTap: _removingUnused
+                              ? null
+                              : () =>
+                                    unawaited(_removeUnused(_unused(listing))),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  if (listing == null)
+                    const SizedBox.shrink()
+                  else ...[
+                    if (selfRow(listing.members) case final self?) ...[
+                      SettingsGroup(
+                        children: [
+                          _ThisDeviceCard(
+                            key: const Key('account-device-this'),
+                            row: self,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    SettingsGroup(
+                      children: [
+                        for (final row in orderDeviceRows(
+                          listing.members,
+                          _seen,
+                        ))
+                          SettingsRow(
+                            key: ValueKey('account-device-${row.member.pub}'),
+                            title: row.member.label.trim().isEmpty
+                                ? 'Unnamed device'
+                                : row.member.label,
+                            detail: deviceDetailLine(
+                              row,
+                              _seen[row.member.pub],
+                              DateTime.now(),
+                              sameName: sharedNames(listing.members)
+                                  .contains(row.member.label.trim()),
+                            ),
+                            value: row.suspended
+                                ? 'Suspended'
+                                : row.pending
+                                ? 'New'
+                                : null,
+                            onTap: () => _open(row),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    SettingsGroup(
+                      children: [
+                        SettingsRow(
+                          key: const Key('account-devices-history'),
+                          title: 'History',
+                          onTap: _openHistory,
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 12),
-              SettingsGroup(
-                children: [
-                  SettingsRow(
-                    key: const Key('account-devices-history'),
-                    title: 'History',
-                    onTap: _openHistory,
-                  ),
-                ],
-              ),
-            ],
+            ),
           ],
         ),
       ),

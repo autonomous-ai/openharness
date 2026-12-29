@@ -6,10 +6,6 @@ import 'package:harness_mobile/terminal/terminal_font_store.dart';
 
 import 'search_result_text.dart';
 
-/// What goes in front of the harness on the identity line. The desktop's
-/// `kHarnessPromptMarker`.
-const kHarnessPromptMarker = '>_';
-
 /// The terminal's own typeface, for the text that names a terminal.
 ///
 /// The desktop's `boxMonoStyle`. The picker's rows are set in it there, and that
@@ -34,18 +30,22 @@ TextStyle phoneBoxMonoStyle({
 @immutable
 class PhonePromptContext {
   const PhonePromptContext({
-    this.harness,
     this.machine,
     this.project,
     this.branch,
     this.leading,
+    this.account,
   });
 
-  final String? harness, machine, project, branch, leading;
+  final String? machine, project, branch, leading;
+
+  /// The account its agent runs on, last, as Find's row names it (`agentAccountLabel`). Null for none to name.
+  final String? account;
 }
 
-/// The compact identity line under a result's name: what engine, on what
-/// machine, in what folder, on what branch.
+/// The compact identity line under a result's name: on what machine, in what
+/// folder, on what branch, on what account. The engine is the row's mark, at
+/// its left (`PhoneSearchRow`).
 ///
 /// A port of the desktop's `PromptContextView`, which is what its picker
 /// actually draws — and the reason the two lists did not look alike even once
@@ -87,15 +87,15 @@ class PhonePromptContextView extends StatelessWidget {
     final data = contextData;
     final faint = AppPalette.textSecondary;
     final segments =
-        <({String label, String value, String ascii, IconData? icon, Color color})>[
-          if (data.harness?.isNotEmpty == true)
-            (
-              label: 'Harness',
-              value: data.harness!,
-              ascii: kHarnessPromptMarker,
-              icon: null,
-              color: faint,
-            ),
+        <
+          ({
+            String label,
+            String value,
+            String ascii,
+            IconData? icon,
+            Color color,
+          })
+        >[
           if (data.leading?.isNotEmpty == true)
             (
               label: '',
@@ -128,6 +128,14 @@ class PhonePromptContextView extends StatelessWidget {
               icon: LucideIcons.gitBranch300,
               color: AppPalette.online,
             ),
+          if (data.account?.isNotEmpty == true)
+            (
+              label: 'Account',
+              value: data.account!,
+              ascii: '·',
+              icon: null,
+              color: faint,
+            ),
         ];
     if (segments.isEmpty) return const SizedBox.shrink();
     return Semantics(
@@ -147,7 +155,13 @@ class PhonePromptContextView extends StatelessWidget {
               // line ellipsing from the right — otherwise the machine, which is
               // last and is the whole reason the line exists on a list that
               // mixes machines, is the one part that always disappears.
-              Flexible(child: _Segment(part: segments[index], size: size, matches: matches)),
+              Flexible(
+                child: _Segment(
+                  part: segments[index],
+                  size: size,
+                  matches: matches,
+                ),
+              ),
             ],
           ],
         ),
@@ -163,7 +177,13 @@ class _Segment extends StatelessWidget {
     required this.matches,
   });
 
-  final ({String label, String value, String ascii, IconData? icon, Color color})
+  final ({
+    String label,
+    String value,
+    String ascii,
+    IconData? icon,
+    Color color,
+  })
   part;
   final double size;
   final Iterable<PhoneFieldMatch> matches;

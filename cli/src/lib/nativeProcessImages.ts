@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { probeExecFile } from './offThreadExec.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { link, lstat, mkdir, open, unlink } from 'node:fs/promises'
@@ -28,6 +29,17 @@ const MAX_PIDS = 4096
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 const prepared = new Map<string, Promise<string | null>>()
 const retryAfter = new Map<string, number>()
+/**
+ * Since when each helper's queries have timed out, each timeout within TIMING_OUT_MS of the last, with no answer between. macOS checks a new executable's signature at
+ * its first exec: a fresh copy of this helper took 400 to 1,300 ms to answer, and 4 to 45 ms from then on (2026-11-11).
+ * Killed at a query's 500 ms deadline, that first launch turned the helper off for 60 s, and process lookups fell back to
+ * `lsof`, some 20% of a core with one agent prompted every 5 s. A killed launch still moves the check on: the next answered
+ * in 40 to 450 ms. So a query that times out is answered by `lsof` alone, and the helper is turned off only once its
+ * queries have timed out for this long; queries started together time out together and count once. Any other failure
+ * turns it off at once, as before.
+ */
+const timingOutSince = new Map<string, { since: number; last: number }>()
+const TIMING_OUT_MS = 2_000
 let artifactSource: string | undefined
 let artifactValue: ProcessImageArtifact | null = null
 
@@ -76,16 +88,19 @@ async function verifyFile(path: string, artifact: ProcessImageArtifact): Promise
  * every failure. No account state, sessions or existing files are replaced. */
 export async function prepareProcessImageHelper(
   artifact: ProcessImageArtifact, runtimeDirectory: string,
+  folder: string = 'process-images',
 ): Promise<string | null> {
   let temporary: string | undefined
   try {
     const bytes = artifactBytes(artifact)
     await privateDirectory(runtimeDirectory, true)
-    const directory = join(runtimeDirectory, 'process-images')
+    const directory = join(runtimeDirectory, folder)
     await privateDirectory(directory)
     const target = join(directory, artifact.sha256)
     if (await verifyFile(target, artifact)) return target
-    try { await lstat(target); return null }
+    // Another daemon may link a complete helper after the check above (#2358 on Linux CI).
+    // An existing target is only ever verified again, never replaced.
+    try { await lstat(target); return await verifyFile(target, artifact) ? target : null }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
     // A bad existing target stays untouched and cannot be executed. link()
     // below is create-only, so concurrent writers cannot replace one another.
@@ -100,25 +115,27 @@ export async function prepareProcessImageHelper(
   finally { if (temporary) await unlink(temporary).catch(() => {}) }
 }
 
-/** Keep complete, uniquely identified records only. A timeout may leave usable
+/** Keep complete, unique images and unavailable PIDs. A timeout may leave usable
  * records before a truncated line, exactly as with the ordinary image reader. */
 export function parseNativeProcessImages(
   stdout: string, requested: ReadonlySet<number>,
-): Map<number, NativeProcessImage> {
+): { images: Map<number, NativeProcessImage>; unavailable: Set<number> } {
   const images = new Map<number, NativeProcessImage>()
+  const unavailable = new Set<number>()
   const lines = stdout.slice(0, stdout.lastIndexOf('\n') + 1).split('\n')
   try {
     const header = JSON.parse(lines.shift() ?? '')
-    if (header?.schema !== 1 || header?.mode !== 'paths') return images
-  } catch { return images }
+    if (header?.schema !== 1 || header?.mode !== 'paths') return { images, unavailable }
+  } catch { return { images, unavailable } }
   const seen = new Set<number>()
   for (const line of lines) {
     let row
     try { row = JSON.parse(line) } catch { continue }
     if (!row || !validPid(row.pid) || !requested.has(row.pid)) continue
-    if (seen.has(row.pid)) { images.delete(row.pid); continue }
+    if (seen.has(row.pid)) { images.delete(row.pid); unavailable.delete(row.pid); continue }
     seen.add(row.pid)
-    if (row.unavailable === true || typeof row.imageHex !== 'string'
+    if (row.unavailable === true) { unavailable.add(row.pid); continue }
+    if (typeof row.imageHex !== 'string'
       || row.imageHex.length < 2 || row.imageHex.length >= MAX_PATH_BYTES * 2
       || row.imageHex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(row.imageHex)
       || typeof row.startMarker !== 'string'
@@ -130,21 +147,38 @@ export function parseNativeProcessImages(
       if (path.startsWith('/') && !path.includes('\0')) images.set(row.pid, { path, startMarker: row.startMarker })
     } catch { /* Invalid filesystem bytes cannot identify a JS string path. Fall back. */ }
   }
-  return images
+  return { images, unavailable }
 }
 
-async function bundledHelper(): Promise<{ path: string; key: string } | null> {
+/** The artifact this build bundles, only when it passes every check. The bundle never changes in a process, so it is
+ * parsed and hashed once, not on every 5 s pass. */
+function bundledArtifact(): ProcessImageArtifact | null {
   const source = typeof __DARWIN_PROCESS_IMAGES__ === 'undefined' ? undefined : __DARWIN_PROCESS_IMAGES__
   if (typeof source !== 'string') return null
   if (source !== artifactSource) {
     artifactSource = source
     artifactValue = null
-    try { artifactValue = JSON.parse(artifactSource) } catch { /* Optional asset. */ }
+    try {
+      const artifact = JSON.parse(source)
+      artifactBytes(artifact)
+      artifactValue = artifact
+    } catch { /* No usable helper in this build. */ }
   }
-  const artifact = artifactValue
-  if (!artifact || typeof artifact.sha256 !== 'string') return null
+  return artifactValue
+}
+
+/** Whether this build carries a usable helper. Without one, nothing recovers until Harness is reinstalled. */
+export function processImageHelperBundled(): boolean {
+  return bundledArtifact() !== null
+}
+
+export async function bundledProcessImageHelper(options: { retryUnavailable?: boolean } = {}): Promise<{ path: string; key: string } | null> {
+  const artifact = bundledArtifact()
+  if (!artifact) return null
   const key = `${env.ADAPTER_RUNTIME_DIR}\0${artifact.sha256}`
-  if ((retryAfter.get(key) ?? 0) > performance.now()) return null
+  // Optional discovery backs off failed probes. Control must confirm recovery on its own
+  // deadline: its healthy owner may be unrelated to the failed discovery request.
+  if (!options.retryUnavailable && (retryAfter.get(key) ?? 0) > performance.now()) return null
   let helper = prepared.get(key)
   if (!helper) {
     helper = prepareProcessImageHelper(artifact, env.ADAPTER_RUNTIME_DIR)
@@ -152,7 +186,7 @@ async function bundledHelper(): Promise<{ path: string; key: string } | null> {
         if (!path) {
           prepared.delete(key)
           retryAfter.set(key, performance.now() + 60_000)
-        }
+        } else retryAfter.delete(key)
         return path
       })
     prepared.set(key, helper)
@@ -161,34 +195,55 @@ async function bundledHelper(): Promise<{ path: string; key: string } | null> {
   return path ? { path, key } : null
 }
 
+/** An evicted extracted file can be recreated from pinned bundle bytes. This forgets
+ * preparation only; no process result is cached or made available by a spawn failure. */
+export function invalidateProcessImageHelper(key: string, delay = 0): void {
+  prepared.delete(key)
+  timingOutSince.delete(key)
+  if (delay) retryAfter.set(key, performance.now() + delay)
+  else retryAfter.delete(key)
+}
+
 /** A fresh kernel query on every call. Only the immutable executable's
- * preparation is shared; no PID, image or completed process result is cached. */
+ * preparation is shared; neither images nor unavailable PID results are cached. */
 export async function nativeProcessImages(
   pids: readonly number[], timeout: number,
-): Promise<Map<number, NativeProcessImage>> {
-  const empty = new Map<number, NativeProcessImage>()
+): Promise<{ images: Map<number, NativeProcessImage>; unavailable: Set<number> }> {
+  const empty = { images: new Map<number, NativeProcessImage>(), unavailable: new Set<number>() }
   if (platform() !== 'darwin' || !pids.length || pids.length > MAX_PIDS
     || !pids.every(validPid) || !Number.isFinite(timeout) || timeout <= 0) return empty
   const deadline = performance.now() + timeout
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     // A slow cache filesystem must not block discovery or start a late helper.
-    const helper = await Promise.race([bundledHelper(), new Promise<null>(resolve => {
+    const helper = await Promise.race([bundledProcessImageHelper(), new Promise<null>(resolve => {
       timer = setTimeout(() => resolve(null), timeout)
     })])
     const remaining = Math.floor(deadline - performance.now())
     if (!helper || remaining <= 0) return empty
     return await new Promise(resolve => {
-      execFile(helper.path, ['--paths', ...new Set(pids).values()].map(String),
-        { timeout: remaining, maxBuffer: 4 * 1024 * 1024, env: psEnv() }, (error, stdout) => {
-          const images = parseNativeProcessImages(stdout ?? '', new Set(pids))
-          if (error && !images.size) {
-            // A missing/blocked helper must not become a failed spawn every
-            // reconcile. Retry preparation later; ordinary discovery continues.
-            prepared.delete(helper.key)
-            retryAfter.set(helper.key, performance.now() + 60_000)
-          }
-          resolve(images)
+      probeExecFile(execFile)(helper.path, ['--paths', ...new Set(pids).values()].map(String),
+        { timeout: remaining, maxBuffer: 4 * 1024 * 1024, env: psEnv() }, (error, stdout, _stderr, outcome) => {
+          const result = parseNativeProcessImages(stdout ?? '', new Set(pids))
+          if (error && !result.images.size) {
+            const now = performance.now()
+            // Killed at its deadline: the worker says so; in this thread, Node's kill carries no code (maxBuffer's does).
+            const timedOut = outcome ? outcome.timedOut : error.killed === true && error.code == null
+            const before = timingOutSince.get(helper.key)
+            // A timeout long after the last is a new window, not the old one going on.
+            const since = before && now - before.last < TIMING_OUT_MS ? before.since : now
+            if (timedOut && now - since < TIMING_OUT_MS) {
+              if (since === now) console.warn(`[process-images] the helper did not answer in ${remaining} ms; lsof answers until it does`)
+              timingOutSince.set(helper.key, { since, last: now })
+            } else {
+              // A missing/blocked helper must not become a failed spawn every
+              // reconcile. Retry preparation later; ordinary discovery continues.
+              const why = timedOut ? `no answer for ${TIMING_OUT_MS} ms` : String(error.code ?? error.signal ?? 'no answer')
+              console.warn(`[process-images] the helper failed (${why}); lsof reads process images for 60 s`)
+              invalidateProcessImageHelper(helper.key, 60_000)
+            }
+          } else timingOutSince.delete(helper.key)
+          resolve(result)
         })
     })
   } catch { return empty }

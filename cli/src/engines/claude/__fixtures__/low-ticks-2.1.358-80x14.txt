@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;248m · [39mToppings
+
+  Which toppings should the pizza page offer?
+  [38;5;153m❯[39m [38;5;248m1.[39m [ ] [38;5;153mMushrooms
+[39m           [38;5;248mFresh ones, sliced
+[39m    [38;5;248m2.[39m [ ] Olives
+           [38;5;248mBlack or green
+[39m  [38;5;248m↓[39m [38;5;248m3.[39m [ ] Peppers
+           [38;5;248mRoasted first
+[39m       [1mSubmit
+[0m  [38;5;248m+2 more options
+[39m  [38;5;248m↑/↓ to navigate · space to toggle · esc to cancel

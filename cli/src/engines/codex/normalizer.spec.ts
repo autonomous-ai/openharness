@@ -1,5 +1,6 @@
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
-import { CodexNormalizer, codexMessagesToEvents, codexTaskError, lastCodexTurnText, windowCodexLines } from './normalizer.js'
+import { CodexNormalizer, codexGoalOf, codexMessagesToEvents, codexTaskError, codexTurnMark, lastCodexTurnText, windowCodexLines } from './normalizer.js'
 import type { CodexSubagentResolver } from './subagent.js'
 
 const line = (type: string, payload: Record<string, unknown>) => JSON.stringify({ type, payload })
@@ -496,6 +497,49 @@ describe('Codex `/goal` turns', () => {
   })
 })
 
+describe('the tags in a message Codex writes itself', () => {
+  const message = (text: string) => line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text }] })
+  const goal = (body: string) => message(`<codex_internal_context source="goal">${body}</codex_internal_context>`)
+  const done = JSON.stringify({ agent_path: 'child-1', status: { completed: 'Built' } })
+  /** What a message closes after child-1 was launched. */
+  const closes = (text: string) => {
+    const normalizer = new CodexNormalizer('live')
+    for (const raw of [
+      line('event_msg', { type: 'task_started' }),
+      line('response_item', { type: 'function_call', call_id: 'spawn-1', name: 'spawn_agent', arguments: JSON.stringify({ message: 'Build.' }) }),
+      line('response_item', { type: 'function_call_output', call_id: 'spawn-1', output: JSON.stringify({ agent_id: 'child-1' }) }),
+    ]) normalizer.ingest(raw)
+    return normalizer.ingest(message(text)).map((event) => event.type)
+  }
+
+  it.each([
+    ['space around it', '<objective> \n ship it\n </objective>', 'ship it'],
+    ['an empty one', '<objective> \n </objective>', null],
+    ['two: the first', '<objective>a</objective><objective>b</objective>', 'a'],
+    ['a second opening tag, which is text', '<objective>a<objective>b</objective>', 'a<objective>b'],
+    ['a closing tag before the opening one', '</objective><objective>a</objective>', 'a'],
+    ['no closing tag', '<objective>a', null],
+  ])('the objective of a goal: %s', (_name, body, objective) => { expect(codexGoalOf(goal(body))).toBe(objective) })
+
+  it.each([
+    ['closes its Task', `<subagent_notification>\n${done}\n</subagent_notification>`, ['tool_end']],
+    ['is read with text around it', `a <subagent_notification>${done}</subagent_notification> b`, ['tool_end']],
+    ['closes nothing when it is empty', '<subagent_notification> </subagent_notification>', []],
+    ['closes nothing without its closing tag', `<subagent_notification>${done}`, []],
+  ])('the notice of a subagent %s', (_name, text, events) => { expect(closes(text)).toEqual(events) })
+
+  // Only vm can hold the test's own thread to a limit, a generous one: they ask for an answer, not a speed.
+  it('the objective of a goal answers for a long text', () => {
+    const raw = goal(`<objective>${' '.repeat(64_000)}x`)
+    expect(runInNewContext('read()', { read: () => codexGoalOf(raw) }, { timeout: 5_000 })).toBeNull()
+  }, 30_000)
+
+  it('the notice of a subagent answers for a long text', () => {
+    const text = `<subagent_notification>${' '.repeat(64_000)}x`
+    expect(runInNewContext('read()', { read: () => closes(text) }, { timeout: 5_000 })).toEqual([])
+  }, 30_000)
+})
+
 describe('codex turn failure', () => {
   // Verbatim from a real rollout: the turn ends, but with no agent message and the reason tucked into
   // task_complete — which is why the web used to show a turn that finished having said nothing.
@@ -624,6 +668,20 @@ describe('Codex rollout normalizer — the 0.147 TUI vocabulary', () => {
     expect(events.map((e) => (e.payload as { content: string }).content)).toEqual([
       'Looking at the tests first.', 'No phase here', 'Done.',
     ])
+    // The commentary says so, for whoever needs the answer alone (core/turns/ends.ts): the engine reader leaves it out of a turn's text.
+    expect(events.map((e) => e.payload)).toEqual([
+      { content: 'Looking at the tests first.', commentary: true }, { content: 'No phase here' }, { content: 'Done.' },
+    ])
+  })
+
+  it('says commentary of the old vocabulary, flat in its message, as well', () => {
+    const normalizer = new CodexNormalizer('live')
+    normalizer.ingest(line('event_msg', { type: 'user_message', message: 'go' }))
+    const events = [
+      line('event_msg', { type: 'agent_message', phase: 'commentary', message: 'Working on it.' }),
+      line('event_msg', { type: 'agent_message', phase: 'final_answer', message: 'Done.' }),
+    ].flatMap((raw) => normalizer.ingest(raw))
+    expect(events.map((e) => e.payload)).toEqual([{ content: 'Working on it.', commentary: true }, { content: 'Done.' }])
   })
 
   it('replays to the same history shape as the old vocabulary', () => {
@@ -642,5 +700,266 @@ describe('Codex rollout normalizer — the 0.147 TUI vocabulary', () => {
     const windowed = windowCodexLines([...fixtureNew, ...fixtureNew], { limit: 3 })
     expect(windowed.window[0]).toBe(fixtureNew[2])   // the UserMessage line opens the page
     expect(windowed.hasMore).toBe(true)
+  })
+})
+
+/**
+ * Codex 0.160 runs sub-agents as "multi-agent v2" (`multi_agent_version: "v2"` in turn_context), and records
+ * them in a vocabulary the Task tree never read (shapes measured on real 0.160.0 rollouts; text invented):
+ *
+ *   function_call        spawn_agent (namespace "collaboration"), args { task_name, agent_type, message }
+ *   item_completed       SubAgentActivity { id: <spawn call id>, kind: "started", agent_thread_id, agent_path }
+ *   function_call_output { "task_name": "/root/<name>" }  — no agent_id, no thread_id, no nickname
+ *   agent_message        { author: "/root/<name>", recipient: "/root", content: [input_text "Message Type: …\n…Payload:\n<text>"] }
+ *   item_completed       SubAgentActivity { kind: "completed", agent_thread_id, agent_path }
+ *
+ * and never the `<subagent_notification>` the v1 vocabulary closed a Task on. Read with v1's rules, the spawn's
+ * output named no child, so every sub-agent Codex started closed at once as "Task failed: {"task_name":…}".
+ */
+describe('Codex sub-agents — the 0.160 multi-agent v2 vocabulary', () => {
+  const childThread = '01a20000-1111-7222-8333-944445555666'
+  const spawnCall = 'call_spawnScout0001'
+  const message = (text: string, kind = 'FINAL_ANSWER') => line('response_item', {
+    type: 'agent_message',
+    author: '/root/scout',
+    recipient: '/root',
+    content: [
+      { type: 'input_text', text: `Message Type: ${kind}\nTask name: /root\nSender: /root/scout\nPayload:\n${text}` },
+      { type: 'encrypted_content', encrypted_content: 'gAAAA-invented' },
+    ],
+  })
+  const spawned = [
+    line('event_msg', { type: 'task_started', turn_id: 'turn-1' }),
+    line('event_msg', { type: 'item_completed', item: { type: 'UserMessage', id: 'u1', content: [{ type: 'text', text: 'Send a scout to count the fixtures' }] } }),
+    line('response_item', {
+      type: 'function_call',
+      namespace: 'collaboration',
+      name: 'spawn_agent',
+      call_id: spawnCall,
+      arguments: JSON.stringify({ task_name: 'scout', agent_type: 'explorer', message: 'Count the fixtures under test/. Report the number.' }),
+    }),
+    line('event_msg', { type: 'item_completed', item: { type: 'SubAgentActivity', id: spawnCall, kind: 'started', agent_thread_id: childThread, agent_path: '/root/scout' } }),
+    line('response_item', { type: 'function_call_output', call_id: spawnCall, output: JSON.stringify({ task_name: '/root/scout' }) }),
+  ]
+  const finished = [
+    line('inter_agent_communication_metadata', { trigger_turn: false }),
+    message('There are 12 fixtures.'),
+    line('event_msg', { type: 'item_completed', item: { type: 'SubAgentActivity', id: 'subagent-completed-01a2', kind: 'completed', agent_thread_id: childThread, agent_path: '/root/scout' } }),
+    line('event_msg', { type: 'item_completed', item: { type: 'AgentMessage', content: [{ type: 'Text', text: 'The scout counted 12.' }], phase: 'final_answer' } }),
+    line('event_msg', { type: 'task_complete', turn_id: 'turn-1' }),
+  ]
+  // The parent writing to its child mid-task: hidden like the other orchestration calls, and no result.
+  const followUp = [
+    line('response_item', { type: 'function_call', namespace: 'collaboration', name: 'send_message', call_id: 'call_nudge01', arguments: JSON.stringify({ target: 'scout', message: 'Include the snapshots.' }) }),
+    line('event_msg', { type: 'item_completed', item: { type: 'SubAgentActivity', id: 'call_nudge01', kind: 'interacted', agent_thread_id: childThread, agent_path: '/root/scout' } }),
+    line('response_item', { type: 'function_call_output', call_id: 'call_nudge01', output: '' }),
+  ]
+  const resolver: CodexSubagentResolver = () => ({ events: [], agentType: 'Goodall', totalToolUseCount: 2, totalTokens: 900, totalDurationMs: 4_000 })
+
+  it('opens the Task when Codex starts the sub-agent, not a failure', () => {
+    const normalizer = new CodexNormalizer('live', resolver)
+    const events = spawned.flatMap((raw) => normalizer.ingest(raw))
+
+    expect(events.map((event) => event.type)).toEqual(['turn_started', 'tool_start'])
+    expect(events[1]).toEqual({
+      type: 'tool_start',
+      payload: {
+        id: spawnCall,
+        tool: 'Task',
+        input: { subagent_type: 'explorer', name: 'scout', title: 'Count the fixtures under test/', description: 'Count the fixtures under test/. Report the number.' },
+      },
+    })
+  })
+
+  it('closes the Task when the sub-agent completes, with what it reported, keyed by its thread', () => {
+    const resolveSubagent = vi.fn(resolver)
+    const normalizer = new CodexNormalizer('live', resolveSubagent)
+    const events = [...spawned, ...followUp, ...finished].flatMap((raw) => normalizer.ingest(raw))
+
+    expect(events.map((event) => event.type)).toEqual(['turn_started', 'tool_start', 'tool_end', 'text_delta', 'turn_ended'])
+    expect(events[2].payload).toMatchObject({
+      id: spawnCall,
+      tool: 'Task',
+      isError: false,
+      output: 'There are 12 fixtures.',
+      subagent: { agentId: childThread, agentType: 'Goodall', totalToolUseCount: 2, totalTokens: 900, totalDurationMs: 4_000 },
+    })
+    expect(resolveSubagent).toHaveBeenCalledWith(childThread)
+  })
+
+  it('reports a final answer over a later progress message, and says completed when the child sent none', () => {
+    const answered = new CodexNormalizer('live', resolver)
+    const late = [...spawned, message('Final count: 12.'), message('Anything else?', 'MESSAGE'), ...finished.slice(2)]
+      .flatMap((raw) => answered.ingest(raw))
+    expect(late.find((event) => event.type === 'tool_end')?.payload).toMatchObject({ output: 'Final count: 12.', isError: false })
+
+    const silent = new CodexNormalizer('live', resolver)
+    const quiet = [...spawned, ...finished.slice(2)].flatMap((raw) => silent.ingest(raw))
+    expect(quiet.find((event) => event.type === 'tool_end')?.payload).toMatchObject({ output: 'Subagent completed', isError: false })
+  })
+
+  it('replays the same Task to history', () => {
+    const events = codexMessagesToEvents([...spawned, ...finished], resolver)
+    const task = events.filter((event) => (event.type === 'tool_start' || event.type === 'tool_end') && event.payload.tool === 'Task')
+    expect(task.map((event) => event.type)).toEqual(['tool_start', 'tool_end'])
+    expect(task[1].payload).toMatchObject({ isError: false, output: 'There are 12 fixtures.', subagent: { agentId: childThread } })
+  })
+
+  it('still closes a Task by the child\'s path when its start was never read', () => {
+    // An attach can fold from the spawn's output alone. The output names the child by its path, and the
+    // completion carries the same path beside the thread id.
+    const normalizer = new CodexNormalizer('live', resolver)
+    const events = [spawned[2], spawned[4], ...finished.slice(0, 3)].flatMap((raw) => normalizer.ingest(raw))
+    expect(events.map((event) => event.type)).toEqual(['tool_start', 'tool_end'])
+    expect(events[1].payload).toMatchObject({ id: spawnCall, isError: false, output: 'There are 12 fixtures.', subagent: { agentId: '/root/scout' } })
+  })
+})
+
+/**
+ * Codex 0.160's non-blocking question (`request_user_input_async`, answered `{"accepted":true}` at once):
+ * the person's answer comes back later as a user message, wrapped (shape measured on real 0.160.0 rollouts;
+ * text invented):
+ *
+ *   <send_user_message_question_reply>
+ *   [{"answer":"…","question":"…","questionItemId":"…"}]
+ *   </send_user_message_question_reply>
+ *
+ * Read as typed text, that wrapper and its JSON were the person's message: in the live turn, the history,
+ * the recap and search.
+ */
+describe('Codex 0.160 — the answer to a non-blocking question', () => {
+  const reply = (answers: Array<Record<string, string>>) =>
+    `<send_user_message_question_reply>\n${JSON.stringify(answers)}\n</send_user_message_question_reply>`
+  const answered = reply([{ answer: 'Postgres', question: 'Which database should the service use?', questionItemId: '["q-1"]' }])
+  const userItem = (text: string) => line('event_msg', { type: 'item_completed', item: { type: 'UserMessage', id: 'u2', client_id: 'c2', content: [{ type: 'text', text, text_elements: [] }] } })
+  const fixture = [
+    line('event_msg', { type: 'task_started', turn_id: 'turn-1' }),
+    userItem('Set up the service'),
+    line('response_item', { type: 'function_call', name: 'request_user_input_async', call_id: 'call_q1', arguments: JSON.stringify({ questions: [{ title: 'Which database should the service use?', options: ['Postgres', 'SQLite'] }] }) }),
+    line('response_item', { type: 'function_call_output', call_id: 'call_q1', output: JSON.stringify({ accepted: true }) }),
+    line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text: answered }] }),
+    userItem(answered),
+    line('event_msg', { type: 'item_completed', item: { type: 'AgentMessage', content: [{ type: 'Text', text: 'Using Postgres.' }], phase: 'final_answer' } }),
+    line('event_msg', { type: 'task_complete', turn_id: 'turn-1' }),
+  ]
+
+  it('reads as the question and the answer, live', () => {
+    const normalizer = new CodexNormalizer('live')
+    const starts = fixture.flatMap((raw) => normalizer.ingest(raw)).filter((event) => event.type === 'turn_started')
+    expect(starts.map((event) => event.payload.userMessage)).toEqual(['Set up the service', 'Which database should the service use? → Postgres'])
+  })
+
+  it('reads the same in the history and the recap', () => {
+    const history = codexMessagesToEvents(fixture).filter((event) => event.type === 'user_message')
+    expect(history.map((event) => event.payload.content)).toEqual(['Set up the service', 'Which database should the service use? → Postgres'])
+    expect(lastCodexTurnText(fixture)).toEqual({ userMessage: 'Which database should the service use? → Postgres', assistantText: 'Using Postgres.' })
+  })
+
+  it('puts several answers one to a line, and an answer without its question as just the answer', () => {
+    const normalizer = new CodexNormalizer('live')
+    const text = reply([{ answer: 'Postgres', question: 'Database?' }, { answer: 'Yes' }, { question: 'Skipped?', answer: ' ' }])
+    expect(normalizer.ingest(userItem(text))).toEqual([{ type: 'turn_started', payload: { userMessage: 'Database? → Postgres\nYes' } }])
+  })
+
+  it('keeps what is inside a wrapper it cannot read, without the wrapper', () => {
+    const normalizer = new CodexNormalizer('live')
+    const text = '<send_user_message_question_reply>\nnot json\n</send_user_message_question_reply>'
+    expect(normalizer.ingest(userItem(text))).toEqual([{ type: 'turn_started', payload: { userMessage: 'not json' } }])
+    expect(new CodexNormalizer('live').ingest(userItem(reply([])))).toEqual([{ type: 'turn_started', payload: { userMessage: '[]' } }])
+  })
+})
+
+describe('Codex tool_end exit codes', () => {
+  const isError = (output: string, extra: object = {}, name = 'exec_command') => {
+    const n = new CodexNormalizer('live')
+    n.ingest(line('response_item', { type: 'function_call', call_id: 'c1', name, arguments: JSON.stringify({ cmd: 'ls' }) }))
+    return (n.ingest(line('response_item', { type: 'function_call_output', call_id: 'c1', output, ...extra }))[0].payload as { isError: boolean }).isError
+  }
+
+  it('reads a non-zero exit as an error when no is_error or status says so', () => {
+    expect(isError('Chunk ID: d9\nWall time: 0.3 seconds\nProcess exited with code 2\nOutput:\nboom')).toBe(true)
+    expect(isError('Exit code: 1\nWall time: 0.1 seconds\nOutput:\nboom')).toBe(true)
+    expect(isError('{"output":"boom","metadata":{"exit_code":1,"duration_seconds":0.1}}')).toBe(true)
+  })
+  it('leaves a non-shell tool alone, whatever its output says', () => {
+    expect(isError('Exit code: 1\nOutput:\nboom', {}, 'mcp__x__run')).toBe(false)
+    expect(isError('Process exited with code 2', {}, 'web_search')).toBe(false)
+  })
+  it('leaves a zero exit alone', () => {
+    expect(isError('Process exited with code 0\nOutput:\nok')).toBe(false)
+    expect(isError('Exit code: 0\nOutput:\nok')).toBe(false)
+    expect(isError('{"output":"ok","metadata":{"exit_code":0}}')).toBe(false)
+  })
+})
+
+describe('Codex tool_end outputTail', () => {
+  const end = (output: string, name = 'exec_command') => {
+    const n = new CodexNormalizer('live')
+    n.ingest(line('response_item', { type: 'function_call', call_id: 'c1', name, arguments: JSON.stringify({ cmd: 'ls' }) }))
+    return n.ingest(line('response_item', { type: 'function_call_output', call_id: 'c1', output }))[0].payload as { output: string; outputTail: string }
+  }
+
+  it('is on a shell result only', () => {
+    expect('outputTail' in end('x')).toBe(true)
+    expect('outputTail' in end('x', 'mcp__x__run')).toBe(false)
+  })
+
+  it('keeps the last 600 raw characters beside the clipped head', () => {
+    const done = end('a'.repeat(4400) + 'z'.repeat(600))
+    expect(done.output.startsWith('a'.repeat(2000))).toBe(true)
+    expect(done.outputTail).toBe('z'.repeat(600))
+  })
+
+  it('is the output itself when it is 600 characters or fewer', () => {
+    const done = end('Tests: 44 passed')
+    expect(done.outputTail).toBe(done.output)
+  })
+})
+
+describe('Codex: a turn the person stopped', () => {
+  const say = (normalizer: CodexNormalizer, payload: object) => normalizer.ingest(JSON.stringify({ type: 'event_msg', payload }))
+
+  // Codex writes `reason` on every turn_aborted, in snake case (TurnAbortReason, 0.144 and 0.169). Only Interrupted is
+  // the person stopping the turn; a replaced turn, a review's end or a spent budget is the turn's plain end.
+  it('a turn the person stopped ends as aborted, a finished one does not', () => {
+    const normalizer = new CodexNormalizer('live')
+    say(normalizer, { type: 'user_message', message: 'go' })
+    expect(say(normalizer, { type: 'turn_aborted', reason: 'interrupted' }).at(-1)).toEqual({ type: 'turn_ended', payload: { aborted: true } })
+    say(normalizer, { type: 'user_message', message: 'again' })
+    expect(say(normalizer, { type: 'task_complete' }).at(-1)).toEqual({ type: 'turn_ended', payload: {} })
+  })
+
+  it.each([['replaced', 'replaced'], ['review_ended', 'review_ended'], ['budget_limited', 'budget_limited'], ['no reason', undefined]])(
+    'a turn Codex ended for %s ends plainly', (_, reason) => {
+      const normalizer = new CodexNormalizer('live')
+      say(normalizer, { type: 'user_message', message: 'go' })
+      expect(say(normalizer, { type: 'turn_aborted', reason }).at(-1)).toEqual({ type: 'turn_ended', payload: {} })
+    })
+
+  it('an abort with no turn open, or on a replay, ends nothing', () => {
+    expect(say(new CodexNormalizer('live'), { type: 'turn_aborted' })).toEqual([])
+    const replay = new CodexNormalizer('replay')
+    say(replay, { type: 'user_message', message: 'go' })
+    expect(say(replay, { type: 'turn_aborted' }).filter((event) => event.type === 'turn_ended')).toEqual([])
+  })
+})
+
+// The devices read a rollout newest first when Codex died, to tell a turn it left open from one it ended (#5545): the
+// newest record with a word is the task's state (lastAnswer.spec.ts readTurnOpen).
+describe('codexTurnMark', () => {
+  it('task_started opens a task', () => {
+    expect(codexTurnMark(line('event_msg', { type: 'task_started', turn_id: 'turn-1' }))).toBe(true)
+  })
+
+  it('task_complete and turn_aborted end it', () => {
+    expect(codexTurnMark(line('event_msg', { type: 'task_complete', turn_id: 'turn-1' }))).toBe(false)
+    expect(codexTurnMark(line('event_msg', { type: 'turn_aborted', reason: 'interrupted' }))).toBe(false)
+  })
+
+  it('a message whose text names task_complete, a response item of that type, or a line that is not JSON: nothing', () => {
+    expect(codexTurnMark(line('event_msg', { type: 'agent_message', message: '{"type":"task_complete"}' }))).toBeNull()
+    expect(codexTurnMark(line('response_item', { type: 'task_complete' }))).toBeNull()
+    expect(codexTurnMark(line('event_msg', { type: 'agent_message', message: 'working' }))).toBeNull()
+    expect(codexTurnMark('not json')).toBeNull()
   })
 })

@@ -78,7 +78,11 @@ class _Notifier extends AppNotifier {
   Future<void> probeEngines(String machineId, {bool force = false}) async {}
 
   @override
-  Future<void> probeDsh(String machineId, {bool force = false}) async {}
+  Future<void> probeDsh(
+    String machineId, {
+    bool force = false,
+    bool userAction = false,
+  }) async {}
 
   @override
   Future<Map<String, dynamic>> listCodexProfiles(
@@ -140,7 +144,9 @@ class _Notifier extends AppNotifier {
     bool bypassPermission = false,
     String? permissionMode,
     String? codexHome,
+    String? claudeHome,
     String? dsh,
+    String? swarmRole,
     GridModel? model,
     String? prompt,
     String? name,
@@ -150,6 +156,7 @@ class _Notifier extends AppNotifier {
     PaneSplitRequest? split,
     AgentCreationAttempt? attempt,
     HarnessPlacement? placement,
+    bool browser = false,
   }) async {
     launches.add({'engine': engine, 'dsh': dsh});
     return 'Test launch refused.';

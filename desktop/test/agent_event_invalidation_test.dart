@@ -1,8 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
-import 'package:harness/state/status_menu.dart';
+import 'package:harness/state/terminal_pane.dart';
 
+import 'activity_evidence_test.dart' show workingSessions;
 import 'swarm_state_test.dart' show createApp;
 
 const _snapshot = <String, dynamic>{
@@ -22,6 +23,109 @@ Future<void> _sync(AppNotifier app, Map<String, dynamic> raw) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  group('agent_created', () {
+    late AppNotifier app;
+    late MachineState machine;
+    var notifications = 0;
+
+    setUp(() {
+      app = createApp(connected: true, agents: 1);
+      addTearDown(app.dispose);
+      machine = app.stateOf('m')!
+        ..agentsListedOnce = true
+        ..agents = [Agent.fromJson(_snapshot)];
+      notifications = 0;
+      app.addListener(() => notifications++);
+    });
+
+    Future<void> created(Map<String, dynamic> agent) =>
+        app.handleEventForTest('m', {
+          'type': 'agent_created',
+          'payload': {'agent': agent},
+        });
+
+    test('a repeated snapshot wakes no listeners', () async {
+      final roster = machine.agents;
+      await created({..._snapshot});
+      expect(machine.agents, same(roster));
+      expect(notifications, 0);
+    });
+
+    test('a changed snapshot still notifies', () async {
+      await created({..._snapshot, 'name': 'Renamed'});
+      expect(machine.agents.single.name, 'Renamed');
+      expect(notifications, 1);
+    });
+
+    test('creation compares the full snapshot by value', () async {
+      final changes = [
+        {'startedBy': 'agent'},
+        {
+          'launchArgs': ['--chrome'],
+        },
+        {'selectedModel': 'runtime-v1:a0:codex:gpt-6@high'},
+        {'selectedModel': 'runtime-v1:a0:codex:GPT-6@high'},
+        {
+          'location': 'cloud',
+          'cloud': {'messages': 1},
+        },
+        {
+          'location': 'cloud',
+          'cloud': {'messages': 2},
+        },
+        {
+          'location': 'cloud',
+          'cloud': {
+            'messages': 2,
+            'links': [
+              {'label': 'Review', 'url': 'https://example.invalid/review'},
+            ],
+          },
+        },
+      ];
+      var snapshot = _snapshot;
+      for (final change in changes) {
+        snapshot = {...snapshot, ...change};
+        notifications = 0;
+        await created(snapshot);
+        expect(notifications, 1, reason: change.keys.join(', '));
+        final roster = machine.agents;
+        await created(snapshot);
+        expect(notifications, 1);
+        expect(machine.agents, same(roster));
+      }
+    });
+
+    test('an already listed child can still open beside its parent', () async {
+      final child = {
+        ..._snapshot,
+        'id': 'child',
+        'parentAgentId': 'a0',
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+      };
+      machine.agents.add(Agent.fromJson(child));
+      app.panes.add(TerminalPane(id: 100, machineId: 'm', agentId: 'a0'));
+      final roster = machine.agents;
+      await created(child);
+      expect(machine.agents, same(roster));
+      expect(app.panes.map((p) => p.agentId), ['a0', 'child']);
+      expect(notifications, greaterThan(0));
+    });
+
+    test('an unchanged snapshot can still attach a waiting pane', () async {
+      final pane = TerminalPane(id: 100, machineId: 'm', agentId: 'a0');
+      app.panes.add(pane);
+      machine
+        ..terminalCapabilityAvailable = true
+        ..terminalNoTakeoverAvailable = true;
+      final roster = machine.agents;
+      await created(_snapshot);
+      expect(machine.agents, same(roster));
+      expect(pane.session, isNotNull);
+      expect(notifications, greaterThan(0));
+    });
+  });
+
   test(
     'old conversation activity cannot revive a replaced or stopped harness',
     () async {
@@ -37,16 +141,16 @@ void main() {
           });
 
       await activity('turn_heartbeat', 'conversation');
-      expect(statusMenuWorkingEntries(app).single['agentId'], 'a0');
+      expect(workingSessions(app).single.agent.id, 'a0');
       await _sync(app, {..._snapshot, 'sessionId': 'replacement'});
-      expect(statusMenuWorkingEntries(app), isEmpty);
+      expect(workingSessions(app), isEmpty);
       await activity('turn_heartbeat', 'conversation');
       await activity('turn_started', 'conversation');
-      expect(statusMenuWorkingEntries(app), isEmpty);
+      expect(workingSessions(app), isEmpty);
 
       await activity('turn_started', 'replacement');
       await activity('turn_ended', 'conversation');
-      expect(statusMenuWorkingEntries(app).single['sessionId'], 'replacement');
+      expect(workingSessions(app).single.agent.sessionId, 'replacement');
       await _sync(app, {
         ..._snapshot,
         'sessionId': 'replacement',
@@ -55,7 +159,7 @@ void main() {
       expect(app.agentIsProcessing('m', 'a0'), isFalse);
       await activity('turn_heartbeat', 'replacement');
       expect(app.agentIsProcessing('m', 'a0'), isFalse);
-      expect(statusMenuWorkingEntries(app), isEmpty);
+      expect(workingSessions(app), isEmpty);
     },
   );
 
@@ -70,9 +174,9 @@ void main() {
         'type': 'turn_heartbeat',
         'payload': {'agentId': 'a0', 'sessionId': 'conversation'},
       });
-      expect(statusMenuWorkingEntries(app), hasLength(1));
+      expect(workingSessions(app), hasLength(1));
       await tester.pump(const Duration(seconds: 13));
-      expect(statusMenuWorkingEntries(app), isEmpty);
+      expect(workingSessions(app), isEmpty);
       expect(app.stateOf('m')!.agents.first.terminalAvailable, isTrue);
     },
   );

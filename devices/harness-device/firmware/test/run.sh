@@ -15,20 +15,35 @@ trap 'rm -rf "$out"' EXIT
 
 # The vectors are generated, not written. Regenerating first means a stale file cannot pass as agreement.
 python3 "$here/../scripts/gen_cable_vectors.py" --check
-python3 "$here/../scripts/gen_tux_moods.py" --check
 python3 "$here/../scripts/gen_pets.py" --check
 python3 "$here/../scripts/gen_arc_geometry.py" --check
+python3 "$here/../scripts/gen_needs_bubble.py" --check
+python3 "$here/test_needs_bubble.py"
+python3 "$here/test_needs_glow.py"
+python3 "$here/test_ring_raster.py"
+python3 "$here/test_pets_layout.py"
+python3 "$here/test_pets_golden.py"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -o "$out/test_character" "$here/test_character.c" \
-   "$here/../main/ui/habitat/character.c" "$here/../main/ui/habitat/illustrated.c" "$here/../main/ui/habitat/character_motion.c" \
-   "$here/../main/ui/habitat/character_layout.c" "$here/../main/ui/habitat/tux.c" \
+   -I "$here/../main" -o "$out/test_character" "$here/test_character.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c" \
+   "$here/../main/ui/habitat/character.c" "$here/../main/ui/habitat/character_motion.c" \
+   "$here/../main/ui/habitat/character_layout.c" \
    "$here/../main/ui/habitat/focus.c" "$here/../main/ui/habitat/lvgl_fonts.c" "$here/../main/ui/habitat/lvgl_icons.c" "$here/../main/ui/habitat/focus_marks.c" "$here/../main/ui/habitat/focus_faces.c" "$here/../main/ui/habitat/pets.c" \
-   "$here/../main/ui/habitat/octopus.c" "$here/../main/ui/habitat/octopus_font.c" \
-   "$here/../main/ui/habitat/ascii_clip.c" \
    "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
-"$out/test_character"
+"$out/test_character" "$here/vectors/pet_min.hpet"
+# The same source again, only the custom-pet cases, under the address sanitizer: a pack read after it is freed.
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${PET_SANITIZERS:-address,undefined}" \
+   -I "$here/../main" -o "$out/test_character_asan" "$here/test_character.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c" \
+   "$here/../main/ui/habitat/character.c" "$here/../main/ui/habitat/character_motion.c" \
+   "$here/../main/ui/habitat/character_layout.c" \
+   "$here/../main/ui/habitat/focus.c" "$here/../main/ui/habitat/lvgl_fonts.c" "$here/../main/ui/habitat/lvgl_icons.c" "$here/../main/ui/habitat/focus_marks.c" "$here/../main/ui/habitat/focus_faces.c" "$here/../main/ui/habitat/pets.c" \
+   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c" -lm
+"$out/test_character_asan" "$here/vectors/pet_min.hpet" --custom-only
 python3 "$here/test_character_preferences.py"
+
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
+   -I "$here/../main" -o "$out/test_elapsed" "$here/test_elapsed.c" "$here/../main/elapsed.c"
+"$out/test_elapsed"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 \
    -o "$out/test_cable_frame" "$here/test_cable_frame.c" "$here/../main/cable_frame.c"
@@ -76,6 +91,11 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bou
 "$out/test_arc_bounds"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
+   -o "$out/test_arc_inner" "$here/test_arc_inner.c" \
+   "$here/../main/ui/habitat/focus_faces.c" "$here/../main/ui/habitat/lvgl_fonts.c" "$here/../main/ui/habitat/fonts.c"
+"$out/test_arc_inner"
+
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
    -I "$here/../main/ui/habitat" -o "$out/test_arc_ring" "$here/test_arc_ring.c" \
    "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c" -lm
 "$out/test_arc_ring"
@@ -84,6 +104,13 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bou
    -I "$here/../main/ui/habitat" -o "$out/test_cell_zoom" "$here/test_cell_zoom.c" \
    "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c" -lm
 "$out/test_cell_zoom"
+
+# Custom pets: the pack parser and store, on the daemon's own vector (cli/src/cable/pets/pack.ts). Address sanitizer
+# where the host has it, so a read past a pack or a use after the dropped pack's frame is an error, not a guess.
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${PET_SANITIZERS:-address,undefined}" \
+   -I "$here/../main" -o "$out/test_pet_store" "$here/test_pet_store.c" \
+   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c" -lm
+"$out/test_pet_store" "$here/vectors/pet_min.hpet" "$here/vectors/pet_min_v2.hpet"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
    -o "$out/test_voice_buffer" "$here/test_voice_buffer.c" "$here/../main/voice_buffer.c"
@@ -105,65 +132,34 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bou
    -o "$out/test_workspace" "$here/test_workspace.c" "$here/../main/ui/habitat/workspace.c"
 "$out/test_workspace"
 
-cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -o "$out/test_tim" "$here/test_tim.c" "$here/../main/ui/habitat/tim.c" "$here/../main/ui/habitat/character_motion.c" "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
-"$out/test_tim"
-
-cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -o "$out/test_octopus" "$here/test_octopus.c" "$here/../main/ui/habitat/octopus.c" \
-   "$here/../main/ui/habitat/octopus_font.c" "$here/../main/ui/habitat/ascii_clip.c" "$here/../main/ui/habitat/tim.c" "$here/../main/ui/habitat/character_motion.c" "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
-"$out/test_octopus"
-
-cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -I "$here/../main/ui/habitat" -I "$here" -o "$out/test_renderer_reference" \
-   "$here/test_renderer_reference.c" "$here/reference48/terminal_ref.c" "$here/reference48/octopus_ref.c" \
-   "$here/../main/ui/habitat/octopus.c" "$here/../main/ui/habitat/ascii_clip.c" \
-   "$here/../main/ui/habitat/octopus_font.c" "$here/../main/ui/habitat/tim.c" "$here/../main/ui/habitat/character_motion.c" "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
-"$out/test_renderer_reference"
-
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" -DDEVICE_LAYOUT_BENCH=1 \
-   -o "$out/test_ascii_scene" "$here/test_ascii_scene.c" "$here/../main/ui/habitat/octopus.c" \
-   "$here/../main/ui/habitat/octopus_font.c" "$here/../main/ui/habitat/ascii_clip.c" "$here/../main/ui/habitat/tim.c" "$here/../main/ui/habitat/character_motion.c" "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
+   -o "$out/test_ascii_scene" "$here/test_ascii_scene.c" "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
 "$out/test_ascii_scene"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -o "$out/test_glyph_cache" "$here/test_glyph_cache.c" "$here/../main/ui/habitat/octopus.c" \
-   "$here/../main/ui/habitat/octopus_font.c" "$here/../main/ui/habitat/ascii_clip.c" "$here/../main/ui/habitat/tim.c" "$here/../main/ui/habitat/character_motion.c" "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
+   -o "$out/test_glyph_cache" "$here/test_glyph_cache.c" "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
 "$out/test_glyph_cache"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -DDEVICE_LAYOUT_BENCH=1 -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -o "$out/test_raster_ascii" "$here/test_raster_ascii.c" "$here/../main/ui/habitat/octopus.c" \
-   "$here/../main/ui/habitat/octopus_font.c" "$here/../main/ui/habitat/ascii_clip.c" "$here/../main/ui/habitat/tim.c" "$here/../main/ui/habitat/character_motion.c" "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
+   -o "$out/test_raster_ascii" "$here/test_raster_ascii.c" "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
 "$out/test_raster_ascii"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -DDEVICE_LAYOUT_BENCH=1 -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -o "$out/test_damage_delta" "$here/test_damage_delta.c" "$here/../main/ui/habitat/octopus.c" \
-   "$here/../main/ui/habitat/octopus_font.c" "$here/../main/ui/habitat/ascii_clip.c" "$here/../main/ui/habitat/tim.c" "$here/../main/ui/habitat/character_motion.c" "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
+   -o "$out/test_damage_delta" "$here/test_damage_delta.c" "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
 "$out/test_damage_delta"
 
+# Real Focus faces (several recaps, moods, engines, pet frames): ht_damage()'s rectangles alone rebuild the next frame.
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
+   -I "$here/../main" -o "$out/test_damage_focus" "$here/test_damage_focus.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c" \
+   "$here/../main/ui/habitat/character.c" "$here/../main/ui/habitat/character_motion.c" \
+   "$here/../main/ui/habitat/character_layout.c" \
+   "$here/../main/ui/habitat/focus.c" "$here/../main/ui/habitat/lvgl_fonts.c" "$here/../main/ui/habitat/lvgl_icons.c" "$here/../main/ui/habitat/focus_marks.c" "$here/../main/ui/habitat/focus_faces.c" "$here/../main/ui/habitat/pets.c" \
+   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c" -lm
+"$out/test_damage_focus"
+
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -DDEVICE_LAYOUT_BENCH=1 -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -o "$out/test_damage_bands" "$here/test_damage_bands.c" "$here/../main/ui/habitat/octopus.c" \
-   "$here/../main/ui/habitat/octopus_font.c" "$here/../main/ui/habitat/ascii_clip.c" "$here/../main/ui/habitat/tim.c" "$here/../main/ui/habitat/character_motion.c" "$here/../main/ui/habitat/character_layout.c" \
-   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
+   -o "$out/test_damage_bands" "$here/test_damage_bands.c" "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
 "$out/test_damage_bands"
-
-cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -DDEVICE_LAYOUT_BENCH=1 -o "$out/test_ascii_clip" "$here/test_ascii_clip.c" "$here/../main/ui/habitat/ascii_clip.c"
-"$out/test_ascii_clip"
-python3 "$here/test_octopus_art.py"
-
-cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
-   -o "$out/test_creature_gallery" "$here/test_creature_gallery.c" \
-   "$here/../main/ui/habitat/creature_gallery.c" "$here/../main/ui/habitat/creature_font.c" \
-   "$here/../main/ui/habitat/terminal.c" "$here/../main/ui/habitat/fonts.c"
-"$out/test_creature_gallery"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
    -o "$out/test_selection" "$here/test_selection.c" "$here/../main/ui/habitat/selection.c"
@@ -185,21 +181,33 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bou
    -o "$out/test_draft" "$here/test_draft.c" "$here/../main/ui/habitat/draft.c"
 "$out/test_draft"
 
+# The needs rows with no renderer and no RTOS beside them; again under the address sanitizer, as each list is copied over
+# the rows the page, a send and the bell point at.
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
+   -o "$out/test_needs" "$here/test_needs.c" "$here/../main/ui/habitat/needs.c"
+"$out/test_needs"
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${PET_SANITIZERS:-address,undefined}" \
+   -o "$out/test_needs_asan" "$here/test_needs.c" "$here/../main/ui/habitat/needs.c"
+"$out/test_needs_asan"
+
 python3 "$here/test_search_ui.py"
 python3 "$here/test_draft_ui.py"
 python3 "$here/test_question_ui.py"
 python3 "$here/test_voice_ui.py"
+python3 "$here/test_no_inbox.py"
 python3 "$here/test_touch_ui.py"
 python3 "$here/test_brightness_ui.py"
 # The preferences the desktop app now owns, driven through the device's own read/apply/worker path.
 python3 "$here/test_device_settings.py"
 python3 "$here/test_touch_driver.py"
+python3 "$here/test_ptt.py"
 python3 "$here/test_render_guard.py"
 python3 "$here/test_display_power.py"
 python3 "$here/test_machine_ui.py"
 python3 "$here/test_reload_threads.py"
 python3 "$here/test_agent_snapshot.py"
 python3 "$here/test_cable_session.py"
+python3 "$here/test_hello_pace.py"
 python3 "$here/test_cable_idle.py"
 python3 "$here/test_fw_update.py"
 python3 "$here/test_cable_logging.py"
@@ -223,10 +231,9 @@ if [[ -n "${IDF_PATH:-}" ]]; then
         "$here/../main/cable_scroll.c" "$IDF_PATH/components/json/cJSON/cJSON.c"
     "$out/test_cable_scroll"
     python3 "$here/test_cable_json_parse.py"
-    python3 "$here/test_companion_protocol.py"
     python3 "$here/test_cable_identity.py"
     python3 "$here/test_cable_models.py"
     python3 "$here/test_cable_outbound.py"
+    python3 "$here/test_cable_needs.py"
 fi
 
-python3 "$here/test_companions.py"

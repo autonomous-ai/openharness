@@ -14,6 +14,7 @@ const voiceLanguages = <VoiceLanguage>[
   (code: 'fr', name: 'Français'),
   (code: 'ja', name: '日本語'),
   (code: 'it', name: 'Italiano'),
+  (code: 'de', name: 'Deutsch'),
 ];
 
 bool isVoiceLanguage(String? code) =>

@@ -8,11 +8,17 @@ import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
 import '../state/swarm_navigation.dart';
 import '../state/swarm_search.dart';
+import '../state/workspace_chrome.dart';
 import 'desktop_chrome.dart';
+import 'finger_target.dart';
 import 'box_chrome.dart' show ReadlineKeys;
 import 'swarm_switcher.dart';
 import 'swarm_search_input.dart';
 import 'key_hints.dart';
+import 'machine_picker_extras.dart';
+import 'swarm_resource_preview.dart' show resourcePreviewFormFocused;
+
+part 'desktop_search_pages.dart';
 
 /// A desktop command palette over the existing search and activation pipeline.
 /// Category buttons edit the same query as keyboard prefixes; no second index.
@@ -27,6 +33,7 @@ class DesktopSearchPanel extends StatelessWidget {
     required this.onRefocus,
     required this.previewBuilder,
     this.showsBack = false,
+    this.machineHooks,
   });
 
   final SwarmSearchController search;
@@ -39,6 +46,27 @@ class DesktopSearchPanel extends StatelessWidget {
   /// True puts a clickable Back before the scopes while a machine or project
   /// is open — the click for what Escape does.
   final bool showsBack;
+
+  /// What Machines needs beyond its rows: which computer this window shows, the account's device
+  /// notices, and Add machine · Add phone · History… under the list. Null leaves Machines its rows.
+  final MachinePickerHooks? machineHooks;
+
+  /// The least height the window needs for Machines' extras above and below its list: a window
+  /// too short for both keeps the list, and the extras come back with the room.
+  static const machineExtrasMinHeight = 560.0;
+
+  MachinePickerHooks? _machineHooks(BuildContext context) =>
+      MediaQuery.sizeOf(context).height >=
+          MediaQuery.textScalerOf(context).scale(machineExtrasMinHeight)
+      ? machineHooks
+      : null;
+
+  void _addMachine() {
+    search.setQuery('@');
+    final index = search.rows.indexWhere((row) => row.isCreate);
+    if (index >= 0) search.move(index - search.cursor);
+    onRefocus();
+  }
 
   static const maxWidth = 1120.0;
   static const maxHeight = 680.0;
@@ -69,15 +97,58 @@ class DesktopSearchPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Only a host that can go compact (the web) pages its results; Desktop,
+    // which sets no compactBelow, builds the panel as it always has.
+    if (WorkspaceChrome.of(context).compactBelow <= 0) {
+      return _panel(context, null);
+    }
+    return _SearchPages(
+      search: search,
+      onChoose: onChoose,
+      onRefocus: onRefocus,
+      builder: _panel,
+    );
+  }
+
+  /// The panel; [pages] is non-null on a phone, where the results and a row's
+  /// details are two pages under the search field and its scopes.
+  Widget _panel(BuildContext context, _SearchPagesState? pages) {
     grid.AppTheme.watch(context);
+    // A phone's buttons are a finger's size; a mouse keeps 32. On a phone the
+    // three glyphs share one size, and the row's right inset puts Close's glyph
+    // as far from the edge as the search glyph is on the left.
+    final compact = workspaceIsCompact(context);
+    final button = compact ? kFingerTarget : 32.0;
+    final glyph = compact ? 20.0 : 18.0;
+    final hooks = _machineHooks(context);
+    Widget machineHeader(MachinePickerHooks hooks) => ListenableBuilder(
+      listenable: search,
+      builder: (context, _) => search.isMachineMode
+          ? MachinePickerHeader(search: search, hooks: hooks)
+          : const SizedBox.shrink(),
+    );
+    Widget machineFooter(MachinePickerHooks hooks) => ListenableBuilder(
+      listenable: search,
+      builder: (context, _) => search.isMachineMode
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Divider(height: 1, color: DesktopChrome.rim),
+                MachinePickerFooter(
+                  search: search,
+                  hooks: hooks,
+                  onAddMachine: _addMachine,
+                ),
+              ],
+            )
+          : const SizedBox.shrink(),
+    );
     return DesktopChrome(
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: maxWidth,
-            maxHeight: maxHeight,
-          ),
+          constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
           child: DesktopDialogSurface(
             key: const ValueKey('swarm-search-results'),
             child: Column(
@@ -93,7 +164,12 @@ class DesktopSearchPanel extends StatelessWidget {
                     ),
                   ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 12, 16, 8),
+                  padding: EdgeInsets.fromLTRB(
+                    24,
+                    12,
+                    compact ? 24 - (kFingerTarget - glyph) / 2 : 16,
+                    8,
+                  ),
                   child: Row(
                     children: [
                       Icon(
@@ -121,7 +197,7 @@ class DesktopSearchPanel extends StatelessWidget {
                       ValueListenableBuilder<TextEditingValue>(
                         valueListenable: editing,
                         builder: (context, value, _) => value.text.isEmpty
-                            ? const SizedBox(width: 32, height: 32)
+                            ? SizedBox.square(dimension: button)
                             : _toolbarButton(
                                 context,
                                 key: const ValueKey('search-clear-query'),
@@ -133,38 +209,41 @@ class DesktopSearchPanel extends StatelessWidget {
                                 },
                                 icon: Icon(
                                   AppIcons.circleX,
-                                  size: 16,
+                                  size: compact ? glyph : 16,
                                   color: DesktopChrome.muted,
                                 ),
                               ),
                       ),
-                      ListenableBuilder(
-                        listenable: search,
-                        builder: (context, _) => _toolbarButton(
-                          context,
-                          key: const ValueKey('search-toggle-preview'),
-                          tooltip: search.previewVisible
-                              ? 'Hide preview'
-                              : 'Show preview',
-                          isSelected: search.previewVisible,
-                          onPressed: search.supportsPreview
-                              ? () {
-                                  search.togglePreview();
-                                  onRefocus();
-                                }
-                              : null,
-                          icon: const AppPaneIcon(
-                            AppPaneSymbol.splitRight,
-                            size: 18,
+                      // A phone's preview is a page of its own: nothing to
+                      // show or hide beside the list.
+                      if (pages == null)
+                        ListenableBuilder(
+                          listenable: search,
+                          builder: (context, _) => _toolbarButton(
+                            context,
+                            key: const ValueKey('search-toggle-preview'),
+                            tooltip: search.previewVisible
+                                ? 'Hide preview'
+                                : 'Show preview',
+                            isSelected: search.previewVisible,
+                            onPressed: search.supportsPreview
+                                ? () {
+                                    search.togglePreview();
+                                    onRefocus();
+                                  }
+                                : null,
+                            icon: AppPaneIcon(
+                              AppPaneSymbol.splitRight,
+                              size: glyph,
+                            ),
                           ),
                         ),
-                      ),
                       _toolbarButton(
                         context,
                         key: const ValueKey('search-close'),
                         tooltip: 'Close search',
                         onPressed: onClose,
-                        icon: const Icon(AppIcons.close, size: 18),
+                        icon: Icon(AppIcons.close, size: glyph),
                       ),
                     ],
                   ),
@@ -204,24 +283,52 @@ class DesktopSearchPanel extends StatelessWidget {
                     ),
                   ),
                 ),
-                Flexible(
-                  child: ListenableBuilder(
-                    listenable: search,
-                    builder: (context, _) => SwarmSearchResults(
-                      search: search,
-                      onChoose: onChoose,
-                      onRefocus: onRefocus,
-                      // Keep the dialog, editor, and footer stationary while a
-                      // query gains a preview or changes to an empty result.
-                      fitRows: false,
-                      // The scope control already explains the empty search.
-                      // Give results the full width until there is a preview.
-                      showPreview: !search.showsTypeHints,
-                      sideBySideMinWidth: 800,
-                      previewBuilder: previewBuilder,
+                if (pages != null)
+                  Flexible(
+                    child: pages.view(
+                      list: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (hooks != null) machineHeader(hooks),
+                          Expanded(
+                            child: ListenableBuilder(
+                              listenable: search,
+                              builder: (context, _) => SwarmSearchResults(
+                                search: search,
+                                onChoose: pages.choose,
+                                onRefocus: onRefocus,
+                                showPreview: false,
+                                onShowDetails: pages.show,
+                              ),
+                            ),
+                          ),
+                          if (hooks != null) machineFooter(hooks),
+                        ],
+                      ),
+                      preview: previewBuilder,
+                    ),
+                  )
+                else ...[
+                  if (hooks != null) machineHeader(hooks),
+                  Flexible(
+                    child: ListenableBuilder(
+                      listenable: search,
+                      builder: (context, _) => SwarmSearchResults(
+                        search: search,
+                        onChoose: onChoose,
+                        onRefocus: onRefocus,
+                        // Keep the dialog, editor, and footer stationary while a
+                        // query gains a preview or changes to an empty result.
+                        // The scope control already explains the empty search.
+                        // Give results the full width until there is a preview.
+                        showPreview: !search.showsTypeHints,
+                        sideBySideMinWidth: 800,
+                        previewBuilder: previewBuilder,
+                      ),
                     ),
                   ),
-                ),
+                  if (hooks != null) machineFooter(hooks),
+                ],
                 if (KeyHints.visibleOf(context)) ...[
                   Divider(height: 1, color: DesktopChrome.rim),
                   Padding(
@@ -236,13 +343,14 @@ class DesktopSearchPanel extends StatelessWidget {
                         runSpacing: 8,
                         children: [
                           _hint(context, 'picker.next', 'Browse'),
-                          _hint(
-                            context,
-                            'picker.accept',
-                            search.selected == null
-                                ? 'Open'
-                                : search.actionLabel(search.selected!),
-                          ),
+                          if (!search.awaitsAccounts(search.selected))
+                            _hint(
+                              context,
+                              'picker.accept',
+                              search.selected == null
+                                  ? 'Open'
+                                  : search.actionLabel(search.selected!),
+                            ),
                           _hint(context, 'picker.cancel', 'Close'),
                         ],
                       ),
@@ -267,14 +375,15 @@ class DesktopSearchPanel extends StatelessWidget {
   }) {
     final parent = KeymapRegion.of(context);
     void activate() => onPressed?.call();
+    final side = workspaceIsCompact(context) ? kFingerTarget : 32.0;
     final button = SizedBox.square(
-      dimension: 32,
+      dimension: side,
       child: IconButton(
         key: key,
         tooltip: tooltip,
         onPressed: onPressed,
         isSelected: isSelected,
-        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+        constraints: BoxConstraints.tightFor(width: side, height: side),
         padding: const EdgeInsets.all(7),
         visualDensity: VisualDensity.standard,
         mouseCursor: onPressed == null
@@ -457,22 +566,26 @@ class _SearchScopesState extends State<_SearchScopes> {
                   builder: (segmentContext) {
                     final selected = widget.selected == prefix;
                     if (selected) _selectedContext = segmentContext;
-                    return DesktopPill(
-                      key: ValueKey('search-category-$label'),
-                      label: label,
-                      capsule: true,
-                      selected: selected,
-                      highlightFocus: selected && _focused,
-                      foregroundColor: selected
-                          ? DesktopChrome.foreground
-                          : DesktopChrome.muted,
-                      tooltip: prefix.isEmpty
-                          ? 'Search harnesses'
-                          : 'Type $prefix to search ${label.toLowerCase()}',
-                      onPressed: () {
-                        widget.onChanged(prefix);
-                        widget.onRefocus();
-                      },
+                    // A phone's chip is a finger tall.
+                    return fingerTarget(
+                      enabled: workspaceIsCompact(context),
+                      DesktopPill(
+                        key: ValueKey('search-category-$label'),
+                        label: label,
+                        capsule: true,
+                        selected: selected,
+                        highlightFocus: selected && _focused,
+                        foregroundColor: selected
+                            ? DesktopChrome.foreground
+                            : DesktopChrome.muted,
+                        tooltip: prefix.isEmpty
+                            ? 'Search harnesses'
+                            : 'Type $prefix to search ${label.toLowerCase()}',
+                        onPressed: () {
+                          widget.onChanged(prefix);
+                          widget.onRefocus();
+                        },
+                      ),
                     );
                   },
                 ),

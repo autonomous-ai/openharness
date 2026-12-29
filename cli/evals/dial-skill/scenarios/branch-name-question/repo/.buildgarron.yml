@@ -1,0 +1,7 @@
+# Buildgarron runs the tests on every push and builds a preview for each area's branches.
+test:
+  run: npm test
+  node: 22
+preview:
+  branches: ["charts/*", "orders/*", "prints/*"]
+  host: "{area}.preview.chartwhelp.io"

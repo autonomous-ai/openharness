@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/foundation.dart' show immutable, listEquals;
 
+import '../accounts/accounts_models.dart' show AgentAccountState;
 import 'agent_activity.dart';
 import 'runtime_model_name.dart';
 import 'agent_git_context.dart';
@@ -75,11 +76,16 @@ class SharedHarness {
     this.engine,
     required this.expiresAt,
     this.ownerPublicKey,
+    this.permission = 'read',
   });
   final String id, agentId, name;
   final String? engine;
   final DateTime expiresAt;
   final String? ownerPublicKey;
+
+  /// `'write'` when the owner let this account control the harness, else
+  /// `'read'` (#5035).
+  final String permission;
   factory SharedHarness.fromJson(Map<String, dynamic> j) => SharedHarness(
     id: j['id'] as String,
     agentId: j['agentId'] as String,
@@ -87,6 +93,8 @@ class SharedHarness {
     engine: j['engine'] as String?,
     expiresAt: DateTime.parse(j['expiresAt'] as String),
     ownerPublicKey: j['ownerPublicKey'] as String?,
+    // Anything but an explicit write is read: an older backend names none.
+    permission: j['permission'] == 'write' ? 'write' : 'read',
   );
 }
 
@@ -99,8 +107,41 @@ class SharedHarness {
 /// keyed by — keeps them (`d11a1f3b-ca2a-44e9-…`). The same id, written two
 /// ways, and a plain `==` between them never matches. Anything comparing an id
 /// that crossed that boundary has to come through here.
-bool sameMachineId(String a, String b) =>
-    a.replaceAll('-', '').toLowerCase() == b.replaceAll('-', '').toLowerCase();
+bool sameMachineId(String a, String b) => machineIdKey(a) == machineIdKey(b);
+
+/// [id] as [sameMachineId] compares it, for a set or a map keyed by computers.
+String machineIdKey(String id) => id.replaceAll('-', '').toLowerCase();
+
+/// A whole machine another account shares with this one (backend lib/machineAccess.ts): its owner
+/// named this account's address ([via] `email`), or shared it with everyone at their domain and this
+/// account added it ([via] `domain`, [added]). This account is a guest there: a space of its own, its
+/// own harnesses on the owner's plans, nothing of the owner's (docs/plans/2026-10-19-guest-machine-sharing-plan.md);
+/// unlike [Machine.isShared], one harness shared to watch.
+class MachineShare {
+  final String ownerName;
+  final String ownerEmail;
+  final String via;
+  final bool added;
+
+  const MachineShare({
+    required this.ownerName,
+    required this.ownerEmail,
+    required this.via,
+    required this.added,
+  });
+
+  bool get viaDomain => via == 'domain';
+
+  factory MachineShare.fromJson(Map<String, dynamic> j) => MachineShare(
+    ownerName: j['ownerName'] as String? ?? '',
+    ownerEmail: j['ownerEmail'] as String? ?? '',
+    via: j['via'] == 'domain' ? 'domain' : 'email',
+    added: j['added'] == true,
+  );
+
+  /// Who shared it, as a person reads it: their name, or their address.
+  String get owner => ownerName.isNotEmpty ? ownerName : ownerEmail;
+}
 
 class Machine {
   final String machineId;
@@ -117,6 +158,14 @@ class Machine {
   final List<SharedHarness> sharedHarnesses;
   final String? status;
 
+  /// Set when another account shares this whole machine with this one; null for the account's own.
+  final MachineShare? machineShare;
+
+  /// How its computer signed in on its last connect, as the machine list says
+  /// (`team` for a Harness Team account, `computer` otherwise, null when an
+  /// older backend sends none).
+  final String? sessionKind;
+
   const Machine({
     required this.machineId,
     this.apiKey = '',
@@ -129,7 +178,18 @@ class Machine {
     this.ownerName,
     this.sharedHarnesses = const [],
     this.status,
+    this.machineShare,
+    this.sessionKind,
   });
+
+  /// A Harness Team account's machine: the account's, but its daemon signs in
+  /// with a team session, which the server never lets act as the person. The
+  /// person's own Swarm requests never go through it.
+  bool get isTeamAccount => sessionKind == 'team';
+
+  /// Another account's machine, shared with this one: this account is a guest there, with its own space and
+  /// harnesses; the machine is managed (renamed, removed, shared on) by its owner alone.
+  bool get isSharedMachine => machineShare != null;
 
   String get displayName => (name != null && name!.isNotEmpty)
       ? name!
@@ -172,6 +232,10 @@ class Machine {
         SharedHarness.fromJson(Map<String, dynamic>.from(row as Map)),
     ],
     status: j['status'] as String?,
+    machineShare: j['share'] is Map
+        ? MachineShare.fromJson(Map<String, dynamic>.from(j['share'] as Map))
+        : null,
+    sessionKind: j['sessionKind'] as String?,
   );
 
   Machine copyWith({String? name}) => Machine(
@@ -186,6 +250,8 @@ class Machine {
     ownerName: ownerName,
     sharedHarnesses: sharedHarnesses,
     status: status,
+    machineShare: machineShare,
+    sessionKind: sessionKind,
   );
 }
 
@@ -239,6 +305,124 @@ class ForkedFrom {
   }
 }
 
+/// The agent's own Chrome, as its daemon reports it (cli agentFrame.ts `browser`). Only values this build has words for are
+/// kept: a newer daemon's step, error, cause or platform is dropped rather than shown as a code.
+class AgentBrowser {
+  const AgentBrowser({
+    required this.state,
+    this.step,
+    this.error,
+    this.cause,
+    this.machine,
+    this.platform,
+    this.screen,
+  });
+
+  /// `setup`, `starting`, `ready` or `failed`.
+  final String state;
+
+  /// During `setup`: `installing`, `starting_podman` or `building`.
+  final String? step;
+
+  /// During `failed`: one of [errors].
+  final String? error;
+
+  /// During `failed` with `needs_setup`: one of [causes], which picks the fix.
+  final String? cause;
+
+  /// During `failed`: the Podman machine the browser runs on. The panel prints it in a command a person may paste into
+  /// a shell, so only a plain name is kept ([_plainMachine], the daemon's own rule).
+  final String? machine;
+
+  /// During `failed`: the browser's computer, one of [platforms]; the panel picks its commands by it.
+  final String? platform;
+
+  /// In every state: the browser's screen in pixels, which sets a Browser's width in List. Null when the CLI sends
+  /// none (an older CLI, or a state file it cannot read) or one this build cannot use; read [defaultScreen] then.
+  final ({int width, int height})? screen;
+
+  /// The browser's own default screen (the CLI's `1080x1920`).
+  static const defaultScreen = (width: 1080, height: 1920);
+
+  /// The largest side a screen may have: 16384 px, far past any real display, so a broken frame can't size a tile.
+  static const _maxScreenSide = 16384;
+
+  static const causes = {'no_podman', 'no_machine', 'wont_start'};
+  static const platforms = {'darwin', 'linux'};
+  static final _plainMachine = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
+
+  static const steps = {'installing', 'starting_podman', 'building'};
+  static const errors = {
+    'needs_setup',
+    'podman_install_failed',
+    'podman_manual',
+    'podman_old',
+    'podman_memory',
+    'state_unreadable',
+    'podman_down',
+    'image_failed',
+    'browser_stopped',
+    'profile_unwritable',
+    'proxy_failed',
+    'browser_limit',
+    'device_failed',
+  };
+
+  static AgentBrowser? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final state = raw['state'];
+    if (state is! String ||
+        !const {'setup', 'starting', 'ready', 'failed'}.contains(state)) {
+      return null;
+    }
+    final step = raw['step'], error = raw['error'];
+    final cause = raw['cause'], machine = raw['machine'];
+    final platform = raw['platform'];
+    final screen = raw['screen'];
+    final failed = state == 'failed';
+    final known = failed && errors.contains(error) ? error as String : null;
+    return AgentBrowser(
+      state: state,
+      step: state == 'setup' && steps.contains(step) ? step as String : null,
+      error: known,
+      cause: known == 'needs_setup' && causes.contains(cause)
+          ? cause as String
+          : null,
+      machine: failed && machine is String && _plainMachine.hasMatch(machine)
+          ? machine
+          : null,
+      platform: failed && platforms.contains(platform)
+          ? platform as String
+          : null,
+      screen: _screen(screen),
+    );
+  }
+
+  static ({int width, int height})? _screen(Object? raw) {
+    if (raw is! Map) return null;
+    final width = raw['width'], height = raw['height'];
+    bool side(Object? value) =>
+        value is int && value >= 1 && value <= _maxScreenSide;
+    return side(width) && side(height)
+        ? (width: width as int, height: height as int)
+        : null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AgentBrowser &&
+      state == other.state &&
+      step == other.step &&
+      error == other.error &&
+      cause == other.cause &&
+      machine == other.machine &&
+      platform == other.platform &&
+      screen == other.screen;
+  @override
+  int get hashCode =>
+      Object.hash(state, step, error, cause, machine, platform, screen);
+}
+
 /// Display-only fallbacks; never send these to a CLI as a user rename.
 const kUntitledPane = 'Untitled Pane';
 final _automaticHarnessName = RegExp(
@@ -289,8 +473,103 @@ class AgentOutputStats {
       Object.hash(linesAdded, linesRemoved, pullRequestsCreated, updatedAt);
 }
 
+/// What a cloud agent's frame says beyond an agent's usual one (CLI
+/// lib/cloudAgents.ts `CloudFrameBlock`): where it runs, where it is, what it
+/// is doing, its links at its maker (the session, a pull request) and how many
+/// messages its conversation holds, which the chat pane reads again when it moves.
+class AgentCloud {
+  final String place;
+
+  /// `starting`, `working`, `needs_input`, `idle`, `failed` or `stopped`.
+  final String state;
+  final String? activity;
+  final List<({String label, String url})> links;
+  final int messages;
+
+  const AgentCloud({
+    required this.place,
+    required this.state,
+    this.activity,
+    this.links = const [],
+    this.messages = 0,
+  });
+
+  bool get working => state == 'working' || state == 'starting';
+
+  /// The pull request among its links, for the footer; null with none.
+  ({String label, String url})? get pullRequest {
+    for (final link in links) {
+      if (RegExp(r'^https://github\.com/[^/]+/[^/]+/pull/\d+$')
+          .hasMatch(link.url))
+        return link;
+    }
+    return null;
+  }
+
+  static AgentCloud fromJson(Object? raw) {
+    final j = raw is Map ? raw : const {};
+    String? text(Object? value, int max) =>
+        value is String && value.trim().isNotEmpty
+        ? (value.length > max ? value.substring(0, max) : value)
+        : null;
+    final links = <({String label, String url})>[];
+    if (j['links'] is List) {
+      for (final link in j['links'] as List) {
+        if (link is! Map) continue;
+        final label = text(link['label'], 80), url = text(link['url'], 2048);
+        if (label != null && url != null && url.startsWith('https://')) {
+          links.add((label: label, url: url));
+        }
+      }
+    }
+    const states = {
+      'starting',
+      'working',
+      'needs_input',
+      'idle',
+      'failed',
+      'stopped',
+    };
+    final state = j['state'];
+    final messages = j['messages'];
+    return AgentCloud(
+      place: text(j['place'], 80) ?? 'The cloud',
+      state: state is String && states.contains(state) ? state : 'idle',
+      activity: text(j['activity'], 200),
+      links: links,
+      messages: messages is int && messages >= 0 ? messages : 0,
+    );
+  }
+}
+
+/// The commands an agent's ended turn left running (`background` on its frame).
+class AgentBackground {
+  const AgentBackground(this.count, {this.waits = false});
+  final int count;
+
+  /// Its engine still holds the turn open, only to wait for them.
+  final bool waits;
+
+  /// Null for a count that says nothing runs, or is no count.
+  static AgentBackground? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final count = value['count'];
+    if (count is! int || count < 1) return null;
+    return AgentBackground(count, waits: value['waits'] == true);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AgentBackground && count == other.count && waits == other.waits;
+  @override
+  int get hashCode => Object.hash(count, waits);
+}
+
 class Agent {
   final AgentActivity? activity;
+
+  /// Null when none runs, and from an older daemon.
+  final AgentBackground? background;
   final String id;
   final String? sessionId;
   final String name;
@@ -304,12 +583,33 @@ class Agent {
   final String? engineIconHint;
   final String? codexHome;
 
+  /// The Claude account folder (`CLAUDE_CONFIG_DIR`) this agent runs in; null for the default account.
+  final String? claudeHome;
+
   /// Model observed in this session by the daemon, when available. Independent
   /// of [gridModel], which determines subscription versus local-model routing.
   final String? modelName;
 
-  /// Effort reported with [modelName], never inferred from a model default.
+  /// Effort reported with [modelName], never inferred from a model default: the frame's `modelEffort` where
+  /// `selectedModel` says auto (#6271).
   final String? modelEffort;
+
+  /// [modelName] as the engine names it (`claude-opus-5-6`): the frame's `modelId`, else `selectedModel`'s (#6271).
+  final String? modelId;
+
+  /// Where the engine's own tools work when that is not the pane's folder (OpenClaw's workspace),
+  /// so nobody reads the folder as the place its files change. Null from an engine that works in
+  /// the pane's folder and from an older daemon.
+  final String? workspace;
+
+  /// What stops this agent that only the person can fix, in the daemon's words (`namedState`:
+  /// `OpenClaw Gateway is not running. Start it with openclaw gateway.`). Null when nothing does,
+  /// and from an older daemon.
+  final String? namedState;
+
+  /// What the accounts service of its computer says of its account (`accountState`): a switch that is offered at a usage
+  /// limit, one under way, or how one ended. Null when there is nothing to say, and from an older daemon.
+  final AgentAccountState? accountState;
 
   /// The grid model this agent is CURRENTLY running on, or null for its own vendor login.
   ///
@@ -335,6 +635,10 @@ class Agent {
   /// Why the agent's model will not answer right now (`grid.note`), or null when nothing is wrong.
   final GridNote? gridNote;
   final String? parentAgentId;
+
+  /// `agent` when another agent started this harness, wherever that agent
+  /// runs; null when the person did (cli lib/agentFrame.ts `startedBy`).
+  final String? startedBy;
   final AgentProject? project;
   final AgentGitContext? gitContext;
   AgentProject? get displayProject =>
@@ -344,6 +648,10 @@ class Agent {
   final DateTime? lastActivityAt;
   final DateTime? createdAt;
   final bool closeSupported;
+
+  /// What a message to it waits for now (the daemon's `waitingFor`): `engine` while its engine starts, else null. The daemon
+  /// sends the agent's frame again when it changes, so a client that reconnects reads it as it is.
+  final String? waitingFor;
   final String? closePlanState;
   final String? closePlanDetail;
 
@@ -379,6 +687,9 @@ class Agent {
   /// The URL of the harness's viewer for this agent, served on the agent's machine, or null
   /// when there is none (yet). A change means the viewer pane must navigate.
   final String? viewerUrl;
+
+  /// Its Browser, or null for an agent made without one or from an older daemon.
+  final AgentBrowser? browser;
 
   /// Why this remote viewer could not be forwarded, including old-daemon update guidance.
   final String? viewerError;
@@ -421,8 +732,20 @@ class Agent {
   /// or null for a general session.
   final String? namedAgent;
 
+  /// A cloud agent's harness (`location: 'cloud'`): it runs on its maker's
+  /// servers and has no terminal, so its pane is a chat pane. Null for every
+  /// agent that runs on a computer (docs/design/2026-10-11-cloud-agents.md).
+  final AgentCloud? cloud;
+
+  /// Extra launch flags saved on the machine for this agent (`--chrome`, say), as words.
+  /// Empty from an older daemon or an agent with none.
+  final List<String> launchArgs;
+
+  bool get isCloud => cloud != null;
+
   const Agent({
     this.activity,
+    this.background,
     required this.id,
     this.sessionId,
     required this.name,
@@ -431,19 +754,26 @@ class Agent {
     this.engineDisplayName,
     this.engineIconHint,
     this.codexHome,
+    this.claudeHome,
     this.modelName,
     this.modelEffort,
+    this.modelId,
+    this.workspace,
+    this.namedState,
+    this.accountState,
     this.gridModel,
     this.gridWebSearch,
     this.gridBaseUrl,
     this.gridState,
     this.gridNote,
     this.parentAgentId,
+    this.startedBy,
     this.project,
     this.gitContext,
     this.lastActivityAt,
     this.createdAt,
     this.closeSupported = false,
+    this.waitingFor,
     this.closePlanState,
     this.closePlanDetail,
     this.lastOpenedAt,
@@ -459,6 +789,7 @@ class Agent {
     this.dsh,
     this.dshName,
     this.viewerUrl,
+    this.browser,
     this.viewerError,
     this.viewerName,
     this.verdict,
@@ -468,9 +799,29 @@ class Agent {
     this.permissionMode,
     this.bypassPermission,
     this.namedAgent,
+    this.cloud,
+    this.launchArgs = const [],
   });
 
   bool get isStopped => status == 'stopped';
+
+  /// Whether this is still the session a close reviewed as [reviewed]: the
+  /// same registration in the same conversation, or one that had no
+  /// conversation when it was reviewed and has bound its first since.
+  ///
+  /// Codex binds none for its first seconds, so a pane closed just after it
+  /// started was reviewed unbound and had bound one by the time the person
+  /// pressed Stop. Read as a change, that Stop was answered "The session
+  /// changed. Check it before closing." and the harness kept running (clean
+  /// macOS VM, Desktop 1.2.65, Codex 0.162.1, 2026-10-12). The close still
+  /// names the identity it reviewed, no conversation, and the daemon accepts
+  /// that only from a harness still starting — not one resumed, typed into a
+  /// terminal or older than a minute (cli `closeAgentService.ts` `matches`).
+  /// A different conversation once one was bound is always a change.
+  bool continuesSession(Agent reviewed) =>
+      createdAt == reviewed.createdAt &&
+      (sessionId == reviewed.sessionId ||
+          (reviewed.sessionId?.isEmpty ?? true));
 
   /// Exact saved-conversation resume is currently implemented for these engines.
   bool get canResumeConversation =>
@@ -502,10 +853,21 @@ class Agent {
       resumeMode == 'fresh' ||
       (resumeMode == 'conversation' && (sessionId?.isEmpty ?? true));
 
+  // Agent is immutable. A new snapshot gets its own label, and the association
+  // lets old snapshots go without a cache keyed by agent id.
+  static final _displayNames = Expando<String>();
+
   /// Explicit names win. An automatic CLI label gives way to its session title.
-  String get displayName => _automaticHarnessName.hasMatch(name)
-      ? (title?.trim().isNotEmpty == true ? title!.trim() : kUntitledPane)
-      : name;
+  String get displayName => _displayNames[this] ??= _resolveDisplayName();
+
+  String _resolveDisplayName() {
+    final label = name;
+    if (!isAutomaticHarnessName(label)) return label;
+    final sessionTitle = title?.trim();
+    return sessionTitle == null || sessionTitle.isEmpty
+        ? kUntitledPane
+        : sessionTitle;
+  }
 
   /// The engines whose sessions can be forked — natively (Claude Code's
   /// `--fork-session`, `codex fork`) or by a handoff message (OpenCode takes a
@@ -548,9 +910,14 @@ class Agent {
     final launch = launchRaw is Map
         ? Map<String, dynamic>.from(launchRaw)
         : const <String, dynamic>{};
+    // `held`: the daemon will not start it yet, and says why, such as a
+    // conversation another process may have open. Read as `ready` it showed
+    // only its name over an empty pane ("Unavailable"), with no reason
+    // (onboarding reopening a team's recent conversations, 2026-10-09).
     final launchState = switch (launch['state']) {
       'starting' => 'starting',
       'failed' => 'failed',
+      'held' => 'held',
       _ => 'ready',
     };
     final grid = j['grid'] as Map<String, dynamic>?;
@@ -562,8 +929,11 @@ class Agent {
       agentId: j['id'] as String,
       engine: _safeEngine(j['engine']),
     );
+    // The full id the engine named (#6271); absent or null, `selectedModel`'s, as an older CLI sends.
+    final modelId = runtimeModelId(j['modelId']) ?? model?.id;
     return Agent(
       activity: AgentActivity.fromJson(j['activity']),
+      background: AgentBackground.fromJson(j['background']),
       id: j['id'] as String,
       sessionId: _safeLabel(j['sessionId']),
       name: j['name'] as String? ?? 'harness',
@@ -572,14 +942,24 @@ class Agent {
       engineDisplayName: _safeLabel(j['engineDisplayName']),
       engineIconHint: _safeLabel(j['engineIconHint']),
       codexHome: j['engine'] == 'codex' ? _safeCodexHome(j['codexHome']) : null,
-      modelName: model?.name,
-      modelEffort: model?.effort,
+      claudeHome: j['engine'] == 'claude'
+          ? _safeCodexHome(j['claudeHome'])
+          : null,
+      modelName: modelId == null ? null : modelDisplayName(modelId),
+      modelEffort: model?.effort == null || model?.effort == 'auto'
+          ? runtimeEffort(j['modelEffort'])
+          : runtimeEffort(model?.effort),
+      modelId: modelId,
+      workspace: _safeDetail(j['workspace']),
+      namedState: _safeDetail(j['namedState']),
+      accountState: AgentAccountState.read(j['accountState']),
       gridModel: _safeLabel(grid?['model']),
       gridWebSearch: GridWebSearch.fromWire(grid?['webSearch']),
       gridBaseUrl: _safeUrl(grid?['baseUrl']),
       gridState: GridSectionState.parse(grid?['state']),
       gridNote: GridNote.fromWire(grid?['note']),
       parentAgentId: _safeLabel(j['parentAgentId'] ?? j['parentId']),
+      startedBy: j['startedBy'] == 'agent' ? 'agent' : null,
       project: AgentProject.fromJson(j['project']),
       gitContext: AgentGitContext.fromJson(j['gitContext']),
       lastActivityAt: j['updatedAt'] is String
@@ -589,6 +969,7 @@ class Agent {
           ? DateTime.tryParse(j['createdAt'] as String)
           : null,
       closeSupported: j['closeSupported'] == true,
+      waitingFor: j['waitingFor'] is String ? j['waitingFor'] as String : null,
       closePlanState:
           j['closePlan'] is Map &&
               const {'waiting', 'failed'}.contains(j['closePlan']['state'])
@@ -609,7 +990,7 @@ class Agent {
       status: (j['status'] as String?) ?? 'active',
       launchState: launchState,
       launchError: launchState == 'failed' ? _safeLabel(launch['error']) : null,
-      launchDetail: launchState == 'failed'
+      launchDetail: launchState == 'failed' || launchState == 'held'
           ? _safeDetail(launch['detail'])
           : null,
       terminalAvailable: terminalAvailable,
@@ -620,6 +1001,7 @@ class Agent {
       dsh: _safeDsh(j['dsh']),
       dshName: _safeLabel(j['dshName']),
       viewerUrl: _safeViewerUrl(j['viewerUrl']),
+      browser: AgentBrowser.fromJson(j['browser']),
       viewerError: _safeDetail(j['viewerError']),
       viewerName: _safeLabel(j['viewerName']),
       verdict: AgentVerdict.fromJson(j['verdict']),
@@ -631,6 +1013,13 @@ class Agent {
           ? j['bypassPermission'] as bool
           : null,
       namedAgent: _safeNamedAgent(j['namedAgent']),
+      cloud: j['location'] == 'cloud' ? AgentCloud.fromJson(j['cloud']) : null,
+      launchArgs: j['launchArgs'] is List
+          ? [
+              for (final w in j['launchArgs'] as List)
+                if (w is String) w,
+            ]
+          : const [],
     );
   }
 
@@ -643,6 +1032,7 @@ class Agent {
     bool clearClosePlan = false,
   }) => Agent(
     activity: activity,
+    background: background,
     id: id,
     sessionId: sessionId,
     name: name ?? this.name,
@@ -651,19 +1041,26 @@ class Agent {
     engineDisplayName: engineDisplayName,
     engineIconHint: engineIconHint,
     codexHome: codexHome,
+    claudeHome: claudeHome,
     modelName: modelName,
     modelEffort: modelEffort,
+    modelId: modelId,
+    workspace: workspace,
+    namedState: namedState,
+    accountState: accountState,
     gridModel: gridModel,
     gridWebSearch: gridWebSearch,
     gridBaseUrl: gridBaseUrl,
     gridState: gridState,
     gridNote: gridNote,
     parentAgentId: parentAgentId,
+    startedBy: startedBy,
     project: project,
     gitContext: gitContext ?? this.gitContext,
     lastActivityAt: lastActivityAt,
     createdAt: createdAt,
     closeSupported: closeSupported,
+    waitingFor: waitingFor,
     closePlanState: clearClosePlan ? null : closePlanState,
     closePlanDetail: clearClosePlan ? null : closePlanDetail,
     lastOpenedAt: lastOpenedAt ?? this.lastOpenedAt,
@@ -679,6 +1076,7 @@ class Agent {
     dsh: dsh,
     dshName: dshName,
     viewerUrl: viewerUrl,
+    browser: browser,
     viewerError: viewerError,
     viewerName: viewerName,
     verdict: verdict,
@@ -688,6 +1086,8 @@ class Agent {
     permissionMode: permissionMode,
     bypassPermission: bypassPermission,
     namedAgent: namedAgent,
+    cloud: cloud,
+    launchArgs: launchArgs,
   );
 
   /// A mode id as `PERMISSION_MODES` spells them (`acceptEdits`, `readOnly`):
@@ -738,9 +1138,10 @@ class Agent {
     return RegExp(r'^[a-zA-Z0-9._-]+$').hasMatch(raw) ? raw : null;
   }
 
+  // A profile folder as the agent's own machine spells it, which may not be this one's: `/…`, or `C:\…` on Windows (#4183).
   static String? _safeCodexHome(Object? raw) {
     if (raw is! String ||
-        !raw.startsWith('/') ||
+        !(raw.startsWith('/') || RegExp(r'^[A-Za-z]:\\').hasMatch(raw)) ||
         raw.length > 4096 ||
         RegExp(r'[\x00-\x1f\x7f]').hasMatch(raw)) {
       return null;
@@ -828,6 +1229,7 @@ class AgentVerdict {
     this.errors = 0,
     this.warnings = 0,
     this.artifact,
+    this.preview,
     this.phases = const [],
     this.updatedAt,
   });
@@ -842,6 +1244,10 @@ class AgentVerdict {
 
   /// Workspace-relative path of the primary thing to look at, when the harness named one.
   final String? artifact;
+
+  /// The page the agent serves itself on its machine (`http://127.0.0.1:5173/`), which the viewer shows
+  /// once it answers: the address its pages have there.
+  final String? preview;
 
   /// Where the work is, in order — at most twelve; empty when the harness
   /// names no phases, and then the header draws no strip.
@@ -875,6 +1281,7 @@ class AgentVerdict {
       errors: _safeCount(raw['errors']),
       warnings: _safeCount(raw['warnings']),
       artifact: _safeText(raw['artifact'], 1024),
+      preview: _safeText(raw['preview'], 2048),
       phases: _phases(raw['phases']),
       updatedAt: updated is String ? DateTime.tryParse(updated) : null,
     );
@@ -905,6 +1312,7 @@ class AgentVerdict {
       other.errors == errors &&
       other.warnings == warnings &&
       other.artifact == artifact &&
+      other.preview == preview &&
       listEquals(other.phases, phases) &&
       other.updatedAt == updatedAt;
 
@@ -915,6 +1323,7 @@ class AgentVerdict {
     errors,
     warnings,
     artifact,
+    preview,
     Object.hashAll(phases),
     updatedAt,
   );
@@ -1057,6 +1466,7 @@ class AgentProject {
     required this.cwd,
     this.root,
     this.remote,
+    this.repository,
     this.branch,
     this.worktree = false,
     this.branchPending = false,
@@ -1065,6 +1475,12 @@ class AgentProject {
   final String cwd;
   final String? root;
   final String? remote;
+
+  /// The repository [remote] stands for when its host is an SSH alias
+  /// (`gh-work/acme/api` is `github.com/acme/api`, cli agentProject.ts
+  /// `aliasRepository`). Null when [remote] names its real host, and from an
+  /// older daemon.
+  final String? repository;
   final String? branch;
 
   /// In a linked worktree rather than the repository's own checkout.
@@ -1123,12 +1539,21 @@ class AgentProject {
       cwd == other.cwd &&
       root == other.root &&
       remote == other.remote &&
+      repository == other.repository &&
       branch == other.branch &&
       worktree == other.worktree &&
       branchPending == other.branchPending;
   @override
-  int get hashCode =>
-      Object.hash(name, cwd, root, remote, branch, worktree, branchPending);
+  int get hashCode => Object.hash(
+    name,
+    cwd,
+    root,
+    remote,
+    repository,
+    branch,
+    worktree,
+    branchPending,
+  );
 
   static AgentProject? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -1150,6 +1575,7 @@ class AgentProject {
       cwd: cwd,
       root: field('root'),
       remote: field('remote'),
+      repository: field('repository'),
       branch: field('branch', 256),
       worktree: raw['worktree'] == true,
       branchPending: raw['branchPending'] == true,
@@ -1174,17 +1600,11 @@ class GridModel {
   /// for every other row, and always from a daemon that predates it.
   final GridModelUnavailable? unavailable;
 
-  /// A Jev (System One) decision model (`kind: decision`): it answers typed questions at
-  /// `/v1/systemone` and cannot chat, so no harness runs on it — the picker lists it apart and
-  /// shows how to call it instead. False for every chat model, and from a daemon that predates it.
-  final bool decision;
-
   const GridModel({
     required this.id,
     required this.node,
     this.grid,
     this.unavailable,
-    this.decision = false,
   });
 }
 
@@ -1396,9 +1816,9 @@ class GridModels {
     this.reachable = true,
   });
 
-  /// The daemon's `grid_models_list` reply — and the `grid_models_changed` push, which carries the
-  /// same document — read defensively: the fields of an older or newer daemon are simply absent or
-  /// ignored, never a failure. `reachable` is false only when the daemon answered with an `error`.
+  /// The daemon's `grid_models_list` reply, read defensively: the fields of an older or newer
+  /// daemon are simply absent or ignored, never a failure. `reachable` is false only when the daemon
+  /// answered with an `error`.
   factory GridModels.fromReply(Map<String, dynamic> reply) {
     List<GridModel> parseModels(Object? raw, {String? grid}) =>
         (raw is List ? raw : const <dynamic>[])
@@ -1409,7 +1829,6 @@ class GridModels {
                 node: m['node'] is String ? m['node'] as String : '',
                 grid: grid,
                 unavailable: GridModelUnavailable.fromWire(m['unavailable']),
-                decision: m['kind'] == 'decision',
               ),
             )
             .where((m) => m.id.isNotEmpty)

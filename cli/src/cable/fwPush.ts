@@ -27,6 +27,18 @@ export const CIRCLE_OTA_KEY = 'commander'
 /** Harness Pro's. A different SoC entirely — an image from either key bricks the other board. */
 export const PRO_OTA_KEY = 'harness-pro'
 
+/** Harness Max's manifest entry: the Pro's chip and sources, its own panel and pins, never the Pro's image. */
+export const MAX_OTA_KEY = 'harness-max'
+
+/** The ESP32-P4 boards, by their hello's `board`. */
+export type P4Board = 'pro' | 'max'
+
+/** Where the reason is the P4 and its USB-Serial-JTAG (bytes lost host to device, a reset over the cable, a firmware
+ *  transfer), a Max is treated as the Pro. */
+export function isP4Board(board: string | undefined | null): board is P4Board {
+  return board === 'pro' || board === 'max'
+}
+
 /**
  * Which manifest entry belongs to the board that just greeted us, or null for "do not offer anything".
  *
@@ -45,14 +57,34 @@ export const PRO_OTA_KEY = 'harness-pro'
 export function otaKeyForBoard(hw: string | undefined | null): string | null {
   if (!hw) return CIRCLE_OTA_KEY
   switch (hw) {
+    // Every name the dial firmware gives its board (board_table.c): the touch chip that answered at boot, or
+    // none, and whether the PMIC did. One S3 image runs them all and detects the board itself, so each is the
+    // dial (#5669: a dial that read `notouch` was offered nothing and stayed on 0.1.0).
+    case 'cst9217':
     case 'cst9217+axp2101':
     case 'cst816s':
+    case 'cst816s+axp2101':
+    case 'notouch':
+    case 'notouch+axp2101':
       return CIRCLE_OTA_KEY
     case 'harness-pro':
       return PRO_OTA_KEY
     default:
       return null
   }
+}
+
+/**
+ * The manifest entry for a device by its whole hello. The Pro takes an image only when it says it can
+ * (`board: "pro"` and `ota: "v1"`); any other Pro is offered nothing. A Max likewise, from its own entry: its
+ * `board`, not its `hw`, picks the image. The old Player-1 Pro build also says
+ * hw "harness-pro" but has no board, and is never offered an image.
+ */
+export function otaKeyFor(hw: string | undefined, board: string | undefined, ota: string | undefined): string | null {
+  if (board === 'pro') return ota === 'v1' ? PRO_OTA_KEY : null
+  if (board === 'max') return ota === 'v1' ? MAX_OTA_KEY : null
+  const key = otaKeyForBoard(hw)
+  return key === PRO_OTA_KEY ? null : key
 }
 
 /**
@@ -68,6 +100,8 @@ export function otaKeyForBoard(hw: string | undefined | null): string | null {
  *    by publishing, not by whichever daemon happens to be plugged in.
  */
 export function shouldOffer(running: string, published: string): boolean {
+  // The manifest and the hello are both outside JSON: a version that is no string is no offer, not a throw.
+  if (typeof running !== 'string' || typeof published !== 'string') return false
   const clean = /^v?(\d+)\.(\d+)\.(\d+)$/
   const a = clean.exec(running.trim())
   const b = clean.exec(published.trim())
@@ -81,21 +115,70 @@ export function shouldOffer(running: string, published: string): boolean {
   return false
 }
 
-/** Read the published release for the dial, or null when the manifest is unreachable or has no entry. */
-export async function fetchRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): Promise<FirmwareRelease | null> {
+/**
+ * A manifest read that answered: its release for the key, or `release: null` when it has none. `refused` says
+ * which field of an entry that is there failed its shape, and `entry` is that entry as read (its JSON), so the
+ * host logs each distinct bad entry once.
+ */
+export type ReleaseRead = { release: FirmwareRelease; refused?: undefined; entry?: undefined }
+  | { release: null; refused?: string; entry?: string }
+
+/** The sha256 the image's digest is compared with: `digest('hex')` is lowercase, so an upper-case one never matches. */
+const SHA256_HEX = /^[0-9a-f]{64}$/
+
+/** A value's kind for a refusal: typeof's word (`undefined` when missing), null and an array told apart from an object. */
+function kindOf(v: unknown): string {
+  if (v === null) return 'null'
+  return Array.isArray(v) ? 'array' : typeof v
+}
+
+/** Why an entry cannot be offered, by the shape of every field the offer path reads, or null when it can. */
+function refuseEntry(entry: unknown): string | null {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return `entry: ${kindOf(entry)}`
+  const e = entry as Record<string, unknown>
+  for (const field of ['version', 'url'] as const) {
+    if (typeof e[field] !== 'string') return `${field}: ${kindOf(e[field])}`
+    if (!e[field]) return `${field}: empty`
+  }
+  if (typeof e.sha256 !== 'string') return `sha256: ${kindOf(e.sha256)}`
+  if (!SHA256_HEX.test(e.sha256)) return 'sha256: not 64 lowercase hex'
+  if (typeof e.size !== 'number') return `size: ${kindOf(e.size)}`
+  if (!Number.isSafeInteger(e.size) || e.size <= 0) return 'size: not a positive integer'
+  return null
+}
+
+/**
+ * Read the manifest for one key: a ReleaseRead when it was read, with `release: null` when it has no entry for
+ * the key or refuses the one there, and null when it is unreachable or its answer is bad.
+ * The two nulls differ for the host: a manifest that has no entry yet is an answer it may keep, a failed read
+ * is not (see DaemonCableHost.firmwareFor). A refused entry is an answer too: reading it again changes nothing
+ * until someone publishes again.
+ */
+export async function readRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): Promise<ReleaseRead | null> {
   try {
     // A cached copy is exactly the thing that makes a release look like it did not happen, and this
     // runtime's fetch has no `cache` option — so the URL carries the buster instead.
     const bust = manifestUrl.includes('?') ? '&' : '?'
     const res = await fetch(`${manifestUrl}${bust}t=${Date.now()}`)
     if (!res.ok) return null
-    const all = (await res.json()) as Record<string, Partial<FirmwareRelease>>
-    const entry = all?.[key]
-    if (!entry?.version || !entry.url || !entry.sha256 || !entry.size) return null
-    return { version: entry.version, url: entry.url, sha256: entry.sha256, size: entry.size }
+    const all: unknown = await res.json()
+    // A body that parses but is no manifest (null, an array, a string) is as bad as one that does not parse.
+    if (!all || typeof all !== 'object' || Array.isArray(all)) return null
+    const entry = (all as Record<string, unknown>)[key]
+    // A key set to null says "nothing published" as plainly as a key left out.
+    if (entry === undefined || entry === null) return { release: null }
+    const refused = refuseEntry(entry)
+    if (refused) return { release: null, refused, entry: JSON.stringify(entry) }
+    const { version, url, sha256, size } = entry as FirmwareRelease
+    return { release: { version, url, sha256, size } }
   } catch {
     return null
   }
+}
+
+/** Read the published release for the dial, or null when the manifest is unreachable or has no entry. */
+export async function fetchRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): Promise<FirmwareRelease | null> {
+  return (await readRelease(manifestUrl, key))?.release ?? null
 }
 
 /**
@@ -104,23 +187,31 @@ export async function fetchRelease(manifestUrl: string, key = CIRCLE_OTA_KEY): P
  * The hash is checked on every load, not only after a download: a truncated file on disk (a laptop that
  * slept mid-download) would otherwise be pushed to the dial, which would then reject it after spending
  * three minutes and an erase cycle receiving it.
+ *
+ * A failure says why, for the host's log line: never the URL, whose query can be a signature.
  */
-export async function loadImage(release: FirmwareRelease, cacheDir: string): Promise<Buffer | null> {
-  const path = join(cacheDir, `${release.version}.bin`)
-  const verify = (buf: Buffer) =>
-    buf.length === release.size && createHash('sha256').update(buf).digest('hex') === release.sha256
+export async function loadImage(release: FirmwareRelease, cacheDir: string, key = CIRCLE_OTA_KEY): Promise<{ image: Buffer } | { image: null; reason: string }> {
+  const path = join(cacheDir, `${key}-${release.version}.bin`)
+  const failure = (buf: Buffer): string | null => {
+    if (buf.length !== release.size) return `size mismatch (${buf.length} B, expected ${release.size} B)`
+    return createHash('sha256').update(buf).digest('hex') === release.sha256 ? null : 'sha256 mismatch'
+  }
 
   const cached = await readFile(path).catch(() => null)
-  if (cached && verify(cached)) return cached
+  if (cached && !failure(cached)) return { image: cached }
 
   const res = await fetch(release.url).catch(() => null)
-  if (!res?.ok) return null
-  const fresh = Buffer.from(await res.arrayBuffer())
-  if (!verify(fresh)) return null
+  if (!res) return { image: null, reason: 'download failed' }
+  if (!res.ok) return { image: null, reason: `HTTP ${res.status}` }
+  // A body that breaks off mid-download is the same failure as one that never started.
+  const fresh = await res.arrayBuffer().then((body) => Buffer.from(body), () => null)
+  if (!fresh) return { image: null, reason: 'download failed' }
+  const bad = failure(fresh)
+  if (bad) return { image: null, reason: bad }
 
   await mkdir(cacheDir, { recursive: true }).catch(() => {})
   await writeFile(path, fresh).catch(() => {})
-  return fresh
+  return { image: fresh }
 }
 
 /**
@@ -137,19 +228,29 @@ export async function loadImage(release: FirmwareRelease, cacheDir: string): Pro
  */
 export const FW_SLICE_BYTES = 8192
 export const FW_WINDOW_BYTES = 16 * 1024
+/** Data bytes per slice when each frame leads with a u32 LE offset (Pro): the frame still fits CABLE_MAX_PAYLOAD. */
+export const FW_SLICE_DATA_WITH_OFFSET = FW_SLICE_BYTES - 4
+/** Rewinds one transfer may ask for before it is abandoned. */
+export const FW_MAX_RESENDS = 200
 
 export class FirmwareTransfer {
   private acked = 0
   private offset = 0
   private done = false
   private pumping = false
+  private resends = 0
+  private readonly sliceBytes: number
 
   constructor(
     private readonly image: Buffer,
     readonly version: string,
     private readonly sendSlice: (slice: Buffer) => Promise<void>,
     private readonly log: (line: string) => void,
-  ) {}
+    /** `offsets`: every slice is `u32 LE offset + data` so the device can ask for a resend (Pro and Max, ota v1). */
+    private readonly opts: { offsets?: boolean } = {},
+  ) {
+    this.sliceBytes = opts.offsets ? FW_SLICE_DATA_WITH_OFFSET : FW_SLICE_BYTES
+  }
 
   get isDone(): boolean {
     return this.done
@@ -182,10 +283,18 @@ export class FirmwareTransfer {
     this.pumping = true
     try {
       while (!this.done && this.offset < this.image.length && this.offset - this.acked < FW_WINDOW_BYTES) {
-        const end = Math.min(this.offset + FW_SLICE_BYTES, this.image.length)
-        const slice = this.image.subarray(this.offset, end)
+        const start = this.offset
+        const end = Math.min(start + this.sliceBytes, this.image.length)
+        const data = this.image.subarray(start, end)
         this.offset = end
-        await this.sendSlice(slice)
+        // A rewind during the write below just moves `offset`; this loop picks it up on its next turn.
+        if (this.opts.offsets) {
+          const head = Buffer.alloc(4)
+          head.writeUInt32LE(start)
+          await this.sendSlice(Buffer.concat([head, data]))
+        } else {
+          await this.sendSlice(data)
+        }
       }
     } finally {
       this.pumping = false
@@ -194,6 +303,22 @@ export class FirmwareTransfer {
 
   /** The dial acknowledged `written` bytes in flash. That ack IS the credit. */
   async onProgress(written: number): Promise<void> {
+    this.acked = written
+    await this.pump()
+  }
+
+  /**
+   * The device dropped a slice and wants the stream again from `written`. Stale asks (beyond what was sent,
+   * or behind what is already acked) are ignored. Re-entrancy as in pump(): a running loop is not
+   * duplicated, it reads the rewound offset after its current write.
+   */
+  async onResend(written: number): Promise<void> {
+    if (this.done || written >= this.offset || written < this.acked) return
+    if (++this.resends > FW_MAX_RESENDS) {
+      this.finish('too many resends')
+      return
+    }
+    this.offset = written
     this.acked = written
     await this.pump()
   }

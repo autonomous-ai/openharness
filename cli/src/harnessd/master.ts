@@ -5,17 +5,21 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { ignoreLogWriteErrors, trimLogFile, ts } from '../lib/log.js'
+import { errorKind, ignoreLogWriteErrors, trimLogFile, ts } from '../lib/log.js'
 import { folderFingerprint } from './leanBundle.js'
-import { leanServices } from './leanServices.js'
+import { CORE, leanServices } from './leanServices.js'
 import { platformFromEnv, type PlatformName } from './platform.js'
-import type { MasterMessage } from './protocol.js'
+import { baseNode, namedNode } from './processName.js'
+import { LEAN_CORE_SCRIPT_ENV, type MasterMessage } from './protocol.js'
 import {
-  PROBE_ANSWER, RESUME_ENV, createReexec, decodeResume, fingerprint, readMarker, recoverFailedReexec, removeMarker, runProbe, writeMarker,
+  PROBE_ANSWER, PROBE_HANDOVER, RESUME_ENV, createReexec, decodeResume, fingerprint, mayClaimPidFile, readHandoverClaimant, readMarker, recoverFailedReexec,
+  removeMarker, runProbe, sweepHandovers, takeBackHandover, takeHandover, writeMarker, type HandOverDeps, type ReexecMarker,
 } from './reexec.js'
-import { KNOWN_SERVICES, ServiceSupervisor, serviceOptions, serviceProcessesEnv, serviceSpecs } from './services.js'
+import { ServiceSupervisor, serviceOptions } from './serviceSupervisor.js'
+import { SERVICE_HOSTS, UPDATER_HOST, UPDATER_PROCESS, serviceProcessesEnv, serviceSpecs } from './services.js'
 import {
   DEFAULT_SUPERVISOR_OPTIONS, Supervisor, type CoreHandle, type SupervisorDeps, type SupervisorOptions, type SupervisorStatus,
 } from './supervisor.js'
@@ -27,27 +31,44 @@ export interface MasterConfig {
   /** The node binary and flags the core runs with. */
   nodePath: string
   execArgv: string[]
-  /** The CLI entry (`cli.js`, or `src/cli.ts` under tsx): what the core runs, and what an update
-   *  replaces on disk. */
+  /** The managed runtime's folder: a node inside it runs each process under its own name
+   *  (./processName.ts); any other node runs as `node`. */
+  runtimeDir?: string
+  /** The CLI entry (`cli.js`, or `src/cli.ts` under tsx): what the core and the services fall back on,
+   *  and what an update replaces on disk. */
   scriptPath: string
-  /** What the services run instead, when it is not the CLI entry: the lean bundle the entry carries
-   *  (./leanBundle.ts), so each service parses its own code and not the whole CLI's. Only ever an
-   *  optimisation: a service starts from `scriptPath` whenever it cannot be used (./leanServices.ts). */
+  /** What the services and the core run instead, when it is not the CLI entry: the lean bundle the entry
+   *  carries (./leanBundle.ts), so each parses its own code and not the whole CLI's. Only ever an
+   *  optimisation: each starts from `scriptPath` whenever it cannot be used (./leanServices.ts). */
   serviceScriptPath?: string
   /** What the lean bundle's folder fingerprints to as this master starts (./leanBundle.ts
-   *  `leanFingerprint`): checked before every service is started from it. */
+   *  `leanFingerprint`): checked before every service and every core is started from it. */
   leanFingerprint?: string
   /** The sha256 of the bundle this master's code came from, when the master was not started on
    *  `scriptPath` itself but on the lean bundle read from it: the bundle it runs is the one it was read
    *  from, whatever is on disk by the time this master starts. */
   bundleFingerprint?: string
+  /** The pid file, removed as this master ends while it still names this master. */
   pidFile: string
+  /** Write [pid] to the pid file, whole: the entry's writer (../lib/daemonState.ts), since this folder imports no
+   *  helper. One that throws is said, as on a full disk. */
+  writePidFile(pid: number): void
+  /** The pid the pid file names; null when there is none, or it cannot be read: such a file is never taken for this
+   *  master's, so it is neither rewritten nor removed. */
+  readPidFile(): number | null
   /** Where the master records its status for `harness status` (see `writeStatusFile`). */
   statusFile?: string
   /** The log the master and its core write, kept under its cap by the master. */
   logFile?: string
-  restoreUpdate(): void
+  /** Put the build before the update back (lib/selfUpdate.ts `restore`). When the update had moved the daemon to
+   *  another Node, `current-node` names the one before it again, and that Node is returned: this master re-executes
+   *  onto the build put back on it, and starts everything after on it. */
+  restoreUpdate(): string | null | void
   confirmUpdate(): void
+  /** A core is up, each time one is, on [node]: what the master's entry does then (../masterProcess.ts points the
+   *  launcher and the service definition at that Node). The Node is the one this master started the core on, which is
+   *  not its own after a rollback it could not re-execute for. One that throws is said, and stops nothing. */
+  coreUp?(node: string): void
   env?: NodeJS.ProcessEnv
   /** Defaults to `process.exit`. */
   exit?: (code: number) => void
@@ -63,9 +84,38 @@ export interface MasterConfig {
   /** The version of the update the bundle with this fingerprint is, when it is one no master kept or
    *  rolled back (`selfUpdate.unjudgedUpdate`); null otherwise. Left out, never. */
   unjudgedUpdate?: (bundle: string | null) => string | null
+  /** Run the updater (`UPDATER_HOST`): the installed copy, with updates on (masterProcess.ts). */
+  updater?: boolean
+  /** The file the core, the services and a replacement start from, when it is not `scriptPath`: on Windows the build
+   *  `cli\current` names (lib/windows/installLayout.ts `currentCli`), read before every start. An update is judged on
+   *  it. Null falls back on `scriptPath`. The lean bundle is not used with it (../masterProcess.ts). */
+  currentScript?: () => string | null
+  /** Windows: how this master hands over to its replacement (./reexec.ts `HandOverDeps`). */
+  handOver?: MasterHandOver
+  /** Windows: stop the core and the services with `harnessd:shutdown` (./supervisor.ts `stopByMessage`). */
+  stopByMessage?: boolean
+  /** Where the core's and the services' output goes, a file descriptor: on Windows the launcher gives a master
+   *  none, so it opens the daemon's log itself (../masterProcess.ts). Their own output otherwise. */
+  output?: number
 }
 
+/**
+ * What a master that hands over is given (../masterProcess.ts). The rest is this file's: the pid file is written as
+ * every claim of it is, the handover is decided in the marker's folder (./reexec.ts `readHandoverClaimant`,
+ * `takeBackHandover`), and leaving is this process's end. The lock waits a bounded while (../masterProcess.ts
+ * `HANDOVER_LOCK_WAIT_MS`) for a start or a stop under way: null when it is still busy, or on any throw. The launch is bounded well inside the 45 s a `harness stop` waits on the lock. Each token is fresh. `readPid`
+ * throws when the pid file cannot be read: null says it names no pid, and on that this master stays at the bound
+ * (./reexec.ts `taken`), where a file it could not read is a new master it must leave to. `MasterConfig.readPidFile`,
+ * which takes a file it cannot read for null, is never given to it.
+ */
+export type MasterHandOver = Omit<HandOverDeps, 'claim' | 'claimant' | 'takeBack' | 'leave'>
+
 export type Execve = (file: string, args: string[], env: NodeJS.ProcessEnv) => void
+
+/** A managed Node's version, from the folder it was unpacked into (`node-v24.22.2-darwin-arm64`); any other, its path. */
+function nodeVersion(path: string): string {
+  return /(?:^|[/\\])node-(v\d+\.\d+\.\d+)-[^/\\]+[/\\]/.exec(path)?.[1] ?? path
+}
 
 /** The defaults `runMaster` acts on this process with. */
 export const processExit = (code: number): void => { process.exit(code) }
@@ -126,6 +176,10 @@ export function supervisorOptions(env: NodeJS.ProcessEnv, execArgv: readonly str
 /** The flags the core runs with: the master's own, with the heap limit its budget is a share of. */
 export function coreExecArgv(execArgv: readonly string[], heapLimitMiB: number): string[] {
   const rest = execArgv.filter((flag) => !/^--max[-_]old[-_]space[-_]size=/.test(flag))
+  // Node lets the young generation grow to 16 MiB per semi-space and keeps it: the core sat at 32 MB
+  // of new space holding 2.6 MB, 13 hours in (measured 2026-10-07). 4 MiB returns ~24 MB a process;
+  // scavenges run more often, each as cheap, since what survives one is that same small set.
+  if (!rest.some((flag) => /^--max[-_]semi[-_]space[-_]size=/.test(flag))) rest.push('--max-semi-space-size=4')
   return heapLimitMiB > 0 ? [...rest, `--max-old-space-size=${heapLimitMiB}`] : rest
 }
 
@@ -137,10 +191,15 @@ export function coreExecArgv(execArgv: readonly string[], heapLimitMiB: number):
 export function writeStatusFile(file: string, status: MasterStatusFile): void {
   const temp = `${file}.${status.masterPid}.tmp`
   try {
+    // Its folder first: the master's first status comes before its core has made the data folder on a fresh install,
+    // and a core that never gets that far would leave `harness status` nothing to say why.
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+    // not a state file: the master imports no helper (follow-up)
     writeFileSync(temp, `${JSON.stringify(status)}\n`)
     renameSync(temp, file)
   } catch {
     // Best effort: a full disk must not stop the master from supervising.
+    // Not recursive: a folder at the temporary's name, which failed the write, is not ours to delete.
     try { rmSync(temp, { force: true }) } catch { /* nothing more to do */ }
   }
 }
@@ -197,7 +256,9 @@ export function coreHandle(child: ChildProcess): CoreHandle {
   child.on('error', () => exit(1, null))
   return {
     pid: child.pid,
-    send: (message: MasterMessage) => { try { child.send(message) } catch { /* the core is going */ } },
+    // Found by QA after a quiet-machine run: CI lost an update exit 75 to a failed status send.
+    // A callback keeps IPC send errors out of the child's spawn-error/exit path.
+    send: (message: MasterMessage) => { try { child.send(message, () => {}) } catch { /* the core is going */ } },
     kill: (signal) => { try { child.kill(signal) } catch { /* already gone */ } },
     onMessage: (listener) => { child.on('message', listener) },
     onExit: (listener) => { exits.push(listener) },
@@ -215,13 +276,13 @@ export function probeMaster(config: { env: NodeJS.ProcessEnv; execArgv: string[]
     const handed = config.env[RESUME_ENV]
     const resume = decodeResume(handed)
     if (handed !== undefined && !resume) throw new Error('the state it would be handed is not one this master can read')
-    serviceSpecs(config.env, KNOWN_SERVICES)
+    serviceSpecs(config.env, SERVICE_HOSTS)
     const inert = { wallClock: () => Date.now() } as unknown as SupervisorDeps
     const status = new Supervisor(inert, supervisorOptions(config.env, config.execArgv), { version: config.version, resume }).status()
-    say(`${PROBE_ANSWER} · protocol ${status.protocol} · v${status.masterVersion}`)
+    say(`${PROBE_ANSWER} · protocol ${status.protocol} · v${status.masterVersion} · ${PROBE_HANDOVER}`)
     return 0
   } catch (error) {
-    say(`harnessd-probe failed: ${error instanceof Error ? error.message : String(error)}`)
+    say(`harnessd-probe failed: ${errorKind(error)}`)
     return 1
   }
 }
@@ -230,45 +291,92 @@ export function probeMaster(config: { env: NodeJS.ProcessEnv; execArgv: string[]
 export function runMaster(config: MasterConfig): Supervisor {
   ignoreLogWriteErrors()
   const { env: given, exit, onSignal, execve } = masterDefaults(config)
-  process.title = 'harnessd'
   // What the master this process was a moment ago handed on, if it was one (./reexec.ts). Taken out of
   // the environment every child is given: a core or service has no use for it, and a later re-exec
   // writes its own.
   const resume = decodeResume(given[RESUME_ENV])
   const env: NodeJS.ProcessEnv = { ...given }
   delete env[RESUME_ENV]
-  const readPid = (): number | null => {
-    try { return Number.parseInt(readFileSync(config.pidFile, 'utf8').trim(), 10) || null } catch { return null }
-  }
   const options = supervisorOptions(env, config.execArgv)
   const execArgv = coreExecArgv(config.execArgv, options.heapLimitMiB)
-  // Trimmed here rather than by the core: the master outlives every core, and two trimmers rewriting
-  // one file in place would race.
-  const stopTrimming = trimLogEvery(config.logFile)
   // The core's stamp, local time (lib/log.ts): in UTC, the master's lines sat hours away from the core's
   // lines around them in the one log they share.
   const log = (line: string) => console.log(`${ts()} ${line}`)
+  // Each process exec'd through a link named after it, so Activity Monitor and `top` tell them apart. The Node this
+  // master runs on, until a rollback puts the daemon back on the one before an update (`restoreUpdate`).
+  let node = baseNode(config.nodePath)
+  const named = (name: string): string => namedNode(node, name, config.runtimeDir, { log })
+  /**
+   * The update failed: its build goes, and the Node it moved the daemon to with it. The core that did not come up ran
+   * on this master's Node; the build put back ran on the Node before, which this master re-executes onto (`reexec`
+   * reads `node` as it does), and that every core and service after it runs on.
+   */
+  const restoreUpdate = (): void => {
+    const previous = config.restoreUpdate() ?? null
+    if (previous === null || previous === node) return
+    log(`[harnessd] the core did not come up on Node ${nodeVersion(node)}; back on ${nodeVersion(previous)}`)
+    node = previous
+  }
   // Set by the launchd agent or systemd unit `harness service install` writes (./platform.ts).
   const platform = platformFromEnv(env)
   if (platform) log(`[harnessd] run by ${platform}, which starts this master again if it dies`)
-  if (resume) log(`[harnessd] master re-executed (pid ${process.pid})${config.version ? ` · now v${config.version}` : ''}`)
+  // Started by a master handing over (Windows, ./reexec.ts): not a re-execution, which keeps its pid.
+  const handover = resume?.handover
+  if (resume && !handover) log(`[harnessd] master re-executed (pid ${process.pid})${config.version ? ` · now v${config.version}` : ''}`)
   if (config.serviceScriptPath && config.serviceScriptPath !== config.scriptPath) {
-    log(`[harnessd] services run from ${config.serviceScriptPath}${config.bundleFingerprint ? ', as this master does' : ''}`)
+    log(`[harnessd] services run from the lean bundle${config.bundleFingerprint ? ', as this master does' : ''}`)
   }
   // The bundle this master's code came from, read once, as it starts; the bundle on disk is read
   // again before every core starts.
   const own = config.bundleFingerprint ?? fingerprint(config.scriptPath)
-  const bundle = () => fingerprint(config.scriptPath)
+  // What the next core, service or replacement starts from: the current build (Windows), else this master's bundle.
+  const script = (): string => config.currentScript?.() ?? config.scriptPath
+  const bundle = () => fingerprint(script())
+  const output = config.output ?? 'inherit'
   const markerFile = config.reexecMarkerFile
   const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
-  if (markerFile) {
+  /**
+   * Started by a master handing over (Windows, ./reexec.ts): this process is the master only once it took the handover
+   * and, while it still may, wrote the pid file, as an exec would have kept it. Otherwise that master stayed, or is
+   * about to (it gave up waiting, took the handover back, or is past the cutoff), and this one leaves at once, having
+   * started nothing, rolled nothing back, and taken no spawn lock: that master holds it, and releases it as it leaves.
+   * The marker stays as it is, naming that master, which reads it until it leaves; this one's core coming up ends it.
+   * Refused once the pid file is written, this one leaves too: a pid file naming a process that ended is the master
+   * that handed over staying, and no master at all is what `harness start --if-down` recovers; two would go unnoticed.
+   */
+  const takeOver = ({ from, token }: { from: number; token: string }): boolean => {
+    const leaving = (why: string): false => { log(`[harnessd] ${why} — leaving`); return false }
+    const stopped = `the master that started this one (pid ${from}) stopped waiting for it`
+    const write = (pid: number): string | null => { try { config.writePidFile(pid); return null } catch (error) { return errorKind(error) } }
+    if (!markerFile || !takeHandover(markerFile, token, process.pid) || !mayClaimPidFile(markerFile, token)) return leaving(stopped)
+    const failed = write(process.pid)
+    if (failed !== null) return leaving(`could not take over from pid ${from} (${failed})`)
+    if (!mayClaimPidFile(markerFile, token)) {
+      // That master may have settled on the pid file naming it before this write: still running, it is the master, and
+      // a pid file naming this process, about to end, would have `harness start --if-down` start a second one.
+      if (config.readPidFile() === process.pid && alive(from)) write(from)
+      return leaving(`${stopped} as this one took over`)
+    }
+    log(`[harnessd] took over from the master before it (pid ${from})`)
+    return true
+  }
+  const tookOver = handover ? takeOver(handover) : true
+  // Trimmed here rather than by the core: the master outlives every core, and two trimmers rewriting
+  // one file in place would race. Not by a master handed over to until it took over: the one before
+  // trims the log until then.
+  const stopTrimming = tookOver ? trimLogEvery(config.logFile) : () => {}
+  // The marker is this master's: its own re-execution's, or the handover it took, which names the master before it.
+  const ownMarker = (marker: ReexecMarker | null): boolean => !!marker && (marker.pid === process.pid || (!!handover && marker.handover === handover.token))
+  if (markerFile && !handover) {
     // A re-execution before this start that never brought a core up: back to the previous bundle,
     // which the supervisor then re-executes this master on before it starts anything.
     recoverFailedReexec({
       marker: readMarker(markerFile), pid: process.pid, alive, current: bundle,
-      restoreUpdate: config.restoreUpdate, removeMarker: () => removeMarker(markerFile), log,
+      restoreUpdate, removeMarker: () => removeMarker(markerFile), log,
     })
   }
+  // Windows: the decisions of handovers over and done, all but this one's and the one a marker still names.
+  if (markerFile && tookOver && (handover || config.handOver)) sweepHandovers(markerFile, [handover?.token, readMarker(markerFile)?.handover])
   // Started fresh on an update the master judging it never finished with (it died: a crash, a kill, a
   // power cut): this master judges it. A re-executed master was handed its own. Asked of the bundle on
   // disk now, which the first core runs, not of this master's own: a recovery just above may have put
@@ -285,27 +393,40 @@ export function runMaster(config: MasterConfig): Supervisor {
     scriptPath: config.scriptPath, leanPath: config.serviceScriptPath, leanFingerprint: config.leanFingerprint,
     folderFingerprint, exists: existsSync, sameBundle: () => bundle() === own, log,
   })
-  const specs = serviceSpecs(env, KNOWN_SERVICES)
-  const services = new ServiceSupervisor(specs, {
+  const specs = serviceSpecs(env, SERVICE_HOSTS)
+  // The updater beside them, whatever HARNESSD_SERVICES says: the core neither routes to it nor runs it.
+  const processes = config.updater ? [...specs, { name: UPDATER_PROCESS, ...UPDATER_HOST }] : specs
+  let supervisor: Supervisor | null = null
+  const services = new ServiceSupervisor(processes, {
     spawnService: (spec, extra) => {
-      const script = lean.scriptFor(spec.name)
-      const handle = coreHandle(spawn(config.nodePath, [...coreExecArgv(config.execArgv, spec.heapLimitMiB), script, '__service', spec.name], {
+      // From the lean bundle when it can be (./leanServices.ts); with a current build (Windows), from that.
+      const file = config.currentScript ? script() : lean.scriptFor(spec.name)
+      // One process for every service it hosts, each on its own link to the core (services/process.ts).
+      const handle = coreHandle(spawn(named(`harnessd-${spec.name}`), [...coreExecArgv(config.execArgv, spec.heapLimitMiB), file, '__service', spec.services.join(',')], {
         env: { ...env, ...extra },
-        stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+        stdio: ['ignore', output, output, 'ipc'],
       }))
-      lean.started(spec.name, script, handle)
+      if (!config.currentScript) lean.started(spec.name, file, handle)
       return handle
     },
+    stopByMessage: config.stopByMessage,
     now: () => performance.now(),
     wallClock: () => Date.now(),
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     log,
-  }, serviceOptions(env), { HARNESSD_SERVICE_TOKEN: token })
+    // The updater staged a build, a terminal host or both: the core is asked to hand over, and the new core judged.
+    staged: (staged) => supervisor?.updateStaged(staged),
+    // HARNESSD_JUDGES_PTY: this master takes a terminal host's staging and judges it on its probation (Windows,
+    // services/updaterProcess.ts). An updater under a master from before stages no host: no one would roll it back.
+  }, serviceOptions(env), { HARNESSD_SERVICE_TOKEN: token, HARNESSD_JUDGES_PTY: '1' })
+  // The pid file is this master's to remove as it ends: the supervisor says so once it claimed it, and so does a claim
+  // as this master hands over (Windows), which the supervisor does not know of.
+  let releaseOnExit = false
   const reexec = markerFile ? createReexec({
-    own, current: bundle, nodePath: config.nodePath, execArgv: config.execArgv, scriptPath: config.scriptPath, env, pid: process.pid,
+    own, current: bundle, get nodePath() { return named('harnessd') }, execArgv: config.execArgv, get scriptPath() { return script() }, env, pid: process.pid,
     execve, exists: existsSync,
-    probe: (args, probeEnv) => runProbe(config.nodePath, args, probeEnv),
+    probe: (args, probeEnv) => runProbe(node, args, probeEnv),
     stopChildren: (done) => services.stop(done),
     startChildren: () => services.start(),
     writeMarker: (marker) => writeMarker(markerFile, marker),
@@ -313,13 +434,46 @@ export function runMaster(config: MasterConfig): Supervisor {
     stopping: () => stopping,
     now: () => Date.now(),
     log,
+    // Windows, which has no exec: a replacement started beside this master, the handover decided in the marker's folder.
+    ...(config.handOver ? {
+      handOver: {
+        ...config.handOver,
+        claim: () => { config.writePidFile(process.pid); releaseOnExit = true },
+        claimant: (handed: string) => readHandoverClaimant(markerFile, handed),
+        takeBack: (handed: string) => takeBackHandover(markerFile, handed, process.pid),
+        // This master's end once its replacement holds the pid file: nothing of the daemon's left to stop.
+        leave: () => { stopTrimming(); exit(0) },
+      },
+    } : {}),
   }) : null
-  const supervisor = new Supervisor({
-    spawnCore: (extra) => coreHandle(spawn(config.nodePath, [...execArgv, config.scriptPath, '__run'], {
-      // Told which services this master runs, so it routes to exactly those and runs the rest itself.
-      env: { ...env, ...extra, HARNESSD_SERVICE_TOKEN: token, ...serviceProcessesEnv(specs) },
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    })),
+  // A stop, from a signal or from the core (`harnessd:stop`, `harness stop` on Windows): the services go beside the
+  // core, inside the same grace `harness stop` gives the whole daemon.
+  const stopAll = (why: string): void => {
+    stopping = true
+    reexec?.cancel()
+    services.stop(() => {})
+    supervisor!.stop(why)
+  }
+  supervisor = new Supervisor({
+    spawnCore: (extra) => {
+      // From the lean bundle on the core's own code when it can be, as a service is, by the same rules
+      // (./leanServices.ts), and from cli.js otherwise. The supervisor judges the core it is given the
+      // same either way: an update's first core, lean or not, is on probation as before.
+      // With a current build (Windows), from that, and never from the lean bundle.
+      const leanCore = config.currentScript ? null : lean.scriptFor(CORE)
+      const file = leanCore ?? script()
+      const handle = coreHandle(spawn(named('harnessd-core'), [...execArgv, file, '__run'], {
+        // Told which services this master runs, so it routes to exactly those and runs the rest itself;
+        // and, from the lean bundle, which cli.js is its CLI (leanCoreEntry.ts).
+        env: {
+          ...env, ...extra, HARNESSD_SERVICE_TOKEN: token, ...serviceProcessesEnv(specs, process.pid),
+          ...(leanCore !== null && leanCore !== config.scriptPath ? { [LEAN_CORE_SCRIPT_ENV]: config.scriptPath } : {}),
+        },
+        stdio: ['ignore', output, output, 'ipc'],
+      }))
+      if (leanCore !== null) lean.started(CORE, leanCore, handle)
+      return handle
+    },
     now: () => performance.now(),
     wallClock: () => Date.now(),
     writeStatus: (status) => { if (config.statusFile) writeStatusFile(config.statusFile, { ...status, masterPid: process.pid, ...(platform ? { platform } : {}) }) },
@@ -328,40 +482,53 @@ export function runMaster(config: MasterConfig): Supervisor {
     // On a full disk the claim fails, and the master carries on without it: it was thrown out of the
     // core's `bound` message, and took the master down.
     claimPidFile: () => {
-      try { writeFileSync(config.pidFile, `${process.pid}\n`) } catch (error) { log(`[harnessd] could not write the pid file: ${(error as Error).message}`) }
+      try { config.writePidFile(process.pid) } catch (error) { log(`[harnessd] could not write the pid file: ${errorKind(error)}`) }
     },
-    releasePidFile: () => { if (readPid() === process.pid) rmSync(config.pidFile, { force: true }) },
-    restoreUpdate: config.restoreUpdate,
+    // Removed as this master exits, below: once a handover under way (Windows) is decided.
+    releasePidFile: () => { releaseOnExit = true },
+    restoreUpdate,
     confirmUpdate: config.confirmUpdate,
     bundle,
     log,
+    // A process on demand, started once the core asks (./services.ts `onDemand`), or as a core too old to ask binds.
+    want: (service) => services.want(service),
+    unasked: (protocol) => services.unasked(protocol),
+    stopByMessage: config.stopByMessage,
+    stopRequested: stopAll,
     // The services go with the master, after the core: none is left holding the core's socket.
     exit: (code) => {
       stopping = true
       reexec?.cancel()
-      // A master stopped before its first core came up has not failed to come up: its own marker goes
-      // with it. Left behind by a stop, a sign-out or a shutdown in the seconds after a re-execution, it
-      // made the next start roll a good update back and reject its version (recoverFailedReexec).
-      if (markerFile && readMarker(markerFile)?.pid === process.pid) removeMarker(markerFile)
-      services.stop(() => {
-        stopTrimming()
-        exit(code)
-      })
+      // Stopped as it handed over (Windows), and the new master took over: the pid file and the marker are its.
+      const end = (handedOver: boolean): void => {
+        if (!handedOver) {
+          if (releaseOnExit && config.readPidFile() === process.pid) rmSync(config.pidFile, { force: true })
+          // A master stopped before its first core came up has not failed to come up: its own marker goes
+          // with it. Left behind by a stop, a sign-out or a shutdown in the seconds after a re-execution, it
+          // made the next start roll a good update back and reject its version (recoverFailedReexec).
+          if (markerFile && ownMarker(readMarker(markerFile))) removeMarker(markerFile)
+        }
+        services.stop(() => {
+          stopTrimming()
+          exit(code)
+        })
+      }
+      if (reexec) reexec.settled(end)
+      else end(false)
     },
-    ...(reexec && markerFile ? {
-      reexec: reexec.reexec,
-      // The re-executed master has brought a core up: its marker has served.
-      coreUp: () => removeMarker(markerFile),
-    } : {}),
+    ...(reexec && markerFile ? { reexec: reexec.reexec } : {}),
+    // A core is up. A re-executed master's marker has served. And the master's entry hears it (`MasterConfig.coreUp`),
+    // which is never a reason for the master to stop.
+    coreUp: () => {
+      if (reexec && markerFile) removeMarker(markerFile)
+      try { config.coreUp?.(node) } catch (error) { log(`[harnessd] what the master does after its core came up failed: ${errorKind(error)}`) }
+    },
   }, options, { version: config.version, resume, unjudgedUpdate: unjudged })
-  // Services stop beside the core, inside the same grace `harness stop` gives the whole daemon.
-  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
-    onSignal(signal, () => {
-      stopping = true
-      reexec?.cancel()
-      services.stop(() => {})
-      supervisor.stop(signal)
-    })
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) onSignal(signal, () => stopAll(signal))
+  if (!tookOver) {
+    stopTrimming()
+    exit(0)
+    return supervisor
   }
   supervisor.start()
   // Not waiting on the core: a service reaches it through its socket, and retries until it answers.
@@ -373,4 +540,3 @@ export function runMaster(config: MasterConfig): Supervisor {
   if (!reexec?.replacing()) services.start()
   return supervisor
 }
-

@@ -1,0 +1,10 @@
+{
+  "name": "council-records",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "last-backup": "node src/last-backup.js"
+  }
+}
