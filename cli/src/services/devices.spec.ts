@@ -1586,7 +1586,8 @@ describe('Chief at the devices', () => {
     } }) })
     open()
     await eventually(() => expect(frames.map(({ t }) => t)).toContain('chief.keys'))
-    expect(tell('chiefSay', { id: 1, text: 'The phone prices.' })).toEqual({ ok: true })
+    // Chief begins with it, and nobody heard a word: that is no yes.
+    expect(await tell('chiefSay', { id: 1, text: 'The phone prices.' })).toBe(NOT_NOW)
     await eventually(() => expect(frames.at(-1)).toEqual({ t: 'chief.gone' }))
     await eventually(() => expect(lines).toContainEqual({ said: { id: 1, ok: false } }))
     const out = lines.find((line) => 'out' in (line as object)) as { out: string }
@@ -1596,10 +1597,12 @@ describe('Chief at the devices', () => {
     pro.frame({ t: 'chief.control', op: 'seen' })
     await eventually(() => expect(lines).toContainEqual({ back: out.out }))
     await eventually(() => expect(frames.slice(-3).map(({ t }) => t)).toEqual(['chief.ready', 'chief.list', 'chief.keys']))
-    expect(tell('chiefSay', { id: 3, text: 'The phone prices.' })).toEqual({ ok: true })
+    const taken = tell('chiefSay', { id: 3, text: 'The phone prices.' })
+    await eventually(() => expect(frames.at(-1)).toMatchObject({ t: 'chief.say', id: 3 }))
     // The model's own word on itself does the same.
     tell('chiefModel', { out: true })
     await eventually(() => expect(frames.at(-1)).toEqual({ t: 'chief.gone' }))
+    expect(await taken).toBe(NOT_NOW)
   })
 
   it.each(['en', 'vi'] as const)('makes every sentence of Chief\'s own list, in the language of the Pro: %s', async (lang) => {
@@ -1617,7 +1620,7 @@ describe('Chief at the devices', () => {
     open()
     await eventually(() => expect(frames.map(({ t }) => t)).toContain('chief.keys'))
     works = false
-    expect(tell('chiefSay', { id: 1, text: '[cheerful] Sent!' })).toEqual({ ok: true })
+    tell('chiefSay', { id: 1, text: '[cheerful] Sent!' })
     await eventually(() => expect(frames.map(({ t }) => t)).toContain('chief.say'))
     expect(frames.map(({ t }) => t)).not.toContain('chief.gone')
   })
@@ -1677,8 +1680,10 @@ describe('Chief at the devices', () => {
     expect(moves.at(-1)!.move.n).toBe(3)
     focus('a2')
     await eventually(() => expect(moves.at(-1)).toMatchObject({ move: { n: 5 }, seen: true }))
-    expect(tell('chiefSay', { id: 9, text: 'Got a minute?' })).toEqual({ ok: true })
+    const taken = tell('chiefSay', { id: 9, text: 'Got a minute?' })
+    expect(taken).toBeInstanceOf(Promise)
     pro.close()
+    expect(await taken).toBe(NOT_NOW)
     await eventually(() => expect(moves.at(-1)!.move).not.toHaveProperty('pro'))
   })
 })
