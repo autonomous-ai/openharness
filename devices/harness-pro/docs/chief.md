@@ -60,7 +60,7 @@ Computer to Pro:
 | `chief.end {missed}` | Nothing to say: stop thinking. `missed`: nothing was made out of what was just said, so a microphone Chief's words had opened opens again for the rest of its 20 s. |
 | `chief.sent {}` | An agent took the person's words: the green light. |
 | `chief.keys {ids}` | Live's order, the agent talked to last first. |
-| `chief.control {op:"volume", volume}` | How loud Chief's words play from the next clip on, 0 to 100, kept until the next one; 60 until the first. The computer says it before each `chief.ready` and as the person asks for another (`chiefVolume`), never over 60 so far. The Pro takes over 75 as 75: at 90 a Pro lost all power as it began to speak (2026-12-29), and what the board stands in between is not measured. A clip under which the supply falls is turned down to 60 by the Pro itself, and so are those after it, until the next one. The chime keeps its own. |
+| `chief.control {op:"volume", volume}` | How loud Chief's words play from the next clip on, 0 to 100, kept until the next one; 60 until the first. The computer says it before each `chief.ready` and as the person asks for another (`chiefVolume`), never over 60 so far. The Pro takes over 60 as 60: at 90 a Pro lost all power as it began to speak (2026-12-29), and nothing above 60 is measured as safe. A clip under which its supply falls is turned down by the Pro itself, and none is louder than that until it starts again. The chime keeps its own. |
 
 Pro to computer:
 

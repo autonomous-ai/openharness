@@ -130,16 +130,19 @@ bool audio_capture_init(void)
 // before a 5 V amplifier). So at the DAC 60 is -16.5, 90 is -1.5, 93 is full scale and 100 is +3.5, where the peaks of a
 // loud clip are cut.
 #define BEEP_VOLUME 60
-// Chief's words have a volume of their own, which the computer sets: 60 until it does, and never over 75. At 90 the first
-// clip took a V3 board's power 200 ms in (2026-12-29: its peak 32113 of 32768, its rms 6559), as the beep had at 100.
-// Every clip before it had played at 60. What the board stands between the two is not measured.
+// Chief's words have a volume of their own, which the computer sets: 60 until it does, and never more. At 90 the first clip
+// took a V3 board's power 200 ms in (2026-12-29: its peak 32113 of 32768, its rms 6559), as the beep had at 100, and a V3
+// board has lost it at 70 too. Panel, chip and amplifier share one input limit, and past it the supply falls in about a
+// millisecond. At 60 it never has; a supply that falls even there gets no more than SPEECH_VOLUME_LOW until the next start.
 #define SPEECH_VOLUME 60
-#define SPEECH_VOLUME_MAX 75
+#define SPEECH_VOLUME_LOW 45
 #define FADE_SAMPLES (AUDIO_SAMPLE_RATE / 100)   // 10 ms
-static atomic_uint s_speech_volume = SPEECH_VOLUME;
-void audio_speech_volume(unsigned percent)
+static atomic_uint s_speech_volume = SPEECH_VOLUME, s_speech_most = SPEECH_VOLUME;
+void audio_speech_volume(unsigned percent) { atomic_store(&s_speech_volume, percent); }
+static unsigned speech_volume(void)
 {
-    atomic_store(&s_speech_volume, percent > SPEECH_VOLUME_MAX ? SPEECH_VOLUME_MAX : percent);
+    const unsigned told = atomic_load(&s_speech_volume), most = atomic_load(&s_speech_most);
+    return told < most ? told : most;
 }
 static int16_t s_tone[TONE_BLOCK_SAMPLES];
 
@@ -219,9 +222,8 @@ static bool supply_falls(supply_low_t *low, unsigned ms)
 static bool play_tone(unsigned speech)
 {
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
-    unsigned volume = speech ? atomic_load(&s_speech_volume) : BEEP_VOLUME;
+    unsigned volume = speech ? speech_volume() : BEEP_VOLUME;
     unsigned peak = 0, rms = 0, falling = 0;
-    bool turned_down = false;
     supply_low_t low = {0};
     char crumb[12] = "beep.write";
     if (speech) {
@@ -265,25 +267,26 @@ static bool play_tone(unsigned speech)
                 s_tone[i] = (int16_t)sample;
                 energy += (unsigned)(sample<0 ? -sample : sample);
             }
-            // Follow the words as they are played. Let peaks fall over several 20 ms blocks.
-            unsigned level = energy / (unsigned)count / 34;
+            // The light follows the words as they are played, however loud the voice was made: against the clip's own rms its
+            // middle is near 45, and it reaches the top only on the loudest. A clip of next to nothing moves nothing. Let peaks
+            // fall over several 20 ms blocks.
+            unsigned level = energy / (unsigned)count * 60 / (rms > 300 ? rms : 300);
             const unsigned tail = audio_speech_level()*3/4;
             atomic_store(&s_speech_level, level<tail ? tail : level>100 ? 100 : level);
         } else beep_tone_render(s_tone, offset, count);
         if (esp_codec_dev_write(s_spk, s_tone, (int)(count * sizeof s_tone[0])) != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "spk write failed"); break; }
         offset += count;
         if (!speech || offset >= total) continue;
-        // A clip louder than all that have played gives way before the supply does. The codec's volume acts at once, on what
-        // is queued too. The next clips stay down until the computer sets a volume again; if it still falls, the clip ends.
+        // The words give way before the supply does. The codec's volume acts at once, on what is queued too. If it falls all
+        // the same, the clip ends.
         if (!supply_falls(&low, (unsigned)((esp_timer_get_time() - on_us) / 1000))) {
             falling = 0;
-        } else if (volume > SPEECH_VOLUME) {
-            volume = SPEECH_VOLUME;
-            turned_down = true;
-            atomic_store(&s_speech_volume, SPEECH_VOLUME);
-            if (esp_codec_dev_set_out_vol(s_spk, SPEECH_VOLUME) != ESP_CODEC_DEV_OK) break;
-            ESP_LOGW(TAG, "chief turned down to %u: the supply fell", volume);
-        } else if (turned_down && ++falling == 10) {   // 200 ms on: the chip has measured anew
+        } else if (volume > SPEECH_VOLUME_LOW) {
+            volume = SPEECH_VOLUME_LOW;
+            atomic_store(&s_speech_most, SPEECH_VOLUME_LOW);
+            if (esp_codec_dev_set_out_vol(s_spk, SPEECH_VOLUME_LOW) != ESP_CODEC_DEV_OK) break;
+            ESP_LOGW(TAG, "chief turned down to %u until the next start: the supply fell", volume);
+        } else if (++falling == 10) {   // 200 ms on: the chip has measured anew
             ESP_LOGW(TAG, "chief stopped: the supply still falls");
             break;
         }
