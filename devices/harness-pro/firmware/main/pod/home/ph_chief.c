@@ -183,6 +183,17 @@ static void decisions(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
 {
     const struct pod_chief *c=&m->chief;
     ph_text(f->scene,42,59,605,&ph_sb_48,INK,"Decisions");
+    const int waiting=ht_needs_waiting(&m->needs,NULL);
+    if (waiting>POD_DECISIONS_VISIBLE) {
+        char range[40];
+        snprintf(range,sizeof range,"%d–%d of %d",c->decision_first+1,c->decision_first+POD_DECISIONS_VISIBLE,waiting);
+        const int width=ht_pro_width(&ph_sb_32,range);
+        ph_text(f->scene,676-width,61,width+2,&ph_sb_32,STEEL,range);
+        const int track=POD_DECISION_STEP*POD_DECISIONS_VISIBLE;
+        const int start=track*c->decision_first/waiting;
+        const int end=track*(c->decision_first+POD_DECISIONS_VISIBLE)/waiting;
+        ht_pro_rect(f->scene,708,108+start,5,end-start,2,ht_rgb(STEEL));
+    }
     int shown=0,skip=c->decision_first;
     for (int i=0;i<m->needs.count && shown<POD_DECISIONS_VISIBLE;i++) {
         const ht_need_t *row=&m->needs.row[i];
