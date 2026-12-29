@@ -82,8 +82,10 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     expect(heard).not.toMatch(SAYS_SENT)
     // It still waits. Asked back by name, it is theirs to answer.
     expect(pro.waiting).toBe(1)
-    story.settles.push({ when: 'keep that banner', is: 'answered' })
-    world.desk.window.send('message', { agentId: price, content: `No, keep that banner, ${banner}` })
+    const from = pro.heard.length
+    pro.pick(pro.rows[0]!.id)
+    await pro.says(from)
+    expect(await say('No, keep it.')).toMatch(SAYS_SENT)
     await pro.light(0)
   })
 
