@@ -194,6 +194,25 @@ describe('the text a viewer commits (#6424)', () => {
     expect(said.replace(streamId.slice(0, 8), '').replace('UTF-8', '')).not.toMatch(/\d/)
     expect(h.typeText).not.toHaveBeenCalled()
   })
+
+  // The shaper hands on views of the viewer's frame (#6424): one left waiting in Xvnc's pipe would keep the whole frame.
+  it('what goes to Xvnc while its pipe already waits is a copy, not a view of the viewer\'s frame', () => {
+    const h = harness()
+    const streamId = h.open('local:w')
+    const stdin = h.children[0]!.stdin
+    const writes: Uint8Array[] = []
+    const write = stdin.write.bind(stdin)
+    stdin.write = ((chunk: Uint8Array) => { writes.push(chunk); return write(chunk) }) as typeof stdin.write
+    const key = [4, 1, 0, 0, 0, 0, 0, 0x61]
+    const frame = Uint8Array.of(...handshake, ...key)
+    h.manager.input(streamId, frame)
+    expect(writes.map(chunk => chunk.buffer === frame.buffer)).toEqual([true, true])
+    stdin.cork()
+    const waiting = Uint8Array.of(...key, ...key)
+    h.manager.input(streamId, waiting)
+    expect(writes.slice(2).map(chunk => chunk.buffer === waiting.buffer)).toEqual([true, false])
+    expect(writes.slice(2).map(chunk => [...chunk])).toEqual([key, key])
+  })
 })
 
 describe('the bytes of a browser stream', () => {
