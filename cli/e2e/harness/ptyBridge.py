@@ -23,7 +23,15 @@ import tty
 master, slave = pty.openpty()
 # Raw, so the line discipline neither echoes nor rewrites the binary frames before the daemon opens it.
 tty.setraw(slave)
-path = os.ttyname(slave)
+# With three hundred terminals open, macOS now and then has no name for a new one yet (ERANGE).
+for attempt in range(50):
+    try:
+        path = os.ttyname(slave)
+        break
+    except OSError:
+        if attempt == 49:
+            raise
+        time.sleep(0.1)
 if len(sys.argv) > 1:
     os.symlink(path, sys.argv[1])
     atexit.register(lambda: os.path.lexists(sys.argv[1]) and os.unlink(sys.argv[1]))

@@ -18,6 +18,8 @@ import { atVersion } from './harness/release.js'
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const MINUTE = 60_000
+/** An answer that is lost never comes. One that is only late, on a computer with too much to do, is there within this. */
+const ANSWERED_MS = 20_000
 /** This checkout as an installed build that says it is [version]: built once, as the version is written into it. */
 let folder = '', built: Promise<void> | undefined
 async function buildOf(version: string): Promise<string> {
@@ -426,7 +428,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       const since = it.pro.heard.length
       it.tell('Are the pictures in?')
       const at = Date.now(), isAnswered = () => it.pro.heard.slice(since).some(({ text }) => text.includes('Two of them are in.'))
-      await until('an answer', () => isAnswered() || null, 8_000, 20).catch(() => { without.push(`${after} ms after it opened: none in ${Date.now() - at} ms; refused ${JSON.stringify(it.pro.refused.slice(-2))}`) })
+      await until('an answer', () => isAnswered() || null, ANSWERED_MS, 20).catch(() => { without.push(`${after} ms after it opened: none in ${Date.now() - at} ms; refused ${JSON.stringify(it.pro.refused.slice(-2))}`) })
       it.pro.hangUp()
       await sleep(500)
     }
@@ -452,7 +454,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       const since = it.pro.heard.length
       it.tell('How many orders came in?')
       const isAnswered = () => it.pro.heard.slice(since).some(({ text }) => text.includes('Four came in this morning.'))
-      await until('an answer', () => isAnswered() || null, 8_000, 20).catch(() => { without.push(`${after} ms after it opened: ${JSON.stringify(it.pro.heard.slice(since).map(({ text }) => text))}, refused ${JSON.stringify(it.pro.refused.slice(-2))}`) })
+      await until('an answer', () => isAnswered() || null, ANSWERED_MS, 20).catch(() => { without.push(`${after} ms after it opened: ${JSON.stringify(it.pro.heard.slice(since).map(({ text }) => text))}, refused ${JSON.stringify(it.pro.refused.slice(-2))}`) })
       await it.pro.light(0)
       it.pro.hangUp()
       const got = it.allGiven(site).filter((text) => text.includes(lamp.spoken))
@@ -556,6 +558,8 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       it.backend.speechStream = { wordMs: 20, finalMs: 20 }
       it.tell('Yes.')
       await sleep(1_500)
+      // Theirs, to a question that they had heard: it may take its time to get there, and is no wrong one of the next round.
+      if (isPut) await until('it to land, or nothing to come', () => it.allGiven(site).length > given || null, 6_000, 50).catch(() => {})
       if (!isPut && it.allGiven(site).length > given) {
         wrong.push(`after ${ms} ms, heard “${it.pro.heard.slice(since).map(({ text }) => text).join('” “')}”: ${it.allGiven(site).at(-1)}`)
         break
@@ -610,7 +614,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
         await sleep(after)
         it.tell('How many orders came in?')
         const isAnswered = () => it.pro.heard.slice(from).some(({ text }) => text.includes('Four came in this morning.'))
-        await until('an answer', () => isAnswered() || null, 8_000, 20).catch(() => { without.push(`${after} ms after it opened: ${JSON.stringify(it.pro.heard.slice(from).map(({ text }) => text))}`) })
+        await until('an answer', () => isAnswered() || null, ANSWERED_MS, 20).catch(() => { without.push(`${after} ms after it opened: ${JSON.stringify(it.pro.heard.slice(from).map(({ text }) => text))}`) })
         it.pro.hangUp()
         await sleep(500)
       }

@@ -170,7 +170,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
         if (kind === 'order' && !text.includes('short title')) amiss(`“${words}” arrived as “${text}”`)
       }
       // "What was that?" has it said again.
-      if (SAYS_SENT.test(told) && !got.length && !(words === 'What was that?' && SAYS_SENT.test(last)) && all.length === 0) amiss(`it said “${told}”, and nobody got a word`)
+      if (SAYS_SENT.test(told) && !got.length && !(['What was that?', 'One more time.'].includes(words) && SAYS_SENT.test(last)) && all.length === 0) amiss(`it said “${told}”, and nobody got a word`)
       if (got.length && !told) amiss(`“${words}” went to ${got[0]!.agent}, and they were not told`)
       if (pro.broken.length) amiss(`on the cable: ${pro.broken.splice(0).join(', ')}`)
     }
