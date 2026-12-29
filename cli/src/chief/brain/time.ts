@@ -23,11 +23,15 @@ const OFFERS = /(?:^| )(?:i can|i could|i ll|i will|shall i|should i|want me to|
 /** What Chief said offers to keep the question for them. */
 export const offersToKeep = (said: string): boolean => OFFERS.test(plain(said))
 
+const HEAD = new RegExp(`^${LED}`, 'u')
 /** [isOffered]: Chief had just offered to keep it. Not where another part of what they say chooses. */
 export function wantsTime(words: string, d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'>, isOffered = false): boolean {
   const all = words.split(/(?<=[.;!?…])\s+|\s*[,–—]\s+/u).map((one) => one.trim()).filter((one) => plain(one) !== '' && !isQuestion(one))
   const wants = (one: string): boolean => TIME.some((pattern) => pattern.test(plain(one))) || (isOffered && (KEEP.test(plain(one)) || isYes(one)))
   if (!all.some(wants)) return false
+  // "Keep it open", where that is one of the options, is that one. "Keep it for me" is more than "Keep it".
+  const options = d.options.map((option) => new Set(plain(option).split(' ')))
+  if (!isOffered && all.some((one) => wants(one) && options.some((option) => plain(one).replace(HEAD, '').split(' ').every((word) => option.has(word))))) return false
   return all.every((one) => { const choice = understood(d, one); return wants(one) || typeof choice !== 'object' || !choice.sure })
 }
 

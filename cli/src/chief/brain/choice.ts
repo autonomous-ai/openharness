@@ -3,7 +3,7 @@
  * model that did nothing with one left it unsent, and what a model does not do is never done for it (deliver.ts, byModel.ts).
  */
 import type { Decision } from '../types.js'
-import { content, isNo, isQuestion, isYes, plain, saysNot, understood, type Choice } from './heard.js'
+import { content, isNo, isQuestion, isYes, plain, saysNot, tellsOf, understood, type Choice } from './heard.js'
 
 const HEAD = /^\s*(yes|yeah|yep|yup|sure|ok|okay|no|nope|nah|có|không|ừ|vâng|dạ|được)\s*[,.!–-]+\s*(?=\S)/iu
 type Asked = Pick<Decision, 'question' | 'options' | 'spoken' | 'yes' | 'no'>
@@ -17,7 +17,7 @@ const only = (d: Asked, words: string): number | undefined => {
 }
 /** The option these words are, where that is plain. Not sure where the yes or no before them goes the other way: "no, open it". */
 export function choiceOf(d: Asked, heard: string): Choice | undefined {
-  if (isQuestion(heard)) return undefined
+  if (isQuestion(heard) || tellsOf(heard)) return undefined
   const [head, word] = HEAD.exec(heard) ?? [], rest = head ? heard.slice(head.length) : heard, exact = understood(d, rest)
   const option = typeof exact === 'object' && exact.sure && !isYes(rest) && !isNo(rest) ? exact.option : only(d, rest)
   if (option === undefined || plain(rest) === '') return undefined

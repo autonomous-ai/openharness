@@ -172,6 +172,10 @@ const skips_ = (options: string[], offered: ReturnType<typeof offers>): number |
 /** "Do it", where a yes says only that. */
 const DOES = whole(`(?:(?:${YES}|alright|all right|fine|great|right|then|rồi|thì) )*(?:(?:please |let s )?do (?:it|that|so)|go ahead|go for it|(?:cứ )?làm (?:đi|luôn|vậy|thế|như vậy|như thế|cái đó))(?: (?:then|please|now|đi|nhé|luôn|nha))*`)
 
+/** They tell how it is, or what others do or want: "it's closed" and "they want it open" went as their own answer (2026-12-29). */
+export const tellsOf = (words: string): boolean => TELLS_OF.test(plain(words))
+const TELLS_OF = has('it s|it is|is|are|was|were|he|she|they|somebody|someone|everybody|everyone|people|said|says|told|thought|nó đang|nó bị|họ|tụi nó|người ta|ai đó|nghe nói|đã')
+
 /**
  * What they chose of a decision they were just asked, when code can tell. [put]: what Chief put forward last. [before]: what it
  * said last, which may have named the options again. [isBack]: it has just asked the two options back.
@@ -216,7 +220,7 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
   if (nth >= 0 && nth < options.length && inOrder) return { option: nth, sure: true }
   // "Drop it", "keep it in": all that these words say is in one option alone.
   const own = content(words)
-  const its = own.length && !HAS_NO.test(plain(words)) && plain(words).split(' ').length <= 5 ? options.flatMap((option, index) => { const known = new Set(content(option)); return own.every((word) => known.has(word)) ? [index] : [] }) : []
+  const its = own.length && !HAS_NO.test(plain(words)) && !tellsOf(words) && plain(words).split(' ').length <= 5 ? options.flatMap((option, index) => { const known = new Set(content(option)); return own.every((word) => known.has(word)) ? [index] : [] }) : []
   return its.length === 1 ? { option: its[0], sure: true } : undefined
 }
 
