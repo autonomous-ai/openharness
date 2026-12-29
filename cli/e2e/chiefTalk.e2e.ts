@@ -368,6 +368,53 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.waiting).toBe(1)
   })
 
+  // Their last word is made out late, so the microphone is open again, and they say one thing more. While that is made out "Just a second."
+  // came for the words before it: the Pro began to say it, waited for its rest, which never came as nobody was to hear it any more, and
+  // refused the answer. Twenty-five seconds of nothing (chiefWalk.e2e.ts, seed 7).
+  story('who goes on while Chief is about to say that it takes a moment is answered, whenever that is', async (it, mind) => {
+    await it.agent('site')
+    await it.plug()
+    it.backend.speechStream = { wordMs: 20, finalMs: 700 }
+    mind.hears.unshift({ when: /pictures/i, answer: ['Two of them are in.'] }, { when: /orders/i, answer: ['Four came in this morning.'] })
+    it.relay.mind = async (look) => {
+      if (look.session === 'talk' && /orders/i.test(said(look))) await sleep(6_000)
+      return mind.mind(look)
+    }
+    const without: string[] = []
+    // It comes after four seconds.
+    for (const after of [3_000, 3_150, 3_300, 3_450]) {
+      it.tell('How many orders came in?')
+      await until('the microphone to be open again', () => it.pro.isListening || it.pro.speaking || null, 10_000, 10)
+      await sleep(after)
+      const since = it.pro.heard.length
+      it.tell('Are the pictures in?')
+      const at = Date.now(), isAnswered = () => it.pro.heard.slice(since).some(({ text }) => text.includes('Two of them are in.'))
+      await until('an answer', () => isAnswered() || null, 8_000, 20).catch(() => { without.push(`${after} ms after it opened: none in ${Date.now() - at} ms; refused ${JSON.stringify(it.pro.refused.slice(-2))}`) })
+      it.pro.hangUp()
+      await sleep(500)
+    }
+    expect(without).toEqual([])
+  })
+
+  // "What are you talking about?" got the model's word after 2 to 9 s, and twice the sentence they had just not understood.
+  story('what a question is about is said the moment they ask, with the question behind it; asked once more, in other words', async (it, mind) => {
+    const shop = await it.agent('shop')
+    await it.plug()
+    mind.brings.unshift({ when: 'The euro prices are ready', about: 'Your shop shows dollars only. With this it shows euros too.', open: { kind: 'ship', topic: 'Euro prices', question: 'Show the euro prices?', options: ['Yes, show them', 'Not yet'], spoken: 'The euro prices are ready. Show them?' } })
+    mind.hears.unshift({ when: /what is it for/i, answer: ['People who pay in euros see what it costs.'] })
+    await it.says(shop, 'Your shop shows dollars only. The euro prices are ready. Should I show them?')
+    await it.pro.light(1)
+    await until('it to be written down', () => it.decisions()[0]?.about ?? null, 30_000, 50)
+    expect(await hears(it, () => it.pro.tap())).toContain('The euro prices are ready. Show them?')
+    const talked = it.relay.of('talk').length
+    expect(await goesOn(it, 'What are you talking about?')).toBe('Your shop shows dollars only. With this it shows euros too. Show them?')
+    expect(it.relay.of('talk'), 'the model asked for that').toHaveLength(talked)
+    expect(await goesOn(it, 'And what is it for?')).toContain('People who pay in euros see what it costs.')
+    // It is theirs to answer all the same.
+    expect(await goesOn(it, 'Yes.')).toMatch(SAYS_SENT)
+    expect((await it.given(shop, 'Yes, show them')).split('\n')[0]).toBe('Yes, show them')
+  })
+
   story('one tap on a Pro that was plugged in a moment ago waits for Chief, and the talk begins with him', async (it, mind) => {
     await it.agent('site')
     await it.plug()

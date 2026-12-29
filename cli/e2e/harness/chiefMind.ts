@@ -20,7 +20,7 @@ export const quoted = (batch: string): Quoted[] =>
 const isEcho = (text: string): boolean => /^answer \d+: /.test(text)
 
 /** A decision the model sees in the first message of an agent's that holds [when]. */
-export interface Brings { when: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
+export interface Brings { when: string; /** What it is about, written once it is open. */ about?: string; open: Partial<Omit<OpenInput, 'agent' | 'message'>> & Pick<OpenInput, 'question' | 'options' | 'spoken'> }
 /** Words that settle what waits, by what they hold: the person's to the agent, or for `moot` the agent's own. Beside these, a
  *  plain "yes" or "no" of the person's does; nothing else. [question]: the one they are about, where an agent asks two. */
 export interface Settles { when: string; is: 'answered' | 'moot'; option?: number; question?: string }
@@ -72,6 +72,7 @@ export class StoryMind {
       const { done, said } = this.comes.find(({ when }) => holds(look.asked, when)) ?? { done: 'no', said: '' }
       return [JSON.stringify({ done, said })]
     }
+    if (prompt.includes('{\\"about\\":')) return [JSON.stringify({ about: this.brings.find(({ open }) => look.asked.includes(open.question))?.about ?? '' })]
     if (prompt.includes('{\\"en\\":')) return [JSON.stringify({ en: this.writes.find(({ text }) => look.asked.includes(text))?.en ?? 'It goes on as planned.' })]
     const onScreen = /^The question open on its screen[^\n]*:\n((?:\|.*(?:\n|$))+)/m.exec(look.asked)?.[1]
     const last = onScreen ?? quoted(look.asked).findLast(({ who }) => who === 'the agent')?.text ?? ''

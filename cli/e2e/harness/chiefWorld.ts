@@ -7,7 +7,8 @@
  * Its sign-in is not used: Chief has its own settings folder and its own model, here on 127.0.0.1.
  */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { b64e, newIdentity } from '../../src/lib/e2ee/core.js'
@@ -213,6 +214,31 @@ export class ChiefWorld {
       renameSync(`${release}.new`, release)
       await desk.window.waitFor(isTurn('turn_ended', agentId), 45_000, `${agentId} to say it`, since)
     }
+  }
+
+  /** In the middle of a turn that `works` began, the agent says what it is at and runs its next command, as Claude Code writes that down. */
+  async writes(agentId: string, text: string): Promise<void> {
+    const { agents } = await this.desk.window.request<{ agents: Array<Record<string, any>> }>('agents_list', {}, 30_000), { sessionId } = agents.find(({ id }) => id === agentId)!
+    const root = this.daemon.env.CLAUDE_PROJECTS_DIR!, file = readdirSync(root, { recursive: true, encoding: 'utf8' }).find((name) => name.endsWith(`${sessionId}.jsonl`))
+    if (!file) throw new Error(`no conversation of ${agentId} in ${root}`)
+    const id = randomUUID(), now = new Date(Date.now() + Number(readFileSync(join(this.own, 'clock'), 'utf8'))).toISOString()
+    const line = (record: object) => `${JSON.stringify({ parentUuid: null, isSidechain: false, userType: 'external', entrypoint: 'cli', sessionId, timestamp: now, uuid: randomUUID(), ...record })}\n`
+    appendFileSync(join(root, file), line({ type: 'assistant', message: { id: `msg_${id}`, role: 'assistant', content: [{ type: 'text', text }, { type: 'tool_use', id: `toolu_${id}`, name: 'Bash', input: { command: 'make' } }], stop_reason: 'tool_use' } })
+      + line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_${id}`, content: 'done' }] } }))
+  }
+  /** [from] writes to [to] with Agent Messages, as an agent does with `harness send`: into its pane, with who it is from. */
+  async sends(from: string, to: string, text: string): Promise<void> {
+    const { window } = this.desk, list = async () => (await window.request<{ agents: Array<Record<string, any>> }>('agents_list', {}, 30_000)).agents
+    if (!this.backend.agentMessages) {
+      this.backend.agentMessages = { revision: 1, machines: [{ machineId: this.desk.machineId, name: 'kim-mac' }], tabs: [{ id: 'team', name: 'team', panes: (await list()).map(({ id }) => ({ machineId: this.desk.machineId, agentId: id })) }] }
+      this.backend.setExperiment('agent_messages', true)
+    }
+    const all = await list(), [sender, taker] = [from, to].map((id) => all.find((agent) => agent.id === id)!)
+    await until(`${taker.name} to get it`, async () => {
+      const answer = await window.request<Record<string, any>>('agent_messages', { action: 'send', pane: sender.tmuxPane, to: [taker.name], text }, 40_000)
+      return answer.error ? null : answer
+    }, 60_000, 500)
+    await this.given(to, text)
   }
 
   /** Waits for a turn of the agent's that was started by words holding [words]: what it was really given. */
