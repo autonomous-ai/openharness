@@ -126,7 +126,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     /** They say it, and what came of that is held to the rules. */
     const say = async (words: string) => {
       // A cable or a restart in between takes nothing from what they heard a moment ago.
-      const kind = kindOf(words), isIn = pro.talk !== null || (pro.talks.at(-1)?.over === 'lost' && Date.now() - (pro.talks.at(-1)?.overAt ?? 0) < 60_000), last = isIn ? pro.heard.at(-1)?.text ?? '' : '', since = pro.heard.length, ends = pro.ended
+      const kind = kindOf(words), isIn = pro.talk !== null || (pro.talks.at(-1)?.over === 'lost' && Date.now() - (pro.talks.at(-1)?.overAt ?? 0) < 60_000), last = isIn ? pro.heard.findLast(({ text }) => !/^Sorry, I dropped out/.test(text))?.text ?? '' : '', since = pro.heard.length, ends = pro.ended
       note(`they, ${isIn ? 'in the talk' : 'at the light'}: ${words}`)
       world.tell(words)
       await until(`an end to “${words}”`, () => pro.heard.length > since || pro.ended > ends || null, 60_000, 25)
