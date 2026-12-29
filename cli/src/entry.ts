@@ -59,6 +59,9 @@ if (command === '__swarm-shell-guard') {
 } else if (command === '__run') {
   // The core: started the one way it is started from the lean bundle too (coreProcess.ts), on cli.js.
   (await import('./coreProcess.js')).startCoreProcess(fileURLToPath(import.meta.url))
+} else if (command === '__chief') {
+  // Beside the devices process, which starts it (chief/host.ts).
+  await (await import('./chief/main.js')).startChief()
 } else if (inbox && inboxSession !== null) {
   process.exitCode = await inbox.runInbox(inboxSession, inbox.processInboxDeps())
 } else {

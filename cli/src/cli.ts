@@ -3128,6 +3128,9 @@ switch (cmd) {
   case '__chief-key': // internal: Chief's Claude Code sessions run it for their model's key (chief/model.ts)
     void printModelKey().then((code) => { process.exitCode = code })
     break
+  case '__chief': // internal: Chief's process, beside the devices process that starts it (chief/host.ts)
+    void import('./chief/main.js').then((chief) => chief.startChief())
+    break
   case '__run': // internal: the detached daemon child reads the durable SSO session — or runs without one
     // From the sources: cli.js and the lean bundle start it in coreProcess.ts without loading this file.
     startCoreProcess(SCRIPT_PATH)
@@ -3303,6 +3306,9 @@ switch (cmd) {
     break
   case 'devices':
     devicesCommand(args[0], args[1], flags).catch(onErrorExit)
+    break
+  case 'chief':
+    void import('./chief/command.js').then((chief) => { process.exitCode = chief.runChiefCommand(rest) })
     break
   case 'device':
     runDeviceCommand(rest, {

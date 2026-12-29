@@ -1,0 +1,28 @@
+/**
+ * `harness chief forget`: everything Chief has kept here for the account signed in (devices/harness-pro/docs/chief.md,
+ * "Design: what is stored"). Chief's process sees its folder gone and starts over (chief/main.ts).
+ */
+import { existsSync, renameSync, rmSync } from 'node:fs'
+import { chiefFolder } from './main.js'
+
+const USAGE = `Usage: harness chief forget
+
+Deletes what Chief has kept on this computer for your account: your agents' messages, its page, your rules and your
+decisions. It starts over from your agents' last 24 hours.`
+
+export function runChiefCommand(args: string[], deps: { folder?: () => string | null; out?: (line: string) => void } = {}): number {
+  const out = deps.out ?? console.log
+  if (args[0] !== 'forget' || args.length > 1) {
+    out(USAGE)
+    return args.length === 0 || args[0] === '--help' || args[0] === '-h' ? 0 : 2
+  }
+  const folder = (deps.folder ?? chiefFolder)()
+  if (!folder) { out('Not signed in. Run `harness login`.'); return 1 }
+  // Moved first, in one step: Chief writes nothing more into it while it is deleted.
+  const gone = `${folder}.forgotten`
+  rmSync(gone, { recursive: true, force: true })
+  if (existsSync(folder)) renameSync(folder, gone)
+  rmSync(gone, { recursive: true, force: true })
+  out('Chief has forgotten everything it kept here.')
+  return 0
+}

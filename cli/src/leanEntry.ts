@@ -47,6 +47,9 @@ if (command === '__harnessd') {
 } else if (command === '__chief-key') {
   // Chief runs from this file, and its Claude Code sessions ask for their key from the file it runs from (chief/model.ts).
   process.exitCode = await (await import('./chief/model.js')).printModelKey()
+} else if (command === '__chief') {
+  // Beside the devices process, which starts it from the file it runs on (chief/host.ts).
+  await (await import('./chief/main.js')).startChief()
 } else {
   console.error(`[harnessd] the lean bundle runs harnessd's master and its services; ${command ?? 'nothing'} is the CLI's (cli.js)`)
   process.exitCode = 2
