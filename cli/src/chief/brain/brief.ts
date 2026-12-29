@@ -286,14 +286,14 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         text += 'They ask how this stands, and they own it: they do not build it. In two short sentences, 20 words in all: what is new that they can use or see, then what comes next and when, or what is stuck. '
           + `Leave out what nobody has said. ${EVERYDAY}\n${its ? `Your page on it:\n${its.part}\n` : ''}`
       } else if (asksMore(turn.heard) && asked) {
-        text += `They want to know more of ${asked.id} before they choose. They have heard: "${turn.before}" Out of what is known about it, say the two things that matter most for that choice, in two short sentences, 25 words in all, and nothing they have heard. ${EVERYDAY} The question comes again after your words by itself: do not ask it.\n`
+        text += `They want to know more of ${asked.id} before they choose. They have heard: "${turn.before}" Out of what is known about it, say the two things that matter most for that choice, in two short sentences, 25 words in all, and nothing they have heard. ${EVERYDAY} The question comes again after your words by itself: do not ask it. No tool.\n`
       } else if (asksMore(turn.heard) && turn.before) {
         text += `They want more of what you said last: "${turn.before}" Two or three more short sentences on that same work, 35 words in all, and nothing you have said already. ${EVERYDAY}\n`
       }
       // Its own pick is in nothing the model reads until they ask for it.
       const viewed = asked && (asksView(turn.heard) || leavesIt(turn.heard)) ? [asked] : asksView(turn.heard) ? waiting.slice(0, 3) : []
       if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}"${d.why ? `: ${d.why}` : '. It goes by what they chose before, with ones like it, and you know no other reason: name none.'}`).join(' ')}\n`
-      if (isWhy) text += `They ask why you would do that. They have heard: "${turn.before}" In one short sentence say what is behind it, from what is known about it, and nothing they have heard. Where nothing more is known, say so.\n`
+      if (isWhy) text += `They ask why you would do that. They have heard: "${turn.before}" In one short sentence say what is behind it: only what is known about it, as a statement and never as a question with its answer, and nothing they have heard. Where nothing more is known, say so. No tool.\n`
       if (asksPicture(turn.heard)) {
         const from = lastTalked(past)
         const order: Partial<Record<ChiefAgent['state'], [rank: number, did: string]>> = { failed: [0, 'failed'], asking: [1, 'asks'], idle: [2, 'finished'] }

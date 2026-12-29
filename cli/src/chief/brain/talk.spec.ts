@@ -640,6 +640,17 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
   beforeEach(async () => { vi.useFakeTimers({ now: Date.now() }); await talk.close(); start() })
   afterEach(() => { vi.useRealTimers() })
 
+  it('an answer asked for in plainer words is not waited for long: what is plain of the first is said', async () => {
+    const stalls = never()
+    mind = (text, options) => (asked.length === 1 ? after(3_000, () => 'Two specs still fail on the branch. The price page is live.') : stalls)(text, options)
+    hear('Give me an update on the price page that we are doing')
+    await pass(6_500)
+    expect(asked[1]).toMatch(/^They do not know what "specs", "branch" means?\. Call no tool\. Say it again/)
+    expect(devices.pieces.map(({ text }) => text)).toEqual(['Let me look that up.'])
+    await pass(1_000)
+    expect(last()!.text).toBe('Let me look that up. The price page is live.')
+  })
+
   it('a slow model is waited for, and never asked twice: what it says goes on in the clip of those few words', async () => {
     mind = after(14_000, () => 'It went well: they want ten more.')
     const voice = hear('how did the bank meeting go for Site')
@@ -1453,7 +1464,7 @@ describe('how a piece of work stands', () => {
     expect(asked[0].slice(asked[0].indexOf('They ask how this stands'))).toContain('As you say it: You can talk to the Pro since this morning. It gets louder tonight.\n- Chief answers')
     expect(asked[0].slice(asked[0].indexOf('They ask how this stands'))).toMatch(/Chief answers on the Pro since this morning.*Next: a louder voice/s)
     expect(asked[0].slice(asked[0].indexOf('They ask how this stands'))).not.toContain('first orders')
-    expect(asked[1]).toMatch(/^They do not know what "pushed", "specs", "branch" means?\. Say it again in one short sentence, two at most/)
+    expect(asked[1]).toMatch(/^They do not know what "pushed", "specs", "branch" means?\. Call no tool\. Say it again in one short sentence, two at most/)
   })
 
   it('is not asked for twice when it is short and plain, and is cut to what is plain when it never is', async () => {

@@ -18,6 +18,8 @@ import { BACK_LETTERS, heardFirst, inSay, STILL_MS, type Talking, type Answering
 
 /** Past the devices' own bound on a delivery: an agent that is slow to take it is waited for. */
 const DELIVERY_MS = 130_000
+/** An answer that is there is asked for in plainer words for so long, while they wait. */
+const AGAIN_MS = 4_000
 const STILL = /^(?:(?:so|and|well|but|okay|ok)[ ,]+)*(?:the|my) (?:open )?question (?:is )?(?:still )?(?:is )?(?:whether )?:?|^câu hỏi (?:vẫn )?(?:là|còn)(?: là)?:?/iu
 /** Words of small talk: Chief itself, a joke, the day. It is known by these and never by what is missing: "tell me about it" speaks of
  *  what they were asked, and so does whatever says "it" with a question before them. */
@@ -148,13 +150,13 @@ export function openByModel(talk: Talking): ByModel {
       turn.words = first
       talk.begin(turn, first, { put: itsView(first) })
     }
-    const ask = async (words: string): Promise<{ text: string; claimed: boolean; isMarked: boolean; isLost?: boolean }> => {
+    const ask = async (words: string, timeoutMs = DELIVERY_MS): Promise<{ text: string; claimed: boolean; isMarked: boolean; isLost?: boolean }> => {
       const begins = heardFirst(talk.tongue, () => {
         turn.isWriting = false
         code.push('it wrote what it thought instead of an answer: it was stopped, and told to answer')
       })
       try {
-        const reply = await talk.session.ask(words, { begins, timeoutMs: DELIVERY_MS, signal: AbortSignal.any([signal, turn.over.signal]), onText: (soFar, besideTool) => { turn.isWriting ||= soFar.trim() !== ''; early(soFar, besideTool) }, onWords: talk.trace.words?.(turn.step) })
+        const reply = await talk.session.ask(words, { begins, timeoutMs, signal: AbortSignal.any([signal, turn.over.signal]), onText: (soFar, besideTool) => { turn.isWriting ||= soFar.trim() !== ''; early(soFar, besideTool) }, onWords: talk.trace.words?.(turn.step) })
         const heardOf = reply.run ? hearRun(turn, reply.run).said : aloud(reply.text).said
         const said = withoutClaims(sayable(withoutAnswer(talk.feelings.words(heardOf ?? '')), 1_000), { acting: strict || turn.sent.length > 0, ordered: isStated && !turn.sent.length, sentBefore })
         for (const claim of said.out) code.push(`took out "${claim}": ${turn.sent.length ? 'what became of it is said by code' : 'nothing was sent or done'}`)
@@ -185,12 +187,12 @@ export function openByModel(talk: Talking): ByModel {
     }
 
     /** A word more on the same answer. A conversation that was begun anew meanwhile has neither the question nor their words: it is told all of it first. */
-    const askMore = (more: string): ReturnType<typeof ask> => {
-      if (!talk.brief.isFresh()) return ask(more)
+    const askMore = (more: string, timeoutMs?: number): ReturnType<typeof ask> => {
+      if (!talk.brief.isFresh()) return ask(more, timeoutMs)
       code.push('the conversation was begun anew meanwhile: it is told all of it again')
       const { text } = talk.brief.compose(turn, { ...talked(), unheard: talk.past.slice(-EXCHANGES) })
       talk.unheard = []
-      return ask(`${text}\n\n${more}`)
+      return ask(`${text}\n\n${more}`, timeoutMs)
     }
     let reply: Awaited<ReturnType<typeof ask>>
     try {
@@ -270,8 +272,13 @@ export function openByModel(talk: Talking): ByModel {
     const why = turn.spoken || turn.words || !reply.text ? undefined : isOwners ? notPlain(reply.text, heard) : undefined
     if (why || (!turn.spoken && !turn.words && few(reply.text, FEW).length > MOST_LETTERS)) {
       code.push(`${why ?? 'That is too long to listen to.'} It is asked for once more, shorter`)
-      const shorter = await askMore(`${why ?? 'That is too long to listen to.'} Say it again in one short sentence, two at most, 20 words in all${isOwners ? `: what they can use or see now, then what comes next or is stuck. ${EVERYDAY}` : ', the answer first. A question you asked them stays, at the end.'} Answer ${inSay(talk.tongue)}`)
-      if (shorter.text) reply = shorter
+      // They wait, and have an answer: over the same in other words it looked up more, for as long as they listened (2026-12-30).
+      const shorter = await askMore(`${why ?? 'That is too long to listen to.'} Call no tool. Say it again in one short sentence, two at most, 20 words in all${isOwners ? `: what they can use or see now, then what comes next or is stuck. ${EVERYDAY}` : ', the answer first. A question you asked them stays, at the end.'} Answer ${inSay(talk.tongue)}`, AGAIN_MS).catch((error) => {
+        if (!(error instanceof SessionFailed) || error.kind !== 'timeout' || signal.aborted || turn.over.signal.aborted) throw error
+        code.push('that took too long: its first answer is said')
+        return undefined
+      })
+      if (shorter?.text) reply = shorter
     }
     if (reply.text && !turn.spoken && !turn.words && wrongTongue(reply.text, talk.tongue)) {
       talk.log('talk: the answer was in the other language')
