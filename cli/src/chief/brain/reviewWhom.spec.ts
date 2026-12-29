@@ -272,6 +272,12 @@ describe('a judge that is wrong as it can be', () => {
     expect(await say('Yes.', -20)).toMatch(/^Shall I tell Shelf/); expect(whose()).toHaveLength(1)
     expect(await say('Yes.', -20)).toMatch(/Sent|Done|have your/); expect(whose()).toHaveLength(2)
   })
+  // Two Chiefs at neighbouring desks, in the first minute: code took the other one's question for theirs, and answered it.
+  it.each([['The poster is ready. Print it?', 'Yes.'], ['The label is done. Send it to the shop?', 'Do it.'], ['The shop is ready. Open it tonight?', 'Yes.'], ['Poster xong rồi. In luôn không?', 'Có.']])('Q5 "%s" was answered as theirs, and "%s" after it is asked back all the same', async (words, yes) => {
+    await known(false); await puts(); expect(await say(words, -26)).toBe('I see.')
+    expect(await say(yes, -26)).toMatch(/\?$/); expect(whose()).toEqual([])
+    expect(await say('Yes, open it.', -20)).toMatch(/Sent|Done|have your/); expect(whose()).toEqual(['Site: Yes, open it'])
+  })
   it('N4 and where nobody else was heard their first yes goes at once', async () => {
     await puts(); expect(await say('yes', -45)).toMatch(/^Sent/)
   })

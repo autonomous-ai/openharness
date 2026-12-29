@@ -36,9 +36,11 @@ export const drops = (said: string): boolean => DROPS.test(said)
 /** A question that puts something forward, or doubts: "should we wait with it?", "what if we skip it?", "isn't it too early?". A yes to what is said to
  *  that is to that. "Can you tell me more" asks. */
 const PROPOSES = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'stops'])}(?:(?:can|could|would|will) you (?!(?:please )?(?:tell|say|explain|describe|repeat|remind)(?= ))|(?:can|could|should|shall|would|will|may|might|must) (?!you )|what if|how about|what about|why (?:not|don t|can t|shouldn t|wait)|do (?:we|i|you) (?:have|need|want)|does (?:it|that) (?:have|need) to|sao không|hay (?:là|để)|có nên)`
-  + '|(?:^| )(?:wait|hold|later|skip|leave|stop|postpone|delay|cancel|instead|rather|better|worse|too|enough|early|late|not|n t|isn t|aren t|doesn t|won t|don t|wrong|problem|bad|breaks?|broken|risky?|danger(?:ous)?|okay|ok|all right|fine|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|được không|nhé|để mai|chờ|đợi|hoãn|khoan|dừng|bỏ)(?= |$)', 'u')
+  + '|(?:^| )(?:wait|hold|later|skip|leave|stop|postpone|delay|cancel|instead|rather|better|worse|too|enough|early|late|not|n t|isn t|aren t|doesn t|won t|don t|wrong|problem|bad|breaks?|broken|risky?|danger(?:ous)?|okay|ok|all right|fine|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|được không|luôn không|nhé|để mai|chờ|đợi|hoãn|khoan|dừng|bỏ)(?= |$)', 'u')
+/** "Print it?", "Send it to the shop?": a question by its mark alone. "It is tested?" asks. */
+const PUTS = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays', 'stops'], 'and|then')}(?!(?:is|are|was|were|am|be|does|did|do|has|have|had|can|could|will|would|shall|should|may|might|must|what|which|who|whom|whose|when|where|why|how|and|or|but|so|if|in|on|at|for|with|from|to|of|by|about|after|before|until|than|as|like|not|also|even|only|just|still|all|both|you|we|i|they|he|she|it|this|that|there|here|s) )\\p{L}+ (?:it|this|that|them|these|those|the|a|an|my|our|all|both|one)(?= |$)`, 'u')
 /** [said] as plain() has it (heard.ts). */
-export const proposes = (said: string): boolean => PROPOSES.test(said)
+export const proposes = (said: string): boolean => PROPOSES.test(said) || PUTS.test(said)
 
 /** They only hold it back, and name nothing: "not yet", "wait with that", "I'd wait until Monday", "don't do it yet", "khoan đã". "Wait" alone is none:
  *  it may be only for Chief. Nor is what they take back with it ("wait, no", "actually, hold that"). */

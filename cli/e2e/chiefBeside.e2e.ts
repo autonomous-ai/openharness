@@ -1,6 +1,6 @@
 /**
- * Two people in one office, each with their own computer, account, agents and Pro, a few metres apart. What one Chief says aloud, and what its
- * person says to it, is in the other's open microphone too: each Chief has to do what its own person says, and nothing else (2026-12-29).
+ * Two people in one office, each with their own computer, account, agents and Pro. What one Chief says aloud, and what its person says to it,
+ * is in the other's open microphone too: each Chief has to do what its own person says, and nothing else (2026-12-29).
  * What was said and heard is written down (`CHIEF_BESIDE=<file>`). The world of chief.e2e.ts, twice.
  */
 import { appendFileSync } from 'node:fs'
@@ -9,8 +9,9 @@ import { StoryMind, type Brings } from './harness/chiefMind.js'
 import { ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
-/** 12 dB lower than who sits there: about three metres, against less than one. */
-const ACROSS = 0.25
+/** How much lower the other one is than who sits there, and how Kim says yes: 12 dB is about three metres against less than one. At the next desk,
+ *  6 dB lower, no loudness tells a "Yes." from Noa's own: what tells is that Kim's Chief had just asked something. */
+const APART: Array<[string, number, string]> = [['a few metres apart', 0.25, 'Yes, print it.'], ['at the next desk', 0.5, 'Yes.']]
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 interface Side { name: string; world: ChiefWorld; agent: string; own: Set<string>; open: Brings['open']; asks: string }
 
@@ -18,7 +19,7 @@ const POSTER = { asks: 'The poster is ready. Should I print it?', open: { kind: 
 const LABEL = { asks: 'The label is done. Should I send it?', open: { kind: 'ship' as const, topic: 'Label', question: 'Send the label?', options: ['Yes, send it', 'Not yet'], spoken: 'The label is done. Send it to the shop?' } }
 
 describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
-  (ONE_BY_ONE ? it.skipIf(!isMine()) : it)('each does what its own person says, and both are quiet once these are', async () => {
+  const story = (name: string, gain: number, yes: string): void => (ONE_BY_ONE ? it.skipIf(!isMine()) : it)(`${name}, each does what its own person says, and both are quiet once these are`, async () => {
     const lines: string[] = [], began = Date.now()
     const note = (line: string): void => { lines.push(`${((Date.now() - began) / 1_000).toFixed(1).padStart(6)} ${line}`); if (process.env.CHIEF_BESIDE) appendFileSync(process.env.CHIEF_BESIDE, `${lines.at(-1)}\n`) }
     const sides = await Promise.all(([['Kim', 'site', POSTER], ['Noa', 'shop', LABEL]] as const).map(async ([name, agent, { asks, open }]): Promise<Side> => {
@@ -37,7 +38,7 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
       const other = sides.find((side) => side !== from)!, { pro } = other.world
       if (isAlone || !pro.isListening || pro.speaking || pro.thinking !== null) return
       note(`  ${other.name}'s Pro hears it`)
-      other.world.tell(words, pro, ACROSS)
+      other.world.tell(words, pro, gain)
     }
     const says = (side: Side, words: string): void => {
       side.own.add(words)
@@ -79,8 +80,14 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
       await sleep(3_000)
       await listens(kim)
       await listens(noa)
-      // Kim answers. "Yes, print it." and what Kim's Chief says to it are in Noa's microphone, whose own question is open.
-      says(kim, 'Yes, print it.')
+      // Kim answers. That, and what Kim's Chief says to it, are in Noa's microphone, whose own question is open. At the next desk Kim's Chief may
+      // have said something to what it heard of Noa's: then it asks once more, and Kim says so once more.
+      for (let isAsking = true; isAsking;) {
+        const since = kim.world.pro.heard.length
+        await listens(kim)
+        says(kim, yes)
+        isAsking = (await kim.world.pro.says(since, 20_000)).text.endsWith('?')
+      }
       await kim.world.given(kim.agent, 'Yes, print it')
       await sleep(4_000)
       note(`Noa's agent was given ${JSON.stringify(given(noa))}`)
@@ -114,4 +121,5 @@ describe.skipIf(!REAL_CLAUDE)('Two Chiefs in one office', () => {
       await Promise.all([...table, ...sides.map(({ world }) => world.close())])
     }
   }, 300_000)
+  for (const one of APART) story(...one)
 })

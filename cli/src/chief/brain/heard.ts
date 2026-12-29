@@ -752,14 +752,15 @@ const OF_IT = has('it|that|this|they|them|those|these|nó|cái này|cái đó|vi
 /** They ask about [d], which is before them, and propose nothing: "what does it cost?". What Chief tells them then leaves it before them, and a yes
  *  after that is to it. After "I'm eating" it is not. */
 export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'facts'>): boolean {
-  const said = plain(words).replace(JOINED, ''), all = said.split(' ')
+  // Of several sentences the one that asks: "The poster is ready. Print it?"
+  const asked = /[^.!?…]+\?\s*$/u.exec(words)?.[0] ?? words, said = plain(asked).replace(JOINED, ''), all = said.split(' ')
   if (asksElse(words) || asksPicture(words)) return false
   if (asksMore(words) || asksWhy(words) || asksWhatFor(words) || asksOptions(words)) return !proposes(said) || asksMore(words)
   if (!isQuestion(words) && !isQuestion(said)) return false
   if (proposes(said) || OF_THE_DAY.test(said) || asksSent(words, []) || asksDecided(words)) return false
   // "Why now?", "how much?", "xong chưa?": what names nothing at all is about what lies before them, and not about Chief or people.
   const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`
-  return OF_IT.test(said) || shares(words, its) || (content(said.replace(/(?:^| )(?:xong|chưa|rồi)(?= |$)/gu, ' ')).length === 0 && all.length <= 4 && !/(?:^| )(?:you|we|i|everyone|everybody|anyone|anybody|there|chief|em|con|mẹ|bố)(?= |$)/u.test(said))
+  return OF_IT.test(said) || shares(asked, its) || (content(said.replace(/(?:^| )(?:xong|chưa|rồi)(?= |$)/gu, ' ')).length === 0 && all.length <= 4 && !/(?:^| )(?:you|we|i|everyone|everybody|anyone|anybody|there|chief|em|con|mẹ|bố)(?= |$)/u.test(said))
 }
 /** They asked for more than the sentence or two that an answer is. */
 export const wantsMore = (text: string): boolean => asksMore(text) || LONG.test(text.normalize('NFC'))
