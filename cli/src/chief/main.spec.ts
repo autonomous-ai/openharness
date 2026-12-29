@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chiefFolder, liveOrder, LOOK_MS, runChief, type ChiefParts } from './main.js'
 import type { ChiefAgent, ChiefChange, ChiefLine, ModelAccess } from './types.js'
 
-const model: ModelAccess = { baseUrl: 'http://127.0.0.1:1', keyHelper: 'k', model: 'm' }
+const model: ModelAccess = { baseUrl: 'http://127.0.0.1:1', keyHelper: 'k', model: 'm', key: async () => 'k' }
 
 describe('Chief, joined', () => {
   let root: string
