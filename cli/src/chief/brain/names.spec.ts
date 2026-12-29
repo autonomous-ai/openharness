@@ -104,6 +104,12 @@ describe('an agent is found', () => {
     const twins = [agent('Disk'), agent('Disk', { machineName: 'Mac 2' })]
     expect(named(twins, 'tell the disk agent to stop')).toMatchObject({ one: [], either: [[{ agent: { id: twins[0].id } }, { agent: { id: twins[1].id } }]] })
   })
+  it('never as another agent, by a word that only stands beside it', () => {
+    const some = ['Thyme', 'Canvas', 'Brush', 'Steps', 'Van', 'Tasting', 'Gardener', 'Painter', 'Site planner', 'rampOS', 'Desk check', 'Check in'].map((name) => agent(name))
+    for (const [text, name] of [['what is time doing now', 'Thyme'], ['what is crush doing now', 'Brush'], ['did rush pass the tests', 'Brush'], ['what is step doing now', 'Steps'], ['tell garden or to wait', 'Gardener'], ['tell ramp os to wait', 'rampOS'], ['is check in done', 'Check in']] as const) expect(mentioned(some, text)[0]?.agent.name, text).toBe(name)
+    // What nobody can tell is asked back, and is no other's.
+    for (const text of ['tell Ben to wait', 'what is them doing now', 'what is can this doing now', 'this check can delete the old branch']) expect(named(some, text).one.map((one) => one.agent.name), text).toEqual([])
+  })
   it('by the longer name when one is in the other', () => {
     const two = [agent('Site'), agent('Site monitor')]
     expect(mentioned(two, 'how is the site monitor').map((one) => one.agent.name)).toEqual(['Site monitor'])

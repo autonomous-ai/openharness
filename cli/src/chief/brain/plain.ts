@@ -61,12 +61,13 @@ const ONE_OF = set('other third fourth fifth old number')
 const NAME_WORDS = 12
 
 /** How many words [said] begins with that are of [its] name as they are written, where there are two or more and no other agent has
- *  them all: "disk space" of Free up disk space. Else 0. */
-function partOf(its: ChiefAgent, said: string[], agents: ChiefAgent[]): number {
+ *  them all: "disk space" of Free up disk space. Else 0; undefined where others have them too, and nobody can tell whose. */
+function partOf(its: ChiefAgent, said: string[], agents: ChiefAgent[]): number | undefined {
   const names = namesOf(agents), known = (agent: ChiefAgent): Set<string> => { const { say, full } = names.get(agent.id)!; return new Set(wordsOf(`${say} ${full}`).map(({ text }) => text)) }
   const all = known(its), end = said.findIndex((word) => !all.has(word)), part = said.slice(0, end < 0 ? said.length : end)
   while (BETWEEN.has(part.at(-1)!)) part.pop()
-  return part.length >= 2 && agents.filter((agent) => { const one = known(agent); return part.every((word) => one.has(word)) }).length === 1 ? part.length : 0
+  const many = part.length ? agents.filter((agent) => { const one = known(agent); return part.every((word) => one.has(word)) }).length : 0
+  return many > 1 ? undefined : part.length >= 2 ? part.length : 0
 }
 /** Also in a name, and after one: "tell Desk lamp to stop", of a Desk lamp that learns to sing. */
 const BETWEEN = set('to that is and not of the là')
@@ -86,7 +87,9 @@ function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: str
     if (!found || (other && found.score - other.score < (found.score === 1 ? 0.04 : 0.1))) return undefined
     if (!ids.includes(found.agent.id)) ids.push(found.agent.id)
     // By code alone an order goes to a name as it is written, or to two words that are its alone (the lead, 2026-12-29).
-    const isWhole = found.score === 1, part = isWhole ? 0 : partOf(found.agent, words.slice(at).map(({ text }) => text), agents), size = part || found.heard.split(' ').length
+    const isWhole = found.score === 1, part = isWhole ? 0 : partOf(found.agent, words.slice(at).map(({ text }) => text), agents)
+    if (part === undefined) return undefined
+    const size = part || found.heard.split(' ').length
     at += size
     const isAgent = words[at] !== undefined && AFTER.has(words[at].text), isPerson = words[at] !== undefined && A_PERSON.has(words[at].text)
     if (isAgent || isPerson) at++

@@ -261,6 +261,11 @@ const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from re
 /** Whoever else is spoken of. By its sound alone none of these is a name: "tell them to wait" went to Theme. */
 const NOBODY = new Set('them they team everyone everybody all him her he she it its us we me you i anyone anybody someone somebody nobody people guys folks others other both who nó họ tụi bọn mấy đứa tất cả mọi người ai mình'.split(' '))
 const isNobody = (words: string[]): boolean => words.every((word) => NOBODY.has(word) || FUNCTION.has(word))
+/** Beside a name, and no part of it unless it is written so. Taken in with it they make another's name by chance: "Ben to" sounds
+ *  like Painter, "time doing" like Tasting. */
+const BESIDE = new Set('to do does did doing done is are was were has have had can could will would should must the a an this that what how when who why and or not now please it them him her about with for from of on at by if then so là có không đang đã sẽ đi nhé thì với cho bảo hỏi nhắn'.split(' '))
+/** So much alike by its letters it is the name all the same: "garden or". */
+const SURELY = 0.85
 const AN_AGENT = new Set('agent agents one session harness guy bot thread'.split(' '))
 const AN_AGENT_IS = new Set('agent con thằng đứa bên'.split(' '))
 const DETERMINERS = new Set('the my our that this'.split(' '))
@@ -309,16 +314,17 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   for (const agent of alive) {
     const name = names.get(agent.id)!
     for (const form of new Set([name.say, name.full])) {
-      const whole = joined(form), size = tokens(form).length
+      const whole = joined(form), its = tokens(form), size = its.length
+      const takesIn = (word: string): boolean => BESIDE.has(word) && !its.includes(word)
       for (let from = 0; from < words.length; from++) for (let length = 1; length <= Math.min(size + 2, words.length - from); length++) {
         const { said, heard, isNobody } = windowAt(from, length)
         // A name of one word may be a word like any other: "do not touch it".
         if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7)
-        else if (isNobody) continue
+        else if (isNobody || (length > 1 && words.slice(from, from + length).some(takesIn) && like(said, whole) < SURELY)) continue
         else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
           const alike = alikeWhole(said, whole, 0.64)
           if (alike >= 0.78 || (alike >= 0.64 && length > 1 && stands(from) && sound(said)[0] === sound(whole)[0])) take(agent, heard, SURE + alike * 0.15)
-        } else if (length === 1 && size === 1 && stands(from) && sameWord(said, whole)) take(agent, said, SURE)
+        } else if (length === 1 && size === 1 && stands(from) && sameWord(said, whole)) take(agent, said, SURE + alikeWhole(said, whole) * 0.15)
       }
       // Two of its words, one of them its own; or that one alone, where a name stands.
       const own = telling(form)
