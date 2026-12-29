@@ -107,8 +107,9 @@ it('an answer begins as one or names an option', () => all((text) => isAnswer(be
 it('an order is one for an agent', () => all(isOrder, ['tell Docs to wait', 'okay ask Site for the numbers', 'can you tell docs to stop', 'have Site fix it', 'bảo Site dừng lại', 'nhắn cho Docs là chờ'],
   ['tell me about Site', 'let me think', "what's Site doing", 'get me the news', 'yes', 'nói cho tôi nghe', 'send us the bill']))
 
-it('a question is one with its mark or without', () => all(isQuestion, ["what's going on", 'who is stuck', 'Is it done', 'do you know why', 'Site xong chưa', 'có gì mới không', 'open it?', 'bao nhiêu test đã qua'],
-  ['open it', 'do it', 'do the second one', 'yes', 'không', 'keep it closed', 'chưa', 'mở đi']))
+it('a question is one with its mark or without', () => all(isQuestion, ["what's going on", 'who is stuck', 'Is it done', 'do you know why', 'Site xong chưa', 'có gì mới không', 'open it?', 'bao nhiêu test đã qua',
+  'cái này để làm gì vậy', 'cái này là gì vậy', 'nó chạy chưa vậy', 'xong chưa', 'xong chưa vậy', 'được không', 'cái đó có đắt không ạ', 'còn cái nào nữa'],
+  ['open it', 'do it', 'do the second one', 'yes', 'không', 'keep it closed', 'chưa', 'mở đi', 'vẫn chưa', 'sao cũng được', 'ai cũng được', 'cái nào cũng được', 'không có gì', 'không sao đâu', 'tôi nghĩ là không', 'khi nào xong thì báo tôi']))
 
 describe('what they ask for', () => {
   it('is Chief\'s own view only when they ask for one', () => all(asksView,

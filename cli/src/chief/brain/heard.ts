@@ -76,12 +76,17 @@ export function within(text: string, source: string): boolean {
 export const echoes = (said: string, heard: string): boolean => content(said).length > 0 && within(said, heard)
 
 const ASKS = /^(?:how|what|why(?! not(?= |$))|when|who|whom|where|which|whose|is|are|was|were|does|did|has|have (?:you|they|we)|do (?:you|we|they|i)|can (?:you|we|i|it|they)|could (?:you|we|i|it|they)|will (?:it|they|that|this)|would (?:it|you|they|that)|should (?:we|i|it|they)|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
-const ENDS_ASKING = /(?: (?:không|chưa|gì|sao|nào|thế nào|bao nhiêu|mấy|đâu|hả|nhỉ|right|correct))$/u
+const ENDS_ASKING = / (?:không|chưa|gì|sao|nào|thế nào|bao nhiêu|mấy|đâu|hả|nhỉ|right|correct)(?: (?:vậy|thế|đấy|đó|nữa|ta|ạ|hả|nhỉ))?$/u
+/** Of two words: "xong chưa", "được không". */
+const ASKS_SHORT = /^(?:(?!(?:vẫn|còn|cũng|mới|thì|là|không) )\p{L}+ chưa|(?:được|ok|oke|okay|ổn|đúng|phải|có|cần|nên) không)(?: (?:vậy|thế|ạ|hả|nhỉ))?$/u
+/** "Sao cũng được" is any of them, "không sao đâu" no trouble, "tôi nghĩ là không" a no, "khi nào xong thì báo tôi" an order. */
+const ASKS_NOTHING = /(?:^| )cũng (?:được|ok|oke|okay|ổn)(?= |$)|(?:nghĩ|chắc|lẽ|đoán|sợ|thấy) là không$|^(?:(?:tôi|mình|anh|em|chị) )?(?:không|chưa|chẳng|chả) (?:\p{L}+ ){0,3}(?:gì|nào|ai|đâu)$|^(?:khi nào|bao giờ|lúc nào) .* (?:báo|nhắn|nhắc|gọi|bảo|nói)(?= |$)/u
 /** They ask something. "Can you open it" is one too: it gets an answer, or a question back, before anything is sent. */
 export function isQuestion(text: string): boolean {
   if (/\?\s*$/.test(text)) return true
   const said = meant(text).join(' ')
-  return ASKS.test(said) || YET.test(said) || (said.split(' ').length >= 3 && ENDS_ASKING.test(` ${said}`))
+  if (ASKS_NOTHING.test(said)) return false
+  return ASKS.test(said) || YET.test(said) || ASKS_SHORT.test(said) || (said.split(' ').length >= 3 && ENDS_ASKING.test(` ${said}`))
 }
 /** "Have Docs run yet": a question that a transcriber wrote without its mark. */
 const YET = /^(?:has|have|did|is|are|was|were|do|does|had) .* (?:yet|already)$/u
