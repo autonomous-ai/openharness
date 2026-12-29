@@ -177,14 +177,26 @@ void pro_app_asks_on(bool on) { asks_on_calls++; asks_on_on = on; asks_on_at = n
 // Chief (chief.md), in evs[] by the frame's name; what the app answers is the test's to set.
 static bool chief_quiet;
 static int chief_next = 4096;
-static struct { uint32_t id; bool ok; } chief_over;   // a clip that ended on the speaker, told at the next tick
+static struct { uint32_t id; bool ok; const char *by; } chief_over;   // a clip that ended on the speaker, told at the next tick, and a talk with it
 static ev_t *chief(const char *what) { return add(EV_CHIEF, what); }
 bool pro_app_chief_ready(void) { chief("ready"); return chief_quiet; }
 void pro_app_chief_gone(void) { chief("gone"); }
 void pro_app_chief_light(int waiting) { chief("light")->n1 = waiting; }
-void pro_app_chief_say(uint32_t id, bool answer, bool listen) { ev_t *e = chief("say"); e->n1 = id; e->n2 = answer; e->n3 = listen; }
-void pro_app_chief_end(bool missed) { chief("end")->n1 = missed; }
-void pro_app_chief_sent(void) { chief("sent"); }
+static char chief_about[32], chief_took[32];
+void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends)
+{
+    ev_t *e = chief("say"); e->n1 = id; e->n2 = answer; e->n3 = ends;
+    snprintf(chief_about, sizeof chief_about, "%s", about);
+}
+void pro_app_chief_end(bool renews) { chief("end")->n1 = renews; }
+void pro_app_chief_sent(const char *decision) { chief("sent"); snprintf(chief_took, sizeof chief_took, "%s", decision); }
+void pro_app_chief_over(void) { chief("over"); }
+static decision_t chief_rows[12];
+void pro_app_chief_list(int total, int at, const decision_t *rows, int n)
+{
+    ev_t *e = chief("list"); e->n1 = total; e->n2 = at; e->n3 = n;
+    memcpy(chief_rows, rows, (size_t)n * sizeof *rows);
+}
 void pro_app_chief_volume(int percent) { chief("volume")->n1 = percent; }
 void pro_app_chief_keys(const char *const ids[], int n)
 {
@@ -196,7 +208,13 @@ int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint
     ev_t *e = chief("audio"); e->n1 = id; e->n2 = offset; e->n3 = total; e->n4 = bytes; e->n5 = bytes ? pcm[0] << 8 | pcm[bytes - 1] : 0;
     return chief_next;
 }
-uint32_t pro_app_chief_played(bool *ok) { const uint32_t id = chief_over.id; *ok = chief_over.ok; chief_over.id = 0; return id; }
+uint32_t pro_app_chief_played(bool *ok, const char **over)
+{
+    const uint32_t id = chief_over.id;
+    *ok = chief_over.ok; *over = chief_over.by;
+    chief_over.id = 0; chief_over.by = NULL;
+    return id;
+}
 static int chief_drops;   // outside evs[]: every end of a link calls it
 void pro_app_chief_disconnect(void) { chief_drops++; }
 void pro_app_ask_done(const char *agent, const char *ask, bool ok) { ev_t *e = add(EV_ASK, agent); put(e->a, ask); e->n1 = ok; }
@@ -3273,13 +3291,13 @@ static void ask_done_in(void)
 // ---- Chief (docs/chief.md, "On the cable"): the Pro alone; a Max hears nothing of it ----
 static const bool PRO = sizeof CABLE_BOARD == sizeof "pro" && CABLE_BOARD[0] == 'p';
 static bool is_chief(int i, const char *what) { return i < nev && evs[i].kind == EV_CHIEF && !strcmp(evs[i].id, what); }
-static void chief_session(void) { welcome(); reset(); chief_quiet = false; chief_over.id = 0; }
+static void chief_session(void) { welcome(); reset(); chief_quiet = false; chief_over.id = 0; chief_over.by = NULL; }
 
 static void hello_names_chief(void)
 {
     cJSON *hello = a_hello();
     const cJSON *chief_v = cJSON_GetObjectItemCaseSensitive(hello, "chief");
-    CHECK(PRO ? cJSON_IsString(chief_v) && !strcmp(chief_v->valuestring, "v4") : !chief_v);
+    CHECK(PRO ? cJSON_IsString(chief_v) && !strcmp(chief_v->valuestring, "v5") : !chief_v);
     CHECK(!cJSON_GetObjectItemCaseSensitive(hello, "played"));
     cJSON_Delete(hello);
     end_session();
@@ -3302,19 +3320,24 @@ static void chief_frames_in(void)
     CHECK(nev == 1 && is_chief(0, "ready") && nsent == 0);
     chief_quiet = true;   // the Pro is quiet: said again to every Chief that comes
     feed("{\"t\":\"chief.ready\"}");
-    CHECK(nev == 2 && nsent == 1 && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"quiet\",\"id\":0}"));
+    CHECK(nev == 2 && nsent == 1 && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"quiet\"}"));
     reset();
     feed("{\"t\":\"chief.light\",\"waiting\":0}");
     feed("{\"t\":\"chief.light\",\"p\":{\"waiting\":49}}");
     CHECK(nev == 2 && is_chief(0, "light") && evs[0].n1 == 0 && evs[1].n1 == 49);
-    feed("{\"t\":\"chief.say\",\"id\":1,\"answer\":true,\"listen\":false}");
-    feed("{\"t\":\"chief.say\",\"id\":4294967295,\"answer\":false,\"listen\":true}");
-    CHECK(nev == 4 && is_chief(2, "say") && evs[2].n1 == 1 && evs[2].n2 && !evs[2].n3 && evs[3].n1 == 4294967295 && !evs[3].n2 && evs[3].n3);
-    feed("{\"t\":\"chief.end\",\"missed\":true}");
-    feed("{\"t\":\"chief.end\",\"missed\":false}");
-    feed("{\"t\":\"chief.sent\"}");
+    feed("{\"t\":\"chief.say\",\"id\":1,\"answer\":true,\"about\":\"d142-k3f\",\"ends\":false}");
+    CHECK(!strcmp(chief_about, "d142-k3f"));
+    feed("{\"t\":\"chief.say\",\"id\":4294967295,\"answer\":false,\"ends\":true}");
+    CHECK(!chief_about[0] && nev == 4 && is_chief(2, "say") && evs[2].n1 == 1 && evs[2].n2 && !evs[2].n3 && evs[3].n1 == 4294967295 && !evs[3].n2 && evs[3].n3);
+    feed("{\"t\":\"chief.end\",\"renews\":true}");
+    feed("{\"t\":\"chief.end\"}");
+    feed("{\"t\":\"chief.sent\",\"id\":\"d142-k3f\"}");
+    CHECK(!strcmp(chief_took, "d142-k3f"));
     feed("{\"t\":\"chief.gone\"}");
     CHECK(nev == 8 && is_chief(4, "end") && evs[4].n1 && is_chief(5, "end") && !evs[5].n1 && is_chief(6, "sent") && is_chief(7, "gone"));
+    feed("{\"t\":\"chief.sent\"}");
+    feed("{\"t\":\"chief.over\"}");
+    CHECK(nev == 10 && is_chief(8, "sent") && !chief_took[0] && is_chief(9, "over"));
     // Out of the contract: dropped, and counted.
     pro_cable_counters(&bad0, &unknown0);
     reset();
@@ -3353,6 +3376,43 @@ static void chief_volume_in(void)
 }
 
 // Live's order: every agent the roster can hold, and no list at all; one more is refused whole.
+// DECISIONS, a page at a time: twelve rows at most, each with an id and a topic, their words cut between letters.
+static void chief_list_in(void)
+{
+    if (!PRO) return;
+    chief_session();
+    feed("{\"t\":\"chief.list\",\"total\":0,\"at\":0,\"items\":[]}");
+    CHECK(nev == 1 && is_chief(0, "list") && !evs[0].n1 && !evs[0].n2 && !evs[0].n3);
+    feed("{\"t\":\"chief.list\",\"total\":14,\"at\":12,\"items\":[{\"id\":\"d142-k3f\",\"topic\":\"Camera prices\",\"agent\":\"lamp arm\",\"urgent\":true},{\"id\":\"123456789012345678901234\",\"topic\":\"x\"}]}");
+    CHECK(nev == 2 && evs[1].n1 == 14 && evs[1].n2 == 12 && evs[1].n3 == 2);
+    CHECK(!strcmp(chief_rows[0].id, "d142-k3f") && !strcmp(chief_rows[0].topic, "Camera prices") && !strcmp(chief_rows[0].agent, "lamp arm") && chief_rows[0].urgent);
+    CHECK(!strcmp(chief_rows[1].id, "123456789012345678901234") && !chief_rows[1].agent[0] && !chief_rows[1].urgent);
+    feed("{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[{\"id\":\"v\",\"topic\":\"\u0110\u1eb7t ph\u00f2ng kh\u00e1ch s\u1ea1n \u0110\u00e0 N\u1eb5ng cho c\u1ea3 nh\u00e0\",\"agent\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}");
+    CHECK(nev == 3 && strlen(chief_rows[0].topic) <= 48 && strlen(chief_rows[0].topic) >= 45 && strlen(chief_rows[0].agent) == 48);
+    for (const unsigned char *p = (const unsigned char *)chief_rows[0].topic; *p; p++)   // whole letters only
+        if (*p >= 0xc0) for (int more = *p >= 0xe0 ? 2 : 1; more; more--) CHECK((*++p & 0xc0) == 0x80);
+    const int before = nev;
+    static const char *const wrong[] = {"{\"t\":\"chief.list\",\"at\":0,\"items\":[]}", "{\"t\":\"chief.list\",\"total\":50,\"at\":0,\"items\":[]}",
+        "{\"t\":\"chief.list\",\"total\":1,\"at\":-1,\"items\":[]}", "{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[{\"topic\":\"x\"}]}",
+        "{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[{\"id\":\"\",\"topic\":\"x\"}]}", "{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[{\"id\":\"a\"}]}",
+        "{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[{\"id\":\"1234567890123456789012345\",\"topic\":\"x\"}]}",
+        "{\"t\":\"chief.list\",\"total\":1,\"at\":0,\"items\":[7]}"};
+    for (size_t i = 0; i < sizeof wrong / sizeof *wrong; i++) {
+        feed(wrong[i]);
+        CHECK(nev == before);   // the glass keeps the list it has
+    }
+    char *long_page;
+    size_t len;
+    FILE *f = open_memstream(&long_page, &len);
+    fputs("{\"t\":\"chief.list\",\"total\":13,\"at\":0,\"items\":[", f);
+    for (int i = 0; i < 13; i++) fprintf(f, "%s{\"id\":\"d%d\",\"topic\":\"x\"}", i ? "," : "", i);
+    fputs("]}", f);
+    fclose(f);
+    feed(long_page);
+    CHECK(nev == before);
+    free(long_page);
+}
+
 static void chief_keys_in(void)
 {
     if (!PRO) return;
@@ -3405,18 +3465,19 @@ static void chief_out(void)
 {
     if (!PRO) return;
     chief_session();
-    CHECK(pro_cable_chief("next", 0, NULL) && pro_cable_chief("next", 5, "") && pro_cable_chief("next", 0, "a1") && pro_cable_chief("later", 0, NULL));
-    CHECK(nsent == 4 && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"next\",\"id\":0}") &&
-          !strcmp(sent[1], "{\"t\":\"chief.control\",\"op\":\"next\",\"id\":5}") &&
-          !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"next\",\"id\":0,\"agentId\":\"a1\"}"));
+    CHECK(pro_cable_chief("next", "d142-k3f") && pro_cable_chief("over", "silence") && pro_cable_chief("talk", "") && pro_cable_chief("seen", NULL));
+    CHECK(nsent == 4 && !strcmp(sent[0], "{\"t\":\"chief.control\",\"op\":\"next\",\"decision\":\"d142-k3f\"}") &&
+          !strcmp(sent[1], "{\"t\":\"chief.control\",\"op\":\"over\",\"by\":\"silence\"}") &&
+          !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"talk\"}") && !strcmp(sent[3], "{\"t\":\"chief.control\",\"op\":\"seen\"}"));
     reset();
     chief_over.id = 4294967295; chief_over.ok = true;
     pro_cable_tick(NULL);
     pro_cable_tick(NULL);
     CHECK(nsent == 1 && !strcmp(sent[0], "{\"t\":\"chief.played\",\"id\":4294967295,\"ok\":true}"));
-    chief_over.id = 9; chief_over.ok = false;
+    chief_over.id = 9; chief_over.ok = false; chief_over.by = "tap";
     pro_cable_tick(NULL);
-    CHECK(nsent == 2 && !strcmp(sent[1], "{\"t\":\"chief.played\",\"id\":9,\"ok\":false}"));
+    CHECK(nsent == 3 && !strcmp(sent[1], "{\"t\":\"chief.played\",\"id\":9,\"ok\":false}") &&
+          !strcmp(sent[2], "{\"t\":\"chief.control\",\"op\":\"over\",\"by\":\"tap\"}"));   // in that order
     end_session();
     reset();
     chief_over.id = 9;
@@ -3541,6 +3602,7 @@ int main(void)
     hello_names_chief();
     chief_frames_in();
     chief_volume_in();
+    chief_list_in();
     chief_keys_in();
     chief_audio_in();
     chief_out();

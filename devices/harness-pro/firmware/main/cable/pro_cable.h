@@ -37,9 +37,8 @@ bool pro_cable_ask(const char *agent_id, const char *ask);
 // app.pick: the person chose an app's ring. False, sending nothing, for an id that could not have arrived whole
 // (NULL, "" or CABLE_APP_ID_MAX bytes or more): a cut id would name another app.
 bool pro_cable_send_app_pick(const char *app);
-// chief.control (chief.md): `id` is the light of a `next`, 0 for every other op. agent_id: the agent that `next` is
-// about, NULL or "" none.
-bool pro_cable_chief(const char *op, uint32_t id, const char *agent_id);
+// chief.control (chief.md). what: the decision of a `next`, by what an `over` is; "" or NULL for every other op.
+bool pro_cable_chief(const char *op, const char *what);
 // notif.read: this notification was read on the Pro. The daemon ignores one without a valid token, so a bad one is not sent (false).
 bool pro_cable_send_notif_read(const char *agent_id, const char *read_token);
 typedef enum { PRO_SCROLL_DOWN = 0, PRO_SCROLL_MOVE = 1, PRO_SCROLL_UP = 2 } pro_scroll_phase_t;   // the wire order

@@ -1,11 +1,60 @@
 // The Needs you card's state machine, shared by the Pro (app/pod_glue.c) and Harness Max (app/max_feed.c). Pure C11:
 // no drawing, no touch geometry, no nav stack, no I/O; every time is the caller's `now`. It works on the model's rows
-// and texts and on the card (pod_card_t, pod_nav.h), and says in a pod_card_res_t what its owner applies. Links with
+// and texts and on the card (pod_card_t), and says in a pod_card_res_t what its owner applies. Links with
 // pod_model.c and needs.c alone. The owner zeroes its pod_card_t (a closed card), clears c->clarify_shut at every DOWN
 // and button press, calls pod_card_glass_moved when its glass moves by itself, and ends the Clarify's 80 s and a pick's
 // 10 s with ht_needs_tick on its clock.
 #pragma once
-#include "pod/pod_nav.h"   // pod_card_t, pod_action_t, pod_out_t
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "pod/pod_model.h"
+
+// What a touch on the glass does: a hit's action, on the Pro (pod_glue.c) and on the Max's card.
+typedef enum {
+    POD_A_NONE,
+    POD_A_CHIEF,        // Chief's light, the big one or the small one at the top
+    POD_A_DECISION,     // the hit's id: a decision's row
+    POD_A_FOLLOW,       // the hit's id: an agent's tile, or its closer look
+    POD_A_OPEN_TAB,     // the names over Live: the hit's id the tab, "" for everyone
+    POD_A_PICK_APP,     // the same, the hit's id an app
+    POD_A_LAYOUT,       // the size of Live's tiles
+    // The Max's card (pod_card_act).
+    POD_A_TALK,         // its Reply, sent
+    POD_A_NEED_ASIDE,   // its cross: sets the page aside
+    POD_A_NEED_IGNORE,  // clears the page's row where the daemon takes needs.ignore (#5179)
+    POD_A_NEED_REPLY, POD_A_NEED_CLARIFY,
+    POD_A_NEED_OPEN,    // the letter or the name
+    POD_A_NEED_OPEN_ROOM,   // under the letter of a page with no button: a tap opens as the letter's, a drag scrolls nothing (#5823)
+    POD_A_NEED_PICK,    // a choice of a menu row (#5326): arg its index; it sends nothing (pod_card_pick)
+    POD_A_NEED_SEND,    // the menu row's Send: needs.pick of the choice picked
+} pod_action_t;
+
+typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
+               POD_FX_CHIEF,     // chief.control: row holds the op, agent the decision or by what a talk is over
+               POD_FX_APP_PICK,  // app.pick: agent holds the app id
+               POD_FX_CLARIFY,   // clarify: agent and row name the card
+               POD_FX_NEEDS_IGNORE,  // needs.ignore: row names the row; agent is empty, the send names none
+               POD_FX_NEEDS_PICK,    // needs.pick: row names the row, agent holds the choice's key (ht_need_keys)
+} pod_effect_t;
+// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CHIEF's op, CLARIFY's, NEEDS_IGNORE's and NEEDS_PICK's row; else empty.
+typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; } pod_out_t;
+
+// The Needs you card screen, drawn over what is under it. The Max's feed holds it; the Pro has none.
+typedef struct {
+    bool up;                                   // the card screen is on the glass, over what is under it
+    bool replying, reply_sending;              // its Reply records, then sends
+    uint32_t reply_ms;                         // the recording's (then the send's) start, for the scene
+    char reply_row[16], reply_agent[ID_MAX], reply_name[40], reply_engine[12];   // kept: the row may go meanwhile
+    char clarify_request[24], clarify_agent[ID_MAX];
+    uint32_t clarify_ms;
+    bool clarify_shut;                         // the list took the Clarify's row while its page was up
+    char text_ask[2][16];                      // the whole texts to ask of the daemon (pod_card_take_text_asks)
+    uint8_t text_asks;
+    bool ignore_on;                            // the daemon takes needs.ignore: the owner sets it at each welcome; a
+                                               // zeroed card (the Max's) has it false
+} pod_card_t;
+
 
 typedef struct {
     bool redraw;          // the glass changed where the model's revision does not show it

@@ -1,12 +1,11 @@
-// Chief's one screen: a light, no words. Blue is ready, amber is waiting for the person, silver is quiet. Each decision
-// after the first is a small amber light under it, and what the person decided leaves as a green one. Grey and still,
-// nobody is there.
+// Chief's own screen: a light, no words. Blue is ready, amber is waiting for the person, silver is quiet; what they decided
+// leaves as a green one. Grey and still, nobody is there. The two screens beside it have the same light, small, at the top.
 #include <string.h>
 #include "pod/home/ph.h"
 #include "pod/pod_view_shared.h"
 #include "pro_canvas.h"
 
-enum { NIGHT = 0x03060B, INK = 0xF2F7FF, STEEL = 0x9EADBD };
+enum { NIGHT = 0x03060B, INK = 0xF2F7FF, STEEL = 0x9EADBD, DOT_X = 664 };
 
 static void centered(ht_scene_t *s, int x, int cy, const ht_pro_font_t *font, unsigned color, const char *label)
 {
@@ -50,7 +49,7 @@ void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
 {
     ht_scene_t *s=f->scene;
     s->background=ht_rgb(NIGHT);
-    const pod_agent_t *a=pod_view_agent_of(nav,m);
+    const pod_agent_t *a=pod_model_find(m,nav->agent);
     if (!a) return;
     const struct pod_chief *c=&m->chief;
     ph_title(s,a->name,75);
@@ -81,37 +80,37 @@ void ph_chief_sleep(ht_scene_t *s)
     centered(s,360,356,&ph_sb_26,STEEL,"Waiting for Mac");
 }
 
-// The decisions after the first, at most CHIEF_MORE_MAX of them: a touch on one asks for that one next.
-static void more(pod_out_frame_t *f, int n)
+// What Chief does, as the light shows it.
+static ph_motion_t motion(const struct pod_chief *c)
 {
-    static const struct { int side; unsigned rgb; } glow[] = {{52, 0x14100D}, {36, 0x3A2817}, {22, 0xE59A55}, {10, 0xFFE3C2}};
-    if (n > CHIEF_MORE_MAX) n = CHIEF_MORE_MAX;
-    for (int i = 0; i < n; i++) {
-        const int x = 360 - (n - 1) * 42 + i * 84;
-        for (size_t k = 0; k < sizeof glow / sizeof *glow; k++)
-            ht_pro_rect_aa(f->scene, x - glow[k].side / 2, 628 - glow[k].side / 2, glow[k].side, glow[k].side,
-                           glow[k].side / 2, ht_rgb(glow[k].rgb));
-        pod_hit_add(f, x - 42, 580, 84, 140, POD_A_CHIEF, CHIEF_MORE + i);
-    }
+    return c->recording && !c->direct[0] ? PH_LIGHT_LISTEN : c->speaking ? PH_LIGHT_SPEAK : c->thinking ? PH_LIGHT_THINK : PH_LIGHT_IDLE;
 }
 
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
 {
     const struct pod_chief *c = &m->chief;
     ht_scene_t *s = f->scene;
-    s->background = ht_rgb(NIGHT);
-    const bool recording = c->recording && !c->sending, busy = c->thinking || c->sending;
     if (!c->ready) {
         ph_off_light(s, c->refused_at ? now - c->refused_at : CHIEF_NO_MS);
         return;
     }
-    // The whole middle is the light's: a finger in the dark still finds it. While it thinks only a hold means something.
-    pod_hit_add(f, 0, 96, 720, 480, POD_A_CHIEF, busy ? CHIEF_QUIET : recording ? CHIEF_SEND : CHIEF_TALK);
+    // The whole middle is the light's: a finger in the dark still finds it.
+    pod_hit_add(f, 0, 96, 720, 480, POD_A_CHIEF, 0);
     if (c->sent_at && now - c->sent_at < CHIEF_SENT_MS) {
         ph_sent_light(s, now, now - c->sent_at);
         return;
     }
-    const ph_motion_t mode = recording ? PH_LIGHT_LISTEN : c->speaking ? PH_LIGHT_SPEAK : busy ? PH_LIGHT_THINK : PH_LIGHT_IDLE;
-    ph_light(s, now, false, c->quiet, c->waiting > 0, mode, recording ? f->mic_level * 25 : f->speech_level);
-    if (!busy && !recording && !c->speaking) more(f, c->waiting - 1);
+    const ph_motion_t mode = motion(c);
+    ph_light(s, now, c->quiet, c->waiting > 0, mode, mode == PH_LIGHT_LISTEN ? f->mic_level * 25 : f->speech_level);
+}
+
+void ph_chief_dot(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
+{
+    const struct pod_chief *c = &m->chief;
+    const ph_motion_t mode = motion(c);
+    const bool sent = c->sent_at && now - c->sent_at < CHIEF_SENT_MS;
+    const ph_colour_t colour = !c->ready ? PH_OFF : sent ? PH_GREEN : c->quiet ? PH_SILVER : c->waiting ? PH_AMBER : PH_BLUE;
+    ph_small_light(f->scene, DOT_X + (c->ready ? 0 : ph_no(c->refused_at ? now - c->refused_at : CHIEF_NO_MS) / 3), 42, now, colour,
+                   c->waiting, mode, mode == PH_LIGHT_LISTEN ? f->mic_level * 25 : f->speech_level);
+    pod_hit_add(f, DOT_X - 48, 0, POD_W - DOT_X + 48, POD_LIVE_TOP, POD_A_CHIEF, 0);
 }

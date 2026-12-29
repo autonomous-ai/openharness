@@ -190,12 +190,11 @@ static bool msg_number(cJSON **root, const char *key, double value)
     return *root && msg_check(root, cJSON_AddNumberToObject(*root, key, value) != NULL);
 }
 
-bool pro_cable_chief(const char *op, uint32_t id, const char *agent_id)
+bool pro_cable_chief(const char *op, const char *what)
 {
     cJSON *root = msg("chief.control");
     msg_string(&root, "op", op);
-    msg_number(&root, "id", id);
-    if (agent_id && agent_id[0]) msg_string(&root, "agentId", agent_id);
+    if (what && what[0]) msg_string(&root, !strcmp(op, "over") ? "by" : "decision", what);
     return send_json(root);
 }
 
@@ -296,7 +295,7 @@ static void send_hello(void)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
 #ifdef PRO_CHIEF
-    msg_string(&root, "chief", "v4");
+    msg_string(&root, "chief", "v5");
 #endif
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
     send_json(root);
@@ -1294,23 +1293,51 @@ static void handle_chief_keys(const cJSON *p)
     pro_app_chief_keys(ids, n);
 }
 
+// One page of DECISIONS. A row without an id or a topic spoils its page, and with it the list: the glass keeps the one it has.
+static void handle_chief_list(const cJSON *p)
+{
+    enum { PAGE = 12 };
+    static EXT_RAM_BSS_ATTR decision_t rows[PAGE];   // the reader's alone
+    double total, at;
+    if (!whole_number(p, "total", 0, DEC_MAX, &total) || !whole_number(p, "at", 0, DEC_MAX, &at)) { s_bad++; return; }
+    const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *row;
+    int n = 0;
+    cJSON_ArrayForEach(row, items) {
+        const char *id = str_of(row, "id"), *topic = str_of(row, "topic"), *agent = str_of(row, "agent");
+        if (n == PAGE || !id || !id[0] || strlen(id) >= DEC_ID_MAX || !topic || !topic[0]) { s_bad++; return; }
+        decision_t *d = &rows[n++];
+        memset(d, 0, sizeof *d);
+        copy_cut(d->id, sizeof d->id, id);
+        copy_cut(d->topic, sizeof d->topic, topic);
+        copy_cut(d->agent, sizeof d->agent, agent ? agent : "");
+        d->urgent = flag(row, "urgent");
+    }
+    pro_app_chief_list((int)total, (int)at, rows, n);
+}
+
 static void handle_chief(const char *t, const cJSON *p)
 {
     double n;
     if (!strcmp(t, "chief.ready")) {
-        if (pro_app_chief_ready()) (void)pro_cable_chief("quiet", 0, NULL);
+        if (pro_app_chief_ready()) (void)pro_cable_chief("quiet", NULL);
     } else if (!strcmp(t, "chief.gone")) {
         pro_app_chief_gone();
     } else if (!strcmp(t, "chief.light")) {
         if (whole_number(p, "waiting", 0, CHIEF_WAITING_MAX, &n)) pro_app_chief_light((int)n);
         else s_bad++;
     } else if (!strcmp(t, "chief.say")) {
-        if (whole_number(p, "id", 1, UINT32_MAX, &n)) pro_app_chief_say((uint32_t)n, flag(p, "answer"), flag(p, "listen"));
+        const char *about = str_of(p, "about");
+        if (whole_number(p, "id", 1, UINT32_MAX, &n)) pro_app_chief_say((uint32_t)n, flag(p, "answer"), about ? about : "", flag(p, "ends"));
         else s_bad++;
     } else if (!strcmp(t, "chief.end")) {
-        pro_app_chief_end(flag(p, "missed"));
+        pro_app_chief_end(flag(p, "renews"));
     } else if (!strcmp(t, "chief.sent")) {
-        pro_app_chief_sent();
+        const char *id = str_of(p, "id");
+        pro_app_chief_sent(id ? id : "");
+    } else if (!strcmp(t, "chief.over")) {
+        pro_app_chief_over();
+    } else if (!strcmp(t, "chief.list")) {
+        handle_chief_list(p);
     } else if (!strcmp(t, "chief.keys")) {
         handle_chief_keys(p);
     } else if (!strcmp(t, "chief.control")) {   // the one thing the computer sets on the Pro
@@ -1576,12 +1603,14 @@ void pro_cable_tick(void *ctx)
     // After the ack of the clip's last bytes, which this same reader sent.
     if (host && atomic_load(&s_session)) {
         bool ok = false;
-        const uint32_t id = pro_app_chief_played(&ok);
+        const char *over = NULL;
+        const uint32_t id = pro_app_chief_played(&ok, &over);
         if (id) {
             cJSON *root = msg("chief.played");
             msg_number(&root, "id", id);
             if (root) msg_check(&root, cJSON_AddBoolToObject(root, "ok", ok) != NULL);
             if (!send_json(root)) ESP_LOGW(TAG, "chief.played %lu not sent", (unsigned long)id);
+            if (over && !pro_cable_chief("over", over)) ESP_LOGW(TAG, "chief: over not sent");
         }
     }
 #endif

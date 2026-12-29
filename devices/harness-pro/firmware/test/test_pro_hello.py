@@ -107,7 +107,7 @@ assert pairs == [
     ("needsAge", "v1"),   # beside needs: a row's ageS may pass a day, to 99 days (#5735)
     ("clock", "v1"),
     ("wake", "v1"),
-    ("chief", "v4"),   # docs/chief.md: the light, its clips and what a touch asks
+    ("chief", "v5"),   # docs/chief.md: the light, its clips and what a touch asks
     ("glass", "v1"),
 ], pairs
 # A Harness Max build: its own board and the update offer (the daemon offers it the harness-max manifest key); the rest,

@@ -3,12 +3,14 @@
 
     python3 test/soak_pro_sim.py [minutes] [seed]     60 minutes and seed 1 unless told
 
-A person and a computer do what they do in a day, at random but by the rules of docs/chief.md: talks with Chief that end by a
-pause or a tap, answers in pieces that come early, late or too late, touches that cut him off, quiet, Live and its notes,
-closer looks, chimes, a computer that locks, a cable that is pulled, a Chief that ends and comes back. Whatever happens, no
-frame breaks a rule: one recording at a time, each ended once; one end for each clip, heard whole only if it was; no word on
-the light; no microphone nobody sees; no think, silence or speech longer than it may be. Every few minutes all of it rests,
-and a plain talk and a plain note still work. The clock is the simulator's, so an hour takes a minute or two.
+A person and a computer do what they do in a day, at random but by the rules of docs/chief.md: talks that either begins,
+answers in pieces that come early, late or too late, taps that cut Chief off, end what they say or end the talk, decisions
+that come, go, turn green and change places, quiet, Live and its notes, closer looks, chimes, a computer that locks, a cable
+that is pulled, a Chief that ends and comes back. Whatever happens, no frame breaks a rule: one recording at a time, each
+ended once; one end for each clip, heard whole only if it was; each talk over once; nothing but a swipe or the side button
+changes the screen; no word on the light; no microphone nobody sees; no row that moves under a finger, and a tap for none but
+the row that was there; no think, silence or speech longer than it may be. Every few minutes all of it rests, and a plain
+talk and a plain note still work. The clock is the simulator's, so an hour takes a minute or two.
 """
 import base64
 import heapq
@@ -29,7 +31,7 @@ from pro_sim_driver import Sim, crc16, frame
 MINUTES = float(sys.argv[1]) if len(sys.argv) > 1 else 60
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1
 R = random.Random(SEED)
-LIGHT, PAGES = ("off", "chief", "listen", "waiting"), {"off", "chief", "listen", "waiting", "live", "agent", "ota"}
+LIGHT, PAGES = ("off", "chief", "listen", "waiting"), {"off", "chief", "listen", "waiting", "decisions", "live", "agent", "ota"}
 IDS = [f"{i:08x}-0000-4000-8000-{i:012x}" for i in range(1, 31)]
 
 
@@ -42,6 +44,9 @@ class Day:
         self.sim, self.t, self.n, self.todo, self.read, self.log = sim, 0, 0, [], 0, []
         self.host = self.session = self.chief = self.quiet = self.locked = False
         self.upload = self.clip = self.think = None    # an open recording, a clip on its way or playing, a think Chief owes an answer
+        self.talk = False     # a talk is on, as the computer has it from what it heard and said
+        self.list, self.green = [], set()              # the decisions that wait, and those an agent took
+        self.rows_seen = set()
         self.late = {}        # recordings that ended, and wait for the computer's word
         self.lost = set()     # recordings the computer knows nothing of since the cable was out
         self.ident = self.waiting = 0
@@ -121,8 +126,13 @@ class Day:
         if s["page"] in ("off", "chief", "listen"):
             words = [r["text"] for r in s["runs"] if "text" in r]
             self.rule(not words, f"words on the light ({s['page']}, {s['light']}): {words}")
-        if s["mic"] and s["page"] in LIGHT:
-            self.rule(s["page"] == "listen", "the microphone is open and the light does not show it")
+        if s["mic"] and not s["note"]:
+            self.rule(s["light"] == "listens" and s["page"] in ("listen", "decisions", "live", "agent"), "Chief's microphone is open and his light does not show it")
+        self.rule(not s["mic"] or not s["note"] or s["page"] in ("live", "agent"), "a note is open where nobody sees its tile")
+        self.rule(s["talk"] or s["light"] == "rests" and not s["lit"], f"no talk is on, and the light {s['light']}, lit {s['lit']}")
+        ids = [r["id"] for r in s["rows"]]
+        self.rule(len(ids) == len(set(ids)) and len(ids) <= 57, "a row is there twice")
+        self.rule(all(-49 * 126 <= r["y"] <= 57 * 126 for r in s["rows"]), "a row stands nowhere")
         if s["light"] != "thinks":
             self.thinks_since = None
         elif self.thinks_since is None:
@@ -136,7 +146,7 @@ class Day:
 
     # ---- the computer ----
     def on_hello(self, m):
-        self.rule(m["chief"] == "v4", "the hello says chief v4")
+        self.rule(m["chief"] == "v5", "the hello says chief v5")
         self.at(R.randint(20, 300), self.greet, self.session)   # once connected it only asks whether the computer is still there
         if not self.session:
             self.session = True
@@ -149,7 +159,8 @@ class Day:
                  "features": ["resync", "apps.switch", "question.tier", "needs", "needsText", "settings", "player.library"]})
         if again:   # with a word from Chief each time, whatever he or the person is in the middle of
             if self.chief:
-                self.rx({"t": "chief.ready"}, {"t": "chief.light", "waiting": self.waiting})
+                self.rx({"t": "chief.ready"})
+                self.tell_list()
             return
         self.rx({"t": "settings.set", "muted": False})
         self.roster()
@@ -167,12 +178,38 @@ class Day:
     def chief_ready(self):
         if self.session and not self.chief:
             self.chief = True
-            self.rx({"t": "chief.ready"}, {"t": "chief.light", "waiting": self.waiting}, {"t": "chief.keys", "ids": R.sample(self.agents, min(5, len(self.agents)))})
+            self.rx({"t": "chief.ready"}, {"t": "chief.keys", "ids": R.sample(self.agents, min(5, len(self.agents)))})
+            self.tell_list()
+
+    def tell_list(self):   # DECISIONS as it is now, in pages of twelve
+        rows = self.list
+        self.rx({"t": "chief.light", "waiting": len(rows)}, *[{"t": "chief.list", "total": len(rows), "at": at, "items": [
+            dict(id=f"d{i}", topic=f"Topic {i}", agent=f"Agent {i % 30}", **({"urgent": True} if i % 7 == 0 else {})) for i in rows[at:at + 12]]}
+            for at in range(0, max(1, len(rows)), 12)])
+
+    def decide(self):   # one comes, one goes, they change places
+        what = R.random()
+        if what < .45 and len(self.list) < 49:
+            self.ident_d = getattr(self, "ident_d", 0) + 1
+            self.list.insert(R.randint(0, len(self.list)), self.ident_d)
+        elif what < .8 and self.list:
+            i = R.choice(self.list)
+            if R.random() < .5:
+                self.rx({"t": "chief.sent", "id": f"d{i}"})
+                self.count("decided")
+            self.list.remove(i)
+        elif what < .9:
+            R.shuffle(self.list)
+        else:
+            self.list = self.list[:R.choice((0, 3, 49))] + [getattr(self, "ident_d", 0) + k + 1 for k in range(R.choice((0, 0, 5, 20)))]
+            self.ident_d = max(self.list + [getattr(self, "ident_d", 0)])
+            self.list = self.list[:49]
+        self.tell_list()
 
     def chief_gone(self):
         if self.session and self.chief and not self.held:
             self.count("Chief ended")
-            self.chief = False
+            self.chief = self.talk = False
             self.think = None
             self.rx({"t": "chief.gone"})
             self.at(R.randint(500, 20000), self.chief_ready)
@@ -196,11 +233,12 @@ class Day:
                 self.rx({"t": "needs", "total": 1, "items": [{"id": f"n{R.randint(1, 9)}", "agentId": R.choice(self.agents), "ageS": 5, "kind": "card", "act": "v", "text": "Ship it?", "ring": R.random() < .5}]})
             elif what < .55:
                 self.rx({"t": "needs", "total": 0, "items": []})
-            elif what < .7 and self.chief:
-                self.waiting = R.choice((0, 0, 1, 2, 7))
-                self.rx({"t": "chief.light", "waiting": self.waiting})
-            elif what < .75 and self.chief:
-                self.rx({"t": "chief.sent"})
+            elif what < .72 and self.chief:
+                self.decide()
+            elif what < .73 and self.chief:
+                self.talk = False
+                self.rx({"t": "chief.over"})
+                self.count("over elsewhere")
             elif what < .8:
                 self.rx({"t": "chief.control", "op": "volume", "volume": R.randint(0, 100)})
             elif what < .85:
@@ -216,10 +254,11 @@ class Day:
         said = [R.randint(400, 4000) * 32 for _ in range(R.choice((1, 1, 2, 3, 4)))]
         while sum(said) > 512000:
             said.pop()
-        c = self.clip = {"id": self.ident, "in": 0, "sent": 0, "total": None, "alone": R.random() < .4, "over": False, "listen": R.random() < .4, "answer": answers is not None, "since": self.t}
+        c = self.clip = {"id": self.ident, "in": 0, "sent": 0, "total": None, "alone": R.random() < .4, "over": False, "ends": R.random() < .15, "answer": answers is not None, "since": self.t,
+                         "about": f"d{R.choice(self.list)}" if self.list and R.random() < .6 else ""}
         if self.think is answers:
             self.think = None
-        self.rx({"t": "chief.say", "id": c["id"], "answer": c["answer"], "listen": False})
+        self.rx({"t": "chief.say", "id": c["id"], "answer": c["answer"], "about": c["about"], "ends": False})
         wait = 0
         for i, n in enumerate(said):
             wait += R.choice((R.randint(50, 900), R.randint(50, 900), R.randint(50, 900), R.randint(900, 2500), R.randint(3000, 7000) if R.random() < .3 else 100))
@@ -241,7 +280,7 @@ class Day:
             if not n and not end:
                 return
             if end:
-                self.rx({"t": "chief.say", "id": c["id"], "answer": c["answer"], "listen": c["listen"]})
+                self.rx({"t": "chief.say", "id": c["id"], "answer": c["answer"], "about": c["about"], "ends": c["ends"]})
             held = self.pcm_frame(c["id"], c["sent"], c["total"] if end else 0, n)
             if held < 0:
                 c["over"] = True
@@ -255,6 +294,8 @@ class Day:
             c["begun"] = True
             self.rule(held == c["sent"] + n, f"clip {c['id']} holds {held}, not {c['sent'] + n}")
             c["sent"] = held
+            if held >= 8000 or end:   # he begins to speak, and with that a talk, if none was on
+                self.talk = c["begun_talk"] = True
             if end:
                 c["whole"] = True
                 return
@@ -318,7 +359,7 @@ class Day:
             return
         if R.random() < .15 and not self.held:
             self.think = None
-            self.rx({"t": "chief.end", "missed": R.random() < .5})
+            self.rx({"t": "chief.end", **({"renews": True} if R.random() < .5 else {})})
         else:
             self.speak(asked)
 
@@ -326,9 +367,23 @@ class Day:
         op = m["op"]
         self.count(op)
         if op == "next":
+            self.rule(m["decision"] in self.rows_seen, f"a tap for {m['decision']}, which was not there: {self.rows_seen}")
+            self.talk = True
             self.think = ask = {"next": True}
             self.at(R.randint(100, 3000), self.reply, ask)
+        elif op == "talk":
+            self.rule(not self.talk or self.clip and self.clip.get("begun_talk"), "a talk begins in a talk")   # one of his that never sounded
+            self.talk = True
+        elif op == "nothing":
+            self.rule(self.talk, "nothing, and no talk is on")
+            if R.random() < .7:
+                self.at(R.randint(50, 1500), self.speak, None)
+        elif op == "over":
+            self.rule(self.talk and m["by"] in ("silence", "tap", "end"), f"over by {m.get('by')}, and a talk was {self.talk}")
+            self.talk = False
+            self.count("over by " + m["by"])
         elif op in ("quiet", "voice"):
+            self.talk = self.talk and (op == "voice" or self.quiet)   # said again after a chief.ready it ends nothing
             self.quiet = op == "quiet"
 
     def on_player_library_get(self, m):
@@ -343,6 +398,7 @@ class Day:
         if not self.held:
             self.count("locks")
             self.locked = True
+            self.talk = False
             self.rx({"t": "sleep"})
             self.at(R.randint(3000, 150000), self.unlock)
         self.at(R.randint(200000, 900000), self.lock)
@@ -356,7 +412,7 @@ class Day:
             self.count("unplugged")
             self.cmd(host=False)   # first: with it comes what the Pro still said
             self.lost |= {*self.late, self.upload and self.upload["id"]}
-            self.host = self.session = self.chief = False
+            self.host = self.session = self.chief = self.talk = False
             self.upload = self.clip = self.think = None
             self.late = {}
             self.at(R.choice((350, 900, 5000, 20000)), self.plug)
@@ -392,9 +448,27 @@ class Day:
             self.rule(self.t - self.heard_at < 22500, "Chief's microphone is open though nobody speaks")
         self.at(10, self.room, u)
 
-    def touch(self, *points):   # [down, x, y, ms from now]
+    def touch(self, *points):   # [down, x, y, ms from now]. What the glass shows as the finger comes down stays under it
         at = self.t
-        self.cmd(at=at + points[-1][3], touch=[[d, x, y, at + ms] for d, x, y, ms in points])
+        before = self.screen()
+        self.rows_seen = {r["id"] for r in before["rows"]}
+        x, y = points[0][1:3]
+        self.cmd(at=at, touch=[[1, x, y, at]])
+        if len(points) == 2 and not self.held and R.random() < .3 and self.session and self.chief:   # the list changes under it
+            rows = [(r["id"], r["y"]) for r in self.screen()["rows"]]
+            self.decide()
+            self.cmd(at=at + points[-1][3] - 1)
+            if before["page"] == "decisions" and not self.sliding(before):
+                self.rule([(r["id"], r["y"]) for r in self.screen()["rows"]] == rows, "a row moved under the finger")
+        self.cmd(at=at + points[-1][3], touch=[[d, x, y, at + ms] for d, x, y, ms in points[1:]])
+        after = self.screen()
+        sideways = abs(points[-1][1] - x) >= 60
+        self.rule(sideways or after["page"] in LIGHT and before["page"] in LIGHT or after["page"] == before["page"] or {before["page"], after["page"]} <= {"live", "agent"} or
+                  "waiting" in (before["page"], after["page"]) or before["dark"], f"a touch that was no swipe went from {before['page']} to {after['page']}")
+
+    @staticmethod
+    def sliding(s):   # a slide that was on its way ends, also under a finger
+        return any(r["y"] % 126 for r in s["rows"]) or any(r["green"] for r in s["rows"])
 
     def tap(self, h, ms=80):
         x, y = h["x"] + h["w"] // 2, h["y"] + h["h"] // 2
@@ -412,6 +486,18 @@ class Day:
             elif what < .025:
                 self.cmd(button="press")
                 self.cmd(at=self.t + 800, button="hold")
+            elif s["page"] == "decisions":
+                rows = [h for h in hits if h["action"] == "decision"]
+                if what < .3 and rows:
+                    self.tap(R.choice(rows))
+                    self.count("rows")
+                elif what < .45:
+                    self.tap(next(h for h in hits if h["action"] == "chief"), R.choice((80, 80, 80, 700)))
+                elif what < .75:
+                    y = R.choice((200, 600))
+                    self.touch([1, 300, y, 0], [1, 302, 400, 90], [1, 303, 800 - y, 170], [0, 303, 800 - y, 200])
+                elif what < .9:
+                    self.swipe(610, 110)
             elif s["page"] in LIGHT:
                 if what < .5 and hits:
                     self.tap(R.choice(hits))
@@ -420,9 +506,10 @@ class Day:
                     self.count("holds")
                 elif what < .65:
                     self.touch([1, 360, 470, 0], [1, 362, 400, 90], [1, 366, 300, 170], [0, 366, 300, 200])
-                elif what < .8:
-                    self.swipe(610, 110)
-                    self.count("to Live")
+                elif what < .85:
+                    left = R.random() < .5
+                    self.swipe(*((610, 110) if left else (110, 610)))
+                    self.count("to Live" if left else "to DECISIONS")
             elif what < .62 and hits:
                 self.tap(R.choice(hits), R.choice((80, 80, 80, 650)))
             elif what < .72:
@@ -456,9 +543,7 @@ class Day:
                 self.cmd(button="press")
             elif self.clip or self.late or not self.session or not self.chief or s["light"] == "thinks":
                 pass
-            elif s["mic"]:
-                self.cmd(button="press")
-            elif s["page"] not in LIGHT:
+            elif s["mic"] or s["page"] not in LIGHT or s["talk"]:
                 self.cmd(button="press")
             elif self.quiet:
                 self.touch([1, 360, 350, 0], [1, 361, 351, 620], [0, 361, 351, 700])
@@ -466,8 +551,9 @@ class Day:
                 break
         else:
             raise Broken(f"it does not come to rest: {self.screen()['page']}, {self.screen()['light']}")
-        self.waiting = 0
-        self.rx({"t": "chief.light", "waiting": 0}, {"t": "needs", "total": 0, "items": []})
+        self.list = []
+        self.tell_list()
+        self.rx({"t": "needs", "total": 0, "items": []})
         self.run(self.t + 1500)
         talks, clips, ends = self.counts.get("talks", 0), self.counts.get("clips", 0), self.ends()
         self.tap(self.screen()["hits"][0])
@@ -482,8 +568,10 @@ class Day:
                 break
         self.rule(self.counts.get("clips", 0) == clips + 1 and self.ends() == ends + 1, "a plain question gets no answer")
         self.run(self.t + 1000)
-        if self.screen()["mic"]:
+        self.rule(self.screen()["mic"] == self.talk == self.screen()["talk"], "after his answer the microphone is open, or the talk was over with it")
+        if self.talk:
             self.cmd(button="press")
+        self.rule(not self.talk and not self.screen()["talk"], "the side button does not end the talk")
         self.swipe(610, 110)
         self.run(self.t + 300)
         tile = next((h for h in self.screen()["hits"] if h["action"] == "follow"), None)
@@ -501,6 +589,28 @@ class Day:
         self.swipe(110, 610)
         self.run(self.t + 300)
         self.rule(self.screen()["page"] == "chief", "a swipe does not find the light")
+        self.list = [900001, 900002, 900003]
+        self.tell_list()
+        self.swipe(110, 610)
+        self.run(self.t + 300)
+        s = self.screen()
+        self.rule(s["page"] == "decisions" and [r["id"] for r in s["rows"]] == ["d900001", "d900002", "d900003"], f"a swipe does not find the decisions: {s['page']}, {s['rows']}")
+        self.tap(next(h for h in s["hits"] if h["id"] == "d900002"))
+        self.run(self.t + 50)
+        self.rule(self.screen()["lit"] == "d900002" and self.think, "a plain tap on a row does not ask for it")
+        self.run(self.t + 30000)
+        for _ in range(20):
+            if not self.clip:
+                break
+            self.run(self.t + 2000)
+        self.cmd(button="press")
+        self.run(self.t + 500)
+        if self.screen()["talk"]:
+            self.cmd(button="press")
+        self.run(self.t + 500)
+        self.rule(self.screen()["page"] == "chief" and not self.screen()["talk"], "the side button does not find the light")
+        self.list = []
+        self.tell_list()
         self.count("plain talks after a rest")
         self.held = False
 

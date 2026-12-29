@@ -647,30 +647,14 @@ static void answer(void)
 
 // ---- screen: what the person sees ------------------------------------------------------------------------------
 
-static const char *const VIEW[] = {
-    [POD_V_TABS] = "tabs", [POD_V_TAB] = "tab", [POD_V_AGENT] = "agent",
-    [POD_V_RECAP] = "recap", [POD_V_TALK] = "talk", [POD_V_INBOX] = "inbox",
+static const char *const ACTION[] = {
+    [POD_A_NONE] = "none", [POD_A_CHIEF] = "chief", [POD_A_DECISION] = "decision", [POD_A_FOLLOW] = "follow",
+    [POD_A_OPEN_TAB] = "open_tab", [POD_A_PICK_APP] = "pick_app", [POD_A_LAYOUT] = "layout",
 };
+#define NAME_OF(names, v) ((unsigned)(v) < sizeof names / sizeof names[0] && names[v] ? names[v] : "?")
 static const char *const STATE[] = {
     [POD_IDLE] = "idle", [POD_WORKING] = "working", [POD_ASKING] = "asking", [POD_DONE] = "done", [POD_OFFLINE] = "offline",
 };
-static const char *const ACTION[] = {
-    [POD_A_LAYOUT] = "layout",
-    [POD_A_NONE] = "none", [POD_A_BACK] = "back", [POD_A_BANNER] = "banner", [POD_A_OPEN_TAB] = "open_tab",
-    [POD_A_OPEN_AGENT] = "open_agent", [POD_A_PREV] = "prev", [POD_A_NEXT] = "next", [POD_A_TALK] = "talk",
-    [POD_A_RECAP] = "recap", [POD_A_PANES] = "panes", [POD_A_TABS] = "tabs", [POD_A_INBOX] = "inbox",
-    [POD_A_OPEN_NOTIF] = "open_notif", [POD_A_FOLLOW] = "follow", [POD_A_SCROLL] = "scroll", [POD_A_PAGES] = "pages", [POD_A_CHIEF] = "chief",
-    [POD_A_ENTER_TAB] = "enter_tab", [POD_A_HOME_TABS] = "home_tabs", [POD_A_HOME_APPS] = "home_apps",
-    [POD_A_PICK_APP] = "pick_app", [POD_A_NEED] = "need", [POD_A_NEED_ASIDE] = "need_aside",
-    [POD_A_NEED_IGNORE] = "need_ignore", [POD_A_NEED_REPLY] = "need_reply", [POD_A_NEED_CLARIFY] = "need_clarify",
-    [POD_A_NEED_OPEN] = "need_open", [POD_A_NEED_OPEN_ROOM] = "need_open_room", [POD_A_RECAP_TEXT] = "recap_text", [POD_A_NEED_BAND] = "need_band",
-};
-static const char *const NEED_KIND[] = {[HT_NEED_CARD] = "card", [HT_NEED_WAIT] = "wait", [HT_NEED_PANE] = "pane"};
-static const char *const NEED_STATE[] = {
-    [HT_NEED_BEHIND] = "behind", [HT_NEED_AHEAD] = "ahead", [HT_NEED_OPENED] = "opened", [HT_NEED_ASIDE] = "aside",
-};
-#define NAME_OF(table, v) ((unsigned)(v) < sizeof table / sizeof table[0] && table[v] ? table[v] : "unknown")
-
 static void put_action(pod_action_t a)
 {
     if ((unsigned)a < sizeof ACTION / sizeof ACTION[0] && ACTION[a]) fprintf(g_out, "\"%s\"", ACTION[a]);
@@ -683,30 +667,23 @@ static void put_screen(void)
     const pod_model_t *m = &u->model;
     const struct pod_chief *c = &m->chief;
     const bool mic = c->recording && !c->sending;
-    // What Chief's light does, on the glass or under Live, and the page over it.
-    fprintf(g_out, "{\"dark\":%s,\"mic\":%s,\"light\":\"%s\",\"page\":\"%s\",\"volume\":%u,\"stack\":[",
-            pro_app_asleep() ? "true" : "false", mic ? "true" : "false", mic ? "listens" : c->thinking ? "thinks" : c->speaking ? "speaks" : "rests", pod_ui_screen_name(u), g_volume);
-    for (int i = 0; i < u->nav.depth; i++) {
-        const pod_frame_t *f = &u->nav.stack[i];
-        fprintf(g_out, "%s{\"view\":\"%s\"", i ? "," : "", NAME_OF(VIEW, f->view));
-        if (f->view != POD_V_TABS && f->view != POD_V_INBOX) {
-            fprintf(g_out, ",\"tab\":\"%s\",\"tabId\":", f->tab == POD_TAB_RECENT ? "recent" : f->tab == POD_TAB_APP ? "app" : "swarm");
-            put_str(f->tab_id, sizeof f->tab_id);
-        }
-        if (f->agent[0]) {
-            fputs(",\"agent\":", g_out);
-            put_str(f->agent, sizeof f->agent);
-        }
-        fputc('}', g_out);
-    }
-    fputs("],\"needs\":[", g_out);
-    for (int i = 0; i < m->needs.count; i++) {
-        const ht_need_t *r = &m->needs.row[i];
+    // What Chief's light does, the large one or the small one, and the screen. `note` and `look` are Live's.
+    fprintf(g_out, "{\"dark\":%s,\"mic\":%s,\"light\":\"%s\",\"page\":\"%s\",\"talk\":%s,\"volume\":%u,\"note\":",
+            pro_app_asleep() ? "true" : "false", mic ? "true" : "false",
+            c->recording && !c->direct[0] ? "listens" : c->thinking ? "thinks" : c->speaking ? "speaks" : "rests",
+            pod_ui_screen_name(u), c->talk ? "true" : "false", g_volume);
+    put_str(c->recording ? c->direct : "", sizeof c->direct);
+    fputs(",\"look\":", g_out);
+    put_str(u->nav.agent, sizeof u->nav.agent);
+    fputs(",\"lit\":", g_out);
+    put_str(m->decisions.lit, sizeof m->decisions.lit);
+    fputs(",\"rows\":[", g_out);
+    for (int i = 0; i < m->decisions.rows; i++) {
+        const decision_row_t *r = &m->decisions.row[i];
         fputs(i ? ",{\"id\":" : "{\"id\":", g_out);
-        put_str(r->id, sizeof r->id);
-        fputs(",\"agent\":", g_out);
-        put_str(r->agent, sizeof r->agent);
-        fprintf(g_out, ",\"kind\":\"%s\",\"state\":\"%s\"}", NAME_OF(NEED_KIND, r->kind), NAME_OF(NEED_STATE, r->state));
+        put_str(r->d.id, sizeof r->d.id);
+        fprintf(g_out, ",\"y\":%d,\"urgent\":%s,\"green\":%s}", decisions_y(&m->decisions, i, (uint32_t)g_now_ms),
+                r->d.urgent ? "true" : "false", r->green_ms ? "true" : "false");
     }
     fputs("],\"appShown\":", g_out);
     put_str(m->app_shown, sizeof m->app_shown);

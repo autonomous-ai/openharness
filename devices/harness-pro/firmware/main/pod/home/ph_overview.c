@@ -73,38 +73,45 @@ static void filter_label(ht_scene_t *s, const char *name, int x, int width, bool
 static void filters(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, const int *rows, int n, int cols)
 {
     ht_scene_t *s = f->scene;
+    enum { END = POD_W - 108 };   // where the names end and Chief's light has its place
     const int layout_width = 84, all_width = n ? 108 : 0;
     ht_pro_rect(s,0,0,POD_W,POD_LIVE_TOP,0,s->background);
     int widths[POD_TABS_MAX+POD_APPS_MAX], total=layout_width+all_width;
     for (int i=0; i<n; i++) {
         const int k = rows[i];
-        const char *name = k < POD_HOME_APP0 ? m->tabs[k].name : m->apps[k-POD_HOME_APP0].name;
+        const char *name = k < POD_TEAM_APP ? m->tabs[k].name : m->apps[k-POD_TEAM_APP].name;
         const int w = ht_pro_width(&ph_sb_26,name);
         widths[i] = w > 256 ? 300 : w+44;
         total += widths[i];
     }
-    f->filters_max = total > POD_W ? total-POD_W+10 : 0;
+    f->filters_max = total > END ? total-END+10 : 0;
     const int offset = nav->filters_x > f->filters_max ? f->filters_max : nav->filters_x;
     int x = layout_width + all_width - offset;
     if (n && x > layout_width) {
         filter_label(s,"All",x-all_width+14,all_width-18,!nav->team_id[0]);
         const int left = x-all_width > layout_width ? x-all_width : layout_width;
-        pod_hit_add(f,left,0,x-left,POD_LIVE_TOP,POD_A_OPEN_TAB,-1);
+        pod_hit_add(f,left,0,x-left,POD_LIVE_TOP,POD_A_OPEN_TAB,0);
     }
-    for (int i=0; i<n && x<POD_W; x+=widths[i++]) {
+    for (int i=0; i<n && x<END; x+=widths[i++]) {
         const int right = x + widths[i];
         if (right <= layout_width) continue;
-        const bool app = rows[i] >= POD_HOME_APP0;
-        const int k = app ? rows[i]-POD_HOME_APP0 : rows[i];
+        const bool app = rows[i] >= POD_TEAM_APP;
+        const int k = app ? rows[i]-POD_TEAM_APP : rows[i];
         const char *id = app ? m->apps[k].id : m->tabs[k].id;
+        const int shown = right > END ? END-x : widths[i];   // the names end before Chief's light, not under it
+        if (shown < 124 && shown < widths[i]) {   // too little of it to read: there are more
+            if (shown >= 40) ph_text(s,x+10,42,40,&ph_sb_26,0xA3B0C2,"\u2026");
+            break;
+        }
         char title[CABLE_NAME_MAX+4];
-        ph_fit(title,sizeof title,app ? m->apps[k].name : m->tabs[k].name,&ph_sb_26,256);
-        filter_label(s,title,x,widths[i],app == nav->team_app && !strcmp(id,nav->team_id));
+        ph_fit(title,sizeof title,app ? m->apps[k].name : m->tabs[k].name,&ph_sb_26,shown-44);
+        filter_label(s,title,x,shown,app == nav->team_app && !strcmp(id,nav->team_id));
         const int left = x < layout_width ? layout_width : x;
-        pod_hit_add_id(f,left,0,(right>POD_W ? POD_W:right)-left,POD_LIVE_TOP,
-                       app ? POD_A_PICK_APP : POD_A_OPEN_TAB,k,id);
+        const int hidden = right > END ? right-END : x < layout_width ? x-layout_width : 0;   // a tap on it brings it into sight
+        pod_hit_add_id(f,left,0,(right>END ? END:right)-left,POD_LIVE_TOP,
+                       app ? POD_A_PICK_APP : POD_A_OPEN_TAB,hidden,id);
     }
-    // Only the names travel. Cover partial labels and reserve the full hit area for the grid.
+    // Only the names travel. Cover partial labels and reserve the full hit area for the grid's size.
     ht_pro_rect(s,0,0,layout_width,POD_LIVE_TOP,0,s->background);
     const int step = 36 / cols;
     for (int i = 0; i < cols*cols; i++)
@@ -199,8 +206,8 @@ void ph_live(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uin
                     direct ? accent : state == POD_WORKING ? PH_PILL_WORK : PH_MUTED, txt);
         }
         if (partial) continue;
-        if (request) pod_hit_add_id(f, x, y, w, h, POD_A_NEED, (int)(request - m->needs.row), request->id);
-        else pod_hit_add_id(f, x, y, w, h, POD_A_FOLLOW, (int)(a - m->agents), a->id);
+        pod_hit_add_id(f, x, y, w, h, POD_A_FOLLOW, (int)(a - m->agents), a->id);
     }
     filters(f,nav,m,groups,group_count,cols);
+    ph_chief_dot(f,m,now_ms);
 }

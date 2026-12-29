@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "pod/decisions.h"
 #include "cable/cable_types.h"   // ID_MAX, CABLE_NAME_MAX, SWARM_ID_MAX, cable_swarm_t, cable_tile_t, cable_app_t
 #include "pod/needs.h"           // ht_needs_t, ht_need_texts_t: the Needs you rows
 
@@ -135,28 +136,30 @@ typedef struct {
     bool linked;
     // Stable for this connection, including across the Mac's sleep and return.
     char familiar[POD_FAMILIAR_MAX][ID_MAX];
-    // Chief (docs/chief.md), as the light and Live show it.
+    // Chief (docs/chief.md), as his light shows it on all three screens.
     struct pod_chief {
         bool ready;                      // Chief is there: the light is lit, else dim and still (Live needs none of it)
-        bool team;                       // Live is on the glass, not the light
         bool quiet;                      // held: Chief never speaks first
+        uint8_t waiting;                 // decisions that wait: the light is amber
+        bool talk;                       // a talk is on, from its first tap or clip until it is over
+        bool thinking;                   // the light waits for Chief's words
+        bool speaking;                   // Chief's clip is playing
         bool recording;                  // the microphone is open, for Chief or for the agent in `direct`
         bool sending;                    // Live: the note is on its way to its agent
-        bool thinking;                   // the light waits for Chief's words
-        bool asked;                      // it waits after a touch (`next`), so any words of Chief's are the answer
-        bool speaking;                   // Chief's clip is playing
-        bool invited;                    // Chief's words opened the microphone, not a touch
-        uint8_t waiting;                 // decisions open: the light is amber, with a small one for each after the first
         char direct[ID_MAX];             // Live: whom the note goes to; "" for Chief
         uint32_t started;                // when the recording or the think began
         uint32_t first_sound, last_sound;
         bool hushed;                     // the computer was told of a pause in what they say
-        uint32_t listen_at;              // when the microphone opens by itself, 0 never
-        bool again;                      // it opens again, for the rest of the silence it had
+        uint32_t paused_at;              // when a pause ended what they said
+        bool led;                        // they began the talk and nothing is heard yet
+        uint32_t turn_at;                // when the last turn was: the 20 s run from here
+        bool spared;                     // … and were stretched once, for words that were not made out
+        uint32_t listen_at;              // when the microphone opens for Chief, 0 never
         uint32_t sent_until;             // Live: the note's tile says Sent until then
         uint32_t sent_at;                // when a decision reached its agent: the green light
         uint32_t refused_at;             // when a touch found the light off: its small "no"
     } chief;
+    decisions_t decisions;               // the screen left of the light
     pod_link_hint_t hint;                // the first screen draws it only while unlinked
     uint32_t revision;                   // bumped by every feed that changes something
     uint32_t clock_ms;                   // the newest now_ms seen (pod_model_clock); the stale rule reads it
@@ -351,9 +354,9 @@ void pod_fmt_age(char *out, size_t n, uint32_t secs);
 // The ms until pod_fmt_age's words for an age of age_ms next change: its next whole minute, hour or day; a day past 99
 // days (they never change; a finite wake). The one turnover every age on the glass redraws at.
 uint32_t pod_age_next_ms(uint64_t age_ms);
-// The clock counts workers. The keys also keep the agents that are waiting for a decision.
-int pod_home_working(const pod_model_t *);
+// What an agent waits for the person with, NULL nothing: its tile is amber.
 const ht_need_t *pod_home_request(const pod_model_t *, const pod_agent_t *);
+// It has a tile on Live: its computer is there, and it is no bare terminal.
 bool pod_home_key(const pod_model_t *, const pod_agent_t *);
 int pod_home_keys(const pod_model_t *);
 void pod_live_arrange(pod_model_t *m);

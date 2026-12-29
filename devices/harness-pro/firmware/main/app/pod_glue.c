@@ -18,12 +18,32 @@ void pod_ui_init(pod_ui_t *u)
 {
     memset(u, 0, sizeof *u);
     pod_model_reset(&u->model);
-    pod_nav_init(&u->nav);
-    u->started = true;   // the boot lands on Home and stays there; only the next link-up starts (pod_ui_start)
+    u->nav.screen = POD_LIGHT;
 }
 
-static const pod_frame_t *top(const pod_ui_t *u);
+// What a touch or the clock asks of the app, in the order it is asked.
+static void put(pod_ui_t *u, pod_effect_t fx, const char *agent, const char *row)
+{
+    if (u->outs >= sizeof u->out / sizeof *u->out) return;
+    pod_out_t *o = &u->out[u->outs++];
+    memset(o, 0, sizeof *o);
+    o->fx = fx;
+    pod_copy_str(o->agent, sizeof o->agent, agent);
+    pod_copy_str(o->row, sizeof o->row, row);
+}
+
+static void say(pod_ui_t *u, const char *op, const char *what) { put(u, POD_FX_CHIEF, what, op); }
+
+int pod_ui_take_outs(pod_ui_t *u, pod_out_t out[], int max)
+{
+    const int n = u->outs < max ? u->outs : max;
+    memcpy(out, u->out, (size_t)n * sizeof *out);
+    u->outs = 0;
+    return n;
+}
+
 static bool toast_due(pod_ui_t *u, uint32_t now_ms);
+static bool at_top(const pod_ui_t *u) { return !(u->nav.team_id[0] ? u->nav.members_y : u->nav.live_y); }
 
 void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 {
@@ -38,22 +58,21 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     }
     if (u->notice_on && (int32_t)(now_ms - u->notice_until) >= 0) u->notice_on = false;
     if (u->waiting_for_host) {
-            ph_chief_sleep(scene);
+        ph_chief_sleep(scene);
         u->seen_revision = u->model.revision;
         u->dirty = false;
         return;
     }
     // Preserve targets during a gesture, a recording or a receipt. Rank as soon as Live settles.
     struct pod_chief *c = &u->model.chief;
-    if (c->team && !u->down && !c->recording && !c->sent_until &&
-        !(u->nav.team_id[0] ? u->nav.members_y : u->nav.live_y)) {
+    if (u->nav.screen == POD_LIVE && !u->down && !(c->recording && c->direct[0]) && !c->sent_until && at_top(u)) {
         for (int i = 0; i < u->model.agent_count; i++) {
             pod_agent_t *a = &u->model.agents[i];
-            a->live_question = pod_model_eff(&u->model,a) == POD_ASKING || pod_home_request(&u->model,a);
+            a->live_question = pod_model_eff(&u->model, a) == POD_ASKING || pod_home_request(&u->model, a);
         }
     }
-    pod_render(&u->frame, &u->nav, &u->model, now_ms);
-    if (u->notice_on && u->model.linked && c->team) {   // never on the light: it shows no words
+    ph_render(&u->frame, &u->nav, &u->model, now_ms);
+    if (u->notice_on && u->model.linked && u->nav.screen == POD_LIVE) {   // the other two show no words but the topics
         // Two runs: the pill and its line. Present or absent is a different state, each constant.
         const ht_pro_font_t *font = &ht_pro_24;
         int w = ht_pro_width(font, u->notice);
@@ -68,51 +87,24 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     u->dirty = false;
 }
 
+// ---- feeds --------------------------------------------------------------------------------------------------
+
 static void contact_drop(pod_ui_t *u);
-static void apply_pending_focus(pod_ui_t *u);
-static void land(pod_ui_t *u);
-static void show_keys(pod_ui_t *u);
 
-static pod_out_t live_board(pod_ui_t *u, uint32_t now_ms)
-{
-    const pod_out_t out = pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, now_ms);
-    if (u->model.linked) show_keys(u);
-    return out;
-}
-static pod_out_t synced(pod_ui_t *u)
-{
-    const uint8_t depth = u->nav.depth;
-    char agent[ID_MAX];
-    pod_copy_str(agent, sizeof agent, u->nav.stack[depth ? depth - 1 : 0].agent);
-    pod_out_t o = pod_nav_sync(&u->nav, &u->model);
-    apply_pending_focus(u);
-    land(u);   // after the pending focus: a focus on one of the ring's agents opens that agent, not the ring's first
-    return o;
-}
+static void synced(pod_ui_t *u) { pod_nav_sync(&u->nav, &u->model); }
 
-pod_out_t pod_ui_link(pod_ui_t *u, bool up)
+void pod_ui_link(pod_ui_t *u, bool up)
 {
-    if (up && !u->model.linked) u->sweep.restart = true;
-    // The next link's ring is not this pick's, nor its agents this focus's.
-    if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = u->pending_focus[0] = 0; }
-    if (!up && u->model.linked) {   // the glass goes to the first screen by itself, as the round dial's view goes HOME while not connected
-        if (u->nav.depth > 1) {   // any room closes for Home
-            // From Talk its abort is moot: pro_app ended the recording without telling the dead cable.
-            (void)pod_nav_act(&u->nav, &u->model, POD_A_TABS, 0, u->model.clock_ms);
-        }
-        // The rows and the notice were that session's words.
+    if (up && !u->model.linked) { u->sweep.restart = true; u->sw_said = false; }
+    if (!up) pod_ui_sweep_abort(u);
+    if (!up && u->model.linked) {   // the rows and the notice were that session's words
         ht_needs_forget(&u->model.needs);
         contact_drop(u);
         u->notice_on = false;
         u->toast_wait[0] = 0;
     }
-    if (up && !u->model.linked) {
-        u->started = false;
-        u->nav.selected_key[0] = 0;
-        u->sw_prev_valid = false;
-    }
     pod_model_link(&u->model, up);
-    return synced(u);
+    synced(u);
 }
 
 // The model's tabs hold roster indices, so they are rebuilt from the retained swarm frame.
@@ -127,7 +119,7 @@ static void rebuild_tabs(pod_ui_t *u)
                           u->sw_tile_n, u->sw_meta);
 }
 
-pod_out_t pod_ui_roster(pod_ui_t *u, const pod_roster_row_t *rows, int n)
+void pod_ui_roster(pod_ui_t *u, const pod_roster_row_t *rows, int n)
 {
     pod_model_agents_begin(&u->model);
     // Every row named before any is sent: on a full roster a new one then takes the place of one this list does not name
@@ -139,55 +131,37 @@ pod_out_t pod_ui_roster(pod_ui_t *u, const pod_roster_row_t *rows, int n)
     }
     pod_model_agents_end(&u->model);
     rebuild_tabs(u);
-    return synced(u);
+    synced(u);
 }
 
-// The Mac brought another app to the front while the Pro is in an app's room: its ring opens the new app's room, as the
-// round dial moves to the new ring (Diego 2026-12-07: on the Claude app's page, Orca brought to the front, the Pro showed
-// the Apps menu). Not over a finger down, a note or an update; the grid stays. A touch within POD_FOLLOW_QUIET_MS does
-// not hold it back: the round lands on the new ring's agent with no quiet (its eval, scenario PR5c, 2026-12-07). A touch
-// after this frame ends the wait: the person drives, and the pick's answer rule in follow_now lets nothing new through.
-static bool follows_front_app(const pod_ui_t *u)
-{
-    const char *shown = u->model.app_shown;
-    if (!shown[0] || !strcmp(shown, POD_APP_HARNESS)) return false;   // Harness's agents are the tabs: no ring to open
-    if (u->nav.depth < 2 || u->nav.stack[1].tab != POD_TAB_APP || !strcmp(u->nav.stack[1].tab_id, shown)) return false;
-    return !u->down && !u->ota && !pod_ui_talking(u);
-}
-
-pod_out_t pod_ui_apps(pod_ui_t *u, const pod_app_t *rows, int n, const char *shown, uint32_t now_ms)
+void pod_ui_apps(pod_ui_t *u, const pod_app_t *rows, int n, const char *shown, uint32_t now_ms)
 {
     pod_model_clock(&u->model, now_ms);
     char was[sizeof u->model.app_shown];
     memcpy(was, u->model.app_shown, sizeof was);
     pod_model_apps(&u->model, rows, n, shown);
     // Once the Mac replaces a selected app's list, do not leave an empty filter over All.
-    if (u->nav.team_app && !strcmp(was,u->nav.team_id) && strcmp(was,u->model.app_shown)) {
+    if (u->nav.team_app && !strcmp(was, u->nav.team_id) && strcmp(was, u->model.app_shown)) {
         u->nav.team_id[0] = 0;
         u->nav.team_app = false;
         u->nav.filters_x = 0;
     }
-    if (strcmp(u->model.app_shown, was) && follows_front_app(u)) {
-        pod_copy_str(u->landing, sizeof u->landing, u->model.app_shown);
-        u->landing_ms = now_ms;
-    }
-    if (strcmp(u->model.app_shown, u->landing)) u->landing[0] = 0;   // the Mac shows another app: the pick's ring is not coming
-    return synced(u);
+    synced(u);
 }
 
-pod_out_t pod_ui_apps_switch(pod_ui_t *u, bool on)
+void pod_ui_apps_switch(pod_ui_t *u, bool on)
 {
     pod_model_apps_switch(&u->model, on);
-    return synced(u);
+    synced(u);
 }
 
-pod_out_t pod_ui_swarms(pod_ui_t *u, const cable_swarm_t *items, int n, const cable_swarm_members_t *members,
+void pod_ui_swarms(pod_ui_t *u, const cable_swarm_t *items, int n, const cable_swarm_members_t *members,
                         const char *selected, const cable_tile_t *tiles, int tile_count)
 {
     if (n < 0 || !items) n = 0;
     // During a Desktop handover the window sends an empty snapshot. Live filters
     // keep the last membership on this link, intersected with the current roster.
-    if (!n && u->model.linked && u->sw_prev_valid && u->sw_n) return synced(u);
+    if (!n && u->model.linked && u->sw_said && u->sw_n) return synced(u);
     if (n > SWARMS_MAX) n = SWARMS_MAX;
     if (tile_count < 0 || !tiles) tile_count = 0;
     if (tile_count > SWARM_TILES_MAX) tile_count = SWARM_TILES_MAX;
@@ -202,10 +176,8 @@ pod_out_t pod_ui_swarms(pod_ui_t *u, const cable_swarm_t *items, int n, const ca
     u->sw_tile_n = tile_count;
     if (n) memcpy(u->sw_items, items, (size_t)n * sizeof *items);
     if (tile_count) memcpy(u->sw_tiles, tiles, (size_t)tile_count * sizeof *tiles);
-    const bool sel_changed = u->sw_prev_valid && strcmp(u->sw_prev_sel, selected ? selected : "") != 0;
     set_id(u->sw_selected, selected);
-    set_id(u->sw_prev_sel, selected);
-    u->sw_prev_valid = true;
+    u->sw_said = true;
     for (int i = 0; i < n; i++) {
         int c = members ? members->count[i] : 0;
         if (c > POD_MEMBERS_MAX) c = POD_MEMBERS_MAX;
@@ -219,52 +191,42 @@ pod_out_t pod_ui_swarms(pod_ui_t *u, const cable_swarm_t *items, int n, const ca
     } else {
         rebuild_tabs(u);
     }
-    if (u->followed && (uint32_t)(u->model.clock_ms - u->followed_ms) >= POD_FOLLOW_ECHO_MS) u->followed = false;   // the echo window is over
-    // The app window moved to another tab without focusing an agent: the device follows (pod_nav_follow_tab), unless the person is
-    // busy (a contact, TALK, the update) or a host focus landed within the echo window (it wins). Notices stays put (pod_nav_follow_tab).
-    if (sel_changed && !u->ota && !u->down && !pod_ui_talking(u) &&
-        !(u->followed && (uint32_t)(u->model.clock_ms - u->followed_ms) < POD_FOLLOW_ECHO_MS) &&
-        pod_nav_follow_tab(&u->nav, &u->model)) {
-        u->scroll_px = 0;
-        u->dirty = true;
-    }
-    return synced(u);
+    synced(u);
 }
 
-pod_out_t pod_ui_turn(pod_ui_t *u, const char *id, const char *kind, const char *text, int elapsed_s, uint32_t now_ms)
+void pod_ui_turn(pod_ui_t *u, const char *id, const char *kind, const char *text, int elapsed_s, uint32_t now_ms)
 {
     pod_model_turn(&u->model, id, kind, text, elapsed_s, now_ms);
-    return synced(u);
+    synced(u);
 }
 
-pod_out_t pod_ui_turn_stats(pod_ui_t *u, const char *id, int32_t passed, int32_t failed, int32_t commits, int32_t tokens_in, int32_t tokens_out)
+void pod_ui_turn_stats(pod_ui_t *u, const char *id, int32_t passed, int32_t failed, int32_t commits, int32_t tokens_in, int32_t tokens_out)
 {
     pod_model_turn_stats(&u->model, id, passed, failed, commits, tokens_in, tokens_out);
-    return synced(u);
 }
 
-pod_out_t pod_ui_sent(pod_ui_t *u, const char *id, uint32_t now_ms)
+void pod_ui_sent(pod_ui_t *u, const char *id, uint32_t now_ms)
 {
     pod_model_sent(&u->model, id, now_ms);
-    return synced(u);
+    synced(u);
 }
 
-pod_out_t pod_ui_question(pod_ui_t *u, const char *id, const char *text)
+void pod_ui_question(pod_ui_t *u, const char *id, const char *text)
 {
     pod_model_question(&u->model, id, text);
-    return synced(u);
+    synced(u);
 }
 
-pod_out_t pod_ui_question_close(pod_ui_t *u, const char *id)
+void pod_ui_question_close(pod_ui_t *u, const char *id)
 {
     pod_model_question_close(&u->model, id);
-    return synced(u);
+    synced(u);
 }
 
-pod_out_t pod_ui_recap(pod_ui_t *u, const char *id, const char *recap, bool restore)
+void pod_ui_recap(pod_ui_t *u, const char *id, const char *recap, bool restore)
 {
     pod_model_recap(&u->model, id, recap, restore);
-    return synced(u);
+    synced(u);
 }
 
 bool pod_ui_take_changed(pod_ui_t *u)
@@ -275,427 +237,453 @@ bool pod_ui_take_changed(pod_ui_t *u)
     return true;
 }
 
-// ---- touch -------------------------------------------------------------------------------------------------
+// ---- one talk (docs/chief.md) -------------------------------------------------------------------------------
 
-static const pod_frame_t *top(const pod_ui_t *u) { return u->nav.depth ? &u->nav.stack[u->nav.depth - 1] : NULL; }
+// Words to Chief are being recorded, or could be: not a note to an agent.
+static bool hears_chief(const struct pod_chief *c) { return c->recording && !c->direct[0]; }
+
+static void hush(pod_ui_t *u)   // Chief stops, and what is still to come of that clip is refused
+{
+    u->model.chief.speaking = false;
+    u->cut = true;
+}
+
+void pod_ui_shut(pod_ui_t *u)
+{
+    if (!hears_chief(&u->model.chief)) return;
+    u->model.chief.recording = false;
+    put(u, POD_FX_VOICE_ABORT, "@chief", "");
+}
+
+static void think(pod_ui_t *u, uint32_t now)
+{
+    struct pod_chief *c = &u->model.chief;
+    c->recording = c->sending = c->speaking = false;
+    c->thinking = true;
+    c->listen_at = 0;
+    c->started = now;
+}
+
+void pod_ui_talk_over(pod_ui_t *u, const char *by)
+{
+    struct pod_chief *c = &u->model.chief;
+    const bool on = c->talk;
+    pod_ui_shut(u);
+    hush(u);
+    c->talk = c->thinking = c->led = false;
+    c->listen_at = 0;
+    decisions_light(&u->model.decisions, "");
+    u->dirty = true;
+    if (on && by) say(u, "over", by);
+}
+
+// The microphone opens for Chief as soon as the speaker and the voice before it have let go.
+void pod_ui_turn_over(pod_ui_t *u, bool renews, uint32_t now_ms)
+{
+    struct pod_chief *c = &u->model.chief;
+    c->talk = true;
+    c->thinking = false;
+    c->listen_at = now_ms ? now_ms : 1;
+    if (renews) {
+        c->turn_at = now_ms;
+        c->spared = false;
+        return;
+    }
+    // Noise, or words for somebody else: what is left of the 20 s goes on. Once it is five seconds at least, as they may
+    // have been for Chief and were not made out.
+    const uint32_t gone = now_ms - c->turn_at;
+    if (!c->spared && gone > POD_LISTEN_MS - 5000) c->turn_at = now_ms - (POD_LISTEN_MS - 5000);
+    c->spared = true;
+    if (now_ms - c->turn_at >= POD_LISTEN_MS) pod_ui_talk_over(u, "silence");
+}
+
+void pod_ui_listen(pod_ui_t *u, uint32_t now_ms)
+{
+    struct pod_chief *c = &u->model.chief;
+    c->listen_at = 0;
+    c->recording = true;
+    c->sending = c->thinking = c->speaking = c->hushed = false;
+    c->direct[0] = 0;
+    c->sent_at = 0;   // the green would hide the open microphone
+    c->first_sound = c->last_sound = c->paused_at = 0;
+    c->started = now_ms;
+    if (c->led) c->turn_at = now_ms;   // it may have waited for a note
+    u->dirty = true;
+    put(u, POD_FX_VOICE_BEGIN, "@chief", "");
+}
+
+void pod_ui_said(pod_ui_t *u, bool paused, uint32_t now_ms)
+{
+    struct pod_chief *c = &u->model.chief;
+    if (!hears_chief(c)) return;
+    think(u, now_ms);
+    c->led = false;
+    c->paused_at = paused ? now_ms : 0;
+    u->dirty = true;
+    put(u, POD_FX_VOICE_END, "@chief", "");
+}
+
+static void begin_talk(pod_ui_t *u, uint32_t now)
+{
+    struct pod_chief *c = &u->model.chief;
+    hush(u);   // what he was about to begin with is not said: they lead
+    c->talk = c->led = true;
+    c->spared = false;
+    c->turn_at = now;
+    say(u, "talk", "");
+    if (u->voice_out) c->listen_at = now ? now : 1;   // one voice at a time: once the note Live sent is through
+    else pod_ui_listen(u, now);
+}
+
+// The microphone opened by itself this short a time before the finger came down: the tap was meant for Chief's words,
+// which it stops, and they are over. And a pause ended their own words this short a time before: it meant just that.
+enum { LIGHT_OPENED_MS = 500, LIGHT_PAUSED_MS = 1000, LIGHT_HOLD_MS = 550 };
+
+// A tap on Chief's light, the big one or a small one. It means what they saw as the finger came down.
+static void light_tap(pod_ui_t *u, uint32_t now)
+{
+    struct pod_chief *c = &u->model.chief;
+    switch (u->down_light) {
+    case POD_LIGHT_RESTS:
+        if (!c->talk) begin_talk(u, now);
+        break;
+    case POD_LIGHT_SPEAKS:
+        if (!c->speaking) break;   // it ended under the finger: the microphone opens as it is
+        hush(u);
+        say(u, "stop", "");
+        pod_ui_turn_over(u, true, now);
+        break;
+    case POD_LIGHT_LISTENS:
+        if (!hears_chief(c)) break;
+        if (c->first_sound) pod_ui_said(u, false, now);
+        else if (c->led || u->down_ms - c->started >= LIGHT_OPENED_MS) pod_ui_talk_over(u, "tap");
+        break;
+    case POD_LIGHT_THINKS:
+        if (!c->paused_at || u->down_ms - c->paused_at >= LIGHT_PAUSED_MS) pod_ui_talk_over(u, "tap");
+        break;
+    }
+}
+
+static void light_hold(pod_ui_t *u)
+{
+    struct pod_chief *c = &u->model.chief;
+    c->quiet = !c->quiet;
+    if (c->quiet) pod_ui_talk_over(u, NULL);   // the computer knows by `quiet`
+    say(u, c->quiet ? "quiet" : "voice", "");
+}
+
+// A row of DECISIONS: Chief tells that one, in a talk that begins with it or in the one that is on.
+static void row_tap(pod_ui_t *u, const char *id, uint32_t now)
+{
+    struct pod_chief *c = &u->model.chief;
+    pod_ui_shut(u);
+    hush(u);
+    think(u, now);
+    c->talk = true;
+    c->led = c->spared = false;
+    c->paused_at = 0;
+    decisions_light(&u->model.decisions, id);
+    say(u, "next", id);
+}
+
+// ---- touch --------------------------------------------------------------------------------------------------
+
 static int iabs(int v) { return v < 0 ? -v : v; }
 
 enum { POD_SW_MIN_PX = 60, POD_SW_MS = 700, POD_SW_FLICK = 600 };
 static bool wide(int dx, int dy) { return iabs(dx) * 2 > iabs(dy) * 3; }
-// The lift ends a sideways swipe (see swipes): a contact that may swipe and never dragged went far, wide and fast enough.
+// The lift ends a sideways swipe: a contact that never dragged went far, wide and fast enough.
 static bool swiped(const pod_ui_t *u, int x, int y, uint32_t now_ms)
 {
     const int dx = x - u->start_x, dy = y - u->start_y;
     const bool fast = (int32_t)(now_ms - u->down_ms) <= POD_SW_MS ||
                       ((int32_t)(now_ms - u->sw_last_ms) <= 100 && iabs(u->sw_vx) >= POD_SW_FLICK && (u->sw_vx < 0) == (dx < 0));
-    return u->sw_ok && !u->dragging && iabs(dx) >= POD_SW_MIN_PX && wide(dx, dy) && fast;
+    return !u->dragging && iabs(dx) >= POD_SW_MIN_PX && wide(dx, dy) && fast;
 }
 static bool inside(const pod_hit_t *h, int x, int y)
 {
     return x >= h->x && x < h->x + h->w && y >= h->y && y < h->y + h->h;
 }
-
-// A contact is the screen's it began on (#4866): the stack's depth and its top frame's view, agent and tab. An agent that
-// starts or ends its work under the finger is still the same screen.
-static void screen_mark(pod_ui_t *u)
-{
-    const pod_frame_t *f = top(u);
-    u->down_depth = u->nav.depth;
-    u->down_view = f->view;
-    pod_copy_str(u->down_agent, sizeof u->down_agent, f->agent);
-    pod_copy_str(u->down_tab, sizeof u->down_tab, f->tab_id);
-}
-static bool agent_view(pod_view_t v) { return v == POD_V_AGENT || v == POD_V_RECAP; }
-static bool same_screen(const pod_ui_t *u)
-{
-    const pod_frame_t *f = top(u);
-    return f && u->nav.depth == u->down_depth && (f->view == u->down_view || (agent_view(f->view) && agent_view(u->down_view))) &&
-           !strcmp(f->agent, u->down_agent) && !strcmp(f->tab_id, u->down_tab);
-}
-
-static pod_out_t out_of(pod_effect_t fx, const char *agent, const char *row)
-{
-    pod_out_t o;
-    memset(&o, 0, sizeof o);
-    o.fx = fx;
-    pod_copy_str(o.agent, sizeof o.agent, agent);
-    pod_copy_str(o.row, sizeof o.row, row);
-    return o;
-}
-
-static bool chief_home(const pod_ui_t *u) { return !u->model.chief.team; }
-
-static bool focused_agent(const pod_ui_t *u)
-{
-    return u->model.chief.team && u->nav.depth && agent_view(top(u)->view);
-}
-
-static bool live_grid(const pod_ui_t *u)
-{
-    return u->model.chief.team && !u->model.chief.recording && u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING;
-}
-
-static bool sliding_filters(const pod_ui_t *u)
-{
-    return u->start_y < POD_LIVE_TOP && u->frame.filters_max > 0;
-}
-
-static int *roster_offset(pod_ui_t *u)
-{
-    return sliding_filters(u) ? &u->nav.filters_x : u->nav.team_id[0] ? &u->nav.members_y : &u->nav.live_y;
-}
-
-// Only the strip moves horizontally. A vertical drag in the grid settles on a whole row.
-static bool live_drag(pod_ui_t *u, bool down, int x, int y, uint32_t now, bool *changed)
-{
-    const bool strip = sliding_filters(u);
-    const int travel = strip ? u->start_x - x : u->start_y - y;
-    const int other = strip ? u->start_y - y : u->start_x - x;
-    if (!u->dragging && (iabs(travel) <= POD_TAP_SLOP || iabs(travel) <= iabs(other))) return false;
-    u->dragging = true;
-    u->hit_valid = false;
-    const int count = strip ? 0 : u->nav.team_id[0] ? pod_members(&u->nav,&u->model,NULL) : pod_home_keys(&u->model);
-    const int limit = strip ? u->frame.filters_max : pod_live_max(&u->nav,count);
-    int offset = u->scroll_px + travel;
-    if (!down) {
-        if (!strip) {
-            const int step = pod_live_step(pod_live_cols(&u->nav));
-            offset = (offset + step / 2) / step * step;
-            if (offset == u->scroll_px && iabs(travel) >= 55)
-                offset += travel > 0 ? step : -step;
-        }
-        u->down = false;
-        u->last_touch_ms = now;
-    }
-    offset = offset < 0 ? 0 : offset > limit ? limit : offset;
-    int *current = roster_offset(u);
-    *changed = *current != offset;
-    *current = offset;
-    return true;
-}
-
-// The light waits for Chief's words: after a touch (`asked`) for any, after the person's own for the answer.
-static void think(struct pod_chief *c, bool asked, uint32_t now)
-{
-    c->recording = c->sending = false;
-    c->thinking = true;
-    c->asked = asked;
-    c->started = now;
-}
-
-static void stay_shut(struct pod_chief *c) { c->listen_at = 0; c->again = false; }
-
-// Tell me: the big light (0), a small one (1 to 5), or the agent of a waiting tile.
-static pod_out_t chief_next(pod_ui_t *u, uint32_t light, const char *agent, uint32_t now)
-{
-    u->chief_op = "next";
-    u->chief_id = light;
-    set_id(u->chief_agent, agent);
-    think(&u->model.chief, true, now);
-    return (pod_out_t){0};
-}
-
-static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
-{
-    struct pod_chief *c = &u->model.chief;
-    if (!u->model.linked) return (pod_out_t){0};
-    stay_shut(c);
-    switch (action) {
-    case CHIEF_HOME:
-        c->team = false;
-        return live_board(u, now);
-    case CHIEF_TEAM:
-        // Reopen the current filter. pod_nav_sync drops it if its last member leaves.
-        (void)live_board(u, now);
-        c->team = true;
-        c->sent_until = 0;
-        pod_live_arrange(&u->model);
-        break;
-    case CHIEF_QUIET:
-        c->quiet = !c->quiet;
-        u->chief_op = c->quiet ? "quiet" : "voice";
-        if (c->quiet) c->thinking = false;   // quiet from this moment: the answer on its way is not said either
-        return chief_press(u, CHIEF_CANCEL, now);
-    case CHIEF_LATER:
-        u->chief_op = "later";
-        break;
-    case CHIEF_STOP:
-        c->speaking = false;
-        u->chief_op = "stop";
-        break;
-    case CHIEF_TALK:
-        if (c->recording || c->thinking) break;
-        if (u->voice_out) {   // one voice at a time: it opens once the note Live sent is through
-            c->listen_at = now ? now : 1;
-            break;
-        }
-        c->recording = true;
-        c->sending = c->invited = false;
-        c->direct[0] = 0;
-        c->sent_at = 0;   // the green would hide the open microphone
-        c->first_sound = c->last_sound = 0;
-        c->hushed = false;
-        c->started = now;
-        return out_of(POD_FX_VOICE_BEGIN, "@chief", "");
-    case CHIEF_SEND:
-        if (!c->recording || c->sending) break;
-        if (c->direct[0]) c->sending = true;
-        else think(c, false, now);
-        return out_of(POD_FX_VOICE_END, "@chief", "");
-    case CHIEF_CANCEL:
-        if (!c->recording || c->sending) break;
-        c->recording = false;
-        return out_of(POD_FX_VOICE_ABORT, "@chief", "");
-    }
-    return (pod_out_t){0};
-}
-
-pod_out_t pod_ui_listen(pod_ui_t *u, uint32_t now_ms)
-{
-    struct pod_chief *c = &u->model.chief;
-    if (c->team) (void)chief_press(u, CHIEF_HOME, now_ms);
-    const pod_out_t begin = chief_press(u, CHIEF_TALK, now_ms);
-    c->invited = true;
-    return begin;
-}
-
-pod_out_t pod_ui_said(pod_ui_t *u, uint32_t now_ms) { return chief_press(u, CHIEF_SEND, now_ms); }
-
-// The microphone opened by itself this short a time before the finger came down: the tap was meant for Chief's words,
-// so it does not end a turn that has just begun.
-enum { LIGHT_OPENED_MS = 500, LIGHT_HOLD_MS = 550 };
-
 static bool still(const pod_ui_t *u, int x, int y)
 {
     return iabs(x - u->start_x) <= POD_TAP_SLOP && iabs(y - u->start_y) <= POD_TAP_SLOP;
 }
 
-// The finger left the light: a swipe to Live, a stroke up, or a tap.
-static pod_out_t light_up(pod_ui_t *u, int x, int y, bool tap, uint32_t now, bool *changed)
+static void show(pod_ui_t *u, pod_screen_t screen)
 {
-    const struct pod_chief *c = &u->model.chief;
-    const int up = u->start_y - y;
-    if (!c->ready && !(u->model.linked && x < u->start_x && swiped(u, x, y, now))) {
-        *changed = true;   // the light is off: whatever the touch meant, unless it goes to Live, it gets the small "no"
-        u->model.chief.refused_at = now ? now : 1;
-        return (pod_out_t){0};
+    if (u->nav.screen == screen) return;
+    u->nav.screen = screen;
+    u->dirty = true;
+    if (screen == POD_LIVE) {
+        u->model.chief.sent_until = 0;
+        pod_live_arrange(&u->model);
     }
-    if (swiped(u, x, y, now)) {
-        if (x > u->start_x) return (pod_out_t){0};   // nothing lies on that side of the light
-        *changed = true;
-        const pod_out_t stop = chief_press(u, CHIEF_CANCEL, now);
-        (void)chief_press(u, CHIEF_TEAM, now);
-        return stop;
-    }
-    if (up >= POD_EDGE_SWIPE && wide(up, x - u->start_x)) {
-        *changed = true;
-        if (c->recording) return chief_press(u, CHIEF_CANCEL, now);
-        const bool told = u->down_light == POD_LIGHT_RESTS || u->down_light == POD_LIGHT_SPEAKS;
-        return u->down_amber && told ? chief_press(u, CHIEF_LATER, now) : (pod_out_t){0};
-    }
-    if (!tap || u->hit.action != POD_A_CHIEF) return (pod_out_t){0};
-    *changed = true;
-    if (u->hit.arg >= CHIEF_MORE) return chief_next(u, (uint32_t)(u->hit.arg - CHIEF_MORE + 1), "", now);
-    switch (u->down_light) {
-    case POD_LIGHT_LISTENS:
-        if (c->invited && !c->first_sound && u->down_ms - c->started < LIGHT_OPENED_MS) break;
-        return chief_press(u, CHIEF_SEND, now);
-    case POD_LIGHT_SPEAKS:
-        return chief_press(u, CHIEF_TALK, now);
-    case POD_LIGHT_RESTS:
-        return u->down_amber ? chief_next(u, 0, "", now) : chief_press(u, CHIEF_TALK, now);
-    case POD_LIGHT_THINKS:
-        break;
-    }
-    return (pod_out_t){0};
 }
 
-pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
+static bool live_grid(const pod_ui_t *u) { return u->nav.screen == POD_LIVE && !u->nav.agent[0]; }
+static bool sliding_filters(const pod_ui_t *u) { return live_grid(u) && u->start_y < POD_LIVE_TOP && u->frame.filters_max > 0; }
+
+// What a stroke moves on this screen: the names over Live, its grid, or the rows of DECISIONS.
+static int *travels(pod_ui_t *u, int *limit, int *step)
 {
-    pod_out_t none;
-    memset(&none, 0, sizeof none);
-    bool dummy;
-    if (!changed) changed = &dummy;
+    if (u->nav.screen == POD_DECISIONS) {
+        *limit = decisions_max(&u->model.decisions);
+        *step = DEC_PITCH;
+        return &u->model.decisions.offset;
+    }
+    if (sliding_filters(u)) {
+        *limit = u->frame.filters_max;
+        *step = 0;
+        return &u->nav.filters_x;
+    }
+    const bool members = u->nav.team_id[0];
+    *limit = pod_live_max(&u->nav, members ? pod_members(&u->nav, &u->model, NULL) : pod_home_keys(&u->model));
+    *step = pod_live_step(pod_live_cols(&u->nav));
+    return members ? &u->nav.members_y : &u->nav.live_y;
+}
+
+// Only the names travel sideways. A stroke up or down ends on a whole row.
+static bool drag(pod_ui_t *u, bool down, int x, int y, uint32_t now, bool *changed)
+{
+    int limit, step, *current = travels(u, &limit, &step);
+    const int travel = step ? u->start_y - y : u->start_x - x;
+    const int other = step ? u->start_x - x : u->start_y - y;
+    if (!u->dragging && (iabs(travel) <= POD_TAP_SLOP || iabs(travel) <= iabs(other))) return false;
+    u->dragging = true;
+    u->hit_valid = false;
+    int offset = u->scroll_px + travel;
+    offset = offset < 0 ? 0 : offset > limit ? limit : offset;
+    *changed = *current != offset;
+    *current = offset;
+    if (down) return true;
+    u->down = false;
+    if (step) {
+        int to = (offset + step / 2) / step * step;
+        if (to == u->scroll_px && iabs(travel) >= 55) to += travel > 0 ? step : -step;
+        to = to < 0 ? 0 : to > limit ? limit : to;
+        *changed |= to != offset;
+        if (u->nav.screen == POD_DECISIONS) decisions_scroll(&u->model.decisions, to, now);
+        else *current = to;
+    }
+    return true;
+}
+
+// A note to an agent, on Live. The first tap begins it, and only another on that agent sends it. A talk with Chief waits.
+static void tile_tap(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
+{
+    struct pod_chief *c = &u->model.chief;
+    if (a->state == POD_OFFLINE) { pod_ui_notice(u, "That machine is offline", now); return; }
+    if (!(a->caps & POD_CAP_V)) { put(u, POD_FX_AGENT_OPEN, a->id, ""); return; }
+    if (c->recording ? c->direct[0] != 0 : u->voice_out && !c->thinking) return;   // one note at a time
+    pod_ui_shut(u);
+    if (c->speaking) hush(u);
+    c->listen_at = 0;
+    set_id(c->direct, a->id);
+    c->recording = true;
+    c->sending = false;
+    c->sent_until = c->first_sound = c->last_sound = 0;
+    c->started = now;
+    put(u, POD_FX_VOICE_BEGIN, a->id, "");
+}
+
+static void note_up(pod_ui_t *u, int x, int y, bool tap, uint32_t now)   // the finger left Live while a note is open
+{
+    struct pod_chief *c = &u->model.chief;
+    if (c->sending) return;
+    const int up = u->start_y - y;
+    if (up >= POD_EDGE_SWIPE && (u->start_y >= POD_BOTTOM_Y || wide(up, x - u->start_x))) {   // a stroke up discards it
+        c->recording = false;
+        u->dirty = true;
+        put(u, POD_FX_VOICE_ABORT, c->direct, "");
+        pod_ui_note_over(u, false, now);
+    } else if (tap && u->hit.action == POD_A_FOLLOW && !strcmp(u->hit.id, c->direct)) {
+        c->sending = true;
+        u->dirty = true;
+        put(u, POD_FX_VOICE_END, c->direct, "");
+    }
+}
+
+void pod_ui_note_over(pod_ui_t *u, bool sent, uint32_t now_ms)
+{
+    struct pod_chief *c = &u->model.chief;
+    c->recording = c->sending = false;
+    c->sent_until = sent ? now_ms + 1800 : 0;
+    // The talk that waited goes on: with Chief's words where the light waits for them, else with theirs.
+    if (c->talk && !c->thinking) pod_ui_turn_over(u, true, now_ms);
+}
+
+static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
+{
+    struct pod_chief *c = &u->model.chief;
+    const pod_hit_t *h = &u->hit;
+    *changed = true;
+    switch (h->action) {
+    case POD_A_CHIEF:
+        if (c->ready) light_tap(u, now);
+        else c->refused_at = now ? now : 1;
+        break;
+    case POD_A_DECISION: {
+        bool waits = false;   // gone meanwhile, or decided: nothing
+        for (int i = 0; i < u->model.decisions.rows; i++)
+            waits |= !u->model.decisions.row[i].green_ms && !strcmp(u->model.decisions.row[i].d.id, h->id);
+        if (waits && c->ready) row_tap(u, h->id, now);
+        break;
+    }
+    case POD_A_FOLLOW: {
+        const pod_agent_t *a = pod_model_find(&u->model, h->id);
+        if (!a) break;
+        if (now - u->down_ms < 500) tile_tap(u, a, now);
+        else if (!u->nav.agent[0] && a->state != POD_OFFLINE) {   // held: a closer look, and it comes up on the computer
+            set_id(u->nav.agent, a->id);
+            pod_model_unread_read(&u->model, a->id);
+            put(u, POD_FX_AGENT_OPEN, a->id, "");
+        }
+        break;
+    }
+    case POD_A_OPEN_TAB:
+    case POD_A_PICK_APP: {
+        const bool app = h->action == POD_A_PICK_APP;
+        bool there = !h->id[0];
+        for (int i = 0; !app && i < u->model.tab_count; i++) there |= !strcmp(u->model.tabs[i].id, h->id);
+        for (int i = 0; app && i < u->model.app_count; i++) there |= u->model.apps[i].count && !strcmp(u->model.apps[i].id, h->id);
+        if (!there) break;
+        u->nav.team_app = app;
+        pod_copy_str(u->nav.team_id, sizeof u->nav.team_id, h->id);
+        u->nav.members_y = 0;
+        u->nav.filters_x += h->arg;   // the whole name is seen
+        if (u->nav.filters_x < 0) u->nav.filters_x = 0;
+        if (app && strcmp(u->model.app_shown, h->id)) put(u, POD_FX_APP_PICK, h->id, "");
+        break;
+    }
+    case POD_A_LAYOUT:
+        pod_nav_size(&u->nav);
+        break;
+    default:
+        break;
+    }
+}
+
+void pod_ui_touched(pod_ui_t *u, uint32_t now_ms)
+{
+    u->last_touch_ms = now_ms;
+    if (!u->model.chief.ready || (u->seen_ms && now_ms - u->seen_ms < 30000)) return;
+    u->seen_ms = now_ms ? now_ms : 1;
+    say(u, "seen", "");
+}
+
+void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
+{
     *changed = false;
-    if (u->ota) return none;
+    if (u->ota) return;
+    struct pod_chief *c = &u->model.chief;
     if (down && !u->down) {
         u->down = true;
         u->down_ms = now_ms;
-        const struct pod_chief *c = &u->model.chief;
-        u->down_light = c->recording ? POD_LIGHT_LISTENS : c->thinking ? POD_LIGHT_THINKS :
+        u->down_light = hears_chief(c) ? POD_LIGHT_LISTENS : c->thinking ? POD_LIGHT_THINKS :
                         c->speaking || c->listen_at ? POD_LIGHT_SPEAKS : POD_LIGHT_RESTS;
-        u->down_amber = c->waiting && !c->quiet;
-        if (u->down_light == POD_LIGHT_SPEAKS) {   // a finger anywhere on the glass cuts Chief off
-            *changed = true;
-            if (c->speaking) (void)chief_press(u, CHIEF_STOP, now_ms);
-            else stay_shut(&u->model.chief);
-        }
-        u->touched = true;
-        u->last_touch_ms = now_ms;
+        pod_ui_touched(u, now_ms);
         u->cancelled = u->dragging = u->hit_valid = false;
-        memset(&u->hit,0,sizeof u->hit);
+        memset(&u->hit, 0, sizeof u->hit);
         u->start_x = x;
         u->start_y = y;
-        u->scroll_px = live_grid(u) ? *roster_offset(u) : 0;
-        u->sw_ok = true;
-        u->sw_on = false;
+        int limit, step;
+        u->scroll_px = *travels(u, &limit, &step);
         u->sw_vx = 0;
         u->sw_last_x = x;
         u->sw_last_ms = now_ms;
-        screen_mark(u);
+        set_id(u->down_agent, u->nav.agent);
         // The later hit is drawn on top of the earlier ones: the last added wins.
-        int pick = -1;
-        for (int i = (int)u->frame.hit_count - 1; i >= 0; i--)
-            if (inside(&u->frame.hits[i], x, y)) { pick = i; break; }
-        if (pick >= 0) {
-            u->hit = u->frame.hits[pick];
+        for (int i = (int)u->frame.hit_count - 1; i >= 0 && !u->hit_valid; i--) {
+            if (!inside(&u->frame.hits[i], x, y)) continue;
+            u->hit = u->frame.hits[i];
             u->hit_valid = true;
         }
-        return none;
+        return;
     }
-    if (!same_screen(u)) contact_drop(u);   // a feed replaced the screen under the finger: the rest of the contact is for nobody
-    // Consume a hold on the light as soon as it settles, including the eventual lift.
-    if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_CHIEF && u->hit.arg < CHIEF_MORE &&
-        chief_home(u) && u->model.chief.ready && now_ms - u->down_ms >= LIGHT_HOLD_MS && still(u, x, y)) {
+    if (strcmp(u->nav.agent, u->down_agent)) contact_drop(u);   // the closer look closed under the finger: the rest is for nobody
+    const bool note = c->recording && c->direct[0];
+    // A hold on the light counts as soon as it settles; the lift after it is nothing more.
+    if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_CHIEF && c->ready && !note &&
+        now_ms - u->down_ms >= LIGHT_HOLD_MS && still(u, x, y)) {
         u->down = down;
-        u->cancelled = true;
-        *changed = true;
-        return chief_press(u, CHIEF_QUIET, now_ms);
+        u->cancelled = *changed = true;
+        light_hold(u);
+        return;
     }
-    if (u->down && !u->cancelled && !u->sw_on &&
-        live_grid(u) && live_drag(u, down, x, y, now_ms, changed)) return none;
+    if (u->down && !u->cancelled && !note && !u->nav.agent[0] && u->nav.screen != POD_LIGHT && !u->sideways &&
+        drag(u, down, x, y, now_ms, changed)) return;
     if (down) {
-        if (!u->down || u->cancelled) return none;
-        if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->hit_valid = false;
-        if (u->sw_ok) {
-            if ((int32_t)(now_ms - u->sw_last_ms) > 0) {
-                int inst = (x - u->sw_last_x) * 1000 / (int)(now_ms - u->sw_last_ms);
-                u->sw_vx = (u->sw_vx + inst) / 2;
-                u->sw_last_x = x;
-                u->sw_last_ms = now_ms;
-            }
-            if (!u->dragging && iabs(x - u->start_x) > POD_TAP_SLOP && wide(x - u->start_x, y - u->start_y)) u->sw_on = true;
+        if (!u->down || u->cancelled) return;
+        if (!still(u, x, y)) u->hit_valid = false;
+        if ((int32_t)(now_ms - u->sw_last_ms) > 0) {
+            const int inst = (x - u->sw_last_x) * 1000 / (int)(now_ms - u->sw_last_ms);
+            u->sw_vx = (u->sw_vx + inst) / 2;
+            u->sw_last_x = x;
+            u->sw_last_ms = now_ms;
         }
-        return none;
+        if (iabs(x - u->start_x) > POD_TAP_SLOP && wide(x - u->start_x, y - u->start_y)) u->sideways = true;
+        return;
     }
-    // UP
-    bool was = u->down && !u->cancelled;
-    if (u->down) { u->touched = true; u->last_touch_ms = now_ms; }
-    if (was) u->started = true;   // the person is driving: a later model feed never starts over them
-    u->down = false;
-    if (was) {
-        const bool tap = !u->dragging && u->hit_valid && inside(&u->hit, x, y);
-        if (chief_home(u)) return light_up(u, x, y, tap, now_ms, changed);
-        const bool up = u->start_y >= POD_BOTTOM_Y && u->start_y - y >= POD_EDGE_SWIPE;
-        const struct pod_chief *c = &u->model.chief;
-        if (c->recording) {
-            // A deliberate stroke up discards the note. Never turn it into a send.
-            const bool discard = u->start_y - y >= POD_EDGE_SWIPE && wide(u->start_y-y,x-u->start_x);
-            if (!c->sending && (up || discard)) {
-                *changed = true;
-                return chief_press(u,CHIEF_CANCEL,now_ms);
-            }
-            if (!c->sending && tap && u->hit.action==POD_A_FOLLOW && !strcmp(u->hit.id,c->direct)) {
-                *changed = true;
-                return chief_press(u,CHIEF_SEND,now_ms);
-            }
-            return none;
-        }
-        if (focused_agent(u)) {
-            if (up || swiped(u,x,y,now_ms)) { *changed=true; return live_board(u,now_ms); }
-            if (!tap || !still(u,x,y)) return none;
-        }
-        if (live_grid(u) && swiped(u,x,y,now_ms)) {
-            *changed = true;
-            return x > u->start_x ? chief_press(u,CHIEF_HOME,now_ms) : none;
-        }
-        if (tap && u->hit.action == POD_A_NEED) {
-            *changed = true;
-            const ht_need_t *row = NULL;
-            for (int i=0;i<u->model.needs.count && !row;i++)
-                if (!strcmp(u->model.needs.row[i].id,u->hit.id)) row = &u->model.needs.row[i];
-            if (!row) return none;
-            // A closer look at a waiting worker, as at any other: held, or with no Chief to tell what it waits for.
-            if (now_ms-u->down_ms >= 500 || !c->ready) {
-                pod_nav_follow(&u->nav,&u->model,row->agent,now_ms);
-                return none;
-            }
-            (void)chief_press(u,CHIEF_HOME,now_ms);
-            return chief_next(u,0,row->agent,now_ms);
-        }
-    }
-    if (!was || u->dragging || !u->hit_valid || !inside(&u->hit, x, y)) return none;
-    // The list can have changed since the scene was drawn: a hit that names its agent or tab is resolved now.
-    int arg = u->hit.arg;
-    if (u->hit.id[0] && u->hit.action == POD_A_FOLLOW) {
-        arg = -1;
-        for (int i = 0; i < u->model.agent_count; i++) if (!strcmp(u->model.agents[i].id, u->hit.id)) { arg = i; break; }
-    } else if (u->hit.id[0] && (u->hit.action == POD_A_OPEN_TAB || u->hit.action == POD_A_ENTER_TAB)) {
-        arg = -1;
-        for (int i = 0; i < u->model.tab_count; i++) if (!strcmp(u->model.tabs[i].id, u->hit.id)) { arg = i; break; }
-    } else if (u->hit.id[0] && u->hit.action == POD_A_PICK_APP) {
-        arg = -1;
-        for (int i = 0; i < u->model.app_count; i++)
-            if (!strcmp(u->model.apps[i].id, u->hit.id) && u->model.apps[i].count) { arg = i; break; }
-    }
-    if (arg == -1 && u->hit.id[0]) { *changed = true; return none; }   // what it named is gone: redraw, open nothing
-    if ((u->hit.action == POD_A_OPEN_TAB || u->hit.action == POD_A_PICK_APP) && live_grid(u)) {
-        // Load the app's sessions into Live without entering the legacy single-agent room.
-        u->nav.team_app = u->hit.action == POD_A_PICK_APP;
-        pod_copy_str(u->nav.team_id,sizeof u->nav.team_id,u->hit.id);
-        u->nav.members_y = 0;
+    // The finger is up.
+    const bool was = u->down && !u->cancelled, tap = was && !u->dragging && u->hit_valid && inside(&u->hit, x, y);
+    u->down = u->sideways = false;
+    if (!was) return;
+    if (note) { note_up(u, x, y, tap, now_ms); *changed = true; return; }
+    if (swiped(u, x, y, now_ms)) {
         *changed = true;
-        if (u->nav.team_app && strcmp(u->model.app_shown,u->hit.id))
-            return out_of(POD_FX_APP_PICK,u->hit.id,"");
-        return none;
+        const bool right = x < u->start_x;   // the finger goes left: what lies right of this screen comes
+        if (u->nav.agent[0]) u->nav.agent[0] = 0;
+        else if (right && u->nav.screen < POD_LIVE) show(u, u->nav.screen + 1);
+        else if (!right && u->nav.screen > POD_DECISIONS) show(u, u->nav.screen - 1);
+        return;
     }
-    if (u->hit.action == POD_A_FOLLOW && (focused_agent(u) || (u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING))) {
-        const pod_agent_t *a = &u->model.agents[arg];
+    if (u->nav.agent[0] && u->start_y >= POD_BOTTOM_Y && u->start_y - y >= POD_EDGE_SWIPE) {   // up from the bottom leaves it
+        u->nav.agent[0] = 0;
         *changed = true;
-        if (a->state == POD_OFFLINE) {
-            pod_ui_notice(u, "That machine is offline", now_ms);
-            return none;
-        }
-        set_id(u->nav.selected_key, a->id);
-        if (focused_agent(u) && (uint32_t)(now_ms-u->down_ms)>=500) return none;
-        // The first tap starts a note. Only another tap on that agent sends it.
-        if ((uint32_t)(now_ms - u->down_ms) < 500) {
-            struct pod_chief *c = &u->model.chief;
-            if (!(a->caps & POD_CAP_V)) return out_of(POD_FX_AGENT_OPEN, a->id, "");
-            if (u->voice_out || c->recording) return none;
-            set_id(c->direct, a->id);
-            c->sending = c->invited = false;
-            c->recording = true;
-            c->sent_until = c->first_sound = c->last_sound = 0;
-            c->started = now_ms;
-            return out_of(POD_FX_VOICE_BEGIN, a->id, "");
-        }
+        return;
     }
-    *changed = true;
-    return pod_nav_act(&u->nav,&u->model,u->hit.action,arg,now_ms);
+    if (u->nav.screen == POD_LIGHT && !c->ready) {   // the light is off: whatever the touch meant, it gets the small "no"
+        c->refused_at = now_ms ? now_ms : 1;
+        *changed = true;
+        return;
+    }
+    if (tap && still(u, x, y)) tapped(u, now_ms, changed);
 }
 
-pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
+void pod_ui_touch_cancel(pod_ui_t *u)   // a recording a tap started does not depend on this contact: the next tap sends it
 {
-    pod_out_t none;
-    memset(&none, 0, sizeof none);
-    u->down = false;
+    u->down = u->sideways = u->hit_valid = false;
     u->cancelled = true;
-    u->hit_valid = false;
-    // A recording a tap started does not depend on this contact: it stays open, and the next tap sends it.
-    return none;
 }
 
-// ---- voice and clock ---------------------------------------------------------------------------------------
+// The screen under the finger went: the rest of the contact is for nobody, and its lift is no tap.
+static void contact_drop(pod_ui_t *u) { if (u->down) u->cancelled = true; }
+
+void pod_ui_back(pod_ui_t *u, uint32_t now_ms)
+{
+    struct pod_chief *c = &u->model.chief;
+    pod_ui_touched(u, now_ms);
+    contact_drop(u);
+    u->dirty = true;
+    if (c->recording && c->direct[0]) {
+        put(u, POD_FX_VOICE_ABORT, c->direct, "");
+        pod_ui_note_over(u, false, now_ms);
+    } else if (u->nav.agent[0]) u->nav.agent[0] = 0;
+    else if (u->nav.screen != POD_LIGHT) show(u, POD_LIGHT);
+    else if (c->talk) pod_ui_talk_over(u, "tap");
+}
+
+// ---- voice and clock ----------------------------------------------------------------------------------------
 
 bool pod_ui_talking(const pod_ui_t *u) { return u->model.chief.recording; }
 
-void pod_ui_talk_over(pod_ui_t *u) { u->model.chief.recording = u->model.chief.sending = false; }
+void pod_ui_mic_lost(pod_ui_t *u) { u->model.chief.recording = u->model.chief.sending = false; }
 
-void pod_ui_unsend(pod_ui_t *u, uint32_t now_ms)
+bool pod_ui_voice_out(pod_ui_t *u, bool out)
 {
-    pod_ui_talk_over(u);
-    pod_ui_notice(u, "Not sent", now_ms);
+    if (u->voice_out == out) return false;
+    u->voice_out = out;
+    return true;
 }
 
 // In pod_ui_render's and ph_render's order, so the name is what those draw.
@@ -703,14 +691,27 @@ const char *pod_ui_screen_name(const pod_ui_t *u)
 {
     if (u->ota) return "ota";
     if (u->waiting_for_host) return "waiting";
-    if (focused_agent(u)) return "agent";
-    if (u->model.chief.team) return "live";
-    return !u->model.chief.ready ? "off" : u->model.chief.recording ? "listen" : "chief";
+    if (u->nav.screen == POD_LIVE) return u->nav.agent[0] ? "agent" : "live";
+    if (u->nav.screen == POD_DECISIONS) return "decisions";
+    return !u->model.chief.ready ? "off" : hears_chief(&u->model.chief) ? "listen" : "chief";
+}
+
+// The rows of DECISIONS follow the computer's list as far as the person's eye and finger allow.
+static bool decisions_follow(pod_ui_t *u, uint32_t now_ms)
+{
+    const struct pod_chief *c = &u->model.chief;
+    const decisions_eye_t eye = {.looked = u->nav.screen == POD_DECISIONS, .held = u->down,
+                                 .rested = !c->talk && now_ms - u->last_touch_ms >= DEC_REST_MS};
+    return decisions_step(&u->model.decisions, eye, now_ms);
 }
 
 static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
 {
-    uint32_t edge = pod_view_next_ms(&u->nav,&u->model,now_ms);
+    // A light that is off does not move, but for its small "no".
+    const struct pod_chief *c = &u->model.chief;
+    uint32_t edge = u->nav.screen == POD_LIGHT && !c->ready && !(c->refused_at && now_ms - c->refused_at < CHIEF_NO_MS)
+                        ? 1000 : POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;
+    if (u->nav.screen == POD_DECISIONS && decisions_moving(&u->model.decisions, now_ms) && edge > 30) edge = 30;
     if (u->notice_on) {   // a notice clears on time, not at the pet's next step
         int32_t left = (int32_t)(u->notice_until - now_ms);
         if (left < 1) left = 1;
@@ -725,11 +726,11 @@ bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
 {
     // clock_stamp is the time of the next edge. Due: redraw and set the next. A screen whose edge comes sooner than the
     // one waited for (a pet after a quiet screen) also redraws now.
-    const bool toasted = toast_due(u, now_ms);   // a note that held a toast may have just ended
+    const bool toasted = toast_due(u, now_ms), moved = decisions_follow(u, now_ms);
     uint32_t next = now_ms + edge_ms(u, now_ms);
     bool due = (int32_t)(now_ms - u->clock_stamp) >= 0, sooner = (int32_t)(next - u->clock_stamp) < 0;
     if (due || sooner) u->clock_stamp = next;
-    return due || sooner || toasted;
+    return due || sooner || toasted || moved;
 }
 
 // ---- the library sweep -------------------------------------------------------------------------------------
@@ -755,34 +756,32 @@ void pod_ui_sweep_begin(pod_ui_t *u, uint32_t now_ms)
 
 void pod_ui_sweep_abort(pod_ui_t *u) { u->sweep.active = false; }
 
-pod_out_t pod_ui_library_rows(pod_ui_t *u, const pod_library_row_t *rows, int count, uint32_t now_ms)
+void pod_ui_library_rows(pod_ui_t *u, const pod_library_row_t *rows, int count, uint32_t now_ms)
 {
     for (int i = 0; i < count; i++)
         pod_model_library_row(&u->model, rows[i].id, rows[i].name, rows[i].engine, rows[i].machine, rows[i].status,
                               rows[i].age_s, now_ms);
     rebuild_tabs(u);   // new agents may be members of a tab
-    return synced(u);
+    synced(u);
 }
 
 int pod_ui_library_page(pod_ui_t *u, const pod_library_row_t *rows, int count, int offset, int total,
-                        uint32_t now_ms, pod_out_t *fx)
+                        uint32_t now_ms)
 {
-    pod_out_t o = pod_ui_library_rows(u, rows, count, now_ms);
+    pod_ui_library_rows(u, rows, count, now_ms);
     int next = offset + count;
     // The daemon clamps an offset past the last full page, so the page's own offset + count is where it ended.
     if (!u->sweep.active || count <= 0 || next >= total || next <= u->sweep.last_next) {
         if (u->sweep.active) {
             pod_model_library_end(&u->model);
             rebuild_tabs(u);
-            pod_out_t e = synced(u);
-            if (o.fx == POD_FX_NONE) o = e;
+            synced(u);
             u->sweep.active = false;
         }
         next = -1;
     } else {
         u->sweep.last_next = next;
     }
-    if (fx) *fx = o;
     return next;
 }
 
@@ -837,125 +836,6 @@ void pod_ui_ota(pod_ui_t *u, const char *from, const char *to, int pct, bool res
 
 bool pod_ui_updating(const pod_ui_t *u) { return u->ota; }
 
-// ---- following the host ------------------------------------------------------------------------------------
-
-static bool follow_now(pod_ui_t *u, const char *id, uint32_t now_ms)
-{
-    if (pod_ui_talking(u)) return true;   // recording: dropped, not kept
-    // A desktop focus change must not close the list or the keys while someone is choosing.
-    if (u->model.linked && top(u)->view == POD_V_INBOX) return true;
-    if (u->model.linked && u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING) {
-        if (!u->down && strcmp(u->nav.selected_key, id)) {
-            set_id(u->nav.selected_key, id);
-            u->dirty = true;
-        }
-        return true;
-    }
-    // They are driving: a touch within the quiet window. On the Tabs screen itself there is nothing to disturb (the usual way
-    // there is a tap on Tabs, then the hand goes to the desktop app), so only the daemon's echo of the device's own last
-    // move (POD_FOLLOW_ECHO_MS) is ignored there; elsewhere the full window protects what the person is reading.
-    uint32_t quiet = u->nav.depth <= 1 ? POD_FOLLOW_ECHO_MS : POD_FOLLOW_QUIET_MS;
-    // The pick's tap is no reason to drop the focus that answers it, nor a touch before the Mac brought another app to the
-    // front over the room (follows_front_app): one of that app's agents, within POD_LANDING_MS, before its ring or after the
-    // room opened.
-    const pod_agent_t *a = pod_model_find(&u->model, id);
-    const char *app = u->landing[0] ? u->landing : u->landed;
-    const bool answer = app[0] && a && !strcmp(a->host, app) && (int32_t)(now_ms - u->landing_ms) < POD_LANDING_MS;
-    const pod_agent_t *ring[1];
-    if (answer && u->landing[0] && pod_app_agents(&u->model, u->landing, ring, 1) < 1) {   // before the ring: it opens in the ring when the ring lands
-        set_id(u->pending_focus, id);
-        u->pending_focus_ms = now_ms;
-        return true;
-    }
-    if (!answer && u->touched && (int32_t)(now_ms - u->last_touch_ms) < (int32_t)quiet) return true;
-    if (u->down) return true;
-    if (pod_nav_follow(&u->nav, &u->model, id, now_ms)) {
-        u->scroll_px = 0;
-        u->dirty = true;
-        u->started = true;   // a focus that landed: the start never overrides it
-        u->followed = true;
-        u->followed_ms = now_ms;
-        u->landing[0] = 0;   // the host chose the agent: a ring landing later does not move off it
-    }
-    return true;
-}
-
-static void apply_pending_focus(pod_ui_t *u)
-{
-    if (!u->pending_focus[0]) return;
-    uint32_t now_ms = u->model.clock_ms;
-    if ((int32_t)(now_ms - u->pending_focus_ms) > (int32_t)POD_FOLLOW_PENDING_MS) { u->pending_focus[0] = 0; return; }
-    if (!pod_model_find(&u->model, u->pending_focus)) return;
-    char id[ID_MAX];
-    memcpy(id, u->pending_focus, ID_MAX);
-    u->pending_focus[0] = 0;
-    follow_now(u, id, now_ms);
-}
-
-// The picked app's ring is here (the app shown, with agents): its first agent's room, with no agent.open, since the pick
-// already brought the app forward. Run by every feed, so whichever brings the ring last (apps or the roster) opens it.
-static void land(pod_ui_t *u)
-{
-    if (!u->landing[0]) return;
-    // Signed: the touch does not move the model's clock, so it can still be behind the tap's lift.
-    if ((int32_t)(u->model.clock_ms - u->landing_ms) >= POD_LANDING_MS) { u->landing[0] = 0; return; }   // the daemon ignored it
-    if (!pod_nav_open_app(&u->nav, &u->model, u->landing)) return;
-    memcpy(u->landed, u->landing, sizeof u->landed);
-    u->landing[0] = 0;
-    u->dirty = true;
-}
-
-pod_out_t pod_ui_focus(pod_ui_t *u, const char *agent_id, uint32_t now_ms)
-{
-    pod_out_t none;
-    memset(&none, 0, sizeof none);
-    if (!agent_id || !*agent_id) return none;
-    pod_model_clock(&u->model, now_ms);
-    if (!pod_model_find(&u->model, agent_id)) {   // not in the roster yet: apply when it arrives
-        set_id(u->pending_focus, agent_id);
-        u->pending_focus_ms = now_ms;
-        return none;
-    }
-    u->pending_focus[0] = 0;
-    follow_now(u, agent_id, now_ms);
-    return none;
-}
-
-void pod_ui_navigated(pod_ui_t *u, uint32_t now_ms)
-{
-    u->started = true;
-    u->landing[0] = u->landed[0] = 0;   // a press is the person driving, as a touch is
-    u->touched = true;                   // and the round counts it as one (ui_boot_pressed): the quiet starts over
-    u->last_touch_ms = now_ms;
-}
-
-static void show_keys(pod_ui_t *u)
-{
-    if (top(u)->scroll != POD_HOME_WORKING) u->nav.work_page = 0;
-    u->nav.stack[0].scroll = POD_HOME_WORKING;
-    u->nav.home_app[0] = 0;
-    u->nav.home_tabs = false;   // Teams starts at the outer level when other apps are connected.
-}
-
-pod_out_t pod_ui_back(pod_ui_t *u, uint32_t now_ms)
-{
-    if (u->model.chief.speaking) (void)chief_press(u,CHIEF_STOP,now_ms);
-    if (focused_agent(u)) return live_board(u,now_ms);
-    return chief_press(u,CHIEF_HOME,now_ms);
-}
-
-bool pod_ui_start(pod_ui_t *u, uint32_t now_ms)
-{
-    const pod_frame_t *t = top(u);
-    (void)now_ms;
-    if (u->started || !u->model.linked || u->ota || u->down) return false;
-    if (u->nav.depth != 1 || !t || t->view != POD_V_TABS) { u->started = true; return false; }   // the person is already somewhere: never yank them
-    show_keys(u);
-    u->started = true;
-    u->dirty = true;
-    return true;
-}
-
 // ---- notifications -----------------------------------------------------------------------------------------
 
 bool pod_ui_notify(pod_ui_t *u, const char *agent_id, pod_tier_t tier, bool awake, uint32_t now_ms)
@@ -968,9 +848,8 @@ bool pod_ui_notify_text(pod_ui_t *u, const char *agent_id, pod_tier_t tier, cons
     pod_model_clock(&u->model, now_ms);
     const pod_agent_t *a = pod_model_find(&u->model, agent_id);
     if (!a || tier == POD_TIER_SILENT) return false;
-    const pod_frame_t *t = top(u);
     // Its own closer look is on the glass: shown in place, and read at once.
-    const bool looking = awake && t && (t->view == POD_V_AGENT || t->view == POD_V_RECAP) && !strcmp(t->agent, a->id);
+    const bool looking = awake && u->nav.screen == POD_LIVE && !strcmp(u->nav.agent, a->id);
     char joined[POD_UNREAD_TEXT];
     if (!text) {
         pod_model_recap_joined(a, joined, sizeof joined);
@@ -1002,14 +881,7 @@ bool pod_ui_notif_seen(pod_ui_t *u, const char *agent_id, const char *token)
 
 int pod_ui_take_reads(pod_ui_t *u, pod_read_out_t out[], int max) { return pod_model_take_reads(&u->model, out, max); }
 
-// ---- Needs you rows ----------------------------------------------------------------------------------------
-
-// The page under the finger went: the rest of the contact is for nobody, and its lift is no tap.
-static void contact_drop(pod_ui_t *u)
-{
-    if (!u->down) return;
-    u->cancelled = true;
-}
+// ---- Needs you rows: who asks, on their tiles ----------------------------------------------------------------
 
 bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, uint32_t now_ms)
 {
@@ -1017,12 +889,3 @@ bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, uint32_t now_ms
 }
 
 void pod_ui_needs_on(pod_ui_t *u, bool needs) { pod_model_needs_on(&u->model, needs, false); }
-
-
-bool pod_ui_voice_out(pod_ui_t *u, bool out)
-{
-    if (u->voice_out == out) return false;
-    u->voice_out = out;
-    return true;
-}
-

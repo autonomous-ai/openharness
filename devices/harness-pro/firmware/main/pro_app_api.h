@@ -146,18 +146,22 @@ void pro_app_chief_gone(void);
 void pro_app_chief_light(int waiting);
 // chief.keys: Live's order, at most POD_FAMILIAR_MAX ids.
 void pro_app_chief_keys(const char *const ids[], int n);
-// chief.say: whether the clip is taken shows in what its first bytes are answered. Once more under the same id: `listen`.
-void pro_app_chief_say(uint32_t id, bool answer, bool listen);
+// chief.list: one page of DECISIONS, `at` its first row's place among `total`.
+void pro_app_chief_list(int total, int at, const decision_t *rows, int n);
+// chief.say: whether the clip is taken shows in what its first bytes are answered. Once more under the same id: `ends`.
+void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends);
 // The clip's bytes as they are made. `total` is 0 until the last, which may be none. The count held of it, which is where the
 // next ones start; -1: not taken, or over.
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes);
 // At every tick of the cable's reader: starts a clip that has enough in hand, and gives the id of one that ended, once (0 none). *ok:
 // it reached its end.
-uint32_t pro_app_chief_played(bool *ok);
-// chief.end: nothing to say. missed: nothing was made out of what the person just said.
-void pro_app_chief_end(bool missed);
-// chief.sent: an agent took the person's words.
-void pro_app_chief_sent(void);
+uint32_t pro_app_chief_played(bool *ok, const char **over);
+// chief.end: nothing is said to what he heard. renews: it was for him, and the 20 s begin anew.
+void pro_app_chief_end(bool renews);
+// chief.sent: an agent took the person's words, for this decision ("" none).
+void pro_app_chief_sent(const char *decision);
+// chief.over: the talk goes on at another Pro of theirs.
+void pro_app_chief_over(void);
 // chief.control volume: how loud Chief's words play from the next clip on, 0 to 100.
 void pro_app_chief_volume(int percent);
 // The session with Chief ended: its clip, a recording and a touch under way end with it.

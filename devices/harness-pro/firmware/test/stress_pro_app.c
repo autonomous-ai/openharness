@@ -114,7 +114,7 @@ void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = *unknown = 0;
 static bool leaves(void) { CHECK(t_depth == 0); return rnd() % 32 != 0; }
 static atomic_int g_next, g_library = -1;
 static atomic_uint g_library_id;
-bool pro_cable_chief(const char *op, uint32_t id, const char *agent) { (void)id; (void)agent; if (!strcmp(op, "next")) atomic_store(&g_next, 1); return leaves(); }
+bool pro_cable_chief(const char *op, const char *what) { (void)what; if (!strcmp(op, "next")) atomic_store(&g_next, 1); return leaves(); }
 bool pro_cable_connected(void) { return true; }
 bool pro_cable_send_open(const char *id, const char *row, bool swipe) { (void)id; (void)row; (void)swipe; return leaves(); }
 bool pro_cable_send_app_pick(const char *app) { (void)app; return leaves(); }
@@ -276,15 +276,15 @@ static void *finger(void *seed)
         const int x = (int)(rnd() % 720), y = (int)(rnd() % 720);
         if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
         switch (rnd() % 10) {
-        case 0: contact(610, 330, 110, 330, 160); break;            // to Live
-        case 1: contact(110, 330, 610, 330, 160); break;            // to the light
+        case 0: contact(610, 330, 110, 330, 160); break;            // to the screen on the right
+        case 1: contact(110, 330, 610, 330, 160); break;            // to the one on the left
         case 2: contact(360, 480, 366, 300, 180); break;            // a stroke up
         case 3: contact(360, 350, 362, 352, 600); break;            // a hold
-        case 4: contact(330, 560, 330, 120, 160); break;            // a scroll
+        case 4: contact(330, 560, 330, 120, 160); break;            // a scroll, of the tiles or of the decisions
         case 5: contact(630, 45, 120, 45, 160); break;              // the names above the grid
         case 6: contact(x, y, x, y, 80); break;
         case 7: contact(360, 330, 360, 330, 80); break;
-        case 8: contact(360, 630, 360, 630, 80); break;             // a small light
+        case 8: contact(664, 42, 664, 42, 80); break;               // the small light
         case 9: if (rnd() % 4 == 0) pro_app_button_press(); else if (rnd() % 8 == 0) pro_app_button_hold(); else pro_app_touch_cancel(); break;
         }
         CHECK(t_depth == 0);
@@ -302,13 +302,15 @@ static void say(bool answer)
 {
     const uint32_t id = ++g_clip_id, length = 2u * (1 + rnd() % 24000);
     const bool alone = rnd() % 2;
-    pro_app_chief_say(id, answer, rnd() % 2);
+    char about[8];
+    snprintf(about, sizeof about, "d%u", (unsigned)(rnd() % 60));
+    pro_app_chief_say(id, answer, about, rnd() % 4 == 0);
     const int16_t tone = (int16_t)(id % 30000);
     for (int i = 0; i < 2048; i++) memcpy(g_bytes + i * 2, &tone, 2);
     for (uint32_t at = 0; !atomic_load(&g_stop);) {
         const unsigned n = length - at < sizeof g_bytes ? length - at : (unsigned)sizeof g_bytes;
         const bool last = at + n == length && (!alone || !n);
-        if (last) pro_app_chief_say(id, answer, rnd() % 2);
+        if (last) pro_app_chief_say(id, answer, about, rnd() % 4 == 0);
         const int held = pro_app_chief_audio(id, at, last ? length : 0, g_bytes, n);
         CHECK(held == -1 || (held >= 0 && held <= (int)length && held % 2 == 0));
         if (held < 0 || (last && held == (int)length)) return;
@@ -338,6 +340,23 @@ static void roster(void)
     }
     pro_app_swarms(tabs, (int)(rnd() % 5), &members, "tab-1", NULL, 0);
 }
+static void decide(void)   // a list as long as it may be, in pages, some of it new, some of it gone, in another order
+{
+    static decision_t rows[12];
+    const int total = (int)(rnd() % (DEC_MAX + 1)), first = (int)(rnd() % 12);
+    for (int at = 0; at == 0 || at < total; at += 12) {
+        const int n = total - at < 12 ? total - at : 12;
+        for (int i = 0; i < n; i++) {
+            memset(&rows[i], 0, sizeof rows[i]);
+            snprintf(rows[i].id, sizeof rows[i].id, "d%d", (first + (at + i) * 7) % 60);
+            snprintf(rows[i].topic, sizeof rows[i].topic, "Topic %d", at + i);
+            snprintf(rows[i].agent, sizeof rows[i].agent, "Agent %d", i);
+            rows[i].urgent = rnd() % 5 == 0;
+        }
+        if (rnd() % 20) pro_app_chief_list(total, at, rows, n);   // now and then one is lost
+    }
+    pro_app_chief_light(total);
+}
 static void questions(void)
 {
     static ht_need_t rows[4];
@@ -364,14 +383,22 @@ static void *computer(void *seed)
     t_rnd = (uint32_t)(uintptr_t)seed;
     while (!atomic_load(&g_stop)) {
         bool ok = false;
-        (void)pro_app_chief_played(&ok);   // every turn of the reader
+        const char *over;
+        (void)pro_app_chief_played(&ok, &over);   // every turn of the reader
         const char *id = g_ids[rnd() % 120];
         switch (rnd() % 24) {
-        case 0: pro_app_chief_light((int)(rnd() % 50)); break;
+        case 0: decide(); break;
         case 1: case 2: say(false); break;
         case 3: case 4: case 5: say(true); break;
         case 6: pro_app_chief_end(rnd() % 2); break;
-        case 7: pro_app_chief_sent(); pro_app_chief_volume((int)(rnd() % 101)); break;
+        case 7: {
+            char took[8];
+            snprintf(took, sizeof took, "d%u", (unsigned)(rnd() % 60));
+            pro_app_chief_sent(took);
+            pro_app_chief_volume((int)(rnd() % 101));
+            if (rnd() % 8 == 0) pro_app_chief_over();
+            break;
+        }
         case 8: { const char *order[] = {id, g_ids[3], g_ids[9]}; pro_app_chief_keys(order, 3); break; }
         case 9: if (rnd() % 6 == 0) pro_app_chief_gone(); else (void)pro_app_chief_ready(); break;
         case 10: case 11: case 12:
@@ -405,19 +432,26 @@ static void on_alarm(int sig) { (void)sig; const char m[] = "stress_pro_app: HAN
 // ---- one plain talk, after all that ---------------------------------------------------------------------------------------
 static bool until(bool (*met)(void), const char *what)
 {
-    for (int i = 0; i < 2000; i++) {
+    for (int i = 0; i < 500; i++) {
         bool ok;
-        (void)pro_app_chief_played(&ok);
+        const char *over;
+        (void)pro_app_chief_played(&ok, &over);
         (void)pro_app_render_pass();
         if (met()) return true;
         nap(1000);
     }
-    fprintf(stderr, "stress_pro_app: after the storm: %s\n", what);
+    const struct pod_chief *c = &pro_app_test_pod()->model.chief;
+    fprintf(stderr, "stress_pro_app: after the storm: %s (ready %d quiet %d talk %d recording %d thinking %d speaking %d heard %d, voice %d waiting %d, screen %d, mic %d)\n",
+            what, c->ready, c->quiet, c->talk, c->recording, c->thinking, c->speaking, c->first_sound != 0, pro_voice_open(), pro_voice_waiting(),
+            pro_app_test_pod()->nav.screen, atomic_load(&g_mic));
     return false;
 }
+// No sleep between the two: on a busy machine it could last long enough to be a hold.
+static void tap(void) { (void)pro_app_touch(true, 360, 330); (void)pro_app_touch(false, 360, 330); }
 #define C (pro_app_test_pod()->model.chief)
-static bool rests(void) { return C.ready && !C.team && !C.recording && !C.thinking && !C.speaking && !pro_voice_open() && !atomic_load(&g_mic) && !audio_beep_active(); }
+static bool rests(void) { return C.ready && pro_app_test_pod()->nav.screen == POD_LIGHT && !C.talk && !C.recording && !C.thinking && !C.speaking && !pro_voice_open() && !atomic_load(&g_mic) && !audio_beep_active(); }
 static bool listens(void) { return C.recording && atomic_load(&g_mic); }
+static bool hears(void) { return C.first_sound || C.thinking; }
 static bool thinks(void) { return C.thinking && pro_voice_waiting(); }
 static bool speaks(void) { return C.speaking; }
 
@@ -450,10 +484,12 @@ int main(int argc, char **argv)
     if (pro_app_asleep()) pro_app_wake(PRO_WAKE_TOUCH);
     (void)pro_app_chief_ready();
     if (C.quiet) contact(360, 350, 360, 350, 700);
+    for (int i = 0; i < 3; i++) pro_app_button_press();   // from wherever they are to the light, and a talk is over
     CHECK(until(rests, "the light does not rest"));
-    contact(360, 330, 360, 330, 80);
+    tap();
     CHECK(until(listens, "a tap does not open the microphone"));
-    contact(360, 330, 360, 330, 80);
+    CHECK(until(hears, "it does not hear them"));
+    if (C.recording) tap();   // unless a pause did it
     CHECK(until(thinks, "a second tap does not end the words"));
     pro_app_voice_result(PRO_VOICE_OK, "", NULL);
     g_clip_id = 900000;

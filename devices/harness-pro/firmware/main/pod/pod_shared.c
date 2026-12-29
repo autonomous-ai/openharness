@@ -32,12 +32,6 @@ uint32_t pod_agent_timer_ms(const pod_agent_t *a, uint32_t now_ms)
     return pod_elapsed_next_ms(pod_agent_secs(a, now_ms)) - into;
 }
 
-const pod_agent_t *pod_view_agent_of(const pod_nav_t *nav, const pod_model_t *m)
-{
-    if (!nav->depth) return NULL;
-    return pod_model_find(m, nav->stack[nav->depth - 1].agent);
-}
-
 void pod_fmt_age(char *out, size_t n, uint32_t secs)
 {
     if (secs < 60) snprintf(out, n, "now");

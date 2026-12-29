@@ -1,10 +1,12 @@
 // Dev tool (golden.sh, codex_size.py, test_ph_perf.sh and pod_render.py build it): one screen of a fixed demo model as a
 // 720 x 720 PPM.
 // Usage: pod_render [--spec out.json] <screen> <out.ppm|-> [now_ms]
-//   chief[:needs|:needs3|:needs9][:listen|:think|:speak|:quiet|:sent]   Chief's light, with that many decisions waiting
+//   chief[:waits][:listen|:think|:speak|:quiet|:sent]   the light, blue or amber
 //   off[:no]                                  the light with nobody there, and the small "no" a touch on it gets
 //   waiting                                   the computer is locked and its screen is asked to wake
-//   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty]   every agent, in 3, 2 or 1 columns
+//   decisions[:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end]   the list, 20 rows if not said, one row slid to by
+//                                             a finger; and what Chief's small light does: :off|:listen|:think|:speak|:quiet|:sent
+//   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty]   every agent, in 3, 2 or 1 columns, with the same light
 //   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)
 //   ota:<pct>|ota:restart                     the update
 //   time:<screen>                             prints how long that screen takes to draw instead
@@ -85,7 +87,7 @@ static void demo(void)
     pod_model_turn(&M, "kilo", "done", NULL, 0, T0);
     pod_model_recap(&M, "vault", "Added two more poems to Poems and Themes.md: \xe2\x80\x9cMorning Window\xe2\x80\x9d and "
                     "\xe2\x80\x9cThe River\xe2\x80\x9d.", true);
-    pod_nav_init(&N);
+    N.screen = POD_LIGHT;
 }
 
 // Two agents ask: a card whose words are its row's, and a question in the agent's own terminal.
@@ -118,24 +120,62 @@ static bool has(const char *screen, const char *part)   // ":part", whole
 static void note(const char *screen, const char *id)
 {
     struct pod_chief *c = &M.chief;
+    if (!has(screen, ":note") && !has(screen, ":sending") && !has(screen, ":sent")) return;
     c->recording = has(screen, ":note") || has(screen, ":sending");
     c->sending = has(screen, ":sending");
     c->sent_until = has(screen, ":sent") ? UINT32_MAX : 0;
     if (c->recording || c->sent_until) snprintf(c->direct, sizeof c->direct, "%s", id);
 }
 
+// Rows as Chief names them: a topic of two to four words, and whose it is.
+static void decisions(const char *screen)
+{
+    static const struct { const char *topic, *agent; } ROWS[] = {
+        {"Camera prices", "lamp arm"}, {"Lamp arm length", "Mac 2 design"}, {"Mac 2 login", "desktop"}, {"Refund for March", "billing"},
+        {"Release 1.4 today", "firmware-pro"}, {"Hotel in Da Nang", "travel"}, {"Kitchen quote", "home"}, {"Logo colours", "website"},
+        {"Test phone broken", "mobile-ci"}, {"New API key", "backend"}, {"Data for training", "chief-train"}, {"Contract with Vinh", "legal"},
+        {"Office chairs", "home"}, {"Photo for the page", "landing"}, {"Which bank", "billing"}, {"Old servers off", "infra"},
+        {"Beta testers", "mobile"}, {"Name of the lamp", "Mac 2 design"}, {"Price in Europe", "lamp arm"}, {"Backups to delete", "infra"}},
+      LONG[] = {{"Kitchen renovation contractor deposit", "home-renovation-planning-2026"}, {"Sign the supplier agreement before Friday", "lamp-arm-sourcing-and-quality"},
+        {"Internationalisation", "a"}, {"Move the whole team to the new plan", "accounts-and-billing"}, {"OK?", "desktop"}},
+      VIET[] = {{"Gi\u00e1 camera an ninh", "c\u00e1nh tay \u0111\u00e8n"}, {"\u0110\u1eb7t ph\u00f2ng \u0110\u00e0 N\u1eb5ng", "chuy\u1ebfn \u0111i"},
+        {"H\u1ee3p \u0111\u1ed3ng v\u1edbi anh Vinh", "ph\u00e1p l\u00fd"}, {"M\u00e0u s\u01a1n nh\u00e0 b\u1ebfp", "s\u1eeda nh\u00e0"}, {"Tr\u1ea3 l\u1ea1i ti\u1ec1n th\u00e1ng Ba", "k\u1ebf to\u00e1n"}};
+    decisions_t *l = &M.decisions;
+    const bool vi = has(screen, ":viet"), big = has(screen, ":long");
+    int n = has(screen, ":none") ? 0 : has(screen, ":1") ? 1 : has(screen, ":3") ? 3 : has(screen, ":6") ? 6 : has(screen, ":49") ? 49 : vi || big ? 5 : 20;
+    for (int i = 0; i < n; i++) {
+        decision_t *d = &l->row[i].d;
+        snprintf(d->id, sizeof d->id, "d%d", i);
+        snprintf(d->topic, sizeof d->topic, "%s", vi ? VIET[i % 5].topic : big ? LONG[i % 5].topic : ROWS[i % 20].topic);
+        snprintf(d->agent, sizeof d->agent, "%s", vi ? VIET[i % 5].agent : big ? LONG[i % 5].agent : ROWS[i % 20].agent);
+        d->urgent = i == 0 && n > 1 && !has(screen, ":calm");
+    }
+    l->rows = (uint8_t)n;
+    M.chief.waiting = (uint8_t)n;
+    if (has(screen, ":lit")) snprintf(l->lit, sizeof l->lit, "d1");
+    if (has(screen, ":green")) l->row[1].green_ms = 1;
+    if (has(screen, ":down")) l->offset = 7 * DEC_PITCH;
+    if (has(screen, ":drag")) l->offset = 2 * DEC_PITCH + 57;
+    if (has(screen, ":end")) l->offset = (n - DEC_ROWS) * DEC_PITCH;
+}
+
+static void does(const char *screen)   // what Chief does meanwhile
+{
+    struct pod_chief *c = &M.chief;
+    c->ready = !has(screen, ":off");
+    if (has(screen, ":waits")) c->waiting = 3;
+    c->recording = has(screen, ":listen");
+    c->thinking = has(screen, ":think");
+    c->speaking = has(screen, ":speak");
+    c->quiet = has(screen, ":quiet");
+    F.speech_level = 60;
+}
+
 static bool build(const char *screen, uint32_t *now, bool relative)
 {
     struct pod_chief *c = &M.chief;
-    N.stack[0].scroll = POD_HOME_WORKING;
     if (!strncmp(screen, "chief", 5)) {
-        c->ready = true;
-        c->waiting = has(screen, ":needs9") ? 9 : has(screen, ":needs3") ? 3 : has(screen, ":needs") ? 1 : 0;
-        c->recording = has(screen, ":listen");
-        c->thinking = has(screen, ":think");
-        c->speaking = has(screen, ":speak");
-        c->quiet = has(screen, ":quiet");
-        F.speech_level = 60;
+        does(screen);
         if (has(screen, ":sent")) { *now += relative; c->sent_at = relative ? 1 : *now; }
         return true;
     }
@@ -143,9 +183,17 @@ static bool build(const char *screen, uint32_t *now, bool relative)
         if (has(screen, ":no")) { *now += relative; c->refused_at = relative ? 1 : *now; }
         return true;
     }
+    if (!strncmp(screen, "decisions", 9)) {
+        N.screen = POD_DECISIONS;
+        decisions(screen);
+        does(screen);
+        if (has(screen, ":sent")) { *now += relative; c->sent_at = relative ? 1 : *now; }
+        return true;
+    }
     if (has(screen, ":needs")) needs();
     if (!strncmp(screen, "live", 4)) {
-        c->team = true;
+        N.screen = POD_LIVE;
+        does(screen);
         N.live_cols = has(screen, ":2") ? 2 : has(screen, ":1") ? 1 : 3;
         for (int i = 12; has(screen, ":hundred") && i < 100; i++) {
             char id[16], name[48];
@@ -165,7 +213,8 @@ static bool build(const char *screen, uint32_t *now, bool relative)
         snprintf(id, sizeof id, "%.*s", (int)strcspn(screen + 5, ":"), screen + 5);
         pod_agent_t *a = (pod_agent_t *)pod_model_find(&M, id);
         if (!a) return false;
-        c->team = true;
+        N.screen = POD_LIVE;
+        snprintf(N.agent, sizeof N.agent, "%s", id);
         if (has(screen, ":offline")) a->state = POD_OFFLINE;
         if (has(screen, ":long"))
             snprintf(a->name, sizeof a->name, "%.*s", CABLE_NAME_MAX - 1, "marketing-site-redesign-with-a-long-name");
@@ -173,7 +222,7 @@ static bool build(const char *screen, uint32_t *now, bool relative)
             pod_model_recap(&M, id, "I went through the whole checkout flow and fixed the failing tests. The retry now waits for the "
                             "bank's answer, and the double charge is gone. I also added a test for a card that is declined twice.", false);
         note(screen, id);
-        return pod_nav_follow(&N, &M, id, T0);
+        return true;
     }
     return false;
 }
@@ -245,9 +294,8 @@ static void write_spec(const char *path, const char *screen)
         }
         fputc('}', f);
     }
-    static const char *const act[] = {"NONE", "BACK", "BANNER", "OPEN_TAB", "OPEN_AGENT", "PREV", "NEXT", "TALK", "RECAP", "PANES", "TABS", "INBOX", "OPEN_NOTIF", "FOLLOW", "SCROLL", "ENTER_TAB",
-                                       "HOME_TABS", "HOME_APPS", "PICK_APP", "NEED", "NEED_ASIDE", "NEED_IGNORE", "NEED_REPLY",
-                                       "NEED_CLARIFY", "NEED_OPEN"};
+    static const char *const act[] = {[POD_A_NONE] = "NONE", [POD_A_CHIEF] = "CHIEF", [POD_A_DECISION] = "DECISION", [POD_A_FOLLOW] = "FOLLOW",
+                                       [POD_A_OPEN_TAB] = "OPEN_TAB", [POD_A_PICK_APP] = "PICK_APP", [POD_A_LAYOUT] = "LAYOUT"};
     fprintf(f, "],\"hits\":[");
     for (int i = 0; i < F.hit_count; i++) {
         const pod_hit_t *h = &F.hits[i];
@@ -295,7 +343,7 @@ int main(int argc, char **argv)
     } else if (!strcmp(screen, "waiting")) {
         ph_chief_sleep(&S);
     } else if (build(screen, &now, argc > 3)) {
-        pod_render(&F, &N, &M, now);
+        ph_render(&F, &N, &M, now);
     } else {
         fprintf(stderr, "unknown screen: %s\n", screen);
         return 2;
@@ -311,7 +359,7 @@ int main(int argc, char **argv)
             clock_gettime(CLOCK_MONOTONIC, &a);
             ht_scene_clear(&S, ht_rgb(0xffffffu));
             if (!strncmp(screen, "ota:", 4)) ph_view_ota(&F, "0.1.1", "0.1.2", atoi(screen + 4), false);
-            else pod_render(&F, &N, &M, now + (uint32_t)rep * POD_PH_ANIM_MS);
+            else ph_render(&F, &N, &M, now + (uint32_t)rep * POD_PH_ANIM_MS);
             ph_light_paint();
             for (int y = 0; y < 720; y += 24) { ht_rect_t st = {0, (int16_t)y, 720, 24}; ht_raster(&S, st, px); }
             clock_gettime(CLOCK_MONOTONIC, &b);
