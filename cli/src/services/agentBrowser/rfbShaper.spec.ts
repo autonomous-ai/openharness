@@ -543,7 +543,8 @@ describe('RfbShaper', () => {
       })
 
       // Chrome's find box stands over the page: the tool server tells a press in it from one in the page (#6424).
-      it('a find key says the find box is open with each press after it, until Escape', () => {
+      // Escape in the page does not close it; it stays with its tab, so only a key to another tab clears it.
+      it('a find key says the find box is open with each press after it, Escape or not, until a key to another tab', () => {
         const ctrl = 0xffe3
         const shift = 0xffe1
         const finds: number[][][] = [
@@ -559,9 +560,22 @@ describe('RfbShaper', () => {
           r.texts[0]!.answer('refused')
           expect(r.texts.map(({ at }) => at), JSON.stringify(find)).toEqual([{ x: 800, y: 100, tabbed: false, findOpen: true }])
         }
-        const closed = pressed()
-        closed.push(...finds[0]!, ...keysOf([0xff1b]), press(800, 100), lift(800, 100), textMessage('你'))
-        expect(closed.texts.map(({ at }) => at.findOpen)).toEqual([undefined])
+        const escaped = pressed()
+        escaped.push(...finds[0]!, ...keysOf([0xff1b]), press(800, 100), lift(800, 100), textMessage('你'))
+        expect(escaped.texts.map(({ at }) => at.findOpen)).toEqual([true])
+
+        const switches: number[][][] = [
+          [keyEvent(1, ctrl), ...keysOf([0xff09]), keyEvent(0, ctrl)], // Ctrl+Tab
+          [keyEvent(1, ctrl), keyEvent(1, shift), ...keysOf([0xfe20]), keyEvent(0, shift), keyEvent(0, ctrl)], // Ctrl+Shift+Tab
+          [keyEvent(1, ctrl), ...keysOf([0xff55]), keyEvent(0, ctrl)], // Ctrl+Page Up
+          [keyEvent(1, ctrl), ...keysOf([0xff56]), keyEvent(0, ctrl)], // Ctrl+Page Down
+          ...[0x31, 0x35, 0x39].map(digit => [keyEvent(1, ctrl), ...keysOf([digit]), keyEvent(0, ctrl)]), // Ctrl+1, 5, 9
+        ]
+        for (const away of switches) {
+          const r = pressed()
+          r.push(...finds[0]!, ...away, press(800, 100), lift(800, 100), textMessage('你'))
+          expect(r.texts.map(({ at }) => at.findOpen), JSON.stringify(away)).toEqual([undefined])
+        }
       })
 
       it('the wheel is no press, nor is a move with a button held', () => {
