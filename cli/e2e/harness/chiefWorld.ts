@@ -39,6 +39,13 @@ export interface WorldOptions {
   before?(daemon: IsolatedDaemon): Promise<void> | void
 }
 
+/** Claude Code as Chief starts it is the real one; as an agent, in a pane, the suite's fake, as everywhere. One program by
+ *  that name is on a computer, so which it is is told by the arguments only Chief gives. */
+function realForChief(daemon: IsolatedDaemon): void {
+  const file = join(daemon.binDir, 'claude'), [shebang, ...fake] = readFileSync(file, 'utf8').split('\n')
+  writeFileSync(file, [shebang, `if (process.argv.includes('mcp__chief')) process.execve(${JSON.stringify(REAL_CLAUDE)}, ['claude', ...process.argv.slice(2)], process.env)`, ...fake].join('\n'))
+}
+
 /** A computer of [who]'s, signed in, with the identity its account knows it by. */
 async function signIn(backend: FakeBackend, who: typeof MACHINE, env: DaemonOptions['env'] = {}): Promise<IsolatedDaemon> {
   backend.addMachine({ ...who, pub: b64e(who.identity.pub) })
@@ -64,8 +71,9 @@ export class ChiefWorld {
     const dials = join(folder, 'dials.json')
     writeFileSync(dials, '[]')
     const relay = await ChiefRelay.start()
-    const env: DaemonOptions['env'] = { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dials, HARNESSD_TEST_CHIEF_CLAUDE: REAL_CLAUDE ?? '', ...options.env }
+    const env: DaemonOptions['env'] = { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dials, ...options.env }
     const keep = (daemon: IsolatedDaemon) => {
+      realForChief(daemon)
       if (options.key === null) return
       const config = join(daemon.env.HOME!, '.config', 'harness')
       mkdirSync(config, { recursive: true, mode: 0o700 })
@@ -110,7 +118,10 @@ export class ChiefWorld {
     this.unplugged = false
     writeFileSync(this.dials, JSON.stringify([{ serial: 'E2E-PRO', path: this.pro.path }]))
     this.pro.dial.keepGreeting()
-    await this.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready')
+    try { await this.pro.dial.next((m) => m.t === 'chief.ready', 60_000, 'chief.ready') } catch (error) {
+      console.log(`---- daemon log\n${this.log.split('\n').filter((line) => /chief|devices|cable: dial/i.test(line)).slice(-40).join('\n')}`)
+      throw error
+    }
   }
   async unplug(): Promise<void> {
     this.unplugged = true
