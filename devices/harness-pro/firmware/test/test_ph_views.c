@@ -336,6 +336,31 @@ static void the_update_screen_fits(void)
     }
 }
 
+// The names over the agents run on to the edge of the glass, which cuts the last of them: no dots, and a touch on what is in sight. In
+// a talk they end before Chief's small light.
+static void live_names_run_to_the_edge(void)
+{
+    for (int talk = 0; talk <= 1; talk++) {
+        fresh();
+        N.screen = POD_LIVE;
+        people(23);
+        C->ready = true;
+        C->talk = talk;
+        render(NOW);
+        const int end = talk ? POD_W - 108 : POD_W;
+        int words = 0, touch = 0;
+        for (int i = 0; i < S.count; i++) {
+            const ht_run_t *r = &S.runs[i];
+            if (r->pro_kind != K_TEXT || r->y >= POD_LIVE_TOP) continue;
+            CHECK(!strstr(r->text, "...") && !strstr(r->text, "\xe2\x80\xa6"));
+            if (r->x + r->w > words) words = r->x + r->w;
+        }
+        for (int i = 0; i < F.hit_count; i++)
+            if (F.hits[i].y < POD_LIVE_TOP && F.hits[i].action != POD_A_CHIEF && F.hits[i].x + F.hits[i].w > touch) touch = F.hits[i].x + F.hits[i].w;
+        CHECK(words > end && touch == end && F.filters_max > 0);
+    }
+}
+
 int main(void)
 {
     the_light_has_no_words();
@@ -343,6 +368,7 @@ int main(void)
     decisions_say_when_none_waits();
     decisions_say_since_when();
     live_keeps_to_its_tiles();
+    live_names_run_to_the_edge();
     a_note_is_its_tiles();
     a_closer_look_ends_before_its_edge();
     the_update_screen_fits();

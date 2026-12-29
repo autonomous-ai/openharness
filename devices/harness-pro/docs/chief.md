@@ -119,7 +119,8 @@ terminal to see.
 - DECISIONS is a list to pick from: a row for each, its topic in two to four words, its agent under it, at the right how long
   ago it opened ("9m", "1h", "2d"), the most pressing first. Amber is urgent, and says by when. A tap on a row: Chief says that one. Decided: it turns green and goes. Put off: it
   goes until its time. Its title is always at the top. When nothing waits it says so: "Well done", "No outstanding decisions".
-- LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE.
+- LIVE is the agents. A tap on a tile records a note to that agent, amber or not; it never talks with Chief, nor leaves LIVE. The
+  names over them run on to the edge of the glass, and travel under a finger.
 - Nothing else changes the screen but a swipe, or the side button, to the light.
 
 ## On the cable
