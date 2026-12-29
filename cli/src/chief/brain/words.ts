@@ -102,6 +102,11 @@ export const AFTER_A_THING: ReadonlySet<string> = new Set(('inside outside under
 /** What is done with a thing, in Vietnamese: it stands right before the name. */
 export const DOES_VI: ReadonlySet<string> = new Set('gửi in đăng đổi sửa xoá xóa mở đóng chạy thêm bớt giữ bỏ dùng làm viết tạo chọn lấy đặt gộp đẩy cài tải thử dừng treo mua bán duyệt có nên cần được phải muốn để'.split(' '))
 
+/** What only a talk has, and hardly a thing that an agent makes: with one of these "is this recorded?" is of what they say here. */
+const OF_A_TALK = /(?:^| )(say|said|voice|words|conversation|talk|chat|recorded|recordings?|records?|hears?|listens?|listening|audio|sound|private|confidential|ghi âm|thu âm|giọng|lời|tiếng|riêng tư|bảo mật|nghe)(?= |$)/gu
+/** Those of them in [said], which is as plain() has it (heard.ts). */
+export const ofATalk = (said: string): string[] => [...said.matchAll(OF_A_TALK)].map(([, word]) => word!)
+
 /** What people say all day. An agent may be called so: "Later", "fix", "1". */
 const EVERYDAY = new Set(('yes yeah yep yup no nope nah ok okay sure right good great fine cool perfect thanks hi hello hey now later soon today tonight tomorrow yesterday morning evening night week month next last first second third then again back more less '
   + 'stop go start wait hold pause resume restart open close fix test try run build make do done finish help please new old this that it all none both other another up down on off in out here there work call send show tell ask say talk look see read write check '

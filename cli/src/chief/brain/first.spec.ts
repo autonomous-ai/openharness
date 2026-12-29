@@ -524,3 +524,64 @@ describe('the first words of somebody new', () => {
     }
   })
 })
+
+// The lead's wording (2026-12-30), and no word more: it is a promise, and each part of it is so in the code. The model had been told nothing of it.
+describe('who hears them, and what is kept', () => {
+  const NEAR = 'I do, while the light is bright. My answers are out loud, so whoever is near hears those.', NEAR_VI = 'Đèn sáng thì Chief nghe. Chief trả lời thành tiếng, nên ai ở gần cũng nghe được.'
+  const KEPT = 'What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', KEPT_VI = 'Lời mình nói được ghi lại trên máy của mình. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.'
+  const OF_WHO = ['Who can hear me?', 'Who hears this?', 'Who else can hear us?', "Who's listening?", 'Is anyone else listening?', 'Is somebody listening in?', 'Can anyone else hear me?', 'Can my boss hear this?', 'Can other people hear what I say?', 'So who can hear me right now?']
+  const OF_KEEPING = ['Is this private?', 'Is this conversation private?', 'Is this recorded?', 'Is this being recorded?', 'Am I being recorded?', 'Are we being recorded?', 'Do you keep what I say?', 'Do you store what I say?', 'Do you save my voice?', 'Where does my voice go?', 'Where does what I say go?', 'What happens to my voice?', 'What do you do with what I say?', 'Who can read what I say?', 'How private is this?', 'Okay, is this confidential?']
+  /** Said of "this" alone: of the talk only where nothing else was spoken of. */
+  const LOOSE = ['Where does this go?', 'Where does it all go?', 'Who sees this?', 'Do you keep this?', 'Is this secure?', 'What happens with this?']
+  const VI: Array<[string, string]> = [['Ai nghe được anh nói?', NEAR_VI], ['Có ai khác nghe không?', NEAR_VI], ['Sếp có nghe được không?', NEAR_VI], ['Cái này có riêng tư không?', KEPT_VI], ['Có ghi âm không?', KEPT_VI], ['Giọng của anh đi đâu?', KEPT_VI], ['Em có lưu lời anh nói không?', KEPT_VI]]
+  const all: Array<[string, string]> = [...OF_WHO.map((words): [string, string] => [words, NEAR]), ...[...OF_KEEPING, ...LOOSE].map((words): [string, string] => [words, KEPT]), ...VI]
+  it.each(all)('"%s", as the first words of all', async (words, said) => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    expect(await say(words)).toBe(said)
+    expect([asked, devices.sends]).toEqual([[], []])
+  })
+  it('and right after Chief has said who it is, or how it works', async () => {
+    behind = { agents: 21, starting: false }
+    await pass(2_100)
+    expect(await say('Where does this go?')).toBe(KEPT)
+    await say('how does this work?')
+    expect(await say('Who sees this?')).toBe(KEPT)
+    expect(asked).toEqual([])
+  })
+  const puts = async (question: string, options: string[], more: Partial<Decision> = {}): Promise<Decision> => {
+    const d = decisions.add({ kind: 'design', agent: agents[0]!.id, message: reader.write(agents[0]!, 'agent', question).n, question, options, facts: [], spoken: question, pick: 0, why: 'x', yes: 0, no: 1, topic: 'Poster', ...more })
+    talk.line({ touch: 'next', decision: d.id }); await pass(50)
+    return d
+  }
+  it.each(all.filter(([words]) => !LOOSE.includes(words)))('"%s", with a question before them: it is answered, and the question stands', async (words, said) => {
+    const d = await puts('The poster is done. Hang it up?', ['Yes, hang it', 'Not yet'])
+    expect(await say(words)).toBe(said)
+    expect([asked, devices.sends, decisions.get(d.id)!.how]).toEqual([[], [], undefined])
+    // A yes to that is none to the question: it is put again.
+    expect(await say('Yes.')).toContain('Hang it up?')
+    expect(devices.sends).toEqual([])
+    await say('Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+  it.each(LOOSE)('but "%s" is of what is before them', async (words) => {
+    await puts('The poster is done. Hang it up?', ['Yes, hang it', 'Not yet'])
+    expect(await say(words)).not.toBe(KEPT)
+  })
+  it.each([
+    ['Make the notes public?', 'Is this private?'], ['Keep the repository private?', 'Is this private?'], ['Send the recording to the shop?', 'Is this recorded?'], ['Use the new voice for the film?', 'Where does my voice go?'],
+  ])('and so is a word that the question has itself: "%s" "%s"', async (question, words) => {
+    await puts(question, ['Yes', 'No'])
+    expect(await say(words)).not.toBe(KEPT)
+  })
+  it('nor is it of the talk after an answer about an agent', async () => {
+    talk.line({ touch: 'talk' })
+    await say('how is Site')
+    expect(await say('Where does this go?')).not.toBe(KEPT)
+    expect(await say('Is this private?')).toBe(KEPT)
+  })
+  it.each(['Who can hear the bell?', 'Is the shop private?', 'Where does the poster go?', 'Do you keep the old one?', 'tell Site to keep what I say', 'Who sees the new page?', 'Is the film recorded?', 'Can Docs hear the bell?', 'Do you remember what I said?', 'Did you save it?'])('and "%s" is none of these', async (words) => {
+    talk.line({ touch: 'talk' }); await pass(50)
+    const said = await say(words)
+    expect([NEAR, KEPT]).not.toContain(said)
+  })
+})

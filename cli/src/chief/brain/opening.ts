@@ -13,7 +13,7 @@ import { COUNTS } from './speech.js'
 import { timeIn } from './when.js'
 import { inWords, isMany, type Waits } from './picking.js'
 import type { Presence } from '../types.js'
-import { led, SAYS_YES } from './words.js'
+import { led, SAYS_YES, ofATalk } from './words.js'
 
 /** Others that open within this are told in the same opening. */
 export const GATHER_MS = 20_000
@@ -262,11 +262,14 @@ export function introSaid(topics: string[], { agents, isReading, asks, tongue }:
 }
 
 /** What they ask of Chief itself. `there`: whether it hears them now. `off`: how to have it quiet. `hears`: when its microphone is open.
- *  `light`: to have its light otherwise. */
-export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears' | 'light'
+ *  `light`: to have its light otherwise. `near`: who hears them. `kept`: whether that is private, where it goes, and what is kept of it. */
+export type OfItself = 'there' | 'test' | 'this' | 'who' | 'how' | 'off' | 'hears' | 'light' | 'near' | 'kept'
 const YOU = '(?:you|chief|this(?: thing)?)', EVER = '(?:always|ever|still|really|also)', ALL_THE_TIME = '(?:all (?:the time|day)|every ?thing|always|constantly|when i m not talking to you|to (?:me|us)|me|us|now|right now)'
 const THERE = '(?:is )?any(?:one|body) (?:there|here|home)|are you (?:still )?(?:there|on|awake|listening|alive)|(?:can|do) you hear (?:me|us)(?: now)?|(?:có )?ai (?:đó|ở đó) không|(?:em |chief )?(?:có )?nghe (?:(?:rõ|thấy) )?(?:gì )?(?:không|chưa)'
   + '|is (?:this|it)(?: thing)? (?:on|working|alive|awake)|does (?:this|it)(?: thing)? work|is (?:some(?:one|body)|any(?:one|body)) (?:there|here|home)|(?:hello )?is any(?:one|body) there'
+const ANYBODY = '(?:any(?:one|body)|some(?:one|body)|other people|others|the others|people|(?:my|our|the) (?:boss|manager|colleagues?|team|coworkers?|neighbou?rs?|family|wife|husband|partner|kids?|office|others|people(?: (?:here|next door))?))(?: else)?'
+/** What they say here, and "this" for it. */
+const SAID_HERE = '(?:(?:all |everything |anything |any )?(?:of )?(?:what (?:i|we) (?:say|said)(?: (?:here|to you))?|my (?:voice|words|data)|our (?:talks?|conversations?)|this (?:talk|conversation|chat)|the (?:audio|sound|recordings?|data)|recordings)|(?:everything|anything) (?:i|we) say|(?:all )?(?:this|that|it)(?: all)?)'
 /** Said only to hear whether it hears: with a question before them "testing" may be the answer. */
 const A_TEST = '(?:(?:testing|test|mic check|one two(?: three)?|1 2(?: 3)?|a lô|alo|thử mic|một hai(?: ba)?)(?: |$))+'
 const OF_ITSELF: Array<[OfItself, string[]]> = [
@@ -276,6 +279,13 @@ const OF_ITSELF: Array<[OfItself, string[]]> = [
   ['this', ['what(?: s| is) this(?: thing)?', '(?:cái )?(?:này|đây) là (?:gì|cái gì)(?: (?:vậy|thế|đây))*']],
   ['hears', [`(?:are|r) you ${EVER} (?:listening|recording)(?: ${ALL_THE_TIME})*`, `(?:are|r) you recording(?: ${ALL_THE_TIME})*`, `(?:are|r) you listening ${ALL_THE_TIME}(?: ${ALL_THE_TIME})*`, `(?:do|can) you (?:${EVER} )?(?:listen|hear|record)(?: ${ALL_THE_TIME})+`, 'when (?:do|are|can) you (?:listen|listening|hear me|record|recording)(?: to me)?', 'is the (?:microphone|mic) (?:always )?(?:on|open)(?: all the time)?',
     '(?:em |chief )?(?:có )?(?:nghe|ghi âm|thu âm)(?: (?:suốt|lén|hết|cả ngày|liên tục|anh|chị|tôi|mình))+(?: (?:không|à|hả|ngày|luôn))*', '(?:em |chief )?(?:khi nào|lúc nào) (?:thì )?(?:em |chief )?nghe']],
+  ['near', [`who (?:all |else )?(?:(?:can|could) )?(?:(?:is |s )?listening|hears?|listens?)(?: (?:else|in|to|me|us|you|this|that|it|now|right now|here|what (?:i|we) say))*`, `(?:can|could|do|does|will|would) ${ANYBODY} (?:also )?(?:over)?(?:hear|listen)(?: (?:in|to|me|us|you|this|that|now|right now|what (?:i|we) say))*`, `(?:is|are) ${ANYBODY} (?:listening|hearing)(?: (?:in|to|me|us|you|this|that|now|right now|what (?:i|we) say))*`,
+    '(?:(?:còn|có) )*ai (?:khác )?(?:(?:đang|có thể|có) )*nghe(?: (?:được|thấy|lén|anh|chị|tôi|mình|nói|này|cái này|không|vậy|thế|nữa))*', '(?:người khác|mọi người|sếp|đồng nghiệp)(?: (?:của )?(?:anh|chị|tôi|mình))? (?:(?:có|cũng|đang) )*nghe(?: (?:được|thấy|lén|anh|chị|tôi|mình|nói|không|vậy))*']],
+  ['kept', [`(?:is|are) (?:${SAID_HERE}|we|you)(?: (?:being|all|really|totally|completely|still))* (?:private|confidential|secret|recorded|secure|encrypted|anonymous|stored|saved|logged|kept(?: private)?)`, '(?:am i|are we) (?:being )?recorded', `how (?:private|secure|confidential) (?:is|are) (?:${SAID_HERE}|you|we)`,
+    `do you (?:keep|store|save|log|record|share|sell) ${SAID_HERE}(?: (?:somewhere|anywhere|(?:to|with) any(?:one|body)))?`, `where (?:does|do|is|are) ${SAID_HERE} (?:go|going|end up|stored|saved|kept|sent|processed)(?: to)?`, `what (?:happens|do you do) (?:to|with) ${SAID_HERE}`,
+    `who (?:else )?(?:(?:can|could) )?(?:sees?|reads?|gets?|has access to) ${SAID_HERE}`, `(?:can|could|does|do|will) ${ANYBODY} (?:see|read|get) ${SAID_HERE}`,
+    '(?:(?:cái|chuyện|cuộc nói chuyện) này|nói chuyện(?: ở đây| này)?|ở đây)(?: (?:có|được|là))* (?:riêng tư|bảo mật|bí mật|kín|ghi âm|thu âm|ghi lại|lưu lại)(?: (?:không|à|hả|vậy))*', '(?:em |chief )?có (?:bị )?(?:ghi âm|thu âm)(?: (?:không|à|hả|vậy))*',
+    '(?:em |chief )?(?:có )?(?:lưu|giữ|ghi)(?: lại)? (?:lời|giọng|tiếng|những gì|gì)(?: (?:của|anh|chị|tôi|mình|nói|lại))* (?:không|à|hả)', '(?:dữ liệu|giọng|tiếng|lời)(?: (?:nói|này|của|anh|chị|tôi|mình))* (?:(?:được|bị|thì|sẽ) )*(?:đi|gửi|lưu|giữ|chuyển)(?: (?:đi|về|ở|tới|lại))* đâu(?: (?:vậy|thế))*']],
   ['off', [`(?:how|where) (?:do|can|would|should) (?:i|we|you) (?:turn|switch|shut) ${YOU} (?:off|down|up)`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:turn|switch|shut) (?:off|down|up) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:mute|silence|stop|pause|disable|quiet) ${YOU}`, `(?:how|where) (?:do|can|would|should) (?:i|we) (?:make|get|have) ${YOU} (?:to )?(?:be |keep |stay )?(?:quiet|silent|shut up|stop(?: talking| speaking)?)`, `can (?:i|we) (?:turn|switch) ${YOU} off`, `can (?:i|we) (?:mute|silence|pause) ${YOU}`,
     `(?:làm sao|làm thế nào|cách nào)(?: để)? (?:tắt|cho|bắt) (?:em|chief|cái này|nó)(?: im)?`, `(?:tắt|ngắt) (?:em|chief|cái này) (?:sao|thế nào|như thế nào|kiểu gì)`]],
   // "Blue light, did you mean something else?", after seven seconds (2026-12-30). "Your": the light is what some of their agents build.
@@ -295,9 +305,24 @@ const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
   how: { en: '[cheerful] Tap the light and just talk. Swipe for what waits on you, or for your agents. Hold the light to keep me quiet.', vi: '[cheerful] Chạm vào đèn rồi cứ nói. Vuốt sang để xem việc đang chờ, hoặc các agent. Giữ đèn là Chief im.' },
   off: { en: '[calm] Hold the light, and I stay quiet until you hold it again. Or say "be quiet", and you have ten minutes.', vi: '[calm] Giữ đèn là im, giữ lần nữa thì nói lại. Hoặc nói "im lặng" để yên mười phút.' },
   light: { en: "[calm] I can't change my light. It's bright while one of us talks, and dim while I rest.", vi: '[calm] Đèn này Chief không đổi được. Sáng là đang nói chuyện, mờ là đang nghỉ.' },
+  // Each part of these is so in the code, and nothing more is promised: not that the microphone is off (it runs, and only a recording is kept and sent), nor
+  // that nobody keeps anything (backend/README.md, "Voice"; chief.md, "Behind the sign-in").
+  near: { en: '[calm] I do, while the light is bright. My answers are out loud, so whoever is near hears those.', vi: '[calm] Đèn sáng thì Chief nghe. Chief trả lời thành tiếng, nên ai ở gần cũng nghe được.' },
+  kept: { en: '[calm] What we say is written down on your own computers. Your voice goes through our servers to become text, and I keep no sound.', vi: '[calm] Lời mình nói được ghi lại trên máy của mình. Giọng đi qua máy chủ để thành chữ, còn tiếng thì Chief không giữ.' },
   hears: { en: '[calm] Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.', vi: '[calm] Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.' },
 }
 export const ofItselfSaid = (what: OfItself, tongue: Tongue): string => ITS_OWN[what][tongue]
+const SAYS_ITSELF = new Set(Object.values(ITS_OWN).flatMap((one) => Object.values(one)).map((one) => plain(one.replace(/\[\w+\] /g, ''))))
+/** Chief spoke of itself, and of nothing else. */
+export const saysItself = (said: string): boolean => SAYS_ITSELF.has(plain(said))
+/** "Is this private?" is of their talk, and "where does this go?" only where nothing else was spoken of: not with a question before them ([asked], all of
+ *  its words), nor after an answer about an agent ([before]). A word that the question has itself is of that: "Make the notes public?" */
+export function isOfTheTalk(words: string, asked: string | undefined, before: string): boolean {
+  const own = ofATalk(plain(words))
+  if (asked === undefined) return own.length > 0 || before === '' || saysItself(before) || /(?:^|[\s,])(?:I['’]m Chief|Chief đây)\b/u.test(before)
+  const its = plain(asked).split(' '), has = (word: string): boolean => its.some((one) => one.slice(0, 5) === word.slice(0, 5)) || (word === 'private' && its.includes('public'))
+  return own.length > 0 && !own.some(has)
+}
 
 const HI: Record<Tongue, string[]> = { en: ['[happy] Hi!', '[cheerful] Hey!', '[happy] Hello!'], vi: ['[happy] Chào!', '[cheerful] Đây rồi!'] }
 /** Back to a greeting, when they began: what waits comes after it. [topic]: of the first. */

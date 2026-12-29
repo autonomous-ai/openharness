@@ -16,7 +16,7 @@ import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
 import { nearTo } from '../near.js'
-import { afterPutOff, asksOfItself, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isGreeting, isWait, ofItselfSaid, quietSaid, whenIn } from '../opening.js'
+import { afterPutOff, asksOfItself, busyUntil, enoughUntil, greetSaid, hasNoTime, isAtIt, isGreeting, isOfTheTalk, isWait, ofItselfSaid, quietSaid, saysItself, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, othersNamed, yesOrNoIn } from '../other.js'
 import { inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
@@ -369,8 +369,8 @@ export function openByCode(talk: Talking): ByCode {
     // A bare yes or no answers a question only where that was the last thing Chief said: "Okay." to "Sent" deleted the banner that had been
     // asked about before it. What only takes note gets nothing, and the rest is asked back by name.
     // Nor does it after what they had said of themselves: "my boss has to say", "take your time", "yes", and the beta was open. It does where they had
-    // asked about it, and were told. What got no word was for the room.
-    const isBare = isYesOrNo(heard) || agrees_(heard), saysYes = SAYS_YES.test(plain(heard)), isAside = asked !== undefined && at === 'near' && !sinceAsked(turn).every((one) => one.said === '' || asksOfIt(one.heard, asked))
+    // asked about it, and were told: "is this private?" is about the talk. What got no word was for the room.
+    const isBare = isYesOrNo(heard) || agrees_(heard), saysYes = SAYS_YES.test(plain(heard)), isAside = asked !== undefined && at === 'near' && !sinceAsked(turn).every((one) => one.said === '' || (asksOfIt(one.heard, asked) && !saysItself(one.said)))
     if (asked && !turn.question && (((isBare || isNote) && (!at || (at === 'near' && isNote && !saysYes))) || (isAside && (isBare || goesAhead(asked, heard) !== undefined)))) {
       if (isNote && (!at || (isAside && !saysYes))) { turn.spoken = true; return did('they take note of what Chief said last: that is no answer to what it had asked before', () => talk.listenOn(true)) }
       return did('it may be to what Chief had asked before something else came in between: they are asked, by name', () => talk.askWhether(turn, asked, true))
@@ -411,7 +411,8 @@ export function openByCode(talk: Talking): ByCode {
     // "Chào" is both: a hello at the beginning, and a goodbye once they have talked.
     if (wantsQuiet(heard) && !(asked && optionOf(asked.options, heard) !== undefined)) return did('they tell Chief to stop: the talk is over, and it begins none for ten minutes', () => talk.finish(turn, SAID.okay[talk.tongue], { ends: true, busy: talk.now() + TABLE_MS }))
     if (saysBye(heard) || (!turn.isFresh && turn.before && !turn.stands.opens && /^(?:(?:thôi|em|rồi|ừ) )*chào(?: (?:nhé|nha|em|chief|bạn))*$/u.test(plain(heard)))) return did('they end the talk', () => talk.finish(turn, BYES[talk.tongue][talk.byes++ % BYES[talk.tongue].length], { ends: true }))
-    const ofItself = asked && (asksBackground(heard) || asksWhatFor(heard)) ? undefined : asksOfItself(heard)
+    const itself = asked && (asksBackground(heard) || asksWhatFor(heard)) ? undefined : asksOfItself(heard)
+    const ofItself = (itself === 'near' || itself === 'kept') && !isOfTheTalk(heard, asked && [asked.question, asked.spoken, asked.topic ?? '', ...asked.options, ...asked.facts].join(' '), turn.before) ? undefined : itself
     const isTest = ofItself === 'there' || ofItself === 'test'
     if (ofItself && !(isTest && (turn.stands.opens || talk.intro())) && !(asked && (ofItself === 'test' || ofItself === 'this'))) return did('they ask what Chief is, how to use it, or whether and when it listens', () => talk.finish(turn, ofItselfSaid(ofItself, talk.tongue), { asks: asked?.id }))
     const intro = (isGreeting(heard) || (isTest && !asked)) && !turn.stands.opens ? talk.intro() : undefined
