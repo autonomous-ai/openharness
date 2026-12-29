@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error — the tool server's helpers are plain ESM, run by Node inside the browser's container.
-import { answer, connectWithRetry, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
+import { answer, connectWithRetry, texts, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
 import type { TextAt } from './rfbShaper.js'
 
 describe('roleSnapshot', () => {
@@ -555,6 +555,49 @@ describe('typeWithin', () => {
     expect(late.tabs[0]!.sent).not.toContain('Input.insertText')
     expect(late.tabs[0]!.detached).toBe(true)
     await expect(typeWithin({ ...chrome(['a']), cancelled: () => false }, 'chào', IN_PAGE, 1_000)).resolves.toBe('typed')
+  })
+
+  // The daemon writes the keys typed meanwhile once a cancel is answered: nothing of the text, an insert on its way to
+  // Chrome included, may land after.
+  it('a cancel is answered once its text settled; one for a text not running at once', async () => {
+    const inserting = texts()
+    let settle!: (outcome: string) => void
+    let cancelled!: () => boolean
+    const typed = inserting.type(4, (asked) => {
+      cancelled = asked
+      return new Promise(done => { settle = done })
+    })
+    let answered: unknown
+    void inserting.cancel(4).then((value) => { answered = value })
+    expect(cancelled()).toBe(true)
+    await new Promise(done => setImmediate(done))
+    expect(answered).toBeUndefined()
+    settle('unknown')
+    await expect(typed).resolves.toBe('unknown')
+    await new Promise(done => setImmediate(done))
+    expect(answered).toBe(true)
+    await expect(inserting.cancel(9)).resolves.toBe(true)
+  })
+
+  // The daemon's ids only grow: the highest cancelled covers a text cancelled before, still in its look.
+  it('a text cancelled and still looking inserts nothing when a later text is cancelled too', async () => {
+    const inserting = texts()
+    const a = chrome(['a'])
+    let look!: () => void
+    const looked = new Promise<void>(done => { look = done })
+    const targets = a.targets
+    a.targets = async () => { await looked; return targets() }
+    const first = inserting.type(4, cancelled => typeWithin({ ...a, cancelled }, 'chào', IN_PAGE, 1_000))
+    void inserting.cancel(4)
+    const second = inserting.type(6, () => new Promise(() => {}))
+    void inserting.cancel(6)
+    look()
+    await expect(first).resolves.toBe('unknown')
+    expect(a.tabs[0]!.sent).not.toContain('Input.insertText')
+    void second
+    // A text not cancelled still goes in.
+    const c = chrome(['a'])
+    await expect(inserting.type(7, cancelled => typeWithin({ ...c, cancelled }, 'chào', IN_PAGE, 1_000))).resolves.toBe('typed')
   })
 
   // Sent, the insert may have happened before its answer: the keys must not type it again.
