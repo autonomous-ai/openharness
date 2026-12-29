@@ -85,6 +85,7 @@ static EXT_RAM_BSS_ATTR char s_need_text[HT_NEEDS_TEXT_BYTES];
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t s_renderer;
 static bool s_started, s_linked, s_dirty;
+static bool s_session;   // a session is up: s_linked holds what the screen shows through a gap of up to 15 s without one
 
 static pod_out_t s_fxq[FX_MAX];
 static int s_fxn;
@@ -311,7 +312,7 @@ static uint32_t stamp(void) { const uint32_t now = ms(); return now ? now : 1; }
 // Chief can be heard: a session with it is up, and the glass is lit and not an update's.
 static bool chief_awake(void)
 {
-    return s_pod.model.chief.enabled && s_linked && !s_pod.ota && !pro_app_asleep() && !atomic_load(&s_locked);
+    return s_pod.model.chief.ready && s_linked && !s_pod.ota && !pro_app_asleep() && !atomic_load(&s_locked);
 }
 
 // The person is talking: to Chief, or to an agent on Live (a note on its way has left the microphone).
@@ -336,14 +337,32 @@ bool pro_app_chief_ready(void)
 {
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
-    if (!c->enabled && s_linked) {
-        c->enabled = true;
-        s_pod.pairing = false;
+    if (!c->ready && s_linked) {
+        c->ready = true;
         change();
     }
     const bool quiet = c->quiet;
     pro_app_unlock();
     return quiet;
+}
+
+void pro_app_chief_gone(void)
+{
+    pro_app_lock();
+    struct pod_chief *c = &s_pod.model.chief;
+    if (c->ready) {
+        clip_drop();
+        c->ready = false;
+        c->thinking = c->speaking = c->again = false;
+        c->waiting = 0;
+        c->listen_at = 0;
+        if (!c->direct[0]) c->recording = false;
+        change();
+    }
+    // Words to it, being said or on their way, have nobody to hear them. A note to an agent goes on.
+    const bool words = !strcmp(s_voice_agent, CHIEF) && pro_voice_open();
+    pro_app_unlock();
+    if (words) voice_abort();
 }
 
 void pro_app_chief_light(int waiting)
@@ -519,15 +538,14 @@ void pro_app_chief_disconnect(void)
     // A capped Live note can still be waiting for its receipt after the tile closed.
     const bool upload = c->recording || s_begin_pending || pro_voice_open();
     if (upload) s_begin_upload[0] = 0;
+    s_session = false;
     clip_forget();
-    if (c->enabled) {
-        *c = (struct pod_chief){.quiet = c->quiet};
-        s_pod.chief_op = NULL;
-        memset(s_pod.model.familiar, 0, sizeof s_pod.model.familiar);
-        (void)pod_ui_touch_cancel(&s_pod);
-        (void)pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TABS, 0, ms());
-        change();
-    }
+    *c = (struct pod_chief){.quiet = c->quiet};
+    s_pod.chief_op = NULL;
+    memset(s_pod.model.familiar, 0, sizeof s_pod.model.familiar);
+    (void)pod_ui_touch_cancel(&s_pod);
+    (void)pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TABS, 0, ms());
+    change();
     pro_app_unlock();
     if (upload) pro_voice_link_lost();
 }
@@ -557,8 +575,7 @@ void pro_app_link(bool up, const char *machine)
     if (!up) {
         // A drop clears everything the daemon told us: no busy agent outlives its link (owner decision 1), a sweep
         // is abandoned and the next link starts it again from offset 0.
-        s_linked = false;
-        s_pod.pairing = true;
+        s_linked = s_session = false;
         clip_forget();
         s_pod.model.chief = (struct pod_chief){.quiet = s_pod.model.chief.quiet};
         memset(s_pod.model.familiar, 0, sizeof s_pod.model.familiar);
@@ -574,7 +591,7 @@ void pro_app_link(bool up, const char *machine)
         settle((pod_out_t){0});
     } else {
         const bool was = s_linked;
-        s_linked = true;
+        s_linked = s_session = true;
         // A session starts (#5553): the lock was the last session's word; the daemon says `sleep` again after the
         // welcome if this computer is locked.
         atomic_store(&s_locked, false);
@@ -606,6 +623,7 @@ void pro_app_link(bool up, const char *machine)
 void pro_app_relink(void)
 {
     pro_app_lock();
+    s_session = true;
     atomic_store(&s_locked, false);   // a session starts: the lock was the last one's word, as pro_app_link's (#5553)
     s_lib_pending = false;
     s_sweep_offset = 0;
@@ -1112,7 +1130,7 @@ static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
     const pod_agent_t *pa = pod_id_ok(agent_id) ? pod_model_find(&s_pod.model, agent_id) : NULL;
     if (pod_ui_updating(&s_pod) || atomic_load(&s_updating)) {   // the flag alone: an offer's gate holds voice off before its screen
         why = "Updating";   // a recording over a firmware write would starve it (owner, 2026-10-11)
-    } else if (!s_linked) {
+    } else if (!s_linked || !s_session) {
         why = "Not connected";
     } else if (pa && !reply && !(pa->caps & POD_CAP_V)) {
         // Its app takes no voice: where to go comes before every other reason, since nothing here can make it talk.
@@ -1323,7 +1341,7 @@ static void cancel_locked(void)
 // If a non-Chief recording deferred sleep, its controls stay available to finish the recording.
 static bool waiting_for_host(void)
 {
-    return s_linked && s_pod.model.chief.enabled && atomic_load(&s_locked) &&
+    return s_linked && atomic_load(&s_locked) &&
            !s_pod.ota && !pro_voice_open() && !s_begin_pending;
 }
 
@@ -1431,11 +1449,9 @@ bool pro_app_sleep(pro_sleep_t why)
         span_end(false);
         clip_drop();
         struct pod_chief *c = &s_pod.model.chief;
-        if (c->enabled) {
-            *c = (struct pod_chief){.enabled=true, .quiet=c->quiet, .waiting=c->waiting};
-            (void)pod_nav_act(&s_pod.nav,&s_pod.model,POD_A_TABS,0,ms());
-            change();
-        }
+        *c = (struct pod_chief){.ready = c->ready, .quiet = c->quiet, .waiting = c->waiting};
+        (void)pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TABS, 0, ms());
+        change();
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
         // A touch not yet built is not timed across the dark: nothing is built while dark (#5473).
         s_touch_us = 0;
@@ -1968,7 +1984,6 @@ void pro_app_start(void)
     assert(s_lock);
     pod_ui_init(&s_pod);
     s_pod.nav.live_cols = config_load_columns();
-    s_pod.pairing = true;
     s_pod.voice_refusal = pro_app_voice_block_reason;   // the pet's hold follows the voice gate (#5643)
     s_dirty = true;
     pro_frame_init();
@@ -2093,7 +2108,7 @@ void pro_app_test_reset(void)
     memset(s_quest, 0, sizeof s_quest);
     memset(s_alerted, 0, sizeof s_alerted);
     s_mach_n = 0;
-    s_linked = false;
+    s_linked = s_session = false;
     s_dirty = true;
     s_fxn = 0;
     s_begin_pending = s_end_pending = false;

@@ -1,5 +1,6 @@
 // Chief's one screen: a light, no words. Blue is ready, amber is waiting for the person, silver is quiet. Each decision
-// after the first is a small amber light under it, and what the person decided leaves as a green one.
+// after the first is a small amber light under it, and what the person decided leaves as a green one. Grey and still,
+// nobody is there.
 #include <string.h>
 #include "pod/home/ph.h"
 #include "pod/pod_view_shared.h"
@@ -59,8 +60,9 @@ void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
     } else {
         ph_room_pet(s,m,a,ph_room_scene(m,a),360,464,now,0);
         const pod_state_t state=pod_model_eff(m,a);
+        const ht_need_t *request=pod_home_request(m,a);   // what its tile's "?" stands for
         const char *line=direct && c->sending ? "Sending" : direct && c->sent_until ? "Sent" :
-            state==POD_OFFLINE ? "Offline" : state==POD_WORKING ? a->activity :
+            state==POD_OFFLINE ? "Offline" : request ? request->text : state==POD_WORKING ? a->activity :
             state==POD_ASKING ? a->question : a->recap;
         if (*line) {
             ht_need_line_t lines[4];
@@ -97,6 +99,10 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
     ht_scene_t *s = f->scene;
     s->background = ht_rgb(NIGHT);
     const bool recording = c->recording && !c->sending, busy = c->thinking || c->sending;
+    if (!c->ready) {
+        ph_off_light(s, c->refused_at ? now - c->refused_at : CHIEF_NO_MS);
+        return;
+    }
     // The whole middle is the light's: a finger in the dark still finds it. While it thinks only a hold means something.
     pod_hit_add(f, 0, 96, 720, 480, POD_A_CHIEF, busy ? CHIEF_QUIET : recording ? CHIEF_SEND : CHIEF_TALK);
     if (c->sent_at && now - c->sent_at < CHIEF_SENT_MS) {

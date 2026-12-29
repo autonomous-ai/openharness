@@ -87,7 +87,7 @@ bool pod_home_apps(const pod_nav_t *nav, const pod_model_t *m)
 static int list_end(const pod_nav_t *nav, const pod_model_t *m, int *first)
 {
     if (!pod_home_apps(nav, m)) { *first = 0; return m->tab_count; }
-    *first = m->has_window && (!m->chief.enabled || m->tab_count) ? POD_HOME_HARNESS : POD_HOME_APP0;
+    *first = m->has_window && (!m->chief.team || m->tab_count) ? POD_HOME_HARNESS : POD_HOME_APP0;
     return POD_HOME_APP0 + pod_home_app_cards(m, NULL, 0);
 }
 static void put(int16_t *out, int cap, int *n, int page) { if (out && *n < cap) out[*n] = (int16_t)page; (*n)++; }

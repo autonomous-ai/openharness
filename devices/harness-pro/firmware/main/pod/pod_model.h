@@ -137,7 +137,7 @@ typedef struct {
     char familiar[POD_FAMILIAR_MAX][ID_MAX];
     // Chief (docs/chief.md), as the light and Live show it.
     struct pod_chief {
-        bool enabled;                    // this computer runs Chief: home is the light
+        bool ready;                      // Chief is there: the light is lit, else dim and still (Live needs none of it)
         bool team;                       // Live is on the glass, not the light
         bool quiet;                      // held: Chief never speaks first
         bool recording;                  // the microphone is open, for Chief or for the agent in `direct`
@@ -154,6 +154,7 @@ typedef struct {
         bool again;                      // it opens again, for the rest of the silence it had
         uint32_t sent_until;             // Live: the note's tile says Sent until then
         uint32_t sent_at;                // when a decision reached its agent: the green light
+        uint32_t refused_at;             // when a touch found the light off: its small "no"
     } chief;
     pod_link_hint_t hint;                // the first screen draws it only while unlinked
     uint32_t revision;                   // bumped by every feed that changes something

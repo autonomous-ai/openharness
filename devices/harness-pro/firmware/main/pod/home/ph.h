@@ -7,6 +7,7 @@ typedef enum { PH_LIGHT_IDLE, PH_LIGHT_LISTEN, PH_LIGHT_THINK, PH_LIGHT_SPEAK } 
 void ph_light(ht_scene_t *, uint32_t now, bool compact, bool muted, bool news, ph_motion_t, int energy);
 void ph_note_light(ht_scene_t *, int x, int y, int columns, uint32_t now, int energy);
 void ph_sent_light(ht_scene_t *, uint32_t now, uint32_t age);
+void ph_off_light(ht_scene_t *, uint32_t age);
 void ph_light_paint(void);   // render task only, after the scene releases the model lock
 void ph_chief_agent(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, uint32_t now);
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now);
@@ -20,7 +21,7 @@ enum { PH_INK2 = 0xEFE7DE, PH_ROOM_INK = 0xF2F7FF, PH_MUTED = 0x9EADBD,
 
 enum { CHIEF_TALK, CHIEF_SEND, CHIEF_TEAM, CHIEF_HOME, CHIEF_QUIET, CHIEF_CANCEL, CHIEF_STOP, CHIEF_LATER,
        CHIEF_MORE };   // the first small light; the others are CHIEF_MORE + 1 and up, so it stays the last
-enum { CHIEF_MORE_MAX = 5, CHIEF_SENT_HOLD_MS = 260, CHIEF_SENT_MS = 900 };
+enum { CHIEF_MORE_MAX = 5, CHIEF_SENT_HOLD_MS = 260, CHIEF_SENT_MS = 900, CHIEF_NO_MS = 420 };
 
 void ph_title(ht_scene_t *, const char *, int cy);
 bool ph_has_recap(const pod_agent_t *);

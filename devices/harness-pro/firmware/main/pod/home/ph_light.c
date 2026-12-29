@@ -7,7 +7,7 @@
 #include "pro_canvas.h"
 
 enum { LARGE=366, SMALL=216, TILE=156, NIGHT=0x03060B };
-enum { BLUE, AMBER, SILVER, GREEN, THEMES };
+enum { BLUE, AMBER, SILVER, GREEN, OFF, THEMES };
 // A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores
 // an angle in its high byte and distance in its low byte.
 static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], inset[SMALL*SMALL], tile[TILE*TILE], frame[LARGE*LARGE];
@@ -32,8 +32,8 @@ static void light(ht_scene_t *s, int x, int y, int side, int theme, bool news, u
     ring.now=now;
     ring.motion=motion;
     ring.energy=energy;
-    const unsigned revision = (now&0xfffff) | ((unsigned)motion<<20) |
-        ((unsigned)theme<<22) | ((unsigned)news<<24) | ((unsigned)energy<<25);
+    const unsigned revision = (now&0x7ffff) | ((unsigned)motion<<19) |
+        ((unsigned)theme<<21) | ((unsigned)news<<24) | ((unsigned)energy<<25);
     const ht_pro_bitmap_t image = { frame, NULL, side, side, revision, NULL };
     ht_pro_image(s,x-side/2,y-side/2,&image);
 }
@@ -53,6 +53,13 @@ void ph_sent_light(ht_scene_t *s, uint32_t now, uint32_t age)
 {
     const float t=age<CHIEF_SENT_HOLD_MS ? 0 : (age-CHIEF_SENT_HOLD_MS)/(float)(CHIEF_SENT_MS-CHIEF_SENT_HOLD_MS);
     light(s,360,356-(int)(560*t*t),LARGE,GREEN,false,now,PH_LIGHT_IDLE,0);
+}
+
+// Nobody is there: grey and still. A touch on it is answered as a head says no, two small turns that die away.
+void ph_off_light(ht_scene_t *s, uint32_t age)
+{
+    const float t=age>=CHIEF_NO_MS ? 1 : age/(float)CHIEF_NO_MS;
+    light(s,360+(int)lrintf(24*(1-t)*sinf(2*TAU*t)),356,LARGE,OFF,false,0,PH_LIGHT_IDLE,0);
 }
 
 static void map_ring(uint16_t *map, int side)
@@ -95,8 +102,10 @@ static void bake(int theme)
             if (theme==AMBER) { r=295; g=201-98*shift; b=48+40*shift; }
             if (theme==GREEN) { r=24+70*shift; g=304; b=126+108*shift; }
             if (theme==SILVER) { r=116+32*shift; g=r+6; b=r+14; }
-            strands[theme][i*256+j] = ht_rgb((channel(3+fade*(light*r+white))<<16) |
-                (channel(6+fade*(light*g+white))<<8) | channel(11+fade*(light*b+white)));
+            if (theme==OFF) { r=38; g=42; b=48; }
+            const float shine=theme==OFF ? .16f*white : white;
+            strands[theme][i*256+j] = ht_rgb((channel(3+fade*(light*r+shine))<<16) |
+                (channel(6+fade*(light*g+shine))<<8) | channel(11+fade*(light*b+shine)));
         }
     }
     ready[theme]=true;

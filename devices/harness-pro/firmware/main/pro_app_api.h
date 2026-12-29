@@ -138,9 +138,10 @@ void pro_app_asks_on(bool on);
 void pro_app_ask_done(const char *agent, const char *ask, bool ok);
 
 // ---- Chief (chief.md, "On the cable") ----
-// chief.ready: this computer runs Chief, so home is the light. True when the Pro was set quiet, which the computer is
-// told again.
+// chief.ready: Chief is there, and the light is lit. True when the Pro was set quiet, which the computer is told again.
 bool pro_app_chief_ready(void);
+// chief.gone: Chief ended while the session goes on. The light is dim and still until the next chief.ready.
+void pro_app_chief_gone(void);
 // chief.light: 0..49 decisions wait.
 void pro_app_chief_light(int waiting);
 // chief.keys: Live's order, at most POD_FAMILIAR_MAX ids.

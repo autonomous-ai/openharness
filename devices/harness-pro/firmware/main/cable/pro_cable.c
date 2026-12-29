@@ -1299,6 +1299,8 @@ static void handle_chief(const char *t, const cJSON *p)
     double n;
     if (!strcmp(t, "chief.ready")) {
         if (pro_app_chief_ready()) (void)pro_cable_chief("quiet", 0, NULL);
+    } else if (!strcmp(t, "chief.gone")) {
+        pro_app_chief_gone();
     } else if (!strcmp(t, "chief.light")) {
         if (whole_number(p, "waiting", 0, CHIEF_WAITING_MAX, &n)) pro_app_chief_light((int)n);
         else s_bad++;

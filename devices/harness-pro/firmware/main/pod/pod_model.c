@@ -1230,7 +1230,7 @@ const ht_need_t *pod_home_request(const pod_model_t *m, const pod_agent_t *a)
 bool pod_home_key(const pod_model_t *m, const pod_agent_t *a)
 {
     const pod_state_t state = pod_model_eff(m, a);
-    if (m->chief.enabled && m->chief.team)
+    if (m->chief.team)
         return state != POD_OFFLINE && strcmp(a->engine, "terminal") != 0;
     return state == POD_WORKING || state == POD_ASKING || pod_home_request(m, a) != NULL;
 }
@@ -1240,7 +1240,7 @@ int pod_home_keys(const pod_model_t *m)
     int n = 0;
     for (int i = 0; i < m->agent_count; i++) n += pod_home_key(m, &m->agents[i]);
     // When work stops, keep the same controls for resuming a conversation.
-    return n || (m->chief.enabled && m->chief.team) ? n : m->agent_count;
+    return n || m->chief.team ? n : m->agent_count;
 }
 
 // Take a snapshot on entry or a new prompt. Agent activity alone never shuffles the keys.

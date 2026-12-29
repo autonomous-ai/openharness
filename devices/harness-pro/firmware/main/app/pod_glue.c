@@ -40,14 +40,6 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         return;
     }
     if (u->notice_on && (int32_t)(now_ms - u->notice_until) >= 0) u->notice_on = false;
-    if (u->pairing) {
-        u->frame.banner = false;
-        scene->background = ht_rgb(0x03060B);
-        ph_light(scene,now_ms,false,false,false,PH_LIGHT_IDLE,0);
-        u->seen_revision = u->model.revision;
-        u->dirty = false;
-        return;
-    }
     if (u->waiting_for_host) {
         u->frame.banner = false;
         ph_chief_sleep(scene);
@@ -218,7 +210,7 @@ pod_out_t pod_ui_swarms(pod_ui_t *u, const cable_swarm_t *items, int n, const ca
     if (n < 0 || !items) n = 0;
     // During a Desktop handover the window sends an empty snapshot. Live filters
     // keep the last membership on this link, intersected with the current roster.
-    if (!n && u->model.chief.enabled && u->model.linked && u->sw_prev_valid && u->sw_n) return synced(u);
+    if (!n && u->model.linked && u->sw_prev_valid && u->sw_n) return synced(u);
     if (n > SWARMS_MAX) n = SWARMS_MAX;
     if (tile_count < 0 || !tiles) tile_count = 0;
     if (tile_count > SWARM_TILES_MAX) tile_count = SWARM_TILES_MAX;
@@ -374,22 +366,16 @@ static void asks_shut(pod_ui_t *u)
     if (u->asks_closed < UINT32_MAX) u->asks_closed++;
     u->dirty = true;
 }
-static bool chief_home(const pod_ui_t *u)
-{
-    return u->model.chief.enabled && !u->model.chief.team && u->nav.depth == 1 &&
-           top(u)->scroll == POD_HOME_WORKING && !u->nav.card.up;
-}
+static bool chief_home(const pod_ui_t *u) { return !u->model.chief.team && !u->nav.card.up; }
 
 static bool focused_agent(const pod_ui_t *u)
 {
-    return u->model.chief.enabled && u->model.chief.team && u->nav.depth &&
-           !u->nav.card.up && agent_view(top(u)->view);
+    return u->model.chief.team && u->nav.depth && !u->nav.card.up && agent_view(top(u)->view);
 }
 
 static bool live_grid(const pod_ui_t *u)
 {
-    return u->model.chief.enabled && u->model.chief.team && !u->model.chief.recording &&
-           u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING && !u->nav.card.up;
+    return u->model.chief.team && !u->model.chief.recording && u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING && !u->nav.card.up;
 }
 
 static bool sliding_filters(const pod_ui_t *u)
@@ -455,7 +441,7 @@ static pod_out_t chief_next(pod_ui_t *u, uint32_t light, const char *agent, uint
 static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
-    if (!c->enabled || !u->model.linked) return (pod_out_t){0};
+    if (!u->model.linked) return (pod_out_t){0};
     stay_shut(c);
     switch (action) {
     case CHIEF_HOME:
@@ -463,6 +449,7 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
         return live_board(u, now);
     case CHIEF_TEAM:
         // Reopen the current filter. pod_nav_sync drops it if its last member leaves.
+        (void)live_board(u, now);
         c->team = true;
         c->sent_until = 0;
         pod_live_arrange(&u->model);
@@ -488,6 +475,7 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
         c->recording = true;
         c->sending = c->invited = false;
         c->direct[0] = 0;
+        c->sent_at = 0;   // the green would hide the open microphone
         c->first_sound = c->last_sound = 0;
         c->started = now;
         return out_of(POD_FX_VOICE_BEGIN, "@chief", "");
@@ -529,6 +517,11 @@ static pod_out_t light_up(pod_ui_t *u, int x, int y, bool tap, uint32_t now, boo
 {
     const struct pod_chief *c = &u->model.chief;
     const int up = u->start_y - y;
+    if (!c->ready && !(u->model.linked && x < u->start_x && swiped(u, x, y, now))) {
+        *changed = true;   // the light is off: whatever the touch meant, unless it goes to Live, it gets the small "no"
+        u->model.chief.refused_at = now ? now : 1;
+        return (pod_out_t){0};
+    }
     if (swiped(u, x, y, now)) {
         if (x > u->start_x) return (pod_out_t){0};   // nothing lies on that side of the light
         *changed = true;
@@ -566,7 +559,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     bool dummy;
     if (!changed) changed = &dummy;
     *changed = false;
-    if (u->ota || u->pairing || !u->model.chief.enabled) return none;
+    if (u->ota) return none;
     if (down && !u->down) {
         u->down = true;
         u->down_ms = now_ms;
@@ -607,7 +600,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     if (!same_screen(u)) contact_drop(u);   // a feed replaced the screen under the finger: the rest of the contact is for nobody
     // Consume a hold on the light as soon as it settles, including the eventual lift.
     if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_CHIEF && u->hit.arg < CHIEF_MORE &&
-        chief_home(u) && now_ms - u->down_ms >= LIGHT_HOLD_MS && still(u, x, y)) {
+        chief_home(u) && u->model.chief.ready && now_ms - u->down_ms >= LIGHT_HOLD_MS && still(u, x, y)) {
         u->down = down;
         u->cancelled = true;
         *changed = true;
@@ -666,12 +659,11 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             for (int i=0;i<u->model.needs.count && !row;i++)
                 if (!strcmp(u->model.needs.row[i].id,u->hit.id)) row = &u->model.needs.row[i];
             if (!row) return none;
-            if (now_ms-u->down_ms >= 500) {
-                // Hold a waiting worker just like any other worker. Never open a notification.
+            // A closer look at a waiting worker, as at any other: held, or with no Chief to tell what it waits for.
+            if (now_ms-u->down_ms >= 500 || !c->ready) {
                 pod_nav_follow(&u->nav,&u->model,row->agent,now_ms);
                 return none;
             }
-            // A waiting tile is Chief's to tell: the light comes, about this agent.
             (void)chief_press(u,CHIEF_HOME,now_ms);
             return chief_next(u,0,row->agent,now_ms);
         }
@@ -780,10 +772,9 @@ const char *pod_ui_screen_name(const pod_ui_t *u)
 {
     if (u->ota) return "ota";
     if (u->waiting_for_host) return "waiting";
-    if (u->pairing) return "pairing";
     if (focused_agent(u)) return "agent";
     if (u->model.chief.team) return "live";
-    return u->model.chief.recording ? "listen" : "chief";
+    return !u->model.chief.ready ? "off" : u->model.chief.recording ? "listen" : "chief";
 }
 
 bool pod_ui_pet_on_screen(const pod_ui_t *u)
