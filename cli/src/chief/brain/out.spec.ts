@@ -140,7 +140,7 @@ it('one text of an agent that is refused, where all else is answered, is left ou
   expect([asked.length, asked[0].includes('drop table'), asked[1].includes('drop table')]).toEqual([2, true, false])
   expect(devices.outs).toEqual([])
   // Nor in what it is told next.
-  expect(await say('and what else', 2_400)).toBe('Two pages are live.')
+  expect(await say('how far along is the site', 2_400)).toBe('Two pages are live.')
   expect(asked).toHaveLength(3)
 })
 
