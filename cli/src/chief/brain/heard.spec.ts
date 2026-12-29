@@ -109,7 +109,11 @@ it('an order is one for an agent', () => all(isOrder, ['tell Docs to wait', 'oka
 
 it('a question is one with its mark or without', () => all(isQuestion, ["what's going on", 'who is stuck', 'Is it done', 'do you know why', 'Site xong chưa', 'có gì mới không', 'open it?', 'bao nhiêu test đã qua',
   'cái này để làm gì vậy', 'cái này là gì vậy', 'nó chạy chưa vậy', 'xong chưa', 'xong chưa vậy', 'được không', 'cái đó có đắt không ạ', 'còn cái nào nữa'],
-  ['open it', 'do it', 'do the second one', 'yes', 'không', 'keep it closed', 'chưa', 'mở đi', 'vẫn chưa', 'sao cũng được', 'ai cũng được', 'cái nào cũng được', 'không có gì', 'không sao đâu', 'tôi nghĩ là không', 'khi nào xong thì báo tôi']))
+  ['open it', 'do it', 'do the second one', 'yes', 'không', 'keep it closed', 'chưa', 'mở đi', 'vẫn chưa', 'sao cũng được', 'ai cũng được', 'cái nào cũng được', 'không có gì', 'không sao đâu', 'tôi nghĩ là không', 'khi nào xong thì báo tôi',
+  // What they say, put off, leave to somebody or want on a condition has the same words in it.
+  'mở đi chứ sao', 'mở luôn chứ còn gì nữa', 'mở luôn đi chứ gì nữa', 'được chứ sao không', 'để hôm nào đó', 'hôm nào đó đi', 'để lúc nào khác', 'khi nào xong hãy mở', 'khi nào có người thì mở', 'bao giờ xong thì gửi', 'Mia quyết thế nào thì vậy', 'tuỳ Mia thế nào', 'sao thì sao', 'sao cũng ok',
+  'tôi chưa', 'anh chưa', 'giờ thì chưa', 'hình như không', 'có gì đâu', 'có sao đâu']))
+it('and one with such words in it stays one', () => all(isQuestion, ['khi nào xong', 'bao giờ thì xong', 'Docs chưa', 'gửi chưa', 'tối nay được không', 'cái gì đó?', 'Mia quyết thế nào', 'sao vậy', 'có sao không', 'mở lúc nào', 'chắc chưa', 'vậy thì làm gì'], ['mở lúc chín giờ']))
 
 describe('what they ask for', () => {
   it('is Chief\'s own view only when they ask for one', () => all(asksView,

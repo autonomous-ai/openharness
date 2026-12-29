@@ -81,11 +81,18 @@ const ENDS_ASKING = / (?:không|chưa|gì|sao|nào|thế nào|bao nhiêu|mấy|�
 const ASKS_SHORT = /^(?:(?!(?:vẫn|còn|cũng|mới|thì|là|không) )\p{L}+ chưa|(?:được|ok|oke|okay|ổn|đúng|phải|có|cần|nên) không)(?: (?:vậy|thế|ạ|hả|nhỉ))?$/u
 /** "Sao cũng được" is any of them, "không sao đâu" no trouble, "tôi nghĩ là không" a no, "khi nào xong thì báo tôi" an order. */
 const ASKS_NOTHING = /(?:^| )cũng (?:được|ok|oke|okay|ổn)(?= |$)|(?:nghĩ|chắc|lẽ|đoán|sợ|thấy) là không$|^(?:(?:tôi|mình|anh|em|chị) )?(?:không|chưa|chẳng|chả) (?:\p{L}+ ){0,3}(?:gì|nào|ai|đâu)$|^(?:khi nào|bao giờ|lúc nào) .* (?:báo|nhắn|nhắc|gọi|bảo|nói)(?= |$)/u
+/** The words of a question in what asks nothing: said with force ("mở đi chứ sao", "chứ còn gì nữa"), some other day ("để hôm nào đó"), a
+ *  condition ("khi nào xong thì mở"), whatever somebody decides ("Mia quyết thế nào thì vậy"), and not yet ("tôi chưa", "giờ thì chưa"). */
+const SAYS_SO = new RegExp([
+  'chứ (?:còn )?(?:sao|gì)(?: (?:nữa|không))?$', '(?:^| )(?:hôm|khi|lúc|dịp|bữa|ngày) nào (?:đó|đấy|khác)(?: (?:đi|nhé|nha|vậy))?$', '^(?:khi nào|bao giờ|lúc nào|chừng nào) \\S.* (?:thì|hãy) \\S',
+  '(?:thế nào|sao|gì|nào) thì (?:vậy|thế|tuỳ|tùy|sao|làm)(?= |$)', '^(?:tuỳ|tùy|theo) ', '^(?:(?:tôi|mình|anh|em|chị|nó|họ)|.* thì) (?:vẫn )?chưa$', '(?:^| )hình như (?:là )?(?:không|chưa)$', '^có (?:gì|sao) đâu$',
+].join('|'), 'u')
 /** They ask something. "Can you open it" is one too: it gets an answer, or a question back, before anything is sent. */
 export function isQuestion(text: string): boolean {
   if (/\?\s*$/.test(text)) return true
   const said = meant(text).join(' ')
-  if (ASKS_NOTHING.test(said)) return false
+  // Of all their words: "thì" and "ok" are among those that mean nothing by themselves.
+  if ([said, plain(text)].some((one) => ASKS_NOTHING.test(one) || SAYS_SO.test(one))) return false
   return ASKS.test(said) || YET.test(said) || ASKS_SHORT.test(said) || (said.split(' ').length >= 3 && ENDS_ASKING.test(` ${said}`))
 }
 /** "Have Docs run yet": a question that a transcriber wrote without its mark. */
