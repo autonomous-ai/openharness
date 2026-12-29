@@ -65,11 +65,11 @@ export class FakeReader implements Reader {
     const found = (this.said.get(id) ?? []).filter((message) => message.n < before && message.n > after)
     return after ? found.slice(0, limit) : found.slice(-limit)
   }
-  async search(words: string, { agent, since, limit = 10 }: { agent?: string; since?: string; limit?: number } = {}): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>> {
+  async search(words: string, { agent, since, limit = 10, said }: { agent?: string; since?: string; limit?: number; said?: boolean } = {}): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>> {
     const want = words.toLowerCase().split(/\s+/)
     return this.agents().filter((one) => !agent || one.id === agent)
       .flatMap((one) => this.said.get(one.id)!.map((message) => ({ agent: one, message })))
-      .filter(({ message }) => (!since || message.at >= since) && want.every((word) => message.text.toLowerCase().includes(word)))
+      .filter(({ message }) => (!since || message.at >= since) && !(said && ['tool', 'harness'].includes(message.from)) && want.every((word) => message.text.toLowerCase().includes(word)))
       .reverse().slice(0, limit)
   }
   follow(changed: (change: ChiefChange) => void): () => void {

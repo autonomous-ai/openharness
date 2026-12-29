@@ -57,10 +57,10 @@ function world(now: number): World {
         const found = (said.get(id) ?? []).filter((message) => message.n < before && message.n > after)
         return after ? found.slice(0, limit) : found.slice(-limit)
       },
-      search: async (words, { agent, since, limit = 10 } = {}) => {
+      search: async (words, { agent, since, limit = 10, said: written } = {}) => {
         const want = words.toLowerCase().split(/\s+/)
         return [...agents.values()].filter((one) => !agent || one.id === agent).flatMap((one) => said.get(one.id)!.map((message) => ({ agent: one, message })))
-          .filter(({ message }) => (!since || message.at >= since) && want.every((word) => message.text.toLowerCase().includes(word)))
+          .filter(({ message }) => (!since || message.at >= since) && !(written && ['tool', 'harness'].includes(message.from)) && want.every((word) => message.text.toLowerCase().includes(word)))
           .sort((a, b) => (a.message.at < b.message.at ? 1 : -1)).slice(0, limit)
       },
       follow: (changed) => { followers.add(changed); return () => { followers.delete(changed) } },

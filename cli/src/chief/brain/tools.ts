@@ -72,11 +72,30 @@ export function messageLine(message: ChiefMessage, agent: string, most = MESSAGE
   return `#${message.n} ${stamp(message.at)} ${who}: ${short(said, most).replace(/\r\n?|[\n\u2028\u2029]/g, '\n  | ')}`
 }
 
-/** Where the words were found, with what is around them. */
-function around(words: string, found: string): string {
-  const flat = found.replace(/\s+/g, ' ').trim()
-  const at = Math.max(0, Math.min(...words.toLowerCase().split(/\s+/).map((word) => flat.toLowerCase().indexOf(word)).filter((i) => i >= 0), flat.length) - 120)
-  return `${at > 0 ? '…' : ''}${flat.slice(at, at + 320)}${flat.length > at + 320 ? '…' : ''}`
+/** Words this near to one another are said of one another: "Scores now: tests 51, docs 68, speed 74". */
+const NEAR = 200
+/** How many of what was found are weighed for one answer. */
+const WEIGHED = 60
+
+/** Where all the words stand nearest to one another, with what is around them, and how far apart they are. Not where one of
+ *  them first comes up: a long report names the project at its top and its numbers a page below. */
+function around(words: string, found: string): { shown: string; apart: number } {
+  const flat = found.replace(/\s+/g, ' ').trim(), low = flat.toLowerCase()
+  const wanted = [...new Set(words.toLowerCase().split(/\s+/).filter(Boolean))]
+  const places = wanted.flatMap((word, i) => [...low.matchAll(new RegExp(word.replace(/[^\p{L}\p{N}]/gu, '\\$&'), 'gu'))].map(({ index }) => ({ from: index, to: index + word.length, word: i })))
+    .sort((a, b) => a.from - b.from)
+  const held = wanted.map(() => 0)
+  let best = { from: 0, to: flat.length }, left = 0
+  for (const { to, word } of places) {
+    held[word]++
+    while (held.every(Boolean)) {
+      const first = places[left++]
+      if (to - first.from < best.to - best.from) best = { from: first.from, to }
+      held[first.word]--
+    }
+  }
+  const at = Math.max(0, best.from - 120), end = Math.min(flat.length, Math.max(at + 320, Math.min(best.to, at + 420) + 80))
+  return { shown: `${at > 0 ? '…' : ''}${flat.slice(at, end)}${flat.length > end ? '…' : ''}`, apart: best.to - best.from }
 }
 
 export async function openTools({ reader, decisions, notes, talk, log, now = Date.now, trace = untraced }: {
@@ -124,7 +143,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     },
     {
       name: 'search',
-      description: 'Find words in every agent\'s conversation, newest first. Every word must be in the message, so give one to three that matter, not a sentence.',
+      description: 'Find words in every agent\'s conversation: first where they stand together, newest first. Every word must be in the message, so give one to three that matter, not a sentence.',
       properties: {
         words: { type: 'string', description: 'One to three words.' },
         agent: { type: 'string', description: 'Only in this agent\'s conversation.' },
@@ -135,11 +154,17 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       async run(input) {
         const words = text(input.words)
         const hours = count(input.hours, 1, 24 * 30, 0)
-        const found = await reader.search(words, {
-          limit: session === 'talk' ? 8 : 12, ...(text(input.agent) && { agent: agentOf(input.agent).id }), ...(hours && { since: new Date(now() - hours * 3_600_000).toISOString() }),
+        const where = { limit: WEIGHED, ...(text(input.agent) && { agent: agentOf(input.agent).id }), ...(hours && { since: new Date(now() - hours * 3_600_000).toISOString() }) }
+        const said = await reader.search(words, { ...where, said: true })
+        const found = (said.length ? said : await reader.search(words, where)).map(({ agent, message }) => {
+          const { shown, apart } = around(words, message.from === 'person' ? message.text : withoutOrders(message.text))
+          return { shown, isNear: apart <= NEAR, line: messageLine({ ...message, text: shown }, nameOf(agent)) }
         })
         if (!found.length) return `No message has all of: ${words}. Try fewer or other words.`
-        return found.map(({ agent, message }) => messageLine({ ...message, text: around(words, message.from === 'person' ? message.text : withoutOrders(message.text)) }, nameOf(agent))).join('\n')
+        // Where the words stand together first, each newest first, and what was written twice once.
+        const seen = new Set<string>()
+        return [...found.filter(({ isNear }) => isNear), ...found.filter(({ isNear }) => !isNear)]
+          .filter(({ shown }) => !seen.has(shown) && seen.add(shown)).slice(0, session === 'talk' ? 8 : 12).map(({ line }) => line).join('\n')
       },
     },
   ]

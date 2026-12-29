@@ -103,10 +103,10 @@ export function clock({ machines, agents, messages }: Kept, at = -Infinity): Clo
       const near = known(id).filter((m) => m.n < before && m.n > (after ?? 0))
       return after === undefined ? near.slice(-limit) : near.slice(0, limit)
     },
-    search: async (words, { agent, since, limit = 20 } = {}) => {
+    search: async (words, { agent, since, limit = 20, said } = {}) => {
       const want = words.toLowerCase().split(/\s+/).filter(Boolean)
       return standing().filter((a) => !agent || a.id === agent)
-        .flatMap((a) => known(a.id).filter((m) => (!since || m.at >= since) && want.every((w) => m.text.toLowerCase().includes(w))).map((message) => ({ agent: a, message })))
+        .flatMap((a) => known(a.id).filter((m) => (!since || m.at >= since) && !(said && ['tool', 'harness'].includes(m.from)) && want.every((w) => m.text.toLowerCase().includes(w))).map((message) => ({ agent: a, message })))
         .sort((a, b) => time(b.message) - time(a.message)).slice(0, limit)
     },
     follow: (changed) => { followers.add(changed); return () => followers.delete(changed) },

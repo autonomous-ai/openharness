@@ -159,6 +159,26 @@ describe('reading', () => {
     expect((await use('talk', 'search', { words: 'yen' })).text).toContain('No message has all of: yen')
     expect(await use('talk', 'read_agent', { agent: 'Someone else' })).toMatchObject({ refused: true })
   })
+
+  // "What is the score of the ...?": the numbers stood in two messages of the evening before, behind 29 commands with both words
+  // in a file's name, and Chief said that nobody had told them (2026-12-29).
+  it('finds the numbers that an agent told, not the commands that hold the same words', async () => {
+    const report = `The kitchen is done and so is the rest. ${'More on that below. '.repeat(60)}| Room | Score | | --- | --- | | Garden | 51 | | Kitchen | 74 | ${'And more. '.repeat(60)}`
+    reader.write(site, 'agent', report)
+    reader.write(site, 'agent', 'A score of people came by, and much later on somebody asked for a tour, ' + 'which took the whole of the day and then some. '.repeat(9) + 'It ended in the kitchen.')
+    for (let i = 0; i < 40; i++) reader.write(site, 'tool', `cat kitchen-${i}.txt | score`)
+    const found = (await use('talk', 'search', { words: 'score kitchen' })).text.split('\n')
+    expect(found).toHaveLength(2)
+    expect(found[0]).toContain('| Room | Score | | --- | --- | | Garden | 51 | | Kitchen | 74 |')
+    expect(found[1]).toContain('A score of people')
+  })
+
+  it('says what was written twice once, and finds a command where nobody wrote of it', async () => {
+    for (let i = 0; i < 5; i++) reader.write(site, 'other', 'The rule of the house: ask before you order paint.')
+    expect((await use('talk', 'search', { words: 'paint' })).text.split('\n')).toHaveLength(1)
+    reader.write(site, 'tool', 'npm run brew (one) [two]')
+    expect((await use('talk', 'search', { words: 'BREW (one)' })).text).toContain('Site ran: npm run brew (one) [two]')
+  })
 })
 
 describe('Think', () => {

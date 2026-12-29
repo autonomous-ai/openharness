@@ -14,6 +14,9 @@ export interface SearchOptions {
   agent?: string
   since?: string
   limit?: number
+  /** Only what somebody wrote. The names of files and commands hold any word: 29 of the 32 messages with the two words the
+   *  person asked about were commands, and hid the two that told it (2026-12-29). */
+  said?: boolean
   /** Null for one that is no longer known: its words are not shown. */
   agentOf(machine: string, agent: string): ChiefAgent | undefined
 }
@@ -25,7 +28,7 @@ function needleOf(word: string): string {
   return runs.reduce((longest, run) => (run.length > longest.length ? run : longest), '').toLowerCase()
 }
 
-export async function search(kept: Kept, words: string, { agent, since = '', limit = LIMIT, agentOf }: SearchOptions): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>> {
+export async function search(kept: Kept, words: string, { agent, since = '', limit = LIMIT, said = false, agentOf }: SearchOptions): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>> {
   const wanted = [...new Set(words.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean))]
   if (!wanted.length) return []
   const most = Math.min(LIMIT_MAX, Math.max(1, limit)), needles = wanted.map(needleOf).filter(Boolean).sort((a, b) => b.length - a.length)
@@ -57,6 +60,7 @@ export async function search(kept: Kept, words: string, { agent, since = '', lim
             const text = message.text.toLowerCase()
             if (!wanted.every((word) => text.includes(word))) continue
             const { n, at, from: author, cut } = message
+            if (said && (author === 'tool' || author === 'harness')) continue
             const place = found.findIndex((other) => other.message.at < at)
             found.splice(place < 0 ? found.length : place, 0, { agent: whose, message: { n, at, from: author, text: message.text, ...(cut ? { cut } : {}) } })
             if (found.length > most) found.length = most
