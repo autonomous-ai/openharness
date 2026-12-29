@@ -384,7 +384,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     // It comes after four seconds.
     for (const after of [3_000, 3_150, 3_300, 3_450]) {
       it.tell('How many orders came in?')
-      await until('the microphone to be open again', () => it.pro.isListening || it.pro.speaking || null, 10_000, 10)
+      await until('the microphone to be open again', () => it.pro.isListening || it.pro.isSpeaking || null, 10_000, 10)
       await sleep(after)
       const since = it.pro.heard.length
       it.tell('Are the pictures in?')
@@ -410,7 +410,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await it.pro.light(1)
       expect(await hears(it, () => it.pro.tap())).toContain(lamp.spoken)
       it.tell('Yes.')
-      await until('the microphone to be open again', () => it.pro.isListening || it.pro.speaking || null, 10_000, 10)
+      await until('the microphone to be open again', () => it.pro.isListening || it.pro.isSpeaking || null, 10_000, 10)
       await sleep(after)
       const since = it.pro.heard.length
       it.tell('How many orders came in?')

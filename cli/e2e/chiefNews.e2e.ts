@@ -94,13 +94,15 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
       it.tell('How many orders came in?')
       expect((await it.pro.says(before)).text).toContain('Four came in this morning.')
     }
-    expect(byItself(it), 'said into the talk').toEqual([])
+    // Words that are made out late are answered into an open microphone: on the cable nothing marks that as an answer.
+    const news = (): string[] => byItself(it).filter((text) => !text.includes('Four came in this morning.'))
+    expect(news(), 'said into the talk').toEqual([])
     it.pro.hangUp()
     await it.daemon.stop()
     await it.daemon.start()
     await it.reconnect()
-    await until('the news', () => byItself(it).length || null, TOLD_MS, 100)
-    expect(byItself(it)[0]).toContain(PHOTO.said)
+    await until('the news', () => news().length || null, TOLD_MS, 100)
+    expect(news()[0]).toContain(PHOTO.said)
   })
 
   story('is told of nothing that the agent did not write, whatever the model says came of it', async (it, mind) => {
