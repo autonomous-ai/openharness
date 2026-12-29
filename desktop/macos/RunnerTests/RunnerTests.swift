@@ -349,19 +349,35 @@ final class WebViewKeyboardTests: XCTestCase {
     XCTAssertTrue(rig.window.firstResponder === holder)
   }
 
-  /// Keys the page leaves unhandled: none types into the terminal; Harness's Cmd shortcuts still act.
+  /// Keys the page leaves unhandled: none types into the terminal or goes to Flutter.
   func testKeysThePageLeavesNeverTypeIntoTheTerminal() {
     let rig = rig()
     press(rig, at: NSPoint(x: 600, y: 200))
     let holder = rig.window.firstResponder
     for (name, event) in [
       ("a", key("a", 0)), ("Esc", key("\u{1b}", 53)), ("Enter", key("\r", 36)),
-      ("Ctrl+C", key("\u{3}", 8, .control)), ("Cmd+Left", key(String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!)), 123, .command)),
-      ("Cmd+Backspace", key("\u{7f}", 51, .command)),
+      ("Ctrl+C", key("\u{3}", 8, .control)), ("Tab", key("\t", 48)),
     ] {
       XCTAssertEqual(PageKeyRoute.of(event, holder: holder), .drop, name)
     }
-    XCTAssertEqual(PageKeyRoute.of(key("w", 13, .command), holder: holder), .flutter, "a Harness shortcut")
+    // Flutter would never see their release: they go to the menu bar, whose items act on the page.
+    for (name, event) in [
+      ("Cmd+W", key("w", 13, .command)), ("Cmd+Z", key("z", 6, .command)),
+      ("Ctrl+Cmd+F", key("f", 3, [.control, .command])),
+      ("Cmd+Left", key(String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!)), 123, .command)),
+    ] {
+      XCTAssertEqual(PageKeyRoute.of(event, holder: holder), .menu, name)
+    }
+  }
+
+  /// Cmd+V read as the menu reads it, by the key: a Russian layout's "м" key is still paste.
+  func testPasteIsFoundByItsKeyOnAnyLayout() {
+    let rig = rig()
+    press(rig, at: NSPoint(x: 600, y: 200))
+    let russian = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+      windowNumber: 0, context: nil, characters: "м", charactersIgnoringModifiers: "м", isARepeat: false,
+      keyCode: 9)!
+    XCTAssertEqual(PageKeyRoute.of(russian, holder: rig.window.firstResponder), .page(#selector(NSText.paste(_:))))
   }
 
   func testCopyCutPasteAndSelectAllGoToThePage() {
