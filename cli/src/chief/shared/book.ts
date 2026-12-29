@@ -65,8 +65,22 @@ function stampOf(line: string): Stamp | null {
 
 /** A line as a record, or null for one that is not whole. */
 export function parsed(line: string): Line | null {
-  if (!stampOf(line)) return null
-  try { return JSON.parse(line) as Line } catch { return null }
+  const stamp = stampOf(line)
+  if (!stamp) return null
+  try { return Object.assign(JSON.parse(line) as Line, stamp) } catch { return null }
+}
+
+/** The whole lines of [fd] from [at] until [to], a megabyte of them or one longer line at a time, and where those end. */
+function* blocks(fd: number, at: number, to: number): Generator<{ lines: string[]; end: number }> {
+  for (let length = BLOCK; at < to;) {
+    const block = Buffer.alloc(Math.min(length, to - at)), isLast = at + block.length >= to
+    readSync(fd, block, 0, block.length, at)
+    const end = block.lastIndexOf(NEW_LINE)
+    // A line longer than the block, or the start of one that was never finished.
+    if (end < 0) { if (isLast) return; length *= 2; continue }
+    length = BLOCK
+    yield { lines: block.toString('utf8', 0, end).split('\n'), end: at += end + 1 }
+  }
 }
 
 /** One of the files, read on from where it was. */
@@ -87,7 +101,7 @@ class Log {
 
   /** Reads what was written since, a block at each step, and gives each whole line that is new. A file written anew is read
    *  from its start, and only what comes after what was had is new. */
-  * read(each: (line: string, stamp: Stamp) => void): Generator<void> {
+  * read(each: (line: Line) => void): Generator<void> {
     let fd: number
     try { fd = openSync(this.path, 'r') } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -99,28 +113,17 @@ class Log {
       const { ino, size: bytes } = fstatSync(fd, { bigint: true }), size = Number(bytes)
       const before = this.file === ino && size >= this.at ? null : this.have
       if (before) { this.have = {}; this.marks = []; this.at = this.kept = 0; this.file = ino }
-      for (let length = BLOCK; this.at < size;) {
-        const block = Buffer.alloc(Math.min(length, size - this.at))
-        readSync(fd, block, 0, block.length, this.at)
-        const end = block.lastIndexOf(NEW_LINE) + 1
-        if (!end) {
-          // A line longer than the block, or the start of one that was never finished.
-          if (this.at + block.length >= size) break
-          length *= 2
-          continue
-        }
-        length = BLOCK
+      for (const { lines, end } of blocks(fd, this.at, size)) {
         this.marks.push({ at: this.at, have: { ...this.have } })
-        for (let from = 0; from < end;) {
-          const to = block.indexOf(NEW_LINE, from), line = block.toString('utf8', from, to), stamp = parsed(line) && stampOf(line)
-          from = to + 1
+        for (const text of lines) {
+          const line = parsed(text)
           // One that was cut after its stamp has no number: the next line written, or given again, has that.
-          if (!stamp) { if (line) this.broken++; continue }
-          const had = this.have[stamp.on] ?? 0
-          if (stamp.n > had) this.have[stamp.on] = stamp.n
-          if (stamp.n > Math.max(had, before?.[stamp.on] ?? 0)) each(line, stamp)
+          if (!line) { if (text) this.broken++; continue }
+          const had = this.have[line.on] ?? 0
+          if (line.n > had) this.have[line.on] = line.n
+          if (line.n > Math.max(had, before?.[line.on] ?? 0)) each(line)
         }
-        this.at += end
+        this.at = end
         yield
       }
       this.isCut = this.at < size
@@ -141,25 +144,16 @@ class Log {
     const lines: string[] = []
     if (!Object.entries(this.have).some(([on, n]) => n > (have[on] ?? 0))) return { lines, more: false }
     // From the last megabyte before which nothing is missing.
-    let at = this.marks.findLast((mark) => Object.entries(mark.have).every(([on, n]) => n <= (have[on] ?? 0)))?.at ?? 0
+    const from = this.marks.findLast((mark) => Object.entries(mark.have).every(([on, n]) => n <= (have[on] ?? 0)))?.at ?? 0
     const fd = openSync(this.path, 'r')
     try {
       let bytes = 0
-      for (let length = BLOCK; at < this.at;) {
-        const block = Buffer.alloc(Math.min(length, this.at - at))
-        readSync(fd, block, 0, block.length, at)
-        const end = block.lastIndexOf(NEW_LINE) + 1
-        if (!end) { length *= 2; continue }
-        for (let from = 0; from < end;) {
-          const to = block.indexOf(NEW_LINE, from), stamp = stampOf(block.toString('latin1', from, Math.min(to, from + 90)))
-          if (stamp && stamp.n > (have[stamp.on] ?? 0) && to - from <= LINE_BYTES) {
-            if (lines.length && bytes + to - from > most) return { lines, more: true }
-            lines.push(block.toString('utf8', from, to))
-            bytes += to - from
-          }
-          from = to + 1
-        }
-        at += end
+      for (const block of blocks(fd, from, this.at)) for (const line of block.lines) {
+        const stamp = stampOf(line), size = Buffer.byteLength(line)
+        if (!stamp || stamp.n <= (have[stamp.on] ?? 0) || size > LINE_BYTES) continue
+        if (lines.length && bytes + size > most) return { lines, more: true }
+        lines.push(line)
+        bytes += size
       }
       return { lines, more: false }
     } finally { closeSync(fd) }
@@ -199,7 +193,7 @@ export class Book {
   private readonly mine = each(() => new Set<number>())
 
   /** Makes the folder where there is none. [eachLine]: told every line as it is read, in place of `news` keeping them. */
-  constructor(readonly folder: string, private readonly now: () => number = Date.now, private readonly eachLine?: (kind: Kind, line: string, stamp: Stamp) => void) {
+  constructor(readonly folder: string, private readonly now: () => number = Date.now, private readonly eachLine?: (kind: Kind, line: Line) => void) {
     secureStateDirectory(folder)
     const { me, forgot, isHalf } = this.identity()
     this.me = me
@@ -236,16 +230,10 @@ export class Book {
   // ── Reading ───────────────────────────────────────────────────────────────────────────────────────
 
   private * steps(kinds: readonly Kind[] = KINDS, give: (kind: Kind, line: Line) => void = (kind, line) => { this.pending[kind].push(line) }): Generator<void> {
-    for (const kind of kinds) {
-      const log = this.logs[kind]
-      yield* log.read((line, stamp) => {
-        if (this.eachLine) return this.eachLine(kind, line, stamp)
-        if (stamp.on === this.me && this.mine[kind].has(stamp.n)) return
-        const record = parsed(line)
-        if (record) give(kind, record)
-        else log.broken++
-      })
-    }
+    for (const kind of kinds) yield* this.logs[kind].read((line) => {
+      if (this.eachLine) this.eachLine(kind, line)
+      else if (line.on !== this.me || !this.mine[kind].has(line.n)) give(kind, line)
+    })
   }
 
   /** Reads on in every file. */
@@ -329,33 +317,6 @@ export class Book {
       }
       this.readOn()
       return count
-    })
-  }
-
-  /** Lines from before they were known by where they were written: Chief's own process gives them what they lack, once. */
-  adopt(): void {
-    const old = (text: string): boolean => text.split('\n').some((line) => line && !stampOf(line) && line.startsWith('{"'))
-    const texts = Object.fromEntries((['decisions', 'talk'] as const).map((kind) => [kind, readState(this.path(kind), 'trust', (text) => text)]))
-    if (!Object.values(texts).some((read) => read.state === 'ok' && old(read.value))) return
-    this.locked(() => {
-      const letters = this.me.slice(0, 3), named = (id: unknown) => (typeof id === 'string' && /^d\d+$/.test(id) ? `${id}-${letters}` : id)
-      for (const kind of ['decisions', 'talk'] as const) {
-        const read = readState(this.path(kind), 'trust', (text) => text.split('\n').filter(Boolean))
-        if (read.state !== 'ok') continue
-        const last = new Map<unknown, string>()
-        let n = Math.max(0, ...read.value.map((line) => stampOf(line)).filter((stamp) => stamp?.on === this.me).map((stamp) => stamp!.n))
-        const lines = read.value.flatMap((line) => {
-          if (stampOf(line)) return [line]
-          let record: Record<string, unknown>
-          try { record = JSON.parse(line) as Record<string, unknown> } catch { return [] }
-          const id = kind === 'decisions' ? named(record.id) : undefined
-          const at = Date.parse(String((kind === 'decisions' ? record.called : undefined) ?? record.t))
-          const w = writtenAt(Number.isFinite(at) ? at : 0, last.get(id))
-          if (id !== undefined) last.set(id, w)
-          return [JSON.stringify({ on: this.me, n: ++n, w, ...record, ...(id !== undefined && { id }), ...(record.table !== undefined && { table: named(record.table) }) })]
-        })
-        atomicWriteFile(this.path(kind), lines.map((line) => `${line}\n`).join(''), 'trust')
-      }
     })
   }
 

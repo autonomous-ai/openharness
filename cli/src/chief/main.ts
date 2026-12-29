@@ -64,7 +64,6 @@ export async function runChief(parts: ChiefParts, signal: AbortSignal, log: Log)
   await holding(mine, async () => {
     // Before anything here is read: it finishes a forgetting that broke off.
     const book = new Book(mine)
-    book.adopt()
     try { await runIn(book, since, parts, signal, log) } finally { tellRunning(mine, null) }
   }, HOLD_MS)
 }

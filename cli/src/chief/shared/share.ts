@@ -13,7 +13,7 @@ import { gunzip, gzip } from 'node:zlib'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefLine } from '../types.js'
-import { Book, empty, holding, KINDS, none, parsed, type Forgot, type Have, type Lines, type Page, type Stamp } from './book.js'
+import { Book, empty, holding, KINDS, none, type Forgot, type Have, type Line, type Lines, type Page } from './book.js'
 
 /** After a line, for those that come with it. */
 export const SOON_MS = 300
@@ -148,8 +148,6 @@ interface Peer {
 export interface ShareDeps {
   /** Chief's own folder for the account signed in here; null with nobody signed in. */
   folder(): string | null
-  /** This computer's id in the account. */
-  self(): string
   /** The account's other computers that are pinned here. Null while the list is not known. */
   computers(): Array<{ id: string; isOn: boolean }> | null
   /** One sealed request to one of them. Rejects with its error's code. */
@@ -351,9 +349,9 @@ export class Share {
     if (this.open?.folder !== folder) {
       this.volumes.clear()
       this.said.clear()
-      this.open = new Book(folder, this.now, (kind, line, stamp) => {
-        if (kind === 'decisions') this.became(line, stamp.on)
-        else if (kind === 'settings') this.setTo(line, stamp)
+      this.open = new Book(folder, this.now, (kind, line) => {
+        if (kind === 'decisions') this.became(line)
+        else if (kind === 'settings') this.setTo(line)
       })
       for (const peer of this.peers.values()) peer.said = undefined
       const kept = readState(join(folder, 'share.json'), 'cache', jsonObject), { to, n } = kept.state === 'ok' ? kept.value : {}
@@ -381,8 +379,8 @@ export class Share {
 
   /** The newest word on each Pro's loudness. */
   private readonly volumes = new Map<string, { w: string; on: string; level: number }>()
-  private setTo(line: string, { on, w }: Stamp): void {
-    const { pro, volume: level } = parsed(line) as unknown as { pro: string; volume: number }, had = this.volumes.get(pro)
+  private setTo(line: Line): void {
+    const { on, w, pro, volume: level } = line as Line & { pro: string; volume: number }, had = this.volumes.get(pro)
     if (had && (had.w > w || (had.w === w && had.on > on))) return
     this.volumes.set(pro, { w, on, level })
     this.deps.volume?.(pro, level)
@@ -497,7 +495,6 @@ export class Share {
     return this.alone(async () => {
       let book = this.book()
       if (!book) return 0
-      let isNew = false
       if (said.forgot && !(book.forgot && book.forgot.w >= said.forgot.w)) {
         await this.forgetHere(book.folder, said.forgot)
         book = this.book()!
@@ -514,7 +511,7 @@ export class Share {
       const count = book.take(lines, said.base)
       this.prune()
       // A Chief that thinks keeps its own page.
-      if (page && !this.thinks && book.takePage(page)) isNew = true
+      const isNew = page && !this.thinks && book.takePage(page)
       peer.said = said
       peer.heardAt = this.now()
       peer.goneAt = undefined
@@ -606,14 +603,6 @@ export class Share {
   get isWaiting(): boolean { return this.since !== undefined || this.owed().length > 0 }
 
   // ── Who thinks ────────────────────────────────────────────────────────────────────────────────────
-
-  /** The computer whose Chief thinks, by its id, asked of each where no Chief is at work here. Null: none is anywhere. */
-  async thinker(): Promise<string | null> {
-    if (this.since === undefined) await Promise.all(this.exchangeAll())
-    const last = this.others().sort((a, b) => (isLater(a.said!, b.said!) ? -1 : 1))[0]
-    if (this.since !== undefined && !(last && isLater(last.said!, { since: this.since, me: this.open?.me ?? '' }))) return this.deps.self()
-    return last?.id ?? null
-  }
 
   /** The other computers whose Chief is at work. */
   private others(): Peer[] {
@@ -766,13 +755,9 @@ export class Share {
 
   /** A line of a decision that is being answered: it says what became of that. One whose words did not arrive may be
    *  answered anywhere again; one that was answered here stays so for those who have not had the line. */
-  private became(line: string, on: string): void {
-    // Within a text the quotes are written otherwise.
-    if (line.includes('"how":"said"')) { const id = /"id":"([\w-]{1,40})"/.exec(line)?.[1]; if (id) this.said.add(id) }
-    if (!this.taken.size) return
-    let record: { id?: unknown; how?: unknown }
-    try { record = JSON.parse(line) as typeof record } catch { return }
-    const held = typeof record.id === 'string' ? this.taken.get(record.id) : undefined
-    if (held && held.by === on && !(record.how && on === this.open?.me)) this.taken.delete(record.id as string)
+  private became(line: Line): void {
+    const { on, id, how } = line as Line & { id: string }
+    if (how === 'said') this.said.add(id)
+    if (this.taken.get(id)?.by === on && !(how && on === this.open?.me)) this.taken.delete(id)
   }
 }

@@ -533,8 +533,7 @@ computer that does not answer in that time stops nothing.
    computer, sealed. The log says how many lines came from another computer.
 5. Compatibility: a Harness from before this refuses the request, and is asked again when it is next back. A line is kept
    and passed on as it came, with what a newer Chief wrote in it.
-6. Migration and rollback: lines from before are given `on`, `n` and `w`, and ids their letters, once. A Chief from before
-   reads the file as it did, by the last line of an id.
+6. Migration and rollback: none. A Chief from before reads the file as it did, by the last line of an id.
 7. Audience: the account's own computers, asked at each request (`noticeSender`). [Forgetting](#forgetting) reaches each copy.
 8. Identity: each computer's own, as its notices. Another account signed in has another folder.
 9. Failure: Chief works on alone, and the log says once that a computer could not be reached. Nothing waits for another

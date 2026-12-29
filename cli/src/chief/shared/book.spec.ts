@@ -223,24 +223,6 @@ describe('talk', () => {
   })
 })
 
-describe('what was there before', () => {
-  it('gets its marks once, in its order, and its ids their letters', () => {
-    const at = folder()
-    const b = new Book(at, now)
-    writeFileSync(join(at, 'decisions.jsonl'), `${[decision('d1'), decision('d2'), { ...decision('d1'), how: 'said', called: '2026-12-29T04:00:00.000Z' }, { ...decision('d1'), how: 'said', called: '2026-12-29T04:00:00.000Z', outcome: 'done' }].map((d) => JSON.stringify(d)).join('\n')}\n{"id":"d3","t`)
-    writeFileSync(join(at, 'talk.jsonl'), `${JSON.stringify({ ...talk('yes'), table: 'd1' })}\n`)
-    b.adopt()
-    const x = b.me.slice(0, 3)
-    const lines = news(b)
-    expect(lines.map(({ on, n, w, id, table }) => [on === b.me, n, w, id ?? table])).toEqual([
-      [true, 1, '2026-12-29T03:00:00.000Z', `d1-${x}`], [true, 2, '2026-12-29T03:00:00.000Z', `d2-${x}`],
-      [true, 3, '2026-12-29T04:00:00.000Z', `d1-${x}`], [true, 4, '2026-12-29T04:00:00.001Z', `d1-${x}`], [true, 1, '2026-12-29T03:00:00.000Z', `d1-${x}`]])
-    const before = file(b, 'decisions')
-    new Book(at, now).adopt()
-    expect(file(b, 'decisions')).toBe(before)
-  })
-})
-
 describe('the page', () => {
   it('is the newest, by when it was written there', () => {
     const [a, b] = [book(), book()]

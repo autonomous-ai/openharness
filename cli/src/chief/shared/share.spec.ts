@@ -39,7 +39,7 @@ class Computer {
 
   start(): Share {
     return new Share({
-      folder: () => this.folder, self: () => this.id, computers: () => (this.isKnown ? net.filter((other) => other !== this).map(({ id, isOn }) => ({ id, isOn })) : null),
+      folder: () => this.folder, computers: () => (this.isKnown ? net.filter((other) => other !== this).map(({ id, isOn }) => ({ id, isOn })) : null),
       without: async (body) => {
         const ran = this.chief !== null
         this.chief = null
@@ -857,18 +857,6 @@ describe('forget', () => {
     chmodSync(held, 0o700)
     await desk.share.forget()
     expect(desk.all).not.toContain('SECRET')
-  })
-})
-
-describe('who thinks, for one who asks', () => {
-  it('is told by any computer, with Chief there or not, and is nobody where none runs', async () => {
-    const [desk, laptop, mini] = [new Computer('desk'), new Computer('laptop'), new Computer('mini')]
-    expect(await mini.share.thinker()).toBeNull()
-    await desk.plug()
-    expect([await desk.share.thinker(), await mini.share.thinker()]).toEqual(['desk', 'desk'])
-    await pass(1_000)
-    await laptop.plug()
-    expect([await desk.share.thinker(), await laptop.share.thinker(), await mini.share.thinker()]).toEqual(['laptop', 'laptop', 'laptop'])
   })
 })
 

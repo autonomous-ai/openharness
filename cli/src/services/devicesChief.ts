@@ -6,8 +6,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { chiefFolder } from '../chief/folder.js'
-import type { Share } from '../chief/shared/share.js'
-import type { ChiefLine } from '../chief/types.js'
+import type { Share, ShareDeps } from '../chief/shared/share.js'
 import type { WatchDesk } from '../chief/watch/remote.js'
 import type { MachineListCache } from '../device/machineList.js'
 import { linkedMachines } from '../lib/accountDial.js'
@@ -17,61 +16,27 @@ import { errorKind } from '../lib/log.js'
 const LIST_MS = 3_000
 const LIST_FRESH_MS = 45_000
 
-export interface ChiefSharingDeps {
+/** As Share is given them, and what tells it of the account's computers. */
+export interface ChiefSharingDeps extends Required<Pick<ShareDeps, 'ask' | 'tell' | 'without' | 'changed' | 'volume' | 'over' | 'log'>> {
   dataDir: string
   /** This computer's id in the account, empty while nobody is signed in or it is not known yet. */
   self(): string
   machines: Pick<MachineListCache, 'list' | 'find' | 'refresh'>
   linked(machineId: string): boolean
-  /** One sealed request to another computer. */
-  ask(machineId: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
-  /** A line on Chief's stream. */
-  tell(line: ChiefLine): boolean
-  /** Runs [body] with Chief's process stopped (cable/chiefPro.ts). */
-  without<T>(body: () => Promise<T>): Promise<T>
-  /** Whether the lane is needed may have changed (`isWaiting`). */
-  changed(): void
-  /** How loud a Pro is to speak, as the person asked for at another computer, or here (cable/chiefVolume.ts). */
-  volume(pro: string, level: number): void
-  /** They took the talk that was on here over at another computer (cable/chiefPro.ts). */
-  over(): void
-  log(line: string): void
 }
 
 /** `later`: the names of those that could not be told yet, and are as soon as they are back. */
 export type Forgotten = { ok: true; later: string[] } | { ok: false }
 
-export interface ChiefSharing {
-  /** The devices start. */
-  resume(): void
-  proCame(): void
-  /** The last one here was unplugged. */
-  proWent(): void
-  chiefCame(): void
-  chiefWent(): void
-  wrote(to?: string): void
-  /** The person asked here for another loudness of a Pro's. */
+/** Share's own, once its code is there. */
+export interface ChiefSharing extends Pick<Share, 'resume' | 'proCame' | 'proWent' | 'chiefCame' | 'chiefWent' | 'wrote' | 'acted' | 'talks' | 'take' | 'heard' | 'listed' | 'back' | 'gone' | 'stop'> {
   setVolume(pro: string, level: number): void
-  /** They did something at this computer: at a Pro, or it was unlocked. */
-  acted(): void
-  /** A talk with Chief is on here, or is over. */
-  talks(on: boolean): void
-  /** Whether Chief may begin one here. */
   mayBegin(): boolean
-  /** Whether the person's words for a decision may go from here. */
-  take(id: string): Promise<boolean>
   forget(): Promise<Forgotten>
-  /** What a computer of the account's asks: [from] was checked to be one. */
-  heard(from: string, payload: unknown): Promise<Record<string, unknown>>
-  /** The list of computers was read. */
-  listed(): void
-  back(machineId: string): void
   /** It answers on the lane. */
   alive(machineId: string): void
-  gone(machineId: string): void
   /** Whether the lane is to be held for this, with no dial here or elsewhere. */
   isWaiting(): boolean
-  stop(): void
 }
 
 export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
@@ -79,7 +44,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
   const lost = new Set<string>()
   const folder = (): string | null => chiefFolder(deps.self(), deps.dataDir)
   const load = (): Promise<Share> => loading ??= import('../chief/shared/share.js').then(({ Share }) => share = new Share({
-    folder, self: deps.self, tell: deps.tell, without: deps.without, ask: deps.ask, changed: deps.changed, volume: deps.volume, over: deps.over, log: deps.log,
+    ...deps, folder,
     computers: () => {
       const { machines, source } = deps.machines.list()
       return source === 'signed-out' ? null : linkedMachines(machines, deps.linked).map(({ machineId }) => ({ id: machineId, isOn: deps.machines.find(machineId)?.state !== 'offline' }))
