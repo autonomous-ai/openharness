@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent, Decision } from '../types.js'
-import { asksPicture, asksStatus, type Tongue } from './heard.js'
-import { everything, GOING_LETTERS, project, type GoingAsked } from './going.js'
+import { asksPicture, asksStatus, asksTrouble, type Tongue } from './heard.js'
+import { everything, GOING_LETTERS, project, troubles, type GoingAsked } from './going.js'
 import { sectionsOf, stamp, withPassing, writeSection } from './page.js'
 
 // A Tuesday.
@@ -251,6 +251,44 @@ describe('"and the shop?"', () => {
     expect(of('còn shop thì sao?', SMALL, { tongue: 'vi' })!.text).toBe('Trang thực đơn đã lên, tiếp theo là ảnh.')
     const lines: Lines = { 'Tiệm bánh': { points: [['Trang đặt bánh đã lên'], ['Tiếp theo: ảnh bánh mới']] } }
     expect(of('thế còn tiệm bánh?', lines, { tongue: 'vi' })!.text).toBe('Trang đặt bánh đã lên. Tiếp theo: ảnh bánh mới.')
+  })
+})
+
+// The model took five seconds for it, and said "Nothing broken, the fix failed both tries" (2026-12-30).
+describe('"is anything broken?"', () => {
+  const of = (lines: Lines, more: Partial<GoingAsked> = {}) => troubles({ page: pageOf(lines), open: [], agentOf: () => undefined, behind: { agents: 0, starting: false }, tongue: 'en', now: NOW, ...more })
+  const FAILED: Lines = { Kettle: { points: [['The new lid failed both tests', 10]], en: 'The new lid failed both tests.' } }
+
+  it('is every project in which something is, what is stuck now before what failed', () => {
+    expect(of({ ...FAILED, ...SMALL })!.text).toBe('Billing: card payments fail on phones, cause not known. Kettle: the new lid failed both tests.')
+    expect(of({ ...FAILED, ...SMALL })!.projects).toEqual(['Billing', 'Kettle'])
+    expect(of(SMALL, { tongue: 'vi' })!.text).toBe('Billing: thanh toán thẻ trên điện thoại đang lỗi.')
+    // What is told of it first is another thing: the sentence that says it is taken.
+    expect(of({ Billing: { ...SMALL.Billing!, en: 'The new invoices are out.', more: ['Card payments fail on phones.'] } })!.text).toBe('Billing: card payments fail on phones.')
+  })
+
+  it('is as many as there is time for, and how many more', () => {
+    const many = Object.fromEntries(['Garden', 'Choir', 'Mural', 'Museum', 'Porch', 'Timetable'].map((name) => [name, { points: [['Stuck: nobody has the key to the cellar']], en: 'Nobody has the key to the cellar, so nothing can start there.' }])) as Lines
+    const { text, projects } = of(many)!
+    expect(text.length).toBeLessThanOrEqual(GOING_LETTERS)
+    expect(text).toMatch(/ (?:Three|Four|Five) more have trouble\.$/)
+    expect(projects.length).toBeGreaterThan(0)
+  })
+
+  it('is that nothing is, as far as it has read', () => {
+    const { Shop } = SMALL as { Shop: Lines[string] }
+    expect(of({ Shop })!.text).toBe('Nothing that I know of.')
+    expect(of({ Shop }, { tongue: 'vi' })!.text).toBe('Chưa thấy gì hỏng cả.')
+    expect(of({ Shop }, { behind: { agents: 5, starting: false } })!.text).toBe('Nothing that I know of. I am still reading 5 of your agents.')
+    // It was, and is mended.
+    expect(of({ Kettle: { points: [['The lid that failed is fixed']] } })!.text).toBe('Nothing that I know of.')
+    expect(of({})).toBeUndefined()
+  })
+
+  it('is asked in many ways, and not where they name a thing', () => {
+    for (const heard of ['Is anything broken?', 'anything broken', "What's broken?", 'did anything fail', 'did anything break overnight?', 'is anything on fire', 'does anything not work', "what isn't working", 'anything failing?', 'okay, is anything stuck right now?', 'có gì hỏng không', 'có lỗi gì không', 'có trục trặc gì không', 'cái gì đang lỗi']) expect([heard, asksTrouble(heard)]).toEqual([heard, true])
+    // The last four may be about what was just spoken of.
+    for (const heard of ['is the lift still broken?', 'is the shop broken', 'the kettle is broken', 'what is wrong with the shop', 'no problem', "that's not working", 'nothing is broken', 'is anything new', 'what broke the kettle', 'tell Docs that something is broken', 'why did it fail', 'if anything breaks, tell me', 'something broke', 'any problems?', 'is something wrong?', 'what went wrong', 'có vấn đề gì không']) expect([heard, asksTrouble(heard)]).toEqual([heard, false])
   })
 })
 

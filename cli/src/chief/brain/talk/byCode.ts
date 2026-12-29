@@ -9,14 +9,14 @@ import { isOpen } from '../check.js'
 import { choiceOf, goesAhead } from '../choice.js'
 import { LATER_MS } from '../decisions.js'
 import { endingIn, endsBy, endsUnasked } from '../ending.js'
-import { everything, project } from '../going.js'
-import { answersIt, asksAgain, asksBackground, asksBeside, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksViewOf, asksWhatFor, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, chosenOf, content, doubts, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
+import { everything, project, troubles } from '../going.js'
+import { answersIt, asksAgain, asksBackground, asksBeside, asksDecided, asksElse, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStuck, asksTrouble, asksViewOf, asksWhatFor, asksWhichOne, asksWhy, beforeDoubt, beforeEnough, beginsNo, chosenOf, content, doubts, forbidden, hadEnough, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, namesThing, optionOf, ordersIt, piecesOf, plain, readsAsAnswer, readsAsWish, saidOfIt, saysBye, saysNot, saysStop, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, turnsAway, understood, wantsAsked, wantsQuiet, wrongTongue } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
 import { agrees_, agreesTo, leaving, letsGo, saysDone } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { type Mention, mentioned, NAMED, named, namedIn, whichOf } from '../names.js'
 import { nearTo } from '../near.js'
-import { asksOfItself, enoughUntil, greetSaid, isAtIt, isGreeting, ofItselfSaid, quietSaid, whenIn } from '../opening.js'
+import { afterPutOff, asksOfItself, enoughUntil, greetSaid, isAtIt, isGreeting, ofItselfSaid, quietSaid, whenIn } from '../opening.js'
 import { couldDo } from '../could.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
 import { inWords, leftSaid, moreWaits, offSaid, stuckSaid, wantsTopic } from '../picking.js'
@@ -642,10 +642,11 @@ export function openByCode(talk: Talking): ByCode {
     }
     // How everything goes, and how one project stands: from the page and what is open, where that has words for it (going.ts).
     const around = { page: talk.notes.page(), open: talk.decisions.open(), agentOf: (id: string) => talk.reader.agent(id), tongue: talk.tongue, now: talk.now() }
-    const isAll = asksPicture(heard), going = isAll ? everything({ ...around, heard, behind: talk.behind(), before: talk.past.filter((one) => !talk.halfHeard.has(one.t)) }) : asked ? undefined : project({ ...around, heard })
+    const isAll = asksPicture(heard), own = afterPutOff(heard), isTrouble = !asked && asksTrouble(own)
+    const going = isAll ? everything({ ...around, heard, behind: talk.behind(), before: talk.past.filter((one) => !talk.halfHeard.has(one.t)) }) : asked ? undefined : isTrouble ? troubles({ ...around, behind: talk.behind() }) : project({ ...around, heard: own })
     if (going) {
       turn.code.push(...going.code)
-      return did(isAll ? 'they ask how everything goes' : `they ask how ${going.projects[0]} stands`, () => talk.finish(turn, going.text, { asks: asked?.id, ...(isAll && { told: talk.toldFirst('found') }) }))
+      return did(isAll ? 'they ask how everything goes' : isTrouble ? 'they ask whether anything is broken' : `they ask how ${going.projects[0]} stands`, () => talk.finish(turn, going.text, { asks: asked?.id, ...(isAll && { told: talk.toldFirst('found') }) }))
     }
     const loud = loudness(heard, asked, named.length > 0 || isOrder(heard))
     if (loud) return did('they speak of how loud Chief is: it is set, then said', () => turnUp(turn, loud))

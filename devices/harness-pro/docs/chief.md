@@ -118,6 +118,7 @@ biggest feature"). `brain/opening.ts`:
 - Again, for as long as it waits: an hour after it was last put to them, then two, four and so on up to a day. "Later" and
   "not now" are an hour, a time they say is that time ("one second" is two minutes): then it comes back by itself. Of several that
   they gave a minute for, "later" is to the one before them, and the next comes with it.
+- "Not now, how's the shop?" is an answer to that alone, and Chief begins none for an hour.
 - "Enough for now", "I have to go", "the rest later" and "not now" in the middle of several (`saysEnough`, words.ts) end the talk: nothing
   is answered, sent or put off, and they hear how many wait on their screen. Chief begins none for an hour, "for today" until the
   morning. "Yes. Enough for now." is the answer, and then the end. Where the question is whether it is enough, it is their answer.
@@ -389,7 +390,9 @@ Chief to devices:
   never less than what is stuck or the day. What they were told in the last hour is not told again: "This is new since we last
   spoke.", or that nothing is; and to "what did I miss?" it is what moved since they last talked: "This is new since last
   night." News of an hour or more says how old it is. After it "and the shop?" gets all that is said of the shop aloud, and how
-  much waits for them there. Where the page has no words in their language, or they ask more than that, the model answers.
+  much waits for them there. "Is anything broken?" gets the projects in which something is stuck or failed, what is stuck now
+  first, three at most, or that Chief knows of nothing. Where the page has no words in their language, or they ask more than that,
+  the model answers.
 - **What is said of a project aloud** (`brain/passing.ts`). The page's lines are in the agents' words, which the person has never
   read: "row 6 red, bar 1". So above them stands the one thing that matters most to them now, in ten words or so, and up to two
   sentences more for when they ask for this one. They begin with `>` and `>>`, in English, and in Vietnamese once they speak that with

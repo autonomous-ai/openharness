@@ -244,6 +244,24 @@ export function everything(asked: GoingAsked): Going | undefined {
   }
 }
 
+const NO_TROUBLE: Record<Tongue, string> = { en: 'Nothing that I know of.', vi: 'Chưa thấy gì hỏng cả.' }
+/** What is wrong there: the sentence written for them that says so, else as the page has it. */
+const wrongIn = (s: Section, tongue: Tongue, now: number): string => aloudOf(s, tongue, now).find(hasFailed) ?? fromPoints({ project: s.project, lines: s.lines.filter(hasFailed) }, tongue, now) ?? (s.lines.some(isBroken) ? STUCK : FAILED)[tongue]
+/** The answer to "is anything broken?": each project in which something is, what is stuck now before what failed. The model took five
+ *  seconds for it, and said "Nothing broken, the fix failed both tries" (2026-12-30). Undefined where the page is empty. */
+export function troubles({ page, behind, tongue, now }: Pick<GoingAsked, 'page' | 'behind' | 'tongue' | 'now'>): Going | undefined {
+  const sections = sectionsOf(page, now), still = behindSaid(behind, tongue)
+  if (!sections.length) return undefined
+  const bad = sections.filter((s) => s.lines.some(hasFailed)).map((s) => ({ project: s.project, line: named(wrongIn(s, tongue, now), s), isNow: s.lines.some(isBroken), at: movedAt(s, now) })).sort((a, b) => Number(b.isNow) - Number(a.isNow) || b.at - a.at)
+  const code = [`Said by code, from the page: something is stuck or failed in ${bad.length} of ${sections.length} projects.`]
+  for (let n = Math.min(TOLD, bad.length); n > 0; n--) {
+    const more = bad.length - n, others = !more ? '' : tongue === 'vi' ? `${upper(count(more, 'vi'))} dự án nữa có trục trặc.` : `${upper(count(more, 'en'))} more ${more === 1 ? 'has' : 'have'} trouble.`
+    const some = bad.slice(0, n), text = [...some.map((one) => one.line), others, still].filter(Boolean).join(' ')
+    if (text.length <= GOING_LETTERS || n === 1) return { text, projects: some.map((one) => one.project), code }
+  }
+  return { text: [NO_TROUBLE[tongue], still].filter(Boolean).join(' '), projects: [], code }
+}
+
 /** What may stand around a project's name when they only want to know how it stands. "Update the shop" and "tell the shop" are
  *  orders. */
 const AROUND = new RegExp(`(?:^| )(?:${[

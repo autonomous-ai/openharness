@@ -477,6 +477,21 @@ describe('Chief begins', () => {
     }
   })
 
+  // The model took six seconds for either, with the page beside it (2026-12-30).
+  it('and how one project stands, or whether anything is broken, is said by code there too', async () => {
+    mind = () => '<say>[calm] The model said it.</say>'
+    for (const [words, answer] of [["not now, how's the shop?", 'The new menu page is live, and photos come next.'], ['wait, how is the shop doing?', 'The new menu page is live, and photos come next.'], ['later. Is anything broken?', 'Billing: card payments fail on phones, and nobody knows why.'], ['is anything broken?', 'Billing: card payments fail on phones, and nobody knows why.']] as const) {
+      const at = stamp(Date.now())
+      notes.writePage(`## Billing\n> Card payments fail on phones, and nobody knows why. (${at})\n- Stuck: card payments fail on phones (${at})\n\n## Shop\n> The new menu page is live, and photos come next. (${at})\n- The menu page is live (${at})\n`)
+      const d = waits('Phone prices')
+      await pass(20_100)
+      expect((await say(words)).slice(0, answer.length), words).toBe(answer)
+      talk.line({ over: 'silence' })
+      decisions.close(d.id, 'moved_on')
+      await pass(4 * 60 * 60_000)
+    }
+  })
+
   it('and what they asked for is not cut for its sake: it comes once they have heard that', async () => {
     const at = stamp(Date.now())
     notes.writePage(`## Billing\n> Card payments fail on phones, and nobody knows why. (${at})\n- Stuck: card payments fail on phones (${at})\n\n## Shop\n> The new menu page is live, and photos come next. (${at})\n- The menu page is live (${at})\n\n## Garden\n> The plant list is in order again. (${at})\n- The list is in order (${at})\n`)

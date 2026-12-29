@@ -826,6 +826,13 @@ const STUCK = /\b(?:stuck|blocked|failing|failed|in trouble|having (?:trouble|pr
 const WHO = /\b(?:who|anyone|anybody|everyone|(?:which|what|any) agents?)\b|(?:^|\s)(?:ai|agent nào|có ai|đứa nào|con nào)(?:\s|$)/iu
 /** They ask which agents cannot go on. */
 export const asksStuck = (text: string): boolean => isQuestion(text) && ((WAITS.test(text.normalize('NFC')) && WHO.test(text.normalize('NFC'))) || (STUCK.test(text.normalize('NFC')) && /\b(?:who|anyone|anybody|any|which|what|everyone)\b|(?:^|\s)(?:ai|agent nào|cái nào|có ai|đứa nào|con nào)(?:\s|$)/iu.test(text.normalize('NFC'))))
+const FAILS = '(?:broken|stuck|failing|down|blocked|on fire|crashing|not working)', FAILS_VI = '(?:hỏng|lỗi|kẹt|trục trặc|sập|treo)'
+const TROUBLE = whole(`${led(['sounds', 'joins', 'calls', 'okays'])}(?:${[
+  `(?:is )?(?:there )?(?:anything|something) (?:still |currently )?${FAILS}`, `what(?: s| is) (?:still |currently )?${FAILS}`, 'what (?:isn t|is not|doesn t|does not) work(?:ing)?', '(?:is|does) (?:anything|something) not work(?:ing)?',
+  'did (?:anything|something) (?:break|fail|crash|go wrong)', `(?:(?:có|còn) )?(?:gì|cái gì|cái nào|chỗ nào)(?: (?:đang|bị|còn))* ${FAILS_VI}`, '(?:(?:có|còn) )?(?:lỗi|trục trặc|sự cố) (?:gì|nào)',
+].join('|')})(?: (?:right now|now|today|tonight|overnight|last night|yesterday|at the moment|anywhere|không|vậy|rồi|nhỉ|à))*`)
+/** "Is anything broken?", of all their work. "Any problems?" may be with what was just spoken of. */
+export const asksTrouble = (text: string): boolean => TROUBLE.test(plain(text))
 
 /** "Did you see the match?": of what a person saw or did, which Chief never did. */
 export const asksAPerson = (words: string): boolean => new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}(?:did|have|were|had) you (?:(?:ever|also|even|already|guys) )*(?:see|seen|hear|heard|watch|watched|eat|eaten|sleep|slept|go|gone|been|get home|meet|met|bring|brought|buy|bought|drive|driven|have (?:lunch|dinner|breakfast))(?= |$)`, 'u').test(plain(words))
