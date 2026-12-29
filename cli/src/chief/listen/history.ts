@@ -6,6 +6,7 @@ import { cutText } from '../../lib/cleanText.js'
 import { toolText } from '../../lib/sessionSearch/turns.js'
 import type { ChiefMessage } from '../types.js'
 import { authorOf } from './authors.js'
+import type { Turn } from './dates.js'
 import { redact } from './redact.js'
 
 /** The most one message is: past it, its start and its end. */
@@ -30,6 +31,8 @@ export interface Said {
   prompt?: string
   /** It answers a question on the agent's screen, by its words or a choice. */
   answers?: true
+  /** Not as its history has it, so never matched against that (kept.ts). */
+  aside?: true
 }
 
 /** A question as an agent asks it. `text` is its words with each choice on a line of its own (`- …`), as it is kept. */
@@ -112,6 +115,15 @@ function answerIn(output: string): string | null {
   }
   walk(parsed, '')
   return found.join('\n') || null
+}
+
+/** A turn as the search index has it: what was asked, what was said and called, without the order of the last two. */
+export function saidInTurn({ ask, answer, tools }: Turn): Said[] {
+  const said: Said[] = [], author = authorOf(ask), words = author && keptText(author.text), text = keptText(answer)
+  if (author && words) said.push({ from: author.from, ...words, aside: true, prompt: ask, ...(author.program ? { program: true } : {}) })
+  for (const call of tools.split('\n').filter(Boolean)) said.push({ from: 'tool', text: cutText(oneLine(redact(call)), LINE_MAX), aside: true })
+  if (text) said.push({ from: 'agent', ...text, aside: true })
+  return said
 }
 
 /** What the person wrote as they refused a call (Claude Code: `… the user said:`). */

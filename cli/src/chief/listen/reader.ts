@@ -10,7 +10,7 @@ import { errorKind } from '../../lib/log.js'
 import { daemonFetch } from '../../lib/localTransport.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefAgent, ChiefChange, Log, OpenReader, Reader } from '../types.js'
-import { Computer, PACE, type ComputerDeps, type Pace, type Resumed } from './computer.js'
+import { Computer, PACE, type ComputerDeps, type Older, type Pace, type Resumed } from './computer.js'
 import { isFileName, Kept } from './kept.js'
 import type { Mark } from './position.js'
 import { watchRoster, type Roster } from './roster.js'
@@ -23,7 +23,7 @@ const LIST_MS = 5 * 60_000
 const PRUNE_MS = 6 * 60 * 60_000
 const SAVE_MS = 1_000
 /** Chief starts with what it has when this computer cannot be read by then. */
-const FIRST_READ_MS = 60_000
+const FIRST_READ_MS = 20_000
 
 /** A computer of the account's own. */
 export interface Listed { id: string; name: string; isOn: boolean }
@@ -70,7 +70,9 @@ function realDeps(): ReaderDeps {
   }
 }
 
+/** `marks`: how far each agent was read, for Listen alone. */
 interface Saved { machines?: unknown; agents?: unknown; marks?: unknown }
+type Marks = Record<string, { mark?: Mark; older?: Older }>
 
 export async function createReader({ folder, log }: { folder: string; log: Log }, deps: ReaderDeps): Promise<Reader> {
   const kept = new Kept(folder), reads = new Slots(READS_AT_ONCE), stateFile = join(folder, 'state.json')
@@ -84,7 +86,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   const save = (): void => {
     if (saving) clearTimeout(saving)
     saving = null
-    const marks = Object.fromEntries([...computers.values()].flatMap((computer) => computer.known().flatMap(({ agent, mark }) => (mark ? [[agent.id, mark] as const] : []))))
+    const marks: Marks = Object.fromEntries([...computers.values()].flatMap((computer) => computer.known().map(({ agent, ...read }) => [agent.id, read])))
     try { atomicWriteFile(stateFile, JSON.stringify({ machines: machines(), agents: agents(), marks }), 'cache') } catch (error) { log(`[chief] listen: state.json was not written · ${errorKind(error)}`) }
   }
   const moved = (): void => { if (!isClosed) saving ??= setTimeout(save, SAVE_MS) }
@@ -92,7 +94,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   const roster = deps.roster(() => computers.get(deps.where.machineId)?.soon())
   const add = (id: string, name: string): Computer => {
     const computer = new Computer(id, name, {
-      where: deps.where, open: deps.open, kept, reads, roster, starterOf: deps.starterOf, ownFolder: folder, log, now: deps.now, pace: deps.pace, moved,
+      where: deps.where, open: deps.open, kept, reads, roster, starterOf: deps.starterOf, ownFolder: folder, log, now: deps.now, pace: deps.pace, moved, fell: () => void list(),
       changed: (change) => {
         moved()
         for (const follower of [...followers]) try { follower(change) } catch (error) { log(`[chief] listen: a change was not taken · ${errorKind(error)}`) }
@@ -106,20 +108,22 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   const known = new Map<string, Resumed[]>()
   for (const agent of (Array.isArray(saved.agents) ? saved.agents : []) as ChiefAgent[]) {
     if (!agent || !isFileName(String(agent.id)) || !isFileName(String(agent.machine))) continue
-    const mark = (saved.marks as Record<string, Mark> | undefined)?.[agent.id]
-    known.set(agent.machine, [...known.get(agent.machine) ?? [], { agent, ...(mark ? { mark } : {}) }])
+    known.set(agent.machine, [...known.get(agent.machine) ?? [], { agent, ...(saved.marks as Marks | undefined)?.[agent.id] }])
   }
   for (const { id, name } of (Array.isArray(saved.machines) ? saved.machines : []) as Array<{ id: string; name: string }>) if (isFileName(String(id))) add(id, String(name)).resume(known.get(id) ?? [])
 
   const here = computers.get(deps.where.machineId) ?? add(deps.where.machineId, 'This computer')
-  /** The account's computers as they are now: a new one is followed, one that is on again opened, one it no longer has let go. */
-  const list = async (): Promise<void> => {
+  /** The account's computers as they are now: a new one is followed, one that is on again opened once [ready], one it no
+   *  longer has let go. */
+  const list = async (ready?: Promise<unknown>): Promise<void> => {
     const listed = await deps.computers().catch((error: unknown) => { log(`[chief] listen: the computers were not listed · ${errorKind(error)}`); return null })
     if (!listed || isClosed) return
     for (const { id, name, isOn } of listed) {
       const computer = computers.get(id) ?? add(id, name)
-      computer.name = name
-      if (computer !== here && isOn) void computer.start()
+      computer.rename(name)
+      if (computer === here) continue
+      if (isOn) void Promise.resolve(ready).then(() => computer.start())
+      else if (!computer.isReachable) computer.turnedOff()
     }
     // Its files go with their age (kept.ts `prune`).
     const ids = new Set(listed.map(({ id }) => id))
@@ -128,12 +132,12 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   }
   const prune = (): void => { void kept.prune(deps.now()).catch((error: unknown) => log(`[chief] listen: old words were not taken out · ${errorKind(error)}`)) }
 
+  // This computer first: the others' reads take their time over the relay, and nothing waits for them.
   let late: NodeJS.Timeout | undefined
-  const first = here.start()
-  const others = list()
-  await Promise.race([first, new Promise<void>((done) => { late = setTimeout(done, FIRST_READ_MS) })])
+  const first = Promise.race([here.start(), new Promise<void>((done) => { late = setTimeout(done, FIRST_READ_MS) })])
+  void list(first)
+  await first
   clearTimeout(late)
-  void others
   timers.add(setInterval(() => void list(), deps.listMs)).add(setInterval(prune, PRUNE_MS))
   prune()
   save()

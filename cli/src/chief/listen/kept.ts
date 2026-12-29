@@ -129,6 +129,17 @@ export class Kept {
     return numbered
   }
 
+  /** Puts [lines] before the oldest there is, numbered up to it, as many as there are numbers for; [amend] sees each line
+   *  that was there. */
+  prepend(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, amend: (line: KeptLine) => KeptLine = (line) => line): KeptLine[] {
+    const there: KeptLine[] = []
+    for (const line of newestFirst(this.path(machine, agent))) { const kept = parseLine(line); if (kept) there.push(amend(kept)) }
+    const first = there.at(-1)?.n ?? this.last(machine, agent) + 1, put = first > 1 ? lines.slice(1 - first) : []
+    const numbered = put.map((line, i): KeptLine => ({ n: first - put.length + i, ...line }))
+    if (there.length) atomicWriteFile(this.path(machine, agent), [...numbered, ...there.reverse()].map((line) => `${JSON.stringify(line)}\n`).join(''), 'cache')
+    return there.length ? numbered : []
+  }
+
   /** The newest [count] lines that are in its agent's own history, oldest first. */
   tail(machine: string, agent: string, count: number): KeptLine[] {
     this.last(machine, agent)
@@ -155,8 +166,8 @@ export class Kept {
     return after === undefined ? found : found.slice(0, limit)
   }
 
-  /** The newest line [test] holds for among those with [word] in them. */
-  find(machine: string, agent: string, word: string, test: (line: KeptLine) => boolean): KeptLine | null {
+  /** The newest line [test] holds for, among those with [word] in them. */
+  find(machine: string, agent: string, test: (line: KeptLine) => boolean, word = ''): KeptLine | null {
     const needle = JSON.stringify(word).slice(1, -1)
     for (const line of newestFirst(this.path(machine, agent))) {
       if (!line.includes(needle)) continue
