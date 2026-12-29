@@ -2660,12 +2660,12 @@ describe('the window', () => {
     expect(c.port.stream('local:w', 'agent_browser_open', { requestId: 'r-1', agentId: 'a1' }, LOCAL)).toBe(true)
     const answer = frames.find(([, type]) => type === 'agent_browser_open_result')![2]
     expect(answer).toEqual({ requestId: 'r-1', streamId: expect.any(String), text: true })
-    const chao = Buffer.from('chào')
+    const committed = Buffer.from('你好')
     // The person pressed in the page at (500, 400), then committed the text.
     const press = [5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144]
-    c.port.streamInput(answer.streamId as string, Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, ...press, 200, 0, 0, chao.length, ...chao))
+    c.port.streamInput(answer.streamId as string, Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, ...press, 200, 0, 0, committed.length, ...committed))
     const typed = await c.line(2)
-    expect(typed).toEqual({ jsonrpc: '2.0', id: expect.any(Number), method: 'text', params: { text: 'chào', x: 500, y: 400, tabbed: false } })
+    expect(typed).toEqual({ jsonrpc: '2.0', id: expect.any(Number), method: 'text', params: { text: '你好', x: 500, y: 400, tabbed: false } })
     c.tools[0]!.answer('typed', typed.id)
     c.tools[0]!.answer(page('snapshot'), c.tools[0]!.heard[0]!.id)
     expect(await running).toEqual({ ok: true, text: 'snapshot' })
@@ -2677,8 +2677,8 @@ describe('the window', () => {
     const c = await commands({ core: { clients: { browserFrame: (connId, type, payload) => { frames.push([connId, type, payload]); return true }, browserBytes: () => true } } })
     c.port.stream('local:w', 'agent_browser_open', { requestId: 'r-1', agentId: 'a1' }, LOCAL)
     const streamId = frames.find(([, type]) => type === 'agent_browser_open_result')![2].streamId as string
-    const chao = Buffer.from('chào')
-    const text = [200, 0, 0, chao.length, ...chao]
+    const committed = Buffer.from('你好')
+    const text = [200, 0, 0, committed.length, ...committed]
     c.port.streamInput(streamId, Uint8Array.of(...Buffer.from('RFB 003.008\n'), 1, 1, 5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144, ...text, ...text))
     const toolServers = () => c.tools.filter(tool => tool.args.includes('/opt/harness-browser/browser-tools.mjs'))
     await until(() => toolServers()[0]?.heard.length === 1)

@@ -151,8 +151,8 @@ describe('the text a viewer commits (#6424)', () => {
     // The person pressed in the page at (500, 400), then committed the text.
     const press = Uint8Array.of(5, 1, 1, 244, 1, 144, 5, 0, 1, 244, 1, 144)
     h.manager.input(streamId, press)
-    h.manager.input(streamId, textMessage('chào'))
-    expect(h.typeText.mock.calls).toEqual([['a2', 'chào', { x: 500, y: 400, tabbed: false }]])
+    h.manager.input(streamId, textMessage('你好'))
+    expect(h.typeText.mock.calls).toEqual([['a2', '你好', { x: 500, y: 400, tabbed: false }]])
     await new Promise(done => setImmediate(done))
     expect(Buffer.from(h.children[1].written()).equals(Buffer.from([...handshake, ...press]))).toBe(true)
     expect(h.children[0].written()).toHaveLength(0)
