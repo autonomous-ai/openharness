@@ -24,6 +24,7 @@ it('knows each kind of fault', () => {
   expect(faults({ say: 'x' }, undefined, [])).toEqual(['said nothing'])
   expect(faults({ say: 'x', adds: [/thursday/i] }, clip('b'), [], clip('It comes on Thursday.'))).toEqual([])
   expect(faults({ say: 'x', adds: [/thursday/i] }, clip('b'), [])).toHaveLength(1)
+  expect(faults({ say: 'x', adds: [/thursday/i] }, clip('It comes on Thursday.'), [])).toEqual([])
   expect(faults({ say: 'x', adds: 'nothing' }, clip('b'), [], clip('It is live.'))).toHaveLength(1)
   expect(faults({ say: 'x', silent: true }, 'missed', [])).toEqual([])
 })

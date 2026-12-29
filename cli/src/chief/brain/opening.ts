@@ -4,7 +4,7 @@
  * second time for the same decision: what they gave no answer to stays in the list. The devices have the last word: of the
  * Chiefs on their computers one is let through, and one that is not has said nothing.
  */
-import { isNo, isYes, plain, type Tongue } from './heard.js'
+import { isHum, isNo, isYes, plain, type Tongue } from './heard.js'
 import { COUNTS } from './speech.js'
 import { inWords, type Waits } from './picking.js'
 
@@ -152,9 +152,24 @@ export function openingSaid(all: Waits[], { finished, isBack, times, tongue }: {
   return ways[tongue][times % ways[tongue].length](n ? inWords(all[0].topic, tongue) : '', total === 1 ? '1' : count(total, tongue))
 }
 
+const HI: Record<Tongue, string[]> = { en: ['[happy] Hi!', '[cheerful] Hey!', '[happy] Hello!'], vi: ['[happy] Chào!', '[cheerful] Đây rồi!'] }
+/** Back to a greeting, when they began: what waits comes after it. [topic]: of the first. */
+export function greetSaid(n: number, topic: string, times: number, tongue: Tongue): string {
+  const hi = HI[tongue][times % HI[tongue].length]
+  if (n < 2) return hi
+  return tongue === 'vi' ? `${hi} Có ${count(n, tongue)} việc đang chờ, ${inWords(topic, tongue)} trước.` : `${hi} ${upper(count(n, tongue))} things wait, ${inWords(topic, tongue)} first.`
+}
+/** And with nothing that waits. */
+export const quietSaid = (times: number, tongue: Tongue): string => { const ways = tongue === 'vi' ? ['Mọi thứ đang yên.', 'Chưa có gì cần tới.'] : ['All quiet here.', 'Nothing needs you right now.']; return `${HI[tongue][times % HI[tongue].length]} ${ways[times % ways.length]}` }
+
 const GO_ON = /^(?:(?:hey |hi |ok |okay |yes |yeah |yep |sure |oh |well |ừ |dạ |vâng |có )*(?:what(?: s| is) (?:it|up|that|going on|new)|what about it|about what|what|go on|go ahead|tell me(?: about it| more)?|(?:i m |im )?(?:listening|all ears)|shoot|let s hear it|i have (?:a|one) (?:minute|second|moment)|i do|bring it on|say it|hit me|(?:có )?(?:gì|chuyện gì|việc gì)(?: vậy| thế| đấy| đó| không)?|nói (?:đi|nghe|luôn)(?: đi)?|nghe (?:nè|đây|đi)|rảnh(?: đây| nè)?|kể đi))(?: (?:chief|please|then|nhé|nào))*$/u
-/** To "Got a minute?": they want to hear it. */
-export const wantsIt = (words: string): boolean => isYes(words) || GO_ON.test(plain(words))
+const HELLO = /^(?:(?:oh|well|ok|okay|à|ơ) )*(?:(?:hi|hey|hello|hallo|yo|hiya|howdy|morning|good (?:morning|afternoon|evening|day)|chief|chào|xin chào|alo|a lô|allo|ơi|dạ)(?: (?:hi|hey|hello|chief|there|again|you|em|anh|chị|bạn|ơi|nhé|nha))*)$/u
+/** Nothing but a greeting, or its name. */
+export const isGreeting = (words: string): boolean => HELLO.test(plain(words))
+const HERE = /^(?:(?:oh|well|yes|yeah|ok|okay|ừ|dạ) )*(?:huh|hm|what s up|whats up|sup|wassup|go|i m (?:here|back|ready|all ears)|(?:i am|im) (?:here|back|ready)|(?:right |over )?here|ready|speak|speaking|go for it|gì(?: (?:vậy|thế|đấy|đó|nào))?|(?:anh|em|chị|tôi|mình) (?:đây|nghe|nghe đây|về rồi)|đây|nghe|nói(?: đi| luôn)?)$/u
+/** To "Got a minute?": they want to hear it. That is the one question then, so a greeting, a hum or "what is it" is the yes: to
+ *  "Hi." it once said "Yes, I'm here.", and never told what it had come for (the first talk it began, 2026-12-29). */
+export const wantsIt = (words: string): boolean => isYes(words) || isHum(words) || isGreeting(words) || GO_ON.test(plain(words)) || HERE.test(plain(words))
 const BUSY = /(?:^| )(?:later|not now|not right now|busy|in a (?:meeting|call)|on a call|can t talk|cannot talk|no time|give me (?:ten|five|a few|\d+) minutes|another time|tomorrow|bận|đang họp|để sau|lát nữa|khi khác|không rảnh|chưa rảnh|để mai)(?= |$)/u
 /** Or not now. */
 export const isBusy = (words: string): boolean => isNo(words) || BUSY.test(plain(words))

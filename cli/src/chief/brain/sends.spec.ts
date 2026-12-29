@@ -420,7 +420,8 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
       await devices.says()
       await say(words)
       expect(decisions.get(d.id), words).toMatchObject({ how: 'said', call })
-      expect(devices.sends.at(-1)!.text.startsWith(`${words.replace(/\.$/, '')}`), words).toBe(true)
+      // Whole, to its last full stop.
+      expect(devices.sends.at(-1)!.text.startsWith(`${words}\n`), words).toBe(true)
     }
   })
 

@@ -658,9 +658,9 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
   })
 
   it('at ten code says that nothing was seen, and whom to ask (the owner\'s worst moment)', async () => {
-    reader.write(site, 'agent', 'I write the page about the limit of each plan.')
+    reader.write(site, 'agent', 'I write the page about the visitors of each day.')
     mind = searching
-    talk.line({ heard: { id: 'v', text: "How's the limit? Are we at risk?", ms: 400 } })
+    talk.line({ heard: { id: 'v', text: "How are the visitors? Are we on track?", ms: 400 } })
     await pass(9_500)
     expect(devices.clips).toEqual([])
     await pass(300)
@@ -669,7 +669,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     hear('yes please')
     await pass(10)
     expect(last()).toMatchObject({ text: expect.stringMatching(wentTo('Site')) })
-    expect(devices.sends).toEqual([{ agentId: site.id, text: expect.stringMatching(/^How's the limit\? Are we at risk\?/) }])
+    expect(devices.sends).toEqual([{ agentId: site.id, text: expect.stringMatching(/^How are the visitors\? Are we on track\?/) }])
     expect(asked).toHaveLength(1)
   })
 

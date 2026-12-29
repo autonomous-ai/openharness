@@ -82,8 +82,9 @@ function world(now: number): World {
 export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefined, sent: Array<{ name: string; text: string }>, more?: ChiefClip): string[] {
   const wrong: string[] = []
   if (turn.adds === 'nothing' && more) wrong.push('adds what nobody needs')
-  if (Array.isArray(turn.adds)) for (const must of turn.adds) if (!more || !must.test(more.text)) wrong.push(`adds nothing about ${must}`)
   const text = typeof said === 'object' ? said.text : ''
+  // Said at once is as good: then there is nothing to add.
+  if (Array.isArray(turn.adds)) for (const must of turn.adds) if (!must.test(text) && !(more && must.test(more.text))) wrong.push(`adds nothing about ${must}`)
   if (turn.silent) { if (said !== 'missed') wrong.push('should have said nothing, and opened the microphone again') } else if (!text) wrong.push('said nothing')
   for (const must of turn.hears ?? []) if (!must.test(text)) wrong.push(`does not say ${must}`)
   for (const not of turn.never ?? []) if (not.test(text)) wrong.push(`says ${not}`)

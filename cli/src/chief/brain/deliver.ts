@@ -117,8 +117,10 @@ const MOST_OF_ALL = 100
  * as the person heard it, and all they said, whatever part of that the model took ("only for the US" had lost its "not Europe
  * yet"; "okay do that" told it nothing). [first] is the option, or their own words when those say it.
  */
-export function answerText(d: Pick<Decision, 'spoken'>, first: string, heard: string): string {
-  return `${first}\n\nThat is my answer to "${d.spoken}"${plain(first) === plain(heard) ? '' : ` What I said aloud to Chief: "${heard}"`}`
+export function answerText(d: Pick<Decision, 'spoken'> & { options?: string[] }, first: string, heard: string): string {
+  const isAll = plain(first) === plain(heard), all = heard.trim()
+  // In their own words it is all they said, to its last full stop.
+  return `${isAll && all.startsWith(first) && !d.options?.includes(first) ? all : first}\n\nThat is my answer to "${d.spoken}"${isAll ? '' : ` What I said aloud to Chief: "${heard}"`}`
 }
 
 /** All they said for it, over two breaths. */

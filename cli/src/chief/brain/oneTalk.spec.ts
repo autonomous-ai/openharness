@@ -5,7 +5,7 @@ import type { ChiefAgent, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
 import { openNotes } from './notes.js'
-import type { Session } from './session.js'
+import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -17,7 +17,7 @@ let voices: number
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
 const start = async (book = new Book(dir)): Promise<Talk> => {
   const notes = await openNotes({ book, log: () => {} })
-  const session: Session = { ask: async (text) => { asked.push(text); const out = mind(text); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
+  const session: Session = { ask: async (text, { signal } = { timeoutMs: 1 }) => { asked.push(text); const out = await Promise.race([mind(text), new Promise<never>((_, failed) => signal?.addEventListener('abort', () => failed(new SessionFailed('cancelled', true))))]); return { text: out, tokens: 1, run: { out, ms: 1 } } }, close: async () => {} }
   talk = openTalk({ book, reader, decisions, notes, delivery: openDelivery({ reader, decisions, devices, trace: (step) => { const on = talk.talking(); return trace({ ...(on && { talk: on }), ...step }) } }), devices, session, log: () => {}, trace, isUrgent: (d) => d.due !== undefined })
   decisions.follow(() => talk.changed())
   talk.line({ pro: true, quiet: false })
@@ -79,6 +79,26 @@ describe('they begin', () => {
     talk.line({ nothing: true })
     await pass(50)
     expect(devices.clips).toEqual([])
+  })
+
+  it('with a greeting: what waits comes after one of Chief\'s own, or a warm word', async () => {
+    const [camera] = await there('Camera prices', 'Lamp arms', 'Shop colours')
+    talk.line({ touch: 'talk' })
+    expect(await say('hi')).toMatch(new RegExp(`^(?:Hi|Hey|Hello)! Three things wait, (?:the )?camera prices first\\. ${camera.spoken.replace(/[.?]/g, '\\$&')}$`))
+    expect(await say('yes')).toMatch(WENT)
+    // In the middle of a talk it is for whoever came in.
+    mind = () => '<say></say>'
+    expect(await say('hi there')).toBe('')
+    for (const d of decisions.open()) decisions.close(d.id, 'moved_on')
+    talk.line({ over: 'silence' })
+    const said = []
+    for (let i = 0; i < 2; i++) {
+      talk.line({ touch: 'talk' })
+      said.push(await say('hello Chief'))
+      talk.line({ over: 'silence' })
+    }
+    for (const one of said) expect(one).toMatch(/^(?:Hi|Hey|Hello)! (?:All quiet here|Nothing needs you right now)\.$/)
+    expect(said[0]).not.toBe(said[1])
   })
 
   it('with a row they tap: that one, at once, or that it is settled', async () => {
@@ -143,6 +163,53 @@ describe('Chief begins', () => {
     await pass(5_000)
     expect(devices.clips.map((clip) => clip.text)).toEqual(['Welcome back. Camera prices came up. Got a minute?'])
     expect(await say('sure')).toBe(camera.spoken)
+  })
+
+  it.each([
+    'Hi.', 'hey', 'Hello?', 'yo', 'Morning!', 'good morning', 'yeah?', 'Yes?', 'what', "what's up", 'go', 'go on', 'shoot', 'tell me', "I'm here", "I'm back", 'sure', 'huh?', 'Mhm.', 'what is it', 'Chief', 'hey Chief', 'okay what', 'dạ', 'ừ', 'gì', 'gì vậy', 'nói đi', 'alo', 'chào em',
+  ])('to "got a minute?" the one question is whether it may: "%s" is a yes, and the decision comes at once', async (words) => {
+    const camera = waits('Camera prices')
+    await pass(20_100)
+    expect(await say(words)).toBe(camera.spoken)
+    expect(asked).toEqual([])
+  })
+
+  it('and what is neither a yes, a no, a question nor an order is no answer to it: the office talks, and a lamp speaks on that desk', async () => {
+    const camera = waits('Camera prices')
+    await pass(20_100)
+    const pieces = devices.pieces.length
+    for (const words of ['Right here. On your desk. It is', "It's 25 degrees. Overcast today.", 'no way, that was a good one', 'the blue ones are over there, Peter']) {
+      const missed = devices.missed
+      expect(await say(words), words).toBe('')
+      expect(devices.missed, words).toBe(missed + 1)
+    }
+    await pass(5_000)
+    expect(devices.pieces).toHaveLength(pieces)
+    expect(asked).toEqual([])
+    // It is still what they are asked.
+    expect(await say('hi')).toBe(camera.spoken)
+  })
+
+  it('and something of their own is done first, with the decision after it in the same clip', async () => {
+    const camera = waits('Camera prices')
+    await pass(20_100)
+    expect(await say('tell Docs to wait until tomorrow')).toMatch(new RegExp(`Docs.* ${camera.spoken.replace(/[.?]/g, '\\$&')}$`))
+    expect(devices.sends).toHaveLength(1)
+    expect(await say('yes')).toMatch(WENT)
+    expect(devices.sends).toHaveLength(2)
+    talk.line({ over: 'silence' })
+    // The model's answer too; and where Chief has to ask something first, it is what it came for all the same.
+    await pass(15 * 60_000)
+    const lamp = waits('Lamp arms')
+    await pass(20_100)
+    mind = () => '<say>[happy] The page is live since ten.</say>'
+    expect(await say('how is the page of Site')).toBe(`The page is live since ten. ${lamp.spoken}`)
+    talk.line({ over: 'silence' })
+    await pass(15 * 60_000)
+    const shop = waits('Shop colours')
+    await pass(20_100)
+    expect(await say('I want Mail to stop')).toBe('Shall I tell Mail: stop?')
+    expect(await say('yes')).toMatch(new RegExp(`Mail.* ${shop.spoken.replace(/[.?]/g, '\\$&')}$`))
   })
 
   it('never into a talk, nor with the computer locked', async () => {
@@ -412,6 +479,20 @@ describe('the talk', () => {
     }
     expect(new Set(byes).size).toBe(3)
     expect([...steps.values()].filter((one) => one.kind === 'conversation').map((one) => one.ended)).toEqual(['goodbye', 'goodbye', 'goodbye', undefined])
+  })
+
+  it('begun by a tap is for Chief in its first words, whatever they are about: a slow model is no silence', async () => {
+    mind = () => new Promise(() => {}) as never
+    talk.line({ touch: 'talk' })
+    talk.line({ heard: { id: 'bank', text: 'did the bank call back?' } })
+    await pass(4_100)
+    expect(devices.pieces.map((one) => one.text)).toEqual(['Let me look.'])
+    await pass(21_000)
+    expect(last()).toMatch(/^Let me look\. I can't think right now\./)
+    // Later in it the same words may be for somebody in the room.
+    talk.line({ heard: { id: 'match', text: 'did you see the match last night?' } })
+    await pass(26_000)
+    expect(devices.clips).toHaveLength(1)
   })
 
   it('gives words for somebody else no answer and no more time, and what is for Chief twenty seconds anew', async () => {

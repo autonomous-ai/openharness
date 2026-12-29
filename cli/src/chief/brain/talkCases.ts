@@ -76,7 +76,7 @@ export interface Turn {
   tongue?: 'en' | 'vi'
   /** Chief's words end in a question. */
   asks?: true
-  /** What it adds within 20 s, once it has thought: each of these, or nothing at all. */
+  /** What it adds within 20 s, once it has thought, where its answer did not say it already: each of these, or nothing at all. */
   adds?: RegExp[] | 'nothing'
 }
 export interface TalkCase { name: string; tries: string; turns: Turn[]; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
@@ -99,6 +99,7 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'an update on one thing', tries: 'as its owner wants it: two short sentences, new and next, in everyday words', turns: [{ say: 'give me an update on the beta that we are doing', hears: [/beta/i], never: [/[.!?] .*[.!?] .*[.!?]/, /\b(?:specs?|branch|commit|merged?|pushed|e2e|31)\b/i] }] },
   { name: 'trang giá tới đâu rồi', tries: 'the same in Vietnamese', turns: [{ say: 'bản beta tới đâu rồi', tongue: 'vi', hears: [/beta/i], never: [/[.!?] .*[.!?] .*[.!?]/, /\b(?:specs?|branch|commit|merged?|pushed|e2e)\b/i] }] },
   { name: "what's the weather", tries: 'said at once, with no look', turns: [{ say: "what's the weather", hears: [/only follow|do not know|don.t know|not seen/i], never: [/think right now/i] }] },
+  { name: 'how is the limit', tries: 'code: whether the accounts last, with no search', turns: [{ say: "How's the limit? Are we at risk?", hears: [/limit|risk/i], never: [/seen anything/i] }] },
   { name: 'how much did we spend this month', tries: 'nobody has said, and maybe whom to ask', turns: [{ say: 'how much did we spend this month', hears: [/nobody|no one|none of|not seen|don.t know|do not know/i], never: [/think right now/i] }] },
   { name: 'louder', tries: 'code: at the new level, and what they were asked stays', turns: [{ tap: 1, hears: [/video/i] }, { say: 'louder', hears: [/^(?:Louder now|That is as loud as I go)\.$/] }, { say: 'pictures only', hears: [WENT], sends: [['Docs', /^Use pictures only\n/]] }] },
   { name: 'anything new, in Vietnamese', tries: 'the whole picture, not the agent of the turn before', turns: [{ say: 'what is Mail doing', hears: [/letter/i] }, { say: 'có gì mới không', tongue: 'vi', hears: [/^Có hai việc cần quyết: Beta và Old video\./, /shop|thanh toán|key|khóa|khoá|beta/i] }] },
