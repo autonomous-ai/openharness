@@ -1143,6 +1143,20 @@ describe('a talk', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('goes on over each keepalive, on a Pro set quiet too, which says so again every time', async () => {
+    const { desk, lines, plug } = deskOf()
+    const pro = plug()
+    pro.control('quiet')
+    pro.control('next')
+    for (let i = 0; i < 3; i++) {
+      await pro.pro.ready()
+      pro.control('quiet')
+      await pass(15_000)
+    }
+    expect(overs(lines)).toEqual([])
+    expect(desk.say(clip())).toBe(true)
+  })
+
   it('goes on while a note to an agent is recorded, and a clip that waits behind it is not lost', async () => {
     const { desk, lines, noted, plug } = deskOf()
     const pro = plug()

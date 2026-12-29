@@ -57,6 +57,7 @@ import type { RowKind } from '../cable/noticeFrames.js'
 import { NoticePosts } from '../cable/noticePosts.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
+import type { ToastLine } from '../cable/toastLine.js'
 import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID } from '../cable/needs.js'
 import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
@@ -913,7 +914,7 @@ afterEach(() => {
 /** What cli.js carries for Claude Code's marketplace, cut to its own file. */
 const CLAUDE_PLUGIN: ClaudePluginFiles = { files: { '.claude-plugin/marketplace.json': '{"name":"openharness"}\n' }, executable: [] }
 
-function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; accounts?: DevicesDeps['accounts']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex']; dialogs?: DevicesDeps['dialogs']; peers?: DevicesDeps['peers']; log?: DevicesDeps['log'] } = {}) {
+function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; accounts?: DevicesDeps['accounts']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex']; dialogs?: DevicesDeps['dialogs']; peers?: DevicesDeps['peers']; log?: DevicesDeps['log']; chief?: DevicesDeps['chief'] } = {}) {
   const core = over.core ?? fakeCore({ dataDir })
   const apps = over.orca ?? orca
   // None, and no read under way, unless the spec gives its own; null leaves the devices to read this computer's.
@@ -966,6 +967,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
     onCoreGone: (run) => { gone.push(run) },
     onCoreConnected: (run) => { connected.push(run) },
     listen: over.listen,
+    chief: over.chief,
     tty: over.tty,
     // A tab's process and the readers of its tty that are not read unless the spec gives its own: no spec runs ps or lsof.
     tabProcess: over.tabProcess ?? (async () => undefined),
@@ -1360,6 +1362,183 @@ describe('the devices, as the core starts them', () => {
     startDevices(fakeCore({ dataDir }), emptyPorts(), { logsDir: dataDir, cableDisabled: true })
     expect(log).toHaveBeenCalledWith('[cable] disabled (CABLE_DISABLE=true) — the serial port is left alone')
     expect(once).toHaveBeenCalledWith('exit', expect.any(Function))
+  })
+})
+
+// What Chief's process says and hears on that listener, put to the Pros, the agents and the other computers. What each part
+// makes of it is chiefPro.spec.ts's, chiefSend.spec.ts's, chiefLine.spec.ts's, chiefHeld.spec.ts's and devicesChief.spec.ts's.
+describe('Chief at the devices', () => {
+  type Told = (event: TurnDelivery) => void
+  /** The devices with one agent in a pane, a Pro on Chief's desk, and Chief's process and its lines stood in for. */
+  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; activity?: 'working' | 'idle'; faults?: string[] } = {}) => {
+    const listener = fakeListener(), stopped = vi.fn(), began = vi.fn(() => ({ stop: stopped })), heard = new Set<Told>()
+    const agent = { agentId: 'a1', registeredAt: 1, engine: 'claude', sessionId: 's1', active: true, runtimes: [{}] }
+    const core = fakeCore({
+      dataDir,
+      agents: { all: vi.fn(() => [agent] as unknown as AgentView[]), advertised: vi.fn(() => [agent] as unknown as RegisteredSession[]), byAgent: vi.fn((id: string) => id === 'a1' ? agent as unknown as AgentView : undefined),
+        activity: vi.fn(async () => ({ a1: over.activity ?? 'working' as const })) },
+      turns: { onDelivery: vi.fn((hear: Told) => { heard.add(hear); return () => { heard.delete(hear) } }) },
+    })
+    const { port } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: async () => null, ...(over.line && { line: over.line }) } }) })
+    const [{ handlers }] = listener.given
+    const desk = seen.host.chief!, frames: Array<Record<string, unknown>> = [], lines: unknown[] = []
+    const pro = desk.connect({ mac: 'pro-1', send: async (frame) => { frames.push(frame); return true }, sound: async () => {}, talking: () => undefined, words: () => undefined, asleep: false, log: () => {} })
+    const ended = new AbortController()
+    const open = () => {
+      let run = (): void => {}
+      ;(handlers.chief as ListenerStreamHandler).open({ type: 'chief' }, {
+        write: (line) => { lines.push(line); queueMicrotask(() => run()); return true }, finish: () => {}, onWritable: (listen) => { run = listen; run() }, ended: ended.signal,
+      })
+    }
+    return {
+      core, port, desk, pro, frames, lines, began, stopped, open, end: () => ended.abort(),
+      tell: (type: string, message: Record<string, unknown> = {}) => (handlers[type] as ListenerHandler).handle({ type, ...message }, never),
+      /** What the core makes of the words last handed to it. */
+      became: (state: string, reason?: string) => {
+        const deliveryId = vi.mocked(core.turns.deliver).mock.calls.at(-1)![2]
+        for (const hear of [...heard]) hear({ deliveryId, sessionId: 's1', state, ...(reason && { reason }) } as TurnDelivery)
+      },
+      of: (t: string) => frames.filter((frame) => frame.t === t),
+    }
+  }
+  /** Another computer, or this one's own daemon, as Chief's line asks it: that agent rests, and was asked [asks]. */
+  const daemon = (asks: string[] = [], over: Record<string, unknown> = {}) => vi.fn(async (machineId: string) => ({
+    machineId, close: () => {},
+    request: async (type: string) => (over[type] ?? { agents_watch: { ok: true }, agents_list: { agents: [{ id: 'a1', sessionId: 's1', createdAt: 'then', status: 'active' }] }, agent_close: { activity: 'idle' },
+      agent_recent: { asks: [] }, session_tail: { rows: asks.map((ask, turn) => ({ turn, at: Date.now(), ask, answer: '' })), hasMore: false, now: Date.now() } }[type]) as Record<string, unknown>,
+  }) as never)
+
+  it('comes and goes with its stream, and its process with the first Pro and the devices', async () => {
+    const { began, desk, end, frames, lines, open, port, stopped, tell } = begin()
+    expect(began).toHaveBeenCalledOnce()
+    expect(tell('chiefList', { rows: [{ id: 'd1', topic: 'Camera prices', agent: 'lamp arm' }] })).toBeUndefined()
+    expect(frames).toEqual([])
+    open()
+    await eventually(() => expect(frames.map(({ t }) => t)).toEqual(['chief.control', 'chief.ready', 'chief.light', 'chief.list', 'chief.keys']))
+    tell('lock')
+    tell('unlock')
+    // Beside what is told of their other computers.
+    await eventually(() => expect(lines.filter((line) => 'pro' in (line as object) || 'locked' in (line as object))).toEqual([{ pro: true, quiet: false }, { locked: true }, { locked: false }]))
+    end()
+    expect(frames.at(-1)).toEqual({ t: 'chief.gone' })
+    expect(desk.there).toBe(false)
+    await port.stop()
+    expect(stopped).toHaveBeenCalledOnce()
+  })
+
+  it('shows, says and asks through its messages', async () => {
+    const line = daemon()
+    const { core, of, open, pro, tell } = begin({ line })
+    vi.mocked(core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: ['m2', 'm3'].map((machineId) => (
+      { machineId, computerId: machineId, name: machineId, status: machineId === 'm2' ? 'running' : 'stopped' })) } } })
+    await seen.fleet!.deps.machines.refresh()
+    open()
+    tell('chiefKeys', { ids: ['a2', 'a1'] })
+    await eventually(() => expect(of('chief.keys').at(-1)).toEqual({ t: 'chief.keys', ids: ['a2', 'a1'] }))
+    expect(tell('chiefVolume', { level: 4 })).toEqual({ level: 4 })
+    pro.frame({ t: 'chief.control', op: 'next', decision: 'd1' })
+    // Words may follow: the way to each computer that is there is opened.
+    expect(line.mock.calls).toEqual([['m2']])
+    // Taken, though this computer has no voice for it.
+    expect(tell('chiefSay', { id: 7, text: 'The camera prices.' })).toEqual({ ok: true })
+    pro.heard('Thanks.')
+    tell('chiefEnd', { renews: true })
+    await eventually(() => expect(of('chief.end').at(-1)).toEqual({ t: 'chief.end', renews: true }))
+    // What is shared between their computers: chief/shared.
+    expect(tell('chiefWrote')).toBeUndefined()
+    expect(await tell('chiefTake', { id: 'd1' })).toEqual({ ok: true })
+    expect(await tell('chiefForget')).toMatchObject({ ok: expect.any(Boolean) })
+  })
+
+  it('words for an agent in a pane here light the Pro green once it took them, with the decision, and it is first on Live', async () => {
+    const { became, core, of, open, tell } = begin()
+    open()
+    const sent = tell('chiefSend', { agentId: 'a1', text: 'Open it.', decision: 'd1' }) as Promise<unknown>
+    await eventually(() => expect(core.turns.deliver).toHaveBeenCalledWith('a1', 'Open it.', expect.any(String)))
+    expect(of('chief.sent')).toEqual([])
+    became('started')
+    expect(await sent).toEqual({ ok: true, held: false })
+    expect(of('chief.sent')).toEqual([{ t: 'chief.sent', id: 'd1' }])
+    expect(of('chief.keys').at(-1)).toEqual({ t: 'chief.keys', ids: ['a1'] })
+  })
+
+  it('words it does not have yet are followed to their end, by its conversation on this computer', async () => {
+    vi.useFakeTimers()
+    const { became, core, lines, open, port, tell } = begin({ line: daemon(['Open it.']) })
+    open()
+    const sent = tell('chiefSend', { agentId: 'a1', text: 'Open it.' }) as Promise<{ id: string }>
+    await vi.advanceTimersByTimeAsync(0)
+    expect(core.turns.deliver).toHaveBeenCalledOnce()
+    became('queued')
+    await vi.advanceTimersByTimeAsync(3_000)
+    const answer = await sent
+    expect(answer).toEqual({ ok: true, held: true, id: expect.any(String) })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(lines.at(-1)).toEqual({ sent: { id: answer.id, agentId: 'a1', ok: true } })
+    await port.stop()
+  })
+
+  it('words that were held as Harness started again are followed on, and lost with the agent\'s next prompt', async () => {
+    vi.useFakeTimers()
+    writeFileSync(join(dataDir, 'chief-held.json'), JSON.stringify({ held: [{ id: 'h1', agentId: 'a1', machine: 'machine-1', words: 'x', size: 9, at: Date.now() - 8_000, said: 'held' }] }))
+    const { lines, open } = begin({ line: daemon(['Another.']) })
+    open()
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(lines.at(-1)).toEqual({ sent: { id: 'h1', agentId: 'a1', ok: false, reason: 'Harness started again before it took them.' } })
+  })
+
+  it('words an app outside Harness holds are followed by that app\'s own word', async () => {
+    const { lines, open, tell } = begin()
+    open()
+    const host = seen.dial as unknown as DaemonCableHost
+    vi.spyOn(host, 'runsOutside').mockReturnValue(true)
+    let say!: (line: ToastLine) => void
+    vi.spyOn(host, 'sendTurn').mockImplementation((_agentId, _text, _what, who) => {
+      say = who!.say
+      say({ kind: 'queued', name: 'api' })
+      return { ok: true, queued: true }
+    })
+    const answer = await (tell('chiefSend', { agentId: 'orca-1', text: 'Open it.' }) as Promise<{ id: string }>)
+    expect(answer).toEqual({ ok: true, held: true, id: expect.any(String) })
+    say({ kind: 'stayed_busy', name: 'api' })
+    await eventually(() => expect(lines.at(-1)).toEqual({ sent: { id: answer.id, agentId: 'orca-1', ok: false, reason: 'It stayed busy and never took them.' } }))
+  })
+
+  it('a question of the agent\'s own is answered on its computer, and a permission is not', async () => {
+    const line = daemon([], { question_response: { ok: true } })
+    const { became, core, open, port, tell } = begin({ line })
+    open()
+    const asks = (requestId: string, more: Record<string, unknown> = {}) =>
+      port.card({ type: 'commander_question', agentId: 'a1', payload: { requestId, questions: [{ key: 'Tea?', q: 'Tea?', options: ['Yes', 'No'], multi: false, canText: true }], ...more } })
+    asks('q1')
+    expect(await tell('chiefSend', { agentId: 'a1', text: 'yes' })).toEqual({ ok: true, held: false })
+    expect(line).toHaveBeenCalledWith('machine-1')
+    expect(core.turns.deliver).not.toHaveBeenCalled()
+    asks('q2', { permission: true })
+    const refused = tell('chiefSend', { agentId: 'a1', text: 'yes' })
+    await eventually(() => expect(core.turns.deliver).toHaveBeenCalledOnce())
+    became('rejected', 'permission_open')
+    expect(await refused).toEqual({ ok: false, reason: 'It is asking for permission on its screen. That is answered at the keyboard.' })
+  })
+
+  it('an agent of another computer is reached there, and one that is nowhere is asked for here', async () => {
+    vi.useFakeTimers()
+    const asking = begin({ line: daemon([], { agent_close: { activity: 'needs_input' }, agents_list: { agents: [{ id: 'a2', sessionId: 's2', createdAt: 'then', status: 'active' }] } }) })
+    const asked = asking.tell('chiefSend', { agentId: 'a2', text: 'yes', machine: 'm2' })
+    // The devices may hear of that question in a moment.
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(await asked).toEqual({ ok: false, reason: 'It waits for an answer on its screen.' })
+    expect(await begin({ line: daemon() }).tell('chiefSend', { agentId: 'a9', text: 'Hello?' })).toEqual({ ok: false, reason: 'It is not there any more.' })
+    const away = begin({ line: async () => { throw new Error('no way there') } })
+    expect(await away.tell('chiefSend', { agentId: 'a9', text: 'Hello?', machine: 'm2' })).toEqual({ ok: false, reason: 'Its computer cannot be reached now.' })
+  })
+
+  it('a process that cannot start is said by its kind, and the devices go on', async () => {
+    const { desk, port } = begin({ faults: ['chief.process'] })
+    await eventually(() => expect(logs).toContain('[chief] not started · Error'))
+    // With no stand-in it is this computer's own voice, which has a way in or has said why not.
+    await desk.voice()
+    await port.stop()
   })
 })
 
