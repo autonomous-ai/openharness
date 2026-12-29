@@ -225,6 +225,13 @@ export class ChiefWorld {
     return desk.window.frames.filter(isTurn('turn_started', agentId)).map((f) => String(f.payload?.userMessage)).filter((text) => !text.startsWith('!until says-'))
   }
 
+  /** Every message in the agent's own conversation, also what it took while no window was there to see it: Harness started again. */
+  async conversation(agentId: string, desk: Desk = this.desk): Promise<string[]> {
+    const page = await desk.window.request<{ events?: Array<{ type: string; payload?: { content?: unknown } }>; error?: unknown }>('session_get', { sessionId: agentId, limit: 100 }, 60_000)
+    if (!page.events) throw new Error(`no conversation of ${agentId}: ${JSON.stringify(page.error)}`)
+    return page.events.filter(({ type }) => type === 'user_message').map(({ payload }) => String(payload?.content))
+  }
+
   /** What the person says to Chief, heard as [words]. */
   tell(words: string, pro = this.pro): string {
     this.backend.speech = words

@@ -3,6 +3,7 @@
  * an answer is never sent twice nor said to be sent when it was not, every agent works on, and it comes back by itself.
  * The same world as chief.e2e.ts, one of its own for each story, as each breaks something.
  */
+import { cpus, loadavg } from 'node:os'
 import { describe, expect, it } from 'vitest'
 import { BusyEngine } from './harness/busyEngine.js'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
@@ -80,7 +81,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
       return `${step} ${Date.parse(line.slice(0, 23)) - at} ms`
     }).join(', ')
     // As it ships (E2E_BUNDLE=1). From the sources every one of its processes first reads the whole tree through tsx.
-    expect(took, steps).toBeLessThan(process.env.E2E_BUNDLE_PATH ? 10_000 : 40_000)
+    // A computer with three times the work it has cores for is no measure of it.
+    expect(took, steps).toBeLessThan(!process.env.E2E_BUNDLE_PATH ? 40_000 : loadavg()[0] > 3 * cpus().length ? 20_000 : 10_000)
   })
 
   story('the agent is gone as it is answered: no green light, and the person hears that it did not arrive', async (it) => {
@@ -172,10 +174,10 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     }
     await once(it, site)
     // The good key is taken: something only the model can answer.
-    mind.hears.push({ when: /weather/i, answer: ['I only follow your agents.'] })
+    mind.hears.push({ when: /how many orders/i, answer: ['Four came in this morning.'] })
     const since = it.pro.heard.length
-    it.tell('And the weather?')
-    expect((await it.pro.says(since)).text).toContain('I only follow your agents')
+    it.tell('How many orders came in?')
+    expect((await it.pro.says(since)).text).toContain('Four came in this morning')
     expect(it.log).not.toContain('Lamp_')
   })
 
@@ -219,8 +221,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     await once(it, site)
   })
 
-  // Harness is replaced while the person's answer is on its way: each moment of that way once.
-  for (const after of [0, 500, 1_500, 3_000]) {
+  // Harness is replaced while the person's answer is on its way: each moment of that way once. `CHIEF_AFTER=900,1100` tries others.
+  for (const after of process.env.CHIEF_AFTER?.split(',').map(Number) ?? [0, 500, 1_500, 3_000]) {
     story(`Harness starts again ${after} ms after they answered: the agent has it once, or it still waits, or they hear that it never came`, async (it) => {
       const site = await brought(it)
       it.tell(YES)
@@ -233,18 +235,19 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
       await it.pro.dial.next((m) => m.t === 'chief.light', 60_000, 'chief.light', since)
       // As long as it takes Chief to read what the agents were told meanwhile.
       await new Promise((done) => setTimeout(done, 4_000))
-      const has = () => it.allGiven(site).filter((text) => text.includes(YES)).length
+      // By its own conversation: it may have taken the words as no window was there to see it.
+      const has = async () => (await it.conversation(site)).filter((text) => text.includes(YES)).length
       const isTold = () => it.pro.heard.slice(before).some(({ text }) => /did not arrive|never got/i.test(text))
       // Never none of them: a light that is out, over an agent that was told nothing. A word is given up after forty seconds.
-      const now = await until(`what became of it (${has()} given, ${it.pro.waiting} waiting)`, () => has() ? 'given' : it.pro.waiting ? 'waits' : isTold() ? 'told' : null, 80_000, 100)
+      const now = await until('what became of it', async () => await has() ? 'given' : it.pro.waiting ? 'waits' : isTold() ? 'told' : null, 80_000, 500)
       if (now === 'waits') {
         await hear(it)
         it.tell(YES)
       } else if (now === 'told') it.tell('Yes, send it again.')
-      await until('its agent to have it', () => has() || null, 45_000, 100)
+      await until('its agent to have it', async () => await has() || null, 45_000, 500)
       await it.pro.light(0)
       await new Promise((done) => setTimeout(done, 2_000))
-      expect(has(), 'times it was given').toBe(1)
+      expect(await has(), 'times it was given').toBe(1)
     })
   }
 
