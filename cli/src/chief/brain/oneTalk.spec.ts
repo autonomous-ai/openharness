@@ -813,3 +813,33 @@ describe('half a sentence, and what they say after it', () => {
     expect(sent()).toEqual([])
   })
 })
+
+describe('Chief comes back with what waits, and is no nag', () => {
+  /** A talk that Chief begins and nobody answers, minute by minute. */
+  const unanswered = async (minutes: number): Promise<void> => { for (let i = 0; i < minutes; i++) { const from = devices.clips.length; await pass(60_000); if (devices.clips.length > from) talk.line({ over: 'silence' }) } }
+  it('who goes for ten minutes and comes back hears of the same once more, and not each time', async () => {
+    waits('Phone prices')
+    await unanswered(1)
+    for (let i = 0; i < 6; i++) {
+      const wentAt = new Date().toISOString()
+      reader.goes({ there: false, since: wentAt, lastWord: wentAt })
+      await unanswered(11)
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt })
+      await unanswered(3)
+    }
+    // As it opened, as they came back the first time, and an hour or two after that.
+    expect(devices.clips.length).toBeLessThanOrEqual(3)
+  })
+  it('a "later" of before this holds: a Chief that is updated begins no talk within its hour', async () => {
+    waits('Phone prices')
+    await talk.close()
+    const book = new Book(dir)
+    book.write('talk', { t: new Date(Date.now() - 10 * 60_000).toISOString(), heard: 'later', said: 'Okay, later.', busy: true })
+    await start(new Book(dir))
+    await unanswered(48)
+    expect(devices.clips).toEqual([])
+    await unanswered(20)
+    expect(devices.clips).toHaveLength(1)
+  })
+})

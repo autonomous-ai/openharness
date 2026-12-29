@@ -255,7 +255,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     if (asks !== undefined) raise(asks, at)
     if (!one.heard) return
     // They were there to hear it. "Later" is until then, for these as for any other.
-    const until = Date.parse(one.busy ?? '')
+    // A line of before it had a time says `true`: an hour, as it was then.
+    const until = (one.busy as unknown) === true ? at + BUSY_MS : Date.parse(one.busy ?? '')
     if (until > begun.until) begun.until = until
     for (const id of opened) begun.raised.set(id, { ...begun.raised.get(id)!, isMissed: undefined, ...(until && { due: until, isTheirs: true }) })
     opened = []
