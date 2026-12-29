@@ -352,6 +352,19 @@ describe('typeWithin', () => {
     await expect(type(chrome(['a']), { x: 0, y: 80, tabbed: false })).resolves.toBe('typed')
   })
 
+  // A menu or bubble opened from Chrome's bars (Find... in its menu) may hang over the page: a press right after a press
+  // in the bars may be in it, not in the page (#6424).
+  it('a press right after a press in Chrome\'s bars refuses; after one in the page or outside the window it types', async () => {
+    for (const previous of [{ x: 990, y: 50 }, { x: 0, y: 0 }, { x: 999, y: 79 }]) {
+      const c = chrome(['a'])
+      await expect(type(c, { ...IN_PAGE, previous }), JSON.stringify(previous)).resolves.toBe('refused')
+      expect(c.tabs[0]!.text).toBe('')
+    }
+    for (const previous of [{ x: 500, y: 80 }, { x: 1000, y: 50 }, { x: 990, y: 600 }]) {
+      await expect(type(chrome(['a']), { ...IN_PAGE, previous }), JSON.stringify(previous)).resolves.toBe('typed')
+    }
+  })
+
   // Split view shows two tabs side by side in one window, and the first page of Chrome's list is the one shown last,
   // not the pane pressed; a side panel or DevTools docked at the side narrows the page too. DevTools docked below makes
   // the bars above the page look taller by its own height (#6424).

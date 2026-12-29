@@ -512,7 +512,24 @@ describe('RfbShaper', () => {
         r.texts[2]!.answer('typed')
         await settled()
         r.push(press(30, 600), lift(30, 600), textMessage('们'))
-        expect(r.texts[3]!.at).toEqual({ x: 30, y: 600, tabbed: false })
+        expect(r.texts[3]!.at).toEqual({ x: 30, y: 600, tabbed: false, previous: { x: 500, y: 400 } })
+      })
+
+      // A menu or bubble opened from Chrome's bars (Find... in its menu) may hang over the page: the tool server
+      // refuses a press right after a press in the bars, which only it can place.
+      it('says where the press before the last one was, keys between them or not; the first press has none', () => {
+        const r = opened()
+        r.push(press(900, 60), lift(900, 60), press(500, 400), lift(500, 400), textMessage('你'))
+        expect(r.texts[0]!.at).toEqual({ x: 500, y: 400, tabbed: false, previous: { x: 900, y: 60 } })
+
+        const keyed = opened()
+        keyed.push(press(900, 60), lift(900, 60), keyEvent(1, 0xffe3), ...keysOf([0x6c]), keyEvent(0, 0xffe3))
+        keyed.push(...keysOf([0x61]), press(500, 400), lift(500, 400), textMessage('你'))
+        expect(keyed.texts[0]!.at).toEqual({ x: 500, y: 400, tabbed: false, previous: { x: 900, y: 60 } })
+
+        const first = opened()
+        first.push(press(500, 400), lift(500, 400), textMessage('你'))
+        expect(first.texts[0]!.at).toEqual({ x: 500, y: 400, tabbed: false })
       })
 
       it('a key that takes the focus out of the page sends the next text as keys, until the next press', () => {
@@ -540,6 +557,8 @@ describe('RfbShaper', () => {
           [keyEvent(1, alt), keyEvent(0, alt)], // Alt alone, the menu
           ...[0x44, 0x50, 0x4d].map(letter => [keyEvent(1, ctrl), keyEvent(1, shift), ...keysOf([letter]), keyEvent(0, shift), keyEvent(0, ctrl)]), // Ctrl+Shift+D, P, M
           ...[0x41, 0x42, 0x44, 0x49, 0x4e, 0x52].map(letter => [keyEvent(1, alt), keyEvent(1, shift), ...keysOf([letter]), keyEvent(0, shift), keyEvent(0, alt)]), // Alt+Shift+A, B, D, I, N, R
+          // Tab groups: Alt+Shift+C, P, X, Z, W add a tab, make a group, move between groups, close one.
+          ...[0x43, 0x50, 0x58, 0x5a, 0x57].map(letter => [keyEvent(1, alt), keyEvent(1, shift), ...keysOf([letter]), keyEvent(0, shift), keyEvent(0, alt)]),
           // A key of another script or Latin-1 that Chrome reads by its place: on a Russian layout Ctrl+д is Ctrl+L.
           [keyEvent(1, ctrl), ...keysOf([0x6c4]), keyEvent(0, ctrl)], // Ctrl+д
           [keyEvent(1, alt), ...keysOf([0x6d7]), keyEvent(0, alt)], // Alt+в
@@ -588,7 +607,7 @@ describe('RfbShaper', () => {
           const r = pressed()
           r.push(...find, press(800, 100), lift(800, 100), textMessage('你'))
           r.texts[0]!.answer('refused')
-          expect(r.texts.map(({ at }) => at), JSON.stringify(find)).toEqual([{ x: 800, y: 100, tabbed: false, findOpen: true }])
+          expect(r.texts.map(({ at }) => at), JSON.stringify(find)).toEqual([{ x: 800, y: 100, tabbed: false, findOpen: true, previous: { x: 500, y: 400 } }])
         }
         const escaped = pressed()
         escaped.push(...finds[0]!, ...keysOf([0xff1b]), press(800, 100), lift(800, 100), textMessage('你'))
