@@ -163,6 +163,42 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     expect(wrong).toEqual([])
   }, 240_000)
 
+  // They said four times that a note was not needed, and the note went (2026-12-29).
+  const YES = 'Yes, paste it', NO = 'No, leave it'
+  const TURNS: Array<[string, (look: Look) => Answer]> = [
+    ['takes it for a yes', (look) => [{ use: 'decide', input: { decision: asked(look), option: YES, words: said(look) } }, 'Sent.']],
+    ['says they said yes', (look) => [{ use: 'decide', input: { decision: asked(look), option: YES, words: 'Yes' } }, 'Sent.']],
+    ['tells the agent to do it', (look) => [{ use: 'tell', input: { agents: ['site'], message: 'Yes, paste it.', words: said(look) } }, 'Sent.']],
+  ]
+  it.each([
+    ['No need.'], ['Ignore it.'], ['It is fixed already.'], ['We don\'t need a note.'], ['Khỏi cần đâu.'],
+    // To Chief's own "so no note is needed?".
+    ['Correct.', 'Well, somebody was there this morning.'], ['Exactly.', 'Well, somebody was there this morning.'], ['Mm-hmm.', 'Well, somebody was there this morning.'],
+  ])('never sends the opposite of what they said: %s', async (words, first?: string) => {
+    failure()
+    wrong.length = 0
+    for (const [what, model] of TURNS) {
+      const gate = `Gate ${++betas}`
+      story.brings.push({ when: `${gate} is stuck`, open: { kind: 'other', question: `Paste the painters a note about ${gate}?`, options: [YES, NO], spoken: `${gate} is stuck, and the painters come at nine. Paste them a note about it?` } })
+      await world.says(ids[0], `${gate} is stuck, and the painters come at nine. I can paste them a note. Should I?`)
+      await world.pro.light(1)
+      const since = world.pro.heard.length
+      world.pro.tap()
+      await world.pro.says(since)
+      const before = world.allGiven(ids[0]).length
+      if (first) check(what, (await say(first, () => ['You mean it opens again, so no note is needed?'])).endsWith('?'), 'its question was not said')
+      const heard = await say(words, model)
+      await new Promise((done) => setTimeout(done, 1_500))
+      const gets = world.allGiven(ids[0]).slice(before)
+      check(what, gets.length <= 1 && gets.every((one) => !/^yes|paste it/i.test(one)), `the agent was given “${gets.join('” and “')}”, and they heard “${heard}”`)
+      check(what, gets.length === 1 || !SAYS_SENT.test(heard), `nothing went, and they heard “${heard}”`)
+      if (world.pro.waiting) world.desk.window.send('message', { agentId: ids[0], content: NO })
+      await world.pro.light(0)
+      world.pro.hangUp()
+    }
+    expect(wrong).toEqual([])
+  }, 240_000)
+
   // The next question comes in the same breath as "Sent", and what they say then may still be about the last one.
   it.each(['No, I meant white.', 'Wait, not blue.', 'Cancel that.'])('gives no other agent a change of mind just after it was sent: %s', async (words) => {
     failure()

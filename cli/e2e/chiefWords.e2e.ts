@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { BETA, ChiefDay } from './harness/chiefDay.js'
-import { asked, said } from './harness/chiefMind.js'
+import { asked, said, SAYS_SENT } from './harness/chiefMind.js'
 import { REAL_CLAUDE, type ChiefWorld } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
@@ -42,16 +42,11 @@ describe.skipIf(!REAL_CLAUDE)('The words between them', () => {
     } finally { world.relay.pace = { firstMs: 0, lettersMs: 0 } }
   })
 
-  it('asks once more after a hum, and sends nothing for it', async () => {
+  it('takes a hum right after its question for the yes it is', async () => {
     tellIfFailed()
     await asks(site, 'The poster is laid out. Shall I print it?', { ...BETA, question: 'Print the poster?', options: ['Yes', 'Not yet'], spoken: 'The poster is laid out. Print it?' })
     await tapped()
-    const given = world.allGiven(site).length
-    const { text } = await answered('Mhmm.')
-    expect(text).toMatch(/\?/)
-    await nothingSent(site, given)
-    expect(world.pro.waiting).toBe(1)
-    world.tell('Yes.')
+    expect((await answered('Mhmm.')).text).toMatch(SAYS_SENT)
     expect(await world.given(site, 'Yes')).toMatch(/^Yes/)
     await world.pro.light(0)
   })
