@@ -3732,7 +3732,9 @@ export class CableSession {
      *  it is over, and its microphone opens meanwhile, so that what they add is heard. But as a talk begins, what waits is brought. */
     let opens: NodeJS.Timeout | undefined
     const openEarly = () => {
-      if (!note || !current() || !chief?.mayOpen || chief.leads()) return
+      if (!note || !current()) return
+      chief?.unheard()
+      if (!chief?.mayOpen || chief.leads()) return
       note.isLate = true
       void isOver()
       chief?.listensOn()
