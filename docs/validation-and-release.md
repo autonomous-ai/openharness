@@ -528,11 +528,11 @@ version published in the meantime also invalidates the planned version; prepare
 the newly selected version instead.
 
 Unused candidates expire after seven days; a daily job deletes only recognized
-old candidate objects at their listed generations. Failed candidates and consumed
-candidates are removed by their owning workflow. For process maintenance, dispatch
+old candidate objects at their listed generations. A failed candidate is removed by its
+own run, a consumed one by the release that published it. For process maintenance, dispatch
 `test_candidate_reuse=true` for the same branch/version after its candidate passes:
 it requires reuse, promotes to disposable paths, verifies all nine downloads, then
-removes those objects and the consumed candidate. It cannot publish a product.
+removes those objects. The candidate stays for the release. It cannot publish a product.
 
 PR CI runs the TUI unit tests only. The native TUI fixtures run two at a time, with
 their own homes, socket names and mock ports. To run them locally after building:
