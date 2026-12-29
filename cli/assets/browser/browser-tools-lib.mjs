@@ -120,12 +120,13 @@ export function texts() {
 }
 
 /**
- * A session that is gone, as playwright-core 1.58.2 says it: a send on a closed or detached session or target rejects
- * with its TargetClosedError ('Target page, context or browser has been closed', or the close's reason), 'Target
- * crashed', 'Internal server error, session closed.', 'Session already detached'; Chrome's own 'No session with given
- * id'. Not a protocol error on a live session, such as 'Cannot find context with specified id' after a navigation.
+ * A session that is gone, in exact words: playwright-core 1.58.2's for a closed or detached session or target (its
+ * TargetClosedError's 'Target page, context or browser has been closed', 'Target closed', 'Target crashed',
+ * 'Internal server error, session closed.', 'Session already detached') and Chrome's ('No session with given id',
+ * 'Session with given id not found'). Not 'Inspected target navigated or closed', which a live session hears in a
+ * cross-process navigation, nor any other protocol error.
  */
-const GONE = /closed|crashed|detached|no session/i
+const GONE = /has been closed|target closed|target crashed|session closed|already detached|no session with given id|session with given id not found/i
 
 /**
  * One CDP session per tab, kept as long as the tool server lives (#6424): after the find box closed with Escape, a
