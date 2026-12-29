@@ -170,13 +170,18 @@ export class Kept {
 
   /** The newest line [test] holds for, among those with [word] in them. */
   find(machine: string, agent: string, test: (line: KeptLine) => boolean, word = ''): KeptLine | null {
-    const needle = JSON.stringify(word).slice(1, -1)
+    return this.findAll(machine, agent, test, word, 1)[0] ?? null
+  }
+
+  /** The newest [most] of those, newest first. */
+  findAll(machine: string, agent: string, test: (line: KeptLine) => boolean, word: string, most: number): KeptLine[] {
+    const needle = JSON.stringify(word).slice(1, -1), found: KeptLine[] = []
     for (const line of newestFirst(this.path(machine, agent))) {
       if (!line.includes(needle)) continue
       const kept = parseLine(line)
-      if (kept && test(kept)) return kept
+      if (kept && test(kept) && found.push(kept) >= most) break
     }
-    return null
+    return found
   }
 
   /** The agent was deleted: so is what it said. */

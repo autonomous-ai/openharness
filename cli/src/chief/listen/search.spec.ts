@@ -41,6 +41,16 @@ it('finds words with marks, quotes and line ends in them', async () => {
   expect(await find('2026')).toEqual([])
 })
 
+it('costs no more for a word that every line has beside one that none has', async () => {
+  write('a', Array.from({ length: 12_000 }, (_, i): [number, string] => [i / 1_000, `the build number ${i} ${'and so on '.repeat(20)}`]))
+  const cost = async (words: string): Promise<number> => { const from = performance.now(); expect(await find(words)).toEqual([]); return performance.now() - from }
+  const one = await cost('zebra')
+  expect(await cost('build zebra')).toBeLessThan(one * 10 + 100)
+  // Also where the other word is in the file, and in none of those lines.
+  write('b', [[13, 'a zebra']])
+  expect(await cost('build zebra')).toBeLessThan(one * 10 + 100)
+})
+
 it('keeps to one agent, to a time, and to so many', async () => {
   write('a', Array.from({ length: 30 }, (_, i): [number, string] => [i, `deploy ${i}`]))
   write('b', [[40, 'deploy b']])

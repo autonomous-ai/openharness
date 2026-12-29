@@ -75,9 +75,12 @@ const firstTime = (bytes: Buffer): string => /"at":"([^"]+)"/.exec(bytes.toStrin
 /** The lines of [bytes] that may hold every one of [needles], newest first. */
 function linesWith(bytes: Buffer, needles: readonly string[]): string[] {
   const text = bytes.toString('latin1').toLowerCase(), lines: string[] = [], [longest = '', ...others] = needles
+  if (others.some((needle) => !text.includes(needle))) return lines
   for (let at = text.indexOf(longest); at >= 0;) {
     const start = text.lastIndexOf('\n', at) + 1, next = text.indexOf('\n', at), end = next < 0 ? text.length : next
-    if (others.every((needle) => { const there = text.indexOf(needle, start); return there >= 0 && there < end })) lines.push(bytes.toString('utf8', start, end))
+    // Within the line: from it on, a word that no line has was looked for to the end of the block, for every line.
+    const line = others.length ? text.slice(start, end) : ''
+    if (others.every((needle) => line.includes(needle))) lines.push(bytes.toString('utf8', start, end))
     if (next < 0) break
     at = text.indexOf(longest, next + 1)
   }

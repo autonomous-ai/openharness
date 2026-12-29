@@ -31,8 +31,19 @@ const START = 80
 const TELLING = 12
 /** How much earlier than it was written a message may be thought to be. */
 const SLACK_MS = 60_000
-/** The same words this long, more than once: a schedule's, not a person's. */
-export const SAID_ONCE = 40
+/** Words this long may be a schedule's, when they come again and again. */
+export const SAID_AGAIN = 40
+/** So many times at least, and as far apart each time but for so much: a person gives a long order again too, when they
+ *  want it. */
+const TIMES = 3
+const APART = 0.1
+/** Whether something that happened at [times] comes by the clock. */
+export function isRegular(times: readonly number[]): boolean {
+  const last = [...new Set(times)].sort((a, b) => a - b).slice(-(TIMES + 1)), gaps = last.slice(1).map((time, i) => time - last[i])
+  if (gaps.length < TIMES - 1) return false
+  const middle = [...gaps].sort((a, b) => a - b)[gaps.length >> 1]
+  return gaps.every((gap) => Math.abs(gap - middle) <= middle * APART)
+}
 
 const string = (value: unknown): string => (typeof value === 'string' ? value : '')
 const wordsOf = (text: string): string => searchableText(personAsk(text.slice(0, 8_000)), 4_000)
@@ -157,23 +168,22 @@ export class Turns {
       if (!turn) return null
       const words = turn.ask && wordsOf(turn.ask)
       if (!words || schedules.has(words) || authorOf(turn.ask)?.from !== 'person') continue
-      if (!(await this.saysAgain(turn.ask, index + 1))) return turn.at
+      if (!isRegular([turn.at, ...await this.timesOf(turn.ask, index + 1)])) return turn.at
       schedules.add(words)
     }
     return null
   }
 
-  /** Whether [ask] is said word for word again further back than the first [from] turns, and is too long to be so by
-   *  chance: a schedule says it. */
-  async saysAgain(ask: string, from: number): Promise<boolean> {
-    const words = wordsOf(ask)
-    if (words.length < SAID_ONCE) return false
+  /** When [ask], which is long, was said word for word among the turns further back than the first [from]. */
+  async timesOf(ask: string, from: number): Promise<number[]> {
+    const words = wordsOf(ask), times: number[] = []
+    if (words.length < SAID_AGAIN) return times
     for (let index = from; index < from + LOOKED_THROUGH; index++) {
       const turn = await this.at(index)
-      if (!turn) return false
-      if (turn.ask && wordsOf(turn.ask) === words) return true
+      if (!turn) break
+      if (turn.ask && wordsOf(turn.ask) === words) times.push(turn.at)
     }
-    return false
+    return times
   }
 }
 

@@ -10,6 +10,8 @@ const AGAIN_MS = 1_000
 const UNWATCHED_MS = 10_000
 
 export interface Roster {
+  /** The registry has it, as it was last read: whose it is, is known. Every agent that runs here is in it. */
+  knows(agentId: string): boolean
   isGuest(agentId: string): boolean
   isProgram(agentId: string): boolean
   close(): void
@@ -18,7 +20,7 @@ export interface Roster {
 /** [changed]: an agent came or went, or began a conversation, which the daemon tells a tool only of agents it named. */
 export function watchRoster(dataDir: string, changed: () => void): Roster {
   const path = join(dataDir, 'registry.json'), programs = new ProgramRecords(dataDir)
-  let guests = new Set<string>(), seen: string | null = null
+  let guests = new Set<string>(), all = new Set<string>(), seen: string | null = null
   let watcher: FSWatcher | null = null, timer: NodeJS.Timeout | null = null, isOver = false
 
   const read = (): void => {
@@ -29,6 +31,7 @@ export function watchRoster(dataDir: string, changed: () => void): Roster {
       rows = value as typeof rows
     } catch { return }
     guests = new Set(rows.flatMap((row) => (typeof row?.guest === 'string' && row.guest ? [String(row.agentId)] : [])))
+    all = new Set(rows.map((row) => String(row?.agentId)))
     const now = rows.map((row) => `${String(row?.agentId)} ${String(row?.sessionId)}`).join('\n')
     const isNew = seen !== null && now !== seen
     seen = now
@@ -55,6 +58,7 @@ export function watchRoster(dataDir: string, changed: () => void): Roster {
   // One that comes later is news.
   seen ??= ''
   return {
+    knows: (agentId) => all.has(agentId),
     isGuest: (agentId) => guests.has(agentId),
     isProgram: (agentId) => programs.get(agentId) !== null,
     close: () => { isOver = true; watcher?.close(); if (timer) clearTimeout(timer) },

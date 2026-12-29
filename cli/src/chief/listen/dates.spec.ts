@@ -90,9 +90,14 @@ describe('when the person last wrote', () => {
   it('is past the words of agents, programs and schedules', async () => {
     const at = computer.now
     computer.turn(agent, 'make it blue', 'ok')
-    for (let i = 0; i < 3; i++) computer.turn(agent, 'Hourly: look at the open pull requests and say what is stuck', `ok ${i}`)
+    for (let i = 0; i < 3; i++) { computer.now += 3_600_000; computer.turn(agent, 'Hourly: look at the open pull requests and say what is stuck', `ok ${i}`) }
     computer.turn(agent, '[from lead · Codex · Mac 2, the harness that started you. It reads your answer itself.]\n\nmerge', 'ok')
     expect(await new Turns(line, agent.sessionId).lastFromPerson(100)).toBe(at)
+  })
+
+  it('is when they gave a long order again, whenever they wanted it', async () => {
+    for (const minutes of [0, 130, 7, 45]) { computer.now += minutes * 60_000; computer.turn(agent, 'please run the whole test suite again and tell me what fails', 'ok') }
+    expect(await new Turns(line, agent.sessionId).lastFromPerson(100)).toBe(computer.now - 2_000)
   })
 
   it('is never when they never did, and is looked for only so far', async () => {

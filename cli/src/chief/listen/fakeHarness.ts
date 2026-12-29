@@ -24,6 +24,8 @@ export class FakeComputer {
   /** Whether a tool may watch: a relay carries none. */
   watches = true
   guests = new Set<string>()
+  /** Agents its `who` says nothing of yet. */
+  unknown = new Set<string>()
   /** `agent_messages history` rows. */
   messages: Array<Record<string, unknown>> = []
   questions = new Map<string, Record<string, unknown>>()
@@ -158,7 +160,7 @@ export class FakeComputer {
       if (!this.hasWho) return { error: 'DIRECTORY_UNAVAILABLE' }
       return { agents: (payload.agentIds as string[]).flatMap((agentId): Array<Record<string, unknown>> => {
         const row = this.agents.get(agentId)?.row
-        return !row || row.status === 'stopped' ? [] : this.guests.has(agentId) ? [{ agentId, guest: true }] : [{ agentId, state: (row.activity as { state?: string } | undefined)?.state ?? 'unknown' }]
+        return !row || row.status === 'stopped' || this.unknown.has(agentId) ? [] : this.guests.has(agentId) ? [{ agentId, guest: true }] : [{ agentId, state: (row.activity as { state?: string } | undefined)?.state ?? 'unknown' }]
       }) }
     }
     if (type === 'cloud_transcript') {

@@ -15,7 +15,7 @@ import { errorKind } from '../../lib/log.js'
 import { engineName, header, type Message } from '../../messages/model.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Log } from '../types.js'
 import { accountsIn, type AccountThere } from './accounts.js'
-import { SAID_ONCE, spread, Turns, type Turn } from './dates.js'
+import { isRegular, SAID_AGAIN, spread, Turns, type Turn } from './dates.js'
 import { keptText, questionIn, saidIn, saidInTurn, SCHEDULED, type Asked, type Said, type Standing } from './history.js'
 import { isFileName, KEPT_DAYS, type Kept, type KeptLine } from './kept.js'
 import { CONTEXT, holds, newAfter, type Mark } from './position.js'
@@ -49,6 +49,10 @@ const REST = { here: 25, there: 100 }
 /** How often another computer's whole list is asked, for an agent that came and went between two looks: with the stopped
  *  ones it is up to 1.3 MB, and a relay may drop its line every minute. */
 const WHOLE_MS = 600_000
+/** The keys that answer a question are pressed as near to its answer as this; of what is read long after, whose times are
+ *  spread, as near as that. */
+const ANSWERED_MS = 10_000
+const ANSWERED_LATE_MS = 300_000
 /** How long what the search index said of the conversations that were worked on serves for every agent. */
 const WORKED_MS = 60_000
 /** The messages service notes what it gave at a call up to so long after its agent wrote that down. */
@@ -97,7 +101,7 @@ export interface ComputerDeps {
   /** Another computer's line fell: it may be off, which the account's list says. */
   fell(): void
   /** Of this computer's own agents, what only its files say: another account's, a program's. */
-  roster: { isGuest(agentId: string): boolean; isProgram(agentId: string): boolean }
+  roster: { knows(agentId: string): boolean; isGuest(agentId: string): boolean; isProgram(agentId: string): boolean }
   /** The agent that started this one, by name, as this computer recorded it. */
   starterOf(machineId: string, agentId: string): string | undefined
   /** Chief's own folder: a session that works there is Chief's. */
@@ -161,7 +165,7 @@ interface Past { said: Said[]; dates: Map<number, number>; standing?: Standing; 
 export interface Older { session: string; before: string; until: number; after: number }
 interface Day { said: Said[]; dates: Map<number, number>; cursor: string; limit: number; pages: number; blind: number; turns: Turns }
 
-/** What a computer's messages service gave at a tool call, from one time to another. */
+/** What a computer's messages service gave at a tool call, and the keys it pressed, from one time to another. */
 interface Given { from: number; until: number; rows: Message[] }
 const NONE_GIVEN: Given = { from: Infinity, until: -Infinity, rows: [] }
 
@@ -444,8 +448,7 @@ export class Computer {
     this.listedAt = tick()
     if (isWhole) this.wholeAt = tick()
     const frames = (reply.agents as Frame[]).filter((frame) => isAgent(frame) && isFileName(frame.id))
-    await this.findGuests(line, frames)
-    const listed = new Set<string>()
+    const unsure = await this.findGuests(line, frames), listed = new Set<string>()
     for (const { id, name } of frames) if (name) this.names.set(id, name)
     // The newest first: so are they read.
     for (const frame of frames.sort((a, b) => string(b.updatedAt).localeCompare(string(a.updatedAt)))) {
@@ -454,7 +457,7 @@ export class Computer {
         continue
       }
       listed.add(frame.id)
-      this.heed(frame)
+      if (!unsure.has(frame.id)) this.heed(frame)
     }
     for (const f of [...this.agents.values()]) if (!listed.has(f.agent.id)) await this.miss(f, isWhole, line)
     if (this.isHere) await this.watch(line)
@@ -473,20 +476,32 @@ export class Computer {
 
   /** Never another account's: a guest of this computer's has agents of its own here, and the list says nothing of it. */
   private isAnothers(frame: Frame): boolean {
-    const folder = `${string(frame.project?.cwd)}\n${string(frame.project?.root)}`
+    const { claudeHome, codexHome } = frame as { claudeHome?: unknown; codexHome?: unknown }
+    const folder = [frame.project?.cwd, frame.project?.root, claudeHome, codexHome].map(string).join('\n')
     return this.guests.has(frame.id) || this.isHere && this.deps.roster.isGuest(frame.id) || GUEST_FOLDER.test(folder)
       || string(frame.project?.cwd).startsWith(this.deps.ownFolder)
   }
 
-  /** Another computer says itself which of its agents are a guest's (messages/service.ts `whoAre`), each asked of once. */
-  private async findGuests(line: Daemon, frames: readonly Frame[]): Promise<void> {
-    if (this.isHere) return
-    const unknown = frames.filter((frame) => frame.sessionId && frame.status !== 'stopped' && !this.agents.has(frame.id) && !this.guests.has(frame.id)).map((frame) => frame.id)
+  /**
+   * Finds the guests among those that are new, and gives the ones nobody can tell of yet, which are looked at again next
+   * time: here, one the registry does not name yet; elsewhere, one that computer's messages service left out, or could not
+   * say of though it has before. It says nothing at all where Agent Messages are off, as they are at first: there an agent is
+   * known by its home and its folder alone, and a guest's has no conversation that its computer could read.
+   */
+  private async findGuests(line: Daemon, frames: readonly Frame[]): Promise<Set<string>> {
+    const unknown = frames.filter((frame) => frame.sessionId && frame.status !== 'stopped' && frame.location !== 'cloud' && !this.agents.has(frame.id) && !this.guests.has(frame.id)).map((frame) => frame.id)
+    if (this.isHere) return new Set(unknown.filter((id) => !this.deps.roster.knows(id)))
+    const unsure = new Set<string>()
     for (let i = 0; i < unknown.length; i += WHO_MAX) {
-      const reply = await line.request('agent_messages', { action: 'who', agentIds: unknown.slice(i, i + WHO_MAX) }, this.deps.pace.answer)
-      for (const row of Array.isArray(reply.agents) ? reply.agents as Array<Record<string, unknown>> : []) if (row.guest === true) this.guests.add(string(row.agentId))
+      const ids = unknown.slice(i, i + WHO_MAX), reply = await line.request('agent_messages', { action: 'who', agentIds: ids }, this.deps.pace.answer)
+      const rows = Array.isArray(reply.agents) ? reply.agents as Array<Record<string, unknown>> : null
+      if (rows) this.saysWho = true
+      for (const row of rows ?? []) if (row.guest === true) this.guests.add(string(row.agentId))
+      if (this.saysWho) for (const id of ids) if (!rows?.some((row) => row.agentId === id)) unsure.add(id)
     }
+    return unsure
   }
+  private saysWho = false
 
   private begin(id: string, agent?: ChiefAgent): Followed {
     const f: Followed = {
@@ -735,7 +750,7 @@ export class Computer {
     f.heardAt = null
     const past = frame.location === 'cloud' ? await this.cloudPast(f, frame, line) : await this.past(f, frame, line)
     const { said, standing, mark } = past
-    await this.settleAuthors(f, said)
+    await this.settleAuthors(f, said, past.dates)
     if (this.isClosed || this.agents.get(f.agent.id) !== f) return
     f.inHistory = standing?.asked ? { id: standing.id, asked: standing.asked } : null
     if (f.waits && !f.inHistory) {
@@ -743,6 +758,7 @@ export class Computer {
       f.onScreen = { id: `screen:${standing?.id ?? words}`, asked: { words, options: [], text: words } }
     }
     const { agent } = f, timed = this.timed(f, frame, past, heardAt), first = Date.parse(timed[0]?.at ?? '') || startedAt
+    await this.settleAnswers(f, said, timed, startedAt - (f.readAt ?? 0) < NEAR_MS ? ANSWERED_MS : ANSWERED_LATE_MS)
     if (past.isFirst && f.older) f.older.until = first
     f.hasCalled ||= said.some(({ from }) => from === 'tool')
     f.handedTo ??= past.isFirst ? first : Date.parse(this.deps.kept.read(this.id, agent.id, { limit: 1 })[0]?.at ?? '') || first
@@ -867,15 +883,14 @@ export class Computer {
       rows.push(...await new Turns({ request: this.ask }, other).since(dayAgo))
       f.marksBefore.push({ session: other, cursor: '(index)', taken: 0 })
     }
-    const earlier = inRows(rows), said = [...earlier.said, ...day.said.slice(start)]
-    await this.settleAuthors(f, said)
-    const times = spread(said, new Map([...earlier.dates, ...[...day.dates].map(([i, at]) => [i - start + earlier.said.length, at] as const)]), { before: until })
+    const earlier = inRows(rows), said = [...earlier.said, ...day.said.slice(start)], dates = new Map([...earlier.dates, ...[...day.dates].map(([i, at]) => [i - start + earlier.said.length, at] as const)])
+    const byClock = await this.settleAuthors(f, said, dates), times = spread(said, dates, { before: until })
     const timed = said.map((one, i) => lineOf(one, times[i]))
     const lines = inPlace(timed, (await this.handed(f, times[0] ?? until, until)).lines.filter(({ at }) => at < iso(until)))
     if (this.isClosed || this.agents.get(id) !== f) return
     f.older = f.day = null
     // What came first may be a schedule's, which only what was before it tells.
-    const older = this.deps.kept.prepend(this.id, id, lines, after, (line) => (line.from === 'person' && this.isScheduled(line, said) ? { ...line, from: 'other', program: true } : line))
+    const older = this.deps.kept.prepend(this.id, id, lines, after, (line) => (line.from === 'person' && (this.isScheduled(line, said) || byClock.has(oneLine(line.text))) ? { ...line, from: 'other', program: true } : line))
     this.recount(f)
     if (older.length) this.deps.changed({ agent: structuredClone(f.agent), messages: older.map(shared), ended: false, older: true })
     this.deps.moved()
@@ -950,8 +965,7 @@ export class Computer {
    * history has it; the messages service does, for the last 2,000 messages of all.
    */
   private async handed(f: Followed, from: number, until: number): Promise<{ lines: Array<Omit<KeptLine, 'n'>>; until: number }> {
-    // One ask at a time: what one agent needs is most often enough for the next.
-    const given = await (this.given = this.given.catch(() => NONE_GIVEN).then((known) => this.givenSince(from, until, known))), { id } = f.agent
+    const given = await this.givenIn(from, until), { id } = f.agent
     const lines = given.rows.flatMap((row) => {
       const at = givenAt(row, id), kept = at !== null && at > from && at <= given.until ? keptText(`${header(row)}\n${row.text}`) : null
       if (!kept || this.deps.kept.find(this.id, id, (line) => !!line.aside && line.text.startsWith(`[${row.id} `), `[${row.id} `)) return []
@@ -960,15 +974,20 @@ export class Computer {
     return { lines, until: given.until }
   }
 
+  /** What the messages service knows from [from] to [until] at least. One ask at a time: what one agent needs is most often
+   *  enough for the next. */
+  private givenIn(from: number, until: number): Promise<Given> {
+    return this.given = this.given.catch(() => NONE_GIVEN).then((known) => this.givenSince(from, until, known))
+  }
+
   private async givenSince(from: number, until: number, known: Given): Promise<Given> {
     if (known.from <= from && known.until >= until) return known
     for (let limit = 25; ; limit *= 4) {
       const now = this.deps.now(), rows = await this.messages({ limit }), oldest = Number(rows[0]?.at), isAll = rows.length < limit || limit >= MESSAGES_MAX
       // As new as can be, also where the clock was set back since [until].
-      if (isAll || oldest <= from) return { from: isAll ? -Infinity : oldest, until: now, rows: rows.filter((row) => givenAt(row) !== null) as unknown as Message[] }
+      if (isAll || oldest <= from) return { from: isAll ? -Infinity : oldest, until: now, rows: rows.filter((row) => row.keys || givenAt(row) !== null) as unknown as Message[] }
     }
   }
-  /** The messages given at a tool call, of all its agents. */
   private given = Promise.resolve(NONE_GIVEN)
 
   /** What stands on its screen or its row and in no history: a permission it asks, a sign-in only the person can do. */
@@ -984,26 +1003,48 @@ export class Computer {
   }
 
   /**
-   * A prompt with no mark is the person's, but for two its agent's history and its computer tell: a schedule's, which
-   * says again word for word what a call of the agent's own set or what came before, and a program's (`harness reply`,
-   * a harness a program owns). And a question may be answered by another agent's keys (`harness keys`).
+   * A prompt with no mark is the person's, but for two its agent's history and its computer tell: a schedule's, which a call
+   * of the agent's own set, or which comes by the clock ([dates]: when those that are known came), and a program's (`harness
+   * reply`, a harness a program owns). Gives the words that come by the clock.
    */
-  private async settleAuthors(f: Followed, said: Said[]): Promise<void> {
+  private async settleAuthors(f: Followed, said: Said[], dates: ReadonlyMap<number, number>): Promise<Set<string>> {
     const notTheirs = (one: Said): void => { one.from = 'other'; one.program = true }
-    const { id } = f.agent
-    if (this.isHere && this.deps.roster.isProgram(id)) { for (const one of said) if (one.from === 'person') notTheirs(one); return }
-    for (const one of said) {
+    const { id } = f.agent, byClock = new Set<string>()
+    if (this.isHere && this.deps.roster.isProgram(id)) { for (const one of said) if (one.from === 'person') notTheirs(one); return byClock }
+    const again = new Map<string, { prompt: string; times: number[] }>()
+    for (const [i, one] of said.entries()) {
       if (one.from !== 'person' || one.prompt === undefined) continue
-      if (this.isScheduled(one, said) || this.isScheduledIn(id, one) || !f.agent.last && await new Turns({ request: this.ask }, string(f.frame?.sessionId)).saysAgain(one.prompt, 1)) notTheirs(one)
+      if (this.isScheduled(one, said) || this.isScheduledIn(id, one)) { notTheirs(one); continue }
+      const words = oneLine(one.text)
+      if (words.length < SAID_AGAIN) continue
+      const its = again.get(words) ?? { prompt: one.prompt, times: [] }
+      its.times.push(dates.get(i) ?? this.deps.now())
+      again.set(words, its)
     }
+    for (const [words, { prompt, times }] of again) {
+      times.push(...this.deps.kept.findAll(this.id, id, ({ from, text }) => (from === 'person' || from === 'other') && oneLine(text) === words, longestIn(words), 4).map(({ at }) => Date.parse(at)))
+      // Nothing is kept yet: the index knows of before.
+      if (!f.agent.last) times.push(...await new Turns({ request: this.ask }, string(f.frame?.sessionId)).timesOf(prompt, 1))
+      if (isRegular(times)) byClock.add(words)
+    }
+    for (const one of said) if (one.from === 'person' && one.prompt !== undefined && byClock.has(oneLine(one.text))) notTheirs(one)
     if (said.some((one) => one.from === 'person' && one.prompt !== undefined)) {
       const replies = await this.messages({ tabId: 'replied', limit: 50 })
       const words = new Set(replies.filter((row) => isTo(row, id)).map((row) => oneLine(string(row.text))))
       for (const one of said) if (one.from === 'person' && one.prompt !== undefined && words.has(oneLine(one.prompt))) notTheirs(one)
     }
-    if (said.some((one) => one.answers)) {
-      const keys = (await this.messages({ limit: 200 })).filter((row) => row.keys && isTo(row, id) && this.deps.now() - Number(row.at) < 10 * 60_000)
-      if (keys.length) for (const one of said) if (one.answers) { one.from = 'other' }
+    return byClock
+  }
+
+  /** A question may be answered by another agent's keys (`harness keys`): they were pressed after it was asked, which is the
+   *  last thing said before its answer, and by the time that was given, [slack] more or less. */
+  private async settleAnswers(f: Followed, said: readonly Said[], lines: Array<Omit<KeptLine, 'n'>>, slack: number): Promise<void> {
+    const past = said.length - lines.length
+    for (const [i, line] of lines.entries()) {
+      if (!said[i + past].answers) continue
+      const asked = Date.parse(lines[i - 1]?.at ?? this.deps.kept.tail(this.id, f.agent.id, 1)[0]?.at ?? '') || 0, answered = Date.parse(line.at)
+      const { rows } = await this.givenIn(asked, Math.min(answered + slack, this.deps.now()))
+      if (rows.some((row) => row.keys && isTo(row, f.agent.id) && row.at >= asked - ANSWERED_MS && row.at <= answered + slack)) line.from = 'other'
     }
   }
 
@@ -1012,20 +1053,18 @@ export class Computer {
     return Array.isArray(reply.messages) ? reply.messages as Array<Record<string, unknown>> : []
   }
 
-  /** Whether one of [others] set [one] to be asked, or says the same long words. */
+  /** Whether a call among [others] set [one] to be asked. */
   private isScheduled(one: Pick<Said, 'text'>, others: ReadonlyArray<Pick<Said, 'from' | 'text'>>): boolean {
     const words = oneLine(one.text)
     return others.some((other) => {
-      if (other === one) return false
-      if (other.from !== 'tool') return words.length >= SAID_ONCE && (other.from === 'person' || other.from === 'other') && oneLine(other.text) === words
+      if (other.from !== 'tool') return false
       const at = other.text.indexOf(SCHEDULED), prompt = at < 0 ? '' : other.text.slice(at + SCHEDULED.length)
       return !!prompt && (prompt === words || prompt.length > 1_800 && words.startsWith(prompt.slice(0, 1_800)))
     })
   }
 
   private isScheduledIn(id: string, one: Pick<Said, 'text'>): boolean {
-    const longest = oneLine(one.text).slice(0, 1_000).split(' ').reduce((a, b) => (b.length > a.length ? b : a), '')
-    return !!this.deps.kept.find(this.id, id, (line) => this.isScheduled(one, [line]), longest)
+    return !!this.deps.kept.find(this.id, id, (line) => this.isScheduled(one, [line]), longestIn(oneLine(one.text)))
   }
 
   /** When the person last wrote to it, further back than what is kept: Live's order is by it (chief.md). */
@@ -1075,6 +1114,9 @@ export class Computer {
   }
 }
 
+/** The longest word of [text], to find its line by. */
+const longestIn = (text: string): string => text.slice(0, 1_000).split(' ').reduce((a, b) => (b.length > a.length ? b : a), '')
+
 /** What [rows] of the search index hold, each from its own time on. */
 function inRows(rows: readonly Turn[]): Pick<Past, 'said' | 'dates'> {
   const said: Said[] = [], dates = new Map<number, number>()
@@ -1107,5 +1149,4 @@ function inPlace(lines: ReadonlyArray<Omit<KeptLine, 'n'>>, others: ReadonlyArra
 }
 
 /** Whether a row of a computer's messages went to [agentId]. */
-const isTo = (row: Record<string, unknown>, agentId: string): boolean =>
-  Array.isArray(row.to) && row.to.some((to: { agentId?: unknown } | null) => to?.agentId === agentId)
+const isTo = ({ to }: { to?: unknown }, agentId: string): boolean => Array.isArray(to) && to.some((one: { agentId?: unknown } | null) => one?.agentId === agentId)

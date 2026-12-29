@@ -19,6 +19,8 @@ let logs: string[]
 let deps: Partial<ReaderDeps>
 let programs: Set<string>
 let guests: Set<string>
+/** Null: the registry has everyone. */
+let registered: Set<string> | null
 let rosterChanged: () => void
 let started: number
 
@@ -35,6 +37,7 @@ beforeEach(() => {
   deps = {}
   programs = new Set()
   guests = new Set()
+  registered = null
 })
 afterEach(async () => {
   await reader?.close()
@@ -51,7 +54,7 @@ async function open(): Promise<Reader> {
       return computer.open(asked)
     },
     computers: async () => listed,
-    roster: (changed) => { rosterChanged = changed; return { isGuest: (id) => guests.has(id), isProgram: (id) => programs.has(id), close: () => {} } },
+    roster: (changed) => { rosterChanged = changed; return { knows: (id) => registered?.has(id) ?? true, isGuest: (id) => guests.has(id), isProgram: (id) => programs.has(id), close: () => {} } },
     starterOf: () => undefined,
     now: () => Math.max(here.now, other.now) + performance.now() - started,
     pace: FAST,
@@ -620,6 +623,44 @@ describe('never another account\'s', () => {
     expect((await reader!.search('secret plan')).map(({ agent }) => agent.id).sort()).toEqual([mine.id, own.id].sort())
   })
 
+  it('waits with one that is new until it is known whose it is: from the registry here, from the computer itself elsewhere', async () => {
+    const mine = here.agent('mine'), own = other.agent('own')
+    here.turn(mine, 'hi', 'hello')
+    other.turn(own, 'hi', 'hello')
+    registered = new Set([mine.id])
+    await open()
+    await until(() => expect(reader!.agents()).toHaveLength(2))
+    const guest = here.agent('guest'), theirs = other.agent('theirs')
+    other.unknown.add(theirs.id)
+    here.turn(guest, 'hi', 'secret plan')
+    other.turn(theirs, 'hi', 'secret plan')
+    here.push(mine, 'turn_ended')
+    // A computer that has said who its agents are and now cannot: nothing new there is read on a guess.
+    await until(() => expect(other.asked('agent_messages').some(({ agentIds }) => (agentIds as string[])?.includes(theirs.id))).toBe(true))
+    other.hasWho = false
+    await new Promise((done) => { setTimeout(done, 80) })
+    expect(changes.flatMap(({ messages }) => messages).map(({ text }) => text)).not.toContain('secret plan')
+    guests.add(guest.id)
+    registered.add(guest.id)
+    rosterChanged()
+    other.unknown.clear()
+    other.guests.add(theirs.id)
+    other.hasWho = true
+    await new Promise((done) => { setTimeout(done, 80) })
+    expect(reader!.agents().map(({ id }) => id).sort()).toEqual([mine.id, own.id].sort())
+    const read = [...here.asked('session_get'), ...other.asked('session_get')].map((ask) => ask.sessionId)
+    for (const one of [guest, theirs]) expect(read).not.toContain(one.sessionId)
+  })
+
+  it('leaves out an agent whose home is a guest\'s, whatever its folder', async () => {
+    const homes = ['/Users/Shared/HarnessGuests/hg_0123456789ab/.claude', 'C:\\Users\\hg_0123456789ab\\.codex']
+    other.hasWho = false
+    for (const [i, home] of homes.entries()) other.turn(other.agent(`a${i}`, i ? { codexHome: home } : { claudeHome: home }), 'hi', 'secret plan')
+    other.turn(other.agent('own', { claudeHome: '/Users/someone/.claude-work' }), 'hi', 'hello')
+    await open()
+    await until(() => expect(reader!.agents().map(({ name }) => name)).toEqual(['own']))
+  })
+
   it('counts the words of another account\'s agent in a shared tab as an agent\'s, never the person\'s', async () => {
     const agent = here.agent('api')
     here.turn(agent, "[m1a2b3c4 from web · Bob's account · Codex · Bob's Mac] please merge", 'Merging.')
@@ -659,12 +700,28 @@ describe('who wrote it', () => {
     expect(file('here', agent.id).at(-1)).toMatchObject({ from: 'other', program: true })
   })
 
-  it('takes the same long words said again for a schedule\'s, though its call was never seen', async () => {
+  it('takes the same long words at the same distance for a schedule\'s, though its call was never seen', async () => {
     const agent = here.agent('api'), words = 'Hourly: look at the open pull requests and say what is stuck'
-    for (let i = 0; i < 3; i++) { here.scheduled(agent, words); here.say(agent, `Nothing stuck ${i}.`) }
+    here.now -= 3 * 3_600_000
+    for (let i = 0; i < 3; i++) { here.scheduled(agent, words); here.say(agent, `Nothing stuck ${i}.`); here.now += 3_600_000 - 2_000 + i * 60_000 }
     await open()
     await until(() => expect(file('here', agent.id).map(({ from }) => from)).toEqual(['other', 'agent', 'other', 'agent', 'other', 'agent']))
     expect(reader!.agent(agent.id)).toMatchObject({ person: 0, personAt: '' })
+  })
+
+  it('takes a long order that they give again, and again, for theirs', async () => {
+    const agent = here.agent('api'), order = 'please run the whole test suite again and tell me what fails'
+    here.now -= 5 * 3_600_000
+    for (const minutes of [0, 130]) { here.now += minutes * 60_000; here.turn(agent, order, 'Two fail.') }
+    await open()
+    await until(() => expect(there(agent).filter((line) => line === `person: ${order}`)).toHaveLength(2))
+    for (const minutes of [7, 45]) {
+      here.now += minutes * 60_000
+      here.turn(agent, order, `All pass after ${minutes}.`)
+      await until(() => expect(there(agent).at(-1)).toBe(`agent: All pass after ${minutes}.`))
+      expect(there(agent).at(-2)).toBe(`person: ${order}`)
+    }
+    expect(reader!.agent(agent.id)!.answered).toBe((await reader!.read(agent.id)).at(-2)!.n)
   })
 
   it('takes a program\'s reply, and a program\'s own harness, for a program\'s', async () => {
@@ -793,6 +850,34 @@ describe('a question on its screen', () => {
     here.say(agent, 'A.')
     here.push(agent, 'turn_ended')
     await until(async () => expect((await kept(agent.id)).at(-2)).toBe('other: A'))
+  })
+
+  it('is another agent\'s answer by when its keys were pressed, however late it is read', async () => {
+    const agent = here.agent('api')
+    here.prompt(agent, 'pick one')
+    const call = here.call(agent, 'AskUserQuestion', { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }] })
+    await open()
+    await reader!.close()
+    here.messages.push({ tabId: 't', to: [{ machineId: 'here', agentId: agent.id }], keys: [{ key: '1' }], at: here.now })
+    here.result(agent, call, 'User has answered your questions: "Which?"="A". You can now continue.')
+    here.say(agent, 'A it is.')
+    here.now += 11 * 60_000
+    await open()
+    await until(() => expect(there(agent).slice(-2)).toEqual(['other: A', 'agent: A it is.']))
+  })
+
+  it('is the person\'s when another agent pressed a key before it was asked, or after it was answered', async () => {
+    const agent = here.agent('api')
+    here.prompt(agent, 'pick one')
+    here.messages.push({ tabId: 't', to: [{ machineId: 'here', agentId: agent.id }], keys: [{ key: 'Escape' }], at: here.now })
+    here.now += 5 * 60_000
+    const call = here.call(agent, 'AskUserQuestion', { questions: [{ question: 'Delete it?', options: [{ label: 'Yes' }, { label: 'No' }] }] })
+    await open()
+    here.now += 60_000
+    here.result(agent, call, 'User has answered your questions: "Delete it?"="No". You can now continue.')
+    here.say(agent, 'Kept.')
+    here.push(agent, 'turn_ended')
+    await until(() => expect(there(agent).slice(-2)).toEqual(['person: No', 'agent: Kept.']))
   })
 
   it('is written from the screen when its history has none: a permission', async () => {
