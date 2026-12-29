@@ -107,11 +107,16 @@ Chief to devices:
 
 ## Chief's process
 
-- **Listen** (no model). Follows every agent of the person's computers: told of changes here (`agents_watch`), looked at
-  every 3 s elsewhere, over the paired relay: each agent's state (3 to 10 KB), and the whole list (up to 215 KB) when one
-  moved, every 30 s at least. On a change it reads the new messages (`session_get`) and writes them down. At the first
-  start it reads each agent's newest turn first, so every agent is known in seconds, then the last day before that: those
-  come as a change marked `older`, with lower numbers, and are no news.
+- **Listen** (no model). Follows every agent of the person's computers: told of each turn here (`agents_watch`), looked at
+  every 3 s elsewhere, over the paired relay: each agent's state (3 to 10 KB), and the list of those that run when one moved,
+  every 30 s at least. On a change it reads the new messages (`session_get`) and writes them down. What an agent says inside
+  a turn is pushed to nobody: those at work are read one after the other, each read followed by a rest 50 times as long
+  (100 elsewhere), so with a dozen at work their words come within a minute here, and no computer spends more than 2 % of a
+  core on it. At the first start it reads each agent's newest turn first, so every agent is known in seconds, then the last
+  day before that: those come as a change marked `older`, with lower numbers, and are no news.
+- **Accounts** (no model). The person's Claude Code and Codex accounts, as `harness accounts` tells of them: how much of the
+  session and the week is used on each, when that resets, and which are at their limit. Read from each computer at the
+  start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.
 - **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
   side, each agent on its own, at most 24 calls at once. Each says what is left open, whether the person has answered it
   already, and what it needs them for: a choice, their hands (a code, a login, a tap), something it did that they forbade,

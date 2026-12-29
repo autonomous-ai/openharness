@@ -8,11 +8,13 @@ import { isAgent, listedStateOf, namedStateOf, type Frame, type HistoryEvent } f
 import { TOOL_WATCH_MAX_AGENTS } from '../../core/toolWatches.js'
 import { keepsStore } from '../../engines/otherEngines.js'
 import { isPersonDialog } from '../../cable/dialogLines.js'
+import { quotaStop } from '../../cable/quotaStop.js'
 import { CLOUD_AGENTS, isCloudAgent } from '../../lib/cloudAgents.js'
 import { DIALOG_LINES } from '../../lib/dialogLines.js'
 import { errorKind } from '../../lib/log.js'
 import { engineName, header, type Message } from '../../messages/model.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Log } from '../types.js'
+import { accountsIn, type AccountThere } from './accounts.js'
 import { goneOn, SAID_ONCE, spread, Turns } from './dates.js'
 import { keptText, questionIn, saidIn, saidInTurn, SCHEDULED, type Asked, type Said, type Standing } from './history.js'
 import { isFileName, KEPT_DAYS, type Kept, type KeptLine } from './kept.js'
@@ -44,10 +46,11 @@ const TURNS_MAX = 600
 /** Agents at work are read in their turn, one after the other, and after each its computer has a rest so many times as
  *  long as the read took: the page of a turn that goes on for an hour is 1 MB. */
 const REST = { here: 50, there: 100 }
-const REST_MOST = { here: 60_000, there: 300_000 }
 /** How often another computer's whole list is asked, for an agent that came and went between two looks: with the stopped
  *  ones it is up to 1.3 MB, and a relay may drop its line every minute. */
 const WHOLE_MS = 600_000
+/** The messages service notes what it gave at a call up to so long after its agent wrote that down. */
+const HANDED_LATE_MS = 20_000
 /** The most messages the messages service keeps of all tabs (messages/model.ts `LIMITS.history`). */
 const MESSAGES_MAX = 2_000
 /** As many as one ask of the messages service takes (messages/service.ts `WHO_IDS`). */
@@ -71,9 +74,13 @@ export interface Pace {
   gone: number
   /** How long a computer may take to answer, or its line to open: a line that fell without a word answers nothing. */
   answer: number
+  /** How often each computer's accounts are read. */
+  accounts: number
+  /** The longest rest after a read of an agent at work. */
+  rest: number
 }
 
-export const PACE: Pace = { look: 3_000, list: 30_000, soon: 50, settle: 2_000, retry: 1_000, most: 60_000, gone: 60_000, answer: 20_000 }
+export const PACE: Pace = { look: 3_000, list: 30_000, soon: 50, settle: 2_000, retry: 1_000, most: 60_000, gone: 60_000, answer: 20_000, accounts: 300_000, rest: 300_000 }
 
 export interface ComputerDeps {
   where: Where
@@ -152,6 +159,10 @@ interface Past { said: Said[]; dates: Map<number, number>; standing?: Standing; 
 export interface Older { session: string; before: string; until: number; after: number }
 interface Day { said: Said[]; dates: Map<number, number>; cursor: string; limit: number; pages: number; blind: number; turns: Turns }
 
+/** What a computer's messages service gave at a tool call, from one time to another. */
+interface Given { from: number; until: number; rows: Message[] }
+const NONE_GIVEN: Given = { from: Infinity, until: -Infinity, rows: [] }
+
 /** What of an agent outlives a restart, beside its row in state.json. */
 export interface Resumed { agent: ChiefAgent; mark?: Mark; marksBefore?: Mark[]; older?: Older }
 
@@ -194,6 +205,9 @@ async function within(opening: Promise<Daemon>, ms: number): Promise<Daemon> {
 export class Computer {
   readonly agents = new Map<string, Followed>()
   isReachable = false
+  /** The person's accounts on it, as it last told them. */
+  accounts: AccountThere[] = []
+  private accountsAt = -Infinity
   private line: Daemon | null = null
   private readonly watches: Array<{ line: Daemon; key: string }> = []
   private isPushed = false
@@ -205,7 +219,7 @@ export class Computer {
   private readonly guests = new Set<string>()
   /** Of every agent listed, for those they started. */
   private readonly names = new Map<string, string>()
-  private readonly timers = new Map<'open' | 'look' | 'settle' | 'gone' | 'work', NodeJS.Timeout>()
+  private readonly timers = new Map<'open' | 'look' | 'settle' | 'gone' | 'work' | 'accounts', NodeJS.Timeout>()
   /** When its whole list was last read (`tick`). */
   private wholeAt = -Infinity
   private questions: Promise<void> | null = null
@@ -257,6 +271,7 @@ export class Computer {
       this.line = line
       this.isReachable = true
       this.failures = 0
+      this.arm('accounts', Math.max(0, this.accountsAt + this.deps.pace.accounts - tick()))
       await this.look(this.isWholeDue ? 'whole' : 'live')
       isStarted = true
       this.showQuestions(asked)
@@ -309,11 +324,11 @@ export class Computer {
     this.isPushed = false
   }
 
-  private arm(what: 'open' | 'look' | 'settle' | 'gone' | 'work', ms: number): void {
+  private arm(what: 'open' | 'look' | 'settle' | 'gone' | 'work' | 'accounts', ms: number): void {
     clearTimeout(this.timers.get(what))
     this.timers.delete(what)
     if (this.isClosed || (what === 'look' && this.isPushed && !this.hasCloud())) return
-    const run = { open: () => this.start(), look: () => this.lookAround(), settle: () => this.look('live'), gone: () => this.look('whole'), work: () => this.readAtWork() }[what]
+    const run = { open: () => this.start(), look: () => this.lookAround(), settle: () => this.look('live'), gone: () => this.look('whole'), work: () => this.readAtWork(), accounts: () => this.readAccounts() }[what]
     this.timers.set(what, setTimeout(() => {
       this.timers.delete(what)
       void Promise.resolve(run()).catch(() => {}).finally(() => { if (what === 'look' && this.line) this.lookLater() })
@@ -346,12 +361,16 @@ export class Computer {
   /** What an agent says in the middle of its turn is pushed to nobody: of those at work whose row moved, the one that was
    *  read longest ago is read, and then the next after a rest. */
   private async readAtWork(): Promise<void> {
-    const { look } = this.deps.pace, where = this.isHere ? 'here' : 'there', from = tick()
-    if (this.isHere && !this.movedAtWork().length) await this.look('live')
-    const [f] = this.movedAtWork()
-    if (f) { this.read(f); await this.settled(f) }
-    if (this.isAtWork) this.arm('work', Math.min(REST_MOST[where], Math.max(look, (tick() - from) * REST[where])))
+    const { look, rest } = this.deps.pace, from = tick()
+    this.isReadingAtWork = true
+    try {
+      if (this.isHere && !this.movedAtWork().length) await this.look('live')
+      const [f] = this.movedAtWork()
+      if (f) { this.read(f); await this.settled(f) }
+    } finally { this.isReadingAtWork = false }
+    if (this.isAtWork) this.arm('work', Math.min(rest, Math.max(look, (tick() - from) * REST[this.isHere ? 'here' : 'there'])))
   }
+  private isReadingAtWork = false
 
   private movedAtWork(): Followed[] {
     return [...this.agents.values()].filter((f) => f.agent.state === 'working' && f.frame && string(f.frame.updatedAt) !== f.readTo && !f.isReading && !f.retry)
@@ -375,6 +394,20 @@ export class Computer {
       f.glanced = state
     }
     return hasMoved
+  }
+
+  private async readAccounts(): Promise<void> {
+    const { line } = this
+    if (!line) return
+    this.accountsAt = tick()
+    this.arm('accounts', this.deps.pace.accounts)
+    try {
+      // One that could not read them tells them next time, and what it said last has its time.
+      this.accounts = accountsIn(await line.request('accounts_list', { labels: true }, this.deps.pace.answer), this.deps.now()) ?? this.accounts
+    } catch (error) {
+      if (isLost(error)) this.lost(error, line)
+      else this.deps.log(`[chief] listen: the accounts were not read · ${errorKind(error)}`)
+    }
   }
 
   // ── The list ──────────────────────────────────────────────────────────────────────────────────────
@@ -419,7 +452,7 @@ export class Computer {
     for (const f of [...this.agents.values()]) if (!listed.has(f.agent.id)) await this.miss(f, isWhole, line)
     if (this.isHere) await this.watch(line)
     this.awaitLastWords()
-    if (this.isAtWork && !this.timers.has('work')) this.arm('work', this.deps.pace.look)
+    if (this.isAtWork && !this.isReadingAtWork && !this.timers.has('work')) this.arm('work', this.deps.pace.look)
     this.deps.moved()
   }
 
@@ -705,8 +738,8 @@ export class Computer {
     if (past.isFirst && f.older) f.older.until = first
     f.hasCalled ||= said.some(({ from }) => from === 'tool')
     f.handedTo ??= past.isFirst ? first : Date.parse(this.deps.kept.read(this.id, agent.id, { limit: 1 })[0]?.at ?? '') || first
-    // While it works, those that came since the last time are soon enough with its next calls.
-    const handed = f.hasCalled ? await this.handed(f, f.handedTo, agent.state === 'working' ? startedAt - this.deps.pace.list : startedAt) : null
+    // None comes after its last call; and while it works, one that came a moment ago is soon enough with the next.
+    const handed = f.hasCalled ? await this.handed(f, f.handedTo, agent.state === 'working' ? startedAt - this.deps.pace.list : Math.min(startedAt, (Date.parse(string(frame.updatedAt)) || startedAt) + HANDED_LATE_MS)) : null
     if (this.isClosed || this.agents.get(agent.id) !== f) return
     const lines: Array<Omit<KeptLine, 'n'>> = inPlace(timed, handed?.lines ?? [])
     if (handed) { f.handedTo = handed.until; f.hasCalled = agent.state === 'working' }
@@ -724,6 +757,8 @@ export class Computer {
     f.readTo = string(frame.updatedAt)
     agent.at = f.readTo
     this.setState(f)
+    // It stopped at a limit, or for a reason that no history has (Codex's): the person will ask how much is left.
+    if (agent.state === 'failed' || messages.some(({ from, text }) => from === 'harness' && quotaStop(text, startedAt))) this.arm('accounts', this.deps.pace.settle)
     this.tell(f, messages.map(shared))
   }
 
@@ -892,21 +927,25 @@ export class Computer {
    * history has it; the messages service does, for the last 2,000 messages of all.
    */
   private async handed(f: Followed, from: number, until: number): Promise<{ lines: Array<Omit<KeptLine, 'n'>>; until: number }> {
-    for (let limit = 100; !this.given || this.given.from > from || this.given.until < until; limit *= 4) {
-      const now = this.deps.now(), rows = await this.messages({ limit }), oldest = Number(rows[0]?.at)
-      if (rows.length === limit && limit < MESSAGES_MAX && oldest > from) continue
-      this.given = { from: rows.length < limit || limit >= MESSAGES_MAX ? -Infinity : oldest, until: now, rows: rows.filter((row) => givenAt(row) !== null) as unknown as Message[] }
-    }
-    const { id } = f.agent
-    const lines = this.given.rows.flatMap((row) => {
-      const at = givenAt(row, id), kept = at !== null && at > from && at <= this.given!.until ? keptText(`${header(row)}\n${row.text}`) : null
+    // One ask at a time: what one agent needs is most often enough for the next.
+    const given = await (this.given = this.given.catch(() => NONE_GIVEN).then((known) => this.givenSince(from, until, known))), { id } = f.agent
+    const lines = given.rows.flatMap((row) => {
+      const at = givenAt(row, id), kept = at !== null && at > from && at <= given.until ? keptText(`${header(row)}\n${row.text}`) : null
       if (!kept || this.deps.kept.find(this.id, id, (line) => !!line.aside && line.text.startsWith(`[${row.id} `), `[${row.id} `)) return []
       return [{ at: iso(at!), from: 'other' as const, ...kept, ...(row.fyi ? { program: true as const } : {}), aside: true as const }]
     })
-    return { lines, until: this.given.until }
+    return { lines, until: given.until }
   }
-  /** The messages given at a tool call, of all its agents, from one time to another. */
-  private given: { from: number; until: number; rows: Message[] } | null = null
+
+  private async givenSince(from: number, until: number, known: Given): Promise<Given> {
+    for (let limit = 100; known.from > from || known.until < until; limit *= 4) {
+      const now = this.deps.now(), rows = await this.messages({ limit }), oldest = Number(rows[0]?.at), isAll = rows.length < limit || limit >= MESSAGES_MAX
+      if (isAll || oldest <= from) known = { from: isAll ? -Infinity : oldest, until: now, rows: rows.filter((row) => givenAt(row) !== null) as unknown as Message[] }
+    }
+    return known
+  }
+  /** The messages given at a tool call, of all its agents. */
+  private given = Promise.resolve(NONE_GIVEN)
 
   /** What stands on its screen or its row and in no history: a permission it asks, a sign-in only the person can do. */
   private asides(f: Followed, frame: Frame, lines: ReadonlyArray<Omit<KeptLine, 'n'>>): Array<Omit<KeptLine, 'n'>> {

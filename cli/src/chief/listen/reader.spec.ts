@@ -7,7 +7,7 @@ import { PACE, type Pace } from './computer.js'
 import { FakeComputer, type FakeAgent } from './fakeHarness.js'
 import { createReader, ownComputers, type Listed, type ReaderDeps } from './reader.js'
 
-const FAST: Pace = { ...PACE, look: 15, list: 40, soon: 1, settle: 10, retry: 5, most: 40, gone: 30, answer: 60 }
+const FAST: Pace = { ...PACE, look: 15, list: 40, soon: 1, settle: 10, retry: 5, most: 40, gone: 30, answer: 60, rest: 40 }
 
 let folder: string
 let here: FakeComputer
@@ -263,25 +263,22 @@ describe('this computer', () => {
   })
 
   it('reads those at work one after the other, and rests far longer than it reads', async () => {
+    deps.pace = { ...FAST, rest: 100_000 }
     const agents = Array.from({ length: 6 }, (_, i) => here.agent(`a${i}`))
-    for (const agent of agents) here.turn(agent, 'one', 'first')
-    await open()
     for (const agent of agents) here.prompt(agent, 'a long job')
-    here.push(agents[0], 'user_message')
-    await until(() => expect(reader!.agents().filter(({ state }) => state === 'working')).toHaveLength(6))
-    await until(() => { for (const agent of agents) expect(there(agent)).toContain('person: a long job') })
+    await open()
     let release = (): void => {}
     here.gate = new Promise((done) => { release = done })
-    here.requests.length = 0
+    const asked = here.asked('session_get').length, more = (): number => here.asked('session_get').length - asked
     for (const agent of agents) here.call(agent, 'Bash', { command: 'npm test' })
-    await until(() => expect(here.asked('session_get')).toHaveLength(1))
-    await new Promise((done) => { setTimeout(done, 60) })
-    expect(here.asked('session_get')).toHaveLength(1)
+    await until(() => expect(more()).toBe(1))
+    await new Promise((done) => { setTimeout(done, 40) })
+    expect(more()).toBe(1)
     release()
-    // It took 60 ms: the next comes no sooner than the longest rest.
-    const at = performance.now()
-    await until(() => expect(here.asked('session_get').length).toBeGreaterThan(1))
-    expect(performance.now() - at).toBeGreaterThan(30)
+    // The read took 40 ms and more, so the next comes after two seconds.
+    await until(() => expect(agents.filter((agent) => there(agent).length === 2)).toHaveLength(1))
+    await new Promise((done) => { setTimeout(done, 200) })
+    expect(more()).toBe(1)
   })
 
   it('writes on what is asked for of an agent at work', async () => {
@@ -675,6 +672,23 @@ describe('who wrote it', () => {
     expect(there(agent).filter((line) => line.includes('FYI'))).toHaveLength(2)
   })
 
+  it('asks once for the messages of all its agents as it opens, however many there are', async () => {
+    const agents = Array.from({ length: 20 }, (_, i) => here.agent(`a${i}`))
+    for (let i = 0; i < 150; i++) here.hand(agents[i % 20], 'web', `news ${i}`)
+    for (const agent of agents) { here.prompt(agent, 'go'); here.call(agent, 'Bash', { command: 'ls' }); here.say(agent, 'Done.') }
+    here.now += 60_000
+    await open()
+    const lists = (): unknown[] => here.asked('agent_messages').flatMap(({ action, tabId, limit }) => (action === 'history' && !tabId ? [limit] : []))
+    expect(lists()).toEqual([100])
+    here.prompt(agents[3], 'go on')
+    here.call(agents[3], 'Bash', { command: 'pwd' })
+    here.hand(agents[3], 'web', 'more news')
+    here.say(agents[3], 'Done.')
+    here.push(agents[3], 'turn_ended')
+    await until(() => expect(there(agents[3]).join()).toContain('more news'))
+    expect(lists()).toHaveLength(2)
+  })
+
   it('finds when the person last wrote behind what is kept, past the words of others', async () => {
     const agent = here.agent('api')
     here.now -= 5 * 86_400_000
@@ -764,6 +778,41 @@ describe('a question on its screen', () => {
     // Its own history has none of the question, and still nothing is read twice.
     here.turn(agent, 'thanks', 'Any time.')
     await until(async () => expect((await kept(agent.id)).slice(-3)).toEqual(['agent: Pushed.', 'person: thanks', 'agent: Any time.']))
+  })
+})
+
+describe('the accounts', () => {
+  const week = (usedPercent: number, resetsAt: number): Record<string, unknown> => ({ labels: true, engines: [{ engine: 'claude', accounts: [{ label: 'System default', state: 'ready', week: { usedPercent, resetsAt }, readAt: here.now }] }] })
+
+  it('are known from the start on every computer, and again now and then', async () => {
+    const resets = here.now + 86_400_000
+    here.accounts = week(56, resets)
+    other.accounts = week(80, resets + 1_000)
+    deps.pace = { ...FAST, accounts: 40 }
+    await open()
+    await until(() => expect(reader!.accounts()).toMatchObject([{ engine: 'Claude Code', machines: ['Desk'], limits: [{ window: 'week', used: 56 }] }, { machines: ['Laptop'], limits: [{ used: 80 }] }]))
+    here.accounts = week(57, resets)
+    await until(() => expect(reader!.accounts()[0].limits[0].used).toBe(57))
+    // One that can't say keeps what it said.
+    here.accounts = { error: 'SERVICE_UNAVAILABLE' }
+    const asked = here.asked('accounts_list').length
+    await until(() => expect(here.asked('accounts_list').length).toBeGreaterThan(asked))
+    other.turnOff()
+    await until(() => expect(reader!.machines()[1].reachable).toBe(false))
+    expect(reader!.accounts().map(({ limits }) => limits[0].used)).toEqual([57, 80])
+    expect(here.asked('accounts_list').every((ask) => ask.labels === true)).toBe(true)
+  })
+
+  it('are read at once when an agent stops at its limit', async () => {
+    const agent = here.agent('api')
+    here.turn(agent, 'one', 'first')
+    here.accounts = week(99, here.now + 86_400_000)
+    await open()
+    await until(() => expect(reader!.accounts()).toHaveLength(1))
+    here.accounts = week(100, here.now + 86_400_000)
+    here.turn(agent, 'go on', "You've hit your weekly limit · resets Jan 2 at 8pm (Asia/Ho_Chi_Minh)")
+    await until(() => expect(reader!.accounts()[0].limits[0].used).toBe(100))
+    expect(here.asked('accounts_list')).toHaveLength(2)
   })
 })
 

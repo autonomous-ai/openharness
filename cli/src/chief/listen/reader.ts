@@ -10,6 +10,7 @@ import { errorKind } from '../../lib/log.js'
 import { daemonFetch } from '../../lib/localTransport.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 import type { ChiefAgent, ChiefChange, Log, OpenReader, Reader } from '../types.js'
+import { accountsOf } from './accounts.js'
 import { Computer, PACE, type ComputerDeps, type Pace, type Resumed } from './computer.js'
 import { isFileName, Kept } from './kept.js'
 import { watchRoster, type Roster } from './roster.js'
@@ -167,6 +168,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     search: (words, options) => search(kept, words, { ...options, agentOf: (machine, id) => computers.get(machine)?.agents.get(id)?.agent }),
     follow(changed) { followers.add(changed); return () => { followers.delete(changed) } },
     machines,
+    accounts: () => accountsOf([here, ...[...computers.values()].filter((computer) => computer !== here)].map(({ name, accounts }) => ({ machine: name, accounts })), deps.now()),
     async close() {
       if (isClosed) return
       save()

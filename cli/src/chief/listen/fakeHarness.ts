@@ -29,6 +29,8 @@ export class FakeComputer {
   questions = new Map<string, Record<string, unknown>>()
   screens = new Map<string, Record<string, unknown>>()
   hasWho = true
+  /** What its accounts service answers. */
+  accounts: Record<string, unknown> = { labels: true, engines: [] }
   /** Agents in no list, which their computer knows all the same: one that waits to be started again. */
   held: FakeAgent[] = []
   broken = new Set<string>()
@@ -145,6 +147,7 @@ export class FakeComputer {
   async answer(type: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
     this.requests.push({ type, payload })
     if (type === 'agents_list') return { agents: structuredClone([...this.agents.values()].map(({ row }) => row).filter((row) => payload.includeStopped === true || row.status !== 'stopped')) }
+    if (type === 'accounts_list') return this.accounts
     if (type === 'agents_watch') return this.watches ? { ok: true } : { error: 'UNSUPPORTED' }
     if (type === 'agent_close') return this.screens.get(String(payload.agentId)) ?? { activity: 'working' }
     if (type === 'agent_messages' && payload.action === 'who') {

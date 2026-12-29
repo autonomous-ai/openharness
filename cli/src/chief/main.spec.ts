@@ -20,7 +20,7 @@ describe('Chief, joined', () => {
     modelAccess: async () => model,
     openReader: async () => {
       happened.push('reader')
-      return { agents: () => [], agent: () => undefined, read: async () => [], search: async () => [], follow: () => () => {}, machines: () => [], close: async () => { happened.push('reader closed') } }
+      return { agents: () => [], agent: () => undefined, read: async () => [], search: async () => [], follow: () => () => {}, machines: () => [], accounts: () => [], close: async () => { happened.push('reader closed') } }
     },
     openBrain: async () => {
       happened.push('brain')

@@ -61,6 +61,26 @@ export interface ChiefChange {
   older?: true
 }
 
+/** A Claude Code or Codex account of the person's, as `harness accounts` tells of it: what they call it and how much of its
+ *  limits is used, and nothing else of it. One that several computers are signed in to is one. */
+export interface ChiefAccount {
+  /** Theirs once they gave it one. Until then it is `System default` on every computer, so one name may stand for several
+   *  accounts: they are told apart by their computers. Never an e-mail address. */
+  name: string
+  /** As people know it: Claude Code, Codex. */
+  engine: string
+  /** The computers signed in to it, by name, this one first. */
+  machines: string[]
+  /**
+   * What is used of each window its engine tells of: the five hours of a session, the week, and the week of one model alone
+   * once that is spent. `used`: 0 to 100. `resetsAt`, and `at`, when it was read: ISO. One that has reset since is not here,
+   * and none is where nobody could read them.
+   */
+  limits: Array<{ window: 'session' | 'week'; model?: string; used: number; resetsAt?: string; at: string }>
+  /** While it is at its limit: until when, ISO. */
+  atLimit?: string
+}
+
 /** Every agent of the person's, on every computer of theirs that answers. Another account's are never here. */
 export interface Reader {
   agents(): ChiefAgent[]
@@ -72,6 +92,9 @@ export interface Reader {
   /** Told of a change once what it holds is on disk. */
   follow(changed: (change: ChiefChange) => void): () => void
   machines(): Array<{ id: string; name: string; reachable: boolean }>
+  /** The person's accounts, as last read: at the start, every five minutes, and once an agent stops at a limit. None before
+   *  the first computer has answered. */
+  accounts(): ChiefAccount[]
   close(): Promise<void>
 }
 
