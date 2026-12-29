@@ -76,15 +76,32 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
     expect(await says('How is it going?')).not.toBe('')
   })
 
-  story('holds the light too long, and Chief is quiet from then on', async (it, note, says) => {
+  story('holds the light, hears that Chief is quiet and how to end that, and holds it again', async (it, note, says) => {
     const site = await it.agent('site')
     await it.plug()
-    it.pro.setQuiet(true)
+    /** What they hear to it, with no microphone open after it. */
+    const held = async (): Promise<string> => {
+      const since = it.pro.heard.length, at = Date.now()
+      it.pro.holdLight()
+      const { text, began } = await it.pro.says(since, 10_000, 'a word on the hold')
+      note(`held → “${text}” after ${((began - at) / 1_000).toFixed(1)} s`)
+      await sleep(500)
+      expect([it.pro.talk, it.pro.isListening], text).toEqual([null, false])
+      return text
+    }
+    // The Pro keeps that in its memory alone: it is over once it is unplugged, and not when Harness starts again.
+    expect(await held()).toBe("I'm quiet now. Hold again and I'll speak up.")
     await it.says(site, POSTER.words)
     await it.pro.light(1)
-    await sleep(25_000)
-    // The Pro keeps that in its memory alone: it is over once it is unplugged, and not when Harness starts again.
-    note(`held too long, then something waits: ${it.pro.heard.length ? it.pro.heard.map(({ text }) => text).join(' | ') : 'Chief says nothing in 25 s, and nothing says that it is quiet'}`)
+    const since = it.pro.heard.length
+    await sleep(15_000)
+    expect(it.pro.heard.slice(since), 'begun while it is quiet').toEqual([])
+    expect(await held()).toBe("I'll speak up again.")
+    const again = Date.now(), brought = await it.pro.says(since + 1, 30_000, 'what waits')
+    note(`what waits comes by itself ${((brought.began - again) / 1_000).toFixed(1)} s later: “${brought.text}”`)
+    expect(brought.text).toMatch(/print/i)
+    // Held in the middle of that talk, which it ends. Whoever asks something is answered all the same.
+    expect(await held()).toBe("I'm quiet now. Hold again and I'll speak up.")
     expect(await says('Hello?')).not.toBe('')
   })
 

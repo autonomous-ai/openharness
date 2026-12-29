@@ -317,6 +317,7 @@ export class ChiefPro {
   }
   private get isThere(): boolean { return this.dial.messages.findLast((m) => m.t === 'chief.ready' || m.t === 'chief.gone')?.t === 'chief.ready' }
   private wish = 0
+  private heldUntil = 0
   private early = 0
   /** A tap while Chief is away begins nothing, and is told each time. */
   private wishes(): boolean {
@@ -380,6 +381,14 @@ export class ChiefPro {
     this.dial.send({ t: how, uploadId: mic.uploadId, ...(how === 'voice.end' && { heard: mic.isHeard }) })
   }
 
+  /** They hold its light: quiet, or no more. A talk is over with it, and one sentence may come (firmware 0.1.6424). */
+  holdLight(): void {
+    this.quiet = !this.quiet
+    this.ends('lost')
+    this.heldUntil = Date.now() + WISH_MS
+    this.dial.send({ t: 'chief.control', op: this.quiet ? 'quiet' : 'voice', id: 0, by: 'hold' })
+  }
+  /** As a Pro says it that is set so already, and as one did that was held before that firmware. */
   setQuiet(quiet: boolean): void {
     this.quiet = quiet
     if (quiet) this.ends('lost')
@@ -597,7 +606,9 @@ export class ChiefPro {
     if (this.clip?.began) return refuse('already speaking')
     if (this.recording || this.mic?.isHeard) return refuse('the person is talking')
     if (answer && !this.thinking) return refuse('an answer to nothing')
-    if (this.isTalker) {
+    if (!answer && message.ends === true && Date.now() <= this.heldUntil) {
+      this.heldUntil = 0
+    } else if (this.isTalker) {
       if (!answer && this.thinking) return refuse('the light thinks, and this is no answer')
       if (!answer && !this.talk && (this.quiet || this.isTouched)) return refuse(this.quiet ? 'quiet' : 'a finger is on it')
     } else if (this.quiet && !answer && this.thinking !== 'touch') return refuse('quiet')
