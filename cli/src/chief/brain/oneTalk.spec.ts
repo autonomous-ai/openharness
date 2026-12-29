@@ -1497,10 +1497,42 @@ describe('what Chief asked last is what they turn down, and the question before 
     await say('Why not.')
     expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
   })
-  it('but what they ask about it, and hear, leaves it before them', async () => {
+  it.each(['What do they cost?', 'Are they tested?', 'Why?', 'Who asked for that?'])('but what they ask about it, "%s", and hear, leaves it before them', async (words) => {
     const d = await asks()
-    await say('What time is it?'); await say('Yes.')
+    mind = () => '<say>[calm] Forty a month.</say>'
+    await say(words); await say('Yes.')
     expect(decisions.get(d.id)).toMatchObject({ call: 0, how: 'said' })
+  })
+  // "My boss has to say." "Take your time." "Yes.": and it was done.
+  const ASIDE = ["I'm eating.", 'My boss has to say.', 'Hold them until the euros are tested.', 'That is too expensive.', 'Can you wait with them until Monday?', 'What if we skip it?', 'Did you watch the game last night?']
+  it.each(ASIDE.flatMap((words) => ['Yes.', 'Yeah.', 'Do it.', 'Go ahead.', 'Why not.', 'No.'].map((yes) => [words, yes])))('"%s", an answer that asks nothing, and "%s": the question comes again', async (words, yes) => {
+    const d = await asks()
+    mind = () => '<say>[calm] That is all right.</say>'
+    await say(words)
+    if (decisions.get(d.id)!.how !== undefined || devices.sends.length || last().endsWith('?')) return
+    expect(await say(yes)).toMatch(AGAIN)
+    expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+    await say(yes === 'No.' ? 'No.' : 'Yes.')
+    expect(decisions.get(d.id)).toMatchObject({ call: yes === 'No.' ? 1 : 0, how: 'said' })
+  })
+  it('and where they had asked for its view, and nobody can tell which that was, a yes sends nothing', async () => {
+    const d = await asks()
+    mind = () => '<say>[calm] That is all right.</say>'
+    await say('Should we wait with that?'); await say('Yes.')
+    expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+  })
+  it.each(['Okay.', 'Good.', 'Sure.', 'Thanks.'])('and "%s" to that is only what it is', async (words) => {
+    const d = await asks()
+    mind = () => '<say>[calm] That is all right.</say>'
+    await say("I'm eating."); await say(words)
+    expect([devices.sends.length, decisions.get(d.id)!.how, AGAIN.test(last())]).toEqual([0, undefined, false])
+  })
+  it.each(['take the doors', 'No, leave it.', 'only for the US'])('while "%s", which names it, or says more than a yes, is an answer still', async (words) => {
+    const d = await asks()
+    mind = () => '<say>[calm] That is all right.</say>'
+    await say("I'm eating."); await say(words)
+    if (last().endsWith('?')) await say('Yes.')
+    expect(decisions.get(d.id)!.how).toBe('said')
   })
   it('and to the question itself it lets go of that, as before', async () => {
     const d = await asks()

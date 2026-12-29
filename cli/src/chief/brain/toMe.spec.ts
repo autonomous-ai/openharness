@@ -156,7 +156,9 @@ describe('when they just talk', () => {
     mind = () => '<say>[happy] You are sweet. One thing is still waiting for you.</say>'
     await say('you look tired, you should rest tonight')
     expect(last()).toBe('You are sweet.')
-    // It is before them all the same.
+    // It waits all the same, and a yes to that is not to it yet.
+    await say('yes')
+    expect([last(), devices.sends.length]).toEqual([expect.stringMatching(/\?$/), 0])
     await say('yes')
     expect(devices.sends).toHaveLength(1)
   })
@@ -385,9 +387,15 @@ describe('what stands before them is what stood there when they spoke', () => {
     await late(words, 700)
     expect(devices.sends).toEqual([])
     expect(decisions.get(d.id)!.how).toBeUndefined()
-    // And with their next one it is.
+    // And with their next one it is, where that was the last they heard.
     await new Promise((done) => setTimeout(done, 30))
+    const wasPut = last() === 'Price list. Put it up today?'
     await late('Yes.', 10)
+    if (!wasPut) {
+      expect([last(), devices.sends.length]).toEqual(['Price list. Put it up today?', 0])
+      await new Promise((done) => setTimeout(done, 30))
+      await late('Yes.', 10)
+    }
     expect(devices.sends).toHaveLength(1)
   })
   it('an order is one all the same, whenever it is made out', async () => {

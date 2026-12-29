@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { choiceOf } from './choice.js'
-import { against, agrees, answersIt, asksAgain, asksAPerson, asksBackground, asksDecided, asksMore, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsForMe, within, wrongTongue } from './heard.js'
+import { against, agrees, answersIt, asksAgain, asksAPerson, asksBackground, asksDecided, asksMore, asksOfIt, asksOptions, asksPicture, asksSent, asksStatus, asksStuck, asksView, asksWhatFor, beforeDoubt, buildersWords, chooses, chosenOf, doubts, echoes, forbidden, isAbout, isAnswer, isHum, isNoise, isOrder, isOwnAnswer, isQuestion, isTold, isYesOrNo, leavesIt, letsItBe, misheard, onlyAnswers, optionOf, passesOn, type Put, readsAsAnswer, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, usualTongue, viewOf, wantsForMe, within, wrongTongue } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -391,4 +391,14 @@ describe('what they say last', () => {
   it.each(["I'm not sure. Open it.", "I'm not sure", 'No, wait', 'No, wait please', 'Open it', "Open it, but not if you're not sure of the price", 'Không, khoan đã', "If you're not sure, ask Docs"])('and is none in "%s"', (words) => { expect(beforeDoubt(words)).toBeUndefined() })
   it.each(['Open it, wait, no', 'Open it. Wait. No.', 'Open it but never mind', 'Open it and never mind', 'Open it, but never mind', 'Tell Docs to stop, no, wait', 'Open it, no wait'])('takes back what they said before it: "%s"', (words) => { expect(takenBack(words)).toBe(true) })
   it.each(['No, wait', 'Wait, no', 'Tell Docs to never mind that', 'Tell Docs to cancel that', 'I can wait, no problem', 'Open it, no rush', 'never mind'])('and nothing in "%s"', (words) => { expect(takenBack(words)).toBe(false) })
+})
+
+it('they ask about what is before them, and propose nothing', () => {
+  const beta = { question: 'Open the beta tonight?', options: ['Yes, open it', 'No, leave it closed'], spoken: 'The beta is ready. Open it tonight?', topic: 'Beta', facts: ['31 of 31 checks passed'] }
+  for (const words of ['what does it cost', 'What does it cost?', 'is it ready', 'is it tested', 'who asked for it', 'how long does it take', 'why', 'why?', 'what is it', 'what is it about', 'tell me more', 'how much', 'how much is it', 'does it work', 'is that safe', 'is it urgent', 'who is it for',
+    'is the beta ready', 'what does the beta do', 'can you tell me more about it', 'and who are they', 'okay and what is it', 'could you explain that', 'so what is it about', 'nó tốn bao nhiêu', 'xong chưa', 'sao vậy', 'cái này là gì', 'did the checks pass']) expect(asksOfIt(words, beta), words).toBe(true)
+  for (const words of ["I'm eating", 'my boss has to say', 'hold it until the euros are tested', 'that is too expensive', 'no idea', 'thanks', 'one second', 'the button', // no question
+    'can you wait with it until Monday', 'should we wait with it', 'can we open it on Monday', 'could it go out on Friday instead', 'what if we wait', 'how about Monday', 'why not Monday', "why don't we wait", 'is it better to wait', 'would it hurt to wait', 'is it okay if we skip it', 'does it have to be tonight', 'để mai được không', 'hay là để mai',
+    'is anything wrong with it', "isn't it too early", 'is it too early', 'did you watch the game last night', 'what is the weather', 'what time is it', 'is it raining', 'did they get my answer', 'did you send it', 'are you there', 'can you hear me', 'what did I decide', 'did everyone stop', 'what else is there', 'is dinner done', 'did peter call', 'how is Porch', 'is Site up', 'cơm xong chưa', 'mẹ gọi chưa', 'trưa nay ăn gì', 'who is there',
+  ]) expect(asksOfIt(words, beta), words).toBe(false)
 })

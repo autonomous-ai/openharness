@@ -4,7 +4,7 @@
  */
 import { soundsLike } from './names.js'
 import type { Decision } from '../types.js'
-import { holdsBack, led } from './words.js'
+import { holdsBack, led, proposes } from './words.js'
 
 export type Tongue = 'en' | 'vi'
 
@@ -744,6 +744,23 @@ const MORE = whole([
 /** They want more of what was just said. */
 export const asksMore = (text: string): boolean => MORE.test(meant(text).join(' ')) || MORE.test(plain(text))
 const LONG = /\b(?:in (?:more |full )?detail|explain|walk me through|tell me everything|the whole (?:story|thing)|read (?:me |it |them |the )?(?:all|out|whole)|every (?:single )?one|list (?:them|all)|long version|elaborate)\b|(?:chi tiết|giải thích|kỹ hơn|rõ hơn|kể hết|đọc hết|tất cả|từng cái)/iu
+/** What is said so only of the day or the hour: "what time is it", "is it raining". */
+const OF_THE_DAY = has('time|day|date|weather|rain|raining|snow|snowing|cold|hot|sunny|windy|mấy giờ|thời tiết|trời|mưa|nắng')
+/** "And who are they", as a transcriber may write it with no mark. */
+const JOINED = new RegExp(`^${led(['sounds', 'joins', 'calls', 'okays'])}`, 'u')
+const OF_IT = has('it|that|this|they|them|those|these|nó|cái này|cái đó|việc này|việc đó')
+/** They ask about [d], which is before them, and propose nothing: "what does it cost?". What Chief tells them then leaves it before them, and a yes
+ *  after that is to it. After "I'm eating" it is not. */
+export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'facts'>): boolean {
+  const said = plain(words).replace(JOINED, ''), all = said.split(' ')
+  if (asksElse(words) || asksPicture(words)) return false
+  if (asksMore(words) || asksWhy(words) || asksWhatFor(words) || asksOptions(words)) return !proposes(said) || asksMore(words)
+  if (!isQuestion(words) && !isQuestion(said)) return false
+  if (proposes(said) || OF_THE_DAY.test(said) || asksSent(words, []) || asksDecided(words)) return false
+  // "Why now?", "how much?", "xong chưa?": what names nothing at all is about what lies before them, and not about Chief or people.
+  const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`
+  return OF_IT.test(said) || shares(words, its) || (content(said.replace(/(?:^| )(?:xong|chưa|rồi)(?= |$)/gu, ' ')).length === 0 && all.length <= 4 && !/(?:^| )(?:you|we|i|everyone|everybody|anyone|anybody|there|chief|em|con|mẹ|bố)(?= |$)/u.test(said))
+}
 /** They asked for more than the sentence or two that an answer is. */
 export const wantsMore = (text: string): boolean => asksMore(text) || LONG.test(text.normalize('NFC'))
 /** What only those who build it say. */
