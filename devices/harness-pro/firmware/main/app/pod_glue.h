@@ -202,6 +202,8 @@ void pod_ui_said(pod_ui_t *, uint32_t now_ms);
 // computer is told, as it would else open it while it still looks for a word, and that word would find the talk over; and
 // whether it was a tap: then an answer that asks them nothing is the last of the talk.
 void pod_ui_shut_for_good(pod_ui_t *, const char *by, uint32_t now_ms);
+// A talk they lead, for a tap from before Chief was there. A second one that is on its way for the dim light does nothing.
+void pod_ui_begin(pod_ui_t *, uint32_t now_ms);
 // All talk with Chief is on the light: one that begins on another screen brings it. Once it is over the glass goes back there, as
 // that screen was, after the green or the fade was `seen`; not if the person went elsewhere meanwhile. True: it went.
 void pod_ui_to_light(pod_ui_t *, uint32_t now_ms);

@@ -420,6 +420,13 @@ static void begin_talk(pod_ui_t *u, uint32_t now)
     else pod_ui_listen(u, now);
 }
 
+void pod_ui_begin(pod_ui_t *u, uint32_t now_ms)
+{
+    if (u->model.chief.talk) return;
+    begin_talk(u, now_ms);
+    ended(u, POD_SAW_MS);
+}
+
 // Their words ended this short a time before the finger came down, by a pause or a tap: it meant the microphone, and what they
 // said is answered.
 enum { LIGHT_SAID_MS = 1000, LIGHT_HOLD_MS = 550 };
@@ -636,13 +643,13 @@ void pod_ui_note_over(pod_ui_t *u, bool sent, uint32_t now_ms)
     if (c->talk && !c->thinking) pod_ui_turn_over(u, true, now_ms);
 }
 
-// Chief is not there: the light, or this row, shakes its head. If he was, the computer hears of each such tap, and looks again.
+// Chief is not there: the light, or this row, shakes its head. Where the computer said so it hears of each such tap, and looks again.
 static void no(pod_ui_t *u, const char *row, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
     c->refused_at = now ? now : 1;
     pod_copy_str(c->refused, sizeof c->refused, row);
-    if (c->gone_at) say(u, "seen", "");
+    if (c->gone) say(u, "seen", "");
 }
 
 static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
@@ -786,6 +793,7 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
     }
     if (u->nav.screen == POD_LIGHT && !c->ready) {   // the light is off: whatever the touch meant, it gets the small "no"
         no(u, "", now_ms);
+        if (!c->gone_at && still(u, x, y) && now_ms - u->down_ms < LIGHT_HOLD_MS) c->early_at = c->refused_at;
         *changed = true;
         return;
     }

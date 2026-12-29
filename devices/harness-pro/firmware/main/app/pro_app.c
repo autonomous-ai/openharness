@@ -60,6 +60,7 @@ static const char *TAG = "pro";
 #define CHIEF_HUSH_MS 450u          // one this long may: the computer begins on it, and drops that if they go on
 #define CHIEF_LED_MS 2500u          // they began the talk and say nothing: what waits may be brought
 #define CHIEF_ASKED_MS 10000u       // a tap that found him gone may be answered for so long
+#define CHIEF_EARLY_MS 3000u        // … and one before he was ever there waits so long for him
 #define CHIEF_THINK_MS 60000u       // a think nobody answers ends the talk
 #define CHIEF_DOUBT_MS 1000u        // a sound this old and still no voice is noise
 #define CHIEF_WORDS_MS 4000u        // a word was made out, and for this long none, though a voice as near as theirs goes on: they are done
@@ -380,6 +381,7 @@ void pro_app_chief_gone(void)
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
     bool words = false;
+    c->gone = true;
     if (c->ready) {
         pod_ui_talk_over(&s_pod, NULL);
         c->ready = false;   // the decisions still wait: they stay as they are until he is back
@@ -1411,7 +1413,7 @@ static bool sleep_locked(pro_sleep_t why)
         // The computer knows of its own lock, not of the button.
         pod_ui_talk_over(&s_pod, why == PRO_SLEEP_BUTTON ? "tap" : NULL);
         struct pod_chief *c = &s_pod.model.chief;
-        *c = (struct pod_chief){.ready = c->ready, .quiet = c->quiet};
+        *c = (struct pod_chief){.ready = c->ready, .gone = c->gone, .quiet = c->quiet};
         settle();
         change();
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
@@ -1674,6 +1676,13 @@ void pro_app_tick(void)
             else pod_ui_talk_over(&s_pod, "tap");
         }
     }
+    // They tapped on the light before he was there, as the Pro had just been plugged in: the talk begins as he comes.
+    uint32_t early = 0;
+    if (chief->ready && chief->early_at) {
+        early = now - chief->early_at;
+        if (early < CHIEF_EARLY_MS && chief_awake() && s_pod.nav.screen == POD_LIGHT) pod_ui_begin(&s_pod, now);
+        chief->early_at = 0;
+    }
     if (pod_ui_return(&s_pod, !pro_app_asleep(), now)) change();
     if (!to_chief()) tell = NULL;   // it ended in this very tick
     settle();
@@ -1698,6 +1707,7 @@ void pro_app_tick(void)
     }
     leave();
     if (orphan) voice_abort();
+    if (early) ESP_LOGI(TAG, "chief: a tap was %lu ms before him", (unsigned long)early);
     if (tell) chief_control(tell, "");
     voice_begin_step();
 }

@@ -537,8 +537,8 @@ class Day:
                 elif what < .9:
                     self.swipe(610, 110)
             elif s["page"] in LIGHT:
-                if what < .5 and hits:
-                    self.tap(R.choice(hits))
+                if what < .5 and (hits or s["page"] == "off"):   # dim: he may come for it yet
+                    self.tap(R.choice(hits or [{"x": 0, "y": 96, "w": 720, "h": 480}]))
                 elif what < .55:
                     self.touch([1, 360, 350, 0], [1, 364, 352, 300], [1, 362, 351, 620], [0, 362, 351, 700])
                     self.count("holds")

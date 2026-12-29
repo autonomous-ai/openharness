@@ -153,7 +153,7 @@ typedef struct {
         bool noise;                      // there was a sound in it at least: as the 20 s end the computer looks for a word in it
         bool hushed;                     // the computer was told of a pause in what they say
         uint32_t said_at;                // when what they said ended, by a pause or a tap
-        uint32_t ended_at, late_ms;      // Chief's words or a talk ended: a finger that comes down so soon after was meant for them
+        uint32_t ended_at, late_ms;      // Chief's words or a talk ended, or one began by itself: a finger that comes down so soon after was meant for what was before
         const char *shut_by;             // the microphone is shut for good, by a tap or the silence: without an answer the talk is over by that
         bool led;                        // they began the talk and nothing is heard yet
         uint32_t turn_at;                // when the last turn was: the 20 s run from here, over all recordings
@@ -161,7 +161,9 @@ typedef struct {
         uint32_t over_at;                // when a talk ended at the open microphone: the green fades from here
         uint32_t sent_until;             // Live: the note's tile says Sent until then
         uint32_t sent_at;                // when a decision reached its agent: the green light
+        bool gone;                       // the computer said that he is not there: it hears of each tap that finds him so
         uint32_t gone_at;                // when he went: the light turns grey
+        uint32_t early_at;               // a tap on the light before he was ever there: it waits a little for him
         uint32_t refused_at;             // when a touch found nobody there: the small "no" of the light, or of the row `refused`
         char refused[DEC_ID_MAX];
     } chief;
