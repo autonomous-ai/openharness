@@ -42,12 +42,19 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   /// went there instead (#6414). A press anywhere else is Flutter's; a click into a terminal or box
   /// takes the keyboard back through Flutter's own show.
   override func sendEvent(_ event: NSEvent) {
-    if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
+    if Self.isPress(event.type),
        let webView = Self.webView(at: event.locationInWindow, in: contentView),
        !Self.holds(webView, firstResponder) {
       makeFirstResponder(webView)
     }
     super.sendEvent(event)
+  }
+
+  static func isPress(_ type: NSEvent.EventType) -> Bool {
+    switch type {
+    case .leftMouseDown, .rightMouseDown, .otherMouseDown: return true
+    default: return false
+    }
   }
 
   /// The web view under [point] (window coordinates), if the press lands on one.
@@ -58,9 +65,9 @@ class MainFlutterWindow: NSWindow, InstantResizing {
   static func webView(at point: NSPoint, in content: NSView?) -> WKWebView? {
     guard let content else { return nil }
     let local = content.convert(point, from: nil)
-    for layer in content.subviews.reversed() {
-      guard let hit = layer.hitTest(local) else { continue }
-      if hit === layer && layer.subviews.isEmpty { continue }
+    for laid in content.subviews.reversed() {
+      guard let hit = laid.hitTest(local) else { continue }
+      if hit === laid && laid.subviews.isEmpty { continue }
       var view: NSView? = hit
       while let current = view {
         if let webView = current as? WKWebView { return webView }
@@ -586,6 +593,8 @@ enum PageKeyRoute: Equatable {
   case flutter
   /// To the page, as the Edit menu's item would send it; those items have no key of their own.
   case page(Selector)
+  /// To the menu bar: its items (Undo, Full Screen, Emoji) act on the page or the window.
+  case menu
   /// Nowhere: Flutter would hand it to the terminal or box that still has its focus (#6414).
   case drop
 
@@ -594,40 +603,32 @@ enum PageKeyRoute: Equatable {
     "v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),
   ]
 
-  /// Only Cmd with a character key reaches Flutter, for Harness's own shortcuts: those type
-  /// nothing. Letters, Enter, Esc, arrows and Ctrl chords would type into the terminal.
+  /// No key the page leaves goes to Flutter: Flutter would type it into the terminal, and would
+  /// never see its release, which macOS gives Flutter only while Flutter has the keyboard.
   static func of(_ event: NSEvent, holder: NSResponder?) -> PageKeyRoute {
     guard MainFlutterWindow.pageHolds(holder) else { return .flutter }
     let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
-    guard mods.contains(.command), !mods.contains(.control), event.specialKey == nil else { return .drop }
-    if mods == .command, let edit = editKeys[event.charactersIgnoringModifiers?.lowercased() ?? ""] {
-      return .page(edit)
-    }
-    return .flutter
+    guard mods.contains(.command) else { return .drop }
+    // The letter the layout gives with Cmd, as the menu reads it: "v" on a Russian layout too.
+    let key = event.characters(byApplyingModifiers: .command)?.lowercased() ?? ""
+    if mods == .command, let edit = editKeys[key] { return .page(edit) }
+    return .menu
   }
 }
 
-/// Keys a page leaves unhandled climb the responder chain to here (#6414).
+/// Keys a page leaves unhandled reach here: up the responder chain, and as key equivalents
+/// through Flutter's text input, which stays in the window (#6414).
 final class HarnessFlutterViewController: FlutterViewController {
-  /// Keys whose press Flutter got, so it gets their release too and none sticks.
-  private var pressed = Set<UInt16>()
-
   override func keyDown(with event: NSEvent) {
     switch PageKeyRoute.of(event, holder: view.window?.firstResponder) {
     case .flutter:
-      pressed.insert(event.keyCode)
       super.keyDown(with: event)
     case .page(let action):
       NSApp.sendAction(action, to: nil, from: self)
+    case .menu:
+      _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
     case .drop:
       break
-    }
-  }
-
-  override func keyUp(with event: NSEvent) {
-    let flutters = pressed.remove(event.keyCode) != nil
-    if flutters || !MainFlutterWindow.pageHolds(view.window?.firstResponder) {
-      super.keyUp(with: event)
     }
   }
 }
