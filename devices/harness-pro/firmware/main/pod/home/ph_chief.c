@@ -108,8 +108,8 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
 {
     const struct pod_chief *c = &m->chief;
     ht_scene_t *s = f->scene;
-    if (!c->ready) {
-        ph_off_light(s, c->refused_at ? now - c->refused_at : CHIEF_NO_MS);
+    if (!c->ready && !c->speaking) {
+        ph_off_light(s, now, c->refused_at && !c->refused[0] ? now - c->refused_at : CHIEF_NO_MS);
         return;
     }
     // The whole middle is the light's: a finger in the dark still finds it.

@@ -5,7 +5,7 @@
 //                                             in the twenty seconds, and a voice then
 //   off[:no]                                  the light with nobody there, and the small "no" a touch on it gets
 //   waiting                                   the computer is locked and its screen is asked to wake
-//   decisions[:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end]   the list, 20 rows if not said, one row slid to by
+//   decisions[:off][:none|:1|:3|:6|:49][:long|:viet][:calm][:lit][:green][:down|:drag|:end]   the list, 20 rows if not said, one row slid to by
 //                                             a finger; and what Chief's small light does in a talk: :listen|:think|:speak|:sent
 //   live[:2|:1][:note|:sending|:sent][:needs][:hundred][:team][:empty]   every agent, in 3, 2 or 1 columns, with the same light
 //   look:<id>[:note|:sending|:sent|:needs|:offline|:long]   one agent (fw ota be cli web desk docs vault site cur notes2 kilo)

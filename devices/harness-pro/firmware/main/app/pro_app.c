@@ -59,6 +59,7 @@ static const char *TAG = "pro";
 #define CHIEF_PAUSE_MS 1050u        // a pause this long ends what the person says to Chief
 #define CHIEF_HUSH_MS 450u          // one this long may: the computer begins on it, and drops that if they go on
 #define CHIEF_LED_MS 2500u          // they began the talk and say nothing: what waits may be brought
+#define CHIEF_ASKED_MS 10000u       // a tap that found him gone may be answered for so long
 #define CHIEF_THINK_MS 60000u       // a think nobody answers ends the talk
 #define CHIEF_DOUBT_MS 1000u        // a sound this old and still no voice is noise
 #define CHIEF_FIRST_WORD_MS 2500u   // from a voice to its first word made out: one that began at the very end has so long
@@ -326,10 +327,8 @@ static const char *s_over;   // the talk is over by this, which the computer hea
 static uint32_t stamp(void) { const uint32_t now = ms(); return now ? now : 1; }   // 0 is "never" in the model's times
 
 // Chief can be heard: a session with it is up, and the glass is lit and not an update's.
-static bool chief_awake(void)
-{
-    return s_pod.model.chief.ready && s_linked && !s_pod.ota && !pro_app_asleep() && !atomic_load(&s_locked);
-}
+static bool glass_awake(void) { return s_linked && !s_pod.ota && !pro_app_asleep() && !atomic_load(&s_locked); }
+static bool chief_awake(void) { return s_pod.model.chief.ready && glass_awake(); }
 
 static bool to_chief(void) { return s_pod.model.chief.recording && !s_pod.model.chief.direct[0]; }
 static bool to_agent(void) { return s_pod.model.chief.recording && s_pod.model.chief.direct[0]; }
@@ -384,8 +383,8 @@ void pro_app_chief_gone(void)
     bool words = false;
     if (c->ready) {
         pod_ui_talk_over(&s_pod, NULL);
-        decisions_none();
-        c->ready = false;
+        c->ready = false;   // the decisions still wait: they stay as they are until he is back
+        c->gone_at = stamp();
         // Words on their way have nobody to hear them. A note to an agent goes on.
         words = !strcmp(s_voice_agent, CHIEF) && pro_voice_waiting() && !begin_pending();
         settle();
@@ -461,7 +460,9 @@ void pro_app_chief_say(uint32_t id, bool answer, const char *about, bool ends)
     // never does over the person: not while they talk, record or touch, nor when they set him quiet.
     const bool wanted = c->thinking ? answer : !answer && !talking() &&
         (c->talk || (!c->quiet && !s_pod.down && !c->recording && !pro_voice_open() && !begin_pending()));
-    const bool take = wanted && at != CLIP_READY && at != CLIP_PLAYING && chief_awake();
+    // Gone, he can still say why, once they asked by a tap: one clip, and no talk.
+    const bool asked = !c->ready && ends && c->refused_at && ms() - c->refused_at < CHIEF_ASKED_MS;
+    const bool take = wanted && at != CLIP_READY && at != CLIP_PLAYING && (asked ? glass_awake() : chief_awake());
     if (again) {
         s_clip.ends = ends;   // known with its last sentence. A clip that is over stays over.
     } else if (take) {

@@ -475,6 +475,7 @@ static void show(pod_ui_t *u, pod_screen_t screen)   // the person goes there: n
     u->back = POD_LIGHT;
     if (u->nav.screen == screen) return;
     u->nav.screen = screen;
+    u->nav.agent[0] = 0;   // a closer look that the light covered: only the way back by itself leads to it
     u->dirty = u->moved = true;
     if (screen == POD_LIVE) {
         u->model.chief.sent_until = 0;
@@ -610,6 +611,15 @@ void pod_ui_note_over(pod_ui_t *u, bool sent, uint32_t now_ms)
     if (c->talk && !c->thinking) pod_ui_turn_over(u, true, now_ms);
 }
 
+// Chief is not there: the light, or this row, shakes its head. If he was, the computer hears of each such tap, and looks again.
+static void no(pod_ui_t *u, const char *row, uint32_t now)
+{
+    struct pod_chief *c = &u->model.chief;
+    c->refused_at = now ? now : 1;
+    pod_copy_str(c->refused, sizeof c->refused, row);
+    if (c->gone_at) say(u, "seen", "");
+}
+
 static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
 {
     struct pod_chief *c = &u->model.chief;
@@ -619,13 +629,14 @@ static void tapped(pod_ui_t *u, uint32_t now, bool *changed)
     case POD_A_CHIEF:
         if (u->nav.screen != POD_LIGHT) show(u, POD_LIGHT);   // the small one is the way back to it
         else if (c->ready) light_tap(u, now);
-        else c->refused_at = now ? now : 1;
+        else no(u, "", now);
         break;
     case POD_A_DECISION: {
         bool waits = false;   // gone meanwhile, or decided: nothing
         for (int i = 0; i < u->model.decisions.rows; i++)
             waits |= !u->model.decisions.row[i].green_ms && !strcmp(u->model.decisions.row[i].d.id, h->id);
-        if (waits && c->ready) {
+        if (waits && !c->ready) no(u, h->id, now);
+        else if (waits) {
             row_tap(u, h->id, now);
             pod_ui_to_light(u, now);
         }
@@ -750,7 +761,7 @@ void pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *c
         return;
     }
     if (u->nav.screen == POD_LIGHT && !c->ready) {   // the light is off: whatever the touch meant, it gets the small "no"
-        c->refused_at = now_ms ? now_ms : 1;
+        no(u, "", now_ms);
         *changed = true;
         return;
     }
@@ -800,7 +811,7 @@ const char *pod_ui_screen_name(const pod_ui_t *u)
     if (u->waiting_for_host) return "waiting";
     if (u->nav.screen == POD_LIVE) return u->nav.agent[0] ? "agent" : "live";
     if (u->nav.screen == POD_DECISIONS) return "decisions";
-    return !u->model.chief.ready ? "off" : hears_chief(&u->model.chief) ? "listen" : "chief";
+    return !u->model.chief.ready && !u->model.chief.speaking ? "off" : hears_chief(&u->model.chief) ? "listen" : "chief";
 }
 
 // The rows of DECISIONS follow the computer's list as far as the person's eye and finger allow.

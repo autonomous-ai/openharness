@@ -69,7 +69,7 @@ static void the_light_has_no_words(void)
                 CHECK(texts() == 0);
                 int lights = 0;
                 for (int i = 0; i < F.hit_count; i++) lights += F.hits[i].action == POD_A_CHIEF;
-                CHECK(lights == (N.screen == POD_LIGHT ? C->ready : C->talk));   // the small one is there for a talk alone
+                CHECK(lights == (N.screen == POD_LIGHT ? C->ready || C->speaking : C->talk));   // the small one is there for a talk alone
                 if (N.screen == POD_LIGHT) CHECK(F.hit_count == lights);
             }
         }

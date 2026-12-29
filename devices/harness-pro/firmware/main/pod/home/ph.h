@@ -11,7 +11,7 @@ void ph_light(ht_scene_t *, uint32_t now, ph_colour_t rest, ph_motion_t, int ene
 void ph_small_light(ht_scene_t *, int x, int y, uint32_t now, ph_colour_t rest, ph_motion_t, int energy, int open);
 void ph_note_light(ht_scene_t *, int x, int y, int columns, uint32_t now, int energy);
 void ph_sent_light(ht_scene_t *, uint32_t now, uint32_t age);
-void ph_off_light(ht_scene_t *, uint32_t age);
+void ph_off_light(ht_scene_t *, uint32_t now, uint32_t age);
 int ph_no(uint32_t age);
 void ph_light_paint(void);   // render task only, after the scene releases the model lock
 void ph_chief_agent(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, uint32_t now);

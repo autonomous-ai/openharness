@@ -22,6 +22,7 @@ static EXT_RAM_BSS_ATTR uint16_t frame[LARGE*LARGE], dot_frame[DOT*DOT];
 // `soft`: the same, each texel the mean of the nine around it on its spoke. A pixel of the small light is as wide as those.
 static EXT_RAM_BSS_ATTR uint16_t strands[THEMES][256*256], soft[THEMES][256*256];
 static const float TAU = 6.283185307f;
+enum { TO_REST_MS = 450, UNSEEN_MS = 500 };
 typedef struct {
     bool pending;
     int side, theme;         // theme: its colour at rest
@@ -34,6 +35,11 @@ typedef struct {
     bool drawn;
     uint32_t at;
     float state[STATES], wide, level;
+    int from;                // the colour at rest before `theme`, which comes in its place by as much as `mixed`
+    float mixed;
+    // With nobody there it slows to a stop, and goes on from there: `lag` is how long it has stood.
+    bool still;
+    uint32_t held, lag;
 } ring_t;
 static ring_t rings[2];   // the one in the middle or on a tile, and the small one
 
@@ -43,7 +49,19 @@ static void light(ht_scene_t *s, int x, int y, int side, int theme, uint32_t now
     ring_t *ring=&rings[side==DOT];
     ring->pending=true;
     ring->side=side;
+    if (theme!=ring->theme) {
+        ring->from=ring->theme;
+        ring->mixed=ring->theme==PH_GREEN || theme==PH_GREEN ? 1 : 0;   // Sent: at once
+    }
     ring->theme=theme;
+    if (theme==PH_OFF) {
+        const bool seen=ring->drawn && now-ring->lag-ring->at<=UNSEEN_MS;   // else it stands already
+        if (!ring->still) ring->held=now-ring->lag-(seen ? 0 : TO_REST_MS);
+        const uint32_t since=now-ring->lag-ring->held;
+        if (since>TO_REST_MS) ring->lag+=since-TO_REST_MS;
+    }
+    ring->still=theme==PH_OFF;
+    now-=ring->lag;
     ring->now=now;
     ring->motion=motion;
     ring->energy=energy;
@@ -83,9 +101,9 @@ int ph_no(uint32_t age)
     return (int)lrintf(24*(1-t)*sinf(2*TAU*t));
 }
 
-void ph_off_light(ht_scene_t *s, uint32_t age)   // nobody is there: grey and still
+void ph_off_light(ht_scene_t *s, uint32_t now, uint32_t age)   // nobody is there: grey and still
 {
-    light(s,360+ph_no(age),356,LARGE,PH_OFF,0,PH_LIGHT_IDLE,0,0);
+    light(s,360+ph_no(age),356,LARGE,PH_OFF,now,PH_LIGHT_IDLE,0,0);
 }
 
 // The rim's radius at a shift of 0. The large picture has room around it, for a ring that stands open and its glow.
@@ -143,9 +161,9 @@ static void bake(int theme)
             float r=8+91*shift, g=248-195*shift, b=264;
             if (theme==PH_DIM) { r*=.4f; g*=.4f; b*=.46f; }
             if (theme==PH_GREEN || theme==THREADS) { r=24+70*shift; g=304; b=126+108*shift; }
-            if (theme==PH_SILVER) { r=116+32*shift; g=r+6; b=r+14; }
+            if (theme==PH_SILVER) { r=88+24*shift; g=r+5; b=r+12; }
             if (theme==PH_OFF) { r=38; g=42; b=48; }
-            const float shine=theme==PH_OFF ? .16f*white : theme==PH_DIM ? .3f*white : white;
+            const float shine=theme==PH_OFF ? .16f*white : theme==PH_DIM ? .3f*white : theme==PH_SILVER ? .6f*white : white;
             rgb[0]=3+fade*(light*r+shine); rgb[1]=6+fade*(light*g+shine); rgb[2]=11+fade*(light*b+shine);
             strands[theme][i*256+j] = ht_rgb((channel(rgb[0])<<16) | (channel(rgb[1])<<8) | channel(rgb[2]));
         }
@@ -174,9 +192,9 @@ static float ease(float x) { return x*x*(3-2*x); }
 // The light is one body: from whatever it was doing it moves to what it does now. After a while unseen it is there at once.
 static void moves(ring_t *ring)
 {
-    static const float MS[STATES]={[PH_LIGHT_IDLE]=450,[PH_LIGHT_LISTEN]=280,[PH_LIGHT_THINK]=320,[PH_LIGHT_SPEAK]=160};
+    static const float MS[STATES]={[PH_LIGHT_IDLE]=TO_REST_MS,[PH_LIGHT_LISTEN]=280,[PH_LIGHT_THINK]=320,[PH_LIGHT_SPEAK]=160};
     const float gone=ring->now-ring->at, wide=ring->open*.01f, level=ring->energy*.01f;
-    const bool cut=!ring->drawn || ring->side!=ring->painted_side || ring->now-ring->at>500;
+    const bool cut=!ring->drawn || ring->side!=ring->painted_side || ring->now-ring->at>UNSEEN_MS;
     for (int i=0; i<STATES; i++) {
         const float to=i==(int)ring->motion, step=gone/(ring->motion==PH_LIGHT_IDLE && ring->theme==PH_GREEN ? 140 : MS[ring->motion]);   // Sent: at once
         if (cut || fabsf(to-ring->state[i])<=step) ring->state[i]=to;
@@ -184,6 +202,7 @@ static void moves(ring_t *ring)
     }
     ring->wide=cut ? wide : ring->wide+(wide-ring->wide)*(1-expf(-gone/90.f));
     ring->level=cut ? level : ring->level+(level-ring->level)*(1-expf(-gone/(level>ring->level ? 35.f : 130.f)));
+    ring->mixed=cut || ring->mixed+gone/TO_REST_MS>1 ? 1 : ring->mixed+gone/TO_REST_MS;
     ring->at=ring->now;
     ring->drawn=true;
 }
@@ -278,15 +297,17 @@ static void spin(const ring_t *ring, const float *much, int last)
     const int side=ring->side;
     // Its colours: green is theirs, blue is Chief's, dim while he thinks. One, or two on the way from one to the other.
     const int theme[STATES]={[PH_LIGHT_IDLE]=ring->theme,[PH_LIGHT_LISTEN]=THREADS,[PH_LIGHT_THINK]=PH_DIM,[PH_LIGHT_SPEAK]=PH_BLUE};
-    const uint16_t *texture[STATES];
-    unsigned over[STATES], textures=0;
+    const uint16_t *texture[STATES+1];
+    unsigned over[STATES+1], textures=0;
     float under=0;
-    for (int i=0; i<STATES; i++) {
-        if (much[i]<.004f) continue;
-        bake(theme[i]);
-        under+=much[i];
-        texture[textures]=(side==DOT ? soft : strands)[theme[i]];
-        over[textures++]=(unsigned)(255*much[i]/under);
+    for (int i=-1; i<STATES; i++) {   // -1: the colour at rest that goes
+        const float left=1-ease(ring->mixed), share=i<0 ? much[PH_LIGHT_IDLE]*left : i==PH_LIGHT_IDLE ? much[i]*(1-left) : much[i];
+        if (share<.004f) continue;
+        const int colour=i<0 ? ring->from : theme[i];
+        bake(colour);
+        under+=share;
+        texture[textures]=(side==DOT ? soft : strands)[colour];
+        over[textures++]=(unsigned)(255*share/under);
     }
     const uint16_t ground=ht_rgb(NIGHT), glint=ht_rgb(ring->theme==PH_GREEN ? 0xC2FFE4 : 0xD4FAFF);
     uint8_t soft_by[64];   // how soft the glint is

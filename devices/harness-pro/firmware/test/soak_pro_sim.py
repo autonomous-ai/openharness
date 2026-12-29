@@ -581,7 +581,7 @@ class Day:
         self.speaks(1200)
         self.run(self.t + 1500)
         self.rule(self.upload is None and self.counts["talks"] == talks + 1, "a plain pause does not end the words")
-        for _ in range(20):
+        for _ in range(60):   # its pieces may be far apart
             self.run(self.t + 2000)
             if self.ends() > ends:
                 break
