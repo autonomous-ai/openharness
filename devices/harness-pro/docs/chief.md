@@ -623,7 +623,7 @@ server has it until a release.
 - **The relay is asked for words alone.** Only the format's own fields go on, words and the caller's own tools in them. A field
   or a picture that names an address would be an order to the relay: a server to call, a thing to fetch.
 - **The server chooses** the model and the voice, and alone holds the relay's address and key (`CHIEF_RELAY_URL`,
-  `CHIEF_RELAY_KEY`). The voice is Jessica, one of ElevenLabs' own, with a key file too. A feeling is a tag in the words
+  `CHIEF_RELAY_KEY`). The voice is one of ElevenLabs', with a key file too. A feeling is a tag in the words
   (`[cheerful]`): she plays it and does not say it.
 
 **What leaves the computer, where it goes, how long it is kept**

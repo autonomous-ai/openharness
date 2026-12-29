@@ -11,11 +11,11 @@ import { env } from '../config/env.js'
  */
 
 export const CHIEF_MODEL = 'qwen/qwen4-35b-a3b'
-/** Jessica, one of ElevenLabs' own voices, which plays a tag in the text ("[cheerful]") and does not say it. The CLI's is the
- *  same (cli/src/chief/model.ts). */
-const VOICE = 'cgSgspJ2msm6clMCkdW9'
+/** One of ElevenLabs' voices, the owner's choice (2026-12-29). Its model plays a tag in the text ("[cheerful]") and does not say
+ *  it. The CLI's is the same (cli/src/chief/model.ts). */
+const VOICE = 'g7LVvkPWALzPxOQbF6OE'
 const VOICE_MODEL = 'eleven_v4_turbo'
-const VOICE_SETTINGS = { speed: 1.04, stability: 0.35 }
+const VOICE_SETTINGS = { speed: 1.04 }
 
 export const chiefRelayConfigured = (): boolean => !!env.CHIEF_RELAY_URL && !!env.CHIEF_RELAY_KEY
 

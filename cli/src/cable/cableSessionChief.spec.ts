@@ -496,8 +496,8 @@ describe('a note to Chief whose words are still looked for', () => {
     await one.sound(Buffer.concat(heardClip()))
     const at = performance.now()
     one.over()
-    // Anew: without that, a talk whose recording they ended by a tap would be over with it.
-    await vi.waitFor(() => expect(one.port.of('chief.end')).toEqual([{ t: 'chief.end', renews: true }]))
+    // Not anew: an office has a voice in every recording, and its talk would never end.
+    await vi.waitFor(() => expect(one.port.of('chief.end')).toEqual([{ t: 'chief.end' }]))
     const openedAfter = performance.now() - at
     expect(one.port.of('voice.')).toEqual([{ t: 'voice.transcript', agentId: '', text: '', routeId: '', uploadId: 'u1' }])
     expect(one.notes()).toEqual([])

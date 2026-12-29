@@ -492,9 +492,9 @@ describe('POST /api/chief/speech', () => {
     for (;;) { const { done, value } = await reader.read(); if (done) break; pieces.push(value) }
     expect(Buffer.concat(pieces).equals(pcm)).toBe(true)
     const [asked] = relay.asked
-    expect(asked!.url).toBe('/root/elevenlabs/text-to-speech/cgSgspJ2msm6clMCkdW9/stream?output_format=pcm_16000&enable_logging=false')
+    expect(asked!.url).toBe('/root/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000&enable_logging=false')
     expect(asked!.headers['xi-api-key']).toBe(KEY)
-    expect(JSON.parse(asked!.body)).toEqual({ text: `[cheerful] ${SPOKEN}. Đúng.`, model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04, stability: 0.35 } })
+    expect(JSON.parse(asked!.body)).toEqual({ text: `[cheerful] ${SPOKEN}. Đúng.`, model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04 } })
     expect(today('characters')).toBe(`[cheerful] ${SPOKEN}. Đúng.`.length)
   })
 

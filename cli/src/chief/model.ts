@@ -27,7 +27,7 @@ export const KEY_COMMAND = '__chief-key'
 
 /** The relay's names for what the backend names behind the sign-in (backend/src/lib/chiefRelay.ts). */
 const MODEL = 'qwen/qwen4-35b-a3b'
-const VOICE = { path: '/elevenlabs/text-to-speech/cgSgspJ2msm6clMCkdW9/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', settings: { speed: 1.04, stability: 0.35 } }
+const VOICE = { path: '/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000', model: 'eleven_v4_turbo', settings: { speed: 1.04 } }
 
 /** Claude Code says so after 10 s of its helper. */
 const TOKEN_WAIT_MS = 10_000

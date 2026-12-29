@@ -252,8 +252,8 @@ describe('the voice', () => {
     keyFile(JSON.stringify({ key: 'Pump_abc', url: relay.url }))
     expect((await all((await voice()).speak('[happy] Đúng. Yes.', never))).equals(pcm)).toBe(true)
     expect(relay.asked[0]).toMatchObject({
-      path: '/elevenlabs/text-to-speech/cgSgspJ2msm6clMCkdW9/stream?output_format=pcm_16000', headers: { 'xi-api-key': 'Pump_abc' },
-      body: { text: '[happy] Đúng. Yes.', model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04, stability: 0.35 } },
+      path: '/elevenlabs/text-to-speech/g7LVvkPWALzPxOQbF6OE/stream?output_format=pcm_16000', headers: { 'xi-api-key': 'Pump_abc' },
+      body: { text: '[happy] Đúng. Yes.', model_id: 'eleven_v4_turbo', voice_settings: { speed: 1.04 } },
     })
   })
 
