@@ -14,6 +14,13 @@ EARLY = ["Lantern", "Harbor", "Juniper", "Atlas", "Copper", "Meadow", "Falcon", 
 LATE = ["Orchid", "Granite", "Beacon", "Tundra"]
 AGENTS = ["Sable", "Birch", "Comet", "Delta"]
 FRIDAY = 4
+# What an agent also writes, and what no call hangs on.
+ASIDE = [
+    "The change touches {} files and was reviewed by a second agent", "The work took {} hours over two sessions",
+    "The last message from the team was {} minutes ago", "The branch is {} commits ahead of main",
+    "The notes for it are written, about {} lines", "Another agent waits on this before it can go on, {} minutes so far",
+    "The same thing was done for another project {} weeks ago", "The log shows {} warnings, all of them old",
+]
 
 
 def ship(dice, project, friday):
@@ -76,6 +83,8 @@ def decisions(count=200, seed=1):
         kind = dice.choices(list(KINDS), WEIGHTS.values())[0]
         project = dice.choice(EARLY if number <= count * 0.8 else LATE)
         question, options, facts, theirs, chiefs = KINDS[kind](dice, project, opened.weekday() == FRIDAY)
+        facts = [*facts, *(aside.format(dice.randint(2, 60)) for aside in dice.sample(ASIDE, dice.randint(1, 5 - len(facts))))]
+        dice.shuffle(facts)
         # Chief puts its own choice first more often than not.
         options = sorted(options, key=lambda option: (option != chiefs) if dice.random() < 0.7 else dice.random())
         call = options.index(theirs)
@@ -84,7 +93,7 @@ def decisions(count=200, seed=1):
         asked = {
             "id": f"d{number}", "t": opened.isoformat().replace("+00:00", "Z"), "kind": kind, "agent": dice.choice(AGENTS),
             "machine": "m1", "message": dice.randint(1, 900), "question": question, "options": options, "facts": facts,
-            "spoken": f"{dice.choice(AGENTS)} has a question. {question}", "pick": options.index(chiefs),
+            "spoken": f"{dice.choice(AGENTS)} has a question on {project}. {facts[0]}. {question}", "pick": options.index(chiefs),
             "why": "It is what most people would do.", "by": "made-up",
         }
         yield asked

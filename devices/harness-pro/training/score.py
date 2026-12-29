@@ -68,6 +68,11 @@ def seen(adapter):
     return json.loads(Path(adapter, "trained.json").read_text())
 
 
+def unseen(held, trained):
+    """The held-out calls that none of these adapters learned from: one in use may have been trained on a newer log."""
+    return [question for question in held if all(question.at > moment(one["to"]) for one in trained)]
+
+
 def main():
     parser = argparse.ArgumentParser(description="How often a pick is the person's call.")
     parser.add_argument("decisions")
@@ -77,7 +82,7 @@ def main():
     given = parser.parse_args()
     train, held = split(read(given.decisions)[0])
     trained = [seen(adapter) for adapter in given.adapter]
-    held = [question for question in held if all(question.at > moment(one["to"]) for one in trained)]
+    held = unseen(held, trained)
     picks = without_a_model(train, held)
     if given.adapter:
         import model  # PyTorch: seconds to load, and Chief's own share needs none of it

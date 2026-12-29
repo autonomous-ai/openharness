@@ -1,27 +1,75 @@
-"""The small model that learns one person's calls, and how it is asked: one question, one letter."""
+"""The model that learns one person's calls, and how it is asked: one question, one letter.
+
+    model.py      fetch the one this computer trains, and try it (setup.sh does)
+"""
 
 import os
 from pathlib import Path
 from string import ascii_uppercase
 
+# Before anything of Hugging Face's is loaded: the models are beside this file, and nothing that reads a person's decisions
+# goes out to the network. Only setup.sh sets it otherwise, to fetch them.
+os.environ.setdefault("HF_HOME", str(Path(__file__).parent / "home" / "models"))
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
 import torch
+from huggingface_hub import snapshot_download
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from dataset import messages
 
-# Name and revision: the weights an adapter was trained on are the weights it is used with.
-BASE = "Qwen/Qwen3.5-4B@851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+
+class In32Bits(torch.autograd.Function):
+    """A frozen layer worked out in 32 bits from weights kept in 16."""
+
+    @staticmethod
+    def forward(context, x, weight):
+        context.weight = weight
+        return (x.float() @ weight.float().T).to(x.dtype)
+
+    @staticmethod
+    def backward(context, gradient):
+        return (gradient.float() @ context.weight.float()).to(gradient.dtype), None
+
+
+def on_a_mac():
+    """Two things a Mac's GPU is slow at, done another way with the same result: a 27B trains in half the time.
+
+    It has no 16-bit brain floats, and PyTorch's way round that takes twice as long as 32 bits do; the weights stay in 16,
+    as in 32 they would not fit. And it solves small triangular systems one after another, two batches a layer in Qwen3.5's
+    linear attention: the CPU, on the same memory, is 20 times faster at it.
+    """
+    linear, solve = torch.nn.Linear.forward, torch.linalg.solve_triangular
+
+    def forward(layer, x):
+        if layer.weight.dtype != torch.bfloat16 or layer.weight.requires_grad or layer.bias is not None:
+            return linear(layer, x)
+        return In32Bits.apply(x, layer.weight)
+
+    torch.nn.Linear.forward = forward
+    torch.linalg.solve_triangular = lambda a, b, **how: solve(a.cpu(), b.cpu(), **how).to(a.device)
+
 
 if torch.backends.mps.is_available():
-    # Qwen3.5's linear attention solves two batches of small triangular systems a layer. A Mac's GPU solves them one after
-    # another; the CPU, on the same memory, is 20 times faster at it, and a step of training 3 times.
-    on_gpu = torch.linalg.solve_triangular
-    torch.linalg.solve_triangular = lambda a, b, **how: on_gpu(a.cpu(), b.cpu(), **how).to(a.device)
+    on_a_mac()
 
 
 def device():
     return "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+
+
+def room():
+    """The memory a model may take here, in GB."""
+    if device() == "cuda":
+        return torch.cuda.get_device_properties(0).total_memory / 1e9
+    return torch.mps.recommended_max_memory() / 1e9 if device() == "mps" else 0
+
+
+# The largest Qwen that learns 200 decisions within the hour: on a Mac Studio of 192 GB, or on a card of 24 GB. By its
+# revision, as the weights an adapter was trained on are the weights it is used with.
+BASE = "Qwen/Qwen3.8-27B@37561816e66b5b9153b1b64c10968c18c1e6f4a0" if room() > 120 else "Qwen/Qwen3.5-4B@851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
 
 
 def load(base, adapter=None):
@@ -48,3 +96,20 @@ def answers(model, tokenizer, questions, zone):
         likely = model(**text, logits_to_keep=1).logits[0, -1]
         chosen.append(int(likely[letters[: len(question.asked["options"])]].argmax()))
     return chosen
+
+
+def main():
+    import made_up
+
+    name, revision = BASE.split("@")
+    snapshot_download(name, revision=revision, allow_patterns=["*.json", "*.jinja", "*.txt", "*.safetensors"])
+    asked = next(made_up.decisions(1))
+    model, tokenizer = load(BASE)
+    letters = tokenizer(prompt(tokenizer, asked, "UTC"), return_tensors="pt", add_special_tokens=False).to(model.device)
+    if not torch.isfinite(model(**letters, logits_to_keep=1).logits).all():
+        raise SystemExit(f"{name} does not work on this {device()}")
+    print(f"ready: {name} on {torch.cuda.get_device_name() if device() == 'cuda' else device()}")
+
+
+if __name__ == "__main__":
+    main()

@@ -25,6 +25,10 @@ class ANight(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
+        # A lock of its own: a real night may be running here, and would hold these up until it ends.
+        here = mock.patch.object(nightly, "HERE", self.root)
+        here.start()
+        self.addCleanup(here.stop)
         self.folder = self.root / "people" / "one"
         self.decisions = self.root / "decisions.jsonl"
         made_up.write(self.decisions, count=200)
@@ -147,14 +151,13 @@ class ForReal(ANight):
     """The real processes, with a script that never ends in place of train.py."""
 
     def test_a_run_that_takes_too_long_is_ended_with_all_it_started(self):
-        with mock.patch.object(nightly, "HERE", self.root):
-            (self.root / "train.py").write_text(
-                "import os, subprocess, sys, time\n"
-                "child = subprocess.Popen(['sleep', '600'])\n"
-                f"open({str(self.root / 'started')!r}, 'w').write(f'{{os.getpid()}} {{child.pid}}')\n"
-                "time.sleep(600)\n"
-            )
-            code, line = self.night(minutes=0.02, run=nightly.script)
+        (self.root / "train.py").write_text(
+            "import os, subprocess, sys, time\n"
+            "child = subprocess.Popen(['sleep', '600'])\n"
+            f"open({str(self.root / 'started')!r}, 'w').write(f'{{os.getpid()}} {{child.pid}}')\n"
+            "time.sleep(600)\n"
+        )
+        code, line = self.night(minutes=0.02, run=nightly.script)
         self.assertEqual((code, line["did"]), (1, "nothing changed: out of time, after 0.02 minutes"))
         for pid in map(int, (self.root / "started").read_text().split()):
             with self.assertRaises(ProcessLookupError):
@@ -163,11 +166,10 @@ class ForReal(ANight):
                     time.sleep(0.01)
 
     def test_a_script_sees_no_network_and_writes_in_the_work_folder(self):
-        with mock.patch.object(nightly, "HERE", self.root):
-            (self.root / "look.py").write_text("import json, os, tempfile\nprint(json.dumps({'offline': os.environ['HF_HUB_OFFLINE'], 'cache': os.environ['HF_DATASETS_CACHE'], 'temporary': tempfile.gettempdir()}))")
-            work = self.root / "work"
-            work.mkdir()
-            self.assertEqual(json.loads(nightly.script("look.py", work=work)), {"offline": "1", "cache": str(work), "temporary": str(work)})
+        (self.root / "look.py").write_text("import json, os, tempfile\nprint(json.dumps({'offline': os.environ['HF_HUB_OFFLINE'], 'cache': os.environ['HF_DATASETS_CACHE'], 'temporary': tempfile.gettempdir()}))")
+        work = self.root / "work"
+        work.mkdir()
+        self.assertEqual(json.loads(nightly.script("look.py", work=work)), {"offline": "1", "cache": str(work), "temporary": str(work)})
 
     def test_two_at_once_take_turns(self):
         """The second starts once the first is done: both leave their line, and neither removes the other's work."""
@@ -175,7 +177,7 @@ class ForReal(ANight):
         script = (
             "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import nightly\n"
             "import test_nightly, json, time\n"
-            "marks = pathlib.Path(sys.argv[3])\n"
+            "marks = nightly.HERE = pathlib.Path(sys.argv[3])\n"
             "def run(name, *arguments, work):\n"
             "    mark = marks / 'inside'\n"
             "    mark.touch(exist_ok=False)\n"

@@ -23,7 +23,7 @@ from dataset import read, split
 from score import ENOUGH
 
 HERE = Path(__file__).parent
-MINUTES = 90
+MINUTES = 180
 FREE_GB = 5
 
 

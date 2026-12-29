@@ -10,7 +10,7 @@ from pathlib import Path
 
 import made_up
 from dataset import read, split
-from score import ENOUGH, interval, right, said, table, without_a_model
+from score import ENOUGH, interval, right, said, table, unseen, without_a_model
 
 
 class Score(unittest.TestCase):
@@ -51,6 +51,12 @@ class Score(unittest.TestCase):
         older = [question(call, three) for call in (2, 2, 2, 1, 1, 0)]
         held = [question(0, three), question(0, three), question(0, ["Yes", "No"])]
         self.assertEqual(without_a_model(older, held)["the most common"], [2, 2, 1])
+
+    def test_an_adapter_is_not_scored_on_what_it_learned_from(self):
+        """The one in use learned from the tenth of the held-out calls, and the new one from none of them."""
+        trained = [{"to": self.train[-1].at.isoformat()}, {"to": self.held[9].at.isoformat()}]
+        self.assertEqual(unseen(self.held, trained[:1]), self.held)
+        self.assertEqual(unseen(self.held, trained), self.held[10:])
 
     def test_no_pick_is_a_wrong_pick(self):
         self.assertEqual(right(self.held, [None for _ in self.held]), 0)
