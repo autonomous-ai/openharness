@@ -1,9 +1,9 @@
 """What a person asks for with what they take: "yes, but run the tests first". Learned from what they said before, as a
 sentence Chief can say when it brings the next one, and held against what they then said.
 
-    wants.py --zone Asia/Ho_Chi_Minh < decisions.jsonl           Chief's own model, by ~/.config/harness/pro-relay.key
-    wants.py --zone Asia/Ho_Chi_Minh --here < decisions.jsonl    this computer's, on its card (model.py)
-    ... --newest                                                 by the newest fifth: once
+    wants.py < decisions.jsonl           Chief's own model, by ~/.config/harness/pro-relay.key
+    wants.py --here < decisions.jsonl    this computer's, on its card (model.py)
+    ... --newest                         by the newest fifth: once
 
 The model is asked two plain things: what an answer asked for on top of its option, in a few words, and whether another
 answer asked for the same. No habit is named by it: what Chief says is one of those few words, as near to theirs as it gets.
@@ -108,7 +108,6 @@ def learn(model, older, newest):
 
 def main():
     parser = argparse.ArgumentParser(description="What a person asks for with what they take, and how well it is known before they say it.")
-    parser.add_argument("--zone", help="as the others take it; nothing here hangs on it")
     parser.add_argument("--here", action="store_true", help="this computer's own model, on its card")
     parser.add_argument("--base", help="another model than this computer's own")
     parser.add_argument("--newest", action="store_true", help="by the newest fifth, once")
