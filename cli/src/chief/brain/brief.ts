@@ -111,6 +111,8 @@ export interface Talked {
   behind: Behind
   /** They do not know what they were asked: what there is to tell them of it. */
   background?: { who: string; order?: string; wrote?: string }
+  /** They ask why Chief would do what it said last, and have heard its reason. */
+  isWhy?: boolean
   /** The model server refused what an agent had written: nothing of theirs is quoted for a while. */
   isBare?: boolean
 }
@@ -118,6 +120,8 @@ export interface Talked {
 export interface Brief {
   /** What the model reads this turn, and whether its own view is in it. */
   compose(turn: Turn, talked: Talked): { text: string; view: boolean }
+  /** Who cannot go on: those that wait for the person, by id, and those that ask or have failed without a word of it to them yet. */
+  cannot(): { theirs: string[]; asking: ChiefAgent[]; failed: ChiefAgent[] }
   /** One agent's line, as the model reads it. */
   line(agent: ChiefAgent): string
   /** The agent that most likely knows: the one they name, else the one whose name and last words have most of theirs. */
@@ -166,6 +170,11 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
     if (last && last.at >= (lastWords.get(agent)?.at ?? '')) lastWords.set(agent, { text: oneLine(last.text, LAST_WORDS), at: last.at })
   }
   const listed = (): ChiefAgent[] => reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped').sort((a, b) => (a.at < b.at ? 1 : -1))
+  const sides = (d: Decision): string[] => [d.agent, ...d.also?.map((side) => side.agent) ?? []]
+  const cannot = (): ReturnType<Brief['cannot']> => {
+    const theirs = [...new Set(decisions.open().flatMap(sides))], of = (state: ChiefAgent['state']): ChiefAgent[] => listed().filter((agent) => agent.state === state && !theirs.includes(agent.id)).slice(0, NEWS)
+    return { theirs, asking: of('asking'), failed: of('failed') }
+  }
   const unfollow = reader.follow(({ agent, messages }) => keepWords(agent.id, messages))
   void (async () => {
     for (const agent of listed().slice(0, READ_AT_START)) if (!lastWords.has(agent.id)) keepWords(agent.id, await reader.read(agent.id, { limit: 8 }))
@@ -201,12 +210,12 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const [best] = agents.map((agent) => ({ agent, shared: new Set(content(`${agent.name} ${lastWords.get(agent.id)?.text ?? ''}`).filter((word) => words.has(word))).size })).sort((a, b) => b.shared - a.shared)
       return best && best.shared >= least ? best.agent : undefined
     },
-    compose(turn, { asked, past, unheard, tongue, behind, background, isBare }) {
+    cannot,
+    compose(turn, { asked, past, unheard, tongue, behind, background, isWhy, isBare }) {
       const at = now()
       const all = reader.agents()
       const names = namesOf(all)
       const nameOf = (id: string): string => names.get(id)?.say ?? 'an agent that is gone'
-      const sides = (d: Decision): string[] => [d.agent, ...d.also?.map((side) => side.agent) ?? []]
       const who = (d: Decision): string => sides(d).map(nameOf).join(' and ')
       const agents = listed()
       const waiting = decisions.open()
@@ -235,13 +244,12 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
           .map((one): [string, string, string] => [one.t, `the order of ${stamp(one.t)}`, `${stamp(one.t)} · they told ${took(one).map(nameOf).join(' and ')}: "${oneLine(one.heard, 160)}" ${since(took(one), one.t)}`]),
       ].sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-DONE_SHOWN)
 
-      const brought = new Set(waiting.flatMap(sides))
-      const unbrought = (state: ChiefAgent['state']): ChiefAgent[] => agents.filter((agent) => agent.state === state && !brought.has(agent.id)).slice(0, NEWS)
+      const { theirs, asking, failed } = cannot()
       const stuck: Array<[string, string]> = [
         ...(waiting.length ? [['those that wait for them', `Wait for the person: ${waiting.slice(0, NEWS).map((d) => `${who(d)} (${d.id})`).join(', ')}.`] as [string, string]] : []),
-        ...unbrought('asking').map((agent): [string, string] => [`${nameOf(agent.id)}'s question`, `${nameOf(agent.id)} waits with a question on its screen: "${oneLine(agent.question?.text ?? '', 160)}"`]),
+        ...asking.map((agent): [string, string] => [`${nameOf(agent.id)}'s question`, `${nameOf(agent.id)} waits with a question on its screen: "${oneLine(agent.question?.text ?? '', 160)}"`]),
         // Not read yet is not "it did not say why": the person heard that of one that had said it.
-        ...unbrought('failed').map((agent): [string, string] => { const words = lastWords.get(agent.id); return [`${nameOf(agent.id)}'s failure`, `${nameOf(agent.id)} stopped on a failure at ${stamp(agent.at)}${words ? `: "${words.text}"` : '.'}`] }),
+        ...failed.map((agent): [string, string] => { const words = lastWords.get(agent.id); return [`${nameOf(agent.id)}'s failure`, `${nameOf(agent.id)} stopped on a failure at ${stamp(agent.at)}${words ? `: "${words.text}"` : '.'}`] }),
       ]
 
       let text = `It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.\n\n`
@@ -280,6 +288,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       // Its own pick is in nothing the model reads until they ask for it.
       const viewed = asked && (asksView(turn.heard) || leavesIt(turn.heard)) ? [asked] : asksView(turn.heard) ? waiting.slice(0, 3) : []
       if (viewed.length) text += `They ask what you would do. ${viewed.map((d) => `On ${d.id} your own view is "${d.options[d.pick]}"${d.why ? `: ${d.why}` : '. It goes by what they chose before, with ones like it, and you know no other reason: name none.'}`).join(' ')}\n`
+      if (isWhy) text += `They ask why you would do that. They have heard: "${turn.before}" In one short sentence say what is behind it, from what is known about it, and nothing they have heard. Where nothing more is known, say so.\n`
       if (asksPicture(turn.heard)) {
         const from = lastTalked(past)
         const order: Partial<Record<ChiefAgent['state'], [rank: number, did: string]>> = { failed: [0, 'failed'], asking: [1, 'asks'], idle: [2, 'finished'] }
@@ -290,7 +299,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       } else if (asksDecided(turn.heard)) {
         text += `They ask what they decided or ordered themselves: it is in <done>. The last: ${done.at(-1)?.[2] ?? 'nothing in the last day'}\n`
       } else if (asksStuck(turn.heard)) {
-        text += 'They ask which agents cannot go on: only those in <stuck>, each by name, and on what. Work that is slow, or a test or a pull request that fails, is not an agent that is stuck.\n'
+        text += `They ask which agents cannot go on: only those in <stuck>, each by name, and on what. ${theirs.length ? 'They have just heard who waits for them: name none of these. ' : ''}Work that is slow, or a test or a pull request that fails, is not an agent that is stuck.\n`
       }
       if (turn.earlier) text += `You asked them back about this order of theirs: "${turn.earlier}". What they say now answers that. With it the order is whole: call tell.\n`
       // A transcriber knows no names ("chip cable" is what it made of "chief cable"), and a person says half of one. Who is meant

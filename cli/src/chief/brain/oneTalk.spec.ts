@@ -729,12 +729,18 @@ describe('what waits', () => {
     const key = waits('Button key', { options: ["I'll add the key tonight", 'Leave the button for now'], pick: 0, spoken: 'The second button needs its key. Add it tonight?', because: 'Only you have its password', why: 'It takes two minutes', facts: ['The button is on your desk.'], yes: 0, no: 1 })
     talk.line({ touch: 'next', decision: key.id })
     await pass(50)
-    expect(await say('why?')).toBe('Only you have its password. The button is on your desk. Add it tonight?')
+    expect(await say('why?')).toBe('Only you have its password. Add it tonight?')
     expect(await say('what would you do')).toBe("I'd add the key tonight. It takes two minutes.")
-    expect(await say('why')).toBe('It takes two minutes. The button is on your desk.')
+    expect(asked).toEqual([])
+    // That reason they have heard: what is behind it the model finds in what is known. It had been said again, word for word, and a fact of any
+    // kind after it, a commit's number too (their own decisions, 2026-12-30).
+    mind = () => '<say>[calm] The button lies on your desk, next to the lamp.</say>'
+    expect(await say('why')).toBe('The button lies on your desk, next to the lamp.')
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain(`They ask why you would do that. They have heard: "I'd add the key tonight. It takes two minutes."`)
+    // "Do that" is still to what Chief would do.
     expect(await say('okay do that')).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^I'll add the key tonight\n/)
-    expect(asked).toEqual([])
   })
 
   it('and the rest is put off until tomorrow, once they said yes to how many', async () => {

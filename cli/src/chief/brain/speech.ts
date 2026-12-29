@@ -370,17 +370,14 @@ export function viewSaid(d: { options: string[]; pick: number; why: string }, to
 }
 /** Why Chief would do it, where only the model of their own picked that (own.ts): it gives no reason, and none is made up. */
 export const BY_THEIRS: Record<Tongue, string> = { en: '[calm] It goes by what you chose before, with ones like it.', vi: '[calm] Dựa theo những lần trước, với việc giống vậy.' }
-/** Why they are asked, by code, from what was written as it was opened: why it is theirs, or [ofView] why Chief would pick what it
- *  just said, with a fact, and then the question again. Undefined when nothing of that is in their language. */
-export function whySaid(d: { because?: string; why: string; facts: string[]; spoken: string }, ofView: boolean, tongue: Tongue): string | undefined {
+/** Why they are asked, by code, from what was written as it was opened: why it is theirs, and the question again, or [ofView] why Chief
+ *  would pick what it just said. Undefined where that is in another language, or they have heard it: [before] is what Chief said last. */
+export function whySaid(d: { because?: string; why: string; spoken: string }, ofView: boolean, tongue: Tongue, before = ''): string | undefined {
   if (ofView && !d.why) return BY_THEIRS[tongue]
-  const fits = (one: string | undefined): string[] => (one && one.length <= 100 && tongueOf(one, tongue) === tongue ? [one.trim().replace(/([^.!?…])$/, '$1.')] : [])
-  const first = fits(ofView ? d.why : d.because)[0], fact = d.facts.flatMap(fits).find((one) => plain(one) !== plain(first ?? '') && !plain(d.spoken).includes(plain(one)))
-  if (!first && !fact) return undefined
-  const asks = ofView ? '' : questionsIn(d.spoken), said = [first, fact].filter((one) => one !== undefined)
-  // Two short sentences and the question: with a long one the fact is left out.
-  const all = said.length > 1 && said.join(' ').length > 120 ? said.slice(0, 1) : said
-  return `[calm] ${[...all, tongueOf(asks, tongue) === tongue ? asks : ''].filter(Boolean).join(' ')}`
+  const reason = (ofView ? d.why : d.because ?? '').trim().replace(/([^.!?…])$/, '$1.')
+  if (!reason || reason.length > 100 || tongueOf(reason, tongue) !== tongue || (ofView && plain(before).includes(plain(reason)))) return undefined
+  const asks = ofView ? '' : questionsIn(d.spoken)
+  return `[calm] ${[reason, tongueOf(asks, tongue) === tongue ? asks : ''].filter(Boolean).join(' ')}`
 }
 const OFFERS = /\b(?:shall|should|can|could|want me to|like me to) (?:I )?(?:go (?:and )?)?ask\b|(?:^|[^\p{L}])hỏi (?=.*(?:nhé|nha|không|chứ)\?$)/iu
 const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|come back to (?:it|this)|another time)\b|(?:để sau|nhắc lại sau|lát nữa|hoãn|để mai|khi khác)/iu

@@ -135,6 +135,14 @@ it('its own view with no reason is said without one, and asked why it says what 
   expect(viewSaid({ ...d, options: ['Có, mở tối nay', 'Không, chờ đã'] }, 'vi')).toBe('[calm] Nên mở tối nay.')
   expect(whySaid(d, true, 'en')).toBe('[calm] It goes by what you chose before, with ones like it.')
   expect(whySaid({ ...d, spoken: 'Mở tối nay nhé?' }, true, 'vi')).toBe('[calm] Dựa theo những lần trước, với việc giống vậy.')
-  // Why it is theirs to decide is another question.
-  expect(whySaid(d, false, 'en')).toMatch(/^\[calm\] Only you may open it\./)
+  // Why it is theirs to decide is another question, and the one before them stays the last word.
+  expect(whySaid(d, false, 'en')).toBe('[calm] Only you may open it. Open it tonight?')
+})
+
+it('a reason of its own is said once, with nothing beside it, and never a second time', () => {
+  const d = { options: ['Yes, open it tonight', 'No, wait'], pick: 0, why: 'Nobody has found a fault', facts: ['Build 11bc1b1d3e is green.'], spoken: 'The beta is ready. Open it tonight?', because: undefined }
+  expect(whySaid(d, true, 'en', "I'd open it tonight.")).toBe('[calm] Nobody has found a fault.')
+  expect(whySaid(d, true, 'en', viewSaid(d, 'en'))).toBeUndefined()
+  // Nothing was written of why it is theirs: the model says it, and no fact in its place.
+  expect(whySaid(d, false, 'en')).toBeUndefined()
 })

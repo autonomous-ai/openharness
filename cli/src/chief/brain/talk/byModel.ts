@@ -2,12 +2,12 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksView, asksWhatFor, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsMore, within, wrongTongue } from '../heard.js'
+import { answersIt, asksBackground, asksDecided, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsMore, within, wrongTongue } from '../heard.js'
 import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { isGreeting } from '../opening.js'
-import { inWords, wantsTopic } from '../picking.js'
+import { inWords, stuckSaid, wantsTopic } from '../picking.js'
 import { SessionFailed, type Run } from '../session.js'
 import { questionOf } from '../sound.js'
 import { aloud, bareOption, bothSaid, countSaid, crowdSaid, FEW, few, heardSaid, inTongue, isAnswerAlone, MORE, MOST_LETTERS, notPlain, offersToAsk, once, optionsSaid, plainest, questionsIn, SAID, sayable, saysAgain, saysUnseen, sentences, tellSaid, tellsNothingNew, whichSaid, wholeSoFar, withoutAnswer, withoutClaims } from '../speech.js'
@@ -120,7 +120,9 @@ export function openByModel(talk: Talking): ByModel {
       return turn.isMine === true
     }
     const background = asked && asksWhatFor(heard) ? await backgroundOf(asked) : undefined
-    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, tongue: talk.tongue, behind: talk.behind(), background, isBare: talk.now() < talk.bareUntil })
+    /** They ask why Chief would do that, and code had no reason that they have not heard. */
+    const isWhy = asked !== undefined && turn.put?.how === 'view' && asksWhy(heard)
+    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil })
     const told = talk.brief.compose(turn, talked())
     if (turn.mayBeCall) told.text += `\nThis may be a call beside the Pro, or somebody else in the room, as it is in another language than they talk to you in: then write <say></say> and nothing more. Only where it answers what you had just asked, or speaks to you, is it yours.`
     talk.unheard = []
@@ -131,7 +133,7 @@ export function openByModel(talk: Talking): ByModel {
       && !mentioned(talk.reader.agents(), heard).length && wantsTopic(talk.waits(), heard) === undefined && talk.brief.near(heard, 2) === undefined
       && !(asked && shares(heard.replace(/\b(?:now|today|tonight|tomorrow)\b/giu, ' '), `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')} ${asked.topic ?? ''}`)) && OF_THE_DAY.test(plain(heard)) && !(asked && OF_IT.test(plain(heard)))
     /** Its own view, once it has said it: what a "do that" is to. */
-    const itsView = (said: string): Put | undefined => (told.view && asked ? { option: viewOf(asked, said), how: 'view' } : undefined)
+    const itsView = (said: string): Put | undefined => (isWhy ? turn.put : told.view && asked ? { option: viewOf(asked, said), how: 'view' } : undefined)
     /** It had nothing to say to words that nothing says were for it: "A ladder. No." It gave the room back to itself, and heard it for longer. */
     const isEcho = (one: string): boolean => !turn.isOurs && !did() && echoes(one, heard)
     /** [one] may be said before the rest is there: it passes all that the whole would have to. A question is said last. */
@@ -168,12 +170,18 @@ export function openByModel(talk: Talking): ByModel {
     if (background) code.push('they do not know what it is about: the model was given what the agent was asked, and what it wrote')
     turn.step = talk.trace({ kind: 'talk', title: turn.isGuess ? `They paused: ${heard}` : `Answering: ${heard}`, ...(from && { from: [from] }), prompt: 'talk', in: told.text, ...(asked && { decision: asked.id }), ...(turn.isGuess && { early: 'begun' as const }) })
     if (told.view) code.push('they ask what Chief would do, so the model was told its own pick')
+    if (isWhy) code.push('they ask why Chief would do that, and have heard its reason: the model finds what is behind it')
     if (acting) code.push('they gave an answer or an order: only a tool can carry it out')
     else if (maybe) code.push('that looks like an order: what sounds as if it was done is not said, unless a tool did it')
     // How many wait for them comes first, and from what is there: the model spoke of other things with five waiting.
     if (isPicture && !acting) {
       code.push('they ask for the whole picture: how many decisions wait is said first, counted by code')
       talk.begin(turn, countSaid(talk.waits().map(({ topic }) => inWords(topic, talk.tongue)), talk.behind(), talk.tongue))
+    }
+    const { theirs } = talk.brief.cannot()
+    if (asksStuck(heard) && theirs.length && !acting) {
+      code.push('they ask who is stuck: those that wait for them are named first, by code')
+      talk.begin(turn, stuckSaid(theirs.map(talk.nameOf), false, talk.tongue))
     }
 
     let reply: Awaited<ReturnType<typeof ask>>

@@ -449,6 +449,15 @@ export function moreWaits(rows: readonly Waits[], tongue: Tongue): string {
   return rows.length <= NAMED ? `${upper(n)} more: ${names}.` : `${upper(n)} more. ${upper(names)} matter most.`
 }
 
+/** "Site and Docs wait for your word.", and with [isAll] that nobody else is stuck. */
+export function stuckSaid(names: readonly string[], isAll: boolean, tongue: Tongue): string {
+  const vi = tongue === 'vi', more = names.length - NAMED
+  if (!names.length) return vi ? 'Không ai bị kẹt.' : 'Nobody is stuck.'
+  const who = list(more > 0 ? [...names.slice(0, NAMED), vi ? `${countSaid(more, 'vi')} agent nữa` : `${countSaid(more, 'en')} more`] : names, vi ? 'và' : 'and')
+  if (vi) return `${who} đang chờ quyết.${isAll ? ' Ngoài ra không ai kẹt.' : ''}`
+  return `${who} ${names.length === 1 ? 'waits' : 'wait'} for your word.${isAll ? ' Nobody else is stuck.' : ''}`
+}
+
 /** "Ask you about the other seventeen tomorrow at 9?": said back before many are put off at once. It is the asking that is put
  *  off, and these sentences say so: "the beta launch on Friday at 9" sounded as if the launch were set. */
 export function restSaid(n: number, until: number, now: number, tongue: Tongue): string {

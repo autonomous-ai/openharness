@@ -518,14 +518,24 @@ describe('the questions a chief of staff is asked', () => {
     open(docs, 'Drop the video?')
     add('Shop', 'failed', 'The key is missing.')
     add('Mail', 'working', 'Four tests fail, I am on it.')
-    mind = () => 'Docs waits for you. Shop stopped: its key is missing.'
-    await say("who's stuck?")
+    // Who waits for them is said at once, by code: the model left them out four times of five, with Shop to tell of (2026-12-30).
+    mind = () => 'Shop stopped: its key is missing.'
+    expect((await say("who's stuck?")).text).toBe('Docs waits for your word. Shop stopped: its key is missing.')
     expect(asked[0]).toMatch(/<stuck>\nWait for the person: Docs \(d1-aaa\)\.\nShop stopped on a failure at .*: "The key is missing\."\n<\/stuck>/)
     // What one wrote and Chief has not read yet is not "it did not say why".
     reader.add('Van', { state: 'failed' })
     await say("who's stuck?")
     expect(asked[1]).toMatch(/Van stopped on a failure at [^:"]*:\d\d\.\n/)
-    expect(asked[0]).toContain('only those in <stuck>')
+    expect(asked[0]).toContain('They have just heard who waits for them: name none of these.')
+  })
+
+  it('"who\'s stuck", with nobody but those that wait for them, needs no model', async () => {
+    expect((await say("who's stuck?")).text).toBe('Nobody is stuck.')
+    open(docs, 'Drop the video?')
+    expect((await say("who's stuck?")).text).toBe('Docs waits for your word. Nobody else is stuck.')
+    open(site, 'Open the beta?')
+    expect((await say('có ai bị kẹt không')).text).toBe('Docs và Site đang chờ quyết. Ngoài ra không ai kẹt.')
+    expect(asked).toEqual([])
   })
 
   it('"did it do that" is answered from what the agent said since it was told', async () => {
