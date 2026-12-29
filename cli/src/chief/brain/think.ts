@@ -25,6 +25,7 @@ import { openLookBook, type KeptLook } from './lookBook.js'
 import { handles } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, projects, sectionsOn, stamp } from './page.js'
+import { untilFree, whenHeld } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { checkText, hadToCheck, openMemory, readCover, type Cover } from './unseen.js'
 import type { Tongue } from './heard.js'
@@ -194,6 +195,14 @@ const rest = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
   signal.addEventListener('abort', () => { clearTimeout(timer); done() }, { once: true })
 })
 
+/** Once [work] is over, or [signal] says stop. */
+const orStopped = (work: Promise<void>, signal: AbortSignal) => new Promise<void>((done) => {
+  const end = () => { signal.removeEventListener('abort', end); done() }
+  if (signal.aborted) return done()
+  signal.addEventListener('abort', end, { once: true })
+  void work.then(end)
+})
+
 /** Whether [quote] is in [text], give or take a word the model got wrong. */
 function isIn(quote: string, text: string): boolean {
   const words = (of: string) => of.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
@@ -250,6 +259,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   let running: Promise<unknown> | undefined
   let timer: NodeJS.Timeout | undefined
   let failures = 0
+  /** Its last turn was stopped for a talk, with what it was told in its conversation. */
+  let isCut = false
   let lastNews = -Infinity
 
   const hold = (id: string): News => {
@@ -777,7 +788,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const names = handles(agents)
     const waiting = ready(agents).slice(0, BATCH_AGENTS)
     if (!waiting.length) return undefined
-    const parts = [today(now()), ...standing(names, new Set(waiting.map((a) => a.id))), 'WHAT IS NEW, one part for each agent:']
+    const parts = [today(now()), ...(isCut ? ['The last message was cut off. This one takes its place.'] : []), ...standing(names, new Set(waiting.map((a) => a.id))), 'WHAT IS NEW, one part for each agent:']
     // What the model could not answer is told again smaller: one agent's words never hold up all the others.
     let room = Math.floor(BATCH_TOKENS / 2 ** Math.min(failures, 3)) - tokens(parts.join('\n\n'))
     const taken: Array<{ agent: ChiefAgent; messages: ChiefMessage[]; looks: Looked[] }> = []
@@ -823,6 +834,10 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
   }
 
   const once = async (): Promise<Omit<Turned, 'looks'> | undefined> => {
+    // While they talk with Chief the model is theirs. What is new is told after that, as it is by then.
+    const free = untilFree()
+    if (free) await orStopped(free, stop.signal)
+    if (stop.signal.aborted) return undefined
     const made = await compose()
     if (!made || stop.signal.aborted) return undefined
     lastNews = now()
@@ -846,9 +861,20 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       ...(wasFresh ? ['Its session is new, so it was told the page and the rules again.'] : []),
       ...(failures ? [`It gave no answer ${failures} times before, so it is told less at once.`] : []),
     ]
+    /** Put back as it was, to be told again. */
+    const putBack = (): void => {
+      isFresh ||= wasFresh
+      for (const { agent, messages, looks: told } of made.taken) {
+        news.set(agent.id, { messages: [...messages, ...(news.get(agent.id)?.messages ?? [])].slice(-KEEP), due: true })
+        for (const l of told) if (!looks.has(keyOf(agent.id, l.message))) looks.set(keyOf(agent.id, l.message), l)
+      }
+    }
+    const talk = new AbortController()
+    const over = whenHeld(() => talk.abort())
     try {
-      const { text, tokens: held, run } = await session.ask(made.batch, { timeoutMs: ASK_MS, signal: stop.signal, onWords: trace.words?.(step) })
+      const { text, tokens: held, run } = await session.ask(made.batch, { timeoutMs: ASK_MS, signal: AbortSignal.any([stop.signal, talk.signal]), onWords: trace.words?.(step) })
       failures = 0
+      isCut = false
       const took = Date.now() - began
       trace({ id: step, title: `Thought about ${names}`, ms: took, runs: [run ?? { out: text, ms: took, tokens: held }], code })
       did(run, step)
@@ -860,16 +886,23 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       log(`[chief] think: ${made.taken.length} agents told, in ${(took / SECOND).toFixed(1)} s, ${tokens(made.batch)} tokens at most, ${held} held`)
       return { batch: made.batch, reply: run?.out ?? text }
     } catch (error) {
+      putBack()
+      if (talk.signal.aborted && !stop.signal.aborted) {
+        isCut = true
+        trace({
+          id: step, title: `Stopped thinking about ${names}`, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, ...(error instanceof SessionFailed && error.run), failed: 'cancelled' }],
+          code: [...code, 'They talk with Chief, and the model is theirs for as long. It is told all of this again after that.'],
+        })
+        return undefined
+      }
       failures++
-      isFresh ||= wasFresh
       const failed = error instanceof SessionFailed ? error.kind : errorKind(error)
       trace({
         id: step, title: `Think gave no answer about ${names}`, ms: Date.now() - began, runs: [{ out: '', ms: Date.now() - began, ...(error instanceof SessionFailed && error.run), failed }],
         code: [...code, 'It is told all of this again later, and less at once.'],
       })
-      for (const { agent, messages } of made.taken) news.set(agent.id, { messages: [...messages, ...(news.get(agent.id)?.messages ?? [])].slice(-KEEP), due: true })
       throw error
-    }
+    } finally { over() }
   }
 
   const alone = async <T>(run: () => Promise<T>): Promise<T> => {

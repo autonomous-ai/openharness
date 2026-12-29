@@ -142,8 +142,9 @@ export interface Asking {
   /** Whether a choice is covered already (unseen.ts). Before every look that waits: the person's light waits for it, for a
    *  while. What it says after that counts all the same. */
   check(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
-  /** Whether a question still waits after more was said (still.ts). */
-  still(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
+  /** Whether a question still waits after more was said (still.ts). [theirs]: it is about to be said to them, so it runs while
+   *  they talk, when all else of Think's gives way. */
+  still(text: string, signal: AbortSignal, onWords?: (soFar: string) => void, theirs?: boolean): Promise<Reasoning>
   /** What is said of a decision, shorter (sound.ts). It is open already, and they may ask for it at any moment. */
   say(text: string, signal: AbortSignal, onWords?: (soFar: string) => void): Promise<Reasoning>
 }
@@ -153,6 +154,6 @@ export const asking = (access: LookAccess): Asking => ({
   look: (text, options) => lookAt(text, access, options),
   check: (text, signal, onWords) => reason({ system: prompt(CHECK_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
   // Nothing waits for it but the light, which stays on until it says otherwise: it may take a look's time.
-  still: (text, signal, onWords) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, onWords }),
+  still: (text, signal, onWords, theirs) => reason({ system: prompt(STILL_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 500, timeoutMs: LOOK_MS, signal, first: true, theirs, onWords }),
   say: (text, signal, onWords) => reason({ system: prompt(SAY_PROMPT), text, access, thinking: CHECK_THINKING, maxTokens: CHECK_THINKING + 300, timeoutMs: LOOK_MS, signal, first: true, onWords }),
 })

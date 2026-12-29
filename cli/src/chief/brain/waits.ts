@@ -77,7 +77,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
   }
 
   /** Asks whether [id] still waits, with all that was said in the conversation of [agent] since, part by part. False: ask
-   *  again later. [isFresh]: with what the agent writes at this moment. */
+   *  again later. [isFresh]: it is about to be said, so with what the agent writes at this moment, and while they talk. */
   const stillWaits = async (id: string, agent: string, isFresh = false): Promise<boolean> => {
     /** The number of the last message read here: a time alone may be that of two. */
     let read = 0
@@ -91,7 +91,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
       const from = said.findIndex((m) => (read ? m.n > read : !d.still || m.at > d.still))
       if (from < 0) return true
       const part = said.slice(from, from + PART)
-      const is = await stillOpen(d, agent, message, said.slice(Math.max(0, from - BEFORE), from + PART), part, Math.max(0, from - BEFORE))
+      const is = await stillOpen(d, agent, message, said.slice(Math.max(0, from - BEFORE), from + PART), part, Math.max(0, from - BEFORE), isFresh)
       if (is !== 'open') return is === 'over'
       read = part.at(-1)!.n
     }
@@ -107,7 +107,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
 
   /** The same, with one [part] of what was said since; [near] has a few before it that are known to answer nothing, after
    *  [left] others. `unknown`: no answer. */
-  const stillOpen = async (d: Decision, agent: string, message: number, near: ChiefMessage[], part: ChiefMessage[], left: number): Promise<'open' | 'over' | 'unknown'> => {
+  const stillOpen = async (d: Decision, agent: string, message: number, near: ChiefMessage[], part: ChiefMessage[], left: number, isTheirs: boolean): Promise<'open' | 'over' | 'unknown'> => {
     const { id } = d
     const newest = part.at(-1)!
     const [asked] = await reader.read(agent, { before: message + 1, limit: 1 })
@@ -125,7 +125,7 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
     const step = trace({ kind: 'check', title: `Checking whether ${id} still waits`, agent, decision: id, in: text, prompt: STILL_PROMPT, code: ['More was said in its conversation since it was asked. That is no answer by itself.'] })
     const began = Date.now()
     try {
-      const { text: out, ...ran } = await ask.still(text, signal, trace.words?.(step))
+      const { text: out, ...ran } = await ask.still(text, signal, trace.words?.(step), isTheirs)
       const read = readStill(out, near, d.options)
       const said = read?.still.is === 'answered' && read.still.by.from === 'person' ? read.still.by : undefined
       const newer = said && askedAfter(d, agent, message, said)
@@ -145,11 +145,11 @@ export function openWaits({ reader, decisions, ask, nameOf, isLooking, trace, lo
         decisions.stands(id, newest.at)
         return 'open'
       }
-      const isTheirs = still.is === 'answered' && still.by.from === 'person'
-      const why = isTheirs ? `they answered it in ${name} #${still.by.n}` : still.is === 'answered' ? `another agent answered it, in ${name} #${still.by.n}` : `${name} settled it itself, in #${still.by.n}`
-      decisions.settled(id, agent, isTheirs ? 'typed' : 'moved_on', isTheirs ? { words: flat(still.by.text, 500), ...(still.option !== undefined && { call: still.option }) } : { outcome: flat(`${why}: ${read.why}`, 400) })
-      trace({ kind: 'decision', title: `${isTheirs ? 'Answered' : 'No longer waits'}: ${d.question}`, agent, decision: id, from: [step], code: [`${why}: "${flat(still.by.text, 400)}"`, ...(isTheirs && still.is === 'answered' ? [still.option === undefined ? 'It is none of the options: their own words are the answer.' : `That is the option "${d.options[still.option]}".`] : [])] })
-      log(`[chief] think: ${id} ${isTheirs ? 'was answered at the keyboard' : 'no longer waits'}`)
+      const isAnswer = still.is === 'answered' && still.by.from === 'person'
+      const why = isAnswer ? `they answered it in ${name} #${still.by.n}` : still.is === 'answered' ? `another agent answered it, in ${name} #${still.by.n}` : `${name} settled it itself, in #${still.by.n}`
+      decisions.settled(id, agent, isAnswer ? 'typed' : 'moved_on', isAnswer ? { words: flat(still.by.text, 500), ...(still.option !== undefined && { call: still.option }) } : { outcome: flat(`${why}: ${read.why}`, 400) })
+      trace({ kind: 'decision', title: `${isAnswer ? 'Answered' : 'No longer waits'}: ${d.question}`, agent, decision: id, from: [step], code: [`${why}: "${flat(still.by.text, 400)}"`, ...(isAnswer && still.is === 'answered' ? [still.option === undefined ? 'It is none of the options: their own words are the answer.' : `That is the option "${d.options[still.option]}".`] : [])] })
+      log(`[chief] think: ${id} ${isAnswer ? 'was answered at the keyboard' : 'no longer waits'}`)
       return 'over'
     } catch (error) {
       if (signal.aborted) return 'over'

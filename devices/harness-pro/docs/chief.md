@@ -215,7 +215,7 @@ Chief to devices:
   does, with no model: one of the options, a yes or no to it, the agent saying that it took one of its own options or needs
   no answer. A bare yes at the keyboard is for what the agent asked last, and its older question waits on. The rest is asked of the model in one call, 25 messages at a time and none left out, and no answer from it means
   that it stays. What was read and answers nothing is marked (`still`), so it is asked once. Right before Chief says a
-  decision, this is asked once more when anything was written since.
+  decision, this is asked once more when anything was written since, beside the talk that all else gives way to.
 - **Behind.** Think knows how many agents stopped and are not looked at yet, and since when no look gets an answer. "Nothing
   needs you" is said only when none is behind. At a start those that ask are looked at first, then those the person wrote
   to last.
@@ -245,8 +245,9 @@ Chief to devices:
 - **A tap on an agent** is a question about that agent alone: its decision, else in one sentence what it does or did last,
   and that it needs nothing only where that is known. The session has 2.5 s for that sentence; then code says it from the
   agent's own last words.
-- **They come first** (`brain/reason.ts`). From their first word until they are answered no look begins, one that runs is
-  stopped and begins again later, and Think waits: the first word took 4.7 s with looks on the same model, 0.5 s without.
+- **They come first** (`brain/reason.ts`). While they talk with Chief no look begins, one that runs is stopped and begins again
+  later, and Think's session does the same: the turn it is in is stopped, and it is told the same again once the talk is over.
+  The first word took 4.7 s with looks on the same model, 0.5 s without.
 - **Names** (`brain/names.ts`). Each agent has one name to say, made in code: its title with no path, host, date or id, four
   words at most, and two of one name told apart by their computer or project. What the person said is matched to it by
   letters and by sound, as a transcriber knows no names. Between two that fit alike, Chief asks.

@@ -81,7 +81,7 @@ export function reason(asked: Reasoned): Promise<Reasoning> {
  * and go back to the front of the line. Counted: two holds need two releases.
  */
 export function holdLooks(): () => void {
-  holds++
+  if (++holds === 1) for (const stop of [...heldUp]) stop()
   for (const call of running) if (!call.theirs) { call.isBack = true; call.stop!.abort() }
   let held = true
   return () => {
@@ -91,6 +91,13 @@ export function holdLooks(): () => void {
     for (const go of whenFree.splice(0)) go()
     begin()
   }
+}
+const heldUp = new Set<() => void>()
+/** [stop] is called each time the person comes first, until what this returns is called. For Think's session, which is not in
+ *  the line: it stops the turn it is in. */
+export function whenHeld(stop: () => void): () => void {
+  heldUp.add(stop)
+  return () => { heldUp.delete(stop) }
 }
 /** Resolves once nobody holds the looks; undefined when nobody does. For Think's session, which is not in the line. */
 export const untilFree = (): Promise<void> | undefined => (holds === 0 ? undefined : new Promise((go) => { whenFree.push(go) }))

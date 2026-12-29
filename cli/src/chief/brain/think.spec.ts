@@ -8,6 +8,7 @@ import { tokens } from './describe.js'
 import { clock, type Kept } from './kept.js'
 import type { Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
+import { holdLooks } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { BATCH_TOKENS, CHECK_WAIT_MS, CIRCLE, NEWS_MS, openThink, STARTING_MS, type ThinkOptions } from './think.js'
 
@@ -70,6 +71,8 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
   const checked: string[] = []
   const weighed: string[] = []
   const resaid: string[] = []
+  /** Of each question whether one still waits: it runs beside a talk. */
+  const beside: boolean[] = []
   const busy = new Set<string>()
   const made: Decision[] = []
   const rules: string[] = []
@@ -118,14 +121,14 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
         return { answers, failed, runs: [...failed.map((one): Run => ({ out: '', ms: 1, failed: one })), ...answers.map((a): Run => ({ thought: `I think: ${a.why}`, out: JSON.stringify(a), ms: 1 }))] }
       },
       async check(text, signal) { checked.push(text); return { text: await uncut(check(text), signal), thought: 'Is it covered?', ms: 1 } },
-      async still(text, signal) { weighed.push(text); return { text: await uncut(still(text), signal), ms: 1 } },
+      async still(text, signal, _, theirs) { beside.push(theirs === true); weighed.push(text); return { text: await uncut(still(text), signal), ms: 1 } },
       async say(text, signal) { resaid.push(text); return { text: await uncut(say(text), signal), ms: 1 } },
     },
     trace, ...more,
   })
   const go = (minute: number) => at.go(START + minute * MINUTE)
   const turn = async (minute: number) => { go(minute); return think!.turn() }
-  return { ...at, go, turn, asked, looked, checked, weighed, resaid, busy, made, decisions, rules, notes, logged, steps }
+  return { ...at, go, turn, asked, looked, checked, weighed, beside, resaid, busy, made, decisions, rules, notes, logged, steps }
 }
 const agents = (text = '') => [...text.matchAll(/^=== (\w+)/gm)].map((m) => m[1])
 
@@ -754,6 +757,8 @@ describe('a question that nobody answered', () => {
     expect(await think!.stillWaits('d1', 1000)).toBe(true)
     says = () => '{"is": "answered", "message": 3, "option": 0}'
     expect(await think!.stillWaits('d1', 1000)).toBe(false)
+    // As it is about to be said, it does not wait for the end of the talk. What Think asks by itself does.
+    expect([it_.beside[0], it_.beside.at(-1)]).toEqual([false, true])
     // Known: nothing is asked again.
     const asked = it_.weighed.length
     expect(await think!.stillWaits('d1', 1000)).toBe(false)
@@ -1062,6 +1067,42 @@ describe('by itself', () => {
     expect(logged[0]).toBe('[chief] look: 3 of 3 gave no answer (model, timeout)')
     await vi.advanceTimersByTimeAsync(100)
     expect(made).toHaveLength(1)
+  })
+
+  // One turn of it ran 135 s through a whole talk (2026-12-29).
+  it('gives way to a talk: its turn is stopped, and is told the same again once the talk is over', async () => {
+    vi.useFakeTimers({ now: START })
+    const turns: string[] = []
+    const { go, asked, logged, steps } = open(kept({ a: [[0, 'agent', 'Done.']], b: [[2, 'agent', 'Built.']] }), { ...live, answer: (batch) => { turns.push(batch); return turns.length === 1 ? new Promise(() => {}) : 'ok' } })
+    go(0)
+    await vi.advanceTimersByTimeAsync(NEWS_MS)
+    expect(turns).toHaveLength(1)
+    const release = holdLooks()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(steps.find((one) => one.kind === 'think')).toMatchObject({ title: 'Stopped thinking about a', code: expect.arrayContaining(['They talk with Chief, and the model is theirs for as long. It is told all of this again after that.']) })
+    // Nothing is told while they talk, however long, and that is no failure.
+    vi.setSystemTime(START + 2 * MINUTE)
+    go(2)
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    expect(asked).toHaveLength(1)
+    expect(logged.join('\n')).not.toMatch(/no answer/)
+    release()
+    await vi.advanceTimersByTimeAsync(NEWS_MS)
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toContain('The last message was cut off. This one takes its place.')
+    expect(agents(asked[1])).toEqual(['b', 'a'])
+    // It was the first of its conversation, so the page goes with it again.
+    expect(asked[1]).toContain('The page as it stands')
+    await think!.close()
+
+    // Chief can stop while they talk.
+    const held = holdLooks()
+    const closing = open(kept({ a: [[0, 'agent', 'Done.']] }), live)
+    closing.go(0)
+    await vi.advanceTimersByTimeAsync(NEWS_MS)
+    await think!.close()
+    held()
+    expect(closing.asked).toHaveLength(0)
   })
 
   it('waits longer after each failure of the session', async () => {
