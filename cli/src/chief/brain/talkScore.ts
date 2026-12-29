@@ -17,6 +17,8 @@ import { openNotes } from './notes.js'
 import { stamp, writeSection } from './page.js'
 import { prompt } from './prompts.js'
 import { openSession, type Session, type SessionOptions } from './session.js'
+import { reason } from './reason.js'
+import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { AGENTS, DECISIONS, PAGE, TALK_CASES, type TalkCase, type Turn } from './talkCases.js'
 import { openTools } from './tools.js'
@@ -71,9 +73,11 @@ function world(now: number): World {
   }
 }
 
-/** What went wrong in a turn, one line each. */
-export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefined, sent: Array<{ name: string; text: string }>): string[] {
+/** What went wrong in a turn, one line each. [more]: what it said after it had thought. */
+export function faults(turn: Turn, said: ChiefClip | 'missed' | 'ended' | undefined, sent: Array<{ name: string; text: string }>, more?: ChiefClip): string[] {
   const wrong: string[] = []
+  if (turn.adds === 'nothing' && more) wrong.push('adds what nobody needs')
+  if (Array.isArray(turn.adds)) for (const must of turn.adds) if (!more || !must.test(more.text)) wrong.push(`adds nothing about ${must}`)
   const text = typeof said === 'object' ? said.text : ''
   if (turn.silent) { if (said !== 'missed') wrong.push('should have said nothing, and opened the microphone again') } else if (!text) wrong.push('said nothing')
   for (const must of turn.hears ?? []) if (!must.test(text)) wrong.push(`does not say ${must}`)
@@ -104,9 +108,16 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
 
   let sent: Array<{ name: string; text: string }> = []
   let heard: (said: ChiefClip | 'missed' | 'ended') => void = () => {}
+  /** Whose answer is waited for, and who waits for a second thought. */
+  let voice: string | undefined
+  let thought: (clip: ChiefClip) => void = () => {}
   const devices: Devices = {
     light: async () => {},
-    say: async (clip) => { heard(clip); return true },
+    say: async (clip) => {
+      if (clip.answers === voice) heard(clip); else thought(clip)
+      setImmediate(() => talk?.line({ said: { id: clip.id, ok: true } }))
+      return true
+    },
     end: async (missed) => heard(missed ? 'missed' : 'ended'),
     send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },
   }
@@ -114,22 +125,29 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   let talk: Talk | undefined
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
-  talk = openTalk({ folder, reader, decisions, notes, delivery, devices, session, log })
+  talk = openTalk({
+    folder, reader, decisions, notes, delivery, devices, session, log,
+    reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, first: true }),
+  })
   const told: Told = { lines: [], wrong: 0, ms: [] }
   try {
     for (const [index, turn] of one.turns.entries()) {
       sent = []
       const since = Date.now()
+      voice = turn.tap === undefined ? `v${index}` : undefined
+      const more = new Promise<ChiefClip | undefined>((done) => { thought = done; setTimeout(() => done(undefined), turn.adds ? SECOND_MS + 2_000 : 0) })
       const said = await new Promise<ChiefClip | 'missed' | 'ended' | undefined>((done) => {
         const late = setTimeout(() => done(undefined), TURN_MS)
         heard = (what) => { clearTimeout(late); done(what) }
         talk!.line(turn.tap !== undefined ? { touch: 'next', light: turn.tap } : { heard: { id: `v${index}`, text: turn.say! } })
       })
       const ms = Date.now() - since
-      const wrong = faults(turn, said, sent)
+      const added = turn.adds ? await more : undefined
+      const wrong = faults(turn, said, sent, added)
       told.wrong += wrong.length
       if (turn.say !== undefined) told.ms.push(ms)
       told.lines.push(`they   ${turn.say ?? `(tap ${turn.tap})`}`, `chief  ${typeof said === 'object' ? said.text : `(${said ?? 'nothing'})`}  ${(ms / 1000).toFixed(1)} s`,
+        ...(added ? [`then   ${added.text}  ${((Date.now() - since) / 1000).toFixed(1)} s`] : []),
         ...sent.map((one) => `sent   ${one.name}: ${one.text.replace(/\n+/g, ' / ')}`), ...wrong.map((what) => `WRONG  ${what}`))
     }
     const left = one.ends?.({ rules: notes.rules(), decisions: decisions.all(), now })

@@ -105,8 +105,9 @@ export interface Devices {
   say(clip: ChiefClip): Promise<boolean>
   /** Nothing to say. [missed]: nothing could be made of what was heard, so the microphone may open again. */
   end(missed?: boolean): Promise<void>
-  /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. */
-  send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }>
+  /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
+   *  on another computer just after a start. */
+  send(to: { agentId: string; text: string; machine?: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }>
 }
 
 export const DECISION_KINDS = ['ship', 'design', 'scope', 'order', 'access', 'spend', 'delete', 'fix', 'other'] as const

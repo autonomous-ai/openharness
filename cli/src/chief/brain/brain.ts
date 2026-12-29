@@ -5,6 +5,8 @@ import { openDelivery } from './deliver.js'
 import { lookAt } from './look.js'
 import { openNotes } from './notes.js'
 import { prompt } from './prompts.js'
+import { reason } from './reason.js'
+import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { openSession } from './session.js'
 import { openTalk, TALK_HOLDS, type Talk } from './talk.js'
 import { openThink, THINKS, type Think } from './think.js'
@@ -20,7 +22,10 @@ export const openBrain: OpenBrain = async ({ folder, reader, devices, model, log
     think: openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.fresh(), thinks: THINKS }),
     talk: openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS }),
   }
-  talk = openTalk({ folder, reader, decisions, notes, delivery, devices, session: sessions.talk, log })
+  talk = openTalk({
+    folder, reader, decisions, notes, delivery, devices, session: sessions.talk, log,
+    reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, first: true }),
+  })
   think = openThink({ folder, reader, decisions, notes, session: sessions.think, look: (text, options) => lookAt(text, model, options), log })
   const light = (): void => { void devices.light(decisions.open().length) }
   const unfollow = decisions.follow(light)

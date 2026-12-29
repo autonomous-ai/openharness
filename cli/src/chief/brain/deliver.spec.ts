@@ -121,6 +121,20 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(devices.sends.map((one) => one.agentId)).toEqual([site.id, docs.id])
   })
 
+  it('answers a question on a screen with the option alone, and with no option they did not hear', async () => {
+    const screen = { state: 'asking' as const, question: { id: 'q1', text: 'Which logo?', options: ['Blue', 'White and drop the old one'] } }
+    const { n } = reader.write(docs, 'agent', 'Which logo?\n- Blue\n- White and drop the old one', screen)
+    const logo = decisions.add({ kind: 'design', agent: docs.id, message: n, question: 'Which logo?', options: screen.question.options, facts: [], spoken: 'Shall the logo be blue, or white?', pick: 0, why: 'x' })
+    expect(await delivery.decide(turn('white please', { table: logo.id }), { decision: logo.id, option: 'White and drop the old one', words: 'white please' })).toMatchObject({ ok: false })
+    expect(devices.sends).toEqual([])
+    await delivery.decide(turn('blue, thanks', { table: logo.id }), { decision: logo.id, option: 'Blue', words: 'blue' })
+    expect(devices.sends).toEqual([{ agentId: docs.id, text: 'Blue' }])
+    // More than the choice is not lost: it is typed whole.
+    const again = decisions.add({ kind: 'design', agent: docs.id, message: n, question: 'Which logo?', options: screen.question.options, facts: [], spoken: 'Shall the logo be blue, or white?', pick: 0, why: 'x' })
+    await delivery.decide(turn('blue, but darker than the old one', { table: again.id }), { decision: again.id, option: 'Blue', words: 'blue, but darker than the old one' })
+    expect(devices.sends[1].text).toBe('Blue\n\nThat is my answer to "Shall the logo be blue, or white?" What I said aloud to Chief: "blue, but darker than the old one"')
+  })
+
   it('chooses nothing from words that choose nothing, whatever the model makes of them', async () => {
     for (const heard of ['how many pages are there?', 'well I think the', 'the beta page looks broken']) {
       expect(await delivery.decide(turn(heard, { table: beta.id }), { decision: beta.id, option: 'Yes', words: heard }), heard).toMatchObject({ ok: false })

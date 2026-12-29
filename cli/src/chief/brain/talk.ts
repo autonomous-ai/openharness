@@ -15,10 +15,11 @@ import type { ChiefAgent, ChiefLine, Decision, Devices, Log, Reader } from '../t
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
-import { asksDecided, asksPicture, asksSent, asksStuck, asksView, choiceOf, isAnswer, isNoise, isOrder, isQuestion, isRetry, isYesOrNo, meant, plain, putForward, shortOf, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { asksDecided, asksPicture, asksSent, asksStuck, asksView, choiceOf, isAnswer, isNoise, isOrder, isQuestion, isRetry, isYesOrNo, meant, needsThought, plain, putForward, shortOf, tongueOf, wrongTongue, type Tongue } from './heard.js'
 import { handles, letters, mentioned, namesOf } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, stamp } from './page.js'
+import { openSecond, type Reason } from './second.js'
 import { SessionFailed, type Session } from './session.js'
 import { arrivedSaid, countSaid, firstSaid, outcomeSaid, questionsIn, sayable, whichSaid, withoutClaims, SAID } from './speech.js'
 
@@ -78,7 +79,7 @@ class Told {
   }
 }
 
-export function openTalk({ folder, reader, decisions, notes, delivery, devices, session, log, now = Date.now }: {
+export function openTalk({ folder, reader, decisions, notes, delivery, devices, session, reason, log, now = Date.now }: {
   folder: string
   reader: Reader
   decisions: Decisions
@@ -86,6 +87,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   delivery: Delivery
   devices: Devices
   session: Session
+  /** A call with room to think, for the second thought behind an answer (second.ts). Left out, there is none. */
+  reason?: Reason
   log: Log
   now?: () => number
 }): Talk {
@@ -134,16 +137,32 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     } catch (error) { log(`talk: an exchange was not kept: ${errorKind(error)}`) }
   }
 
-  const speak = async (text: string, listen: boolean, answers?: string, forward?: number): Promise<void> => {
-    before = { text, at: now(), listen, ...(forward !== undefined && { forward }) }
+  const send = async (text: string, listen: boolean, answers?: string): Promise<number | undefined> => {
     clip = (clip % 2_147_483_647) + 1
-    const taken = await devices.say({ id: clip, text, listen, ...(answers !== undefined && { answers }) })
-    if (taken) return
+    const id = clip
+    return await devices.say({ id, text, listen, ...(answers !== undefined && { answers }) }) ? id : undefined
+  }
+  /** The clip it was said in, once the Pro took it. */
+  const speak = async (text: string, listen: boolean, answers?: string, forward?: number): Promise<number | undefined> => {
+    before = { text, at: now(), listen, ...(forward !== undefined && { forward }) }
+    const taken = await send(text, listen, answers)
+    if (taken !== undefined) return taken
     log(`talk: the Pro did not take what Chief had to say (${text.length} letters)`)
     // They never heard it: a "yes" that comes next is not about this.
     before = undefined
     table = undefined
+    return undefined
   }
+  const second = reason && openSecond({
+    reader, notes, reason, log, now,
+    async say(text, listen) {
+      if (await send(text, listen) === undefined) return false
+      // What was put forward before it still is.
+      before = { ...before, text, at: now(), listen }
+      keep({ t: new Date(now()).toISOString(), heard: '', said: text }, false)
+      return true
+    },
+  })
 
   /** When they last talked, before this conversation. */
   const lastTalked = (): number => {
@@ -265,8 +284,13 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       if (put) lay(put)
       keep({ t: new Date(since).toISOString(), heard, said: text, ...(asked && { table: asked.id }), ...sent(), ms: now() - since, ...(view && { view }) }, heardBySession)
       // After its own view the choice is still theirs.
-      if (text) await speak(text, text.endsWith('?') || forward !== undefined, id, forward)
-      else await devices.end()
+      if (!text) return await devices.end()
+      const listen = text.endsWith('?') || forward !== undefined
+      const said = await speak(text, listen, id, forward)
+      // Apart from the answer, which is given: whatever comes of this changes nothing about it.
+      if (said !== undefined && heardBySession && !turn.sent.length && !turn.did && needsThought(heard) && !abort.signal.aborted) {
+        second?.after({ heard, answer: text, clip: said, listen, tongue, ...(asked && { asked }), view: view === true })
+      }
     }
 
     try {
@@ -289,7 +313,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       }
       if (short === 'again' && before) {
         turn.spoken = true
-        return await speak(before.text, before.listen, id)
+        await speak(before.text, before.listen, id)
+        return
       }
       if (short === 'nothing') {
         turn.spoken = true
@@ -390,10 +415,11 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   }
 
   const cut = (): void => {
+    second?.drop()
     current?.abort.abort()
     current = undefined
   }
-  const go = (doing: Promise<void>): void => {
+  const go = (doing: Promise<unknown>): void => {
     void doing.catch(async (error) => {
       log(`talk: a turn failed: ${errorKind(error)}`)
       await devices.end().catch(() => { /* no Pro */ })
@@ -403,11 +429,15 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   return {
     line(line) {
       if (closed) return
-      if ('heard' in line) {
-        cut()
-        // Nothing made out of it: the devices have told the Pro so.
+      if ('said' in line) second?.played(line.said.id, line.said.ok)
+      else if ('pro' in line) {
+        if (!line.pro || line.quiet) second?.drop()
+      } else if ('heard' in line) {
         const heard = redact(line.heard.text.trim())
-        if (heard) go(isNoise(heard) ? devices.end(true) : answer(line.heard.id, heard))
+        // Nothing made out of it: the devices have told the Pro so. A microphone that closed on silence is no new talk.
+        if (!heard) return
+        cut()
+        go(isNoise(heard) ? devices.end(true) : answer(line.heard.id, heard))
       } else if ('touch' in line) {
         cut()
         if (line.touch === 'next') go(touched(line.light, line.agent))

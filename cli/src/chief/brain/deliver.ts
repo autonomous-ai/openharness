@@ -70,7 +70,8 @@ export function openDelivery({ reader, decisions, devices }: { reader: Reader; d
   const send = async (turn: Turn, agent: string, text: string, name?: true): Promise<Sent> => {
     // Listen will read these words as the person's own; they are, but not typed.
     decisions.sending(agent, text)
-    const answer = await devices.send({ agentId: agent, text }).catch(() => ({ ok: false, reason: undefined, held: undefined }))
+    const machine = reader.agent(agent)?.machine
+    const answer = await devices.send({ agentId: agent, text, ...(machine && { machine }) }).catch(() => ({ ok: false, reason: undefined, held: undefined }))
     const sent: Sent = { agent, ok: answer.ok === true, ...(answer.ok && answer.held && { held: true }), ...(!answer.ok && answer.reason && { reason: answer.reason }), ...(name && { name }) }
     turn.sent.push(sent)
     return sent
@@ -129,13 +130,17 @@ export function openDelivery({ reader, decisions, devices }: { reader: Reader; d
       const own = retry ? heard : words
       const first = option !== undefined && within(option, `${d.spoken} ${said.turn.before} ${heard} ${retry ? option : ''}`) ? option
         : (option !== undefined && isYesOrNo(own) && /^(?:yes|no|có|không|đồng ý|đừng)(?= |$)/u.test(plain(option))) || saysWhat(own) ? own : undefined
-      if (first === undefined) return no(`"${words}" would tell the agent nothing, so nothing was sent. In their language, ${which}`)
+      // A question on a screen is answered by one of its options, word for word. When they said more than that, all of it goes
+      // into its free answer.
+      const onScreen = (agent: string): boolean => reader.agent(agent)?.state === 'asking'
+      if (first === undefined || (option !== undefined && first !== option && onScreen(d.agent))) return no(`"${words}" would tell the agent nothing, so nothing was sent. In their language, ${which}`)
 
       return once(said.turn, `decide ${id}`, async () => {
         const release = decisions.answering(d.id)
         try {
-          const text = answerText(d, first, heard)
-          const sent = await Promise.all([d.agent, ...d.also?.map((side) => side.agent) ?? []].map((agent) => send(said.turn, agent, text, asked ? undefined : true)))
+          const all = first === option && (isYesOrNo(heard) || within(heard, `${option} ${d.spoken}`))
+          const text = (agent: string): string => (onScreen(agent) && all ? first : answerText(d, first, heard))
+          const sent = await Promise.all([d.agent, ...d.also?.map((side) => side.agent) ?? []].map((agent) => send(said.turn, agent, text(agent), asked ? undefined : true)))
           const reason = input.reason ? theirWords(said.turn.heard, input.reason) : undefined
           decisions.called(d.id, { call: picked, words: heard, ...(reason && { reason }), sent: sent.map(({ name: _, ...one }) => one) })
           said.turn.onSent?.(words)

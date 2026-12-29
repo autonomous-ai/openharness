@@ -78,10 +78,17 @@ export class FakeDevices implements Devices {
   private seen = 0
 
   async light(waiting: number): Promise<void> { this.lights.push(waiting); this.wake() }
-  async say(clip: ChiefClip): Promise<boolean> { this.clips.push(clip); this.wake(); return true }
+  /** Whether the Pro takes a clip. */
+  takes: (clip: ChiefClip) => boolean = () => true
+  async say(clip: ChiefClip): Promise<boolean> {
+    if (!this.takes(clip)) return false
+    this.clips.push(clip)
+    this.wake()
+    return true
+  }
   async end(missed = false): Promise<void> { this.ends++; if (missed) this.missed++; this.wake() }
   async send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }> {
-    this.sends.push(to)
+    this.sends.push({ agentId: to.agentId, text: to.text })
     return this.taking(to)
   }
   /** What Chief says next. */

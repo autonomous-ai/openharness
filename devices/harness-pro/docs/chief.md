@@ -113,6 +113,10 @@ Chief to devices:
   more: then all three must agree. News of an agent starts its looks over.
 - **Talk.** A second Claude Code session on Qwen4, which does not reason: the person waits for it. It gets what the person said with the page, the open decisions and one
   line per agent, and answers in one or two sentences.
+- **A second thought** (`brain/second.ts`). Behind a quick answer to a question that asks for more than what is (why, is
+  that right, what should I do), one call reasons over the agents' own messages. What it finds is said once, in one
+  sentence, within 20 s and only while the person is still at it: no new talk, no touch, not quiet. It starts once the
+  answer was given, and finds nothing most of the time.
 - **Bringing a decision** needs no model: Think writes what Chief will say (`spoken`) as it opens one, so a tap is answered
   in the time speech takes.
 - **Tools.** An MCP server in Chief's process on 127.0.0.1 behind a token made at each start: the only way either session

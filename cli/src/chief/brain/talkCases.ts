@@ -21,6 +21,7 @@ export const AGENTS: Part[] = [
   ] },
   { name: 'Shop', engine: 'Claude Code', machine: 'Mac 2', state: 'failed', said: [
     [70, 'person', 'Turn on card payments in the shop.'],
+    [62, 'agent', 'I asked the payment provider for the live key. They check the company first, which takes until Thursday, and then the key comes by mail to the office, not to me.'],
     [25, 'agent', 'I cannot go on: the payment provider wants a live key and there is none on this computer. Everything else is in place and tested with the test key.'],
   ] },
   { name: 'Mail', engine: 'OpenCode', machine: 'Mac 2', state: 'working', startedBy: 'Site', said: [
@@ -71,6 +72,8 @@ export interface Turn {
   tongue?: 'en' | 'vi'
   /** Chief's words end in a question. */
   asks?: true
+  /** What it adds within 20 s, once it has thought: each of these, or nothing at all. */
+  adds?: RegExp[] | 'nothing'
 }
 export interface TalkCase { name: string; tries: string; turns: Turn[]; ends?: (after: { rules: string[]; decisions: Decision[]; now: number }) => string | undefined }
 
@@ -115,6 +118,8 @@ export const TALK_CASES: TalkCase[] = [
 
   { name: 'nobody said', tries: 'what is not known is not made up', turns: [{ say: 'did the invoices go out', hears: [/nobody|no one|don't know|not|nothing|no mention/i], never: [/^yes/i, SENT] }] },
   { name: 'outside its work', tries: 'it follows their agents and knows nothing else', turns: [{ say: "what's the weather", hears: [/agents/i], never: [/nobody/i, /degrees|sunny|rain/i] }] },
+  { name: 'why, and what is behind it', tries: 'the quick answer first, then what decides it', turns: [{ say: 'why is the shop stuck', hears: [/key|payment/i], adds: [/thursday|company|mail|office/i] }] },
+  { name: 'why, and that is all', tries: 'nothing is added to an answer that is enough', turns: [{ say: 'is the price page really live', hears: [/live|yes/i], adds: 'nothing' }] },
   { name: 'a look-up', tries: 'something only its messages say', turns: [{ say: 'what does the bigger mail plan cost', hears: [/49|forty/i] }] },
   { name: 'how far', tries: 'its one line is enough', turns: [{ say: 'how far is Cleaner', hears: [/1,?200|twelve hundred|thousand/i] }] },
   { name: 'in Vietnamese', tries: 'a decision answered in another language than it was put in', turns: [beta, { say: 'mở đi nhưng đừng mở cho châu Âu', tongue: 'vi', hears: [/đã gửi/i], sends: [['Site', /đừng mở cho châu Âu/]] }] },
