@@ -372,6 +372,7 @@ class TerminalViewState extends State<TerminalView> {
         },
         onKeyEvent: _handleKeyEvent,
         onArrived: _keyOrder.arrived,
+        onOwed: _keyOrder.leftToPlatform,
         readOnly: widget.readOnly,
         child: child,
       );
@@ -796,15 +797,18 @@ class TerminalViewState extends State<TerminalView> {
 
   /// A key whose input the platform delivers later: a letter, a dead key, a native Backspace.
   void _leftToPlatform(KeyEvent event) {
-    // Without a connection nothing comes back; a held letter on macOS opens the accent menu
+    // Without an input nothing comes back; a held letter on macOS opens the accent menu
     // instead of repeating.
-    if (widget.hardwareKeyboardOnly || !hasInputConnection) return;
+    if (widget.hardwareKeyboardOnly) return;
     if (event is KeyRepeatEvent &&
         defaultTargetPlatform == TargetPlatform.macOS &&
         event.logicalKey != LogicalKeyboardKey.backspace) {
       return;
     }
-    _keyOrder.leftToPlatform();
+    if (_customTextEditKey.currentState?.leftToPlatform(event.timeStamp) ??
+        false) {
+      _keyOrder.leftToPlatform();
+    }
   }
 
   /// The terminal a key pressed now goes to when its turn comes: this view's, while it shows the

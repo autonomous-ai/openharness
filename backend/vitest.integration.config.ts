@@ -6,6 +6,7 @@ export default defineConfig({ test: {
     'integration/shareRaces.test.ts',
     'integration/productUsageConflicts.test.ts',
     'integration/productUsageReceipts.test.ts',
+    'integration/accountUsage.test.ts',
     'integration/schemaRelease.test.ts',
     'integration/harnessSharesIndexPlan.test.ts',
     'integration/atlasSnapshot.test.ts',

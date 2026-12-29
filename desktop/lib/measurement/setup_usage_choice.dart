@@ -2,10 +2,17 @@ import 'package:flutter/material.dart';
 
 import '../shared/widgets/setting_row.dart';
 import 'product_measurement.dart';
+import 'usage_shared_fields.dart';
 
-/// What sharing product usage data means, said the same wherever its switch is: Settings ▸ Experimental's row, signed
-/// in or not, and the web's Privacy page.
+/// What sharing product usage data means to a signed-in person: Settings ▸ Experimental's row and the web's Privacy
+/// page.
 const productUsageDetail =
+    'Help improve Harness by sharing usage counts, kept with your account. '
+    'A few people at Autonomous can read them. '
+    'Your prompts, code, files and conversations are never included.';
+
+/// The same before sign-in and for a guest, whose counts no account keeps.
+const _signedOutUsageDetail =
     'Help improve Harness by sharing usage counts and duration statistics. '
     'Your prompts, code, files, and conversations are never included.';
 
@@ -53,13 +60,14 @@ class _SetupUsageChoiceState extends State<SetupUsageChoice> {
     listenable: widget.measurement,
     builder: (context, _) => SettingRow(
       title: 'Share product usage data',
-      detail: productUsageDetail,
+      detail: _signedOutUsageDetail,
       controlSemanticLabel: 'Share product usage data',
       control: Switch(
         key: const ValueKey('product-usage-sharing'),
         value: widget.measurement.signedOutSharing,
         onChanged: widget.measurement.choiceLoaded && !_saving ? _set : null,
       ),
+      footer: const UsageSharedFields(),
     ),
   );
 }

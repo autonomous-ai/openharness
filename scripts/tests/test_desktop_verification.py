@@ -1,13 +1,17 @@
 """Exercise the real HTTP/download/hash contract, including deadlines and concurrency."""
+import base64
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("desktop_publication_fixture",
                                               Path(__file__).resolve().parents[1] / "desktop_publication_fixture.py")
@@ -19,6 +23,18 @@ spec = importlib.util.spec_from_file_location("verify_desktop", SCRIPT)
 verify = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verify)
 LINUX = {"tim-linux-x64": "Tim-linux-x64.AppImage", "tim-linux-arm64": "Tim-linux-arm64.AppImage"}
+INSTALLER = "tim-windows-installer"
+# The version block of the public Tim-install.exe that 1.5.1 built and 1.5.2 kept, as rc.exe wrote it.
+KEPT_IN_1_5_2 = base64.b64decode("""
+aAI0AAAAVgBTAF8AVgBFAFIAUwBJAE8ATgBfAEkATgBGAE8AAAAAAL0E7/4AAAEABQABAAAAAQAFAAEAAAABAD8AAAAAAAAABAAEAAEAAAAAAAAAAAAA
+AAAAAADIAQAAAQBTAHQAcgBpAG4AZwBGAGkAbABlAEkAbgBmAG8AAACkAQAAAQAwADQAMAA5ADAANABCADAAAAA2AAsAAQBDAG8AbQBwAGEAbgB5AE4A
+YQBtAGUAAAAAAEEAdQB0AG8AbgBvAG0AbwB1AHMAAAAAAEAADAABAEYAaQBsAGUARABlAHMAYwByAGkAcAB0AGkAbwBuAAAAAABJAG4AcwB0AGEAbABs
+ACAAVABpAG0AAAAsAAYAAQBGAGkAbABlAFYAZQByAHMAaQBvAG4AAAAAADEALgA1AC4AMQAAAEAAEAABAEkAbgB0AGUAcgBuAGEAbABOAGEAbQBlAAAA
+aABhAHIAbgBlAHMAcwAtAGkAbgBzAHQAYQBsAGwAAABQABQAAQBPAHIAaQBnAGkAbgBhAGwARgBpAGwAZQBuAGEAbQBlAAAAaABhAHIAbgBlAHMAcwAt
+AGkAbgBzAHQAYQBsAGwALgBlAHgAZQAAACgABAABAFAAcgBvAGQAdQBjAHQATgBhAG0AZQAAAAAAVABpAG0AAAAwAAYAAQBQAHIAbwBkAHUAYwB0AFYA
+ZQByAHMAaQBvAG4AAAAxAC4ANQAuADEAAABEAAAAAQBWAGEAcgBGAGkAbABlAEkAbgBmAG8AAAAAACQABAAAAFQAcgBhAG4AcwBsAGEAdABpAG8AbgAA
+AAAACQSwBA==
+""")
 
 
 class DesktopVerificationTests(unittest.TestCase):
@@ -29,7 +45,8 @@ class DesktopVerificationTests(unittest.TestCase):
         cls.signer = fixture.FixtureSigner(folder.name)
 
     def setUp(self):
-        self.payload = b"release artifact fixture\0" * 100
+        # Every address serves the same bytes; the installer's must say its version.
+        self.payload = b"release artifact fixture\0" * 100 + fixture.program("1.2.3")
         self.requests = []
         self.active = 0
         self.peak = 0
@@ -183,6 +200,72 @@ class DesktopVerificationTests(unittest.TestCase):
                 self.assertEqual(receipt["status"], "failed")
                 self.assertEqual(receipt["error"], f"tim-linux-arm64: signature refused ({reason})")
                 self.assertEqual([path for path, _ in self.requests], ["/metadata.json"])
+
+    # The installer's version is read from the installer (#6365).
+    def installer(self, payload, **entry):
+        """What the check says of an installer whose address serves payload."""
+        self.payload = payload
+        entry = dict(version="1.2.3", url=f"{self.base}/{INSTALLER}", size=len(payload),
+                     sha256=hashlib.sha256(payload).hexdigest(), **entry)
+        return verify.verify_artifact((INSTALLER, entry), 5)
+
+    def test_the_installer_says_the_release_that_built_it(self):
+        # A new one, one kept from an earlier release, and an entry from before `built`, built by its own version.
+        for payload, entry in ((fixture.program("1.2.3"), dict(built="1.2.3")), (fixture.program("1.1.9"), dict(built="1.1.9")),
+                               (KEPT_IN_1_5_2, dict(built="1.5.1")),
+                               # Only the block's own texts count.
+                               (fixture.program("1.2.3") + "ProductVersion\0\x009.9.9\0".encode("utf-16-le"), dict(built="1.2.3")), (fixture.program("1.2.3"), {})):
+            with self.subTest(entry=entry):
+                self.assertEqual(self.installer(payload, **entry)["status"], "passed")
+
+    def test_an_installer_that_says_another_version_or_none_fails(self):
+        right = fixture.program("1.2.3")
+        for case, payload, entry, why in (
+                ("an older one said to be new", fixture.program("1.1.9"), dict(built="1.2.3"),
+                 "says it is 'harness-install' '1.1.9', not 'harness-install' '1.2.3'"),
+                ("1.5.1's said to be new", KEPT_IN_1_5_2, dict(built="1.2.3"),
+                 "says it is 'harness-install' '1.5.1', not 'harness-install' '1.2.3'"),
+                ("an older one, no built", fixture.program("1.1.9"), {}, "'1.1.9', not"),
+                ("a new one said to be kept", right, dict(built="1.1.9"), "'1.2.3', not"),
+                ("another program of the same version", fixture.program("1.2.3", name="harness"), dict(built="1.2.3"), "says it is 'harness' "),
+                ("no program", b"no program", dict(built="1.2.3"), "has 0 version blocks, not one"),
+                ("a second block behind the first", right + fixture.program("1.1.9"), dict(built="1.1.9"), "has 2 version blocks, not one"),
+                ("a block with no version", right.replace("ProductVersion".encode("utf-16-le"), "ProductVersiom".encode("utf-16-le")),
+                 dict(built="1.2.3"), "its version block has 0 ProductVersion, not one"),
+                ("a block with two", fixture.program("1.2.3", name="ProductVersion\x001.1.9"), dict(built="1.2.3"),
+                 "its version block has 2 ProductVersion, not one")):
+            with self.subTest(case=case):
+                result = self.installer(payload, **entry)
+                self.assertEqual(result["status"], "failed", result)
+                self.assertIn(why, result["error"])
+
+    def test_an_installer_on_disk_is_read_before_its_upload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Tim-install.exe"
+            for payload, code, says in ((fixture.program("1.2.3"), 0, "Tim-install.exe: built by 1.2.3"),
+                                        (KEPT_IN_1_5_2, 1, "error: Tim-install.exe: says it is 'harness-install' '1.5.1', not "),
+                                        (b"MZ no block", 1, "error: Tim-install.exe: has 0 version blocks, not one")):
+                with self.subTest(says=says):
+                    path.write_bytes(payload)
+                    done = subprocess.run([sys.executable, "-I", str(SCRIPT), "1.2.3", "--installer", str(path)], cwd=folder,
+                                          capture_output=True, text=True, timeout=15)
+                    self.assertEqual(done.returncode, code, done.stderr)
+                    self.assertIn(says, done.stderr if code else done.stdout)
+                    # As --signed: it reads the file alone and writes no receipt.
+                    self.assertEqual([item.name for item in Path(folder).iterdir()], [path.name])
+
+    def test_an_installer_whose_download_dropped_halfway_is_read_from_the_next_try(self):
+        payload, tries = fixture.program("1.2.3"), []
+        def download(item, timeout, kept):
+            tries.append(item)
+            kept.extend(payload)
+            if len(tries) == 1:
+                raise verify.ConnectionDropped("dropped")
+            return len(payload), hashlib.sha256(payload), hashlib.blake2b(payload)
+        entry = dict(self.manifest[INSTALLER], size=len(payload), sha256=hashlib.sha256(payload).hexdigest(), built="1.2.3")
+        with patch.object(verify, "download", side_effect=download), patch.object(verify.time, "sleep"):
+            result = verify.verify_artifact((INSTALLER, entry), 5)
+        self.assertEqual((result["status"], len(tries)), ("passed", 2), result)
 
     def test_without_a_key_argument_the_pinned_key_decides(self):
         receipt = verify.verify("1.2.3", self.base + "/metadata.json")

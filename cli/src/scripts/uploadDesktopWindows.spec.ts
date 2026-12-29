@@ -17,8 +17,26 @@ const SCRATCH = 'harness/desktop/.ci/77-1'
 const NAMES = ['Tim-windows-x64.zip', 'Tim-windows-arm64.zip', 'Tim-install.exe']
 const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
+const programs = new Map<string, Buffer>()
+/** A stand-in for the Tim-install.exe that version's release built: it says so in its version block. */
+function program(version: string) {
+  let made = programs.get(version)
+  if (!made) {
+    const result = spawnSync('python3', ['-I', '-c', `
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('fixture', sys.argv[1])
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+sys.stdout.buffer.write(fixture.program(sys.argv[2]))
+`, join(process.cwd(), '..', 'scripts', 'desktop_publication_fixture.py'), version])
+    expect(result.status, String(result.stderr)).toBe(0)
+    programs.set(version, made = result.stdout)
+  }
+  return made
+}
+
 /** The release's three files, with zips in the install shape check-windows-zip.py requires. */
-function release(over: { installer?: string } = {}) {
+function release(over: { installer?: string | Buffer } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'harness-upload-windows-'))
   dirs.push(root)
   const out = join(root, 'windows-release')
@@ -36,7 +54,7 @@ function release(over: { installer?: string } = {}) {
     const made = spawnSync('python3', ['-c', 'import shutil, sys; shutil.make_archive(sys.argv[1][:-4], "zip", sys.argv[2])', zip, src], { encoding: 'utf8' })
     expect(made.status, made.stderr).toBe(0)
   }
-  writeFileSync(join(out, 'Tim-install.exe'), over.installer ?? 'MZ installer bytes')
+  writeFileSync(join(out, 'Tim-install.exe'), over.installer ?? program(VERSION))
   const shim = join(root, 'shim')
   mkdirSync(shim)
   writeFileSync(join(shim, 'gcloud'), `#!/bin/sh
@@ -108,6 +126,23 @@ describe.skipIf(process.platform === 'win32')('upload-desktop-windows.sh', () =>
     expect([...calls(w.root), ...calls(v.root)]).toEqual([])
   })
 
+  // The installer's version is read from the installer, before the first upload (#6365).
+  it('uploads nothing when the installer says another release built it, or none', () => {
+    const kept = { INSTALLER_KEPT: 'true', INSTALLER_BUILT: '1.3.1' }
+    for (const [installer, env, built, why] of [
+      [program('1.3.1'), {}, VERSION, "says it is 'harness-install' '1.3.1', not 'harness-install' '1.3.4'"],
+      [program(VERSION), kept, '1.3.1', "says it is 'harness-install' '1.3.4', not 'harness-install' '1.3.1'"],
+      ['MZ installer bytes', {}, VERSION, 'has 0 version blocks, not one'],
+    ] as Array<[string | Buffer, Record<string, string>, string, string]>) {
+      const w = release({ installer })
+      const result = run(w, [VERSION, w.out], { SIGN_RESULT: 'success', FILES_SHA256: recorded(w), ...env })
+      expect(result.status, result.stderr).toBe(1)
+      expect(result.stderr).toContain(`Tim-install.exe: ${why}`)
+      expect(result.stderr).toContain(`Tim-install.exe is not the installer ${built} built; nothing was uploaded.`)
+      expect(calls(w.root)).toEqual([])
+    }
+  })
+
   it('uploads nothing when a zip is Harness-shaped: Tim\'s updater takes only Tim.exe and Tim.ico at its root', () => {
     const w = release()
     const zip = join(w.out, 'Tim-windows-x64.zip')
@@ -177,9 +212,19 @@ with zipfile.ZipFile(src, 'w') as out:
     for (const signing of ['success', 'skipped']) {
       const result = run(w, [VERSION, w.out], { SIGN_RESULT: signing, FILES_SHA256: recorded(w, { [name]: other }) })
       expect(result.status, `signing '${signing}'`).toBe(1)
-      expect(result.stderr).toContain(`${name} has sha256 ${sha(join(w.out, name))}, not the recorded ${other}`)
-      expect(result.stderr).toContain('nothing was uploaded')
+      expect(result.stderr).toContain(`${name} has sha256 ${sha(join(w.out, name))}, not the recorded ${other}; nothing was uploaded: ${AGAIN}`)
     }
+    expect(calls(w.root)).toEqual([])
+  })
+
+  it.each(NAMES)('compares %s with its sum before it opens any file', name => {
+    const w = release()
+    const line = recorded(w)
+    writeFileSync(join(w.out, name), 'neither a zip nor a program')
+    const result = run(w, [VERSION, w.out], { SIGN_RESULT: 'success', FILES_SHA256: line })
+    expect(result.status).toBe(1)
+    expect(result.stderr.trim()).toBe(`error: ${name} has sha256 ${sha(join(w.out, name))}, not the recorded ` +
+      `${line.split(`${name}=`)[1].split(' ')[0].replaceAll('.', '')}; nothing was uploaded: ${AGAIN}.`)
     expect(calls(w.root)).toEqual([])
   })
 
@@ -253,7 +298,7 @@ with zipfile.ZipFile(src, 'w') as out:
 
   // The last release's Tim-install.exe, published again (#6348).
   it('uploads a kept installer under the new version, with the release that built it', () => {
-    const w = release()
+    const w = release({ installer: program('1.3.1') })
     const installer = sha(join(w.out, 'Tim-install.exe'))
     const result = run(w, [VERSION, w.out], { SIGN_RESULT: 'success', INSTALLER_KEPT: 'true', INSTALLER_BUILT: '1.3.1', FILES_SHA256: recorded(w) })
     expect(result.status, result.stderr).toBe(0)
