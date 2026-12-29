@@ -124,8 +124,9 @@ export class ChiefWorld {
         desks = [{ daemon, machineId: MACHINE.machineId }]
       }
       const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
-      // As the owner's Pro is heard: while they speak, and not once all of it was uploaded.
-      backend.speechStream = { wordMs: 20, finalMs: 20 }
+      // As the owner's Pro is heard: while they speak, and not once all of it was uploaded. `CHIEF_FINAL_MS=300`: their last word is made
+      // out as late as a real one is, by which the computer has begun on it and may have the microphone open again.
+      backend.speechStream = { wordMs: 20, finalMs: Number(process.env.CHIEF_FINAL_MS ?? 20) }
       pro = await ChiefPro.open()
       return new ChiefWorld(backend, relay, pro, desk, second ?? null, folder, fleet)
     } catch (error) {
