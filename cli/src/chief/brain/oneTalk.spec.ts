@@ -1572,6 +1572,21 @@ describe('two things in a row, the second made out before the first', () => {
     const { said } = await both('Later.', ORDERS, 300, 10)
     expect(said.at(-1)).toBe(`I'll remind you. ${FOUR}`)
   })
+  // What was known at the pause is told at once, and all of the recording a moment later, where that says something else: it takes the place of the first.
+  it.each([
+    ['How many orders came in', 'How many orders came in today?', 600, 600], ['How many orders came in', 'How many orders came in today?', 600, 640], ['What is the shop', 'What is the shop doing now?', 300, 290], ['Is the page', 'Is the paint dry?', 400, 420],
+  ])('"%s", and then "%s" of the same recording: only that is answered', async (first, whole, after, ms) => {
+    await there('Beta')
+    talk.line({ touch: 'talk' }); await pass(50)
+    mind = () => new Promise((done) => { setTimeout(() => { done(`<say>[calm] ${FOUR}</say>`) }, 3_000) })
+    talk.line({ heard: { id: 'known', text: first, ms: 0 } })
+    await pass(after)
+    talk.line({ heard: { id: 'whole', text: whole, ms } })
+    await pass(6_000)
+    expect(asked.at(-1)).toContain(`They said: "${whole}"`)
+    expect(asked.at(-1)).not.toContain(`${whole} ${first}`)
+    expect([last(), devices.clips.at(-1)!.answers]).toEqual([FOUR, 'whole'])
+  })
   it('an order that went is not sent again', async () => {
     const { said } = await both('Later.', 'Tell Docs to use euros.')
     expect(said[0]).toBe('Sent to Docs!')

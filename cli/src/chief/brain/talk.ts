@@ -104,6 +104,8 @@ const WENT_ON = 'they went on, so this is not answered any more'
 const ORDERED_MS = 24 * 60 * 60_000
 /** The rest of a sentence comes within this. */
 const JOIN_MS = 12_000
+/** Of two recordings the first ended so much before the other at least. What was known of one at its pause, and all of it a moment later, have nearly the same end. */
+const EARLIER_MS = 200
 /** An answer that was cut off so soon by words said before what it answers is given once more, with those. */
 const OVERTAKEN_MS = 4_000
 /** An order Chief asked back about is still meant for this long. */
@@ -510,9 +512,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
 
   /** What they asked last, where words come now that they had said before it ([ms] ago): with two recordings in a row those of the second may be there first,
    *  and what it had asked was lost with the first word of the other. What stood before them then stands again. */
-  const overtaken = (ms: number | undefined): Answering | undefined => {
+  const overtaken = (heard: string, ms: number | undefined): Answering | undefined => {
     const { turn, before, table, isHeard } = newest ?? {}
-    if (!turn || ms === undefined || turn.isGuess || isHeard || talk.now() - ms >= turn.from || turn.sent.length || turn.underway || !isQuestion(turn.whole ?? turn.heard)) return undefined
+    if (!turn || ms === undefined || turn.isGuess || isHeard || talk.now() - ms >= turn.from - EARLIER_MS || isSame(heard, turn.whole ?? turn.heard) || turn.sent.length || turn.underway || !isQuestion(turn.whole ?? turn.heard)) return undefined
     if (talk.current !== turn && talk.now() - turn.since > OVERTAKEN_MS) return undefined
     const its = iso(turn.since)
     ;[talk.past, talk.unheard] = [talk.past, talk.unheard].map((all) => all.filter((one) => one.t !== its || one.heard === '')) as [Exchange[], Exchange[]]
@@ -663,7 +665,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.drop()
         // Nothing made out of it: the devices have told the Pro so. A microphone that closed on silence is no new talk.
         if (!heard) { heardNothing(); return void spoke()?.() }
-        const later = overtaken(line.heard.ms)
+        const later = overtaken(heard, line.heard.ms)
         if (later) {
           // A hum, or somebody else's words, add nothing to it. An answer counts by itself, as it would have if it had come in time.
           const isTheirs = !isHum(heard) && !isNoise(heard) && !isRooms(heard) && !isAnother, theirs = later.whole ?? later.heard, isApart = isTheirs && !line.heard.unsure?.length && talk.apart(heard, theirs, talk.onTable())
