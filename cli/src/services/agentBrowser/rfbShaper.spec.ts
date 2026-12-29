@@ -352,14 +352,16 @@ describe('RfbShaper', () => {
     })
 
     // The tool server may insert the text after its answer is too late to wait for: the keys would type it twice.
-    it('2000 ms without an answer releases what waits, sends no keys, and an answer after that is ignored', async () => {
+    it('2000 ms without an answer gives the text up, and what waits goes only with the service\'s answer, with no keys for the text', async () => {
       const r = pressed()
       r.push(textMessage('你'), key)
       r.advance(1999)
-      expect(r.out).toEqual([])
+      expect(r.texts[0]!.given.aborted).toBe(false)
       r.advance(1)
-      expect(r.out).toEqual([key])
-      r.texts[0]!.answer('typed')
+      expect(r.texts[0]!.given.aborted).toBe(true)
+      r.advance(10_000)
+      expect(r.out).toEqual([])
+      r.texts[0]!.answer('unknown')
       r.texts[0]!.answer('refused')
       await settled()
       expect(r.out).toEqual([key])
@@ -373,8 +375,8 @@ describe('RfbShaper', () => {
       expect(typed.out).toEqual([key])
     })
 
-    // The tool server may read the text after the wait, behind the keys released meanwhile (an Enter): it is told to
-    // drop it, so nothing lands after them.
+    // The tool server may read the text after the wait, behind the keys typed meanwhile (an Enter): it is told to drop
+    // it, and they go once it answered that it will (toolServers.ts).
     it('a wait that ends with no answer, past its time or past what it may hold, gives the text up; an answer does not', async () => {
       const late = pressed()
       late.push(textMessage('你'), ...keysOf([0xff0d]))
@@ -382,11 +384,18 @@ describe('RfbShaper', () => {
       expect(late.texts[0]!.given.aborted).toBe(false)
       late.advance(1)
       expect(late.texts[0]!.given.aborted).toBe(true)
+      expect(late.out).toEqual([])
+      late.texts[0]!.answer('unknown')
+      await settled()
       expect(late.out).toEqual(keysOf([0xff0d]))
 
       const full = pressed()
       full.push(textMessage('你'), ...Array.from({ length: 257 }, () => pointer))
       expect(full.texts[0]!.given.aborted).toBe(true)
+      expect(full.out).toEqual([])
+      full.texts[0]!.answer('unknown')
+      await settled()
+      expect(full.out).toEqual(Array.from({ length: 257 }, () => pointer))
 
       for (const outcome of ['typed', 'refused', 'unknown'] as const) {
         const answered = pressed()
@@ -425,8 +434,12 @@ describe('RfbShaper', () => {
       expect(r.out).toEqual([key])
       expect(asked(r)).toEqual(['你', '好'])
       r.advance(1999)
-      expect(r.out).toEqual([key])
+      expect(r.texts[1]!.given.aborted).toBe(false)
       r.advance(1)
+      expect(r.texts[1]!.given.aborted).toBe(true)
+      expect(r.out).toEqual([key])
+      r.texts[1]!.answer('unknown')
+      await settled()
       expect(r.out).toEqual([key, pointer])
     })
 
@@ -440,24 +453,45 @@ describe('RfbShaper', () => {
       expect(r.out[2]).toEqual(update(1, 2))
     })
 
-    it('holds at most 256 messages: the 257th ends the wait, with no keys for a text already asked for', async () => {
+    // Past the bound the text is given up, and what is held goes once the service answers; one more message before
+    // that answer closes the stream, as nothing may go before it.
+    it('holds at most 256 messages: the 257th gives the text up, with no keys for it; one more before the answer closes', async () => {
       const r = pressed()
       r.push(textMessage('你'), ...Array.from({ length: 256 }, () => pointer))
-      expect(r.out).toEqual([])
+      expect(r.texts[0]!.given.aborted).toBe(false)
       r.push(key)
-      expect(r.out).toEqual([...Array.from({ length: 256 }, () => pointer), key])
-      r.texts[0]!.answer('refused')
+      expect(r.texts[0]!.given.aborted).toBe(true)
+      expect(r.out).toEqual([])
+      r.texts[0]!.answer('unknown')
       await settled()
-      expect(r.out).toHaveLength(257)
+      expect(r.out).toEqual([...Array.from({ length: 256 }, () => pointer), key])
+
+      const more = pressed()
+      more.push(textMessage('你'), ...Array.from({ length: 257 }, () => pointer))
+      expect(more.closes).toEqual([])
+      more.push(key)
+      expect(more.closes).toEqual([['closed', 'RFB input held past its bound while a text is given up']])
+      more.texts[0]!.answer('unknown')
+      await settled()
+      expect(more.out).toEqual([])
     })
 
-    it('holds at most 64 KiB: a message past it ends the wait, with no keys for a text already asked for', () => {
+    it('holds at most 64 KiB: a message past it gives the text up, with no keys for it; one more before the answer closes', async () => {
       const r = pressed()
       const fills = cutText('x'.repeat(64 * 1024 - 8 - 6))
       r.push(textMessage('你'), fills, pointer)
-      expect(r.out).toEqual([])
+      expect(r.texts[0]!.given.aborted).toBe(false)
       r.push(pointer)
+      expect(r.texts[0]!.given.aborted).toBe(true)
+      expect(r.out).toEqual([])
+      r.texts[0]!.answer('unknown')
+      await settled()
       expect(r.out).toEqual([fills, pointer, pointer])
+
+      const more = pressed()
+      more.push(textMessage('你'), fills, pointer, pointer)
+      more.push(pointer)
+      expect(more.closes).toEqual([['closed', 'RFB input held past its bound while a text is given up']])
     })
 
     it('a length of 0 or past 4096, or bytes that are not UTF-8, close the stream, naming neither text nor length', () => {
