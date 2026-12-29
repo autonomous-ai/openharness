@@ -84,7 +84,8 @@ elif args[:3] == ["tauri", "signer", "sign"]:
     Path(args[-1] + ".sig").write_text("signed " + value("--app-version"))
 ''' % (SECRETS,)
 
-# -V exits 0 when the key, the signature and the file it is given all exist: the signature's bytes are not checked here.
+# -V exits 0 when the key, the signature and the file it is given all exist and only the prehashed form is taken (-H): the
+# signature's bytes are not checked here.
 # -S writes a signature that says what it was given: the key file and its mode, the password, the file, the trusted
 # comment, and whether the environment still held the key or the password.
 MINISIGN = r'''#!/usr/bin/env python3
@@ -98,7 +99,7 @@ if args[0] == "-S":
     open(signature, "w").write(json.dumps(given))
     sys.exit(0)
 paths = [args[args.index(flag) + 1] for flag in ("-p", "-x", "-m")]
-sys.exit(0 if args[0] == "-V" and all(os.path.isfile(path) for path in paths) else 1)
+sys.exit(0 if args[0] == "-V" and "-H" in args and all(os.path.isfile(path) for path in paths) else 1)
 '''
 
 PUBKEY = base64.b64encode(b"untrusted comment: minisign public key: 4739BFCC687B1F62\nRWRiH3tozL85R7Hi\n").decode()
@@ -239,9 +240,12 @@ class ReleaseBuildTests(Fakes):
                 self.out.mkdir()
                 name = f"Harness-Device-linux-{arch}.AppImage"
                 (self.out / name).write_text("the bytes that ship")
+                temp = self.root / f"temp-{arch}"
+                temp.mkdir()
                 result = self.build(LINUX_X64, "sign-update", "0.1.3", str(self.out), TAURI_SIGNING_PRIVATE_KEY=key,
-                                    TAURI_SIGNING_PRIVATE_KEY_PASSWORD=password)
+                                    TAURI_SIGNING_PRIVATE_KEY_PASSWORD=password, TMPDIR=str(temp))
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(list(temp.iterdir()), [])
                 self.assertEqual(self.cargo_calls(), [])
                 self.assertEqual(self.out_files(), [name, f"{name}.sig"])
                 signed = (self.out / f"{name}.sig").read_text()

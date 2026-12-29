@@ -17,6 +17,9 @@ SCRIPTS = Path(__file__).resolve().parent
 WORKFLOWS = SCRIPTS.parents[1] / ".github" / "workflows"
 WINDOWS_JOBS = ("tauri-cli-windows", "build-windows", "sign-windows", "check-windows")
 MACOS_JOBS = ("tauri-cli-macos", "build-macos", "sign-macos", "check-macos")
+# The key the installed apps have, from the commit: never from a file a job downloaded.
+COMMITTED_KEY = ("PUBKEY=\"$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[\"plugins\"][\"updater\"]"
+                 "[\"pubkey\"])' device-app/src-tauri/tauri.conf.json)\"\n")
 UPDATER_KEY = {"TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"}
 SIGNING = "uses: ./.github/actions/windows-signing"
 # Tauri's object form, so each path is one argument and needs no quoting.
@@ -72,11 +75,12 @@ print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest() + os.environ["SUM_MARK
 SHIMS = {
     "sha256sum": SHA256SUM,
     "cygpath": '#!/bin/sh\nshift\necho "$1"\n',
-    # device-manifest.py: `--out` writes the sums file; `--check`, test_device_manifest.py's to test, refuses REFUSED.
-    "python": '#!/bin/sh\nprintf %s "$SUMS" > out/sums.json\n',
-    "python3": '#!/bin/sh\ncase "$*" in *"--part $REFUSED --check"*) exit 1 ;; *" --out "*) shift $(($# - 1)); '
-               'printf %s "$SUMS" > "$1" ;; esac\n',
 }
+# device-manifest.py: `--out` writes the sums file; `--check`, test_device_manifest.py's to test, refuses REFUSED. Python
+# code given as text runs.
+SHIMS["python"] = SHIMS["python3"] = (
+    f'#!/bin/sh\ncase "$*" in "-c "*) exec "{sys.executable}" "$@" ;; *"--part $REFUSED --check"*) exit 1 ;; '
+    '*" --out "*) shift $(($# - 1)); printf %s "$SUMS" > "$1" ;; esac\n')
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
@@ -497,9 +501,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # It checks sign-windows's artifact, the one publish takes, and hands nothing on: publish trusts no file of its.
         job = self.job("check-windows")
         self.assertIn("name: harness-device-${{ needs.version.outputs.version }}-windows", job)
-        for text in ("upload-artifact", "device-manifest.py"):
-            with self.subTest(text=text):
-                self.assertNotIn(text, job)
+        self.assertNotIn("upload-artifact", job)
         # Only minisign: no Tauri CLI to build and no npm package to run.
         self.assertIn("release-setup.sh minisign", job)
         self.assertNotIn("setup-node", job)
@@ -571,6 +573,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         update = self.step(job, "release-build.sh sign-update")
         self.assertEqual([index for index, step in enumerate(steps(job)) if "secrets." in step], [update])
         self.assertEqual(set(re.findall(r"secrets\.(\w+)", job)), UPDATER_KEY)
+        check = steps(job)[self.step(job, "release-check.sh")]
+        self.assertIn(COMMITTED_KEY, check)
+        self.assertIn('for arch in x64 arm64; do\n            bash device-app/scripts/release-check.sh "out/$arch" '
+                      '"$VERSION" "$PUBKEY"\n          done\n', check)
         order = [self.step(job, "release-setup.sh minisign"), self.step(job, "RECORDED:"), update,
                  self.step(job, "release-check.sh"), self.step(job, "device-manifest.py sums")]
         self.assertEqual(order, sorted(order))
@@ -674,14 +680,64 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertLessEqual(UPDATER_KEY, set(re.findall(r"secrets\.(\w+)", bundle)))
         self.assertNotIn("TAURI_SIGNING", steps(job)[order[1]])
 
+    def test_the_dmg_goes_on_only_once_apple_accepted_it_and_its_ticket_is_in_it(self):
+        def notarize(answer, staple):
+            with tempfile.TemporaryDirectory() as folder:
+                shims = Path(folder, "shims")
+                shims.mkdir()
+                for name, body in (("xcrun", 'echo "$*" >> calls\ncase "$*" in "notarytool submit"*) echo "$ANSWER" ;; '
+                                             'stapler*) exit "$STAPLE" ;; esac\n'), ("sleep", "exit 0\n")):
+                    (shims / name).write_text("#!/bin/sh\n" + body)
+                    (shims / name).chmod(0o755)
+                done = self.run_step("sign-macos", "notarytool submit", folder, RUNNER_TEMP=folder, REFUSED="none",
+                                     ANSWER=answer, STAPLE=str(staple))
+                return done, Path(folder, "calls").read_text().count("stapler staple")
+
+        done, staples = notarize('{"id": "1", "status": "Accepted"}', 0)
+        self.assertEqual((done.returncode, staples), (0, 1), done.stdout + done.stderr)
+        for answer in ('{"id": "1", "status": "Invalid"}', "", "no JSON"):
+            with self.subTest(answer=answer):
+                done, staples = notarize(answer, 0)
+                self.assertEqual((done.returncode, staples), (1, 0), done.stdout + done.stderr)
+                self.assertIn("::error::Apple did not accept the dmg", done.stdout)
+        done, staples = notarize('{"id": "1", "status": "Accepted"}', 1)
+        self.assertEqual((done.returncode, staples), (1, 6), done.stdout + done.stderr)
+        self.assertIn("::error::Could not staple the dmg's notarization ticket after 6 tries", done.stdout)
+
+    def test_each_check_job_checks_what_its_signing_job_recorded(self):
+        sums = "the sums"
+        right = hashlib.sha256(sums.encode()).hexdigest()
+        for part, job, signer in (("macos", "check-macos", "sign-macos"), ("windows", "check-windows", "sign-windows")):
+            text = self.job(job)
+            step = self.step(text, "--check out/sums.json")
+            self.assertIn(f"SUMS: ${{{{ needs.{signer}.outputs.sums }}}}\n", steps(text)[step])
+            self.assertLess(self.step(text, "actions/download-artifact@"), step)
+            self.assertLess(step, self.step(text, "release-check.sh"))
+
+            def check(sum, refused="none"):
+                with tempfile.TemporaryDirectory() as folder:
+                    Path(folder, "out").mkdir()
+                    Path(folder, "out/sums.json").write_text(sums)
+                    return self.run_step(job, "--check out/sums.json", folder, SUMS=sum, REFUSED=refused, SUM_MARK=" *-")
+
+            done = check(dotted(right))
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            for given in [(sum,) for sum in ["", *self.refused(right)]] + [(dotted(right), part)]:
+                with self.subTest(job=job, given=given):
+                    done = check(*given)
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    self.assertIn(f"::error::The {part} files are not the ones {signer} recorded: Re-run all jobs\n",
+                                  done.stdout)
+
     def test_check_macos_only_gates(self):
         # It checks sign-macos's artifact, the one publish takes, and hands nothing on.
         job = self.job("check-macos")
         self.assertRegex(job, r"(?m)^    needs: \[version, sign-macos\]$")
         self.assertIn("name: harness-device-${{ needs.version.outputs.version }}\n", job)
         self.assertRegex(job, r'release-check\.sh out "\$VERSION" "\$PUBKEY" --notarized\n')
+        self.assertIn(COMMITTED_KEY, job)
         self.assertIn("release-setup.sh minisign", job)
-        for text in ("upload-artifact", "device-manifest.py", "secrets.", "setup-node", "id-token"):
+        for text in ("upload-artifact", "secrets.", "setup-node", "id-token"):
             with self.subTest(text=text):
                 self.assertNotIn(text, job)
 

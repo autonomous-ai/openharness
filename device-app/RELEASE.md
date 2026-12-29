@@ -82,11 +82,11 @@ The first Windows and Linux release:
 | `tauri-cli-macos` | macos-15 | Installs the Tauri CLI `sign-macos` runs, with no app code checked out; no secret, no identity. |
 | `build-macos` | macos-15 | Compiles the universal `harness-device`; no secret, no identity. |
 | `sign-macos` | macos-15 | Bundles that program with that Tauri CLI, signs and notarizes the app and the dmg, writes the update signature and records the sums; keeps the three files for 7 days. Compiles and installs nothing. |
-| `check-macos` | macos-15 | Checks the files `sign-macos` made; hands nothing on. |
+| `check-macos` | macos-15 | Checks the files `sign-macos` recorded; hands nothing on. What it refuses is never published. |
 | `tauri-cli-windows` | windows, with `all` | Installs the Tauri CLI `sign-windows` runs, with no app code checked out; no secret, no identity. |
 | `build-windows` | windows, x64 and arm64, with `all` | Compiles `harness-device.exe` for its arch; no secret, no identity. |
 | `sign-windows` | windows, with `all` | Signs both exes, then bundles each installer with that Tauri CLI, whose sign command (`scripts/windows-sign.ps1`) signs the plugin DLLs, the uninstaller and the installer; then writes their update signatures and records their sums; keeps them for 7 days. Compiles and installs nothing. |
-| `check-windows` | windows, with `all` | Checks the installers `sign-windows` made; hands nothing on. |
+| `check-windows` | windows, with `all` | Checks the installers `sign-windows` recorded; hands nothing on. What it refuses is never published. |
 | `build-linux` | ubuntu-22.04 x64 and ubuntu-22.04-arm, with `all` | Compiles and bundles its arch's AppImage; no secret, no identity. |
 | `sign-linux` | ubuntu, with `all` | Writes the update signature of both AppImages with the pinned minisign, checks them and records their sums; keeps them for 7 days. |
 | `publish` | ubuntu, only with `publish=true` | Checks that each artifact brings only its own files, with the sums its signing job recorded, uploads to GCS, writes the manifest, verifies the public downloads. With `all` it waits for every platform, and uploads the one-line Linux installer after the version checks, before the manifest. |
@@ -108,8 +108,8 @@ The first Windows and Linux release:
   signature, last, over the bytes that ship. The sums `publish` checks are recorded here too, as the files are made.
 - **Each job takes only the files the job before it recorded.** The sha256 of each Tauri CLI, of each unsigned program
   and AppImage and of each part's sums (macOS, Windows, each Linux) travel as job outputs, which only the job that made
-  them can set: a signing job runs the CLI and signs a file, and `publish` takes a part, only when they match. When one
-  is missing, the job says which job owed it and what to re-run.
+  them can set: a signing job runs the CLI and signs a file, a check job checks a part, and `publish` takes it, only when
+  they match. When one is missing or differs, the job says which job owed it; `Re-run all jobs` makes them again.
 - **Each AppImage builds on its own arch**, on the oldest Ubuntu the desktop app supports: an AppImage carries the
   libraries of the machine that bundled it.
 - **Two notarizations.** Tauri notarizes and staples the app; it signs the dmg but does not notarize it, so the

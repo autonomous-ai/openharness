@@ -66,13 +66,13 @@ archive_app() {
 }
 
 # The update signature of the file $1, in $1.sig. Tauri writes both the key and the signature base64-wrapped around
-# minisign's own format.
+# minisign's own format. -H takes the prehashed form alone, the one Tauri writes and a Linux Desktop accepts.
 update_signed() {
   local minisig
   minisig="$work/$(basename "$1").minisig" &&
     printf '%s' "$pubkey" | base64 --decode >"$work/key.pub" &&
     base64 --decode <"$1.sig" >"$minisig" &&
-    minisign -V -q -p "$work/key.pub" -x "$minisig" -m "$1"
+    minisign -V -H -q -p "$work/key.pub" -x "$minisig" -m "$1"
 }
 
 # The app requires the manifest's version in the trusted comment (requireSignedVersion): tab-separated key:value

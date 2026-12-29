@@ -340,6 +340,18 @@ jobs:
           name: harness-device-${{ needs.version.outputs.version }}
           path: out
 
+      # What is checked is what sign-macos recorded, the sums publish holds the files to.
+      - name: Check the files are the ones sign-macos recorded
+        env:
+          SUMS: ${{ needs.sign-macos.outputs.sums }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SUMS" =~ ^([0-9a-f]\.){64}$ || "$(shasum -a 256 <out/sums.json | cut -d' ' -f1)" != "${SUMS//./}" ]] ||
+            ! python3 device-app/scripts/device-manifest.py sums --dir out --part macos --check out/sums.json; then
+            echo "::error::The macos files are not the ones sign-macos recorded: Re-run all jobs"
+            exit 1
+          fi
+
       # Against the committed key, the one every installed app checks updates with, so a signing secret that does not
       # match it fails here, before anything is published.
       - name: Check the build
@@ -633,6 +645,18 @@ jobs:
         with:
           name: harness-device-${{ needs.version.outputs.version }}-windows
           path: out
+
+      # What is checked is what sign-windows recorded, the sums publish holds the files to.
+      - name: Check the files are the ones sign-windows recorded
+        env:
+          SUMS: ${{ needs.sign-windows.outputs.sums }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SUMS" =~ ^([0-9a-f]\.){64}$ || "$(sha256sum <out/sums.json | cut -d' ' -f1)" != "${SUMS//./}" ]] ||
+            ! python device-app/scripts/device-manifest.py sums --dir out --part windows --check out/sums.json; then
+            echo "::error::The windows files are not the ones sign-windows recorded: Re-run all jobs"
+            exit 1
+          fi
 
       # Against the committed key, as on macOS. sed, not Python, reads it: Python's print ends its line with CRLF
       # here, and bash keeps the CR.
