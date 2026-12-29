@@ -192,7 +192,6 @@ function render(){
    }
    else el(item,'p',e.omitted||({request:'This review captured no request text.',end:'End of turn.',progress:'No progress text supplied.',attempt:'Check started.',result:'Check finished.'})[e.kind]||'Status change.','muted')
   }
-  if(w.memory?.length)raw(box,'Local memory',w.memory)
  }
  if(data){
   raw(input,'Model input · data',data)
@@ -210,6 +209,7 @@ function render(){
   }else block(review,g.output.issues.length?word(g.output.issues.length,'finding'):'No issue reported','The model returned no explanation for this turn.')
  }else el(review,'p',g.done?'No new evidence needed a model call.':g.input?'Waiting for the model…':'Preparing input…')
  if(g.input){
+  for(const w of g.workers)if(w.memory?.length)raw(review,'Row '+w.row+' · Facts from this review',w.memory)
   label(review,'Evidence supplied by Harness')
   for(const r of data.rows){
    const summary=[...new Set([r.state,...(r.history||[]).flatMap(h=>[h.kind,...(h.tags||[])]),...(r.memory||[]).map(m=>m.kind)].filter(Boolean))]
