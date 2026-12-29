@@ -11,15 +11,17 @@ swipe apart, and starts on the one in the middle.
 - **The light** is where you talk with Chief, and shows whose turn it is. Green and wide open: yours. Its strands move with
   your voice, and it draws in as your time runs out. Dim blue with one bright head running round: Chief thinks. Bright blue and
   moving: Chief speaks. Small and dim: nobody talks (silver: quiet; grey: this computer has no Chief).
-- **Decisions**, a swipe right, is what waits for you, the most pressing first. Tap one to talk about it.
+- **Decisions**, a swipe right, is what waits for you, the most pressing first, and since when. Tap one to talk about it.
 - **Live**, a swipe left, is your agents.
 
 Tap the light and speak, about anything. When something needs you, Chief begins by itself. After each answer the microphone is
 open for 20 seconds, so neither of you starts over. Say bye, or nothing, and the talk is over. Whatever you were looking at, the
-light comes as a talk begins and goes again when it is over. Swipe away in the middle of one and it goes on, with a small light
-at the top that leads back.
+light comes as a talk begins and goes again when it is over. The microphone is open on the light and nowhere else: swipe away
+while Chief listens and it shuts, swipe away while Chief speaks and you hear the end of it, but nobody listens after that.
 
-- Tap while Chief speaks and it stops to listen. Tap while it listens or thinks and the talk is over.
+- Tap while Chief speaks and it stops to listen. Tap while it listens and the microphone is shut: what you said until then is
+  answered. Tap while it thinks and the talk is over.
+- A loud office is no trouble: Chief knows your voice from the others' and answers when you are done.
 - Hold the light for quiet, and again to end it. Chief begins nothing while it is quiet.
 - Try "What's waiting?", "Why?", "Tell Docs to wait until Monday", "Just the first two", "The rest tomorrow" and "Louder".
 
@@ -36,12 +38,12 @@ A swipe left from the light: a tile for each agent. What you say to one goes to 
   Pro keeps that size.
 - Whoever you wrote to last comes first, on the Pro or at the computer. The tiles hold still while you scroll, touch or speak.
 
-Without Chief the light is grey, Decisions is empty, and Live works in full. It holds 100 agents.
+While Chief is away the light and the decisions are grey, and Live works in full. It holds 100 agents.
 
 See any screen without a board, from `firmware/`:
 
 ```sh
-python3 test/pod_render.py chief:listen:loud decisions:lit:speak decisions:viet live:think live:note look:desk --now 118340
+python3 test/pod_render.py chief:listen:loud decisions decisions:none decisions:viet live live:note look:desk --now 118340
 PRO_REVIEW_DIR=/tmp/pro-review bash test/test_pro_sim.sh   # the frames of the whole walk
 ```
 
