@@ -249,19 +249,25 @@ final class SwarmTitlebarUpdateTests: XCTestCase {
   }
 }
 
-
 /// A press on a web view gives it the keyboard; a press on Flutter's input takes it back (#6414).
+/// Nothing here needs AppKit to hand a press to a view, which a background session never does.
 final class WebViewKeyboardTests: XCTestCase {
   /// The page as the app's window met it: a press on it took no keyboard by itself.
   private final class Page: WKWebView {
     override func mouseDown(with event: NSEvent) {}
     override func rightMouseDown(with event: NSEvent) {}
+    override func otherMouseDown(with event: NSEvent) {}
   }
 
-  /// Flutter's text input as a terminal or box holds it: a press on it takes the keyboard (Flutter's show).
+  /// Flutter's text input as a terminal or box holds it.
   private final class FlutterInput: NSView {
     override var acceptsFirstResponder: Bool { true }
-    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+  }
+
+  /// Flutter's view where it draws over the page (a menu, a dialog): it takes no keyboard at a press.
+  private final class FlutterDrawing: NSView {
+    override var acceptsFirstResponder: Bool { false }
+    override func mouseDown(with event: NSEvent) {}
   }
 
   private struct Rig {
@@ -289,38 +295,39 @@ final class WebViewKeyboardTests: XCTestCase {
     rig.window.sendEvent(event)
   }
 
-  private func pageHolds(_ rig: Rig) -> Bool {
-    guard let view = rig.window.firstResponder as? NSView else { return false }
-    return view === rig.page || view.isDescendant(of: rig.page)
+  private func key(_ characters: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+      context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false,
+      keyCode: code)!
   }
 
   func testAPressOnThePageGivesItTheKeyboard() {
     let rig = rig()
     press(rig, at: NSPoint(x: 600, y: 200))
-    XCTAssertTrue(pageHolds(rig), "the page has the keyboard, not Flutter's input")
+    XCTAssertTrue(MainFlutterWindow.pageHolds(rig.window.firstResponder), "the page has the keyboard, not Flutter's input")
   }
 
-  func testARightPressOnThePageGivesItTheKeyboardToo() {
-    let rig = rig()
-    press(rig, at: NSPoint(x: 600, y: 200), .rightMouseDown)
-    XCTAssertTrue(pageHolds(rig))
+  func testARightOrMiddlePressOnThePageGivesItTheKeyboardToo() {
+    for type in [NSEvent.EventType.rightMouseDown, .otherMouseDown] {
+      let rig = rig()
+      press(rig, at: NSPoint(x: 600, y: 200), type)
+      XCTAssertTrue(MainFlutterWindow.pageHolds(rig.window.firstResponder), "\(type)")
+    }
   }
 
-  func testAPressOnTheTerminalTakesItBack() {
+  func testFlutterTakesItBackWhenATerminalShowsItsInput() {
     let rig = rig()
     press(rig, at: NSPoint(x: 600, y: 200))
-    press(rig, at: NSPoint(x: 200, y: 200))
-    XCTAssertTrue(rig.window.firstResponder === rig.input, "Flutter's input has the keyboard again")
+    // Flutter's show, at a click into a terminal or box.
+    XCTAssertTrue(rig.window.makeFirstResponder(rig.input))
+    XCTAssertTrue(rig.window.firstResponder === rig.input)
   }
 
-  /// A menu or dialog Flutter draws over the page: the engine's hit test gives Flutter the press
-  /// there (it skips the page under Flutter's drawing), so the keyboard does not move to the page.
   func testAPressOnFlutterDrawnOverThePageLeavesTheKeyboard() {
     let rig = rig()
-    let menu = FlutterInput(frame: NSRect(x: 500, y: 100, width: 200, height: 200))
-    rig.window.contentView!.addSubview(menu)
+    rig.window.contentView!.addSubview(FlutterDrawing(frame: NSRect(x: 500, y: 100, width: 200, height: 200)))
     press(rig, at: NSPoint(x: 600, y: 200))
-    XCTAssertFalse(pageHolds(rig), "the press was on the menu, not the page")
+    XCTAssertTrue(rig.window.firstResponder === rig.input, "the press was on the menu, not the page")
   }
 
   func testAPressOnThePageThatHasTheKeyboardLeavesItThere() {
@@ -329,5 +336,38 @@ final class WebViewKeyboardTests: XCTestCase {
     let holder = rig.window.firstResponder
     press(rig, at: NSPoint(x: 650, y: 250))
     XCTAssertTrue(rig.window.firstResponder === holder)
+  }
+
+  /// Keys the page leaves unhandled: none types into the terminal; Harness's Cmd shortcuts still act.
+  func testKeysThePageLeavesNeverTypeIntoTheTerminal() {
+    let rig = rig()
+    press(rig, at: NSPoint(x: 600, y: 200))
+    let holder = rig.window.firstResponder
+    for (name, event) in [
+      ("a", key("a", 0)), ("Esc", key("\u{1b}", 53)), ("Enter", key("\r", 36)),
+      ("Ctrl+C", key("\u{3}", 8, .control)), ("Cmd+Left", key(String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!)), 123, .command)),
+      ("Cmd+Backspace", key("\u{7f}", 51, .command)),
+    ] {
+      XCTAssertEqual(PageKeyRoute.of(event, holder: holder), .drop, name)
+    }
+    XCTAssertEqual(PageKeyRoute.of(key("w", 13, .command), holder: holder), .flutter, "a Harness shortcut")
+  }
+
+  func testCopyCutPasteAndSelectAllGoToThePage() {
+    let rig = rig()
+    press(rig, at: NSPoint(x: 600, y: 200))
+    let holder = rig.window.firstResponder
+    XCTAssertEqual(PageKeyRoute.of(key("v", 9, .command), holder: holder), .page(#selector(NSText.paste(_:))))
+    XCTAssertEqual(PageKeyRoute.of(key("c", 8, .command), holder: holder), .page(#selector(NSText.copy(_:))))
+    XCTAssertEqual(PageKeyRoute.of(key("x", 7, .command), holder: holder), .page(#selector(NSText.cut(_:))))
+    XCTAssertEqual(PageKeyRoute.of(key("a", 0, .command), holder: holder), .page(#selector(NSText.selectAll(_:))))
+  }
+
+  /// With Flutter's input holding the keyboard, every key is Flutter's, as before.
+  func testWithTheTerminalHoldingTheKeyboardEveryKeyIsFlutters() {
+    let rig = rig()
+    for event in [key("a", 0), key("\u{1b}", 53), key("v", 9, .command), key("\u{3}", 8, .control)] {
+      XCTAssertEqual(PageKeyRoute.of(event, holder: rig.window.firstResponder), .flutter)
+    }
   }
 }
