@@ -520,13 +520,14 @@ describe('typeWithin', () => {
     const open = vi.fn(async () => make())
     const sessionOf = keptSessions(open)
     const first = await sessionOf(page)
-    for (const ordinary of ['Protocol error (Runtime.evaluate): Cannot find context with specified id', 'Protocol error (Input.insertText): Execution context was destroyed']) {
+    // Chrome's 'Inspected target navigated or closed' comes on a live session in a cross-process navigation.
+    for (const ordinary of ['Protocol error (Runtime.evaluate): Cannot find context with specified id', 'Protocol error (Input.insertText): Execution context was destroyed', 'Protocol error (Runtime.evaluate): Inspected target navigated or closed']) {
       made[0]!.send.mockRejectedValueOnce(new Error(ordinary))
       await expect(first.send('m')).rejects.toThrow(ordinary)
       await expect((await sessionOf(page)).send('m')).resolves.toBe(0)
     }
     expect(open).toHaveBeenCalledTimes(1)
-    for (const gone of ['Target page, context or browser has been closed', 'Protocol error (Runtime.evaluate): Internal server error, session closed.', 'Session already detached. Most likely the page has been closed.', 'Protocol error (Page.getFrameTree): No session with given id', 'Target crashed ']) {
+    for (const gone of ['Target page, context or browser has been closed', 'Protocol error (Runtime.evaluate): Internal server error, session closed.', 'Session already detached. Most likely the page has been closed.', 'Protocol error (Page.getFrameTree): No session with given id', 'Protocol error (Page.getFrameTree): Session with given id not found.', 'Target closed', 'Target crashed ']) {
       const { page: tab, made: sessions, make: making } = keeping()
       const opening = vi.fn(async () => making())
       const kept = keptSessions(opening)
