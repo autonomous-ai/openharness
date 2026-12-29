@@ -30,7 +30,7 @@ const person = (letter: string, name: string) => ({
 const MACHINE = person('a', 'kim'), COLLEAGUE = person('d', 'dee')
 
 export interface WorldOptions {
-  /** A second computer of the person's, paired with the first. */
+  /** A second computer of the person's, paired with the first: a Pro may be plugged into either. */
   second?: boolean
   /** The tester's key file, in place of the fake relay's: null for none. */
   key?: string | null
@@ -60,24 +60,25 @@ async function signIn(backend: FakeBackend, who: typeof MACHINE, env: DaemonOpti
   return daemon
 }
 
-/** One of the person's computers. */
-export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: string; window: LocalClient }
+/** One of the person's computers. [dials]: the list of what is on its cable, in the person's hand. */
+export interface Desk { readonly daemon: IsolatedDaemon; readonly machineId: string; window: LocalClient; readonly dials: string }
 
 export class ChiefWorld {
   private words = 0
-  private unplugged = false
+  private readonly unplugged = new Set<ChiefPro>()
+  private readonly more: ChiefPro[] = []
   private readonly others: IsolatedDaemon[] = []
   private constructor(
     readonly backend: FakeBackend, readonly relay: ChiefRelay, readonly pro: ChiefPro,
-    readonly desk: Desk, readonly second: Desk | null, private readonly dials: string, private readonly fleet: Fleet | null,
+    readonly desk: Desk, readonly second: Desk | null, private readonly own: string, private readonly fleet: Fleet | null,
   ) {}
 
   static async start(options: WorldOptions = {}): Promise<ChiefWorld> {
     const folder = mkdtempSync(join(tmpdir(), 'chief-'))
-    const dials = join(folder, 'dials.json')
-    writeFileSync(dials, '[]')
+    const dials = ['dials.json', 'dials-second.json'].map((name) => join(folder, name))
+    for (const list of dials) writeFileSync(list, '[]')
     const relay = await ChiefRelay.start()
-    const env: DaemonOptions['env'] = { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dials, ...options.env }
+    const [env, envB] = dials.map((list): Record<string, string> => ({ CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: list, ...options.env as Record<string, string> }))
     const keep = (daemon: IsolatedDaemon) => {
       realForChief(daemon)
       if (options.key === null) return
@@ -90,10 +91,10 @@ export class ChiefWorld {
     try {
       let desks: Array<{ daemon: IsolatedDaemon; machineId: string }>
       if (options.second) {
-        fleet = await startFleet({ mutual: true, envA: env as Record<string, string> })
+        fleet = await startFleet({ mutual: true, envA: env, envB })
         backend = fleet.backend
         desks = [fleet.a, fleet.b]
-        keep(fleet.a.daemon)
+        for (const { daemon } of desks) keep(daemon)
       } else {
         backend = await FakeBackend.start()
         const daemon = await signIn(backend, MACHINE, env)
@@ -103,9 +104,9 @@ export class ChiefWorld {
         await daemon.start()
         desks = [{ daemon, machineId: MACHINE.machineId }]
       }
-      const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }) => ({ daemon, machineId, window: await LocalClient.connect(daemon, { machineId }) })))
+      const [desk, second] = await Promise.all(desks.map(async ({ daemon, machineId }, i) => ({ daemon, machineId, dials: dials[i], window: await LocalClient.connect(daemon, { machineId }) })))
       pro = await ChiefPro.open()
-      return new ChiefWorld(backend, relay, pro, desk, second ?? null, dials, fleet)
+      return new ChiefWorld(backend, relay, pro, desk, second ?? null, folder, fleet)
     } catch (error) {
       await pro?.close()
       await Promise.allSettled(daemons.map((daemon) => daemon.close()))
@@ -118,22 +119,27 @@ export class ChiefWorld {
   get daemon(): IsolatedDaemon { return this.desk.daemon }
   get log(): string { return this.daemon.log() }
 
-  /** The Pro goes on the cable, and Chief is there: the light. `dim`: it is not to be, as there is no Chief. */
-  async plug({ dim = false } = {}): Promise<void> {
-    if (this.unplugged) await this.pro.plugIn()
-    this.unplugged = false
-    writeFileSync(this.dials, JSON.stringify([{ serial: 'E2E-PRO', path: this.pro.path }]))
-    this.pro.dial.keepGreeting()
+  /** The Pro goes on [desk]'s cable, and Chief is there: the light. `dim`: it is not to be, as there is no Chief. */
+  async plug({ dim = false, desk = this.desk, pro = this.pro }: { dim?: boolean; desk?: Desk; pro?: ChiefPro } = {}): Promise<void> {
+    if (this.unplugged.delete(pro)) await pro.plugIn()
+    writeFileSync(desk.dials, JSON.stringify([{ serial: 'E2E-PRO', path: pro.path }]))
+    pro.dial.keepGreeting()
     const first = dim ? 'agents.end' : 'chief.ready'
-    try { await this.pro.dial.next((m) => m.t === first, 60_000, first) } catch (error) {
-      console.log(`---- daemon log\n${this.log.split('\n').filter((line) => /chief|devices|cable: dial/i.test(line)).slice(-40).join('\n')}`)
+    try { await pro.dial.next((m) => m.t === first, 60_000, first) } catch (error) {
+      console.log(`---- daemon log\n${desk.daemon.log().split('\n').filter((line) => /chief|devices|cable: dial/i.test(line)).slice(-40).join('\n')}`)
       throw error
     }
   }
-  async unplug(): Promise<void> {
-    this.unplugged = true
-    writeFileSync(this.dials, '[]')
-    await this.pro.lose()
+  async unplug(pro = this.pro): Promise<void> {
+    this.unplugged.add(pro)
+    for (const desk of [this.desk, this.second]) if (desk && readFileSync(desk.dials, 'utf8').includes(pro.path)) writeFileSync(desk.dials, '[]')
+    await pro.lose()
+  }
+  /** The person has another Pro. */
+  async anotherPro(): Promise<ChiefPro> {
+    const pro = await ChiefPro.open({ mac: 'e2:e0:00:00:00:0d' })
+    this.more.push(pro)
+    return pro
   }
 
   /** A colleague's computer, on another account, which they share with this person and this person has added. */
@@ -141,7 +147,7 @@ export class ChiefWorld {
     const daemon = await signIn(this.backend, COLLEAGUE)
     this.others.push(daemon)
     await daemon.start()
-    const desk: Desk = { daemon, machineId: COLLEAGUE.machineId, window: await LocalClient.connect(daemon, { machineId: COLLEAGUE.machineId }) }
+    const desk: Desk = { daemon, machineId: COLLEAGUE.machineId, dials: '', window: await LocalClient.connect(daemon, { machineId: COLLEAGUE.machineId }) }
     await until('both computers on the relay', () => (this.backend.nodeUp(COLLEAGUE.machineId) && this.backend.nodeUp(MACHINE.machineId)) || null, 30_000)
     const share = await until('sharing to be there', async () => { const answer = await desk.window.request('shared_machines', { action: 'set', emails: [], sameDomain: true }, 30_000); return answer.error ? null : answer }, 30_000, 500)
     if (share.sameDomain !== true) throw new Error(`not shared: ${JSON.stringify(share)}`)
@@ -193,28 +199,29 @@ export class ChiefWorld {
   }
 
   /** What the person says to Chief, heard as [words]. */
-  tell(words: string): string {
+  tell(words: string, pro = this.pro): string {
     this.backend.speech = words
-    return this.pro.speak()
+    return pro.speak()
   }
 
   /** Chief's own folder, whatever the account's is called. */
-  get folder(): string {
-    const root = join(this.daemon.dataDir, 'chief')
+  get folder(): string { return this.folderOn(this.desk) }
+  folderOn(desk: Desk): string {
+    const root = join(desk.daemon.dataDir, 'chief')
     const accounts = readdirSync(root).filter((name) => statSync(join(root, name)).isDirectory())
     if (accounts.length !== 1) throw new Error(`Chief's folder holds ${accounts.join(', ') || 'nothing'}`)
     return join(root, accounts[0])
   }
   /** Each decision as it stands: the last line of its id. */
-  decisions(): Decision[] {
+  decisions(desk = this.desk): Decision[] {
     let text = ''
-    try { text = readFileSync(join(this.folder, 'decisions.jsonl'), 'utf8') } catch { return [] }
+    try { text = readFileSync(join(this.folderOn(desk), 'decisions.jsonl'), 'utf8') } catch { return [] }
     const last = new Map<string, Decision>()
     for (const line of text.split('\n')) if (line) { const one = JSON.parse(line) as Decision; last.set(one.id, one) }
     return [...last.values()]
   }
-  /** Every file Chief keeps, and its mode: name, permissions, text. */
-  files(): Array<{ path: string; mode: number; text: string }> {
+  /** Every file Chief keeps on [desk], and its mode: name, permissions, text. */
+  files(desk = this.desk): Array<{ path: string; mode: number; text: string }> {
     const all: Array<{ path: string; mode: number; text: string }> = []
     const walk = (path: string) => {
       const stat = statSync(path)
@@ -223,7 +230,7 @@ export class ChiefWorld {
         for (const name of readdirSync(path)) walk(join(path, name))
       } else if (stat.isFile()) all.push({ path, mode: stat.mode & 0o777, text: readFileSync(path, 'utf8') })
     }
-    walk(join(this.daemon.dataDir, 'chief'))
+    walk(join(desk.daemon.dataDir, 'chief'))
     return all
   }
 
@@ -251,9 +258,9 @@ export class ChiefWorld {
     return [...all]
   }
   /** Chief's process, and the Claude Codes it runs: by whose child each is, never by name. */
-  chiefPids(): { chief: number[]; sessions: number[] } {
+  chiefPids(desk = this.desk): { chief: number[]; sessions: number[] } {
     const rows = this.table()
-    const devices = new Set(this.daemon.servicePids('devices'))
+    const devices = new Set(desk.daemon.servicePids('devices'))
     const chief = rows.filter((row) => devices.has(row.ppid) && row.command.includes('__chief')).map((row) => row.pid)
     return { chief, sessions: rows.filter((row) => chief.includes(row.ppid)).map((row) => row.pid) }
   }
@@ -261,7 +268,7 @@ export class ChiefWorld {
   async close(): Promise<void> {
     this.desk.window.close()
     this.second?.window.close()
-    await this.pro.close()
+    for (const pro of [this.pro, ...this.more]) await pro.close()
     await Promise.allSettled(this.others.map((daemon) => daemon.close()))
     if (this.fleet) await this.fleet.close()
     else {
@@ -269,7 +276,7 @@ export class ChiefWorld {
       await this.backend.close()
     }
     await this.relay.close()
-    rmSync(join(this.dials, '..'), { recursive: true, force: true })
+    rmSync(this.own, { recursive: true, force: true })
   }
 }
 

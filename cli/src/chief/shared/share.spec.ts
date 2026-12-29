@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefLine } from '../types.js'
 import { Book } from './book.js'
-import { AGAIN_MS, FIRST_MS, HERE_MS, OVER_MS, PAGE_BYTES, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
+import { AGAIN_MS, FIRST_MS, HERE_MS, OVER_MS, PAGE_BYTES, RETRY_MOST_MS, Share, SOON_MS, TAKE_MS, TAKEN_MS } from './share.js'
 
 const root = mkdtempSync(join(tmpdir(), 'chief-share-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -24,6 +24,7 @@ class Computer {
   readonly lines: string[] = []
   isOn = true
   isOld = false
+  isStarting = false
   isKnown = true
   /** How far its clock is off. */
   skew = 0
@@ -73,6 +74,7 @@ async function ask(from: Computer, to: Computer, payload: Record<string, unknown
     throw new Error('notice_post timed out')
   }
   if (to.isOld) throw new Error('BAD_REQUEST')
+  if (to.isStarting) throw new Error('NOT_ALLOWED')
   inFlight++
   try {
     await new Promise((next) => setImmediate(next))
@@ -181,6 +183,27 @@ describe('what is written on one computer', () => {
     // Sealed it is a third more, and the relay takes 256 KB from a computer.
     expect(Math.max(...sent.map((one) => one.bytes)) * 4 / 3).toBeLessThan(250 * 1024)
   }, 60_000)
+
+  it('is asked for again soon where no answer came, less and less often, and never of one that is off', async () => {
+    const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    // It is on, and does not answer yet: its devices are starting.
+    laptop.isStarting = true
+    await desk.plug()
+    desk.write('one')
+    await pass(3_500)
+    const asked = sent.length
+    expect(asked).toBeGreaterThanOrEqual(3)
+    expect(desk.lines).toEqual(['[chief] share: a computer did not answer (NOT_ALLOWED)'])
+    await pass(60 * 60_000)
+    expect((sent.length - asked) / 60).toBeLessThan(1.5)
+    laptop.isStarting = false
+    await pass(RETRY_MOST_MS)
+    expect(laptop.talk).toEqual(['one'])
+    laptop.isOn = false
+    sent = []
+    await pass(60 * 60_000)
+    expect(sent.filter(({ from }) => from === 'desk')).toEqual([])
+  })
 
   it('is said in no log line', async () => {
     const [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
@@ -291,6 +314,15 @@ describe('the one that thinks', () => {
     expect(mini.thinks).toBeUndefined()
     await pass(200)
     expect(mini.thinks).toBe(true)
+    // One that answers a moment later is waited for.
+    const air = new Computer('air')
+    desk.isStarting = true
+    air.share.proCame(); air.run()
+    await pass(500)
+    expect(air.thinks).toBeUndefined()
+    desk.isStarting = false
+    await pass(1_000)
+    expect([air.thinks, air.talk]).toEqual([true, ['decided']])
   })
 
   it('remembers how far another had thought after its own start, with that computer off', async () => {

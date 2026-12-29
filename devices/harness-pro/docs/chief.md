@@ -99,6 +99,7 @@ Chief to devices:
 | `{"type":"chiefKeys","ids":["…"]}` | Live's order, the agent the person wrote to last first, on any computer: 100 at most, as a Pro holds. One spoken to from the Pro goes first at once. |
 | `{"type":"chiefWrote","to":"<ISO>"}` | Chief wrote in its files, and has thought about everything until then. |
 | `{"type":"chiefTake","id":"d142-k3f"}` | `{"ok":true}`: the person's words for it may go. `{"ok":false}`: they answered it on another computer. |
+| `{"type":"chiefForget"}` | From `harness chief forget`, not from Chief: `{"ok":true,"later":["MacBook"]}` once it is so ([Forgetting](#forgetting)), `{"ok":false}` when it could not be done here. |
 | `{"type":"chiefSend","agentId":"…","text":"…","machine":"…"}` | `{"ok":true,"held":false}` once the agent took it (the green light follows), `held` when it waits for the agent's turn to end; `{"ok":false,"reason":"…"}`, a sentence Chief can say. On any of the person's computers; `machine`, which one, may be left out. An agent with a question of its own on its screen is answered: `text` that is just one of its choices picks it, any other is typed whole as its answer, 1,200 bytes at most, where it takes one (Codex's does not). Never answered: a permission, several questions at once, one that takes several choices, and what its engine asks for itself. |
 
 ## Chief's process
@@ -202,6 +203,9 @@ All of it on the computer Chief runs on, in `<data folder>/chief/<account>/`, a 
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
 | `running.json`: that Chief runs, since when, and what it waits for | as it starts and is ready | 100 bytes | as it ends |
+| `book.json`: this folder's letters, and what is forgotten ([Forgetting](#forgetting)) | with the folder, and as the person says so | under 1 KB | kept: it says what is never taken back |
+| `share.json`: how far a Chief on another computer has thought | as that says so | 50 bytes | replaced |
+| `run.lock`: whose the folder is, for as long as Chief runs; `book.lock`: one write at a time | by whoever has it | 200 bytes | as it is let go |
 | `claude/`: the two sessions' own files | by Claude Code | 100 MB | 7 days |
 
 What leaves the computer, where it goes and how long it is kept: [Behind the sign-in](#behind-the-sign-in). A release needs
@@ -222,7 +226,6 @@ each of their own computers that is on. What agents wrote is not copied: every c
 | `talk.jsonl` | Every line, by its time. |
 | `rules.jsonl`: a line each time a rule is kept or dropped | Every line. The newest word on a rule stands. `rules.md` is written from it, and what the person changed there by hand is taken up. |
 | `page.md` | The newest. A Chief that thinks keeps its own. |
-| `harness chief forget` | It goes to every computer: what was written before it is deleted there, and taken from nobody again. |
 
 - **A line is known by where it was written:** `on`, eight letters made with the folder that name no computer; `n`, 1, 2, 3
   there; `w`, when, never before the line it changes. A computer says how far it has each `on` and is given what comes after,
@@ -237,9 +240,11 @@ of it, so nothing is new there. It is taken only from another computer of the ac
 one, a guest or a phone. The relay passes it on and keeps nothing.
 
 **When.** Within half a second of a line; as a Pro says hello, before Chief is up; as a computer comes back; and every ten
-minutes, for what was missed. Every computer that is on takes a copy, with a Pro or without: the one they sit down at next
-knows it all, also when the last one is closed by then. On one that has no device this starts the devices process, about
-30 MB.
+minutes, for what was missed. One that is on and does not answer is asked again after a second, then after twice as long
+each time, up to a minute: it may be starting, or back before the relay has noticed. Every computer that is on takes a copy,
+with a Pro or without: the one they sit down at next knows it all, also when the last one is closed by then. On one that has
+no device this starts the devices process, about 30 MB. A Chief that starts shows what it has at once, and thinks once it has
+heard every computer that is on, 10 s at most.
 
 **One thinks.** Every Chief reads the agents. One looks and thinks: the one whose Pro came last. The others rest: they show
 its decisions, talk with the person and take their answers, and it hears of those as of its own. It says it is there every
@@ -263,19 +268,46 @@ computer that does not answer in that time stops nothing.
 1. Growth: a decision is about 5 KB over its life, so 50 a day are 90 MB a year, a tenth of that as it travels; kept, as
    Chief learns from them. Talk 30 days; rules a few hundred lines; the page one copy. A purged agent's decisions stay.
 2. Concurrency: every file but the page only grows, and a line is written whole. A computer's own lines are written by its
-   Chief, the others' by its devices process. The one rewrite, of talk past 30 days, holds a lock both take.
+   Chief, the others' by its devices process, one write at a time (`book.lock`). A file is written anew only for talk past
+   30 days and to forget.
 3. Read cost: what comes after what the other has, found by a mark each megabyte: a line is one small request and its
-   answer. A year for a new computer is about 40 requests of 256 KB.
-4. Scale: 16 computers, as notices have. A line of 16 KB, a frame of 256 KB. The log says how far behind a computer was.
+   answer. A year for a new computer is about 150 requests, a minute or two, while it is used already.
+4. Scale: 16 computers, as notices have. A line of 64 KB. A request of 160 KB packed, as the relay takes 256 KB from a
+   computer, sealed. The log says how many lines came from another computer.
 5. Compatibility: a Harness from before this refuses the request, and is asked again when it is next back. A line is kept
    and passed on as it came, with what a newer Chief wrote in it.
 6. Migration and rollback: lines from before are given `on`, `n` and `w`, and ids their letters, once. A Chief from before
    reads the file as it did, by the last line of an id.
-7. Audience: the account's own computers, asked at each request (`noticeSender`). `forget` reaches each copy.
+7. Audience: the account's own computers, asked at each request (`noticeSender`). [Forgetting](#forgetting) reaches each copy.
 8. Identity: each computer's own, as its notices. Another account signed in has another folder.
 9. Failure: Chief works on alone, and the log says once that a computer could not be reached. Nothing waits for another
    computer but words for an agent, for 700 ms.
 10. Platforms: macOS, Linux and Windows the same.
+
+## Forgetting
+
+`harness chief forget` deletes all that Chief keeps for the account, on each of the person's computers. It says so once it is
+so, and never before.
+
+1. **Chief ends.** The devices process stops it, and waits until it lets its folder go: it holds `run.lock` for as long as it
+   runs, sessions and all. So nothing of before is in a memory that could write it again.
+2. **The folder goes, whole,** whatever part of Chief wrote in it. `book.json` alone is left, with new letters and with what is
+   forgotten: how many lines of each computer were there, which is exact where a clock is not, and the time, for lines that had
+   not come here. None of it is ever taken from another computer again.
+3. **Chief starts over,** from the agents' last day.
+4. **Each other computer that is on does the same** before the command ends. One that could not be told is named, `MacBook is told
+   when it is back`, and is: by the computer where it was said, or by any where Chief works. What was forgotten is the first
+   thing two computers tell each other, so nothing of it is given or taken before. What was written there after it stays.
+
+- *It breaks off* (a crash, a file another program holds): `book.json` says so, and the folder is deleted before anything in it
+  is read again. The command says that it may not be done.
+- *No devices process:* then there is no Chief here. One is started for the other computers' sake; where Harness does not run,
+  the command deletes the folder itself and says that the others were not told.
+- *Not in it:* what the agents keep themselves, which is where Chief starts over from; a computer that is not linked with the
+  others, whose Chief is one of its own; a training set already made of it.
+
+Measured on two computers over the end-to-end relay: gone here 80 ms after Chief ended, on the other 100 ms later, and both
+Chiefs ready again within two seconds.
 
 ## Behind the sign-in
 

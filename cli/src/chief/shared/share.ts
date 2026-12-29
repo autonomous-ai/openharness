@@ -21,8 +21,12 @@ export const HERE_MS = 30_000
 export const OVER_MS = 90_000
 /** For what was missed. */
 export const AGAIN_MS = 10 * 60_000
-/** The longest Chief waits, as it starts, for what the other computers have: thinking before, it would bring again what the
- *  person has decided there. */
+/** One that is on and did not answer is asked again: it may be starting, or back before the relay has noticed. Each wait is
+ *  twice the last. */
+export const RETRY_MS = 1_000
+export const RETRY_MOST_MS = 60_000
+/** The longest Chief waits, as it starts, for every other computer that is on: thinking before it has heard them, it would
+ *  bring again what the person has decided there. */
 export const FIRST_MS = 10_000
 /** The person is waiting for their words to go. */
 export const TAKE_MS = 700
@@ -100,7 +104,9 @@ interface Peer {
   isDue: boolean
   /** It answered that it knows no such request: asked again when it is next back. */
   isOld: boolean
-  isSilent: boolean
+  /** How often in a row it did not answer. */
+  failures: number
+  retry?: NodeJS.Timeout
 }
 
 export interface ShareDeps {
@@ -157,23 +163,21 @@ export class Share {
     this.thinks = undefined
     this.deps.changed?.()
     this.begin()
-    if (!this.isSettled && !this.timers.has('first')) this.timers.set('first', setTimeout(() => this.settle(), FIRST_MS))
-    this.first()
+    if (!this.isSettled && !this.timers.has('first')) this.timers.set('first', setTimeout(() => { this.isSettled = true; this.decide() }, FIRST_MS))
+    this.exchangeAll()
     this.decide()
   }
 
   /** The account's computers are known, for the first time or anew. */
-  listed(): void { if (this.proAt || this.isWaiting) this.first() }
-
-  private first(): void {
-    const isKnown = this.deps.computers() !== null
-    void Promise.all(this.exchangeAll((peer) => !peer.said || !this.isSettled)).then(() => { if (isKnown && this.since) this.settle() })
+  listed(): void {
+    if (!this.proAt && !this.isWaiting) return
+    this.exchangeAll((peer) => !peer.said)
+    this.decide()
   }
 
-  private settle(): void {
-    clearTimeout(this.timers.get('first'))
-    this.isSettled = true
-    this.decide()
+  /** Every computer that is on was heard since Chief is at work here. */
+  private isAllHeard(): boolean {
+    return this.deps.computers()?.every(({ id, isOn }) => { const { said, isOld } = this.peer(id); return !isOn || !!said || isOld }) ?? false
   }
 
   chiefWent(): void {
@@ -195,6 +199,7 @@ export class Share {
   back(machineId: string): void {
     const peer = this.peer(machineId)
     peer.isOld = false
+    peer.failures = 0
     peer.attempt++
     peer.exchanging = null
     if (this.proAt || this.isWaiting) void this.exchange(peer)
@@ -218,6 +223,7 @@ export class Share {
   stop(): void {
     this.isStopped = true
     for (const timer of this.timers.values()) clearTimeout(timer)
+    for (const { retry } of this.peers.values()) clearTimeout(retry)
     this.timers.clear()
   }
 
@@ -265,12 +271,19 @@ export class Share {
 
   private peer(id: string): Peer {
     let peer = this.peers.get(id)
-    if (!peer) this.peers.set(id, peer = { id, exchanging: null, attempt: 0, isDue: false, isOld: false, isSilent: false })
+    if (!peer) this.peers.set(id, peer = { id, exchanging: null, attempt: 0, isDue: false, isOld: false, failures: 0 })
     return peer
   }
 
   private exchangeAll(which: (peer: Peer) => boolean = () => true): Promise<void>[] {
     return (this.deps.computers() ?? []).filter(({ isOn }) => isOn).map(({ id }) => this.peer(id)).filter((peer) => !peer.isOld && which(peer)).map((peer) => this.exchange(peer))
+  }
+
+  private askAgain(peer: Peer): void {
+    clearTimeout(peer.retry)
+    if (this.isStopped || !(this.proAt || this.isWaiting)) return
+    // One that is off is heard of when it is back.
+    peer.retry = setTimeout(() => { this.exchangeAll((one) => one === peer) }, Math.min(RETRY_MS * 2 ** (peer.failures - 1), RETRY_MOST_MS))
   }
 
   /** Until neither has more for the other. One at a time with each: what comes up meanwhile goes in one more. */
@@ -297,7 +310,7 @@ export class Share {
             if (!(theirs.more && took) && !(tookOurs && await this.owes(peer))) break
           }
         }
-        peer.isSilent = false
+        peer.failures = 0
       } catch (error) {
         if (attempt !== peer.attempt) return
         // The lane's own error says what it was in its message, as a code.
@@ -307,8 +320,8 @@ export class Share {
           // Nothing was ever kept there.
           if (this.open) this.isTold(this.open, peer.id)
         }
-        if (!peer.isSilent) this.deps.log(peer.isOld ? '[chief] share: a computer has no Chief to share with' : `[chief] share: a computer did not answer (${errorKind(failed)})`)
-        peer.isSilent = true
+        if (!peer.failures++) this.deps.log(peer.isOld ? '[chief] share: a computer has no Chief to share with' : `[chief] share: a computer did not answer (${errorKind(failed)})`)
+        if (!peer.isOld) this.askAgain(peer)
       } finally {
         if (attempt === peer.attempt) peer.exchanging = null
         if (lines) this.deps.log(`[chief] share: ${lines} lines from another computer`)
@@ -385,7 +398,7 @@ export class Share {
     const said = saidIn(payload)
     if (!said) return { error: 'BAD_REQUEST' }
     const peer = this.peer(machineId)
-    peer.isOld = peer.isSilent = false
+    peer.isOld = false
     try {
       const count = await this.hear(peer, said)
       if (count) this.deps.log(`[chief] share: ${count} lines from another computer`)
@@ -463,7 +476,9 @@ export class Share {
 
   /** The Chief whose Pro came last, of those at work. Told to this computer's when it changes. */
   private decide(): void {
-    if (!this.since || !this.isSettled || this.isStopped) return
+    if (!this.since || this.isStopped) return
+    if (!this.isSettled && this.isAllHeard()) this.isSettled = true
+    if (!this.isSettled) return
     // Opened, it knows how far another computer's Chief had thought, also with that computer off.
     const mine = { since: this.since, me: this.book()?.me ?? '' }, thinks = !this.others().some(({ said }) => isLater(said!, mine))
     if (this.thinks === thinks) return
