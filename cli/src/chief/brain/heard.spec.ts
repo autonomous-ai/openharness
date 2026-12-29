@@ -317,8 +317,8 @@ it('they do not know what it is about', () => all(asksBackground,
   ['what do you think', 'what are my options', 'yes', "what's going on", 'say that again', 'why is the shop stuck', 'what is Site doing', 'I do not want that', 'có gì mới không', 'what was that']))
 
 it('they do not know what a thing in it is, or is for', () => all(asksWhatFor,
-  ['What is the issue here?', "What's what's a Mazda ski for?", 'what is the test key for', 'what do you mean by the Mac desk?', 'what do you need the test key for', "what's this about", 'what is it', 'chìa khoá này để làm gì vậy', 'để làm gì', 'có chuyện gì vậy'],
-  ['what is Docs waiting for', 'what are you looking for', 'yes', 'what do you think', 'what is the weather', 'go for it', 'what is new', 'why do we need it', 'how is the shop']))
+  ["I still don't get it, what is it for?", 'Sorry, what is it for? I do not understand.', 'What is the issue here?', "What's what's a Mazda ski for?", 'what is the test key for', 'what do you mean by the Mac desk?', 'what do you need the test key for', "what's this about", 'what is it', 'chìa khoá này để làm gì vậy', 'để làm gì', 'có chuyện gì vậy'],
+  ['Yes, please.', 'Sure, go ahead.', 'No, thanks.', 'Okay, yes.', 'Yes. Thanks.', 'No. Leave it.', 'Ừ, làm đi.', 'Yes. What is it for?', 'what is Docs waiting for', 'what are you looking for', 'yes', 'what do you think', 'what is the weather', 'go for it', 'what is new', 'why do we need it', 'how is the shop']))
 
 it('they ask what they can choose from', () => all(asksOptions, ['what are my options', 'what can I choose?', 'read me the options', 'có những lựa chọn nào', 'phương án nào'], ['what do you think', 'which one', 'yes', 'what are you talking about', 'chọn cái đầu']))
 

@@ -178,6 +178,16 @@ describe('"what is that for?"', () => {
     expect(devices.sends).toEqual([expect.objectContaining({ text: expect.stringMatching(/^Yes, get it/) })])
     expect(decisions.get(d.id)!.call).toBe(0)
   })
+  it.each(['Yes, please.', 'Yes, do it.', 'Sure, go ahead.', 'Okay, yes.', 'Yes. Thanks.', 'Yeah, okay, go.', 'Ừ, làm đi.'])('and "%s" is the yes to it, and no question', async (words) => {
+    const d = await put(ABOUT)
+    expect(await say(words)).toMatch(/^(?:Sent!|Done, your message is there\.|They have your message now\.|Đã |Gửi )/)
+    expect(decisions.get(d.id)!.call).toBe(0)
+  })
+  it('nor is "No, thanks."', async () => {
+    const d = await put(ABOUT)
+    await say('No, thanks.')
+    expect(decisions.get(d.id)!.call).toBe(1)
+  })
   it('asked once more, it comes in other words, and with none written down too', async () => {
     mind = () => '<say>[calm] Your shop takes real cards, and the tests must not. That is why they need one of their own. Get it?</say>'
     await put(ABOUT)
