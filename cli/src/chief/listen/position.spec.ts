@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Said } from './history.js'
 import type { KeptLine } from './kept.js'
-import { holds, newAfter } from './position.js'
+import { afterSigns, holds, newAfter } from './position.js'
 
 const said = (words: string): Said[] => words.split(' ').map((text) => ({ from: 'agent', text }))
 const kept = (words: string): KeptLine[] => said(words).map(({ from, text }, i) => ({ n: i + 1, at: '', from, text }))
@@ -41,6 +41,26 @@ describe('a place found by the words alone', () => {
 
   it('takes the same words of another author for others', () => {
     expect(newAfter([{ n: 1, at: '', from: 'person', text: 'a' }], said('a b'), true)).toBeNull()
+  })
+})
+
+describe('among updates, which an older file has none of', () => {
+  /** `b*` is an update. */
+  const mixed = (words: string): Said[] => words.split(' ').map((one) => ({ from: 'agent', text: one.replace('*', ''), ...(one.endsWith('*') ? { update: true as const } : {}) }))
+  const keptMixed = (words: string): KeptLine[] => mixed(words).map((one, i) => ({ n: i + 1, at: '', from: one.from, text: one.text, ...(one.update ? { update: true as const } : {}) }))
+
+  it('finds the place by the rest', () => {
+    const history = mixed('a u* b v* c w* d x* e y* f')
+    expect(newAfter(keptMixed('a b c d'), history, false)).toBe(7)
+    expect(newAfter(keptMixed('a u* b v* c w* d x*'), history, false)).toBe(7)
+    expect(newAfter(keptMixed('u* q*'), history, true)).toBeNull()
+  })
+
+  it('counts none of them in a mark', () => {
+    const history = mixed('a u* b v* c')
+    expect(holds({ session: 's', cursor: 'c', taken: 2 }, history, keptMixed('x a b v*'))).toBe(true)
+    expect(holds({ session: 's', cursor: 'c', taken: 2 }, history, keptMixed('x a c'))).toBe(false)
+    expect([0, 1, 2, 3].map((count) => afterSigns(history, count))).toEqual([0, 1, 3, 5])
   })
 })
 

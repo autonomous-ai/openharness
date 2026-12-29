@@ -21,6 +21,8 @@ export interface ChiefMessage {
   text: string
   /** It was longer than a message may be here: this is its start and its end. */
   cut?: true
+  /** Of `agent`: told in passing, between two calls of its turn (listen/history.ts). What a turn ends with is its answer. */
+  update?: true
 }
 
 export type ChiefState = 'working' | 'idle' | 'asking' | 'failed' | 'stopped' | 'gone'

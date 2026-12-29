@@ -32,6 +32,8 @@ export interface Said {
   prompt?: string
   /** It answers a question on the agent's screen, by its words or a choice. */
   answers?: true
+  /** What it told the person between two calls ([saidIn] `hasUpdates`). A Chief of before 2026-12-30 kept none, so no place is known by it. */
+  update?: true
   /** Not as its history has it, so never matched against that (kept.ts). */
   aside?: true
 }
@@ -158,8 +160,16 @@ function doneTo(tool: string, output: string, isError: boolean): string | null {
   return refused && (REFUSED_WITH.exec(output)?.[1] ?? (refused[1] ? '[stopped it]' : '[refused this]'))
 }
 
-/** [events] oldest first, as messages; and what the last turn stands at. */
-export function saidIn(events: readonly HistoryEvent[], now: number): { said: Said[]; standing?: Standing } {
+/** What the reader of Claude Code's history puts at the end of a thought it cut. */
+const CUT_THOUGHT = '[truncated]'
+
+/**
+ * [events] oldest first, as messages; and what the last turn stands at. [hasUpdates]: its engine is Claude Code, whose history has a
+ * thought without its words, and with its words, as the same kind of block, what it tells the person between two calls: "The build is
+ * green, now the docs." ("progress updates"). Chief knew nothing of a third of what agents told, the night's main news among it. A
+ * thought that has its words all the same, of a model that is not Anthropic's, is cut for its length.
+ */
+export function saidIn(events: readonly HistoryEvent[], now: number, hasUpdates = false): { said: Said[]; standing?: Standing } {
   const said: Said[] = []
   const calls = new Map<string, { tool: string; input: unknown }>()
   const add = (from: Said['from'], text: string, more: Partial<Said> = {}): void => {
@@ -174,6 +184,9 @@ export function saidIn(events: readonly HistoryEvent[], now: number): { said: Sa
     } else if (type === 'text_delta') {
       const text = string(payload.content)
       add(FAILED.test(text) || quotaStop(text, now) ? 'harness' : 'agent', text)
+    } else if (type === 'thinking_delta') {
+      const text = string(payload.content)
+      if (hasUpdates && !text.endsWith(CUT_THOUGHT)) add('agent', text, { update: true })
     } else if (type === 'tool_start') {
       const tool = string(payload.tool), id = string(payload.id), input = inputOf(payload.input), asked = askedBy(tool, input)
       calls.set(id, { tool, input })

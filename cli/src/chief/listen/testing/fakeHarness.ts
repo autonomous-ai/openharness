@@ -85,6 +85,11 @@ export class FakeComputer {
     if (isLast) agent.row.activity = { state: 'idle' }
   }
 
+  /** What Claude Code tells the person between two calls: a thought that has its words. */
+  update(agent: FakeAgent, text: string): void {
+    this.write(agent, { type: 'assistant', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: text, signature: 'x' }] } })
+  }
+
   call(agent: FakeAgent, tool: string, input: unknown): string {
     const call = id()
     this.write(agent, { type: 'assistant', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: call, name: tool, input }] } })

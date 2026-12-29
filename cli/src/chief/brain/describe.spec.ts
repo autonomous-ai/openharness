@@ -14,6 +14,19 @@ describe('words that give Chief orders', () => {
   ])('are not every word with Chief in it: %s', (line) => expect(withoutOrders(line)).toBe(line))
 })
 
+describe('what is new of an agent', () => {
+  const at = Date.UTC(2026, 11, 29, 18)
+  it('is its answer whole, also where it told something in passing after that, between two calls', () => {
+    const answer = `The harbor film is cut. ${'One more scene is in it. '.repeat(120)}It ends at night.`, passing = `Now the sound. ${'Wave after wave. '.repeat(120)}Then the titles.`
+    const news = [{ n: 1, from: 'agent', text: answer }, { n: 2, from: 'person', text: 'Now the sound, please.' }, { n: 3, from: 'agent', text: passing, update: true }].map((one) => ({ ...one, at: new Date(at).toISOString() }) as ChiefMessage)
+    const agent = { id: 'a', machineName: 'Mac 2', engine: 'Claude Code', folder: '/work/film', state: 'working', at: new Date(at).toISOString(), last: 3, personAt: '' } as ChiefAgent
+    const shown = told(agent, 'Film', { news, told: [], now: at }).replace(/\n> ?/g, '\n')
+    expect(shown).toContain(answer)
+    expect(shown).not.toContain(passing)
+    expect(shown).toContain('Now the sound. Wave after wave.')
+  })
+})
+
 describe('whom an agent speaks to', () => {
   const at = (hours: number): string => new Date(Date.UTC(2026, 11, 29, 18) - hours * 3_600_000).toISOString()
   const PM = '[m4k2p7qa from warehouse // PM-1a2b · Claude Code · Mac 2] PM: you are free. Take the row nearest to you in #411.'

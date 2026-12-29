@@ -84,7 +84,7 @@ export function describe(agent: ChiefAgent, name: string, { news, told, circle, 
 
   // Its last words first, or those to judge, then what was said to it, then back from the end while there is room; of its
   // calls only the last few.
-  const last = news.find((m) => m.n === judge && m.from !== 'tool') ?? news.findLast((m) => m.from === 'agent' || m.from === 'harness')
+  const last = news.find((m) => m.n === judge && m.from !== 'tool') ?? news.findLast((m) => (m.from === 'agent' && !m.update) || m.from === 'harness') ?? news.findLast((m) => m.from === 'agent')
   const calls = new Set(news.filter((m) => m.from === 'tool').slice(-CALLS_SHOWN))
   const fits = new Map<ChiefMessage, string>()
   if (last) fits.set(last, shown(last, LAST_CHARS))

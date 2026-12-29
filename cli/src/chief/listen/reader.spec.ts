@@ -348,6 +348,33 @@ describe('after a restart', () => {
     expect(reader!.agent(agent.id)!.person).toBe((await reader!.read(agent.id)).at(-2)!.n)
   })
 
+  it('has what an agent tells between its calls, each once, also where a file from before has none of it', async () => {
+    const agent = here.agent('api')
+    const step = (n: number): void => { here.update(agent, `Step ${n} is done.`); here.call(agent, 'Bash', { command: `step ${n}` }) }
+    here.prompt(agent, 'build it')
+    for (let n = 0; n < 12; n++) step(n)
+    await open()
+    const all = (to: number): string[] => ['person: build it', ...Array.from({ length: to }, (_, n) => [`agent: Step ${n} is done.`, `tool: Bash step ${n}`]).flat()]
+    expect(await kept(agent.id)).toEqual(all(12))
+    await reader!.close()
+    // As a Chief of before kept it, and it goes on in the same turn.
+    const path = join(folder, 'events', 'here', `${agent.id}.jsonl`)
+    writeFileSync(path, readFileSync(path, 'utf8').split('\n').filter((line) => !line.includes('"update":true')).join('\n'))
+    const old = all(12).filter((line) => !line.startsWith('agent'))
+    step(12)
+    here.update(agent, 'Nearly there.')
+    await open()
+    expect(await kept(agent.id)).toEqual([...old, 'agent: Step 12 is done.', 'tool: Bash step 12', 'agent: Nearly there.'])
+    await reader!.close()
+    // state.json is from before the crash: its place is found by the words.
+    const state = JSON.parse(readFileSync(join(folder, 'state.json'), 'utf8')) as Record<string, unknown>
+    writeFileSync(join(folder, 'state.json'), JSON.stringify(state).replace(/"taken":\d+/g, '"taken":2'))
+    step(13)
+    here.say(agent, 'Built.')
+    await open()
+    expect(await kept(agent.id)).toEqual([...old, 'agent: Step 12 is done.', 'tool: Bash step 12', 'agent: Nearly there.', 'agent: Step 13 is done.', 'tool: Bash step 13', 'agent: Built.'])
+  })
+
   it('takes "continue" said again and again for what it is each time', async () => {
     const agent = here.agent('api')
     here.turn(agent, 'continue', 'ok')

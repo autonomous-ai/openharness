@@ -74,7 +74,7 @@ export function parseLine(line: string): KeptLine | null {
 }
 
 /** A message alone, as the parts of Chief share it. */
-const message = ({ n, at, from, text, cut }: KeptLine): ChiefMessage => ({ n, at, from, text, ...(cut ? { cut } : {}) })
+export const shared = ({ n, at, from, text, cut, update }: KeptLine): ChiefMessage => ({ n, at, from, text, ...(cut ? { cut } : {}), ...(update ? { update } : {}) })
 
 export class Kept {
   readonly folder: string
@@ -150,14 +150,16 @@ export class Kept {
     atomicWriteFile(this.path(machine, agent), lines.map((line) => `${JSON.stringify(line)}\n`).join(''), 'cache')
   }
 
-  /** The newest [count] lines that are in its agent's own history, oldest first. */
+  /** The newest [count] lines that are in its agent's own history, oldest first, with the updates among and after them. */
   tail(machine: string, agent: string, count: number): KeptLine[] {
     this.last(machine, agent)
     const found: KeptLine[] = []
+    let left = count
     for (const line of newestFirst(this.path(machine, agent))) {
       const kept = parseLine(line)
-      if (kept && !kept.aside) found.push(kept)
-      if (found.length >= count) break
+      if (!kept || kept.aside) continue
+      found.push(kept)
+      if (!kept.update && !--left) break
     }
     return found.reverse()
   }
@@ -169,7 +171,7 @@ export class Kept {
       const kept = parseLine(line)
       if (!kept || (before !== undefined && kept.n >= before)) continue
       if (after !== undefined && kept.n <= after) break
-      found.push(message(kept))
+      found.push(shared(kept))
       if (after === undefined && found.length >= limit) break
     }
     found.reverse()

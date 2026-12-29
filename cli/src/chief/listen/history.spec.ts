@@ -30,6 +30,23 @@ describe('a conversation as it is kept', () => {
     expect(said(line('user', [{ type: 'text', text: 'make it like [Image #1]' }, picture]))).toEqual(['person: make it like [Image #1]'])
   })
 
+  it('has what Claude Code tells between two calls, which stands among its thoughts, and no thought', () => {
+    const lines = [
+      line('user', 'fix the login'),
+      line('assistant', [{ type: 'thinking', thinking: '', signature: 'x' }]),
+      line('assistant', [{ type: 'thinking', thinking: 'The login works again. Now the tests.', signature: 'x' }]),
+      call('t1', 'Bash', { command: 'npm test' }),
+      result('t1', 'ok'),
+      line('assistant', [{ type: 'thinking', thinking: `Okay, they want the login fixed. ${'Let me think about it. '.repeat(40)}` }]),
+      line('assistant', [{ type: 'text', text: 'Fixed.' }]),
+    ]
+    const all = saidIn(messagesToEvents(lines), NOW, true).said
+    expect(all.map(({ from, text }) => `${from}: ${text}`)).toEqual(['person: fix the login', 'agent: The login works again. Now the tests.', 'tool: Bash npm test', 'agent: Fixed.'])
+    expect(all.map(({ update }) => update === true)).toEqual([false, true, false, false])
+    // Another engine's thoughts have their words, and are none of these.
+    expect(said(...lines)).toEqual(['person: fix the login', 'tool: Bash npm test', 'agent: Fixed.'])
+  })
+
   it('has no key in it, a call\'s before it is cut', () => {
     const key = ['gh', 'p_', 'aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY', 'abcd'].join('')
     const lines = said(line('user', `use ${key}`), call('t1', 'Bash', { command: `${'x'.repeat(280)} TOKEN=${key}` }))

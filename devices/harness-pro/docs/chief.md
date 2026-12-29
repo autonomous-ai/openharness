@@ -290,6 +290,10 @@ Chief to devices:
   day before that, of every conversation it had: those come as a change marked `older`, with lower numbers, and are no news.
   A message's time is when it was heard, or, of one from before that, near it: a history has no times, so it is spread
   between what the search index knows, half of them within 42 s of the truth.
+- **What an agent tells between two calls** is read as well (`listen/history.ts`). Claude Code keeps it among its thoughts, where it
+  is the only one that has words ([progress updates](https://platform.claude.com/docs/en/build-with-claude/thinking/progress-updates/reference)),
+  and it is about a third of what an agent says. Each is a message marked `update`: no place in a history is known by it, as files from
+  before have none, and the last words of a turn are still its answer.
 - **Whose words a prompt is** (`listen/authors.ts`, `listen/again.ts`). What Harness tells an agent itself, for a button
   of the person's too, and what it or an engine marks as another's is never the person's. A timer's and a script's have no
   mark in what a computer gives of a conversation, and count as theirs to every part of Chief unless Listen finds out: by
