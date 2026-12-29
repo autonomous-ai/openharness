@@ -67,6 +67,8 @@ export interface ChiefPort {
   words(): { text: string; behindMs: number; isFinal: boolean; unsure: string[] } | undefined
   /** This computer is locked, so the glass is dark. */
   asleep: boolean
+  /** The talk is over: the cable is free for what waited. */
+  over(): void
   log(line: string): void
 }
 
@@ -406,6 +408,7 @@ export class ChiefPro {
     this.port.log(`chief: talk over · ${talk.began} began · ${talk.turns} turns · ${by} · ${Math.round((performance.now() - talk.at) / 1_000)}s`)
     this.desk.tell({ over: by })
     this.desk.talking(this, false)
+    this.port.over()
   }
 
   // ── what the person does ──────────────────────────────────────────────────────────────────────────────────────

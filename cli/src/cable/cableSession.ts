@@ -235,6 +235,10 @@ const APP_SWITCH_REPAINT_MS = 1_000
 /** What a `voice.begin` without an `sr` is assumed to be — firmware old enough not to say. */
 const DEFAULT_VOICE_RATE = 16_000
 
+/** What a device is shown and does not wait for: its lists, and the recaps that fill them. */
+const UNHURRIED: ReadonlySet<string> = new Set(['machines.begin', 'machine', 'machines.end', 'swarms', 'agents.begin', 'agent', 'agents.end', 'apps', 'notif.replace', 'needs',
+  'clock', 'summary'])
+
 /** How long the dial waits after Done for its voice's answer (the Pro's `pro_voice.c`). */
 const VOICE_WAIT_MS = 65_000
 
@@ -758,6 +762,8 @@ export interface CableHost {
   /** This computer's offset from UTC in minutes east, and whether it writes 24-hour time, read for a dial that says
    *  `clock` alone. Absent: no dial is sent one. */
   localClock?(): { offsetMin: number; h24: boolean }
+  /** What a Pro or a Max is given time for after each frame of a list, as its USB takes no burst (#4851). Absent: none. */
+  readonly listBreath?: { ms: number; bytesPerMs: number }
   /** Chief on this computer (devices/harness-pro/docs/chief.md), for a Pro that says `chief: v5`. Absent: it says nothing of
    *  Chief to any board. */
   readonly chief?: ChiefDesk
@@ -1182,7 +1188,14 @@ export class CableSession {
    *  or a host's sync inside it sent the machines, swarms, library and drawer, and the push sent each again
    *  (#5238). Checked as a send starts and again after any read it awaits: one under way as a dial greets anew on its
    *  port ends inside the wait. */
-  private listsWait(): boolean { return this.attachReading > 0 }
+  /** Or a talk with Chief is on, which has the cable to itself (#4851): one that [must] go is sent once it is over, as things
+   *  are then, and the tick sends any other that changed. */
+  private listsWait(must = false): boolean {
+    const talks = this.chief?.talks === true
+    this.listsOwed ||= talks && must
+    return talks || this.attachReading > 0
+  }
+  private listsOwed = false
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
@@ -1342,7 +1355,7 @@ export class CableSession {
       if (!open) return started()
       return this.queued(async () => {
         started()
-        if (this.listsWait()) return
+        if (this.listsWait(slot.force)) return
         // Queued on a port that has closed since: the next port's welcome starts its own sends.
         if (welcomed === this.welcomed) await body(slot.force)
       })
@@ -3045,6 +3058,7 @@ export class CableSession {
         return words && isLetter(words.text) && !this.voiceSegments!.level().heard ? { ...words, text: '' } : words
       },
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
+      over: () => { if (this.listsOwed) void this.sendLists().catch((error: unknown) => this.fault(error)) },
       log: (line) => this.log(`cable: ${line}`),
     })
     this.chief.ready().catch((error: unknown) => this.fault(error))
@@ -4039,6 +4053,8 @@ export class CableSession {
 
   private async send(msg: Message): Promise<boolean> {
     if (!this.link?.isOpen) return false
+    // An agent's line as it works waits for no talk: the next one comes by itself.
+    if (msg.t === 'turn.activity' && this.chief?.talks) return true
     // A message over the frame cap is this side's bug, never a dead port: it is dropped and said, and the link stays up.
     // Closing over it took the whole dial down on every tap of a long model list (Diego, 2026-11-03).
     let frame: Uint8Array
@@ -4058,6 +4074,8 @@ export class CableSession {
     }
     try {
       await this.put(this.link, frame)
+      const breath = this.swarmMembers && UNHURRIED.has(String(msg.t)) ? this.host.listBreath : undefined
+      if (breath) await new Promise((resolve) => setTimeout(resolve, Math.max(breath.ms, frame.length / breath.bytesPerMs)))
       return true
     } catch (err) {
       this.log(`cable: write failed (${errorKind(err)})`)
@@ -4153,7 +4171,7 @@ export class CableSession {
     if (this.listsWait()) return
     const { agents: full, tab, total, view, apps } = await this.agentSnapshot()
     // A read under way as the dial greeted lacks the rows the greeting waits for.
-    if (this.listsWait()) return
+    if (this.listsWait(force)) return
     // A ring that, with the tiles the dial holds, is more than RING_PLACES goes in two steps. The firmware adds a list's
     // agents before it removes the tiles the list no longer names, and refuses one past RING_PLACES (app_main.c
     // refresh_projects, ui_habitat.c ensure): such a list lost every agent the dial did not hold. Diego, 2026-11-20
@@ -4626,8 +4644,14 @@ export class CableSession {
       this.log('cable: voice result replayed')
     }
     const now = Date.now()
-    if (now - this.resyncAt < 2_000) return
+    if (this.listsWait(true) || now - this.resyncAt < 2_000) return
     this.resyncAt = now
+    await this.sendLists()
+  }
+
+  /** Everything the device draws, anew. */
+  private async sendLists(): Promise<void> {
+    this.listsOwed = false
     await this.syncMachines(true)
     await this.syncSwarms(true)
     await this.syncAgents(true)
@@ -4647,7 +4671,7 @@ export class CableSession {
     if (!this.clockOn) return
     await this.queued(async () => {
       // A greeting anew in this session has a clockAt: its tick inside the wait would go ahead of the push's.
-      if (!this.clockOn || this.listsWait() || (!forced && this.clockAt === -Infinity)) return
+      if (!this.clockOn || this.listsWait(forced !== undefined) || (!forced && this.clockAt === -Infinity)) return
       const { offsetMin, h24 } = this.host.localClock!()
       const now = Date.now()
       const why = forced
@@ -4708,7 +4732,7 @@ export class CableSession {
     // (PM, 2026-11-20).
     const { selected, swarms, tiles } = this.host.listSwarms(this.swarmMembers ? {} : this.asItself)
     const meta = await this.memberMeta(swarms)
-    if (this.listsWait()) return
+    if (this.listsWait(force)) return
     // `panes` belongs in the key as much as `agents` does. Opening a terminal on a tab that holds no
     // agent moves only the tile count, and a key blind to it would swallow that push and leave the
     // dial showing a tab it still believes is empty — the very row this field exists to keep.
@@ -4840,7 +4864,7 @@ export class CableSession {
 
   private async syncMachinesNow(force: boolean): Promise<void> {
     const { machines, source } = await this.host.listMachines()
-    if (this.listsWait()) return
+    if (this.listsWait(force)) return
     const selected = this.host.selectedMachine()
     const key = CableSession.machinesKey(machines, source, selected)
     if (!force && key === this.lastMachinesKey) return
@@ -5139,7 +5163,7 @@ export class CableSession {
    */
   async replaceNotifications(items?: UnreadNotification[]): Promise<void> {
     // Before the read: a drawer that waits out a greeting's attach reads read the window's unread list for nothing (#5257).
-    if (this.listsWait()) return
+    if (this.listsWait(true)) return
     items ??= this.host.listUnread({ needs: this.needs })
     const replay = { seen: new Set<string>() }
     this.notificationReplay = replay
@@ -5162,7 +5186,7 @@ export class CableSession {
     }))
     if (this.notificationReplay !== replay) return
     this.notificationReplay = undefined
-    if (this.link !== link || this.stopped || this.listsWait()) return
+    if (this.link !== link || this.stopped || this.listsWait(true)) return
     // The round dial is rung a failed turn once, as turn.error, and its drawer goes with its RAM: one that failed while it
     // was unplugged never showed on it. Its drawer carries them, `failed` on the row (ui_notif_replace, which neither
     // rings nor wakes it). A Pro or Max is told nothing of it, nor a dial that has not said hello yet, which may be one.

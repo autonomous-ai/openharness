@@ -150,6 +150,11 @@ Pro to computer:
 
 The Pro draws no words on the light. The only text for its screen is that of DECISIONS.
 
+**The cable belongs to the talk while one is on.** The Pro's USB block faults, and resets it, when too much comes at once (#4851): in
+two days 10 of 15 resets came within 50 ms of the lists it had asked for after a lost frame, all in 11 ms. So the machines, the
+tabs, the agents, the drawer, the needs and the clock wait for the end of a talk, and go once then, as things are; an agent's line as
+it works is left out. Whenever lists go, there is a breath after each frame: 20 ms, and 1 ms for each 32 bytes.
+
 ## At the devices' listener
 
 One JSON object a message, as the listener's others are.

@@ -569,6 +569,74 @@ describe('a note to Chief that pauses', () => {
   })
 })
 
+// The Pro's USB block faults and resets it when too much comes at once, most often on the lists it asks for after a lost frame: in
+// the middle of a talk (10 of 15 resets in two days, 2026-12-29; #4851).
+describe('the lists, and a Pro whose USB takes no burst', () => {
+  const LISTS = /^(?:machines?\b|swarms|agents?\b|apps|notif\.replace|needs|clock)/
+  const listed = (port: LoopbackPort) => port.sent.filter(({ t }) => LISTS.test(String(t))).map(({ t }) => t)
+  /** A Pro that has been shown everything, on a computer with three agents and one other computer. */
+  const shown = async (over: Partial<CableHost> = {}) => {
+    const agents = ['api', 'web', 'docs'].map((name, i) => ({ id: `a${i + 1}`, name, engine: 'claude' }))
+    const listAgents = vi.fn(async () => agents)
+    const one = await plugged({ listAgents, agentTotal: () => agents.length, localClock: () => ({ offsetMin: 420, h24: true }),
+      listMachines: async () => ({ machines: [{ id: 'mac-local', name: 'MacBook Pro', state: 'ready', local: true }], source: 'backend' as const }), ...over } as Partial<CableHost>)
+    await one.greet({ ...PRO, clock: 'v1' })
+    await vi.waitFor(() => expect(listed(one.port)).toContain('clock'))
+    await settle()
+    one.port.sent.length = 0
+    return { ...one, agents }
+  }
+
+  it('go one after another with a breath between them when the Pro asks for them, and what is Chief\'s goes in between', async () => {
+    const wrote: Array<[t: unknown, at: number]> = []
+    const { port, desk } = await shown({ listBreath: { ms: 20, bytesPerMs: 32 } } as Partial<CableHost>)
+    const write = port.write.bind(port)
+    port.write = async (bytes) => { const from = port.sent.length; await write(bytes); for (const { t } of port.sent.slice(from)) wrote.push([t, performance.now()]) }
+    port.say({ t: 'resync' })
+    await vi.waitFor(() => expect(wrote.map(([t]) => t)).toContain('machines.end'))
+    desk.list([{ id: 'd1', topic: 'Phone prices', agent: 'api' }])
+    await vi.waitFor(() => expect(wrote.map(([t]) => t)).toContain('clock'), { timeout: 3_000 })
+    const lists = wrote.filter(([t]) => LISTS.test(String(t)))
+    expect(lists.map(([t]) => t)).toEqual(['machines.begin', 'machine', 'machines.end', 'swarms', 'agents.begin', 'agent', 'agent', 'agent', 'agents.end', 'notif.replace', 'clock'])
+    for (const [i, [, at]] of lists.slice(1).entries()) expect(at - lists[i]![1]).toBeGreaterThanOrEqual(19)
+    const order = wrote.map(([t]) => t)
+    expect(order.indexOf('chief.list')).toBeLessThan(order.indexOf('agents.end'))
+  })
+
+  it('wait while a talk with Chief is on, and go once when it is over, as things are then', async () => {
+    const { port, agents, session } = await shown()
+    port.say({ t: 'chief.control', op: 'talk' })
+    await settle()
+    agents.push({ id: 'a4', name: 'shop', engine: 'codex' })
+    port.say({ t: 'resync' })
+    port.say({ t: 'resync', lost: [3, 4] })
+    await session.syncAgents(true)
+    await session.syncSwarms(true)
+    await session.syncNeeds()
+    await session.replaceNotifications()
+    await settle()
+    expect(listed(port)).toEqual([])
+    port.say({ t: 'chief.control', op: 'over', by: 'silence' })
+    await vi.waitFor(() => expect(listed(port)).toContain('clock'))
+    await settle()
+    expect(listed(port)).toEqual(['machines.begin', 'machine', 'machines.end', 'swarms', 'agents.begin', 'agent', 'agent', 'agent', 'agent', 'agents.end', 'notif.replace', 'clock'])
+  })
+
+  it('go by themselves after a talk in which nothing was asked for: only what changed', async () => {
+    const { port, agents, session } = await shown()
+    port.say({ t: 'chief.control', op: 'talk' })
+    await settle()
+    agents.push({ id: 'a4', name: 'shop', engine: 'codex' })
+    await session.syncAgents()
+    expect(listed(port)).toEqual([])
+    port.say({ t: 'chief.control', op: 'over', by: 'silence' })
+    await settle()
+    await session.syncSwarms()
+    await session.syncAgents()
+    expect(listed(port)).toEqual(['agents.begin', 'agent', 'agent', 'agent', 'agent', 'agents.end'])
+  })
+})
+
 describe('one word is a whole answer', () => {
   /** "Yes": a voice with a hiss at its end, quiet and quieter, two voices, two taps, three rooms. */
   const yeses = [1_000, 700].flatMap((rms) => [110, 270, 380].filter((room) => rms >= 2 * room)

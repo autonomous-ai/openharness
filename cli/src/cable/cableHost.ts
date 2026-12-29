@@ -356,6 +356,9 @@ const REFUSALS = new Set(['NEEDS_LINK', 'UNKNOWN_MACHINE', 'NOT_YOURS', 'BILLING
 const MARKING_SOURCES: ReadonlySet<string> = new Set(['observed', 'claude-app', 'codex-app'])
 
 export class DaemonCableHost implements CableHost {
+  /** A third of what a Pro was measured to take before its USB block faulted (105 KB/s, #4851): what it asks for after a
+   *  lost frame left at once, at 1 MB/s. A clip goes frame by frame too, each after the Pro's word on the last. */
+  readonly listBreath = { ms: 20, bytesPerMs: 32 }
   /**
    * This host's own router: over the bare fleet it is given (its tests), or over none, for this computer
    * alone. Asked whenever the fleet service cannot answer — see route.

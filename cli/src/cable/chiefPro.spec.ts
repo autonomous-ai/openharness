@@ -48,12 +48,15 @@ class FakePro {
   private dry: NodeJS.Timeout | undefined
   pro!: ReturnType<ChiefDesk['connect']>
 
+  /** Told that a talk is over, once for each. */
+  overs = 0
   /** The words of the note under way, as the transcriber has them so far. */
   words: ReturnType<ChiefPort['words']>
   readonly port: ChiefPort = {
     mac: 'pro-1',
     words: () => this.words,
     asleep: false,
+    over: () => { this.overs++ },
     talking: () => this.talks,
     log: (line) => { this.logged.push(line) },
     send: async (frame) => {
@@ -1068,6 +1071,8 @@ describe('a word made out while they speak', () => {
     pro.control('over', { by: 'tap' })
     pro.control('over', { by: 'tap' })
     expect(lines.filter((line) => 'over' in line)).toEqual([{ over: 'tap' }])
+    // And its cable is told that it is free, which holds what does not belong to a talk.
+    expect(pro.overs).toBe(1)
   })
 })
 
