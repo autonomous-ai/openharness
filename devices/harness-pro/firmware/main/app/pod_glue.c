@@ -8,7 +8,12 @@
 #include "pro_app_api.h"   // PRO_TOAST_WAIT_MS
 #include "pro_canvas.h"
 
-static void set_id(char *dst, const char *src) { strncpy(dst, src ? src : "", ID_MAX - 1); dst[ID_MAX - 1] = 0; }
+static void set_id(char *dst, const char *src)
+{
+    const size_t n = src ? strnlen(src, ID_MAX - 1) : 0;
+    if (n) memcpy(dst, src, n);
+    dst[n] = 0;
+}
 
 void pod_ui_init(pod_ui_t *u)
 {
