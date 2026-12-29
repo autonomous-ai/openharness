@@ -319,6 +319,9 @@ export class FakeDial {
     tick()
   }
 
+  /** It greets now, whenever its next greeting was due. */
+  greets(): void { this.send(this.hello()) }
+
   /** It starts again with its port open, as after an update: it greets anew, on its cadence, with what it says of itself now. */
   reboot(): void {
     this.welcomed = false

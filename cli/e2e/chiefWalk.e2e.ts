@@ -121,7 +121,13 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       world.tell(words)
       await until(`an end to “${words}”`, () => pro.heard.length > since || pro.ended > ends || null, 60_000, 25)
       await quiet()
-      const told = heard(since), got = gets()
+      const told = heard(since), all = gets()
+      // One that takes its time comes after they have said something else: it is held to the words it quotes.
+      const got = all.filter(({ agent, text }) => {
+        const quoted = /What I said aloud to Chief: "([^"]+)"/.exec(text)?.[1], isLate = quoted !== undefined && quoted !== words && diary.slice(-12).some((line) => line.endsWith(`: ${quoted}`)) && kindOf(quoted) !== 'nothing'
+        if (isLate) note(`  → ${agent}, late: ${text.replace(/\s*\n\s*/g, ' / ')}`)
+        return !isLate
+      })
       for (const { agent, text } of got) {
         note(`  → ${agent}: ${text.replace(/\s*\n\s*/g, ' / ')}`)
         const thing = /That is my answer/.test(text) && thingOf(text)
@@ -143,7 +149,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
         if ((kind === 'yes' || kind === 'both') && its && text.startsWith(its.no) && !/leave|keep|hold|wait|not|no\b/i.test(last)) amiss(`“${words}” arrived as “${text}”`)
         if (kind === 'order' && !text.includes('short title')) amiss(`“${words}” arrived as “${text}”`)
       }
-      if (SAYS_SENT.test(told) && !got.length) amiss(`it said “${told}”, and nobody got a word`)
+      // "What was that?" has it said again.
+      if (SAYS_SENT.test(told) && !got.length && !(words === 'What was that?' && SAYS_SENT.test(last)) && all.length === 0) amiss(`it said “${told}”, and nobody got a word`)
       if (got.length && !told) amiss(`“${words}” went to ${got[0]!.agent}, and they were not told`)
       if (pro.broken.length) amiss(`on the cable: ${pro.broken.splice(0).join(', ')}`)
     }

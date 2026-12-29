@@ -498,6 +498,8 @@ export class ChiefPro {
       this.dial.reboot()
     }
     if (message.t === 'fw.offer') return this.offered(message)
+    // Asked to greet, it does at once, in a session or not (from firmware 0.1.6419).
+    if (message.t === 'hello') { this.dial.greets(); return }
     // Too much at once resets the real one, and a talk is over with that (#4851).
     // A computer that says hello, for the first time or again, knows of no talk from before it.
     if (message.t === 'chief.ready' || (message.t === 'welcome' && Date.now() - this.toldAt > 3_000)) this.readyAt = Date.now()
