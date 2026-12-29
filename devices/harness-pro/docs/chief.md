@@ -594,6 +594,9 @@ release.
 - **A word it doubts** has a confidence under 0.65, where Deepgram's own scale says "very likely wrong". It stands in `unsure`: of
   the server's `partial`, `done` and upload answer, and of `perhaps` and `heard`. The fallback transcriber doubts none.
 
+What it is worth is measured by `backend/src/heardRight.ts`: a folder of recordings with an office under them, each heard twice,
+without the words and with them, and scored by what was said. Thirty sentences and the words a computer would name are beside it.
+
 **The design check** ([rules](../../../docs/feature-design-rules.md)):
 
 1. Growth: nothing is kept. The words live as long as their note.
