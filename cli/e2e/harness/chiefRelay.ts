@@ -151,16 +151,20 @@ export class ChiefRelay {
 
 export const KEY = `Lamp_${'z'.repeat(32)}`
 
-/** About as long as the words take to say, 15 characters a second. */
+/** The words as sound, a bit a sample, high or low: what makes a voice louder on its way changes no word. About as long as
+ *  they take to say, 15 characters a second. */
 function soundOf(text: string): Buffer {
-  const words = Buffer.from(text, 'utf8')
-  const pcm = Buffer.alloc(Math.max(3_200, 4 + words.length, Math.ceil(text.length / 15 * 16_000) * 2))
-  pcm.writeUInt32LE(words.length, 0)
-  words.copy(pcm, 4)
+  const words = Buffer.from(text, 'utf8'), size = Buffer.alloc(4)
+  size.writeUInt32LE(words.length)
+  const said = Buffer.concat([size, words])
+  const pcm = Buffer.alloc(2 * Math.max(1_600, said.length * 8, Math.ceil(text.length / 15 * 16_000)))
+  for (let bit = 0; bit < said.length * 8; bit++) pcm.writeInt16LE((said[bit >> 3] >> (bit & 7)) & 1 ? 900 : -900, bit * 2)
   return pcm
 }
 /** The words `soundOf` wrote into a clip. */
 export function wordsIn(pcm: Buffer): string {
-  const length = pcm.length >= 4 ? pcm.readUInt32LE(0) : 0
-  return length > 0 && length <= pcm.length - 4 ? pcm.subarray(4, 4 + length).toString('utf8') : `<${pcm.length} bytes of sound that are no words>`
+  const byte = (at: number): number => { let value = 0; for (let bit = 0; bit < 8; bit++) if (pcm.readInt16LE((at * 8 + bit) * 2) > 0) value |= 1 << bit; return value }
+  const room = Math.floor(pcm.length / 16), bytes = (from: number, count: number) => Buffer.from(Array.from({ length: count }, (_, i) => byte(from + i)))
+  const length = room >= 4 ? bytes(0, 4).readUInt32LE(0) : 0
+  return length > 0 && length <= room - 4 ? bytes(4, length).toString('utf8') : `<${pcm.length} bytes of sound that are no words>`
 }
