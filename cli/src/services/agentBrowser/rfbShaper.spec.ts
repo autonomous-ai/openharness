@@ -285,8 +285,11 @@ describe('RfbShaper', () => {
       r.texts[0]!.answer('typed')
       await settled()
       expect(r.out).toEqual([key])
+      // The key just released has 150 ms to reach Chrome first.
+      expect(r.texts.map(asked => asked.text)).toEqual(['ạ'])
+      r.advance(150)
       expect(r.texts.map(asked => asked.text)).toEqual(['ạ', 'ữ'])
-      r.advance(1500)
+      r.advance(1350)
       expect(r.out).toEqual([key, ...keysOf([0x01001eef]), pointer])
     })
 
@@ -356,6 +359,56 @@ describe('RfbShaper', () => {
       expect(out.slice(1)).toEqual([...keysOf([0x01001ea1]), key])
     })
 
+    // Keys go Xvnc -> X -> Chrome and the text goes by CDP: a text asked for at once could overtake keys Chrome has
+    // not read yet, the BackSpaces of a rewrite above all. So it is asked only once the last key is 150 ms old.
+    it('is asked only once the keys and clicks sent before it have had 150 ms to reach Chrome', async () => {
+      const r = opened()
+      const backspace = keyEvent(1, 0xff08)
+      r.push(backspace, keyEvent(0, 0xff08))
+      r.advance(40)
+      r.push(textMessage('ạ'), pointer)
+      expect(r.out).toEqual([backspace, keyEvent(0, 0xff08)])
+      expect(r.texts).toEqual([])
+      r.advance(109)
+      expect(r.texts).toEqual([])
+      r.advance(1)
+      expect(r.texts.map(asked => asked.text)).toEqual(['ạ'])
+      r.texts[0]!.answer('typed')
+      await settled()
+      expect(r.out).toEqual([backspace, keyEvent(0, 0xff08), pointer])
+
+      // A QEMU key and a pointer whose buttons changed are keys too; a pointer that only moves is not.
+      const qemu = opened()
+      qemu.push([255, 0, 0, 1, ...s32(0x61), ...s32(30)], textMessage('ạ'))
+      expect(qemu.texts).toEqual([])
+      qemu.advance(150)
+      expect(qemu.texts).toHaveLength(1)
+      const click = opened()
+      click.push(pointer, [5, 0, 0, 10, 0, 20], textMessage('ạ'))
+      expect(click.texts).toEqual([])
+      click.advance(150)
+      expect(click.texts).toHaveLength(1)
+      const move = opened()
+      move.push([5, 0, 0, 11, 0, 21], [5, 0, 0, 12, 0, 22], textMessage('ạ'))
+      expect(move.texts).toHaveLength(1)
+
+      // Keys long gone: at once.
+      const later = opened()
+      later.push(key)
+      later.advance(150)
+      later.push(textMessage('ạ'))
+      expect(later.texts).toHaveLength(1)
+    })
+
+    it('a wait that ends while the keys settle sends the text as keys and never asks for it', () => {
+      const r = opened()
+      r.push(key, textMessage('ạ'), ...Array.from({ length: 257 }, () => pointer))
+      expect(r.out).toEqual([key, ...keysOf([0x01001ea1]), ...Array.from({ length: 257 }, () => pointer)])
+      r.advance(1500)
+      expect(r.texts).toEqual([])
+      expect(r.out).toHaveLength(2 + 2 + 257)
+    })
+
     it('says nothing of the text in any log line', async () => {
       const said = [
         vi.spyOn(console, 'log'), vi.spyOn(console, 'info'), vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'),
@@ -366,6 +419,7 @@ describe('RfbShaper', () => {
       r.texts[0]!.answer('refused')
       await settled()
       r.push(textMessage('bí mật'))
+      r.advance(150)
       r.texts[1]!.fail(new Error('bí mật'))
       await settled()
       r.push(textMessage('bí mật'))
