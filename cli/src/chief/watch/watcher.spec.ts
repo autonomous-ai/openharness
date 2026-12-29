@@ -325,6 +325,21 @@ describe('why not', () => {
   })
 })
 
+it('gives how often Chief would have chosen as they did, with the event that brought each where it would not, while that is kept', async () => {
+  const called = (id: string, day: number, pick: number) => {
+    const t = `2026-12-${day}T10:00:00.000Z`, one = { id, t, w: t, kind: 'ship', agent: 'a1', machine: 'm1', message: 4, question: `Open ${id}?`, options: ['Yes', 'No'], facts: [], spoken: '', pick, why: '', by: 'm' }
+    appendFileSync(join(folder, 'decisions.jsonl'), `${JSON.stringify(one)}\n${JSON.stringify({ ...one, w: `2026-12-${day}T10:05:00.000Z`, call: 1, how: 'said', called: `2026-12-${day}T10:05:00.000Z` })}\n`)
+  }
+  called('d1', 12, 0); called('d2', 28, 0); called('d3', 28, 1)
+  write({ id: 'm', at: '2026-12-28T10:00:00.000Z', kind: 'message', title: '', agent: 'a1', in: '#4 agent: Open d2?' }, { id: 'o', at: '2026-12-28T10:00:01.000Z', kind: 'decision', title: 'Opened d2: Open d2?', agent: 'a1', decision: 'd2', from: ['m'] })
+  const one = await watcher(), known = await ask<'known'>(one, { get: 'known' })
+  expect(known).toMatchObject({ calls: 3, same: 1 })
+  expect(known.other).toEqual([expect.objectContaining({ id: 'd2', event: 'm', pick: 'Yes', call: 'No' }), expect.not.objectContaining({ event: expect.anything() })])
+  // Chief forgets, or a line comes: it is counted anew.
+  rmSync(join(folder, 'decisions.jsonl'))
+  expect(await ask<'known'>(one, { get: 'known' })).toMatchObject({ calls: 0, other: [] })
+})
+
 describe('marks', () => {
   it('are kept after a line that a crash cut', async () => {
     write({ id: 'l', at: now(), kind: 'look', title: '', ms: 1, runs: [] })

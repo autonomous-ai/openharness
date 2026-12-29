@@ -170,6 +170,8 @@ export class Events {
     for (let i = before === undefined ? this.order.length - 1 : this.order.lastIndexOf(before) - 1; i >= 0; i -= 1) yield this.order[i]!
   }
   steps(event: string): string[] { return this.stepsOf.get(event) ?? [] }
+  /** What brought a decision to them, while that is kept. */
+  opener(decision: string): string | undefined { return this.opened.get(decision) }
   of(step: string): string | undefined { return this.eventOf.get(step) }
 
   /** One as it is now; null for one with nothing to show, as a microphone that opened on silence. */

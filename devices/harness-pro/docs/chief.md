@@ -373,6 +373,16 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
 - **From a complaint to its cause.** Of what the person marks wrong, code finds the step where it went wrong, from the traces
   each kind leaves and from their note: misheard, not told what an agent had written, held by code, late, and else thought
   wrong (`cause.ts`). They may say it was another; the mark keeps which, and who said so.
+- **How well Chief knows them** stands above the marks, by code from every line of `decisions.jsonl` (`known.ts`): in how many
+  of their calls Chief would have chosen as they did, in how many of the last ten, the three kinds with most calls, and the
+  last five where it would have chosen otherwise, each a click to what brought it. Under ten calls it says only that they are
+  too few. It is the number that may one day let Chief decide a kind by itself, so nothing in it flatters:
+  - A pick is the one that stood in the log before anything of their answer did. One written with that answer or after it is
+    never counted, whichever computer wrote it.
+  - What waits, was put off or was withdrawn is no call. An answer in words of their own is neither right nor wrong, and the
+    page says how many there are. One answer is one call, however many agents it goes to and however often it is sent.
+  - Calls from before Chief stand apart: it picked for those afterwards, or not at all.
+  - It cannot see whether they had asked for Chief's pick before they chose: the log does not say.
 - **Marks** go out as cases for the score and the training, a line each: `harness chief watch --cases`, or Export on the
   page (`MarkedCase` in `cli/src/chief/watch/protocol.ts`). `bring` there is what should have been.
 - `harness chief watch --json` prints each step whole as it comes, for an agent that follows Chief.

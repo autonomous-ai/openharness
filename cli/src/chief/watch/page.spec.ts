@@ -175,6 +175,66 @@ describe.skipIf(!path)('the page', () => {
     await page.until("document.querySelectorAll('.event').length > 20")
   })
 
+  it('says at the top of the marks how often Chief would have chosen as they did, and opens where it would not have', async () => {
+    const file = join(made.folder, 'decisions.jsonl'), had = readFileSync(file, 'utf8'), HOUR = 3_600_000
+    let n = 0
+    /** One that they answered so many hours ago. [event]: what brought it is still kept. */
+    const call = (hours: number, kind: string, question: string, pick: number, call: number | null, event = false): string => {
+      const id = `k${++n}`, t = at(hours * HOUR), called = at(hours * HOUR - 60_000), one = { id, t, w: t, kind, agent: 'agent-4', machine: 'machine-1', message: 4, question, options: ['Yes', 'Not yet'], facts: [], spoken: question, pick, why: 'It is ready.', by: 'm' }
+      appendFileSync(file, `${JSON.stringify(one)}\n${JSON.stringify({ ...one, w: called, call, words: 'as I say', how: 'said', called })}\n`)
+      if (event) append({ ...message(`${id}-in`, 'agent-4', question), at: t }, { id: `${id}-open`, at: t, kind: 'decision', title: `Opened ${id}: ${question}`, agent: 'agent-4', decision: id, from: [`${id}-in`] })
+      return `${id}-in`
+    }
+    /** The marks, once they say this. */
+    const says = (shape: RegExp): Promise<void> => expect.poll(async () => { await page.click('#marks'); await page.until("document.querySelector('#stream > .about')"); return text('#stream') }, { timeout: 10_000 }).toMatch(shape)
+
+    await says(/^(?:You marked|Nothing is marked)/)
+    for (let i = 0; i < 6; i++) call(400 + i, 'ship', `Merge part ${i}?`, 0, 0)
+    await says(/^Too few calls yet to say how well Chief knows you: 6\.\n/)
+    expect(await text('.knows')).toBe('')
+    for (let i = 0; i < 3; i++) call(300 + i, 'design', `Draw part ${i} anew?`, 1, 1)
+    call(290, 'design', '<b>Round</b> or square?', 0, 1)
+    const late = call(0.2, 'ship', 'Publish the winter menu?', 1, 0, true)
+    // One of this morning, far below what is loaded.
+    const early = made.decisions[0]!, { call: _, how: __, words: ___, called: ____, ...open } = early, brought = made.steps.find((step) => step.decision === early.id)!, from = made.steps.find((step) => step.id === brought.from![0])!.from![0]!, answered = new Date(Date.parse(early.t) + 60_000).toISOString()
+    appendFileSync(file, `${JSON.stringify({ ...open, kind: 'spend', pick: 0, w: early.t })}\n${JSON.stringify({ ...open, kind: 'spend', pick: 0, call: 1, how: 'said', called: answered, w: answered })}\n`)
+    call(100, 'ship', 'How is it called?', 0, null)
+    await says(/^Chief would have chosen as you did in 9 of 12 calls, and in 7 of the last 10\.\n+merge or wait: 6 of 7\s+how it looks: 3 of 4\s+what to pay for: 0 of 1\n+1 more you answered in words of your own: that counts as neither\.\n+Where it would have chosen otherwise\n/)
+    const rows = await page.run<string[]>("[...document.querySelectorAll('.day ~ .event')].slice(0, 3).map((one) => one.innerText.replace(/\\s+/g, ' ').replace(/^\\S+ \\S+ /, ''))")
+    expect(rows).toEqual(['Publish the winter menu? Chief: Not yet You: Yes', `${early.question} Chief: ${early.options[0]} You: ${early.options[1]}`, '<b>Round</b> or square? Chief: Yes You: Not yet'])
+
+    // What brought it opens among all the others, where they see it.
+    await page.click('.row', 'Publish the winter menu?')
+    await page.until(`document.querySelector('${is(late)} .whole .choice')`)
+    expect(await page.run(`(() => { const { top, bottom } = document.querySelector('${is(late)}').getBoundingClientRect(); return { isSeen: bottom > 0 && top < innerHeight, isAmong: document.querySelectorAll('.event').length > 20, isMarks: !!document.querySelector('.knows') } })()`)).toEqual({ isSeen: true, isAmong: true, isMarks: false })
+    // One that is older than what is loaded stands alone.
+    await page.click('#marks')
+    await page.click('.row', early.question)
+    await page.until(`document.querySelector('${is(from)} .whole .choice')`)
+    expect(await page.run("[document.querySelectorAll('.event').length, document.querySelector('.about').innerText]")).toEqual([1, 'One earlier event. Show everything'])
+    await page.click('.about .link', 'Show everything')
+    await page.until("document.querySelectorAll('.event').length > 20")
+    // One whose steps are gone says what it was, and is no button.
+    await page.click('#marks')
+    await page.click('.row', 'or square?')
+    expect(await page.run("[...document.querySelectorAll('.row.still')].map((one) => !!one.querySelector('button'))")).toEqual([false])
+    expect(await text('.knows')).toMatch(/^Chief would/)
+    writeFileSync(file, had)
+    await all()
+  })
+
+  it('stays where they went when the marks come late', async () => {
+    await page.run("void (window.specFetch = fetch, window.fetch = async (...asked) => { if (/\"known\"/.test(asked[1]?.body)) await new Promise((go) => { window.specGo = go }); const answer = await specFetch(...asked); window.specCame = asked[1]?.body; return answer })")
+    await page.click('#marks')
+    await page.until('window.specGo')
+    await page.click('#which button', 'Everything')
+    await page.until("document.querySelectorAll('.event').length > 20")
+    await page.run('specGo()')
+    await page.until("/known/.test(window.specCame)")
+    await page.run('new Promise((done) => setTimeout(done, 100)).then(() => { window.fetch = specFetch })')
+    expect(await page.run("[document.querySelectorAll('.event').length > 20, !!document.querySelector('.about')]")).toEqual([true, false])
+  })
+
   it('is alive: it is read, the words of its thought run in the row, it speaks, and what it did stands there', async () => {
     await top()
     append(message('live', 'agent-4', 'Shall I publish the French pages?'))
