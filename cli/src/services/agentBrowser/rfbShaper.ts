@@ -319,7 +319,10 @@ export class RfbShaper {
     const alt = MODIFIERS.get(sym) === 'alt'
     // A held key repeats its press: Alt repeating is still alone.
     if (down) this.altAlone = alt && [...this.held].every(other => other === sym)
-    else if (alt && this.altAlone) this.at = undefined
+    else if (alt && this.altAlone) {
+      this.at = undefined
+      this.pressedSinceFind = true
+    }
     if (MODIFIERS.has(sym)) {
       if (down) this.held.add(sym)
       else this.held.delete(sym)
@@ -329,13 +332,19 @@ export class RfbShaper {
     // Enter and Escape end what a press in Chrome's bars opened (the address bar, a menu, a bubble).
     if (sym === 0xff0d || sym === 0xff8d || sym === 0xff1b) this.pressed = undefined
     const name = chord(this.held, sym)
+    const leaves = LEAVES_PAGE.has(name) || byPlace(this.held, sym)
+    const tab = KEY_NAMES.get(sym) === 'tab'
     if (FINDS.has(name)) {
       this.findOpen = true
       this.pressedSinceFind = false
-    } else if (TAB_SWITCHES.has(name) || (name === 'escape' && !this.pressedSinceFind)) this.findOpen = false
+    } else {
+      if (TAB_SWITCHES.has(name) || (name === 'escape' && !this.pressedSinceFind)) this.findOpen = false
+      // The focus left the find box: a later Escape is not the box's.
+      if (leaves || tab) this.pressedSinceFind = true
+    }
     if (this.at) {
-      if (LEAVES_PAGE.has(name) || byPlace(this.held, sym)) this.at = undefined
-      else if (KEY_NAMES.get(sym) === 'tab') this.at.tabbed = true
+      if (leaves) this.at = undefined
+      else if (tab) this.at.tabbed = true
     }
   }
 
