@@ -94,6 +94,16 @@ function chord(held: Set<number>, sym: number): string {
   return [...['ctrl', 'alt', 'shift'].filter(modifier => on.has(modifier)), name].join('+')
 }
 
+/**
+ * Ctrl or Alt with a key Chrome may read by its place: it reads ASCII and X's function keys (0xff00 to 0xffff) by their
+ * keysym, and any other through its layout tables and the key's place (keyboard_code_conversion_x.cc,
+ * KeyboardCodeFromXKeyEvent), so on a Russian layout Ctrl+д is Ctrl+L. LEAVES_PAGE cannot name such a key.
+ */
+function byPlace(held: Set<number>, sym: number): boolean {
+  return sym > 0x7e && (sym < 0xff00 || sym > 0xffff) && !KEY_NAMES.has(sym)
+    && [...held].some(down => MODIFIERS.get(down) === 'ctrl' || MODIFIERS.get(down) === 'alt')
+}
+
 const QUALITY_0 = -32 // pseudo-encodings -32 to -23, RFC 6143 § 7.8 (JPEG quality level)
 const COMPRESSION_0 = -256 // pseudo-encodings -256 to -247 (compression level)
 
@@ -304,7 +314,7 @@ export class RfbShaper {
     if (down && FINDS.has(chord(this.held, sym))) this.findOpen = true
     else if (down && TAB_SWITCHES.has(chord(this.held, sym))) this.findOpen = false
     if (down && this.at) {
-      if (LEAVES_PAGE.has(chord(this.held, sym))) this.at = undefined
+      if (LEAVES_PAGE.has(chord(this.held, sym)) || byPlace(this.held, sym)) this.at = undefined
       else if (KEY_NAMES.get(sym) === 'tab') this.at.tabbed = true
     }
   }
