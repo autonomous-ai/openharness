@@ -44,11 +44,14 @@ export class Events {
   /** The last event of each agent's own words, and of each decision's opening. */
   private readonly wrote = new Map<string, string>()
   private readonly opened = new Map<string, string>()
+  /** Each writing of a project on the page, with the one before it: what changed is what it noted. */
+  private readonly pages = new Map<string, string>()
+  private readonly before = new Map<string, string>()
 
   constructor(private readonly known: Known) {}
 
   clear(): void {
-    for (const map of [this.eventOf, this.stepsOf, this.wrote, this.opened]) map.clear()
+    for (const map of [this.eventOf, this.stepsOf, this.wrote, this.opened, this.pages, this.before]) map.clear()
     this.order = []
   }
 
@@ -71,6 +74,11 @@ export class Events {
       this.order.splice(at, 0, id)
     }
     this.stepsOf.get(id)!.push(step.id)
+    if (step.kind === 'page') {
+      const last = this.pages.get(step.title.toLowerCase())
+      if (last !== undefined) this.before.set(step.id, last)
+      this.pages.set(step.title.toLowerCase(), step.id)
+    }
     if (step.kind === 'message' && step.agent) this.wrote.set(step.agent, id)
     if (step.kind === 'decision' && step.decision && ['opened', 'back'].includes(actOf(step.title))) this.opened.set(step.decision, id)
     return id
@@ -139,6 +147,11 @@ export class Events {
       switch (step.kind) {
         case 'look': case 'check': case 'think': case 'talk': {
           if (step.early === 'dropped') break
+          if (step.kind === 'think' && step.lines) {
+            const [one, two, ...rest] = step.lines
+            event.thoughts.push({ step: step.id, text: one ? [one, two].filter(Boolean).map((line) => say(line!, false)).join(' ') : 'Nothing new for you in this.', ...(rest.length ? { more: rest.length } : {}), ...(step.ms !== undefined ? { ms: step.ms } : {}), ...(step.runs?.every((run) => run.failed !== undefined) ? { failed: true } : {}) })
+            break
+          }
           const said = step.runs?.filter((run) => run.bring !== undefined) ?? [], yes = said.filter((run) => run.bring).length
           const carried = said.find((run) => run.bring === yes >= AGREE && run.why) ?? said.find((run) => run.why)
           const text = say(carried?.why ?? step.gist ?? '', false)
@@ -150,7 +163,12 @@ export class Events {
         case 'heard': if (step.first && !steps.some((one) => one.kind === 'talk') && step.words !== undefined) event.thoughts.push({ step: step.id, text: say(step.first), ms: 0 }); break
         case 'said': if (step.title.startsWith('Not said')) did('failed', step, `Could not say: ${step.words ?? after(step.title)}`); else did('said', step, step.words ?? after(step.title)); break
         case 'sent': did('sent', step, short((step.words ?? '').split(/\n\s*\n/)[0]!) || say(step.title), isLive || /\bbusy\b/.test(step.title) ? {} : { arrived: !/\bnot\b/.test(step.title) }); break
-        case 'page': did('noted', step, say((step.words ?? '').split('\n').find((line) => line.trim())?.replace(/^\s*[-*]\s*/, '') || after(step.title))); break
+        case 'page': {
+          const project = after(step.title).replace(/^./u, (letter) => letter.toUpperCase()), had = new Set(this.known.brief(this.before.get(step.id) ?? '')?.lines), fresh = (step.lines ?? []).filter((line) => !had.has(line))
+          if (!step.lines?.length || step.words === '(taken off)') did('noted', step, `${project}: over, and off its notes.`)
+          else if (fresh.length) did('noted', step, `${project}: ${say(fresh[0]!, false)}${fresh.length > 1 ? ` And ${fresh.length - 1} more.` : ''}`)
+          break
+        }
         case 'rule': did('noted', step, step.title.startsWith('Dropped') ? `Your rule is gone: ${unquoted(step.title.slice(step.title.indexOf('"')))}` : `Your rule: ${unquoted(step.title.slice(step.title.indexOf('"')))}`); break
         case 'held': did('waits', step, step.code ? `It did not speak up: ${say(step.code)}` : ''); break
         case 'fault': did('failed', step, say(step.title)); break

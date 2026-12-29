@@ -3,7 +3,7 @@ import { decisionStep } from '../brain/steps.js'
 import { wrote } from '../brain/watched.js'
 import type { ChiefMessage, Decision, Step } from '../types.js'
 import { actOf, Events, gistOf } from './events.js'
-import { lastOf, plain, pointOf } from './plain.js'
+import { lastOf, plain, pointOf, unnumbered } from './plain.js'
 import type { Brief, ChiefEvent } from './protocol.js'
 import { briefOf } from './watcher.js'
 
@@ -28,8 +28,8 @@ const look = (id: string, agent: string, from: string, ...runs: Array<ReturnType
 
 describe('an agent stopped', () => {
   it('is one event with what the looks made of it, and one quiet line when that is nothing', () => {
-    expect(joined([message('m', 'a1', 'All is pushed. Nothing is open.'), look('l', 'a1', 'm', run(false, 'It asks nothing.'), run(true, 'It may.'), run(false, 'Done.'))])).toEqual([{
-      id: 'm', at: expect.any(String), in: { who: 'agent', agent: 'a1', name: 'site', text: 'Nothing is open.' }, thoughts: [{ step: 'l', text: 'It asks nothing.', ms: 900, bring: [1, 3] }],
+    expect(joined([message('m', 'a1', 'Done. All is pushed. Nothing is open.'), look('l', 'a1', 'm', run(false, 'It asks nothing.'), run(true, 'It may.'), run(false, 'Done.'))])).toEqual([{
+      id: 'm', at: expect.any(String), in: { who: 'agent', agent: 'a1', name: 'site', text: 'All is pushed.' }, thoughts: [{ step: 'l', text: 'It asks nothing.', ms: 900, bring: [1, 3] }],
       did: [{ what: 'nothing', text: 'Nothing you need to decide.', step: 'l', at: expect.any(String) }], quiet: true, judged: 'l',
     }])
   })
@@ -47,10 +47,13 @@ describe('an agent stopped', () => {
   })
   it('has the turn of Think that was told of it alone; one told of several is news of them, with what it noted', () => {
     const events = joined([message('m1', 'a1', 'One.'), look('l1', 'a1', 'm1', run(false, 'a')), message('m2', 'a2', 'Two.'), look('l2', 'a2', 'm2', run(false, 'b')), message('m3', 'a3', 'x'), message('m4', 'a4', 'x'), message('m5', 'a5', 'x'),
-      { id: 't1', kind: 'think', title: '', from: ['l1'], ms: 1, runs: [{ thought: 'It is done.\nSo nothing is left to do.', out: 'Noted.', ms: 1 }] }, { id: 't2', kind: 'think', title: '', from: ['l1', 'l2', 'm3', 'm4', 'm5'], ms: 1, runs: [{ out: 'ok', ms: 1 }] },
-      { id: 'p', kind: 'page', title: 'Wrote the page: shop', from: ['t2'], in: '- 14:02 the shop waits for the sale\n- more' }])
-    expect(events[0]!.thoughts.map((one) => one.text)).toEqual(['a', 'So nothing is left to do.'].map((text) => (text === 'a' ? 'A.' : text)))
-    expect(events.at(-1)).toMatchObject({ in: { who: 'news', text: 'site, docs, shop and 2 more', more: 2 }, did: [{ what: 'noted', text: '14:02 the shop waits for the sale.' }], quiet: true })
+      { id: 't1', kind: 'think', title: '', from: ['l1'], ms: 1, runs: [{ thought: 'x', out: 'One line, no tool.', ms: 1 }], }, { id: 't1', title: 'Thought about site', runs: [{ thought: 'x', out: 'One line, no tool.', ms: 1 }] }, { id: 't2', kind: 'think', title: '', from: ['l1', 'l2', 'm3', 'm4', 'm5'], ms: 1 }, { id: 't2', title: 'Thought about site, docs and 3 more', runs: [{ out: 'I should stop.\n- **Site**: the page is live since #12.\nDocs: only the person can say.\nShop: waits.\nApi: done.', ms: 1 }] },
+      { id: 'p0', kind: 'page', title: 'Wrote the page: shop', from: ['t1'], in: 'The shop is open (29 Dec 13:00)\nNext: the sale (29 Dec 13:00)' },
+      { id: 'p', kind: 'page', title: 'Wrote the page: shop', from: ['t2'], in: '- The shop is open (29 Dec 14:00)\n- the lamp lost power at 10:03 and is back (29 Dec 14:02)\n- Next: the sale (29 Dec 14:02)\n- One more (29 Dec 14:02)' }, { id: 'p2', kind: 'page', title: 'Wrote the page: shop', from: ['t2'], in: 'The shop is open (29 Dec 14:00)' }])
+    expect(events[0]!.thoughts.map((one) => one.text)).toEqual(['A.', 'Nothing new for you in this.'])
+    expect(events[0]!.did[0]!.text).toBe('Shop: The shop is open. And 1 more.')
+    expect(events.at(-1)!.thoughts).toEqual([{ step: 't2', text: 'Site: the page is live. Docs: only you can say.', more: 2, ms: 1 }])
+    expect(events.at(-1)).toMatchObject({ in: { who: 'news', text: 'site, docs, shop and 2 more', more: 2 }, did: [{ what: 'noted', text: 'Shop: The lamp lost power at 10:03 and is back. And 1 more.' }], quiet: true })
   })
 })
 
@@ -108,16 +111,24 @@ describe('Chief', () => {
 })
 
 describe('plain words', () => {
-  it('has the point of what an agent wrote: its question, else its last sentence, without its marks', () => {
-    const news = [{ n: 3, at: '', from: 'person', text: 'why?' }, { n: 4, at: '', from: 'agent', text: '## Done\n- Moved **the slow part**\n\n| a | b |\n|---|---|\n\n```\ncode?\n```\nVersion 3.2 is in `docs/x.md`.' }] as ChiefMessage[]
-    expect(gistOf({ kind: 'message', in: wrote(news) })).toBe('Version 3.2 is in docs/x.md.')
+  it('has the point of what an agent wrote: its question, else the first sentence that says something', () => {
+    const news = [{ n: 3, at: '', from: 'person', text: 'why?' }, { n: 4, at: '', from: 'agent', text: 'Done.\n\n## All three jobs are **pushed**\n\n| a | b |\n|---|---|\n\n```\ncode?\n```\nMy watch on #13122 is running.' }] as ChiefMessage[]
+    expect(gistOf({ kind: 'message', in: wrote(news) })).toBe('All three jobs are pushed.')
     expect(pointOf('Two ways:\n1. Fast\n2. Slow\n\nWhich one do you want? I have not begun.')).toBe('Which one do you want?')
-    expect(lastOf('First.\n\nSo I would leave it.')).toBe('So I would leave it.')
+    expect(pointOf('Understood. Will do.\nThe lamp is back since ten.')).toBe('The lamp is back since ten.')
+    expect(pointOf('Xong rồi. Đã đẩy lên nhánh chính.')).toBe('Đã đẩy lên nhánh chính.')
+    expect(pointOf('Done.')).toBe('Done.')
     expect(pointOf('')).toBe('')
+    expect(lastOf('First.\n\nSo I would leave it.')).toBe('So I would leave it.')
   })
+  it.each([
+    ['My watch on #13122 is running.', 'My watch is running.'], ['PR #12 is merged.', 'PR is merged.'], ['#881 is ready to merge.', 'It is ready to merge.'], ['Merged #12, #13 and #14 at commit 948f804f7d.', 'Merged.'],
+    ['Posted as message 8175171878 and pushed.', 'Posted and pushed.'], ['All three jobs (#1, #2) are pushed.', 'All three jobs are pushed.'], ['[The plan](docs/x.md) is ready.', 'The plan is ready.'], ['The note is in docs/launch.md.', 'The note is in launch.md.'],
+    ['Fixed it in src/a/b.ts and src/c.ts (commit abc1234).', 'Fixed it.'], ['Version 3.2 of 12,000 photos in 2026 is out, for 3 lamps.', 'Version 3.2 of 12,000 photos in 2026 is out, for 3 lamps.'], ['It affects facade and decade, 50/50 and/or more.', 'It affects facade and decade, 50/50 and/or more.'],
+  ])('leaves numbers of things out: %s', (text, bare) => { expect(unnumbered(text)).toBe(bare) })
   it('names no id and no part, and speaks to the person', () => {
     const question = (id: string) => (id === 'd1-k3f' ? 'Open it?' : undefined)
-    expect(plain('It is the same as d1-k3f, see #548.', { question })).toBe('It is the same as “Open it?”, see.')
+    expect(plain('It is the same as d1-k3f, see #548.', { question })).toBe('It is the same as “Open it?”.')
     expect(plain("It is the person's to settle: only the person's own word counts, and the person has not said.")).toBe('It is yours to settle: only your own word counts, and you have not said.')
     expect(plain('they said later, so nothing for an hour', { they: true })).toBe('You said later, so nothing for an hour.')
     expect(plain('They all pass')).toBe('They all pass.')

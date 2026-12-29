@@ -16,6 +16,7 @@ import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, Exchang
 import { Events, gistOf } from './events.js'
 import { causesOf } from './cause.js'
 import { tookOf } from './time.js'
+import { madeOf, noteLines } from './plain.js'
 import { EVERY_MS, openListener, type Words } from './live.js'
 import { readRunning, stepsFiles, stepsFolder } from './store.js'
 
@@ -82,6 +83,8 @@ export function briefOf(step: Partial<Step> & { id: string }): Partial<Brief> & 
   }
   if (code?.length) { brief.code = code.at(-1)!.slice(0, 300); brief.first = code[0]!.slice(0, 300) }
   brief.gist = gistOf(step)
+  if (kind === 'page' && step.in !== undefined) brief.lines = noteLines(step.in)
+  else if (runs?.length && title?.startsWith('Thought about')) brief.lines = madeOf(runs.at(-1)!.out ?? '')
   for (const key of Object.keys(brief) as Array<keyof Brief>) if (brief[key] === undefined) delete brief[key]
   return brief
 }

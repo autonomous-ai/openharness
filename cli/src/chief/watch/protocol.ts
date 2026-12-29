@@ -34,6 +34,8 @@ export interface Brief {
   first?: string
   /** What it comes to in one sentence (events.ts `gistOf`). */
   gist?: string
+  /** Of a turn of Think what it made of each agent, of a page the project's lines. */
+  lines?: string[]
   /** What the person said of it. */
   mark?: { right: boolean; note?: string; cause?: Mark['cause'] }
 }
@@ -52,7 +54,8 @@ export interface ChiefEvent {
   /** `news`: of several agents at once. `more`: how many of those there are beside the ones named. */
   in: { who: 'agent' | 'you' | 'pro' | 'chief' | 'news'; agent?: string; name?: string; text: string; more?: number }
   /** [bring]: how many of how many would bring it to the person. Without a [text] it has none yet: it is being thought. */
-  thoughts: Array<{ step: string; text: string; ms?: number; bring?: [number, number]; failed?: boolean }>
+  /** [more]: how many agents more it wrote of, for one that was told of several. */
+  thoughts: Array<{ step: string; text: string; more?: number; ms?: number; bring?: [number, number]; failed?: boolean }>
   did: Array<{
     what: 'brought' | 'said' | 'sent' | 'closed' | 'noted' | 'nothing' | 'waits' | 'failed'
     text: string; step: string; at: string; agent?: string
