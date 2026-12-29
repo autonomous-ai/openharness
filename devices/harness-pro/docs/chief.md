@@ -367,9 +367,14 @@ Chief to devices:
   with no thinking, as one that might think counted its words and argued with itself until its time was up, one time in four. Code
   refuses what is too long, has an id, a version or a builder's word in it, names a number or a day that the lines do not, or tells of
   what waits for them, which is told apart. Of each sentence that is left the model says in one word, with how sure it is of that,
-  whether the lines bear it out (`prompts/think-borne.md`). The version whose first sentence is the surest is said, with what stands of
+  whether the lines bear it out (`prompts/think-borne.md`); "it is fixed on Thursday" is judged with the sentence it leans on, and goes
+  with that. The version whose first sentence is the surest is said, with what stands of
   the rest; none of them: once more, and then code says the line that matters most. It is given what it said last, and uses those words
-  again for what is still so: the same words are no news. The model that talks reads them beside the lines.
+  again for what is still so: each sentence has its own time, and the same words are no news. The model that talks reads them beside the
+  lines. Code holds to four things whatever was written. What is broken now is always said: where none of the sentences tells of it,
+  code does after the first, among other projects too. What a sentence hangs on ("if the test passes") is never cut off. One that names a
+  day or a time that has passed is over, and lines that are written again on another day are asked for anew. And with more said than the
+  page has room for, the projects that moved longest ago lose it first, so that Think can always write.
 - **A second reader of every answer** (`brain/reads.ts`). One word of the model, two seconds at most, says which way they chose, or
   that they want something of their own, want time, call it over, or said nothing to it at all. An answer goes to an agent only where
   that and code, or that and the model that talks, take their words the same; else Chief says back what it would send, and their yes
@@ -525,7 +530,7 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 |---|---|---|---|
 | `events/<machine>/<agent>.jsonl`: each message, with its number and time | as an agent or the person writes; written anew where a prompt turns out to be a program's | about 7 MB a day for 50 busy agents | 30 days, and the oldest first past 1 GB; an agent's file when the agent is purged |
 | `state.json`: computers and agents, no model involved | on each change | under 100 KB | replaced |
-| `page.md`: what matters now, a time on every line; of each project what is said aloud | by Think | 8 KB, and what is said aloud | replaced; a line after three days |
+| `page.md`: what matters now, a time on every line; of each project what is said aloud | by Think | 8 KB of lines, 16 KB with what is said aloud | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told | after each time | under 100 KB | replaced |
 | `looks.json`: what the three looks made of each agent's last messages | as they land, every two seconds at most | about 3 KB an agent | after a day, or as the agent is purged |
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |

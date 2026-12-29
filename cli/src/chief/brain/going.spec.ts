@@ -17,7 +17,7 @@ function pageOf(lines: Lines, now = NOW, wrote = now): string {
     if (!done.ok) throw new Error(done.why)
     page = done.page
   }
-  for (const [name, { en, vi, more = [] }] of Object.entries(lines)) if (en || vi) page = withPassing(page, sectionsOf(page, now).find((s) => s.project === name)!, { ...(en && { en: { text: en, more, at: wrote } }), ...(vi && { vi: { text: vi, more: [], at: wrote } }) }, now)!
+  for (const [name, { en, vi, more = [] }] of Object.entries(lines)) if (en || vi) page = withPassing(page, sectionsOf(page, now).find((s) => s.project === name)!, { ...(en && { en: [en, ...more].map((text) => ({ text, at: wrote })) }), ...(vi && { vi: [{ text: vi, at: wrote }] }) }, now)!
   return page
 }
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({ id: name, name, folder: `/work/${name.toLowerCase().replace(/ /g, '-')}`, state: 'idle', ...more } as ChiefAgent)
@@ -157,7 +157,7 @@ describe('"how is everything going"', () => {
     it('has what changed in the very minute they were told', () => {
       const at = NOW - 10 * MINUTE + 20_000, told = [{ t: new Date(at).toISOString(), said: first }]
       const next = writeSection(pageOf(SMALL, NOW, NOW - 30 * MINUTE), 'Billing', [`Card payments work on phones again (${stamp(at + 15_000)})`], NOW)
-      const page = next.ok ? withPassing(next.page, sectionsOf(next.page, NOW).find((s) => s.project === 'Billing')!, { en: { text: 'Card payments work again.', more: [], at: at + 30_000 } }, NOW)! : ''
+      const page = next.ok ? withPassing(next.page, sectionsOf(next.page, NOW).find((s) => s.project === 'Billing')!, { en: [{ text: 'Card payments work again.', at: at + 30_000 }] }, NOW)! : ''
       expect(ask(page, { before: told })!.text).toBe('This is new since we last spoke. Billing: card payments work again. Nothing waits for you.')
     })
 

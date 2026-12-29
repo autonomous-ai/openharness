@@ -889,7 +889,7 @@ describe('it begins to speak with its first sentence', () => {
       const page = writeSection(notes.page(), project, points.map((one) => `${one} (${stamp(Date.now())})`), Date.now())
       if (!page.ok) throw new Error(page.why)
       notes.writePage(page.page)
-      if (en) notes.writePage(withPassing(page.page, sectionsOf(page.page, Date.now()).find((one) => one.project === project)!, { en: { text: en, more, at }, ...(vi && { vi: { text: vi, more: [], at } }) }, at)!)
+      if (en) notes.writePage(withPassing(page.page, sectionsOf(page.page, Date.now()).find((one) => one.project === project)!, { en: [en, ...more].map((text) => ({ text, at })), ...(vi && { vi: [{ text: vi, at }] }) }, at)!)
     }
     write('Shop', ['The new menu page is live', 'Next: photos of the cakes'], 'The shop\'s menu page is live, photos come next.', 'Trang thực đơn của Shop đã lên.', 'Orders come in by themselves now.')
     write('Billing', ['Stuck: card payments fail on phones'], 'Card payments fail on phones.', 'Thanh toán thẻ trên điện thoại đang lỗi.')

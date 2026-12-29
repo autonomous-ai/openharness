@@ -42,11 +42,26 @@ export const asDigits = (word: string): string => {
 }
 
 const CLOCK = new RegExp(`\\b(${any([...SMALL, ...TEENS.slice(0, 3)])})[- ](?:oh[- ](${any(SMALL)})|(${any([...TEENS, ...TENS.slice(0, 4)])})(?:[- ](${any(SMALL)}))?)\\b`, 'gi')
+const AT_HOUR = new RegExp(`\\b(?:at|by|before|until) (${any([...SMALL, ...TEENS.slice(0, 3)])})(?= *(?:$|[,.;!?]| (?:if|unless|only|and|or|on|today|tonight|tomorrow|in the|when|once)\\b))`, 'gi')
 /** [said] without the times it says in words that [texts] have: "twelve forty" is 12:40 there, and not 52. */
 export function withoutTimes(said: string, texts: string): string {
   const minutes = (hour: string, rest: number): number => (Number(hour) % 12) * 60 + rest, known = new Set([...texts.matchAll(/\b(\d{1,2})[:.h](\d{2})(?!\d)/g)].map(([, hour, rest]) => minutes(hour!, Number(rest))))
   return said.replace(CLOCK, (all, hour: string, ...rest: Array<string | undefined>) => (known.has(minutes(asDigits(hour.toLowerCase()), rest.slice(0, 3).reduce((sum, word) => sum + (word ? Number(asDigits(word.toLowerCase())) : 0), 0))) ? ' ' : all))
 }
+
+/** The times of day [text] names, in minutes: "12:40", "5 pm", "seven thirty", "at nine". One that does not say which half of the day it
+ *  means has both. */
+export function timesIn(text: string): number[][] {
+  const both = (hour: number, minutes: number): number[] => (hour > 12 ? [hour * 60 + minutes] : [(hour % 12) * 60 + minutes, (hour % 12) * 60 + minutes + 720]), said = (word?: string): number => (word ? Number(asDigits(word.toLowerCase())) : 0)
+  return [
+    ...[...text.matchAll(/\b([01]?\d|2[0-3])[:h]([0-5]\d)\b(?! ?[ap]\.?m)/gi)].map(([, hour, minutes]) => both(Number(hour), Number(minutes))),
+    ...[...text.matchAll(/\b(1[0-2]|[1-9])(?::([0-5]\d))? ?([ap])\.?m\b/gi)].map(([, hour, minutes, half]) => [(Number(hour) % 12) * 60 + Number(minutes ?? 0) + (half!.toLowerCase() === 'p' ? 720 : 0)]),
+    ...[...text.matchAll(CLOCK)].map(([, hour, oh, tens, rest]) => both(said(hour), said(oh) + said(tens) + said(rest))),
+    ...[...text.matchAll(AT_HOUR)].map(([, hour]) => both(said(hour), 0)),
+  ]
+}
+/** The small numbers a text says in words, from two on, that are no part of a time or an amount: "seven times an hour". */
+export const smallIn = (text: string): string[] => text.replace(CLOCK, ' ').replace(AT_HOUR, ' ').replace(AMOUNT, ' ').match(new RegExp(`\\b${any(SMALL.slice(1))}\\b`, 'gi')) ?? []
 
 /** The amounts a text says in words, from ten on: "about seventy dollars" is 70. A smaller one may just be a count. */
 export function amounts(text: string): number[] {

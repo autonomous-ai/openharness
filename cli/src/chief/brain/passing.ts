@@ -16,7 +16,7 @@ import { PASSING_PROMPT, type Asking } from './look.js'
 import type { Notes } from './notes.js'
 import { bare, lineTime, sectionsOf, stamp, withPassing, type Aloud, type Passing, type Section } from './page.js'
 import { failureOf, LookFailed } from './reason.js'
-import { asDigits, asSaid, COMPUTERS, IN, toYou } from './sound.js'
+import { asDigits, asSaid, COMPUTERS, IN, smallIn, timesIn, toYou } from './sound.js'
 import { sayable, sentences } from './speech.js'
 
 /** Words and letters at most: of the one that is told among other projects, and of one that comes after it. */
@@ -45,6 +45,17 @@ export const isBroken = (text: string): boolean => /^(?:stuck|kẹt)\b/iu.test(b
 /** And here it did, and no word says that it is mended: "the import failed". */
 export const hasFailed = (text: string): boolean => isBroken(text) || (/\b(?:broke|failed|crashed|failures?)\b/i.test(text) && !MENDED.test(text))
 
+/** Trouble in any words: "the city hasn't sent the stops" tells of what is stuck as well. */
+const LACKS = /\b(?:not|no|never|nobody|none|wait(?:s|ing)?|lacks?|missing|without|stops?|stopped|cuts? out|trouble|problems?|still)\b|n['’]t\b|(?:^|[^\p{L}])(?:chưa|không|chờ|thiếu|dừng|mất|chậm)(?=$|[^\p{L}])/iu
+const tellsTrouble = (text: string): boolean => hasFailed(text) || LACKS.test(text)
+/** What is said of a project in which something is stuck, where nobody has words for what. */
+export const STUCK: Record<Tongue, string> = { en: 'Something is stuck there.', vi: 'Có chỗ đang kẹt.' }
+
+/** What a sentence hangs on. Without it "it launches on Friday" is a promise that nobody made. */
+export const HANGS = /\b(?:if|unless|only|once|until|except|provided|depend(?:s|ing)|as long as|as soon as)\b|(?:^|[^\p{L}])(?:nếu|trừ|chỉ khi|miễn|cho (?:đến|tới) khi|một khi|sau khi|tùy|còn tùy)(?=$|[^\p{L}])/iu
+/** It speaks of what was said right before it, and of something else after any other: "It is fixed on Thursday." */
+const LEANS = /^(?:it|its|they|their|them|this|that|these|those|both|he|she|then|so|also|but|and)\b|^(?:nó|chúng|họ|cả hai|(?:cái|việc|điều) (?:này|đó|ấy)|sau đó|còn|và|nhưng)(?=$|[^\p{L}])/iu
+
 const IS_NEXT = /^(?:next|then|later|planned|still to (?:do|come)|to do|tiếp theo|sắp tới|kế tiếp)(?=$|[^\p{L}])/iu
 /** Said of a day that comes, and not of one that something was done on. */
 const COMES = /\b(?:by|before|until|due|deadline|opens?|launch(?:es)?|starts?|begins?|ends?|goes?|expires?|closes?|has to|have to|must|will|next|at the latest)\b|(?:^|[^\p{L}])(?:trước|hạn|phải|sẽ|mở|ra mắt|bắt đầu|kết thúc|hết hạn|chậm nhất|tiếp theo)(?=$|[^\p{L}])/iu
@@ -70,8 +81,15 @@ export function daysIn(text: string, at: number): Set<number> {
 const midnight = (at: number): number => new Date(at).setHours(0, 0, 0, 0)
 /** Whole days from [from] to [to], by the calendar. */
 export const daysBetween = (from: number, to: number): number => Math.round((midnight(to) - midnight(from)) / DAY_MS)
-/** What was said at [at], as it is so now: yesterday's "tomorrow" is today. Undefined when its day has passed. */
+/** [text], of [at], names a time that was still to come then and has passed since: "the next build comes at twelve forty". */
+function isTimeOver(text: string, at: number, now: number): boolean {
+  if (!COMES.test(text)) return false
+  const day = new Date(at).getDay(), days = [...daysIn(text, at)], from = days.length === 1 ? (days[0]! - day + 7) % 7 : 0
+  return days.length < 2 && timesIn(text).some((ways) => { const comes = ways.map((minutes) => new Date(at).setHours(24 * from, minutes, 0, 0)).find((one) => one > at); return comes !== undefined && comes <= now })
+}
+/** What was said at [at], as it is so now: yesterday's "tomorrow" is today. Undefined when its day has passed, or its time. */
 export function asOf(text: string, at: number, now: number): string | undefined {
+  if (isTimeOver(text, at, now)) return undefined
   const passed = daysBetween(at, now)
   if (passed <= 0) return text
   if (TODAY.test(text) || YESTERDAY.test(text)) return undefined
@@ -81,6 +99,11 @@ export function asOf(text: string, at: number, now: number): string | undefined 
 }
 
 const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ')
+/** "It may open" and "they march" are no months. */
+const MONTH = /\b(?:January|February|April|June|July|August|September|October|November|December|(?<=(?:in|by|until|since|before|from|of|on|\d) )(?:March|May))\b/gu
+/** A week, a month or a year that is named by where it lies. */
+const SPAN = /\b(?:the )?(?:(?:next|this|last|coming) (?:week(?:end)?|month|quarter|year)|end of (?:the|this|next) (?:week|month|quarter|year)|weekend)\b|(?:cuối |đầu |giữa )?(?:tuần|tháng|quý|năm) (?:sau|tới|này|trước|qua|nay)|cuối (?:tuần|tháng|quý|năm)/giu
+const SPANS: Array<[RegExp, RegExp]> = [[/week|tuần/iu, /\bweeks?|tuần/iu], [/month|tháng/iu, /\bmonths?\b|tháng/iu], [/quarter|quý/iu, /\bquarter|quý/iu], [/year|năm/iu, /\byears?\b|năm (?:sau|tới|nay|này|trước)/iu]]
 /** The numbers of a Vietnamese sentence as English points have them: "1.240 người" is 1,240, "tháng 1" is January. */
 const inEnglish = (said: string, facts: string[]): string => said.replace(/(?<=\d)\.(?=\d{3}(?!\d))/g, ',')
   .replace(/(tháng) (\d{1,2})(?!\d)/giu, (all, name: string, n: string) => (facts.some((fact) => new RegExp(`\\b${MONTHS[Number(n) - 1] ?? '-'}`, 'i').test(fact)) ? name : all))
@@ -105,6 +128,12 @@ export function faultsOf(said: string, { project, points, tongue, now }: Known, 
   if (waitsForThem(said)) all.push('it says that something waits for them, which is told apart from this')
   const number = invented(tongue === 'vi' ? inEnglish(said, facts) : said, [project, ...facts, ...facts.map((fact) => fact.toLowerCase().split(/[^\p{L}\p{N}]+/u).map(asDigits).join(' '))])
   if (number) all.push(`it says ${number}, which its points do not`)
+  // "Five times an hour" where they say 7. A time has its hour in it as well: "at seven" of 19:00.
+  const known = facts.join(' '), numbers = new Set([...`${project} ${known}`.toLowerCase().split(/[^\p{L}\p{N}]+/u).map(asDigits), ...timesIn(known).flatMap(([first]) => [String(Math.floor(first! / 60) % 12 || 12)])])
+  const small = smallIn(unnamed).find((word) => !numbers.has(asDigits(word.toLowerCase())))
+  if (small) all.push(`it says ${small.toLowerCase()}, which its points do not`)
+  const month = (said.match(MONTH) ?? []).find((name) => !new RegExp(`\\b${name.slice(0, 3)}`, 'i').test(known)), span = (said.match(SPAN) ?? []).find((name) => SPANS.some(([is, has]) => is.test(name) && !has.test(known)))
+  if (month ?? span) all.push(`it says ${month ?? span}, which its points do not`)
   // What was done on the day it was written of may be said of that day. One that comes has to be there.
   // "By 19:30" is of the day it was written on.
   const named = new Set(points.flatMap((point) => { const at = lineTime(point, now) ?? now; return [...daysIn(point, at), ...(CLOCK.test(bare(point)) ? [new Date(at).getDay()] : [])] })), written = new Set(points.map((point) => new Date(lineTime(point, now) ?? now).getDay()))
@@ -115,10 +144,10 @@ export function faultsOf(said: string, { project, points, tongue, now }: Known, 
 /** [text] as a sentence: with a stop, to "you", and as people say it. */
 export const sentence = (text: string): string => { const said = asSaid(toYou(text)).replace(/^\s*\[\w+\]\s*/, ''); return said && `${said[0]!.toUpperCase()}${said.slice(1)}${/[.!?…]$/u.test(said) ? '' : '.'}` }
 
-/** What [text] begins with that stands by itself, short enough to be said among others, the longest first. */
+/** What [text] begins with that stands by itself, short enough to be said among others, the longest first. What it hangs on is not cut off. */
 function beginnings(text: string, tongue: Tongue): string[] {
   const ends = [...text.matchAll(/[;–—(]|[,:.](?!\d)|\s(?:because|which|so that|after|but|while|and|vì|nên|nhưng|và)\s|$/gu)].map((m) => m.index), [most, letters] = FIRST[tongue]
-  return ends.map((end) => text.slice(0, end).replace(/[\s,;:–—(-]+$/u, '')).filter((one) => wordsIn(one) >= (one.length + 1 >= text.length ? 2 : 3) && wordsIn(one) <= most && one.length <= letters).reverse()
+  return ends.filter((end) => !HANGS.test(text.slice(end).split(/(?<=\S)(?:[;–—]|\.(?!\d))/u, 1)[0]!)).map((end) => text.slice(0, end).replace(/[\s,;:–—(-]+$/u, '')).filter((one) => wordsIn(one) >= (one.length + 1 >= text.length ? 2 : 3) && wordsIn(one) <= most && one.length <= letters).reverse()
 }
 
 /** What code says of a project that nothing was written of: the first of its points that can be said, and what comes
@@ -128,18 +157,32 @@ export function fromPoints({ project, lines }: Pick<Section, 'project' | 'lines'
   for (const point of stuck.length ? stuck : [...lines.filter((line) => !isNext(line)), ...lines.filter(isNext)]) {
     const fact = asOf(bare(point), lineTime(point, now) ?? now, now)?.replace(/^(?:stuck|kẹt)\s*[:,–-]\s*/iu, '').replace(/^(next|tiếp theo)\s*[:–-]\s*/iu, '$1, ')
     if (!fact || waitsForThem(fact) || tongueOf(fact, tongue) !== tongue) continue
-    const said = beginnings(fact, tongue).find((one) => !faultsOf(one, { project, points: [point], tongue, now }).length)
+    // Of a point that tells of trouble, never its good beginning alone.
+    const said = beginnings(fact, tongue).find((one) => (one.length + 1 >= fact.length || !hasFailed(fact) || tellsTrouble(one)) && !faultsOf(one, { project, points: [point], tongue, now }).length)
     if (said) return sentence(said)
   }
   return undefined
 }
 
-/** What is said of a project now, in [tongue], as it was written: the one thing first. What names a day that is over is left out, and with
- *  the first of them all of it. */
-export function aloudOf({ passing }: Pick<Section, 'passing'>, tongue: Tongue, now: number): string[] {
-  const its = passing[tongue], [first, ...rest] = its ? [its.text, ...its.more].map((one) => asOf(one, its.at, now)) : []
-  return first ? [first, ...rest.filter((one) => one !== undefined)] : []
+/** What is said of a project now, in [tongue], as it was written: the one thing first. What names a day or a time that is over is left
+ *  out, and with the first of them all of it; and so is what leans on that. What is broken now is always said: where none of them tells of
+ *  it, code does, right after the first. */
+export function saidOf({ project, lines, passing }: Section, tongue: Tongue, now: number): Aloud[] {
+  const all: Aloud[] = []
+  let isThere = true
+  for (const { text, at } of passing[tongue] ?? []) {
+    const is = asOf(text, at, now)
+    isThere = is !== undefined && (isThere || !LEANS.test(is))
+    if (isThere) all.push({ text: is!, at })
+    else if (!all.length) return []
+  }
+  const broken = lines.filter(isBroken)
+  if (all.length && broken.length && !all.some(({ text }) => tellsTrouble(text))) all.splice(1, 0, { text: fromPoints({ project, lines: broken }, tongue, now) ?? STUCK[tongue], at: Math.max(...broken.map((line) => lineTime(line, now) ?? 0)) })
+  return all
 }
+export const aloudOf = (section: Section, tongue: Tongue, now: number): string[] => saidOf(section, tongue, now).map(({ text }) => text)
+/** The sentence that tells of what is broken now, where that is not the first. */
+export const troubleOf = (section: Section, tongue: Tongue, now: number): string | undefined => { const [first, ...rest] = aloudOf(section, tongue, now); return first === undefined || tellsTrouble(first) || !section.lines.some(isBroken) ? undefined : rest.find(tellsTrouble) ?? rest[0] }
 /** What is said of it in passing: as it was written, or by code. */
 export const passingOf = (section: Section, tongue: Tongue, now: number): string | undefined => aloudOf(section, tongue, now)[0] ?? fromPoints(section, tongue, now)
 
@@ -167,9 +210,11 @@ export function openPassing({ notes, ask, tongues = () => [], trace, log, signal
   /** How often each was asked for on a day, by its points and the language. */
   const tried = new Map<string, number>()
   const keyOf = (s: Section, tongue: Tongue): string => `${tongue}\n${new Date(now()).toDateString()}\n${plain(s.project)}\n${s.lines.join('\n')}`
+  const nameOf = (s: Section, tongue: Tongue): string => `${tongue} ${plain(s.project)}`
   /** What was said last of each project: the same words again are as old as they were, and no news. */
-  let last = new Map<string, Aloud>()
-  const nameOf = (s: Section, tongue: Tongue): string => `${tongue} ${plain(s.project)}`, times = (s: Section, tongue: Tongue): number => tried.get(keyOf(s, tongue)) ?? 0
+  const onPage = (): Map<string, Aloud[]> => new Map(sectionsOf(notes.page(), now()).flatMap((s) => (['en', 'vi'] as const).flatMap((tongue) => { const its = s.passing[tongue]; return its ? [[nameOf(s, tongue), its] as const] : [] })))
+  let last = onPage()
+  const times = (s: Section, tongue: Tongue): number => tried.get(keyOf(s, tongue)) ?? 0
   let running: Promise<void> | undefined
   const missing = (s: Section): Tongue[] => [...new Set<Tongue>(['en', ...tongues()])].filter((tongue) => !aloudOf(s, tongue, now()).length && times(s, tongue) < TRIES)
 
@@ -178,7 +223,7 @@ export function openPassing({ notes, ask, tongues = () => [], trace, log, signal
     const { project, lines } = section, at = now(), kept: Passing = {}, code: string[] = []
     const told = [`It is ${new Date(at).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(at)}.`, `The project: ${project}`, `The notes:\n${lines.join('\n')}`].join('\n')
     // Where nothing came of that once, it holds the model to words that are over.
-    const before = wants.flatMap((tongue) => { const its = last.get(nameOf(section, tongue)); return its && !times(section, tongue) ? [`What you said of it at ${stamp(its.at)}${wants.length > 1 ? `, in ${IN[tongue]}` : ''}: ${JSON.stringify([its.text, ...its.more])}`] : [] })
+    const before = wants.flatMap((tongue) => { const its = last.get(nameOf(section, tongue)); return its && !times(section, tongue) ? [`What you said of it at ${stamp(Math.max(...its.map((one) => one.at)))}${wants.length > 1 ? `, in ${IN[tongue]}` : ''}: ${JSON.stringify(its.map((one) => one.text))}`] : [] })
     const step = trace({ kind: 'check', title: `What to say of ${project}`, ...(cause && { from: [cause] }), in: told, prompt: PASSING_PROMPT })
     const runs = await Promise.all(Array.from({ length: VERSIONS }, async (): Promise<{ out: string; ms: number; failed?: string }> => {
       const began = Date.now()
@@ -193,13 +238,19 @@ export function openPassing({ notes, ask, tongues = () => [], trace, log, signal
         const sure = await sureOf(all.map(([first]) => first!)), best = sure.indexOf(Math.max(...sure))
         tried.set(keyOf(section, tongue), times(section, tongue) + 1)
         if (!(sure[best]! >= SURE)) { code.push(...all.map(([first], i) => `Not kept: "${first}": the notes do not bear that out (${sure[i]!.toFixed(1)}).`)); continue }
-        const [text, ...rest] = all[best]!, some = rest.filter((one) => fits(one, MORE[tongue])), stands = await sureOf(some), more: string[] = []
-        for (const [i, one] of some.entries()) {
-          if (stands[i]! < SURE) code.push(`Not kept: "${one}": the notes do not bear that out (${stands[i]!.toFixed(1)}).`)
-          else if (more.length + 1 < ALOUD && [text, ...more, one].join(' ').length <= ALOUD_LETTERS) more.push(one)
+        // One that leans on the sentence before it is judged with that, and goes with it: after another it would say something else.
+        const said = all[best]!, some = said.slice(1).map((one, i) => ({ one, leans: LEANS.test(one), whole: LEANS.test(one) ? `${said[i]} ${one}` : one, does: fits(one, MORE[tongue]) }))
+        const stands = await sureOf(some.filter(({ does }) => does).map(({ whole }) => whole)), its = [said[0]!]
+        let isThere = true
+        for (const { one, leans, does } of some) {
+          const sure = does ? stands.shift()! : 0, isAlone: boolean = leans && !isThere
+          if (does && sure < SURE) code.push(`Not kept: "${one}": the notes do not bear that out (${sure.toFixed(1)}).`)
+          else if (does && isAlone) code.push(`Not kept: "${one}": it leans on a sentence that is not said.`)
+          isThere = does && sure >= SURE && !isAlone && its.length < ALOUD && [...its, one].join(' ').length <= ALOUD_LETTERS
+          if (isThere) its.push(one)
         }
-        const had = last.get(nameOf(section, tongue))
-        kept[tongue] = { text: text!, more, at: had?.text === text && daysBetween(had!.at, at) === 0 ? had!.at : at }
+        const had = last.get(nameOf(section, tongue)) ?? []
+        kept[tongue] = its.map((text) => { const before = had.find((one) => one.text === text); return { text, at: before && daysBetween(before.at, at) === 0 ? before.at : at } })
       }
     } catch (error) {
       if (!(error instanceof LookFailed)) throw error
@@ -209,8 +260,8 @@ export function openPassing({ notes, ask, tongues = () => [], trace, log, signal
     const page = Object.keys(kept).length ? withPassing(notes.page(), section, kept, now()) : undefined
     if (page !== undefined) notes.writePage(page)
     trace({
-      id: step, title: kept.en ? `Of ${project} aloud: ${[kept.en.text, ...kept.en.more].join(' ')}` : `Of ${project} code says a line of the page`, runs,
-      code: [...code, ...Object.values(kept).map((its) => `They hear: "${[its.text, ...its.more].join(' ')}"`), ...(Object.keys(kept).length && page === undefined ? ['Its lines were others by then, so it is asked for again.'] : [])],
+      id: step, title: kept.en ? `Of ${project} aloud: ${kept.en.map(({ text }) => text).join(' ')}` : `Of ${project} code says a line of the page`, runs,
+      code: [...code, ...(Object.keys(kept) as Tongue[]).map((tongue) => `They hear: "${aloudOf({ ...section, passing: kept }, tongue, at).join(' ')}"`), ...(Object.keys(kept).length && page === undefined ? ['Its lines were others by then, so it is asked for again.'] : [])],
     })
     return !isMute
   }
@@ -221,7 +272,7 @@ export function openPassing({ notes, ask, tongues = () => [], trace, log, signal
       if (!next || signal.aborted || !await write(next, missing(next), cause)) break
       if (tried.size > 1_000) tried.clear()
     }
-    last = new Map(sectionsOf(notes.page(), now()).flatMap((s) => (['en', 'vi'] as const).flatMap((tongue) => { const its = s.passing[tongue]; return its ? [[nameOf(s, tongue), its] as const] : [] })))
+    last = onPage()
   }
   return {
     /** Something on the page may have changed, in the step [cause]. */

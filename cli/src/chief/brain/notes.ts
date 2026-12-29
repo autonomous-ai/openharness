@@ -8,13 +8,12 @@ import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
+import { PAGE_MOST } from './page.js'
 import type { Book } from '../shared/book.js'
 import type { Log } from '../types.js'
 
 /** All the rules together at most. */
 export const NOTE_BYTES = 8 * 1024
-/** The page: its points, and what is said of each project aloud (page.ts). */
-export const PAGE_MOST = 2 * NOTE_BYTES
 
 export interface Notes {
   page(): string

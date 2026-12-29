@@ -12,7 +12,7 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { buildersWords, content, plain, tongueOf, type Tongue } from './heard.js'
 import { isUrgent } from './list.js'
 import { bare, lineTime, movedAt, sectionsOf, stamp, type Section } from './page.js'
-import { aloudOf, asOf, daysBetween, daysIn, hasFailed, isBroken, fromPoints, isForComputers, passingOf, sentence, waitsForThem } from './passing.js'
+import { aloudOf, asOf, daysBetween, daysIn, hasFailed, HANGS, isBroken, fromPoints, isForComputers, passingOf, saidOf, sentence, STUCK, troubleOf, waitsForThem } from './passing.js'
 import { dueToday } from './sound.js'
 import { behindSaid, COUNTS, isBehind, type Behind } from './speech.js'
 
@@ -149,19 +149,19 @@ function named(line: string, { project, lines }: Pick<Section, 'project' | 'line
 }
 
 const VERB = /\b(?:is|are|was|were|has|have|had|can|came?|went|go(?:es)?|comes?|fails?|stops?|needs?|shows?|works?|runs?|lacks?|waits?|due|done|live|ready|out|written|drawn|sent|built|made|\p{L}{2,}ed)\b|n['’]t\b|(?:^|[^\p{L}])(?:đã|đang|chưa|không|sẽ|phải|xong|lên|cần|chờ|bị|được|hết|mở|chạy|kẹt|lỗi)(?=$|[^\p{L}])/iu
-/** The one part of [line] that counts, where several have to share the time: what is stuck, or the day, or how it begins. */
+/** The one part of [line] that counts, where several have to share the time: what is stuck, or the day, or how it begins. What it hangs on is
+ *  never cut off. */
 function mainPart(line: string, { hasFailed: failed, near }: Stakes, now: number): string {
   const parts = line.replace(/[.!…]+$/u, '').split(/[,;]\s+|\s[–—]\s|\s(?:but|nhưng)\s/u).map((part) => part.replace(/^(?:and|but|while|yet|so|và|nhưng|còn|nên) /iu, '')), stands = (part: string | undefined): part is string => part !== undefined && VERB.test(part) && part.split(' ').length >= 3
-  if (parts.length < 2 || !stands(parts[0])) return line
+  if (parts.length < 2 || !stands(parts[0]) || HANGS.test(line)) return line
   const it = failed ? parts.find((part) => hasFailed(part)) : near !== undefined ? parts.find((part) => daysIn(part, now).size > 0) : undefined
   return `${upper(stands(it) ? it : parts[0])}.`
 }
 
 /** [main]: its main part alone. [at]: when it moved last. [known]: when what is said of it was written; code's own words are as
- *  old as their point. */
-interface One { project: string; line?: string; main?: string; stakes: Stakes; at: number; known?: number }
-/** What is said of a project in which something is stuck, or failed, where nobody has words for what. */
-const STUCK: Record<Tongue, string> = { en: 'Something is stuck there.', vi: 'Có chỗ đang kẹt.' }
+ *  old as their point. [later]: what is said of it after that, each with its time. */
+interface One { project: string; line?: string; main?: string; stakes: Stakes; at: number; known?: number; later: Array<{ text: string; at: number }> }
+/** And one in which something failed. */
 const FAILED: Record<Tongue, string> = { en: 'Something failed there.', vi: 'Có chỗ bị trục trặc.' }
 /** The others: what is the matter with some, and that the rest is quiet only where that is so. [isShort]: without the latter. */
 function restSaid(rest: One[], isShort: boolean, tongue: Tongue): string {
@@ -194,7 +194,11 @@ export function everything(asked: GoingAsked): Going | undefined {
   if (!sections.length || [...its.values()].filter(Boolean).length * 2 < sections.length) return undefined
   const all: One[] = sections.map((s) => {
     const line = its.get(s) ?? (s.lines.some(isBroken) ? STUCK[tongue] : s.lines.some(hasFailed) ? FAILED[tongue] : undefined), stakes = stakesOf(s, waitsOn(s), asked)
-    return { project: s.project, ...(line && { line: named(line, s), main: named(mainPart(line, stakes, now), s) }), stakes, at: movedAt(s, now), ...(s.passing[tongue] && { known: s.passing[tongue].at }) }
+    const trouble = troubleOf(s, tongue, now), [first, ...later] = saidOf(s, tongue, now)
+    return {
+      project: s.project, ...(line && { line: named(trouble ? `${line} ${trouble}` : line, s), main: named(trouble ?? mainPart(line, stakes, now), s) }), stakes, at: movedAt(s, now), ...(first && { known: first.at }),
+      later: later.map(({ text, at }) => ({ text: named(text, s), at })),
+    }
   }).sort((a, b) => weight(b.stakes) - weight(a.stakes) || (a.stakes.near ?? 9) - (b.stakes.near ?? 9) || b.at - a.at)
   const lately = before.filter((one) => now - Date.parse(one.t) < HOUR_MS).map((one) => ({ at: Date.parse(one.t), said: ` ${plain(one.said)} ` }))
   const isIn = (one: One, text: string): boolean => [one.line, one.main].some((said) => said !== undefined && text.includes(` ${plain(said)} `))
@@ -206,7 +210,14 @@ export function everything(asked: GoingAsked): Going | undefined {
   if (last !== undefined) {
     // Of those that were not told then, one that moved since: "the rest is quiet" was said of the others. The page has no seconds.
     const minute = last - last % MINUTE_MS, since = sinceSaid(last, now, tongue)
-    const fresh = all.filter((one) => one.line && !lately.some(({ said }) => isIn(one, said)) && (one.known === undefined || toldAt === undefined ? one.at >= minute : one.known >= minute && one.at > last - WRITTEN_MS))
+    const fresh = all.flatMap((one) => {
+      if (!one.line) return []
+      const wasTold = lately.some(({ said }) => isIn(one, said))
+      // They have heard its first sentence, or that is as it was, and one after it is new: that is what they hear.
+      const next = wasTold || (one.known !== undefined && one.known < minute) ? one.later.find(({ text, at }) => at > last && !lately.some(({ said }) => said.includes(` ${plain(text)} `))) : undefined
+      if (next) return [{ ...one, line: next.text, main: next.text }]
+      return !wasTold && (one.known === undefined || toldAt === undefined ? one.at >= minute : one.known >= minute && one.at > last - WRITTEN_MS) ? [one] : []
+    })
     const waits = waitSaid(open.length, isLess, toldAt !== undefined && open.length > 0, tongue)
     const code = [`${toldAt === undefined ? 'They ask for what is new, and last talked' : 'They heard how everything goes'} at ${stamp(last)}, so only what is new since is told: ${fresh.length} of ${all.length} projects.`]
     if (!fresh.length) {

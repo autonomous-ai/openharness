@@ -7,6 +7,8 @@ import type { Tongue } from './heard.js'
 
 /** Of the points. What is said aloud comes on top. */
 export const PAGE_BYTES = 8 * 1024
+/** Of the page, whole. */
+export const PAGE_MOST = 2 * PAGE_BYTES
 const SECTION_LINES = 6
 const LINE_CHARS = 240
 /** A line this old says nothing about now. Three days, so Monday morning still knows of Friday. */
@@ -31,10 +33,10 @@ export function lineTime(line: string, now: number): number | undefined {
   return times.reduce((best, t) => (Math.abs(t - now) < Math.abs(best - now) ? t : best))
 }
 
-/** What is said of a project aloud: [text] in passing, among others, and [more] after it when they ask for this one. */
-export interface Aloud { text: string; more: string[]; at: number }
-/** In the languages they speak with Chief. */
-export type Passing = Partial<Record<Tongue, Aloud>>
+/** A sentence that is said of a project aloud, and since when it is said so. */
+export interface Aloud { text: string; at: number }
+/** The first in passing, among others, and those after it when they ask for this one; in the languages they speak with Chief. */
+export type Passing = Partial<Record<Tongue, Aloud[]>>
 export interface Section { project: string; lines: string[]; passing: Passing }
 
 /** [line] without the time at its end, and without its bullet. */
@@ -46,18 +48,16 @@ function parse(page: string, now = Date.now()): Section[] {
     const its = sections.at(-1), said = /^>(>?) (vi: )?(\S.*)$/.exec(line)
     if (line.startsWith('## ')) sections.push({ project: line.slice(3).trim(), lines: [], passing: {} })
     else if (its && said) {
-      const [, isMore, isVi, words] = said, tongue = isVi ? 'vi' : 'en', text = bare(words!)
-      if (isMore) its.passing[tongue]?.more.push(text)
-      else its.passing[tongue] = { text, more: [], at: lineTime(words!, now) ?? 0 }
+      const [, isMore, isVi, words] = said, tongue = isVi ? 'vi' : 'en', one = { text: bare(words!), at: lineTime(words!, now) ?? 0 }
+      if (isMore) its.passing[tongue]?.push(one)
+      else its.passing[tongue] = [one]
     }
     else if (its && line.trim()) its.lines.push(line.trim())
   }
   return sections
 }
-const aloud = (passing: Passing): string[] => (['en', 'vi'] as const).flatMap((tongue) => {
-  const its = passing[tongue]
-  return its ? [its.text, ...its.more].map((text, n) => `>${n ? '>' : ''} ${tongue === 'vi' ? 'vi: ' : ''}${text} (${stamp(its.at)})`) : []
-})
+const aloud = (passing: Passing): string[] => (['en', 'vi'] as const).flatMap((tongue) =>
+  (passing[tongue] ?? []).map(({ text, at }, n) => `>${n ? '>' : ''} ${tongue === 'vi' ? 'vi: ' : ''}${text} (${stamp(at)})`))
 const textOf = ({ project, lines, passing }: Section, isWhole: boolean): string => [`## ${project}`, ...(isWhole ? aloud(passing) : []), ...lines].join('\n')
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
@@ -83,6 +83,16 @@ export function sectionsOf(page: string, now: number): Section[] {
   return kept
 }
 const joined = (sections: Section[], isWhole: boolean): string => sections.map((s) => `${textOf(s, isWhole)}\n`).join('\n')
+/** The page as it is kept. With more said of its projects than there is room for, those that moved longest ago lose it: first what comes
+ *  after their first sentence, and then that. Think could not write its page at all once it was too long. */
+function whole(sections: Section[]): string {
+  const kept = [...sections]
+  for (const most of [1, 0]) for (let i = kept.length - 1; i >= 0 && Buffer.byteLength(joined(kept, true)) > PAGE_MOST; i--) {
+    const { passing } = kept[i]!
+    kept[i] = { ...kept[i]!, passing: most ? Object.fromEntries(Object.entries(passing).map(([tongue, said]) => [tongue, said.slice(0, most)])) : {} }
+  }
+  return joined(kept, true)
+}
 
 /** The page as a model reads it: the points alone. */
 export const freshPage = (page: string, now: number): string => joined(sectionsOf(page, now), false)
@@ -110,10 +120,11 @@ export function writeSection(page: string, project: string, said: string | strin
     if (at > now + AHEAD_MS) return { ok: false, why: `That time has not come yet: "${line.slice(-40)}"` }
   }
   const all = parse(page, now), had = all.find((s) => same(s.project, name)), others = all.filter((s) => !same(s.project, name))
-  // With the same points, written at another time, what is said of them is still so.
-  const isSame = had !== undefined && had.lines.map(bare).join('\n') === lines.map(bare).join('\n')
+  // With the same points, written at another time of that day, what is said of them is still so. On another day their "tomorrow" is another.
+  const asWritten = (all: string[]): string => all.map((line) => `${new Date(lineTime(line, now) ?? 0).toDateString()} ${bare(line)}`).join('\n')
+  const isSame = had !== undefined && asWritten(had.lines) === asWritten(lines)
   const next = lines.length ? [{ project: name, lines: lines.map((l) => `- ${l}`), passing: isSame ? had.passing : {} }, ...others] : others
-  return { ok: true, page: joined(sectionsOf(joined(next, true), now), true) }
+  return { ok: true, page: whole(sectionsOf(joined(next, true), now)) }
 }
 
 /** The page with what is said of a project beside the points it was made from. Undefined once these are others. */
@@ -121,5 +132,5 @@ export function withPassing(page: string, { project, lines }: Pick<Section, 'pro
   const all = sectionsOf(page, now), its = all.find((s) => same(s.project, project))
   if (its?.lines.join('\n') !== lines.join('\n')) return undefined
   Object.assign(its.passing, said)
-  return joined(all, true)
+  return whole(all)
 }

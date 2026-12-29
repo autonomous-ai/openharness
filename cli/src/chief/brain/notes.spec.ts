@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Book } from '../shared/book.js'
-import { NOTE_BYTES, openNotes, PAGE_MOST, type Notes } from './notes.js'
+import { NOTE_BYTES, openNotes, type Notes } from './notes.js'
+import { PAGE_MOST } from './page.js'
 import { folder } from './testing/fakes.js'
 
 let at: string, notes: Notes, clock: number

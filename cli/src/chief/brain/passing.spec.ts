@@ -211,11 +211,11 @@ describe('the model writes it', () => {
     at = now + 20 * MINUTE
     await one.look()
     expect(one.asked[3]).toContain('What you said of it at 29 Dec 14:30: ["The new menu page is live.","Photos come next."]')
-    // The same words again are no news: they are as old as they were.
-    expect(one.page()).toContain('> The new menu page is live. (29 Dec 14:30)\n>> Photos of the cakes are in. (29 Dec 14:30)')
+    // The same words again are no news: they are as old as they were. Others are new.
+    expect(one.page()).toContain('> The new menu page is live. (29 Dec 14:30)\n>> Photos of the cakes are in. (29 Dec 14:50)')
     // Nor do the same points at another time change anything of it.
     const same = writeSection(one.page(), 'Shop', [`The new menu page is live (${stamp(now - 60 * MINUTE)})`, `Photos of the cakes are in (${stamp(now)})`], now)
-    expect(same.ok && same.page).toContain('>> Photos of the cakes are in. (29 Dec 14:30)')
+    expect(same.ok && same.page).toContain('>> Photos of the cakes are in. (29 Dec 14:50)')
   })
 
   it('anew once it names a day that is over', async () => {
