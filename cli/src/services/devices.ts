@@ -30,7 +30,7 @@ import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { newestWrite } from '../engines/kit/runningSubagents.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
-import { backSaid, ChiefDesk, outSaid } from '../cable/chiefPro.js'
+import { backSaid, ChiefDesk, holdSaid, outSaid } from '../cable/chiefPro.js'
 import { createChiefLine, type ChiefLineDeps } from '../cable/chiefLine.js'
 import { OpenQuestions } from '../cable/chiefQuestion.js'
 import { LEVEL_MAX } from '../cable/chiefVolume.js'
@@ -1862,7 +1862,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     texts: async () => {
       const tongue = chief.lang === 'vi' ? 'vi' : 'en'
       // The one for a voice that is away first.
-      return deps.chief?.standby ?? [outSaid(tongue), ...(await import('../chief/standby.js')).STANDBY[tongue], backSaid(tongue)]
+      return deps.chief?.standby ?? [outSaid(tongue), holdSaid(tongue, true), holdSaid(tongue, false), ...(await import('../chief/standby.js')).STANDBY[tongue], backSaid(tongue)]
     },
   })
   const chief: ChiefDesk = new ChiefDesk({

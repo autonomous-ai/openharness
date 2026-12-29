@@ -11,7 +11,7 @@ import { openDaemon } from '../agentClient/daemon.js'
 import type { CableFleetOptions } from '../cable/cableFleet.js'
 import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
-import { backSaid, outSaid } from '../cable/chiefPro.js'
+import { backSaid, holdSaid, outSaid } from '../cable/chiefPro.js'
 import { EYE_ASK_STREAMS } from '../cable/eye/eyeWire.js'
 import { EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID, type DialPort } from '../cable/serial.js'
 import { heardClip } from '../cable/__fixtures__/heardClip.js'
@@ -1611,7 +1611,7 @@ describe('Chief at the devices', () => {
   it.each(['en', 'vi'] as const)('makes every sentence of Chief\'s own list, in the language of the Pro: %s', async (lang) => {
     const asked: string[] = []
     begin({ lang, standby: undefined, voice: async () => ({ async *speak(text) { asked.push(text); yield Buffer.alloc(320) } }) })
-    const all = [outSaid(lang), ...STANDBY[lang], backSaid(lang)]
+    const all = [outSaid(lang), holdSaid(lang, true), holdSaid(lang, false), ...STANDBY[lang], backSaid(lang)]
     await eventually(() => expect(logs).toContain(`[chief] kept sentences · ${all.length} of ${all.length}`))
     expect(asked).toEqual(all)
   })
