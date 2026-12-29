@@ -190,7 +190,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertRegex(job, READ_ONLY)
         # The signer's script and installer, the check, and the key the check trusts: nothing a build reads.
         self.assertIn("          sparse-checkout: |\n"
-                      "            /desktop/scripts/check-linux-recorded.sh\n"
+                      "            /scripts/check-recorded.sh\n"
                       "            /desktop/scripts/sign-desktop-linux.sh\n"
                       "            /scripts/verify-desktop-release.py\n"
                       "            /device-app/scripts/release-setup.sh\n"
@@ -361,7 +361,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertLess(self.step(job, "actions/download-artifact@"), compare)
         self.assertLess(compare, self.step(job, "uses: google-github-actions/auth@"))
         self.assertLess(compare, self.step(job, 'upload-desktop-linux.sh "$VERSION"'))
-        self.assertIn("/desktop/scripts/check-linux-recorded.sh\n", job)
+        self.assertIn("/scripts/check-recorded.sh\n", job)
         step = steps(job)[compare]
         self.assertIn("RECORDED: ${{ needs.sign-linux.outputs.signed }}\n", step)
         self.compares_the_appimages(step, "sign-linux", "uploaded", lambda right: "")
@@ -374,7 +374,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         def compared(recorded, other=None, gone=None):
             with tempfile.TemporaryDirectory() as folder:
                 Path(folder, "linux-release").mkdir()
-                Path(folder, "desktop").symlink_to(ROOT / "desktop")
+                Path(folder, "scripts").symlink_to(ROOT / "scripts")
                 for name in self.LINUX:
                     if name != gone:
                         Path(folder, "linux-release", name).write_text("another file" if name == other else name)
@@ -393,8 +393,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
             with self.subTest(recorded=recorded, other=other, gone=gone):
                 done, output = compared(recorded, other, gone)
                 self.assertEqual((done.returncode, output), (1, ""), done.stdout + done.stderr)
-                self.assertIn(f"::error::The AppImages are not the ones {maker} recorded; nothing was {done_to}: "
-                              f"{self.AGAIN}\n", done.stdout)
+                why = f"{gone}, which {maker} recorded, is not there" if gone else f"The files are not the ones {maker} recorded"
+                self.assertIn(f"::error::{why}; nothing was {done_to}: {self.AGAIN}\n", done.stdout)
         for recorded, name in ((f" {arm64}", self.LINUX[0]), (f"{x64} ", self.LINUX[1]), (" ", self.LINUX[0]),
                                (f"{self.LINUX[0]}= {arm64}", self.LINUX[0])):
             with self.subTest(missing=recorded):

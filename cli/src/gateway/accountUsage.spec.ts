@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AccountUsageFile } from '../cable/accountUsage.js'
 import { ACCOUNT_DIAL_COUNTS, ACCOUNT_USAGE_CHOICE_FILE, ACCOUNT_USAGE_FILE, type AccountUsageDay } from '../lib/dialUsageContract.js'
 import { createAccountUsage, type AccountUsage, type AccountUsageDeps } from './accountUsage.js'
+import { createProductUsage } from './productUsage.js'
 
 const HOUR = 3_600_000, DAY = 24 * HOUR
 const ON = { enabled: true, revision: 3, accountUsage: true }
@@ -50,14 +51,41 @@ it.each([
   expect(existsSync(file())).toBe(false)
 })
 
-it('asks for the start day within ten minutes at random, with no days, and lets the devices count from it', async () => {
-  sender.choice(ON); now += 5 * 60_000 - 1; await sender.tick()
+it('asks for the start day at the next tick, not as the choice is read, with no days, and lets the devices count from it', async () => {
+  sender.choice(ON); await new Promise(setImmediate)
   expect(bodies).toEqual([])
-  now += 1; await sender.tick()
+  await sender.tick()
   expect(bodies).toEqual([{ schemaVersion: 1, revision: 3, machineId: 'mine', days: [] }])
   expect(json(choiceFile())).toMatchObject({ version: 1, machineId: 'mine', startDay: '2026-12-21' })
   await sender.tick()
   expect(bodies).toHaveLength(1)
+})
+
+it('asks nothing early after a restart or a reconnect once it has its start day', async () => {
+  answer = accepted('2026-12-20'); sender.choice(ON); await sender.tick()
+  waiting([aDay('2026-12-20')], 'mine', '2026-12-20'); bodies = []
+  for (let i = 0; i < 3; i++) { sender.stop(); sender = start(); sender.choice(ON); await sender.tick(); sender.choice(ON); await sender.tick() }
+  expect(bodies).toEqual([])
+  now += 3 * HOUR; await sender.tick()
+  expect(bodies).toHaveLength(1)
+})
+
+it('a thousand computers started together ask over most of a minute, never in one second', async () => {
+  vi.useFakeTimers({ now, toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  const first = new Map<number, number>(), began = Date.now(), all: Array<{ stop(final?: boolean): unknown }> = []
+  try {
+    for (let i = 0; i < 1000; i++) {
+      const byAccount = start({ dataDir: at(`${i}`), now: Date.now, random: () => i / 1000,
+        request: async () => { if (!first.has(i)) first.set(i, Math.floor((Date.now() - began) / 1000)); return { status: 503, body: {} } } })
+      all.push(createProductUsage({ file: at(`${i}.json`), now: Date.now, random: () => i / 1000, account: byAccount, write: async () => {},
+        request: async (method) => ({ status: 200, body: { data: method === 'GET' ? ON : { accepted: true } } }) }))
+    }
+    await vi.advanceTimersByTimeAsync(61_000)
+    const seconds = [...first.values()]
+    expect(seconds).toHaveLength(1000)
+    expect(Math.min(...seconds)).toBeGreaterThanOrEqual(10)
+    expect(Math.max(...Array.from({ length: 61 }, (_, s) => seconds.filter(at => at === s).length))).toBeLessThanOrEqual(25)
+  } finally { for (const one of all) void one.stop(); vi.useRealTimers() }
 })
 
 it('asks at once for an account that signed in here after another, whose days stay for its return', async () => {
@@ -203,6 +231,18 @@ it('a send refused because on was saved again keeps what waits and the dial\'s i
   expect(readFileSync(file(), 'utf8')).toBe(before)
 })
 
+it('a send refused as changed under the choice the settings still give waits up to half an hour at random, however often', async () => {
+  await going([aDay('2026-12-20')])
+  answer = () => ({ status: 200, body: { data: { accepted: false, reason: 'CHOICE_CHANGED', enabled: true, revision: 3 } } })
+  for (let i = 0; i < 3; i++) {
+    await sender.tick(); expect(bodies).toHaveLength(i + 1); expect(reread).toBe(i + 1)
+    sender.choice(ON); now += 15 * 60_000 - 1; await sender.tick(); expect(bodies).toHaveLength(i + 1)
+    now += 1
+  }
+  answer = accepted('2026-12-01'); await sender.tick()
+  expect(bodies.at(-1)!.days.map(({ day }) => day)).toEqual(['2026-12-20'])
+})
+
 it('a send refused because of off and on again: the new start day drops what waits', async () => {
   await going([aDay('2026-12-19')])
   answer = () => ({ status: 200, body: { data: { accepted: false, reason: 'CHOICE_CHANGED', enabled: true, revision: 5 } } })
@@ -212,9 +252,13 @@ it('a send refused because of off and on again: the new start day drops what wai
   expect(bodies.slice(1).flatMap(({ days }) => days)).toEqual([])
 })
 
-it('a first question refused as changed waits its ten minutes again, however often', async () => {
+it('a first question refused as changed waits up to half an hour at random, however often', async () => {
   answer = () => ({ status: 200, body: { data: { accepted: false, reason: 'CHOICE_CHANGED', enabled: true, revision: 3 } } })
-  for (let i = 0; i < 3; i++) { sender.choice(ON); await sender.tick(); expect(bodies).toHaveLength(i); now += 5 * 60_000; await sender.tick(); expect(bodies).toHaveLength(i + 1) }
+  for (let i = 0; i < 3; i++) {
+    sender.choice(ON); await sender.tick(); expect(bodies).toHaveLength(i + 1)
+    sender.choice(ON); now += 15 * 60_000 - 1; await sender.tick(); expect(bodies).toHaveLength(i + 1)
+    now += 1
+  }
 })
 
 it('sharing turned off while the choice is being written, then a stop, leaves no file', async () => {

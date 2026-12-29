@@ -26,7 +26,7 @@ it('says while sharing is on that the counts are kept with the account, and noth
   const on = 'Share product usage data: on (all computers on this account).\n'
     + 'If you have had a dial, daily counts of it and of your agents are kept with your account for 10 weeks, '
     + 'and the first and last day it was connected for 13 months. '
-    + 'A few people at Autonomous can read them, and each reading is logged.'
+    + 'A few people at Autonomous can read them.'
   const off = 'Share product usage data: off (all computers on this account).'
   expect(await printed('status', true)).toBe(on)
   expect(await printed('on', true)).toBe(on)

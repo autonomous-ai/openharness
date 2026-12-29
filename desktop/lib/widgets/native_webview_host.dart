@@ -33,3 +33,53 @@ class NativeWebViewHost extends StatelessWidget {
     );
   }
 }
+
+/// Reserves Flutter's foreground while a workspace overlay is present.
+/// A hidden overlay releases its reservation without losing its own state.
+class NativeWebViewCover extends StatefulWidget {
+  const NativeWebViewCover({
+    super.key,
+    required this.child,
+    this.active = true,
+  });
+
+  final Widget child;
+  final bool active;
+
+  @override
+  State<NativeWebViewCover> createState() => _NativeWebViewCoverState();
+}
+
+class _NativeWebViewCoverState extends State<NativeWebViewCover> {
+  VoidCallback? _release;
+
+  void _sync() {
+    if (widget.active) {
+      _release ??= registerTransientMenu();
+    } else {
+      _release?.call();
+      _release = null;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(NativeWebViewCover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    _release?.call();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}

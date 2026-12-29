@@ -3018,10 +3018,10 @@ describe('cable session', () => {
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
       await settle()
 
-      // 0.8 s of silence: a press with nothing said.
-      expect(await record('quiet', Buffer.alloc(25_600))).toEqual({ t: 'voice.error', message: "Didn't catch that", uploadId: 'quiet' })
+      // A sample under a second of silence: a press with nothing said.
+      expect(await record('quiet', Buffer.alloc(31_998))).toEqual({ t: 'voice.error', message: "Didn't catch that", uploadId: 'quiet' })
       expect(transcribe).not.toHaveBeenCalled()
-      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'no_speech', agentId: 'a1' }]])
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'too_short', agentId: 'a1' }]])
       expect(sent()).toEqual(['0'])
 
       // 0.8 s the gate hears (every sample 1799, over its 600): sent.
@@ -3124,12 +3124,12 @@ describe('cable session', () => {
         expect(vi.mocked(host.sendTurn).mock.calls).toEqual([['a1', 'xin chào', undefined, TELL]])
       })
 
-      it('says "Didn\'t catch that" once when the second has no words either, counted as the gate heard it', async () => {
+      it('says "Didn\'t catch that" once when the second has no words either, counted as speech the gate did not hear', async () => {
         const { told, host, transcribe } = await speak(['', ''], paused(1000), true)
         expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
         expect(transcribe).toHaveBeenCalledTimes(2)
         expect(host.sendTurn).not.toHaveBeenCalled()
-        expect(vi.mocked(host.voiceEnded!).mock.calls).toEqual([[{ outcome: 'failed', code: 'no_speech', agentId: 'a1' }]])
+        expect(vi.mocked(host.voiceEnded!).mock.calls).toEqual([[{ outcome: 'failed', code: 'speech_no_words', agentId: 'a1' }]])
       })
 
       it('is not sent again when it went up as it came with no fallback offered: it would be the same request', async () => {
@@ -5443,7 +5443,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       const { said, rows } = await dial(host)
       expect(await said()).toEqual(error('reply-1', "Didn't catch that"))
       for (const call of [sendReply, spoke, host.sendTurn]) expect(call).not.toHaveBeenCalled()
-      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'no_words', agentId: 'o9' }]])
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'speech_no_words', agentId: 'o9' }]])
       expect(rows()).toEqual([])
     })
 
@@ -6616,7 +6616,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       '-- u21',
       // Heard, with no words, and sent as it came: not sent again, as it would be the same request (#5340).
       'transcribe',
-      'voiceEnded {"outcome":"failed","code":"no_words","agentId":"a2"}',
+      'voiceEnded {"outcome":"failed","code":"speech_no_words","agentId":"a2"}',
       'cable: voice → error "Didn\'t catch that"',
       '{"t":"voice.error","message":"Didn\'t catch that","uploadId":"u21"}',
       'voiceEnded {"outcome":"cancelled","agentId":"a2"}',
