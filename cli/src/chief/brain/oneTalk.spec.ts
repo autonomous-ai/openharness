@@ -1651,8 +1651,8 @@ describe('what Chief asked last is what they turn down, and the question before 
 // take the question any more, and they had their answer. It stayed before them, and their next "Yes." went to its agent (chiefTalk.e2e.ts, 2026-12-30).
 describe('a question that did not get out any more, as they had spoken after all, is not before them', () => {
   /** The Pro says of its first clip after a while that it did not take it. */
-  const unheard = async (): Promise<Decision> => {
-    const [d] = await there('Doors'), says = devices.say.bind(devices)
+  const unheard = async (isNew = false): Promise<Decision> => {
+    const [d] = isNew ? [waits('Doors')] : await there('Doors'), says = devices.say.bind(devices)
     let n = 0
     devices.say = async (clip) => { if (n++) return says(clip); await new Promise((done) => setTimeout(done, 40)); return false }
     talk.line({ touch: 'talk' }); talk.line({ nothing: true }); await pass(15)
@@ -1664,6 +1664,14 @@ describe('a question that did not get out any more, as they had spoken after all
     const d = await unheard()
     await say(words)
     expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
+  })
+  it('and it is brought up by itself as if it had never been put: it had rested for an hour', async () => {
+    const d = await unheard(true)
+    const from = devices.clips.length
+    talk.line({ over: 'silence' })
+    for (let i = 0; i < 20 && devices.clips.length === from; i++) await pass(60_000)
+    expect(last()).toMatch(/doors/i)
+    expect(decisions.get(d.id)!.how).toBeUndefined()
   })
   it('nor does the model read that it was said', async () => {
     await unheard()

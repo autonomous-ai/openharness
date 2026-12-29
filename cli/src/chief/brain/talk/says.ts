@@ -2,6 +2,7 @@
  * What Chief says in a talk: an answer once, in one clip however many pieces it comes in, a decision in its own words, and the clock that
  * keeps a slow model from being a silence.
  */
+import type { Raised } from '../opening.js'
 import { errorKind } from '../../../lib/log.js'
 import type { Decision } from '../../types.js'
 import type { Exchange, Stands } from '../brief.js'
@@ -57,14 +58,18 @@ export function openSays(talk: Talking): Says {
   /** What Chief had said before the clip of this step. */
   const heardBefore = (step: string): Before | undefined => { const last = talk.before; return last?.step === step ? last.was : last && { ...last, was: undefined } }
   /** The questions that are before them with a clip that is not over, by its step; and what was kept of it as said, where it was in answer to nothing. */
-  const asking = new Map<string, { clip: Clip; laid: Talking['table']; kept?: Exchange }>()
+  const asking = new Map<string, { clip: Clip; laid: Talking['table']; kept?: Exchange; was?: Raised }>()
   /** They never heard it: it is not before them, whatever was said since, and nobody is told that it was said. */
   const takeOff = (step: string): void => {
-    const { laid, kept } = asking.get(step) ?? {}
+    const { laid, kept, was } = asking.get(step) ?? {}
     asking.delete(step)
     if (talk.before?.step === step) talk.before = undefined
     if (laid && talk.table === laid) { talk.table = undefined; talk.askedLast = { id: laid.id, at: talk.now() } }
-    if (kept) [talk.past, talk.unheard] = [talk.past, talk.unheard].map((all) => all.filter((one) => one !== kept)) as [Exchange[], Exchange[]]
+    if (!kept || !laid) return
+    ;[talk.past, talk.unheard] = [talk.past, talk.unheard].map((all) => all.filter((one) => one !== kept)) as [Exchange[], Exchange[]]
+    // Nor was it put to them, for when Chief brings it up by itself.
+    if (was) talk.begun.raised.set(laid.id, was)
+    else talk.begun.raised.delete(laid.id)
   }
   /** [clip] is over, and they heard so many letters of it before it was cut off. The half of a question tells them what it is: before that nothing stands
    *  that it asked, and no yes is to it. */
@@ -75,7 +80,7 @@ export function openSays(talk: Talking): Says {
     else if (talk.before?.step === step) talk.before = undefined
   }
   /** The clip it was said in, once the Pro took it. [on]: the clip it ends. [laid]: the question that is before them with it. */
-  const speak = async (words: Words, on?: Clip, laid?: Talking['table'], kept?: Exchange): Promise<number | undefined> => {
+  const speak = async (words: Words, on?: Clip, laid?: Talking['table'], kept?: { one: Exchange; was?: Raised }): Promise<number | undefined> => {
     if (talk.talking?.isShut) {
       if (asks(words.text || on?.text)) talk.talking.isShut = undefined
       else words = { ...words, ends: true }
@@ -84,7 +89,7 @@ export function openSays(talk: Talking): Says {
     const { clip, taken } = talk.voice.say(words, on), was = heardBefore(clip.step)
     if (laid) {
       for (const [step, one] of asking) if (one.clip.isOver) asking.delete(step)
-      asking.set(clip.step, { clip, laid, kept })
+      asking.set(clip.step, { clip, laid, ...(kept && { kept: kept.one, was: kept.was }) })
     }
     talk.stayOn()
     talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), text: clip.text, at: talk.now(), step: clip.step }
@@ -305,9 +310,10 @@ export function openSays(talk: Talking): Says {
     if (left) talk.table = undefined
     const its: Stands = standsOf(heardOf({ asks: d?.id, ...(left && { left }), ...(talk.queue.length && { queue: talk.queue }) }))
     const one: Exchange = { t: talk.iso(talk.now()), heard, said: text, ...(d && !isUntold(d) && { table: d.id }), ...(began && { began }), ...(told?.length && { told }), stands: its }
+    const was = d && talk.begun.raised.get(d.id)
     talk.keep(one, false)
     const opened = d && talk.about(d.id)
-    await speak({ text, answers, ...its, from: opened ? [from, opened] : [from], decision: d?.id, code: d ? ['its own words, written when it was opened'] : [] }, undefined, laid, heard ? undefined : one)
+    await speak({ text, answers, ...its, from: opened ? [from, opened] : [from], decision: d?.id, code: d ? ['its own words, written when it was opened'] : [] }, undefined, laid, heard ? undefined : { one, was })
   }
   /** What waits after the one before them: first what they picked. */
   const next = async (turn: Answering): Promise<void> => {
