@@ -660,3 +660,20 @@ describe('what is not a Chief\'s', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 })
+
+it('a decision that was answered here is given to no other computer, also after the devices process started again', async () => {
+  const one = new Computer('one')
+  new Book(one.folder).write('decisions', { id: 'd1-abc', t: '', agent: 'a', question: '', spoken: 'It says "how":"said" to d2-abc', why: '', facts: [], options: [], how: 'said' })
+  const w = new Date(Date.now() + 1_000).toISOString()
+  expect(await one.share.heard('two', { me: 'zzzzzzzz', take: { id: 'd1-abc', w } })).toEqual({ ok: false })
+  expect(await one.share.heard('two', { me: 'zzzzzzzz', take: { id: 'd2-abc', w } })).toEqual({ ok: true })
+})
+
+it('a Chief whose clock is ahead has thought about nothing that is still to come', async () => {
+  const one = new Computer('one'), nothing = { decisions: {}, talk: {}, rules: {}, settings: {} }
+  const other = new Computer('two')
+  await one.share.heard(other.id, { me: 'zzzzzzzz', have: nothing, base: nothing, to: new Date(Date.now() + 3_600_000).toISOString() })
+  await one.plug()
+  const line = one.told.findLast((told): told is { thinks: boolean; from?: string } => 'thinks' in told)!
+  expect(Date.parse(line.from!)).toBeLessThanOrEqual(Date.now())
+})

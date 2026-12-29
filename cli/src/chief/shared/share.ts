@@ -149,6 +149,8 @@ export class Share {
   private isSettled = false
   /** How far this computer's Chief has thought. */
   private to: string | undefined
+  /** Those they answered through a Chief, for good. */
+  private readonly said = new Set<string>()
   private readonly taken = new Map<string, { by: string; w: string; at: number; isSure: boolean }>()
   private readonly timers = new Map<'soon' | 'here' | 'again' | 'prune' | 'first' | 'gone', NodeJS.Timeout>()
   /** When this computer was last seen awake, and when old talk was last taken out (ms). */
@@ -304,6 +306,7 @@ export class Share {
     if (!folder) return this.open = null
     if (this.open?.folder !== folder) {
       this.volumes.clear()
+      this.said.clear()
       this.open = new Book(folder, this.now, (kind, line, stamp) => {
         if (kind === 'decisions') this.became(line, stamp.on)
         else if (kind === 'settings') this.setTo(line, stamp)
@@ -319,6 +322,8 @@ export class Share {
    *  it may be closed by then. */
   private farthest: string | undefined
   private reached(to: string | undefined): void {
+    // By that computer's clock. What is still to come nobody has thought about: the next one left out what stopped until then.
+    if (to !== undefined && Date.parse(to) > this.now()) to = new Date(this.now()).toISOString()
     if (to === undefined || (this.farthest !== undefined && to <= this.farthest)) return
     this.farthest = to
     if (this.open) atomicWriteFile(join(this.open.folder, 'share.json'), JSON.stringify({ to }), 'cache')
@@ -519,6 +524,7 @@ export class Share {
       this.open = null
       this.to = this.farthest = undefined
       this.taken.clear()
+      this.said.clear()
     }
   }
 
@@ -592,6 +598,9 @@ export class Share {
 
   /** Another computer answers it. False when this one does: it was first, or its words are on their way. */
   private giveUp(id: string, w: string, by: string): boolean {
+    // Answered here, and the other has not had the line: what was taken is forgotten in minutes, and by a restart.
+    this.book()?.readOn()
+    if (this.said.has(id)) return false
     const held = this.taken.get(id)
     if (held && held.by !== by && this.now() - held.at < TAKEN_MS && (held.isSure || held.w < w || (held.w === w && held.by < by))) return false
     this.taken.set(id, { by, w, at: this.now(), isSure: false })
@@ -602,6 +611,8 @@ export class Share {
   /** A line of a decision that is being answered: it says what became of that. One whose words did not arrive may be
    *  answered anywhere again; one that was answered here stays so for those who have not had the line. */
   private became(line: string, on: string): void {
+    // Within a text the quotes are written otherwise.
+    if (line.includes('"how":"said"')) { const id = /"id":"([\w-]{1,40})"/.exec(line)?.[1]; if (id) this.said.add(id) }
     if (!this.taken.size) return
     let record: { id?: unknown; how?: unknown }
     try { record = JSON.parse(line) as typeof record } catch { return }

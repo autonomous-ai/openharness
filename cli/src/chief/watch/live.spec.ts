@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { createServer, type AddressInfo } from 'node:net'
+import { createConnection, createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -59,4 +59,29 @@ it('makes no folder where Chief has none', async () => {
   rmSync(folder, { recursive: true })
   expect(await openListener(folder, () => {})).toBeNull()
   expect(existsSync(folder)).toBe(false)
+})
+
+it('is not ended by another program that answers in letters of more than a byte, at either end', async () => {
+  const thrown: unknown[] = [], kept = process.listeners('uncaughtException'), caught = (error: unknown): void => { thrown.push(error) }
+  process.removeAllListeners('uncaughtException').on('uncaughtException', caught)
+  try {
+    await listen()
+    const { port } = JSON.parse(readFileSync(join(folder, 'watching', readdirSync(join(folder, 'watching'))[0]!), 'utf8')) as { port: number }
+    const wrong = `${'é'.repeat(64)}\n`
+    const asks = createConnection({ host: '127.0.0.1', port }).on('error', () => {})
+    const gone = new Promise((done) => asks.once('close', done))
+    asks.resume().write(`${'a'.repeat(32)}\n${wrong}`)
+    let answered = (): void => {}
+    const left = new Promise<void>((done) => { answered = done })
+    const other = createServer((socket) => { socket.on('error', () => {}).once('close', () => answered()).resume().write(wrong) })
+    await new Promise<void>((done) => other.listen(0, '127.0.0.1', done))
+    writeFileSync(join(folder, 'watching', 'left.json'), JSON.stringify({ port: (other.address() as AddressInfo).port, key: 'k' }))
+    teller.words('s1')
+    await Promise.all([gone, left].map((one) => Promise.race([one, new Promise((done) => setTimeout(done, 1_500))])))
+    other.close()
+    expect(thrown.map(String)).toEqual([])
+  } finally {
+    process.removeListener('uncaughtException', caught)
+    for (const one of kept) process.on('uncaughtException', one)
+  }
 })

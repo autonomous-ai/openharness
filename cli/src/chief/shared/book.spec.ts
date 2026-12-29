@@ -1,5 +1,5 @@
 // Chief's files as every computer has them: two copies that join, whoever writes and whatever cuts in.
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -58,6 +58,24 @@ describe('a line', () => {
     expect(again.broken('talk')).toBe(1)
     expect(news(new Book(a.folder, now)).map((line) => line.heard)).toEqual(['one', 'two'])
   })
+})
+
+it('a line cut anywhere keeps no number: the next one is read after a restart, and one of another computer is given again', () => {
+  const a = book(), other = book()
+  a.write('decisions', decision('d1-abc'))
+  a.write('decisions', decision('d2-abc'))
+  give(a, other)
+  for (const { folder: at } of [a, other]) truncateSync(join(at, 'decisions.jsonl'), statSync(join(at, 'decisions.jsonl')).size - 20)
+  expect(book(a.folder).write('decisions', decision('d1-abc', { how: 'said' })).n).toBe(2)
+  expect(news(book(a.folder)).map(({ id, how }) => [id, how])).toEqual([['d1-abc', undefined], ['d1-abc', 'said']])
+  give(book(a.folder), book(other.folder))
+  expect(news(book(other.folder)).map(({ id, how }) => [id, how])).toEqual([['d1-abc', undefined], ['d1-abc', 'said']])
+})
+
+it('a time that is none is no line', () => {
+  const b = book()
+  b.take({ ...empty(), decisions: [`{"on":"zzzzzzzz","n":1,"w":"2026-13-99T99:99:99.999Z",${JSON.stringify(decision('d1-abc')).slice(1)}`] }, none())
+  expect(news(b)).toEqual([])
 })
 
 describe('two copies', () => {
@@ -277,6 +295,18 @@ describe('forget', () => {
     expect(news(again)).toEqual([])
     again.write('talk', talk('new'))
     expect(said(new Book(a.folder, now))).toEqual(['new'])
+  })
+
+  it('takes what is written after it on a computer whose clock is behind', () => {
+    const a = book(), b = book()
+    a.forget()
+    const forgot = book(a.folder).forgot!
+    clock -= 5 * 60_000
+    b.forget(forgot)
+    const late = book(b.folder), first = book(a.folder)
+    late.write('decisions', decision('d1-abc', { how: 'said' }))
+    give(late, first)
+    expect(news(book(a.folder)).map(({ id }) => id)).toEqual(['d1-abc'])
   })
 
   it('knows which computers have done the same, and only where it was said', () => {

@@ -23,7 +23,7 @@ export interface Words { step: string; run: number; text: string }
 
 const doors = (folder: string): string => join(folder, 'watching')
 const proof = (key: string, of: string): string => createHmac('sha256', key).update(of).digest('hex')
-const same = (a: string, b: string): boolean => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
+const same = (a: string, b: string): boolean => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b))
 
 /** Gives [take] each whole line of [socket], which ends at one that is too long. */
 function lines(socket: Socket, take: (line: string) => void): void {

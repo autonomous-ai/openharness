@@ -57,7 +57,8 @@ export const writtenAt = (now: number, after?: string): string => new Date(Math.
 
 function stampOf(line: string): Stamp | null {
   const found = STAMP.exec(line)
-  return found && { on: found[1]!, n: Number(found[2]), w: found[3]! }
+  // Month 13 looks like a time, and none can be written after it.
+  return found && Number.isFinite(Date.parse(found[3]!)) ? { on: found[1]!, n: Number(found[2]), w: found[3]! } : null
 }
 
 /** A line as a record, or null for one that is not whole. */
@@ -107,8 +108,9 @@ class Log {
         length = BLOCK
         this.marks.push({ at: this.at, have: { ...this.have } })
         for (let from = 0; from < end;) {
-          const to = block.indexOf(NEW_LINE, from), line = block.toString('utf8', from, to), stamp = stampOf(line)
+          const to = block.indexOf(NEW_LINE, from), line = block.toString('utf8', from, to), stamp = parsed(line) && stampOf(line)
           from = to + 1
+          // One that was cut after its stamp has no number: the next line written, or given again, has that.
           if (!stamp) { if (line) this.broken++; continue }
           const had = this.have[stamp.on] ?? 0
           if (stamp.n > had) this.have[stamp.on] = stamp.n
@@ -268,13 +270,13 @@ export class Book {
   // ── Writing ───────────────────────────────────────────────────────────────────────────────────────
 
   /** Writes a line of this computer's own: Chief's process all but the settings, which are the devices'. [after]: when the
-   *  line it changes was written. */
+   *  line it changes was written. Never before what was forgotten either, or no other computer takes it. */
   write<T extends object>(kind: Kind, record: T, after?: string): T & Stamp {
     const log = this.logs[kind]
     const { on: _on, n: _n, w: _w, ...rest } = record as T & Partial<Stamp>
     const written = this.lockedOrNot(() => {
       this.readOn()
-      const stamp: Stamp = { on: this.me, n: (log.have[this.me] ?? 0) + 1, w: writtenAt(this.now(), after) }
+      const stamp: Stamp = { on: this.me, n: (log.have[this.me] ?? 0) + 1, w: writtenAt(this.now(), [after ?? '', this.forgot?.w ?? ''].sort()[1] || undefined) }
       this.mine[kind].add(stamp.n)
       // A line cut by a crash must not take the next one with it.
       appendFileSync(log.path, `${log.isCut ? '\n' : ''}${JSON.stringify({ ...stamp, ...rest })}\n`, { mode: 0o600 })
