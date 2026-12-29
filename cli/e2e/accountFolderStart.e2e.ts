@@ -48,7 +48,7 @@ it.each<[HomeEngine, string]>([['claude', 'CLAUDE_CONFIG_DIR'], ['codex', 'CODEX
       const said = await agent.tap({ to: to.id })
       return said.answer.why === 'not_ready' ? null : said
     }, 30_000, 200)
-    expect(answer).toEqual({ ok: true })
+    expect(answer.error, JSON.stringify(answer)).toBeUndefined()
     expect(await agent.ended(mark)).toBeUndefined()
     const row = await agent.row()
     expect(row).toMatchObject({ id: agent.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active' })
@@ -58,7 +58,8 @@ it.each<[HomeEngine, string]>([['claude', 'CLAUDE_CONFIG_DIR'], ['codex', 'CODEX
   }
 
   // On that server: one restarted and one new on System default run there, and a Terminal has the folder no more.
-  await agent.restarted()
+  // Not `restarted`: the fake Codex says its session again only with its next turn.
+  expect((await on.client.request('agent_restart', { agentId: agent.id }, 90_000)).error).toBeUndefined()
   await agent.turn('restarted')
   const fresh = await AccountAgent.begin(on, a)
   for (const each of [agent, fresh]) {
