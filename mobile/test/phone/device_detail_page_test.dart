@@ -103,7 +103,7 @@ void main() {
         ),
       );
       const check =
-          'Check your devices, then remove mbp and sign in on it again.';
+          'Check your devices, then remove mbp in Settings ▸ Computers and sign in on it again.';
       expect(
         find.text('mbp needs a new sign-in'),
         waits && !otherKey ? findsOneWidget : findsNothing,

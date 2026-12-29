@@ -236,7 +236,7 @@ void main() {
         null,
         [
           'studio',
-          'studio was removed from your account. Remove it here, then sign in to Harness on it again.',
+          'studio was removed from your account. Sign in to Harness on it again, or remove it here.',
           'Remove',
         ],
       ),

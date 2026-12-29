@@ -37,12 +37,14 @@ String heldBackReason(String name, DeviceLogRow? row, {bool scan = false}) {
       ? 'Its access was removed by a device you haven’t confirmed.'
       : 'Its access was removed by $by, a device you haven’t confirmed.';
   final link = scan ? 'scan $computer’s code, or ' : '';
-  return '$why Check your devices, then ${link}remove $computer and sign in on it again.';
+  // Off its own page only the key would go.
+  final place = scan ? '' : ' in Settings ▸ Computers';
+  return '$why Check your devices, then ${link}remove $computer$place and sign in on it again.';
 }
 
 String removedFromAccount(String name) =>
     '${computerName(name)} was removed from your account. '
-    'Remove it here, then sign in to Harness on it again.';
+    'Sign in to Harness on it again, or remove it here.';
 
 String answersWithAnotherCode(String name) =>
     '${computerName(name)} answers with another code. '
@@ -74,7 +76,7 @@ const removeKeyTitle = 'Remove this key?';
 
 String removeKeyMessage(String name, {required bool listed}) =>
     'Only this key goes. If ${_inside(name)} still uses it, ${_inside(name)} is signed out.'
-    '${listed ? ' The whole computer is removed in Settings ▸ Computers.' : ''}';
+    '${listed ? ' To remove the whole computer, use Settings ▸ Computers.' : ''}';
 
 /// A removal nobody answered for: it may be done yet, so it is never told as failed. Of an app too.
 String removalAskedLine(String name) =>

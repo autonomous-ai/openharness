@@ -650,7 +650,7 @@ void main() {
           await until(
             () => find
                 .text(
-                  'Studio was removed from your account. Remove it here, then sign in to Harness on it again.',
+                  'Studio was removed from your account. Sign in to Harness on it again, or remove it here.',
                 )
                 .evaluate()
                 .isNotEmpty,
@@ -751,7 +751,7 @@ void main() {
         for (final line in [
           'Remove this key?',
           'Only this key goes. If Studio still uses it, Studio is signed out. '
-              'The whole computer is removed in Settings ▸ Computers.',
+              'To remove the whole computer, use Settings ▸ Computers.',
         ]) {
           expect(find.text(line), findsOneWidget);
         }

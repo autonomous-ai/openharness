@@ -1881,7 +1881,7 @@ void main() {
     });
 
     group('a removal nobody answered for:', () {
-      const asked = 'Asked to remove box2. Not confirmed yet.';
+      const asked = 'Asked to remove this key. Not confirmed yet.';
       const waits = 'Removal not confirmed yet';
 
       /// box2's page in Your devices, its Remove pressed, and nobody answering for it.
@@ -1927,11 +1927,13 @@ void main() {
             Tty.of(tester.element(line)).yellow,
           );
           expect(find.textContaining('Try again'), findsNothing);
-          expect(find.text('Remove this device'), findsOneWidget);
+          expect(find.text('Remove this key'), findsOneWidget);
 
           Navigator.of(tester.element(line)).pop();
           await turn(tester);
           expect(rowWaits(), findsOneWidget);
+          // Its row and page in Computers say so too.
+          expect(app.machineRemovalAsked(_mid2), isTrue);
           // Opened again, it still says so.
           await tap(tester, rowOf(box2));
           expect(line, findsOneWidget);
@@ -1965,7 +1967,10 @@ void main() {
         (tester) async {
           final (app, lines, _) = await withAgents(tester, chat: false);
           backend.silent = (taken: false);
-          expect(await during(tester, () => app.deleteMachine(_mid2)), asked);
+          expect(
+            await during(tester, () => app.deleteMachine(_mid2)),
+            'Asked to remove box2. Not confirmed yet.',
+          );
           await turn(tester);
           expect(lines[_mid2]!.ended, 1);
           expect(find.text(removed), findsNothing);

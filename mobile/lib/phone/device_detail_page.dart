@@ -98,6 +98,11 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
 
   bool get _isMachine => widget.row.member.kind == 'machine';
 
+  /// Whether Settings has the computer.
+  bool get _listed => widget.notifier.machines.any(
+    (m) => m.machineId == widget.row.member.machineId,
+  );
+
   /// Takes this key off the account's list, and nothing else: a computer leaves whole, its machine record
   /// too, from its row in Settings ▸ Computers (`remove_machine.dart`).
   Future<void> _remove() async {
@@ -105,11 +110,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       context,
       title: _isMachine ? removeKeyTitle : 'Remove $_nameInLine?',
       message: _isMachine
-          ? removeKeyMessage(
-              widget.row.member.label,
-              listed:
-                  widget.notifier.stateOf(widget.row.member.machineId) != null,
-            )
+          ? removeKeyMessage(widget.row.member.label, listed: _listed)
           : 'It stops reaching your machines on every device, and is signed out. '
                 'Signing in on it again adds it back as a new device.',
       confirmLabel: 'Remove',
@@ -120,7 +121,11 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       _removing = true;
       _error = null;
     });
-    final error = await widget.notifier.removeDevice(widget.row.member.pub);
+    final error = await widget.notifier.removeDevice(
+      widget.row.member.pub,
+      // With another key here the computer itself isn't going.
+      machineId: widget.row.otherKey ? '' : widget.row.member.machineId,
+    );
     if (!mounted) return;
     if (error == null) {
       Navigator.of(context).pop();
@@ -281,6 +286,8 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                             key: const Key('device-detail-remove'),
                             title: _removing
                                 ? 'Removing…'
+                                : isMachine
+                                ? 'Remove this key'
                                 : 'Remove this device',
                             destructive: true,
                             onTap: _removing
