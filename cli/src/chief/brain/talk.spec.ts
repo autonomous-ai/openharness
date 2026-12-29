@@ -6,6 +6,7 @@ import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
 import { openNotes, type Notes } from './notes.js'
 import { SessionFailed, type AskOptions, type Session } from './session.js'
+import type { Behind } from './speech.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
@@ -563,6 +564,47 @@ describe('a second thought behind the answer', () => {
   })
 })
 
+describe('the one they mean', () => {
+  it('is not asked about when no other fits, and is asked with both names when two do', async () => {
+    const disk = reader.add('Free up disk space on the server')
+    const said = ['Did you mean Free up disk space?', '-']
+    mind = async () => {
+      if (said.length === 1) await delivery.tell(talk.turn(), { agents: ['Free up disk space'], message: 'Stop cleaning until tomorrow.', words: 'stop cleaning until tomorrow' })
+      return said.shift()!
+    }
+    expect((await say('tell the disk agent to stop cleaning until tomorrow')).text).toBe('Sent to Free up disk space.')
+    expect(asked[0]).toContain('By "disk" they mean Free up disk space: do not ask whether they do.')
+    expect(asked[1]).toBe('They mean Free up disk space: no other agent fits what they said. Call tell with it now.')
+    expect(devices.sends.map((one) => one.agentId)).toEqual([disk.id])
+    reader.add('Disk check')
+    mind = () => 'Free up disk space, or Disk check?'
+    expect((await say('tell the disk agent to go on')).text).toBe('Free up disk space, or Disk check?')
+    expect(asked[2]).toMatch(/"disk" could be (?:Free up disk space or Disk check|Disk check or Free up disk space): ask which, with both names\./)
+    expect(asked).toHaveLength(3)
+  })
+})
+
+describe('while not every agent was looked at', () => {
+  it('nobody is told that nothing needs them', async () => {
+    await talk.close()
+    let left: Behind = { agents: 0, starting: true }
+    talk = openTalk({ folder: dir, reader, decisions, notes, delivery, devices, session, log: () => {}, behind: () => left })
+    expect((await tap()).text).toBe('Nothing so far. I am still reading your agents.')
+    left = { agents: 30, starting: false }
+    expect((await say('what needs me?')).text).toBe('Nothing so far. I am still reading 30 of your agents.')
+    mind = () => 'The shop went live.'
+    expect((await say("what's going on?")).text).toBe('Nothing so far. I am still reading 30 of your agents. The shop went live.')
+    expect(asked[0]).toContain('You have not looked at 30 of their agents yet. More may wait for them: never say that nothing does')
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    expect((await say('what needs me?')).text).toBe(`One so far, 30 agents still unread. First: ${beta.spoken}`)
+    expect((await say('next')).text).toBe('That was all. I am still reading 30 of your agents.')
+    left = { agents: 0, starting: false }
+    expect((await say('next')).text).toBe('That was all.')
+    await say('yes')
+    expect((await tap()).text).toBe('Nothing needs you right now.')
+  })
+})
+
 describe('for whoever watches', () => {
   const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
 
@@ -624,7 +666,7 @@ describe('the name of an agent', () => {
     expect(asked[0]).not.toMatch(/2026-09|their-mac/)
     mind = async () => { await delivery.tell(talk.turn(), { agents: ['chief cable'], message: 'Wait.', words: 'tell chip cable to wait' }); return '-' }
     expect((await say('tell chip cable to wait')).text).toBe('Sent to chief cable.')
-    expect(asked[1]).toContain('"chip cable" is how chief cable was heard.')
+    expect(asked[1]).toContain('By "chip cable" they mean chief cable: do not ask whether they do.')
     expect(devices.sends.at(-1)!.agentId).toBe(cable.id)
     expect((await say('did chip cable get it')).text).toBe('Yes, chief cable has it.')
   })

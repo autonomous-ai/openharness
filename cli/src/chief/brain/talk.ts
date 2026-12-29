@@ -20,12 +20,12 @@ import type { Delivery, Turn } from './deliver.js'
 import {
   asksPicture, asksSent, asksView, choiceOf, isAnswer, isNoise, isOrder, isQuestion, isRetry, isYesOrNo, meant, needsThought, plain, putForward, shortOf, tongueOf, wrongTongue, type Tongue,
 } from './heard.js'
-import { handles, mentioned } from './names.js'
+import { handles, mentioned, named } from './names.js'
 import type { Notes } from './notes.js'
 import { stamp } from './page.js'
 import { openSecond, type Reason } from './second.js'
 import { SessionFailed, type Run, type Session } from './session.js'
-import { arrivedSaid, countSaid, firstSaid, outcomeSaid, questionsIn, sayable, whichSaid, withoutClaims, SAID } from './speech.js'
+import { arrivedSaid, behindSaid, countSaid, firstSaid, isBehind, nothingSaid, outcomeSaid, questionsIn, sayable, whichSaid, withoutClaims, SAID, type Behind } from './speech.js'
 import { untraced } from './steps.js'
 
 export interface Talk {
@@ -61,7 +61,7 @@ interface Answering extends Turn {
 /** What Chief says, and what it comes from. */
 interface Words { text: string; listen: boolean; answers?: string; from: string[]; decision?: string; code?: string[]; forward?: number }
 
-export function openTalk({ folder, reader, decisions, notes, delivery, devices, session, reason, log, now = Date.now, trace = untraced, about = () => undefined }: {
+export function openTalk({ folder, reader, decisions, notes, delivery, devices, session, reason, log, now = Date.now, trace = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }) }: {
   folder: string
   reader: Reader
   decisions: Decisions
@@ -76,6 +76,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   trace?: Trace
   /** The last step about a decision (steps.ts). */
   about?: (decision: string) => string | undefined
+  /** What was not looked at yet: until there is none, "nothing needs you" is not said. */
+  behind?: () => Behind
 }): Talk {
   const file = join(folder, 'talk.jsonl')
   const brief = openBrief({ reader, decisions, notes, log, now })
@@ -205,7 +207,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   const next = async (turn: Answering): Promise<void> => {
     const open = decisions.open()
     const at = open.findIndex((d) => d.id === onTable()?.id)
-    await bring(open[at + 1], at >= 0 ? SAID.noMore[tongue] : SAID.nothing[tongue], { answers: turn.id, from: turn.step })
+    const left = behind()
+    await bring(open[at + 1], at >= 0 ? [SAID.noMore[tongue], behindSaid(left, tongue)].filter(Boolean).join(' ') : nothingSaid(left, tongue), { answers: turn.id, from: turn.step })
   }
 
   /** What needs no model. True once the turn is answered. */
@@ -234,7 +237,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     if (short === 'next' || short === 'needs') {
       turn.spoken = true
       const open = decisions.open()
-      if (short === 'needs' && open.length) return did('they ask what needs them: how many, and the first', () => bring(open[0], '', { answers: turn.id, first: `${firstSaid(open.length, tongue)} `, from: turn.step }))
+      if (short === 'needs' && open.length) return did('they ask what needs them: how many, and the first', () => bring(open[0], '', { answers: turn.id, first: `${firstSaid(open.length, behind(), tongue)} `, from: turn.step }))
       return did('they ask for the next one', () => next(turn))
     }
     if (short === 'later' && asked) {
@@ -281,7 +284,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
         throw error
       }
     }
-    const told = brief.compose(turn, { asked: onTable(), past, unheard, tongue })
+    const told = brief.compose(turn, { asked: onTable(), past, unheard, tongue, behind: behind() })
     unheard = []
     turn.step = trace({ kind: 'talk', title: `Answering: ${heard}`, from: [from], prompt: 'talk', in: told.text, ...(asked && { decision: asked.id }) })
     if (told.view) code.push('they ask what Chief would do, so the model was told its own pick')
@@ -294,7 +297,15 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       // It died in the middle: a new one is told everything and asked again, but nothing is sent twice (Turn.done).
       if (!(error instanceof SessionFailed) || error.kind !== 'crashed' || signal.aborted) throw error
       code.push('Claude Code ended in the middle: a new one was told everything, and asked again')
-      reply = await ask(brief.compose(turn, { asked: onTable(), past, unheard: past.slice(-EXCHANGES), tongue }).text)
+      reply = await ask(brief.compose(turn, { asked: onTable(), past, unheard: past.slice(-EXCHANGES), tongue, behind: behind() }).text)
+    }
+    // "The disk agent" is one agent when no other fits as well: asking whether they mean it is asking twice.
+    const whom = isOrder(heard) ? named(reader.agents(), heard) : undefined
+    const only = whom?.one.length === 1 && !whom.either.length ? whom.one[0].agent : undefined
+    const back = questionsIn(reply.text)
+    if (!did() && only && !turn.spoken && back && mentioned(reader.agents(), back).some((one) => one.agent.id === only.id)) {
+      code.push(`it asked whether they mean ${nameOf(only.id)}, and no other agent fits: it is told so`)
+      reply = await ask(`They mean ${nameOf(only.id)}: no other agent fits what they said. Call tell with it now.`)
     }
     if (!did() && (reply.claimed || acting) && !turn.spoken) {
       // Nothing but a question is said to an answer or an order that nothing was done with.
@@ -323,7 +334,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     }
     // How many wait for them comes first, and from what is there: the model spoke of other things with five waiting.
     if (asksPicture(heard) && !turn.sent.length) {
-      reply.text = [countSaid(decisions.open().length, tongue), reply.text].filter(Boolean).join(' ')
+      reply.text = [countSaid(decisions.open().length, behind(), tongue), reply.text].filter(Boolean).join(' ')
       code.push('they ask for the whole picture: how many decisions wait is said first, counted by code')
     }
     if (turn.spoken && reply.text) code.push('what it wrote after that is not said')
@@ -370,11 +381,11 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
 
   const touched = async (light: number, agent?: string): Promise<void> => {
     const open = decisions.open()
-    const from = trace({ kind: 'touch', title: agent ? `Tapped ${nameOf(agent)} on Live` : light ? `Tapped small light ${light}` : 'Tapped the light', code: [`${open.length} ${open.length === 1 ? 'decision waits' : 'decisions wait'}`] })
-    if (agent === undefined) return bring(open[light] ?? open[0], SAID.nothing[tongue], { from })
+    const from = trace({ kind: 'touch', title: agent ? `Tapped ${nameOf(agent)} on Live` : light ? `Tapped small light ${light}` : 'Tapped the light', code: [`${open.length} ${open.length === 1 ? 'decision waits' : 'decisions wait'}`, ...(isBehind(behind()) ? [behindSaid(behind(), 'en')] : [])] })
+    if (agent === undefined) return bring(open[light] ?? open[0], nothingSaid(behind(), tongue), { from })
     const its = open.find((d) => d.agent === agent || d.also?.some((side) => side.agent === agent))
     const waits = reader.agent(agent)
-    if (its || waits?.state !== 'asking' || !waits.question) return bring(its, SAID.nothing[tongue], { from })
+    if (its || waits?.state !== 'asking' || !waits.question) return bring(its, nothingSaid(behind(), tongue), { from })
     // No decision was made of it: they hear its own question.
     const text = sayable(`${nameOf(agent)}: ${waits.question.text}`)
     keep({ t: iso(now()), heard: '', said: text }, false)

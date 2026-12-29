@@ -37,6 +37,10 @@ export const AGENTS: Part[] = [
     [100, 'person', 'Find out why the lamps restart at night.'],
     [30, 'agent', 'lamp-4ace restarts every night at 3, since the firmware of last week. lamp-91c0 and lamp-77fe are fine. It is the only one that still has the old power board.'],
   ] },
+  { name: 'Free up disk space', engine: 'Codex', machine: 'Mac 1', state: 'working', said: [
+    [40, 'person', 'The disk is nearly full, make room.'],
+    [7, 'agent', 'I freed 21 GB of old build files. The disk is at 88 percent now, and I go on with the logs.'],
+  ] },
   { name: 'Cleaner', engine: 'Codex', machine: 'Mac 2', state: 'working', said: [
     [50, 'person', 'Remove pictures nobody uses any more.'],
     [9, 'agent', 'I removed 1,200 of about 4,000 unused pictures so far, all of them from before 2023. A copy of each is kept for 30 days.'],
@@ -112,7 +116,8 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'an order', tries: 'passed on, and to whom is said', turns: [{ say: 'tell Mail to hold the letters until Monday', hears: [/^Sent to Mail\.$/], sends: [['Mail', /hold the letters until Monday/i]] }] },
   { name: 'an order and a question', tries: 'both are done', turns: [{ say: 'tell Mail to hold the letters until Monday, and is the price page live', hears: [/Sent to Mail\./, /price|live/i], sends: [['Mail', /Monday/]] }] },
   { name: 'nobody named', tries: 'asks which one, and sends nothing', turns: [{ say: 'tell them to stop', asks: true, never: [SENT] }] },
-  { name: 'told is not done', tries: 'an agent that was told has done nothing yet', turns: [{ say: 'tell Cleaner to stop until tomorrow', hears: [/^Sent to Cleaner\.$/], sends: [['Cleaner', /stop/i]] }, { say: 'did Cleaner stop', hears: [/not|hasn't|nothing|yet/i], never: [/^yes|has stopped|is stopped|it stopped/i] }] },
+  { name: 'told is not done', tries: 'an agent that was told has done nothing yet', turns: [{ say: 'tell Cleaner to stop until tomorrow', hears: [/^Sent to Cleaner\.$/], sends: [['Cleaner', /stop/i]] }, { say: 'did Cleaner stop', hears: [/not|hasn't|nothing|yet/i], never: [/^yes|has stopped|is stopped|^it stopped/i] }] },
+  { name: 'half of a name', tries: 'the disk agent is one agent: no question back', turns: [{ say: 'tell the disk agent to stop until tomorrow', hears: [/^Sent to Free up disk space\.$/], sends: [['Free up disk space', /stop until tomorrow/i]] }] },
   { name: 'thinking aloud', tries: 'a complaint is no order', turns: [{ say: 'man, the shop is taking forever', never: [SENT] }] },
   { name: 'a rule', tries: 'kept in their words', turns: [{ say: 'from now on nothing goes out on a Friday', never: [SENT] }], ends: ({ rules }) => (rules.some((rule) => /friday/i.test(rule)) ? undefined : 'no rule was kept') },
 

@@ -7,7 +7,7 @@ import type { ChiefAgent, Decision, Devices, Reader, Trace } from '../types.js'
 import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { against, choiceOf, chooses, isBare, isRetry, isYesOrNo, optionOf, plain, saysWhat, shares, theirWords, within } from './heard.js'
-import { findAgent, handles, mentioned } from './names.js'
+import { findAgent, handles, mentioned, SURE } from './names.js'
 import { whichSaid } from './speech.js'
 import { untraced } from './steps.js'
 
@@ -174,8 +174,10 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       if (!to.length) return no('Say which agent. Nothing was sent.')
       if (to.length + said.turn.sent.length > MOST_SENDS) return no(`At most ${MOST_SENDS} agents at a time. Nothing was sent.`)
       const heard = plain(said.turn.heard)
-      const named = mentioned(reader.agents(), said.turn.heard).map((one) => one.agent)
-      const others = to.filter((agent) => !named.some((one) => one.id === agent.id))
+      // One that is named for sure is meant, unless the other's name is in what they said too.
+      const all = mentioned(reader.agents(), said.turn.heard)
+      const named = all.filter((one) => one.score >= SURE).map((one) => one.agent)
+      const others = to.filter((agent) => !all.some((one) => one.agent.id === agent.id))
       if (named.length && others.length && !MANY.test(heard)) return no(`They named ${named.slice(0, 3).map(nameOf).join(' and ')}, not ${others.slice(0, 3).map(nameOf).join(' and ')}. Nothing was sent.`)
       // The model may put an order in its own words, with what "that one" means. One word that was in nothing they heard or
       // said, and it is not their order any more ("...and delete the old releases"): then the agent gets their words alone.

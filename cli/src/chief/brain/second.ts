@@ -9,7 +9,7 @@ import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, ChiefMessage, Decision, Log, Reader, Trace } from '../types.js'
 import { alike } from './check.js'
 import { content, within, wrongTongue, type Tongue } from './heard.js'
-import { handles, mentioned } from './names.js'
+import { handles, mentioned, SURE } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, stamp } from './page.js'
 import { prompt } from './prompts.js'
@@ -100,8 +100,8 @@ export function openSecond({ reader, notes, reason, say, log, now = Date.now, tr
     const weight = new Map<string, number>()
     const add = (id: string, by: number): void => { weight.set(id, (weight.get(id) ?? 0) + by) }
     for (const id of asked ? [asked.agent, ...asked.also?.map((side) => side.agent) ?? []] : []) add(id, 6)
-    for (const { agent } of mentioned(agents, heard)) add(agent.id, 5)
-    for (const { agent } of mentioned(agents, answer)) add(agent.id, 3)
+    for (const { agent, score } of mentioned(agents, heard)) add(agent.id, score >= SURE ? 5 : 1)
+    for (const { agent, score } of mentioned(agents, answer)) add(agent.id, score >= SURE ? 3 : 1)
     const words = [...new Set(content(`${heard} ${answer}`))].sort((a, b) => b.length - a.length).slice(0, 5)
     for (const hits of await Promise.all(words.map((word) => reader.search(word, { limit: 8 })))) for (const { agent } of hits) add(agent.id, 1)
     const found = agents.filter((agent) => weight.has(agent.id)).sort((a, b) => weight.get(b.id)! - weight.get(a.id)! || (a.at < b.at ? 1 : -1))

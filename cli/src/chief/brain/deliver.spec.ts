@@ -98,6 +98,14 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(await delivery.tell(turn('tell dogs to stop'), { agents: ['Docs'], message: 'Stop.', words: 'stop' })).toMatchObject({ ok: true, sent: [{ name: true }] })
   })
 
+  it('sends to the one they mean by half of its name, whatever else is a word like another\'s name', async () => {
+    const disk = reader.add('Free up disk space on the server')
+    reader.add('Tomorrow list')
+    reader.add('Stop button')
+    expect(await delivery.tell(turn('tell the disk agent to stop cleaning until tomorrow'), { agents: ['Free up disk space'], message: 'Stop cleaning until tomorrow.', words: 'stop cleaning until tomorrow' })).toMatchObject({ ok: true })
+    expect(devices.sends.map((one) => one.agentId)).toEqual([disk.id])
+  })
+
   it('takes a bare yes for an order only when Chief had asked', async () => {
     expect(await delivery.tell(turn('yes', { before: 'Docs is done.' }), { agents: ['Docs'], message: 'Go on.', words: 'yes' })).toMatchObject({ ok: false })
     expect(await delivery.tell(turn('yes', { before: 'Do you want Docs to go on with the video?' }), { agents: ['Docs'], message: 'Go on with the video.', words: 'yes' })).toMatchObject({ ok: true })

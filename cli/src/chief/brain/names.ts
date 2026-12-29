@@ -101,6 +101,8 @@ function apart(agents: ChiefAgent[], name: string): Map<string, string> {
 export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
   const names = new Map<string, Name>()
   const taken = new Set<string>()
+  /** What those that run are called before they are told apart: a closed one of that name is "the old" one. */
+  const running = new Set(agents.filter(runs).map((agent) => letters(shorten(full(agent)))))
   const give = (agent: ChiefAgent, say: string): void => {
     let name = say
     for (let n = 1; taken.has(letters(name)); n++) name = `${ORDER[n] ?? `number ${n + 1} of `}${say}`
@@ -125,7 +127,7 @@ export function namesOf(agents: ChiefAgent[]): Map<string, Name> {
   }
   for (const agent of agents.filter((one) => !runs(one)).sort((a, b) => (a.id < b.id ? -1 : 1))) {
     const name = shorten(full(agent))
-    give(agent, taken.has(letters(name)) ? `the old ${name}` : name)
+    give(agent, running.has(letters(name)) ? `the old ${name}` : name)
   }
   return names
 }
@@ -154,13 +156,22 @@ function sameWord(a: string, b: string): boolean {
   if (Math.min(a.length, b.length) < 4) return false
   return like(a, b) >= 0.8 || (sound(a) === sound(b) && sound(a).length >= 2 && Math.abs(a.length - b.length) <= 2)
 }
+/** How alike two names are when their words run together or split: "Lambo SPM" and "lampOS PM" (measured, 2026-12-29). */
+const alikeWhole = (a: string, b: string): number => Math.max(like(a, b), sound(a).length >= 3 && sound(b).length >= 3 ? like(sound(a), sound(b)) * 0.97 : 0)
+
+/** A number comes as a word in both languages: "builder two b", "Builder hai B". */
+const NUMBERS = new Map(['zero không', 'one một', 'two hai', 'three ba', 'four bốn', 'five năm', 'six sáu', 'seven bảy', 'eight tám', 'nine chín', 'ten mười', 'eleven', 'twelve']
+  .flatMap((words, n) => words.split(' ').map((word): [string, string] => [word, String(n)])))
+const counted = (word: string): string => NUMBERS.get(word) ?? word
 
 const tokens = (text: string): string[] => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim().split(' ').filter(Boolean)
 const telling = (text: string): string[] => tokens(text).filter((word) => !FUNCTION.has(word) && !GENERIC.has(word))
+/** Its letters alone, with numbers as digits. */
+const joined = (text: string): string => tokens(text).map(counted).join('')
 
 /** How much [said] is this agent's name, 0 to 1. A word that many names share says little. */
 function fits(said: string, name: Name, weigh: (word: string) => number): number {
-  const whole = Math.max(...[name.say, name.full].map((one) => like(letters(said), letters(one))))
+  const whole = Math.max(...[name.say, name.full].map((one) => alikeWhole(joined(said), joined(one))))
   const words = telling(said)
   if (!words.length) return whole
   const known = [...new Set([...telling(name.say), ...telling(name.full)])]
@@ -179,8 +190,8 @@ const weigher = (names: Map<string, Name>): ((word: string) => number) => {
 }
 const UNKNOWN = 0.4
 
-/** Near enough to be the one, and clear of the next. */
-const FITS = 0.7, CLEAR = 0.1
+/** Near enough to be the one, and clear of the next. One that is less near has to be the only one that is near at all. */
+const FITS = 0.7, CLEAR = 0.1, NEAR = 0.6, ALONE = 0.2
 
 /** The agent [said] means: its name as it is listed, with or without what a list says after it, words of its title, or its id. */
 export function findAgent(agents: ChiefAgent[], said: unknown): { ok: true; agent: ChiefAgent } | NotFound {
@@ -200,48 +211,89 @@ export function findAgent(agents: ChiefAgent[], said: unknown): { ok: true; agen
   const byTitle = among(running.length ? running : titled) ?? (/^[0-9a-f-]{4,}$/i.test(want) ? among(agents.filter((agent) => agent.id.toLowerCase().startsWith(want.toLowerCase()))) : undefined)
   if (byTitle) return byTitle
   const weigh = weigher(names)
-  const near = some.filter(runs).map((agent) => ({ agent, score: fits(listed, names.get(agent.id)!, weigh) })).filter((one) => one.score >= FITS).sort((a, b) => b.score - a.score)
-  return among(near.filter((one) => near[0].score - one.score < CLEAR).map((one) => one.agent)) ?? none
+  return among(nearest(some.filter(runs), names, weigh, listed)) ?? none
 }
 
-/** Before a name that may have been heard as another word: "tell dogs to wait". */
-const BEFORE_A_NAME = new Set('tell ask is has did does do about with for to from at and how is s let have get bảo nhắn cho với của về hỏi là'.split(' '))
+/** Those of [agents] that [said] fits best: one, or some that fit about equally, or none. */
+function nearest(agents: ChiefAgent[], names: Map<string, Name>, weigh: (word: string) => number, said: string): ChiefAgent[] {
+  const all = agents.map((agent) => ({ agent, score: fits(said, names.get(agent.id)!, weigh) })).sort((a, b) => b.score - a.score)
+  if (!all.length) return []
+  const [best, next] = all
+  if (best.score >= FITS) return all.filter((one) => best.score - one.score < CLEAR).map((one) => one.agent)
+  return best.score >= NEAR && joined(said).length >= 6 && best.score - (next?.score ?? 0) >= ALONE ? [best.agent] : []
+}
 
-export interface Mention { agent: ChiefAgent; /** The words it was heard as, in small letters. */ heard: string }
+/** Right before an agent's name, with or without "the": "tell dogs to wait". Not "to": that is before what it should do. */
+const BEFORE_A_NAME = new Set('tell ask is has does did about with how s from remind and or bảo nhắn với của hỏi kêu nhờ cho và hoặc'.split(' '))
+const AN_AGENT = new Set('agent agents one session harness guy bot thread'.split(' '))
+const AN_AGENT_IS = new Set('agent con thằng đứa bên'.split(' '))
+const DETERMINERS = new Set('the my our that this'.split(' '))
 
-/** The agents that run and are named in [text], as a transcriber may have written them. The surest first. */
+export interface Mention {
+  agent: ChiefAgent
+  /** The words it was heard as, in small letters. */
+  heard: string
+  /** 1: its name, where a name stands. Under SURE it may be a word like any other ("until tomorrow", "Tomorrow list"). */
+  score: number
+}
+export const SURE = 0.8
+
+/**
+ * The agents that run and are named in [text], as a transcriber may have written them, the surest first. Several with the same
+ * words fit those about equally.
+ */
 export function mentioned(agents: ChiefAgent[], text: string): Mention[] {
   const words = tokens(text)
   const alive = agents.filter(runs)
   const names = namesOf(agents)
   const weigh = weigher(names)
-  const found: Array<Mention & { score: number }> = []
+  const best = new Map<string, Mention>()
+  const take = (agent: ChiefAgent, heard: string, score: number): void => {
+    const had = best.get(agent.id)
+    if (!had || score > had.score || (score === had.score && heard.length > had.heard.length)) best.set(agent.id, { agent, heard, score })
+  }
+  /** A name stands at [at]: after "tell", "tell the". */
+  const stands = (at: number): boolean => { const before = DETERMINERS.has(words[at - 1]) ? words[at - 2] : words[at - 1]; return before !== undefined && BEFORE_A_NAME.has(before) }
+
+  // "The disk agent", "that inference business one", "agent docs", "con docs": said to be an agent, whatever it is called.
+  for (const [at, word] of words.entries()) {
+    const phrase: string[] = []
+    if (AN_AGENT.has(word)) for (let i = at - 1; i >= 0 && phrase.length < 4 && !DETERMINERS.has(words[i]) && !BEFORE_A_NAME.has(words[i]); i--) phrase.unshift(words[i])
+    if (!phrase.length && AN_AGENT_IS.has(word) && words[at + 1]) phrase.push(words[at + 1])
+    if (!telling(phrase.join(' ')).length) continue
+    for (const agent of nearest(alive, names, weigh, phrase.join(' '))) take(agent, phrase.join(' '), 0.95)
+  }
   for (const agent of alive) {
     const name = names.get(agent.id)!
-    let best: { heard: string; score: number } | undefined
-    const take = (heard: string, score: number): void => { if (!best || score > best.score || (score === best.score && heard.length > best.heard.length)) best = { heard, score } }
     for (const form of new Set([name.say, name.full])) {
-      const joined = letters(form), size = tokens(form).length
+      const whole = joined(form), size = tokens(form).length
       for (let from = 0; from < words.length; from++) for (let length = 1; length <= Math.min(size + 2, words.length - from); length++) {
-        const window = words.slice(from, from + length), said = window.join('')
-        if (said === joined) take(window.join(' '), 1)
-        else if (joined.length >= 6 && Math.abs(said.length - joined.length) <= joined.length * 0.35) {
-          const alike = Math.max(like(said, joined), sound(said) === sound(joined) && sound(joined).length >= 3 ? 0.9 : 0)
-          if (alike >= 0.78) take(window.join(' '), alike)
-        } else if (length === 1 && size === 1 && BEFORE_A_NAME.has(words[from - 1]) && sameWord(said, joined)) take(said, 0.8)
+        const window = words.slice(from, from + length), said = window.map(counted).join(''), heard = window.join(' ')
+        // A name of one word may be a word like any other: "do not touch it".
+        if (said === whole) take(agent, heard, size > 1 || stands(from) || words[from + length] === 's' ? 1 : 0.7)
+        else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
+          const alike = alikeWhole(said, whole)
+          if (alike >= 0.78 || (alike >= 0.64 && length > 1 && stands(from) && sound(said)[0] === sound(whole)[0])) take(agent, heard, SURE + alike * 0.15)
+        } else if (length === 1 && size === 1 && stands(from) && sameWord(said, whole)) take(agent, said, SURE)
       }
-      // Some of its words, when they are its own: "the inference business one".
+      // Two of its words, one of them its own; or that one alone, where a name stands.
       const own = telling(form)
       if (own.length < 2) continue
-      const there = words.filter((word) => own.some((one) => sameWord(word, one)))
-      const rare = there.filter((word) => weigh(word) === 1)
-      if (there.length >= 2 && rare.length && there.length / Math.min(own.length, 3) >= 0.6) take(there.join(' '), 0.75)
-      else if (rare.some((word) => word.length >= 4) && own.length === 2) take(rare[0], 0.74)
+      const there = words.flatMap((word, at) => (own.some((one) => sameWord(word, one)) ? [{ word, at }] : []))
+      const rare = there.filter(({ word }) => weigh(word) === 1)
+      if (rare.length && there.length >= 2 && there.length / Math.min(own.length, 3) >= 0.6) take(agent, there.map(({ word }) => word).join(' '), SURE)
+      else if (rare.length) take(agent, rare[0].word, rare.some(({ word, at }) => word.length >= 4 && stands(at)) ? SURE : 0.5)
     }
-    if (best) found.push({ agent, ...(best as { heard: string; score: number }) })
   }
   // A name inside another's ("Site" in "Site monitor") is not said when the longer one is.
-  return found.sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
+  return [...best.values()].sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)
     .filter((one, index, all) => !all.slice(0, index).some((other) => other.heard !== one.heard && ` ${other.heard} `.includes(` ${one.heard} `)))
-    .map(({ agent, heard }) => ({ agent, heard }))
+}
+
+/** Whom they name for sure: [one] each, or [either] of a few that their words fit about equally. */
+export function named(agents: ChiefAgent[], text: string): { one: Mention[]; either: Mention[][] } {
+  const groups = new Map<string, Mention[]>()
+  for (const mention of mentioned(agents, text)) if (mention.score >= SURE) groups.set(mention.heard, [...groups.get(mention.heard) ?? [], mention])
+  const all = [...groups.values()].map((group) => group.filter((one) => group[0].score - one.score < CLEAR))
+  return { one: all.filter((group) => group.length === 1).map(([only]) => only), either: all.filter((group) => group.length > 1) }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MOST_LETTERS, outcomeSaid, questionsIn, sayable, withoutClaims } from './speech.js'
+import { behindSaid, countSaid, firstSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, withoutClaims, type Behind } from './speech.js'
 
 describe('what an agent took is said by code alone', () => {
   const always = ["I'm sending PM the go-ahead.", "I'll let the team know.", 'Got it, sending it now.', 'Will do.', 'Consider it done.', 'I am telling Docs now.', "Sure, I'll tell them.", "I'll stop it now.",
@@ -48,6 +48,28 @@ describe('what an agent took is said by code alone', () => {
   it('names who got an order, which may have gone to the wrong one', () => {
     expect(outcomeSaid([{ who: 'Site', ok: true, name: true }], 'en')).toBe('Sent to Site.')
     expect(outcomeSaid(['A', 'B', 'C', 'D', 'E'].map((who) => ({ who, ok: true, name: true })), 'en')).toBe('Sent to A, B and 3 others.')
+  })
+})
+
+describe('"nothing needs you"', () => {
+  const all: Behind = { agents: 0, starting: false }
+  const at = new Date(2026, 11, 29, 10, 5).toISOString()
+  const some: Behind[] = [{ agents: 30, starting: false }, { agents: 0, starting: true }, { agents: 12, starting: true }, { agents: 4, starting: false, since: at }, { agents: 0, starting: false, since: at }]
+  it('is said only when every agent was looked at', () => {
+    expect([nothingSaid(all, 'en'), countSaid(0, all, 'en'), nothingSaid(all, 'vi'), countSaid(0, all, 'vi'), behindSaid(all, 'en')]).toEqual(['Nothing needs you right now.', 'Nothing needs you.', 'Hiện không có gì cần quyết.', 'Không có gì cần quyết.', ''])
+    for (const left of some) for (const tongue of ['en', 'vi'] as const) for (const said of [nothingSaid(left, tongue), countSaid(0, left, tongue)]) expect(said).not.toMatch(/nothing needs|không có gì cần/i)
+    expect(nothingSaid(some[0], 'en')).toBe('Nothing so far. I am still reading 30 of your agents.')
+    expect(nothingSaid(some[1], 'en')).toBe('Nothing so far. I am still reading your agents.')
+    expect(nothingSaid(some[3], 'en')).toBe('Nothing so far. I could not look at your agents since 10:05.')
+    expect(nothingSaid(some[0], 'vi')).toBe('Chưa có gì. Còn 30 agent chưa đọc xong.')
+  })
+  it('is no more said of the rest when some wait', () => {
+    expect(countSaid(2, some[0], 'en')).toBe('2 decisions wait so far. I am still reading 30 of your agents.')
+    expect(countSaid(1, all, 'en')).toBe('One decision waits for you.')
+    expect(firstSaid(2, some[0], 'en')).toBe('2 so far, 30 agents still unread. First:')
+    expect(firstSaid(2, some[3], 'vi')).toBe('Mới có 2 việc, từ 10:05 chưa xem được agent nào. Đầu tiên:')
+    // The longest of them, and the longest decision, are one clip.
+    for (const left of some) for (const tongue of ['en', 'vi'] as const) expect(firstSaid(49, left, tongue).length + 1 + 180).toBeLessThanOrEqual(16 * 15)
   })
 })
 

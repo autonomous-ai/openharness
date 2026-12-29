@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
-import { findAgent, handles, mentioned, namesOf, shorten } from './names.js'
+import { findAgent, handles, mentioned, named, namesOf, shorten, SURE } from './names.js'
 
 let count = 0
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({
@@ -42,6 +42,10 @@ describe('the name of an agent', () => {
 
   it('stays the plain one while an old one of that name is closed', () => {
     expect(said(agent('Site', { state: 'stopped' }), agent('Site'))).toEqual(['Site', 'the old Site'])
+    // Nor does it take the plain name when two that run are told apart: "Disk" was the closed one.
+    const three = [agent('Disk'), agent('Disk', { state: 'stopped' }), agent('Disk', { machineName: 'Mac 2' })]
+    expect(said(...three)).toEqual(['Disk on Mac 1', 'Disk on Mac 2', 'the old Disk'])
+    expect(findAgent(three, 'disk')).toMatchObject({ ok: false, why: '2 agents fit that name: say which, Disk on Mac 1 or Disk on Mac 2.' })
   })
 
   it('is each agent\'s own, and the same each time', () => {
@@ -74,13 +78,31 @@ describe('an agent is found', () => {
   })
 
   it('in what the person said', () => {
-    const named = (text: string): string[] => mentioned(agents, text).map((one) => one.agent.name)
+    const sure = (text: string): string[] => mentioned(agents, text).filter((one) => one.score >= SURE).map((one) => one.agent.name)
     for (const [text, names] of [
       ['tell docs to wait', ['Docs']], ['tell dogs to wait', ['Docs']], ["what's Site doing", ['Site']], ['ask chip cable for the numbers', ['chief-cable']], ['how is atlas OS', ['atlasOS']],
       ['is the shop monitor done', [agents[3].name]], ['what about the inference business', [agents[4].name]], ['tell docs and site to stop', ['Docs', 'Site']],
-    ] as const) expect(named(text), text).toEqual(names)
-    for (const text of ['what has been said', 'open it to everyone tonight', 'yes do that', 'who is stuck', 'sit down', 'the dogs are out', 'what needs me']) expect(named(text), text).toEqual([])
+    ] as const) expect(sure(text), text).toEqual(names)
+    for (const text of ['what has been said', 'open it to everyone tonight', 'yes do that', 'who is stuck', 'sit down', 'the dogs are out', 'what needs me']) expect(sure(text), text).toEqual([])
     expect(mentioned(agents, 'ask chip cable for the numbers')[0].heard).toBe('chip cable')
+  })
+  it('as the product\'s own transcriber wrote it (measured on 40 clips in two voices, 2026-12-29)', () => {
+    const some = [agent('lampOS PM'), agent('Builder 2b'), agent('Reviewer 6'), agent('Bench M2'), agent('PhysicalAI'), agent('chief-pro'), agent('chief-cable'), agent('order the first eight kits'), agent('Docs')]
+    for (const [text, name] of [
+      ['Is the Lambo SPM stuck?', 'lampOS PM'], ['Is the LampOS PM stuck?', 'lampOS PM'], ['Tell builder two b to go ahead', 'Builder 2b'], ['Ask reviewer six', 'Reviewer 6'], ['how is bench m two', 'Bench M2'],
+      ['what about Physical AI', 'PhysicalAI'], ['tell Chief Pro to wait', 'chief-pro'], ['is order the first eight kids done', 'order the first eight kits'], ['hỏi Lem OS Em xem sao', 'lampOS PM'], ['hỏi LAM Os, em xem sao', 'lampOS PM'],
+      ['bảo Builder hai B làm tiếp', 'Builder 2b'], ['bảo Builder, hai vì làm tiếp', 'Builder 2b'],
+    ]) expect(mentioned(some, text)[0]?.agent.name, text).toBe(name)
+  })
+  it('whole, by half of its name, when it is said to be an agent, and no word like any other is a name', () => {
+    const disk = agent('Free up disk space on the server'), some = [disk, agent('Tomorrow list'), agent('Stop button'), agent('Cleaner'), agent('Docs')]
+    for (const text of ['tell the disk agent to stop cleaning until tomorrow', 'ask the disk space one', 'bảo con disk dừng lại', 'how is the disk agent']) {
+      expect(named(some, text), text).toMatchObject({ one: [{ agent: { id: disk.id } }], either: [] })
+    }
+    expect(named(some, 'then stop it until tomorrow')).toEqual({ one: [], either: [] })
+    // Two that fit alike are both named, for whoever has to ask.
+    const twins = [agent('Disk'), agent('Disk', { machineName: 'Mac 2' })]
+    expect(named(twins, 'tell the disk agent to stop')).toMatchObject({ one: [], either: [[{ agent: { id: twins[0].id } }, { agent: { id: twins[1].id } }]] })
   })
   it('by the longer name when one is in the other', () => {
     const two = [agent('Site'), agent('Site monitor')]

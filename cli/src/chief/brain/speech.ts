@@ -115,10 +115,37 @@ export function outcomeSaid(told: Told[], tongue: Tongue): string {
   return out.join(' ')
 }
 
+/**
+ * What nobody has looked at yet (think.ts `behind`): [agents] that stopped and were not, [starting] while the first reading goes
+ * on, [since] when no look gets an answer. "Nothing needs you" is true only when there is none of it.
+ */
+export interface Behind { agents: number; starting: boolean; since?: string }
+export const isBehind = (b: Behind): boolean => b.agents > 0 || b.starting || b.since !== undefined
+const clock = (at: string): string => { const time = new Date(at); return `${time.getHours()}:${String(time.getMinutes()).padStart(2, '0')}` }
+
+/** That there is more to look at, as a sentence of its own; nothing when there is not. */
+export function behindSaid(b: Behind, tongue: Tongue): string {
+  if (!isBehind(b)) return ''
+  if (tongue === 'vi') return b.since ? `Từ ${clock(b.since)} đến giờ chưa xem được các agent.` : b.agents ? `Còn ${b.agents} agent chưa đọc xong.` : 'Đang đọc các agent.'
+  return b.since ? `I could not look at your agents since ${clock(b.since)}.` : b.agents ? `I am still reading ${b.agents === 1 ? 'one' : b.agents} of your agents.` : 'I am still reading your agents.'
+}
+/** That nothing waits, or the truth when that is not known. */
+export const nothingSaid = (b: Behind, tongue: Tongue): string => isBehind(b) ? `${tongue === 'vi' ? 'Chưa có gì.' : 'Nothing so far.'} ${behindSaid(b, tongue)}` : SAID.nothing[tongue]
+
 /** How many decisions wait for them, as the start of an answer. */
-export const countSaid = (n: number, tongue: Tongue): string => tongue === 'vi' ? (n === 0 ? 'Không có gì cần quyết.' : `Có ${n} việc cần quyết.`)
-  : n === 0 ? 'Nothing needs you.' : n === 1 ? 'One decision waits for you.' : `${n} decisions wait for you.`
-export const firstSaid = (n: number, tongue: Tongue): string => tongue === 'vi' ? (n === 1 ? 'Có một việc.' : `Có ${n} việc. Đầu tiên:`) : n === 1 ? 'One thing.' : `${n} things. First:`
+export function countSaid(n: number, b: Behind, tongue: Tongue): string {
+  if (n === 0) return isBehind(b) ? nothingSaid(b, tongue) : tongue === 'vi' ? 'Không có gì cần quyết.' : 'Nothing needs you.'
+  const more = behindSaid(b, tongue)
+  if (tongue === 'vi') return more ? `Mới có ${n} việc cần quyết. ${more}` : `Có ${n} việc cần quyết.`
+  const count = n === 1 ? 'One decision waits' : `${n} decisions wait`
+  return more ? `${count} so far. ${more}` : `${count} for you.`
+}
+/** The same right before the first of them, in few words: that one is up to twelve seconds long, and a clip sixteen. */
+export function firstSaid(n: number, b: Behind, tongue: Tongue): string {
+  const left = b.since ? (tongue === 'vi' ? `từ ${clock(b.since)} chưa xem được agent nào` : `none looked at since ${clock(b.since)}`) : b.agents ? (tongue === 'vi' ? `còn ${b.agents} agent chưa đọc` : `${b.agents} agents still unread`) : tongue === 'vi' ? 'đang đọc tiếp' : 'still reading'
+  if (tongue === 'vi') return isBehind(b) ? `Mới có ${n} việc, ${left}. Đầu tiên:` : n === 1 ? 'Có một việc.' : `Có ${n} việc. Đầu tiên:`
+  return isBehind(b) ? `${n === 1 ? 'One' : n} so far, ${left}. First:` : n === 1 ? 'One thing.' : `${n} things. First:`
+}
 
 /** Which of the options they mean, when "do that" could be any. */
 export const whichSaid = (options: string[], tongue: Tongue): string => {

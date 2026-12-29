@@ -8,8 +8,9 @@ import type { ChiefAgent, Decision, Log, Reader } from '../types.js'
 import type { Decisions } from './decisions.js'
 import type { Turn } from './deliver.js'
 import { asksDecided, asksPicture, asksStuck, asksView, type Tongue } from './heard.js'
-import { letters, mentioned, namesOf } from './names.js'
+import { letters, named, namesOf } from './names.js'
 import type { Notes } from './notes.js'
+import { isBehind, type Behind } from './speech.js'
 import { freshPage, stamp } from './page.js'
 
 /** How many exchanges a new session is told. */
@@ -41,6 +42,8 @@ export interface Talked {
   /** Those the session has not been told of. */
   unheard: Exchange[]
   tongue: Tongue
+  /** What was not looked at yet (speech.ts `Behind`), and so may still need them. */
+  behind: Behind
 }
 
 export interface Brief {
@@ -107,7 +110,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
   }
 
   return {
-    compose(turn, { asked, past, unheard, tongue }) {
+    compose(turn, { asked, past, unheard, tongue, behind }) {
       const at = now()
       const all = reader.agents()
       const names = namesOf(all)
@@ -171,6 +174,9 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       ], 'No agent is running.')
       if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`
 
+      if (isBehind(behind)) {
+        text += `You have not looked at ${behind.agents ? `${behind.agents} of their agents` : 'all of their agents'} yet${behind.since ? `, since ${stamp(behind.since)}` : ''}. More may wait for them: never say that nothing does, or that all is well.\n`
+      }
       // What this turn needs stands right before what they said, where a small model heeds it.
       if (asked) text += `They were just asked ${asked.id}: "${asked.spoken}"\n${asked.facts.length ? `What is known about it: ${asked.facts.join('; ')}.\n` : ''}`
       // Its own pick is in nothing the model reads until they ask for it.
@@ -188,9 +194,14 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       } else if (asksStuck(turn.heard)) {
         text += 'They ask which agents cannot go on: only those in <stuck>, each by name, and on what. Work that is slow, or a test or a pull request that fails, is not an agent that is stuck.\n'
       }
-      // A transcriber knows no names: "chip cable" is what it made of "chief cable".
-      const wrong = mentioned(all, turn.heard).filter(({ agent, heard }) => ![names.get(agent.id)!.full, names.get(agent.id)!.say].some((name) => letters(name).includes(letters(heard))))
-      if (wrong.length) text += `${wrong.map((one) => `"${one.heard}" is how ${nameOf(one.agent.id)} was heard.`).join(' ')}\n`
+      // A transcriber knows no names ("chip cable" is what it made of "chief cable"), and a person says half of one. Who is meant
+      // is settled here, so the model asks back only when two fit alike.
+      const { one, either } = named(all, turn.heard)
+      const meant = [
+        ...one.filter(({ agent, heard }) => letters(heard) !== letters(nameOf(agent.id))).map(({ agent, heard }) => `By "${heard}" they mean ${nameOf(agent.id)}: do not ask whether they do.`),
+        ...either.map((group) => `"${group[0].heard}" could be ${group.map(({ agent }) => nameOf(agent.id)).join(' or ')}: ask which, with both names.`),
+      ]
+      if (meant.length) text += `${meant.join(' ')}\n`
       return { text: `${text}They said: "${turn.heard}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`, view: viewed.length > 0 }
     },
     fresh() { told.clear() },
