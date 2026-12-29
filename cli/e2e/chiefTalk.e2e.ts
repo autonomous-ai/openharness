@@ -285,9 +285,10 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     }, { clock: true })
   }
 
-  // The devices are told by Harness Desktop that the computer locked. A build from a checkout is tried on a Pro all day.
+  // The devices are told by Harness Desktop that the computer locked. A build from a checkout is tried on a Pro all day, so its lock
+  // is none, to the Pro and to Chief.
   for (const [what, version, isDark] of [['a release', '0.9.9', true], ['a development build', '0.9.9-dev.1234567890', false]] as const) {
-    story(`the computer locks: the Pro of ${what} ${isDark ? 'goes dark' : 'stays lit'}, and Chief begins nothing`, async (it) => {
+    story(`the computer locks: the Pro of ${what} ${isDark ? 'goes dark, and Chief begins nothing' : 'stays lit, and Chief begins as ever'}`, async (it) => {
       const site = await it.agent('site')
       await it.plug()
       it.pro.swipe('light')
@@ -296,7 +297,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await it.says(site, CAMERA.words)
       await sleep(28_000)
       expect(it.pro.dial.messages.slice(since).some((m) => m.t === 'sleep'), 'told to go dark').toBe(isDark)
-      expect(it.pro.heard, 'said while the computer was locked').toEqual([])
+      expect(it.pro.heard, 'said while the computer was locked').toHaveLength(isDark ? 0 : 1)
       await it.lock(false)
       await sleep(1_000)
       if (isDark) expect(it.pro.dial.messages.slice(since).some((m) => m.t === 'wake'), 'lit again').toBe(true)

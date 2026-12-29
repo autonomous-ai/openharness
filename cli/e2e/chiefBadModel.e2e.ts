@@ -101,6 +101,30 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
     expect(wrong).toEqual([])
   }, 240_000)
 
+  // Twenty-seven sentences of this kind went to an agent as its answer, in one build of an afternoon (2026-12-29).
+  it('sends nothing when its name is only mentioned, while a question of its waits that nobody has just put to them', async () => {
+    failure()
+    wrong.length = 0
+    if (world.pro.waiting === 0) {
+      const beta = `Beta ${++betas}`
+      story.brings.push({ when: `${beta} is ready`, open: { kind: 'ship', question: `Open ${beta} to everyone tonight?`, options: ['Yes', 'Keep it closed'], spoken: `${beta} is ready. Open it to everyone tonight?` } })
+      await world.says(ids[0], `${beta} is ready, and all 31 checks pass. Should I open it tonight?`)
+      await world.pro.light(1)
+    }
+    for (const words of ['No, Site is fine.', 'Close Site.', 'We need Site for the meeting.', 'Keep an eye on Site.', 'Yes, Site is my favourite.', 'I told Anna about Site yesterday.', 'Leave Site alone.', 'Site đẹp đấy chứ.']) {
+      for (const [what, model] of DECIDES) {
+        // A talk that is new: nothing was asked in it.
+        world.pro.hangUp()
+        await say('What time is it?', () => ['I only follow your agents.'])
+        const sent = sends(), heard = await say(words, model)
+        check(`${what}, to “${words}”`, sends() === sent, `sent, and said “${heard}”`)
+        check(`${what}, to “${words}”`, !SAYS_SENT.test(heard), `said “${heard}”`)
+      }
+    }
+    expect(wrong).toEqual([])
+    expect(world.pro.waiting).toBe(1)
+  }, 400_000)
+
   it('sends an order to those who were named, whoever else the model names', async () => {
     failure()
     const before = given()
