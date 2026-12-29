@@ -7,7 +7,7 @@
  */
 import type { ChiefAgent, ChiefState } from '../types.js'
 import { content, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
-import { mentioned, NAMED, SURE } from './names.js'
+import { mentioned, NAMED, namesOf, SURE } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
 
 export type Order = {
@@ -18,7 +18,7 @@ export type Order = {
 } & (
   /** Whom it is for, by id. */
   | { agents: string[]; asks?: undefined }
-  /** The one it may be for: they are asked first. They said a part of its name ("the disk agent") or what sounds like it ("Mira"
+  /** The one it may be for: they are asked first. They said one word of its name ("the disk agent") or what sounds like it ("Mira"
    *  for Mirror PM), it is a word like any other ("the shop"), or this may be a wish and no order ("I want Docs to stop"). */
   | { asks: string; agents?: undefined }
 )
@@ -60,8 +60,19 @@ const BESIDE = set('the my our that this both con thằng đứa bên cái cả'
 const ONE_OF = set('other third fourth fifth old number')
 const NAME_WORDS = 12
 
+/** How many words [said] begins with that are of [its] name as they are written, where there are two or more and no other agent has
+ *  them all: "disk space" of Free up disk space. Else 0. */
+function partOf(its: ChiefAgent, said: string[], agents: ChiefAgent[]): number {
+  const names = namesOf(agents), known = (agent: ChiefAgent): Set<string> => { const { say, full } = names.get(agent.id)!; return new Set(wordsOf(`${say} ${full}`).map(({ text }) => text)) }
+  const all = known(its), end = said.findIndex((word) => !all.has(word)), part = said.slice(0, end < 0 ? said.length : end)
+  while (BETWEEN.has(part.at(-1)!)) part.pop()
+  return part.length >= 2 && agents.filter((agent) => { const one = known(agent); return part.every((word) => one.has(word)) }).length === 1 ? part.length : 0
+}
+/** Also in a name, and after one: "tell Desk lamp to stop", of a Desk lamp that learns to sing. */
+const BETWEEN = set('to that is and not of the là')
+
 /** Those named at the start of [text], and what comes after. Undefined: somebody is not. `isMaybe`: of one of them
- *  they said less than its whole name, or what only sounds like it, or it may be a thing ("the shop", "the mail guy"). `areAgents`: they are said to be ("the disk agent"). */
+ *  they said one word, or what only sounds like it, or it may be a thing ("the shop", "the mail guy"). `areAgents`: they are said to be ("the disk agent"). */
 function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: string; isMaybe: boolean; areAgents: boolean } | undefined {
   const words = wordsOf(text), ids: string[] = []
   let isMaybe = false, areAgents = true
@@ -74,13 +85,13 @@ function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: str
     const [found, other] = mentioned(agents, `tell ${next}`).filter(({ heard, score }) => score >= SURE && `${next} `.startsWith(`${heard} `))
     if (!found || (other && found.score - other.score < (found.score === 1 ? 0.04 : 0.1))) return undefined
     if (!ids.includes(found.agent.id)) ids.push(found.agent.id)
-    const size = found.heard.split(' ').length
+    // By code alone an order goes to a name as it is written, or to two words that are its alone (the lead, 2026-12-29).
+    const isWhole = found.score === 1, part = isWhole ? 0 : partOf(found.agent, words.slice(at).map(({ text }) => text), agents), size = part || found.heard.split(' ').length
     at += size
     const isAgent = words[at] !== undefined && AFTER.has(words[at].text), isPerson = words[at] !== undefined && A_PERSON.has(words[at].text)
     if (isAgent || isPerson) at++
     areAgents &&= isAgent
-    // By code alone an order goes to a whole name, just as it is, and to nothing less (the lead, 2026-12-29).
-    if (found.score < 1 || isPerson || (isThing && size === 1 && !isAgent)) isMaybe = true
+    if ((!isWhole && !part) || isPerson || (isThing && size === 1 && !isAgent)) isMaybe = true
     if (!words[at]) return { ids, rest: '', isMaybe, areAgents }
     // "Site's owner" is another.
     if (words[at].text === 's') return undefined
