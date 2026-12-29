@@ -8,7 +8,7 @@ import { submission as claudeSubmission } from '../engines/claude/submission.js'
 import { screen as codexScreen } from '../engines/codex/screen.js'
 import { submission as codexSubmission } from '../engines/codex/submission.js'
 import { pictureHands, putPictures, takeOut, writePictured, type PictureEnd, type PictureHands, type PictureLook, type PictureWriter } from './messagePictures.js'
-import { TERMINAL_ACTION_SUCCEEDED, terminalActionNotStarted, terminalEnterWithheld, type TerminalActionResult } from './terminalTypes.js'
+import { TERMINAL_ACTION_SUCCEEDED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalEnterWithheld, type TerminalActionResult } from './terminalTypes.js'
 
 const path = '/a folder/picture.png'
 const quoted = "'/a folder/picture.png'"
@@ -388,7 +388,7 @@ describe('a message\'s pictures in its writer', () => {
     expect(p.steps).toEqual([])
   })
 
-  it('untouched is tried once more; another end is refused as pictures_<end>', async () => {
+  it('a dialog is tried once more, then waited for as any; a box changed before the first paste is begun again', async () => {
     // A question drawn between the message's own look and its pictures' first: nothing went in.
     const again = writing(files, 'hi', { holds: ['question_open'] })
     expect(await again.send()).toEqual(ok)
@@ -397,10 +397,97 @@ describe('a message\'s pictures in its writer', () => {
     const open = writing(files, 'hi', { holds: ['question_open', 'question_open'] })
     expect(await open.send()).toEqual(terminalActionNotStarted('question_open'))
     expect(open.steps).toEqual([])
-    // The second time a person's words came into the box before the first paste.
+    // The second time a person's words came into the box before the first paste: nothing went in, so it begins again, over
+    // them as over any draft its first look finds.
     const typed = writing(files, 'hi', { holds: ['question_open'], onLook: (box, looks) => { if (looks === 3) box.text = 'typed' } })
-    expect(await typed.send()).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'pictures_unknown_mark' })
-    expect(typed.steps).toEqual([])
+    expect(await typed.send()).toEqual(ok)
+    expect(typed.steps).toEqual([...pasted, 'paste hi', 'Enter'])
+  })
+
+  /** The writer's first [n] calls answer after [ms] each, as on a very slow computer (0.2 CPU): a paste's 250 ms from its look
+   *  are over by then, and its guard refuses it. Counts the calls, and when each began. */
+  function slowly(p: ReturnType<typeof writing>, n: number, ms = 300) {
+    const submit = p.writer.submit, began: number[] = []
+    p.writer.submit = async (...args) => {
+      began.push(performance.now())
+      if (began.length <= n) await new Promise((settle) => setTimeout(settle, ms))
+      return submit(...args)
+    }
+    return began
+  }
+  const picture = `paste '${files[0]}'`
+
+  // A picture alone on a 0.2 CPU computer (#6162): 11 of 20 refused before.
+  it('a paste refused by its 250 ms on a slow computer waits, and goes in once', async () => {
+    const p = writing([files[0]!], '')
+    slowly(p, 2)
+    expect(await p.send()).toEqual(ok)
+    expect(p.steps).toEqual([picture, 'Enter'])
+  })
+
+  // Codex redrawing its box between the pictures' first look and the paste: nothing went in.
+  it('a box read unreadable before the paste waits, and goes in once', async () => {
+    const p = writing([files[0]!], '')
+    const look = p.writer.look
+    let looks = 0
+    p.writer.look = async (prompt) => { const seen = await look(prompt); return ++looks === 2 ? { ...seen, reading: null } : seen }
+    expect(await p.send()).toEqual(ok)
+    expect(p.steps).toEqual([picture, 'Enter'])
+  })
+
+  it('taken after a few slow tries, its picture pasted once', async () => {
+    const p = writing([files[0]!], 'hi')
+    const calls = slowly(p, 5)
+    expect(await p.send()).toEqual(ok)
+    expect(p.steps).toEqual([picture, 'paste hi', 'Enter'])
+    expect(calls).toHaveLength(7)
+  })
+
+  it('a dialog that opens during the wait ends it at once, by its name', async () => {
+    const p = writing([files[0]!], 'hi')
+    const calls = slowly(p, Infinity), look = p.writer.look
+    p.writer.look = async (prompt) => calls.length >= 3 ? { ...await look(prompt), hold: 'permission_open' } : look(prompt)
+    expect(await p.send()).toEqual(terminalActionNotStarted('permission_open'))
+    expect(p.steps).toEqual([])
+    expect(calls).toHaveLength(3)
+  })
+
+  it('a Stop during the wait ends it at once', async () => {
+    let calls: number[] = []
+    const p = writing([files[0]!], 'hi', { goes: () => calls.length < 3 })
+    calls = slowly(p, Infinity)
+    expect(await p.send()).toEqual(terminalActionNotStarted('pictures_stopped'))
+    expect(p.steps).toEqual([])
+    expect(calls).toHaveLength(3)
+  })
+
+  // As the text path's wait for the pane's lease (lib/sessionInput.ts).
+  it('still refused after 15 s, the message is not started, with the last reason', async () => {
+    const p = writing([files[0]!], 'hi')
+    const calls = slowly(p, Infinity)
+    expect(await p.send()).toEqual(terminalActionNotStarted('terminal control revoked'))
+    expect(p.steps).toEqual([])
+    expect(calls.length).toBeGreaterThan(20)
+    expect(calls.at(-1)! - calls[0]!).toBeLessThan(15_000)
+    expect(calls.at(-1)! - calls[0]!).toBeGreaterThan(14_000)
+  })
+
+  it('a box read unreadable once a picture went in is an unknown mark, not tried again', async () => {
+    const p = writing(files, 'hi')
+    const look = p.writer.look
+    let looks = 0
+    p.writer.look = async (prompt) => { const seen = await look(prompt); return ++looks === 4 ? { ...seen, reading: null } : seen }
+    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_unknown_mark'))
+    expect(p.steps).toEqual([pasted[0]])
+    expect(p.part()).toBe('[Image #]')
+  })
+
+  // As at putPictures' own level: 'never treats a second mark as one or retries a write with an unknown outcome'.
+  it('a paste that may have gone in is never tried again', async () => {
+    let calls = 0
+    const p = writing(files, 'hi', { before: () => { calls++; return terminalActionPossiblyExecuted('tmux timed out') } })
+    expect(await p.send()).toEqual(terminalEnterWithheld('pictures_unknown_mark'))
+    expect(calls).toBe(1)
   })
 
   it('pictures left in the box after a failed take-out are told the left-in-box way', async () => {
