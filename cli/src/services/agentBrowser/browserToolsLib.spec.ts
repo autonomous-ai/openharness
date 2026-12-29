@@ -568,8 +568,12 @@ describe('typeWithin', () => {
   it('a text cancelled before its insert inserts nothing, and is unknown', async () => {
     let cancelled = false
     const late = chrome(['a'])
-    const targets = late.targets
-    late.targets = async () => { cancelled = true; return targets() }
+    const send = late.tabs[0]!.session.send
+    // Cancelled in its last look.
+    late.tabs[0]!.session.send = async (method, params) => {
+      if (method === 'Runtime.evaluate') cancelled = true
+      return send(method, params)
+    }
     await expect(typeWithin({ ...late, cancelled: () => cancelled }, 'chào', IN_PAGE, 1_000)).resolves.toBe('unknown')
     expect(late.tabs[0]!.text).toBe('')
     expect(late.tabs[0]!.sent).not.toContain('Input.insertText')

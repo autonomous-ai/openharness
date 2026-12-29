@@ -97,8 +97,9 @@ export async function answer(message, { call, window, text, cancel }) {
 /**
  * The texts being inserted, by their line's id, and the daemon's cancels of them. Its ids only grow, so the highest
  * cancelled counts for every text at or below it, one still in its look included. A cancel is answered once its text
- * settled, an insert on its way to Chrome included, so nothing of it lands after that answer; one for a text not
- * running is answered at once. `type(id, typing)` runs `typing(cancelled)`.
+ * settled: a text not sent stops at its next step, an insert out once Chrome answers it (typeWithin), and one for a
+ * text not running at once. An insert already sent that Chrome has not answered in 900 ms can land after the keys
+ * typed next. `type(id, typing)` runs `typing(cancelled)`.
  */
 export function texts() {
   let cancelledTo = 0
@@ -168,6 +169,8 @@ export async function windowWithin(open, size, ms) {
 
 /** How long one look at Chrome may take, a tab's or its target list's: one that does not answer in it does not qualify. */
 const LOOK_MS = 200
+/** How long past a text's deadline an insert already sent is waited on for Chrome's answer. */
+const INSERT_MS = 400
 /** Past this many tabs a text is refused rather than look at each (a session per tab, a window per page). */
 const TABS_MAX = 32
 /**
@@ -228,9 +231,9 @@ const LOOK = `(() => {
  * nothing marks a tab active when its window is raised over another, and Playwright's attach marks a shown tab active
  * (its capture is an activity), so with two windows the first may be behind the one the person sees; DevTools, in no
  * tab strip, has no window. `pages()` are Playwright's, `open(page)` gives a page's CDP session. Every look is
- * bounded by LOOK_MS, all of it by `ms`; past `ms` nothing more is sent, and no session is waited on. `cancelled()`
- * says the daemon gave the text up: checked just before the insert, it is then 'unknown' and nothing is sent. Its words
- * are never said.
+ * bounded by LOOK_MS, all of it by `ms`; past `ms` nothing more is sent, and no session is waited on but an insert
+ * already sent, until Chrome answers it or INSERT_MS more. `cancelled()` says the daemon gave the text up: checked
+ * after each step and just before the insert, it is then 'unknown' and nothing more is sent. Its words are never said.
  */
 export function typeWithin({ targets, pages, open, cancelled }, text, at, ms) {
   let state = 'looking'
@@ -245,7 +248,10 @@ export function typeWithin({ targets, pages, open, cancelled }, text, at, ms) {
       for (const session of sessions) session.detach().catch(() => {})
       resolve(outcome)
     }
-    const timer = setTimeout(() => finish(state === 'sent' ? 'unknown' : 'refused'), ms)
+    let timer = setTimeout(() => {
+      if (state === 'sent') timer = setTimeout(() => finish('unknown'), INSERT_MS)
+      else finish('refused')
+    }, ms)
     const tabOf = (id, page) => look((async () => {
       const session = await open(page)
       sessions.push(session)
@@ -258,8 +264,10 @@ export function typeWithin({ targets, pages, open, cancelled }, text, at, ms) {
       const all = await pages()
       if (all.length > TABS_MAX) return 'refused'
       const ids = (await look(targets())).filter(target => target.type === 'page').map(target => target.id)
+      if (cancelled?.()) return 'unknown'
       if (ids.length === 0 || ids.length > TABS_MAX) return 'refused'
       const tab = (await Promise.all(all.map(page => tabOf(ids[0], page)))).find(Boolean)
+      if (cancelled?.()) return 'unknown'
       if (!tab) return 'refused'
       const seen = await look((async () => {
         const windows = await Promise.all(ids.map(targetId => send(tab, 'Browser.getWindowForTarget', { targetId })))

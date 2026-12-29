@@ -50,8 +50,8 @@ export const WINDOW_MS = TOOL_MS + 5_000
  */
 export const TEXT_MS = 1_500
 /** How long a tool server has to answer a text's cancel before it is ended: until then no next text is written. It
- *  answers once the text settled, which its own bound on a text (500 ms, browser-tools.mjs) ends. */
-export const CANCEL_MS = 1_000
+ *  answers once the text settled, which its bounds on a text and an insert out end (500 + 400 ms, browser-tools*.mjs). */
+export const CANCEL_MS = 1_500
 /** Past this much the tool server has not read, a text is refused unwritten: one that stopped reading holds no more. */
 const TEXT_BACKLOG_BYTES = 1024 * 1024
 /** JSON-RPC's method not found, which an image from before `text` answers before doing anything (browser-tools.mjs). */
