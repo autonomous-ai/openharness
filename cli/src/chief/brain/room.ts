@@ -10,7 +10,9 @@ import type { ChiefAgent, Decision } from '../types.js'
 import { asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, hadEnough, isForChief, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
+import { OF_ITSELF_SAID } from './opening.js'
 import { order } from './plain.js'
+import { sentences } from './speech.js'
 
 /** What the talk stands on, as far as it tells whom words are for. */
 export interface Stood {
@@ -113,9 +115,12 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   return { to: 'unsure', isTheirs: isOurs, why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
 }
 
-/** What a Chief says word for word (standby.ts), and when that tells of one: always, or beside one that was heard before, as a person may say the
- *  same. A word or two never does. */
-const CHIEFS = new Map([...STANDBY.en, ...STANDBY.vi].map((one) => one.replace(/\[\w+\] ?/g, '')).map((one) => [plain(one), plain(one).split(' ').length < 3 ? 'never' : ANYBODYS.includes(one) ? 'beside one' : 'always'] as const))
+/** What a Chief says word for word (standby.ts), and of itself (opening.ts) a sentence at a time, as one of them may be misheard. And when that tells
+ *  of one: always, or beside one that was heard before, as a person may say the same ("Loud and clear."). A word or two never does. */
+const CHIEFS = new Map([...[...STANDBY.en, ...STANDBY.vi].map((one) => one.replace(/\[\w+\] ?/g, '')), ...OF_ITSELF_SAID.flatMap(sentences)].map((one) => {
+  const words = plain(one).split(' ').length
+  return [plain(one), words < 3 ? 'never' : words < 4 || ANYBODYS.includes(one) ? 'beside one' : 'always'] as const
+}))
 const MOST_WORDS = Math.max(...[...CHIEFS.keys()].map((one) => one.split(' ').length))
 /** It says who it is. "I'm chief of staff here" and "Chief đây à?" are a person's. */
 const I_AM = /(?:^|[\s,.!])(?:I(?:['’]| a)m Chief|Chief đây)(?=[.,!]|$)/iu

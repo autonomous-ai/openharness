@@ -327,7 +327,9 @@ const ITS_OWN: Record<OfItself, Record<Tongue, string>> = {
   hears: { en: '[calm] Only after a tap, and for twenty seconds after I speak. When the light is dim, I hear nothing.', vi: '[calm] Chỉ sau một cái chạm, và hai mươi giây sau khi Chief nói. Đèn mờ là Chief không nghe gì.' },
 }
 export const ofItselfSaid = (what: OfItself, tongue: Tongue): string => ITS_OWN[what][tongue]
-const SAYS_ITSELF = new Set(Object.values(ITS_OWN).flatMap((one) => Object.values(one)).map((one) => plain(one.replace(/\[\w+\] /g, ''))))
+/** All of that, without its feelings. */
+export const OF_ITSELF_SAID: readonly string[] = Object.values(ITS_OWN).flatMap((one) => Object.values(one)).map((one) => one.replace(/\[\w+\] /g, ''))
+const SAYS_ITSELF = new Set(OF_ITSELF_SAID.map(plain))
 /** Chief spoke of itself, and of nothing else. */
 export const saysItself = (said: string): boolean => SAYS_ITSELF.has(plain(said))
 /** "Is this private?" is of their talk, and "where does this go?" only where nothing else was spoken of: not with a question before them ([asked], all of
