@@ -40,11 +40,11 @@ describe('the stream', () => {
     const { client, opens, lines } = byHand()
     client.openChief((line) => lines.push(line))
     expect(opens[0]!.message).toEqual({ type: 'chief' })
-    const good = [PRO, { speaking: true }, { speaking: false }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'next', light: 3 },
+    const good = [PRO, { speaking: true }, { speaking: false }, { perhaps: { id: 'v1', text: 'Yes' } }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'next', light: 3 },
       { touch: 'next', light: 0, agent: 'a1' }, { touch: 'later' }, { touch: 'stop' }, { said: { id: 7, ok: true } },
       { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { shared: true }, { taken: 'd1-aaa' }]
     opens[0]!.say(...good)
-    opens[0]!.say({ pro: true }, { speaking: 1 }, { heard: { id: 1, text: 'no' } }, { heard: null }, { speaks: { id: 7, voice: 700 } }, { touch: 'next' }, { touch: 'next', light: 0.5 },
+    opens[0]!.say({ pro: true }, { speaking: 1 }, { perhaps: { id: 1, text: 'no' } }, { perhaps: null }, { heard: { id: 1, text: 'no' } }, { heard: null }, { speaks: { id: 7, voice: 700 } }, { touch: 'next' }, { touch: 'next', light: 0.5 },
       { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { shared: false }, { taken: 7 }, [PRO], null, 7, {})
     opens[0]!.raw('not json\n')
     expect(lines).toEqual(good)
