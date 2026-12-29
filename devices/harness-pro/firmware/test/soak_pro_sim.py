@@ -50,7 +50,7 @@ class Day:
         self.rows_seen = set()
         self.late = {}        # recordings that ended, and wait for the computer's word
         self.lost = set()     # recordings the computer knows nothing of since the cable was out
-        self.cut = set()      # clips a hold has cut, whose end may be told yet
+        self.cut = set()      # clips the computer has let go of, whose end may be told yet
         self.ident = self.waiting = 0
         self.loud, self.heard_at = 0, 0                # how loud they speak now, and when they last did
         self.noise = 0                                 # how loud the desk is without them
@@ -134,6 +134,8 @@ class Day:
         if s["talk"] and not self.talked and s["light"] == "speaks" and self.t - self.swiped > 1500:
             self.rule(s["page"] in LIGHT, f"Chief begins, and the glass shows {s['page']}")
         self.talked = s["talk"]
+        if s["light"] == "speaks" and self.clip:
+            self.clip["sounded"] = True
         self.rule(s["page"] in LIGHT or not [h for h in s["hits"] if h["action"] == "chief"], "something of Chief's on another screen")
         if s["mic"] and not s["note"]:
             self.rule(s["light"] == "listens" and s["page"] == "listen", f"Chief's microphone is open, and the glass shows {s['page']}")
@@ -328,14 +330,14 @@ class Day:
             held = self.pcm_frame(c["id"], c["sent"], c["total"] if end else 0, n)
             if held < 0:
                 c["over"] = True
-                if not c.get("begun"):   # refused from the start: nothing more is told of it
+                if not c.get("sounded"):   # refused from the start, or cut before he began: nothing more is told of it
                     self.clip = None
+                    self.cut.add(c["id"])
                     self.count("refused")
                 return
             if held == c["sent"] and n:   # the clip before it still leaves the speaker
                 self.at(200, self.pump, c)
                 return
-            c["begun"] = True
             self.rule(held == c["sent"] + n, f"clip {c['id']} holds {held}, not {c['sent'] + n}")
             c["sent"] = held
             if held >= 8000 or end:   # he begins to speak, now or a tenth of a second on, and with that a talk, if none was on
@@ -351,7 +353,7 @@ class Day:
         c = self.clip
         if m["id"] in self.cut:
             self.cut.remove(m["id"])
-            self.rule(not m["ok"], "heard whole, and a hold had cut it")
+            self.rule(not m["ok"], "heard whole, and it was cut")
             self.count("cut or dry")
             return
         self.rule(c is not None and c["id"] == m["id"], f"chief.played for a clip that is not there: {m}")
