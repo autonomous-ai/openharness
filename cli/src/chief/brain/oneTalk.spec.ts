@@ -351,6 +351,30 @@ describe('words that were held for a busy agent and never got there', () => {
     expect(devices.clips).toHaveLength(clips)
   })
 
+  it('are known for good: whether it got there is told as it is, also after a restart and fifty turns later', async () => {
+    heldFor('h1')
+    talk.line({ touch: 'talk' })
+    expect(await say('tell Docs to stop until tomorrow')).toMatch(/is busy/)
+    for (let i = 0; i < 60; i++) await say(`how is the page number ${i}`)
+    talk.line({ over: 'silence' })
+    await talk.close()
+    await start()
+    talk.line({ sent: { id: 'h1', agentId: agents[1].id, ok: false } })
+    await pass(21_000)
+    expect(last()).toBe('Your word to Docs did not arrive. Send it again?')
+    await say('no')
+    // One that did arrive is had, though it was held.
+    heldFor('h2')
+    await say('tell Shop to stop until tomorrow')
+    expect(await say('did Shop get it')).toContain('is busy')
+    talk.line({ sent: { id: 'h2', agentId: agents[2].id, ok: true } })
+    await pass(50)
+    expect(await say('did Shop get it')).toBe('Yes, Shop has it.')
+    await talk.close()
+    await start()
+    expect(await say('did Shop get it')).toBe('Yes, Shop has it.')
+  })
+
   it('are told at once in a talk, stay in the list with a no, and one that arrived is nothing to say', async () => {
     const [camera, lamp] = await there('Camera prices', 'Lamp arms')
     heldFor('h1')

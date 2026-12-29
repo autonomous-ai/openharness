@@ -49,6 +49,8 @@ export interface Exchange {
   began?: string[]
   /** They said later to that: Chief begins none for an hour. */
   busy?: true
+  /** What came of words that an agent did not have yet when they were sent, by their id: no exchange of its own. */
+  landed?: { id: string; ok: boolean }
 }
 /** What their next words are to, after something Chief said. */
 export interface Stands {

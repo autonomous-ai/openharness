@@ -196,12 +196,13 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   let lastAt: string | undefined
   /** What the file holds that this Chief did not write, oldest first. */
   const readOn = (): Exchange[] => {
-    const news: Array<Exchange & { w: string }> = []
-    book.news('talk', (line) => { news.push(line as unknown as Exchange & { w: string }) })
-    news.sort((a, b) => (a.t < b.t ? -1 : 1))
+    const all: Array<Exchange & { w: string }> = []
+    book.news('talk', (line) => { all.push(line as unknown as Exchange & { w: string }) })
+    all.sort((a, b) => (a.t < b.t ? -1 : 1))
+    for (const one of all) heed(one)
+    const news = all.filter((one) => !one.landed)
     past = [...past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
     tongue = news.slice(-PAST).reduce<Tongue>((before, one) => tongueOf(one.heard, before), tongue)
-    for (const one of news) heed(one)
     const newest = news.length ? news.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
     // It is one talk: what was asked at the other Pro is what their next words here are to.
     if (newest && !(lastAt && newest.w < lastAt)) {
@@ -214,8 +215,16 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** Which decisions Chief has begun a talk with, when it last did, and until when they want none. */
   const begun: Omit<Begun, 'asked'> & { asked: Set<string> } = { asked: new Set(), at: 0, busyUntil: 0, times: 0 }
+  /** Words that an agent did not have yet when they were sent, whenever that was: until their end is known. */
+  const underWay = new Map<string, NonNullable<Exchange['sent']>[number]>()
   const heed = (one: Exchange): void => {
     const at = Date.parse(one.t)
+    for (const to of one.sent ?? []) if (to.id) underWay.set(to.id, to)
+    if (one.landed) {
+      const to = underWay.get(one.landed.id)
+      if (to) { to.ok = one.landed.ok; delete to.held }
+      underWay.delete(one.landed.id)
+    }
     if (one.began) {
       for (const id of one.began) begun.asked.add(id)
       begun.at = Math.max(begun.at, at)
@@ -510,18 +519,26 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** What came of words that an agent did not have yet when they were sent. */
   const landed = async ({ id, agentId, ok }: { id: string; agentId: string; ok: boolean }): Promise<void> => {
-    const one = past.flatMap((exchange) => exchange.sent ?? []).findLast((to) => to.id === id)
-    if (!one?.text || ok) return
+    const one = underWay.get(id)
+    if (!one) return
+    const line: Exchange = { t: iso(now()), heard: '', said: '', landed: { id, ok } }
+    heed(line)
+    try { book.write('talk', { ...line }) } catch (error) { log(`talk: what came of an order was not kept: ${errorKind(error)}`) }
+    if (!one.text || ok) return
     const d = one.decision === undefined ? undefined : decisions.lost(one.decision, agentId), key = d?.id ?? `lost:${id}`
     lost.set(key, { agent: agentId, text: one.text, ...(d && { decision: d.id }) })
     trace({ kind: 'sent', title: `${nameOf(agentId)} never got what was held for it`, agent: agentId, ...(d && { decision: d.id }), code: ['it is not sent again by itself: they are asked'] })
     // In a talk, between two turns, it is said as it is known. Else Chief begins one with it.
     if (!talking || current || speaking) return opening.changed()
-    const { text, stands } = await askAgain([key])
-    lost.delete(key)
+    const { text, stands } = await askAgain([key]), was = { before, table }
     if (stands.asks) table = { id: stands.asks, at: now() }
+    if (await speak({ text, ...stands, from: [] }) === undefined) {
+      // Not taken: it is still to be told.
+      ({ before, table } = was)
+      return opening.changed()
+    }
+    lost.delete(key)
     keep({ t: iso(now()), heard: '', said: feelings.words(text), stands, began: [key] }, false)
-    await speak({ text, ...stands, from: [] })
   }
 
   const opening = openOpening({
@@ -730,9 +747,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return did('they want it sent again: the very same words go', () => finish(turn, sent.ok ? '' : SAID.settled[tongue]))
     }
     if (again && isNo(heard)) return did('they do not want it sent again', () => finish(turn, SAID.okay[tongue], { asks: asked?.id }))
-    if (takenBack(heard)) return did('they took it back in the same breath: nothing is sent', () => finish(turn, SAID.okay[tongue], { asks: asked?.id }))
+    if (takenBack(heard)) return did('they took it back in the same breath: nothing is sent', () => finish(turn, SAID.unsaid[tongue], { asks: asked?.id }))
     const bar = forbidden(heard)
-    if (bar && !ordersIt(bar.rest, mentioned(reader.agents(), bar.rest).map((one) => one.heard))) return did('they want it told to nobody: nothing is sent', () => finish(turn, SAID.okay[tongue], { asks: asked?.id }))
+    if (bar && !ordersIt(bar.rest, mentioned(reader.agents(), bar.rest).map((one) => one.heard))) return did('they want it told to nobody: nothing is sent', () => finish(turn, SAID.unsaid[tongue], { asks: asked?.id }))
     if (saysBye(heard)) return did('they end the talk', () => finish(turn, BYES[tongue][byes++ % BYES[tongue].length], { ends: true }))
     if (saysThanks(heard)) return did('they thank', () => finish(turn, SAID.welcome[tongue], { asks: asked?.id }))
     // "Not now", where that is one of the options, is the answer: it was taken for later, and the agent heard nothing.

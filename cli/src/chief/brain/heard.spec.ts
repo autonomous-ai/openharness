@@ -207,8 +207,8 @@ it('what is not to be is never sent as what is', () => {
 })
 
 it('they take it back in the same breath', () => {
-  for (const words of ['tell Docs to stop, just kidding', 'open it, no wait', 'open it tonight. never mind', 'bảo Docs dừng, à thôi']) expect(takenBack(words), words).toBe(true)
-  for (const words of ['never mind', 'tell Docs to stop', 'forget the old video', "tell Docs I'm not kidding about it", 'open it']) expect(takenBack(words), words).toBe(false)
+  for (const words of ['tell Docs to stop, just kidding', 'tell Docs to stop just kidding', 'open it, no wait', 'open it tonight. never mind', 'tell Docs to wait, no, forget it', 'bảo Docs dừng, à thôi', 'bảo Docs dừng à không']) expect(takenBack(words), words).toBe(true)
+  for (const words of ['tell Docs to cancel that', 'tell Docs to forget it', 'tell Docs never mind', 'have Docs cancel that', 'bảo Docs thôi bỏ đi', 'just kidding', 'never mind', 'tell Docs to stop', 'forget the old video', "tell Docs I'm not kidding about it", 'open it']) expect(takenBack(words), words).toBe(false)
   expect(isQuestion('have Docs run yet')).toBe(true)
 })
 

@@ -364,6 +364,7 @@ export const SAID = {
   later: { en: '[calm] Later, then.', vi: '[calm] Để sau vậy.' },
   sorry: { en: '[curious] Say that once more?', vi: '[curious] Nói lại giúp nhé?' },
   okay: { en: '[cheerful] Okay.', vi: '[cheerful] Rồi nhé.' },
+  unsaid: { en: '[cheerful] Okay, that is not sent.', vi: '[cheerful] Ừ, chưa gửi gì cả.' },
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
   wait: { en: '[curious] Leave it for later?', vi: '[curious] Để sau nhé?' },
   underway: { en: '[calm] It is on its way.', vi: '[calm] Đang gửi rồi.' },
