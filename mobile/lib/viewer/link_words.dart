@@ -22,9 +22,15 @@ String linkedWithAnotherKey(String name) =>
 const removeOldKey =
     'If this is its old key, or one you don’t know, remove it.';
 
-/// Why it is held back, and what to do: to scan its code only where that is offered ([scan]). [row] is
+/// Why it is held back, and what to do: to scan its code only where that is offered ([scan]), to remove
+/// it in Settings on its key's page, where only the key goes, by its name there ([listedAs]). [row] is
 /// its row on the list: null where it could not be read.
-String heldBackReason(String name, DeviceLogRow? row, {bool scan = false}) {
+String heldBackReason(
+  String name,
+  DeviceLogRow? row, {
+  bool scan = false,
+  String? listedAs,
+}) {
   final computer = _inside(name);
   if (row != null && row.heldByKnown && !row.otherKey) {
     return 'Its old key was removed, and another holds its place. '
@@ -37,9 +43,11 @@ String heldBackReason(String name, DeviceLogRow? row, {bool scan = false}) {
       ? 'Its access was removed by a device you haven’t confirmed.'
       : 'Its access was removed by $by, a device you haven’t confirmed.';
   final link = scan ? 'scan $computer’s code, or ' : '';
-  // Off its own page only the key would go.
-  final place = scan ? '' : ' in Settings ▸ Computers';
-  return '$why Check your devices, then ${link}remove $computer$place and sign in on it again.';
+  // By the name it has there: the one on the list is the key's own word, and may be another computer's.
+  final gone = listedAs == null
+      ? computer
+      : '${_inside(listedAs)} in Settings ▸ Computers';
+  return '$why Check your devices, then ${link}remove $gone and sign in on it again.';
 }
 
 String removedFromAccount(String name) =>

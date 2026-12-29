@@ -4716,7 +4716,7 @@ class AppNotifier extends ChangeNotifier {
       const DeviceLogHistory(rows: [], complete: false);
 
   /// The removals asked for here that nobody answered for, by key, each with its computer's id ('' for
-  /// an app, or a key its computer isn't linked with here), until the list settles them ([_settleAsked]).
+  /// an app, or a key whose computer is linked here with another), until the list settles them ([_settleAsked]).
   final Map<String, String> _removalsAsked = {};
 
   /// Whether [machineId]'s removal was asked for and is not confirmed yet.
@@ -4741,7 +4741,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// Take [pub] out of the account on every device. Null when done, else why not: `UNCONFIRMED` when it
   /// was asked for and may be done yet ([removalAskedLine]).
-  /// [machineId]: the computer that is reached by it; '' for an app, or a key it isn't linked with here.
+  /// [machineId]: the computer that is reached by it; '' for an app, or while it is linked here with another.
   Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     final log = _deviceLog;
     final revision = _authRevision;

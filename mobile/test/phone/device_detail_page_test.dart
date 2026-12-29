@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/relative_time.dart';
 import 'package:harness_mobile/phone/device_detail_page.dart';
 import 'package:harness_mobile/phone/fingerprint_text.dart';
@@ -80,15 +81,25 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  for (final (waits, otherKey, name) in [
-    (true, false, 'set up again: what it waits for, and no It’s mine'),
-    (true, true, 'linked with another key: says so, and no It’s mine'),
-    (false, false, 'that came in: new, with It’s mine'),
+  for (final (waits, otherKey, listed, name) in [
+    (true, false, true, 'set up again: what it waits for, and no It’s mine'),
+    (true, false, false, 'set up again, not in Settings: no way there'),
+    (true, true, true, 'linked with another key: says so, and no It’s mine'),
+    (false, false, true, 'that came in: new, with It’s mine'),
   ]) {
     testWidgets('a computer $name', (tester) async {
       final notifier = DevicesApp();
       addTearDown(notifier.dispose);
       final was = computer();
+      if (listed) {
+        notifier.machines = [
+          Machine(
+            machineId: was.member.machineId,
+            authMode: MachineAuthMode.remote,
+            name: 'Old Mac',
+          ),
+        ];
+      }
       await pump(
         tester,
         notifier,
@@ -102,8 +113,9 @@ void main() {
           heldBy: waits ? 'Phone' : null,
         ),
       );
-      const check =
-          'Check your devices, then remove mbp in Settings ▸ Computers and sign in on it again.';
+      // Settings has its own name for it.
+      final check =
+          'Check your devices, then remove ${listed ? 'Old Mac in Settings ▸ Computers' : 'mbp'} and sign in on it again.';
       expect(
         find.text('mbp needs a new sign-in'),
         waits && !otherKey ? findsOneWidget : findsNothing,
@@ -388,6 +400,10 @@ void main() {
         notifier.removeError = null;
         await remove();
         expect(notifier.removed, [r.member.pub, r.member.pub, r.member.pub]);
+        // Linked with another key, the computer itself isn't going.
+        expect(notifier.removedOf.toSet(), {
+          otherKey ? '' : r.member.machineId,
+        });
         expect(notifier.deleted, isEmpty);
         expect(find.byType(DeviceDetailPage), findsNothing);
       },

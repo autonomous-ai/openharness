@@ -125,6 +125,9 @@ class DevicesApp extends AppNotifier {
   final removeErrors = <String, String>{};
   final removed = <String>[];
 
+  /// The computer each of [removed] was asked for as the key of.
+  final removedOf = <String>[];
+
   /// The computers [deleteMachine] was asked for.
   final deleted = <String>[];
 
@@ -209,6 +212,7 @@ class DevicesApp extends AppNotifier {
   @override
   Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     removed.add(pub);
+    removedOf.add(machineId);
     await removeGate?.future;
     final removeError = removeErrors[pub] ?? this.removeError;
     if (removeError == 'UNCONFIRMED') {

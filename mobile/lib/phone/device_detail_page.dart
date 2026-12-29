@@ -98,10 +98,11 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
 
   bool get _isMachine => widget.row.member.kind == 'machine';
 
-  /// Whether Settings has the computer.
-  bool get _listed => widget.notifier.machines.any(
-    (m) => m.machineId == widget.row.member.machineId,
-  );
+  /// What Settings calls the computer; null when it is not there.
+  String? get _listedAs => widget.notifier.machines
+      .where((m) => m.machineId == widget.row.member.machineId)
+      .firstOrNull
+      ?.displayName;
 
   /// Takes this key off the account's list, and nothing else: a computer leaves whole, its machine record
   /// too, from its row in Settings ▸ Computers (`remove_machine.dart`).
@@ -110,7 +111,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       context,
       title: _isMachine ? removeKeyTitle : 'Remove $_nameInLine?',
       message: _isMachine
-          ? removeKeyMessage(widget.row.member.label, listed: _listed)
+          ? removeKeyMessage(widget.row.member.label, listed: _listedAs != null)
           : 'It stops reaching your machines on every device, and is signed out. '
                 'Signing in on it again adds it back as a new device.',
       confirmLabel: 'Remove',
@@ -255,7 +256,11 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                     Text(
                       widget.row.otherKey
                           ? removeOldKey
-                          : heldBackReason(widget.row.member.label, widget.row),
+                          : heldBackReason(
+                              widget.row.member.label,
+                              widget.row,
+                              listedAs: _listedAs,
+                            ),
                       style: tty.style(color: tty.dim),
                     ),
                   ],
