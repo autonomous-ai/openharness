@@ -545,6 +545,27 @@ describe('where they are', () => {
     expect([where(), laptop.talks]).toEqual([['desk'], true])
   })
 
+  it('is here as they come back to a computer that slept, at once, though they were at the other meanwhile', async () => {
+    await desk.touch()
+    // The desk sleeps, and hears nothing of what they do at the laptop.
+    cut.add('desklaptop')
+    await laptop.touch()
+    vi.setSystemTime(Date.now() + 60 * 60_000)
+    await laptop.touch()
+    vi.setSystemTime(Date.now() + 60 * 60_000)
+    // Unlocked, before its network is there: Chief may say welcome back, and waits for nobody.
+    sent = []
+    await desk.touch()
+    expect(desk.share.mayBegin).toBe(true)
+    // What it missed is asked for now: a sleep moves the clock and no timer, so the next round may be half a minute away.
+    expect(sent.some(({ from, text }) => from === 'desk' && text.includes('"have"'))).toBe(true)
+    cut.clear()
+    desk.share.back('laptop')
+    await quiet()
+    // The laptop had the greater number, for something they did an hour before.
+    expect(where()).toEqual(['desk'])
+  })
+
   it('is where there is a Pro: one that was unplugged begins no talk, and what they did meanwhile counts when it is back', async () => {
     await desk.touch()
     desk.share.proWent()

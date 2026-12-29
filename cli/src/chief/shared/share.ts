@@ -66,6 +66,8 @@ interface At {
   n: number
   /** When this last changed, by that computer's own clock: of two words of it the newer counts, whichever comes first. */
   w: string
+  /** How long ago they last did something there (ms), as this is said. */
+  ago?: number
   /** A Pro is plugged in. */
   pro?: true
   /** A talk with Chief is on. */
@@ -104,8 +106,8 @@ const isLater = (a: Pick<Said, 'since' | 'me'>, b: Pick<Said, 'since' | 'me'>): 
 const isAfter = (a: Pick<Said, 'since' | 'me'> & { n: number }, b: Pick<Said, 'since' | 'me'> & { n: number }): boolean => a.n > b.n || (a.n === b.n && isLater(a, b))
 
 function atIn(value: unknown): At | undefined {
-  const { n, w, pro, talk } = object(value)
-  return Number.isSafeInteger(n) && (n as number) >= 0 && isTime(w) ? { n: n as number, w, ...(pro === true && { pro }), ...(talk === true && { talk }) } : undefined
+  const { n, w, ago, pro, talk } = object(value), isCount = (one: unknown): one is number => Number.isSafeInteger(one) && (one as number) >= 0
+  return isCount(n) && isTime(w) ? { n, w, ...(isCount(ago) && { ago }), ...(pro === true && { pro }), ...(talk === true && { talk }) } : undefined
 }
 
 /** Whether [a] has anything that [b] lacks. */
@@ -180,8 +182,9 @@ export class Share {
   private to: string | undefined
   /** Those they answered through a Chief, for good. */
   private readonly said = new Set<string>()
-  /** Whether they are here (`At`), and when the others last heard that they did something here (ms). */
-  private readonly here: At = { n: 0, w: '' }
+  /** Whether they are here (`At`), when they last did something here, and when the others last heard of that (ms). */
+  private readonly here: Omit<At, 'ago'> = { n: 0, w: '' }
+  private actedAt = -Infinity
   private seenAt = -Infinity
   /** A talk is on at another computer, or none is, as Chief was told since it is there. */
   private isElsewhere: boolean | undefined
@@ -484,7 +487,7 @@ export class Share {
       return {
         me: book.me, have: book.have(), base: said?.have ?? none(), ...(packed !== undefined && { pack: packed }), ...(more && { more: true as const }),
         ...(page && { page: page.w }), ...(forgot && { forgot: { w: forgot.w, have: forgot.have } }), ...(this.since && { since: this.since }), ...(to !== undefined && { to }),
-        ...(this.here.w && { at: { ...this.here } }),
+        ...(this.here.w && { at: this.at() }),
       }
     })
   }
@@ -641,21 +644,33 @@ export class Share {
   /** They did something here: touched a Pro, spoke to it, or unlocked this computer. */
   acted(): void {
     if (!this.book()) return
+    this.wake()
+    this.actedAt = this.now()
+    if (this.came() || this.now() - this.seenAt >= HERE_MS) this.moved(true)
+  }
+
+  /** They are here and not where they were. False: they were here last already. */
+  private came(): boolean {
     // More than any that is known, also of a computer that is off: that has it still when it is back.
-    const most = Math.max(0, ...[...this.peers.values()].map(({ at }) => at?.n ?? 0)), isMove = this.here.n <= most
-    if (isMove) {
-      this.here.n = most + 1
-      this.keep()
-    }
-    if (isMove || this.now() - this.seenAt >= HERE_MS) this.moved(true)
+    const most = Math.max(0, ...[...this.peers.values()].map(({ at }) => at?.n ?? 0))
+    if (this.here.n > most) return false
+    this.here.n = most + 1
+    this.keep()
+    return true
+  }
+
+  private at(): At {
+    const ago = Math.round(this.now() - this.actedAt)
+    return { ...this.here, ...(Number.isFinite(ago) && { ago: Math.max(0, ago) }) }
   }
 
   /** A talk with Chief is on here, or is over. */
   talks(on: boolean): void { this.isHere('talk', on) }
 
-  /** Chief may begin a talk here: they were here last, and none is on elsewhere. */
+  /** Chief may begin a talk here: they were here last, and none is on elsewhere. Of the others it need not have heard where
+   *  they did something here just now: they are back at a computer that slept. */
   get mayBegin(): boolean {
-    if (!this.here.pro || !this.since || !this.isSettled || this.isElsewhere) return false
+    if (!this.here.pro || !this.since || this.isElsewhere || !(this.isSettled || this.now() - this.actedAt < HERE_MS)) return false
     return !this.others().some((peer) => peer.at?.pro && this.isAfterHere(peer))
   }
 
@@ -690,7 +705,7 @@ export class Share {
           await Promise.resolve()
           const seen = telling.isSeen
           telling.isDue = telling.isSeen = false
-          await this.deps.ask(peer.id, { chief: { move: { ...this.here }, ...(seen && { seen }) } }, MOVE_MS).catch(() => { /* as said */ })
+          await this.deps.ask(peer.id, { chief: { move: this.at(), ...(seen && { seen }) } }, MOVE_MS).catch(() => { /* as said */ })
         }
         peer.telling = undefined
       })()
@@ -698,7 +713,10 @@ export class Share {
   }
 
   private isAt(peer: Peer, at: At | undefined): void {
-    if (at && !(peer.at && peer.at.w > at.w)) peer.at = at
+    if (!at || (peer.at && peer.at.w > at.w)) return
+    peer.at = at
+    // They were here after that, and it was not known here: this computer had slept, or could not be reached.
+    if (at.ago !== undefined && this.now() - this.actedAt < at.ago && this.came()) this.moved()
   }
 
   /** What the others say of where they are is known: a talk that they took over there is over here. */

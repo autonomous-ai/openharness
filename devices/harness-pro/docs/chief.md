@@ -434,9 +434,10 @@ what it is about: the Chief that thinks has.
 
 **Where they are.** They were last at the computer whose Pro they touched or spoke to, which they unlocked, or where they
 went to an agent in Harness's window. Each move to another computer has a number, one more than any known, and is told at
-once to every computer where Chief is at work: the greatest is where they are, and no two clocks are compared. Chief begins a
-talk there and nowhere else, on the Pro that was touched last if there are several; with that one asleep or quiet, nowhere.
-Before any move is known it is where a Pro came last.
+once to every computer where Chief is at work: the greatest is where they are, and no two clocks are compared. A computer
+that slept or was cut off is where they are again with the first thing they do there, as each says how long ago the last
+was. Chief begins a talk there and nowhere else, on the Pro that was touched last if there are several; with that one
+asleep or quiet, nowhere. Before any move is known it is where a Pro came last.
 
 **One talk.** A tap on the light, or on a row, of another Pro takes the talk over. Here it ends in that moment
 (`chief.over`, 30 ms after the tap), and what is on its way to an agent still arrives. There they lead, as after every
