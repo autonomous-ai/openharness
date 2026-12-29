@@ -307,6 +307,8 @@ export interface Decision {
   why: string
   /** Which model picked. */
   by: string
+  /** Which text of the looks brought it (brain/look.ts); 'think' for what Think opened itself. Another text reads it anew at a start. */
+  brought?: string
   /** How many of their own past calls were beside the question when [pick] was made (brain/recall.ts). None: the look's pick. */
   beside?: number
   /** The person's call: an index of [options], or null for an answer that is none of them. */

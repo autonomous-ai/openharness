@@ -170,6 +170,8 @@ interface Looked {
   state: ChiefState
   /** Looks by an earlier prompt have said what they make of it, and count until these land. */
   isKnown?: boolean
+  /** The open decision that an earlier prompt brought for this very message. */
+  open?: string
   /** All three have landed. */
   isWhole: boolean
   stop: AbortController
@@ -232,11 +234,12 @@ function isIn(quote: string, text: string): boolean {
 
 const would = (l: Looked) => l.answers.filter((a) => a.bring)
 /** It is the person's. A second look was silent once, so all of it must be there and agree. */
-const isTheirs = (l: Looked) => would(l).length >= AGREE && (l.why !== 'again' || (l.isWhole && would(l).length === l.answers.length))
-/** What the looks make of it is known: two agree, or all three have answered; of a second look, one that says no is enough.
- *  A look that gave no answer has said neither. */
-function isSettled(l: Pick<Looked, 'answers' | 'why'>): boolean {
+const isTheirs = (l: Looked) => !l.open && would(l).length >= AGREE && (l.why !== 'again' || (l.isWhole && would(l).length === l.answers.length))
+/** What the looks make of it is known: two agree, or all three have answered; of a second look, one that says no is enough,
+ *  and of what is open by an earlier prompt, one that would still bring it. A look that gave no answer has said neither. */
+function isSettled(l: Pick<Looked, 'answers' | 'why' | 'open'>): boolean {
   const yes = would(l as Looked).length, no = l.answers.length - yes
+  if (l.open) return yes > 0 || no >= LOOKS
   return l.answers.length >= LOOKS || no >= (l.why === 'again' ? 1 : AGREE) || (l.why !== 'again' && yes >= AGREE)
 }
 
@@ -510,6 +513,22 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     return word && word.at > had.upTo ? undefined : had
   }
 
+  /** Open, and brought by another text of the looks than this one: it is read anew, as what was mended in the text may be just what brought it.
+   *  Not what Think opened itself, or two agents wait on, which no look at one sees, nor what the person put off themselves. */
+  const isOthers = (d: Decision): boolean => d.how === undefined && d.brought !== 'think' && d.brought !== ask.by && !d.also?.length
+  /** It was read anew. A single look that would still bring it is enough for it to stay. */
+  const readAnew = (l: Looked): void => {
+    const d = decisions.get(l.open!)
+    l.isTheirs = l.over = true
+    if (!d || d.how !== undefined) return
+    if (would(l).length) return void decisions.better(d.id, { brought: ask.by })
+    if (decisions.busy(d.id)) return
+    const { why } = l.answers[0]!
+    decisions.close(d.id, 'moved_on', { outcome: flat(`Read anew, and not theirs to decide: ${why}`, 400) })
+    trace({ kind: 'decision', title: `Taken back: ${d.question}`, agent: l.agent.id, decision: d.id, ...from(l.step), code: [`An earlier text of the looks brought it, and none of ${l.answers.length} by this one would: ${why}`] })
+    log(`[chief] think: ${d.id} taken back, read anew`)
+  }
+
   /** Written down for the next start: what all three made of it, and what became of it. */
   const keep = (l: Looked): void => {
     if (!book || !l.about || !l.upTo || !isSettled(l) || (l.why !== 'stopped' && l.why !== 'asks')) return
@@ -544,8 +563,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     const name = nameOf(agent)
     const had = await before(l)
     if (signal.aborted) return
-    if (had?.by === ask.by) return takeOver(l, had, signal)
-    l.isKnown = had !== undefined
+    l.open = why === 'stopped' || why === 'asks' ? decisions.all().find((d) => d.agent === agent.id && d.message === l.message && isOthers(d))?.id : undefined
+    if (had?.by === ask.by && !l.open) return takeOver(l, had, signal)
+    l.isKnown = had !== undefined || l.open !== undefined
     let opening: Promise<void> | undefined
     /** How often some gave no answer. */
     let tries = 0
@@ -560,7 +580,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const isFirst = agent.state === 'asking' || now() - (Date.parse(agent.personAt) || 0) < THEIRS_MS
       // Of a second look nearly all say no, and one no is enough. For an agent they wait for all three are asked at once, as the
       // two that land first tell; for any other a third only where two differ, which is a fifth of the load.
-      const most = !isStart ? LOOKS : why === 'again' ? 1 : isFirst ? LOOKS : AGREE
+      const most = !isStart || l.open ? LOOKS : why === 'again' ? 1 : isFirst ? LOOKS : AGREE
       const { failed, runs } = await ask.look(text, {
         first: isFirst && why !== 'again', last: why === 'again', only: NUMBERS.filter((n) => !l.numbers.includes(n)).slice(0, most), tries, signal: AbortSignal.any([signal, enough.signal]), words: (run) => trace.words?.(l.step!, run),
         onAnswer(answer, number) {
@@ -572,7 +592,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
           l.numbers.push(number)
           mute = undefined
           // The check begins with the first that would bring it, while the second still thinks: the light waits for both.
-          if (would(l).length && why !== 'again') {
+          if (would(l).length && why !== 'again' && !l.open) {
             check(l, signal)
             void unlike(l, signal)
           }
@@ -593,7 +613,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       const isKnown = isSettled(l)
       if (isKnown && count < LOOKS) {
         const isCut = failed.includes('cancelled')
-        l.code.push(why === 'again' ? `One says no, and all would have to agree, so ${isCut ? 'the rest was stopped' : 'no other is asked'}.` : `Two agree, so ${isCut ? 'the third was stopped' : 'no third is asked'}.`)
+        l.code.push(l.open ? `It is open, and one would still bring it, so ${isCut ? 'the rest was stopped' : 'no other is asked'}.` : why === 'again' ? `One says no, and all would have to agree, so ${isCut ? 'the rest was stopped' : 'no other is asked'}.` : `Two agree, so ${isCut ? 'the third was stopped' : 'no third is asked'}.`)
       }
       // One round that brings nothing at all is no step on: it counts as one that failed, or it would go on without end.
       if (!isKnown && !lost.length && count > answered) {
@@ -625,6 +645,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     l.isWhole = true
     log(`[chief] look: ${would(l).length} of ${l.answers.length} would bring it${why === 'again' ? ', at the second look' : ''}, after ${((Date.now() - began) / SECOND).toFixed(1)} s`)
     landed.push({ agent: agent.id, answers: l.answers })
+    if (l.open) readAnew(l)
     if (!l.isTheirs && isTheirs(l)) opening = theirs(l, signal)
     if (why === 'again') {
       seen.lying[agent.id] = agent.last
@@ -687,7 +708,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
     clearTimeout(late)
     if (l.over || signal.aborted) return
     l.over = true
-    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', upTo: l.upTo, known: l.known, theirs: l.theirs, tongue: l.tongue }
+    const it: Seen = { agent, name: nameOf(agent), message: l.message, answers: [...l.answers], numbers: [...l.numbers], again: l.why === 'again', circles: l.why === 'circle', brought: ask.by, upTo: l.upTo, known: l.known, theirs: l.theirs, tongue: l.tongue }
     const code = [`${would(l).length} of ${l.answers.length} looks would bring it, so it is theirs to decide.`]
     const write = (title: string, id: string | undefined, more: string[] = []) => trace({ kind: 'decision', title, agent: agent.id, ...(id && { decision: id }), ...from(l.step, found?.step), code: [...code, ...more] })
     try {
@@ -862,8 +883,13 @@ export function openThink({ folder, reader, decisions, notes, session, ask, reca
       if (agent.state !== 'stopped') for (const m of asked.slice(-ASKED_MOST)) askedIn(agent, m)
     }
     better.fill()
-    // What was said about an open question while Chief was not running may be its answer.
-    for (const d of decisions.all()) if (isOpen(d)) for (const { agent } of [d, ...d.also ?? []]) waits.weigh(d.id, agent, true)
+    for (const d of decisions.all()) {
+      if (!isOpen(d)) continue
+      // What was said about an open question while Chief was not running may be its answer.
+      for (const { agent } of [d, ...d.also ?? []]) waits.weigh(d.id, agent, true)
+      const agent = reader.agent(d.agent)
+      if (agent && agent.state !== 'gone' && agent.state !== 'stopped' && isOthers(d) && !looks.has(keyOf(agent.id, d.message))) startLook(agent, 'asks', d.message)
+    }
   }
 
   /** What was said in the last day, for the checks: read once, and heard from then on. */

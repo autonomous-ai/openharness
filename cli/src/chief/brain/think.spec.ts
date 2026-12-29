@@ -1480,6 +1480,38 @@ describe('by itself', () => {
     expect(think!.behind()).toMatchObject({ agents: 0 })
   })
 
+  // A better text of the looks no longer brought what one agent asks of another, and the question it had brought before still waited (2026-12-29).
+  it('reads anew at a start what another text of the looks brought, and takes it back where none of three would bring it', async () => {
+    vi.useFakeTimers({ now: START + MINUTE })
+    const said: Record<string, Said[]> = {
+      shop: [[-30, 'person', 'Build it'], [0, 'agent', 'Live tonight?']], mate: [[-30, 'person', 'Build it'], [0, 'agent', 'Please run the count as well.']],
+      half: [[-30, 'person', 'Build it'], [0, 'agent', 'Blue, or green?']], none: [[-30, 'person', 'Build it'], [0, 'agent', 'Is it on?']],
+    }
+    const first = open(kept(said), { ...live, folder, reader: clock(kept(said), Date.now()).reader, by: 'the old text', looks: () => three(3) })
+    await vi.advanceTimersByTimeAsync(5 * MINUTE)
+    const opened = (agent: string) => first.made.find((d) => d.agent === agent)!
+    expect(first.made.map((d) => [d.agent, d.brought]).sort()).toEqual([['half', 'the old text'], ['mate', 'the old text'], ['none', 'the old text'], ['shop', 'the old text']])
+    first.decisions.close(opened('none').id, 'later')
+    await think!.close()
+
+    // One of them works on since, so that its question is not its last word.
+    const since = { ...said, mate: [...said.mate!, [7, 'other', 'You are free.'], [8, 'agent', 'I go on without it.']] as Said[] }
+    vi.setSystemTime(START + 10 * MINUTE)
+    const looks = (text: string) => three(text.includes('Please run the count') && text.includes('judge is #2') ? 0 : { shop: 3, half: 1 }[agents(text)[0]!] ?? 0)
+    const second = open(kept(since), { ...live, folder, reader: clock(kept(since), Date.now()).reader, by: 'the new text', looks, decisions: first.decisions })
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(opened('mate')).toMatchObject({ how: 'moved_on', outcome: 'Read anew, and not theirs to decide: a report' })
+    expect(second.steps.find((one) => one.title === 'Taken back: Put it live tonight?')).toMatchObject({ kind: 'decision', decision: opened('mate').id })
+    // One of three is enough for it to stay, they put one off themselves, and none is opened twice.
+    expect([opened('shop').how, opened('half').how, opened('none').how, second.made.length]).toEqual([undefined, undefined, 'later', 0])
+    expect([opened('shop').brought, opened('half').brought]).toEqual(['the new text', 'the new text'])
+    await think!.close()
+
+    const third = open(kept(since), { ...live, folder, reader: clock(kept(since), Date.now()).reader, by: 'the new text', looks: () => three(0), decisions: first.decisions })
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect([third.looked, opened('shop').how, opened('half').how]).toEqual([[], undefined, undefined])
+  })
+
   it('goes on after a restart where it stopped, and brings nothing twice', async () => {
     vi.useFakeTimers({ now: START + 3 * MINUTE })
     const of = kept({ a: [[-30, 'person', 'Go'], [0, 'agent', 'One.'], [2, 'person', 'And?'], [10, 'agent', 'Two.']], b: [[-3000, 'agent', 'Long ago.']], c: [[1, 'agent', 'Yes.']] })

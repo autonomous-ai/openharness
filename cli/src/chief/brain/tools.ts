@@ -219,7 +219,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
           }
           if (replaces.some((id) => talk?.turn()?.table === id)) throw new Refused('The person is answering it now. Try again at the next look.')
           for (const id of replaces) decisions.close(id, 'moved_on')
-          return `Opened as ${decisions.add(decision).id}.`
+          return `Opened as ${decisions.add({ ...decision, brought: 'think' }).id}.`
         })
       },
     },

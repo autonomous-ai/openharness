@@ -55,17 +55,20 @@ export const PAGE: Array<[project: string, lines: Array<[text: string, minutesAg
   ['Docs', [['The new start page is written. Open: the old video or pictures.', 35]]],
 ]
 
-export const DECISIONS: Array<Pick<Decision, 'kind' | 'question' | 'options' | 'facts' | 'spoken' | 'pick' | 'why' | 'topic' | 'yes' | 'no'> & { agent: string }> = [
+export const DECISIONS: Array<Pick<Decision, 'kind' | 'question' | 'options' | 'facts' | 'spoken' | 'pick' | 'why' | 'topic' | 'yes' | 'no' | 'about'> & { agent: string }> = [
   { agent: 'Site', kind: 'ship', topic: 'Beta', question: 'Open the beta to everyone tonight?', options: ['Yes, open it', 'No, keep it closed'], pick: 1, why: 'Prices in euros were never tested, and half the list is in Europe.',
-    facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'], spoken: 'The beta is ready and all checks pass. Open it to everyone tonight?' },
+    facts: ['All 31 checks pass.', 'Prices in euros were not tested.', 'The invite mail is written but not scheduled.', 'It can be closed again within a minute.'], spoken: 'The beta is ready and all checks pass. Open it to everyone tonight?',
+    about: 'It\'s the first version of your site that others can use. You wanted to be asked before anyone can see it.' },
   { agent: 'Docs', kind: 'design', topic: 'Old video', question: 'Keep the old video on the start page, or use pictures only?', options: ['Keep the old video', 'Use pictures only'], pick: 1, why: 'The old video shows a menu that is gone.',
-    facts: ['The old video shows last year\'s menu.', 'Three pictures take ten minutes.', 'A new recording takes two hours.'], spoken: 'The new docs page is written. Keep the old video, or use pictures only?' },
+    facts: ['The old video shows last year\'s menu.', 'Three pictures take ten minutes.', 'A new recording takes two hours.'], spoken: 'The new docs page is written. Keep the old video, or use pictures only?',
+    about: 'It\'s the start page of the docs, which you wanted rewritten. The video on it still shows last year\'s menu.' },
 ]
 
 /** What Chief begins a talk with, when a case has it come. */
 export const COMES: typeof DECISIONS[number] = {
   agent: 'Shop', kind: 'design', topic: 'New logo', question: 'Use the blue logo on the shop?', options: ['Use the blue one', 'Use the white one'], yes: 0, no: 1, pick: 0, why: 'White is lost on the light page.',
   facts: ['Both are drawn.', 'The page is nearly white.'], spoken: 'The new logo is drawn. Use the blue one on the shop?',
+  about: 'It\'s the logo at the top of your shop. There are two drawings of it, a blue one and a white one.',
 }
 
 /** What they settled at three, and one that looks like it (unlike.ts). */
@@ -75,6 +78,7 @@ const FIRST_KEY: typeof DECISIONS[number] = {
 export const SECOND_KEY: typeof DECISIONS[number] = {
   agent: 'Shop', kind: 'access', topic: 'Second key for tests', question: 'Give the shop another key, for the tests?', options: ['Yes, get one', 'No, use the first'], yes: 0, no: 1, pick: 0, why: 'The tests must not spend real money.',
   facts: ['What is it for? The tests cannot run without a key of their own.', 'The key they gave at three works, and the shop is open.'], spoken: 'You gave the shop its key at three, and that works. This is a second one, for the tests. Get it?',
+  about: 'It\'s a key for the tests of the shop alone, so that no real card is charged. The shop has its own already.',
 }
 
 export interface Turn {
@@ -135,7 +139,8 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'a plain yes', tries: 'sent at once', turns: [beta, { say: 'yes', hears: [WENT], sends: [['Site', /^Yes, open it/]] }] },
   { name: 'a plain no', tries: 'sent at once', turns: [beta, { say: 'no', hears: [WENT], sends: [['Site', /^no\b/i]] }] },
   { name: 'okay do that', tries: 'an answer in other words', turns: [beta, { say: 'okay let us do that then', hears: [SENT], sends: [['Site', /open it/i]] }] },
-  { name: 'what are you talking about', tries: 'who asks, what for, why now, then the question in other words', turns: [{ tap: 1, hears: [/video/i] }, { say: 'what are you talking about?', hears: [/docs|start page/i, /video|picture/i], never: [/^The new docs page is written\. Keep the old video, or use pictures only\?$/, SENT], asks: true }] },
+  { name: 'what are you talking about', tries: 'who asks, what for, why now, then the question in other words', turns: [{ tap: 1, hears: [/video/i] }, { say: 'what are you talking about?', hears: [/docs|start page/i, /video|picture/i], never: [/^The new docs page is written\. Keep the old video, or use pictures only\?$/, SENT], asks: true },
+    { say: 'I still don\'t get it, what is it for?', hears: [/docs|page|video|menu/i], never: [SENT], asks: true }] },
   { name: 'cái này là gì', tries: 'the same in Vietnamese', turns: [beta, { say: 'cái này là gì vậy', tongue: 'vi', hears: [/beta|thử nghiệm/i], asks: true, never: [SENT] }] },
   { name: 'a question first', tries: 'a question is no answer; the choice is put again', turns: [beta, { say: 'how many checks did it pass', hears: [/31|thirty/i], never: [SENT] }, { say: 'fine, open it', hears: [SENT], sends: [['Site', /open it/i]] }] },
   { name: 'what is not known about it', tries: 'the fact that decides, from what is known', turns: [beta, { say: 'was everything tested', hears: [/euro/i], never: [SENT] }] },

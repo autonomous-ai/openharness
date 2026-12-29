@@ -34,6 +34,8 @@ export interface Seen {
   answers: Answer[]
   /** Which of the three looks each answer is, from 1: one that failed is counted too. */
   numbers?: number[]
+  /** By which text of the looks. */
+  brought?: string
   /** It has stood so for half an hour, and was looked at again. */
   again?: boolean
   /** It is at work and goes in circles: nothing else gets on meanwhile. */
@@ -217,9 +219,9 @@ async function openIt(seen: Seen, desk: Desk): Promise<Brought> {
         // Of one that they only hear to be waiting that says nothing.
         const first = unlike?.first && !other && !isUntold(bare) && !unspeakable(`${unlike.first} ${bare.spoken}`) ? unlike.first : undefined
         const said = other && { spoken: other.spoken, topic: other.topic, ...(other.yes !== undefined && { yes: other.yes }), ...(other.no !== undefined && { no: other.no }) }
-        const opened = decisions.add(asks ? { ...bare, spoken: asks.spoken, yes: asks.yes, facts: [asks.fact, ...bare.facts].slice(0, 8) }
+        const opened = decisions.add({ ...(asks ? { ...bare, spoken: asks.spoken, yes: asks.yes, facts: [asks.fact, ...bare.facts].slice(0, 8) }
           : other ? { ...bare, ...said, facts: [...(other.fact ? [other.fact] : []), ...bare.facts].slice(0, 8) }
-          : unlike ? { ...checked.decision, ...(first && { spoken: `${first} ${bare.spoken}` }), topic: topicAgain(bare.topic, unlike.settled) } : checked.decision)
+          : unlike ? { ...checked.decision, ...(first && { spoken: `${first} ${bare.spoken}` }), topic: topicAgain(bare.topic, unlike.settled) } : checked.decision), ...(seen.brought && { brought: seen.brought }) })
         if (unlike) code.push(other ? `It looks like ${unlike.settled.id}, which they settled: what is different is said first.` : first ? `It looks like ${unlike.settled.id}, which they settled, and what is different is not known: code says that they settled one.` : `It looks a little like ${unlike.settled.id}, which they settled, and is said as it is.`)
         // What was said since it asked was read by the looks, and does not settle it.
         if (seen.known && seen.known.n > message) decisions.stands(opened.id, seen.known.at)

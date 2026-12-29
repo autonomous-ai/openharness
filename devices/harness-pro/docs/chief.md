@@ -273,7 +273,8 @@ Chief to devices:
   read all it wrote.
 - **Looks are kept over a restart** (`brain/lookBook.ts`), about a message by its time and words. While nobody wrote to its
   agent since, what they made of it holds, and none is taken again: Chief knows in seconds what waits. Those of an earlier
-  prompt count until new ones have landed.
+  prompt count until new ones have landed. What they opened, and still waits, is read anew then: where none of three would
+  bring it any more it is taken back, so that what was mended in the prompt does not go on asking.
 - **Opening a decision** (`brain/think.ts`, `brain/bring.ts`). Two of the three would bring it: it is the person's, and opens
   within seconds of the agent's stop. The check begins at the first yes, while the second look still thinks, and it opens once
   both are done, or 10 s after the second. One opens at a time, held against all that is open by then. Code opens it in the
@@ -789,7 +790,7 @@ The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brai
   "facts": ["31 of 31 checks pass"], "spoken": "The beta is ready. Open it to everyone tonight?", "tone": "cheerful",
   "topic": "Beta launch", "due": "…", "because": "Only you can say who sees it first.",
   "about": "It's the first version of your app that others can use. It waits only for your word.",
-  "pick": 0, "yes": 0, "no": 1, "why": "…", "by": "<model>", "beside": 16, "still": "…",
+  "pick": 0, "yes": 0, "no": 1, "why": "…", "by": "<model>", "brought": "…", "beside": 16, "still": "…",
   "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }
 ```
@@ -802,7 +803,8 @@ that wrote the line, 0 where it had not read it; `saw` is the same message for e
 unless they said when. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the
 person is asked once, and the answer goes to each. `screen` is the question open on the agent's screen it is about, and
 once that is gone the decision is too. `yes` and `no`: the option a bare yes or no to `spoken` takes, left out when that names
-two ways. `still`: nothing said until then answers it. Kinds: `ship`, `design`, `scope`, `order`, `access`, `spend`, `delete`, `fix`, `other`.
+two ways. `still`: nothing said until then answers it. `brought`: which text of the looks opened it, or `think` where none did.
+Kinds: `ship`, `design`, `scope`, `order`, `access`, `spend`, `delete`, `fix`, `other`.
 
 ## Learning
 
