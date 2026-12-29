@@ -674,7 +674,7 @@ static void put_screen(void)
     // What Chief's light does, the large one or the small one, and the screen. `note` and `look` are Live's.
     fprintf(g_out, "{\"dark\":%s,\"mic\":%s,\"light\":\"%s\",\"page\":\"%s\",\"talk\":%s,\"volume\":%u,\"note\":",
             pro_app_asleep() ? "true" : "false", mic ? "true" : "false",
-            c->recording && !c->direct[0] ? "listens" : c->thinking || c->gap ? "thinks" : c->speaking ? "speaks" : "rests",
+            c->recording && !c->direct[0] ? "listens" : c->thinking || (c->speaking && c->gap) ? "thinks" : c->speaking ? "speaks" : "rests",
             pod_ui_screen_name(u), c->talk ? "true" : "false", g_volume);
     put_str(c->recording ? c->direct : "", sizeof c->direct);
     fputs(",\"look\":", g_out);
