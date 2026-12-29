@@ -8,6 +8,7 @@ import { KeptVoice } from './chiefKept.js'
 const SENT = '[cheerful] Sent!', OUT = "I can't think right now."
 let folder: string
 let texts: string[]
+let voiceId: string
 let logs: string[]
 /** What was asked of the voice service, and whether it answers. */
 let asked: string[]
@@ -24,11 +25,11 @@ const service: VoiceAccess = { async *speak(text) {
 
 beforeEach(() => {
   folder = join(mkdtempSync(join(tmpdir(), 'chief-kept-')), 'voice')
-  texts = [SENT, OUT]; logs = []; asked = []; works = true; access = service
+  texts = [SENT, OUT]; voiceId = 'first'; logs = []; asked = []; works = true; access = service
 })
 afterEach(() => { rmSync(join(folder, '..'), { recursive: true, force: true }) })
 
-const kept = () => new KeptVoice({ folder, voice: async () => access, texts: async () => texts, log: (line) => logs.push(line) })
+const kept = () => new KeptVoice({ folder, voice: async () => access, voiceId: async () => voiceId, texts: async () => texts, log: (line) => logs.push(line) })
 const say = async (voice: KeptVoice, text: string): Promise<Buffer> => {
   const parts: Buffer[] = []
   for await (const part of voice.voice.speak(text, new AbortController().signal)) parts.push(part)
@@ -88,6 +89,22 @@ describe('sentences that need no voice service', () => {
     works = true
     await voice.prepare()
     expect(asked).toEqual([SENT, SENT, OUT])
+  })
+
+  it('are one voice\'s: another says them once they are made with it, and the old ones go', async () => {
+    await kept().prepare()
+    const first = readdirSync(folder)
+    voiceId = 'second'
+    asked = []
+    const voice = kept()
+    await say(voice, SENT)
+    expect(asked[0]).toBe(SENT)
+    await voice.prepare()
+    expect(readdirSync(folder)).toHaveLength(2)
+    expect(readdirSync(folder).filter((name) => first.includes(name))).toEqual([])
+    asked = []
+    await say(voice, SENT)
+    expect(asked).toEqual([])
   })
 
   it('go when their words are others', async () => {

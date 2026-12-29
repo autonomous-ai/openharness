@@ -639,10 +639,11 @@ server has it until a release.
   `CHIEF_RELAY_KEY`). The voice is one of ElevenLabs', with a key file too. A feeling is a tag in the words
   (`[cheerful]`): she plays it and does not say it.
 
-- **With no voice service** (`cli/src/cable/chiefKept.ts`): the relay refused every request for hours on 2026-12-29, and a person who
-  tapped the light got no word and no sign. The sentences for such an hour (`cli/src/chief/standby.ts`, in the language they have) are
-  made once, one after another, as a Pro comes and as soon as the voice is seen to work, and kept as sound on this computer. A piece
-  of a clip that is just one of them is said from there, at once, and so it is when the service works.
+- **With no voice service** (`cli/src/cable/chiefKept.ts`): the relay refused every request for hours on 2026-12-29, and a person
+  who tapped the light got no word and no sign. The sentences for such an hour (`cli/src/chief/standby.ts`, in the language they
+  have) are made once with each voice, one after another, as a Pro comes and as soon as the voice is seen to work, and kept as
+  sound on this computer. A piece of a clip that is just one of them is said from there, at once, and so it is when the service
+  works.
 
 **What leaves the computer, where it goes, how long it is kept**
 

@@ -1857,6 +1857,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // What Chief says while the service of its voice is away.
   const keptVoice = new KeptVoice({
     folder: join(core.dataDir, CHIEF_VOICE_FOLDER), log, voice: () => voiceWatch.access(),
+    voiceId: async () => (await import('../chief/model.js')).VOICE_ID,
     texts: async () => {
       const tongue = cableHost.voiceLang() === 'vi' ? 'vi' : 'en'
       // The one for a voice that is away first.

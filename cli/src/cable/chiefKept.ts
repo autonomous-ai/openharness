@@ -12,13 +12,15 @@ import { atomicWriteFile } from '../lib/secureState.js'
 import { CLIP_MAX_BYTES } from './chiefSpeech.js'
 
 export const CHIEF_VOICE_FOLDER = 'chief-voice'
-/** The service chooses the voice, and may choose another. */
+/** Behind the sign-in the server chooses the voice, and may choose another before this Harness knows of it. */
 const FRESH_MS = 7 * 86_400_000
 
 export interface KeptVoiceDeps {
   folder: string
   /** The voice service, null when this computer has none: it has said why. */
   voice(): Promise<VoiceAccess | null>
+  /** Which voice that is, to its last setting: another has sounds of its own. */
+  voiceId(): Promise<string>
   /** Those sentences in the language they have, each exactly as it is said. */
   texts(): Promise<readonly string[]>
   log(line: string): void
@@ -35,7 +37,7 @@ export class KeptVoice {
   readonly voice: VoiceAccess = { speak: (text, signal) => this.speak(text, signal) }
 
   private async *speak(text: string, signal: AbortSignal): AsyncGenerator<Buffer> {
-    const kept = this.soundOf(text)
+    const kept = soundOf(this.file(text, await this.deps.voiceId()))
     if (kept) return yield kept
     const voice = await this.deps.voice()
     if (!voice) throw Object.assign(new Error('this computer has no voice for Chief'), { code: 'NO_VOICE' })
@@ -51,33 +53,35 @@ export class KeptVoice {
   }
 
   private async make(): Promise<void> {
-    const texts = await this.deps.texts()
-    const old = texts.filter((text) => !(Date.now() - (this.found(text)?.mtimeMs ?? 0) < FRESH_MS))
+    const [texts, voiceId] = await Promise.all([this.deps.texts(), this.deps.voiceId()])
+    const file = (text: string): string => this.file(text, voiceId)
+    const old = texts.filter((text) => !(Date.now() - (found(file(text))?.mtimeMs ?? 0) < FRESH_MS))
     const voice = old.length > 0 ? await this.deps.voice() : null
     if (old.length > 0 && !voice) return
     mkdirSync(this.deps.folder, { recursive: true, mode: 0o700 })
     for (const text of old) {
       const parts: Buffer[] = []
       for await (const part of voice!.speak(text, AbortSignal.timeout(30_000))) parts.push(part)
-      atomicWriteFile(this.file(text), Buffer.concat(parts), 'cache')
+      atomicWriteFile(file(text), Buffer.concat(parts), 'cache')
     }
-    const names = new Set(texts.map((text) => this.name(text)))
-    for (const name of readdirSync(this.deps.folder)) if (!names.has(name)) rmSync(join(this.deps.folder, name), { force: true })
+    const files = new Set(texts.map(file))
+    for (const name of readdirSync(this.deps.folder)) if (!files.has(join(this.deps.folder, name))) rmSync(join(this.deps.folder, name), { force: true })
     this.freshUntil = Date.now() + FRESH_MS / 7
     if (old.length > 0) this.deps.log(`[chief] kept sentences · ${old.length} of ${texts.length}`)
   }
 
-  private soundOf(text: string): Buffer | undefined {
-    if (!this.found(text)) return undefined
-    try { return readFileSync(this.file(text)) } catch { return undefined }
+  private file(text: string, voiceId: string): string {
+    return join(this.deps.folder, `${createHash('sha256').update(`${voiceId}\n${text}`).digest('hex').slice(0, 24)}.pcm`)
   }
+}
 
-  /** The file of it, when that can be a sound. */
-  private found(text: string): { mtimeMs: number } | undefined {
-    const file = statSync(this.file(text), { throwIfNoEntry: false })
-    return file?.isFile() && file.size > 0 && file.size <= CLIP_MAX_BYTES ? file : undefined
-  }
+function soundOf(file: string): Buffer | undefined {
+  if (!found(file)) return undefined
+  try { return readFileSync(file) } catch { return undefined }
+}
 
-  private file(text: string): string { return join(this.deps.folder, this.name(text)) }
-  private name(text: string): string { return `${createHash('sha256').update(text).digest('hex').slice(0, 24)}.pcm` }
+/** It, when it can be a sound. */
+function found(path: string): { mtimeMs: number } | undefined {
+  const file = statSync(path, { throwIfNoEntry: false })
+  return file?.isFile() && file.size > 0 && file.size <= CLIP_MAX_BYTES ? file : undefined
 }
