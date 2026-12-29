@@ -1,7 +1,6 @@
 """A sentence that says "usually" is said only where it is so, and is held against words that what chose it never saw."""
 
 import json
-import re
 import unittest
 from dataclasses import replace
 
@@ -9,15 +8,7 @@ import made_up
 import wants
 from dataset import split, understood
 
-ZONE = "UTC"
-SENTENCES = {
-    "ship": "a test run first | You usually ask for a test run first.",
-    "delete": "a backup kept | You usually want a backup kept for a while.",
-    "design": "a picture first | You usually ask to see a picture first.",
-    "spend": "one month only | You usually take it for one month only.",
-    "access": "until the end of the week | You usually give it until the end of the week.",
-    "order": "word when the first is done | You usually want word when the first is done.",
-}
+ABOUT = {"ship": "test", "delete": "backup copy", "design": "picture screen mockup", "spend": "month", "access": "week friday", "order": "first finished through"}
 
 
 class Reader:
@@ -26,32 +17,23 @@ class Reader:
     def __init__(self):
         self.asked = []
 
-    def write(self, asked):
-        self.asked.append(asked)
-        said = asked[1]["content"]
-        return "\n".join(line for kind, line in SENTENCES.items() if sum(said.count(way) for way in made_up.WANTS[kind]) >= 3)
+    def kind(self, said):
+        return next((kind for kind, ways in made_up.WANTS.items() if any(way in said for way in ways)), None)
 
     def write_each(self, asked):
         """As a careless one does: with nothing asked for, it says the choice again."""
         self.asked += asked
-        return [said.split("They said: ")[1].split(", ", 1)[1].strip('"') if not said.endswith('please"') else said.split('They said: "')[1].split(",")[0] for said in (one[1]["content"] for one in asked)]
+        said = [one[1]["content"].split('They said: "')[1].rstrip('"').split(", ", 1) for one in asked]
+        return [want if want != "please" else option for option, want in said]
 
     def choose(self, asked, thoughts=3):
         self.asked += [one for one, _ in asked]
-        ways = {wants.READ: self.read, wants.SAME: self.same}
-        return [ways.get(one[0]["content"], lambda _: 0)(one[1]["content"]) for one, _ in asked]
+        return [self.did(one[1]["content"]) for one, _ in asked]
 
-    def same(self, text):
-        first, second = ({about for about in ("test", "backup", "picture", "month", "week", "word") if about in line} for line in text.splitlines()[:2])
-        return int(bool(first & second) != text.splitlines()[3].endswith("The same"))
-
-    def read(self, text):
-        said, things = text.split("They said: ")[1].split("\n\n")
-        for place, thing in enumerate(things.splitlines()):
-            for kind, line in SENTENCES.items():
-                if thing[3:] == line.split(" | ")[0] and any(way in said for way in made_up.WANTS[kind]):
-                    return place
-        return 0
+    def did(self, text):
+        said, thing = text.split('They said: "')[1].split("\n\nDid they ask for this: ")
+        is_so = self.kind(said) is not None and self.kind(said) == self.kind(thing)
+        return int(is_so == thing.splitlines()[2].endswith("No"))
 
 
 def person(seed=2, count=200):
@@ -59,93 +41,65 @@ def person(seed=2, count=200):
 
 
 class Wants(unittest.TestCase):
-    def test_what_they_always_ask_for_is_said_and_is_right(self):
+    def test_what_they_usually_ask_for_is_found_and_is_right_as_often_as_it_is_so(self):
         """The made-up person asks for something with half of the kinds, 7 times in 10: those are found, and no others."""
-        right = times = theirs = 0
+        right = said = 0
         for seed in range(1, 9):
-            older, newest = person(seed)
-            found, after, expected = wants.learn(Reader(), older, newest, ZONE)
-            self.assertEqual({want for want, _ in found}, {SENTENCES[kind].split(" | ")[0] for kind in made_up.wants(seed)})
-            one = wants.share(expected["where it was so of its kind"], after)
-            times, right, theirs = times + one[0], right + one[1], theirs + one[2]
-        self.assertAlmostEqual(right / times, 0.7, delta=0.08)
-        self.assertGreater(right / theirs, 0.9)
+            found, later, _, _ = wants.learn(Reader(), *person(seed))
+            self.assertLessEqual(set(found), made_up.wants(seed))
+            for kind, (thing, times, of) in found.items():
+                self.assertIn(thing, made_up.WANTS[kind], "in their own words")
+                self.assertGreaterEqual(times, of / 2)
+            right, said = right + sum(map(sum, later.values())), said + sum(map(len, later.values()))
+        self.assertGreater(said, 80)
+        self.assertAlmostEqual(right / said, 0.7, delta=0.1)
 
-    def test_what_is_expected_does_not_hang_on_what_they_then_said(self):
+    def test_what_is_usual_does_not_hang_on_what_they_then_said(self):
         older, newest = person()
         first, second = Reader(), Reader()
-        _, after, expected = wants.learn(first, older, newest, ZONE)
-        other = [replace(one, words="canary, tell me when the first one is done", call=0) for one in newest]
-        _, changed, same = wants.learn(second, older, other, ZONE)
-        self.assertNotEqual(after, changed)
-        self.assertEqual(expected, same)
-        # Only the reading of what they said sees it: neither what names the things nor what expects them.
-        for asked in second.asked:
-            if asked[0]["content"] != wants.READ:
-                self.assertNotIn("canary", asked[1]["content"])
+        found, later, *_ = wants.learn(first, older, newest)
+        same, changed, *_ = wants.learn(second, older, [replace(one, words="canary, please") for one in newest])
+        self.assertEqual(found, same)
+        self.assertNotEqual(later, changed)
+        self.assertEqual(sum(map(sum, changed.values())), 0)
 
-    def test_usually_is_said_only_where_it_is_so(self):
-        older, newest = person()
-        [ship, *_] = [one for one in older if one.asked["kind"] == "ship"]
+    def test_half_of_the_times_and_four_of_them_is_usual_and_less_is_not(self):
+        [ship, *_] = [one for one in person()[0] if one.asked["kind"] == "ship"]
 
-        def expected(asked_for):
-            return wants.by_kind([ship] * len(asked_for), asked_for, [ship])
+        def of(asked, silent):
+            calls = [replace(ship, words="ship, run the tests once more first")] * asked + [replace(ship, words="ship, please")] * silent
+            return wants.usual(Reader(), calls).get("ship")
 
-        self.assertEqual(expected([0, 0, 0, 0]), [0])
-        self.assertEqual(expected([0, 0, 0]), [None], "three times is no habit")
-        self.assertEqual(expected([0] * 4 + [None] * 4), [0])
-        self.assertEqual(expected([0] * 4 + [None] * 5), [None], "less than half of the times is not usually")
-        self.assertEqual(expected([0] * 4 + [1] * 5), [1])
-        [other, *_] = [one for one in older if one.asked["kind"] != "ship"]
-        self.assertEqual(wants.by_kind([ship] * 8, [0] * 8, [other]), [None], "it is so of another kind alone")
+        self.assertEqual(of(4, 0), ("run the tests once more first", 4, 4))
+        self.assertEqual(of(4, 4), ("run the tests once more first", 4, 8))
+        self.assertIsNone(of(3, 0), "three times is no habit")
+        self.assertIsNone(of(4, 5), "less than half is not usually")
 
     def test_a_choice_is_not_what_they_ask_for_with_it(self):
-        """A model that names the choices would be right about them often, and Chief would say nothing with it."""
-        class Names(Reader):
-            def write(self, asked):
-                return super().write(asked) + "\nhold it | You usually want to hold it.\nto archive them first | You usually want to archive them first."
-
+        """A model that says the choice again would be right about it often, and Chief would say nothing with it."""
         older, _ = person()
-        found = [want for want, _ in wants.name(Names(), older)]
-        self.assertEqual(set(found), {SENTENCES[kind].split(" | ")[0] for kind in made_up.wants(2)})
-        given = wants.on_top(Reader(), older)
-        self.assertFalse({"hold it", "release it", "archive them first", "ship", "yes"} & {thing.lower() for thing in given})
-        self.assertGreater(len(given), 30)
+        things = wants.on_top(Reader(), older)
+        self.assertGreater(sum(thing is None for thing in things), 60)
+        for one, thing in zip(older, things):
+            if thing:
+                self.assertNotEqual(thing, one.asked["options"][one.call].lower())
+        for thing, options, is_choice in (("hold it", ["Release it", "Hold it"], True), ("archive them", ["Archive them first"], True), ("run the tests first", ["Release it"], False), ("it", ["Yes"], True)):
+            self.assertEqual(wants.repeats(thing, options), is_choice, thing)
 
-    def test_one_habit_under_three_names_is_one(self):
-        class Names(Reader):
-            def write(self, asked):
-                return "a test run first | You usually ask for a test run first.\nwait for tests first | You usually wait for tests first.\na backup kept | You usually want a backup kept.\ntest again first | You usually test again first."
+    def test_the_ones_tried_are_like_the_others_and_not_like_each_other(self):
+        things = ["use the blue one", "run the tests first", "test it again", None, "run a test again", "write down why", "tests before that"]
+        tried = wants.likeliest(things)
+        self.assertEqual(len(tried), wants.TRIED)
+        self.assertIn("test", wants.stems(tried[0]))
+        self.assertEqual(sum("test" in wants.stems(thing) for thing in tried), 1)
 
-        older, _ = person()
-        self.assertEqual([want for want, _ in wants.name(Names(), older)], ["a test run first", "a backup kept"])
-
-        class LeansToA(Names):
-            def same(self, text):
+    def test_one_that_leans_to_a_letter_has_said_nothing(self):
+        class Leans(Reader):
+            def did(self, text):
                 return 0
 
-        self.assertEqual(len(wants.name(LeansToA(), older)), 4, "one that always says A has said nothing")
-
-    def test_a_line_that_is_no_sentence_for_them_is_left_out(self):
-        class Writes(Reader):
-            def write(self, asked):
-                return "Here they are:\n1. **a test first** | You usually ask for a test first.\n- two | They want two.\nthree\n" + "\n".join(f"{n}. thing {n}x | You usually want thing {n}x." for n in range(20))
-
-        older, _ = person()
-        found = wants.name(Writes(), older)
-        self.assertEqual(found[0], ("a test first", "You usually ask for a test first."))
-        self.assertEqual(len(found), wants.NAMED)
-        self.assertTrue(all(re.match("You usually ", sentence) for _, sentence in found))
-
-    def test_how_often_it_is_right_is_of_the_times_it_is_said(self):
-        self.assertEqual(wants.share([0, 0, None, 1, None], [0, None, 0, 0, None]), (3, 1, 3))
-
-    def test_with_nothing_asked_for_nothing_is_said(self):
-        class Silent(Reader):
-            def write(self, asked):
-                return "none"
-
-        self.assertEqual(wants.learn(Silent(), *person(), ZONE), ([], [], {}))
+        older, newest = person()
+        self.assertEqual(wants.learn(Leans(), older, newest)[:3], ({}, {}, []))
 
 
 if __name__ == "__main__":

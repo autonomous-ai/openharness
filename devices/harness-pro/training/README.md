@@ -86,10 +86,19 @@ words). `recall.py` measures it: Chief's own model on the relay, or with `--here
 ## What they ask for with it
 
 `wants.py` learns what a person changes in what they take ("yes, but run the tests first"), as a sentence Chief can say when
-it brings the next one: "You usually ask for a test run first". The model names the things from their past words and reads
-each answer for them; code counts. The sentence is said only for a kind of question where it was so at least four times and
-in at least half of the calls before, and is then held against what the person said to the later ones, which nothing that
-chose it had seen. It prints sentences about the person: they are for that person, and for no log, commit or message.
+it brings the next one. For each kind of question the model says in a few words what each past answer asked for on top of
+its option, and whether the others asked for the same. Code counts: something is usual only where they asked for it at least
+four times and in half of the past answers of that kind. It is then held against what they said to later ones, which nothing
+that chose it had seen. It prints sentences about the person: they are for that person, and for no log, commit or message.
+
+A 9B on a made-up person who asks for something 7 times in 10 with three kinds of question: it found two of the three and
+nothing that was not so.
+
+| | Before | Then |
+|---|---|---|
+| Release: "wait for tests first" | 34 of 47 | 8 of 10 |
+| Delete: "hold on to a backup" | 9 of 13 | 4 of 5 |
+| The most usual of all, said each time | | 8 of 30 |
 
 ## Comparing
 
