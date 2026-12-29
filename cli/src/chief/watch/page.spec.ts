@@ -377,4 +377,23 @@ describe.skipIf(!path)('the page', () => {
     server = await serve(watcher, { port, secret }, 'another build')
     await page.until(`window.isOld === undefined && document.querySelector('${is(id)} .whole .judge')`)
   })
+
+  it('takes nothing from the person who writes a note while news comes of that very event', async () => {
+    append(message('noted', 'agent-4', 'Shall I print the menu?'), { id: 'noted-1', at: at(), kind: 'look', title: 'Looked at it', agent: 'agent-4', from: ['noted'], ms: 900, runs: [] })
+    await page.until(`document.querySelector('${is('noted')}')`)
+    await page.click(`${is('noted')} .time`)
+    await page.click(`${is('noted')} .button.wrong`)
+    await page.until("document.activeElement?.placeholder === 'Why?'")
+    await page.type('the menu was ')
+    append({ id: 'noted-2', at: at(), kind: 'decision', title: 'Opened d98 for docs links: Print the menu?', agent: 'agent-4', from: ['noted-1'] })
+    // Another event that came after it stands there: so this one has had its news as well.
+    append(message('noted2', 'agent-5', 'The lamps are on.'))
+    await page.until(`document.querySelector('${is('noted2')}')`)
+    await page.type('printed already')
+    await page.key('Enter')
+    await expect.poll(() => readFileSync(join(made.folder, 'marks.jsonl'), 'utf8'), { timeout: 8_000 }).toContain('the menu was printed already')
+    // And once they have left it, the news is drawn.
+    await reads('noted', /Print the menu\?/)
+    await page.click(`${is('noted')} .time`)
+  })
 })

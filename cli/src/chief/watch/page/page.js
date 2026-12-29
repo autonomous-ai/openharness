@@ -173,6 +173,13 @@ function stand(event) {
 }
 
 /** Puts events where their time has them, keeping what the person reads where it is. */
+/** News came of these while the person wrote a note in them. */
+const unread = new Set()
+function drawUnread() {
+  const all = [...unread].flatMap((id) => events.get(id)?.event ?? [])
+  unread.clear()
+  if (all.length) put(all, true)
+}
 function put(told, isNews) {
   const stream = $('stream'), down = stream.scrollTop > 60
   // What stands at the top of what they see, and where: a row that moves with its talk is no hold.
@@ -183,6 +190,10 @@ function put(told, isNews) {
     const had = events.get(event.id)
     if (!event.now) writing.delete(event.id)
     if (!passes(event)) { if (had) { had.element.remove(); events.delete(event.id) } continue }
+    // With the person in the note, what comes meanwhile does not take it from them: a field that is moved loses the cursor, and what is
+    // typed then is lost.
+    const note = had?.element.querySelector('.whole input')
+    if (note && note === document.activeElement) { had.event = event; unread.add(event.id); continue }
     const element = draw(event, isNews && !had)
     if (had) {
       const whole = had.element.querySelector('.whole')
@@ -449,7 +460,6 @@ async function fill(id) {
   const answer = await ask({ get: 'event', id }).catch((error) => ({ error: error.message }))
   if (opened !== id || !place) return
   const { element } = events.get(id)
-  // With the person in the note, what comes meanwhile does not take it from them.
   if (element.querySelector('.whole input') === document.activeElement && document.activeElement !== null) return
   const steps = answer.steps ?? []
   element.querySelector('.whole')?.remove()
@@ -527,6 +537,8 @@ function judge(step) {
   const kept = h('span.soft', { role: 'status' }, step.mark && 'Kept')
   note.addEventListener('change', () => say(step.mark?.right ?? true))
   note.addEventListener('keydown', (event) => { if (event.key === 'Enter') note.blur() })
+  // After it is kept: what is drawn then has it.
+  note.addEventListener('blur', () => { void marksGoing.catch(() => {}).then(drawUnread) })
   show()
   return [h('.judge', yes, no, note, kept), causes]
 }
