@@ -13,11 +13,12 @@ import { CLOUD_AGENTS, isCloudAgent } from '../../lib/cloudAgents.js'
 import { DIALOG_LINES } from '../../lib/dialogLines.js'
 import { errorKind } from '../../lib/log.js'
 import { engineName, header, type Message } from '../../messages/model.js'
-import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Log } from '../types.js'
+import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Log, PastAnswer } from '../types.js'
 import { accountsIn, type AccountThere } from './accounts.js'
 import { isRegular, SAID_AGAIN, spread, Turns, type Turn } from './dates.js'
 import { keptText, questionIn, saidIn, saidInTurn, SCHEDULED, type Asked, type Said, type Standing } from './history.js'
 import { isFileName, KEPT_DAYS, type Kept, type KeptLine } from './kept.js'
+import { answersIn } from './past.js'
 import { CONTEXT, holds, newAfter, type Mark } from './position.js'
 import type { Slots } from './slots.js'
 
@@ -1076,6 +1077,23 @@ export class Computer {
     }
     f.isDated = true
     this.deps.moved()
+  }
+
+  /** What the person answered its agents with in that time, the newest first (past.ts). Null while it is out of reach. */
+  async answered({ since, until }: { since: string; until: string }, isWanted: (said: string) => boolean): Promise<PastAnswer[] | null> {
+    try {
+      const reply = await this.ask('agents_list', { includeStopped: true }, this.deps.pace.answer)
+      const frames = (Array.isArray(reply.agents) ? reply.agents as Frame[] : []).filter((frame) => isAgent(frame) && isFileName(frame.id) && frame.sessionId && frame.location !== 'cloud'
+        && string(frame.updatedAt) >= since && !this.isAnothers(frame) && !(this.isHere && this.deps.roster.isProgram(frame.id)))
+      const replies = new Set((await this.messages({ tabId: 'replied', limit: 50 })).map((row) => oneLine(string(row.text))))
+      const time = { since: Date.parse(since), until: Date.parse(until), isWanted, isReply: (words: string) => replies.has(words) }
+      const found: PastAnswer[] = []
+      for (const { id, sessionId } of frames) for (const one of await answersIn(new Turns({ request: this.ask }, string(sessionId)), time)) found.push({ agent: id, machine: this.id, ...one })
+      return found.sort((a, b) => b.at.localeCompare(a.at))
+    } catch (error) {
+      if (isDead(error)) return null
+      throw error
+    }
   }
 
   /** Reads what [agentId] wrote since, when it is at work: asked for now, not at its turn's end. */

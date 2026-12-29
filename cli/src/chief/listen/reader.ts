@@ -186,6 +186,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     follow(changed) { followers.add(changed); return () => { followers.delete(changed) } },
     machines,
     accounts: () => accountsOf([here, ...[...computers.values()].filter((computer) => computer !== here)].map(({ name, accounts }) => ({ machine: name, accounts })), deps.now()),
+    past: async (machine, time, isWanted) => (await computers.get(machine)?.answered(time, isWanted)) ?? null,
     presence: person.now,
     followPresence(changed) { watchers.add(changed); return () => { watchers.delete(changed) } },
     line(line) {

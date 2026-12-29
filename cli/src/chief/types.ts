@@ -107,6 +107,20 @@ export interface NewSince {
   finished: Array<{ agent: ChiefAgent; asked: ChiefMessage; said: ChiefMessage }>
 }
 
+/** What the person themselves answered an agent with, before Chief read it (listen/past.ts). Keys and tokens already taken
+ *  out. */
+export interface PastAnswer {
+  agent: string
+  machine: string
+  /** When they wrote it, ISO. */
+  at: string
+  /** What stood there before they did: the end of what the agent had last said, and what they had begun that with, or nothing. */
+  said: string
+  began: string
+  /** Their answer. */
+  words: string
+}
+
 /** Every agent of the person's, on every computer of theirs that answers. Another account's are never here. */
 export interface Reader {
   agents(): ChiefAgent[]
@@ -121,6 +135,9 @@ export interface Reader {
   /** The person's accounts, as last read: at the start, every five minutes, and once an agent stops at a limit. None before
    *  the first computer has answered. */
   accounts(): ChiefAccount[]
+  /** What they answered the agents of one computer with in that time, the newest first, where what the agent had said last
+   *  [isWanted]: of every agent there that has been at work since, stopped ones too. Null while it is out of reach. */
+  past?(machine: string, time: { since: string; until: string }, isWanted: (said: string) => boolean): Promise<PastAnswer[] | null>
   presence(): Presence
   /** Told as they go and as they come, with `wentAt` where they were away. */
   followPresence(changed: (presence: Presence) => void): () => void

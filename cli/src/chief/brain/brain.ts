@@ -9,6 +9,7 @@ import { isUrgent, rowsOf } from './list.js'
 import { asking } from './look.js'
 import { handles } from './names.js'
 import { openNotes } from './notes.js'
+import { openPast, type Past } from './past.js'
 import { prompt } from './prompts.js'
 import { pickBeside } from './recall.js'
 import { holdLooks, reason, untilFree } from './reason.js'
@@ -48,7 +49,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   /** What is sent and kept in a talk is part of it. */
   const inTalk: Trace = (step) => { const on = talk?.talking(); return trace({ ...(on && { talk: on }), ...step }) }
   const delivery = openDelivery({ reader, decisions, devices, trace: inTalk })
-  let think: { think: Think; session: Session } | undefined
+  let think: { think: Think; session: Session; past: Past } | undefined
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log, trace: inTalk })
   const session = openSession({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS, trace })
 
@@ -66,7 +67,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
       if (!on) {
         const was = think
         think = undefined
-        await Promise.all([was?.think.close(), was?.session.close()])
+        await Promise.all([was?.think.close(), was?.session.close(), was?.past.close()])
         return
       }
       const own = openSession({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think?.think.fresh(), thinks: THINKS, waits: untilFree, trace })
@@ -74,12 +75,13 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         session: own,
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(model), log, trace, from,
-          recall: (d, all, signal) => pickBeside(d, all, model, { signal }),
+          recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], model, { signal }),
           reached(until) {
             to = until
             book.wrote?.()
           },
         }),
+        past: openPast({ book, reader, decisions, access: model, log, trace }),
       }
     }).catch((error: unknown) => log(`think: it could not be ${on ? 'opened' : 'closed'} (${errorKind(error)})`))
   }

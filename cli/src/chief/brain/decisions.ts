@@ -19,8 +19,12 @@ export type NewDecision = Omit<Decision, 'id' | 't' | 'by' | 'machine' | 'screen
 export interface Decisions {
   /** Those that wait for the person, as Chief brings them: the first is the big light. */
   open(): Decision[]
-  /** Every one, oldest first. */
+  /** Every one that Chief opened, oldest first. */
   all(): Decision[]
+  /** What they decided before Chief was there (past.ts): for the pick, and in nothing else of all that lists decisions. */
+  past(): Decision[]
+  /** Adds one of those. It is told to nobody. */
+  bringIn(decision: Decision): void
   get(id: string): Decision | undefined
   add(decision: NewDecision): Decision
   /** The person has answered it, and it is on its way: until `called` it stays as it is, whatever Listen sees. Then call what this returns. */
@@ -156,7 +160,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     if (before && !outweighs(next, before)) return
     const kept = here(next)
     decisions.set(kept.id, kept)
-    if (isNews) changed?.(kept, before, 'on another computer')
+    if (isNews && !kept.imported) changed?.(kept, before, 'on another computer')
   }
 
   const save = (d: Decision, why?: string): Decision => {
@@ -399,7 +403,12 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
 
   return {
     open,
-    all: () => [...decisions.values()],
+    all: () => [...decisions.values()].filter((d) => !d.imported),
+    past: () => [...decisions.values()].filter((d) => d.imported),
+    bringIn(decision) {
+      const kept = here(book.write('decisions', clean({ ...decision, imported: true })))
+      decisions.set(kept.id, kept)
+    },
     get: (id) => decisions.get(id),
     add: (decision) => add(decision),
     isAnswering: (id) => answering.has(id),
