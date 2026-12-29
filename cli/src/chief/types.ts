@@ -79,7 +79,8 @@ export type OpenReader = (options: { folder: string; log: Log }) => Promise<Read
 export type ChiefLine =
   | { pro: boolean; quiet: boolean }
   | { heard: { id: string; text: string } }
-  | { touch: 'next'; light: number }
+  /** [agent]: a waiting agent's own tile was touched. */
+  | { touch: 'next'; light: number; agent?: string }
   | { touch: 'later' | 'stop' }
   | { said: { id: number; ok: boolean } }
 
@@ -117,6 +118,8 @@ export interface Decision {
   message: number
   /** Other agents that wait on the same answer: the person is asked once, and it goes to each. */
   also?: Array<{ agent: string; message: number }>
+  /** The question on the agent's screen it is about (`ChiefAgent.question.id`): once that is gone, so is this. */
+  screen?: string
   question: string
   options: string[]
   facts: string[]
@@ -133,6 +136,8 @@ export interface Decision {
   reason?: string
   /** `said` to Chief, `typed` to the agent, put off for `later`, or the agent `moved_on` without it. */
   how?: 'said' | 'typed' | 'later' | 'moved_on'
+  /** Put off: when it comes back, ISO. */
+  until?: string
   called?: string
   sent?: Array<{ agent: string; ok: boolean; held?: boolean; reason?: string }>
   outcome?: string
