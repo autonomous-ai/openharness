@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { searchIn } from '../../listen/search.js'
 import { Book } from '../../shared/book.js'
 import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Reader } from '../../types.js'
 import { openDecisions } from '../decisions.js'
@@ -60,12 +61,7 @@ function world(now: number): World {
         const found = (said.get(id) ?? []).filter((message) => message.n < before && message.n > after)
         return after ? found.slice(0, limit) : found.slice(-limit)
       },
-      search: async (words, { agent, since, limit = 10, said: written } = {}) => {
-        const want = words.toLowerCase().split(/\s+/)
-        return [...agents.values()].filter((one) => !agent || one.id === agent).flatMap((one) => said.get(one.id)!.map((message) => ({ agent: one, message })))
-          .filter(({ message }) => (!since || message.at >= since) && !(written && ['tool', 'harness'].includes(message.from)) && want.every((word) => message.text.toLowerCase().includes(word)))
-          .sort((a, b) => (a.message.at < b.message.at ? 1 : -1)).slice(0, limit)
-      },
+      search: async (words, options) => searchIn([...agents.values()].flatMap((agent) => said.get(agent.id)!.map((message) => ({ agent, message }))), words, options),
       follow: (changed) => { followers.add(changed); return () => { followers.delete(changed) } },
       machines: () => [...new Set(AGENTS.map((part) => part.machine))].map((name) => ({ id: name, name, reachable: true })),
       close: async () => {},

@@ -1,47 +1,149 @@
-/** Every word, newest first, over the files Listen keeps. They are read as they are: no index is kept beside them. */
+/**
+ * What comes closest to some words, over the files Listen keeps: what has the most of them, the rare ones for more than the common,
+ * what is new before what is old, and what has them near to one another. The files are read as they are: no index is kept beside them.
+ *
+ * It was the newest that has every word. Those were two agents' about something else, or none at all, as whoever answers a question
+ * need not repeat its words (2026-12-30).
+ */
 import { open } from 'node:fs/promises'
 import type { ChiefAgent, ChiefMessage } from '../types.js'
-import { parseLine, type Kept } from './kept.js'
+import { parseLine, shared, type Kept } from './kept.js'
 
 const LIMIT = 20
 const LIMIT_MAX = 200
+/** Of a whole sentence only so many are looked for: each is a way through every file. */
+const WORDS = 8
 /** A file is read from its end, so much at a time: a word said yesterday is found without the month before it. */
 const BLOCK = 1024 * 1024
 const FILES_AT_ONCE = 4
 const NEW_LINE = 10
 
+/** So old, a message counts for half as much as a new one with the same words. */
+const HALF_MS = 24 * 60 * 60_000
+/** So many letters apart, its words do too: "Scores now: tests 51, docs 68" says it, and a report that has one word at its top and the
+ *  other a page below does not. */
+const HALF_APART = 800
+/** A word that nobody wrote tells as much as one that so many messages have: it may be one that was heard wrong, and beside a rare one
+ *  that is found it is not missed. */
+const NOWHERE = 30
+/** What an agent tells in passing says less than its answer: "the export is ready, but one file is odd, so I read that one again". */
+const IN_PASSING = 0.5
+/** Of so many times as many as were asked for it is looked how near the words stand: that alone takes the whole text. */
+const WEIGHED = 4
+
 export interface SearchOptions {
-  agent?: string
+  /** Only these agents' conversations. */
+  agents?: readonly string[]
   since?: string
   limit?: number
-  /** Only what somebody wrote. The names of files and commands hold any word: 29 of the 32 messages with the two words the
-   *  person asked about were commands, and hid the two that told it (2026-12-29). */
-  said?: boolean
-  /** Null for one that is no longer known: its words are not shown. */
+  /** Only what these wrote. */
+  by?: ReadonlyArray<ChiefMessage['from']>
+}
+/** Whoever writes in words. The names of files and commands hold any word: 29 of the 32 messages with the two words the person asked
+ *  about were commands, and hid the two that told it (2026-12-29). */
+export const WRITERS = ['person', 'agent', 'other'] as const
+/** [part]: how much of what was asked for it has, 1 for all: a rare word is more of it than a common one. */
+export interface Found { agent: ChiefAgent; message: ChiefMessage; part: number }
+/** [has]: which of the words, a bit for each. */
+interface Held extends Omit<Found, 'part'> { has: number }
+
+/** A word as a file's bytes hold it, read as latin-1, one character each: that lower-cases its English at once. Of one with other
+ *  letters each way it may be written is looked for, as only the whole text tells that "Đ" is "đ". */
+function needlesOf(word: string): string[] {
+  const ways = /^[\x20-\x7e]+$/.test(word) ? [word] : [word, word[0]!.toUpperCase() + word.slice(1), word.toUpperCase()]
+  return [...new Set(ways.map((way) => Buffer.from(JSON.stringify(way).slice(1, -1)).toString('latin1').toLowerCase()))]
+}
+
+const LETTER = /[\p{L}\p{N}]/u
+/** Where a word of [text] begins with [word]: "mit" is in no "commit". What begins with a mark may stand anywhere. */
+function* placesOf(text: string, word: string): Generator<number> {
+  const isFree = !LETTER.test(word[0]!)
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) if (isFree || !at || !LETTER.test(text[at - 1]!)) yield at
+}
+const isIn = (text: string, word: string): boolean => !placesOf(text, word).next().done
+/** Which of [words] are in [text], a bit for each. */
+const hasOf = (words: readonly string[], text: string): number => words.reduce((has, word, i) => (isIn(text, word) ? has | (1 << i) : has), 0)
+
+/** The shortest stretch of [text] that has each of [words] it has at all. */
+export function nearest(text: string, words: readonly string[]): { from: number; to: number } {
+  const its = words.filter((word) => isIn(text, word)), held = its.map(() => 0)
+  const places = its.flatMap((word, i) => [...placesOf(text, word)].map((from) => ({ from, to: from + word.length, i }))).sort((a, b) => a.from - b.from)
+  let best = { from: 0, to: its.length ? text.length : 0 }, left = 0
+  for (const { to, i } of places) {
+    held[i]!++
+    while (held.every(Boolean)) {
+      const first = places[left++]!
+      if (to - first.from < best.to - best.from) best = { from: first.from, to }
+      held[first.i]!--
+    }
+  }
+  return best
+}
+
+const wantedOf = (words: string): string[] => [...new Set(words.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean))].slice(0, WORDS)
+
+/** The newest of what has the same of the words: more of each than were asked for would never be shown. */
+class Newest {
+  private readonly groups = new Map<number, Held[]>()
+  /** How many messages have each word: the fewer, the more it tells. */
+  private readonly counts: number[]
+  constructor(private readonly words: readonly string[], private readonly most: number) { this.counts = words.map(() => 0) }
+
+  count(has: number): void { for (let i = 0; i < this.counts.length; i++) if (has & (1 << i)) this.counts[i]!++ }
+  /** Whether one from [at] would come before one that is kept. */
+  wants(has: number, at: string): boolean { const kept = this.groups.get(has); return !kept || kept.length < this.most || kept.at(-1)!.message.at < at }
+  add(one: Held): void {
+    const kept = this.groups.get(one.has) ?? [], place = kept.findIndex((other) => other.message.at < one.message.at)
+    this.groups.set(one.has, kept)
+    kept.splice(place < 0 ? kept.length : place, 0, one)
+    if (kept.length > this.most) kept.length = this.most
+  }
+
+  /** The best first. Its age is counted from the newest there is. */
+  best(): Found[] {
+    const all = [...this.groups.values()].flat(), now = all.reduce((newest, { message }) => Math.max(newest, Date.parse(message.at) || 0), 0)
+    const tells = this.counts.map((n) => 1 / Math.log2(2 + (n || NOWHERE))), whole = tells.reduce((sum, one) => sum + one, 0)
+    return all.map(({ agent, message, has }) => {
+      const part = tells.reduce((sum, one, i) => (has & (1 << i) ? sum + one : sum), 0) / whole
+      return { agent, message, part, worth: part * part * (message.update ? IN_PASSING : 1) / (1 + (now - Date.parse(message.at)) / HALF_MS) }
+    }).sort((a, b) => b.worth - a.worth).slice(0, this.most * WEIGHED).map((one) => {
+      const { from, to } = nearest(one.message.text.toLowerCase(), this.words)
+      return { ...one, worth: one.worth / (1 + (to - from) / HALF_APART) }
+    }).sort((a, b) => b.worth - a.worth).slice(0, this.most).map(({ agent, message, part }) => ({ agent, message, part }))
+  }
+}
+
+/** The same over messages that are at hand: for what stands in for Listen in a rehearsal or a spec. */
+export function searchIn(all: Iterable<Omit<Found, 'part'>>, words: string, { agents, since = '', limit = LIMIT, by }: SearchOptions = {}): Found[] {
+  const wanted = wantedOf(words), newest = new Newest(wanted, Math.min(LIMIT_MAX, Math.max(1, limit)))
+  for (const { agent, message } of all) {
+    if ((agents && !agents.includes(agent.id)) || message.at < since || (by && !by.includes(message.from))) continue
+    const has = hasOf(wanted, `${agent.name}\n${message.text}`.toLowerCase())
+    if (!has) continue
+    newest.count(has)
+    newest.add({ agent, message, has })
+  }
+  return newest.best()
+}
+
+export async function search(kept: Kept, words: string, { agents, since = '', limit = LIMIT, by, agentOf }: SearchOptions & {
+  /** None for one that is no longer known: its words are not shown. */
   agentOf(machine: string, agent: string): ChiefAgent | undefined
-}
-
-/** A word as its lines are searched for it. A file's bytes are read as latin-1, one character each, which lower-cases its
- *  English at once; a word with other letters is looked for by its longest run of those, and told by the whole line. */
-function needleOf(word: string): string {
-  const runs = JSON.stringify(word).slice(1, -1).match(/[\x20-\x7e]+/g) ?? []
-  return runs.reduce((longest, run) => (run.length > longest.length ? run : longest), '').toLowerCase()
-}
-
-export async function search(kept: Kept, words: string, { agent, since = '', limit = LIMIT, said = false, agentOf }: SearchOptions): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>> {
-  const wanted = [...new Set(words.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean))]
+}): Promise<Found[]> {
+  const wanted = wantedOf(words)
   if (!wanted.length) return []
-  const most = Math.min(LIMIT_MAX, Math.max(1, limit)), needles = wanted.map(needleOf).filter(Boolean).sort((a, b) => b.length - a.length)
-  const found: Array<{ agent: ChiefAgent; message: ChiefMessage }> = []
-  // The newest files first: once enough is found, a file that was last written before the oldest of it holds nothing newer.
-  const files = kept.files().filter((file) => !agent || file.agent === agent).sort((a, b) => b.changedAt - a.changedAt)
-  const oldest = (): string => (found.length >= most ? found[most - 1].message.at : since)
+  const newest = new Newest(wanted, Math.min(LIMIT_MAX, Math.max(1, limit))), needles = wanted.map(needlesOf), all = (1 << wanted.length) - 1
+  // The newest files first: once enough is found that has every word, what is older than all of it is not looked at.
+  const files = kept.files().filter((file) => !agents || agents.includes(file.agent)).sort((a, b) => b.changedAt - a.changedAt)
+  const isPast = (at: string): boolean => at < since || !newest.wants(all, at)
   const one = async (): Promise<void> => {
     for (let file = files.shift(); file; file = files.shift()) {
       const whose = agentOf(file.machine, file.agent)
-      if (!whose || new Date(file.changedAt).toISOString() < oldest()) continue
+      if (!whose || isPast(new Date(file.changedAt).toISOString())) continue
       const handle = await open(file.path, 'r').catch(() => null)
       if (!handle) continue
+      // What an agent is called is said of all it writes: "the MIT projects" are what the agent of that name wrote.
+      const named = hasOf(wanted, (whose.name ?? '').toLowerCase())
       try {
         let end = file.size, rest: Buffer = Buffer.alloc(0)
         while (end > 0) {
@@ -52,41 +154,49 @@ export async function search(kept: Kept, words: string, { agent, since = '', lim
           const start = from === 0 ? 0 : bytes.indexOf(NEW_LINE) + 1
           rest = bytes.subarray(0, start)
           end = from
-          let isPast = false
-          for (const line of linesWith(bytes.subarray(start), needles)) {
-            const message = parseLine(line)
-            if (!message) continue
-            if (message.at < oldest()) { isPast = true; break }
-            const text = message.text.toLowerCase()
-            if (!wanted.every((word) => text.includes(word))) continue
-            const { n, at, from: author, cut } = message
-            if (said && (author === 'tool' || author === 'harness')) continue
-            const place = found.findIndex((other) => other.message.at < at)
-            found.splice(place < 0 ? found.length : place, 0, { agent: whose, message: { n, at, from: author, text: message.text, ...(cut ? { cut } : {}) } })
-            if (found.length > most) found.length = most
+          const whole = bytes.subarray(start)
+          for (const { at, author, has, line } of linesWith(whole, needles, named)) {
+            if (at < since || (by && !by.includes(author as ChiefMessage['from']))) continue
+            newest.count(has)
+            if (!newest.wants(has, at)) continue
+            const message = parseLine(line())
+            // Its author, its time and its number are in the line as well, and are none of its words.
+            const its = message && (named | hasOf(wanted, message.text.toLowerCase()))
+            if (!message || !its || (by && !by.includes(message.from))) continue
+            newest.add({ agent: whose, message: shared(message), has: its })
           }
-          if (isPast || (since && firstTime(bytes.subarray(start)) < since)) break
+          const first = firstTime(whole)
+          if (first && isPast(first)) break
         }
       } finally { await handle.close() }
     }
   }
   await Promise.all(Array.from({ length: FILES_AT_ONCE }, one))
-  return found
+  return newest.best()
 }
 
-const firstTime = (bytes: Buffer): string => /"at":"([^"]+)"/.exec(bytes.toString('latin1', 0, 80))?.[1] ?? ''
+const HEAD = /"at":"([^"]+)"(?:,"from":"([a-z]+)")?/i
+const firstTime = (bytes: Buffer): string => HEAD.exec(bytes.toString('latin1', 0, 80))?.[1] ?? ''
 
-/** The lines of [bytes] that may hold every one of [needles], newest first. */
-function linesWith(bytes: Buffer, needles: readonly string[]): string[] {
-  const text = bytes.toString('latin1').toLowerCase(), lines: string[] = [], [longest = '', ...others] = needles
-  if (others.some((needle) => !text.includes(needle))) return lines
-  for (let at = text.indexOf(longest); at >= 0;) {
-    const start = text.lastIndexOf('\n', at) + 1, next = text.indexOf('\n', at), end = next < 0 ? text.length : next
-    // Within the line: from it on, a word that no line has was looked for to the end of the block, for every line.
-    const line = others.length ? text.slice(start, end) : ''
-    if (others.every((needle) => line.includes(needle))) lines.push(bytes.toString('utf8', start, end))
-    if (next < 0) break
-    at = text.indexOf(longest, next + 1)
+/** Whether [needle] stands inside a longer word there, as far as the bytes tell: the `n` before it may be of a line's end, `\\n`. */
+const isInside = (text: string, at: number, needle: string): boolean => /[a-z\d]/.test(text[at - 1] ?? '') && /[a-z\d\x80-\xff]/.test(needle[0]!) && !(/[nrt]/.test(text[at - 1]!) && text[at - 2] === '\\')
+
+/** The lines of [bytes] that hold one of [words] at least, or all of them where the agent's name holds one already, newest first. */
+function* linesWith(bytes: Buffer, words: ReadonlyArray<readonly string[]>, named: number): Generator<{ at: string; author: string; has: number; line(): string }> {
+  const text = bytes.toString('latin1').toLowerCase(), found = new Map<number, number>()
+  const mark = (needle: string, bit: number): void => {
+    for (let at = text.indexOf(needle); at >= 0;) {
+      if (isInside(text, at, needle)) { at = text.indexOf(needle, at + 1); continue }
+      const start = text.lastIndexOf('\n', at) + 1, next = text.indexOf('\n', at)
+      found.set(start, (found.get(start) ?? named) | bit)
+      if (next < 0) break
+      at = text.indexOf(needle, next + 1)
+    }
   }
-  return lines.reverse()
+  words.forEach((needles, i) => { for (const needle of needles) mark(needle, 1 << i) })
+  if (named) mark('{"n":', 0)
+  for (const start of [...found.keys()].sort((a, b) => b - a)) {
+    const [, at = '', author = ''] = HEAD.exec(text.slice(start, start + 90)) ?? []
+    yield { at: at.toUpperCase(), author, has: found.get(start)!, line: () => { const next = text.indexOf('\n', start); return bytes.toString('utf8', start, next < 0 ? bytes.length : next) } }
+  }
 }

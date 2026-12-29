@@ -15,6 +15,8 @@ import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from '
 import { LATER_MS, type Decisions } from './decisions.js'
 import { looksNoMore, type Delivery, type Turn } from './deliver.js'
 import { content, plain, takesBack, theirWords } from './heard.js'
+import { WRITERS } from '../listen/search.js'
+import { around } from './beside.js'
 import { withoutOrders } from './describe.js'
 import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
@@ -71,31 +73,10 @@ export function messageLine(message: ChiefMessage, agent: string, most = MESSAGE
   return `#${message.n} ${stamp(message.at)} ${who}: ${short(said, most).replace(/\r\n?|[\n\u2028\u2029]/g, '\n  | ')}`
 }
 
-/** Words this near to one another are said of one another: "Scores now: tests 51, docs 68, speed 74". */
-const NEAR = 200
-/** How many of what was found are weighed for one answer. */
-const WEIGHED = 60
-
-/** Where all the words stand nearest to one another, with what is around them, and how far apart they are. Not where one of
- *  them first comes up: a long report names the project at its top and its numbers a page below. */
-function around(words: string, found: string): { shown: string; apart: number } {
-  const flat = found.replace(/\s+/g, ' ').trim(), low = flat.toLowerCase()
-  const wanted = [...new Set(words.toLowerCase().split(/\s+/).filter(Boolean))]
-  const places = wanted.flatMap((word, i) => [...low.matchAll(new RegExp(word.replace(/[^\p{L}\p{N}]/gu, '\\$&'), 'gu'))].map(({ index }) => ({ from: index, to: index + word.length, word: i })))
-    .sort((a, b) => a.from - b.from)
-  const held = wanted.map(() => 0)
-  let best = { from: 0, to: flat.length }, left = 0
-  for (const { to, word } of places) {
-    held[word]++
-    while (held.every(Boolean)) {
-      const first = places[left++]
-      if (to - first.from < best.to - best.from) best = { from: first.from, to }
-      held[first.word]--
-    }
-  }
-  const at = Math.max(0, best.from - 120), end = Math.min(flat.length, Math.max(at + 320, Math.min(best.to, at + 420) + 80))
-  return { shown: `${at > 0 ? '…' : ''}${flat.slice(at, end)}${flat.length > end ? '…' : ''}`, apart: best.to - best.from }
-}
+/** So many found lines are one answer. */
+const FOUND = { think: 12, talk: 8 }
+/** Beside so many that have every word, what has only some of them is not shown. */
+const ENOUGH = 3
 
 export async function openTools({ reader, decisions, notes, talk, log, now = Date.now, trace = untraced }: {
   reader: Reader
@@ -142,7 +123,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
     },
     {
       name: 'search',
-      description: 'Find words in every agent\'s conversation: first where they stand together, newest first. Every word must be in the message, so give one to three that matter, not a sentence.',
+      description: 'Find what was written of something, in every agent\'s conversation, the closest first. Give the one to three words that matter most, not a sentence.',
       properties: {
         words: { type: 'string', description: 'One to three words.' },
         agent: { type: 'string', description: 'Only in this agent\'s conversation.' },
@@ -151,19 +132,18 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
       required: ['words'],
       looksAt: (input) => `${content(text(input.words)).sort().join(' ') || plain(text(input.words))} in ${plain(text(input.agent))} of ${count(input.hours, 1, 24 * 30, 0)}`,
       async run(input) {
-        const words = text(input.words)
-        const hours = count(input.hours, 1, 24 * 30, 0)
-        const where = { limit: WEIGHED, ...(text(input.agent) && { agent: agentOf(input.agent).id }), ...(hours && { since: new Date(now() - hours * 3_600_000).toISOString() }) }
-        const said = await reader.search(words, { ...where, said: true })
-        const found = (said.length ? said : await reader.search(words, where)).map(({ agent, message }) => {
-          const { shown, apart } = around(words, message.from === 'person' ? message.text : withoutOrders(message.text))
-          return { shown, isNear: apart <= NEAR, line: messageLine({ ...message, text: shown }, nameOf(agent)) }
-        })
-        if (!found.length) return `No message has all of: ${words}. Try fewer or other words.`
-        // Where the words stand together first, each newest first, and what was written twice once.
-        const seen = new Set<string>()
-        return [...found.filter(({ isNear }) => isNear), ...found.filter(({ isNear }) => !isNear)]
-          .filter(({ shown }) => !seen.has(shown) && seen.add(shown)).slice(0, session === 'talk' ? 8 : 12).map(({ line }) => line).join('\n')
+        const given = text(input.words), words = content(given).join(' ') || given
+        const hours = count(input.hours, 1, 24 * 30, 0), most = FOUND[session]
+        const where = { limit: most * 3, ...(text(input.agent) && { agents: [agentOf(input.agent).id] }), ...(hours && { since: new Date(now() - hours * 3_600_000).toISOString() }) }
+        const said = await reader.search(words, { ...where, by: WRITERS }), seen = new Set<string>()
+        // What was written twice is told once.
+        const found = (said.length ? said : await reader.search(words, where)).flatMap(({ agent, message, part }) => {
+          const shown = around(message.from === 'person' ? message.text : withoutOrders(message.text), words)
+          return seen.has(shown) ? [] : [{ part, line: messageLine({ ...message, text: (seen.add(shown), shown) }, nameOf(agent)) }]
+        }).slice(0, most)
+        if (!found.length) return `Nobody has written of: ${given}. Try other words.`
+        const all = found.filter(({ part }) => part === 1), some = all.length < ENOUGH ? found.filter(({ part }) => part < 1) : []
+        return [...all, ...(some.length ? [{ line: `${all.length ? 'And what has' : `No message has all of: ${given}. What has`} some of it, which may be of something else:` }] : []), ...some].map(({ line }) => line).join('\n')
       },
     },
   ]

@@ -124,6 +124,12 @@ describe('an agent is found', () => {
     // What nobody can tell is asked back, and is no other's.
     for (const text of ['tell Ben to wait', 'what is them doing now', 'what is can this doing now', 'this check can delete the old branch']) expect(named(some, text).one.map((one) => one.agent.name), text).toEqual([])
   })
+  // "How good is my cover?" was answered from two other agents, and one of them had been stopped (2026-12-30).
+  it('nor by a word like any other, where nobody is told or asked anything', () => {
+    const some = ['Guide', 'Book cover prices', 'Docs', 'Harbor lights film'].map((name) => agent(name)), names = (text: string): string[] => named(some, text).one.map((one) => one.agent.name)
+    for (const text of ['how good is my cover?', 'is my cover ready?', 'is our film done?']) expect(names(text), text).toEqual([])
+    for (const [text, name] of [['is the cover ready?', 'Book cover prices'], ['tell the cover one to wait', 'Book cover prices'], ['tell guide to wait', 'Guide'], ['tell dogs to wait', 'Docs'], ['how are the harbor lights?', 'Harbor lights film']] as const) expect(names(text), text).toEqual([name])
+  })
   it('by the longer name when one is in the other', () => {
     const two = [agent('Site'), agent('Site planner')]
     expect(mentioned(two, 'how is the site planner').map((one) => one.agent.name)).toEqual(['Site planner'])

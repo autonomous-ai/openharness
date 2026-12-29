@@ -5,6 +5,7 @@ import { alike } from '../check.js'
 import { answersIt, asksBackground, asksDecided, asksMore, asksPicture, asksStatus, asksStuck, asksView, asksWhatFor, asksWhy, content, doubts, echoes, isAnswer, isForChief, isOrder, isQuestion, leavesIt, ordersIt, passesOn, plain, type Put, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, turnsAway, viewOf, wantsMore, within, wrongTongue } from '../heard.js'
 import { asSaid } from '../lead.js'
 import { mentioned, named } from '../names.js'
+import { beside } from '../beside.js'
 import { nearTo } from '../near.js'
 import { isGreeting } from '../opening.js'
 import { asksFirst, inWords, stuckSaid, wantsTopic } from '../picking.js'
@@ -26,6 +27,8 @@ const STILL = /^(?:(?:so|and|well|but|okay|ok)[ ,]+)*(?:the|my) (?:open )?questi
  *  what they were asked, and so does whatever says "it" with a question before them. */
 const OF_THE_DAY = /(?:^| )(?:you|yourself|jokes?|songs?|sing|dance|story|weather|weekend|holiday|birthday|coffee|beer|lunch|dinner|tired|exhausted|bored|hungry|(?:what a|long|rough|bad|good|great|busy|hell of a) (?:day|night|week|evening)|i am (?:so )?done|i m (?:so )?done|em|chief|hát|bài hát|chuyện cười|thời tiết|cà phê|mệt|đói|chán|cuối tuần)(?= |$)/u
 const OF_IT = /(?:^| )(?:it|its|that|this|they|them|these|those|more|nó|cái đó|cái này|vụ này|vụ đó|thêm)(?= |$)/u
+/** "Did you update the page?" is said to Chief, and may be of their work all the same. */
+const DID_YOU = /(?:^| )(?:did|have) (?:you|we)(?= |$)/u
 /** Something still waits for them. */
 const WAITING = /\b(?:still|all|patiently)? ?(?:waits?|waiting|pending)\b|(?:^|\s)(?:đang|còn|vẫn) (?:chờ|đợi)(?=[\s,.!?]|$)/iu
 /** From here on an answer is what they had just heard. */
@@ -125,16 +128,17 @@ export function openByModel(talk: Talking): ByModel {
     const background = asked && asksWhatFor(heard) ? await backgroundOf(asked) : undefined
     /** They ask why Chief would do that, and code had no reason that they have not heard. */
     const isWhy = asked !== undefined && turn.put?.how === 'view' && asksWhy(heard)
-    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil })
+    /** They speak of none of their work: a song, the day, how Chief is. What waits is not brought up in a moment like that: they had asked
+     *  for a song, and heard that a note was still waiting (2026-12-29). */
+    const isChat = !acting && !maybe && !asksPicture(heard) && !asksStatus(heard) && !asksView(heard) && !asksDecided(heard) && !asksBackground(heard) && !wantsMore(heard) && !turn.isRefused
+      && !mentioned(talk.reader.agents(), heard).length && wantsTopic(talk.waits(), heard) === undefined && talk.brief.near(heard, 2) === undefined
+      && !(asked && shares(heard.replace(/\b(?:now|today|tonight|tomorrow)\b/giu, ' '), `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')} ${asked.topic ?? ''}`)) && OF_THE_DAY.test(plain(heard)) && !(asked && OF_IT.test(plain(heard)))
+    const written = isStated || strict || (isChat && !DID_YOU.test(plain(heard))) || background || isWhy || asksPicture(heard) || asksStuck(heard) ? [] : await beside(talk.reader, heard, { nameOf: (agent) => talk.nameOf(agent.id), now: talk.now() })
+    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, tongue: talk.tongue, behind: talk.behind(), background, isWhy, isBare: talk.now() < talk.bareUntil, written })
     const told = talk.brief.compose(turn, talked())
     if (turn.mayBeCall) told.text += `\nThis may be a call beside the Pro, or somebody else in the room, as it is in another language than they talk to you in: then write <say></say> and nothing more. Only where it answers what you had just asked, or speaks to you, is it yours.`
     talk.unheard = []
     const isPicture = asksPicture(heard), isOwners = !acting && !background && !told.view && (isPicture || asksStatus(heard))
-    /** They speak of none of their work: a song, the day, how Chief is. What waits is not brought up in a moment like that: they had asked
-     *  for a song, and heard that a note was still waiting (2026-12-29). */
-    const isChat = !acting && !maybe && !isPicture && !asksStatus(heard) && !asksView(heard) && !asksDecided(heard) && !asksBackground(heard) && !wantsMore(heard) && !turn.isRefused
-      && !mentioned(talk.reader.agents(), heard).length && wantsTopic(talk.waits(), heard) === undefined && talk.brief.near(heard, 2) === undefined
-      && !(asked && shares(heard.replace(/\b(?:now|today|tonight|tomorrow)\b/giu, ' '), `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')} ${asked.topic ?? ''}`)) && OF_THE_DAY.test(plain(heard)) && !(asked && OF_IT.test(plain(heard)))
     /** Its own view, once it has said it: what a "do that" is to. */
     const itsView = (said: string): Put | undefined => (isWhy ? turn.put : told.view && asked ? { option: viewOf(asked, said), how: 'view' } : undefined)
     /** It had nothing to say to words that nothing says were for it: "A ladder. No." It gave the room back to itself, and heard it for longer. */

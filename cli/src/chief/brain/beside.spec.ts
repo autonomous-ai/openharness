@@ -1,0 +1,125 @@
+/** What was written of what they ask stands beside their question before the model begins (beside.ts). */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import type { ChiefAgent, ChiefMessage } from '../types.js'
+import { around, beside } from './beside.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import type { Session } from './session.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+const HOUR = 3_600_000
+let reader: FakeReader, site: ChiefAgent, docs: ChiefAgent
+let at: number
+/** So many hours before now. */
+const ago = (hours: number, agent: ChiefAgent, from: ChiefMessage['from'], text: string): void => { at = Date.now() - hours * HOUR; reader.write(agent, from, text) }
+const lines = async (heard: string): Promise<string[]> => (await beside(reader, heard, { nameOf: ({ name }) => name, now: Date.now() })).map((line) => line.replace(/^.*? · /, ''))
+
+beforeEach(() => {
+  at = Date.now()
+  reader = new FakeReader(() => at)
+  site = reader.add('Site')
+  docs = reader.add('Docs')
+  ago(9, site, 'person', 'Get the export ready, please.')
+  ago(9, docs, 'person', 'Write the guide.')
+})
+
+describe('beside a question', () => {
+  it('is what the agents wrote to them of it, and what they wrote themselves, the newest last', async () => {
+    ago(3, site, 'agent', 'The export is ready: 940 of the 975 rows came over.')
+    ago(1, docs, 'agent', 'The guide is half written.')
+    expect(await lines('is my export ready?')).toEqual(['they wrote to Site: "Get the export ready, please."', 'Site wrote to them: "The export is ready: 940 of the 975 rows came over."'])
+  })
+
+  it('is no more than six, the closest: not what has one common word of it', async () => {
+    for (let i = 0; i < 20; i++) ago(8 - i / 10, docs, 'agent', `Page ${i} of the guide has a table.`)
+    for (let i = 0; i < 9; i++) ago(5 - i / 10, site, 'agent', `Round ${i}: the harbor table counts ${i} boats.`)
+    const found = await lines('how many boats are in the harbor table?')
+    expect(found).toHaveLength(6)
+    expect(found.every((line) => line.includes('harbor table'))).toBe(true)
+    expect(found.at(-1)).toContain('Round 8')
+  })
+
+  it('is nothing where only the common words of it were written: the one that tells was not', async () => {
+    for (let i = 0; i < 90; i++) ago(9 - i / 10, docs, 'agent', `The tests of part ${i} say that it holds.`)
+    expect(await lines('what are the soak tests saying?')).toEqual([])
+    ago(0, site, 'agent', 'The soak tests run until six.')
+    expect(await lines('what are the soak tests saying?')).toEqual(['Site wrote to them: "The soak tests run until six."'])
+  })
+
+  it('is what an agent calls theirs first, where they do: "your cover" of "my cover"', async () => {
+    for (let i = 0; i < 9; i++) ago(4 - i / 10, docs, 'agent', `The cover of part ${i} is ready to print.`)
+    ago(8, site, 'agent', 'Your cover is ready, with the harbor on it.')
+    ago(7, site, 'agent', 'Your new cover came back from the printer.')
+    const found = await lines('is my cover ready?')
+    expect(found.slice(0, 2)).toEqual(['Site wrote to them: "Your cover is ready, with the harbor on it."', 'Site wrote to them: "Your new cover came back from the printer."'])
+    expect((await lines('is the cover ready?')).join()).not.toContain('Your')
+  })
+
+  it('is only of agents they write to, never what one agent wrote to another, nothing older than a week, and each thing once', async () => {
+    const other = reader.add('Harbor')
+    ago(1, other, 'agent', 'The export of the harbor is ready.')
+    ago(1, site, 'other', 'Is the export ready?')
+    ago(8 * 24, site, 'agent', 'The export broke.')
+    for (let i = 3; i > 0; i--) ago(i, site, 'agent', 'The export is nearly ready.')
+    expect(await lines('is the export ready?')).toEqual(['they wrote to Site: "Get the export ready, please."', 'Site wrote to them: "The export is nearly ready."'])
+  })
+
+  it('is their own words where they ask what they said themselves, also behind any number of the agents\'', async () => {
+    ago(8, site, 'person', 'Lock the door only once the shop is live.')
+    for (let i = 0; i < 40; i++) ago(7 - i / 10, site, i % 2 ? 'agent' : 'other', `The lock of the door holds, try ${i}.`)
+    for (const heard of ['what did I say about the lock?', 'What did I decide on the lock?', 'mình đã dặn gì về lock?']) expect(await lines(heard)).toEqual(['they wrote to Site: "Lock the door only once the shop is live."'])
+  })
+
+  it('is nothing where they name nothing: that is of what was just spoken of', async () => {
+    ago(1, site, 'agent', 'It is done, and everybody is ready: no problem left, and nothing to restart. That is important, so it took long.')
+    for (const heard of ['is it done yet?', 'what is new today?', 'how is the team?', 'any problems?', 'how long will it take?', 'is that important?', 'did it restart?', 'xong chưa?', 'có vấn đề gì không?']) expect(await lines(heard), heard).toEqual([])
+    expect(await lines('was there something to restart?')).toHaveLength(1)
+  })
+
+  it('shows of a long report where the words stand, not where one of them first comes up', () => {
+    const report = `The kitchen is done. ${'More on that below. '.repeat(60)}| Room | Score | | Garden | 51 | | Kitchen | 74 | ${'And more. '.repeat(60)}`
+    expect(around(report, 'score kitchen')).toMatch(/^….*\| Room \| Score \| \| Garden \| 51 \| \| Kitchen \| 74 \|.*…$/)
+    expect(around(report, 'score kitchen').length).toBeLessThan(560)
+  })
+})
+
+describe('in a talk', () => {
+  let decisions: Decisions, talk: Talk, asked: string[]
+  const settle = async (): Promise<void> => { for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done)) }
+  const FOUND = 'This is what search finds'
+  beforeEach(async () => {
+    const dir = folder(), book = new Book(dir), devices = new FakeDevices()
+    asked = []
+    decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+    const session: Session = { ask: async (text) => { asked.push(text); return { text: '<say>[calm] So it is.</say>', tokens: 1, run: { out: '<say>[calm] So it is.</say>', ms: 1 } } }, close: async () => {} }
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {} })
+  })
+  afterEach(async () => { await talk.close(); decisions.stop() })
+  const says = async (text: string): Promise<string> => {
+    talk.line({ touch: 'talk' })
+    talk.line({ heard: { id: `v${asked.length}`, text, ms: 900 } })
+    await settle()
+    return asked.at(-1) ?? ''
+  }
+
+  it('stands right before what they said', async () => {
+    ago(3, site, 'agent', 'The export is ready: 940 of the 975 rows came over.')
+    const given = await says('is my export ready?')
+    expect(given).toContain(FOUND)
+    expect(given.lastIndexOf('940 of the 975')).toBeGreaterThan(given.indexOf(FOUND))
+    expect(given.lastIndexOf('They said: "is my export ready?"')).toBeGreaterThan(given.lastIndexOf('940 of the 975'))
+  })
+
+  it('also where they ask Chief whether it did it', async () => {
+    ago(1, site, 'agent', 'The page is updated, with the three pictures.')
+    expect(await says('did you update the page with the pictures?')).toContain('with the three pictures')
+  })
+
+  it.each(['how are you today?', 'tell me a joke', 'you must be tired'])('not beside "%s"', async (heard) => {
+    ago(1, site, 'agent', 'A joke for tired people, today: how are you?')
+    expect(await says(heard)).not.toContain(FOUND)
+  })
+})

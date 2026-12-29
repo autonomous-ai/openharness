@@ -852,6 +852,8 @@ export const asksOptions = (text: string): boolean => OPTIONS.test(text.normaliz
 const DECIDED = /\bwhat (?:did|have) (?:i|we) (?:decide|decided|say|said|choose|chosen|chose|pick|picked|order|ordered|answer|answered|tell|told)\b|\bmy (?:last|latest) (?:decision|answer|order)s?\b|(?:tôi|mình|anh|em|chị)?\s*(?:đã )?(?:quyết|chọn|trả lời|dặn|bảo)(?: định)? (?:gì|cái gì|sao|thế nào)/iu
 /** They ask what they decided or ordered themselves. */
 export const asksDecided = (text: string): boolean => DECIDED.test(text.normalize('NFC'))
+/** What they ask that of: "about the lock", of "what did I say about the lock?". */
+export const decidedOf = (text: string): string => text.normalize('NFC').replace(DECIDED, ' ')
 const STUCK = /\b(?:stuck|blocked|failing|failed|in trouble|having (?:trouble|problems))\b|(?:kẹt|bị chặn|bị lỗi|gặp vấn đề|mắc)/iu, WAITS = /\b(?:waits?|waiting)\b|(?:đang|còn) (?:chờ|đợi)/iu
 /** What waits is a list, and who waits are agents: "What waits?" got "Site waits for your word.", and not what for (picking.ts). */
 const WHO = /\b(?:who|anyone|anybody|everyone|(?:which|what|any) agents?)\b|(?:^|\s)(?:ai|agent nào|có ai|đứa nào|con nào)(?:\s|$)/iu

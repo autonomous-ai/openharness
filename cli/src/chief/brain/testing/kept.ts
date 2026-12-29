@@ -4,6 +4,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { searchIn } from '../../listen/search.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Reader } from '../../types.js'
 
 export interface Kept {
@@ -103,12 +104,7 @@ export function clock({ machines, agents, messages }: Kept, at = -Infinity): Clo
       const near = known(id).filter((m) => m.n < before && m.n > (after ?? 0))
       return after === undefined ? near.slice(-limit) : near.slice(0, limit)
     },
-    search: async (words, { agent, since, limit = 20, said } = {}) => {
-      const want = words.toLowerCase().split(/\s+/).filter(Boolean)
-      return standing().filter((a) => !agent || a.id === agent)
-        .flatMap((a) => known(a.id).filter((m) => (!since || m.at >= since) && !(said && ['tool', 'harness'].includes(m.from)) && want.every((w) => m.text.toLowerCase().includes(w))).map((message) => ({ agent: a, message })))
-        .sort((a, b) => time(b.message) - time(a.message)).slice(0, limit)
-    },
+    search: async (words, options) => searchIn(standing().flatMap((agent) => known(agent.id).map((message) => ({ agent, message }))), words, options),
     follow: (changed) => { followers.add(changed); return () => followers.delete(changed) },
     machines: () => machines,
     accounts: () => [],

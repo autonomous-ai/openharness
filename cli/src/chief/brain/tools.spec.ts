@@ -156,7 +156,7 @@ describe('reading', () => {
     reader.write(site, 'agent', `${'x '.repeat(400)} the euro prices are untested ${'y '.repeat(400)}`)
     const { text } = await use('talk', 'search', { words: 'euro untested' })
     expect(text).toMatch(/^#1 .* Site: ….*euro prices are untested.*…$/)
-    expect((await use('talk', 'search', { words: 'yen' })).text).toContain('No message has all of: yen')
+    expect((await use('talk', 'search', { words: 'yen' })).text).toContain('Nobody has written of: yen')
     expect(await use('talk', 'read_agent', { agent: 'Someone else' })).toMatchObject({ refused: true })
   })
 

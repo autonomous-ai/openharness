@@ -2,6 +2,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { searchIn, type Found, type SearchOptions } from '../../listen/search.js'
 import type { ChiefAccount, ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, ChiefRow, Devices, Reader } from '../../types.js'
 
 /** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
@@ -65,12 +66,8 @@ export class FakeReader implements Reader {
     const found = (this.said.get(id) ?? []).filter((message) => message.n < before && message.n > (after ?? 0))
     return after === undefined ? found.slice(-limit) : found.slice(0, limit)
   }
-  async search(words: string, { agent, since, limit = 10, said }: { agent?: string; since?: string; limit?: number; said?: boolean } = {}): Promise<Array<{ agent: ChiefAgent; message: ChiefMessage }>> {
-    const want = words.toLowerCase().split(/\s+/)
-    return this.agents().filter((one) => !agent || one.id === agent)
-      .flatMap((one) => this.said.get(one.id)!.map((message) => ({ agent: one, message })))
-      .filter(({ message }) => (!since || message.at >= since) && !(said && ['tool', 'harness'].includes(message.from)) && want.every((word) => message.text.toLowerCase().includes(word)))
-      .reverse().slice(0, limit)
+  async search(words: string, options?: SearchOptions): Promise<Found[]> {
+    return searchIn(this.agents().flatMap((agent) => this.said.get(agent.id)!.map((message) => ({ agent, message }))), words, options)
   }
   follow(changed: (change: ChiefChange) => void): () => void {
     this.followers.add(changed)

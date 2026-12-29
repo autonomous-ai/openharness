@@ -293,7 +293,7 @@ const BESIDE = new Set('to do does did doing done is are was were has have had c
 const SURELY = 0.85
 const AN_AGENT = new Set('agent agents one session harness guy bot thread'.split(' '))
 const AN_AGENT_IS = new Set('agent con thằng đứa bên'.split(' '))
-const DETERMINERS = new Set('the my our that this'.split(' ')), PLACES = new Set('in on at of from'.split(' '))
+const DETERMINERS = new Set('the my our that this'.split(' ')), OURS = new Set(['my', 'our']), PLACES = new Set('in on at of from'.split(' '))
 /** "What is next?", "what about later?" */
 const WHEN = new Set('later now soon today tonight tomorrow yesterday morning evening night week month next last first second third then again sau mai nay'.split(' '))
 /** Right after these somebody is meant, whatever they are called, and before these somebody was. */
@@ -331,6 +331,9 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
   /** A name stands at [at]: after "tell", "tell the". */
   const stands = (at: number): boolean => { const before = DETERMINERS.has(words[at - 1]) ? words[at - 2] : words[at - 1]; return before !== undefined && BEFORE_A_NAME.has(before) }
 
+  /** Somebody is told or asked something before [at]: there even a word like any other may be a name that was heard wrong, "tell dogs to wait". Elsewhere
+   *  it is what it always is: "how good is my cover" was of one called Guide, and of one called "book cover prices" that they had stopped (2026-12-30). */
+  const isTold = (at: number): boolean => words.slice(0, at).some((word) => TOLD_TO.has(word))
   /** It is called as a word is that they say all day: only as it is written, and where a name stands, is that the agent. "Tell that one to wait" went
    *  to one called "1", and "yes, but only for the US" was lost to one called "Yes" (2026-12-29). */
   const isWord = (agent: ChiefAgent): boolean => isAWord(joined(names.get(agent.id)!.full))
@@ -390,7 +393,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
         else if (whole.length >= 6 && Math.abs(said.length - whole.length) <= whole.length * 0.35) {
           const alike = alikeWhole(said, whole, 0.64)
           if (alike >= 0.78 || (alike >= 0.64 && length > 1 && stands(from) && sound(said)[0] === sound(whole)[0])) take(agent, heard, SURE + alike * 0.15)
-        } else if (length === 1 && size === 1 && stands(from) && sameWord(said, whole)) take(agent, said, SURE + alikeWhole(said, whole) * 0.15)
+        } else if (length === 1 && size === 1 && stands(from) && sameWord(said, whole) && (isTold(from) || !isEveryday(heard))) take(agent, said, SURE + alikeWhole(said, whole) * 0.15)
       }
       // Two of its words, one of them its own; or that one alone, where a name stands.
       const own = telling(form)
@@ -399,7 +402,7 @@ export function mentioned(agents: ChiefAgent[], text: string, of: (agent: ChiefA
       // Two of them, and not one twice: "đúng, đúng, thằng" all sound like the "think" of a name (2026-12-29).
       const rare = there.filter(({ word }) => weigh(word) === 1), several = new Set(there.map(({ is }) => is)).size
       if (rare.length && several >= 2 && several / Math.min(own.length, 3) >= 0.6) take(agent, there.map(({ word }) => word).join(' '), SURE)
-      else if (rare.length) take(agent, rare[0].word, rare.some(({ word, at }) => word.length >= 4 && stands(at)) ? SURE : 0.5)
+      else if (rare.length) take(agent, rare[0].word, rare.some(({ word, at, is }) => word.length >= 4 && stands(at) && (isTold(at) || (word === is && !OURS.has(words[at - 1]!)))) ? SURE : 0.5)
     }
   }
   // A name inside another's ("Site" in "Site planner") is not said when the longer one is.

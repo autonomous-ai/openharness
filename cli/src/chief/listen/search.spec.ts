@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
 import { Kept } from './kept.js'
-import { search } from './search.js'
+import { search, WRITERS } from './search.js'
 
 const START = Date.parse('2026-12-20T00:00:00.000Z')
 let folder: string
@@ -21,12 +21,52 @@ function write(agent: string, lines: Array<[hour: number, text: string]>, machin
 }
 const find = async (words: string, options = {}): Promise<string[]> => (await search(kept, words, { agentOf, ...options })).map(({ agent, message }) => `${agent.id}: ${message.text}`)
 
-it('finds what holds every word, in any order and case, newest first over every agent', async () => {
+it('finds what has the words, in any order and case, what has all of them first and the newest of these before the others', async () => {
   write('a', [[1, 'The build is green'], [5, 'green light for the build'], [6, 'the build is red']])
   write('b', [[3, 'BUILD: Green again'], [4, 'nothing here']])
-  expect(await find('green build')).toEqual(['a: green light for the build', 'b: BUILD: Green again', 'a: The build is green'])
-  expect(await find('green purple')).toEqual([])
+  expect(await find('green build')).toEqual(['a: green light for the build', 'b: BUILD: Green again', 'a: The build is green', 'a: the build is red'])
+  expect(await find('purple')).toEqual([])
   expect(await find('  ')).toEqual([])
+})
+
+it('says how much of the words each has: a rare one is more of them than a common one', async () => {
+  write('a', [[1, 'The harbor film is cut'], ...Array.from({ length: 40 }, (_, i): [number, string] => [2 + i / 100, `film ${i}`])])
+  const found = await search(kept, 'harbor film', { agentOf, limit: 40 })
+  expect(found[0]).toMatchObject({ part: 1, message: { text: 'The harbor film is cut' } })
+  expect(found[1]!.part).toBeLessThan(0.3)
+  write('b', [[3, 'harbor again']])
+  expect((await search(kept, 'harbor film', { agentOf })).find(({ agent }) => agent.id === 'b')!.part).toBeGreaterThan(0.7)
+  // One that nobody wrote may be one that was heard wrong: beside a rare one it is not missed, beside a common one it is.
+  expect((await search(kept, 'harbor flim', { agentOf }))[0]!.part).toBeGreaterThan(0.6)
+  expect((await search(kept, 'film habror', { agentOf }))[0]!.part).toBeLessThan(0.55)
+})
+
+it('puts an answer before what was told in passing, between two calls', async () => {
+  kept.append('m', 'a', [{ at: new Date(START + 3_600_000).toISOString(), from: 'agent', text: 'The export is ready.' }, { at: new Date(START + 7_200_000).toISOString(), from: 'agent', text: 'The export is ready, but one file is odd: reading that one again.', update: true }])
+  expect(await find('export ready')).toEqual(['a: The export is ready.', 'a: The export is ready, but one file is odd: reading that one again.'])
+  expect((await search(kept, 'export ready', { agentOf })).map(({ message }) => message.update)).toEqual([undefined, true])
+})
+
+it('puts what is new before what is old, and what has the words near to one another before what has them a page apart', async () => {
+  write('a', [[1, 'The price of the kitchen is 40'], [100, 'The price of the kitchen is 50']])
+  expect(await find('kitchen price')).toEqual(['a: The price of the kitchen is 50', 'a: The price of the kitchen is 40'])
+  write('b', [[101, `The price list came. ${'More on that below. '.repeat(120)}Somebody cleaned the kitchen.`]])
+  expect((await find('kitchen price'))[0]).toBe('a: The price of the kitchen is 50')
+})
+
+it('takes a word only where one begins with it, and what an agent is called for a word of all it writes', async () => {
+  write('a', [[1, 'the commit is in'], [2, 'we limit it']])
+  expect(await find('mit')).toEqual([])
+  expect(await find('commi')).toEqual(['a: the commit is in'])
+  write('b', [[3, 'all five have a price now']])
+  const called = (machine: string, id: string): ChiefAgent => ({ ...agentOf(machine, id), name: id === 'b' ? 'MIT projects' : 'Site' })
+  expect((await search(kept, 'mit price', { agentOf: called })).map(({ message, part }) => [message.text, part])).toEqual([['all five have a price now', 1]])
+})
+
+it('finds a word with a letter that is no English one, large or small', async () => {
+  write('a', [[1, 'Đèn đã sáng'], [2, 'cái đèn này']])
+  expect(await find('đèn')).toHaveLength(2)
+  expect(await find('ĐÈN')).toHaveLength(2)
 })
 
 it('finds words with marks, quotes and line ends in them', async () => {
@@ -43,12 +83,12 @@ it('finds words with marks, quotes and line ends in them', async () => {
 
 it('costs no more for a word that every line has beside one that none has', async () => {
   write('a', Array.from({ length: 12_000 }, (_, i): [number, string] => [i / 1_000, `the build number ${i} ${'and so on '.repeat(20)}`]))
-  const cost = async (words: string): Promise<number> => { const from = performance.now(); expect(await find(words)).toEqual([]); return performance.now() - from }
-  const one = await cost('zebra')
-  expect(await cost('build zebra')).toBeLessThan(one * 10 + 100)
+  const cost = async (words: string, first: string | undefined): Promise<number> => { const from = performance.now(); expect((await find(words))[0]).toBe(first); return performance.now() - from }
+  const one = await cost('zebra', undefined), newest = `a: the build number 11999 ${'and so on '.repeat(20)}`
+  expect(await cost('build zebra', newest)).toBeLessThan(one * 10 + 100)
   // Also where the other word is in the file, and in none of those lines.
   write('b', [[13, 'a zebra']])
-  expect(await cost('build zebra')).toBeLessThan(one * 10 + 100)
+  expect(await cost('build zebra', 'b: a zebra')).toBeLessThan(one * 10 + 100)
 })
 
 it('keeps to one agent, to a time, and to so many', async () => {
@@ -56,7 +96,7 @@ it('keeps to one agent, to a time, and to so many', async () => {
   write('b', [[40, 'deploy b']])
   expect(await find('deploy')).toHaveLength(20)
   expect(await find('deploy', { limit: 2 })).toEqual(['b: deploy b', 'a: deploy 29'])
-  expect(await find('deploy', { agent: 'a', limit: 1 })).toEqual(['a: deploy 29'])
+  expect(await find('deploy', { agents: ['a'], limit: 1 })).toEqual(['a: deploy 29'])
   expect(await find('deploy', { since: new Date(START + 28 * 3_600_000).toISOString() })).toEqual(['b: deploy b', 'a: deploy 29', 'a: deploy 28'])
 })
 
@@ -71,7 +111,10 @@ it('finds what somebody wrote behind any number of commands with the same words'
   write('a', [[1, 'Scores now: kitchen 74, garden 51'], [2, 'The kitchen score is the best so far']])
   kept.append('m', 'a', Array.from({ length: 300 }, (_, i) => ({ at: new Date(START + (3 + i) * 3_600_000).toISOString(), from: i % 9 ? 'tool' as const : 'harness' as const, text: `cat kitchen-${i}.txt | score` })))
   expect(await find('kitchen score', { limit: 8 })).toHaveLength(8)
-  expect(await find('kitchen score', { limit: 8, said: true })).toEqual(['a: The kitchen score is the best so far', 'a: Scores now: kitchen 74, garden 51'])
+  expect(await find('kitchen score', { limit: 8, by: WRITERS })).toEqual(['a: The kitchen score is the best so far', 'a: Scores now: kitchen 74, garden 51'])
+  // What the person said of it, behind any number of agents that wrote to one another.
+  kept.append('m', 'a', [{ at: new Date(START + 400 * 3_600_000).toISOString(), from: 'person', text: 'The kitchen score is all I want to hear of' }, ...Array.from({ length: 60 }, (_, i) => ({ at: new Date(START + (401 + i) * 3_600_000).toISOString(), from: 'other' as const, text: `kitchen score ${i}` }))])
+  expect(await find('kitchen score', { limit: 8, by: ['person'] })).toEqual(['a: The kitchen score is all I want to hear of'])
 })
 
 it('shows nothing of an agent that is no longer known', async () => {
