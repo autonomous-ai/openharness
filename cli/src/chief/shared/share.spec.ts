@@ -479,19 +479,20 @@ describe('where they are', () => {
   let desk: Computer, laptop: Computer
   /** Where Chief may begin a talk. */
   const where = (): string[] => net.filter(({ share }) => share.mayBegin).map(({ id }) => id)
-  beforeEach(async () => {
+  /** The two of them, with the desk's clock so far off. */
+  const two = async (skew = 0): Promise<void> => {
+    for (const { share } of net.splice(0)) share.stop();
     [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
+    desk.skew = skew
     await desk.plug()
     await pass(1_000)
     await laptop.plug()
-  })
+  }
+  beforeEach(() => two())
 
   it('is where a Pro came last until they do anything, and then where they did it last, however far apart the clocks are', async () => {
     expect(where()).toEqual(['laptop'])
-    for (const { share } of net.splice(0)) share.stop();
-    [desk, laptop] = [new Computer('desk'), new Computer('laptop')]
-    laptop.skew = 3 * 60 * 60_000
-    await desk.plug(); await laptop.plug()
+    await two(-3 * 60 * 60_000)
     for (const one of [desk, laptop, desk]) {
       await one.touch()
       expect(where()).toEqual([one.id])
@@ -523,10 +524,25 @@ describe('where they are', () => {
 
   it('is still so after the devices started again, on either', async () => {
     await desk.touch(); await laptop.touch(); await desk.touch()
-    await laptop.restart()
-    expect(where()).toEqual(['desk'])
-    await desk.restart()
-    expect(where()).toEqual(['desk'])
+    for (const one of [desk, laptop]) {
+      await one.restart()
+      expect(where()).toEqual(['desk'])
+    }
+  })
+
+  it('is heard of a computer whose clock was set back while it was away', async () => {
+    await two(60 * 60_000)
+    await desk.touch()
+    laptop.share.gone('desk')
+    desk.share.stop()
+    desk.skew = 0
+    desk.share = desk.start()
+    laptop.share.back('desk')
+    await desk.plug()
+    await laptop.touch()
+    expect(where()).toEqual(['laptop'])
+    await desk.touch(true)
+    expect([where(), laptop.talks]).toEqual([['desk'], true])
   })
 
   it('is where there is a Pro: one that was unplugged begins no talk, and what they did meanwhile counts when it is back', async () => {

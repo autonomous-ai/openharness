@@ -420,11 +420,17 @@ once to every computer where Chief is at work: the greatest is where they are, a
 talk there and nowhere else, on the Pro that was touched last if there are several; with that one asleep or quiet, nowhere.
 Before any move is known it is where a Pro came last.
 
-**One talk.** What it stands on is in its last line: what was just put to them, and what they picked that is still to come.
-So every computer has it before they can walk to the next, and so has a Chief that starts again. A tap on the light or on a
-row of another Pro takes it over. Here it ends in that moment (`chief.over`), and what is on its way to an agent still
-arrives; there they lead, as after every tap, a yes is to what was asked here, and when they say nothing Chief says that
-again. When Chief last began one, for which decisions, and until when they said "later" is read from the lines too: once in
+**One talk.** A tap on the light, or on a row, of another Pro takes the talk over. Here it ends in that moment
+(`chief.over`, 30 ms after the tap), and what is on its way to an agent still arrives. There they lead, as after every
+tap: a yes is to what was asked here, the next that they had picked comes by itself, and when they say nothing Chief says
+again what the talk stood on.
+
+That is in its last line: what was just put to them, and what they picked that is still to come. The computer that loses
+the talk gives it at once, so it is there 50 ms after the tap, before they have said a word, and a Chief that starts again
+has it too. Each line is written after those it follows, whatever the clock there says, so the last is known: by clocks
+alone a yes went to the question before it.
+
+When Chief last began a talk, for which decisions, and until when they said "later" is read from the lines too: once in
 ten minutes is once on all of them. While a talk is on, looks give way on every computer.
 
 **Never twice.** Before words for a decision go to an agent, the other Chiefs at work are asked for it, 700 ms at most, and
