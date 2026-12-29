@@ -13,7 +13,7 @@ import { timeIn, whenSaid } from './when.js'
 import type { Decision } from '../types.js'
 
 /** One that waits, as DECISIONS has it, in its order. */
-export interface Row { id: string; topic: string; agent: string; question?: string; options?: string[]; urgent?: true }
+export interface Waits { id: string; topic: string; agent: string; question?: string; options?: string[] }
 export interface Before {
   /** Those that were just named to them (`whatWaits`): a plain yes takes them, and "the first one" is the first of these. */
   offered?: string[]
@@ -21,10 +21,14 @@ export interface Before {
   asked?: Pick<Decision, 'id' | 'options' | 'spoken'>
   /** What they picked and has not come yet. */
   queue: string[]
+  /** What they were just asked a minute for, or whether it may wait [until] then: a time by itself is for these. */
+  about?: { ids: string[]; until?: number }
 }
-/** `later` beside `take`: "the camera now, the rest tomorrow". `rest`: they said "the rest", not which. */
+/** `all`: they ask what waits. `next`: the one after this. `later` beside `take`: "the camera now, the rest tomorrow". `rest`:
+ *  they said "the rest", not which. */
 export type Picked =
   | { all: true }
+  | { next: true }
   | { take: string[]; later?: string[]; until?: number; rest?: true }
   | { skip: string[] }
   | { later: string[]; until: number; rest?: true }
@@ -76,10 +80,13 @@ const TOGETHER = 'both|both of them|all three|all three of them|the three|those 
 /** All but one: "everything except the lamp", "tất cả trừ đèn". */
 const BUT = /^(.*?)(?:^| )(but not|and not|except for|except|excluding|apart from|other than|without|but|minus|ngoại trừ|ngoài|trừ ra|trừ|nhưng không|mà không|không có|chứ không(?: phải)?|not)(?: )(.+)$/u
 const LEAVE = start('(?:let s |we can |you can |i want to |please |just )*(?:not|don t do|do not do|don t bring|no need for|skip|skip over|leave out|leave|forget|forget about|pass on|ignore|never mind|i (?:don t|do not) (?:want|need)|no(?! (?:the|that|this|it)(?: |$)))|(?:(?:anh|em|chị|tôi|mình) )?(?:không lấy|không làm|không cần|không phải|không|chưa cần|đừng|bỏ qua|bỏ|khỏi|khỏi cần|trừ|miễn)')
+const KEEP = start('keep|hold on to|giữ|giữ lại|để lại'), RATHER = start('no|nope|nah|yes|yeah|make it|make that|rather|better|say|let s say|không|ừ|thôi')
 const CAN_WAIT = end('can wait|can stay|not now|is not urgent|isn t urgent|not (?:that |so )?urgent|not important|out|out of it|off|alone|for now|chưa cần|chưa gấp|không gấp|không cần|khỏi|bỏ|bỏ đi|từ từ')
 /** The one they were just asked: leave it where it is, and go on. */
-const THIS_ONE = whole('(?:(?:ok|okay|no|well|uh|um|let s|can we|just|please|then) )*(?:skip|skip (?:it|this|that)(?: one)?|skip to the next(?: one)?|pass|pass on (?:it|this|that)(?: one)?|not (?:this|that)(?: one)?|not (?:this|that) one now|leave (?:this|that) one|move on|next|next one|next please|the next one|next question|go to the next(?: one)?|on to the next(?: one)?)(?: (?:please|for now|then|now|chief|thanks))*'
-  + '|(?:(?:ừ|thôi|ờ|à|rồi|vậy|khoan) )*(?:bỏ qua|bỏ qua đi|bỏ qua (?:cái|câu|việc|vụ) (?:này|đó)|bỏ (?:cái|câu|việc|vụ) (?:này|đó)|không phải (?:cái|việc|vụ) (?:này|đó)|khỏi (?:cái|việc|vụ) (?:này|đó)|(?:cái|câu|việc|vụ) (?:tiếp|tiếp theo|kế|kế tiếp)|tiếp theo|(?:qua|sang|chuyển qua|chuyển sang|tới) (?:cái|câu|việc|vụ) (?:khác|tiếp|tiếp theo|kế|sau))(?: (?:đi|nhé|nha|ạ|em))*')
+const THIS_ONE = whole('(?:(?:ok|okay|no|well|uh|um|let s|can we|just|please|then) )*(?:skip (?:it|this|that)(?: one)?|pass on (?:it|this|that)(?: one)?|not (?:this|that)(?: one)?|not (?:this|that) one now|leave (?:this|that) one)(?: (?:please|for now|then|now|chief|thanks))*'
+  + '|(?:(?:ừ|thôi|ờ|à|rồi|vậy|khoan) )*(?:bỏ qua đi|bỏ qua (?:cái|câu|việc|vụ) (?:này|đó)|bỏ (?:cái|câu|việc|vụ) (?:này|đó)|không phải (?:cái|việc|vụ) (?:này|đó)|khỏi (?:cái|việc|vụ) (?:này|đó))(?: (?:đi|nhé|nha|ạ|em))*')
+const NEXT_ONE = whole('(?:(?:ok|okay|no|well|uh|um|let s|can we|just|please|then) )*(?:skip to the next(?: one)?|move on|next|next one|next please|the next one|next question|go to the next(?: one)?|on to the next(?: one)?)(?: (?:please|for now|then|now|chief|thanks))*'
+  + '|(?:(?:ừ|thôi|ờ|à|rồi|vậy|khoan) )*(?:(?:cái|câu|việc|vụ) (?:tiếp|tiếp theo|kế|kế tiếp)|tiếp theo|(?:qua|sang|chuyển qua|chuyển sang|tới) (?:cái|câu|việc|vụ) (?:khác|tiếp|tiếp theo|kế|sau))(?: (?:đi|nhé|nha|ạ|em))*')
 
 const COUNTED = ['zero không', 'one một', 'two hai', 'three ba', 'four bốn', 'five năm', 'six sáu', 'seven bảy', 'eight tám', 'nine chín', 'ten mười', 'eleven', 'twelve']
 const NUMBERS = new Map(COUNTED.flatMap((words, n) => words.split(' ').map((word): [string, number] => [word, n])))
@@ -150,10 +157,10 @@ function common(a: string, b: string): number {
 
 /** The rows as they may be named. A word is looked up in all of them once, however a sentence is cut. */
 class Names {
-  private readonly all: Array<{ row: Row; topic: string[]; agent: string[]; about: string[] }>
+  private readonly all: Array<{ row: Waits; topic: string[]; agent: string[]; about: string[] }>
   private readonly known = new Map<string, Array<{ by: number; isAsked: boolean }>>()
 
-  constructor(rows: readonly Row[]) {
+  constructor(rows: readonly Waits[]) {
     this.all = rows.map((row) => ({ row, topic: words(row.topic).filter((word) => !SMALL.has(word)), agent: words(row.agent), about: words(`${row.question ?? ''} ${(row.options ?? []).join(' ')}`).filter((word) => word.length > 3 && content(word).length > 0).map(stem) }))
   }
 
@@ -269,7 +276,7 @@ function answers(asked: NonNullable<Before['asked']>, text: string): boolean {
 }
 
 /** Which of [rows], as they are in DECISIONS, they pick with [said], or what they want of them. Null: something else was said. */
-export function pick(said: string, rows: readonly Row[], before: Before, now: number): Picked | null {
+export function pick(said: string, rows: readonly Waits[], before: Before, now: number): Picked | null {
   if (asksWhatWaits(said)) return { all: true }
   // "Cái thứ hai" is the second one, and "thứ hai" is Monday.
   said = said.normalize('NFC').replace(/(cái|việc|vụ|câu) thứ (hai|ba|tư|năm|sáu|bảy)/giu, (_, what: string, nth: string) => `${what} số ${nth.toLowerCase() === 'tư' ? 'bốn' : nth}`)
@@ -278,10 +285,11 @@ export function pick(said: string, rows: readonly Row[], before: Before, now: nu
   if ([doubts, asksBackground, asksPicture, asksOptions, asksDecided, asksStatus].some((asks) => asks(said)) && !/^(?:what|how) about /.test(text)) return null
   const ids = rows.map(({ id }) => id), here = (some: readonly string[]): string[] => some.filter((id) => ids.includes(id))
   const offered = here(before.offered ?? []), queue = here(before.queue)
-  // The list was said last: what was asked before it is not what they answer.
-  const asked = offered.length ? undefined : before.asked
+  // The list, or whether some can wait, was said last: what was asked before that is not what they answer.
+  const asked = offered.length || before.about ? undefined : before.asked
   if (asked && answers(asked, said)) return null
-  if (THIS_ONE.test(text)) return asked ? { skip: [asked.id] } : null
+  if (NEXT_ONE.test(text)) return { next: true }
+  if (shortOf(said) === 'skip' || THIS_ONE.test(text)) return asked ? { skip: [asked.id] } : null
 
   const known = new Names(rows), isListed = ON_LIST.test(text), from = offered.length && !isListed ? offered : ids
   /** "The rest": what was not named to them, is not asked and not picked; or, with nothing else left, what they picked. */
@@ -302,6 +310,17 @@ export function pick(said: string, rows: readonly Row[], before: Before, now: nu
     return whole(EVERY).test(what) && (offered.length || (!asked && /(?:^| )(?:list|decisions|danh sách)(?= |$)/u.test(what)) || (!asked && what !== phrase && LEAD.test(phrase))) ? ids : undefined
   }
 
+  const about = here(before.about?.ids ?? [])
+  if (about.length) {
+    const when = untilIn(text, now), until = before.about!.until
+    if (when?.isDay && !peel(when.left, PUT_OFF, OFF, RATHER)) return { later: about, until: when.until }
+    if (until !== undefined) {
+      if (isPlainYes(said)) return { later: about, until }
+      // "Yes, but not the lamp", "keep the lamp".
+      const out = BUT.exec(text)?.[3] ?? (LEAVE.test(text) || KEEP.test(text) ? peel(text, LEAVE, KEEP) : undefined), found = out ? names(out) : null
+      if (found) { if ('which' in found) return { which: found.which }; const later = about.filter((id) => !found.ids.includes(id)); return later.length ? { later, until } : null }
+    }
+  }
   if (offered.length && isPlainYes(said)) return { take: offered }
   if (isNo(said)) return null
   const all = every(text)
@@ -352,6 +371,12 @@ export function pick(said: string, rows: readonly Row[], before: Before, now: nu
   return { take: found.ids, ...(found.rest && { rest: true as const }) }
 }
 
+/** The one of [rows] that they name, and want to talk about now: "let's do the lamp arm", "what about the camera prices?" */
+export function wantsTopic(rows: readonly Waits[], said: string): string | undefined {
+  const got = pick(said, rows, { queue: [] }, 0)
+  return got && 'take' in got && got.take.length === 1 && !got.later ? got.take[0] : undefined
+}
+
 // ── What is said ──────────────────────────────────────────────────────────────────────────────────────
 
 const upper = (text: string): string => text.replace(/^\p{Ll}/u, (first) => first.toUpperCase())
@@ -373,11 +398,17 @@ export function inWords(topic: string, tongue: Tongue): string {
 }
 
 /** "Twenty. The camera prices, the lamp arm and Mac 2 matter most. Which ones?" Up to three are all named. */
-export function whatWaits(rows: readonly Row[], tongue: Tongue): string {
+export function whatWaits(rows: readonly Waits[], tongue: Tongue): string {
   const names = list(rows.slice(0, NAMED).map(({ topic }) => inWords(topic, tongue)), tongue === 'vi' ? 'và' : 'and'), n = countSaid(rows.length, tongue)
-  if (!rows.length) return tongue === 'vi' ? 'Không có gì.' : 'Nothing.'
-  if (tongue === 'vi') return rows.length === 1 ? `Có một việc: ${names}. Nói luôn nhé?` : rows.length <= NAMED ? `Có ${n} việc: ${names}. Cái nào trước?` : `Có ${n} việc. Gấp nhất là ${names}. Cái nào trước?`
-  return rows.length === 1 ? `One thing: ${names}. Now?` : rows.length <= NAMED ? `${upper(n)}: ${names}. Which one first?` : `${upper(n)}. ${upper(names)} matter most. Which ones?`
+  if (tongue === 'vi') return rows.length <= NAMED ? `Có ${n} việc: ${names}. Cái nào trước?` : `Có ${n} việc. Gấp nhất là ${names}. Cái nào trước?`
+  return rows.length <= NAMED ? `${upper(n)}: ${names}. Which one first?` : `${upper(n)}. ${upper(names)} matter most. Which ones?`
+}
+
+/** "Three more: the welcome script, the guide structure and the cadence image." */
+export function moreWaits(rows: readonly Waits[], tongue: Tongue): string {
+  const names = list(rows.slice(0, NAMED).map(({ topic }) => inWords(topic, tongue)), tongue === 'vi' ? 'và' : 'and'), n = countSaid(rows.length, tongue)
+  if (tongue === 'vi') return rows.length <= NAMED ? `Còn ${n} việc: ${names}.` : `Còn ${n} việc. Gấp nhất là ${names}.`
+  return rows.length <= NAMED ? `${upper(n)} more: ${names}.` : `${upper(n)} more. ${upper(names)} matter most.`
 }
 
 /** "The other seventeen tomorrow at 9?": said back before many are put off at once. */
@@ -386,14 +417,23 @@ export function restSaid(n: number, until: number, now: number, tongue: Tongue):
   if (tongue === 'vi') return `${n === 1 ? 'Cái còn lại' : `${upper(countSaid(n, 'vi'))} việc còn lại`} để ${when} nhé?`
   return `The other ${n === 1 ? 'one' : countSaid(n, 'en')} ${when}?`
 }
-/** The same of those they named, or of all there are. */
-export function laterSaid(later: readonly string[], until: number, rows: readonly Row[], now: number, tongue: Tongue): string {
-  const when = whenSaid(until, now, tongue), names = rows.filter(({ id }) => later.includes(id)).map(({ topic }) => inWords(topic, tongue))
-  const what = names.length <= NAMED ? list(names, tongue === 'vi' ? 'và' : 'and') : tongue === 'vi' ? `cả ${countSaid(names.length, 'vi')} việc` : `all ${countSaid(names.length, 'en')}`
-  return tongue === 'vi' ? `${upper(what)} để ${when} nhé?` : `${upper(what)} ${when}?`
+/** By name up to three, else with how many. */
+function theseSaid(ids: readonly string[], rows: readonly Waits[], tongue: Tongue): string {
+  const names = rows.filter(({ id }) => ids.includes(id)).map(({ topic }) => inWords(topic, tongue))
+  return names.length <= NAMED ? list(names, tongue === 'vi' ? 'và' : 'and') : tongue === 'vi' ? `cả ${countSaid(names.length, 'vi')} việc` : `all ${countSaid(names.length, 'en')}`
+}
+/** "All seven tomorrow at 9?": the same of those they spoke of as all. */
+export function laterSaid(later: readonly string[], until: number, rows: readonly Waits[], now: number, tongue: Tongue): string {
+  const when = whenSaid(until, now, tongue), these = upper(theseSaid(later, rows, tongue))
+  return tongue === 'vi' ? `${these} để ${when} nhé?` : `${these} ${when}?`
+}
+/** "Okay, the lamp arm tomorrow at 9.": that it is done, by name, so that one heard wrong is heard. Of none: the time alone. */
+export function offSaid(later: readonly string[], until: number, rows: readonly Waits[], now: number, tongue: Tongue): string {
+  const when = whenSaid(until, now, tongue), these = theseSaid(later, rows, tongue)
+  return tongue === 'vi' ? `[cheerful] Ừ, ${these && `${these} để `}${when} nhé.` : `[cheerful] Okay, ${these && `${these} `}${when}.`
 }
 /** Of those that their words fit alike: "The lamp arm, or the lamp voice?" */
-export function whichSaid(topics: readonly string[], tongue: Tongue): string {
+export function whichTopicSaid(topics: readonly string[], tongue: Tongue): string {
   const some = topics.slice(0, NAMED).map((topic) => inWords(topic, tongue)), or = tongue === 'vi' ? 'hay' : 'or'
   if (topics.length > NAMED) return tongue === 'vi' ? `Có ${countSaid(topics.length, 'vi')} cái như vậy: ${list(some, 'và')}… Cái nào?` : `${upper(countSaid(topics.length, 'en'))} fit that: ${list(some, 'and')} among them. Which one?`
   return `${upper(some.slice(0, -1).join(', '))}, ${or} ${some.at(-1)}?`

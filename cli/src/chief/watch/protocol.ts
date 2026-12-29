@@ -62,6 +62,8 @@ export interface ChiefEvent {
     /** Of `sent`: left out while nobody knows. */
     arrived?: boolean
   }>
+  /** Of an answer to the person, from their last word to Chief's first. [slow]: more than twice the middle of their last ones. */
+  took?: Array<{ what: 'heard' | 'thought' | 'voice'; ms: number; slow?: true }>
   /** Under way this moment. */
   now?: 'reading' | 'thinking' | 'speaking' | 'sending'
   /** The talk it is part of. On its first event who began it, and why; on its last, once it is over, how it ended. */
@@ -124,8 +126,13 @@ export interface Now {
   doing: Brief[]
   /** Each decision that waits, in the Pro's order where that is known, and else the oldest first. */
   waiting: Array<{ id: string; question: string; t: string; until?: string; topic?: string }>
+  /** The person's talk with Chief that is on, or was over two minutes ago at most: when it began, how often they spoke, and
+   *  how many messages went to agents. */
+  talk?: { id: string; at: string; turns: number; sent: number }
   /** Only while the model is slow, or does not answer. */
   model?: Pace
+  /** Only while Chief looks back over what the person decided before it was there: how many answers it looked at, of how many. */
+  back?: { looked: number; of: number }
   /** Older days are still being read. */
   loading?: true
 }

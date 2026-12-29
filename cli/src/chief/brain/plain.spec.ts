@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { ChiefAgent } from '../types.js'
+import { handles } from './names.js'
 import { asksDone, order, sinceSaid, type SentTo, type Since } from './plain.js'
 
 const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({ id: name, machine: 'm', machineName: 'Desk', name, engine: 'Claude Code', folder: `/work/${name}`, state: 'idle', last: 1, answered: 0, person: 0, personAt: '', at: '2026-12-29T11:40:00.000Z', ...more })
 const TEAM = ['Site', 'Docs', 'Mail', 'Cleaner', 'Lamps', 'Shop monitor', 'Low frequency inference business model', 'chief-cable', 'Disk space', 'Builder 2B'].map((name) => agent(name))
 /** "Site, Docs: Stop. | is the price page live", as they said it to [team]. */
-const got = (heard: string, team = TEAM): string => { const one = order(heard, team); return one ? `${one.agents.join(', ')}: ${one.message}${one.besides ? ` | ${one.besides}` : ''}` : '-' }
+const got = (heard: string, team = TEAM): string => { const one = order(heard, team); return one ? `${one.agents?.join(', ') ?? `${one.asks}?`}: ${one.message}${one.besides ? ` | ${one.besides}` : ''}` : '-' }
 
 describe('an order', () => {
   it.each([
@@ -14,7 +15,7 @@ describe('an order', () => {
     ['ask mail and docs to hold the letters', 'Mail, Docs: Hold the letters.'],
     ['please have cleaner wait', 'Cleaner: Wait.'],
     ['can you tell docs to use the blue picture', 'Docs: Use the blue picture.'],
-    ['ok tell the cleaner to stop deleting things', 'Cleaner: Stop deleting things.'],
+    ['ok tell the cleaner to stop deleting things', 'Cleaner?: Stop deleting things.'],
     ['uh tell um site to go on', 'Site: Go on.'],
     ['tell site not to ship it', 'Site: Do not ship it.'],
     ['tell site to not ship it yet', 'Site: Do not ship it yet.'],
@@ -26,17 +27,17 @@ describe('an order', () => {
     ['tell docs we launch on monday', 'Docs: We launch on monday.'],
     ['tell site I want the blue one on top', 'Site: I want the blue one on top.'],
     ['tell site it can go on', 'Site: You can go on.'],
-    ['tell the lamps it should wait', 'Lamps: You should wait.'],
-    ['i want site to stop now', 'Site: Stop now.'],
-    ['i need docs to finish the page tonight', 'Docs: Finish the page tonight.'],
-    ["i don't want site to ship today", "Site: Don't ship today."],
-    ['get the cleaner to stop please', 'Cleaner: Stop.'],
+    ['tell the lamps it should wait', 'Lamps?: You should wait.'],
+    ['i want site to stop now', 'Site?: Stop now.'],
+    ['i need docs to finish the page tonight', 'Docs?: Finish the page tonight.'],
+    ["i don't want site to ship today", "Site?: Don't ship today."],
+    ['get the cleaner to stop please', 'Cleaner?: Stop.'],
     ['let docs know the tests are red', 'Docs: The tests are red.'],
-    ['let site go on', 'Site: Go on.'],
+    ['let site go on', 'Site?: Go on.'],
     ['remind mail to check the list', 'Mail: Check the list.'],
     ['tell the shop monitor to restart', 'Shop monitor: Restart.'],
     ['tell the inference business one to pause', 'Low frequency inference business model: Pause.'],
-    ['tell sight to wait for docs', 'Site: Wait for docs.'],
+    ['tell sight to wait for docs', 'Site?: Wait for docs.'],
     ['tell both site and docs to wait', 'Site, Docs: Wait.'],
     ["tell site to wait until i'm back", "Site: Wait until i'm back."],
     ['tell docs to stop when it is done', 'Docs: Stop when it is done.'],
@@ -60,7 +61,7 @@ describe('an order', () => {
     ['tell docs to use the first picture', 'Docs: Use the first picture.'],
     // "Docs plus" sounds like "Disk space".
     ['tell docs plus site to stop', 'Docs, Site: Stop.'],
-    ['ask chip cable to try once more', 'chief-cable: Try once more.'],
+    ['ask chip cable to try once more', 'chief-cable?: Try once more.'],
     ['tell builder two b to go on', 'Builder 2B: Go on.'],
     ['tell docs to wait until i say so', 'Docs: Wait until i say so.'],
     ['tell docs to check whether the page is up', 'Docs: Check whether the page is up.'],
@@ -91,9 +92,9 @@ describe('an order', () => {
     ['bảo site đừng đăng hôm nay', 'Site: Đừng đăng hôm nay.'],
     ['nhắn site giá là hai mươi đô', 'Site: Giá là hai mươi đô.'],
     ['báo docs là mai ra mắt', 'Docs: Mai ra mắt.'],
-    ['cho site nghỉ tới mai', 'Site: Nghỉ tới mai.'],
-    ['anh muốn site dừng ngay', 'Site: Dừng ngay.'],
-    ['anh không muốn site đăng hôm nay', 'Site: Không đăng hôm nay.'],
+    ['cho site nghỉ tới mai', 'Site?: Nghỉ tới mai.'],
+    ['anh muốn site dừng ngay', 'Site?: Dừng ngay.'],
+    ['anh không muốn site đăng hôm nay', 'Site?: Không đăng hôm nay.'],
     ['làm ơn bảo mail đợi', 'Mail: Đợi.'],
     ['em ơi bảo docs viết ngắn lại', 'Docs: Viết ngắn lại.'],
     ['bảo site chờ tới khi anh về', 'Site: Chờ tới khi anh về.'],
@@ -111,7 +112,7 @@ describe('an order', () => {
     ['bảo site đăng lúc chín giờ', 'Site: Đăng lúc chín giờ.'],
     ['bảo site đừng làm gì', 'Site: Đừng làm gì.'],
     ['chief ơi bảo site dừng lại', 'Site: Dừng lại.'],
-    ['anh cần site dừng', 'Site: Dừng.'],
+    ['anh cần site dừng', 'Site?: Dừng.'],
     ['nhờ docs dịch trang này', 'Docs: Dịch trang này.'],
     ['tell site dừng lại', 'Site: Dừng lại.'],
     ['bảo site dừng lại, còn docs sao rồi', 'Site: Dừng lại. | docs sao rồi'],
@@ -149,6 +150,51 @@ describe('no order that code may carry out', () => {
     expect(got('tell site red to stop', two)).toBe('Site red: Stop.')
     expect(got('tell site to stop', [agent('Site', { state: 'stopped' }), agent('Docs')])).toBe('-')
     expect(got('tell site to stop', [])).toBe('-')
+  })
+
+  it('is none for one that is only told apart as "the other" or "the third" of its name', () => {
+    const many = ['Write singing lamp story', 'Write singing lamp story', 'Write singing lamp story', 'Write lamp singing story', 'Write lamp singing story'].map((name, i) => agent(name, { id: `w${i}`, folder: '/w', machineName: 'Mac 2' }))
+    const names = handles([...many, ...TEAM])
+    for (const { id } of many) {
+      const whom = order(`tell ${names.get(id)} to stop until tomorrow`, [...many, ...TEAM])?.agents
+      if (/^the (?:other|third)/.test(names.get(id)!)) expect(whom, names.get(id)).toBeUndefined()
+      else if (whom) expect(whom).toEqual([id])
+    }
+    expect(got('tell the other site to stop')).toBe('-')
+  })
+
+  it('is for the one whose very name they said, though others sound like it', () => {
+    const like = ['Review handoff and await', 'Review handoff and status', 'Review handoff and git', 'Read handoff and wait', 'Review handoff in physical ai playground with the whole team on friday'].map((name) => agent(name))
+    for (const { name } of like) expect(got(`tell ${name.toLowerCase()} to stop until tomorrow`, like), name).toBe(`${name}: Stop until tomorrow.`)
+    expect(got('tell review handoff to stop', like)).toBe('-')
+  })
+
+  // Words about an agent, for somebody in the room or for a thing of that name: asked back at most, and never sent.
+  it.each([
+    // Said to Chief or to somebody in the room, about an agent.
+    'I need Docs to finish first before I decide', 'I want Docs to win this one', 'I would like Docs to be the first page people see', 'I want to tell Docs myself', 'I need to ask Docs something later', 'let me tell Docs myself', 'I will tell Docs tomorrow', 'I told Docs to wait', 'I already told Docs to stop', 'we told Docs to use topics',
+    'you should tell Docs to wait if it asks', 'did you tell Docs to wait', 'when did I tell Docs to stop', 'why did you tell Docs to stop', 'who told Docs to stop', 'should I tell Docs to wait', 'should we have Docs wait', 'can Docs wait', 'is it okay to have Docs wait', 'remind me to tell Docs to stop',
+    'I have Docs open on my screen', 'have Docs open on the big screen', 'have you seen Docs', 'have Docs run yet', 'let us look at Docs', 'let me see Docs', 'make sure Docs is done', 'get me Docs', 'get Docs on the screen', 'tell me what Docs did', 'tell me when Docs is done', 'ask me about Docs later', 'ask Anna to look at Docs', 'tell Anna to use Docs', 'tell the team Docs is done',
+    "don't tell Docs to stop", 'never tell Docs to stop', 'do not let Docs stop', 'I did not tell Docs to stop', 'nobody should tell Docs to stop', 'I would never tell Docs to stop', 'stop telling Docs to wait', 'no need to tell Docs to wait', 'forget about telling Docs to wait', 'instead of telling Docs to wait we ship it',
+    'tell Docs to wait, no, forget it', 'tell Docs to wait, or maybe not', 'tell Docs to stop, just kidding', 'tell Docs to stop, that was a joke', 'tell Docs to, hmm, what was it', 'tell Docs to do the thing', 'tell Docs to do what we discussed', 'tell Docs to do it like last time', 'tell Docs to use the other one',
+    'if Docs asks tell it to wait', 'tell Docs to stop if I am not back by five', 'tell Docs to delete it when I say so', 'say we tell Docs to stop, what happens', 'what if we tell Docs to stop', 'suppose I tell Docs to stop', 'imagine I tell Docs to stop', 'he said tell Docs to stop', 'she wants me to tell Docs to stop', 'the plan was to tell Docs to stop', 'they asked me to have Docs stop',
+    'tell them to wait', 'ask them to stop', 'tell it to go on', 'tell him to call me', 'tell her I am late', 'text them I am late', 'message mom I am late', 'make it stop', 'let it run', 'have it wait', 'tell the shop I will be there at five', 'text the shop I will be late', 'I want the lamps to be off', 'have the lamps turn off at ten', 'let the mail wait', 'tell the mail guy to come back later', 'ask the shop to hold my order', 'get the mail to send a picture',
+  ])('"%s" goes to nobody by itself', (heard) => { expect(order(heard, ['Site', 'Docs', 'Shop', 'Mail', 'Lamps', 'Theme', 'Free up disk space'].map((name) => agent(name)))?.agents).toBeUndefined() })
+
+  // Names that are words like any other, and people and pronouns that sound like one: "tell them to wait" went to Theme.
+  it.each([
+    'tell them to wait', 'ask them to stop', 'tell them all to stop', 'tell everyone to stop', 'tell the team to stop', 'have them wait outside', 'let them go on', 'get them to stop talking', 'I want them to finish it',
+    'tell him to look up the address', 'ask her to move the camera', 'let us keep the light on', 'have the light on', 'let the light run all night', 'get the bus to wait', 'tell the bus driver to wait', 'have the radio play something', 'let the radio run', 'make it quiet', 'have a look at the stage', 'let me hear the sounds', 'tell me if the light is on', 'ask if the camera works',
+    'tell the reviewer to stop', 'ask the builder to wait', 'tell reviewer to look at it again', 'tell mum to turn the light off', 'ask Tim to touch it up', 'tell Theo to wait', 'tell Beth to stop', 'ask Rob to stop the pipeline', 'tell Cameron to wait', 'tell Ed to stop', 'tell Mike to stop', 'ask Mira to stop',
+  ])('"%s" goes to nobody by itself, whatever the agents are called', (heard) => { expect(order(heard, ['Light', 'Bus', 'Touch', 'Stage', 'Sounds', 'Radio', 'Quiet', 'Welcome', 'Moves', 'Echo', 'Hearing', 'Mood 2', 'Camera', 'Pipeline', 'Builder 2b', 'Reviewer 1', 'Reviewer 4', 'Theme', 'Look-up', 'Mirror PM'].map((name) => agent(name)))?.agents).toBeUndefined() })
+
+  it('is asked back for one that it was only heard alike, or that may be a thing', () => {
+    const some = ['Mirror PM', 'Shop', 'Theme'].map((name) => agent(name))
+    expect(got('ask mira to stop', some)).toBe('Mirror PM?: Stop.')
+    expect(got('tell the shop to wait', some)).toBe('Shop?: Wait.')
+    expect(got('tell shop to wait', some)).toBe('Shop: Wait.')
+    for (const heard of ['tell the shop agent to wait', 'have the shop agent wait', 'i want the shop agent to wait']) expect(got(heard, some), heard).toBe('Shop: Wait.')
+    for (const heard of ['tell them to wait', 'tell the team to stop', 'ask her to stop', 'bảo tụi nó dừng lại', 'tell shop and mira to stop', 'let the shop run', 'have the shop wait']) expect(got(heard, some), heard).toBe('-')
   })
 
   it('never loses a "not" on the way', () => {

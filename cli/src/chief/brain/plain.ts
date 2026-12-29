@@ -7,17 +7,21 @@
  */
 import type { ChiefAgent, ChiefState } from '../types.js'
 import { content, plain, saysBye, saysThanks, tongueOf, type Tongue } from './heard.js'
-import { mentioned, NAMED, named } from './names.js'
+import { mentioned, NAMED, SURE } from './names.js'
 import { arrivedSaid, sayable, sentences } from './speech.js'
 
-export interface Order {
-  /** Whom it is for, by id. */
-  agents: string[]
+export type Order = {
   /** Their own words, turned to speak to it: "Stop until tomorrow." */
   message: string
   /** What they asked or ordered besides, whole. */
   besides?: string
-}
+} & (
+  /** Whom it is for, by id. */
+  | { agents: string[]; asks?: undefined }
+  /** The one it may be for: they are asked first. It was only heard alike ("Mira" for Mirror PM), is a word like any other ("the
+   *  shop"), or this may be a wish and no order ("I want Docs to stop"). */
+  | { asks: string; agents?: undefined }
+)
 
 const either = (words: string): string => `(?:${words})`
 /** One of [words] stands in a text, as a word of its own. */
@@ -44,36 +48,46 @@ const HEADS: Array<[RegExp, Way]> = [
   [/^(?:i (?:want|need|would like)|i'd like) /iu, 'to'], [/^i (?:don't|do not) want /iu, 'not'],
   [/^(?:bảo|kêu|nhờ|dặn|yêu cầu|(?:nhắn|nói|báo)(?: cho| với| tin cho)?) /iu, 'bảo'], [/^cho /iu, 'cho'], [/^(?:anh|chị|tôi|mình) (?:muốn|cần) /iu, 'bảo'], [/^(?:anh|chị|tôi|mình) không muốn /iu, 'không'],
 ]
+/** Said to pass something on, and for nothing else. */
+const TOLD = starts('tell|message|notify|text|remind|ask|order|instruct|bảo|kêu|nhờ|dặn|yêu cầu|nhắn|nói|báo')
 type Way = 'tell' | 'to' | 'do' | 'let' | 'not' | 'bảo' | 'cho' | 'không'
 
 interface Word { text: string; from: number; to: number }
 const wordsOf = (text: string): Word[] => [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((one) => ({ text: one[0].toLowerCase(), from: one.index, to: one.index + one[0].length }))
 /** Around a name, and no part of it. */
-const BESIDE = set('the my our that this both con thằng đứa bên cái cả'), AFTER = set('agent one guy session harness bot thread team')
-const NAME_WORDS = 9
+const BESIDE = set('the my our that this both con thằng đứa bên cái cả'), AFTER = set('agent one session harness bot thread'), A_PERSON = set('guy team')
+/** One of several with one name (names.ts `apart`): who can say which. */
+const ONE_OF = set('other third fourth fifth old number')
+const NAME_WORDS = 12
 
-/** Those named at the start of [text], each of them for sure, and what comes after. Undefined: somebody is not. */
-function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: string } | undefined {
+/** Those named at the start of [text], and what comes after. Undefined: somebody is not. `isMaybe`: one of them was only heard
+ *  alike, or may be a thing of that name ("the shop", "the mail guy"). `areAgents`: they are said to be ("the disk agent"). */
+function namesAt(text: string, agents: ChiefAgent[]): { ids: string[]; rest: string; isMaybe: boolean; areAgents: boolean } | undefined {
   const words = wordsOf(text), ids: string[] = []
+  let isMaybe = false, areAgents = true
   for (let at = 0; ;) {
+    const isThing = words[at]?.text === 'the'
     while (words[at] && BESIDE.has(words[at].text)) at++
+    if (ONE_OF.has(words[at]?.text)) return undefined
     const next = words.slice(at, at + NAME_WORDS).map((word) => word.text).join(' ')
-    // After "tell" a name stands, so one that sounds like it counts.
-    const { one, either: alike } = named(agents, `tell ${next}`), isNext = (heard: string): boolean => `${next} `.startsWith(`${heard} `)
-    if (alike.some(([first]) => isNext(first.heard))) return undefined
-    const found = one.filter(({ heard }) => isNext(heard)).sort((a, b) => b.score - a.score || b.heard.length - a.heard.length)[0]
-    if (!found) return undefined
+    // After "tell" a name stands, so one that sounds like it counts: clear of any other, as its very name always is.
+    const [found, other] = mentioned(agents, `tell ${next}`).filter(({ heard, score }) => score >= SURE && `${next} `.startsWith(`${heard} `))
+    if (!found || (other && found.score - other.score < (found.score === 1 ? 0.04 : 0.1))) return undefined
     if (!ids.includes(found.agent.id)) ids.push(found.agent.id)
-    at += found.heard.split(' ').length
-    while (words[at] && AFTER.has(words[at].text)) at++
-    if (!words[at]) return { ids, rest: '' }
+    const size = found.heard.split(' ').length
+    at += size
+    const isAgent = words[at] !== undefined && AFTER.has(words[at].text), isPerson = words[at] !== undefined && A_PERSON.has(words[at].text)
+    if (isAgent || isPerson) at++
+    areAgents &&= isAgent
+    if (!found.isWritten || isPerson || (isThing && size === 1 && !isAgent)) isMaybe = true
+    if (!words[at]) return { ids, rest: '', isMaybe, areAgents }
     // "Site's owner" is another.
     if (words[at].text === 's') return undefined
     const between = text.slice(words[at - 1].to, words[at].from)
     if (/^(?:and|plus|và|với|cùng)$/.test(words[at].text)) { at++; continue }
     // "Site, Docs and Shop": after a comma another may come, or what they are to do.
     if (/,/.test(between) && namesAt(text.slice(words[at].from), agents)) continue
-    return { ids, rest: text.slice(words[at].from) }
+    return { ids, rest: text.slice(words[at].from), isMaybe, areAgents }
   }
 }
 
@@ -108,11 +122,11 @@ function besidesAt(text: string, agents: ChiefAgent[]): number | null {
 }
 
 /** They took it back, or are not sure of it. */
-const TAKEN_BACK = has('no wait|wait no|actually|i mean|i meant|sorry|scratch that|never ?mind|forget (?:it|that)|on second thought|maybe|perhaps|i think|i guess|not sure|probably|no no|no (?:tell|ask)|hold on|strike that|or'
+const TAKEN_BACK = has('(?:just |only )?(?:kidding|joking)|a joke|đùa|giỡn|no wait|wait no|actually|i mean|i meant|sorry|scratch that|never ?mind|forget (?:it|that)|on second thought|maybe|perhaps|i think|i guess|not sure|probably|no no|no (?:tell|ask)|hold on|strike that|or'
   + '|(?<!(?:send|make|do|with|has|have|had|is|are|was|were|there|and|but|add|use|leave|show|take|want|wants|need|needs|get|give|write|allow|say|says|in|at|by|for|of|means|so) )no(?! (?:more|longer|one)(?= |$)) \\p{L}+|không (?:thứ|mai|ngày|hôm|tuần|tối|sáng|chiều|\\d+)'
   + '|à không|không phải|ý (?:anh|em|chị|tôi|mình)(?: là)?|nhầm|thôi khỏi|hay|hay là|hoặc|hoặc là|có lẽ|chắc|chắc là|hình như|(?<!^)khoan|quên đi|thôi không|không (?:bảo|nhắn)')
 /** Words about the talk, or to Chief: an agent has heard nothing of it. */
-const OF_THE_TALK = has('you|your|yours|you\'re|(?:that|this|these|those|which|another|the (?:first|second|third|fourth|last|other|same|next|previous|former|latter)) ones?|the (?:first|second|third|last|other|same)(?: (?:option|way|choice|idea))?(?= |$)(?! \\p{L})|the same|the other (?:one|option|way)|do (?:that|this|so)'
+const OF_THE_TALK = has('you|your|yours|you\'re|(?:that|this|these|those|which|another|the (?:first|second|third|fourth|last|other|same|next|previous|former|latter)) ones?|the (?:first|second|third|last|other|same)(?: (?:option|way|choice|idea))?(?= |$)(?! \\p{L})|the same|the other (?:one|option|way)|do (?:that|this|so)|(?:the|that|this) (?:thing|stuff|usual)(?! \\p{L})|last time|(?:like|as) (?:before|always|usual)'
   + '|(?:what|as|like|how) (?:i|we|he|she|they) (?:said|say|told|want|wanted|asked|meant|suggested|decided|think|discussed|agreed)|em|chief|cái (?:đó|này|kia|ấy|thứ \\p{L}+|đầu|đầu tiên|cuối)|như (?:vậy|thế|anh|chị|mình)|giống (?:vậy|thế)|phương án|lựa chọn|theo ý')
 const POINTS = ends('that|this|those|these|(?<!say )so|whatever|next|same for \\p{L}+|vậy|thế|(?:việc|điều|vụ|chuyện|làm) (?:đó|này|kia)')
 /** A condition, and those of them that an agent can see for itself. To wait for a word of theirs is one it can keep. */
@@ -130,6 +144,7 @@ const NO_VERB = set('the a an my our his her their its it i we he she they what 
 const VERBS = set('stop wait hold pause start restart resume continue go keep carry finish complete end close open run rerun build rebuild test check recheck verify fix repair change update upgrade use try make write rewrite read send resend ship merge push pull commit deploy publish post release launch roll revert undo redo delete remove drop clean clear add '
   + 'create move copy rename replace set reset turn switch put take leave look find search show give get bring call answer reply respond wrap slow speed hurry rest sleep quit cancel skip ignore remember save download upload install print order buy pay review refactor split join link cut shorten translate draft design draw play record watch follow focus work '
   + 'prepare plan schedule postpone delay double increase decrease lower raise limit block allow disable enable explain describe summarize list count measure compare pick choose stay avoid')
+const SAME_WHEN_DONE = set('open run set put cut read split cost shut')
 const FORBIDS = starts('don\'t|do not|never|no more|not (?:now|yet|today)')
 /** What may be let: "let Site look bad" is no order. */
 const LET = starts('go on|go ahead|continue|carry on|keep going|run|finish|start|stop|wait|rest|sleep|ship it|do it')
@@ -156,9 +171,12 @@ function turned(rest: string, way: Way): string | undefined {
   if (/^(?:to )?(?:not|never) .* and to /iu.test(rest)) return undefined
   const not = /^(?:not to|to not|to never|never to) (?:please )?(.+)$/iu.exec(rest), to = /^to (?:please |just )*(.+)$/iu.exec(rest)?.[1]
   if (not) return `${/never/i.test(rest.slice(0, 9)) ? 'never' : 'do not'} ${not[1]}`
+  // "I want Docs to be the first page", "I need Docs to finish before I decide": how they would like it, and no order.
+  if (/^to (?:be|have|win|look|feel|seem|become|stay|know|see)(?![\p{L}])/iu.test(rest) || (/^(?:to|not to) /iu.test(rest) && / (?:before|so|so that) (?:i|we) /iu.test(rest))) return undefined
   if (to) return NO_VERB.has(wordsOf(to)[0]?.text ?? 'the') ? undefined : way === 'not' ? `don't ${to}` : inside(to)
   const first = wordsOf(rest)[0]?.text ?? ''
-  if (way === 'do') return VERBS.has(first) ? rest : undefined
+  // "Have Docs run yet" asks, and "have Docs open on the big screen" tells: the same words as an order's.
+  if (way === 'do') return VERBS.has(first) && !SAME_WHEN_DONE.has(first) ? rest : undefined
   if (way === 'let' && !/^know /iu.test(rest)) return LET.test(rest) ? rest : undefined
   if (way !== 'tell' && way !== 'let') return undefined
   const clause = rest.replace(/^(?:know )?(?:that )?/iu, '')
@@ -196,7 +214,11 @@ export function order(heard: string, agents: ChiefAgent[]): Order | undefined {
   if (way === 'bảo' && !/^(?:là|rằng|biết) /iu.test(whom.rest) && namesAt(message, agents)) return undefined
   if (CONDITION.test(message.replace(SEEN, ' ')) || (WAITS_FOR.test(message) && !message.match(SEEN))) return undefined
   if (nots(all).join() !== nots(`${/^no,? i said/iu.test(all) ? 'no ' : ''}${message} ${besides}`).join()) return undefined
-  return { agents: whom.ids, message: `${message.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())}.`, ...(besides && { besides }) }
+  const its = { message: `${message.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase())}.`, ...(besides && { besides }) }
+  // "Let the radio run", "I want Docs to stop": it may be meant for nobody, unless they ask it of Chief.
+  const isWish = !whom.areAgents && !TOLD.test(asked) && !/^let .* know /iu.test(asked) && !(isAsked || /(?<![\p{L}])(?:please|you to|làm ơn)(?![\p{L}])/iu.test(all))
+  if (!whom.isMaybe && !isWish) return { agents: whom.ids, ...its }
+  return whom.ids.length === 1 && !(whom.isMaybe && isWish) ? { asks: whom.ids[0], ...its } : undefined
 }
 
 // ── Whether it was done ───────────────────────────────────────────────────────────────────────────────

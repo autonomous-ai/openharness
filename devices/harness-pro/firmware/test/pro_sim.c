@@ -286,7 +286,9 @@ bool pro_rec_init(void) { return true; }
 bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply)
 {
     if (g_rec.active || (reply && strlen(reply) >= 16)) return false;
+    const unsigned room = g_rec.activity.room;
     memset(&g_rec, 0, sizeof g_rec);
+    voice_activity_start(&g_rec.activity, room);
     g_rec.active = g_rec.recording = true;
     snprintf(g_rec.upload, sizeof g_rec.upload, "%s", upload ? upload : "");
     if (!pro_cable_voice_begin(agent, lang, AUDIO_SAMPLE_RATE, upload, reply && reply[0] ? reply : NULL)) {

@@ -45,6 +45,7 @@ static char s_agent[ID_MAX], s_upload[24], s_reply[16], s_lang[CFG_VLANG_MAX];  
 static enum { UPLOAD_CLOSED, UPLOAD_SENDING, UPLOAD_ENDED } s_phase;
 static char s_discarded[24];
 static uint32_t s_produced, s_high_water, s_read_max_us;
+static unsigned s_room;   // the capture task's: how loud the room is with nobody speaking (voice_activity_t)
 
 static void capture(void *unused)
 {
@@ -54,7 +55,8 @@ static void capture(void *unused)
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         voice_gate_t gate = {0};
         voice_level_t meter = {0};
-        voice_activity_t activity = {0};
+        voice_activity_t activity;
+        voice_activity_start(&activity, s_room);
         unsigned failures = 0;
         const bool opened = audio_capture_start();
         atomic_store(&s_mic_tried, true);
@@ -95,6 +97,7 @@ static void capture(void *unused)
 
             }
             audio_capture_stop();
+            s_room = activity.room;
         }
         atomic_store(&s_speaking, false);
         atomic_store_explicit(&s_level, 0, memory_order_relaxed);
@@ -174,11 +177,11 @@ static void sender(void *unused)
         if (aborted && !atomic_load(&s_quiet)) (void)pro_cable_voice_abort(upload, "capture or cable interrupted");
         ESP_LOGI(TAG,
                  "voice_ms=%lu produced=%lu delivered=%lu ring_peak=%lu read_max_us=%lu send_max_us=%lu "
-                 "rx_overruns=%lu aborted=%d heard=%d stack_rx=%u stack_tx=%u",
+                 "rx_overruns=%lu aborted=%d heard=%d room=%u stack_rx=%u stack_tx=%u",
                  (unsigned long)((esp_timer_get_time() - began) / 1000), (unsigned long)s_produced,
                  (unsigned long)delivered, (unsigned long)s_high_water, (unsigned long)s_read_max_us,
                  (unsigned long)send_max_us, (unsigned long)audio_capture_overruns(), aborted,
-                 atomic_load(&s_heard), (unsigned)uxTaskGetStackHighWaterMark(s_capture_task),
+                 atomic_load(&s_heard), s_room / 16, (unsigned)uxTaskGetStackHighWaterMark(s_capture_task),
                  (unsigned)uxTaskGetStackHighWaterMark(NULL));
         // The next utterance cannot reuse the metadata or the ring until capture and finalisation finished.
         atomic_store_explicit(&s_active, false, memory_order_release);

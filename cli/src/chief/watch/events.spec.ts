@@ -107,6 +107,9 @@ describe('Chief', () => {
       expect(joined([{ id: 'c', kind: 'conversation', title: '', began: 'chief', code: ['the camera prices'], ended }])).toMatchObject([{ talkBegan: 'chief', talkWhy: 'The camera prices.', talkEnds: ends }])
     }
   })
+  it('looked back over what was there before it: one quiet line', () => {
+    expect(joined([{ id: 'p', kind: 'think', title: 'Looked back: 51 calls you made before', ms: 3_600_000 }])).toMatchObject([{ in: { who: 'chief', text: 'Looked back: 51 calls you made before.' }, thoughts: [], did: [{ what: 'nothing' }], quiet: true }])
+  })
   it('says that the Pro is there or away, and did nothing for it', () => {
     expect(joined([{ id: 'a', kind: 'touch', title: 'A Pro is there' }, { id: 'b', kind: 'touch', title: 'No Pro is there' }])).toMatchObject([{ in: { who: 'pro', text: 'Your Pro is connected.' }, did: [], quiet: true }, { in: { text: 'Your Pro is away.' }, did: [], quiet: true }])
   })
@@ -152,6 +155,21 @@ describe('plain words', () => {
     ['Posted as message 8175171878 and pushed.', 'Posted and pushed.'], ['All three jobs (#1, #2) are pushed.', 'All three jobs are pushed.'], ['[The plan](docs/x.md) is ready.', 'The plan is ready.'], ['The note is in docs/launch.md.', 'The note is in launch.md.'],
     ['Fixed it in src/a/b.ts and src/c.ts (commit abc1234).', 'Fixed it.'], ['Version 3.2 of 12,000 photos in 2026 is out, for 3 lamps.', 'Version 3.2 of 12,000 photos in 2026 is out, for 3 lamps.'], ['It affects facade and decade, 50/50 and/or more.', 'It affects facade and decade, 50/50 and/or more.'],
   ])('leaves numbers of things out: %s', (text, bare) => { expect(unnumbered(text)).toBe(bare) })
+  it('says of a turn where its time went, and which part took more than twice its middle', () => {
+    const on = (ms: number): string => new Date(Date.UTC(2026, 11, 29, 9) + ms).toISOString()
+    const turns = (thought: number[]): Step[] => thought.flatMap((ms, i) => {
+      const from = i * 60_000
+      return [{ id: `h${i}`, kind: 'heard', at: on(from), title: '', in: 'hi', ms: 1_300, spent: [{ what: 'They spoke', ms: 1_000 }, { what: 'Their words made out', ms: 300 }] },
+        { id: `t${i}`, kind: 'talk', at: on(from + 1_300), title: '', from: [`h${i}`], ms, runs: [{ out: 'Fine.', ms, first: ms }] },
+        { id: `s${i}`, kind: 'said', at: on(from + 1_300 + ms), title: '', in: 'Fine.', from: [`t${i}`], ms: 900, spent: [{ what: 'Its voice made', ms: 200 }, { what: 'Sent to the Pro', ms: 100 }] }]
+    })
+    const took = (thought: number[]) => joined(turns(thought)).at(-1)!.took
+    expect(took([2_100])).toEqual([{ what: 'heard', ms: 300 }, { what: 'thought', ms: 2_100 }, { what: 'voice', ms: 300 }])
+    // Not before there are enough to know its middle by.
+    expect(took([1_000, 1_000, 5_000])![1]).not.toHaveProperty('slow')
+    expect(took([1_000, 1_000, 1_100, 1_000, 1_000, 5_000])).toEqual([{ what: 'heard', ms: 300 }, { what: 'thought', ms: 5_000, slow: true }, { what: 'voice', ms: 300 }])
+    expect(took([1_000, 1_000, 1_100, 1_000, 1_000, 1_900])![1]).not.toHaveProperty('slow')
+  })
   it.each(Object.entries({
     addresses: 'https://a.co/b,'.repeat(2_500), numbers: '#1 '.repeat(5_000), 'numbers and commas': '#1,'.repeat(5_000), slashes: 'a/'.repeat(5_000), dots: 'a.'.repeat(10_000), hyphens: 'a-'.repeat(9_000), blanks: `x${' '.repeat(30_000)}y z.`, stars: '*'.repeat(30_000), brackets: '['.repeat(30_000), rounds: '( '.repeat(10_000), words: 'in the '.repeat(4_000), lines: `a${'\n'.repeat(50_000)}b c d`, letters: 'a1'.repeat(20_000),
   }))('takes no longer than a moment for a text of %s', (_, text) => {

@@ -253,7 +253,6 @@ export class Share {
   chiefWent(): void {
     this.since = undefined
     this.thinks = undefined
-    delete this.here.talk
     this.deps.changed?.()
     // The next one need not wait to find out.
     this.exchangeAll((peer) => peer.said?.since !== undefined)

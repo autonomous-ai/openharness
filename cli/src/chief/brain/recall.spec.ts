@@ -91,10 +91,22 @@ describe('a pick with past calls beside it', () => {
     expect(asked.every(({ text }) => text.includes('They chose: '))).toBe(true)
   })
 
+  it('asks for no third thought when two agree', async () => {
+    says = ['A', 'A']
+    expect(await pickBeside(open, all, access)).toEqual({ pick: 0, why: 'All checks pass.', beside: 16 })
+    expect(asked).toHaveLength(2)
+    // One without an answer agrees with nobody, nor do two.
+    says = ['A', 'no idea', 'A']
+    expect((await pickBeside(open, all, access))?.pick).toBe(0)
+    says = ['no idea', 'no idea', 'A']
+    expect((await pickBeside(open, all, access))?.pick).toBe(0)
+    expect(asked).toHaveLength(8)
+  })
+
   it('has a reason of its own when it is another, from a call that is shown no past call', async () => {
-    says = ['B', 'B', 'A', 'It is late on a Friday.\nAnd more.']
+    says = ['B', 'B', 'It is late on a Friday.\nAnd more.']
     expect(await pickBeside(open, all, access)).toEqual({ pick: 1, why: 'It is late on a Friday.', beside: 16 })
-    const { system, text } = asked[3]
+    const { system, text } = asked[2]
     expect(system).toBe(prompt('think-why'))
     expect(text).toContain('You would take: B. Hold it')
     expect(text).not.toMatch(/They chose|Their words|chose before/)
@@ -108,7 +120,7 @@ describe('a pick with past calls beside it', () => {
     expect(await pickBeside(open, all, access)).toBeUndefined()
     says = ['I cannot say', 'It depends', '']
     expect(await pickBeside(open, all, access)).toBeUndefined()
-    says = ['B', 'B', 'B', 500]
+    says = ['B', 'B', 500]
     expect(await pickBeside(open, all, access)).toBeUndefined()
   })
 

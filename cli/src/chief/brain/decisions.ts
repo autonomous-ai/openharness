@@ -11,6 +11,8 @@ import type { ChiefAgent, Decision, Log, Reader, Saw } from '../types.js'
 import { isOpen } from './check.js'
 import { plain, understood } from './heard.js'
 import { inOrder } from './list.js'
+import { handles } from './names.js'
+import { askedToo } from './too.js'
 import { asks, asksSame, writtenSince } from './still.js'
 
 /** What opens one: the rest is the store's. */
@@ -39,6 +41,8 @@ export interface Decisions {
   /** The person's call, `how` said once an agent took it. With none that did it still waits, with the call and what went wrong on
    *  it. Those of its agents that did not take it, or were not sent it, go on waiting as one of their own. */
   called(id: string, call: Pick<Decision, 'call' | 'words' | 'reason' | 'sent'>): Decision | undefined
+  /** The answer that [agent] was to get when its turn ended never reached it: it waits again, as one of its own, with what they said. */
+  lost(id: string, agent: string): Decision | undefined
   /** It no longer waits. [why], for whoever watches. `call`: which option it was, when that is known; also for one closed as typed before it was. */
   close(id: string, how: 'typed' | 'later' | 'moved_on', settled?: Pick<Decision, 'call' | 'words' | 'outcome' | 'until'>, why?: string): Decision | undefined
   /** [agent] has its answer, or needs none any more. The others that asked the same still wait for theirs. */
@@ -48,8 +52,6 @@ export interface Decisions {
   /** One more agent waits on the same answer: the same decision, with new words that say so, and nothing is announced again.
    *  Undefined when it is not open, they are answering it now, or it has that agent already. */
   join(id: string, side: Side, spoken: string): Decision | undefined
-  /** One more agent asked the same a moment after they had answered it, and was given that answer (deliver.ts `too`). */
-  gaveToo(id: string, side: Side, sent: NonNullable<Decision['sent']>[number]): Decision | undefined
   /** It is said better, or picked better, a few seconds after it opened: never once it has an answer, and the words never while
    *  they have them in their ears. */
   better(id: string, more: Partial<Pick<Decision, 'spoken' | 'yes' | 'no' | 'pick' | 'why' | 'beside'>>): Decision | undefined
@@ -298,12 +300,17 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
     return undefined
   }
 
-  /** Some of [d]'s agents have their answer. [others] still wait for theirs, on the same question. */
-  const waitOn = (d: Decision, others: Side[], why: string): Decision | undefined => {
+  /** Some of [d]'s agents have their answer. [others] still wait for theirs, on the same question. [said]: which option they had
+   *  just chosen: they are asked in one breath whether it goes for this one too. */
+  const waitOn = (d: Decision, others: Side[], why: string, said?: Pick<Decision, 'call' | 'words'>): Decision | undefined => {
     const [next, ...also] = others
-    return next && add({
-      kind: d.kind, agent: next.agent, message: next.message, ...(next.saw && { saw: next.saw }), also, question: d.question, options: d.options, facts: d.facts, spoken: d.spoken,
-      tone: d.tone, topic: d.topic, due: d.due, because: d.because, pick: d.pick, yes: d.yes, no: d.no, why: d.why,
+    if (!next) return undefined
+    const names = handles(reader.agents()), [name, other] = [next.agent, d.agent].map((id) => names.get(id) ?? 'one agent')
+    const isKnown = typeof said?.call === 'number' && d.options[said.call] !== undefined && name !== other
+    return add({
+      kind: d.kind, agent: next.agent, message: next.message, ...(next.saw && { saw: next.saw }), also, question: d.question, options: d.options,
+      facts: isKnown ? [`What did they say to ${other}? "${said.words || d.options[said.call!]}"`, ...d.facts].slice(0, 8) : d.facts, spoken: isKnown ? askedToo(name!, d.options[said.call!]!, d.spoken) : d.spoken,
+      tone: d.tone, topic: d.topic, due: d.due, because: d.because, pick: d.pick, ...(isKnown ? { yes: said.call! } : { yes: d.yes, no: d.no }), why: d.why,
     }, why)
   }
 
@@ -318,7 +325,7 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       return kept
     }
     const closed = close(id, how, more, why)
-    waitOn(d, others, 'the other agent that asked the same has its answer; this one still waits')
+    waitOn(d, others, 'the other agent that asked the same has its answer; this one still waits', how === 'typed' ? more : undefined)
     return closed
   }
 
@@ -454,12 +461,20 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       const [first, ...with_] = sides(d).filter((side) => took.has(side.agent)), left = sides(d).filter((side) => !took.has(side.agent))
       const made = save({ ...bare, ...first!, ...(with_.length && { also: with_ }), ...answer, sent: [...d.sent ?? [], ...sent], how: 'said', called: new Date(now()).toISOString() })
       answering.delete(id)
-      const waits = waitOn(d, left, 'the other agent that asked the same has its answer; this one does not')
       // Sent to it, and not taken: "again" sends the very same.
       const tried = sent.filter((one) => left.some((side) => side.agent === one.agent))
+      const waits = waitOn(d, left, 'the other agent that asked the same has its answer; this one does not', tried.length ? undefined : answer)
       if (waits && tried.length) save({ ...waits, ...answer, sent: tried })
       tell()
       return made
+    },
+    lost(id, agent) {
+      const d = decisions.get(id), side = d && sides(d).find((one) => one.agent === agent)
+      if (!d || d.how !== 'said' || !side || d.words === undefined) return undefined
+      const waits = waitOn(d, [side], 'the answer to it never reached its agent')
+      const again = waits && save({ ...waits, call: d.call ?? null, words: d.words, ...(d.reason && { reason: d.reason }), sent: [{ agent, ok: false }] })
+      tell()
+      return again
     },
     close,
     busy,
@@ -484,10 +499,6 @@ export async function openDecisions({ book, reader, model, log, now = Date.now, 
       const joined = save({ ...d, also: [...d.also ?? [], { agent: side.agent, message: side.message, ...(side.saw && { saw: side.saw }), since: new Date(now()).toISOString() }], spoken })
       tell()
       return joined
-    },
-    gaveToo(id, side, sent) {
-      const d = decisions.get(id)
-      return d && !isOpen(d) ? save({ ...d, also: [...d.also ?? [], { ...side, since: new Date(now()).toISOString() }], sent: [...d.sent ?? [], sent] }) : undefined
     },
     put(id) { put = { id, at: now() } },
     setOutcome(id, outcome) {

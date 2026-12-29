@@ -68,6 +68,7 @@ import { newestWrite, SUBAGENT_TIMEOUT_MS } from '../engines/kit/runningSubagent
 import { routeVoiceTask } from '../lib/voiceRouter.js'
 import { ACCOUNT_USAGE_CHOICE_FILE, ACCOUNT_USAGE_FILE, DIAL_FILE_METRICS, DIAL_USAGE_FILE, type AccountUsageDay } from '../lib/dialUsageContract.js'
 import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
+import { processCoreApi } from './processCoreApi.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type Asker, type CoreApi, type CorePorts, type DevicesPort, type TurnDelivery } from '../core/api.js'
 import { deviceErrorText } from '../core/cardText.js'
 import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
@@ -1370,13 +1371,14 @@ describe('the devices, as the core starts them', () => {
 describe('Chief at the devices', () => {
   type Told = (event: TurnDelivery) => void
   /** The devices with one agent in a pane, a Pro on Chief's desk, and Chief's process and its lines stood in for. */
-  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; activity?: 'working' | 'idle'; faults?: string[] } = {}) => {
+  const begin = (over: { line?: NonNullable<DevicesDeps['chief']>['line']; faults?: string[] } = {}) => {
     const listener = fakeListener(), stopped = vi.fn(), began = vi.fn(() => ({ stop: stopped })), heard = new Set<Told>()
     const agent = { agentId: 'a1', registeredAt: 1, engine: 'claude', sessionId: 's1', active: true, runtimes: [{}] }
     const core = fakeCore({
       dataDir,
       agents: { all: vi.fn(() => [agent] as unknown as AgentView[]), advertised: vi.fn(() => [agent] as unknown as RegisteredSession[]), byAgent: vi.fn((id: string) => id === 'a1' ? agent as unknown as AgentView : undefined),
-        activity: vi.fn(async () => ({ a1: over.activity ?? 'working' as const })) },
+        // As their own process has it (services/devicesProcess.ts), not as a spec would like it: it answers nothing.
+        activity: processCoreApi(dataDir, 'devices').agents.activity },
       turns: { onDelivery: vi.fn((hear: Told) => { heard.add(hear); return () => { heard.delete(hear) } }) },
     })
     const { port, requests } = start({ core, listen: listener.listen, faults: over.faults, peers: { get: (machineId) => ({ machineId, pub: 'pub', label: machineId, linkedAt: 1 }) }, ...(!over.faults && { chief: { start: began, voice: async () => null, ...(over.line && { line: over.line }) } }) })
@@ -1462,9 +1464,26 @@ describe('Chief at the devices', () => {
     expect(of('chief.keys').at(-1)).toEqual({ t: 'chief.keys', ids: ['a1'] })
   })
 
+  // Chief said of an agent at rest that it was busy, whenever a loaded computer took longer than that to type.
+  it('an agent at rest is not called busy while it is typed into, by its own screen', async () => {
+    vi.useFakeTimers()
+    const { became, open, tell } = begin({ line: daemon() })
+    open()
+    let answer: unknown
+    void (tell('chiefSend', { agentId: 'a1', text: 'Open it.' }) as Promise<unknown>).then((one) => { answer = one })
+    await vi.advanceTimersByTimeAsync(0)
+    became('queued')
+    await vi.advanceTimersByTimeAsync(9_500)
+    expect(answer).toBeUndefined()
+    became('delivered')
+    became('started')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(answer).toEqual({ ok: true, held: false })
+  })
+
   it('words it does not have yet are followed to their end, by its conversation on this computer', async () => {
     vi.useFakeTimers()
-    const { became, core, lines, open, port, tell } = begin({ line: daemon(['Open it.']) })
+    const { became, core, lines, open, port, tell } = begin({ line: daemon(['Open it.'], { agent_close: { activity: 'working' } }) })
     open()
     const sent = tell('chiefSend', { agentId: 'a1', text: 'Open it.' }) as Promise<{ id: string }>
     await vi.advanceTimersByTimeAsync(0)

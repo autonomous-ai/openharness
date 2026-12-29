@@ -207,14 +207,17 @@ export function behindSaid(b: Behind, tongue: Tongue): string {
 /** That nothing waits, or the truth when that is not known. */
 export const nothingSaid = (b: Behind, tongue: Tongue): string => isBehind(b) ? `${tongue === 'vi' ? 'Chưa có gì.' : 'Nothing so far.'} ${behindSaid(b, tongue)}` : SAID.nothing[tongue]
 
-/** How many decisions wait for them, as the start of an answer. */
-export function countSaid(n: number, b: Behind, tongue: Tongue): string {
+/** What waits for them, as the start of an answer: how many, and which. [topics]: as a person says them, the most pressing first. */
+export function countSaid(topics: string[], b: Behind, tongue: Tongue): string {
+  const n = topics.length
   if (n === 0) return isBehind(b) ? nothingSaid(b, tongue) : tongue === 'vi' ? 'Không có gì cần quyết.' : 'Nothing needs you.'
-  const more = behindSaid(b, tongue)
-  if (tongue === 'vi') return more ? `Mới có ${n} việc cần quyết. ${more}` : `Có ${n} việc cần quyết.`
-  const count = n === 1 ? 'One decision waits' : `${n} decisions wait`
-  return more ? `${count} so far. ${more}` : `${count} for you.`
+  const more = behindSaid(b, tongue), count = COUNTS[tongue][n] ?? String(n), which = list(topics, tongue === 'vi' ? 'và' : 'and')
+  if (tongue === 'vi') return `${more ? 'Mới có' : 'Có'} ${count} việc cần quyết${n <= 3 ? `: ${which}` : `, gấp nhất là ${topics[0]}`}.${more ? ` ${more}` : ''}`
+  const waits = `${n === 1 ? 'One thing waits' : `${count.replace(/^./, (first) => first.toUpperCase())} wait`} ${more ? 'so far' : 'for you'}`
+  return `${waits}${n <= 3 ? `: ${which}` : `, ${topics[0]} first`}.${more ? ` ${more}` : ''}`
 }
+/** Their own last call. [topic]: as a person says it. */
+export const decidedSaid = (topic: string, words: string, tongue: Tongue): string => { const said = few(words, { sentences: 1, letters: 80 }).replace(/[.!?…]+$/, ''); return tongue === 'vi' ? `[calm] Về ${topic}: đã trả lời "${said}".` : `[calm] On ${topic}, you said "${said}".` }
 /** An option without the yes or no it begins with, as it is said back. */
 export const bareOption = (option: string): string => option.replace(/^(?:yes|no|có|không)\s*[,:–-]\s*(?=\S)/iu, '').replace(/[.!?…]+$/, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase())
 /** One option said back, as a question that a yes answers. */
@@ -270,20 +273,37 @@ export function whichSaid(names: string[], tongue: Tongue): string {
 export function crowdSaid(n: number, order: string, tongue: Tongue): string {
   const what = order.trim().replace(/[.!?…]+$/, '').replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase()), count = COUNTS[tongue][n] ?? String(n)
   const short = what.length <= 80 ? what : ''
-  return tongue === 'vi' ? `Cả ${count}, ${short || 'gửi luôn'} nhé?` : `All ${count}, ${short || 'send it'}?`
+  return tongue === 'vi' ? `Cả ${count}, ${short || 'gửi luôn'} nhé?` : `${n === 2 ? 'Both' : `All ${count}`}, ${short || 'send it'}?`
 }
 /** The agent that may know, offered: a yes to this asks it. */
 export const askSaid = (who: string, tongue: Tongue): string => tongue === 'vi' ? `Hỏi ${who} nhé?` : `Shall I ask ${who}?`
+/** Words of theirs that were held for a busy agent and never got there. [isAnswer]: to a question of its. */
+export function lostSaid(who: string[], isAnswer: boolean, tongue: Tongue): string {
+  const names = list([...new Set(who)], tongue === 'vi' ? 'và' : 'and')
+  return tongue === 'vi' ? `[sorry] ${isAnswer ? 'Câu trả lời' : 'Lời nhắn'} cho ${names} chưa tới nơi. Gửi lại nhé?` : `[sorry] Your ${isAnswer ? 'answer' : 'word'} to ${names} did not arrive. Send it again?`
+}
 /** Whether they want that told to [who], in their own words where those are short. */
-export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = words.replace(/[.!?…]+$/, ''), short = what.length <= 60 ? `: ${what}` : ''; return tongue === 'vi' ? `[curious] Nói ${who}${short} nhé?` : `[curious] Shall I tell ${who}${short}?` }
+export const tellSaid = (who: string, words: string, tongue: Tongue): string => { const what = words.replace(/[.!?…]+$/, '').replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase()), short = what.length <= 60 ? `: ${what}` : ''; return tongue === 'vi' ? `[curious] Nói ${who}${short} nhé?` : `[curious] Shall I tell ${who}${short}?` }
 const VERB = /^(?:add|allow|ask|begin|bring|build|buy|change|check|clean|close|continue|copy|cut|delay|delete|deploy|do|double|drop|finish|fix|give|go|hold|keep|leave|let|make|merge|move|open|pause|pay|pick|play|post|publish|put|raise|remove|rename|replace|restart|run|save|send|set|share|ship|show|skip|start|stay|stop|swap|switch|take|test|try|turn|use|wait|write)(?= |$)/i
 /** Chief's own view, by code: what it would pick, and why. Both were written as the decision was opened. Undefined when they are in
  *  another language than theirs. */
 export function viewSaid(d: { options: string[]; pick: number; why: string }, tongue: Tongue): string | undefined {
-  const option = bareOption(d.options[d.pick]!), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
+  // An option may be in their own voice: "I'll add the key tonight".
+  const option = bareOption(d.options[d.pick]!).replace(/^(?:(?:I|we)(?:['’]ll| will|['’]d| would| can)|let me|let['’]s|(?:tôi|anh|em|chị|mình) sẽ|để (?:tôi|anh|em|chị|mình))\s+(?=\S)/iu, '').replace(/^\p{Ll}/u, (first) => first.toUpperCase()), why = d.why.trim().replace(/([^.!?…])$/, '$1.')
   if (!option || option.length > 80 || why.length > 120 || tongueOf(option) !== tongue || tongueOf(why) !== tongue) return undefined
   const said = option.replace(/^\p{Lu}(?=\p{Ll}|\s)/u, (first) => first.toLowerCase())
   return tongue === 'vi' ? `[calm] Nên ${said}. ${why}` : `[calm] I'd ${VERB.test(option) ? '' : 'go with '}${said}. ${why}`
+}
+/** Why they are asked, by code, from what was written as it was opened: why it is theirs, or [ofView] why Chief would pick what it
+ *  just said, with a fact, and then the question again. Undefined when nothing of that is in their language. */
+export function whySaid(d: { because?: string; why: string; facts: string[]; spoken: string }, ofView: boolean, tongue: Tongue): string | undefined {
+  const fits = (one: string | undefined): string[] => (one && one.length <= 100 && tongueOf(one, tongue) === tongue ? [one.trim().replace(/([^.!?…])$/, '$1.')] : [])
+  const first = fits(ofView ? d.why : d.because)[0], fact = d.facts.flatMap(fits).find((one) => plain(one) !== plain(first ?? '') && !plain(d.spoken).includes(plain(one)))
+  if (!first && !fact) return undefined
+  const asks = ofView ? '' : questionsIn(d.spoken), said = [first, fact].filter((one) => one !== undefined)
+  // Two short sentences and the question: with a long one the fact is left out.
+  const all = said.length > 1 && said.join(' ').length > 120 ? said.slice(0, 1) : said
+  return `[calm] ${[...all, tongueOf(asks, tongue) === tongue ? asks : ''].filter(Boolean).join(' ')}`
 }
 const OFFERS = /\b(?:shall|should|can|could|want me to|like me to) (?:I )?(?:go (?:and )?)?ask\b|(?:^|[^\p{L}])hỏi (?=.*(?:nhé|nha|không|chứ)\?$)/iu
 const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|come back to (?:it|this)|another time)\b|(?:để sau|lát nữa|hoãn|để mai|khi khác)/iu
@@ -349,7 +369,6 @@ export const SAID = {
   underway: { en: '[calm] It is on its way.', vi: '[calm] Đang gửi rồi.' },
   settled: { en: '[happy] That one is settled.', vi: '[happy] Việc đó xong rồi.' },
   busy: { en: '[calm] Okay, later.', vi: '[calm] Ừ, để sau nhé.' },
-  tomorrow: { en: '[cheerful] Okay, tomorrow.', vi: '[cheerful] Ừ, để mai.' },
   welcome: { en: '[happy] Anytime.', vi: '[happy] Có gì đâu.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },

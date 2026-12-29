@@ -727,9 +727,9 @@ describe('paneAgent', () => {
 
 // Chief says "Sent" and lights the Pro green by it: an engine that hung had words typed into it, and never took them.
 describe('deliver, for Chief', () => {
-  const began = (activity: () => Promise<'working' | 'idle' | 'unknown' | undefined> = async () => 'working') => {
+  const began = (state: Parameters<PaneDelivery['deliver']>[2] = async () => 'working') => {
     const r = rig()
-    const became = r.pane.deliver('h', 'Ship it.', activity)
+    const became = r.pane.deliver('h', 'Ship it.', state)
     return { r, became, id: r.id(1) }
   }
 
@@ -761,9 +761,9 @@ describe('deliver, for Chief', () => {
 
   // On a loaded Mac the paste took 3.2 s, and Chief said of an agent at rest that it was busy.
   it('waits, and is not held, while an agent at rest is typed into for longer than that takes', async () => {
-    let now: 'working' | 'idle' = 'idle'
-    const activity = vi.fn(async () => now)
-    const { r, became, id } = began(activity)
+    let now: 'working' | 'rests' = 'rests'
+    const state = vi.fn(async () => now)
+    const { r, became, id } = began(state)
     r.queue(id)
     for (const at of [1, 2]) {
       r.to(at * PANE_QUEUED_MS)
@@ -772,9 +772,9 @@ describe('deliver, for Chief', () => {
     r.tell(id, 'delivered')
     r.tell(id, 'started')
     expect(await answered(became)).toMatchObject({ end: 'reached' })
-    expect(activity).toHaveBeenCalledTimes(2)
+    expect(state).toHaveBeenCalledTimes(2)
     // One that begins to work meanwhile holds them.
-    const later = began(activity)
+    const later = began(state)
     later.r.queue(later.id)
     later.r.to(PANE_QUEUED_MS)
     expect(await answered(later.became)).toBe(PENDING)
@@ -782,7 +782,7 @@ describe('deliver, for Chief', () => {
     later.r.to(2 * PANE_QUEUED_MS)
     expect(await answered(later.became)).toMatchObject({ end: 'queued' })
     // One answered while it was asked is answered once.
-    const both = began(async () => 'idle')
+    const both = began(async () => 'rests')
     both.r.queue(both.id)
     both.r.to(PANE_QUEUED_MS)
     both.r.tell(both.id, 'rejected', 'draft_open')
@@ -793,12 +793,22 @@ describe('deliver, for Chief', () => {
 
   // As Harness had started again, an agent in the middle of its turn read as neither: Chief waited 40 s, and said that it did
   // not know whether the words had arrived.
-  it.each<[string, () => Promise<'unknown' | undefined>]>([
-    ['the core does not know what it does', async () => 'unknown'], ['it is in no list', async () => undefined], ['it cannot be asked', async () => { throw new Error('no link') }],
-  ])('is held at once where %s: only an agent known to rest is waited on', async (_name, activity) => {
-    const { r, became, id } = began(activity)
+  it.each<[string, Parameters<PaneDelivery['deliver']>[2]]>([
+    ['it waits for an answer', async () => 'waits'], ['its screen cannot be read', async () => undefined], ['it cannot be asked', async () => { throw new Error('no link') }],
+  ])('is held at once where %s: only an agent known to rest is waited on', async (_name, state) => {
+    const { r, became, id } = began(state)
     r.queue(id)
     r.to(PANE_QUEUED_MS)
+    expect(await answered(became)).toMatchObject({ end: 'queued' })
+  })
+
+  // They may be these words, half typed; words that stand there still are a person's, which hold these.
+  it('words in its box are waited on once, and then hold it', async () => {
+    const { r, became, id } = began(async () => 'draft')
+    r.queue(id)
+    r.to(PANE_QUEUED_MS)
+    expect(await answered(became)).toBe(PENDING)
+    r.to(2 * PANE_QUEUED_MS)
     expect(await answered(became)).toMatchObject({ end: 'queued' })
   })
 

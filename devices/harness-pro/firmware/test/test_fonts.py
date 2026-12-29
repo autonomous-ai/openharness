@@ -152,15 +152,12 @@ class FontTests(unittest.TestCase):
                                 '%s: non-sparse text at 32/42/56: %s' % (where, line.strip()))
 
 
-CS = {'ph_sb_48': ('Inter-SemiBold', 48), 'ph_sb_34': ('Inter-SemiBold', 34), 'ph_sb_26': ('Inter-SemiBold', 26),
-      'ph_sb_22': ('Inter-SemiBold', 22), 'ph_rg_24': ('Inter-Regular', 24), 'ph_mono_26': ('JetBrainsMono-Medium', 26),
-      'ph_mono_18': ('JetBrainsMono-Medium', 18), 'ph_sb_32': ('Inter-SemiBold', 32), 'ph_rg_36': ('Inter-Regular', 36),
-      'ph_mono_22': ('JetBrainsMono-Medium', 22), 'ph_rg_28': ('Inter-Regular', 28),
-      'ph_num_230': ('Inter-SemiBold', 230),
-      'ph_bd_84': ('Inter-Bold', 84)}   # Home's cover-card counts: digits only
+CS = {'ph_sb_48': ('Inter-SemiBold', 48), 'ph_sb_40': ('Inter-SemiBold', 40), 'ph_sb_34': ('Inter-SemiBold', 34),
+      'ph_sb_32': ('Inter-SemiBold', 32), 'ph_sb_26': ('Inter-SemiBold', 26), 'ph_sb_22': ('Inter-SemiBold', 22),
+      'ph_rg_24': ('Inter-Regular', 24), 'ph_rg_36': ('Inter-Regular', 36), 'ph_mono_22': ('JetBrainsMono-Medium', 22),
+      'ph_bd_84': ('Inter-Bold', 84)}
 # The faces cut to what their view draws (gen_fonts.CONSOLE_CUT); every other face is full.
-CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ', 'ph_num_230': '0123456789:',
-       'ph_bd_84': 'Harness0123456789'}
+CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ', 'ph_bd_84': 'Harness0123456789'}
 
 
 def parse_cs(text, name):
@@ -193,7 +190,7 @@ CONSOLE_MARKS = [0x2026, 0x2192, 0x2191, 0x2193, 0x2190, 0x21e2, 0x25b2, 0x25c6,
 # bullet, the angle quotes, the ballot x and the Latin ligatures. Only the faces that draw a card's text bake them.
 A3 = [0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2039, 0x203a, 0x2717,
       0x0132, 0x0133, 0x0138, 0x013f, 0x0140, 0x014a, 0x014b, 0x0152, 0x0153]
-A3_FACES = ('ph_rg_36', 'ph_sb_34', 'ph_sb_32')
+A3_FACES = ('ph_rg_36', 'ph_sb_40', 'ph_sb_34', 'ph_sb_32')
 
 
 class ConsoleFontTests(unittest.TestCase):
@@ -240,7 +237,7 @@ class ConsoleFontTests(unittest.TestCase):
                                            extras=CONSOLE_MARKS, crop=True)
             costs.append((name, len(parse_cs(text, name)['alpha']) - len(without)))
         print('A3 marks: %s, total %d B' % (', '.join('%s +%d B' % c for c in costs), sum(c for _, c in costs)))
-        # Only the faces the Pets views draw are baked; ph_num_230 (Home's numerals) is about 125 KB of it. Flash is plentiful: the cap is 900 KB.
+        # Only the faces the views draw are baked. Flash is plentiful: the cap is 900 KB.
         self.assertLessEqual(total, 900_000)
 
     def test_ph_marks_have_ink(self):

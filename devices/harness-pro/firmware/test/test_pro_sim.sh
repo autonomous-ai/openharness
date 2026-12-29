@@ -392,7 +392,9 @@ press(1000)
 sound(1200, 1700, 4000)
 press(1750)
 check(count("voice.end") == 1 and light() == "thinks", "while they speak: it ends what they say, and no word is lost")
-heard(1900)
+press(1850)
+check(talk() and light() == "thinks", "tapped twice it means the same")
+heard(1960)
 check(say(2000, 10, answer=True, ms=2000), "the answer")
 sim.cmd({"at": 2500})
 press(2600)
@@ -707,6 +709,37 @@ check(played()[-1] == (98, True) and mic() and count("voice.begin") == 2, "then 
 wordless("more in pieces")
 ends("more in pieces")
 
+# He has one more thing, but its sound never comes, and they are speaking by then: not a word of theirs is lost.
+boot("theirs")
+check(say(1000, 99), "Chief says one thing")
+sim.cmd({"at": 1600})
+sim.rx(2000, [dict(t="chief.say", id=100, answer=False, ends=False)])
+check(add(2010, 100, 0, 100, last=False) and mic(), "a tenth of a second of the next, and then nothing")
+wait(2100, 26000)
+check(not talk(), "nobody spoke for twenty seconds")
+check(say(30000, 101), "again")
+sim.cmd({"at": 30600})
+sim.rx(31000, [dict(t="chief.say", id=102, answer=False, ends=False)])
+check(add(31010, 102, 0, 100, last=False), "a tenth of a second")
+wait(31100, 48000)
+sound(48000, 57500, 4000)
+check(mic() and talk() and count("voice.abort") == 1, "they speak as it is given up")
+sound(57500, 58700, 0)
+check(count("voice.end") == 1 and light() == "thinks", "and are heard to the end")
+ends("theirs")
+
+# One clip has just ended as the next is announced: what came of the first is still told, once, and before the second.
+boot("at once")
+check(say(1000, 110, ms=300), "one")
+for at in range(1280, 1400):   # to the very millisecond of its end
+    if not sim.cmd({"at": at}).get("tx"): continue
+    break
+sim.rx(1420, [dict(t="chief.say", id=111, answer=False, ends=True)])
+check(add(1430, 111, 0, 300), "the next")
+sim.cmd({"at": 2200})
+check(played() == [(110, True), (111, True)] and overs() == ["end"], f"both are told: {played()}")
+ends("at once")
+
 # The voice needs 300 ms for its first sound. They look at another screen while it speaks, and it speaks on.
 boot("late", dict(t="agents.begin"), *RING, dict(t="agents.end", total=len(RING), tab="desk-1"), dict(t="chief.keys", ids=[a["id"] for a in RING]))
 press(1000)
@@ -889,7 +922,7 @@ sim.cmd({"at": 8900})
 check(dict(rows())["d3"] == 0 and sim.screen()["lit"] == "d3", "it comes into sight")
 for what, bad in (("a page too early", listing(all49[12:24], 49, 12)), ("fifty", listing(all49[:12], 50)), ("no id", listing([dict(topic="x", agent="y")])),
                   ("a long id", listing([dict(id="x" * 25, topic="x", agent="y")])), ("no topic", listing([dict(id="x", agent="y")])),
-                  ("thirteen", listing(all49[:13], 13)), ("no count", dict(t="chief.list", at=0, items=[])), ("more than it says", listing(all49[:3], 2))):
+                  ("a page of another list", listing(all49[:12], 24)), ("whose total differs", listing(all49[12:24], 30, 12)), ("thirteen", listing(all49[:13], 13)), ("no count", dict(t="chief.list", at=0, items=[])), ("more than it says", listing(all49[:3], 2))):
     sim.rx(9000, [bad])
     sim.cmd({"at": 9100})
     check(len(rows()) == 49, "the list stays: " + what)
@@ -1006,7 +1039,7 @@ check(not mic() and light() == "rests", "the touch that wakes the Mac does nothi
 press(17000)
 sound(17110, 17300, 4000)
 press(17320)
-press(17450)
+sim.cmd({"at": 17400, "button": "press"})
 check(not talk() and count("voice.end") == 2, "over before the words are in")
 press(17600)
 sim.cmd({"at": 17800})
@@ -1322,7 +1355,12 @@ check(sent("voice.begin")[-1]["agentId"] == "w9" and count("voice.abort") == 1, 
 stroke_up(27000, start=694)
 sim.cmd({"at": 27300})
 check(mic() and sent("voice.begin")[-1]["agentId"] == "@chief", "discarded, and Chief listens again")
-wait(27400, 47000)
+x, y = tile["x"] + 60, tile["y"] + 60
+sim.cmd({"at": 28000, "touch": [[1, x, y, 27350], [0, x, y, 28000]]})
+check(page() == "agent" and mic() and sim.hit("chief"), "in a closer look his light is there too, and he listens on")
+slide(28200, False)
+check(page() == "live" and mic(), "and back on the grid")
+wait(28500, 47000)
 check(mic(), "for twenty seconds")
 sound(47010, 47400, 4000)
 sound(47400, 48600, 0)

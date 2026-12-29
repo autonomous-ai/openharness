@@ -28,7 +28,7 @@ pod_scene_t ph_room_scene(const pod_model_t *m, const pod_agent_t *a)
     return ph_has_recap(a) || (u && u->kind == POD_UNREAD_FINISHED) ? POD_SCENE_RELAX : POD_SCENE_REST;
 }
 
-enum { NAME_MAX_W = 640 };
+enum { NAME_MAX_W = 520 };   // it ends before Chief's light, at the right
 
 // A title in rgb centred on x = 360 and on y = cy (the room's name), cut with an ellipsis at NAME_MAX_W.
 static void title(ht_scene_t *s, const char *t, int cy, unsigned rgb, int width)

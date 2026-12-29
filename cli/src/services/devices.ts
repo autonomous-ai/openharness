@@ -1913,7 +1913,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // As the dial's plain words to a pane (`paneSend`), but answered once it is known what became of them.
     pane: (agentId, text) => {
       const own = paneAgent(core.agents, agentId)
-      return own && paneDelivery.deliver(agentId, text, async () => (await core.agents.activity([agentId]))[agentId]).then((became) => {
+      // By its screen: the core's `activity` answers this process nothing (services/processCoreApi.ts), and one at rest was called busy.
+      return own && paneDelivery.deliver(agentId, text, async () => (await chiefLine.look(core.machine.id(), agentId, Date.now()))?.state).then((became) => {
         if (became.end === 'reached') part.call('notices', () => notices.prompted({ agentId, keys: noticeKeys(own) }, 'dial'))
         return became
       })

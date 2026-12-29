@@ -15,7 +15,7 @@ import { aloud } from '../brain/speech.js'
 import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, LiveWords, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
 import { Events, gistOf, ownWords } from './events.js'
 import { causesOf } from './cause.js'
-import { tookOf } from './time.js'
+import { answerOf, tookFrom } from './time.js'
 import { madeOf, noteLines, saidIn } from './plain.js'
 import { EVERY_MS, openListener, type Words } from './live.js'
 import { paceFile, type Pace } from './pace.js'
@@ -153,7 +153,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   /** The last look at what each step told of. */
   const lookFrom = new Map<string, string>()
   let live = new Set<string>()
-  const events: Events = new Events({ brief: (id) => entries.get(id)?.brief, decision: (id) => decisions.get(id), name: (id) => nameOf(id), isLive: (step) => live.has(step.id), now: Date.now })
+  const events: Events = new Events({ brief: (id) => entries.get(id)?.brief, decision: (id) => decisions.get(id), name: (id) => nameOf(id), isLive: (step) => live.has(step.id), now: () => Date.now() })
   let decisions = new Map<string, Decision>()
   let agents: ChiefAgent[] = []
   let computers: Now['computers'] = []
@@ -253,7 +253,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     return step
   }
 
-  let pace: Pace | null = null
+  let pace: Pace | null = null, back: Now['back'] | null = null
   const readers: Record<string, () => Promise<void>> = {
     'state.json': async () => {
       const state = parse<{ machines?: Array<{ name: string; reachable: boolean }>; agents?: ChiefAgent[] }>(await readFile(join(folder, 'state.json'), 'utf8').catch(() => ''))
@@ -285,6 +285,10 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     },
     'running.json': async () => {},
     'pace.json': async () => { pace = parse<{ pace: Pace | null }>(await readFile(paceFile(folder), 'utf8').catch(() => ''))?.pace ?? null },
+    'past.json': async () => {
+      const { looked, of, isOver } = parse<{ looked?: number; of?: number; isOver?: true }>(await readFile(join(folder, 'past.json'), 'utf8').catch(() => '')) ?? {}
+      back = !isOver && Number.isSafeInteger(looked) && Number.isSafeInteger(of) && looked! >= 0 && looked! < of! ? { looked: looked!, of: of! } : null
+    },
     // Its letters are new each time Chief forgets (shared/book.ts): also when it wrote again before anyone looked.
     'book.json': async () => {
       const me = parse<{ me?: string }>(await readFile(join(folder, 'book.json'), 'utf8').catch(() => ''))?.me
@@ -461,20 +465,8 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     }
     return found
   }
-  /** What the person said that [step] answers, and each time the model was asked on the way. */
-  function answerOf(step: Brief): { heard?: Brief; talks: Brief[] } {
-    const talks: Brief[] = []
-    let at: Brief | undefined = step
-    for (let hops = 0; at && at.kind !== 'heard' && hops < 10; hops += 1) {
-      const from: Brief[] = (at.from ?? []).flatMap((id) => entries.get(id)?.brief ?? [])
-      at = from.find((one) => one.kind === 'talk') ?? from.find((one) => one.kind === 'heard')
-      if (at?.kind === 'talk') talks.unshift(at)
-    }
-    return { ...(at?.words !== undefined ? { heard: at } : {}), talks }
-  }
   const tookFor = (said: Brief): { took?: Took } => {
-    const { heard, talks } = answerOf(said)
-    const took = heard && tookOf(heard, talks, said)
+    const took = tookFrom(said, (id) => entries.get(id)?.brief)
     return took ? { took } : {}
   }
   /** Of any step of an exchange: the time until what was said on it. */
@@ -498,10 +490,10 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
   }
 
   function now(): Now {
-    const running = readRunning(folder)
+    const running = readRunning(folder), talk = running && events.talk(running.since)
     return {
       chief: running?.doing ?? 'off', computers, agents: agents.filter((agent) => agent.state !== 'gone').map((agent) => watchedAgent(agent, !!running)),
-      doing: running ? underWay(running.since, Date.now()) : [], waiting: waiting(), ...(running && pace ? { model: pace } : {}), ...(loading ? { loading } : {}),
+      doing: running ? underWay(running.since, Date.now()) : [], waiting: waiting(), ...(running && pace ? { model: pace } : {}), ...(running && back ? { back } : {}), ...(talk ? { talk } : {}), ...(loading ? { loading } : {}),
     }
   }
 
@@ -567,7 +559,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
 
   /** Where it went wrong, from the steps on the way to it. */
   async function causes(brief: Brief, note: string): Promise<Cause[]> {
-    const { heard, talks } = answerOf(brief)
+    const { heard, talks } = answerOf(brief, (id) => entries.get(id)?.brief)
     // What is in its event, and for what Chief brought by itself the event it came from, with its looks.
     const own = [brief.id, ...(heard ? [] : brief.from ?? [])].flatMap((id) => events.of(id) ?? []).flatMap((id) => events.steps(id))
     const chain = new Set<string>([brief.id, ...(heard ? [heard.id] : []), ...talks.map((one) => one.id)])

@@ -512,12 +512,12 @@ describe('the questions a chief of staff is asked', () => {
     add('Shop', 'failed', 'The key is missing.')
     add('Mail', 'idle', 'The letters are out.')
     mind = () => 'Shop stopped: its key is missing.'
-    expect((await say("what's going on?")).text).toBe('2 decisions wait for you. Shop stopped: its key is missing.')
+    expect((await say("what's going on?")).text).toBe("Two wait for you: Site's question and Docs's question. Shop stopped: its key is missing.")
     expect(asked[0]).toMatch(/They ask for the whole picture[^]*- Shop failed at [^]*"The key is missing\."\n- [^]*Mail finished at/)
     // In Vietnamese it is the same question, and not one about the agent of the turn before.
     await say('có gì mới không')
     expect(asked[1]).toContain('They ask for the whole picture')
-    expect(devices.clips.at(-1)!.text).toBe('Có 2 việc cần quyết. Shop stopped: its key is missing.')
+    expect(devices.clips.at(-1)!.text).toBe("Có hai việc cần quyết: Site's question và Docs's question. Shop stopped: its key is missing.")
   })
 
   it('"who\'s stuck" is answered from the agents that cannot go on', async () => {
@@ -531,15 +531,12 @@ describe('the questions a chief of staff is asked', () => {
   })
 
   it('"did it do that" is answered from what the agent said since it was told', async () => {
-    mind = async () => { await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Stop the cleaning until tomorrow.', words: 'tell Site to stop the cleaning until tomorrow' }); return 'The cleaning is stopped until tomorrow.' }
     expect((await say('tell Site to stop the cleaning until tomorrow')).text).toMatch(wentTo('Site'))
-    mind = () => 'Site has it and has said nothing since.'
-    expect((await say('did Site stop it')).text).toBe('Site has it and has said nothing since.')
-    expect(asked[1]).toMatch(/<done>\n.* they told Site: "tell Site to stop the cleaning until tomorrow" Site has it and has said nothing since\.\n<\/done>/)
+    expect((await say('did Site stop it')).text).toBe("Site has it, and hasn't written since.")
     await new Promise((done) => setTimeout(done, 2))
     reader.write(site, 'agent', 'I stopped the cleaning.')
-    await say('and now, did Site stop it')
-    expect(asked[2]).toContain('Since then Site said: "I stopped the cleaning."')
+    expect((await say('did Site stop it')).text).toBe('Site has it, and wrote: I stopped the cleaning.')
+    expect(asked).toEqual([])
   })
 
   it('"did you send it" is answered from what the delivery answered', async () => {
@@ -561,9 +558,10 @@ describe('the questions a chief of staff is asked', () => {
     devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
     await say('tell Docs to wait')
     expect((await say('did you send it')).text).toBe('No, it did not reach Docs.')
-    // What it is about is still the model's.
+    expect((await say('what did I decide')).text).toBe('On Site\'s question, you said "yes".')
+    // With more to it, it is still the model's.
     mind = () => 'You told Site to open the beta.'
-    expect((await say('what did I decide')).text).toBe('You told Site to open the beta.')
+    expect((await say('what did I decide about the beta')).text).toBe('You told Site to open the beta.')
     expect(asked.at(-1)).toMatch(/it is in <done>\. The last: .*they told Docs|it is in <done>\. The last: /)
   })
 
@@ -619,7 +617,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
 
   it('a slow model is waited for, and never asked twice: what it says goes on in the clip of those few words', async () => {
     mind = after(14_000, () => 'It went well: they want ten more.')
-    const voice = hear('how was the meeting with the bank')
+    const voice = hear('how did the bank meeting go for Site')
     await pass(3_900)
     expect(devices.pieces).toEqual([])
     await pass(200)
@@ -630,22 +628,22 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     expect(new Set(devices.pieces.map(({ id }) => id)).size).toBe(1)
     // The answer is what is remembered of it, and the next time it is said in other words.
     talk.fresh()
-    hear('and the meeting with the printer')
+    hear('and the one with the printer, for Docs')
     await pass(20_000)
     expect(asked[1]).toContain('You: "It went well: they want ten more."')
     expect(last()!.text).toMatch(/^One moment\. /)
   })
 
   it('an order is never lost to it', async () => {
-    mind = after(14_000, async () => ((await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Wait until tomorrow.', words: 'tell Site to wait until tomorrow' })).ok ? '' : 'Which one?'))
-    hear('tell Site to wait until tomorrow')
+    mind = after(14_000, async () => ((await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Wait until tomorrow.', words: 'Site should wait until tomorrow' })).ok ? '' : 'Which one?'))
+    hear('Site should wait until tomorrow')
     await pass(15_000)
     expect(asked).toHaveLength(1)
     expect(devices.sends).toHaveLength(1)
     expect(last()!.text).toMatch(/^One moment\. (?:Sent to Site!|Done, Site has it\.|It is with Site now\.)$/)
     // Nothing came at all: only then they are asked for it again.
     mind = never()
-    hear('tell Site to wait until tomorrow')
+    hear('Site should wait until tomorrow')
     await pass(24_900)
     expect(devices.clips).toHaveLength(1)
     await pass(200)
@@ -750,17 +748,33 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
 
   it('says that it cannot think only at the very end, or when it failed twice', async () => {
     mind = never()
-    hear('how is the beta')
+    hear('what is Chief for')
     await pass(24_900)
     expect(devices.clips).toEqual([])
     await pass(200)
     expect(last()!.text).toMatch(/^(?:Let me look|One moment|Let me see|Just a second)\. I can't think right now\. Ask me again in a minute\.$/)
     let calls = 0
     mind = () => { calls++; throw new SessionFailed('model', true) }
-    hear('how is the beta')
+    hear('what is Chief for')
     await pass(100)
     expect(calls).toBe(2)
     expect(last()!.text).toMatch(/\. I can't think right now\./)
+  })
+
+  it('and nothing of all that is said to words that may be for somebody else: neither a few words nor that it cannot think', async () => {
+    mind = never()
+    for (const words of ["I'll call you back in ten minutes, mum", 'did you see the match last night?', 'trưa nay mình ăn gì đây em']) {
+      const missed = devices.missed
+      hear(words)
+      await pass(30_000)
+      expect(devices.pieces, words).toEqual([])
+      expect(devices.missed, words).toBe(missed + 1)
+    }
+    // Once the model says that it was for Chief, it is answered.
+    mind = after(8_000, () => 'I only follow your agents, so I do not know.')
+    hear('did you see the match last night?')
+    await pass(9_000)
+    expect(devices.clips).toMatchObject([{ text: 'I only follow your agents, so I do not know.' }])
   })
 })
 
@@ -834,9 +848,9 @@ describe('it begins to speak with its first sentence', () => {
     const goOn = slow('Th', 'e shop went live this morning.')
     hear("what's going on")
     await devices.until(() => devices.pieces.length === 1)
-    expect(said()).toEqual([['One decision waits for you.', true]])
+    expect(said()).toEqual([["One thing waits for you: Docs's question.", true]])
     goOn()
-    expect((await devices.says()).text).toBe('One decision waits for you. The shop went live this morning.')
+    expect((await devices.says()).text).toBe("One thing waits for you: Docs's question. The shop went live this morning.")
   })
 
   it('and never with a question: what comes last opens the microphone', async () => {
@@ -990,8 +1004,8 @@ describe('only what is meant to be heard is spoken', () => {
   })
 
   it('and nothing has to be, once an agent has their word', async () => {
-    mind = async () => ((await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Wait.', words: 'tell Site to wait' })).ok ? `${RAW}Done, nothing to add.` : '-')
-    expect((await say('tell Site to wait')).text).toMatch(wentTo('Site'))
+    mind = async () => ((await delivery.tell(talk.turn(), { agents: ['Site'], message: 'Wait.', words: 'Site should wait' })).ok ? `${RAW}Done, nothing to add.` : '-')
+    expect((await say('Site should wait')).text).toMatch(wentTo('Site'))
     expect(asked).toHaveLength(1)
   })
 })
@@ -1303,8 +1317,10 @@ describe('how loud it is', () => {
     expect((await say('louder')).text).toBe('Louder now.')
     expect((await say('get louder')).text).toBe('Louder now.')
     expect(devices.level).toBe(8)
-    mind = async () => ((await delivery.tell(talk.turn(), { agents: [loader.name], message: 'Turn it up a bit.', words: 'tell the loader to turn it up a bit' })).ok ? '-' : 'Which one?')
-    expect((await say('tell the loader to turn it up a bit')).text).toMatch(wentTo('Loader'))
+    // "The loader" may be a thing: they are asked.
+    expect((await say('tell the loader to turn it up a bit')).text).toBe('Shall I tell Loader: turn it up a bit?')
+    expect((await say('yes')).text).toMatch(wentTo('Loader'))
+    expect(devices.sends).toMatchObject([{ agentId: loader.id, text: expect.stringMatching(/^Turn it up a bit\./) }])
     expect(devices.level).toBe(8)
   })
 
@@ -1521,13 +1537,13 @@ describe('the one they mean', () => {
       if (said.length === 1) await delivery.tell(talk.turn(), { agents: ['Free up disk space'], message: 'Stop cleaning until tomorrow.', words: 'stop cleaning until tomorrow' })
       return said.shift()!
     }
-    expect((await say('tell the disk agent to stop cleaning until tomorrow')).text).toMatch(wentTo('Free up disk space'))
+    expect((await say('the disk agent should stop cleaning until tomorrow')).text).toMatch(wentTo('Free up disk space'))
     expect(asked[0]).toContain('By "disk" they mean Free up disk space: do not ask whether they do.')
     expect(asked[1]).toBe('They mean Free up disk space: no other agent fits what they said. Call tell with it now.')
     expect(devices.sends.map((one) => one.agentId)).toEqual([disk.id])
     reader.add('Disk check')
     mind = () => 'Free up disk space, or Disk check?'
-    expect((await say('tell the disk agent to go on')).text).toBe('Free up disk space, or Disk check?')
+    expect((await say('the disk agent should go on')).text).toBe('Free up disk space, or Disk check?')
     expect(asked[2]).toMatch(/"disk" could be (?:Free up disk space or Disk check|Disk check or Free up disk space): ask which, with both names\./)
     expect(asked).toHaveLength(3)
   })
@@ -1670,8 +1686,8 @@ describe('the name of an agent', () => {
     await say('how is the shop monitor')
     expect(asked[0]).toMatch(/\nshop monitor · Claude Code on Mac 1/)
     expect(asked[0]).not.toMatch(/2026-09|their-mac/)
-    mind = async () => { await delivery.tell(talk.turn(), { agents: ['chief cable'], message: 'Wait.', words: 'tell chip cable to wait' }); return '-' }
-    expect((await say('tell chip cable to wait')).text).toMatch(wentTo('chief cable'))
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['chief cable'], message: 'Wait.', words: 'chip cable should wait' }); return '-' }
+    expect((await say('chip cable should wait')).text).toMatch(wentTo('chief cable'))
     expect(asked[1]).toContain('By "chip cable" they mean chief cable: do not ask whether they do.')
     expect(devices.sends.at(-1)!.agentId).toBe(cable.id)
     expect((await say('did chip cable get it')).text).toBe('Yes, chief cable has it.')

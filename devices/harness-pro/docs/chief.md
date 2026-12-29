@@ -29,11 +29,7 @@ one Chief to the person ([One Chief, every computer](#one-chief-every-computer))
 ## What code decides, never the model
 
 1. "Sent" is said, and the light turns green, only when the delivery answered that the agent took the words.
-2. Chief sends nothing the person did not decide in that same turn of talk. One exception (`brain/too.ts`): an agent that asks
-   the very thing they answered in the last ten minutes gets that answer, as one of its own options, and is told whose
-   question it was. The check says that it is the same, code finds the two alike, and it names a way or a value ("nine
-   dollars"). A permission is for the one agent they gave it to, and so is what deletes, pays for or lets out anything: then
-   they are asked in a few words: "Docs asks the same as Site just did. The same answer there?"
+2. Chief sends nothing the person did not decide in that same turn of talk.
 3. A decision is opened only on a message that is there, from an agent that has had no answer since. It is closed when the
    person answers the agent themselves or the agent moves on.
 4. Chief reads the person's own agents only: never another account's in a shared tab, and never its own two sessions.
@@ -178,7 +174,9 @@ Chief to devices:
   start, every 5 minutes, and once an agent stops at a limit. An account several computers are signed in to is one.
 - **Look.** The model reasons about each agent the moment it finishes, asks, fails or goes in circles: three calls side by
   side, each agent on its own, at most 24 calls at once. They are over once two agree, and the third is stopped then, or with
-  three answers. No answer is no no: a look that ran out of its 150 s is asked again with half as long again, until then. Each says what is left open, whether the person has answered it
+  three answers. For an agent they did not write to in two hours two are asked first, and a third where those differ; at the
+  second look one, and the others only when that would bring it: it is nearly always a no. Those come after all others in the
+  line, and so do Chief's own picks. No answer is no no: a look that ran out of its 150 s is asked again with half as long again, until then. Each says what is left open, whether the person has answered it
   already, and what it needs them for: a choice, their hands (a code, a login, a tap), something it did that they forbade,
   the same failing call again and again, a loss that is still there, or, at a second look, work that nothing will start
   again. One that names none of these brings nothing, and
@@ -211,7 +209,9 @@ Chief to devices:
 - **Chief's own pick** is made once more when a decision is open, with the person's past calls beside the question
   ([Learning](#learning)), and written down before they answer. No look ever sees a past call.
 - **The check** (`brain/unseen.ts`). What no look at one agent can see: the same choice is open for another, or was answered
-  in the last ten minutes, or a message elsewhere settles it. One that they are being asked, or answer now, is waited for. Code finds what could, in the last day's words, which it holds in memory; only then is the model
+  in the last ten minutes, or a message elsewhere settles it. One that they are being asked, or answer now, is waited for.
+  What they have just answered for one agent goes to no other by itself: it is asked in one breath, "Shop asks the same: green
+  too?", and in its own words where more hangs on it there (`brain/too.ts`). Code finds what could, in the last day's words, which it holds in memory; only then is the model
   asked, in one reasoned call, and once more when that gives no answer. What it says is held to the messages, and no answer
   counts as nothing found. What is found after a decision opened takes it back, joined or settled, unless the person is
   hearing it. Of two that open in the same seconds the later one is checked against the earlier.
@@ -302,9 +302,13 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
 - **A thought is seen as it is written** (`live.ts`): the page's side opens a door on 127.0.0.1 and leaves its port and key in
   `watching/` while a page is open; Chief looks there as it asks the model, and tells the last 600 letters four times a second
   at most, in memory alone, once each has shown that it has the key. With nobody watching it asks the model as ever.
+- **Right after a talk** the page's top names it for two minutes, `You talked with Chief at 13:20: 4 turns, 2 sent.`, and a click goes to
+  its rows. Each turn ends with where the person's wait went, `heard 0.3 s · thought 2.1 s · voice 0.3 s`: `thought` is all from
+  their words made out to its first word. A part that took more than twice the middle of their last 50 answers, and 0.3 s more, stands out.
 - **When the model is slow** the page says so at its top, and Chief's log once as it begins and as it ends (`pace.ts`): the last ten
   calls, letter for letter, take 2.5 times the middle of that kind of call that day. It says that the model does not answer once
   three calls of two steps in a row had none. What was slow is no part of what is usual.
+- **While Chief looks back** ([Learning](#learning)) one plain line there says how far: "Looking back: 40 of 200".
 - **The page is one stream** in three columns: what came in, what it thought, what it did. An event with nothing for the person
   is one quiet line; one that reached them has all three. A click opens it in place, with all that was given, thought and written.
 - **A talk is one block.** A `conversation` step is there from its start (`began`, and why in `code`) and is added to at its
@@ -344,9 +348,9 @@ each of the person's computers ([One Chief, every computer](#one-chief-every-com
 | `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
 | `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
 | `settings.jsonl`: each Pro's loudness, by a digest of its mac | as they ask for another | 120 bytes each | kept |
-| `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 200 at most, `imported` | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
+| `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends; and those they made before Chief was there, once, 70 at most, `imported` | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
 | `night.log`: how often recalling and the trained model had the person's call, and which is used | by `training/night.sh`, each night | 100 bytes a night | kept: it has none of their words |
-| `past.json`: from when to when Chief looks back, how many answers it looked at, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
+| `past.json`: from when to when Chief looks back, how many answers it looked at and of how many, and how far back each computer is done | as it goes, once ([Learning](#learning)) | 300 bytes | kept: it says that it is done |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
@@ -416,11 +420,17 @@ once to every computer where Chief is at work: the greatest is where they are, a
 talk there and nowhere else, on the Pro that was touched last if there are several; with that one asleep or quiet, nowhere.
 Before any move is known it is where a Pro came last.
 
-**One talk.** What it stands on is in its last line: what was just put to them, and what they picked that is still to come.
-So every computer has it before they can walk to the next, and so has a Chief that starts again. A tap on the light or on a
-row of another Pro takes it over. Here it ends in that moment (`chief.over`), and what is on its way to an agent still
-arrives; there they lead, as after every tap, a yes is to what was asked here, and when they say nothing Chief says that
-again. When Chief last began one, for which decisions, and until when they said "later" is read from the lines too: once in
+**One talk.** A tap on the light, or on a row, of another Pro takes the talk over. Here it ends in that moment
+(`chief.over`, 30 ms after the tap), and what is on its way to an agent still arrives. There they lead, as after every
+tap: a yes is to what was asked here, the next that they had picked comes by itself, and when they say nothing Chief says
+again what the talk stood on.
+
+That is in its last line: what was just put to them, and what they picked that is still to come. The computer that loses
+the talk gives it at once, so it is there 50 ms after the tap, before they have said a word, and a Chief that starts again
+has it too. Each line is written after those it follows, whatever the clock there says, so the last is known: by clocks
+alone a yes went to the question before it.
+
+When Chief last began a talk, for which decisions, and until when they said "later" is read from the lines too: once in
 ten minutes is once on all of them. While a talk is on, looks give way on every computer.
 
 **Never twice.** Before words for a decision go to an agent, the other Chiefs at work are asked for it, 700 ms at most, and
@@ -520,7 +530,7 @@ server has it until a release.
 
 | What | Goes to | Kept |
 |---|---|---|
-| What agents and the person wrote, keys and tokens taken out; Chief's page, decisions and prompts. Once, of the month before Chief: what the person answered an agent that had asked them something, and the end of what it had said, 800 at most | the Harness server, the relay, our GPUs | nowhere: in the server's memory while the request passes |
+| What agents and the person wrote, keys and tokens taken out; Chief's page, decisions and prompts. Once, of the month before Chief: what the person answered an agent that had asked them something, and the end of what it had said, 280 at most | the Harness server, the relay, our GPUs | nowhere: in the server's memory while the request passes |
 | The words Chief says | the Harness server, the relay, ElevenLabs | nowhere: each request asks ElevenLabs to keep nothing (`enable_logging=false`) |
 | What the person says to the Pro | the Harness server and its transcriber, as every voice note (`backend/README.md`, Voice) | as every voice note |
 | The computer and session Claude Code names in `metadata`, and its headers | the Harness server, which takes them off | nowhere |
@@ -608,10 +618,18 @@ an agent ended its turn on something to settle and the person's own next words s
 - Kept with `"imported": true`, `how` typed, no `pick`, and an id that the same answer has on every computer (`p…`). The
   store gives them for the pick alone (`Decisions.past`): they are in no list, light, count or talk. Whoever watches sees one
   line, "Looked back: 51 calls you made before".
-- The newest first, until 200 are kept or 800 were looked at. Two calls at a time, behind every look, and none while the
-  person talks. A restart goes on where it was. A computer that is off, or a model out of reach, is tried again every ten
-  minutes; a computer that stays away for a month is left.
+- The newest first, until the pick has 70 calls of theirs to go by, those they made with Chief among them, or 280 answers
+  were looked at. More add little: with 35 past calls the pick was right 344 times of 600, with 70 347, with 140 345, and
+  with 560 362 (three made-up people).
+- It costs no talk and no look. A call of it begins once nothing else that Chief asks of the model was under way or due for
+  five seconds: no look, no Think, no talk from its first word to its last (`Reasoned.behind`, `underWay` in
+  `brain/reason.ts`). The person's voice stops one that runs. Two answers at once while the model is as fast as usual, one
+  while nobody can tell, and none while it is slow or does not answer (`pace.ts`).
+- A restart goes on where it was. A slow model, or one or a computer out of reach, is tried again every ten minutes; a
+  computer that stays away for a month is left.
 - By the Chief that thinks. Where another computer's has done it, it is done.
+- When a pass went wrong, `PASS` in `brain/past.ts` is raised: at its next start Chief takes back all that the older one
+  brought in, for every computer, and does it anew. What was brought in by hand stays.
 
 **Each night**, by hand for now, a model of their own learns to give their call: a LoRA adapter per person, never mixed
 ([how](../training/README.md)). It is held against recalling on the newest calls, which neither has seen, and is what the

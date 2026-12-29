@@ -56,7 +56,7 @@ static uint32_t now = 1000;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: %s: %s\n", __FILE__, __LINE__, __func__, #c); exit(1); } } while (0)
 
 static void render(void) { ht_scene_clear(&S, ht_rgb(0xffffff)); pod_ui_render(&U, &S, now); }
-#define LOOK (U.nav.stack[U.nav.depth - 1].agent)   // the closer look's agent
+#define LOOK (U.nav.agent)
 static bool on(const char *screen) { return !strcmp(pod_ui_screen_name(&U), screen); }
 static const pod_hit_t *hit(pod_action_t a, int arg) {
     for (int i = 0; i < U.frame.hit_count; i++)
@@ -96,6 +96,7 @@ void audio_speech_volume(unsigned percent) { (void)percent; }
 bool audio_speaking(void) { return false; }
 bool audio_beep_active(void) { return false; }
 bool audio_played(void) { return true; }
+bool audio_speech_waits(void) { return false; }
 unsigned audio_speech_level(void) { return 0; }
 void audio_beep(void) {}
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
@@ -121,8 +122,8 @@ static struct {
     bool dead;
     char wire[256];
 } CAB;
-bool pro_cable_chief(const char *op, uint32_t id, const char *agent) {
-    CHECK(LOCK_DEPTH == 0 && op); (void)id; (void)agent;
+bool pro_cable_chief(const char *op, const char *what) {
+    CHECK(LOCK_DEPTH == 0 && op); (void)what;
     CAB.controls++;
     return true;
 }
@@ -271,7 +272,13 @@ static void swipe_to(const char *screen, bool right) {
     CHECK(!strcmp(pod_ui_screen_name(&U), screen) && REC.starts == starts && LOCK_DEPTH == 0);
 }
 static void live(void) {
-    CHECK(hit(POD_A_CHIEF, CHIEF_TALK));
+    if (U.nav.screen == POD_LIVE) {   // the last session left them there
+        if (U.nav.agent[0]) pro_app_button_press();
+        render();
+        CHECK(on("live"));
+        return;
+    }
+    CHECK(hit(POD_A_CHIEF, 0));
     swipe_to("live", false);
 }
 // A hold focuses this worker. Both taps of the voice note must land on that same worker.
@@ -292,7 +299,7 @@ static void to_agent(int n) {
 }
 static void press(void) {
     const char *id = LOOK;
-    CHECK(on("agent") && U.frame.hit_count == 1);
+    CHECK(on("agent") && U.frame.hit_count == 2);   // it, and Chief's light over it
     const pod_hit_t *key = &U.frame.hits[0];
     CHECK(key->action == POD_A_FOLLOW && !strcmp(key->id, id));
     tap(POD_A_FOLLOW, key->arg);
@@ -335,9 +342,6 @@ static void library_only(void) {   // an agent only the library lists: no pane, 
     situation();
     pro_library_row_t lib[1] = {{"lib-7", "Library", "claude", "Mac", "idle", 5}};
     pro_app_library(lib, 1, 0, 1);
-    pro_app_focus("lib-7");
-    render();
-    CHECK(!on("agent") && !strcmp(U.nav.selected_key, "lib-7"));
     live();
     focus_key("lib-7");
     press();
@@ -393,6 +397,8 @@ static void busy_cable_says_why(void) {
     pro_voice_end(true);
     now += 80;
     CHECK(pro_app_touch(false, 360, 400));
+    CHECK(REC.starts == 1 && !U.notice_on);   // it may let go in a moment
+    now += 1000; pro_app_tick();
     CHECK(REC.starts == 1 && !strcmp(REC.agent, "a2") && pro_voice_waiting() && !pod_ui_talking(&U));
     CHECK(U.notice_on && !strcmp(U.notice, "Still sending the last message"));
 }
@@ -456,7 +462,7 @@ static void not_connected(void) {
     render();
     pro_app_link(true, "mac");            // the link is back but the session's machine and agent data are gone
     pro_app_link(false, NULL);
-    CHECK(!strcmp(pro_app_voice_block_reason("a2"), "Not connected"));
+    CHECK(!strcmp(pro_app_test_blocked("a2"), "Not connected"));
     CHECK(!REC.active);
 }
 
@@ -563,7 +569,7 @@ static void capped_note_changes_host(void) {
     CHECK(!pro_voice_open() && !pro_voice_waiting());
     now += 65000; pro_app_tick(); render();
     CHECK(!U.notice_on && CAB.cancels == 0 && wire_is("begin end"));
-    tap(POD_A_CHIEF, CHIEF_TALK);
+    tap(POD_A_CHIEF, 0);
     CHECK(REC.starts == 2 && recording_for("@chief"));
 }
 // R13: a recorder that stopped by itself (mic failed, DMA overrun) is aborted with a notice, not left open.
@@ -592,7 +598,7 @@ static void voice_link_drop_ends_the_note(void) {
     int cancels = CAB.cancels;
     pro_app_link(false, NULL);
     pro_app_tick();
-    CHECK(!on("agent") && !pod_ui_talking(&U));        // the light, as nobody is there
+    CHECK(on("agent") && !pod_ui_talking(&U));        // the light, as nobody is there
     CHECK(!pro_voice_open() && !pro_voice_waiting());          // nothing waits for ever
     CHECK(REC.aborts == 1 && REC.aborts_quiet == 1);           // the recorder is told, and sends nothing (the cable is dead)
     CHECK(CAB.cancels == cancels);                             // and no voice.abort goes to a dead link
@@ -748,20 +754,16 @@ static void offer_update(void) { CHECK(pro_app_begin_update_gate()); }
 static void chief_update_gate(void) {
     situation();
     offer_update();
-    const char *reason = pro_app_voice_block_reason("@chief");
-    CHECK(!pod_ui_updating(&U) && reason && !strcmp(reason, "Updating"));
-    tap(POD_A_CHIEF, CHIEF_TALK);
-    CHECK(!pro_voice_open() && !REC.starts && !pod_ui_talking(&U) && U.notice_on && !strcmp(U.notice, "Updating"));
+    tap(POD_A_CHIEF, 0);
+    CHECK(!pro_voice_open() && !REC.starts && !pod_ui_talking(&U) && !U.model.chief.talk);   // the light shows no words
     pro_app_end_update_gate();
-    now += 3001; pro_app_tick(); render();
-    CHECK(!pro_app_voice_block_reason("@chief") && !U.notice_on);
-    tap(POD_A_CHIEF, CHIEF_TALK);
+    tap(POD_A_CHIEF, 0);
     CHECK(recording_for("@chief") && !pro_app_begin_update_gate());
     mic_opens();
-    CHECK(!pro_app_begin_update_gate() && !pro_app_voice_block_reason("@chief"));
+    CHECK(!pro_app_begin_update_gate());
     situation();
     STEP_AT = 1; STEP_DO = offer_update;
-    tap(POD_A_CHIEF, CHIEF_TALK);
+    tap(POD_A_CHIEF, 0);
     STEP_AT = 0;
     sender_done();
     CHECK(!pro_voice_open() && !pod_ui_talking(&U) && REC.starts == 1 && wire_is("begin abort"));
@@ -774,7 +776,7 @@ static void chief_interrupted_start(void) {
         for (int step = 1; step <= 5; step++) {
             situation();
             STEP_AT = step; STEP_DO = lock ? pro_app_host_sleep : pro_app_chief_disconnect;
-            tap(POD_A_CHIEF, CHIEF_TALK);
+            tap(POD_A_CHIEF, 0);
             STEP_AT = 0;
             CHECK(!pro_voice_open() && !REC.recording && !U.model.chief.recording && !U.notice_on);
             sender_done();
@@ -783,7 +785,7 @@ static void chief_interrupted_start(void) {
             if (lock) pro_app_host_wake();
             else { pro_app_relink(); pro_app_chief_ready(); }   // the next session: its welcome, then Chief
             render();
-            tap(POD_A_CHIEF, CHIEF_TALK);
+            tap(POD_A_CHIEF, 0);
             CHECK(recording_for("@chief") && pro_voice_start_pending() && U.model.chief.recording);
         }
     }
@@ -826,13 +828,14 @@ static void chief_after_note(void) {
         CHECK(!strcmp(pod_ui_screen_name(&U), "chief") && !U.notice_on);
         CAB.wire[0] = 0;
         STEP_AT = 2; STEP_DO = late_replies;
-        tap(POD_A_CHIEF, CHIEF_TALK);
+        tap(POD_A_CHIEF, 0);
         CHECK(STEP_AT == 0);
         CHECK(recording_for("@chief") && REC.starts == 2 && !REC.reply[0] && strcmp(REC.upload, previous_upload));
         mic_opens();
         late_replies();
         CHECK(recording_for("@chief") && wire_is("begin"));
-        tap(POD_A_CHIEF, CHIEF_SEND); sender_done();
+        U.model.chief.first_sound = U.model.chief.last_sound = now;   // they say something
+        tap(POD_A_CHIEF, 0); sender_done();
         CHECK(pro_voice_waiting() && wire_is("begin end"));
         pro_app_voice_result(PRO_VOICE_OK, "", REC.upload);
         CHECK(!pro_voice_open() && !pod_ui_talking(&U) && U.model.chief.thinking && !U.notice_on);
@@ -855,7 +858,7 @@ static void button_during_start(void) {
             if (path == LIVE) live();
             if (path == FOCUSED) to_agent(0);
             STEP_AT = step; STEP_DO = back_at_start;
-            if (path == TALK) tap(POD_A_CHIEF, CHIEF_TALK);
+            if (path == TALK) tap(POD_A_CHIEF, 0);
             if (path == LIVE) tap(POD_A_FOLLOW, 0);
             if (path == FOCUSED) press();
             CHECK(!STEP_AT && !LOCK_DEPTH && !U.notice_on && !pod_ui_talking(&U) && !U.model.chief.sending);

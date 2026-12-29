@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { against, agrees, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
+import { against, agrees, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, misheard, nearest, readsAsAnswer, optionOf, saysWhat, shortOf, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -204,6 +204,12 @@ it('what is not to be is never sent as what is', () => {
   expect(forbidden("don't tell Docs to deploy")).toEqual({ not: "don't tell Docs to deploy", rest: '' })
   expect(forbidden("don't tell Docs, tell Site to wait")).toEqual({ not: "don't tell Docs", rest: 'tell Site to wait' })
   for (const words of ["tell Docs: don't send the letters", "don't open it", "don't tell me", 'tell Docs to wait', 'đừng mở']) expect(forbidden(words), words).toBeUndefined()
+})
+
+it('they take it back in the same breath', () => {
+  for (const words of ['tell Docs to stop, just kidding', 'open it, no wait', 'open it tonight. never mind', 'bảo Docs dừng, à thôi']) expect(takenBack(words), words).toBe(true)
+  for (const words of ['never mind', 'tell Docs to stop', 'forget the old video', "tell Docs I'm not kidding about it", 'open it']) expect(takenBack(words), words).toBe(false)
+  expect(isQuestion('have Docs run yet')).toBe(true)
 })
 
 it('one that is named and was not asked just now is chosen of by its own words alone', () => {

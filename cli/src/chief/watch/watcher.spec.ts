@@ -128,6 +128,21 @@ describe('how it stands', () => {
     expect((await ask<'event'>(one, { get: 'event', id: 'e' })).decision?.call).toBe(1)
   })
 
+  it('says how far Chief looked back, only while it runs and is not done', async () => {
+    const past = (is: object) => writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: 1, since: now(), machines: {}, ...is }))
+    past({ looked: 40, of: 200 })
+    // Chief was killed in the middle: it does not look back for ever.
+    expect(stands(await watcher())).not.toHaveProperty('back')
+    tellRunning(folder, { since: now(), doing: 'ready' })
+    expect(stands(await watcher()).back).toEqual({ looked: 40, of: 200 })
+    for (const is of [{ looked: 40, of: 200, isOver: true }, { looked: 200, of: 200 }, { looked: 4 }, { looked: '<b>4</b>', of: 200 }, { looked: 1.5, of: 200 }, { looked: -1, of: 200 }]) {
+      past(is)
+      expect(stands(await watcher())).not.toHaveProperty('back')
+    }
+    writeFileSync(join(folder, 'past.json'), '{"looked":')
+    expect(stands(await watcher())).not.toHaveProperty('back')
+  })
+
   it('says what is under way, and of each step of an answer the time it took', async () => {
     const at = (back: number) => new Date(Date.now() - back).toISOString()
     tellRunning(folder, { since: at(100_000), doing: 'ready' })
@@ -155,6 +170,27 @@ describe('how it stands', () => {
     await trace.close()
     tellRunning(folder, null)
     await vi.waitFor(() => expect(told.at(-1)?.now).not.toHaveProperty('model'), { timeout: 5_000 })
+  })
+
+  it('says of a talk that is on, or was over two minutes ago at most, when it began, its turns and what was sent', async () => {
+    const at = (back: number) => new Date(Date.now() - back).toISOString()
+    tellRunning(folder, { since: at(400_000), doing: 'ready' })
+    write({ id: 'old', at: at(500_000), kind: 'conversation', title: '', began: 'person' })
+    const one = await watcher(), talk = async () => { await shown(one); return stands(one).talk }
+    // One that a Chief before this left open is not on.
+    expect(await talk()).toBeUndefined()
+    const began = at(100_000)
+    write({ id: 'c', at: began, kind: 'conversation', title: '', began: 'person' }, { id: 'h0', at: at(99_000), kind: 'heard', title: '', talk: 'c' })
+    expect(await talk()).toBeUndefined()
+    write({ id: 'h1', at: at(98_000), kind: 'heard', title: '', in: 'tell Docs to go on', ms: 900, talk: 'c' }, { id: 'x1', at: at(97_000), kind: 'sent', title: 'Sent to Docs', in: 'Go on.', from: ['h1'], talk: 'c', ms: 5 },
+      { id: 'h2', at: at(90_000), kind: 'heard', title: '', in: 'and Site', ms: 900, talk: 'c' }, { id: 'x2', at: at(89_000), kind: 'sent', title: 'It did not reach Site', in: 'Go on.', from: ['h2'], talk: 'c', ms: 5 })
+    expect(await talk()).toEqual({ id: 'c', at: began, turns: 2, sent: 1 })
+    write({ id: 'c', ended: 'silence', ms: 20_000 })
+    expect(await talk()).toMatchObject({ turns: 2 })
+    write({ id: 'd', at: at(300_000), kind: 'conversation', title: '', began: 'person', ended: 'silence', ms: 20_000 })
+    expect(await talk()).toMatchObject({ id: 'c' })
+    vi.useFakeTimers({ now: Date.now() + 41_000, toFake: ['Date'] })
+    expect(await talk()).toBeUndefined()
   })
 
   it('knows that a Chief that was killed runs no more', async () => {

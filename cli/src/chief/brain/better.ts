@@ -4,7 +4,7 @@
  */
 import { errorKind } from '../../lib/log.js'
 import type { Decision, Log, Reader, Trace } from '../types.js'
-import { invented, unspeakable, yesAndNo } from './check.js'
+import { invented, isOpen, unspeakable, yesAndNo } from './check.js'
 import type { Decisions } from './decisions.js'
 import { shown } from './describe.js'
 import { SAY_PROMPT, type Asking } from './look.js'
@@ -68,7 +68,11 @@ export function openBetter({ reader, decisions, ask, recall, trace, log, signal 
   /** Chief's own pick, made with what they chose before beside the question and written down before they answer. The looks
    *  never see a past call: what someone tends to choose is no reason to ask them less. */
   const pickBetter = async (d: Decision, cause?: string): Promise<void> => {
-    const found = await recall?.(d, decisions.all(), signal)
+    if (!recall) return
+    // Once they have answered, nobody asks what Chief would have picked.
+    const over = new AbortController()
+    const unfollow = decisions.follow(() => { const now = decisions.get(d.id); if (!now || !isOpen(now)) over.abort() })
+    const found = await recall(d, decisions.all(), AbortSignal.any([signal, over.signal])).finally(unfollow)
     if (!found || signal.aborted) return
     const before = d.pick
     const calls = found.beside === 1 ? 'one of their own past calls' : `${found.beside} of their own past calls`

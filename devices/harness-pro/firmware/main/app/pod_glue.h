@@ -192,8 +192,8 @@ void pod_ui_turn_over(pod_ui_t *, bool renews, uint32_t now_ms);
 void pod_ui_shut(pod_ui_t *);
 // The microphone opens for Chief, on whichever screen they are.
 void pod_ui_listen(pod_ui_t *, uint32_t now_ms);
-// What they said goes to Chief, and the light waits for his words. `paused`: a pause ended it, not a tap.
-void pod_ui_said(pod_ui_t *, bool paused, uint32_t now_ms);
+// What they said goes to Chief, and the light waits for his words.
+void pod_ui_said(pod_ui_t *, uint32_t now_ms);
 // A note to an agent has gone (`sent`) or came to nothing. A talk that waited for it goes on.
 void pod_ui_note_over(pod_ui_t *, bool sent, uint32_t now_ms);
 

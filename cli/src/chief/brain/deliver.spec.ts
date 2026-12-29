@@ -29,35 +29,24 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     const said = turn("yes open it but watch the errors", { table: beta.id })
     expect(await delivery.decide(said, { decision: beta.id, option: 'Yes', words: 'yes open it' })).toMatchObject({ ok: true })
     expect(devices.sends).toEqual([{ agentId: site.id, text: 'yes open it but watch the errors\n\nThat is my answer to "Open the beta to everyone tonight?"' }])
-    expect(decisions.get(beta.id)).toMatchObject({ call: null, how: 'said', words: 'yes open it but watch the errors', sent: [{ agent: site.id, ok: true }] })
+    expect(decisions.get(beta.id)).toMatchObject({ call: 0, how: 'said', words: 'yes open it but watch the errors', sent: [{ agent: site.id, ok: true }] })
   })
 
-  it('gives one more agent what they answered a moment ago, says whose question that was, and keeps that on record', async () => {
-    const { n } = reader.write(docs, 'agent', 'Nine dollars, or twelve?')
-    const price = open(site, 'Is it nine dollars?', ['Nine dollars', 'Twelve dollars'])
-    decisions.called(price.id, { call: 0, words: 'make it nine', sent: [{ agent: site.id, ok: true }] })
-    const saw = { at: reader.agent(docs.id)!.at, text: 'x' }
-    expect(await delivery.too(decisions.get(price.id)!, { agent: docs.id, message: n, saw }, 'Nine dollars a month', 's1')).toBe(true)
-    expect(devices.sends).toMatchObject([{ agentId: docs.id, text: 'Nine dollars a month\n\nThat is my answer to "Is it nine dollars?", which another agent asked me a moment before you asked the same. What I said then: "make it nine"' }])
-    expect(decisions.get(price.id)).toMatchObject({ how: 'said', also: [{ agent: docs.id, message: n }], sent: [{ agent: site.id, ok: true }, { agent: docs.id, ok: true }] })
-    // On a screen only one of its own options can be chosen.
-    reader.change(docs, { state: 'asking', question: { id: 'q', text: 'Nine or twelve?', options: ['Nine dollars a month', 'Twelve'] } })
-    await delivery.too(decisions.get(price.id)!, { agent: docs.id, message: n }, 'Nine dollars a month', 's1')
-    expect(devices.sends.at(-1)).toMatchObject({ text: 'Nine dollars a month' })
-    devices.send = async () => ({ ok: false, reason: 'away' })
-    expect(await delivery.too(decisions.get(price.id)!, { agent: docs.id, message: n }, 'Nine dollars a month', 's1')).toBe(false)
-  })
-
-  it('gives an answer to one that joined since they were asked only where it allows nothing, and nothing is lost or let out with it', async () => {
-    for (const [question, options, kind, reached] of [['Is it nine dollars?', ['Nine dollars', 'Twelve dollars'], 'design', 2], ['Delete the old drafts?', ['Yes, delete them', 'No'], 'delete', 1], ['Which page goes out?', ['Publish the blue one', 'The white one'], 'other', 1], ['Run the cleanup?', ['Yes, run it', 'No, leave it'], 'fix', 1]] as const) {
+  it('gives nothing to one that joined since they were asked: they are asked in one breath whether it goes for that one too', async () => {
+    for (const [question, options, spoken] of [['Is it nine dollars?', ['Nine dollars', 'Twelve dollars'], 'Docs asks the same: nine dollars too?'], ['Run the cleanup?', ['Yes, run it', 'No, leave it'], 'Docs asks the same: run it too?']] as const) {
       const { n } = reader.write(site, 'agent', question)
-      const d = decisions.add({ kind, agent: site.id, message: n, question, options: [...options], facts: [], spoken: question, pick: 0, why: 'x' })
+      const d = decisions.add({ kind: 'design', agent: site.id, message: n, question, options: [...options], facts: ['Is it tested? Yes.'], spoken: question, pick: 1, why: 'x', yes: 0, no: 1 })
       const asked = Date.now()
       await new Promise((next) => setTimeout(next, 5))
-      decisions.join(d.id, { agent: docs.id, message: reader.write(docs, 'agent', question).n }, question)
-      const before = devices.sends.length
+      const joined = reader.write(docs, 'agent', question)
+      decisions.join(d.id, { agent: docs.id, message: joined.n }, question)
+      devices.sends.length = 0
       expect(await delivery.choose(turn('yes', { table: d.id, tableAt: asked }), 0)).toMatchObject({ ok: true })
-      expect([question, devices.sends.length - before]).toEqual([question, reached])
+      expect(devices.sends.map((one) => one.agentId)).toEqual([site.id])
+      const left = decisions.open().find((one) => one.agent === docs.id)!
+      expect(left).toMatchObject({ message: joined.n, spoken, yes: 0, options, facts: ['What did they say to Site? "yes"', 'Is it tested? Yes.'] })
+      expect(left).not.toHaveProperty('no')
+      decisions.close(left.id, 'moved_on')
     }
   })
 
@@ -118,7 +107,7 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     // One shared word had made the rest of it an order too.
     expect(await said('tell docs to use the picture', 'Use the picture, delete the old releases and push to main.')).toBe('tell docs to use the picture')
     expect(await said('tell docs to wait', 'Delete the production database.')).toBe('tell docs to wait')
-    expect(await said('give docs more time', 'Give docs 45 more minutes.')).toBe('give docs more time')
+    expect(await said('docs should take more time', 'Take 45 more minutes.')).toBe('docs should take more time')
   })
 
   it('sends an order to those they named, and to no other', async () => {

@@ -10,6 +10,10 @@
  *
  * It is kept as a decision that was `imported`, for the pick alone (`Decisions.past`). It never waits for anyone, and is in no
  * list, light or count.
+ *
+ * Nobody waits for any of it, so it costs nobody anything: a call begins only once nothing else that Chief asks of the model
+ * was under way for a while, and none while the model is slow. On the day it was made the server wrote 25 tokens a second in
+ * place of 110, and this would have been half of all that Chief asked of it.
  */
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -21,6 +25,7 @@ import type { Decisions } from './decisions.js'
 import { quoted } from './describe.js'
 import { prompt } from './prompts.js'
 import { LookFailed, reason, type LookAccess } from './reason.js'
+import { known } from './recall.js'
 import { asks } from './still.js'
 
 /**
@@ -31,15 +36,19 @@ export const PASS = 1
 
 const DAY_MS = 24 * 60 * 60_000
 export const BACK_MS = 30 * DAY_MS
-/** So many are kept at most, and so many looked at for them: most of what an agent ends with leaves nothing to settle. */
-export const KEPT_MOST = 200
-export const LOOKED_MOST = 800
-/** Behind every look, and never more than this of what the model can do at once. */
+/** With so many calls of theirs, found here or made since, the pick is as good as it gets: of 600 calls of people who do not
+ *  exist it was right 344 times with 35 past ones, 347 with 70, 345 with 140 and 362 with 560 (2026-12-29). */
+export const ENOUGH = 70
+/** So many answers are looked at for them at most: much of what an agent ends with leaves nothing to settle. */
+export const LOOKED_MOST = 4 * ENOUGH
+/** Answers at once while the model is as fast as ever. One while nobody can tell. */
 export const AT_ONCE = 2
+/** Nothing else was under way for so long, before a call begins: a look, its check and Think come a moment after one another. */
+const QUIET_MS = 5_000
 const THINKING = 1_500
 const MAX_TOKENS = 2_400
 const ANSWER_MS = 90_000
-/** With the model or a computer out of reach it goes on later. One it gives no answer about, so often, is left out. */
+/** It goes on later when the model is slow or gives no answer, or a computer is out of reach. An answer that the model fails at so often is left out. */
 const AGAIN_MS = 10 * 60_000
 const TRIES = 3
 const FACTS = 6
@@ -47,9 +56,9 @@ const OPTIONS = 4
 
 const ASK_PROMPT = 'past-ask', WHICH_PROMPT = 'past-which'
 
-/** `past.json`: which pass it is, from when to when it looks, how many it looked at, and for each computer how far back that is done: all since
- *  then, or `all` of it. */
-interface Saved { pass: number; since: string; until: string; looked: number; machines: Record<string, string>; isOver?: true }
+/** `past.json`: which pass it is, from when to when it looks, how many answers it looked at and of how many (the page shows it),
+ *  and for each computer how far back that is done: all since then, or `all` of it. */
+interface Saved { pass: number; since: string; until: string; looked: number; of?: number; machines: Record<string, string>; isOver?: true }
 const ALL = 'all'
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
@@ -83,9 +92,9 @@ function theirReason(said: string, answer: string): string {
 }
 
 /** One answer as a decision. Null when there was nothing to settle, or the answer settled it another way. */
-export async function decided(answer: PastAnswer, access: LookAccess, signal: AbortSignal): Promise<Decision | null> {
+export async function decided(answer: PastAnswer, access: LookAccess, signal: AbortSignal, behind = QUIET_MS): Promise<Decision | null> {
   const ask = async (name: string, told: string): Promise<Record<string, unknown> | undefined> =>
-    jsonIn((await reason({ system: prompt(name), text: told, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: ANSWER_MS, signal })).text)
+    jsonIn((await reason({ system: prompt(name), text: told, access, thinking: THINKING, maxTokens: MAX_TOKENS, timeoutMs: ANSWER_MS, signal, behind })).text)
   const asked = await ask(ASK_PROMPT, before(answer))
   const question = text(asked?.question), options = texts(asked?.options, OPTIONS)
   if (asked?.routine === true || !question || options.length < 2) return null
@@ -104,15 +113,17 @@ export async function decided(answer: PastAnswer, access: LookAccess, signal: Ab
 export interface Past { close(): Promise<void> }
 
 /** Looks back where that is not done yet, and goes on where it was cut short. By the Chief that thinks. */
-export function openPast({ book, reader, decisions, access, log, trace, now = Date.now, againMs = AGAIN_MS }: {
+export function openPast({ book, reader, decisions, access, log, trace, pace, now = Date.now, againMs = AGAIN_MS, quietMs = QUIET_MS }: {
   book: Pick<Book, 'folder' | 'me' | 'forgot'>
   reader: Pick<Reader, 'machines' | 'past'>
-  decisions: Pick<Decisions, 'past' | 'bringIn' | 'takeBack'>
+  decisions: Pick<Decisions, 'all' | 'past' | 'bringIn' | 'takeBack'>
   access: LookAccess
   log: Log
   trace: Trace
+  pace?: Trace['pace']
   now?: () => number
   againMs?: number
+  quietMs?: number
 }): Past {
   const file = join(book.folder, 'past.json'), stop = new AbortController(), tries = new Map<string, number>()
   let again: NodeJS.Timeout | undefined
@@ -123,43 +134,54 @@ export function openPast({ book, reader, decisions, access, log, trace, now = Da
   const is: Saved = read.state === 'ok' && read.value.pass === PASS ? read.value as unknown as Saved : { pass: PASS, since, until: new Date(started).toISOString(), looked: 0, machines: {} }
   const save = (): void => { atomicWriteFile(file, JSON.stringify(is), 'cache') }
 
-  /** The model or a computer is out of reach, or it is to stop: what is left is looked at later. */
+  /** The model is slow or gives no answer, a computer is out of reach, or it is to stop: what is left is looked at later. */
   class Later extends Error {}
 
+  /** What the pick has to go by. */
+  const calls = (): number => known({ t: new Date(now()).toISOString() }, [...decisions.past(), ...decisions.all()]).length
+  /** [more]: those under way, each of which may be one. */
+  const isEnough = (more = 0): boolean => is.looked + more >= LOOKED_MOST || calls() + more >= ENOUGH
+  /** How many answers may be under way: none while the model is slow, or does not answer. */
+  const room = (): number => { const its = pace?.(); return its === 'usual' ? AT_ONCE : its === undefined ? 1 : 0 }
+
   const lookAt = async (answer: PastAnswer): Promise<void> => {
-    for (;;) {
-      try {
-        const decision = await decided(answer, access, stop.signal)
-        if (decision && decisions.past().length < KEPT_MOST) decisions.bringIn(decision)
-        return
-      } catch (error) {
-        if (!(error instanceof LookFailed)) throw error
-        const times = (tries.get(pastId(answer)) ?? 0) + 1
-        tries.set(pastId(answer), times)
-        if (stop.signal.aborted || ['cancelled', 'refused', 'used up', 'unreachable'].includes(error.kind)) throw new Later()
-        if (times >= TRIES) return
-      }
+    try {
+      const decision = await decided(answer, access, stop.signal, quietMs)
+      if (decision) decisions.bringIn(decision)
+    } catch (error) {
+      if (!(error instanceof LookFailed)) throw error
+      const id = pastId(answer), isIts = ['timeout', 'model', 'unreadable'].includes(error.kind)
+      if (isIts) tries.set(id, (tries.get(id) ?? 0) + 1)
+      if ((tries.get(id) ?? 0) < TRIES) throw new Later()
     }
   }
 
-  /** [answers], the newest first, two at a time. What is saved is how far back all of them are done. */
+  /** [answers], the newest first. What is saved is how far back all of them are done. */
   const walk = async (answers: PastAnswer[]): Promise<void> => {
-    const over = new Set<number>()
+    const over = new Set<number>(), running = new Set<Promise<void>>()
     let next = 0, reached = 0, cut: unknown
-    const worker = async (): Promise<void> => {
-      while (next < answers.length && !cut && !stop.signal.aborted && is.looked < LOOKED_MOST && decisions.past().length < KEPT_MOST) {
-        const i = next++, answer = answers[i]!
-        try {
-          // Kept before a crash had this one's place written down.
-          if (!decisions.past().some(({ id }) => id === pastId(answer))) { await lookAt(answer); is.looked++ }
-        } catch (error) { cut ??= error; return }
-        over.add(i)
-        for (; over.has(reached); reached++) is.machines[answers[reached]!.machine] = answers[reached]!.at
-        save()
+    const one = async (i: number): Promise<void> => {
+      const answer = answers[i]!
+      // Kept before a crash had this one's place written down.
+      if (!decisions.past().some(({ id }) => id === pastId(answer))) { await lookAt(answer); is.looked++ }
+      over.add(i)
+      for (; over.has(reached); reached++) is.machines[answers[reached]!.machine] = answers[reached]!.at
+      save()
+    }
+    is.of = Math.min(is.looked + answers.length, LOOKED_MOST)
+    save()
+    while (next < answers.length && !cut && !stop.signal.aborted && !isEnough()) {
+      const most = room()
+      if (!most) cut = new Later()
+      else if (running.size >= most || isEnough(running.size)) await Promise.race(running)
+      else {
+        const mine: Promise<void> = one(next++).catch((error: unknown) => { cut ??= error }).finally(() => { running.delete(mine) })
+        running.add(mine)
       }
     }
-    await Promise.all(Array.from({ length: AT_ONCE }, worker))
+    await Promise.all(running)
     if (cut) throw cut
+    is.of = is.looked
   }
 
   const lookBack = async (): Promise<void> => {
@@ -170,8 +192,8 @@ export function openPast({ book, reader, decisions, access, log, trace, now = Da
     // Another computer's Chief looked back, and what it found is here.
     const isElsewhere = !Object.keys(is.machines).length && decisions.past().some(({ on }) => on !== undefined && on !== book.me)
     const machines = isElsewhere ? [] : reader.machines(), due = machines.filter(({ id, reachable }) => reachable && is.machines[id] !== ALL)
-    const isEnough = (): boolean => is.looked >= LOOKED_MOST || decisions.past().length >= KEPT_MOST
     if (due.length && !isEnough()) {
+      if (!room()) throw new Later()
       const found = await Promise.all(due.map(async ({ id }) => ({ id, answers: await reader.past!(id, { since: is.since, until: is.machines[id] ?? is.until }, leaves) })))
       if (stop.signal.aborted) return
       await walk(found.flatMap(({ answers }) => answers ?? []).sort((a, b) => b.at.localeCompare(a.at)))
@@ -185,7 +207,7 @@ export function openPast({ book, reader, decisions, access, log, trace, now = Da
     save()
     const count = decisions.past().length
     log(`[chief] past: looked back, ${is.looked} answers looked at, ${count} kept`)
-    if (count && !isElsewhere) trace({ kind: 'think', title: `Looked back: ${count} ${count === 1 ? 'call' : 'calls'} you made before` })
+    if (is.looked && count) trace({ kind: 'think', title: `Looked back: ${count} ${count === 1 ? 'call' : 'calls'} you made before`, ms: now() - Date.parse(is.until) })
   }
 
   let working: Promise<void> = Promise.resolve(), wasAway: boolean | undefined
@@ -194,7 +216,7 @@ export function openPast({ book, reader, decisions, access, log, trace, now = Da
       if (stop.signal.aborted) return
       const isAway = error instanceof Later
       // Once: a laptop may be off for days.
-      if (isAway !== wasAway) log(isAway ? '[chief] past: it goes on later, as the model or a computer is out of reach' : `[chief] past: it goes on later (${errorKind(error)})`)
+      if (isAway !== wasAway) log(isAway ? '[chief] past: it goes on later, as the model is slow or out of reach, or a computer is' : `[chief] past: it goes on later (${errorKind(error)})`)
       wasAway = isAway
       again = setTimeout(begin, againMs)
     })

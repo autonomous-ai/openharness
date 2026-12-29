@@ -91,12 +91,11 @@ GONE_IN = [
 # these fields from a kept one of the same name in another struct.
 STRUCTS = [
     ("devices/harness-pro/firmware/main/pod/pod_model.h", "pod_wall_t", r"\bh24\b"),
-    ("devices/harness-pro/firmware/main/pod/pod_nav.h", "pod_card_t", r"\bsent_ms\b"),
+    ("devices/harness-pro/firmware/main/pod/pod_card.h", "pod_card_t", r"\bsent_ms\b"),
     ("devices/harness-pro/firmware/main/pod/needs.h", "ht_need_t", r"\bapp\b"),
 ]
 # Lines that must be there: Pets' stack holds 4 frames, the Inbox mode's fifth gone.
 KEEP = [
-    ("devices/harness-pro/firmware/main/pod/pod_nav.h", "enum { POD_NAV_DEPTH = 4 };"),
 ]
 # The Pro's app icons are 72 px only. The Max's own set keeps its 44 px icon (max_app_icons.c's icon44).
 GONE_PRO = [

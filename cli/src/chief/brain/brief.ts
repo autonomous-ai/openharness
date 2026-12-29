@@ -39,7 +39,8 @@ export interface Exchange {
   heard: string
   said: string
   table?: string
-  sent?: Array<{ agent: string; ok: boolean; held?: boolean }>
+  /** [id]: it was not there yet, so its end is still to come, with what goes again if it never arrives. */
+  sent?: Array<{ agent: string; ok: boolean; held?: boolean; id?: string; text?: string; decision?: string }>
   ms?: number
   view?: true
   /** What their next words are to, on whichever computer they say them. */
@@ -56,7 +57,7 @@ export interface Stands {
   /** The decision its question is about. */
   asks?: string
   /** The agent it offers to ask or tell, and their words for that. [decision]: that they answer. */
-  offer?: { agent: string; words: string; decision?: string }
+  offer?: { agent: string; words: string; decision?: string; /** What they had said beside it. */ besides?: string }
   /** It asked the decision's options back. */
   isBack?: boolean
   /** The decision it offered to put off. */
@@ -70,7 +71,7 @@ export interface Stands {
   /** It named what waits, these first, and asked which. */
   picks?: string[]
   /** These are put off until then with their yes. */
-  rest?: { ids: string[]; until: number; isTomorrow?: true }
+  rest?: { ids: string[]; until: number }
   /** What they picked and has not come yet. */
   queue?: string[]
 }
@@ -259,7 +260,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
         const from = lastTalked(past)
         const order: Partial<Record<ChiefAgent['state'], [rank: number, did: string]>> = { failed: [0, 'failed'], asking: [1, 'asks'], idle: [2, 'finished'] }
         const news = agents.filter((agent) => Date.parse(agent.at) > from && order[agent.state]).sort((a, b) => order[a.state]![0] - order[b.state]![0]).slice(0, NEWS)
-        text += 'They ask for the whole picture, not about one agent. They are told by someone else how many decisions wait, so do not count them. '
+        text += 'They ask for the whole picture, not about one agent. They are told by someone else which decisions wait, so neither count nor name them. '
           + `In one sentence, say the one thing that matters most of what is new since you last talked, ${stamp(from)}. ${EVERYDAY}\n`
           + `${news.map((agent) => `- ${nameOf(agent.id)} ${order[agent.state]![1]} at ${stamp(agent.at)}: "${lastWords.get(agent.id)?.text ?? ''}"`).join('\n') || '- No agent has finished or failed since.'}\n`
       } else if (asksDecided(turn.heard)) {

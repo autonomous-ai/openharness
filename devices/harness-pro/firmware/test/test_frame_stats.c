@@ -25,8 +25,10 @@ static void names(void)
     NAME("chief");
     c->recording = true;
     NAME("listen");
-    c->team = true;
-    NAME("live");      // a note records on its tile, not on the light
+    U.nav.screen = POD_DECISIONS;
+    NAME("decisions");   // Chief listens on his small light there
+    U.nav.screen = POD_LIVE;
+    NAME("live");
     c->ready = c->recording = false;
     NAME("live");      // Live needs no Chief
     U.waiting_for_host = true;
@@ -36,10 +38,9 @@ static void names(void)
     pod_ui_ota(&U, "0.1.0", "0.1.1", -1, false);
     U.waiting_for_host = false;
     pod_model_agent(&U.model, "a", "Alpha", "claude", "Mac");
-    U.nav.stack[0].scroll = POD_HOME_WORKING;
-    CHECK(pod_nav_follow(&U.nav, &U.model, "a", 0));
+    snprintf(U.nav.agent, sizeof U.nav.agent, "a");
     NAME("agent");     // a closer look, whose own name the line never carries
-    c->team = false;
+    U.nav.screen = POD_LIGHT;
     NAME("off");
 }
 

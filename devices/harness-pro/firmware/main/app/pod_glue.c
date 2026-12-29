@@ -129,9 +129,14 @@ static bool shown(const pod_ui_t *u, const char *id)   // it has a tile on Live,
 static void synced(pod_ui_t *u)
 {
     pod_nav_sync(&u->nav, &u->model);
-    // The agent of an open note is gone, and its tile with it: nothing would show the microphone, and nothing end it.
+    // The tile of an open note is gone, and its agent with it: nothing would show the microphone, and nothing end it.
     const struct pod_chief *c = &u->model.chief;
     if (!c->recording || !c->direct[0] || c->sending || shown(u, c->direct)) return;
+    const pod_agent_t *a = pod_model_find(&u->model, c->direct);
+    if (a && pod_model_eff(&u->model, a) != POD_OFFLINE) {   // only its tile is: the note goes on in its closer look
+        set_id(u->nav.agent, a->id);
+        return;
+    }
     put(u, POD_FX_VOICE_ABORT, c->direct, "");
     pod_ui_note_over(u, false, u->model.clock_ms);
     pod_ui_notice(u, "That agent is gone", u->model.clock_ms);
@@ -349,20 +354,20 @@ void pod_ui_listen(pod_ui_t *u, uint32_t now_ms)
     c->sending = c->thinking = c->speaking = c->hushed = false;
     c->direct[0] = 0;
     c->sent_at = 0;   // the green would hide the open microphone
-    c->first_sound = c->last_sound = c->paused_at = 0;
+    c->first_sound = c->last_sound = c->said_at = 0;
     c->started = now_ms;
     if (c->led) c->turn_at = now_ms;   // it may have waited for a note
     u->dirty = true;
     put(u, POD_FX_VOICE_BEGIN, "@chief", "");
 }
 
-void pod_ui_said(pod_ui_t *u, bool paused, uint32_t now_ms)
+void pod_ui_said(pod_ui_t *u, uint32_t now_ms)
 {
     struct pod_chief *c = &u->model.chief;
     if (!hears_chief(c)) return;
     think(u, now_ms);
     c->led = false;
-    c->paused_at = paused ? now_ms : 0;
+    c->said_at = now_ms ? now_ms : 1;
     u->dirty = true;
     put(u, POD_FX_VOICE_END, "@chief", "");
 }
@@ -380,8 +385,8 @@ static void begin_talk(pod_ui_t *u, uint32_t now)
 }
 
 // The microphone opened by itself this short a time before the finger came down: the tap was meant for Chief's words,
-// which it stops, and they are over. And a pause ended their own words this short a time before: it meant just that.
-enum { LIGHT_OPENED_MS = 500, LIGHT_PAUSED_MS = 1000, LIGHT_HOLD_MS = 550 };
+// which it stops, and they are over. And their own words ended this short a time before, by a pause or a tap: it meant that.
+enum { LIGHT_OPENED_MS = 500, LIGHT_SAID_MS = 1000, LIGHT_HOLD_MS = 550 };
 
 // A tap on Chief's light, the big one or a small one. It means what they saw as the finger came down.
 static void light_tap(pod_ui_t *u, uint32_t now)
@@ -399,11 +404,11 @@ static void light_tap(pod_ui_t *u, uint32_t now)
         break;
     case POD_LIGHT_LISTENS:
         if (!hears_chief(c)) break;
-        if (c->first_sound) pod_ui_said(u, false, now);
+        if (c->first_sound) pod_ui_said(u, now);
         else if (c->led || u->down_ms - c->started >= LIGHT_OPENED_MS) pod_ui_talk_over(u, "tap");
         break;
     case POD_LIGHT_THINKS:
-        if (!c->paused_at || u->down_ms - c->paused_at >= LIGHT_PAUSED_MS) pod_ui_talk_over(u, "tap");
+        if (!c->said_at || u->down_ms - c->said_at >= LIGHT_SAID_MS) pod_ui_talk_over(u, "tap");
         break;
     }
 }
@@ -425,7 +430,7 @@ static void row_tap(pod_ui_t *u, const char *id, uint32_t now)
     think(u, now);
     c->talk = true;
     c->led = c->spared = false;
-    c->paused_at = 0;
+    c->said_at = 0;
     decisions_light(&u->model.decisions, id);
     say(u, "next", id);
 }
@@ -535,7 +540,10 @@ static void tile_tap(pod_ui_t *u, const pod_agent_t *a, uint32_t now)
 static void note_up(pod_ui_t *u, int x, int y, bool tap, uint32_t now)   // the finger left Live while a note is open
 {
     struct pod_chief *c = &u->model.chief;
-    if (c->sending) return;
+    if (c->sending) {
+        if (tap && u->hit.action == POD_A_FOLLOW && strcmp(u->hit.id, c->direct)) pod_ui_notice(u, "Still sending the last message", now);
+        return;
+    }
     const int up = u->start_y - y;
     if (up >= POD_EDGE_SWIPE && (u->start_y >= POD_BOTTOM_Y || wide(up, x - u->start_x))) {   // a stroke up discards it
         c->recording = false;

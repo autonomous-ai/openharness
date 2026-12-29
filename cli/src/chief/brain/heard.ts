@@ -69,8 +69,10 @@ const ENDS_ASKING = /(?: (?:không|chưa|gì|sao|nào|thế nào|bao nhiêu|mấ
 export function isQuestion(text: string): boolean {
   if (/\?\s*$/.test(text)) return true
   const said = meant(text).join(' ')
-  return ASKS.test(said) || (said.split(' ').length >= 3 && ENDS_ASKING.test(` ${said}`))
+  return ASKS.test(said) || YET.test(said) || (said.split(' ').length >= 3 && ENDS_ASKING.test(` ${said}`))
 }
+/** "Have Docs run yet": a question that a transcriber wrote without its mark. */
+const YET = /^(?:has|have|did|is|are|was|were|do|does|had) .* (?:yet|already)$/u
 
 const YES = HUM_YES + '|yes|yeah|yep|yup|sure|sure thing|ok|okay|oke|absolutely|definitely|please do|do it|do that|go|go ahead|go for it|approve|approved|approve it|agreed|sounds good|let s do it|let s go|có|có chứ|vâng|được|được rồi|đồng ý|duyệt|duyệt đi|chốt|làm đi|làm luôn(?: đi)?|ok đi'
 const NO = 'no|nope|nah|no no|no thanks|no thank you|don t|do not|don t do it|please don t|không|không không|không nhé|không được|dạ không|đừng|đừng làm|chưa|chưa được|hold off|not yet'
@@ -236,7 +238,7 @@ export function nearest(options: string[], words: string): number | undefined {
 const BEGINS = new Set(('add allow always ask before begin bring build buy call cancel change check choose clean close come continue copy create cut delay delete deploy do don double drop finish fix follow get give go hide hold increase just keep leave let limit '
   + 'lower make merge move never not only open pause pay pick play post publish put raise reduce release remove rename replace restart return roll run save say send set share ship show skip start stop swap switch take tell test try turn undo update use wait write yes no but if when once until unless after with without for '
   + 'instead rather either neither both all none half except '
-  + 'để đợi chờ làm dùng bỏ giữ chỉ không đừng mở đóng xoá xóa thêm sửa đổi chuyển gửi bật tắt dừng chạy thử nhưng nếu khi sau trước cho cả lấy chọn hoãn dời viết đăng tạm cứ thôi').split(' '))
+  + 'ừ vâng dạ được để đợi chờ làm dùng bỏ giữ chỉ không đừng mở đóng xoá xóa thêm sửa đổi chuyển gửi bật tắt dừng chạy thử nhưng nếu khi sau trước cho cả lấy chọn hoãn dời viết đăng tạm cứ thôi').split(' '))
 /** "I'd rather wait", "we should keep it": said of oneself, and a choice all the same. */
 const WANTS = /^(?:(?:i|we) (?:want|d rather|would rather|rather|d prefer|prefer|need|d like|would like|say|choose|pick|ll take|vote for|should|d (?:keep|wait|leave|open|go|do))|let s|(?:anh|em|chị|tôi|mình) (?:muốn|chọn|thích)) /u
 /** It says how something is, and not what should be done with it. */
@@ -293,6 +295,9 @@ const STATES = /^(?:the|a|an|this|that|these|those|it|its|there|my|our|your|thei
 const ELSE = whole('(?:(?:and|so|ok|okay|yeah|yes|no|nope|thanks|rồi|thế|vậy) )*(?:what(?: s)? else(?: is)?(?: (?:there|waiting|open|left|needs me|do you (?:need|have)))?(?: for me)?|(?:is there )?anything else(?: (?:waiting|open|left|for me|there))*|what about the (?:others?|rest)(?: ones?)?|the (?:others?|rest)(?: ones?)?|còn (?:gì|việc gì|cái gì|cái nào|việc nào)(?: nữa)?(?: (?:đang )?(?:chờ|đợi))?(?: không)?|(?:mấy |những )?cái (?:khác|còn lại)(?: thì sao)?)')
 /** They ask what waits beside the one before them. */
 export const asksElse = (words: string): boolean => ELSE.test(plain(words))
+const WHY = whole('(?:(?:but|and|so|ok|okay|hmm|well|wait|chief|mà|ủa|ơ) )*(?:why(?: (?:is (?:that|this|it)|that|this|now|me|tonight|today|so|do you ask|are you asking(?: (?:me|that|this))?|should i|do i (?:have|need) to|does (?:it|that) matter|do you need me|you ask))?|how come|what for|for what|what s the reason|(?:tại |vì )?sao(?: (?:vậy|thế|lại|hỏi|cần|phải|vào|tối nay|hôm nay|bây giờ))*|để làm gì|lý do(?: là)? gì|cần gì)(?: (?:then|chief|exactly|vậy|thế|nhỉ))?')
+/** They ask why, and nothing else: of what is before them. */
+export const asksWhy = (words: string): boolean => WHY.test(plain(words))
 /** They ask for Chief's own view, and of nothing but [about], which is before them. */
 export const asksViewOf = (words: string, about: string): boolean => asksView(words) && within(words, `${about} think recommend suggest prefer advise pick choose choice opinion view advice take yourself idea better best gut`)
 /** They want what did not arrive tried again. */
@@ -308,6 +313,9 @@ export function isAnswer(d: Pick<Decision, 'options'>, text: string): boolean {
   if (UNSURE.test(said)) return false
   return FIRST_YES.test(said) || FIRST_NO.test(said) || HAS_NTH.test(said) || shares(text, d.options.join(' '))
 }
+const TAKEN_BACK = /(?:^| )(?:just kidding|i m kidding|kidding|just joking|i m joking|never ?mind(?: that)?|forget (?:it|that|about it)|scratch that|strike that|cancel that|no wait|wait no|actually no|on second thought(?: no)?|i take that back|đùa(?: thôi| đấy| tí| chút)?|nói chơi thôi|à không|à thôi|thôi khỏi|thôi bỏ đi|quên đi)$/u
+/** They take back in the same breath what they said: nothing of it goes to anyone. */
+export const takenBack = (words: string): boolean => plain(words).split(' ').length > 2 && TAKEN_BACK.test(plain(words))
 const NEGATES = has('not|never|no|nor|none|nothing|nobody|without|cannot|(?:don|doesn|didn|won|wouldn|isn|aren|wasn|shouldn|mustn|needn|can|couldn) t|không|đừng|chưa|chẳng|chả|khỏi|cấm')
 /** What is said after a yes or a no that stands by itself: "No, keep it closed" does not say not to. */
 const bared = (text: string): string => text.normalize('NFC').replace(/^(?:\s*(?:yes|yeah|yep|ok|okay|sure|no|nope|nah|có|không|ừ|vâng|dạ|được|rồi)\s*[,:;.!–-]+\s*)+(?=\S)/iu, '')
@@ -367,9 +375,21 @@ const PASSING = new Set(['everyone', 'everybody', 'both', 'others', 'rest', 't�
  */
 export function ordersIt(words: string, names: string[]): boolean {
   if (doubts(words)) return false
-  const isTold = isOrder(words), said = meant(words)
-  if (!isTold && (isQuestion(words) || !(BEGINS.has(said[0]) || SHOULD.test(plain(words)) || WANTS.test(`${said.join(' ')} `)))) return false
+  const isTold = isOrder(words) || parted(words).some(isOrder), said = meant(words)
+  const does = (): boolean => (names.length ? isSaidTo(words, names) : (BEGINS.has(said[0]) && !JOINS.has(said[0])) || SHOULD.test(plain(words)) || WANTS.test(`${said.join(' ')} `))
+  if (!isTold && (isQuestion(words) || !does())) return false
   return tellsWhat(words, names)
+}
+/** Words an answer begins with, and no order does. */
+const JOINS = set('yes no but if when once until unless after before with without for instead rather either neither both all none half except not nhưng nếu khi sau trước cho cả không')
+/** The order is for one of [names], and not only about it: "Docs should wait", "stop Docs", "I want Docs to wait", "Docs, use the
+ *  pictures". "Close Docs", "leave Docs alone" and "no, Docs is fine" went to Docs as orders (chief-review, 2026-12-29). */
+function isSaidTo(words: string, names: string[]): boolean {
+  const name = `(?:the |my |con |bên )?(?:${names.map(plain).filter(Boolean).join('|')})(?: (?:agent|one|page|session|harness))?`, said = plain(words)
+  return new RegExp(`(?:^| )${name} (?:(?:should|must|shall)(?! (?:be|have|not be)(?= |$))|(?:needs?|has|have|had better|ought) to(?! be(?= |$))|can (?:go|start|stop|continue|proceed)|cần|phải|nên|cứ|hãy)(?= )`, 'u').test(said)
+    || new RegExp(`^(?:(?:please|ok|okay|and|so|then|now|just|chief) )*(?:stop|pause|hold|halt|resume|restart|unpause|wake|dừng|tạm dừng|ngưng|cho|để) ${name}(?= |$)`, 'u').test(said)
+    || new RegExp(`(?:^| )(?:(?:want|need|like) ${name} to|(?:muốn|cần) ${name}) (?=\\p{L})`, 'u').test(said)
+    || BEGINS.has(meant(saidOf(words, names))[0] ?? '')
 }
 const ONLY_YES_NO = /^(?:yes|yeah|yep|yup|no|nope|nah|sure|ok|okay|oke|m+h+m+|không|có|ừ+m*|ừa|dạ|vâng|được)$/u
 /** More is said than whom it is for. */
@@ -403,21 +423,17 @@ export function chosenOf(d: Pick<Decision, 'question' | 'options' | 'spoken'>, w
   const fits = d.options.flatMap((option, index) => (own[index][0] !== undefined && telling.includes(own[index][0]) && telling.every((word) => of[index].has(word)) && agrees(option, words) ? [index] : []))
   return fits.length === 1 ? fits[0] : undefined
 }
-const NAMING = set('for on about with as and the my that this one ones thing question agent page decision về cho còn với cái con vụ bên việc')
-/** What is said of the one they name: "the docs one, use topics" says "use topics". [names]: how it can be named. '' when nothing
- *  else is said. */
+const THING = '(?:\\s+(?:one|page|thing|question|agent|decision|part))', THE = '(?:(?:the|my|that|cái|con|vụ|bên|việc)\\s+)?'
+/** What is said of the one they name, where the name stands apart from it: "the docs one, use topics", "use topics for the docs
+ *  one". '' anywhere else: "no, Docs is fine" and "keep an eye on Docs" are about Docs, and no answer to what it asks. [names]:
+ *  how it can be named. */
 export function saidOf(words: string, names: string[]): string {
-  const own = new Set(names.flatMap((name) => plain(name).split(' ')).filter(Boolean).flatMap((word) => [word, stem(word)]))
-  const parts = [...words.normalize('NFC').matchAll(/[\p{L}\p{N}\p{M}'’]+/gu)], isOwn = (at: number): boolean => { const word = plain(parts[at]![0]); return own.has(word) || own.has(stem(word)) }
-  const isNaming = (at: number): boolean => isOwn(at) || NAMING.has(plain(parts[at]![0]))
-  let from = 0, to = parts.length
-  while (from < to && isNaming(from)) from++
-  if (!parts.slice(0, from).some((_, at) => isOwn(at))) from = 0
-  while (to > from && isNaming(to - 1)) to--
-  if (!parts.slice(to).some((_, at) => isOwn(to + at))) to = parts.length
-  if (from >= to) return ''
-  const last = parts[to - 1]!
-  return words.normalize('NFC').slice(parts[from]!.index, last.index + last[0].length)
+  const name = [...new Set(names.map(plain).filter(Boolean))].sort((a, b) => b.length - a.length).map((one) => one.split(' ').join('[\\s-]+')).join('|')
+  if (!name) return ''
+  const first = new RegExp(`^\\s*(?:(?:and|ok|okay|so|then|now)[,\\s]+)*(?:(?:for|on|about|with|as for|về|cho|còn|với)\\s+)?${THE}(?:${name})(?:${THING}\\s*[,:;–-]?|\\s*[,:;–-])\\s+(?=\\S)`, 'iu')
+  const last = new RegExp(`[,\\s]+(?:for|cho)\\s+${THE}(?:${name})${THING}?\\s*[.!]*$`, 'iu')
+  const said = words.normalize('NFC'), rest = first.test(said) ? said.replace(first, '') : last.test(said) ? said.replace(last, '') : ''
+  return /\p{L}/u.test(rest) ? rest.trim() : ''
 }
 const ASKING = has('what|how|why|which|who|whether|when|where|about|gì|sao|nào|thế nào|bao nhiêu|không biết')
 /** Every agent there is; those of a few just spoken of; and somebody who has to be known already. */

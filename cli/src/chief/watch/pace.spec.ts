@@ -54,6 +54,19 @@ it('says that it does not answer, with since when, and that it does again', () =
   expect(told()).toBeNull()
 })
 
+it('says how it is now to who would rather wait, and nothing before it can tell or once nothing was asked for a while', () => {
+  times(19, () => look(400))
+  expect(pace.is()).toBeUndefined()
+  look(400)
+  expect(pace.is()).toBe('usual')
+  later(16 * 60_000)
+  expect(pace.is()).toBeUndefined()
+  times(10, () => look(100))
+  expect(pace.is()).toBe('slow')
+  times(3, () => look(0, 'timeout'))
+  expect(pace.is()).toBe('silent')
+})
+
 it('takes no call that Chief stopped itself for silence, and none twice', () => {
   times(10, () => look(0, 'cancelled'))
   for (let i = 0; i < 5; i++) pace.step('one', { kind: 'look', runs: [{ out: '', ms: 5_000, failed: 'timeout' }] })

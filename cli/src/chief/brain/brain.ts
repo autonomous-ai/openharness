@@ -77,13 +77,12 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
         think: openThink({
           folder, reader, decisions, notes, session: own, ask: asking(model), log, trace, from,
           recall: (d, all, signal) => pickBeside(d, [...decisions.past(), ...all], model, { signal }),
-          give: (d, to, option, from) => delivery.too(d, to, option, from),
           reached(until) {
             to = until
             book.wrote?.()
           },
         }),
-        past: openPast({ book, reader, decisions, access: model, log, trace }),
+        past: openPast({ book, reader, decisions, access: model, log, trace, pace: write.pace }),
       }
     }).catch((error: unknown) => log(`think: it could not be ${on ? 'opened' : 'closed'} (${errorKind(error)})`))
   }

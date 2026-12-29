@@ -8,7 +8,7 @@ import { tokens } from './describe.js'
 import { clock, type Kept } from './kept.js'
 import type { Notes } from './notes.js'
 import { LookFailed, type Answer, type LookOptions, type Looks as Taken, type Run } from './look.js'
-import { holdLooks } from './reason.js'
+import { holdLooks, reason } from './reason.js'
 import { SessionFailed, type Session } from './session.js'
 import { BATCH_TOKENS, CHECK_WAIT_MS, CIRCLE, NEWS_MS, openThink, STARTING_MS, type ThinkOptions } from './think.js'
 
@@ -102,6 +102,7 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
     close: (id: string, how: Decision['how'], more: Partial<Decision> = {}) => { Object.assign(made.find((d) => d.id === id)!, { how, ...more }) },
     join: (id: string, side: { agent: string; message: number }, spoken: string) => { const d = made.find((one) => one.id === id)!; return d.how || busy.has(id) ? undefined : Object.assign(d, { also: [...(d.also ?? []), side], spoken }) },
     busy: (id: string) => busy.has(id),
+    follow: () => () => {},
     better: (id: string, more: Partial<Decision>) => { const d = made.find((one) => one.id === id)!; return d.how ? undefined : Object.assign(d, more) },
     stands: (id: string, until: string) => Object.assign(made.find((d) => d.id === id)!, { still: until }),
     settled: (id: string, _: string, how: Decision['how'], more: Partial<Decision> = {}) => Object.assign(made.find((d) => d.id === id)!, { how, ...more }),
@@ -115,7 +116,8 @@ function open(of: Kept, { looks = () => three(0), check = () => '{"same": "", "s
         looked.push(text)
         const told = new Set<number>()
         const tell: LookOptions['onAnswer'] = (answer, number) => { if (!told.has(number)) { told.add(number); options.onAnswer?.(answer, number) } }
-        const { answers, failed } = await uncut(Promise.resolve(looks(text, options.signal, tell, options)).then((said) => (Array.isArray(said) ? { answers: said, failed: [] } : said)), options.signal)
+        // Those that are asked for, by their number.
+        const { answers, failed } = await uncut(Promise.resolve(looks(text, options.signal, tell, options)).then((said) => (Array.isArray(said) ? { answers: (options.only ?? [1, 2, 3]).flatMap((n) => said[n - 1] ?? []), failed: [] } : said)), options.signal)
           .catch((): Looks => ({ answers: [], failed: ['cancelled'] }))
         answers.forEach((a, i) => tell(a, options.only?.[i] ?? i + 1))
         return { answers, failed, runs: [...failed.map((one): Run => ({ out: '', ms: 1, failed: one })), ...answers.map((a): Run => ({ thought: `I think: ${a.why}`, out: JSON.stringify(a), ms: 1 }))] }
@@ -254,14 +256,30 @@ describe('a look', () => {
     await turn(29)
     expect(looked).toHaveLength(2)
     await turn(31)
-    expect(looked).toHaveLength(4)
+    // One is asked first, and as it would bring it, the other two.
+    expect(looked).toHaveLength(5)
     const second = looked.find((text, i) => i > 1 && text.includes('=== left'))!
     expect(second).toMatch(/Move the data[^]*I go on once it is reviewed\.[^]*looked at when it stopped, and left alone/)
     // Two of three are enough only for the first look, and nothing new is no news.
     expect(made).toHaveLength(0)
     expect(asked.join('\n').match(/=== left/g)).toHaveLength(1)
     await turn(60)
-    expect(looked).toHaveLength(4)
+    expect(looked).toHaveLength(5)
+  })
+
+  it('asks three at once for an agent they wrote to lately or that asks on its screen, two for another, and one at a second look', async () => {
+    const only: Array<[string, number[] | undefined, boolean | undefined, boolean | undefined]> = []
+    const { turn, steps } = open(kept({
+      theirs: [[-60, 'person', 'Go'], [0, 'agent', 'Done.']], old: [[-600, 'person', 'Go'], [0, 'agent', 'Done as well.']], differ: [[-600, 'person', 'Go'], [0, 'agent', 'One of two.']],
+    }), { looks: (text, _, __, options) => { only.push([agents(text)[0]!, options!.only, options!.first, options!.last]); return agents(text)[0] === 'differ' ? [no, yes, no] : three(0) } })
+    await turn(0)
+    expect(only).toEqual([['theirs', [1, 2, 3], true, false], ['old', [1, 2], false, false], ['differ', [1, 2], false, false], ['differ', [3], false, false]])
+    expect(steps.filter((one) => one.kind === 'look' && one.agent === 'differ').map((one) => one.title)).toEqual(['Looked at differ: the two differ, so a third is asked', 'Looked at differ: 1 of 3 would bring it'])
+    expect(steps.find((one) => one.kind === 'look' && one.agent === 'old')!.code).toContain('Two agree, so no third is asked.')
+    only.length = 0
+    await turn(31)
+    // Nearly all say no at a second look, and one no is enough. It is after all others in the line.
+    expect(only.sort()).toEqual([['differ', [1], false, true], ['old', [1], false, true], ['theirs', [1], false, true]])
   })
 
   it('opens what all of a second look would bring', async () => {
@@ -455,26 +473,26 @@ describe('what two of three looks would bring', () => {
     const theirs = { ...price, question: 'Is the monthly price nine or twelve dollars?', options: ['Twelve dollars a month', 'Nine dollars a month'], pick: 1 }
     const wipe = { ...price, kind: 'delete' as const, question: 'Delete the old recordings?', options: ['Yes, delete them', 'No, keep them'], spoken: 'The disk is full. Delete the old recordings?' }
     const two = (a: Answer, b: Answer) => (text: string) => (text.includes('=== pay') ? [b, b] : [a, a])
-    const asked = (first: Answer, second: Answer, more: Partial<ThinkOptions> = {}) => {
-      const given: Array<{ d: string; agent: string; option: string }> = []
-      const words = 'The plan says 9 dollars a month, the old site says 12, and the old recordings fill the disk. Which is it?'
-      const it = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', words]], pay: [[-9, 'person', 'Go'], [5, 'agent', words]] }), { looks: two(first, second), check: () => same('d1'), give: async (d, side, option) => { given.push({ d: d.id, agent: side.agent, option }); return true }, ...more })
-      return { ...it, given, answer: (minute: number, words: string, call: number | null) => Object.assign(it.made[0]!, { how: 'said', words, call, called: new Date(START + minute * MINUTE).toISOString() }) }
+    const asked = (first: Answer, second: Answer, more: Partial<ThinkOptions> & { says?: string } = {}) => {
+      const words = 'The plan says 9 dollars a month, the old site says 12. Which is it?'
+      const { says = words, ...rest } = more
+      const it = open(kept({ shop: [[-9, 'person', 'Build it'], [0, 'agent', words]], pay: [[-9, 'person', 'Go'], [5, 'agent', says]] }), { looks: two(first, second), check: () => same('d1'), ...rest })
+      return { ...it, answer: (minute: number, said: string, call: number | null) => Object.assign(it.made[0]!, { how: 'said', words: said, call, called: new Date(START + minute * MINUTE).toISOString() }) }
     }
 
-    it('gives it the answer they gave, and asks nothing', async () => {
+    it('is asked in one breath, with what they chose as a yes, and nothing goes to it before that', async () => {
       const it = asked(price, theirs)
       await it.turn(0)
       it.answer(1, 'nine', 0)
       await it.turn(5)
       expect(it.checked[0]).toMatch(/Open already:\nnothing[^]*Answered by them in the last minutes:\nd1, of shop:\n\| Which monthly price, 9 or 12\?[^]*\| They said: nine/)
-      expect(it.given).toEqual([{ d: 'd1', agent: 'pay', option: 'Nine dollars a month' }])
-      expect(it.made).toHaveLength(1)
-      expect(it.steps.findLast((one) => one.kind === 'decision')).toMatchObject({ kind: 'decision', title: 'pay has the answer to d1 too: Which monthly price, 9 or 12?', decision: 'd1' })
-      expect(it.asked.at(-1)).toContain('which was not opened. pay has the answer to d1 too')
+      expect(it.made).toHaveLength(2)
+      expect(it.made[1]).toMatchObject({ agent: 'pay', spoken: 'pay asks the same: nine dollars a month too?', options: theirs.options, yes: 1, facts: ['What did they say to shop? "nine"'] })
+      expect(it.made[1]!.no).toBeUndefined()
+      expect(it.steps.findLast((one) => one.kind === 'decision')!.code).toContain('They answered the same for shop a moment ago, in d1: "nine". So they are asked in one breath whether that goes for pay too.')
     })
 
-    it('waits while they answer it, then gives it, or puts it with one that stays open', async () => {
+    it('waits while they answer it, and is put with it when it stays open', async () => {
       for (const isAnswered of [true, false]) {
         vi.useFakeTimers({ now: START })
         const it = asked(price, theirs, live)
@@ -484,42 +502,27 @@ describe('what two of three looks would bring', () => {
         vi.setSystemTime(START + 5 * MINUTE)
         it.go(5)
         await vi.advanceTimersByTimeAsync(20_000)
-        expect([it.made.length, it.given.length]).toEqual([1, 0])
+        expect(it.made).toHaveLength(1)
         if (isAnswered) it.answer(5, 'nine', 0)
         it.busy.delete('d1')
         await vi.advanceTimersByTimeAsync(2_000)
-        expect([it.made.length, it.given.length, it.made[0]!.also?.length ?? 0]).toEqual(isAnswered ? [1, 1, 0] : [1, 0, 1])
+        expect([it.made.length, it.made[1]?.spoken, it.made[0]!.also?.length ?? 0]).toEqual(isAnswered ? [2, 'pay asks the same: nine dollars a month too?', 0] : [1, undefined, 1])
         await think!.close()
         vi.useRealTimers()
       }
     })
 
-    it('asks once more in a few words where it cannot be taken back, and in its own where code does not find the two alike', async () => {
-      const it = asked(wipe, { ...wipe, options: ['No, leave them', 'Yes, delete the recordings'], pick: 1 })
-      await it.turn(0)
-      it.answer(1, 'yes delete them', 0)
-      await it.turn(5)
-      expect(it.given).toEqual([])
-      expect(it.made[1]).toMatchObject({ agent: 'pay', spoken: 'pay asks the same as shop just did. The same answer there?', yes: 1 })
-      expect(it.made[1]!.facts[0]).toBe('What did they say to shop? "yes delete them"')
-      expect(it.made[1]!.no).toBeUndefined()
-      await think!.close()
-
-      for (const [second, minute, call] of [[wipe, 5, 0], [theirs, 12, 0], [theirs, 5, null]] as Array<[Answer, number, number | null]>) {
-        const other = asked(price, second)
-        await other.turn(0)
-        other.answer(1, 'nine', call)
-        await other.turn(minute)
-        expect(other.given).toEqual([])
-        expect(other.made[1]).toMatchObject({ agent: 'pay', spoken: second.spoken })
+    it('is asked in its own words where more hangs on it, where code does not find the two alike, and once the answer is old', async () => {
+      const more = 'The plan says 9 dollars a month, the old site says 12. Which is it? With 9 dollars the old accounts are deleted.'
+      for (const [second, minute, call, says] of [[theirs, 5, 0, more], [wipe, 5, 0], [theirs, 12, 0], [theirs, 5, null]] as Array<[Answer, number, number | null, string?]>) {
+        const it = asked(price, second, says ? { says } : {})
+        await it.turn(0)
+        it.answer(1, 'nine', call)
+        await it.turn(5)
+        if (minute > 5) { await think!.close(); continue }
+        expect(it.made[1]).toMatchObject({ agent: 'pay', spoken: second.spoken })
         await think!.close()
       }
-      // It did not take it: then it is asked for like any other.
-      const away = asked(price, theirs, { give: async () => false })
-      await away.turn(0)
-      away.answer(1, 'nine', 0)
-      await away.turn(5)
-      expect(away.made[1]).toMatchObject({ agent: 'pay', spoken: theirs.spoken })
     })
   })
 
@@ -1189,6 +1192,53 @@ describe('by itself', () => {
     await think!.close()
     held()
     expect(closing.asked).toHaveLength(0)
+  })
+
+  it('has what is behind it wait from when it is due until it has thought', async () => {
+    vi.useFakeTimers({ now: START })
+    let done: (said: string) => void = () => {}, begun = 0
+    const behind = (): void => { reason({ system: '', text: '', access: { baseUrl: 'http://127.0.0.1:1', model: 'm', key: async () => { begun++; throw new Error('it began') } }, thinking: 1, maxTokens: 2, timeoutMs: 1_000, behind: 1 }).catch(() => {}) }
+    const { go, asked } = open(kept({ a: [[0, 'agent', 'Done.']], b: [[0.1, 'agent', 'Built.']], c: [[2, 'agent', 'Sent.']] }), { ...live, answer: () => new Promise((next) => { done = next }) })
+    go(0)
+    await vi.advanceTimersByTimeAsync(10)
+    behind()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect([asked.length, begun]).toEqual([1, 0])
+    done('ok')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(begun).toBe(1)
+    // More was said meanwhile: it is told of it some time later, and until then it is due.
+    go(0.1)
+    await vi.advanceTimersByTimeAsync(10)
+    behind()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect([asked.length, begun]).toEqual([1, 1])
+    await vi.advanceTimersByTimeAsync(NEWS_MS)
+    expect([asked.length, begun]).toEqual([2, 1])
+    done('ok')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(begun).toBe(2)
+    // One that is closed while it is due holds nobody up.
+    go(2)
+    await vi.advanceTimersByTimeAsync(10)
+    behind()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(begun).toBe(2)
+    await think!.close()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(begun).toBe(3)
+  })
+
+  it('does not ask on and on where a round brings neither an answer nor a failure', async () => {
+    const replay = open(kept({ shop: [[0, 'agent', 'Live tonight?']] }), { looks: () => [] })
+    await replay.turn(0)
+    expect(replay.looked).toHaveLength(3)
+    await think!.close()
+    vi.useFakeTimers({ now: START })
+    const { go, looked } = open(kept({ shop: [[0, 'agent', 'Live tonight?']] }), { ...live, looks: () => [] })
+    go(0)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(looked.length).toBeLessThan(6)
   })
 
   it('waits longer after each failure of the session', async () => {

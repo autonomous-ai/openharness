@@ -268,11 +268,14 @@ describe('which decision an answer is to', () => {
   it('is the one they were asked, or the one they name', async () => {
     const one = beta()
     const two = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Keep the old video?').n, question: 'Keep the old video in the docs?', options: ['Keep the old video', 'Use pictures only'], facts: [], spoken: 'The docs page is written. Keep the old video?', pick: 1, why: 'It is old.', yes: 0, no: 1 })
-    for (const words of ['yes', 'the second one', 'go ahead', 'sounds good to me']) {
+    for (const words of ['yes', 'go ahead', 'sounds good to me']) {
       tries = async () => { for (const d of [one, two]) await delivery.decide(talk.turn(), { decision: d.id, option: 0 as never, words, clear: true }) }
       await say(words)
       expect(devices.sends, words).toEqual([])
     }
+    // A place in the list brings that one, and is no answer to it.
+    expect(await say('the second one')).toBe(two.spoken)
+    expect(devices.sends).toEqual([])
     await tap()
     // They were asked the first: a yes is to that, whichever the model takes.
     tries = async () => { await delivery.decide(talk.turn(), { decision: two.id, option: 'Keep the old video', words: 'okay then, that is fine by me', clear: true }) }
@@ -349,16 +352,22 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   it('one that they name gets what they want of it in their own words, or they are asked; what is not so is never said (the lead, 13:10)', async () => {
     const screen = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Add the short screen?').n, question: 'Add the short screen to the guide?', options: ['Add it', 'Leave it out'], facts: [], spoken: 'The guide needs a start. Add the short screen?', pick: 0, why: 'x', topic: 'Guide structure' })
     claims = 'The docs guide will use topics instead of the short screen.'
-    expect(await say('the docs one, use topics')).toMatch(/Docs/)
-    expect(firsts()).toEqual(['Docs: the docs one, use topics'])
+    expect(await say('the docs one, use topics')).toBe('Shall I tell Docs: use topics?')
+    expect(devices.sends).toEqual([])
+    expect(await say('yes')).toMatch(/Docs/)
+    expect(firsts()).toEqual(['Docs: use topics'])
     expect([asked, decisions.get(screen.id)!.how]).toEqual([0, 'said'])
     // With that very question before them it is the same (the lead, 13:25).
     const guide = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'One screen before the first command?').n, question: 'Add one screen before the first command?', options: ['Add it', 'Leave it out'], facts: [], spoken: 'One screen before the first command, add it?', pick: 0, why: 'x', topic: 'Guide start' })
     await tap()
     claims = 'Docs will add the one-screen overview before the first command.'
-    expect(await say('the docs one, use topics')).toMatch(/^(?:Sent!|Done, they have it\.|They have it now\.)$/)
-    expect(firsts()).toEqual(['Docs: the docs one, use topics', 'Docs: the docs one, use topics'])
-    expect([asked, decisions.get(guide.id)!.how]).toEqual([0, 'said'])
+    expect(await say('the docs one, use topics')).toBe('Shall I tell Docs: use topics?')
+    expect(await say('yes')).toMatch(/^(?:Sent|Done|It is with|They have)/)
+    expect(decisions.get(guide.id)!.how).toBe('said')
+    // About that very question it goes at once.
+    const more = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'One screen before the second command?').n, question: 'Add one screen before the second command?', options: ['Add it', 'Leave it out'], facts: [], spoken: 'One screen before the second command, add it?', pick: 0, why: 'x' })
+    expect(await say('the docs one, only two screens before that command')).toMatch(/^(?:Sent|Done|It is with|They have)/)
+    expect([firsts().at(-1), decisions.get(more.id)!.how, asked]).toEqual(['Docs: the docs one, only two screens before that command', 'said', 0])
     devices.sends.length = 1
     // Not plainly an order: nothing is stated, and their yes sends it.
     const next = decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'And the video?').n, question: 'Record the video?', options: ['Record it', 'Leave it out'], facts: [], spoken: 'Record the video?', pick: 0, why: 'x', topic: 'Guide video' })
@@ -367,6 +376,60 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(await say('yes')).toMatch(/Docs/)
     expect(firsts().at(-1)).toBe('Docs: topics are better')
     expect(decisions.get(next.id)!.how).toBe('said')
+  })
+
+  it('an order with a clear name goes with no model, and what they ask beside it is answered', async () => {
+    claims = 'The price page is live since ten.'
+    expect(await say('tell Mail to hold the letters')).toMatch(/^(?:Sent to Mail!|Done, it is with Mail\.|It is with Mail now\.)$/)
+    expect(asked).toBe(0)
+    expect(firsts()).toEqual(['Mail: Hold the letters.'])
+    expect(await say('tell Lamps to wait until tomorrow, and is the price page live')).toMatch(/^(?:Sent to Lamps!|Done, it is with Lamps\.|It is with Lamps now\.) The price page is live since ten\.$/)
+    expect(firsts().at(-1)).toBe('Lamps: Wait until tomorrow.')
+    expect([asked, devices.sends.length]).toEqual([1, 2])
+    // Whether it has it, and did it, is what was sent and what it wrote since.
+    expect(await say('did Mail stop')).toMatch(/Mail/)
+    expect(await say('did Lamps get it')).toBe('Yes, Lamps has it.')
+    expect(await say('did Lamps wait')).toBe("Lamps has it, and hasn't written since.")
+    // Of two or more at once they are asked first.
+    expect(await say('tell Site and Docs to stop until tomorrow')).toBe('Both, stop until tomorrow?')
+    expect(await say('no')).toBe('Okay.')
+    expect(await say('tell Site, Docs and Shop to stop until tomorrow')).toBe('All three, stop until tomorrow?')
+    expect(devices.sends).toHaveLength(2)
+    expect(await say('yes')).toMatch(/^(?:Sent|Done|It is)/)
+    expect(devices.sends).toHaveLength(5)
+    expect(asked).toBe(1)
+  })
+
+  it('an order for one that is only heard alike, or that is only a wish, is asked about first', async () => {
+    reader.add('Mirror PM')
+    claims = 'The price page is live since ten.'
+    expect(await say('ask Mira to stop, and is the price page live')).toBe('Shall I tell Mirror PM: stop?')
+    expect(devices.sends).toEqual([])
+    expect(await say('yes')).toMatch(/Mirror PM.*The price page is live since ten\.$/)
+    expect(firsts()).toEqual(['Mirror PM: Stop.'])
+    expect(await say('I want Docs to stop')).toBe('Shall I tell Docs: stop?')
+    expect(await say('no')).toBe('Okay.')
+    for (const words of ['tell them to wait', 'ask them to stop', 'tell the team to stop']) await say(words)
+    expect(devices.sends).toHaveLength(1)
+  })
+
+  it('a choice with a limit goes in their own words, and is that choice to who counts them', async () => {
+    for (const [words, options, call] of [['Yes, but not on Friday.', ['Yes, open it', 'Keep it closed'], 0], ['Ừ mở đi, nhưng đừng mở vào thứ Sáu.', ['Mở', 'Chưa mở'], 0], ['No, not before the euros are tested.', ['Yes, open it', 'Keep it closed'], 1], ['Wait until Monday.', ['Yes, open it', 'Keep it closed'], null]] as const) {
+      const d = decisions.add({ kind: 'design', agent: site.id, message: reader.write(site, 'agent', 'Open it?').n, question: 'Open it?', options: [...options], facts: [], spoken: options[0] === 'Mở' ? 'Mở luôn chứ?' : 'Open it?', pick: 0, why: 'x', yes: 0, no: 1 })
+      talk.line({ touch: 'next', decision: d.id })
+      await devices.says()
+      await say(words)
+      expect(decisions.get(d.id), words).toMatchObject({ how: 'said', call })
+      expect(devices.sends.at(-1)!.text.startsWith(`${words.replace(/\.$/, '')}`), words).toBe(true)
+    }
+  })
+
+  it('and what they decided is told by code: their last call', async () => {
+    beta()
+    await tap()
+    await say('no')
+    expect(await say('what did I decide')).toBe('On Site\'s question, you said "no".')
+    expect(asked).toBe(0)
   })
 
   it('what an agent will do is never said to words that ask nothing, unless something was sent', async () => {
@@ -385,7 +448,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   it('after "Sent to Lamps!" nothing more is said, unless they asked something too', async () => {
     tries = async () => { await delivery.tell(talk.turn(), { agents: ['Lamps'], message: 'Wait until tomorrow.', words: 'wait until tomorrow' }) }
     claims = 'Lamps has it and will wait until tomorrow.'
-    expect(await say('tell Lamps to wait until tomorrow')).toMatch(/^(?:Sent to Lamps!|Done, Lamps has it\.|It is with Lamps now\.)$/)
+    expect(await say('tell Lamps to wait until tomorrow')).toMatch(/^(?:Sent to Lamps!|Done, it is with Lamps\.|It is with Lamps now\.)$/)
     claims = 'The prices are live since ten.'
     expect(await say('tell Lamps to wait until tomorrow, and are the prices live')).toMatch(/The prices are live since ten\.$/)
   })

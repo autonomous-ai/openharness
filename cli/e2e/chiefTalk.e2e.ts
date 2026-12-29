@@ -90,6 +90,23 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.talks[0].over).toBeUndefined()
   })
 
+  story('a goodbye ends it, in either language: Chief says one back, and the microphone stays shut', async (it, mind) => {
+    await it.agent('site')
+    await it.plug()
+    mind.hears.push({ when: /orders/i, answer: ['Four came in this morning.'] })
+    for (const [n, bye] of ['That\'s all, thanks. Bye.', 'Thế thôi nhé, cảm ơn.'].entries()) {
+      it.pro.touch()
+      expect(await goesOn(it, 'How many orders came in?')).toBe('Four came in this morning.')
+      const back = await goesOn(it, bye)
+      expect(back.length, `said to “${bye}”: “${back}”`).toBeLessThan(60)
+      await until('the talk to be over', () => it.pro.talks[n].over, 10_000, 20)
+      expect(it.pro.talks[n].over).toBe('end')
+      const opened = it.pro.opened.length
+      await sleep(2_000)
+      expect(it.pro.opened, 'the microphone after a goodbye').toHaveLength(opened)
+    }
+  })
+
   story('they touch it and say nothing: after two and a half seconds Chief brings what waits first; with nothing waiting it says nothing', async (it) => {
     const site = await it.agent('site')
     await it.plug()
