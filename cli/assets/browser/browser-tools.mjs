@@ -14,7 +14,8 @@ const TOOL_MS = 20_000
 const NAVIGATE_MS = 60_000
 const WAIT_MAX_MS = 30_000
 const CHALLENGE_MS = 3_000
-// A person's text is inserted within this or refused, so the daemon's keys never follow an insert (toolServers.ts).
+// A person's text is sent to Chrome within this or refused, so a refusal reaches the daemon while it still waits and
+// its keys go in order; it never sends keys without one (toolServers.ts).
 const TEXT_MS = 1_000
 const STALE = 'Element not found; take a new snapshot'
 // The tools after which the page may be asking for a person.
@@ -176,7 +177,7 @@ async function window({ width, height }) {
 
 /**
  * The person's committed text, on the tab they see, never the agent's current one: beside any running call, and no
- * event of the agent's. The answer is 'typed' or 'refused', never an error, so no line holds the text.
+ * event of the agent's. The answer is 'typed', 'refused' or 'unknown', never an error, so no line holds the text.
  */
 async function text({ text: value }) {
   if (typeof value !== 'string' || !value) return 'refused'

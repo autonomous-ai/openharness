@@ -9,8 +9,9 @@
  * (github.com/rfbproto/rfbproto), checked against what noVNC 1.7.0's `RFB.messages` writes.
  */
 
-/** What the service did with a viewer's text: inserted it, or left it to be sent as keys. */
-export type TextOutcome = 'typed' | 'refused'
+/** What the service did with a viewer's text: inserted it, left it to be sent as keys, or cannot tell (it may have gone
+ *  in, so it is never sent as keys). */
+export type TextOutcome = 'typed' | 'refused' | 'unknown'
 
 export interface StreamProfile {
   quality: number
@@ -34,8 +35,8 @@ const MAX_MESSAGE = 8 + 256 * 1024
  */
 const TEXT = 200
 const TEXT_MAX = 4096
-/** How long the text waits for the service's word, and what may wait behind it meanwhile. Past any of them it goes as
- *  keys. The tool server's own deadline (1 s) is shorter, so it never inserts once the keys went. */
+/** How long the text waits for the service's word, and what may wait behind it meanwhile. Past any of them what waits
+ *  goes on; the text goes as keys only if it was never asked for, since an insert asked for may still land. */
 const TEXT_WAIT_MS = 1_500
 /**
  * Keys and clicks go Xvnc -> X -> Chrome, the text by CDP; once Chrome has read them they reach the page on the same
@@ -117,7 +118,7 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   return joined
 }
 
-interface Waiting { text: string; held: Uint8Array[]; heldBytes: number }
+interface Waiting { text: string; held: Uint8Array[]; heldBytes: number; asked: boolean }
 
 export class RfbShaper {
   private profile: StreamProfile
@@ -243,20 +244,22 @@ export class RfbShaper {
     } catch {
       return this.shut('RFB text message is not UTF-8')
     }
-    const waiting: Waiting = { text, held: [], heldBytes: 0 }
+    const waiting: Waiting = { text, held: [], heldBytes: 0, asked: false }
     this.waiting = waiting
     // Whatever answers first ends the wait; a later answer finds it over and does nothing.
     const done = (outcome: TextOutcome) => { if (this.waiting === waiting) this.release(outcome) }
-    this.schedule(TEXT_WAIT_MS, () => done('refused'))
+    this.schedule(TEXT_WAIT_MS, () => done(waiting.asked ? 'unknown' : 'refused'))
     const ask = () => {
       if (this.waiting !== waiting) return
       let asked: Promise<TextOutcome>
       try {
         asked = this.typeText(text)
       } catch {
-        asked = Promise.resolve('refused')
+        // It threw before asking anyone.
+        return done('refused')
       }
-      asked.then(done, () => done('refused'))
+      waiting.asked = true
+      asked.then(done, () => done('unknown'))
     }
     const settle = this.keyAt === undefined ? 0 : this.keyAt + KEY_SETTLE_MS - this.now()
     if (settle > 0) this.schedule(settle, ask)
@@ -267,16 +270,16 @@ export class RfbShaper {
     const waiting = this.waiting!
     waiting.held.push(message)
     waiting.heldBytes += message.length
-    if (waiting.held.length > HELD_MESSAGES_MAX || waiting.heldBytes > HELD_BYTES_MAX) this.release('refused')
+    if (waiting.held.length > HELD_MESSAGES_MAX || waiting.heldBytes > HELD_BYTES_MAX) this.release(waiting.asked ? 'unknown' : 'refused')
   }
 
-  /** Ends the wait: a text not typed goes as a press and release per code point, then what was held, in order. A held
+  /** Ends the wait: a refused text goes as a press and release per code point, then what was held, in order. A held
    *  text starts its own wait, and what came after it stays held behind it. */
   private release(outcome: TextOutcome): void {
     const { text, held } = this.waiting!
     this.waiting = undefined
     if (this.closed) return
-    if (outcome !== 'typed') {
+    if (outcome === 'refused') {
       for (const char of text) {
         const sym = keysym(char.codePointAt(0)!)
         this.output(keyEvent(true, sym))

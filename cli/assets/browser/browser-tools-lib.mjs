@@ -146,10 +146,13 @@ const SEEN = () => document.visibilityState === 'visible' && document.hasFocus()
 
 /**
  * A viewer's committed text (#6424), inserted with CDP Input.insertText on the tab the person sees through a session
- * `open(page)` gives, which ends with it: 'typed', or 'refused' so the daemon sends the text as keys into whatever has
- * the focus. Chrome sends a page session's insertText to the focused widget of its page, a cross-site frame's included
- * (InputHandler::InsertText). Past `ms` before the insert is sent, it is refused and nothing more is sent: the keys may
- * have gone. Its words are never said: what fails is only refused.
+ * `open(page)` gives, which ends with it: 'typed'; 'refused', nothing sent, so the daemon sends the text as keys into
+ * whatever has the focus; or 'unknown', an insert sent that failed and may have gone in, which the daemon never types
+ * again. Chrome sends a page session's insertText to the focused widget of its page, a cross-site frame's included
+ * (InputHandler::InsertText). Only one tab may pass: Playwright's focus emulation makes every tab it attaches to pass
+ * (crPage.js; Chrome's EmulationHandler::SetFocusEmulationEnabled, FocusController::IsFocused), and then which one the
+ * person sees is not known. Past `ms` before the insert is sent, it is refused and nothing more is sent. Its words are
+ * never said.
  */
 export function typeWithin(pages, open, text, ms) {
   let state = 'waiting'
@@ -166,7 +169,7 @@ export function typeWithin(pages, open, text, ms) {
     ;(async () => {
       const all = await pages()
       const seen = await Promise.all(all.map(page => page.evaluate(SEEN).catch(() => false)))
-      const page = all[seen.indexOf(true)]
+      const page = seen.filter(Boolean).length === 1 ? all[seen.indexOf(true)] : undefined
       if (!page || state !== 'waiting') return 'refused'
       const session = await open(page)
       try {
@@ -177,6 +180,6 @@ export function typeWithin(pages, open, text, ms) {
       } finally {
         await session.detach().catch(() => {})
       }
-    })().then(done, () => done('refused'))
+    })().then(done, () => done(state === 'sent' ? 'unknown' : 'refused'))
   })
 }

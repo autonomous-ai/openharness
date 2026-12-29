@@ -44,8 +44,9 @@ const TOOL_MS = 20_000
  */
 export const WINDOW_MS = TOOL_MS + 5_000
 /**
- * The tool server inserts a viewer's text within its own 1 s or refuses (browser-tools.mjs); an answer later than this
- * is the stream's shaper's no more, whose wait is as long, so its keys go and the text is refused here.
+ * How long a viewer's text waits for the tool server's word, as long as the stream's shaper waits. The tool server
+ * refuses within its own 1 s once it reads the line (browser-tools.mjs), but nothing bounds when it reads it, nor when
+ * Chrome applies an insert it sent: no word in time is unknown, never refused.
  */
 export const TEXT_MS = 1_500
 const OWN_MS: Record<string, number> = { browser_navigate: 60_000, browser_wait: 30_000 }
@@ -55,7 +56,7 @@ export function runLimitMs(tool: string): number {
   return (OWN_MS[tool] ?? TOOL_MS) + GRACE_MS
 }
 
-type Rpc = { id?: unknown; result?: unknown }
+type Rpc = { id?: unknown; result?: unknown; error?: unknown }
 
 interface Child {
   process: ToolChild
@@ -132,7 +133,9 @@ export class ToolServers {
 
   /**
    * A viewer's committed text, inserted on the tab the person sees (#6424): written at once, like the window, never
-   * behind or as a command, so it is no agent's event. Anything but `typed` is `refused`, and the shaper sends keys.
+   * behind or as a command, so it is no agent's event. `refused` only when the text surely did not go in, and the
+   * shaper sends keys: no tool server, its refusal, or an error, which it answers only for a method it lacks. A tool
+   * server that goes first or says nothing in time may have inserted it: `unknown`.
    */
   typeText(agentId: string, text: string): Promise<TextOutcome> {
     return new Promise((resolve) => {
@@ -140,11 +143,12 @@ export class ToolServers {
       if (!child) return resolve('refused')
       const timer = setTimeout(() => {
         child.pending.delete(id)
-        resolve('refused')
+        resolve('unknown')
       }, TEXT_MS)
       const id = this.write(child, 'text', { text }, (reply) => {
         clearTimeout(timer)
-        resolve(reply?.result === 'typed' ? 'typed' : 'refused')
+        if (reply?.result === 'typed' || reply?.result === 'refused') resolve(reply.result)
+        else resolve(reply && 'error' in reply ? 'refused' : 'unknown')
       })
     })
   }
