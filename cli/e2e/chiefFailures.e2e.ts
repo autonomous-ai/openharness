@@ -57,6 +57,11 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     expect(it.allGiven(agent).filter((text) => text.includes(YES))).toHaveLength(1)
     expect(it.decisions().at(-1)).toMatchObject({ how: 'said', words: YES, sent: expect.arrayContaining([expect.objectContaining({ agent, ok: true })]) })
   }
+  /** Whether their words went all the same, by code. What is on its way is waited for. */
+  const wasSent = async (it: ChiefWorld): Promise<boolean> => {
+    await until('what became of it', () => it.pro.greens > 0 || !/on its way/i.test(it.pro.heard.at(-1)?.text ?? '') || null, 60_000, 50)
+    return it.pro.greens > 0
+  }
   /** The light thinks no more: it spoke, or was told there is nothing to say. */
   const rested = (it: ChiefWorld, ms: number) => until('the light to stop thinking', () => it.pro.thinking === null || null, ms, 50)
 
@@ -119,7 +124,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
       it.tell(YES)
       await rested(it, 70_000)
       // A plain "yes" with a word more is known to code: it may go without the model, whole. Else it waits, and is not said to be sent.
-      const isSent = it.pro.greens > 0
+      const isSent = await wasSent(it)
       if (!isSent) {
         expect(it.pro.waiting).toBe(1)
         expect(it.pro.heard.map(({ text }) => text).join(' ')).not.toMatch(SAYS_SENT)
@@ -141,7 +146,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     it.tell(YES)
     await rested(it, 70_000)
     // Plain words are sent by code, with neither model nor voice; else it waits on.
-    const isSent = it.pro.greens > 0
+    const isSent = await wasSent(it)
     it.pro.tap()
     await rested(it, 30_000)
     expect(it.pro.waiting).toBe(isSent ? 0 : 1)
@@ -159,7 +164,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     it.relay.isKeyRefused = true
     it.tell(YES)
     await rested(it, 70_000)
-    const isSent = it.pro.greens > 0
+    const isSent = await wasSent(it)
     it.relay.isKeyRefused = false
     if (!isSent) {
       await hear(it)
