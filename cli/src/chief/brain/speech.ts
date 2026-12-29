@@ -380,7 +380,7 @@ export function whySaid(d: { because?: string; why: string; facts: string[]; spo
   return `[calm] ${[...all, tongueOf(asks, tongue) === tongue ? asks : ''].filter(Boolean).join(' ')}`
 }
 const OFFERS = /\b(?:shall|should|can|could|want me to|like me to) (?:I )?(?:go (?:and )?)?ask\b|(?:^|[^\p{L}])hỏi (?=.*(?:nhé|nha|không|chứ)\?$)/iu
-const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|come back to (?:it|this)|another time)\b|(?:để sau|lát nữa|hoãn|để mai|khi khác)/iu
+const LATER = /\b(?:later|(?:put|leave) (?:it|this|that) (?:off|for|until|till)|come back to (?:it|this)|another time)\b|(?:để sau|nhắc lại sau|lát nữa|hoãn|để mai|khi khác)/iu
 /** [question] offers to put a decision off, and nothing else. */
 export const offersLater = (question: string): boolean => LATER.test(question) && takesYes(question)
 /** [question] offers to ask an agent. */
@@ -438,7 +438,7 @@ export const SAID = {
   missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
 /** Whether it is still needed: "that" where they have just heard of it, else by its name. "Forget it." came six sentences after the question, and
- *  "So that's not needed any more?" told them nothing of what they let go of (the walk, 2026-12-29). */
+ *  "So you don't need that one any more?" told them nothing of what they let go of (the walk, 2026-12-29). */
 export const needlessSaid = (topic: string | undefined, tongue: Tongue): string => (topic === undefined ? SAID.needless[tongue] : tongue === 'vi' ? `[curious] ${topic}: không cần nữa, đúng không?` : `[curious] ${topic}: not needed any more?`)
 /** Chief asks for their words again, and nothing else: whatever was asked before is not what a yes to this is to. "Which one is that?" "Say that
  *  once more?" "Okay." deleted a banner (2026-12-29). */

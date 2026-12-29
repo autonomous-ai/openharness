@@ -407,7 +407,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(it.pro.waiting).toBe(1)
   })
 
-  // Their last word is made out late, so the microphone is open again, and they say one thing more. While that is made out "Just a second."
+  // Their last word is made out late, so the microphone is open again, and they say one thing more. While that is made out "I nearly have it for you."
   // came for the words before it: the Pro began to say it, waited for its rest, which never came as nobody was to hear it any more, and
   // refused the answer. Twenty-five seconds of nothing (chiefWalk.e2e.ts, seed 7).
   story('who goes on while Chief is about to say that it takes a moment is answered, whenever that is', async (it, mind) => {
@@ -435,7 +435,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(without).toEqual([])
   })
 
-  // The same with "Okay.", which comes a quarter of a second after an answer for an agent: at every one that is made out late.
+  // The same with "I'm passing that on.", which comes a quarter of a second after an answer for an agent: at every one that is made out late.
   story('who goes on right after an answer for an agent is answered too, whenever that is, and the agent has theirs once', async (it, mind) => {
     const site = await it.agent('site')
     await it.plug()

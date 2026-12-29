@@ -93,16 +93,16 @@ it('and where nobody understood anything, both ways are put to them and none is 
 it.each([
   ['I think the gate opens again, so you can ignore it.', 'This is not needed any more.'], ['never mind', 'This is not needed any more.'], ["it's fixed already", 'This is not needed any more.'], ['khỏi cần nữa', 'This is not needed any more.'],
 ])('letting go of it closes it at once, and Van is told why: "%s"', async (words, line) => {
-  expect(await say(words)).toMatch(/^(?:I'll leave it\.|Vậy thôi nhé\.)$/)
+  expect(await say(words)).toMatch(/^(?:I won't bring that one up again\.|Việc đó sẽ không nhắc nữa\.)$/)
   expect(devices.sends).toMatchObject([{ agentId: van.id, text: `${line}\n\nThat is my answer to "${note.spoken}" What I said aloud to Chief: "${words}"` }])
   expect(decisions.get(note.id)).toMatchObject({ how: 'said', call: 1 })
   expect(asked).toEqual([])
 })
 
 it('what only sounds solved is asked about once, and closes at a yes or as they say it again', async () => {
-  expect(await say('the gate opens again now')).toBe("So that's not needed any more?")
+  expect(await say('the gate opens again now')).toBe("So you don't need that one any more?")
   expect(devices.sends).toEqual([])
-  expect(await say('I said, it is back to normal')).toBe("I'll leave it.")
+  expect(await say('I said, it is back to normal')).toBe("I won't bring that one up again.")
   isRight()
   expect(devices.sends).toHaveLength(1)
 })
@@ -111,13 +111,13 @@ it.each(['forget it', 'Never mind.', 'not needed', 'I said, it is back to normal
   await say('how is Shelf')
   expect(await say(words)).toBe('Gate note: not needed any more?')
   expect(devices.sends).toEqual([])
-  expect(await say('yes')).toBe("I'll leave it.")
+  expect(await say('yes')).toBe("I won't bring that one up again.")
   isRight()
   expect(devices.sends).toHaveLength(1)
 })
 it('and not where they name it themselves', async () => {
   await say('how is Shelf')
-  expect(await say('forget the note')).toBe("I'll leave it.")
+  expect(await say('forget the note')).toBe("I won't bring that one up again.")
   expect(devices.sends).toHaveLength(1)
 })
 
@@ -130,14 +130,14 @@ it('and with their no it is still needed, and is put to them again', async () =>
 
 it('closes also where its agent does not take it: nothing is asked again', async () => {
   devices.taking = async () => ({ ok: false, reason: 'It has stopped.' })
-  expect(await say('ignore it')).toBe("I'll leave it.")
+  expect(await say('ignore it')).toBe("I won't bring that one up again.")
   expect(decisions.open()).toEqual([])
 })
 
 describe('they want time for it', () => {
   it('a yes to Chief\'s own offer to keep the question goes to no agent, though the model does nothing with it', async () => {
     mind = (heard) => /get back/.test(heard) ? '<say>[calm] They come at nine. I can hold the question until you are back.</say>' : '<say>[cheerful] Okay.</say>'
-    expect(await say("I'm not sure. Let me ask the gardener, I'll get back to you.")).toBe('Take your time.')
+    expect(await say("I'm not sure. Let me ask the gardener, I'll get back to you.")).toBe("Take your time, I'm here.")
     expect(await say('Hold it. Yes. That sounds right. Send it back to me.')).toMatch(/take your time/i)
     expect(await say('yes')).toBe('')
     expect(devices.sends).toEqual([])
@@ -152,8 +152,8 @@ describe('they want time for it', () => {
     expect(decisions.get(note.id)!.how).toBe('later')
   })
   it('is never pressed, and they may still have it in a moment', async () => {
-    expect(await say('Let me think about it.')).toBe('Take your time.')
-    expect(await say('let me think about it')).toBe('Take your time.')
+    expect(await say('Let me think about it.')).toBe("Take your time, I'm here.")
+    expect(await say('let me think about it')).toBe("Take your time, I'm here.")
     await say('paste it')
     expect(devices.sends).toHaveLength(1)
     expect(devices.sends[0].text).not.toMatch(/^let me/i)

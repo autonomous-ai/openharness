@@ -272,11 +272,11 @@ export class ChiefWorld {
     return page.events.filter(({ type }) => type === 'user_message').map(({ payload }) => String(payload?.content))
   }
 
-  /** What the person says to Chief, heard as [words]. */
-  tell(words: string, pro = this.pro): string {
+  /** What the person says to Chief, heard as [words]; with a [gain] under 1 somebody further off. */
+  tell(words: string, pro = this.pro, gain = 1): string {
     this.backend.speech = words
     this.said = { at: Date.now(), heard: pro.heard.length }
-    return pro.speak()
+    return pro.speak(gain)
   }
   private said = { at: 0, heard: 0 }
   /** Nothing more is to come to what they said last. The light alone does not tell: before a last word that is made out late it listens

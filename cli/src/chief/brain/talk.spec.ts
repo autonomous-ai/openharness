@@ -22,7 +22,7 @@ let voices = 0
 
 const RAW = 'just as it is: '
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)$/, WENT_VI = /^(?:Gửi rồi nhé!|Bên đó nhận rồi\.|Bên đó có rồi nhé\.)$/
+const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/, WENT_VI = /^(?:Đã chuyển lời xong!|Lời nhắn tới nơi rồi\.|Bên đó nhận được lời nhắn rồi\.)$/
 const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|${who} nhận được rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
   ask: async (text, options = {}) => {
@@ -317,7 +317,7 @@ describe('a decision', () => {
     await say('later')
     expect(decisions.get(video.id)!.how).toBe('later')
     await tap()
-    expect(await say('not now')).toMatchObject({ text: 'Later, then.' })
+    expect(await say('not now')).toMatchObject({ text: "I'll remind you." })
     expect(decisions.get(beta.id)!.how).toBe('later')
     expect(await say('what needs me')).toMatchObject({ text: 'Nothing needs you right now.' })
     expect(devices.sends).toEqual([])
@@ -328,7 +328,7 @@ describe('a decision', () => {
     open(docs, 'Drop the video?')
     expect((await say("what's next")).text).toBe('The work is ready. Open the beta to everyone tonight?')
     expect((await say('next')).text).toContain('Drop the video')
-    expect((await say('next one please')).text).toBe('That was all.')
+    expect((await say('next one please')).text).toBe('That was the last one.')
   })
 
   it('is what a yes is about only when they heard it', async () => {
@@ -452,7 +452,7 @@ describe('what the person says', () => {
     await devices.until(() => devices.missed === 1)
     expect(devices.clips).toEqual([])
     mind = () => { talk.turn()!.did = true; return '-' }
-    expect(await say('never on a Friday')).toMatchObject({ text: 'Okay.' })
+    expect(await say('never on a Friday')).toMatchObject({ text: 'Noted.' })
   })
 
   it('is answered in the language they spoke', async () => {
@@ -636,17 +636,17 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(3_900)
     expect(devices.pieces).toEqual([])
     await pass(200)
-    expect(devices.pieces).toMatchObject([{ text: 'Let me look.', more: true, answers: voice }])
+    expect(devices.pieces).toMatchObject([{ text: 'Let me look that up.', more: true, answers: voice }])
     await pass(10_000)
     expect(asked).toHaveLength(1)
-    expect(devices.clips).toMatchObject([{ text: 'Let me look. It went well: they want ten more.', answers: voice }])
+    expect(devices.clips).toMatchObject([{ text: 'Let me look that up. It went well: they want ten more.', answers: voice }])
     expect(new Set(devices.pieces.map(({ id }) => id)).size).toBe(1)
     // The answer is what is remembered of it, and the next time it is said in other words.
     talk.fresh()
     hear('and the one with the printer, for Docs')
     await pass(20_000)
     expect(asked[1]).toContain('You: "It went well: they want ten more."')
-    expect(last()!.text).toMatch(/^One moment\. /)
+    expect(last()!.text).toMatch(/^I'm checking that for you\. /)
   })
 
   it('an order is never lost to it', async () => {
@@ -655,14 +655,14 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(15_000)
     expect(asked).toHaveLength(1)
     expect(devices.sends).toHaveLength(1)
-    expect(last()!.text).toMatch(/^One moment\. (?:Sent to Site!|Done, Site has it\.|It is with Site now\.)$/)
+    expect(last()!.text).toMatch(/^I'm seeing to it\. (?:Sent to Site!|Done, Site has it\.|It is with Site now\.)$/)
     // Nothing came at all: only then they are asked for it again.
     mind = never()
     hear('Site should wait until tomorrow')
     await pass(24_900)
     expect(devices.clips).toHaveLength(1)
     await pass(200)
-    expect(last()).toMatchObject({ text: 'Just a second. That is not sent yet. Say it once more?' })
+    expect(last()).toMatchObject({ text: 'I nearly have it for you. That is not sent yet. Say it once more?' })
   })
 
   it('no few words when it has begun to write, and it is given a moment more', async () => {
@@ -679,7 +679,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(9_500)
     expect(devices.clips).toEqual([])
     await pass(300)
-    expect(devices.clips).toMatchObject([{ text: 'Let me look. I have not seen anything about that. Shall I ask Site?', answers: 'v' }])
+    expect(devices.clips).toMatchObject([{ text: 'Let me look that up. I have not seen anything about that. Shall I ask Site?', answers: 'v' }])
     // A yes to that asks it, in their own words, with no model.
     hear('yes please')
     await pass(10)
@@ -717,11 +717,11 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(10)
     hear('yes')
     await pass(4_100)
-    expect(devices.pieces.at(-1)).toMatchObject({ text: 'It is on its way.', more: true })
+    expect(devices.pieces.at(-1)).toMatchObject({ text: 'Your message is on its way.', more: true })
     // Said again meanwhile: once is enough.
     hear('yes')
     await pass(100)
-    expect(last()).toMatchObject({ text: 'It is on its way.' })
+    expect(last()).toMatchObject({ text: 'Your message is on its way.' })
     expect(devices.sends).toHaveLength(1)
     landed({ ok: true })
     await pass(5_000)
@@ -735,7 +735,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(9_000)
     landed({ ok: false, reason: 'It has stopped.' })
     await pass(10)
-    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:Okay|Got it|All right)\. It is on its way\. That did not reach Docs\. It has stopped\. Send it again\?$/), answers: expect.any(String) })
+    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. Your message is on its way\. That did not reach Docs\. It has stopped\. Send it again\?$/), answers: expect.any(String) })
     // The very same words go again with their yes, and never by themselves.
     devices.taking = async () => ({ ok: true })
     hear('yes')
@@ -754,7 +754,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(10)
     hear('yes')
     await pass(25_100)
-    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:Okay|Got it|All right)\. It is on its way\.$/) })
+    expect(last()).toMatchObject({ text: expect.stringMatching(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. Your message is on its way\.$/) })
     await pass(15_000)
     landed({ ok: true })
     await pass(10)
@@ -769,7 +769,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(24_900)
     expect(devices.clips).toEqual([])
     await pass(200)
-    expect(last()!.text).toMatch(/\. I can't find that\. Which one do you mean\?$/)
+    expect(last()!.text).toMatch(/\. I can't find that among your agents\. Which one do you mean\?$/)
   })
 
   it('says that it cannot think only at the very end, or when it failed twice', async () => {
@@ -778,7 +778,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     await pass(24_900)
     expect(devices.clips).toEqual([])
     await pass(200)
-    expect(last()!.text).toMatch(/^(?:Let me look|One moment|Let me see|Just a second)\. I can't think right now\. Ask me again in a minute\.$/)
+    expect(last()!.text).toMatch(/^(?:Let me look that up|I'm checking that for you|I'll find that out)\. I can't think right now\. Ask me again in a minute\.$/)
     let calls = 0
     mind = () => { calls++; throw new SessionFailed('model', true) }
     hear('what is Chief for')
@@ -800,7 +800,7 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
     mind = after(8_000, () => 'I only follow your agents, so I do not know.')
     hear('did the bank call back?')
     await pass(9_000)
-    expect(devices.clips).toMatchObject([{ text: 'Let me look. I only follow your agents, so I do not know.' }])
+    expect(devices.clips).toMatchObject([{ text: 'Let me look that up. I only follow your agents, so I do not know.' }])
   })
 })
 
@@ -1220,7 +1220,7 @@ describe('what the real model did well, and code must not catch (the lead, on Qw
   })
 
   it('a time of theirs puts it off until then, with no model', async () => {
-    for (const [words, said] of [['ask me again tomorrow at nine', 'I will ask you tomorrow at 9.'], ['hỏi lại mai 9 giờ', '9 giờ sáng mai sẽ hỏi lại nhé.'], ['remind me in an hour', 'I will ask you in an hour.'], ['not now', 'Later, then.']] as const) {
+    for (const [words, said] of [['ask me again tomorrow at nine', 'I will ask you tomorrow at 9.'], ['hỏi lại mai 9 giờ', '9 giờ sáng mai sẽ hỏi lại nhé.'], ['remind me in an hour', 'I will ask you in an hour.'], ['not now', "I'll remind you."]] as const) {
       const d = open(docs, 'Keep the old video?', video)
       await tap()
       expect((await say(words)).text).toBe(said)
@@ -1369,7 +1369,7 @@ it('asks an agent what nobody had seen, when they say yes to that', async () => 
   mind = () => 'Nobody has said. Shall I ask Docs?'
   talk.line({ over: 'silence' }); talk.line({ touch: 'talk' })
   await say('how many people signed up')
-  expect(await say('no')).toMatchObject({ text: 'Okay.' })
+  expect(await say('no')).toMatchObject({ text: 'Noted.' })
   expect(devices.sends).toHaveLength(2)
 })
 
@@ -1585,9 +1585,9 @@ describe('while not every agent was looked at', () => {
     expect(asked[0]).toContain('You have not looked at 30 of their agents yet. More may wait for them: never say that nothing does')
     const beta = open(site, 'Open the beta to everyone tonight?')
     expect((await say('what needs me?')).text).toBe(beta.spoken)
-    expect((await say('next')).text).toBe('That was all. I am still reading 30 of your agents.')
+    expect((await say('next')).text).toBe('That was the last one. I am still reading 30 of your agents.')
     left = { agents: 0, starting: false }
-    expect((await say('next')).text).toBe('That was all.')
+    expect((await say('next')).text).toBe('That was the last one.')
     // A bare yes would be to that, and not to the beta.
     await say('what needs me?')
     await say('yes')

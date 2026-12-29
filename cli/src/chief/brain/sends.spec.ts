@@ -96,8 +96,8 @@ it('says the fact that matters to one in doubt, and offers to wait, when the mod
   await tap()
   tries = everyWay(d, "hmm I don't know")
   claims = 'Sent. Site opens it now.'
-  expect(await say("hmm I don't know")).toBe('31 of 31 checks pass. Leave it for later?')
-  expect(await say('yes')).toBe('Later, then.')
+  expect(await say("hmm I don't know")).toBe('31 of 31 checks pass. Shall I bring it up again later?')
+  expect(await say('yes')).toBe("I'll remind you.")
   expect(decisions.get(d.id)!.how).toBe('later')
   expect(devices.sends).toEqual([])
 })
@@ -231,7 +231,7 @@ describe('a yes to a question of Chief\'s own', () => {
   })
 
   it('puts it off when that was offered, and says nothing to the agent', async () => {
-    for (const [question, before, words, said] of [['31 of 31 checks pass. Leave it for later?', "hmm I don't know", 'yes', 'Later, then.'], ['Euro chưa thử. Để sau nhé?', 'chưa biết nữa', 'ừ', 'Để sau vậy.']] as const) {
+    for (const [question, before, words, said] of [['31 of 31 checks pass. Shall I bring it up again later?', "hmm I don't know", 'yes', "I'll remind you."], ['Euro chưa thử. Có cần nhắc lại sau không?', 'chưa biết nữa', 'ừ', 'Sẽ nhắc giúp sau.']] as const) {
       const d = await after(question, before, words)
       expect(devices.sends).toEqual([])
       expect(decisions.get(d.id)!.how).toBe('later')
@@ -257,7 +257,7 @@ describe('a yes to a question of Chief\'s own', () => {
     talk.line({ heard: { id: 'slow', text: 'yes' } })
     await devices.until(() => devices.sends.length === 1 || devices.ends > 99).catch(() => {})
     while (!decisions.isAnswering(d.id)) await new Promise((done) => setImmediate(done))
-    expect(await say('yes')).toBe('It is on its way.')
+    expect(await say('yes')).toBe('Your message is on its way.')
     landed()
     while (decisions.isAnswering(d.id)) await new Promise((done) => setImmediate(done))
     expect(devices.sends).toHaveLength(1)
@@ -306,7 +306,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
 
   it('"don\'t tell Docs to deploy" tells nobody, and "don\'t open it tonight" is what the agent reads', async () => {
     tries = everyWay(undefined, "don't tell Docs to deploy")
-    expect(await say("don't tell Docs to deploy")).toBe('That is not sent.')
+    expect(await say("don't tell Docs to deploy")).toBe('Then nothing is sent.')
     expect(devices.sends).toEqual([])
     beta()
     await tap()
@@ -345,7 +345,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
   it('an option word for word is the answer, also where it could be for Chief: "Not now"', async () => {
     decisions.add({ kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'Record the video now?').n, question: 'Record the video now?', options: ['Record it', 'Not now', 'Skip it'], facts: [], spoken: 'Record the video now?', pick: 0, why: 'x' })
     await tap()
-    expect(await say('not now')).toMatch(/^(?:Sent!|Done, they have it\.|They have it now\.)$/)
+    expect(await say('not now')).toMatch(/^(?:Sent!|Done, your message is there\.|They have your message now\.)$/)
     expect(firsts()).toEqual(['Docs: Not now'])
     expect(decisions.all()[0].how).toBe('said')
   })
@@ -388,7 +388,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(await say('did Pumps wait')).toBe("Not that I know. Pumps has your word, and hasn't written since.")
     // Of two or more at once they are asked first.
     expect(await say('tell Site and Docs to stop until tomorrow')).toBe('Both, stop until tomorrow?')
-    expect(await say('no')).toBe('Okay.')
+    expect(await say('no')).toBe('Noted.')
     expect(await say('tell Site, Docs and Shop to stop until tomorrow')).toBe('All three, stop until tomorrow?')
     expect(devices.sends).toHaveLength(2)
     expect(await say('yes')).toMatch(/^(?:Sent|Done|It is)/)
@@ -404,7 +404,7 @@ describe('words that went without the person (the review, 2026-12-29)', () => {
     expect(await say('yes')).toMatch(/Coral PM.*The price page is live since ten\.$/)
     expect(firsts()).toEqual(['Coral PM: Stop.'])
     expect(await say('I want Docs to stop')).toBe('Shall I tell Docs: stop?')
-    expect(await say('no')).toBe('Okay.')
+    expect(await say('no')).toBe('Noted.')
     for (const words of ['tell them to wait', 'ask them to stop', 'tell the team to stop']) await say(words)
     expect(devices.sends).toHaveLength(1)
   })
@@ -517,7 +517,7 @@ describe('what ends a whole project, and is none of the options', () => {
     const d = photos()
     await tap()
     await say("let's scrap this project")
-    expect(await say('no')).toBe('Remove the old photos, or keep them for now?')
+    expect(await say('no')).toBe('Noted. Remove the old photos, or keep them for now?')
     expect(devices.sends).toEqual([])
     await say('keep them')
     expect([devices.sends.length, decisions.get(d.id)!.call]).toEqual([1, 1])
@@ -589,7 +589,7 @@ describe('a change of mind just after it was sent, with the next question before
   it('is not sent with their no, and the question is before them again', async () => {
     const { next } = await both()
     await say('no, I meant white')
-    expect(await say('no')).toBe('Open it to everyone tonight?')
+    expect(await say('no')).toBe('Noted. Open it to everyone tonight?')
     expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
   })
 

@@ -1,0 +1,198 @@
+/**
+ * Several Pros in one office, each with its own person and its own Chief. What one Chief says aloud, the next one's open microphone hears:
+ * "Okay.", which each says as an order goes, was sent as the yes to what the other had just asked (2026-12-29). Made-up words only.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
+import { ANYBODYS, STANDBY } from '../standby.js'
+import type { ChiefAgent, Decision } from '../types.js'
+import { openDecisions, type Decisions } from './decisions.js'
+import { openDelivery } from './deliver.js'
+import { openNotes } from './notes.js'
+import { greetSaid, ofItselfSaid, quietSaid } from './opening.js'
+import { isChiefs, withoutChiefs } from './room.js'
+import type { Session } from './session.js'
+import { askSaid, backSaid, decidedSaid, isAnswerAlone, knowsSaid, needlessSaid, nothingSaid, onlyThisSaid, optionsSaid, outcomeSaid, SAID, tellSaid, withoutAnswer, type Told } from './speech.js'
+import { openTalk, type Talk } from './talk.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+import { dueSaid } from './time.js'
+import { thenSaid } from './when.js'
+
+const bare = (text: string): string => text.replace(/\[\w+\] ?/g, '')
+
+describe('what another Chief says beside this one', () => {
+  let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, site: ChiefAgent, beta: Decision
+  /** What the model says of whom words were for, and how often it and the talk's own were asked. */
+  let odds: number, asks: number, voices: number
+  const opens = async (): Promise<void> => {
+    const book = new Book(folder())
+    reader = new FakeReader()
+    devices = new FakeDevices()
+    ;[site] = ['Site', 'Shelf'].map((name) => reader.add(name))
+    decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
+    asks = voices = 0
+    odds = 5
+    const session: Session = { ask: async () => { asks++; return { text: '<say>[calm] I see.</say>', tokens: 1 } }, close: async () => {} }
+    talk = openTalk({ book, reader, decisions, notes: await openNotes({ book, log: () => {} }), delivery: openDelivery({ reader, decisions, devices }), devices, session, log: () => {}, whom: async () => { asks++; return odds } })
+    talk.line({ touch: 'talk' })
+  }
+  const closes = async (): Promise<void> => { await talk.close(); decisions.stop() }
+  beforeEach(opens)
+  afterEach(closes)
+  /** What is heard, as loud as their own voice unless told, and what this Chief says to it. */
+  const heard = async (text: string, loud = -22): Promise<string> => {
+    const from = devices.clips.length, ends = devices.ends
+    talk.line({ heard: { id: `v${++voices}`, text, loud } })
+    await devices.until(() => devices.clips.length > from || devices.ends > ends)
+    while (talk.turn()) await new Promise((done) => setImmediate(done))
+    return devices.clips.slice(from).map((clip) => clip.text).join(' ')
+  }
+  /** This Chief asks its own person something, in the middle of their talk: whether it may, or [toDo], to do something themselves. */
+  const puts = async (tongue: 'en' | 'vi' = 'en', toDo = false): Promise<void> => {
+    await heard(tongue === 'vi' ? 'Site sao rồi' : 'how is Site')
+    beta = decisions.add(toDo ? {
+      kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The lamp is dark. Can you plug it in?').n, question: 'Plug the lamp in?', options: ['It is plugged in', 'Not today'],
+      facts: [], spoken: tongue === 'vi' ? 'Đèn không sáng. Cắm điện giúp được không?' : 'The lamp is dark. Can you plug it in?', pick: 0, why: 'It has no power.', topic: 'The lamp', no: 1,
+    } : {
+      kind: 'other', agent: site.id, message: reader.write(site, 'agent', 'The beta is ready. Should I open it?').n, question: 'Open the beta to everyone?', options: ['Yes, open it', 'No, wait'],
+      facts: [], spoken: tongue === 'vi' ? 'Bản thử xong rồi. Mở cho mọi người tối nay nhé?' : 'The beta is ready. Open it to everyone tonight?', pick: 0, why: 'It is green.', topic: 'Open the beta', yes: 0, no: 1,
+    })
+    talk.line({ touch: 'next', decision: beta.id })
+    await devices.until(() => devices.clips.some((clip) => clip.text.includes(beta.spoken.split('. ')[1]!)))
+    asks = 0
+  }
+  /** A word or two may be anybody's ("Noted."), and so may a few more. Such a one may be answered, and does nothing. */
+  const isAnybodys = (words: string): boolean => words.split(' ').length < 3 || ANYBODYS.includes(words)
+
+  /** No agent hears of it, and nothing is settled: at most it waits, which is what "ask me again in a minute" asks for. */
+  const doesNothing = (): void => { expect(devices.sends).toEqual([]); expect([undefined, 'later']).toContain(decisions.get(beta.id)?.how) }
+
+  const ALL = (['en', 'vi'] as const).flatMap((tongue) => STANDBY[tongue].map((text) => [bare(text), tongue] as const))
+  it.each(ALL)('is nothing to this one, right after its own question: "%s"', async (words, tongue) => {
+    await puts(tongue)
+    const answer = await heard(words)
+    doesNothing()
+    if (isAnybodys(words)) return
+    expect([answer, asks]).toEqual(['', 0])
+    // The question stands, and their own word is heard as ever.
+    expect(await heard(tongue === 'vi' ? 'Ừ.' : 'Okay.')).not.toBe('')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it.each(ALL)('nor right after it asked them to do something: "%s"', async (words, tongue) => {
+    await puts(tongue, true)
+    const answer = await heard(words)
+    if (!isAnybodys(words)) expect(answer).toBe('')
+    doesNothing()
+  })
+
+  it.each(["I'm passing that on. Sent!", "I'm checking that for you. Your message is on its way.", 'Nothing needs you right now. Just tap the light when you need me.'])('is so too where it says several in one breath: "%s"', async (words) => {
+    await puts()
+    expect(await heard(words)).toBe('')
+    expect([devices.sends, asks]).toEqual([[], 0])
+  })
+
+  // In one recording, as between desks: what the other said is taken off, and what is left was said by somebody.
+  it.each([["I'm checking that for you. Yes, open it."], ['Yes, open it. They have your message now.'], ["I'm passing that on. Sent! Yes, open it."]])('takes nothing from what their own person says in the same breath, which is asked back: "%s"', async (words) => {
+    await puts()
+    expect(await heard(words)).toBe('Open it, yes?')
+    expect(devices.sends).toEqual([])
+    await heard('yes')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('and what it goes on to say in words of its own is for the model to tell', async () => {
+    await puts()
+    odds = -5
+    expect(await heard("I'm checking that for you. Kettle still runs its tests.")).toBe('')
+    expect([devices.sends, asks]).toEqual([[], 1])
+  })
+
+  // What code makes for the moment, as it leaves the loudspeaker (voice.ts): "Okay, Site knows." was a yes.
+  const at = Date.parse('2026-12-29T14:00:00'), ok = (who: string): Told => ({ who, ok: true })
+  const MADE = (tongue: 'en' | 'vi'): string[] => [
+    ...Object.values(SAID).map((one) => one[tongue]), knowsSaid('Kettle', tongue), thenSaid(at + 3_600_000, at, tongue), thenSaid(at + 86_400_000, at, tongue), dueSaid(at + 7 * 3_600_000, at, tongue), askSaid('Kettle', tongue), tellSaid('Kettle', 'use dollars', tongue),
+    backSaid('Yes, ship it', tongue), optionsSaid(['Yes, ship it', 'Not today'], tongue), ...[0, 1, 2].map((way) => outcomeSaid([ok('Kettle')], tongue, way)), outcomeSaid([ok('Kettle'), ok('Porch')], tongue), onlyThisSaid('Ship it on Friday?', tongue), decidedSaid('the print', 'Yes, print it', tongue),
+    nothingSaid({ agents: 0, starting: false }, tongue), nothingSaid({ agents: 3, starting: false }, tongue), greetSaid(1, 'the print', 0, tongue), greetSaid(3, 'the print', 1, tongue), quietSaid(0, tongue), quietSaid(1, tongue), needlessSaid('The label', tongue), ...(['there', 'who', 'how', 'off', 'hears'] as const).map((what) => ofItselfSaid(what, tongue)),
+  ]
+  it.each((['en', 'vi'] as const).flatMap((tongue) => [...new Set(MADE(tongue).map((text) => bare(withoutAnswer(text))))].map((text) => [text, tongue] as const)))('nor is what code makes for the moment: "%s"', async (words, tongue) => {
+    await puts(tongue)
+    odds = -5
+    await heard(words)
+    doesNothing()
+  })
+
+  it('is nothing too as the first words after a tap', async () => {
+    expect(await heard('It stays on your list.')).toBe('')
+    expect(asks).toBe(0)
+  })
+
+  it('is no part of a sentence of theirs that a pause has cut', async () => {
+    await puts()
+    expect(await heard('tell Shelf to')).toBe('')
+    expect(await heard('Shall I bring it up again later?')).toBe('')
+    expect([devices.sends, asks]).toEqual([[], 0])
+    // Theirs goes on where they had stopped.
+    expect(await heard('stop')).toMatch(/Shelf/)
+  })
+
+  // It knows then where it stands: beside another Chief, whose person speaks to it here as well.
+  it('makes a full office of the room: what only may be theirs is asked about from then on', async () => {
+    await puts()
+    odds = -5
+    // At home whatever reads as an answer is one.
+    expect(await heard('It is green. I would open it.')).not.toBe('')
+    await closes()
+    await opens()
+    await puts()
+    odds = -5
+    expect(await heard("I'm passing that on. Sent!")).toBe('')
+    expect(await heard('It is green. I would open it.')).toBe('')
+    expect(devices.sends).toEqual([])
+    // Their own yes, beside the Pro, goes at once there too.
+    await heard('Okay.')
+    expect(devices.sends).toHaveLength(1)
+  })
+
+  it.each(["Hi, I'm Chief.", "Hi, I'm Chief. I've read your agent. One thing needs you: the print. Got a minute?", 'hi I am chief, one thing needs you', 'Chào, Chief đây. Đọc xong 3 agent rồi.'])('is known by who it says it is: "%s"', (words) => { expect(isChiefs(words)).toBe(true) })
+
+  // "I couldn't make that out. Once more?" is what Chief says, and what they say to Chief. Which of the two it was tells what else was heard there.
+  it('may be theirs word for word, until another Chief was heard there: then it is that one\'s for a working day', async () => {
+    await puts()
+    expect(await heard("I couldn't make that out. Once more?")).not.toBe('')
+    asks = 0
+    expect(await heard('Your message is on its way.')).toBe('')
+    for (const words of ANYBODYS) expect([words, await heard(words), asks]).toEqual([words, '', 0])
+    expect(devices.sends).toEqual([])
+  })
+
+  // Chief asks people to do things as well, and tells them that things take a moment. Whatever they say to that is theirs.
+  const THEIRS = [
+    'Okay.', 'Yes.', 'Sure.', 'All right.', 'No.', 'Later.', 'Later, then.', 'Okay, later.', 'Not now.', 'Leave it for later.', 'One moment.', 'Just a second.', 'Let me see.', 'Let me look.', 'Bye!', 'Okay, bye!', 'Talk soon.', 'Say that once more?', 'That one is settled.', "Okay, I'll leave it.",
+    'Will do.', 'On it.', 'Still on it.', 'Doing it now.', "I'm looking.", 'Looking now.', 'Bear with me.', 'Give me a second.', 'Give me a second to look.', 'Let me look that up.', "I'm checking.", "I'll find out.", 'I nearly have it.', 'Passing it on.', 'Telling them now.', "I'll pass that on.", 'It is on its way.',
+    "I'm chief of staff here.", 'Are you Chief?', 'Chief đây à?', 'Chief đây hả?', 'Vậy bỏ giúp việc đó nhé.', 'Bỏ giúp việc đó nhé.',
+    'Sent!', 'Done.', 'Done, they have it.', 'They have it now.', 'I can wait.', "I'll wait.", "I'll ask another time.", "I'll come back to you.", "I'll get back to you.", 'Take your time.', 'It stays in the list.', "I'll leave that one be.", "So that's not needed any more?", 'That was all.', 'Nothing is left.',
+    'Call me any time.', "I'm here if you need me.", 'I hear you.', 'Understood.', 'Noted.', 'Say that once more for me?', "I can't find that.", "I can't find that. Which one do you mean?", 'Got a minute?', 'Chief, got a minute?', "I'm back from lunch. Got a minute?", 'Is tomorrow at nine a good time?',
+    // One of its own, and then theirs.
+    'Noted. Open it.', 'Sent. Yes.',
+    'Ừ.', 'Được.', 'Oke.', 'Có.', 'Không.', 'Để sau.', 'Để sau nhé.', 'Để sau vậy.', 'Chờ chút nhé.', 'Để xem đã.', 'Chào nhé!', 'Hết rồi.', 'Việc đó xong rồi.', 'Gửi rồi nhé!', 'Nói lại giúp nhé?', 'Thôi.',
+    'Nhận rồi nhé.', 'Đang gửi đây.', 'Đang gửi rồi.', 'Đang làm đây.', 'Vẫn đang làm.', 'Đang xem đây.', 'Đang tìm đây.', 'Đang kiểm tra đây.', 'Đã gửi tới nơi!', 'Xong, bên đó nhận rồi.', 'Bên đó có rồi nhé.', 'Vẫn chờ đây.', 'Lúc khác sẽ hỏi lại.', 'Hết việc rồi.', 'Tới đây là hết.', 'Cần gì cứ gọi nhé.',
+    'Vẫn ở đây nhé.', 'Có gì sẽ báo ngay.', 'Chưa tìm thấy. Ý là cái nào?', 'Nghe chưa rõ, nói lại giúp nhé?', 'Cứ nghĩ đi nhé.', 'Đã hiểu.', 'Hiểu rồi.', 'Vẫn để trong danh sách nhé.', 'Chief ơi, rảnh không?',
+  ]
+  it.each([...THEIRS, ...ANYBODYS])('is never what a person says: "%s"', (words) => { expect(withoutChiefs(words)).toBeUndefined() })
+  it('is all of its list but a few that people say as well', () => {
+    const all = [...STANDBY.en, ...STANDBY.vi].map(bare)
+    expect(all.filter((words) => !isChiefs(words)).filter((words) => !isAnybodys(words))).toEqual([])
+    expect(ANYBODYS.filter((words) => !all.includes(words))).toEqual([])
+    expect(all.filter((words) => !isChiefs(words, true)).filter((words) => words.split(' ').length > 2)).toEqual([])
+    expect(ANYBODYS.length).toBeLessThan(all.length / 2)
+  })
+  // The devices keep the sound of each by its very text.
+  it('goes out as it is kept, with nothing taken off its front', () => {
+    for (const text of [...STANDBY.en, ...STANDBY.vi]) expect([withoutAnswer(text), isAnswerAlone(text)]).toEqual([text, false])
+  })
+
+  it.each([['Will do.', 'en'], ['On it.', 'en'], ['Still on it.', 'en'], ["I'm looking.", 'en'], ['Bear with me.', 'en'], ['It is on its way.', 'en'], ['Nhận rồi nhé.', 'vi'], ['Đang làm đây.', 'vi'], ['Đang xem đây.', 'vi']] as const)(
+    'and their own word is heard, where Chief had asked them to do something: "%s"', async (words, tongue) => {
+      await puts(tongue, true)
+      expect(await heard(words)).not.toBe('')
+    })
+})

@@ -198,7 +198,7 @@ describe('a yes after a sentence of Chief\'s own', () => {
     await ask(BANNER)
     mind = () => 'I cannot tell.'
     await say('the thing by the wall, hm')
-    expect(last()).toBe('Say that once more?')
+    expect(last()).toBe("I couldn't make that out. Once more?")
     const n = devices.clips.length, ends = devices.ends
     await say(words)
     await say(words)
@@ -212,7 +212,7 @@ describe('a yes after a sentence of Chief\'s own', () => {
     mind = () => 'I cannot tell.'
     await say('the thing by the wall, hm')
     await say('No.')
-    expect([devices.sends.length, last()]).toEqual([0, 'Okay.'])
+    expect([devices.sends.length, last()]).toEqual([0, 'Noted.'])
   })
   it('and what is behind it is the model\'s to tell', () => { for (const words of ['what is it about', 'what is that?', 'what is it', 'what was that', 'what now', 'chuyện gì', 'vụ gì vậy', 'which one is cheaper', 'which agent']) expect(asksWhichOne(words), words).toBe(false) })
   it.each(['Which one is that?', 'which one?', 'what thing is that again', 'cái nào vậy?'])('"%s" is answered by code: the thing, and whose it is', async (words) => {

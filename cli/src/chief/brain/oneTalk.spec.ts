@@ -9,7 +9,7 @@ import { SessionFailed, type Session } from './session.js'
 import { openTalk, type Talk } from './talk.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)/
+const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string
 let voices: number, whom: (() => Promise<number>) | undefined
@@ -85,7 +85,7 @@ it.each(['Yes.', 'yeah', 'sure', 'okay', 'go ahead', 'what is it?', 'not now', '
 
 describe('an agent takes two or three seconds to take their word', () => {
   let took = (_: boolean): void => {}
-  const HEARD = /^(?:Okay|Got it|All right)\.$/
+  const HEARD = /^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\.$/
   beforeEach(() => { devices.taking = () => new Promise((done) => { took = (ok) => done({ ok }) }) })
   it('and they hear at once that they were heard; what came of it follows in the same clip', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
@@ -95,29 +95,29 @@ describe('an agent takes two or three seconds to take their word', () => {
     await pass(2_000)
     expect(devices.clips).toHaveLength(clips)
     took(true); await pass(50)
-    expect(last()).toMatch(/^(?:Okay|Got it|All right)\. (?:Sent!|Done, they have it\.|They have it now\.)$/)
+    expect(last()).toMatch(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. (?:Sent!|Done, your message is there\.|They have your message now\.)$/)
     expect(devices.sends).toHaveLength(1)
   })
   it('one that did not get there is told as that', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
     talk.line({ heard: { id: 'theirs', text: 'yes, do it' } }); await pass(1_000)
     took(false); await pass(50)
-    expect(last()).toMatch(/^(?:Okay|Got it|All right)\. .*\?$/)
-    expect(last()).not.toMatch(/Sent|have it/)
+    expect(last()).toMatch(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. .*\?$/)
+    expect(last()).not.toMatch(/Sent|is there|have your/)
   })
   it('and after four seconds, that it is still on its way', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
     talk.line({ heard: { id: 'theirs', text: 'yes, do it' } }); await pass(4_500)
-    expect(devices.pieces.at(-1)).toMatchObject({ text: 'It is on its way.', more: true })
+    expect(devices.pieces.at(-1)).toMatchObject({ text: 'Your message is on its way.', more: true })
     took(true); await pass(50)
-    expect(last()).toMatch(/^(?:Okay|Got it|All right)\. It is on its way\. (?:Sent!|Done, they have it\.|They have it now\.)$/)
+    expect(last()).toMatch(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. Your message is on its way\. (?:Sent!|Done, your message is there\.|They have your message now\.)$/)
   })
   it('and no second "okay" comes after the first', async () => {
     const [d] = await there('Beta'); talk.line({ touch: 'next', decision: d!.id }); await pass(50)
     talk.line({ heard: { id: 'theirs', text: 'forget about it, that is not needed any more' } }); await pass(1_000)
     took(true); await pass(50)
     expect(devices.sends).toHaveLength(1)
-    expect(last()).toMatch(/^(?:Okay|Got it|All right)\. I'll leave it\.$/)
+    expect(last()).toMatch(/^(?:I'm passing that on|They'll have it in a second|I'll get that to them)\. I won't bring that one up again\.$/)
   })
   it('and nothing before what is there at once', async () => {
     devices.taking = async () => ({ ok: true })
@@ -228,12 +228,12 @@ it.each([['ask me about the page order on Friday', 'later'], ['come back to me i
   expect(decisions.get(d!.id)!.how).toBe(how)
 })
 
-it.each(['Chief, stop.', 'Chief stop', 'Stop, Chief.', 'okay chief, stop', 'Be quiet.', 'Stop talking.', 'Shut up.', 'Chief, enough.', 'Chief, im đi.'])('"%s" is to Chief: "Okay.", the talk is over, nobody is sent anything, and what was asked waits', async (words) => {
+it.each(['Chief, stop.', 'Chief stop', 'Stop, Chief.', 'okay chief, stop', 'Be quiet.', 'Stop talking.', 'Shut up.', 'Chief, enough.', 'Chief, im đi.'])('"%s" is to Chief: "Noted.", the talk is over, nobody is sent anything, and what was asked waits', async (words) => {
   const [d] = await there('Beta')
   for (const isAsked of [false, true]) {
     talk.line({ touch: isAsked ? 'next' : 'talk', ...(isAsked && { decision: d!.id }) } as never); await pass(50)
     const from = asked.length
-    expect(await say(words), `${isAsked}`).toMatch(/^(?:Okay|Rồi nhé)/)
+    expect(await say(words), `${isAsked}`).toMatch(/^(?:Noted|Ghi nhận rồi)/)
     expect(devices.clips.at(-1)).toHaveProperty('ends', true)
     expect([asked.length - from, devices.sends.length, decisions.get(d!.id)!.how]).toEqual([0, 0, undefined])
     talk.line({ over: 'end' })
@@ -241,7 +241,7 @@ it.each(['Chief, stop.', 'Chief stop', 'Stop, Chief.', 'okay chief, stop', 'Be q
 })
 it.each(['stop the menu', 'tell Docs to stop', 'Chief, stop Docs', 'Chief, tell Docs to stop', 'stop it at nine'])('and "%s" is not', async (words) => {
   await there('Beta'); talk.line({ touch: 'talk' }); mind = () => '<say>[curious] Which one?</say>'
-  expect(await say(words)).not.toBe('Okay.')
+  expect(await say(words)).not.toBe('Noted.')
 })
 
 describe('they begin', () => {
@@ -256,7 +256,7 @@ describe('they begin', () => {
     expect(devices.clips[0]).not.toHaveProperty('answers')
     expect(await say('yes')).toMatch(WENT)
     // It goes on: no "anything else?", and what waits is not pressed on them.
-    expect(last()).toMatch(/^(?:Sent!|Done, they have it\.|They have it now\.)$/)
+    expect(last()).toMatch(/^(?:Sent!|Done, your message is there\.|They have your message now\.)$/)
     expect(devices.clips.at(-1)).not.toHaveProperty('ends')
   })
 
@@ -295,7 +295,7 @@ describe('they begin', () => {
     await say('yes')
     talk.line({ touch: 'next', decision: button.id })
     await pass(50)
-    expect(last()).toBe('That one is settled.')
+    expect(last()).toBe('That one has its answer.')
   })
 })
 
@@ -322,7 +322,7 @@ describe('Chief begins', () => {
   it.each(["I'm in a meeting", 'Not now, later.', 'later', 'no', 'not now', 'busy', 'để sau nhé'])('and "%s" is nothing for an hour: then it comes with that one again, by itself', async (words) => {
     waits('Phone prices')
     await pass(20_100)
-    expect(await say(words)).toMatch(/^(?:Later\.|Để sau nhé\.)$/)
+    expect(await say(words)).toMatch(/^(?:I won't disturb you now\.|Sẽ không làm phiền lúc này\.)$/)
     expect(devices.clips.at(-1)).toHaveProperty('ends', true)
     talk.line({ over: 'end' })
     expect([...steps.values()].find((one) => one.kind === 'conversation')).toMatchObject({ ended: 'later' })
@@ -340,7 +340,7 @@ describe('Chief begins', () => {
   it.each([['one second', 2], ['hold on', 2], ['five minutes', 5], ['chờ chút', 2]] as const)('and "%s" is no hour: it comes back after %i minutes', async (words, minutes) => {
     const phone = waits('Phone prices')
     await pass(20_100)
-    expect(await say(words)).toMatch(/^(?:Sure|Ừ nhé|I will ask you in 5 minutes)\.$/)
+    expect(await say(words)).toMatch(/^(?:I'm here when you're ready|Cứ thong thả, xong thì chạm đèn nhé|I will ask you in 5 minutes)\.$/)
     expect(devices.clips.at(-1)).toHaveProperty('ends', true)
     expect(devices.sends).toEqual([])
     talk.line({ over: 'end' })
@@ -660,11 +660,11 @@ describe('what waits', () => {
     expect(await say("what's waiting?")).toBe('Four. Phone prices, button edges and shop colours matter most. Which ones?')
     expect(await say('just the mails and the button')).toBe(all[3].spoken)
     expect(await say('yes')).toContain(all[1].spoken)
-    expect(await say('no')).toMatch(/^(?:Sent!|Done, they have it\.|They have it now\.)$/)
+    expect(await say('no')).toMatch(/^(?:Sent!|Done, your message is there\.|They have your message now\.)$/)
     expect(decisions.open().map((d) => d.topic)).toEqual(['Phone prices', 'Shop colours'])
     // One that is skipped stays in the list.
     expect(await say('the phone prices')).toBe(all[0].spoken)
-    expect(await say('skip that one')).toMatch(/^It stays in the list\./)
+    expect(await say('skip that one')).toMatch(/^It stays on your list\./)
     expect(decisions.open()).toHaveLength(2)
     expect(asked).toEqual([])
   })
@@ -708,7 +708,7 @@ describe('what waits', () => {
     await pass(50)
     mind = () => '<say>[calm] The arms can wait; I would rather see the colours first.</say>'
     const models = asked.length
-    expect(await say("Hm, hard to say. Skip that one for now.")).toMatch(/^It stays in the list\. One more: (?:the )?shop colours\.$/)
+    expect(await say("Hm, hard to say. Skip that one for now.")).toMatch(/^It stays on your list\. One more: (?:the )?shop colours\.$/)
     expect(decisions.open().map((d) => d.id)).toEqual([button.id, shop.id])
     // Again is what was said last, word for word, however they ask for it.
     const before = last()
@@ -755,7 +755,7 @@ describe('what waits', () => {
 })
 
 describe('which of what waits', () => {
-  const HAS = /^(?:Sent!|Done, they have it\.|They have it now\.)$/
+  const HAS = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/
   const open = (): Array<string | undefined> => decisions.open().map((d) => d.topic)
   beforeEach(() => { talk.line({ touch: 'talk' }) })
 
@@ -780,7 +780,7 @@ describe('which of what waits', () => {
     talk.line({ touch: 'talk' })
     await say("what's waiting?")
     await say('all of them')
-    expect(await say('not the mails')).toBe('Okay.')
+    expect(await say('not the mails')).toBe('Noted.')
     expect(open()).toContain('Launch mails')
   })
 
@@ -807,7 +807,7 @@ describe('which of what waits', () => {
     talk.line({ touch: 'talk' })
     await say("what's waiting?")
     await say('the rest tomorrow')
-    expect(await say('no')).toBe('Okay.')
+    expect(await say('no')).toBe('Noted.')
     expect(open()).toHaveLength(5)
   })
 
@@ -922,12 +922,12 @@ describe('the model never puts a decision in its own words', () => {
     expect(asked).toEqual([])
   })
 
-  it('by its agent\'s name alone they are asked, and a no with a reason is a no: "Okay.", and nothing is said after them', async () => {
+  it('by its agent\'s name alone they are asked, and a no with a reason is a no: "Noted.", and nothing is said after them', async () => {
     await begin()
     expect(await say('for Site, use the blue key')).toMatch(/^(?:Sent|Done|It is with|Shall I tell Site)/)
     const sends = devices.sends.length
     expect(await say('Docs, use the blue paper')).toBe('Shall I tell Docs: use the blue paper?')
-    expect(await say('no, Docs is fine')).toBe('Okay.')
+    expect(await say('no, Docs is fine')).toBe('Noted.')
     expect(devices.sends).toHaveLength(sends)
   })
 })
@@ -1001,7 +1001,7 @@ describe('words that were held for a busy agent and never got there', () => {
     talk.line({ sent: { id: 'h1', agentId: phone.agent, ok: false } })
     await pass(50)
     expect(last()).toBe('Your answer to Site did not arrive. Send it again?')
-    expect(await say('no')).toBe('Okay.')
+    expect(await say('no')).toBe('Noted.')
     expect(devices.sends).toHaveLength(2)
     expect(decisions.open().map((d) => d.topic)).toEqual(['Phone prices'])
   })
@@ -1010,7 +1010,7 @@ describe('words that were held for a busy agent and never got there', () => {
 describe('the talk', () => {
   it('ends with a goodbye, and goes on after thanks', async () => {
     talk.line({ touch: 'talk' })
-    expect(await say('thanks')).toBe('Anytime.')
+    expect(await say('thanks')).toBe('My pleasure.')
     expect(devices.clips.at(-1)).not.toHaveProperty('ends')
     const byes = []
     for (const words of ["that's all", 'thanks, bye', 'thế thôi nhé']) {
@@ -1028,9 +1028,9 @@ describe('the talk', () => {
     talk.line({ touch: 'talk' })
     talk.line({ heard: { id: 'bank', text: 'did the bank call back?' } })
     await pass(4_100)
-    expect(devices.pieces.map((one) => one.text)).toEqual(['Let me look.'])
+    expect(devices.pieces.map((one) => one.text)).toEqual(['Let me look that up.'])
     await pass(21_000)
-    expect(last()).toMatch(/^Let me look\. I can't think right now\./)
+    expect(last()).toMatch(/^Let me look that up\. I can't think right now\./)
     // Later in it the same words may be for somebody in the room.
     talk.line({ heard: { id: 'match', text: 'did you see the match last night?' } })
     await pass(26_000)
@@ -1075,7 +1075,7 @@ describe('the talk', () => {
     waits('Phone prices')
     await pass(20_100)
     expect(last()).toMatch(/phone prices/i)
-    expect(await say("Hard to say. Let's skip that one for now.")).toBe('Later.')
+    expect(await say("Hard to say. Let's skip that one for now.")).toBe("I won't disturb you now.")
     expect(devices.clips.at(-1)).toMatchObject({ ends: true })
   })
 
@@ -1212,7 +1212,7 @@ describe('"leave it", to a question that offers just that', () => {
     const [prices] = await there('Phone prices')
     talk.line({ touch: 'next', decision: prices.id })
     await pass(50)
-    expect(await say("Hm, hard to say. Skip that one for now.")).toContain('stays in the list')
+    expect(await say("Hm, hard to say. Skip that one for now.")).toContain('stays on your list')
     expect([devices.sends.length, decisions.get(prices.id)!.how]).toEqual([0, undefined])
   })
 })
@@ -1274,7 +1274,7 @@ describe('later, and when', () => {
     const [d] = await there('Beta')
     talk.line({ touch: 'next', decision: d!.id })
     await pass(50)
-    expect(await say('later')).toMatch(/later/i)
+    expect(await say('later')).toBe("I'll remind you.")
     expect(await say(words)).toMatch(/in 5 minutes|5 phút nữa/)
     expect(decisions.get(d!.id)).toMatchObject({ how: 'later' })
     expect(Math.abs(Date.parse(decisions.get(d!.id)!.until!) - Date.parse(inMinutes(5)))).toBeLessThan(2_000)
@@ -1393,7 +1393,7 @@ describe('what Chief asked last is what they turn down, and the question before 
     }
     it.each(NOES)('"%s": nothing is sent for it, and nothing is over', async (no) => {
       const d = await unclear()
-      expect(await say(no)).toMatch(/^(?:Okay|Rồi nhé)\.?$/)
+      expect(await say(no)).toMatch(/^(?:Noted|Ghi nhận rồi)\.?$/)
       expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
     })
     it.each(['No.', "Don't.", 'Never mind.', 'Leave that.'].flatMap((no) => ['Yes.', 'Do it.', 'Go ahead.', 'Yes, do it.'].map((yes) => [no, yes])))('"%s", and then "%s" has the question put to them again; to that a yes is one', async (no, yes) => {
@@ -1457,7 +1457,7 @@ describe('what Chief asked last is what they turn down, and the question before 
   // "Okay, that is not sent." "Yes.": and it went.
   it.each(['Take them, wait, no.', "Don't tell anybody."])('"%s", and once Chief has said that nothing is sent, a yes has the question put to them again', async (words) => {
     const d = await asks()
-    expect(await say(words)).toBe('That is not sent.')
+    expect(await say(words)).toBe('Then nothing is sent.')
     expect(await say('Yes.')).toMatch(AGAIN)
     expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
     await say('Yes.')
@@ -1485,9 +1485,9 @@ describe('what Chief asked last is what they turn down, and the question before 
     await say('Yes.')
     expect(devices.sends.filter((one) => one.text.startsWith('Yes, do it'))).toEqual([])
   })
-  it.each(['next', 'the next one please'])('nor is it before them once they went on from it: "%s", "That was all.", "Yes."', async (words) => {
+  it.each(['next', 'the next one please'])('nor is it before them once they went on from it: "%s", "That was the last one.", "Yes."', async (words) => {
     const d = await asks()
-    expect(await say(words)).toBe('That was all.')
+    expect(await say(words)).toBe('That was the last one.')
     expect(await say('Yes.')).toMatch(AGAIN)
     expect([devices.sends.length, decisions.get(d.id)!.how]).toEqual([0, undefined])
   })

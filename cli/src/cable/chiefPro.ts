@@ -7,6 +7,7 @@
  * What Chief says is the person's and their agents' business: no line here holds a word of it, only lengths and times.
  */
 import { randomInt, randomUUID } from 'node:crypto'
+import { DEVICES } from '../chief/standby.js'
 import type { ChiefClip, ChiefLine, ChiefRow, VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { Speech } from './chiefSpeech.js'
@@ -49,7 +50,7 @@ const WORDLESS_MS = 900
 /** A whole sentence, as the recognizer writes it. */
 const WHOLE = /[.?!…。？！]$/u
 /** How long the next piece of a clip may take to come, as on the Pro. Chief makes a sentence in a second or two; when its
- *  model is slow it says "One moment." first, and the answer goes on in the same clip. */
+ *  model is slow it says "I'm seeing to it." first, and the answer goes on in the same clip. */
 const NEXT_MS = 25_000
 /** A Pro whose cable went in the middle of a talk goes on with it when it is back within this. It is after four seconds, as its USB
  *  block resets it (#4851). */
@@ -57,12 +58,8 @@ const BACK_MS = 15_000
 /** Of what the devices say by themselves, any number, and another each time: the Pro takes a clip whose number it has for that same
  *  one, and says nothing. */
 const ownId = (): number => randomInt(1, 0x7fffffff)
-export const backSaid = (lang: string): string => lang === 'vi' ? 'Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.' : 'Sorry, I dropped out for a second. Go on.'
-/** With its voice service away: from the sound this computer keeps (chiefKept.ts). */
-export const outSaid = (lang: string): string => lang === 'vi' ? '[sorry] Mất kết nối rồi. Có lại là báo ngay nhé.' : "[sorry] I've lost my connection. I'll tell you when I'm back."
-/** To a hold of its light, which sets a Pro quiet or ends that: without a word nobody knew what the hold had done, nor how to undo it. */
-export const holdSaid = (lang: string, quiet: boolean): string => lang === 'vi' ? (quiet ? 'Em im lặng nhé. Giữ lần nữa là em nói lại.' : 'Em sẽ lại lên tiếng.')
-  : (quiet ? "I'm quiet now. Hold again and I'll speak up." : "I'll speak up again.")
+/** From the sound this computer keeps (chiefKept.ts). */
+const ownSaid = (what: keyof typeof DEVICES, lang: string): string => DEVICES[what][lang === 'vi' ? 'vi' : 'en']
 /** They touch a Pro whose Chief is out: it may be back by then, and they may touch it again and again. */
 const LOOK_MS = 1_000
 const OUT_AGAIN_MS = 60_000
@@ -463,7 +460,7 @@ export class ChiefPro {
     if (performance.now() - cutOff.at > BACK_MS) return
     // They are in a talk: an image waits for its end.
     this.updates(false)
-    this.say({ id: ownId(), text: backSaid(this.port.lang()) }, { isAside: false })
+    this.say({ id: ownId(), text: ownSaid('back', this.port.lang()) }, { isAside: false })
   }
 
   updates(is: boolean): void {
@@ -498,7 +495,7 @@ export class ChiefPro {
   }
 
   private saysOut(): boolean {
-    const says = this.say({ id: ownId(), text: outSaid(this.port.lang()), ends: true }, { isAside: true })
+    const says = this.say({ id: ownId(), text: ownSaid('out', this.port.lang()), ends: true }, { isAside: true })
     if (says) this.outSaidAt = performance.now()
     return says
   }
@@ -850,7 +847,7 @@ export class ChiefPro {
         if (by !== 'hold') return
         this.here()
         this.over('lost')
-        this.say({ id: ownId(), text: holdSaid(this.port.lang(), this.quiet), ends: true }, { isAside: true })
+        this.say({ id: ownId(), text: ownSaid(this.quiet ? 'quiet' : 'loud', this.port.lang()), ends: true }, { isAside: true })
         return
       case 'wakeDisplay':
         // A touch on a dark glass. Nothing else lights a locked computer's display.

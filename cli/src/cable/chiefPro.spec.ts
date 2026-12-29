@@ -563,7 +563,7 @@ describe('what the person does', () => {
 })
 
 describe('a hold of the light', () => {
-  const ON = "I'm quiet now. Hold again and I'll speak up.", OFF = "I'll speak up again."
+  const ON = "[calm] I'm quiet now. Hold again and I'll speak up.", OFF = "[cheerful] I'll speak up again."
   /** A Pro, and what its Chief's voice was asked to say. */
   const held = () => {
     const made = deskOf(), said: string[] = []
@@ -593,7 +593,7 @@ describe('a hold of the light', () => {
     await settled()
     pro.hold()
     await settled()
-    expect(said).toEqual(['Em im lặng nhé. Giữ lần nữa là em nói lại.', 'Em sẽ lại lên tiếng.'])
+    expect(said).toEqual(['[calm] Em im lặng nhé. Giữ lần nữa là em nói lại.', '[cheerful] Em sẽ lại lên tiếng.'])
   })
 
   // As it greets, and from firmware before 0.1.6424, which would refuse it.
@@ -1419,7 +1419,7 @@ describe('a Pro that comes back from a talk that its cable cut off', () => {
     const back = plug()
     await back.pro.ready()
     await pass(10_000)
-    expect(spoke).toEqual(['Sorry, I dropped out for a second. Go on.'])
+    expect(spoke).toEqual(['[sorry] Sorry, I dropped out for a second. Go on.'])
     expect(back.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: expect.any(Number), answer: false, ends: false }])
     expect([back.spoken !== undefined, back.listens, back.pro.talks]).toEqual([true, true, true])
     // Chief said none of it, and is told of no clip it does not know.
@@ -1442,7 +1442,7 @@ describe('a Pro that comes back from a talk that its cable cut off', () => {
     back.lang = 'vi'
     await back.pro.ready()
     await pass(1_000)
-    expect(spoke).toEqual(['Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.'])
+    expect(spoke).toEqual(['[sorry] Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.'])
   })
 
   it.each<[string, (all: ReturnType<typeof deskOf>) => Promise<FakePro>]>([

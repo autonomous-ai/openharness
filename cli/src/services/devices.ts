@@ -30,13 +30,14 @@ import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { newestWrite } from '../engines/kit/runningSubagents.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
-import { backSaid, ChiefDesk, holdSaid, outSaid } from '../cable/chiefPro.js'
+import { ChiefDesk } from '../cable/chiefPro.js'
 import { createChiefLine, type ChiefLineDeps } from '../cable/chiefLine.js'
 import { OpenQuestions } from '../cable/chiefQuestion.js'
 import { LEVEL_MAX } from '../cable/chiefVolume.js'
 import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
 import { CHIEF_VOICE_FOLDER, KeptVoice } from '../cable/chiefKept.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
+import { STANDBY } from '../chief/standby.js'
 import { createChiefSend } from '../cable/chiefSend.js'
 import { createChiefSharing } from './devicesChief.js'
 import { openDaemon, whereFor } from '../agentClient/daemon.js'
@@ -1859,11 +1860,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const keptVoice = new KeptVoice({
     folder: join(core.dataDir, CHIEF_VOICE_FOLDER), log, voice: () => voiceWatch.access(),
     voiceId: async () => (await import('../chief/model.js')).VOICE_ID,
-    texts: async () => {
-      const tongue = chief.lang === 'vi' ? 'vi' : 'en'
-      // The one for a voice that is away first.
-      return deps.chief?.standby ?? [outSaid(tongue), holdSaid(tongue, true), holdSaid(tongue, false), ...(await import('../chief/standby.js')).STANDBY[tongue], backSaid(tongue)]
-    },
+    texts: async () => deps.chief?.standby ?? STANDBY[chief.lang === 'vi' ? 'vi' : 'en'],
   })
   const chief: ChiefDesk = new ChiefDesk({
     lines: chiefLines,

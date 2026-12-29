@@ -45,7 +45,7 @@ describe('Chief says who it is, once', () => {
     await pass(21_000)
     expect(devices.clips.map((clip) => clip.text)).toEqual(["Hi, I'm Chief. I've read your 30 agents. Three things need you, phone prices first. Got a minute?"])
     expect(await say('yes')).toBe('The phone prices are ready. Take them?')
-    expect(await say('yes')).toMatch(/Sent|have it/)
+    expect(await say('yes')).toMatch(/Sent|is there|have your/)
   })
   it('counts those that run, and none that they had closed', async () => {
     for (const [n, state] of (['stopped', 'stopped', 'gone', 'working', 'failed'] as const).entries()) reader.add(`Old ${n}`, { state })
@@ -63,8 +63,8 @@ describe('Chief says who it is, once', () => {
     await pass(21_000)
     expect(last()).toBe("Hi, I'm Chief. I've read your 30 agents, and seven things need you. Got a minute for the first three?")
     expect(await say('yes')).toBe('The phone prices are ready. Take them?')
-    expect(await say('yes')).toMatch(/(?:Sent|have it).* The button edges are ready\. Take them\?$/)
-    expect(await say('yes')).toMatch(/(?:Sent|have it).* The shop colours are ready\. Take them\?$/)
+    expect(await say('yes')).toMatch(/(?:Sent|is there|have your).* The button edges are ready\. Take them\?$/)
+    expect(await say('yes')).toMatch(/(?:Sent|is there|have your).* The shop colours are ready\. Take them\?$/)
     expect(await say('yes')).toMatch(/^[^?]*$/)
     talk.line({ over: 'silence' })
     const { length } = devices.clips
@@ -152,7 +152,7 @@ describe('and where they come first', () => {
     talk.line({ nothing: true })
     await pass(100)
     expect(last()).toBe("Hi, I'm Chief. I've read your 30 agents. Two things need you, phone prices first. The phone prices are ready. Take them?")
-    expect(await say('yes')).toMatch(/Sent|have it/)
+    expect(await say('yes')).toMatch(/Sent|is there|have your/)
   })
   it('a tap and no word, with nothing that waits: who it is all the same', async () => {
     talk.line({ touch: 'talk' })

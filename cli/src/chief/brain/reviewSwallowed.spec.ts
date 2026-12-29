@@ -22,7 +22,7 @@ let voices = 0
 
 const RAW = 'just as it is: '
 /** That an agent took it, in one of the ways there are to say so. */
-const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)$/, WENT_VI = /^(?:Gửi rồi nhé!|Xong, bên đó nhận rồi\.|Bên đó có rồi nhé\.)$/
+const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)$/, WENT_VI = /^(?:Đã chuyển lời xong!|Lời nhắn tới nơi rồi\.|Bên đó nhận được lời nhắn rồi\.)$/
 const wentTo = (who: string): RegExp => new RegExp(`^(?:Sent to ${who}!|Done, it is with ${who}\\.|It is with ${who} now\\.|Gửi cho ${who} rồi nhé!|Xong, ${who} nhận rồi\\.|${who} có rồi nhé\\.)$`)
 const session: Session = {
   ask: async (text, options = {}) => {
@@ -102,7 +102,7 @@ it.each(['tell Docs to cancel that', 'tell Docs to forget it', 'tell Docs to for
   hear(words); await answered(); await settle()
   const said = devices.clips.at(-1)?.text ?? ''
   // It goes, or they hear that it did not. "Okay." alone tells them that it is done.
-  expect(devices.sends.length === 1 || /\?$|not sent|chưa gửi/i.test(said) ? 'told' : `sent nothing, and said: ${said}`).toBe('told')
+  expect(devices.sends.length === 1 || /\?$|not sent|nothing is sent|chưa gửi/i.test(said) ? 'told' : `sent nothing, and said: ${said}`).toBe('told')
 })
 it.each(['launch the beta on Friday', 'do the beta launch on Friday', 'move the beta launch to Friday', 'the beta launch on Monday', 'hold the beta launch until Friday', 'push the beta launch to next week', 'keep the beta launch for Monday'])('S2 a time for the work, of one that was not just put to them, is not taken for a time to ask and said as if it were done: "%s"', async (words) => {
   const d = launch()

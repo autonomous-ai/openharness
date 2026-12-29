@@ -76,7 +76,7 @@ export interface Answering extends Turn {
   stands: Stands
   /** What code said while nothing else was. It is in the clip, and no part of the answer. */
   held?: string
-  /** That is "Okay." alone, for a word of theirs that is on its way. */
+  /** That is "I'm passing that on." alone, for a word of theirs that is on its way. */
   isGot?: true
   /** The model has begun to write. */
   isWriting?: boolean
@@ -100,6 +100,8 @@ export interface Answering extends Turn {
   /** They read as meant for Chief, though a colleague may say the same: "that's Tom's call" to what it asked, or "anything new?" in another
    *  language than the talk's. */
   isLikely?: boolean
+  /** They are, and what makes that sure is that nobody else was heard here lately. */
+  isHome?: true
   /** How loud their voice was, in dB of full scale. */
   loud?: number
   /** Why these words are for somebody else in the room: nothing is said to them, and no model is asked. */
@@ -108,6 +110,8 @@ export interface Answering extends Turn {
   isDoubt?: boolean
   /** It is a call beside the Pro, whatever is in it. */
   isCall?: true
+  /** Another Chief said it beside this one, word for word (room.ts). */
+  isChiefs?: true
   /** The model was asked, and took them for the room's (toWhom.ts). */
   isRooms?: true
   /** The language of the talk before it. */
@@ -279,7 +283,7 @@ export interface Turns {
    *  what waits. */
   /** What the model says of whom [turn]'s words were for: how sure it is that they were for Chief. Undefined: nobody could be asked. */
   oddsOf(turn: Answering): Promise<number | undefined>
-  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'forRoom' | 'isDoubt' | 'isCall' | 'mayBeCall'>
+  looksLike(heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'isSure' | 'isNamed' | 'isLikely' | 'isHome' | 'forRoom' | 'isDoubt' | 'isCall' | 'isChiefs' | 'mayBeCall'>
   /** Their order that Chief asked back about, when these words answer that. */
   unfinished(): string | undefined
   /** Begins to answer [heard]. */

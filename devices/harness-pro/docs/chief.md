@@ -404,9 +404,9 @@ Chief to devices:
   said once more first: "That was another one. This is a second one, for the tests. Get it?" That others did something ("they opened
   the beta") closes nothing, nor does "nobody did it"; "she told him yesterday" may be of anything, so the second reader is asked.
 - **The clock of a turn** runs from their last word, and a slow model is never stopped for being slow: asked again it stands at
-  the end of the same line. Nothing said by the fourth second: a few words by code ("One moment."), as the first piece of the
+  the end of the same line. Nothing said by the fourth second: a few words by code ("I'm checking that for you."), as the first piece of the
   answer's clip, so no microphone opens in between, and only where the words were surely for Chief. An agent takes about three
-  seconds to take their word: a send that is not over in a quarter of one is told by "Okay." at once, by "It is on its way."
+  seconds to take their word: a send that is not over in a quarter of one is told by "I'm passing that on." at once, by "Your message is on its way."
   at the fourth second, and by what came of it, all in one clip. By the tenth, what code
   knows of the agent they ask about, or that nobody has said it and whom it could ask. No look after the eighth, and two at most
   (`read_agent`, `search`): asked for the token limit it once searched 45 times and never answered. At the twenty-fifth it is
@@ -431,11 +431,24 @@ Chief to devices:
   0.3 s. Three things go with that: what code saw in the words; how loud the voice was against how loud theirs mostly is (`loud` of
   the exchanges code was sure of, a number and no sound), from their first sentence on and in full from the fifth; and what else was heard within ten minutes, so that at home all that may
   be for Chief is, and in a full office little. The model may be wrong: who says the same again is heard at home, and who stopped
-  Chief with a touch or says it twice is likelier meant in an office. Until it has answered nothing is said, no "Let me look." either.
+  Chief with a touch or says it twice is likelier meant in an office. Until it has answered nothing is said, no "Let me look that up." either.
   A yes or an order from much farther away than theirs mostly come from is said back before it sends anything, as soon as anybody
   else was heard within those ten minutes, and in a full office so is the first of somebody whose voice is not known yet; the yes to that
   is one from anywhere. Chief never says the room back to it. A hum may be anybody's: it is a yes to "Got a minute?" alone, and what else
   was asked is asked once more in a few words.
+- **Several Pros in one office**, each with its own person and its own Chief: what one Chief says aloud, the open microphone beside it hears.
+  "Okay.", which each said as an order went, was sent as the yes to what the next had just asked, and two Chiefs could go on answering each
+  other. So nothing that Chief keeps to say (`standby.ts`) is an answer to what it asks: it speaks as a helper to whom it helps, "I'm passing
+  that on.", "Just tap the light when you need me.", and their own "Okay" and "Will do" stay theirs. Heard word for word, or as "I'm Chief", it is another Chief: nothing is said to it, and for eight hours
+  this room is no home, where whatever may be for Chief is (`brain/room.ts` `withoutChiefs`, `toWhom.ts`). Some of it a person says too
+  ("I couldn't make that out. Once more?"): that is another Chief's only where one was heard before, or next to a second such sentence. A word
+  or two of it ("Noted.") may always be anybody's, and does no harm where it is heard. What stands beside theirs in one recording is taken off,
+  and the rest is asked back before it sends anything. What a Chief says in words of its own has no answer in front (`withoutAnswer`), and is
+  told by the model like any voice of the room. From much farther away than theirs nothing is sure by code
+  alone any more: not what only reads as an answer, and not the first words after a tap, as who tapped stands at the Pro. Those take
+  nothing from a tap: what waits is brought as after a silence, or their first words are still to come. A voice as near and as loud as
+  theirs that says a bare "Yes." cannot be told from them: whose Pros stand at one desk talk to them one after the other. Two whole Chiefs,
+  12 dB apart: `e2e/chiefBeside.e2e.ts`.
 - **A decision is put in its own words alone**, by code (`brain/near.ts`). Where the model's answer comes near one that waits and
   nothing is before them, that one is put whole; but a plain question of theirs is answered, and never met with one they did not
   bring up. An answer that names something else as well is asked back: "No to the welcome letter?" (`brain/other.ts`).

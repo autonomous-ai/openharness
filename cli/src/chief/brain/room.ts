@@ -5,6 +5,7 @@
  * To be passed over is worse for the person than an answer to words that were not for Chief. So words are the room's only where
  * something in them says so and nothing speaks for Chief; what may be either is unsure, and the model has it.
  */
+import { ANYBODYS, STANDBY } from '../standby.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, isForChief, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { EXACT, mentioned, NAMED, SURE } from './names.js'
@@ -111,6 +112,37 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   if (against >= 2 && !isOurs && !mayAnswer) return { to: 'room', why: `it ${signs.map(({ is }) => is).join(' and ')}, and names nothing of theirs` }
   return { to: 'unsure', isTheirs: isOurs, why: against && isOurs ? `it ${signs[0].is}, and may be about something of theirs` : isOurs ? 'it may be about something of theirs' : 'nothing in it tells' }
 }
+
+/** What a Chief says word for word (standby.ts), and when that tells of one: always, or beside one that was heard before, as a person may say the
+ *  same. A word or two never does. */
+const CHIEFS = new Map([...STANDBY.en, ...STANDBY.vi].map((one) => one.replace(/\[\w+\] ?/g, '')).map((one) => [plain(one), plain(one).split(' ').length < 3 ? 'never' : ANYBODYS.includes(one) ? 'beside one' : 'always'] as const))
+const MOST_WORDS = Math.max(...[...CHIEFS.keys()].map((one) => one.split(' ').length))
+/** It says who it is. "I'm chief of staff here" and "Chief đây à?" are a person's. */
+const I_AM = /(?:^|[\s,.!])(?:I(?:['’]| a)m Chief|Chief đây)(?=[.,!]|$)/iu
+/** What is left of [heard] without what another Chief said beside this one, before it or after it: '' where that is all there is. Undefined
+ *  where nothing tells of one: what a person may say as well does so only next to a second such sentence, or with [hasOne], where another Chief
+ *  was heard before. */
+export function withoutChiefs(heard: string, hasOne = false): string | undefined {
+  if (I_AM.test(heard)) return ''
+  const words = heard.trim().split(/\s+/), said = words.map(plain), found: Array<'always' | 'beside one' | 'never'> = []
+  const isOne = (from: number, to: number): boolean => {
+    const tells = CHIEFS.get(said.slice(from, to).filter(Boolean).join(' '))
+    if (tells) found.push(tells)
+    return tells !== undefined
+  }
+  let first = 0, last = words.length
+  for (let end = Math.min(last, first + MOST_WORDS); end > first;) {
+    if (isOne(first, end)) end = Math.min(last, (first = end) + MOST_WORDS)
+    else end--
+  }
+  for (let start = Math.max(first, last - MOST_WORDS); start < last;) {
+    if (isOne(start, last)) start = Math.max(first, (last = start) - MOST_WORDS)
+    else start++
+  }
+  return found.length > 1 || found.includes('always') || (hasOne && found.includes('beside one')) ? words.slice(first, last).join(' ') : undefined
+}
+/** All of it is another Chief's. */
+export const isChiefs = (heard: string, hasOne = false): boolean => withoutChiefs(heard, hasOne) === ''
 
 /** So many words, in another language than they talk to Chief in, and none about anything of theirs, are a call beside the Pro. One word of a
  *  call is in what one of a hundred agents wrote last: that is no sign. */

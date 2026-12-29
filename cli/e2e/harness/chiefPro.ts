@@ -16,6 +16,7 @@
 import { createHash } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { heardClip } from '../../src/cable/__fixtures__/heardClip.js'
+import { raised } from '../../src/cable/voiceGain.js'
 import { CableType } from '../../src/cable/cableFrame.js'
 import { until } from './daemon.js'
 import { SETTINGS } from './desk.js'
@@ -418,9 +419,10 @@ export class ChiefPro {
     this.play(clip)
   }
 
-  /** The person speaks to Chief. What they say is what the fake backend's speech to text is set to by the test. */
-  speak(): string {
-    const uploadId = this.press()
+  /** The person speaks to Chief. What they say is what the fake backend's speech to text is set to by the test. [gain]: of their voice, which
+   *  is lower from further off. */
+  speak(gain = 1): string {
+    const uploadId = this.press(false, gain)
     this.release(uploadId)
     this.paused = Date.now()
     return uploadId
@@ -450,7 +452,7 @@ export class ChiefPro {
   }
   /** The microphone opens, and what it hears goes out. In a talk it is open already, and where Chief is speaking or none is on they
    *  touch the light first. [isLoud]: the room goes on after their words, and this Pro hears no pause in it. */
-  press(isLoud = false): string {
+  press(isLoud = false, gain = 1): string {
     if (this.isTalker) {
       if (!this.mic) this.touch()
       const { mic } = this
@@ -461,7 +463,7 @@ export class ChiefPro {
       clearTimeout(this.silence)
       // Chief was about to speak: the person comes first.
       if (this.clip && !this.clip.began) this.drop()
-      for (const frame of heardClip()) this.dial.audio(frame)
+      for (const frame of heardClip()) this.dial.audio(gain === 1 ? frame : raised(frame, gain))
       if (isLoud) mic.room = setInterval(() => this.dial.audio(Buffer.alloc(200 * 32)), 200)
       return mic.uploadId
     }

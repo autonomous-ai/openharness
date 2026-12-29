@@ -89,8 +89,8 @@ describe.skipIf(!REAL_CLAUDE)('How long Chief is waited for', () => {
     expect(middle(waits), told).toBeLessThan(5_000)
     // An answer for an agent is told at once, and what became of it once the agent has it.
     const sent = waits.filter(({ words }) => words === 'Yes, but not on Friday.')
-    expect(middle(sent), tell('From an answer for an agent to "Okay."', sent)).toBeLessThan(4_000)
-    const isFirst = (text: string) => /^(?:Okay|Got it|All right|Let me (?:look|see)|One moment|Just a second)\. /.test(text)
+    expect(middle(sent), tell('From an answer for an agent to the first word on it', sent)).toBeLessThan(4_000)
+    const isFirst = (text: string) => /^(?:I'm passing that on|They'll have it in a second|I'll get that to them|Let me look that up|I'm checking that for you|I'll find that out|I'm seeing to it|I nearly have it for you)\. /.test(text)
     expect(world.pro.heard.filter(({ text, still }) => still > (isFirst(text) ? 4_500 : 1_000)).map(({ text, still }) => `${still} ms in “${text}”`), 'silence in the middle of an answer').toEqual([])
   })
 

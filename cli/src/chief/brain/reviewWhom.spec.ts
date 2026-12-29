@@ -215,6 +215,35 @@ describe('a judge that is wrong as it can be', () => {
     await puts(); expect(await say('yes', -34)).toMatch(/\?$/); expect(whose()).toEqual([])
     expect(await say('yes', -22)).toMatch(/Sent|Done|have it/); expect(whose()).toHaveLength(1)
   })
+  // Another Chief asks its person something, two desks from here: code alone took any question for theirs, as at home.
+  it.each([['is the room\'s where the model says so', -2, ''], ['is theirs where it says that', 3, 'I see.']] as const)('N6 what only reads as an answer, from much farther away, is for the model to tell, at home too: it %s', async (_whose, says, answer) => {
+    await known(false); await puts(); odds = says
+    const asks = overheard.length
+    expect(await say('The poster is ready. Print it?', -34)).toBe(answer); expect(overheard.length - asks).toBe(1)
+    // Beside the Pro nobody is asked: they had answered it by then.
+    await puts(); await say('Is it tested on a phone?', -21); expect(overheard.length - asks).toBe(1)
+  })
+  // Who has just tapped stands at the Pro.
+  it('N7 the first words after a tap are theirs whatever they are about, but for a voice from much farther away', async () => {
+    await known(false); odds = -2
+    for (const [loud, answer] of [[-21, 'I see.'], [-34, '']] as const) {
+      talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
+      expect(await say('the soup was too hot', loud), `${loud}`).toBe(answer)
+    }
+  })
+  it.each([['another Chief', "I'm passing that on. Sent!", -21], ['somebody further off', 'the soup was too hot', -34]])('N8 what %s said in between leaves them their first words', async (_who, words, loud) => {
+    await known(false); odds = -4
+    talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
+    expect(await say(words, loud)).toBe('')
+    expect(await say('she took the train', -21)).toBe('I see.')
+  })
+  it.each([['another Chief', "I'm passing that on. Sent!", -21], ['somebody further off', 'the soup was too hot', -34]])('N9 they tap and say nothing, and %s speaks: what waits is brought all the same, once', async (_who, words, loud) => {
+    await known(false); odds = -4; await puts(); talk.line({ over: 'tap' }); talk.line({ touch: 'talk' })
+    expect(await say(words, loud)).toContain('Open it to everyone tonight?')
+    expect(devices.clips.at(-1)).toMatchObject({ answers: `v${voices}`, about: beta.id })
+    expect(await say('she took the train', -34)).toBe('')
+    expect(await say('yes', -21)).toMatch(/Sent|Done|have it/); expect(whose()).toHaveLength(1)
+  })
   it('N4 and where nobody else was heard their first yes goes at once', async () => {
     await puts(); expect(await say('yes', -45)).toMatch(/^Sent/)
   })

@@ -71,17 +71,17 @@ it('says what it knows of the agent they ask about, that it has seen nothing of 
   mind = async () => '<say></say>'
   expect(await say('why is Site so slow today')).toMatch(/Site/)
   expect(await say('where do swallows go in winter')).toMatch(/have not seen anything about that/)
-  expect(await say('tell me a joke')).toBe('Say that once more?')
-  expect(await say('I had such a long day')).toBe('Okay.')
+  expect(await say('tell me a joke')).toBe("I couldn't make that out. Once more?")
+  expect(await say('I had such a long day')).toBe('Noted.')
   await puts()
   // With a question before them an "Okay." could be taken for its answer.
-  expect(await say('I had such a long day')).toBe('Say that once more?')
+  expect(await say('I had such a long day')).toBe("I couldn't make that out. Once more?")
 })
-it.each(['No.', "Don't.", 'Never mind.'])('"%s" to "Say that once more?" is no answer to the question before that, and nor is the yes after it', async (no) => {
+it.each(['No.', "Don't.", 'Never mind.'])('"%s" to "Once more?" is no answer to the question before that, and nor is the yes after it', async (no) => {
   mind = async () => '<say></say>'
   await puts()
-  expect(await say('I had such a long day')).toBe('Say that once more?')
-  expect(await say(no)).toBe('Okay.')
+  expect(await say('I had such a long day')).toBe("I couldn't make that out. Once more?")
+  expect(await say(no)).toBe('Noted.')
   expect(await say('Yes.')).toMatch(/\?$/)
   expect([devices.sends.length, decisions.open().length]).toEqual([0, 1])
 })

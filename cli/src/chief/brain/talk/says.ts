@@ -18,7 +18,7 @@ import { standsOf, STILL_MS, type Talking, type Answering, type Words } from './
 
 /** The model has begun to write: what it writes may be said in a moment. */
 const WRITING_MS = 1_500
-/** What an answer begins with, and need not once "Okay." was said. */
+/** What an answer begins with, and need not once "I'm passing that on." was said. */
 const OKAY = /^((?:\[\w+\] )?)(?:okay|got it|all right|ừ|được|oke)[,.!] (?=\p{L})(\p{L})/iu
 /** A send that is over by then is told as it is: only a longer one gets a word before. */
 const GOT_MS = 250
@@ -139,7 +139,7 @@ export function openSays(talk: Talking): Says {
   const finish = async (turn: Answering, said_: string, { heardBySession = false, view, goesOn, isTold = false, ends, busy, ...stands }: { heardBySession?: boolean; view?: boolean; goesOn?: true; isTold?: boolean; ends?: true; /** They want no talk of Chief's own before this. */ busy?: number } & Stands = {}): Promise<void> => {
     if (turn.spoken || turn.signal.aborted) return
     turn.spoken = true
-    // "Okay." was said a moment ago: it is not said twice.
+    // "I'm passing that on." was said a moment ago: an "Okay" after it says nothing.
     if (turn.held) said_ = said_.replace(OKAY, (_, mark: string, first: string) => `${mark}${first.toUpperCase()}`)
     const on = turn.clip, became = outcome(turn)
     // Decided, and more was picked: that comes by itself.
@@ -166,7 +166,7 @@ export function openSays(talk: Talking): Says {
     const laid = brought && talk.table
     const put = stands.put ?? (turn.asked && !stands.isBack && !brought && text.endsWith('?') ? talk.putIn(turn.asked, text) : undefined)
     const asks = asksThemAgain(text) ? undefined : stands.asks ?? brought?.id ?? (turn.asked && (!text.endsWith('?') || put || stands.isBack || talk.isItsQuestion(turn.asked, questionsIn(text))) ? turn.asked.id : undefined)
-    // "So I leave it off?" is the option that they were told, and no offer to wait: their yes to it had been "Later, then."
+    // "So I leave it off?" is the option that they were told, and no offer to wait: their yes to it had put it off.
     const its: Stands = standsOf(heardOf({ ...stands, put, asks, ...(again.length && { again }), ...(turn.asked && !brought && !put && offersLater(questionsIn(text)) && { later: turn.asked.id }), offer: stands.offer ?? talk.offerIn(text, turn.heard), ...(talk.queue.length && { queue: talk.queue }) }))
     // They asked about an agent, and hear of it: what came of their order to it is no news any more, though its sentence is not there yet.
     const told = text.includes('?') ? [] : namedIn(talk.reader.agents(), text).flatMap((agent) => talk.reports.ended(agent.id) ?? []).filter(talk.isNews)
@@ -191,7 +191,7 @@ export function openSays(talk: Talking): Says {
     turn.isGot = true
     early(turn, GOT[talk.tongue][talk.moments++ % GOT[talk.tongue].length]!, 'their word goes to the agent: they hear at once that Chief has it')
   }
-  /** Nothing was said yet, or no more than "Okay.": a few words by code. */
+  /** Nothing was said yet, or no more than "I'm passing that on.": a few words by code. */
   const hold = (turn: Answering, isLast = false): void => {
     // What may be for somebody else in the room gets no word before the model has said that it is for Chief.
     if (turn.spoken || turn.signal.aborted || (!turn.isOurs && !turn.isMine && !turn.underway)) return

@@ -2,8 +2,24 @@
  * What Chief says most, and what it must be able to say while the voice service or the model is away. The devices make each of these
  * once, while the voice works, for the voice and the language they have, and keep the sound on this computer. The one place for them:
  * the brain says these very texts (speech.ts), and this file loads nothing.
+ *
+ * None of them is an answer to what Chief asks, nor settles anything: another Chief may stand in the same office, with its microphone open.
+ * "Okay.", which each said as an order went, was the yes to what the next had just asked (2026-12-29). So each is what a helper says to whom
+ * it helps, and a Chief is told from a person by it (brain/room.ts `withoutChiefs`, brain/otherChief.spec.ts). A word or two may be anybody's,
+ * and so may some of the others (ANYBODYS): those do no harm where they are heard.
  */
 type Said = Record<'en' | 'vi', string>
+
+/** What the devices say by themselves (cable/chiefPro.ts). */
+export const DEVICES = {
+  /** With its voice service away: from the sound this computer keeps. */
+  out: { en: "[sorry] I've lost my connection. I'll tell you when I'm back.", vi: '[sorry] Mất kết nối rồi. Có lại là báo ngay nhé.' },
+  /** To a hold of its light, which sets a Pro quiet or ends that: without a word nobody knew what the hold had done, nor how to undo it. */
+  quiet: { en: "[calm] I'm quiet now. Hold again and I'll speak up.", vi: '[calm] Em im lặng nhé. Giữ lần nữa là em nói lại.' },
+  loud: { en: "[cheerful] I'll speak up again.", vi: '[cheerful] Em sẽ lại lên tiếng.' },
+  /** Its cable was gone for a moment, in a talk. */
+  back: { en: '[sorry] Sorry, I dropped out for a second. Go on.', vi: '[sorry] Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.' },
+} as const satisfies Record<string, Said>
 
 /** When there is no thinking. */
 export const AWAY = {
@@ -16,45 +32,53 @@ export const AWAY = {
 
 export const SHORT = {
   nothing: { en: '[cheerful] Nothing needs you right now.', vi: '[cheerful] Hiện không có gì cần quyết.' },
-  noneLeft: { en: '[cheerful] Nothing is left.', vi: '[cheerful] Hết việc rồi.' },
-  noMore: { en: '[calm] That was all.', vi: '[calm] Hết rồi.' },
-  later: { en: '[calm] Later, then.', vi: '[calm] Để sau vậy.' },
-  sorry: { en: '[curious] Say that once more?', vi: '[curious] Nói lại giúp nhé?' },
-  time: { en: '[calm] Sure, take your time.', vi: '[calm] Ừ, cứ nghĩ đi nhé.' },
-  stays: { en: '[cheerful] Okay, it stays in the list.', vi: '[cheerful] Ừ, vẫn để trong danh sách.' },
+  noneLeft: { en: '[cheerful] Nothing is left on your list.', vi: '[cheerful] Trong danh sách hết việc rồi.' },
+  noMore: { en: '[calm] That was the last one.', vi: '[calm] Danh sách tới đây là hết.' },
+  later: { en: "[calm] I'll remind you.", vi: '[calm] Sẽ nhắc giúp sau.' },
+  sorry: { en: "[curious] I couldn't make that out. Once more?", vi: '[curious] Chưa nghe ra câu đó. Nói lại giúp nhé?' },
+  time: { en: "[calm] Take your time, I'm here.", vi: '[calm] Cứ từ từ nghĩ nhé, không vội.' },
+  stays: { en: '[cheerful] It stays on your list.', vi: '[cheerful] Sẽ giữ giúp trong danh sách.' },
   /** They let go of what they were asked. */
-  leave: { en: "[calm] Okay, I'll leave it.", vi: '[calm] Ừ, vậy thôi nhé.' },
-  needless: { en: "[curious] So that's not needed any more?", vi: '[curious] Vậy là không cần nữa, đúng không?' },
-  okay: { en: '[cheerful] Okay.', vi: '[cheerful] Rồi nhé.' },
-  unsaid: { en: '[calm] Okay, that is not sent.', vi: '[calm] Ừ, chưa gửi gì cả.' },
-  wait: { en: '[curious] Leave it for later?', vi: '[curious] Để sau nhé?' },
-  underway: { en: '[calm] It is on its way.', vi: '[calm] Đang gửi rồi.' },
-  settled: { en: '[happy] That one is settled.', vi: '[happy] Việc đó xong rồi.' },
-  sure: { en: '[calm] Sure.', vi: '[calm] Ừ nhé.' },
-  busy: { en: '[calm] Okay, later.', vi: '[calm] Ừ, để sau nhé.' },
-  welcome: { en: '[happy] Anytime.', vi: '[happy] Có gì đâu.' },
+  leave: { en: "[calm] I won't bring that one up again.", vi: '[calm] Việc đó sẽ không nhắc nữa.' },
+  needless: { en: "[curious] So you don't need that one any more?", vi: '[curious] Vậy việc đó không cần nữa, đúng không?' },
+  okay: { en: '[calm] Noted.', vi: '[calm] Ghi nhận rồi.' },
+  unsaid: { en: '[calm] Then nothing is sent.', vi: '[calm] Vậy sẽ không gửi gì cả.' },
+  wait: { en: '[curious] Shall I bring it up again later?', vi: '[curious] Có cần nhắc lại sau không?' },
+  underway: { en: '[calm] Your message is on its way.', vi: '[calm] Lời nhắn đang trên đường tới.' },
+  settled: { en: '[happy] That one has its answer.', vi: '[happy] Việc đó có câu trả lời rồi.' },
+  sure: { en: "[calm] I'm here when you're ready.", vi: '[calm] Cứ thong thả, xong thì chạm đèn nhé.' },
+  busy: { en: "[calm] I won't disturb you now.", vi: '[calm] Sẽ không làm phiền lúc này.' },
+  welcome: { en: '[happy] My pleasure.', vi: '[happy] Rất sẵn lòng.' },
   neither: { en: '[curious] What would you like instead?', vi: '[curious] Vậy muốn thế nào?' },
   unsent: { en: '[sorry] That is not sent yet. Say it once more?', vi: '[sorry] Chưa gửi được gì. Nói lại giúp nhé?' },
-  which: { en: "[sorry] I can't find that. Which one do you mean?", vi: '[sorry] Chưa tìm thấy. Ý là cái nào?' },
+  which: { en: "[sorry] I can't find that among your agents. Which one do you mean?", vi: '[sorry] Chưa thấy cái đó trong các agent. Ý là cái nào?' },
 } as const satisfies Record<string, Said>
 
 /** Which of these is said next: never the same twice in a row. */
-export const WENT: Record<'en' | 'vi', string[]> = { en: ['Sent!', 'Done, they have it.', 'They have it now.'], vi: ['Gửi rồi nhé!', 'Xong, bên đó nhận rồi.', 'Bên đó có rồi nhé.'] }
+export const WENT: Record<'en' | 'vi', string[]> = { en: ['Sent!', 'Done, your message is there.', 'They have your message now.'], vi: ['Đã chuyển lời xong!', 'Lời nhắn tới nơi rồi.', 'Bên đó nhận được lời nhắn rồi.'] }
 
 /** Said at once when their word goes to an agent, which takes three seconds to take it: what came of it follows in the same clip. */
-export const GOT: Record<'en' | 'vi', string[]> = { en: ['[cheerful] Okay.', '[cheerful] Got it.', '[cheerful] All right.'], vi: ['[cheerful] Ừ.', '[cheerful] Được.', '[cheerful] Oke.'] }
+export const GOT: Record<'en' | 'vi', string[]> = { en: ["[cheerful] I'm passing that on.", "[cheerful] They'll have it in a second.", "[cheerful] I'll get that to them."], vi: ['[cheerful] Để chuyển lời ngay.', '[cheerful] Đang chuyển lời đây.', '[cheerful] Để báo ngay cho.'] }
 
 /** Said when the answer takes long, the first of the same clip that it comes in. Never the same twice in a row. */
 export const MOMENTS: Record<'en' | 'vi', { asked: string[]; told: string[] }> = {
-  en: { asked: ['[calm] Let me look.', '[calm] One moment.', '[calm] Let me see.', '[calm] Just a second.'], told: ['[calm] One moment.', '[calm] Just a second.'] },
-  vi: { asked: ['[calm] Để xem đã.', '[calm] Chờ chút nhé.', '[calm] Để xem nào.'], told: ['[calm] Chờ chút nhé.', '[calm] Chờ tí nhé.'] },
+  en: { asked: ['[calm] Let me look that up.', "[calm] I'm checking that for you.", "[calm] I'll find that out."], told: ["[calm] I'm seeing to it.", '[calm] I nearly have it for you.'] },
+  vi: { asked: ['[calm] Để xem giúp cho.', '[calm] Đang tìm giúp đây.', '[calm] Đang kiểm tra giúp đây.'], told: ['[calm] Đang lo giúp đây.', '[calm] Sắp xong giúp rồi đây.'] },
 }
 /** The ways to say goodbye: another each time. */
-export const BYES: Record<'en' | 'vi', string[]> = { en: ['[cheerful] Bye!', '[happy] Talk soon.', '[cheerful] Okay, bye!'], vi: ['[cheerful] Chào nhé!', '[happy] Hẹn gặp sau.', '[cheerful] Ừ, chào nhé!'] }
+export const BYES: Record<'en' | 'vi', string[]> = { en: ['[cheerful] Just tap the light when you need me.', "[happy] One tap, and I'm there.", "[cheerful] I'll keep an eye on your agents."], vi: ['[cheerful] Cần thì chạm vào đèn nhé.', '[happy] Chạm đèn một cái là có ngay.', '[cheerful] Có gì mới sẽ báo giúp ngay.'] }
 
 /** All of them, each as the devices get it: with the feeling it is said in. */
 export const STANDBY: Record<'en' | 'vi', readonly string[]> = { en: all('en'), vi: all('vi') }
 function all(tongue: 'en' | 'vi'): string[] {
   const { asked, told } = MOMENTS[tongue]
-  return [...new Set([...[...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...WENT[tongue].map((one) => `[cheerful] ${one}`), ...GOT[tongue], ...asked, ...told, ...BYES[tongue]])]
+  return [...new Set([...[...Object.values(DEVICES), ...Object.values(AWAY), ...Object.values(SHORT)].map((one) => one[tongue]), ...WENT[tongue].map((one) => `[cheerful] ${one}`), ...GOT[tongue], ...asked, ...told, ...BYES[tongue]])]
 }
+/** Of those, what a person may say as well: asked to tell somebody or to look something up, where they did not hear Chief, or have no time for
+ *  it. By itself it tells of no other Chief, until one was heard there (brain/room.ts). */
+export const ANYBODYS: readonly string[] = [
+  "I'm passing that on.", "They'll have it in a second.", "I'll get that to them.", 'Let me look that up.', "I'll find that out.", "I'm seeing to it.", 'That was the last one.', 'That one has its answer.',
+  "I couldn't make that out. Once more?", "I can't think right now. Ask me again in a minute.", "I can't think right now. I'll tell you once I'm back.", 'Sorry, I dropped out for a second. Go on.', "Take your time, I'm here.", "I'm here when you're ready.",
+  'Để chuyển lời ngay.', 'Đang chuyển lời đây.', 'Để báo ngay cho.', 'Đang tìm giúp đây.', 'Đang kiểm tra giúp đây.', 'Rất sẵn lòng.', 'Ghi nhận rồi.', 'Việc đó có câu trả lời rồi.',
+  'Chưa nghe ra câu đó. Nói lại giúp nhé?', 'Giờ chưa trả lời được. Một phút nữa hỏi lại nhé.', 'Giờ chưa trả lời được. Có lại là báo ngay nhé.', 'Mất kết nối rồi. Có lại là báo ngay nhé.', 'Xin lỗi, vừa mất kết nối một chút. Nói tiếp nhé.', 'Cứ từ từ nghĩ nhé, không vội.',
+]

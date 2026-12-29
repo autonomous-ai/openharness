@@ -39,24 +39,33 @@ const EACH = 0.7
 const LEAST = -1.5
 /** The room is remembered for this long. */
 const ROOM_MS = 10 * 60_000
+/** And that another Chief stands in it for a working day, as desks stay where they are. */
+const DESKS_MS = 8 * 60 * 60_000
 export interface Room {
   /** Words were heard, and are the room's by [odds] of the same kind as the model's: under 0, more likely so. */
   heard(odds: number): void
+  /** Another Chief was: its person speaks to it here as well, so this is no home. */
+  heardChief(): void
   /** The last of them were theirs after all. */
   forget(): void
   /** What that says of the next words: over 0 for Chief. */
   lean(): number
   /** One of them at least was more likely somebody else's. */
   hasOthers(): boolean
+  /** Another Chief stands here. */
+  hasChief(): boolean
 }
 export function openRoom(now: () => number): Room {
-  let theirs: Array<{ at: number; of: number }> = []
+  let theirs: Array<{ at: number; of: number }> = [], chiefAt = -Infinity
+  const hasChief = (): boolean => now() - chiefAt < DESKS_MS
   const lately = (): typeof theirs => theirs = theirs.filter(({ at }) => now() - at < ROOM_MS)
   return {
     heard(odds) { theirs.push({ at: now(), of: 1 / (1 + Math.exp(odds)) }) },
+    heardChief() { chiefAt = now() },
     forget() { theirs.pop() },
-    lean: () => Math.max(LEAST, QUIET - EACH * lately().reduce((sum, { of }) => sum + of, 0)),
-    hasOthers: () => lately().some(({ of }) => of > 1 / 2),
+    lean: () => Math.max(LEAST, Math.min(hasChief() ? 0 : QUIET, QUIET - EACH * lately().reduce((sum, { of }) => sum + of, 0))),
+    hasOthers: () => hasChief() || lately().some(({ of }) => of > 1 / 2),
+    hasChief,
   }
 }
 

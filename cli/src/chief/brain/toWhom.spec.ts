@@ -79,6 +79,19 @@ it('what else was heard lately says where they are: at home all may be for Chief
   expect(leans()).toBe(2)
 })
 
+it('another Chief that was heard here stands here all day: this is no home, and no full office either once it is still', () => {
+  let at = 0
+  const room = openRoom(() => at)
+  room.heardChief()
+  expect([room.lean(), room.hasOthers(), room.hasChief()]).toEqual([0, true, true])
+  for (let i = 0; i < 9; i++) room.heard(-Infinity)
+  expect(room.lean()).toBe(-1.5)
+  at = 60 * 60_000
+  expect([room.lean(), room.hasOthers(), room.hasChief()]).toEqual([0, true, true])
+  at = 8 * 60 * 60_000
+  expect([room.lean(), room.hasOthers(), room.hasChief()]).toEqual([2, false, false])
+})
+
 it('one sentence that was more likely the room\'s says that somebody else is there, for as long', () => {
   let at = 0
   const room = openRoom(() => at)
@@ -209,7 +222,7 @@ describe('in a talk', () => {
     expect(await say('yes, open it')).toMatch(/^Sent/)
     expect(await say('wait, no')).not.toBe('')
     expect(await say('what?')).not.toBe('')
-    expect(await say('shut up')).toBe('Okay.')
+    expect(await say('shut up')).toBe('Noted.')
     expect(overheard).toEqual([])
   })
   it('a yes, and a long answer in another language, are heard right after the room was', async () => {

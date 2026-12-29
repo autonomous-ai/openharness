@@ -11,7 +11,6 @@ import { openDaemon } from '../agentClient/daemon.js'
 import type { CableFleetOptions } from '../cable/cableFleet.js'
 import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
-import { backSaid, holdSaid, outSaid } from '../cable/chiefPro.js'
 import { EYE_ASK_STREAMS } from '../cable/eye/eyeWire.js'
 import { EYE_INTERFACE, EYE_PRODUCT_ID, EYE_VENDOR_ID, type DialPort } from '../cable/serial.js'
 import { heardClip } from '../cable/__fixtures__/heardClip.js'
@@ -128,7 +127,7 @@ import { toastText } from '../cable/toastLine.js'
 import { PANE_TOLD_MS, PANE_WAIT_MS, SETTLE_WITHIN_MS } from '../cable/paneDelivery.js'
 import { startChiefProcess } from '../chief/host.js'
 import { voiceAccess } from '../chief/model.js'
-import { STANDBY } from '../chief/standby.js'
+import { DEVICES, STANDBY } from '../chief/standby.js'
 
 /** A failed open's toast as the device reads it: its typed line's words (#5364). */
 const openedLine = (opened: unknown): unknown =>
@@ -1611,9 +1610,10 @@ describe('Chief at the devices', () => {
   it.each(['en', 'vi'] as const)('makes every sentence of Chief\'s own list, in the language of the Pro: %s', async (lang) => {
     const asked: string[] = []
     begin({ lang, standby: undefined, voice: async () => ({ async *speak(text) { asked.push(text); yield Buffer.alloc(320) } }) })
-    const all = [outSaid(lang), holdSaid(lang, true), holdSaid(lang, false), ...STANDBY[lang], backSaid(lang)]
+    const all = STANDBY[lang]
     await eventually(() => expect(logs).toContain(`[chief] kept sentences · ${all.length} of ${all.length}`))
-    expect(asked).toEqual(all)
+    // The one for a voice that is away first.
+    expect([asked, asked[0]]).toEqual([all, DEVICES.out[lang]])
   })
 
   it('says the sentences for an hour without a voice from this computer, once they were made', async () => {

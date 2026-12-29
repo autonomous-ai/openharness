@@ -10,7 +10,7 @@ import { openTalk, type Talk } from './talk.js'
 import { openTools } from './tools.js'
 import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
-const WENT = /^(?:Sent!|Done, they have it\.|They have it now\.)/
+const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk, dir: string
 let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string
 let voices: number

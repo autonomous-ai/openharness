@@ -376,7 +376,7 @@ export function openByModel(talk: Talking): ByModel {
   }
 
   /** The model had nothing for them, however often it was asked: what code knows of the one they ask about, that Chief has seen nothing of it, or
-   *  that they may say it once more. What only tells something gets an "Okay.". With a question before them it is neither: "okay" could be taken
+   *  that they may say it once more. What only tells something gets "Noted.". With a question before them it is neither: "okay" could be taken
    *  for its answer, and whether they had meant that one nobody knows. */
   const lastWord = async (turn: Answering, isChat: boolean): Promise<string> => {
     const { heard, asked } = turn

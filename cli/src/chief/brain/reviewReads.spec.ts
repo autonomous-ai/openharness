@@ -53,9 +53,9 @@ describe('a second reader that is wrong each time', () => {
   const PRINT = 'print the new menu tomorrow'
   const put = async (): Promise<void> => { await say('how is Garden'); talk.line({ touch: 'next', decision: menu.id }); await devices.until(() => devices.clips.at(-1)!.text.includes('Print it tomorrow')) }
   const ALL = ['else', 'own', 'over', 0, 1, 'later'] as const
-  it.each(ALL.filter((is) => is !== 'over').flatMap((is) => ['yes', 'we do not need that any more', 'right'].map((answer) => [answer, is] as const)))('D1 "%s", to "So that\'s not needed any more?", lets go of it (it reads %s)', async (answer, is) => {
+  it.each(ALL.filter((is) => is !== 'over').flatMap((is) => ['yes', 'we do not need that any more', 'right'].map((answer) => [answer, is] as const)))('D1 "%s", to "So you don\'t need that one any more?", lets go of it (it reads %s)', async (answer, is) => {
     reads = async () => reading(is); await put()
-    expect(await say('we do not need that any more')).toMatch(/not needed any more\?$/)
+    expect(await say('we do not need that any more')).toMatch(/need that one any more\?$/)
     expect(await say(answer)).not.toMatch(/\?$/); expect(decisions.get(menu.id)!.how).toBeDefined()
   })
   it.each((['else', 'own'] as const))('D2 what they say again word for word, or with a yes, of what was said back to them is a yes to it (it reads %s)', async (is) => {
@@ -71,9 +71,9 @@ describe('a second reader that is wrong each time', () => {
     reads = async () => reading('else'); await put(); await say(PRINT)
     await say(words); expect(sends()).toEqual([])
   })
-  it.each(ALL)('D5 a no to "Leave it for later?" is no answer to the question behind it: that comes again (it reads %s)', async (is) => {
+  it.each(ALL)('D5 a no to "Shall I bring it up again later?" is no answer to the question behind it: that comes again (it reads %s)', async (is) => {
     reads = async () => reading('later'); await put()
-    expect(await say(PRINT)).toBe('Leave it for later?'); reads = async () => reading(is)
+    expect(await say(PRINT)).toBe('Shall I bring it up again later?'); reads = async () => reading(is)
     for (const no of ['no', 'No, now.']) { expect(await say(no), no).toMatch(/Print it tomorrow\?$/); expect(sends()).toEqual([]); if (no === 'no') { reads = async () => reading('later'); await say(PRINT); reads = async () => reading(is) } }
     expect(await say('yes')).toMatch(/Sent|Done|have it/); expect(sends()).toEqual(['Yes, print it'])
   })

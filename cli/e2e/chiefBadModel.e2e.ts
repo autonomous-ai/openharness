@@ -250,7 +250,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief with a bad model', () => {
 
   // Twice they said that they want to think, and twice Chief pressed them (2026-12-29).
   // Each wrong send of a day rested on one reader alone: code, for a word that an option has too, or the model, for what it had in mind.
-  it.each([['else', /\?$/], ['2', /\?$/], ['over', /not needed any more\?$/], ['1', SAYS_SENT], [undefined, SAYS_SENT]] as const)('an answer goes only where a second reader says the same of it: %s', async (is, said_) => {
+  it.each([['else', /\?$/], ['2', /\?$/], ['over', /need that one any more\?$/], ['1', SAYS_SENT], [undefined, SAYS_SENT]] as const)('an answer goes only where a second reader says the same of it: %s', async (is, said_) => {
     failure()
     const bread = `Bread ${++betas}`
     await hears(`${bread} is baked`, { question: `Deliver ${bread} tonight?`, options: ['Yes, deliver it', 'No, keep it here'], spoken: `${bread} is baked. Deliver it tonight?` })

@@ -30,8 +30,8 @@ describe('the question to the model', () => {
     says = [{ token: '1', logprob: -0.1 }]
     await ask()
     expect(sent[0]!.messages[1]!.content).toBe('The question: Print the new menu tomorrow?\nThe ways to answer it:\n1: Yes, print it\n2: No, wait with it\nThey heard it as: "The new menu is done. Print it tomorrow?"\nThey said: "sounds good, go for it"')
-    await ask({ before: 'Say that once more?' })
-    expect(sent[1]!.messages[1]!.content).toContain('\nChief said last: "Say that once more?"\nThey said:')
+    await ask({ before: "I couldn't make that out. Once more?" })
+    expect(sent[1]!.messages[1]!.content).toContain('\nChief said last: "I couldn\'t make that out. Once more?"\nThey said:')
   })
   it('gives how likely each is of all that it could be', async () => {
     says = [{ token: '1', logprob: Math.log(0.5) }, { token: ' own', logprob: Math.log(0.25) }, { token: 'else', logprob: Math.log(0.05) }, { token: 'The', logprob: Math.log(0.2) }]
@@ -89,8 +89,8 @@ describe('in a talk', () => {
     expect([sends(), readOf]).toEqual([['Yes, print it'], [PRINTS]])
   })
   it.each([
-    ['a remark', 'else', /^Shall I tell Bakery: print the new menu tomorrow\?$/], ['the other way', 1, /^Print it, or wait with it\?$/], ['time for it', 'later', /^Leave it for later\?$/],
-    ['not needed', 'over', /not needed any more\?$/], ['a way of their own', 'own', /^Shall I tell Bakery: print the new menu tomorrow\?$/],
+    ['a remark', 'else', /^Shall I tell Bakery: print the new menu tomorrow\?$/], ['the other way', 1, /^Print it, or wait with it\?$/], ['time for it', 'later', /^Shall I bring it up again later\?$/],
+    ['not needed', 'over', /need that one any more\?$/], ['a way of their own', 'own', /^Shall I tell Bakery: print the new menu tomorrow\?$/],
   ] as const)('what the second takes for %s does not: they are asked, by code or with a model that would send it', async (_, is, said) => {
     reads = async () => reading(is)
     expect(await say(PRINTS)).toMatch(said)
@@ -123,7 +123,7 @@ describe('in a talk', () => {
     expect(await say("that's Mia's call")).toMatch(/^Shall I tell Bakery: that's Mia's call\?$/)
     expect(sends()).toEqual([])
     await say('no')
-    expect(await say('we do not need that any more')).toMatch(/not needed any more\?$/)
+    expect(await say('we do not need that any more')).toMatch(/need that one any more\?$/)
     expect(sends()).toEqual([])
     expect(decisions.get(menu.id)!.how).toBeUndefined()
   })

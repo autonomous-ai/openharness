@@ -26,6 +26,6 @@ So it is with the question "Order the chairs?" and the ways 1: Yes, order them, 
 "tell me about the chairs" else
 "order me a coffee" else
 "my back hurts on that chair" else
-"okay", where Chief said last "Say that once more?" else
+"okay", where Chief said last "I couldn't make that out. Once more?" else
 
 A word that a way has too is no choice of it. Write one word, or one number.

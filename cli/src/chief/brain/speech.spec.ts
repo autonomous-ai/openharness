@@ -38,7 +38,7 @@ describe('what an agent took is said by code alone', () => {
     const site = { who: 'Site', ok: true }, docs = { who: 'Docs', ok: true }
     expect(outcomeSaid([site], 'en')).toBe('Sent!')
     expect(outcomeSaid([site, docs], 'en')).toBe('Sent to both!')
-    expect(outcomeSaid([site], 'vi')).toBe('Gửi rồi nhé!')
+    expect(outcomeSaid([site], 'vi')).toBe('Đã chuyển lời xong!')
     expect(outcomeSaid([], 'en')).toBe('')
     for (const tongue of ['en', 'vi'] as const) {
       expect(outcomeSaid([{ ...site, held: true }], tongue)).not.toMatch(/sent|đã gửi/i)

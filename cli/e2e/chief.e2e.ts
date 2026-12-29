@@ -49,7 +49,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     try {
       const { text, after, began } = await answered('How is the page?')
       // On a loaded computer the first word is late, and Chief says first that it looks.
-      expect(text.replace(/^Let me look\. /, '')).toBe(words)
+      expect(text.replace(/^(?:Let me look that up|I'm checking that for you|I'll find that out)\. /, '')).toBe(words)
       const left = world.relay.wroteAt - began
       console.log(`first sound ${after} ms after the end of speech, ${left} ms before the model had written all of it`)
       expect(left).toBeGreaterThan(500)
