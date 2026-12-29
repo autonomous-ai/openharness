@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChiefChange, Reader } from '../types.js'
+import type { ChiefChange, ChiefLine, Presence, Reader } from '../types.js'
 import { PACE, type Pace } from './computer.js'
 import { FakeComputer, type FakeAgent } from './fakeHarness.js'
 import { createReader, ownComputers, type Listed, type ReaderDeps } from './reader.js'
@@ -812,6 +812,45 @@ describe('a question on its screen', () => {
     // Its own history has none of the question, and still nothing is read twice.
     here.turn(agent, 'thanks', 'Any time.')
     await until(async () => expect((await kept(agent.id)).slice(-3)).toEqual(['agent: Pushed.', 'person: thanks', 'agent: Any time.']))
+  })
+})
+
+describe('whether the person is there', () => {
+  it('is by what they write on any computer, what they do on their Pro and the lock, and outlives a restart', async () => {
+    const agent = other.agent('ios'), presences: Presence[] = []
+    here.now = other.now = Date.now() - 3 * 3_600_000
+    other.turn(agent, 'build it', 'Built.')
+    deps.now = Date.now
+    await open()
+    await until(() => expect(there(agent)).toHaveLength(2))
+    expect(reader!.presence()).toEqual({ there: false, since: reader!.agent(agent.id)!.personAt, lastWord: reader!.agent(agent.id)!.personAt })
+    reader!.followPresence((presence) => presences.push(presence))
+    // Another agent's words are none of theirs.
+    other.now = Date.now()
+    other.turn(agent, '[m1a2b3c4 from lead · Codex · Mac 2]\ngo on', 'Going.')
+    await until(() => expect(there(agent)).toHaveLength(4))
+    expect(presences).toEqual([])
+    other.now = Date.now()
+    other.turn(agent, 'and now ship it', 'Shipped.')
+    await until(() => expect(presences).toMatchObject([{ there: true, lastWord: reader!.agent(agent.id)!.personAt }]))
+    reader!.line({ locked: true })
+    expect(presences.at(-1)).toMatchObject({ there: false })
+    reader!.line({ locked: false })
+    reader!.line({ seen: true })
+    expect(presences.at(-1)).toMatchObject({ there: true })
+    const { lastWord } = reader!.presence()
+    await reader!.close()
+    await open()
+    expect(reader!.presence()).toMatchObject({ there: true, lastWord })
+  })
+
+  it.each([{ touch: 'next', light: 0 }, { heard: { id: 'v', text: 'hi' } }, { speaking: true }, { seen: true }] as ChiefLine[])('is by %j', async (line) => {
+    await open()
+    reader!.line({ pro: true, quiet: false })
+    reader!.line({ speaking: false })
+    expect(reader!.presence().there).toBe(false)
+    reader!.line(line)
+    expect(reader!.presence().there).toBe(true)
   })
 })
 

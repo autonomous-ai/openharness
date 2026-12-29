@@ -85,7 +85,7 @@ async function runIn(book: Book, since: string, parts: ChiefParts, signal: Abort
   const trace = openTrace(folder, log)
   try {
     const brain = await parts.openBrain({ book, reader, devices: parts.devices, model, log, trace })
-    const stream = parts.openChief((line) => brain.line(line))
+    const stream = parts.openChief((line) => { reader.line(line); brain.line(line) })
     const unfollow = followOrder(reader, parts.keys)
     tellRunning(folder, { since, doing: 'ready' })
     log(`ready · ${reader.agents().length} agents on ${reader.machines().filter((machine) => machine.reachable).length} computers`)

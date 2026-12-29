@@ -92,8 +92,8 @@ export interface ComputerDeps {
   reads: Slots
   /** An agent changed, and what it holds is on disk. */
   changed(change: ChiefChange): void
-  /** What is known of an agent moved, with nothing to tell of it. */
-  moved(): void
+  /** What is known of an agent moved, with nothing to tell of it. [isNews]: of the computer itself. */
+  moved(isNews?: boolean): void
   /** Another computer's line fell: it may be off, which the account's list says. */
   fell(): void
   /** Of this computer's own agents, what only its files say: another account's, a program's. */
@@ -278,7 +278,7 @@ export class Computer {
       isStarted = true
       this.showQuestions(asked)
       await this.settled()
-      this.deps.moved()
+      this.deps.moved(true)
     } catch (error) {
       if (!this.line) this.openAgain(error)
       else this.deps.log(`[chief] listen: a look failed · ${errorKind(error)}`)
@@ -301,7 +301,7 @@ export class Computer {
     const wait = Math.min(this.deps.pace.most, this.deps.pace.retry * 2 ** this.failures++)
     // Said once: a computer that is off is no news.
     if (this.failures === 1) this.deps.log(`[chief] listen: ${this.isHere ? 'this computer' : 'a computer'} is out of reach · ${errorKind(error)}`)
-    this.deps.moved()
+    this.deps.moved(true)
     if (!this.isHere && this.failures === 1) this.deps.fell()
     this.arm('open', wait)
   }

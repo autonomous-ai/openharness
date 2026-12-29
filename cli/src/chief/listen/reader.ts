@@ -9,10 +9,11 @@ import { Ledger, ledgerPath } from '../../agentClient/ledger.js'
 import { errorKind } from '../../lib/log.js'
 import { daemonFetch } from '../../lib/localTransport.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
-import type { ChiefAgent, ChiefChange, Log, OpenReader, Reader } from '../types.js'
+import type { ChiefAgent, ChiefChange, Log, OpenReader, Presence, Reader } from '../types.js'
 import { accountsOf } from './accounts.js'
 import { Computer, PACE, type ComputerDeps, type Pace, type Resumed } from './computer.js'
 import { isFileName, Kept } from './kept.js'
+import { openPresence, type Seen } from './presence.js'
 import { watchRoster, type Roster } from './roster.js'
 import { search } from './search.js'
 import { Slots } from './slots.js'
@@ -24,7 +25,10 @@ const LIST_MS = 5 * 60_000
  *  only now and then, for up to 5 minutes, unless a list has it on again (lib/remoteRelay.ts OFFLINE_BACKOFF_MAX_MS). */
 const LIST_AFTER_FALL_MS = [0, 15_000, 45_000, 120_000]
 const PRUNE_MS = 6 * 60 * 60_000
+/** How soon what is known is written after news of an agent, and after anything else: with a dozen agents at work it was
+ *  written every two seconds, 3 GB a day. What was written of messages meanwhile is in their files. */
 const SAVE_MS = 1_000
+const SAVE_LATER_MS = 15_000
 /** How long a reader of one agent waits for what it is writing now. */
 const FRESH_MS = 1_500
 /** Chief starts with what it has when this computer cannot be read by then. */
@@ -77,29 +81,43 @@ function realDeps(): ReaderDeps {
   }
 }
 
-/** `marks`: how far each agent was read, for Listen alone. */
-interface Saved { machines?: unknown; agents?: unknown; marks?: unknown }
+/** `marks`: how far each agent was read, and `person`: whether they are there, for Listen alone. */
+interface Saved { machines?: unknown; agents?: unknown; marks?: unknown; person?: Seen }
 type Marks = Record<string, Omit<Resumed, 'agent'>>
 
 export async function createReader({ folder, log }: { folder: string; log: Log }, deps: ReaderDeps): Promise<Reader> {
   const kept = new Kept(folder), reads = new Slots(READS_AT_ONCE), stateFile = join(folder, 'state.json')
-  const computers = new Map<string, Computer>(), followers = new Set<(change: ChiefChange) => void>()
+  const before = readState(stateFile, 'cache', jsonObject), saved: Saved = before.state === 'ok' ? before.value : {}
+  const computers = new Map<string, Computer>(), followers = new Set<(change: ChiefChange) => void>(), watchers = new Set<(presence: Presence) => void>()
+  const tell = <T>(told: ReadonlySet<(news: T) => void>, news: T): void => {
+    for (const one of [...told]) try { one(news) } catch (error) { log(`[chief] listen: a change was not taken · ${errorKind(error)}`) }
+  }
+  const person = openPresence((presence) => { moved(true); tell(watchers, presence) }, saved.person, deps.now)
   const timers = new Set<NodeJS.Timeout>()
   let afterFall: NodeJS.Timeout[] = []
-  let isClosed = false, saving: NodeJS.Timeout | null = null, written = ''
+  let isClosed = false, saving: NodeJS.Timeout | undefined, saveAt = Infinity, written = ''
 
   const agents = (): ChiefAgent[] => [...computers.values()].flatMap((computer) => [...computer.agents.values()].map(({ agent }) => agent))
   const machines = (): ReturnType<Reader['machines']> => [...computers.values()].map(({ id, name, isReachable }) => ({ id, name, reachable: isReachable }))
   const computerOf = (agentId: string): Computer | undefined => [...computers.values()].find((computer) => computer.agents.has(agentId))
   const save = (): void => {
-    if (saving) clearTimeout(saving)
-    saving = null
+    clearTimeout(saving)
+    saveAt = Infinity
     const marks: Marks = Object.fromEntries([...computers.values()].flatMap((computer) => computer.known().map(({ agent, ...read }) => [agent.id, read])))
-    const state = JSON.stringify({ machines: machines(), agents: agents(), marks })
+    const state = JSON.stringify({ machines: machines(), agents: agents(), marks, person: person.known() })
     if (state === written) return
     try { atomicWriteFile(stateFile, state, 'cache'); written = state } catch (error) { log(`[chief] listen: state.json was not written · ${errorKind(error)}`) }
   }
-  const moved = (): void => { if (!isClosed) saving ??= setTimeout(save, SAVE_MS) }
+  const moved = (isNews = false): void => {
+    if (isClosed) return
+    // Wherever they wrote it, that is the last that is known of them.
+    person.seen(Math.max(0, ...agents().map(({ personAt }) => Date.parse(personAt) || 0)))
+    const now = performance.now(), at = now + (isNews ? SAVE_MS : SAVE_LATER_MS)
+    if (at >= saveAt) return
+    clearTimeout(saving)
+    saveAt = at
+    saving = setTimeout(save, at - now)
+  }
 
   const fell = (): void => {
     for (const timer of afterFall) clearTimeout(timer)
@@ -110,15 +128,14 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     const computer = new Computer(id, name, {
       where: deps.where, open: deps.open, kept, reads, roster, starterOf: deps.starterOf, ownFolder: folder, log, now: deps.now, pace: deps.pace, moved, fell,
       changed: (change) => {
-        moved()
-        for (const follower of [...followers]) try { follower(change) } catch (error) { log(`[chief] listen: a change was not taken · ${errorKind(error)}`) }
+        moved(change.agent.state !== 'working' || !change.messages.length)
+        tell(followers, change)
       },
     })
     computers.set(id, computer)
     return computer
   }
 
-  const before = readState(stateFile, 'cache', jsonObject), saved: Saved = before.state === 'ok' ? before.value : {}
   const known = new Map<string, Resumed[]>()
   for (const agent of (Array.isArray(saved.agents) ? saved.agents : []) as ChiefAgent[]) {
     if (!agent || !isFileName(String(agent.id)) || !isFileName(String(agent.machine))) continue
@@ -169,14 +186,22 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     follow(changed) { followers.add(changed); return () => { followers.delete(changed) } },
     machines,
     accounts: () => accountsOf([here, ...[...computers.values()].filter((computer) => computer !== here)].map(({ name, accounts }) => ({ machine: name, accounts })), deps.now()),
+    presence: person.now,
+    followPresence(changed) { watchers.add(changed); return () => { watchers.delete(changed) } },
+    line(line) {
+      if ('locked' in line) person.locked(line.locked)
+      else if ('seen' in line || 'touch' in line || 'heard' in line || 'perhaps' in line || 'speaking' in line && line.speaking) person.seen()
+    },
     async close() {
       if (isClosed) return
       save()
+      person.close()
       isClosed = true
       for (const timer of [...timers, ...afterFall]) clearTimeout(timer)
       roster.close()
       for (const computer of computers.values()) computer.close()
       followers.clear()
+      watchers.clear()
     },
   }
 }

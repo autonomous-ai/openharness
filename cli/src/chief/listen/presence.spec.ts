@@ -1,0 +1,150 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChiefAgent, ChiefMessage, Decision, Presence } from '../types.js'
+import { newSince, openPresence } from './presence.js'
+
+const START = Date.parse('2026-12-29T09:00:00.000Z'), MINUTE = 60_000
+const at = (minutes: number): string => new Date(START + minutes * MINUTE).toISOString()
+
+describe('whether the person is there', () => {
+  let told: Presence[]
+  let person: ReturnType<typeof openPresence>
+  beforeEach(() => {
+    vi.useFakeTimers({ now: START })
+    told = []
+    person = openPresence((presence) => told.push(presence))
+  })
+  afterEach(() => { person.close(); vi.useRealTimers() })
+  const pass = (minutes: number): void => { vi.advanceTimersByTime(minutes * MINUTE) }
+
+  it('is known by what they do, and ten minutes after the last of it they are gone', () => {
+    expect(person.now()).toEqual({ there: false, since: '', lastWord: '' })
+    person.seen()
+    expect(person.now()).toEqual({ there: true, since: at(0), lastWord: at(0) })
+    pass(9)
+    person.seen()
+    pass(9)
+    expect(told).toEqual([{ there: true, since: at(0), lastWord: at(0) }])
+    expect(person.now()).toEqual({ there: true, since: at(0), lastWord: at(9) })
+    pass(1)
+    expect(told.at(-1)).toEqual({ there: false, since: at(9), lastWord: at(9) })
+    pass(600)
+    expect(told).toHaveLength(2)
+  })
+
+  it('is back once they do something again, with when they had gone', () => {
+    person.seen()
+    pass(30)
+    person.seen()
+    expect(told.at(-1)).toEqual({ there: true, since: at(30), lastWord: at(30), wentAt: at(0) })
+    pass(5)
+    expect(person.now()).toMatchObject({ there: true, wentAt: at(0) })
+  })
+
+  it('ends with the lock at once, and an unlock is a sign of them; away for a coffee is no coming back', () => {
+    person.seen()
+    pass(1)
+    person.locked(true)
+    expect(told.at(-1)).toEqual({ there: false, since: at(1), lastWord: at(0) })
+    // From the phone, while the computer is locked: they are not at it.
+    person.seen()
+    expect(person.now()).toEqual({ there: false, since: at(1), lastWord: at(1) })
+    pass(4)
+    person.locked(false)
+    expect(told.at(-1)).toEqual({ there: true, since: at(5), lastWord: at(5) })
+    person.locked(true)
+    pass(45)
+    person.locked(false)
+    expect(told.at(-1)).toEqual({ there: true, since: at(50), lastWord: at(50), wentAt: at(5) })
+  })
+
+  it('takes the first word of the lock for what is, not for an unlock', () => {
+    person.locked(false)
+    expect(told).toEqual([])
+    expect(person.now().there).toBe(false)
+  })
+
+  it('is by when they wrote, not by when that was read: of a computer that was away, or an hour ago', () => {
+    person.seen(START - 60 * MINUTE)
+    expect(person.now()).toEqual({ there: false, since: at(-60), lastWord: at(-60) })
+    person.seen(START - 4 * MINUTE)
+    expect(person.now()).toEqual({ there: true, since: at(-4), lastWord: at(-4) })
+    person.seen(START - 30 * MINUTE)
+    expect(person.now().lastWord).toBe(at(-4))
+    pass(6)
+    expect(person.now().there).toBe(false)
+    // A computer whose clock is ahead.
+    person.seen(START + 600 * MINUTE)
+    expect(person.now()).toMatchObject({ there: true, lastWord: at(6) })
+  })
+
+  it('is no coming back while little is known of before: Chief learns at its first start, agent by agent, when they last wrote', () => {
+    person.seen(START - 180 * MINUTE)
+    pass(1)
+    person.seen()
+    expect(told).toEqual([{ there: true, since: at(1), lastWord: at(1) }])
+  })
+
+  it('goes on where it was after a restart', () => {
+    person.seen(START - 2 * MINUTE)
+    const again = openPresence(() => { throw new Error('no news') }, person.known())
+    expect(again.now()).toEqual({ there: true, since: at(-2), lastWord: at(-2) })
+    again.close()
+    pass(60)
+    const later: Presence[] = [], after = openPresence((presence) => later.push(presence), person.known())
+    expect(after.now()).toEqual({ there: false, since: at(-2), lastWord: at(-2) })
+    after.seen()
+    expect(later).toEqual([{ there: true, since: at(60), lastWord: at(60), wentAt: at(-2) }])
+    after.close()
+  })
+
+  it('tells nothing after it is closed', () => {
+    person.close()
+    person.seen()
+    pass(60)
+    expect(told).toEqual([])
+  })
+})
+
+describe('what is new since they went', () => {
+  const agent = (name: string, more: Partial<ChiefAgent>): ChiefAgent => ({ id: name, machine: 'm', machineName: 'Desk', name, engine: 'Codex', folder: '', state: 'idle', last: 3, answered: 1, person: 1, personAt: at(-20), at: at(-5), ...more })
+  const said = (...lines: Array<[n: number, minutes: number, from: ChiefMessage['from'], text: string]>): ChiefMessage[] => lines.map(([n, minutes, from, text]) => ({ n, at: at(minutes), from, text }))
+  const reader = (agents: Array<[ChiefAgent, ChiefMessage[]]>): Parameters<typeof newSince>[0] => ({
+    agents: () => agents.map(([one]) => one),
+    read: async (id, { after, limit = 50 } = {}) => {
+      const all = agents.find(([one]) => one.id === id)![1]
+      return after !== undefined ? all.filter(({ n }) => n > after).slice(0, limit) : all.slice(-limit)
+    },
+  })
+  const decision = (id: string, more: Partial<Decision>): Decision => ({ id, t: at(-5), kind: 'other', agent: 'a', machine: 'm', message: 1, question: '', options: [], facts: [], spoken: '', pick: 0, why: '', by: '', ...more })
+
+  it('is what finished that they had asked for themselves, with their words and its last', async () => {
+    const news = await newSince(reader([
+      [agent('early', { at: at(-15) }), said([1, -20, 'person', 'fix the login'], [2, -16, 'tool', 'Bash'], [3, -15, 'agent', 'Fixed.'])],
+      [agent('api', {}), said([1, -20, 'person', 'fix the login'], [2, -9, 'tool', 'Bash'], [3, -8, 'agent', 'Fixed, and tested.'])],
+      [agent('web', { state: 'stopped' }), said([1, -20, 'person', 'new button'], [2, -6, 'tool', 'Bash'], [3, -5, 'agent', 'It is there.'])],
+      [agent('busy', { state: 'working' }), said([1, -20, 'person', 'x'], [3, -5, 'agent', 'I go on.'])],
+      [agent('asks', { state: 'asking' }), said([1, -20, 'person', 'x'], [3, -5, 'agent', 'Which one?'])],
+      [agent('broken', { state: 'failed' }), said([1, -20, 'person', 'x'], [3, -5, 'harness', 'A limit.'])],
+      // Its lead gave it more work since: what it finished is the lead's.
+      [agent('helper', { answered: 2 }), said([1, -20, 'person', 'x'], [2, -9, 'other', 'and now this'], [3, -5, 'agent', 'Done.'])],
+      [agent('own', { person: 0, answered: 0 }), said([3, -5, 'agent', 'Done.'])],
+      [agent('silent', { last: 1 }), said([1, -5, 'person', 'x'])],
+    ]), [], at(-10))
+    expect(news.finished.map(({ agent: { name }, asked, said: last }) => [name, asked.text, last.text])).toEqual([['web', 'new button', 'It is there.'], ['api', 'fix the login', 'Fixed, and tested.']])
+  })
+
+  it('is what opened and waits, and what ended without them', async () => {
+    const news = await newSince(reader([]), [
+      decision('before', { t: at(-30) }),
+      decision('left', { t: at(-30), how: 'moved_on', called: at(-3) }),
+      decision('left before', { t: at(-30), how: 'moved_on', called: at(-20) }),
+      decision('late', { t: at(-2) }),
+      decision('new', { t: at(-8) }),
+      decision('new and gone', { t: at(-7), how: 'moved_on', called: at(-1) }),
+      decision('theirs', { t: at(-6), how: 'typed', called: at(-1) }),
+      decision('put off', { t: at(-6), how: 'later', called: at(-1), until: at(60) }),
+    ], at(-10))
+    expect(news.opened.map(({ id }) => id)).toEqual(['new', 'late'])
+    expect(news.decided.map(({ id }) => id)).toEqual(['left', 'new and gone'])
+  })
+})

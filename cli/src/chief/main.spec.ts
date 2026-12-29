@@ -20,7 +20,7 @@ describe('Chief, joined', () => {
     modelAccess: async () => model,
     openReader: async () => {
       happened.push('reader')
-      return { agents: () => [], agent: () => undefined, read: async () => [], search: async () => [], follow: () => () => {}, machines: () => [], accounts: () => [], close: async () => { happened.push('reader closed') } }
+      return { agents: () => [], agent: () => undefined, read: async () => [], search: async () => [], follow: () => () => {}, machines: () => [], accounts: () => [], presence: () => ({ there: false, since: '', lastWord: '' }), followPresence: () => () => {}, line: (line) => { happened.push(`read ${JSON.stringify(line)}`) }, close: async () => { happened.push('reader closed') } }
     },
     openBrain: async () => {
       happened.push('brain')
@@ -42,7 +42,7 @@ describe('Chief, joined', () => {
     hear({ heard: { id: 'v1', text: 'hello' } })
     over.abort()
     await run
-    expect(happened).toEqual(['reader', 'brain', 'stream', 'heard {"heard":{"id":"v1","text":"hello"}}', 'stream closed', 'brain closed', 'reader closed'])
+    expect(happened).toEqual(['reader', 'brain', 'stream', 'read {"heard":{"id":"v1","text":"hello"}}', 'heard {"heard":{"id":"v1","text":"hello"}}', 'stream closed', 'brain closed', 'reader closed'])
   })
 
   it('keeps its folder to the person alone', async () => {
