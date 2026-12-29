@@ -354,7 +354,7 @@ export function isAnswer(d: Pick<Decision, 'options'>, text: string): boolean {
   // "Okay, the page looks broken" is no yes; "okay" is. "No idea" is no no.
   const said = (meant(text).join(' ') || plain(text)).replace(/^let us(?= )/, 'let s')
   if (UNSURE.test(said)) return false
-  return FIRST_YES.test(said) || FIRST_NO.test(said) || HAS_NTH.test(said) || shares(text, d.options.join(' '))
+  return FIRST_YES.test(said) || FIRST_NO.test(said) || HAS_NTH.test(said) || saysWhen(text) || shares(text, d.options.join(' '))
 }
 /** What takes back all that was said before it, wherever it stands. */
 const NOT_MEANT = /(?:^| )(?:just kidding|(?:i m |just )?(?:kidding|joking)|no wait|wait no|actually no|on second thought(?: no)?|i take that back|scratch that|strike that|đùa(?: thôi| đấy| tí| chút)|nói chơi thôi|à không|à thôi)$/u
@@ -464,7 +464,17 @@ const LIMITS = /^(?:(?:only|just|except|without|unless|until|once|instead|not (?
 const LIMITED = has('only|but|except|without|unless|until|just|first|instead|after|before|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì')
 /** A yes or a no at its head. "Go back to the other tab" has none. */
 const LED_BY = /^(?:yes|yeah|yep|yup|sure|ok|okay|no|nope|nah|có|không|ừ|vâng|dạ|được) /u
-const AROUND_TIME = /(?<=^| )(?:yes|yeah|ok|okay|no|well|but|and|then|just|do|it|this|that|next|the|on|at|in|by|to|from|of|until|till|after|before|not|only|around|about|wait|please|maybe|better|first|đi|nhé|nha|thôi|để|đến|tới|vào|lúc|chờ|đợi|hãy|làm|nó|đã)(?= |$)/gu
+const AROUND_TIME = /(?<=^| )(?:yes|yeah|ok|okay|no|well|but|and|then|just|do|it|this|that|next|the|on|at|in|by|to|from|of|until|till|after|before|not|only|around|about|wait|please|maybe|better|first|đi|nhé|nha|thôi|để|đến|tới|vào|lúc|sau|trước|khoảng|tầm|buổi|chờ|đợi|hãy|làm|nó|đã)(?= |$)/gu
+const N_HOUR = '(?:\\d{1,2}(?: \\d{2})?(?: ?[ap] ?m)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười(?: một| hai)?)', MEAL = '(?:lunch|dinner|breakfast|work|hours|closing|opening)(?: ?time)?|(?:giờ )?(?:ăn |nghỉ )(?:sáng|trưa|tối)'
+const CLOCK = new RegExp(`(?<=^| )(?:(?:half|quarter) (?:past|to) ${N_HOUR}|${N_HOUR}(?: (?:o clock|[ap] ?m|sharp|thirty|fifteen|forty five|giờ|rưỡi|sáng|trưa|chiều|tối))*|noon|midnight|first thing|early|late|(?:the )?(?:end|beginning|start|middle) of|${MEAL}|đầu|cuối|giữa|giờ|sáng|trưa|chiều|tối)(?= |$)`, 'gu')
+const AT_HOUR = new RegExp(`(?:^| )(?:at|by|before|after|around|until|till|lúc|trước|sau|khoảng|tầm) (?:about )?(?:(?:half|quarter) (?:past|to) )?(?:${N_HOUR}|noon|midnight|${MEAL})(?= |$)|(?:^| )${N_HOUR} (?:giờ|o clock|[ap] ?m)(?= |$)`, 'u'), A_MEAL = new RegExp(`(?:^| )(?<!(?:after|before|at|around|over|during|by|sau|trước|lúc|giờ) )(?:${MEAL})(?= |$)`, 'u')
+/** Nothing but when: "tomorrow at nine", "on Friday, after lunch". To a question that asks for a time it is as clear as an answer can be,
+ *  and got nothing at all (2026-12-29). "The meeting moved to Tuesday" says more, and "lunch at twelve" is somebody's lunch. */
+export function saysWhen(words: string): boolean {
+  const said = plain(words)
+  if (isQuestion(words) || !(TIME.test(said) || AT_HOUR.test(said)) || A_MEAL.test(said)) return false
+  return said.replace(new RegExp(TIME, 'gu'), ' ').replace(/ +/g, ' ').trim().replace(CLOCK, ' ').replace(/ +/g, ' ').trim().replace(AROUND_TIME, ' ').trim() === ''
+}
 const ONLY = /^(?:(?:yes|yeah|ok|okay|no|well|but|and|then|just) )*(?:only|just|except|but not|not (?:in|on|for|at|before|until)|wait (?:until|till|for)|chỉ|trừ|đợi|chờ (?:đến|tới))(?= )/u
 /**
  * Own words answer a question only where they speak of it, or, to one that takes a yes or a no, where they say when, or only what.
@@ -476,7 +486,7 @@ export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken'
   if (tongueOf(words) !== tongueOf(d.spoken)) return undefined
   const yes = understood(d, 'yes'), said = plain(words)
   // "Wait until Monday", and not "the meeting moved to Tuesday".
-  return typeof yes === 'object' && yes.sure && (LED_BY.test(said) || isNo(clauses(words)[0] ?? '') || ONLY.test(said) || (TIME.test(said) && said.replace(new RegExp(TIME, 'gu'), ' ').replace(AROUND_TIME, ' ').trim() === ''))
+  return typeof yes === 'object' && yes.sure && (LED_BY.test(said) || isNo(clauses(words)[0] ?? '') || ONLY.test(said) || saysWhen(words))
 }
 /** Beside when, and that they are to be asked, [words] name something, and none of it is of [about]. */
 export function namesElse(words: string, about: string): boolean {

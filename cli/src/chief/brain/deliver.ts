@@ -8,7 +8,7 @@ import { isOpen } from './check.js'
 import { goesAhead } from './choice.js'
 import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
-import { against, agrees, answersIt, asksOfChief, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, understood, wantsForMe, within, type Put } from './heard.js'
+import { against, agrees, answersIt, asksOfChief, chooses, clauses, content, doubts, forbidden, isAbout, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isTold as knowsOf, isYes, isYesOrNo, misheard, optionOf, ordersIt, plain, readsAsAnswer, readsAsWish, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysNot, saysTheRest, saysWhat, saysWhen, shares, takenBack, tellsOfOthers, tellsWhat, theirWords, tongueOf, understood, wantsForMe, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
 import { agrees_, leaving, letsGo } from './letgo.js'
 import { answeredLately, namesOther } from './other.js'
@@ -345,9 +345,9 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       }
       if (exact === undefined && !isYesOrNo(words) && !said.turn.isOffered) {
         // The owner said "Drop the label", it was heard as "Trouble label on rock", and that went to the agent (2026-12-29).
-        const other = misheard(d.options, words)
+        const other = saysWhen(words) ? undefined : misheard(d.options, words)
         // A clear choice with a limit of theirs is clear, whatever the model doubts: "open it, but not in Europe".
-        const reads = readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) ?? (shares(words, await near(d)) ? 'maybe' : undefined)
+        const reads = saysWhen(words) ? 'plain' : readsAsAnswer(words, `${about} ${d.facts.join(' ')}`) ?? (shares(words, await near(d)) ? 'maybe' : undefined)
         if (other !== undefined || reads === undefined || (reads === 'maybe' && input.clear === false)) {
           // What the model took it for, or what it sounds like: never one that only code thinks of.
           const option = picked ?? other

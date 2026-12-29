@@ -123,3 +123,28 @@ describe('a question back', () => {
     expect(sends()).toEqual([])
   })
 })
+
+/** "Tomorrow at nine." to "tomorrow at eight?" is as clear as an answer can be. The model passed it on, code read "nine" as something
+ *  else, and they heard nothing at all. */
+describe('a time, to a question that asks for one', () => {
+  it.each(['Tomorrow at nine.', 'On Friday, after lunch.', 'At ten.', 'Monday morning', 'next week, early in the morning', 'around noon', 'tomorrow at half past seven', 'by the end of the week', 'first thing on Monday', 'at 7:30 tomorrow', 'at nine pm', 'mai lúc chín giờ', 'thứ sáu, sau giờ ăn trưa', '8 giờ sáng mai'])('goes as it is where the model passes it on, and is asked back where it does nothing: "%s"', async (words) => {
+    const first = await say(words)
+    // By code at once, or asked back: never left without a word.
+    if (sends().length) return expect(sends()).toEqual([`Bakery: ${words}`])
+    expect(first).toMatch(/\?$/)
+    mind = async (heard) => { await delivery.decide(talk.turn(), { decision: menu.id, words: heard, clear: true }); return '<say></say>' }
+    talk.line({ touch: 'next', decision: menu.id })
+    await devices.until(() => devices.clips.at(-1)!.text.includes('Print it'))
+    expect(await say(words)).toMatch(/Sent|Done|have it|Gửi|Xong|Bên đó|asks|Bakery/i)
+    expect(sends()).toEqual([`Bakery: ${words}`])
+  })
+  it('and is that option where it is the very time that was asked about', async () => {
+    await say('At eight.')
+    expect(sends()).toEqual(['Bakery: Yes, print it tomorrow at eight'])
+  })
+  it.each(['the meeting moved to Tuesday', 'see you on Monday', 'lunch at twelve', 'I was there at eight', 'my train leaves at nine', 'he turns nine tomorrow', 'họp lúc chín giờ'])('and the room\'s own times go nowhere: "%s"', async (words) => {
+    mind = async (heard) => { await delivery.decide(talk.turn(), { decision: menu.id, words: heard, clear: true }); return '<say></say>' }
+    await say(words)
+    expect(sends()).toEqual([])
+  })
+})

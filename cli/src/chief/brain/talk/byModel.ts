@@ -2,7 +2,7 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { answersIt, asksBackground, asksPicture, asksStatus, content, doubts, isForChief, isOrder, isQuestion, leavesIt, ordersIt, readsAsAnswer, saysNot, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
+import { answersIt, asksBackground, asksPicture, asksStatus, content, doubts, isForChief, isOrder, isQuestion, leavesIt, ordersIt, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { inWords } from '../picking.js'
@@ -189,7 +189,7 @@ export function openByModel(talk: Talking): ByModel {
       }
     } else if (!did() && (reply.claimed || acting || maybe) && !turn.spoken) {
       // Nothing goes to an agent because the model did nothing with it: they are asked whether it is for that one.
-      if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && !questionsIn(reply.text) && readsAsAnswer(heard, '') === 'plain' && answersIt(heard, asked) === true && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
+      if (asked && !turn.question && !isOrder(heard) && !turn.isRefused && !questionsIn(reply.text) && (readsAsAnswer(heard, '') === 'plain' || saysWhen(heard)) && answersIt(heard, asked) === true && !loudness(heard, asked) && !talk.isTwice(turn, asked.agent, heard)) {
         code.push('the model did nothing with what reads as their answer: they are asked, and nothing is sent')
         return await talk.askWhether(turn, asked)
       }

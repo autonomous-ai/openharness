@@ -6,7 +6,7 @@
  * a word for all of it that no thing of its own follows ("the project page"). One question too many costs a second.
  */
 import type { Decision } from '../types.js'
-import { clauses, content, isAbout, isQuestion, isYes, plain, tellsOf, type Choice, type Tongue } from './heard.js'
+import { clauses, content, isAbout, isQuestion, isYes, plain, saysWhen, tellsOf, type Choice, type Tongue } from './heard.js'
 import { yesOrNoIn } from './other.js'
 import { tellSaid } from './speech.js'
 
@@ -71,7 +71,7 @@ export function endsUnasked(words: string, d: Asked | undefined, names: string[]
   if (how) return !doesAway
   // No list has every word. Where they do not speak of what was asked, nor begin with a yes to it, a word that does away with something is
   // enough, or one for all of it with nothing beside it. "She owns all of the menus" was asked back as the end of a project (2026-12-29).
-  const ends = (one: string): boolean => away(plain(one), VERBS) || (SOME.test(plain(one)) && !moreIn(one, names) && !tellsOf(one))
+  const ends = (one: string): boolean => !saysWhen(one) && (away(plain(one), VERBS) || (SOME.test(plain(one)) && !moreIn(one, names) && !tellsOf(one)))
   return !isYes(yesOrNoIn(words) ?? '') && !isAbout(words, `${d.question} ${d.options.join(' ')}`) && clauses(words).some((one) => !isQuestion(one) && ends(one)) && (!doesAway || moreIn(words, names))
 }
 /** The option that they are, however they put it: "scrap the whole thing" is "Cancel the project". With more in them they are more. */
