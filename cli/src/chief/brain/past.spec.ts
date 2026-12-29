@@ -465,9 +465,12 @@ describe('Chief\'s first day', () => {
     ['Three names are free: Harbor, Lantern and Juniper. Which one is it? Anything else?', true], ['Sentry is $29 a month. Want me to sign up?', true], ['Let me know which of the two you want.', true],
   ])('asks no model about how an agent ends what is done: %j', (said, is) => { expect(leaves(said)).toBe(is) })
 
-  it('learns nothing from long words that were said more than once, as they may be a schedule\'s that did not keep its time', async () => {
-    const shop = here.agent('Shop'), order = 'way two, and please write down why you did it that way for me'
-    for (const [days, part, answer] of [[9, 1, order], [4, 2, 'way one'], [2, 3, order]] as const) ends(here, shop, days, part, answer)
+  it.each([
+    ['', 'way two, and please write down why you did it that way for me', 'way two, and please write down why you did it that way for me'],
+    [', with other numbers in them', 'way two for 12 of the 40 pages, and please write down why you did it that way for me', 'way two for 31 of the 44 pages, and please write down why you did it that way for me'],
+  ])('learns nothing from long words that were said more than once%s, as they may be a schedule\'s that did not keep its time', async (_, once, again) => {
+    const shop = here.agent('Shop')
+    for (const [days, part, answer] of [[9, 1, once], [4, 2, 'way one'], [2, 3, again]] as const) ends(here, shop, days, part, answer)
     here.now = other.now = NOW
     await start()
     await isOver()
