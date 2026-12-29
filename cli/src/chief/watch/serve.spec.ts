@@ -47,7 +47,8 @@ describe('what it refuses', () => {
     expect((await send(path('ask'))).status).toBe(404)
     expect(asked).toEqual([])
     expect(await post(json(), '{"get":"events","only":"you","other":1}')).toBe(200)
-    expect(asked).toEqual([{ get: 'events', only: 'you' }])
+    expect(await post(json(), '{"get":"known","other":1}')).toBe(200)
+    expect(asked).toEqual([{ get: 'events', only: 'you' }, { get: 'known' }])
   })
   it('lets the page load and reach nothing else', async () => {
     const { headers, text } = await send(path())

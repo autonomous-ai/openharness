@@ -52,6 +52,8 @@ nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
 #stream { overflow-y: auto; min-height: 0; outline: none; padding-bottom: 60px; }
 .day { padding: 18px var(--side) 6px; font-weight: 600; color: var(--soft); }
 .about { padding: 14px var(--side); background: var(--card); border-bottom: 1px solid var(--line); }
+.knows { display: flex; flex-direction: column; gap: 4px; } .knows p:first-child { font-size: 17px; }
+.kinds { display: flex; flex-wrap: wrap; gap: 2px 26px; } .still:hover { background: none; }
 
 .event { border-bottom: 1px solid var(--line); }
 .row { padding-block: 7px; }

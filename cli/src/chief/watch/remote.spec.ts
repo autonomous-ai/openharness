@@ -37,6 +37,7 @@ it('shows Chief on another computer as here: what is asked, what comes, and a ma
   await trace.close()
   await there.ask({ mark: { step: 'new', right: false, note: 'too long' } })
   expect(await there.ask({ get: 'marks' })).toMatchObject([{ step: 'new', note: 'too long' }])
+  expect(await there.ask({ get: 'known' })).toMatchObject({ calls: 0, other: [] })
 })
 
 it('says that the computer does not answer, and asks for all of it again once it does', async () => {

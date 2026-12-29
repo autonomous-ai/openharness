@@ -2,6 +2,7 @@
  * What the page asks of whoever holds Chief's steps, and what it gets (devices/harness-pro/docs/chief.md, "Watching
  * it"). The same request and answer on this computer and from another of the person's: `Watched` is either.
  */
+import type { Known } from './known.js'
 import type { Pace } from './pace.js'
 import type { ChiefState, Decision, DecisionKind, Mark, Step } from '../types.js'
 
@@ -168,6 +169,8 @@ export type Ask =
   | { get: 'step'; id: string }
   | { get: 'why'; agent: string }
   | { get: 'marks' }
+  /** How often Chief's own pick was the call they made (known.ts). */
+  | { get: 'known' }
   | { get: 'cases' }
   /** [cause]: the person says where it went wrong. */
   | { mark: { step: string; right: boolean; note?: string; cause?: CauseKind } }
@@ -178,6 +181,7 @@ export interface Answers {
   step: Step & { mark?: Brief['mark']; took?: Took; again?: { step: string; why: string }; causes?: Cause[] }
   why: { agent: WatchedAgent }
   marks: MarkedStep[]
+  known: Known
   cases: MarkedCase[]
   mark: { ok: true }
 }
@@ -199,7 +203,7 @@ export function askIn(value: unknown): Ask | null {
       ? { mark: { step, right, ...(note !== undefined ? { note } : {}), ...(cause ? { cause } : {}) } } : null
   }
   switch (get) {
-    case 'marks': case 'cases': return { get }
+    case 'marks': case 'cases': case 'known': return { get }
     case 'events': {
       const { only, agent, words } = value
       if (!maybe(before) || !maybe(agent) || !maybe(words) || (only !== undefined && only !== 'you') || (limit !== undefined && !Number.isSafeInteger(limit))) return null

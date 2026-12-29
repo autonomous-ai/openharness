@@ -15,6 +15,7 @@ import { aloud } from '../brain/speech.js'
 import type { Answer, Answers, Ask, Brief, Cause, CauseKind, ChiefEvent, LiveWords, MarkedCase, MarkedStep, News, Now, Took, Watched, WatchedAgent, Why } from './protocol.js'
 import { Events, gistOf, ownWords } from './events.js'
 import { causesOf } from './cause.js'
+import { known } from './known.js'
 import { answerOf, tookFrom } from './time.js'
 import { madeOf, noteLines, saidIn } from './plain.js'
 import { EVERY_MS, openListener, type Words } from './live.js'
@@ -253,7 +254,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     return step
   }
 
-  let pace: Pace | null = null, back: Now['back'] | null = null
+  let pace: Pace | null = null, back: Now['back'] | null = null, knows = known([])
   const readers: Record<string, () => Promise<void>> = {
     'state.json': async () => {
       const state = parse<{ machines?: Array<{ name: string; reachable: boolean }>; agents?: ChiefAgent[] }>(await readFile(join(folder, 'state.json'), 'utf8').catch(() => ''))
@@ -262,13 +263,14 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     },
     'decisions.jsonl': async () => {
       // The person's word to Chief stands over any line after it (chief.md, "What is copied, and who wins").
-      const next = new Map<string, Decision & { w?: string }>()
-      for (const line of await jsonl<Decision & { w?: string }>(join(folder, 'decisions.jsonl'))) {
+      const next = new Map<string, Decision>(), lines = await jsonl<Decision>(join(folder, 'decisions.jsonl'))
+      for (const line of lines) {
         const had = next.get(line.id), isSaid = line.how === 'said', wasSaid = had?.how === 'said'
         // Of two alike the one written last, in whatever order the lines of two computers came.
         if (!had || (isSaid === wasSaid ? (line.w ?? '') >= (had.w ?? '') : isSaid)) next.set(line.id, line)
       }
       decisions = next
+      knows = known(lines)
     },
     'list.json': async () => {
       const read = parse<ChiefList>(await readFile(join(folder, 'list.json'), 'utf8').catch(() => ''))
@@ -634,6 +636,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
         const brief = entries.get(step)?.brief ?? (of && briefOf(of) as Brief)
         return { t, step, right, ...(note ? { note } : {}), ...(cause ? { cause } : {}), ...(brief ? { brief } : {}) }
       })
+      case 'known': return { ...knows, other: knows.other.map((one) => { const event = events.opener(one.id); return { ...one, ...(event && { event }) } }) }
       case 'cases': return [...marks.values()].flatMap(caseOf)
     }
   }

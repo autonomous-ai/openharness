@@ -269,10 +269,35 @@ function modelLine({ is, since, what, now: takes, usual }) {
   return is === 'silent' ? `The model does not answer. Since ${clock(since).slice(0, 5)}.` : `The model is slow: ${what === 'first' ? 'first words' : 'an answer'} after ${s(takes)} s, usually ${s(usual)}.`
 }
 
+/** Back to the whole stream, from the marks or from a part of it. */
+async function everything() {
+  if (!isMarks && !filter.only && !filter.agent && !filter.words) return
+  leave()
+  isMarks = false
+  Object.assign(filter, { only: '', agent: '', words: '' })
+  $('words').value = ''
+  drawWhich()
+  await load()
+}
 /** From the top to the rows of a talk, whatever the page shows. */
 async function toTalk(id) {
-  if (isMarks || filter.only || filter.agent || filter.words) { leave(); isMarks = false; Object.assign(filter, { only: '', agent: '', words: '' }); $('words').value = ''; drawWhich(); await load() }
+  await everything()
   $('stream').querySelector(`[data-talk="${CSS.escape(id)}"]`)?.scrollIntoView()
+}
+/** To one event, opened. One older than what is loaded stands alone. */
+async function toEvent(id) {
+  await everything()
+  if (!events.has(id)) {
+    const { event } = await ask({ get: 'event', id }).catch(() => ({}))
+    if (!event) return
+    asking += 1
+    more = false
+    events.clear()
+    $('stream').replaceChildren(h('.about', 'One earlier event. ', h('button.link', { onclick: () => choose({}) }, 'Show everything')))
+    put([event], false)
+  }
+  if (opened !== id) toggle(id)
+  events.get(id)?.element.scrollIntoView()
 }
 
 function drawNow() {
@@ -506,10 +531,42 @@ function judge(step) {
   return [h('.judge', yes, no, note, kept), causes]
 }
 
+// --- How well it knows them ---
+
+/** What a call is about, as a person would say it. */
+const KINDS = { ship: 'merge or wait', design: 'how it looks', scope: 'what is in it', order: 'what comes first', access: 'who gets in', spend: 'what to pay for', delete: 'what to delete', fix: 'how to mend it', other: 'other things' }
+
+/** Where it would have chosen otherwise. A click opens what brought it to them, while that is kept. */
+function otherwise({ at, question, pick, call, event }) {
+  const day = new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), open = (press) => { press.stopPropagation(); void toEvent(event) }
+  return h('article.event.loud', h(`.row${event ? '' : '.still'}`, event ? { onclick: open } : {}, event ? h('button.time', { 'aria-label': `Open: ${question}`, onclick: open }, day) : h('span.time', day),
+    h('.cell', h('p', question)), h('.cell', h('p', h('span.soft', 'Chief: '), pick)), h('.cell', h('p', h('span.soft', 'You: '), h('b', call)))))
+}
+
+/** How often Chief's own pick was their call, as it was counted (known.ts). Nothing while there is no call. */
+function knows({ calls, same, last, kinds, other, own, before }) {
+  if (!calls) return []
+  if (calls < 10) return [h('.about', `Too few calls yet to say how well Chief knows you: ${calls}.`)]
+  const of = (one) => `${number(one.same)} of ${number(one.calls)}`, silent = before.all - before.calls
+  return [
+    h('.about.knows',
+      h('p', h('b', `Chief would have chosen as you did in ${of({ calls, same })} calls`), `, and in ${last.same} of the last ${last.calls}.`),
+      h('p.kinds', kinds.map((one) => h('span', `${KINDS[one.kind]}: `, h('b', of(one))))),
+      own > 0 && h('p.soft', `${number(own)} more you answered in words of your own: ${own === 1 ? 'that counts' : 'those count'} as neither.`),
+      before.calls > 0 && h('p.soft', `Of the calls from before it was there it picked ${of(before)} as you had, afterwards.`),
+      silent > 0 && h('p.soft', `It also goes by ${count(silent, 'call')} you made before it was there.`)),
+    ...(other.length ? [h('.day', 'Where it would have chosen otherwise'), ...other.map(otherwise)] : []),
+  ]
+}
+
 // --- What was marked ---
 
 async function marks() {
-  const all = await ask({ get: 'marks' })
+  const turn = ++asking
+  // A Chief on another computer may be too old to count.
+  const [all, known] = await Promise.all([ask({ get: 'marks' }), ask({ get: 'known' }).catch(() => ({}))])
+  // They went elsewhere meanwhile.
+  if (turn !== asking) return
   leave()
   isMarks = true
   more = false
@@ -518,7 +575,7 @@ async function marks() {
   $('fresh').hidden = true
   asking += 1
   meanwhile = undefined
-  $('stream').replaceChildren(h('.about', all.length ? `You marked ${count(all.length, 'step')}. ` : 'Nothing is marked yet. Open an event and say whether it was right. ', all.length > 0 && h('a.link', { href: 'marks.jsonl', download: '' }, 'Save them'), ' ', h('button.link', { onclick: () => choose({}) }, 'Back')),
+  $('stream').replaceChildren(...knows(known), h('.about', all.length ? `You marked ${count(all.length, 'step')}. ` : 'Nothing is marked yet. Open an event and say whether it was right. ', all.length > 0 && h('a.link', { href: 'marks.jsonl', download: '' }, 'Save them'), ' ', h('button.link', { onclick: () => choose({}) }, 'Back')),
     ...all.map((one) => h('article.event.loud', h('.row', h('span.time', one.brief ? clock(one.brief.at) : ''), h('.cell', h('p', one.brief?.title ?? 'It is no longer kept')), h('.cell', h('p', one.note || '')), h('.cell', h('span', h(`span.tag.${one.right ? 'closed' : 'failed'}`, one.right ? 'Right' : one.cause ? CAUSES[one.cause.what] : 'Wrong')))))))
 }
 

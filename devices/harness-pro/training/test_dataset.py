@@ -153,6 +153,25 @@ class WhatIsRead(unittest.TestCase):
         questions, aside = reading([waiting, {**waiting, "how": "later", "until": "2026-12-19T01:00:00Z"}, answered()])
         self.assertEqual(([question.call for question in questions], aside), ([1], {}))
 
+    def test_one_answer_is_one_call_however_often_it_is_sent(self):
+        """The store opens it anew for an agent that never got the answer, or that asked the same: its twin would be beside
+        the question, with the answer on it."""
+        def opened(id, t, **more):
+            return {**{field: value for field, value in answered(id).items() if field not in ANSWERED}, "t": t, "w": t, **more}
+
+        def said(id, t, at, **more):
+            return answered(id, t=t, called=at, w=at, **more)
+
+        first = [opened("d1", "2026-12-18T09:00:00Z"), said("d1", "2026-12-18T09:00:00Z", "2026-12-18T09:05:00Z")]
+        sent_again = [opened("d2", "2026-12-18T10:00:00Z"), opened("d2", "2026-12-18T10:00:00Z", w="2026-12-18T10:00:00.004Z", call=1, words="as I said"), said("d2", "2026-12-18T10:00:00Z", "2026-12-18T10:01:00Z")]
+        one_more_agent = [opened("d3", "2026-12-18T09:05:00.010Z"), said("d3", "2026-12-18T09:05:00.010Z", "2026-12-18T09:06:00Z")]
+        another_day = [opened("d4", "2026-12-19T09:00:00Z"), said("d4", "2026-12-19T09:00:00Z", "2026-12-19T09:05:00Z")]
+        another_question = [opened("d5", "2026-12-18T09:05:00.010Z", question="Is it round?"), said("d5", "2026-12-18T09:05:00.010Z", "2026-12-18T09:06:00Z", question="Is it round?")]
+        before_chief = [answered("p1", t="2026-11-18T09:00:00Z", called="2026-11-18T09:00:00Z", w="2026-11-18T09:00:00Z", imported=True)]
+        questions, aside = reading([*another_day, *sent_again, *one_more_agent, *another_question, *before_chief, *first])
+        self.assertEqual([question.id for question in questions], ["p1", "d1", "d5", "d4"])
+        self.assertEqual(aside, {"given to another one": 2})
+
     def test_a_line_that_cannot_be_read_costs_that_line_alone(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "decisions.jsonl")
