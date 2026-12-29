@@ -8,6 +8,7 @@
  * stream rather than guessing. Lengths are from RFC 6143 § 7.5 and the community extensions in rfbproto
  * (github.com/rfbproto/rfbproto), checked against what noVNC 1.7.0's `RFB.messages` writes.
  */
+import { LETTERS } from '../../../assets/browser/keymap.mjs'
 
 /** What the service did with a viewer's text: inserted it, left it to be sent as keys, or cannot tell (it may have gone
  *  in, so it is never sent as keys). */
@@ -34,11 +35,17 @@ const MAX_MESSAGE = 8 + 256 * 1024
 /**
  * The viewer's committed input-method text (#6424), one message of a private type: u8 type, u8 padding, u16 length,
  * then that many bytes of UTF-8. Xvnc puts a keysym it lacks on a spare keycode and reuses the oldest once none is
- * left, and Chrome reads a reused keycode by its old symbol, so text it can insert never goes as keys. No client
- * message in rfbproto's registry uses 200 (github.com/rfbproto/rfbproto, "Client to Server Messages"). It never reaches
- * Xvnc, which would close on a type it does not know.
+ * left, and Chrome reads a reused keycode by its old symbol. ASCII and the keymap's letters (keymap.mjs, loaded into
+ * Xvnc before Chrome starts) are on keycodes Xvnc never reuses, so they go as keys wherever the focus is. Any other text
+ * (Chinese, Japanese, Korean, emoji, other scripts) goes to the tool server, which inserts it into the page when the
+ * person's input says the focus is there, and else is sent as keys: Chinese, Japanese, Korean and emoji go to the
+ * page, not to a window of the browser's own over it. No client message in rfbproto's registry uses 200
+ * (github.com/rfbproto/rfbproto, "Client to Server Messages"). It never reaches Xvnc, which would close on a type it
+ * does not know.
  */
 const TEXT = 200
+/** What goes as keys at once: printable ASCII and the keymap's letters. */
+const AS_KEYS = new Set([...Array.from({ length: 0x5f }, (_, n) => String.fromCharCode(0x20 + n)), ...LETTERS.flat()])
 const TEXT_MAX = 4096
 /** How long a text waits for the service's word, and what may wait behind it meanwhile. Past any of them what waits
  *  goes on, and the text is not sent as keys: an insert asked for may still land. */
@@ -311,8 +318,10 @@ export class RfbShaper {
     }
     // The viewer sends Enter, Tab and BackSpace as keys around a text (#6424); a control inside one is no commit.
     if (/[\u0000-\u001f\u007f]/.test(text)) return this.shut('RFB text message holds a control character')
+    // Some input methods commit a letter and its marks apart.
+    text = text.normalize('NFC')
     // No press since the focus may have left the page: keys, into whatever has it.
-    if (!this.at) return this.keys(text)
+    if (!this.at || [...text].every(char => AS_KEYS.has(char))) return this.keys(text)
     const waiting: Waiting = { text, held: [], heldBytes: 0 }
     this.waiting = waiting
     // Whatever answers first ends the wait; a later answer finds it over and does nothing.
