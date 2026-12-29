@@ -9,6 +9,8 @@ let server: Server
 let open: Array<{ text: string; response: ServerResponse }>
 let asked: string[]
 let stopped: string[]
+/** What each call asked to think, and how much it may write with that. */
+let room: Array<[number, number]>
 let base: Pick<Reasoned, 'system' | 'access' | 'thinking' | 'maxTokens' | 'timeoutMs'>
 let release: Array<() => void>
 
@@ -16,11 +18,14 @@ beforeEach(async () => {
   open = []
   asked = []
   stopped = []
+  room = []
   release = []
   server = createServer((request, response) => {
     let body = ''
     request.on('data', (part) => { body += part }).on('end', () => {
-      const { text } = (JSON.parse(body) as { messages: Array<{ content: string }> }).messages.map(({ content }) => ({ text: content }))[0]
+      const { messages, thinking, max_tokens: most } = JSON.parse(body) as { messages: Array<{ content: string }>; thinking: { budget_tokens: number }; max_tokens: number }
+      const text = messages[0].content
+      room.push([thinking.budget_tokens, most])
       const one = { text, response }
       asked.push(text)
       open.push(one)
@@ -50,6 +55,13 @@ it('gives back what it wrote and what it thought', async () => {
   await until(() => open.length === 1)
   answer('site')
   expect(await found).toEqual({ text: 'about site', thought: 'hm', ms: expect.any(Number), tokens: 7 })
+})
+
+it('never asks to think less than a server takes, and keeps the room beside it', async () => {
+  void look('small', { thinking: 1_000, maxTokens: 1_500 })
+  void look('large', { thinking: 2_500, maxTokens: 3_500 })
+  await until(() => room.length === 2)
+  expect(room).toEqual([[1_024, 1_524], [2_500, 3_500]])
 })
 
 it('asks for its answer in pieces while someone watches, and gives back the same', async () => {

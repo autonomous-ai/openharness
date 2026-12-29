@@ -14,6 +14,10 @@ export type LookAccess = Pick<ModelAccess, 'baseUrl' | 'model' | 'key'>
 /** Calls at once, over all that make one. */
 export const AT_ONCE = 24
 
+/** A server of this format refuses a call that may think less (400). Three kinds of call asked for 1,000, and got no answer all
+ *  morning (2026-12-29). */
+const LEAST_THINKING = 1_024
+
 /** Why a call gave no answer, in fixed words that are safe to log. */
 export class LookFailed extends Error {
   constructor(readonly kind: 'cancelled' | 'timeout' | 'refused' | 'used up' | 'model' | 'unreachable' | 'unreadable') { super(`no answer from a look: ${kind}`) }
@@ -23,7 +27,7 @@ export interface Reasoned {
   system: string
   text: string
   access: LookAccess
-  /** Tokens it may think, of [maxTokens] in all. */
+  /** Tokens it may think, of [maxTokens] in all: [LEAST_THINKING] when it is less, and as many more in all. */
   thinking: number
   maxTokens: number
   /** From when its turn comes. */
@@ -122,12 +126,12 @@ async function run(call: Call): Promise<void> {
 }
 
 async function once({ system, text, access, thinking, maxTokens, onWords }: Reasoned, signal: AbortSignal): Promise<Reasoning> {
-  const since = Date.now()
+  const since = Date.now(), room = Math.max(thinking, LEAST_THINKING)
   const ask = async (key: string) => fetch(`${access.baseUrl}/v1/messages`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
     body: JSON.stringify({
-      model: access.model, max_tokens: maxTokens, temperature: 0.7, thinking: { type: 'enabled', budget_tokens: thinking },
+      model: access.model, max_tokens: maxTokens - thinking + room, temperature: 0.7, thinking: { type: 'enabled', budget_tokens: room },
       system, messages: [{ role: 'user', content: text }], ...(onWords && { stream: true }),
     }),
   })
