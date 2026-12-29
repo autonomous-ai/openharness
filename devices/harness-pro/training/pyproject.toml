@@ -1,0 +1,26 @@
+[project]
+name = "chief-training"
+version = "0"
+description = "A model of one person's calls, trained from Chief's decision log. In no Harness build."
+requires-python = "==3.12.*"
+dependencies = [
+  "accelerate==1.16.0",
+  "datasets==5.2.0",
+  "peft==0.22.0",
+  "torch==2.14.1",
+  "transformers==5.27.1",
+  "trl==1.20.0",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+# The last PyTorch built for CUDA 12.6: it runs on any NVIDIA driver from 525. PyPI's own needs 580, and setup changes no driver.
+[tool.uv.sources]
+torch = [{ index = "cu126", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true

@@ -1,0 +1,181 @@
+"""Nothing about the answer may reach the prompt, and nothing held out may reach the training."""
+
+import json
+import random
+import re
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path
+
+import made_up
+from dataset import ANSWERED, ASKED, LEFT_OUT, messages, orders, read, split
+
+ZONE = "Asia/Ho_Chi_Minh"
+TYPES = Path(__file__).parents[3] / "cli/src/chief/types.ts"
+
+
+def reading(records):
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder, "decisions.jsonl")
+        path.write_text("".join(json.dumps(record) + "\n" for record in records))
+        return read(path)
+
+
+def prompts(question):
+    return [messages(question.asked, ZONE, order) for order in orders(question)]
+
+
+def answered(id="d1", **fields):
+    return {
+        "id": id, "t": "2026-12-18T10:40:00Z", "kind": "ship", "agent": "a1", "machine": "m1", "message": 412,
+        "question": "Open the beta tonight?", "options": ["Yes", "Keep it closed"], "facts": ["31 of 31 checks pass"],
+        "spoken": "The beta is ready. Open it tonight?", "pick": 0, "why": "It is ready.", "by": "chief",
+        "call": 1, "how": "said", "called": "2026-12-18T10:45:00Z", **fields,
+    }
+
+
+class NothingLeaks(unittest.TestCase):
+    def test_every_field_of_a_decision_is_known_to_be_asked_or_not(self):
+        """A field added to the type fails here until someone says which it is."""
+        if not TYPES.exists():
+            self.skipTest("the repository is not here")
+        body = re.search(r"^export interface Decision \{\n(.*?)^\}", TYPES.read_text(), re.S | re.M).group(1)
+        fields = set(re.findall(r"^  (\w+)\??:", body, re.M))
+        self.assertEqual(fields - {*ASKED, *ANSWERED, *LEFT_OUT}, set())
+        self.assertFalse({*ASKED} & {*ANSWERED, *LEFT_OUT})
+
+    def test_the_prompt_is_the_same_whatever_the_person_answered(self):
+        """Every field but the asked ones is changed, the call too: not a letter of any prompt may move."""
+        other = {
+            "call": 0, "words": "canary words", "reason": "canary reason", "how": "typed", "called": "2026-12-19T01:00:00Z",
+            "sent": [{"agent": "canary", "ok": False, "reason": "canary"}], "outcome": "canary outcome", "pick": 1,
+            "why": "canary why", "by": "canary", "agent": "canary", "machine": "canary", "message": 7,
+            "also": [{"agent": "canary", "message": 1}], "imported": True, "a field of tomorrow": "canary",
+        }
+        self.assertEqual({*other} - {"a field of tomorrow"}, {*ANSWERED, *LEFT_OUT} - {"id"})
+        [one], _ = reading([answered()])
+        [two], _ = reading([answered(**other)])
+        self.assertNotEqual(one.call, two.call)
+        self.assertEqual(prompts(one), prompts(two))
+        self.assertNotIn("canary", json.dumps(prompts(two)))
+
+    def test_words_changed_once_the_answer_was_known_are_not_shown(self):
+        waiting = {field: value for field, value in answered().items() if field not in ANSWERED}
+        after = answered(question="Open the beta tonight? They said no.", facts=["The person keeps it closed"], spoken="It stays closed.")
+        [question], _ = reading([waiting, answered(), after])
+        self.assertEqual(question.asked["question"], "Open the beta tonight?")
+        self.assertNotIn("closed.", json.dumps(prompts(question)))
+        self.assertEqual(question.call, 1)
+
+    def test_the_persons_option_stands_once_in_each_place(self):
+        for call in range(3):
+            [question], _ = reading([answered(options=["Now", "Later", "Never"], call=call)])
+            self.assertEqual(sorted(order.index(call) for order in orders(question)), [0, 1, 2])
+            self.assertEqual(orders(question)[0], (0, 1, 2))
+
+    def test_nothing_can_be_learned_where_there_is_nothing_to_learn(self):
+        """The person flips a coin and says so in every field written after: a reader that learns which words go with
+        which answer must do no better than the coin. With any of those fields in the prompt it is right every time."""
+
+        def right(shown):
+            dice = random.Random(5)
+            records = []
+            for number, record in enumerate(made_up.decisions(1200, seed=5)):
+                if "call" in record:
+                    call = dice.randrange(2)
+                    said = ["yes", "no"][call]
+                    record |= {"options": ["Yes", "No"], "call": call, "words": f"{said} thanks", "reason": f"I say {said}",
+                               "outcome": f"it was a {said}", "how": ["said", "typed"][call]}
+                    records.append(record)
+            train, held = split(reading(records)[0])
+            by_id = {record["id"]: record for record in records}
+            seen = [Counter(), Counter()]
+            for question in train:
+                seen[question.call].update(set(shown(question, by_id).split()))
+
+            def guess(question):
+                return max((0, 1), key=lambda call: sum((seen[call][word] + 1) / (seen[1 - call][word] + 1) for word in set(shown(question, by_id).split())))
+
+            return sum(guess(question) == question.call for question in held) / len(held)
+
+        self.assertLess(abs(right(lambda question, _: messages(question.asked, ZONE)[1]["content"]) - 0.5), 0.12)
+        for field in ("words", "reason", "outcome", "how"):
+            self.assertGreater(right(lambda question, by_id: messages(question.asked, ZONE)[1]["content"] + f" {field}={by_id[question.id][field]}"), 0.9, field)
+
+
+class WhatIsRead(unittest.TestCase):
+    def test_only_an_answer_that_is_an_option_counts(self):
+        questions, aside = reading([
+            answered("said"), answered("typed", how="typed"),
+            answered("later", how="later", call=None), answered("later with a call", how="later"),
+            answered("moved on", how="moved_on", call=None), answered("another answer", call=None),
+            answered("out of range", call=2), answered("true is no option", call=True), answered("one option", options=["Yes"], call=0),
+            {field: value for field, value in answered("waiting").items() if field not in ANSWERED},
+        ])
+        self.assertEqual({question.id for question in questions}, {"said", "typed"})
+        self.assertEqual(aside, {"later": 2, "moved on": 1, "none of the options": 1, "not a decision": 3, "waiting": 1})
+
+    def test_the_last_line_of_an_id_is_how_it_stands(self):
+        questions, _ = reading([answered(call=0), answered(call=1)])
+        self.assertEqual([question.call for question in questions], [1])
+
+    def test_put_off_and_answered_the_next_day_is_an_answer(self):
+        waiting = {field: value for field, value in answered().items() if field not in ANSWERED}
+        questions, aside = reading([waiting, {**waiting, "how": "later"}, answered()])
+        self.assertEqual(([question.call for question in questions], aside), ([1], {}))
+
+    def test_a_line_that_is_cut_off_costs_that_line_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "decisions.jsonl")
+            path.write_text(json.dumps(answered()) + "\n" + json.dumps(answered("d2"))[:80])
+            questions, aside = read(path)
+        self.assertEqual((len(questions), aside), (1, {"not a decision": 1}))
+
+    def test_the_day_is_the_persons_own(self):
+        """18:30 on a Thursday in London is Friday morning in Ho Chi Minh City."""
+        [question], _ = reading([answered(t="2026-12-17T18:30:00Z")])
+        self.assertIn("When: Friday 01:30", messages(question.asked, ZONE)[1]["content"])
+        self.assertIn("When: Thursday 18:30", messages(question.asked, "Europe/London")[1]["content"])
+
+    def test_a_long_decision_stays_short(self):
+        [question], _ = reading([answered(question="why " * 5000, facts=["because " * 900] * 400, spoken="so " * 9000)])
+        self.assertLess(len(json.dumps(prompts(question)[0])), 6000)
+
+
+class WhatIsHeldOut(unittest.TestCase):
+    def days(self, count, **fields):
+        return [answered(f"d{day:03}", t=f"2026-11-{day + 1:02}T03:00:00Z", called=f"2026-11-{day + 1:02}T04:00:00Z", **fields) for day in range(count)]
+
+    def test_the_newest_fifth_is_held_out(self):
+        records = self.days(25)
+        random.Random(1).shuffle(records)
+        train, held = split(reading(records)[0])
+        self.assertEqual([question.id for question in held], ["d020", "d021", "d022", "d023", "d024"])
+        self.assertEqual(len(train), 20)
+        self.assertLess(max(question.at for question in train), min(question.at for question in held))
+
+    def test_it_is_the_time_of_the_answer_that_counts(self):
+        """Asked long ago and answered last: the newest the person has said."""
+        records = self.days(10)
+        records[0]["called"] = "2026-12-01T00:00:00Z"
+        self.assertIn("d000", [question.id for question in split(reading(records)[0])[1]])
+
+    def test_a_call_from_before_chief_trains_and_is_never_held_out(self):
+        old = [{**record, "id": f"old {record['id']}", "t": "2025-01-01T00:00:00Z", "called": None, "imported": True} for record in self.days(20)]
+        train, held = split(reading(old + self.days(10))[0])
+        self.assertEqual(sum(question.imported for question in train), 20)
+        self.assertEqual([question.id for question in held], ["d008", "d009"])
+
+    def test_a_call_brought_in_that_is_as_new_as_the_held_out_is_dropped(self):
+        """The log may hold the same one: training on it would show the answer."""
+        twice = {**self.days(10)[9], "id": "the same again", "imported": True}
+        train, held = split(reading([*self.days(10), twice])[0])
+        self.assertNotIn("the same again", [question.id for question in train + held])
+
+    def test_brought_in_alone_holds_nothing_out(self):
+        self.assertEqual(split(reading(self.days(20, imported=True))[0])[1], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

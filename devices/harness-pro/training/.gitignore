@@ -1,0 +1,6 @@
+# People's folders, the lock of a run, and what setup.sh installs: never in the repository.
+/home/
+/people/
+/.lock
+/.venv/
+__pycache__/
