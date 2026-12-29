@@ -52,7 +52,14 @@ it('a voice counts against how loud theirs mostly is, once that is known, and ne
   expect(nearer(-20, theirs)).toBeCloseTo(1.2)
   expect(nearer(-32, theirs)).toBeCloseTo(-2.4)
   expect([nearer(-60, theirs), nearer(0, theirs)]).toEqual([-3, 3])
-  expect([nearer(-32, theirs.slice(1)), nearer(undefined, theirs)]).toEqual([0, 0])
+  expect([nearer(-32, []), nearer(undefined, theirs)]).toEqual([0, 0])
+})
+
+// Somebody new: five sentences are most of their first talk, and a yes from the next table was sent in it.
+it('a voice known by one sentence says something, and less than one known by five, which may have begun with a loud "Hello?"', () => {
+  expect([[-20], [-20, -20], [-20, -20, -20], [-20, -20, -20, -20], [-20, -20, -20, -20, -20]].map((theirs) => Math.round(nearer(-28, theirs) * 100) / 100)).toEqual([-0.72, -0.96, -1.08, -1.15, -1.2])
+  expect(nearer(-42, [-22])).toBeCloseTo(-2.88)
+  expect(nearer(-24, [-10, -24])).toBeGreaterThan(0)
 })
 
 it('what else was heard lately says where they are: at home all may be for Chief, in a full office little is', () => {

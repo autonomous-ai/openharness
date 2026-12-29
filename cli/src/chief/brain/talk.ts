@@ -333,14 +333,15 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     // Code itself is sure whose they are.
     const isTheirs = turn.isCall || (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh)
     if (isTheirs) room.heard(-Infinity)
-    const voice = nearer(turn.loud, talk.past.flatMap(({ loud }) => (loud === undefined ? [] : [loud])))
-    /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first. Their yes to that is one
-     *  from wherever they stand: who is farther away themselves would be asked for ever. */
+    const known = talk.past.flatMap(({ loud }) => (loud === undefined ? [] : [loud])), voice = nearer(turn.loud, known)
+    /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, and so is the first of
+     *  somebody new, whose voice nothing tells from the others yet. Their yes to that is one from wherever they stand: who is farther away
+     *  themselves would be asked for ever. */
     const doubtsFar = (): void => {
       const { offer, crowd, again, later, leaves } = turn.stands
-      if (voice > FAR || room.lean() > 0 || turn.put?.how === 'back' || offer || crowd || again || later || leaves) return
+      if (turn.loud === undefined || (known.length && voice > FAR) || room.lean() > 0 || turn.put?.how === 'back' || offer || crowd || again || later || leaves) return
       Object.assign(turn, { unsure: turn.heard.split(/\s+/), loud: undefined })
-      turn.code.push('they were heard from much farther away than they mostly are, in a full office: what that would send is asked first')
+      turn.code.push(`${known.length ? 'they were heard from much farther away than they mostly are' : 'their voice is not known yet'}, in a full office: what that would send is asked first`)
     }
     if (isTheirs) return true
     if (turn.isSure) { doubtsFar(); return true }

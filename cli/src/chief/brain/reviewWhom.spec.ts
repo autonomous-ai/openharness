@@ -185,9 +185,32 @@ describe('a judge that is wrong as it can be', () => {
     await known(true); expect(await say('tell Shelf to stop', -34)).toMatch(/^Shall I tell Shelf/); expect(whose()).toEqual([])
     expect(await say('tell Site to wait', -20)).toMatch(/^Sent/); expect(whose()).toEqual(['Site: Wait.'])
   })
-  it('F5 and where nobody can say how loud it was, or how loud they mostly are, it is as before', async () => {
+  it('F5 and where nobody can say how loud it was, it is as before', async () => {
     odds = -6; await say('how is Site'); for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train', 'he never called me back']) await say(words)
-    await puts(); expect(await say('yes', -50)).toMatch(/^Sent/)
+    await puts(); expect(await say('yes')).toMatch(/^Sent/)
+  })
+
+  // Somebody new, in their first talk: the first yes there was sent whoever said it, as five sentences of theirs had to be known.
+  const others = async (): Promise<void> => {
+    odds = -6; for (const words of ['they sat there for an hour', 'the soup was too hot', 'she took the train', 'he never called me back']) await say(words, -42)
+    odds = 6
+  }
+  it.each(['yeah', 'yes, open it', 'no'])('N1 "%s" from the next table, with one sentence of theirs known', async (words) => {
+    await say('how is Site', -22); await others(); await puts()
+    expect(await say(words, -42)).toMatch(/\?$/); expect(whose()).toEqual([])
+    expect(await say('yes', -24)).not.toBe(''); expect(whose()).toHaveLength(1)
+  })
+  it('N2 their own yes goes at once, though it is said lower than their first words were', async () => {
+    await say('hello, how is Site', -18); await others(); await puts(); expect(await say('yes', -27)).toMatch(/^Sent/)
+  })
+  it('N3 with nothing known of their voice the first yes in a full office is said back, whoever it is, and theirs goes at once from then on', async () => {
+    await say('how is Site'); await others(); await puts()
+    expect(await say('yes', -30)).toMatch(/\?$/); expect(whose()).toEqual([])
+    expect(await say('yes', -30)).toMatch(/Sent|Done|have it/); expect(whose()).toEqual(['Site: Yes, open it'])
+    await puts(); expect(await say('yes', -31)).toMatch(/Sent|Done|have it/); expect(whose()).toHaveLength(2)
+  })
+  it('N4 and where nobody else was heard their first yes goes at once', async () => {
+    await puts(); expect(await say('yes', -45)).toMatch(/^Sent/)
   })
 
   // A quiet desk, and a full office, for a day, with a model that is wrong one time in ten.

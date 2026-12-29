@@ -63,11 +63,12 @@ export function openRoom(now: () => number): Room {
 const FURTHER = 4
 /** What a dB is worth beside the words, fitted to those sentences. */
 const PER_DB = 0.3
-/** A voice has to be known before it says anything: theirs, in so many sentences. */
+/** Their voice is known by so many sentences. By fewer it says less: the first may have been a loud "Hello?". Nothing at all until then let
+ *  a yes from the next table through in the first talk of whoever is new. */
 const KNOWN = 5
 /** For Chief, or against it, by how loud it was against how loud they mostly are. Both in dB of full scale. */
 export function nearer(loud: number | undefined, theirs: readonly number[]): number {
-  if (loud === undefined || theirs.length < KNOWN) return 0
-  const usual = [...theirs].sort((a, b) => a - b)[theirs.length >> 1]!
-  return Math.max(-3, Math.min(3, PER_DB * (loud - usual + FURTHER)))
+  if (loud === undefined || !theirs.length) return 0
+  const usual = [...theirs].sort((a, b) => a - b)[(theirs.length - 1) >> 1]!, n = Math.min(KNOWN, theirs.length)
+  return Math.max(-3, Math.min(3, n / (n + 1) * (KNOWN + 1) / KNOWN * PER_DB * (loud - usual + FURTHER)))
 }

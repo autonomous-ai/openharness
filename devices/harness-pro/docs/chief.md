@@ -411,11 +411,11 @@ Chief to devices:
   that sounds like a name) is answered at home, as is what they add in a few words right after "Sent!", and asked about in a full
   office. For all else the model is asked first, for one word, "chief" or "room", and how sure it is of it:
   0.3 s. Three things go with that: what code saw in the words; how loud the voice was against how loud theirs mostly is (`loud` of
-  the exchanges code was sure of, a number and no sound); and what else was heard within ten minutes, so that at home all that may
+  the exchanges code was sure of, a number and no sound), from their first sentence on and in full from the fifth; and what else was heard within ten minutes, so that at home all that may
   be for Chief is, and in a full office little. The model may be wrong: who says the same again is heard at home, and who stopped
   Chief with a touch or says it twice is likelier meant in an office. Until it has answered nothing is said, no "Let me look." either.
-  In a full office a yes or an order from much farther away than theirs mostly come from is said back before it sends anything; the
-  yes to that is one from anywhere. Chief never says the room back to it. A hum may be anybody's: it is a yes to "Got a minute?"
+  In a full office a yes or an order from much farther away than theirs mostly come from is said back before it sends anything, and so is
+  the first of somebody whose voice is not known yet; the yes to that is one from anywhere. Chief never says the room back to it. A hum may be anybody's: it is a yes to "Got a minute?"
   alone, and what else was asked is asked once more in a few words.
 - **A decision is put in its own words alone**, by code (`brain/near.ts`). Where the model's answer comes near one that waits and
   nothing is before them, that one is put whole; but a plain question of theirs is answered, and never met with one they did not
