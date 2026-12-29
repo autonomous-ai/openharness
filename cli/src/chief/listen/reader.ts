@@ -22,6 +22,8 @@ const READS_AT_ONCE = 8
 const LIST_MS = 5 * 60_000
 const PRUNE_MS = 6 * 60 * 60_000
 const SAVE_MS = 1_000
+/** How long a reader of one agent waits for what it is writing now. */
+const FRESH_MS = 1_500
 /** Chief starts with what it has when this computer cannot be read by then. */
 const FIRST_READ_MS = 20_000
 
@@ -78,7 +80,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
   const kept = new Kept(folder), reads = new Slots(READS_AT_ONCE), stateFile = join(folder, 'state.json')
   const computers = new Map<string, Computer>(), followers = new Set<(change: ChiefChange) => void>()
   const timers = new Set<NodeJS.Timeout>()
-  let isClosed = false, saving: NodeJS.Timeout | null = null
+  let isClosed = false, saving: NodeJS.Timeout | null = null, written = ''
 
   const agents = (): ChiefAgent[] => [...computers.values()].flatMap((computer) => [...computer.agents.values()].map(({ agent }) => agent))
   const machines = (): ReturnType<Reader['machines']> => [...computers.values()].map(({ id, name, isReachable }) => ({ id, name, reachable: isReachable }))
@@ -87,7 +89,9 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     if (saving) clearTimeout(saving)
     saving = null
     const marks: Marks = Object.fromEntries([...computers.values()].flatMap((computer) => computer.known().map(({ agent, ...read }) => [agent.id, read])))
-    try { atomicWriteFile(stateFile, JSON.stringify({ machines: machines(), agents: agents(), marks }), 'cache') } catch (error) { log(`[chief] listen: state.json was not written · ${errorKind(error)}`) }
+    const state = JSON.stringify({ machines: machines(), agents: agents(), marks })
+    if (state === written) return
+    try { atomicWriteFile(stateFile, state, 'cache'); written = state } catch (error) { log(`[chief] listen: state.json was not written · ${errorKind(error)}`) }
   }
   const moved = (): void => { if (!isClosed) saving ??= setTimeout(save, SAVE_MS) }
 
@@ -148,7 +152,7 @@ export async function createReader({ folder, log }: { folder: string; log: Log }
     async read(id, options) {
       const computer = computerOf(id)
       if (!computer) return []
-      if (options?.before === undefined) await Promise.race([computer.refresh(id), new Promise<void>((done) => { setTimeout(done, 3_000).unref() })])
+      if (options?.before === undefined) await Promise.race([computer.refresh(id), new Promise<void>((done) => { setTimeout(done, FRESH_MS).unref() })])
       return kept.read(computer.id, id, options)
     },
     search: (words, options) => search(kept, words, { ...options, agentOf: (machine, id) => computers.get(machine)?.agents.get(id)?.agent }),

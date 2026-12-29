@@ -6,7 +6,7 @@
 
 /** One thing written in an agent's conversation, as Listen keeps it: a line of `events/<machine>/<agent>.jsonl`. */
 export interface ChiefMessage {
-  /** Its number in that agent's file, from 1. Never reused, so a decision can name the message it came from. */
+  /** Its number in that agent's file, higher for newer. Never reused, so a decision can name the message it came from. */
   n: number
   /** When it was written, ISO. */
   at: string

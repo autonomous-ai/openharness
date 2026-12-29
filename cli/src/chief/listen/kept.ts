@@ -3,7 +3,7 @@
  * (devices/harness-pro/docs/chief.md, "Design: what is stored"). A file is only ever added to, but for what is too old:
  * a line a crash cut is taken off before the next is written, and no number is used twice.
  */
-import { appendFileSync, closeSync, fstatSync, ftruncateSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
+import { appendFileSync, closeSync, fstatSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { atomicWriteFile, secureStateDirectory } from '../../lib/secureState.js'
@@ -112,12 +112,14 @@ export class Kept {
     return last
   }
 
-  /** Writes [lines] after the newest, numbered from past [least] at least. On disk once it returns. */
+  /** Writes [lines] after the newest, numbered from past [least] at least. On disk once it returns. Throws once Chief's
+   *  folder is gone: the person had it forgotten, and nothing of it is made again. */
   append(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, least = 0): KeptLine[] {
     const path = this.path(machine, agent)
     let n = Math.max(least, this.last(machine, agent))
     const numbered = lines.map((line): KeptLine => ({ n: ++n, ...line }))
-    secureStateDirectory(join(this.folder, machine))
+    try { mkdirSync(join(this.folder, machine), { mode: 0o700 }) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+    secureStateDirectory(join(this.folder, machine), false)
     try {
       // not a state file: lines are added to it, and a torn last one is taken off at the next start
       appendFileSync(path, numbered.map((line) => `${JSON.stringify(line)}\n`).join(''), { mode: 0o600 })
@@ -129,12 +131,12 @@ export class Kept {
     return numbered
   }
 
-  /** Puts [lines] before the oldest there is, numbered up to it, as many as there are numbers for; [amend] sees each line
-   *  that was there. */
-  prepend(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, amend: (line: KeptLine) => KeptLine = (line) => line): KeptLine[] {
+  /** Puts [lines] before the oldest there is, numbered up to it, as many as there are numbers for past [after]; [amend]
+   *  sees each line that was there. */
+  prepend(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, after = 0, amend: (line: KeptLine) => KeptLine = (line) => line): KeptLine[] {
     const there: KeptLine[] = []
     for (const line of newestFirst(this.path(machine, agent))) { const kept = parseLine(line); if (kept) there.push(amend(kept)) }
-    const first = there.at(-1)?.n ?? this.last(machine, agent) + 1, put = first > 1 ? lines.slice(1 - first) : []
+    const first = there.at(-1)?.n ?? this.last(machine, agent) + 1, room = first - 1 - after, put = room > 0 ? lines.slice(-room) : []
     const numbered = put.map((line, i): KeptLine => ({ n: first - put.length + i, ...line }))
     if (there.length) atomicWriteFile(this.path(machine, agent), [...numbered, ...there.reverse()].map((line) => `${JSON.stringify(line)}\n`).join(''), 'cache')
     return there.length ? numbered : []

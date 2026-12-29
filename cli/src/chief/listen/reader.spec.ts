@@ -100,6 +100,19 @@ describe('this computer', () => {
     expect(reader!.agent(agent.id)!.personAt).toBe(new Date(second).toISOString())
   })
 
+  it('gives a prompt the time it came at, though it is read with what followed', async () => {
+    const agent = here.agent('api')
+    here.turn(agent, 'one', 'first')
+    await open()
+    here.now += 3_600_000
+    here.prompt(agent, 'two')
+    const at = Date.parse(String(agent.row.updatedAt))
+    here.call(agent, 'Bash', { command: 'ls' })
+    here.push(agent, 'user_message')
+    await until(async () => expect(await kept(agent.id)).toContain('person: two'))
+    expect(Math.abs(Date.parse(reader!.agent(agent.id)!.personAt) - at)).toBeLessThan(5_000)
+  })
+
   it('hears a turn as it is pushed, says when it ended, and asks for nothing while nothing happens', async () => {
     const agent = here.agent('api')
     here.turn(agent, 'one', 'first')
@@ -118,7 +131,7 @@ describe('this computer', () => {
     expect(here.asked('agents_watch').every((ask) => ask.turnsOnly === true)).toBe(true)
   })
 
-  it('reads what an engine wrote a moment after its turn was told over', async () => {
+  it('reads what an engine wrote well after its turn was told over, and then looks no more', async () => {
     const agent = here.agent('api')
     here.turn(agent, 'one', 'first')
     await open()
@@ -126,8 +139,14 @@ describe('this computer', () => {
     agent.row.activity = { state: 'idle' }
     here.push(agent, 'turn_ended')
     await until(async () => expect(await kept(agent.id)).toContain('person: two'))
+    await new Promise((done) => { setTimeout(done, 30) })
     here.say(agent, 'late words')
     await until(async () => expect(await kept(agent.id)).toContain('agent: late words'))
+    // The look that was due already is the last.
+    await new Promise((done) => { setTimeout(done, 350) })
+    const looks = here.asked('agents_list').length
+    await new Promise((done) => { setTimeout(done, 200) })
+    expect(here.asked('agents_list').length).toBe(looks)
   })
 
   it('finds an agent that is new by the registry, which the daemon tells no tool of', async () => {
@@ -157,6 +176,26 @@ describe('this computer', () => {
     expect(here.mostRunning).toBeLessThanOrEqual(8)
     expect(here.mostRunning).toBeGreaterThan(4)
     expect(other.mostRunning).toBeLessThanOrEqual(8)
+  })
+
+  it('reads a cloud agent as its maker keeps it, and looks at it as nothing is pushed of one', async () => {
+    const agent = here.agent('devin', { engine: 'devin-cloud', location: 'cloud', sessionId: undefined, activity: undefined, cloud: { state: 'idle' } })
+    const say = (from: string, text: string): void => {
+      here.cloud.set(agent.id, [...here.cloud.get(agent.id) ?? [], { id: text, from, text, at: here.time() }])
+      agent.row.updatedAt = here.time()
+      here.now += 1_000
+    }
+    const at = here.now
+    say('person', 'open a pull request')
+    say('agent', 'It is open.')
+    await open()
+    expect(await reader!.read(agent.id)).toEqual([{ n: 1, at: new Date(at).toISOString(), from: 'person', text: 'open a pull request' }, { n: 2, at: new Date(at + 1_000).toISOString(), from: 'agent', text: 'It is open.' }])
+    agent.row.cloud = { state: 'working' }
+    say('person', 'merge it')
+    await until(async () => expect(await kept(agent.id)).toHaveLength(3))
+    agent.row.cloud = { state: 'needs_input' }
+    say('agent', 'Which branch?')
+    await until(() => expect(changes.at(-1)).toMatchObject({ agent: { state: 'asking', engine: 'Devin Cloud' }, messages: [{ text: 'Which branch?' }], ended: true }))
   })
 
   it('leaves out an agent that has said nothing, and a terminal', async () => {
@@ -307,6 +346,22 @@ describe('another computer', () => {
   })
 })
 
+describe('questions on another computer', () => {
+  it('are known as its line opens, and gone once its screen no longer asks', async () => {
+    const agent = other.agent('ios', { activity: { state: 'idle' } })
+    other.turn(agent, 'build it', 'Built.')
+    other.questions.set(agent.id, { requestId: 'd1', questions: [], dialog: 'sign_in', line: 'Sign in' })
+    other.screens.set(agent.id, { activity: 'needs_input', dialog: 'sign_in' })
+    await open()
+    await until(() => expect(reader!.agent(agent.id)).toMatchObject({ state: 'asking', question: { id: 'd1', text: 'Sign in' } }))
+    await until(() => expect(other.asked('agent_close').length).toBeGreaterThan(1))
+    expect(reader!.agent(agent.id)).toMatchObject({ state: 'asking' })
+    other.screens.set(agent.id, { activity: 'idle' })
+    await until(() => expect(reader!.agent(agent.id)).toMatchObject({ state: 'idle' }))
+    expect((await kept(agent.id)).filter((line) => line === 'agent: Sign in')).toHaveLength(1)
+  })
+})
+
 describe('never another account\'s', () => {
   it('asks only the account\'s own computers, never one shared with it', async () => {
     const body = { data: { machines: [{ machineId: 'here', name: 'Desk', status: 'running' }, { machineId: 'lent', name: 'Lent', status: 'running', share: { ownerName: 'Bob' } }, { machineId: '../x', status: 'running' }],
@@ -327,6 +382,9 @@ describe('never another account\'s', () => {
     await new Promise((done) => { setTimeout(done, 60) })
     const read = [...here.asked('session_get'), ...other.asked('session_get')].map((ask) => ask.sessionId)
     for (const agent of [guest, inHome, theirs]) expect(read).not.toContain(agent.sessionId)
+    // Each is asked of once.
+    const asked = other.asked('agent_messages').flatMap(({ action, agentIds }) => (action === 'who' ? agentIds as string[] : []))
+    expect(asked.filter((id) => id === theirs.id)).toHaveLength(1)
     expect((await reader!.search('secret plan')).map(({ agent }) => agent.id).sort()).toEqual([mine.id, own.id].sort())
   })
 
@@ -400,6 +458,19 @@ describe('who wrote it', () => {
     expect(reader!.agent(agent.id)).toMatchObject({ person: 0, personAt: new Date(at).toISOString() })
   })
 
+  it('keeps nothing from over 30 days ago, and knows the agent and when they wrote all the same', async () => {
+    const agent = here.agent('api')
+    here.now -= 40 * 86_400_000
+    const at = here.now
+    here.turn(agent, 'long ago', 'Yes.')
+    here.now += 40 * 86_400_000
+    await open()
+    expect(await reader!.read(agent.id)).toEqual([])
+    expect(reader!.agent(agent.id)).toMatchObject({ state: 'idle', last: 0, personAt: new Date(at).toISOString() })
+    here.turn(agent, 'and now', 'Now.')
+    await until(async () => expect(await kept(agent.id)).toEqual(['person: and now', 'agent: Now.']))
+  })
+
   it('names the agent that started one', async () => {
     const lead = here.agent('lead'), child = here.agent('child', { startedBy: 'agent', parentAgentId: lead.id }), far = here.agent('far', { startedBy: 'agent' })
     for (const agent of [lead, child, far]) here.turn(agent, 'hi', 'hello')
@@ -421,7 +492,7 @@ describe('a question on its screen', () => {
     here.questions.set(agent.id, ASKED)
     here.push(agent, 'commander_question', { requestId: 'q1' })
     await until(() => expect(reader!.agent(agent.id)).toMatchObject({ state: 'asking', question: { id: 'q1', text: 'Which database?', options: ['Postgres', 'SQLite'] } }))
-    expect(changes.at(-1)!.agent.state).toBe('asking')
+    await until(() => expect(changes.at(-1)?.agent.state).toBe('asking'))
     expect(changes.filter(({ ended, agent: { state } }) => ended && state === 'asking')).not.toHaveLength(0)
     expect(await kept(agent.id)).toEqual(['person: one', 'agent: first', 'person: pick one', 'agent: Which database?\n- Postgres: What we run\n- SQLite: Simple'])
     here.questions.clear()
@@ -520,6 +591,66 @@ describe('what does not go as it should', () => {
     expect(reader!.agents().map(({ id }) => id)).toEqual([back.id])
     expect(() => statSync(join(folder, 'events', 'here', `${gone.id}.jsonl`))).toThrow()
     expect(file('here', back.id)).toHaveLength(2)
+  })
+
+  it('keeps an agent in no list whose computer still knows it, as after a restart of the daemon', async () => {
+    const agent = here.agent('api')
+    here.turn(agent, 'one', 'first')
+    await open()
+    here.agents.delete(agent.id)
+    here.held.push(agent)
+    here.push(agent, 'agent_deleted')
+    await until(() => expect(here.asked('session_get').filter(({ sessionId }) => sessionId === agent.id).length).toBeGreaterThan(1))
+    expect(reader!.agent(agent.id)).toMatchObject({ state: 'stopped' })
+    here.held = []
+    here.agents.set(agent.id, agent)
+    here.turn(agent, 'two', 'second')
+    rosterChanged()
+    await until(async () => expect(await kept(agent.id)).toEqual(['person: one', 'agent: first', 'person: two', 'agent: second']))
+  })
+
+  it('does not ask again and again for a conversation that cannot be read, and reads it once it moves and can', async () => {
+    const good = here.agent('good'), agent = here.agent('bad')
+    here.turn(good, 'hi', 'hello')
+    here.turn(agent, 'one', 'first')
+    here.broken.add(agent.id)
+    deps.pace = { ...FAST, retry: 1 }
+    await open()
+    const tries = (): number => here.asked('session_get').filter(({ sessionId }) => sessionId === agent.sessionId).length
+    await until(() => expect(tries()).toBe(6))
+    for (let i = 0; i < 5; i++) { here.turn(good, `${i}`, 'ok'); await new Promise((done) => { setTimeout(done, 15) }) }
+    expect(tries()).toBe(6)
+    expect(logs).toEqual(['[chief] listen: a conversation was not read · AgentClientError ENGINE_TRANSCRIPT_REFUSED'])
+    here.broken.clear()
+    here.turn(agent, 'two', 'second')
+    await until(async () => expect(await kept(agent.id)).toEqual(expect.arrayContaining(['person: two', 'agent: second'])))
+  })
+
+  it('goes on by the words where an engine wrote its history anew', async () => {
+    const agent = here.agent('api')
+    for (let i = 0; i < 5; i++) here.turn(agent, `ask ${i}`, `answer ${i}`)
+    await open()
+    await until(async () => expect(await kept(agent.id)).toHaveLength(10))
+    // The same words under other names, as a conversation that is moved has them.
+    agent.lines = agent.lines.map((line) => JSON.stringify({ ...JSON.parse(line), uuid: `moved-${JSON.parse(line).uuid}` }))
+    here.turn(agent, 'ask 5', 'answer 5')
+    await until(async () => expect((await kept(agent.id)).slice(-2)).toEqual(['person: ask 5', 'agent: answer 5']))
+    expect(await kept(agent.id)).toHaveLength(12)
+  })
+
+  it('writes nothing once it is closed, whatever was being read', async () => {
+    const agent = here.agent('api')
+    here.turn(agent, 'one', 'first')
+    await open()
+    let release = (): void => {}
+    here.gate = new Promise((done) => { release = done })
+    here.turn(agent, 'two', 'second')
+    await until(() => expect(here.running).toBe(1))
+    await reader!.close()
+    const before = file('here', agent.id)
+    release()
+    await new Promise((done) => { setTimeout(done, 30) })
+    expect(file('here', agent.id)).toEqual(before)
   })
 
   it('opens with what it has when this computer does not answer', async () => {

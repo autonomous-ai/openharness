@@ -29,6 +29,11 @@ export class FakeComputer {
   questions = new Map<string, Record<string, unknown>>()
   screens = new Map<string, Record<string, unknown>>()
   hasWho = true
+  /** Agents in no list, which their computer knows all the same: one that waits to be started again. */
+  held: FakeAgent[] = []
+  broken = new Set<string>()
+  /** Cloud agents' conversations, by agent. */
+  readonly cloud = new Map<string, Array<{ id: string; from: string; text: string; at: string }>>()
   /** A page of more events than this is too large for a reply. */
   largest = Infinity
   now = Date.parse('2026-12-29T09:00:00.000Z')
@@ -119,9 +124,14 @@ export class FakeComputer {
         return !row || row.status === 'stopped' ? [] : this.guests.has(agentId) ? [{ agentId, guest: true }] : [{ agentId, state: (row.activity as { state?: string } | undefined)?.state ?? 'unknown' }]
       }) }
     }
+    if (type === 'cloud_transcript') {
+      const all = this.cloud.get(String(payload.agentId)) ?? []
+      return { messages: all.slice(Number(payload.after)), total: all.length }
+    }
     if (type === 'agent_messages') return { messages: this.messages.filter((row) => !payload.tabId || row.tabId === payload.tabId) }
-    const agent = [...this.agents.values()].find((one) => one.sessionId === payload.sessionId)
+    const agent = [...this.agents.values(), ...this.held].find((one) => one.sessionId === payload.sessionId || one.id === payload.sessionId)
     if (!agent) return { error: 'NOT_FOUND' }
+    if (type === 'session_get' && this.broken.has(agent.id)) return { error: 'ENGINE_TRANSCRIPT_REFUSED', retryable: false }
     if (type === 'session_tail') return this.tail(agent, payload)
     this.running++
     this.mostRunning = Math.max(this.mostRunning, this.running)

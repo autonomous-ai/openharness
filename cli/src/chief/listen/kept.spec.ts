@@ -70,7 +70,7 @@ describe('an agent\'s file', () => {
   it('takes the day before the first turn in front, numbered up to it', () => {
     const kept = new Kept(folder)
     kept.append('m', 'a', [line('now')], 10_000)
-    expect(kept.prepend('m', 'a', [line('one'), line('two')], (one) => ({ ...one, from: 'other' })).map(({ n }) => n)).toEqual([9_999, 10_000])
+    expect(kept.prepend('m', 'a', [line('one'), line('two')], 0, (one) => ({ ...one, from: 'other' })).map(({ n }) => n)).toEqual([9_999, 10_000])
     expect(texts(new Kept(folder))).toEqual(['9999 one', '10000 two', '10001 now'])
     expect(kept.read('m', 'a').map(({ from }) => from)).toEqual(['agent', 'agent', 'other'])
     expect(kept.append('m', 'a', [line('next')])[0].n).toBe(10_002)
@@ -81,6 +81,9 @@ describe('an agent\'s file', () => {
     kept.append('m', 'a', [line('now')], 2)
     expect(kept.prepend('m', 'a', [line('a'), line('b'), line('c')]).map(({ n, text }) => `${n}${text}`)).toEqual(['1b', '2c'])
     expect(kept.prepend('m', 'a', [line('z')])).toEqual([])
+    // Nor one that was another message's before it went with its age.
+    kept.append('m', 'b', [line('now')], 412 + 3)
+    expect(kept.prepend('m', 'b', Array.from({ length: 9 }, () => line('x')), 412).map(({ n }) => n)).toEqual([413, 414, 415])
     expect(kept.prepend('m', 'nobody', [line('z')])).toEqual([])
   })
 })
@@ -120,6 +123,15 @@ describe('what is taken out', () => {
     kept.forget('m', 'a')
     expect(existsSync(kept.path('m', 'a'))).toBe(false)
   })
+})
+
+it('makes nothing again of a folder the person had forgotten', () => {
+  const kept = new Kept(folder)
+  kept.append('m', 'a', [line('one')])
+  rmSync(folder, { recursive: true })
+  expect(() => kept.append('m', 'a', [line('two')])).toThrow('ENOENT')
+  expect(() => kept.append('m2', 'b', [line('two')])).toThrow('ENOENT')
+  expect(existsSync(folder)).toBe(false)
 })
 
 it('takes no id for a file\'s name that could be another path', () => {

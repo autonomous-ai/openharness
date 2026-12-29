@@ -25,12 +25,12 @@ export function holds(mark: Mark, said: readonly Said[], kept: readonly KeptLine
  * its history anew. Null when they do not meet. [isWhole]: nothing comes before [said] in its conversation.
  */
 export function newAfter(kept: readonly KeptLine[], said: readonly Said[], isWhole: boolean): number | null {
-  for (let let_go = 0; let_go <= LET_GO && let_go < kept.length; let_go++) {
-    const end = kept.length - 1 - let_go
+  for (let letGo = 0; letGo <= LET_GO && letGo < kept.length; letGo++) {
+    const end = kept.length - 1 - letGo
     for (let at = said.length - 1; at >= 0; at--) {
       let same = 0
       while (same < CONTEXT && end - same >= 0 && at - same >= 0 && isSame(kept[end - same], said[at - same])) same++
-      if (same === CONTEXT || same >= LEAST && (end - same < 0 || at - same < 0) || same > 0 && let_go === 0 && isWhole && at - same < 0) return at + 1
+      if (same === CONTEXT || same >= LEAST && (end - same < 0 || at - same < 0) || same > 0 && letGo === 0 && isWhole && at - same < 0) return at + 1
     }
   }
   return null
