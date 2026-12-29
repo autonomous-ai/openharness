@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { PITCHES, spoken, TAPS, unspoken, type Family, type Tap } from './__fixtures__/voiceClips.js'
 import { VoiceLevel } from './voiceLevel.js'
 
 const pcm = (...samples: number[]) => {
@@ -10,9 +11,10 @@ const pcm = (...samples: number[]) => {
 
 describe('VoiceLevel', () => {
   const level = (...parts: Buffer[]) => {
-    const running = new VoiceLevel()
+    const running = new VoiceLevel(16_000)
     for (const part of parts) running.add(part)
-    return running.read()
+    const { peak, rms } = running.read()
+    return { peak, rms }
   }
 
   it('is zero for silence and for no audio at all', () => {
@@ -34,5 +36,174 @@ describe('VoiceLevel', () => {
     // sqrt((9 + 16 + 10000) / 3) = 57.8
     expect(level(pcm(3, -4), pcm(100))).toEqual({ peak: 100, rms: 58 })
     expect(level(pcm(3, -4, 100))).toEqual({ peak: 100, rms: 58 })
+  })
+})
+
+// Full scale is where the dial's mic saturates: peak alone cannot tell one touched sample from a flat-topped clip.
+describe('VoiceLevel clip', () => {
+  /** [n] samples of 1000, with [clipped] of them at full scale, alternating +32767 and -32768. */
+  const clipping = (n: number, clipped: number) => {
+    const every = Math.floor(n / clipped)
+    return pcm(...Array.from({ length: n }, (_, i) => i % every ? 1000 : (i / every) % 2 ? -32768 : 32767))
+  }
+  const clip = (...parts: Buffer[]) => {
+    const level = new VoiceLevel(16_000)
+    for (const part of parts) level.add(part)
+    return level.read().clip
+  }
+
+  it('is the share of samples at full scale, per mille', () => {
+    expect(clip(clipping(16_000, 16))).toBe(1)
+    expect(clip(clipping(16_000, 5))).toBe(0.31)
+  })
+
+  it('does not count a sample just under full scale', () => {
+    expect(clip(pcm(32766, -32767, 0, 0))).toBe(0)
+  })
+
+  it('is zero for a clean recording and for no audio', () => {
+    expect(clip(pcm(1000, -1000))).toBe(0)
+    expect(clip()).toBe(0)
+  })
+
+  it('counts across adds split at an odd sample offset', () => {
+    const whole = clipping(16_000, 16)
+    expect(clip(whole.subarray(0, 2 * 8001), whole.subarray(2 * 8001))).toBe(1)
+  })
+})
+
+/** [ms] of alternating ±[amp] at [rate]. */
+const tone = (ms: number, amp: number, rate = 16_000) => {
+  const samples = Math.round(ms * rate / 1000)
+  return pcm(...Array.from({ length: samples }, (_, i) => i % 2 ? -amp : amp))
+}
+
+// The dial firmware's own voice gate (voice_buffer.c voice_gate_feed): 10 ms blocks, a block loud when its mean |sample|
+// is over 600, heard once 320 ms of loud blocks run unbroken.
+describe('VoiceLevel heard', () => {
+  const heard = (rate: number, ...parts: Buffer[]) => {
+    const level = new VoiceLevel(rate)
+    for (const part of parts) level.add(part)
+    return level.read().heard
+  }
+
+  it('hears 320 ms of loud blocks, not 310 ms', () => {
+    expect(heard(16_000, tone(320, 1000))).toBe(true)
+    expect(heard(16_000, tone(310, 1000), tone(500, 0))).toBe(false)
+  })
+
+  it('a block is loud only when its mean is over 600', () => {
+    expect(heard(16_000, tone(400, 600))).toBe(false)
+    expect(heard(16_000, tone(400, 601))).toBe(true)
+  })
+
+  it('a quiet block between resets the run', () => {
+    expect(heard(16_000, tone(200, 1000), tone(10, 0), tone(200, 1000))).toBe(false)
+  })
+
+  it('hears a loud run split across two adds at an odd sample offset', () => {
+    const run = tone(330, 1000)
+    expect(heard(16_000, run.subarray(0, 2 * 2501), run.subarray(2 * 2501))).toBe(true)
+  })
+
+  it('a tap is not heard, however loud', () => {
+    expect(heard(16_000, tone(1000, 0), tone(100, 32767), tone(1000, 0))).toBe(false)
+  })
+
+  it('once heard, stays heard', () => {
+    expect(heard(16_000, tone(320, 1000), tone(2000, 0))).toBe(true)
+  })
+
+  it('counts its blocks and run at the recording\'s rate', () => {
+    expect(heard(48_000, tone(320, 1000, 48_000))).toBe(true)
+    expect(heard(48_000, tone(310, 1000, 48_000))).toBe(false)
+  })
+
+  it('hears nothing in no audio', () => {
+    expect(heard(16_000)).toBe(false)
+  })
+})
+
+// #6372: words the gate misses, as they are short, quiet or said with pauses.
+describe('VoiceLevel speech', () => {
+  const read = (rate: number, ...parts: Buffer[]) => {
+    const level = new VoiceLevel(rate)
+    for (const part of parts) level.add(part)
+    return level.read()
+  }
+  const speech = (...parts: Buffer[]) => read(16_000, ...parts).speech
+  const quiet = tone(400, 0)
+
+  it('is an unbroken 160 ms over the bar, not 140 ms', () => {
+    expect(speech(quiet, tone(160, 1000), quiet)).toBe(true)
+    expect(speech(quiet, tone(140, 1000), quiet)).toBe(false)
+    expect(speech(quiet, tone(140, 1000), tone(20, 0), tone(140, 1000), quiet)).toBe(false)
+  })
+
+  it('the bar is an RMS of 300, or twice the room\'s when that is higher', () => {
+    expect(speech(quiet, tone(160, 300), quiet)).toBe(false)
+    expect(speech(quiet, tone(160, 301), quiet)).toBe(true)
+    const room = tone(400, 200)
+    expect(speech(room, tone(160, 400), room)).toBe(false)
+    expect(speech(room, tone(160, 401), room)).toBe(true)
+  })
+
+  it('the room is the frame a tenth of the way up from the quietest', () => {
+    // 20 frames: the third quietest is the room, so two silent ones do not make it silent, and three do.
+    expect(speech(tone(40, 0), tone(200, 200), tone(160, 400))).toBe(false)
+    expect(speech(tone(60, 0), tone(180, 200), tone(160, 400))).toBe(true)
+  })
+
+  it('a run split across two adds inside a frame is one run', () => {
+    const clip = Buffer.concat([quiet, tone(160, 1000), quiet])
+    expect(speech(clip.subarray(0, 2 * 7_501), clip.subarray(2 * 7_501))).toBe(true)
+  })
+
+  it('counts its frames at the recording\'s rate', () => {
+    const around = tone(400, 0, 48_000)
+    expect(read(48_000, around, tone(160, 1000, 48_000), around).speech).toBe(true)
+    expect(read(48_000, around, tone(140, 1000, 48_000), around).speech).toBe(false)
+  })
+
+  it('what the gate heard is speech, with no room to stand over', () => {
+    expect(read(16_000, tone(400, 1000))).toMatchObject({ heard: true, speech: true })
+  })
+
+  it('a short word is speech the gate does not hear', () => {
+    expect(read(16_000, spoken('one syllable', { rms: 1500, room: 110 }))).toMatchObject({ heard: false, speech: true })
+  })
+
+  it('no audio, or less than a frame, is no speech', () => {
+    expect(speech()).toBe(false)
+    expect(speech(tone(10, 1000))).toBe(false)
+  })
+
+  const taps = Object.keys(TAPS) as Tap[]
+  /** The clips taken for speech, of those of a family at a loudness: two voices, two taps, each room of 110, 270 and 380
+   *  the voice stands twice over. */
+  const taken = (family: Family, rms: number) => {
+    const clips = [110, 270, 380].filter(room => rms >= 2 * room).flatMap(room => PITCHES.flatMap(pitch =>
+      taps.map(tap => spoken(family, { rms, room, pitch, tap }))))
+    return `${clips.filter(clip => speech(clip)).length} of ${clips.length}`
+  }
+
+  // The rule's true numbers, misses included: a change to one of its constants moves them. The gate hears none of these.
+  it.each<[Family, Record<number, string>]>([
+    ['one syllable', { 700: '6 of 8', 1000: '11 of 12', 1500: '12 of 12', 2400: '12 of 12', 3300: '12 of 12' }],
+    ['two syllables', { 700: '4 of 8', 1000: '4 of 12', 1500: '10 of 12', 2400: '12 of 12', 3300: '12 of 12' }],
+    ['a hiss at its end', { 700: '2 of 8', 1000: '4 of 12', 1500: '10 of 12', 2400: '12 of 12', 3300: '12 of 12' }],
+    ['a sentence with pauses', { 700: '8 of 8', 1000: '12 of 12', 1500: '12 of 12', 2400: '12 of 12', 3300: '12 of 12' }],
+  ])('%s, by loudness', (family, want) => {
+    expect(Object.fromEntries(Object.keys(want).map(rms => [rms, taken(family, Number(rms))]))).toEqual(want)
+  })
+
+  it.each([300, 600, 800, 3000])('%i ms of taps alone, of silence and of a steady fan is no speech', ms => {
+    for (const room of [110, 270, 380]) {
+      for (const tap of taps) expect(speech(unspoken(ms, room, tap)), `${tap} taps in ${room}`).toBe(false)
+      expect(speech(unspoken(ms, room)), `a room of ${room}`).toBe(false)
+    }
+    expect(speech(tone(ms, 0))).toBe(false)
+    // Over the bar's 300, under the gate's mean of 600.
+    for (const fan of [500, 700]) expect(speech(unspoken(ms, fan)), `a fan of ${fan}`).toBe(false)
   })
 })

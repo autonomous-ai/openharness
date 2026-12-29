@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "renewal_limit_reached",
+    "message": "This loan has been renewed 2 times, the most allowed."
+  }
+}

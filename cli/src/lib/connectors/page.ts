@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { addCustom, cards, disconnect, Flows, signInFor } from './connect.js'
 import { services, type GatewayRow } from './catalog.js'
 import { connectVia, disconnectVia, elsewhere, type ElsewhereDeps } from './elsewhere.js'
+import { answerLog, reasonOf } from './answered.js'
 import { ICONS } from './generated/icons.js'
 import { PAGE_FILES } from './generated/page.js'
 import { ConnectorError, locked, readPrivate, validateCode, writePrivate, type Store } from './store.js'
@@ -35,6 +36,7 @@ export class PageServer {
   lastRequest = Date.now()
   private offered: Record<string, GatewayRow> = {}
   private offeredAt = 0
+  private readonly answered = answerLog('page')
   origin = ''
 
   constructor(
@@ -45,7 +47,7 @@ export class PageServer {
   ) {
     this.flows = new Flows(vault, env)
     this.server = createServer((request, response) => {
-      this.handle(request, response).catch(() => { if (!response.headersSent) this.reply(response, 500, { error: 'Connections failed.' }) })
+      this.handle(request, response).catch((error: unknown) => { if (!response.headersSent) this.fail(response, 500, 'Connections failed.', reasonOf(error)) })
     })
   }
 
@@ -70,6 +72,12 @@ export class PageServer {
     return this.offered
   }
 
+  /** An error answer, and its one line (answered.ts). */
+  private fail(response: ServerResponse, status: number, error: string, reason: string): void {
+    this.answered(status, reason)
+    this.reply(response, status, { error })
+  }
+
   private reply(response: ServerResponse, status: number, body: unknown, type = 'application/json'): void {
     const raw = type === 'application/json' ? Buffer.from(JSON.stringify(body)) : Buffer.isBuffer(body) ? body : Buffer.from(String(body))
     response.writeHead(status, {
@@ -91,14 +99,14 @@ export class PageServer {
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const path = request.url ?? '/'
     if (request.method === 'POST') { await this.post(request, response, path); return }
-    if (!this.local(request)) { this.reply(response, 403, { error: 'Open Connections from this computer.' }); return }
+    if (!this.local(request)) { this.fail(response, 403, 'Open Connections from this computer.', 'not local'); return }
     if (path === '/api/identity') {
       const nonce = String(request.headers['x-harness-probe'] ?? '')
-      if (!/^[0-9a-f]{64}$/.test(nonce)) { this.reply(response, 400, { error: 'Invalid identity challenge.' }); return }
+      if (!/^[0-9a-f]{64}$/.test(nonce)) { this.fail(response, 400, 'Invalid identity challenge.', 'bad challenge'); return }
       this.reply(response, 200, { proof: identityProof(this.key, nonce) }); return
     }
     if (path === '/api/connections' || path === '/api/elsewhere' || path.startsWith('/api/flows/')) {
-      if (!this.authenticated(request)) { this.reply(response, 403, { error: 'Open harness connections again to continue.' }); return }
+      if (!this.authenticated(request)) { this.fail(response, 403, 'Open harness connections again to continue.', 'not signed in'); return }
       this.lastRequest = Date.now()
       try {
         // Gmail, Calendar and Drive through this computer's Claude Code or Codex (elsewhere.ts).
@@ -108,7 +116,7 @@ export class PageServer {
           const connections = page.connections.map(card => ({ ...card, icon: ICONS[card.connector] ? `/icons/${card.connector}` : '' }))
           this.reply(response, 200, { ...page, connections })
         } else this.reply(response, 200, this.flows.get(path.slice('/api/flows/'.length)))
-      } catch (error) { this.reply(response, 400, { error: (error as Error).message }) }
+      } catch (error) { this.fail(response, 400, (error as Error).message, reasonOf(error)) }
       return
     }
     // Only the icons bundled at build time: never a path from the request.
@@ -118,24 +126,26 @@ export class PageServer {
       this.reply(response, 200, Buffer.from(data, 'base64'), head.slice('data:'.length, head.indexOf(';')))
       return
     }
+    // A browser asks every page for its icon: no content, not an error.
+    if (path === '/favicon.ico') { response.writeHead(204, { 'Cache-Control': 'no-store' }).end(); return }
     const file = FILES[path]
-    if (!file) { this.reply(response, 404, { error: 'Not found.' }); return }
+    if (!file) { this.fail(response, 404, 'Not found.', 'no file'); return }
     this.reply(response, 200, PAGE_FILES[file[0]], file[1])
   }
 
   private async post(request: IncomingMessage, response: ServerResponse, path: string): Promise<void> {
     if (!this.authenticated(request) || request.headers.origin !== this.origin || request.headers['content-type'] !== 'application/json' || request.headers['transfer-encoding']) {
-      request.resume(); this.reply(response, 403, { error: 'Open Connections from this computer.' }); return
+      request.resume(); this.fail(response, 403, 'Open Connections from this computer.', 'refused request'); return
     }
     const length = Number(request.headers['content-length'] ?? 0)
-    if (!(length > 0 && length <= 16_384)) { request.resume(); this.reply(response, 413, { error: 'Request is too large.' }); return }
+    if (!(length > 0 && length <= 16_384)) { request.resume(); this.fail(response, 413, 'Request is too large.', 'too large'); return }
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(chunk as Buffer)
     let data: Record<string, unknown>
     try {
       data = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error()
-    } catch { this.reply(response, 400, { error: 'Invalid request.' }); return }
+    } catch { this.fail(response, 400, 'Invalid request.', 'invalid json'); return }
     this.lastRequest = Date.now()
     try {
       if (path === '/api/connect') {
@@ -151,9 +161,10 @@ export class PageServer {
         this.reply(response, 200, await connectVia(data.connector, data.via, this.engines, data.plugin))
       } else if (path === '/api/disconnect_via') {
         this.reply(response, 200, await disconnectVia(data.connector, data.via, this.engines, data.plugin))
-      } else this.reply(response, 404, { error: 'Not found.' })
+      } else this.fail(response, 404, 'Not found.', 'no route')
     } catch (error) {
-      this.reply(response, error instanceof ConnectorError ? 400 : 503, { error: error instanceof ConnectorError ? error.message : 'Connection unavailable. Try again.' })
+      if (error instanceof ConnectorError) this.fail(response, 400, error.message, reasonOf(error))
+      else this.fail(response, 503, 'Connection unavailable. Try again.', reasonOf(error))
     }
   }
 

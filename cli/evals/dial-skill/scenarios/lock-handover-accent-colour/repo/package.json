@@ -1,0 +1,13 @@
+{
+  "name": "nookwhistle-web",
+  "version": "0.9.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "tokens": "tintlapwing build"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

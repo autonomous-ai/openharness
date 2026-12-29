@@ -264,7 +264,11 @@ remembered. Agents survive because the pty host is independent of the daemon (A)
   when `TMUX_PANE` is unset, and reports over loopback with the hook credential, as today.
 - **Hook file writers** (`nativeHookFiles.ts`, `nativeInstall.ts`, `homeAdoption.ts`) gain Windows
   paths: no `O_NOFOLLOW`, `fchmod` or uid; refuse a reparse point at every step; write by temp file and
-  rename.
+  rename. One exception, for the core's reads of a conversation (`nativePaths.ts`): an added Claude Code account's
+  history folder (`engines/kit/claudeHistoryLink.ts`: `projects` and the rest under `<Harness data>\claude-profiles\<n>`)
+  is a junction to System default's folder of the same name (#5844). The walk follows that one link, once, only when it
+  says exactly that folder, and walks the folder again from the drive with no reparse point allowed. Every other reparse
+  point is refused, a second one on the way included.
 - **Engine homes on Windows**: a per-engine table (Claude `~\.claude`, Codex `~\.codex`, OpenCode and
   Kilo under `~\.config` or `%APPDATA%`, and the rest), each entry verified on the VM.
 - **Engines that do not run yet**: find and fix OpenCode on arm64 and Command Code; an engine that

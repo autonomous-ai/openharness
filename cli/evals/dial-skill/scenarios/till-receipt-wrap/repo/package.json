@@ -1,0 +1,14 @@
+{
+  "name": "crumbquay-slips",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Collection slips for Crumb Quay Café's click-and-collect orders",
+  "scripts": {
+    "test": "node --test",
+    "preview": "node tools/preview.js",
+    "print-sample": "node tools/print-sample.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

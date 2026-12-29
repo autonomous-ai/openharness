@@ -143,7 +143,7 @@ Future<T> _guard<T>(Future<T> Function() action, String what) async {
 
 String _failure(FileSystemException error, String what) =>
     switch (error.osError?.errorCode) {
-      1 || 13 => 'Harness isn’t allowed to $what.',
+      1 || 13 => 'Tim isn’t allowed to $what.',
       2 => 'This item no longer exists. It may have moved or been deleted.',
       17 => 'An item with this name already exists.',
       28 => 'There isn’t enough disk space to $what.',

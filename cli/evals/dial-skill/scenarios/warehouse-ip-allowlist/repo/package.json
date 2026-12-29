@@ -1,0 +1,13 @@
+{
+  "name": "larchwhistle-orders-export",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Nightly export of Larchwhistle orders to the Garnerloft warehouse",
+  "scripts": {
+    "test": "node --test",
+    "export:nightly": "node scripts/export-nightly.js && garner load analytics.orders_daily build/orders.ndjson"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

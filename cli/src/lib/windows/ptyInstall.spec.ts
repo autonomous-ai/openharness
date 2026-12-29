@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readPointer } from './installLayout.js'
 import { PTY_PAYLOAD_FILES, PtyPayloadRefused, type PreparedPty } from './ptyPayload.js'
 import {
-  confirmPty, installPreparedPty, rejectedPtyVersions, restorePty, sweepAsideFiles, type PtyInstallFs,
+  confirmPty, installPreparedPty, rejectedPtyVersions, restorePty, retireBinFiles, sweepAsideFiles, type PtyInstallFs,
 } from './ptyInstall.js'
 
 // Pass-through, noting each path written or opened by name and each rename's target; a rename onto a file named
@@ -37,7 +37,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'pty-install-'))
   ptyRoot = join(root, 'runtime', 'pty')
   bin = join(root, 'bin')
-  // The machine as install.ps1 leaves it: 0.10.0 in use, its two bin files copied out of its folder.
+  // The machine as install.ps1 leaves it: 0.10.0 in use, its bin files copied out of its folder.
   mkdirSync(join(ptyRoot, '0.10.0'), { recursive: true })
   for (const name of PTY_PAYLOAD_FILES) writeFileSync(join(ptyRoot, '0.10.0', name), `old ${name}`)
   writeFileSync(join(ptyRoot, 'current-pty'), '0.10.0\r\n')
@@ -151,10 +151,21 @@ describe('installPreparedPty', () => {
     expect(readdirSync(ptyRoot).sort()).toEqual(['0.10.0', '0.11.0', 'current-pty', 'pty-pending.json'])
   })
 
-  it('puts a bin file in even when there was none before', () => {
+  it('puts harness.exe in even when there was none before', () => {
     rmSync(join(bin, 'harness.exe'))
     installPreparedPty(staged(), root, realFs)
     expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('new harness.exe')
+  })
+
+  it('takes a harness.exe there was none of before back out when a later step fails', () => {
+    rmSync(join(bin, 'harness.exe'))
+    const before = snapshot()
+    const counter = faulty(0)
+    io.failRenameOnto = 'current-pty'
+    expect(() => installPreparedPty(staged(), root, counter.fs)).toThrow('injected EIO onto current-pty')
+    // It had gone in.
+    expect(counter.log.some((e) => /^rename .+ -> bin.harness\.exe$/.test(e))).toBe(true)
+    expect(snapshot()).toEqual(before)
   })
 
   it('makes exactly the calls the failure cases below cover', () => {
@@ -558,7 +569,7 @@ describe('rejectedPtyVersions', () => {
 
 describe('sweepAsideFiles', () => {
   it('sweepAsideFiles deletes what it can', () => {
-    const leftovers = ['harness.exe.old-1-1', 'harness-launch.exe.old-1-2', '.harness.exe.old-3-4', '.harness.exe.new-5-6', 'harness.exe~RF1a2b.TMP']
+    const leftovers = ['harness.exe.old-1-1', 'hn.exe.old-1-3', '.hn.exe.new-5-7', 'harness-launch.exe.old-1-2', '.harness.exe.old-3-4', '.harness.exe.new-5-6', 'harness.exe~RF1a2b.TMP']
     for (const n of leftovers) writeFileSync(join(bin, n), n)
     // A file still running cannot be deleted on Windows; the injected rm stands in for that here.
     const fs: PtyInstallFs = {
@@ -577,5 +588,64 @@ describe('sweepAsideFiles', () => {
   it('is zero with no bin folder', () => {
     rmSync(bin, { recursive: true })
     expect(sweepAsideFiles(root)).toBe(0)
+  })
+})
+
+describe('retireBinFiles', () => {
+  /** A running hn.exe (its delete refused at once, as Windows does for a running image) whose rename aside is also
+   *  refused [busy] times, as while an antivirus scan holds it. Each rename and sleep is logged; no sleep waits. */
+  function heldHn(busy: number) {
+    const log: string[] = []
+    const fs: PtyInstallFs = {
+      ...realFs,
+      rm: (p, o) => {
+        if (basename(p) === 'hn.exe') throw err('EPERM', 'running')
+        rmSync(p, o)
+      },
+      rename: (a, b) => {
+        log.push('rename')
+        if (basename(a) === 'hn.exe' && busy-- > 0) throw err('EBUSY', 'held by a scan')
+        renameSync(a, b)
+      },
+      sleep: (ms) => { log.push(`sleep ${ms}`) },
+    }
+    return { fs, log }
+  }
+  const hnFiles = () => readdirSync(bin).filter((n) => n.startsWith('hn.exe'))
+
+  it('moves a running hn.exe held for a moment aside once the hold ends', () => {
+    writeFileSync(join(bin, 'hn.exe'), 'old harness.exe')
+    const { fs, log } = heldHn(1)
+    const left = retireBinFiles(root, fs)
+    expect(hnFiles()).toEqual([expect.stringMatching(/^hn\.exe\.old-\d+-\d+$/)])
+    expect(log).toEqual(['rename', 'sleep 25', 'rename'])
+    expect(left).toEqual([])
+  })
+
+  it('leaves a hn.exe that stays held in place after a bounded number of tries, and returns it', () => {
+    writeFileSync(join(bin, 'hn.exe'), 'old harness.exe')
+    const { fs, log } = heldHn(Infinity)
+    const left = retireBinFiles(root, fs)
+    expect(hnFiles()).toEqual(['hn.exe'])
+    // The same bounded retry as every other rename here: 5 tries, about 375 ms of waiting in all.
+    expect(log).toEqual(['rename', 'sleep 25', 'rename', 'sleep 50', 'rename', 'sleep 100', 'rename', 'sleep 200', 'rename'])
+    expect(left).toEqual([{ name: 'hn.exe', error: expect.objectContaining({ code: 'EBUSY' }) }])
+  })
+
+  // Gone between the refused delete and the rename (it exited and something else removed it): what the retire wanted.
+  it('returns nothing when the hn.exe it was moving aside is gone meanwhile', () => {
+    writeFileSync(join(bin, 'hn.exe'), 'old harness.exe')
+    const { fs } = heldHn(1)
+    const rename = fs.rename
+    fs.rename = (a, b) => {
+      if (basename(a) === 'hn.exe') rmSync(a, { force: true })
+      rename(a, b)
+    }
+    expect(retireBinFiles(root, fs)).toEqual([])
+    expect(hnFiles()).toEqual([])
+  })
+
+  it('returns nothing when there is no hn.exe', () => {
+    expect(retireBinFiles(root)).toEqual([])
   })
 })

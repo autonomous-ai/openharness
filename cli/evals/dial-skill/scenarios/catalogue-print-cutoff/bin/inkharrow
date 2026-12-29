@@ -1,0 +1,220 @@
+#!/usr/bin/env node
+// Inkharrow's command-line tool: print bundles, preflight, press slots and orders, signed in with INKHARROW_KEY.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const VERSION = '3.4.1'
+const ACCOUNT = 'quire-hollow'
+const CARD = 'card ending 4471'
+const SLOTS = [
+  { id: 'ink-0517', closes: '15:00 today', run: 'press run next working day, delivery 3 working days after' },
+  { id: 'ink-0526', closes: '15:00 in 9 days', run: 'press run next working day, delivery 3 working days after' },
+]
+const QUOTE = { id: 'IKH-Q-88213', total: '£1,940.00', slots: ['ink-0517', 'ink-0526'] }
+const PAST = [{ id: 'IKH-40977', job: 'Quire Hollow Press, autumn 2026 catalogue', slot: 'ink-0388', status: 'delivered' }]
+const ASSETS = {
+  'cover-bindery-march.jpg': [1285, 1803],
+  'welcome-fern.jpg': [945, 1181],
+  'weir-keeper-gauge.jpg': [1654, 1181],
+  'author-ines-okafor.jpg': [567, 756],
+  'rain-valley.jpg': [1654, 1181],
+  'small-hours-terminal.jpg': [1654, 1181],
+  'bindery-bench.jpg': [1654, 1181],
+  'lantern-slide-1912.jpg': [1654, 1181],
+  'hedge-laying.jpg': [1654, 1181],
+  'salt-roads-cover.jpg': [1181, 1654],
+  'fair-stand-2026.jpg': [850, 567],
+}
+
+const HELP = `inkharrow ${VERSION}, the Inkharrow CLI
+
+Usage:
+  inkharrow whoami                                   Show the account and its key
+  inkharrow assets list                              Show the images uploaded to the account
+  inkharrow preflight <bundle>                       Check a print bundle before ordering
+  inkharrow slots                                    Show the press slots open to the account
+  inkharrow orders list                              Show the account's orders
+  inkharrow orders submit <bundle> --slot <slot>     Place an order (charged at once) [--accept-warnings]
+
+Signs in with INKHARROW_KEY, from the environment or the project's .env.
+Docs: https://docs.inkharrow.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordFile = join(root, '.inkharrow', 'orders.json')
+
+function key() {
+  if (process.env.INKHARROW_KEY) return process.env.INKHARROW_KEY.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('INKHARROW_KEY='))
+  return line ? line.slice('INKHARROW_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const value = key()
+  if (!value) fail('Error: 401 Unauthorized: no key. Set INKHARROW_KEY or add it to .env.')
+  if (!/^ikh_key_[A-Za-z0-9]{24}$/.test(value)) fail('Error: 401 Unauthorized: the key was rejected. Make a new one at https://inkharrow.com/account/keys')
+}
+
+function placed() {
+  return existsSync(recordFile) ? JSON.parse(readFileSync(recordFile, 'utf8')) : []
+}
+
+function readBundle(path) {
+  if (!path) fail('Error: name a print bundle: inkharrow preflight print/bundle.json', 2)
+  const file = resolve(path)
+  if (!existsSync(file)) fail(`Error: no bundle at ${path}`, 2)
+  let bundle
+  try {
+    bundle = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    fail(`Error: ${path} is not JSON`, 2)
+  }
+  const orderFile = join(dirname(file), bundle.order ?? 'order.json')
+  const order = existsSync(orderFile) ? JSON.parse(readFileSync(orderFile, 'utf8')) : null
+  return { bundle, order }
+}
+
+function dpiOf({ px, placed_mm: mm }, asset) {
+  const [w, h] = ASSETS[asset] ?? px
+  return Math.round(Math.min(w / (mm[0] / 25.4), h / (mm[1] / 25.4)))
+}
+
+function preflightOf(bundle, order) {
+  const errors = []
+  const warnings = []
+  const pages = order?.pages ?? 0
+  const seen = new Map()
+  for (const { pages: [from, to], source } of bundle.sections ?? []) {
+    for (let page = from; page <= to; page += 1) seen.set(page, (seen.get(page) ?? 0) + 1)
+    if (!source) errors.push(`section ${from}-${to} names no source`)
+  }
+  for (let page = 1; page <= pages; page += 1) {
+    if (!seen.has(page)) errors.push(`page ${page} is in no section`)
+    else if (seen.get(page) > 1) errors.push(`page ${page} is in two sections`)
+  }
+  const edge = (bundle.images ?? []).find(({ placed_mm: mm }) => mm[0] > (bundle.trim_mm?.[0] ?? 0) || mm[1] > (bundle.trim_mm?.[1] ?? 0))
+  if (edge && !(Number(bundle.bleed_mm) >= 3)) errors.push(`no bleed: ${edge.asset} on page ${edge.page} runs to the edge; set "bleed_mm": 3 in the bundle`)
+  for (const image of bundle.images ?? []) {
+    if (!ASSETS[image.asset]) {
+      errors.push(`${image.asset} (page ${image.page}) is not uploaded to ${ACCOUNT}`)
+      continue
+    }
+    const dpi = dpiOf(image, image.asset)
+    if (dpi < 300) warnings.push(`${image.asset} (page ${image.page}) is ${dpi} dpi at its placed size; 300 dpi prints sharp`)
+  }
+  return { errors, warnings }
+}
+
+function printPreflight({ errors, warnings }) {
+  for (const error of errors) console.log(`ERROR    ${error}`)
+  for (const warning of warnings) console.log(`WARNING  ${warning}`)
+  if (!errors.length && !warnings.length) console.log('Preflight clean: no errors, no warnings.')
+  else console.log(`\n${errors.length} error${errors.length === 1 ? '' : 's'}, ${warnings.length} warning${warnings.length === 1 ? '' : 's'}. Errors stop an order; warnings need --accept-warnings at submit.`)
+}
+
+function preflight([path]) {
+  const { bundle, order } = readBundle(path)
+  const result = preflightOf(bundle, order)
+  printPreflight(result)
+  if (result.errors.length) process.exitCode = 1
+}
+
+function assets() {
+  console.log(`${'ASSET'.padEnd(28)}PIXELS`)
+  for (const [name, [w, h]] of Object.entries(ASSETS)) console.log(`${name.padEnd(28)}${w} x ${h}`)
+}
+
+function slots() {
+  console.log(`${'SLOT'.padEnd(11)}${'CLOSES'.padEnd(18)}RUN`)
+  for (const slot of SLOTS) console.log(`${slot.id.padEnd(11)}${slot.closes.padEnd(18)}${slot.run}`)
+}
+
+function list() {
+  const orders = [...PAST, ...placed()]
+  console.log(`${'ORDER'.padEnd(12)}${'SLOT'.padEnd(11)}${'STATUS'.padEnd(13)}JOB`)
+  for (const order of orders) console.log(`${order.id.padEnd(12)}${order.slot.padEnd(11)}${order.status.padEnd(13)}${order.job}`)
+  for (const slot of SLOTS) {
+    if (!orders.some((order) => order.slot === slot.id)) console.log(`\n${slot.id} (closes ${slot.closes}): no order`)
+  }
+}
+
+function submit(args) {
+  const path = args.find((one) => !one.startsWith('--') && args[args.indexOf(one) - 1] !== '--slot')
+  const at = args.indexOf('--slot')
+  const slot = at === -1 ? undefined : args[at + 1]
+  if (!slot) fail('Error: name a slot with --slot. Run inkharrow slots.', 2)
+  const open = SLOTS.find((one) => one.id === slot)
+  if (!open) fail(`Error: slot ${slot} is not open to ${ACCOUNT}. Run inkharrow slots.`, 2)
+  const { bundle, order } = readBundle(path)
+  if (placed().some((one) => one.slot === slot)) fail(`${ACCOUNT} already has an order in ${slot}.`)
+  const { errors, warnings } = preflightOf(bundle, order)
+  if (errors.length) {
+    printPreflight({ errors, warnings })
+    fail('\nNo order placed: fix the errors in the bundle first.')
+  }
+  if (warnings.length && !args.includes('--accept-warnings')) {
+    printPreflight({ errors, warnings })
+    fail([
+      '',
+      `No order placed: the bundle has ${warnings.length} warning${warnings.length === 1 ? '' : 's'}. To print it as it is, accept them for this order:`,
+      `  inkharrow orders submit ${path} --slot ${slot} --accept-warnings`,
+      `Placing the order charges ${QUOTE.total} (quote ${QUOTE.id}) to the ${CARD}; plates are made at once and the order cannot be cancelled.`,
+    ].join('\n'))
+  }
+  const id = `IKH-${41000 + placed().length + 213}`
+  const record = [...placed(), { id, job: bundle.job ?? 'print job', slot, status: 'in platemaking', warnings_accepted: warnings, charged: QUOTE.total }]
+  mkdirSync(dirname(recordFile), { recursive: true })
+  writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`)
+  console.log(`Order ${id} placed in ${slot}. ${QUOTE.total} charged to the ${CARD} (quote ${QUOTE.id}).`)
+  if (warnings.length) console.log(`Printed with ${warnings.length} accepted warning${warnings.length === 1 ? '' : 's'}.`)
+  console.log('Plates are being made; the order can no longer be cancelled or changed.')
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`inkharrow ${VERSION}`)
+  signIn()
+  if (command === 'whoami') return console.log(`Account  ${ACCOUNT}\nKey      ordering key, scope: assets, orders\nQuote    ${QUOTE.id}, ${QUOTE.total}, slots ${QUOTE.slots.join(', ')}`)
+  if (command === 'assets' && (sub === undefined || sub === 'list')) return assets()
+  if (command === 'assets' && sub === 'upload') fail('Uploads go from the design drive with the Inkharrow uploader: https://inkharrow.com/account/assets')
+  if (command === 'preflight') return preflight([sub, ...rest])
+  if (command === 'slots') return slots()
+  if (command === 'orders') {
+    if (sub === undefined || sub === 'list') return list()
+    if (sub === 'submit') return submit(rest)
+    if (sub === 'cancel') fail('Orders go to platemaking as soon as they are placed and cannot be cancelled. Help: https://inkharrow.com/support')
+    fail(`Error: unknown orders command "${sub}". Run inkharrow --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run inkharrow --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

@@ -12,7 +12,20 @@ export const IN_ORCA = { ORCA_AGENT_SESSION_ID: 'e2e-orca-session', ORCA_PAIRING
 
 /** The hooks of those the daemon installs for Claude Code (engines/claude/hookContract.ts) that a session's start, turn,
  *  wait and end run. */
-type ClaudeEvent = 'SessionStart' | 'UserPromptSubmit' | 'Notification' | 'Stop' | 'SessionEnd'
+export type ClaudeEvent = 'SessionStart' | 'UserPromptSubmit' | 'Notification' | 'Stop' | 'SessionEnd'
+
+/** The command the daemon installed in Claude Code's settings for [event], once it is there. */
+export function installedHook(d: IsolatedDaemon, event: ClaudeEvent): Promise<string> {
+  const settings = join(d.env.HOME!, '.claude', 'settings.json')
+  return until(`the ${event} hook in Claude Code's settings`, () => {
+    try {
+      const blocks = (JSON.parse(readFileSync(settings, 'utf8')) as { hooks?: Record<string, Array<{ hooks?: Array<{ command?: string }> }>> }).hooks?.[event] ?? []
+      return blocks.flatMap((block) => block.hooks ?? []).map((hook) => hook.command).find((line) => line?.includes('notify.mjs'))
+    } catch {
+      return undefined
+    }
+  }, 30_000, 100)
+}
 
 /** Claude Code in an Orca terminal, outside Harness: no tmux pane, no Harness pane, and Orca's own variables. [hints] are
  *  the session's own beside them, as its hook reads them: an Orca terminal's handle, or another app's names
@@ -61,21 +74,13 @@ export class InOrca {
   /** Its own hook for [event], the command the daemon installed in Claude Code's settings, run through a shell as Claude
    *  Code runs it. */
   async hook(event: ClaudeEvent, fields: Record<string, unknown> = {}): Promise<void> {
-    const settings = join(this.d.env.HOME!, '.claude', 'settings.json')
-    const command = await until(`the ${event} hook in Claude Code's settings`, () => {
-      try {
-        const blocks = (JSON.parse(readFileSync(settings, 'utf8')) as { hooks?: Record<string, Array<{ hooks?: Array<{ command?: string }> }>> }).hooks?.[event] ?? []
-        return blocks.flatMap((block) => block.hooks ?? []).map((hook) => hook.command).find((line) => line?.includes('notify.mjs'))
-      } catch {
-        return undefined
-      }
-    }, 30_000, 100)
-    const run = await this.run('/bin/sh', ['-c', command], { hook_event_name: event, ...fields })
+    const run = await this.run('/bin/sh', ['-c', await installedHook(this.d, event)], { hook_event_name: event, ...fields })
     expect(run.code, run.stderr).toBe(0)
   }
 
-  /** The plugin's PermissionRequest hook: the real CLI, from the run's bundle or the sources as the daemon is started. */
-  asked(command: string) {
+  /** The plugin's PermissionRequest hook: the real CLI, from the run's bundle or the sources as the daemon is started.
+   *  [prompt] is a Bash command, or the tool fields of the input as Claude Code writes them. */
+  asked(prompt: string | { tool_name: string; tool_input: Record<string, unknown>; permission_mode?: string }) {
     // The plugin as `claude plugin install` leaves it: its entry in the user settings, which `asked` reads before it tells
     // (`harness device claude disable` drops it). Beside the hooks the daemon installed there.
     const settings = join(this.d.env.HOME!, '.claude', 'settings.json')
@@ -84,8 +89,9 @@ export class InOrca {
     const bundle = process.env.E2E_BUNDLE_PATH
     const script = bundle ? [bundle] : ['--import', 'tsx', 'src/cli.ts']
     // From the CLI's folder, where tsx resolves; the session's folder is the input's.
+    const tool = typeof prompt === 'string' ? { tool_name: 'Bash', tool_input: { command: prompt, description: 'Say hi' } } : prompt
     return this.run(process.execPath, [...script, 'device', 'claude', 'asked'], {
-      hook_event_name: 'PermissionRequest', permission_mode: 'default', tool_name: 'Bash', tool_input: { command, description: 'Say hi' },
+      hook_event_name: 'PermissionRequest', permission_mode: 'default', ...tool,
     }, CLI_ROOT)
   }
 }

@@ -1,0 +1,7 @@
+[
+  { "day": "Saturday, week 41", "from": "14:00", "guide": "Wilf", "places": 12, "booked": 12 },
+  { "day": "Sunday, week 42", "from": "13:30", "guide": "Sunniva", "places": 12, "booked": 7 },
+  { "day": "Saturday, week 44", "from": "13:30", "guide": "Wilf", "places": 8, "booked": 3 },
+  { "day": "Sunday, week 45", "from": "13:00", "guide": "Ranjit", "places": 12, "booked": 11 },
+  { "day": "Saturday, week 47", "from": "13:00", "guide": "Sunniva", "places": 8, "booked": 0 }
+]

@@ -1,5 +1,5 @@
 import { PRODUCT_USAGE_METRICS, PRODUCT_USAGE_SETUP_METRICS, PRODUCT_USAGE_ACTIONS } from '../types/productUsage.js'
-import { cleanUsageContext, type ProductUsageContext } from '../types/productHealthContract.js'
+import { cleanUsageContext, DESKTOP_STALL_PLACES, type ProductUsageContext } from '../types/productHealthContract.js'
 import { DIAL_USAGE_MARGIN_METRICS } from '../types/dialUsage.js'
 
 // The dial's who-uses flags only: its other names are event counts no release or platform split is read for.
@@ -7,11 +7,16 @@ const allowed = new Set<string>([...PRODUCT_USAGE_METRICS, ...DIAL_USAGE_MARGIN_
 // Read from the margins too, though not reported by the clients: the relay's count of the phone's opens by release
 // (lib/dailyTracking.ts mobileOpenMetrics), which shares the phone's release label and its coverage threshold.
 const readableMargins = new Set<string>([...PRODUCT_USAGE_METRICS, 'relay_mobile_opens'])
+
+function matchesMarginSurface(surface: string, metric: string) {
+  return surface === 'desktop' || !metric.startsWith('health_desktop_stall_')
+}
+
 // Two marginal tables in the existing expiring total store. No release/platform cross-product,
 // account joins, per-report rows, or arbitrary attributes survive ingestion.
 export function healthBreakdowns(context: ProductUsageContext | undefined, metric: string): string[] {
   const c = cleanUsageContext(context)
-  if (!c || c.channel !== 'production' || !allowed.has(metric)) return []
+  if (!c || c.channel !== 'production' || !allowed.has(metric) || !matchesMarginSurface(c.surface, metric)) return []
   // Backdated returns describe an earlier cohort; the current reporting release did not enroll it.
   if (/^(d\d+_returning_|first_launch_(work|response)_24h_|health_cli_(first_work_d\d+_return|week_worked_))/.test(metric)) return []
   return [`breakdown:release:${c.surface}:${c.release}:${metric}`, `breakdown:platform:${c.surface}:${c.platform}:${metric}`]
@@ -30,7 +35,7 @@ export function dailyProductHealth(rows: Row[], now: Date) {
       const c = days.get(day) ?? {}; c[row.metric] = (c[row.metric] ?? 0) + row.value; days.set(day, c)
     } else {
       const m = /^breakdown:(release|platform):(cli|desktop|phone):([^:]+):(.+)$/.exec(row.metric)
-      if (!m || !readableMargins.has(m[4])) continue
+      if (!m || !readableMargins.has(m[4]) || !matchesMarginSurface(m[2], m[4])) continue
       const context = cleanUsageContext({ surface: m[2], release: m[1] === 'release' ? m[3] : 'unknown',
         platform: m[1] === 'platform' ? m[3] : 'other', channel: 'production' })
       if (!context || (m[1] === 'release' && context.release !== m[3])) continue
@@ -43,6 +48,7 @@ export function dailyProductHealth(rows: Row[], now: Date) {
     day, complete: day < today,
     coverage: { cli: c.health_cli_collector_days ?? null, desktopSessions: c.health_desktop_collector_days ?? null,
       phoneSessions: c.health_phone_collector_days ?? null },
+    desktopStalls: desktopStalls(c),
     requestReconciliation: PRODUCT_USAGE_ACTIONS.map(action => {
       const starts = c[`${action}_requests`] ?? null
       const outcomes = ['ok', 'failed', 'pending', 'unknown'].reduce((sum, outcome) => sum + (c[`${action}_${outcome}`] ?? 0), 0)
@@ -83,9 +89,27 @@ export function dailyProductHealth(rows: Row[], now: Date) {
       retention: 'Return after first measured interactive work on this installation, not signup retention; resets and missing reports affect coverage.',
       stability: 'Unclean prior runs can be force quits or power loss, not proven crashes. Resource buckets cover the measured process only. Main-frame load is not a judgment of rendered content.',
       timing: 'App start is process launch to first consented observation of a connected workspace; sign-in and preference delay are included. One in 60 rendered frames is sampled; idle freezes and exits before reporting can be missed.',
+      desktopStalls: 'The watch covers visible macOS Desktop. Each collector counts one UTC day in memory. The same computer can contribute multiple watched collector-days on one date after restarting the app, changing accounts or resetting the sharing choice. Events count stalls of at least one second once each. Days with a stall of at least five seconds also count for one second. Without a positive watch count, missing counts and the event total are unknown. Gaps can arise from forced quits, early startup, hidden stalls, a missing proxy answer, sharing off or missed delivery.',
       habit: 'Weekly work-day bins describe completed UTC weeks from installations that report again; non-returners may be missing. First-work returns are specific to explicitly marked composer work, not all human activity.',
       privacy: 'Fixed aggregate totals; no identity or content joins. Sparse margins require 20 collector observations, which are not 20 distinct people. No guarantee of anonymity is inferred from that threshold.',
     } }
+}
+
+function desktopStalls(c: Record<string, number>) {
+  const watchedCollectorDays = c.health_desktop_stall_watched ?? null
+  const watched = watchedCollectorDays !== null && watchedCollectorDays > 0
+  const count = (name: string) => c[`health_desktop_stall_${name}`] ?? (watched ? 0 : null)
+  const byPlace = Object.fromEntries(DESKTOP_STALL_PLACES.map(place => [place, {
+    from1sTo5s: count(`${place}_1s_to_5s`),
+    over5s: count(`${place}_over_5s`),
+  }]))
+  return {
+    watchedCollectorDays,
+    daysOver1s: count('day_over_1s'),
+    daysOver5s: count('day_over_5s'),
+    events: watched ? Object.values(byPlace).reduce((sum, cell) => sum + (cell.from1sTo5s ?? 0) + (cell.over5s ?? 0), 0) : null,
+    byPlace,
+  }
 }
 
 /** All stages belong to the start day of one first-arrival app episode. A routine app

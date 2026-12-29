@@ -15,6 +15,8 @@ import { execFileSync } from 'node:child_process'
 import { lstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
+import { alive } from '../src/testing/spawnedRuns.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
@@ -108,7 +110,7 @@ describe.skipIf(!herdrBinary)("herdr's agents on the dial, from a private herdr 
     relay.speech = words
     const since = dial.messages.length
     dial.send({ t: 'voice.begin', agentId, uploadId, sr: 16_000, lang: 'en' })
-    dial.audio(Buffer.alloc(3_200, 1))
+    for (const frame of heardClip()) dial.audio(frame)
     dial.send({ t: 'voice.end', uploadId })
     return dial.next((m) => m.t === 'voice.transcript' || m.t === 'voice.error', 45_000, 'the answer to its words', since)
   }
@@ -148,17 +150,28 @@ describe.skipIf(!herdrBinary)("herdr's agents on the dial, from a private herdr 
     await until('the words in its pane', async () => (await herdr.screen(pane)).includes('GOT[run the spoken tests]'), 30_000, 100)
     await said(d, '[device] voice · herdr')
 
-    // 5. Working, it takes none; a turn that ends idle in the focused pane is done all the same (Q10).
+    // 5. Working, it takes none at once: the words are held and answered as sent, and typed once at its prompt (#5177). A
+    // turn that ends idle in the focused pane is done all the same (Q10).
     since = dial.messages.length
     await herdr.report(pane, 'working')
     await dial.next((m) => m.t === 'turn.started' && m.agentId === id, 45_000, 'its second turn started', since)
-    expect(await speak(dial, relay, id, 'not now', 'spoken-2')).toMatchObject({ t: 'voice.error' })
+    const spoke = dial.messages.length
+    const toasts = () => dial.messages.slice(spoke).filter((m) => m.t === 'toast').map((m) => m.text)
+    expect(await speak(dial, relay, id, 'not now', 'spoken-2')).toMatchObject({ t: 'voice.transcript', text: 'not now', agentId: id })
     await said(d, '[device] voice · busy')
+    await said(d, `cable: outside hold · held ${String(id)} · 7 chars · queued`)
+    await until('the queued toast', () => toasts().includes('Queued for api.'), 30_000, 50)
     expect(await herdr.screen(pane)).not.toContain('not now')
     since = dial.messages.length
     await herdr.report(pane, 'idle')
     expect(((await herdr.rpc('agent.get', { target: pane })).agent as { agent_status?: string }).agent_status).toBe('idle')
     await dial.next((m) => m.t === 'turn.done' && m.agentId === id, 45_000, 'its second turn done', since)
+    await said(d, `cable: outside hold · sent ${String(id)} · 7 chars · ok`)
+    await until('the sent toast', () => toasts().includes('Sent to api.'), 30_000, 50)
+    await until('the held words in its pane', async () => (await herdr.screen(pane)).includes('GOT[not now]'), 30_000, 100)
+    expect((await herdr.screen(pane)).split('GOT[not now]')).toHaveLength(2)
+    expect(toasts()).toEqual(['Queued for api.', 'Sent to api.'])
+    expect(d.log().split('\n').filter((line) => line.includes('cable: outside hold · sent '))).toHaveLength(1)
 
     // 6. A pane told to herdr as an agent that holds only its shell is listed, and herdr types nothing into it.
     const ops = await herdr.pane('ops')
@@ -228,14 +241,14 @@ describe.skipIf(!herdrBinary)("herdr's agents on the dial, from a private herdr 
     const cards = dial.messages.slice(turn).filter((m) => m.t === 'turn.started' || m.t === 'turn.done')
     expect(cards.map((m) => [m.t, m.agentId])).toEqual([['turn.started', id], ['turn.done', id]])
 
-    // 4. Its HERDR_PANE_ID sent the devices' herdr lookup to the table, which held the test's herdr alone: the
-    // developer's, there from start to end, were dropped from it.
+    // 4. Its HERDR_PANE_ID sent the devices' herdr lookup to the table, which held the test's herdr alone: none outside
+    // this worker's tree was kept, and each it dropped that still runs is outside it (othersNow tells the tree by pids
+    // and parents alone, never a process's name).
     const kept = hidden.kept()
     expect(kept).toContain(herdr.pid)
     const now = othersNow()
     for (const pid of [...others, ...now]) expect(kept).not.toContain(pid)
-    const dropped = hidden.dropped()
-    for (const pid of others.filter((pid) => now.includes(pid))) expect(dropped).toContain(pid)
+    expect(hidden.dropped().filter((pid) => alive(pid) && !others.includes(pid) && !now.includes(pid))).toEqual([])
   })
 })
 

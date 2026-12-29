@@ -1,10 +1,11 @@
 /**
- * An agent in a herdr pane whose client runs in a kitty window is on kitty's page, and a rest while kitty is in front
- * focuses the client's kitty window, then the agent's herdr pane (docs/plans/2026-11-21-dial-linux-followups-design.md
- * § 2), on the real daemon: herdr's client attached to a herdr server of the test's own (harness/herdrServer.ts) runs in
- * the first window of a kitty of the test's own (harness/kittyWindow.ts), with remote control on for its socket alone,
- * on an X11 desk of the test's own (harness/x11Desk.ts), another tab of that kitty active, and the suite's hooked fake
- * Claude Code in a herdr pane. The server is started with that window's KITTY_WINDOW_ID and KITTY_LISTEN_ON, as one the
+ * An agent in a herdr pane whose client runs in a kitty window is on kitty's page and herdr's
+ * (docs/plans/2026-11-26-dial-mux-host-pages-design.md), and a rest while kitty is in front focuses the client's kitty
+ * window, then the agent's herdr pane (docs/plans/2026-11-21-dial-linux-followups-design.md § 2), on the real daemon:
+ * herdr's client attached to a herdr server of the test's own (harness/herdrServer.ts) runs in the first window of a
+ * kitty of the test's own (harness/kittyWindow.ts), with remote control on for its socket alone, on an X11 desk of the
+ * test's own (harness/x11Desk.ts), another tab of that kitty active, and the suite's hooked fake Claude Code in a herdr
+ * pane. The server is started with that window's KITTY_WINDOW_ID and KITTY_LISTEN_ON, as one the
  * client started there keeps them; herdr (0.9.5) strips KITTY_WINDOW_ID from its panes and keeps KITTY_LISTEN_ON, so the
  * agent's hooks name kitty's socket and no kitty window. A fake dial on the desk lists it, and the
  * test writes the `front` lines on the stdin of the real `harness hardware watch --json`, as Harness Device does. No
@@ -21,6 +22,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { APP_BUNDLES } from '../src/cable/hosts/hostDetect.js'
+import { ringOn } from '../src/testing/dialRing.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import type { DialMessage } from './harness/fakeDial.js'
@@ -111,7 +113,7 @@ describe.skipIf(!herdrBinary || !kittyInstalled)("herdr's client in kitty", () =
     expect(tty).toMatch(/^pts\/[0-9]+$/)
     unsaid.push(join(d.projectsDir, 'api'), agent.sessionId, agent.pane, tty, client.listenOn!, join(d.env.HOME!, '.config', 'herdr'))
     await said(d, '[device] herdr client · found')
-    await dial.next((m) => m.t === 'agent' && m.id === agent.id && m.host === 'herdr', 45_000, 'the agent listed')
+    await dial.next((m) => m.t === 'agent' && m.id === agent.id, 45_000, 'the agent listed')
     // herdr focuses only an agent it has seen, and its detection lags the hook by a moment (herdr 0.9.5).
     await until('herdr to see the agent', async () => {
       const read = await server.rpc('agent.get', { target: agent.pane }).catch(() => undefined)
@@ -135,19 +137,27 @@ describe.skipIf(!herdrBinary || !kittyInstalled)("herdr's client in kitty", () =
   /** The daemon's rest lines, each from its `[device]` on. */
   const swipes = (d: IsolatedDaemon): string[] => lines(d, '[device] swipe ·')
 
-  it("lists the agent on kitty's page, one row, and on no other page", async () => {
+  it("lists the agent on kitty's page and herdr's, one row on each, and on no other page", async () => {
     const { dial, agent } = await fresh()
     const apps = (m: DialMessage) => m.apps as Array<{ id: string; count: number }>
-    const frame = await until("kitty's page holding the agent", () => {
+    const frame = await until("kitty's and herdr's pages holding the agent", () => {
       const last = dial.messages.filter((m) => m.t === 'apps').at(-1)
-      return last && apps(last).some((a) => a.id === 'kitty' && a.count === 1) ? last : undefined
+      return last && ['kitty', 'herdr'].every((app) => apps(last).some((a) => a.id === app && a.count === 1)) ? last : undefined
     }, 45_000, 100)
-    expect(apps(frame).filter((a) => a.count > 0)).toEqual([expect.objectContaining({ id: 'kitty', count: 1 })])
-    // Its ring's list, as the dial was last sent it: the agent once, and nothing else.
-    const begin = dial.messages.map((m) => m.t).lastIndexOf('agents.begin')
-    const end = dial.messages.map((m) => m.t).lastIndexOf('agents.end')
-    expect(end).toBeGreaterThan(begin)
-    expect(dial.messages.slice(begin, end).filter((m) => m.t === 'agent').map((m) => m.id)).toEqual([agent.id])
+    expect(apps(frame).filter((a) => a.count > 0).map((a) => a.id).sort()).toEqual(['herdr', 'kitty'])
+    // herdr's ring, as the dial holds it on that page (src/testing/dialRing.ts), picked again every 2 s until shown:
+    // the agent once, and nothing else, its row naming herdr (docs/plans/2026-11-26-dial-mux-host-pages-design.md §2).
+    let picked = 0
+    const rows = await until("herdr's ring", () => {
+      const found = ringOn(dial.messages, 'herdr')
+      if (found) return found
+      if (Date.now() - picked >= 2_000) {
+        dial.pick('herdr')
+        picked = Date.now()
+      }
+      return undefined
+    }, 45_000, 100)
+    expect(rows.map((m) => [m.id, m.host])).toEqual([[agent.id, 'herdr']])
   })
 
   it("with kitty in front a rest focuses the client's window, then the agent's herdr pane", async () => {
@@ -172,7 +182,7 @@ describe.skipIf(!herdrBinary || !kittyInstalled)("herdr's client in kitty", () =
 
   it('with another app in front a rest moves neither the window nor the herdr pane', async () => {
     const { d, dial, herdr, windows, client, agent } = await fresh()
-    // Orca in front, with an agent of its own: the dial, holding kitty's ring, turns to Orca's once Orca settled there,
+    // Orca in front, with an agent of its own: the dial, holding the agent's ring, turns to Orca's once Orca settled there,
     // so the front line has landed.
     const handle = `term_${randomUUID()}`
     unsaid.push(handle)

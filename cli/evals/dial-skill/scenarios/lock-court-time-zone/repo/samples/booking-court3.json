@@ -1,0 +1,11 @@
+{
+  "event": "booking.created",
+  "api_version": "2",
+  "booking": {
+    "id": "bk_7Q2M9X4",
+    "court": "Court 3",
+    "starts_at": "2026-03-29T08:00:00Z",
+    "duration_min": 60,
+    "member": { "id": "mb_1184", "name": "Priya Natarajan" }
+  }
+}

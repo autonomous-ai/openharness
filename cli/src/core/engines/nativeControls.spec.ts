@@ -124,6 +124,12 @@ describe('Codex\'s shared server, from the core', () => {
     const exited = row({ sessionId: '', processIdentity: { pid: 7, startMarker: 'gone', executable: 'codex' } })
     await isolated(engine.value).core.stop(exited, () => true)
     await expect(isolated(engine.value).core.stop(exited, () => false)).rejects.toThrow('cancelled')
+    // Nor of one whose restart has not seen its engine (#6146), for its Stop, its Close and its next Restart. One that was in
+    // a conversation is asked for as any other.
+    const waiting = { sessionId: '', processIdentity: null, awaitsEngine: true } as const
+    await isolated(engine.value).core.stop(row(waiting), () => true)
+    await expect(isolated(engine.value).core.stop(row({ ...waiting, boundAt: 5 }), () => true)).rejects.toThrow()
+    await expect(isolated(engine.value).core.stop(row({ ...waiting, awaitsEngine: undefined }), () => true)).rejects.toThrow()
     expect(engine.value.stop).not.toHaveBeenCalled()
   })
 

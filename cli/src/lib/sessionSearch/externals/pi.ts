@@ -18,7 +18,6 @@ import { externalReadFailed } from '../evidence.js'
  */
 
 import { stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { PI_FOLDER, PI_HEADER } from '../../../engines/pi/contract.js'
 import { readSessionHeader, sessionFolder, type NativeSessionHead } from '../../../engines/kit/sessionIdentity.js'
@@ -28,6 +27,7 @@ import { engineProcessMatch, resumeSessionId } from '../../processTable.js'
 import { forEachLine } from '../../transcriptLines.js'
 import { entries, fileStamp, parseLine, readHead, readJson, readTail, record, text } from './support.js'
 import { type ExternalProvider, type ExternalSession, type OwnerClaim, type ProcessView, type ScanContext, UNSETTLED } from './types.js'
+import { accountHome } from '../../accountHome.js'
 
 /** Enough of a header to see its version, which a migration rewrites. */
 const LEAD_BYTES = 256
@@ -155,7 +155,7 @@ async function piLayout(options: PiOptions, ctx: ScanContext): Promise<PiLayout 
     moved = text(settings?.sessionDir)
   }
   if (!moved) return { dir: join(options.agentDir, 'sessions'), flat: false }
-  const dir = movedFolder(moved, options.home ?? homedir())
+  const dir = movedFolder(moved, options.home ?? accountHome())
   return dir ? { dir, flat: true } : null
 }
 

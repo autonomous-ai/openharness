@@ -54,6 +54,30 @@ describe('parseObservedHook', () => {
   })
 })
 
+// Which subagents run (#6054): said by Claude Code's subagent events and its Stop, and a bad word of them never costs the event.
+describe('parseObservedHook: subagents', () => {
+  const started = { ...full, event: 'subagent-start' }
+
+  it('takes a subagent\'s id, a Stop\'s list, and when the hook ran, and keeps nothing else of the list', () => {
+    expect(parseObservedHook({ ...started, subagentId: 'a1', firedAt: 5 })).toEqual({ ...started, subagentId: 'a1', firedAt: 5 })
+    expect(parseObservedHook({ ...full, running: { ids: ['a1'], unnamed: true, command: 'x' }, firedAt: 5 }))
+      .toEqual({ ...full, running: { ids: ['a1'], unnamed: true }, firedAt: 5 })
+  })
+
+  it.each([
+    ['an id that is a path', started, { subagentId: '../x' }],
+    ['an id on another event', full, { subagentId: 'a1' }],
+    ['a list on another event', started, { running: { ids: [] } }],
+    ['a list with an id that is none', full, { running: { ids: [7] } }],
+    ['a list that is an array', full, { running: ['a1'] }],
+    ['a time that is none', full, { firedAt: '5' }],
+    ['a time of 0', full, { firedAt: 0 }],
+    ['a time of 1.5', full, { firedAt: 1.5 }],
+  ])('%s is as if absent', (_name, event, patch) => {
+    expect(parseObservedHook({ ...event, ...patch })).toStrictEqual(parseObservedHook(event))
+  })
+})
+
 // A permission prompt that waits, from the plugin's hook client (deviceClaude/asked.ts): it sends no process and no
 // environment, and where the session runs stays its own hooks' to say.
 describe('parseObservedHook: asked', () => {
@@ -132,6 +156,35 @@ describe('parseObservedHook: relayed', () => {
       expect(parseObservedHook(body)).not.toBeNull()
       expect(parseObservedHook({ ...body, relayed })).toBeNull()
     })
+})
+
+// A Codex hook says the home it runs under (hook/notify.mjs ownCodexHome), null for its default: the devices queue a dial's
+// words under it, as an added account's conversations are System default's by a link (#5900). The core hands it on, bounded.
+describe('parseObservedHook: codexHome', () => {
+  const codex = { ...full, engine: 'codex', transcriptPath: '/home/u/.codex/sessions/r.jsonl' }
+
+  it.each([['a home', '/home/u/.harness/codex-profiles/3'], ['its default', null]])('takes %s on a Codex event, and hands it on', (_, codexHome) => {
+    const body = { ...codex, codexHome }
+    expect(parseObservedHook(body)).toStrictEqual(body)
+    const forward = vi.fn(() => true)
+    expect(createObservedHook({ forward, now: () => 7 }).onObserved(body)).toBe('ok')
+    expect(forward).toHaveBeenCalledWith(body)
+  })
+
+  it('a Codex event without one has no such key', () => {
+    expect(parseObservedHook(codex)).toStrictEqual(codex)
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a relative home', { ...codex, codexHome: 'relative' }],
+    ['one over 1,024 characters', { ...codex, codexHome: `/${'x'.repeat(1024)}` }],
+    ['one with a control character', { ...codex, codexHome: '/bad\u0007x' }],
+    ['one that is no text', { ...codex, codexHome: 7 }],
+    ['one on another engine\'s event', { ...full, codexHome: '/home/u/.codex-work' }],
+    ['one on an asked event', { engine: 'codex', sessionId: 's1', event: 'asked', codexHome: '/home/u/.codex-work' }],
+  ])('refuses %s', (_, body) => {
+    expect(parseObservedHook(body)).toBeNull()
+  })
 })
 
 // The hook says the session's own name for itself (hook/notify.mjs); the core lets that one bounded string through, on

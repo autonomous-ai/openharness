@@ -6,9 +6,10 @@
  * kill sequence: a small, dependency-injected core so the kill → respawn → verify → fallback ordering
  * can be exercised without the daemon's registry, tmux, and reconciler wiring. cli.ts owns everything
  * registry-shaped around a call to this function — resolving the session, `agentReconciler.holdRoute` /
- * `releaseRoute`, `registry.updateProcessIdentity`, `clearPaneRemainOnExit`, and `announceSession`.
+ * `releaseRoute`, `registry.updateProcessIdentity`, the backend's `releaseHold`, and `announceSession`.
  */
 
+import { ResumePreparationError } from '../engines/facets/resumeRepair.js'
 import type { AgentEngine } from '../engines/types.js'
 import type { RegisteredSession, ProcessIdentity } from './registry.js'
 import type { TerminateOutcome } from './deleteAgentFallback.js'
@@ -37,11 +38,45 @@ export async function bypassPermissionFor(
 
 export type RestartOutcome =
   | { ok: true; processIdentity: ProcessIdentity; resumed: boolean }
-  | { ok: false; detail: string; error?: 'ENGINE_LAUNCH_REFUSED' }
+  /** [held]: its pane is its own launch's held shell (`heldShell`). [respawned]: its look ran out over a respawn that went
+   *  out, so its engine may be coming up yet, in a long conversation: the pane says whether it ended (#6186). */
+  | { ok: false; detail: string; error?: 'ENGINE_LAUNCH_REFUSED' | 'AGENT_CHANGED'; held?: true; respawned?: { resumed: boolean } }
 
 export type RestartAgentReply =
   | { ok: true; session: RegisteredSession; resumed: boolean }
-  | { ok: false; error: string; detail?: string }
+  /** [reason]: what keeps the harness from being restarted now, or which home it runs in after a failure (restartHome.ts). */
+  | { ok: false; error: string; detail?: string; reason?: string }
+
+/*
+ * Agents a restart answered as still coming (#6186): its look ran out over a respawn that went out, and the pane does not
+ * say its engine ended. For a while the agent shows as starting and another press is told the same; past it, it reads as
+ * any agent whose engine was not seen, as before, and a press is a restart again. In memory only: a core that starts
+ * again knows none, and nothing of it is written.
+ */
+
+/** How long a restart's engine is told as still coming: a resume of a long conversation is seconds, one that hangs as it
+ *  starts never ends, and the person keeps every control of it once this is over. */
+export const STILL_COMING_MS = 60_000
+
+const until = new Map<string, { at: number; resumed: boolean }>()
+
+/** [agentId]'s engine is still coming from now, [resumed] in its own conversation or not. */
+export function stillComing(agentId: string, resumed: boolean): void {
+  until.set(agentId, { at: performance.now() + STILL_COMING_MS, resumed })
+}
+
+/** Whether [agentId]'s engine is told as still coming now, and in which conversation; undefined once it is not. */
+export function comingNow(agentId: string): { resumed: boolean } | undefined {
+  const coming = until.get(agentId)
+  if (coming && performance.now() <= coming.at) return { resumed: coming.resumed }
+  until.delete(agentId)
+  return undefined
+}
+
+/** [agentId]'s engine is not told as still coming any more: it is there, or something else became of it. */
+export function comingOver(agentId: string): void {
+  until.delete(agentId)
+}
 
 /** One process replacement per agent, even across clients and different receipt
  * IDs. Stop cancels the work before its next process-changing step. */
@@ -93,6 +128,10 @@ export interface RelaunchArgvOptions { bypassPermission: boolean; resumeSessionI
 export interface RestartAgentDeps {
   /** False after Stop, replacement, or removal. Checked across every await. */
   isCurrent?: () => boolean
+  /** [isCurrent] without the launch's own evidence (`NativeLaunch.current`, its executable and hooks). The guard in the
+   *  new shell judges that evidence last, right before the engine: an engine that runs is this swap's while this holds,
+   *  and so is the held shell ([heldShell]) of one the guard held. Left out: [isCurrent]. */
+  isOwned?: () => boolean
   /** Re-arm `remain-on-exit` before anything is killed — see `tmuxBackend.ts`'s `holdOpen` (the pty host's
    *  `holdOpen` is the same keep). Without this, tmux tears the pane (and, being its only pane, the whole
    *  session) down the instant the old process exits. */
@@ -100,12 +139,19 @@ export interface RestartAgentDeps {
   /** Validate + SIGTERM/SIGKILL the saved process. Same contract as `terminateDeletedAgent`. */
   terminate: (checkAfterMs?: number) => Promise<TerminateOutcome>
   /** `tmux respawn-pane -k` (or the pty host's `respawn`, the same in place) with a fully-built argv. */
-  respawn: (argv: string[]) => Promise<{ ok: boolean; reason?: string }>
+  respawn: (argv: string[]) => Promise<{ ok: boolean; reason?: string; /** Refused before it reached the pane. */ untouched?: boolean }>
   /** Why `respawn` would be refused here (a tmux too old for what the relaunch needs), asked before
    *  anything is stopped; null when it would try. Left out, never refused. */
   respawnRefusal?: () => Promise<string | null>
+  /** The terminal server the pane is on now (swap.ts), null when the pane may be someone else's. */
+  server?: () => Promise<string | true | null>
   /** Poll the pane for a recognizable engine process, up to an internal budget. Null on timeout. */
   waitForProcess: () => Promise<ProcessIdentity | null>
+  /** Whether the pane says the engine started in it ended (`engineEnded`): the fresh fallback is started only then, as an
+   *  engine still coming up is writing in the conversation. */
+  engineEnded: () => Promise<boolean>
+  /** Whether the pane is the native guard's held shell under this swap's own launch token. Left out: never asked. */
+  heldShell?: () => Promise<boolean | 'unknown'>
   /** Prepare persisted history only once the old writer is confirmed stopped. A failure must
    * preserve the conversation, not enter the fresh-session fallback. */
   prepareResume?: () => void | Promise<void>
@@ -120,12 +166,16 @@ export interface RestartAgentDeps {
   /** A [continueInFork] move, once the old writer is stopped: makes the fork ready for its destination and returns its
    *  id, which the relaunch then resumes. A failure falls back to the plain fork: the conversation still continues. */
   prepareFork?: () => Promise<string>
+  /** Told once, right before the first respawn, when the old engine is confirmed stopped and its conversation is
+   *  prepared: a new engine is about to write on in it. Not told again before the fresh fallback. */
+  relaunching?: () => void
   buildArgv: (opts: RelaunchArgvOptions) => string[]
   /** Why the relaunch [buildArgv] would build is refused on this platform (a Windows batch-file engine whose arguments
    *  cmd.exe would read, lib/windows/launch.ts), asked before anything is stopped; null when it is not. */
   launchRefusal?: (opts: RelaunchArgvOptions) => string | null
   log: (message: string) => void
-  /** Keeps the conversation the fresh fallback left as a stopped harness (keepAbandonedConversation.ts). */
+  /** Keeps the conversation the fresh fallback left as a stopped harness (keepAbandonedConversation.ts). Told also of one
+   *  whose engine was not seen, unless that ended too: it can come up later, in its new conversation. */
   keepAbandoned?: () => void
 }
 
@@ -133,6 +183,12 @@ export interface RestartAgentDeps {
  *  the engine in another one: hostMove/moveAgent.ts). `not-ours` and `failed` are NOT here on purpose: never
  *  respawn over a target the kill sequence could not confirm. */
 export const KILL_CONFIRMED: ReadonlySet<TerminateOutcome> = new Set(['gone', 'terminated', 'killed'])
+
+/** Whether [state], a pane's, says the engine started in it ended: a pane that could not be asked says nothing. */
+export function engineEnded(state: { dead: boolean; engineExit?: number | null } | 'gone' | 'unknown'): boolean {
+  if (state === 'unknown') return false
+  return state === 'gone' || state.dead || state.engineExit != null
+}
 
 /**
  * [session.continueInFork]: the conversation goes on in a fork of it (`codex fork <id>`) instead of being resumed — the
@@ -147,6 +203,7 @@ export async function restartAgent(
 ): Promise<RestartOutcome> {
   const changed = { ok: false, detail: 'the harness changed or stopped during restart' } as const
   const current = () => deps.isCurrent?.() !== false
+  const owned = () => deps.isOwned ? deps.isOwned() : current()
   if (!current()) return changed
   // Before anything is stopped: refused after the kill, the agent was left with no engine at all.
   const refused = await deps.respawnRefusal?.()
@@ -168,6 +225,8 @@ export async function restartAgent(
     return { ok: false, detail: `could not stop the running ${session.engine} session: ${error instanceof Error ? error.message : error}` }
   }
   if (!current()) return changed
+  // Nothing was started, so it is said as it is, not as a restart that may still come.
+  if (outcome === 'not-ours') return { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' }
   if (!KILL_CONFIRMED.has(outcome)) {
     return { ok: false, detail: `could not confirm the running ${session.engine} process was stopped (${outcome})` }
   }
@@ -175,6 +234,8 @@ export async function restartAgent(
   const resumeSessionId = session.sessionId || undefined
   if (resumeSessionId && deps.prepareResume) {
     try { await deps.prepareResume() } catch (error) {
+      // Its kind alone: the message can hold a path, and a restart into another home answers without the detail.
+      deps.log(`[restart] ${session.engine} could not prepare its conversation: ${error instanceof ResumePreparationError ? error.kind : errorKind(error)}`)
       return { ok: false, detail: `could not prepare ${session.engine} session for resume: ${error instanceof Error ? error.message : error}` }
     }
   }
@@ -188,16 +249,29 @@ export async function restartAgent(
     }
     if (!current()) return changed
   }
-  const spawnAndWait = async (withResume: boolean): Promise<ProcessIdentity | null> => {
+  // Told here: everything the transcript holds from now on is the new engine's, and the history, which preparing it can
+  // rewrite, is prepared, as where a resume marks it (resumeAgentService.ts).
+  if (resumeSessionId) deps.relaunching?.()
+  // Whether the last respawn went out: one refused before it reached the pane started nothing, whatever the pane says.
+  let sent = false
+  const spawnAndWait = async (withResume: boolean): Promise<ProcessIdentity | 'held' | null> => {
+    sent = false
     if (!current()) return null
     const argv = deps.buildArgv({ bypassPermission, ...(!withResume ? {} : preparedFork ? { resumeSessionId: preparedFork } : reopen(resumeSessionId)) })
     const spawned = await deps.respawn(argv)
-    if (!current()) return null
+    sent = spawned.ok || !spawned.untouched
+    // Dispatched: from here the guard in the new shell judges the evidence, so only the owner is asked.
+    if (!owned()) return null
     if (!spawned.ok) {
       deps.log(`[restart] ${session.engine} respawn-pane failed: ${codeOrLength(spawned.reason ?? 'UNKNOWN')}`)
       return null
     }
-    return deps.waitForProcess()
+    const identity = await deps.waitForProcess()
+    if (identity || !deps.heldShell) return identity
+    // The guard held this launch: the fresh fallback respawned over its held shell on the same stale evidence and was
+    // held again (2026-11-25). 'held' is never respawned over, by the fallback below either; the caller starts it
+    // again from the hold.
+    return await deps.heldShell() === true ? 'held' : null
   }
 
   // Attempt a resume relaunch whenever we have a session id to resume, for every engine — an
@@ -206,20 +280,26 @@ export async function restartAgent(
   // when LAUNCH_RESUME_FLAG has no entry for the engine), so `resumed` still degrades correctly.
   let resumed = !!resumeSessionId
   let identity = await spawnAndWait(resumed)
-  if (!current()) return changed
-  if (!identity && resumed && !session.resumeOnly) {
+  // An engine that starts writes to its own settings: asked for the evidence, a restart that had worked answered "changed",
+  // and discovery opened the engine as another agent (#6146).
+  if (!owned()) return changed
+  // Only over an engine that ended: one that refused its resume. One still coming up in a long conversation is waited
+  // for by its row. And a second launch, so its evidence is asked again: stale, nothing more is started either.
+  if (!identity && resumed && !session.resumeOnly && current() && await deps.engineEnded() && current()) {
     // Safe degradation: a working agent with a FRESH session under the same agentId/pane beats a dead
     // pane. Retry once with no resume attempt before giving up entirely.
     deps.log(`[restart] ${session.engine} did not come back up resuming its session — retrying fresh`)
     resumed = false
     identity = await spawnAndWait(false)
+    // The agent works on in a new conversation; the one it was in, which the engine could not reopen, is kept as a
+    // stopped harness to read and to resume once it can (round 24). A /clear keeps nothing.
+    if (identity ? identity !== 'held' : !await deps.engineEnded()) deps.keepAbandoned?.()
   }
-  if (!current()) return changed
-  if (!identity) {
-    return { ok: false, detail: `${session.engine} did not come back up after restart` }
-  }
-  // The agent works on in a new conversation; the one it was in, which the engine could not reopen, is
-  // kept as a stopped harness to read and to resume once it can (round 24). A /clear keeps nothing.
-  if (resumeSessionId && !resumed) deps.keepAbandoned?.()
+  const failed = `${session.engine} did not come back up after restart`
+  if (!owned()) return changed
+  // Only the owner was asked: the guard holds a launch whose evidence went stale after its respawn (the executable replaced
+  // as the shell started), and asked `isCurrent`, the hold was never marked (e2e/heldLaunchRecovery.e2e.ts, 2026-11-25).
+  if (identity === 'held') return { ok: false, held: true, detail: failed }
+  if (!identity) return { ok: false, detail: failed, ...(sent ? { respawned: { resumed } } : {}) }
   return { ok: true, processIdentity: identity, resumed }
 }

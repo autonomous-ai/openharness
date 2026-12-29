@@ -37,15 +37,19 @@ const LINES_QUEUED: usize = 16;
 /// How long a child's end waits for its stderr to end too, so the log has its last line. The stream ends with the child
 /// unless something it left behind holds it open.
 const STDERR_GRACE: Duration = Duration::from_secs(1);
-/// The three shapes of a child's stderr its log carries as it comes (`logged_stderr`), as the watch says only there that
-/// a newer one took its tabs stream and goes on, or that a sound or Notifications change failed: this line exactly,
-/// SOUND_STDERR and a code, and NOTIFY_STDERR and a code. Every other line of stderr is outside text and stays out of
-/// the log but for a failure's last line.
+/// The four shapes of a child's stderr its log carries as it comes (`logged_stderr`), as the watch says only there that
+/// a newer one took its tabs stream and goes on, or that a sound, Notifications or Voice language change failed: this
+/// line exactly, or one of CODED_STDERR and a code. Every other line of stderr is outside text and stays out of the log
+/// but for a failure's last line.
 const LOGGED_STDERR: &str = "tabs stream replaced";
 /// A failed sound change, then its code: one of the watch's own words or the daemon's error code, never a message.
 const SOUND_STDERR: &str = "sound: ";
 /// A failed Notifications change, then its code, of the same kind as a sound change's.
 const NOTIFY_STDERR: &str = "notify: ";
+/// A failed Voice language change, then its code, of the same kind as a sound change's.
+const VOICE_STDERR: &str = "voice: ";
+/// The prefixes a code follows, one list so the check and the line's bound cannot disagree.
+const CODED_STDERR: [&str; 3] = [SOUND_STDERR, NOTIFY_STDERR, VOICE_STDERR];
 const CODE_MAX: usize = 32;
 /// The longest version the About panel shows: what the CLI prints is outside text.
 const VERSION_MAX: usize = 32;
@@ -221,8 +225,8 @@ fn child_env_for(
 
 /// Held around every spawn. macOS has no pipe2: a child's pipes are made, then marked close-on-exec, and a child
 /// another thread starts between the two keeps them, holding the first child's output open after it has ended. Linux
-/// (pipe2) and Windows (std's own lock around a child's inheritable pipes and CreateProcess) do not need it, and take
-/// it so every OS spawns one way.
+/// (pipe2) and Windows (std's own lock around a child's inheritable pipes and CreateProcess) do not need it for that,
+/// and take it so every OS spawns one way.
 pub(crate) fn spawn_lock() -> MutexGuard<'static, ()> {
     static SPAWNING: Mutex<()> = Mutex::new(());
     SPAWNING.lock().unwrap_or_else(PoisonError::into_inner)
@@ -497,8 +501,8 @@ impl StdinWriter {
 
 type Tail = Arc<Mutex<VecDeque<u8>>>;
 
-/// True for the lines of stderr a log carries as they come: LOGGED_STDERR exactly, or SOUND_STDERR or NOTIFY_STDERR and
-/// a code of 1 to CODE_MAX of `A-Z`, `0-9` and `_`, starting with a letter. Nothing else, so no path, address or message.
+/// True for the lines of stderr a log carries as they come: LOGGED_STDERR exactly, or one of CODED_STDERR and a code of
+/// 1 to CODE_MAX of `A-Z`, `0-9` and `_`, starting with a letter. Nothing else, so no path, address or message.
 fn logged_stderr(line: &[u8]) -> bool {
     let is_code = |code: &[u8]| match code {
         [first, rest @ ..] => {
@@ -509,7 +513,7 @@ fn logged_stderr(line: &[u8]) -> bool {
         [] => false,
     };
     line == LOGGED_STDERR.as_bytes()
-        || [SOUND_STDERR, NOTIFY_STDERR].iter().any(|prefix| line.strip_prefix(prefix.as_bytes()).is_some_and(is_code))
+        || CODED_STDERR.iter().any(|prefix| line.strip_prefix(prefix.as_bytes()).is_some_and(is_code))
 }
 
 /// Reads `stream` to its end on a thread, keeping its last TAIL_MAX bytes, then says so on `done`. `logged` is handed
@@ -524,7 +528,7 @@ fn tail(
     thread::spawn(move || {
         let mut chunk = [0; 8192];
         // The line so far, held only to one byte past the longest logged line: a longer line is not one.
-        let longest = LOGGED_STDERR.len().max(SOUND_STDERR.len().max(NOTIFY_STDERR.len()) + CODE_MAX);
+        let longest = CODED_STDERR.iter().map(|prefix| prefix.len() + CODE_MAX).fold(LOGGED_STDERR.len(), usize::max);
         let mut line = Vec::with_capacity(longest + 1);
         loop {
             match stream.read(&mut chunk) {
@@ -647,7 +651,7 @@ mod tests {
     use crate::appimage_env::tests::{PERSON_PATH, assert_outside, from_an_appimage};
     use crate::harness_home::Look;
     #[cfg(unix)]
-    use crate::testing::{Fake, wait_gone};
+    use crate::testing::{Fake, WAIT, wait_gone};
     #[cfg(unix)]
     use crate::types::MemoryLog;
     use std::cell::Cell;
@@ -657,6 +661,8 @@ mod tests {
     #[cfg(unix)]
     use std::time::Instant;
 
+    /// testing.rs, with the WAIT the unix tests share, is unix only: off it, only a thread is waited on here.
+    #[cfg(not(unix))]
     const WAIT: Duration = Duration::from_secs(5);
     #[cfg(unix)]
     const WATCH: [&str; 3] = ["hardware", "watch", "--json"];
@@ -1111,28 +1117,32 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_sink_slower_than_the_child_loses_no_line() {
+        // The child is ahead of the sink by more than the run queues before the sink takes line 2, then writes more
+        // than any pipe holds (~170 KB), and on a Mac short of pipe memory a new pipe holds 512 bytes (#5374). So
+        // `ahead` appears once the child is ahead, never once it has written everything, which no pipe holds.
+        let (lead, last) = (LINES_QUEUED * 4, 30_000);
         let folder = tempfile::tempdir().unwrap();
         let mut command = Command::new("sh");
-        // `written` opens once every line is in the pipe, past the lines the run queues.
-        command.args(["-c", "mkfifo written; seq 2000; : > written"]).current_dir(folder.path());
-        let written = folder.path().join("written");
-        let (all_written, child_done) = mpsc::channel();
+        command.args(["-c", &format!("seq {lead}; : > ahead; seq {} {last}", lead + 1)]).current_dir(folder.path());
+        let ahead = folder.path().join("ahead");
         let mut seen = Vec::new();
         // On a clock that stays at the start: the sink's wait would spend a real deadline, and a loaded machine would
         // then drop lines for the deadline, not for the sink. Each wait for a line is still bounded by WAIT.
         let start = Instant::now();
         let output = run_until(command, start + WAIT, &|| start, &mut |line| {
             if seen.is_empty() {
-                // The first line waits for the child to have written them all. On a thread, so a run that never gets
-                // there fails the test instead of hanging it.
-                let (written, all_written) = (written.clone(), all_written.clone());
-                thread::spawn(move || all_written.send(fs::read(written).is_ok()));
-                assert_eq!(child_done.recv_timeout(WAIT), Ok(true));
+                // The first line waits for the child to be ahead. A file, not a FIFO: on a loaded Mac a FIFO's reader
+                // can miss its end when the writer opens and closes at once, and wait for good (#5374).
+                let end = Instant::now() + WAIT;
+                while !ahead.exists() {
+                    assert!(Instant::now() < end, "the child never got ahead of the sink");
+                    thread::sleep(Duration::from_millis(1));
+                }
             }
             seen.push(line.to_string());
         })
         .unwrap();
-        let all: Vec<String> = (1..=2000).map(|line| line.to_string()).collect();
+        let all: Vec<String> = (1..=last).map(|line| line.to_string()).collect();
         assert_eq!(seen, all);
         assert_eq!((output.code, output.timed_out), (Some(0), false));
     }
@@ -1292,9 +1302,10 @@ mod tests {
     }
 
     #[test]
-    fn only_three_shapes_of_stderr_are_logged_as_they_come() {
+    fn only_four_shapes_of_stderr_are_logged_as_they_come() {
         let longest = format!("sound: {}", "A".repeat(32));
         let longest_notify = format!("notify: {}", "A".repeat(32));
+        let longest_voice = format!("voice: {}", "A".repeat(32));
         for line in [
             "tabs stream replaced",
             "sound: DEVICE_OFFLINE",
@@ -1306,11 +1317,18 @@ mod tests {
             "notify: WRITE_FAILED",
             "notify: A",
             &longest_notify,
+            "voice: DEVICE_OFFLINE",
+            "voice: NO_DIAL",
+            "voice: NO_ANSWER",
+            "voice: FAILED",
+            "voice: A",
+            &longest_voice,
         ] {
             assert!(logged_stderr(line.as_bytes()), "{line}");
         }
         let too_long = format!("sound: {}", "A".repeat(33));
         let too_long_notify = format!("notify: {}", "A".repeat(33));
+        let too_long_voice = format!("voice: {}", "A".repeat(33));
         let refused = [
             "",
             "sound: ",
@@ -1333,11 +1351,24 @@ mod tests {
             "notify: /Users/person",
             "notify: person@example.com",
             &too_long_notify,
+            "voice: ",
+            "voice:NO_DIAL",
+            " voice: NO_DIAL",
+            "voice: NO_DIAL ",
+            "voice: no dial",
+            "Voice: NO_DIAL",
+            "voices: NO_DIAL",
+            "voice: vi",
+            "voice: Tiếng Việt",
+            "voice: /Users/person",
+            "voice: person@example.com",
+            &too_long_voice,
         ];
         for line in refused {
             assert!(!logged_stderr(line.as_bytes()), "{line}");
         }
         assert!(!logged_stderr(b"sound: \xff"));
+        assert!(!logged_stderr(b"voice: \xff"));
     }
 
     #[cfg(unix)]
@@ -1384,6 +1415,31 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_watch_logs_a_voice_code_as_it_comes_and_no_other_stderr() {
+        let fake = Fake::new();
+        fake.script(
+            "hardware watch --json",
+            &[
+                "@err voice: DEVICE_OFFLINE",
+                "@err voice: /Users/person/x",
+                "@err voice: Connect the VPN",
+                "started",
+                "@hang",
+            ],
+        );
+        let mut child = fake.cli().spawn(&WATCH).unwrap();
+        assert_eq!(child.line(WAIT), Ok(Some("started".into())));
+        // Its end waits for stderr's, so the line, logged as it is read, comes first.
+        child.killer().kill();
+        assert_eq!(child.exit(WAIT), Ok(None));
+        assert_eq!(
+            fake.log().lines(),
+            ["harness hardware watch --json: voice: DEVICE_OFFLINE", "harness hardware watch --json: killed"]
+        );
+    }
+
     /// A stream that hands on each chunk it is sent, as one read, and ends once its sender is gone.
     struct Chunks(mpsc::Receiver<Vec<u8>>);
 
@@ -1411,6 +1467,9 @@ mod tests {
         send.send(b"notify: NO_".to_vec()).unwrap();
         send.send(b"ANSWER\n".to_vec()).unwrap();
         assert_eq!(said.recv_timeout(WAIT), Ok("notify: NO_ANSWER".into()));
+        send.send(b"voice: NO_".to_vec()).unwrap();
+        send.send(b"DIAL\n".to_vec()).unwrap();
+        assert_eq!(said.recv_timeout(WAIT), Ok("voice: NO_DIAL".into()));
         // A line that starts or ends with it, or holds it far into a long one, is not it.
         send.send(b"tabs stream replaced!\nx tabs stream replaced\n".to_vec()).unwrap();
         let long = [b"tabs stream replaced".repeat(400), b"\n".to_vec()].concat();

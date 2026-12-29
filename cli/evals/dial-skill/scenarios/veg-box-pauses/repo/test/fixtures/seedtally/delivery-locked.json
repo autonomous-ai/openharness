@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "delivery_locked",
+    "message": "Delivery sdl_Rm8Kd3Wq6Tz1Pv is locked: its invoice is final."
+  }
+}

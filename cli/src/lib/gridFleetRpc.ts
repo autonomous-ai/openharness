@@ -8,6 +8,7 @@ import { spawnTied } from './tied.js'
 export { GRID_FLEET_MAX_TIMEOUT_MS, GRID_FLEET_PROTOCOL } from './gridFleetProtocol.js'
 
 const MAX_OUTPUT = 512 * 1024
+export const GRID_INTERRUPTED = 'Grid command interrupted. Verify the target state before retrying.'
 export interface GridFleetRequest { args: string[]; timeoutMs: number; thinking?: boolean }
 export interface GridFleetResult { ok: boolean; code: number; stdout: string; stderr: string; error: string | null }
 
@@ -60,6 +61,8 @@ export class GridFleetRpc {
     try {
       // Not while grid's installer replaces the install, and counted so an install waits for this (gridCalls.ts).
       const ended = await gridCallStarted()
+      // A cancel while an install held this call back fired before the listener below exists: honour it here.
+      if (controller.signal.aborted) { ended(); return fail(124, GRID_INTERRUPTED) }
       return await new Promise<GridFleetResult>(resolve => {
         const output = { stdout: new GridOutputCapture(), stderr: new GridOutputCapture() }
         let stopped: string | null = null, done = false
@@ -103,7 +106,7 @@ export class GridFleetRpc {
         child.once('error', () => finish(127, 'Grid could not start on this machine. Check its Grid installation.'))
         child.once('close', code => finish(stopped ? 124 : code ?? 1, stopped || (code === 0 ? null : 'Grid command failed.')))
         timeout = setTimeout(() => stop('Grid command timed out. Verify the target state before retrying a deployment.'), request.timeoutMs)
-        controller.signal.addEventListener('abort', () => stop('Grid command interrupted. Verify the target state before retrying.'), { once: true })
+        controller.signal.addEventListener('abort', () => stop(GRID_INTERRUPTED), { once: true })
       })
     } finally { this.jobs.delete(key) }
   }

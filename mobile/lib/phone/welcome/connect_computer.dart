@@ -73,7 +73,7 @@ Future<bool> scanAndPairComputer(
     // The account answered, and the computer is not on it: no code to hold for it.
     if (!context.mounted) return false;
     say(
-      "That computer isn't on your account. Sign in to Harness on it "
+      "That computer isn't on your account. Sign in to Tim on it "
       'with ${notifier.currentUser?.email ?? 'this account'}.',
       failed: true,
     );

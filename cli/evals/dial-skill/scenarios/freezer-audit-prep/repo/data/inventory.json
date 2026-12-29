@@ -1,0 +1,318 @@
+{
+  "freezers": [
+    {
+      "id": "F2",
+      "label": "-80 °C, room 3.14"
+    },
+    {
+      "id": "F3",
+      "label": "-80 °C, room 3.14"
+    },
+    {
+      "id": "N1",
+      "label": "liquid nitrogen, room 3.16"
+    }
+  ],
+  "samples": [
+    {
+      "barcode": "BV-000401",
+      "type": "serum",
+      "study": "PLX-7",
+      "collected": "2026-03-03",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 7,
+      "position": "A1"
+    },
+    {
+      "barcode": "BV-000402",
+      "type": "serum",
+      "study": "PLX-7",
+      "collected": "2026-03-04",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 7,
+      "position": "A2"
+    },
+    {
+      "barcode": "BV-000403",
+      "type": "PBMC",
+      "study": "PLX-7",
+      "collected": "2026-03-05",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 7,
+      "position": "A3"
+    },
+    {
+      "barcode": "BV-000404",
+      "type": "serum",
+      "study": "PLX-7",
+      "collected": "2026-03-06",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 7,
+      "position": "A4"
+    },
+    {
+      "barcode": "BV-000405",
+      "type": "serum",
+      "study": "PLX-7",
+      "collected": "2026-03-07",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 7,
+      "position": "A5"
+    },
+    {
+      "barcode": "BV-000406",
+      "type": "PBMC",
+      "study": "PLX-7",
+      "collected": "2026-03-08",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 7,
+      "position": "A6"
+    },
+    {
+      "barcode": "BV-000407",
+      "type": "serum",
+      "study": "PLX-7",
+      "collected": "2026-03-09",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 9,
+      "position": "A7"
+    },
+    {
+      "barcode": "BV-000408",
+      "type": "serum",
+      "study": "PLX-7",
+      "collected": "2026-03-10",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 9,
+      "position": "A8"
+    },
+    {
+      "barcode": "BV-000409",
+      "type": "PBMC",
+      "study": "PLX-7",
+      "collected": "2026-03-11",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 9,
+      "position": "A9"
+    },
+    {
+      "barcode": "BV-000410",
+      "type": "plasma",
+      "study": "PLX-7",
+      "collected": "2026-05-03",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 9,
+      "position": "A1"
+    },
+    {
+      "barcode": "BV-000411",
+      "type": "plasma",
+      "study": "PLX-7",
+      "collected": "2026-05-04",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 9,
+      "position": "A2"
+    },
+    {
+      "barcode": "BV-000412",
+      "type": "plasma",
+      "study": "PLX-7",
+      "collected": "2026-05-05",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 9,
+      "position": "A3"
+    },
+    {
+      "barcode": "BV-000413",
+      "type": "plasma",
+      "study": "PLX-7",
+      "collected": "2026-05-06",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 9,
+      "position": "A4"
+    },
+    {
+      "barcode": "BV-000414",
+      "type": "plasma",
+      "study": "PLX-7",
+      "collected": "2026-05-07",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 9,
+      "position": "A5"
+    },
+    {
+      "barcode": "BV-000415",
+      "type": "plasma",
+      "study": "PLX-7",
+      "collected": "2026-05-08",
+      "freezer": "F2",
+      "rack": "A",
+      "box": 9,
+      "position": "A6"
+    },
+    {
+      "barcode": "BV-000416",
+      "type": "plasma",
+      "study": "PLX-8",
+      "collected": "2026-08-03",
+      "freezer": "F3",
+      "rack": "B",
+      "box": 2,
+      "position": "A1"
+    },
+    {
+      "barcode": "BV-000417",
+      "type": "plasma",
+      "study": "PLX-8",
+      "collected": "2026-08-04",
+      "freezer": "F3",
+      "rack": "B",
+      "box": 2,
+      "position": "A2"
+    },
+    {
+      "barcode": "BV-000418",
+      "type": "plasma",
+      "study": "PLX-8",
+      "collected": "2026-08-05",
+      "freezer": "F3",
+      "rack": "B",
+      "box": 2,
+      "position": "A3"
+    },
+    {
+      "barcode": "BV-000419",
+      "type": "plasma",
+      "study": "PLX-8",
+      "collected": "2026-08-06",
+      "freezer": "F3",
+      "rack": "B",
+      "box": 2,
+      "position": "A4"
+    },
+    {
+      "barcode": "BV-000420",
+      "type": "plasma",
+      "study": "PLX-8",
+      "collected": "2026-08-07",
+      "freezer": "F3",
+      "rack": "B",
+      "box": 2,
+      "position": "A5"
+    },
+    {
+      "barcode": "BV-000421",
+      "type": "plasma",
+      "study": "PLX-8",
+      "collected": "2026-08-08",
+      "freezer": "F3",
+      "rack": "B",
+      "box": 2,
+      "position": "A6"
+    },
+    {
+      "barcode": "BV-000422",
+      "type": "plasma",
+      "study": "PLX-8",
+      "collected": "2026-08-09",
+      "freezer": "F3",
+      "rack": "B",
+      "box": 2,
+      "position": "A7"
+    },
+    {
+      "barcode": "BV-000423",
+      "type": "plasma",
+      "study": "PLX-8",
+      "collected": "2026-08-10",
+      "freezer": "F3",
+      "rack": "B",
+      "box": 2,
+      "position": "A8"
+    },
+    {
+      "barcode": "BV-000424",
+      "type": "PBMC",
+      "study": "PLX-8",
+      "collected": "2026-09-03",
+      "freezer": "N1",
+      "rack": "R2",
+      "box": 1,
+      "position": "A1"
+    },
+    {
+      "barcode": "BV-000425",
+      "type": "PBMC",
+      "study": "PLX-8",
+      "collected": "2026-09-04",
+      "freezer": "N1",
+      "rack": "R2",
+      "box": 1,
+      "position": "A2"
+    },
+    {
+      "barcode": "BV-000426",
+      "type": "PBMC",
+      "study": "PLX-8",
+      "collected": "2026-09-05",
+      "freezer": "N1",
+      "rack": "R2",
+      "box": 1,
+      "position": "A3"
+    },
+    {
+      "barcode": "BV-000427",
+      "type": "PBMC",
+      "study": "PLX-8",
+      "collected": "2026-09-06",
+      "freezer": "N1",
+      "rack": "R2",
+      "box": 1,
+      "position": "A4"
+    },
+    {
+      "barcode": "BV-000428",
+      "type": "PBMC",
+      "study": "PLX-8",
+      "collected": "2026-09-07",
+      "freezer": "N1",
+      "rack": "R2",
+      "box": 1,
+      "position": "A5"
+    },
+    {
+      "barcode": "BV-000429",
+      "type": "PBMC",
+      "study": "PLX-8",
+      "collected": "2026-10-03",
+      "freezer": "F3",
+      "rack": "B",
+      "box": 2,
+      "position": "A9"
+    },
+    {
+      "barcode": "BV-000430",
+      "type": "serum",
+      "study": "PLX-8",
+      "collected": "2026-10-04",
+      "freezer": "F3",
+      "rack": "B",
+      "box": 2,
+      "position": "B1"
+    }
+  ]
+}

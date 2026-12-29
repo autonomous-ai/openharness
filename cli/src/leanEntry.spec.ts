@@ -6,15 +6,18 @@
  * one of them, 8 to 19 MiB each, measured 2026-10-05).
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { getCurrentTest } from 'vitest/suite'
 import { LEAN_CORE_ENTRY, LEAN_ENTRY, readLeanBundle, writeLeanBundle } from './harnessd/leanBundle.js'
 import { PROBE_ANSWER } from './harnessd/reexec.js'
 import { KNOWN_SERVICES, SERVICE_HOSTS } from './harnessd/services.js'
+import { STUCK_EXIT } from './lib/windows/__fixtures__/stuckExit.js'
 
 const CLI_ROOT = fileURLToPath(new URL('..', import.meta.url))
 // The updater, beside the services the core knows: the master runs it (harnessd/services.ts `UPDATER_HOST`).
@@ -24,6 +27,12 @@ for (const name of [...KNOWN_SERVICES, 'updater']) RUNNER[name] = `${name}Proces
 RUNNER['engine-claude'] = 'claudeReaderProcess'
 RUNNER['engine-codex'] = 'codexReaderProcess'
 RUNNER['engine-others'] = 'otherEnginesProcess'
+/** The bound of one run of the release script's check: its probe and the modules it imports, each in a Node of its own
+ *  and one after another, took 7 s at load 25 (#4961). */
+const CHECK_MS = 120_000
+/** The bound of the release build the cases share: 53 s at load 25 (#4961), about 4 minutes on a shared Mac at load 600
+ *  (inboxEntry.spec.ts, which runs the same build). It runs in this worker's own thread, which no hook timeout stops. */
+const BUILD_MS = 600_000
 
 describe('the lean bundle a release carries', () => {
   let scratch = ''
@@ -31,12 +40,28 @@ describe('the lean bundle a release carries', () => {
   let files = new Map<string, string>()
   beforeAll(() => {
     scratch = mkdtempSync(join(tmpdir(), 'lean-entry-'))
-    execFileSync(process.execPath, ['build-bundle.mjs'], { cwd: CLI_ROOT, env: { ...process.env, BUNDLE_OUT_DIR: join(scratch, 'build') }, stdio: 'pipe' })
+    execFileSync(process.execPath, ['build-bundle.mjs'], {
+      cwd: CLI_ROOT, stdio: 'pipe', timeout: BUILD_MS,
+      // With no helper named, as a build from source has it.
+      env: { ...process.env, HARNESS_PROCESS_IMAGES_ARTIFACT: undefined, HARNESS_REQUIRE_PROCESS_IMAGES: undefined, BUNDLE_OUT_DIR: join(scratch, 'build') },
+    })
     const lean = readLeanBundle(readFileSync(join(scratch, 'build', 'cli.js')))!
     files = new Map([...lean.files].map(([name, code]) => [name, code.toString('utf8')]))
     entry = writeLeanBundle(join(scratch, 'lean'), lean)
-  }, 120_000)
+  }, BUILD_MS)
   afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
+
+  it.runIf(process.platform === 'darwin')('carries both of a Mac\'s native helpers whole, built from source with none named', () => {
+    const cli = readFileSync(join(scratch, 'build', 'cli.js'), 'utf8')
+    // As scripts/lib/processImageBundle.mjs writes them: the process helper's size comes first, the /dev watch's hash.
+    for (const first of ['size', 'sha256']) {
+      const text = new RegExp(`\\{\\\\?"schema\\\\?":1,\\\\?"${first}\\\\?":[^}]*\\}`).exec(cli)?.[0].replaceAll('\\', '')
+      expect(text, `the helper whose ${first} comes first`).toBeDefined()
+      const helper = JSON.parse(text!) as { size: number, sha256: string, base64: string }
+      const bytes = Buffer.from(helper.base64, 'base64')
+      expect([bytes.length, createHash('sha256').update(bytes).digest('hex')]).toEqual([helper.size, helper.sha256])
+    }
+  })
 
   /** The files a process loads: the entry, its runner's file, and what they import, but not what they
    *  import only when asked (another role's runner). */
@@ -139,8 +164,9 @@ describe('the lean bundle a release carries', () => {
   })
 
   it('runs a core only from the core\'s entry, only for the cli.js its master read it from, and says so otherwise', () => {
-    const run = (file: string, command: string) => spawnSync(process.execPath, [join(dirname(entry), file), command], {
-      env: { PATH: process.env.PATH, HOME: join(scratch, 'home'), ADAPTER_DATA_DIR: join(scratch, 'data') }, encoding: 'utf8', timeout: 30_000,
+    // Each refusal ends by itself: process.exit can hang in Node (#5775).
+    const run = (file: string, command: string, env: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, ['--import', STUCK_EXIT, join(dirname(entry), file), command], {
+      env: { PATH: process.env.PATH, HOME: join(scratch, 'home'), ADAPTER_DATA_DIR: join(scratch, 'data'), ...env }, encoding: 'utf8', timeout: 30_000,
     })
     const core = run(LEAN_CORE_ENTRY, '__run')
     expect(core.status).toBe(2)
@@ -154,6 +180,14 @@ describe('the lean bundle a release carries', () => {
     const services = run(LEAN_ENTRY, '__run')
     expect(services.status).toBe(2)
     expect(services.stderr).toContain('__run is the CLI\'s (cli.js)')
+    const master = run(LEAN_ENTRY, '__harnessd')
+    expect(master.status).toBe(2)
+    expect(master.stderr).toContain('the lean bundle runs a master only for the cli.js it was read from')
+    if (process.platform !== 'win32') return
+    // #5070: a path off this computer, which only Windows refuses.
+    const shared = '\\\\127.0.0.1\\x\\cli.js'
+    expect(run(LEAN_ENTRY, '__harnessd', { HARNESSD_BUNDLE: shared })).toMatchObject({ status: 2, stderr: '[harnessd] HARNESSD_BUNDLE must be a full path on this computer.\n' })
+    expect(run(LEAN_CORE_ENTRY, '__run', { HARNESSD_CORE_SCRIPT: shared })).toMatchObject({ status: 2, stderr: '[harnessd] HARNESSD_CORE_SCRIPT must be a full path on this computer.\n' })
   })
 
   it('brings no zod to the master, search, the updater or the edge host', () => {
@@ -209,37 +243,47 @@ describe('the lean bundle a release carries', () => {
 
   it('passes the release script\'s check, which a lean bundle that breaks a process does not', async () => {
     // @ts-expect-error — plain ESM with no declaration file
-    const { leanBlock } = await import('../scripts/lib/leanBlock.mjs') as { leanBlock: (files: Record<string, string>) => string }
-    const check = (cli: string) => spawnSync(process.execPath, ['scripts/check-lean-bundle.mjs', cli], { cwd: CLI_ROOT, encoding: 'utf8', timeout: 120_000 })
+    const { leanBlock } = await import('../scripts/lib/leanBlock.mjs') as { leanBlock: (files: Record<string, string>, options: { quality: number }) => string }
+    const broken = join(scratch, 'broken.js')
+    // The check reads a block of any quality. The release's 11 took 40 s over these 13.5 MB at load 25, in this worker's
+    // own thread, where no timeout stops it: seven in series were most of the case (#4961). Quality 1 takes 0.2 s.
+    const carrying = (lean: Record<string, string>): void => writeFileSync(broken, `console.log("cli")\n${leanBlock(lean, { quality: 1 })}`)
+    let checks = 0
+    const check = (cli: string) => {
+      // The checks run one after another, each with room for its bound: more than the case's timeout holds fail by the
+      // load on the machine, not by the bundle (#4961).
+      const { timeout } = getCurrentTest()!
+      if (++checks * CHECK_MS > timeout) throw new Error(`check ${checks} in series, ${checks * CHECK_MS} ms at its bound, is past the case's ${timeout} ms timeout`)
+      return spawnSync(process.execPath, ['scripts/check-lean-bundle.mjs', cli], { cwd: CLI_ROOT, encoding: 'utf8', timeout: CHECK_MS })
+    }
     const good = check(join(scratch, 'build', 'cli.js'))
     expect(good.status, good.stderr).toBe(0)
     expect(good.stdout).toMatch(/the master answers its probe, and \d+ modules load/)
     const search = [...files.keys()].find((name) => name.startsWith('searchProcess-'))!
-    const broken = join(scratch, 'broken.js')
-    writeFileSync(broken, `console.log("cli")\n${leanBlock({ ...Object.fromEntries(files), [search]: 'throw new Error("a broken service")' })}`)
+    carrying({ ...Object.fromEntries(files), [search]: 'throw new Error("a broken service")' })
     const bad = check(broken)
     expect(bad.status).toBe(1)
     expect(bad.stderr).toContain(`${search} does not load`)
     expect(bad.stderr).toContain('a broken service')
     const core = [...files.keys()].find((name) => name.startsWith('core-coreProcess-'))!
-    writeFileSync(broken, `console.log("cli")\n${leanBlock({ ...Object.fromEntries(files), [core]: 'throw new Error("a broken core")' })}`)
+    carrying({ ...Object.fromEntries(files), [core]: 'throw new Error("a broken core")' })
     expect(check(broken).stderr).toContain(`${core} does not load`)
-    writeFileSync(broken, `console.log("cli")\n${leanBlock({ ...Object.fromEntries(files), [LEAN_CORE_ENTRY]: 'throw new Error("a broken entry")' })}`)
+    carrying({ ...Object.fromEntries(files), [LEAN_CORE_ENTRY]: 'throw new Error("a broken entry")' })
     expect(check(broken).stderr).toContain('its core\'s entry does not load')
-    writeFileSync(broken, `console.log("cli")\n${leanBlock({ ...Object.fromEntries(files), [LEAN_CORE_ENTRY]: 'process.exit(0)' })}`)
+    carrying({ ...Object.fromEntries(files), [LEAN_CORE_ENTRY]: 'process.exit(0)' })
     expect(check(broken).stderr).toContain('its core\'s entry ran a core no master started')
     const { [core]: _gone, ...coreless } = Object.fromEntries(files)
-    writeFileSync(broken, `console.log("cli")\n${leanBlock(coreless)}`)
+    carrying(coreless)
     expect(check(broken).stderr).toContain('missing the master\'s, the services\' or the core\'s module')
     const { [LEAN_CORE_ENTRY]: _entry, ...entryless } = Object.fromEntries(files)
-    writeFileSync(broken, `console.log("cli")\n${leanBlock(entryless)}`)
+    carrying(entryless)
     expect(check(broken).stderr).toContain('missing the master\'s, the services\' or the core\'s module')
-    writeFileSync(broken, `console.log("cli")\n${leanBlock({ ...Object.fromEntries(files), [LEAN_ENTRY]: 'process.exit(5)' })}`)
+    carrying({ ...Object.fromEntries(files), [LEAN_ENTRY]: 'process.exit(5)' })
     expect(check(broken).stderr).toContain('its master does not answer its probe')
     writeFileSync(broken, 'console.log("no lean bundle")\n')
     expect(check(broken).stderr).toContain('carries no lean bundle')
-    // Eight checks, most importing every process's module in a Node of its own, the core's among them.
-  }, 300_000)
+    // Nine checks, most importing every process's module in a Node of its own, the core's among them.
+  }, 9 * CHECK_MS)
 
   // The shell guard is gone (anh Dee, 2026-11-09); an agent a release before started still runs its hook before each tool, as
   // `node cli.js __swarm-shell-guard`, and Codex fails a tool call whose hook fails. The shipped cli.js allows the call, until

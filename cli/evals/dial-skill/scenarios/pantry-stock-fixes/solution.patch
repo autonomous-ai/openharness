@@ -1,0 +1,97 @@
+diff --git a/src/dates.js b/src/dates.js
+index 8a3a854..c7135d4 100644
+--- a/src/dates.js
++++ b/src/dates.js
+@@ -3,10 +3,11 @@
+ const DAY_MS = 24 * 60 * 60 * 1000
+ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+ 
+-/** A best-before date from Pantrywold, as `YYYY-MM-DD`, or null when the item has none. */
++/** A best-before date from Pantrywold, as `YYYY-MM-DD`, or null when the item has none. Pantrywold writes it day
++ *  first, as UK packaging prints it (docs/pantrywold-stock.md). */
+ function parseBestBefore(text) {
+   if (!text) return null
+-  const [month, day, year] = text.split('/')
++  const [day, month, year] = text.split('/')
+   return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`
+ }
+ 
+diff --git a/src/receipts.js b/src/receipts.js
+index bd428d6..c6eea59 100644
+--- a/src/receipts.js
++++ b/src/receipts.js
+@@ -2,14 +2,10 @@
+ 
+ const { shortDate } = require('./dates')
+ 
+-/** A name tidied for print: each word capitalised. */
+-function tidyName(name) {
+-  return name.trim().toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase())
+-}
+-
+ /** The receipt a donor gets for one drop-off. */
+ function receiptFor(donation) {
+-  const who = donation.donor ? tidyName(donation.donor.name) : 'a friend of the food bank'
++  // The name as the donor wrote it: Pantrywold keeps its case and accents, and a receipt keeps them too.
++  const who = donation.donor ? donation.donor.name.trim() : 'a friend of the food bank'
+   const count = donation.lines.reduce((sum, line) => sum + line.count, 0)
+   const day = shortDate(donation.received_at.slice(0, 10))
+   return [
+diff --git a/src/stock.js b/src/stock.js
+index c99cb45..6989599 100644
+--- a/src/stock.js
++++ b/src/stock.js
+@@ -14,10 +14,11 @@ function useFirst(items, now = new Date()) {
+     .sort((a, b) => a.days - b.days || a.name.localeCompare(b.name))
+ }
+ 
+-/** What to ask donors for: the items running low, the emptiest shelves first. */
++/** What to ask donors for: the items at or below their reorder level, as Pantrywold counts low, the emptiest shelves
++ *  first. */
+ function lowStock(items) {
+   return items
+-    .filter((item) => item.reorder_level > 0 && item.on_hand < item.reorder_level)
++    .filter((item) => item.reorder_level > 0 && item.on_hand <= item.reorder_level)
+     .map((item) => ({ sku: item.sku, name: item.name, onHand: item.on_hand, reorderLevel: item.reorder_level, unit: item.unit }))
+     .sort((a, b) => a.onHand / a.reorderLevel - b.onHand / b.reorderLevel || a.name.localeCompare(b.name))
+ }
+diff --git a/test/dates.test.js b/test/dates.test.js
+index 9ee1af3..eae1b5b 100644
+--- a/test/dates.test.js
++++ b/test/dates.test.js
+@@ -7,6 +7,7 @@ const { daysUntil, parseBestBefore, shortDate } = require('../src/dates')
+ // Reported by the Saturday team: milk best before 3 December was on the use-first list as 12 March.
+ test("reads Pantrywold's best-before dates day first", () => {
+   assert.equal(parseBestBefore('03/12/2026'), '2026-12-03')
++  assert.equal(parseBestBefore('13/12/2026'), '2026-12-13')
+ })
+ 
+ test('reads an item with no best-before date as none', () => {
+diff --git a/test/receipts.test.js b/test/receipts.test.js
+index e7705d8..b9b0f29 100644
+--- a/test/receipts.test.js
++++ b/test/receipts.test.js
+@@ -17,3 +17,10 @@ test('thanks a drop-off with no name as a friend of the food bank', () => {
+   const text = receiptFor(donation(null, [{ item: 'itm_1', name: 'Rice 1kg', count: 1 }]))
+   assert.match(text, /Thank you, a friend of the food bank, for your gift on 3 Dec: 1 item, 8\.4 kg\./)
+ })
++
++test("keeps the donor's name as they wrote it", () => {
++  for (const name of ['Siobhán McAllister', 'Anouk van der Berg', "St Fintan's Youth Club"]) {
++    const text = receiptFor(donation({ name, kind: 'person' }, [{ item: 'itm_1', name: 'Rice 1kg', count: 1 }]))
++    assert.equal(text.split('\n')[1], `Thank you, ${name}, for your gift on 3 Dec: 1 item, 8.4 kg.`)
++  }
++})
+diff --git a/test/stock.test.js b/test/stock.test.js
+index 5bb875c..b544c31 100644
+--- a/test/stock.test.js
++++ b/test/stock.test.js
+@@ -17,3 +17,8 @@ test('lists items under their reorder level, the emptiest shelf first', () => {
+ test('never lists an item with no reorder level', () => {
+   assert.deepEqual(lowStock([item('A', 0, 0)]), [])
+ })
++
++// Tinned tomatoes sat at 24 with a reorder level of 24 and never made the list.
++test('lists an item sitting exactly at its reorder level', () => {
++  assert.deepEqual(lowStock([item('A', 24, 24), item('B', 25, 24)]).map((row) => row.sku), ['A'])
++})

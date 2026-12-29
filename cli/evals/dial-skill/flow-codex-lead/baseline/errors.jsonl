@@ -1,0 +1,3 @@
+{"prompt_id":"proof-upload-batch-part1.codex.crowd","rep":3,"failure_class":"other_codex","retries":0,"judge_retries":0,"model":"gpt-6.2-sol","usage":{"input_tokens":23470,"output_tokens":1317,"cache_read_input_tokens":120064,"cache_creation_input_tokens":0},"latency_s":51.236}
+{"prompt_id":"proof-upload-batch-part2.codex.crowd","rep":1,"failure_class":"other_codex","retries":0,"judge_retries":0,"model":"gpt-6.2-sol","usage":{"input_tokens":14071,"output_tokens":539,"cache_read_input_tokens":116480,"cache_creation_input_tokens":0},"latency_s":32.798}
+{"prompt_id":"harbour-dues-audit.codex.crowd","rep":0,"failure_class":"worker_unanswered","model":null}

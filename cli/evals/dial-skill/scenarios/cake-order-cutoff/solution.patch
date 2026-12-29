@@ -1,0 +1,22 @@
+--- a/src/bakeSheet.js
++++ b/src/bakeSheet.js
+@@ -2,13 +2,15 @@
+ 
+ const { isLate } = require('./cutoff')
+ 
+-/** The bakers' sheet for a day's orders: how many of each cake, and the orders by collection time. */
++/** The bakers' sheet for a day's orders: how many of each cake, and the orders by collection time. A cancelled order
++ *  stays in Orderkestle's export, so it is left out here. */
+ function buildSheet(orders) {
++  const live = orders.filter((order) => order.status !== 'cancelled')
+   const cakes = new Map()
+-  for (const order of orders) {
+-    for (const item of order.items) cakes.set(item.name, (cakes.get(item.name) ?? 0) + 1)
++  for (const order of live) {
++    for (const item of order.items) cakes.set(item.name, (cakes.get(item.name) ?? 0) + item.qty)
+   }
+-  const list = [...orders].sort((a, b) => a.collect_at.localeCompare(b.collect_at)).map((order) => ({
++  const list = [...live].sort((a, b) => a.collect_at.localeCompare(b.collect_at)).map((order) => ({
+     id: order.id,
+     collectAt: order.collect_at,
+     customer: order.customer,

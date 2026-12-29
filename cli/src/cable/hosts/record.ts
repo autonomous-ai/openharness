@@ -1,7 +1,7 @@
-import { open } from 'node:fs/promises'
 import { join } from 'node:path'
-// Data the devices process already loads (lib/engineHomes.ts), and types only: it must not load core code.
+// What the devices process already loads (lib/engineHomes.ts, lib/transcriptTail.ts), and types only: it must not load core code.
 import { sessionStoreContracts } from '../../engines/sessionStoreContracts.js'
+import { openTranscript } from '../../engines/kit/transcriptOpen.js'
 import type { SessionOwner } from '../../lib/sessionSearch/external.js'
 import { observedTitle } from './observedTitle.js'
 
@@ -47,7 +47,7 @@ export async function readRecord(
   if (!opts.records.some((folder) => owner.record === join(folder, `${owner.pid}${declared.suffix}`))) return {}
   let text: string
   try {
-    const file = await open(owner.record, 'r')
+    const file = await openTranscript(owner.record)
     try {
       // One byte past the bound tells a larger file from one exactly at it.
       const buffer = Buffer.alloc(MAX_RECORD_BYTES + 1)

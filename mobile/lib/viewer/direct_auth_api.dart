@@ -25,6 +25,11 @@ class DirectAuthException implements Exception {
   String toString() => message;
 }
 
+/// Whether [error] is a request that never left, for [DirectAuthException.unreachable].
+bool neverReached(DioException error) =>
+    error.type == DioExceptionType.connectionError ||
+    error.type == DioExceptionType.connectionTimeout;
+
 /// What `/api/auth/exchange`, `/api/auth/refresh` and `/api/auth/handoff/redeem` hand back.
 class IssuedTokens {
   const IssuedTokens({
@@ -159,12 +164,7 @@ class DirectAuthApi {
     } on DioException catch (error) {
       // Only a request that never left: the backend spends [tx] on the first exchange that
       // reaches it, so one that may have arrived is not one to send twice.
-      throw DirectAuthException(
-        _unreachable,
-        unreachable:
-            error.type == DioExceptionType.connectionError ||
-            error.type == DioExceptionType.connectionTimeout,
-      );
+      throw DirectAuthException(_unreachable, unreachable: neverReached(error));
     }
     final body = res.data is Map ? res.data as Map : const {};
     final tokens = body['success'] == true
@@ -244,8 +244,8 @@ class DirectAuthApi {
           'clientId': ?clientId,
         },
       );
-    } on DioException {
-      throw const DirectAuthException(_unavailable);
+    } on DioException catch (error) {
+      throw DirectAuthException(_unavailable, unreachable: neverReached(error));
     }
     final body = res.data is Map ? res.data as Map : const {};
     final error = body['error'] is Map ? body['error'] as Map : const {};

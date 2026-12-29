@@ -43,7 +43,7 @@ setInterval(() => {}, 1000)
       method: 'POST', headers: { 'content-type': 'application/json', 'x-harness-hook-token': d.hookCredential() },
       body: JSON.stringify({ engine: 'agy', sessionId, tmuxPane: pane, cwd, transcriptPath, callerPid, ...extra }),
     })
-    const body = await response.json()
+    const body = await response.json() as { ignored?: boolean }
     expect(response.status, JSON.stringify(body)).toBe(200)
     expect(body.ignored, JSON.stringify(body)).not.toBe(true)
     return body

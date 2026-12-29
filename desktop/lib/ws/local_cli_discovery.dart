@@ -7,12 +7,14 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/other_copies.dart';
 import '../core/serial_port_lease.dart';
 import '../core/uninstall_marker.dart';
 import '../core/config.dart';
 import '../core/harness_cli_runner.dart';
 import '../core/harness_home.dart';
 import '../core/models.dart';
+import '../core/runtime_platform.dart';
 import 'daemon_node.dart';
 import 'local_daemon_transport.dart';
 
@@ -88,7 +90,7 @@ class LocalMachineIdentity {
     this.computerIdFile,
     Map<String, String>? environment,
     this.look,
-  }) : environment = environment ?? Platform.environment;
+  }) : environment = environment ?? RuntimePlatform.environment;
 
   static String defaultComputerIdPath({
     Map<String, String>? environment,
@@ -234,6 +236,10 @@ class LocalCliDiscovery {
   /// own answer otherwise.
   final bool Function() _uninstalling;
 
+  /// A copy of the app from before Tim is open and supervises the daemon itself: [OtherCopies.current]
+  /// by default, and a test's own answer otherwise.
+  final bool Function() _otherCopyOpen;
+
   /// What the waits and the spawn backoff are timed on: a stopwatch by default, and a test's own
   /// clock otherwise. Monotonic, so a wall clock that jumps (NTP, a person changing the time) can
   /// neither hold a respawn off nor stretch a wait or cut it short.
@@ -252,6 +258,7 @@ class LocalCliDiscovery {
     LocalDaemonTransport? transport,
     bool Function()? flashing,
     bool Function()? uninstalling,
+    bool Function()? otherCopyOpen,
     Duration Function()? monotonicClock,
   }) : identity = identity ?? LocalMachineIdentity(),
        transport =
@@ -261,16 +268,21 @@ class LocalCliDiscovery {
        _stopCommand = stopCommand ?? _defaultStopCommand,
        _flashing = flashing ?? SerialPortLease.heldByAnotherProcess,
        _uninstalling = uninstalling ?? UninstallMarker.held,
+       _otherCopyOpen =
+           otherCopyOpen ?? (() => OtherCopies.current?.legacyOpen ?? false),
        _clock = monotonicClock ?? _stopwatchClock(),
        _dio =
            dio ??
-           Dio(
-             BaseOptions(
-               connectTimeout: const Duration(milliseconds: 400),
-               receiveTimeout: const Duration(milliseconds: 400),
-               sendTimeout: const Duration(milliseconds: 400),
-             ),
-           );
+           (Dio(
+               BaseOptions(
+                 connectTimeout: const Duration(milliseconds: 400),
+                 receiveTimeout: const Duration(milliseconds: 400),
+                 sendTimeout: const Duration(milliseconds: 400),
+               ),
+             )
+             ..httpClientAdapter = IOHttpClientAdapter(
+               createHttpClient: loopbackHttpClient,
+             ));
 
   Future<String?> computerId() => identity.computerId();
 
@@ -279,7 +291,9 @@ class LocalCliDiscovery {
   /// and kills the flash, which is what made a firmware update fail at a few tens of kilobytes.
   /// While `harness uninstall` holds its marker it is removing the daemon's files: a daemon started
   /// now holds them (on Windows the removal then fails) and undoes the uninstall (UninstallMarker).
-  bool spawnHeld() => _flashing() || _uninstalling();
+  /// While a copy of the app from before Tim is open, the daemon is ITS to supervise: two apps each
+  /// restarting a daemon the other owned went on 39 times in 3.5 minutes (#5407).
+  bool spawnHeld() => _flashing() || _uninstalling() || _otherCopyOpen();
 
   /// `harness uninstall` holds its marker: the CLI itself is being removed, so nothing may run it either. A flash
   /// holds only the daemon down; the CLI stays.
@@ -396,9 +410,8 @@ class LocalCliDiscovery {
   /// timer to stop supervising — this never touches the daemon process itself (it self-daemonizes and
   /// must keep running after the app quits, see `harness_daemon_keep_alive` plan).
   ///
-  /// [onReady] fires on every transition INTO ready — the daemon coming back after an update, or
-  /// after a spawn — so the app can pick up where it left off without a click.
-  /// [onSnapshot] receives each ready probe, including changing local working folders.
+  /// [onSnapshot] receives each ready probe: the daemon coming back after an update or a spawn, so the
+  /// app can pick up where it left off without a click, and changing local working folders.
   Timer startSupervising({
     Duration checkInterval = const Duration(seconds: 5),
     Duration graceStep = const Duration(milliseconds: 500),
@@ -409,7 +422,6 @@ class LocalCliDiscovery {
     bool Function(DateTime now)? spawnAllowedAt,
     Future<bool> Function()? stillSignedIn,
     void Function()? onSignedOut,
-    void Function(LocalCliEndpoint endpoint)? onReady,
     void Function(LocalCliEndpoint endpoint)? onSnapshot,
     void Function(bool online)? onBackendOnline,
     Future<void> Function(int pid)? checkOwner,
@@ -419,11 +431,11 @@ class LocalCliDiscovery {
     int? ownerCheckedPid;
     var nextSpawnAllowedAt = _clock();
     var quietTicks = 0;
-    var wasReady = false;
     // The daemon's backend link as last observed. Reported on every CHANGE, including the first
     // ready probe, so the app learns "offline" at boot and "back" the moment the daemon reconnects —
-    // this tick is the only poll of `/api/status` there is, and it is the right cadence for it.
-    bool? backendOnline;
+    // this tick is the poll of `/api/status`, and it is the right cadence for it. [readBackendLink]
+    // reads it once more between ticks, and keeps this up to date.
+    _reportedBackendOnline = null;
     // A spawn+grace-window cycle can outlast `checkInterval` — without this, an overlapping tick
     // would race a second `harness start` before the first cycle's backoff state even lands (the same
     // "port already in use" failure mode a second concurrent spawn hits today).
@@ -439,16 +451,13 @@ class LocalCliDiscovery {
         backoff = initialBackoff;
         quietTicks = 0;
         onSnapshot?.call(seen.endpoint!);
-        if (!wasReady) onReady?.call(seen.endpoint!);
-        wasReady = true;
         final online = seen.endpoint!.backendOnline;
-        if (online != backendOnline) {
-          backendOnline = online;
+        if (online != _reportedBackendOnline) {
+          _reportedBackendOnline = online;
           onBackendOnline?.call(online);
         }
         return;
       }
-      wasReady = false;
       if (seen.alive) quietTicks = 0;
     }
 
@@ -535,6 +544,18 @@ class LocalCliDiscovery {
       }());
     });
     return timer;
+  }
+
+  /// The backend link [startSupervising] last reported, or [readBackendLink] read since.
+  bool? _reportedBackendOnline;
+
+  /// The daemon's backend link now, read once from `/api/status` (a local probe: nothing reaches
+  /// the backend); null when no ready daemon answers. The supervisor counts it as seen, so its next
+  /// tick reports only a change from this.
+  Future<bool?> readBackendLink() async {
+    final online = (await discover())?.backendOnline;
+    if (online != null) _reportedBackendOnline = online;
+    return online;
   }
 
   /// The ready endpoint, or null. Kept for the callers that only ever wanted

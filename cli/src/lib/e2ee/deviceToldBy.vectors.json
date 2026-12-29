@@ -1,0 +1,1042 @@
+{
+  "acct": "acct-history-1",
+  "pubs": {
+    "a": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+    "b": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+    "c": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+    "d": "ypOsFwUYcHHWe4PH/w7+gQjo7EUwV113JoeTM9vavnw="
+  },
+  "cases": [
+    {
+      "name": "a device on the log",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "e00j2PlFojd6+S3oELs6R2khRcAFR+RI2z9lCbXU8H3JZaHT90ceAGzu0RtH17fIgpJPk1pULaxlKjtnlCT9CQ=="
+        }
+      ],
+      "toldBy": {
+        "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+        "label": "phone",
+        "fingerprint": "6A38·03D5·F059·902A",
+        "flagged": false
+      }
+    },
+    {
+      "name": "a device still new here",
+      "pending": [
+        "b"
+      ],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "e00j2PlFojd6+S3oELs6R2khRcAFR+RI2z9lCbXU8H3JZaHT90ceAGzu0RtH17fIgpJPk1pULaxlKjtnlCT9CQ=="
+        }
+      ],
+      "toldBy": {
+        "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+        "label": "phone",
+        "fingerprint": "6A38·03D5·F059·902A",
+        "flagged": true
+      }
+    },
+    {
+      "name": "a key the log never held",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:ypOsFwUYcHHWe4PH/w7+gQjo7EUwV113JoeTM9vavnw=",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "99MeBe49BY+dEqgw08lqLNWt1tLkm7/fWRm1//UZ56jvpkhkdWpLnZUL5DCPl7RXOW61ZDpq168yRxAeOSPCCA=="
+        }
+      ],
+      "toldBy": {
+        "pub": "ypOsFwUYcHHWe4PH/w7+gQjo7EUwV113JoeTM9vavnw=",
+        "label": "",
+        "fingerprint": "C5B9·40ED·3F65·C391",
+        "flagged": true
+      }
+    },
+    {
+      "name": "a key the log took in after the removal",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:ypOsFwUYcHHWe4PH/w7+gQjo7EUwV113JoeTM9vavnw=",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "99MeBe49BY+dEqgw08lqLNWt1tLkm7/fWRm1//UZ56jvpkhkdWpLnZUL5DCPl7RXOW61ZDpq168yRxAeOSPCCA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 5,
+          "prev": "ccwYB5+QJaRC6S/1bujJ0vf3jmxTUEYcd7bU3JtjMtY=",
+          "at": 50,
+          "op": "add",
+          "pub": "ypOsFwUYcHHWe4PH/w7+gQjo7EUwV113JoeTM9vavnw=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "late",
+          "signer": "ypOsFwUYcHHWe4PH/w7+gQjo7EUwV113JoeTM9vavnw=",
+          "sig": "cuGWEQNSOvUWtmzOt5pKgBSeS3kNRqHh+BiQIw80ljmcgfBhbwdFwLs90CDLPdCpSUHz0IhExRq6IKVe5vuaBw=="
+        }
+      ],
+      "toldBy": {
+        "pub": "ypOsFwUYcHHWe4PH/w7+gQjo7EUwV113JoeTM9vavnw=",
+        "label": "",
+        "fingerprint": "C5B9·40ED·3F65·C391",
+        "flagged": true
+      }
+    },
+    {
+      "name": "nothing after told:",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "DVTOjpCqCtEZZVNimtoqTPYc7rrPriPWJ00BmD7yWKFdkMnsacvMI0WU9xY+KmmBOhW4jYV3+xwyraYJYrY2Bg=="
+        }
+      ],
+      "toldBy": {
+        "pub": "",
+        "label": "",
+        "fingerprint": "",
+        "flagged": true
+      }
+    },
+    {
+      "name": "not a key",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:phone",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "41s2xfh7t8BztmSGHj7uU7dzcY6EtQVB7JFe2q8tSnKf0R+48xWFx6ODXTM00Gcs3A2ZAvOYjuBLql/+liLnBg=="
+        }
+      ],
+      "toldBy": {
+        "pub": "",
+        "label": "",
+        "fingerprint": "",
+        "flagged": true
+      }
+    },
+    {
+      "name": "a key a byte short",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "VkwDJ0E3TH12TPgUkwUMgzna3wffHpZTHfTSBvYU8GzOvDO0J2hCqhcknu/3LeXl14DydANI4I3iJ5bqW61dAA=="
+        }
+      ],
+      "toldBy": {
+        "pub": "",
+        "label": "",
+        "fingerprint": "",
+        "flagged": true
+      }
+    },
+    {
+      "name": "a second spelling of a key",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5R=",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "65OayQrZ3GwMenazLNOTIkXfgb4PJklJ7WHG4qnIJlXeogZucH+cSrEh2P1LG5Nh5ciZGF2ii7g8sJxdtOh0BA=="
+        }
+      ],
+      "toldBy": {
+        "pub": "",
+        "label": "",
+        "fingerprint": "",
+        "flagged": true
+      }
+    },
+    {
+      "name": "a word after the key",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q= x",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "WZBamFxzhIoGJVrEO35NZJR6JdD74MNaojyNWy2oS21x3GMksqNRGWy9vzQAx94yb0EAOl+6IZj5mdldzMIjBQ=="
+        }
+      ],
+      "toldBy": {
+        "pub": "",
+        "label": "",
+        "fingerprint": "",
+        "flagged": true
+      }
+    },
+    {
+      "name": "the signer itself",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "6Go+bLfi/sTwKIi0AtMSH6UDkEve1/Ir8pgiH63yHPtzAj+Ww4NhjF7EuVJyah0URwpFiT5qN3h1fd9W5JHKAw=="
+        }
+      ],
+      "toldBy": {
+        "pub": "",
+        "label": "",
+        "fingerprint": "",
+        "flagged": true
+      }
+    },
+    {
+      "name": "the name of the removed device: an ordinary removal",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "soSmXYLeqsgKq1op2kEKOrQLATf9/Qwfe73Elv/7mkD2BHGeft3+6ONLgTq4i8uGjBkmp2rF8TbPPGIgykulDA=="
+        }
+      ],
+      "toldBy": null
+    },
+    {
+      "name": "another case: an ordinary removal",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "Told:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "xECOcL5b8EBGCEOxqlDgzbLYHG9x7lKSR6u6T0Q7EXI1dN2Uf8rFXHgzAuwokj/EkuYolBcnHbVe5o2+al5JBQ=="
+        }
+      ],
+      "toldBy": null
+    },
+    {
+      "name": "a removed device that was named so: an ordinary removal",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "UCEigh3TSzUjEpuYQDMMG6N3bpmRUNiqqCzxxtASujVKUmZRHVLp3PqgJIKLhaU/3+syb1A6nxTxq5HOye07Ag=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "vYSINPJfId9KTZHSC11/bA5f5g/5bn1giRtIxQEr5P4=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "Z/g6ldYP7ks7o1FHo2vrlSkgewUqmmdmlaZXT8dDt4F2pginPnhWmuAAInYL6MDQD7yBrRwU9BuuKw6lG5mbBg=="
+        }
+      ],
+      "toldBy": null
+    },
+    {
+      "name": "a removed device named told: and no key: an ordinary removal",
+      "pending": [],
+      "from": 1,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:x",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "wPNMWyfTGP5FWLX3qWe34Z+0823K02h1Gx89xDg4G8JwLwpMgY1GqzJtqMgFdpQtfSLs4N1REUOiQn1D0UFwAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "mjHSo31pfRiiYazRCVVxmNSiJcqMKOiUNK+dQj6YB2A=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:x",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "H59dCWLHdIAky+FsWwFGu73EgU2VFwCC4MHy8wpvHxX+WXFXQooADoFac+K+2X+3lIZxQhFhcQ8phU2KhxQ1BA=="
+        }
+      ],
+      "toldBy": null
+    },
+    {
+      "name": "only the removal is known, not the name it had",
+      "pending": [],
+      "from": 4,
+      "entries": [
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 1,
+          "prev": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "at": 10,
+          "op": "add",
+          "pub": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "kind": "machine",
+          "machineId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "label": "mac",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "TGq35MQKMb9h+RVuiWBdKkeGL0CpoDzz28ZWmTsgRCr9+Q5EUYP0cBOEvL2l1En0W7pghYv8nrUnQa6pvPrUAQ=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 2,
+          "prev": "CovFBIdOBn7wiD9rCG4NzW31/eiYY2aQcLLFK7P08bc=",
+          "at": 20,
+          "op": "add",
+          "pub": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "phone",
+          "signer": "gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "sig": "G3NPtWdtHRzO0qVbbd1jABC7EPAFCf0L7NXcaNC1tPfjkrSo4IqpFF1kMOMQkodYenWVTqr/lbxciclDAROfBA=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 3,
+          "prev": "B5nsulFGuwg49bsCmFEg0lJUYigEX/VA/bCccUr94bM=",
+          "at": 30,
+          "op": "add",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "ipad",
+          "signer": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "sig": "Nk9JMtSvG9j/A/mO+dURJ9HHeZM5UMByQebJij7XuCVnGvj4WDlAROUdTkiCLO1mmXgJPUf+wQrAvv0nGQAaDg=="
+        },
+        {
+          "v": 1,
+          "acct": "acct-history-1",
+          "seq": 4,
+          "prev": "WrzUQA3thNT/5pj81LPOcDjBcWHzrINJD5hAOvWGqu0=",
+          "at": 40,
+          "op": "remove",
+          "pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9E=",
+          "kind": "viewer",
+          "machineId": "",
+          "label": "told:gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5Q=",
+          "signer": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w=",
+          "sig": "e00j2PlFojd6+S3oELs6R2khRcAFR+RI2z9lCbXU8H3JZaHT90ceAGzu0RtH17fIgpJPk1pULaxlKjtnlCT9CQ=="
+        }
+      ],
+      "toldBy": {
+        "pub": "",
+        "label": "",
+        "fingerprint": "",
+        "flagged": true
+      }
+    }
+  ]
+}

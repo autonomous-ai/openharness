@@ -3,7 +3,7 @@
 # updater installs only what Harness signed (docs/plans/2026-11-21-linux-updates-verified-design.md).
 #
 # Usage: bash desktop/scripts/sign-desktop-linux.sh <X.Y.Z> <folder>
-#   <folder> holds Harness-linux-<x64|arm64>.AppImage and its .sha256, as build-linux made them; each gets its .sig.
+#   <folder> holds Tim-linux-<x64|arm64>.AppImage and its .sha256, as build-linux made them; each gets its .sig.
 # Environment: TAURI_SIGNING_PRIVATE_KEY (Tauri's form: the minisign key file, base64-encoded) and
 # TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
 #
@@ -16,9 +16,10 @@ set +x
 
 VERSION="${1:-}"
 DIR="${2:-}"
+NAMES=(Tim-linux-x64.AppImage Tim-linux-arm64.AppImage)
 # The version goes into the trusted comment whole: anything but X.Y.Z could add a field.
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ ! -d "$DIR" ] || [ "$#" -ne 2 ]; then
-  echo "usage: $0 <X.Y.Z> <folder with Harness-linux-x64.AppImage, Harness-linux-arm64.AppImage and their .sha256>" >&2
+  echo "usage: $0 <X.Y.Z> <folder with Tim-linux-x64.AppImage, Tim-linux-arm64.AppImage and their .sha256>" >&2
   exit 2
 fi
 if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] || [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+set}" ]; then
@@ -30,7 +31,6 @@ signing_key="$TAURI_SIGNING_PRIVATE_KEY"
 signing_password="$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
 unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 
-NAMES=(Harness-linux-x64.AppImage Harness-linux-arm64.AppImage)
 # Every file is checked before any is signed. The sums are compared whole, so they must name this file:
 # `sha256sum --check` alone would pass a list that names another one.
 for name in "${NAMES[@]}"; do
@@ -54,7 +54,7 @@ for name in "${NAMES[@]}"; do
   printf '%s\n' "$signing_password" |
     minisign -S -s "$WORK/secret.key" -m "$DIR/$name" -x "$WORK/$name.minisig" -t "$comment"
 done
-# Both signed before either is written, so a failure leaves the folder as it was.
+# All signed before any is written, so a failure leaves the folder as it was.
 for name in "${NAMES[@]}"; do
   # Tauri's form: the .minisig text base64-encoded on one line, as `cargo tauri signer sign` writes it.
   base64 <"$WORK/$name.minisig" | tr -d '\n' >"$DIR/$name.sig"

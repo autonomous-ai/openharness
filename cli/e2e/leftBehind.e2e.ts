@@ -11,8 +11,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ownProcessGroup } from '../src/lib/windows/noWindow.js'
-import { workingFolders } from '../src/testing/rootProcesses.js'
-import { alive, processTable } from '../src/testing/spawnedRuns.js'
+import { seenNow, stillRunning } from '../src/testing/rootProcesses.js'
+import { alive, commandLines, killServer, namedTree } from '../src/testing/spawnedRuns.js'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { hungRateLimitRead, writeHungCodex } from './harness/hungCodex.js'
@@ -21,7 +21,7 @@ interface Started { root: string; master: number; core: number; socket: string; 
 
 /** The master [pid] and the service processes it runs (`… __service <names>`): the short-lived probes they start
  *  (`lsof`, `ps`) are left out, as their pids can go to strangers while the test waits. */
-const daemonProcesses = (pid: number): number[] => [pid, ...processTable()
+const daemonProcesses = (pid: number): number[] => [pid, ...namedTree([pid])
   .filter((row) => row.ppid === pid && / __service \S+$/.test(row.command)).map((row) => row.pid)]
 
 const tmuxServer = (socket: string): number | null => {
@@ -34,6 +34,7 @@ describe('a daemon under test', () => {
   let started: Started | undefined
   let watched: number[] = []
   afterEach(async () => {
+    let panes: unknown = null
     await daemon?.close()
     daemon = undefined
     // What a failing run left: this test's own processes, ended here so the run leaves nothing either.
@@ -41,13 +42,18 @@ describe('a daemon under test', () => {
     for (const pid of watched) if (alive(pid)) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } }
     if (started) {
       if (alive(started.left)) { try { process.kill(started.left, 'SIGKILL') } catch { /* gone */ } }
-      try { execFileSync('tmux', ['-S', started.socket, 'kill-server'], { stdio: 'ignore', timeout: 5_000 }) } catch { /* gone */ }
+      // Its panes gone before the root they write into is (#5028).
+      const socket = started.socket
+      panes = await killServer(async (...args) =>
+        execFileSync('tmux', ['-S', socket, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 }).trim())
+        .then(() => null, (error: unknown) => error)
       try { chmodSync(started.readOnly, 0o755) } catch { /* gone */ }
       rmSync(started.root, { recursive: true, force: true })
     }
     worker = undefined
     started = undefined
     watched = []
+    if (panes) throw panes
   })
 
   it('gives its bridge a port of its own, never the developer\'s daemon\'s 51793', async () => {
@@ -97,7 +103,7 @@ describe('a daemon under test', () => {
     expect(existsSync(join(daemon.env.HOME!, '.local', 'bin', 'grid'))).toBe(false)
   })
 
-  it('ends what left its process groups: a Codex rate-limit read cut by the close', async () => {
+  it('ends what left its process groups: a Codex rate-limit read the close left', async () => {
     const d = daemon = await IsolatedDaemon.create()
     writeHungCodex(d)
     await d.start()
@@ -105,12 +111,29 @@ describe('a daemon under test', () => {
     watched = group.map((row) => row.pid)
     // Its child names nothing of the root: only its group reaches it.
     expect(group.filter((row) => !row.command.includes(`${d.root}/`))).toHaveLength(1)
+    const seen = seenNow([d.pid!])
     await d.close()
     daemon = undefined
     expect(watched.filter(alive), 'the read\'s Codex and its child').toEqual([])
-    expect(processTable().filter((row) => row.command.includes(`${d.root}/`)).map((row) => row.command)).toEqual([])
+    expect(stillRunning(seen), 'what the daemon\'s tree held').toEqual([])
     expect(existsSync(d.root)).toBe(false)
   })
+
+  it('says in the log a Codex read still running 60 s after its input closed, and that it ended', async () => {
+    const d = daemon = await IsolatedDaemon.create()
+    writeHungCodex(d, { refuses: true })
+    await d.start()
+    const group = await hungRateLimitRead(d)
+    watched = group.map((row) => row.pid)
+    const codex = group[0]
+    await until('the log to say the read is left', () =>
+      d.log().includes(`[usage] codex read left running 60 s after its input closed · pid ${codex.pid}`) || null, 90_000, 250)
+    expect(watched.every(alive), 'the read\'s Codex and its child').toBe(true)
+    // This test's own group: the product ends no read.
+    process.kill(-codex.pid, 'SIGKILL')
+    await until('the log to say the read ended', () => d.log().includes(`[usage] codex read ended · pid ${codex.pid}`) || null, 10_000, 100)
+    // Its waits, each to its limit: the start 130 s, the read 100 s, the two lines 100 s.
+  }, 360_000)
 
   it('leaves a shared root to the daemon that owns it, and ends alone a process of the test\'s own that names it', async () => {
     const owner = daemon = await IsolatedDaemon.create()
@@ -167,13 +190,12 @@ describe('a daemon under test', () => {
       left.push(await until(`the ${name} stand-in to say its pid`, () => existsSync(join(d.root, `${name}.pid`)) ? Number(readFileSync(join(d.root, `${name}.pid`), 'utf8')) : null, 30_000, 100))
       watched = [...left]
     }
-    await until('all three to be a sleep', () => processTable().filter((row) => left.includes(row.pid) && row.command === 'sleep 600').length === 3 || null, 10_000, 100)
+    await until('all three to be a sleep', () => [...commandLines(left).values()].filter((command) => command === 'sleep 600').length === 3 || null, 10_000, 100)
+    const seen = seenNow([d.pid!, tmuxServer(d.tmux.socket)!])
     await d.close()
     daemon = undefined
     expect(left.filter(alive), 'what the tile left').toEqual([])
-    const table = processTable(), folders = workingFolders(table)
-    const inRoot = (pid: number) => { const folder = folders.get(pid); return folder === d.root || folder?.startsWith(`${d.root}/`) }
-    expect(table.filter((row) => row.command.includes(`${d.root}/`) || inRoot(row.pid)).map((row) => row.command)).toEqual([])
+    expect(stillRunning(seen), 'what the daemon\'s and its tmux server\'s trees held').toEqual([])
   })
 
   it.each<[string, 'exits' | 'waits', (child: ChildProcess) => void]>([
@@ -190,7 +212,7 @@ describe('a daemon under test', () => {
     started = await until('the worker\'s daemon', () => out.includes('\n') ? JSON.parse(out.split('\n')[0]) as Started : null, 120_000, 100)
     const tmux = tmuxServer(started.socket)
     expect(tmux, 'the daemon\'s tmux server').not.toBeNull()
-    expect(started.escaped, 'the hung read\'s Codex, its watcher and its child').toHaveLength(3)
+    expect(started.escaped, 'the hung read\'s Codex and its child').toHaveLength(2)
     expect(daemonProcesses(started.master).length, 'the master and a service process at the least').toBeGreaterThanOrEqual(2)
     watched = [...new Set([...daemonProcesses(started.master), started.core, tmux!, ...started.escaped])]
     expect(watched.length, 'master, core, edge and tmux at the least').toBeGreaterThanOrEqual(4)

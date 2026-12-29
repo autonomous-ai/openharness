@@ -11,16 +11,29 @@
  * socket links among herdr's own processes' descriptors, their ttys (ps), and a tty's access time (stat), which moves
  * when the person types into it. Never another process's environment or argv: those hold secrets. Every value read is
  * outside text, held to its form, and lsof, ss and ps run with no shell.
+ *
+ * Windows (docs/plans/2026-11-25-dial-herdr-windows-app-design.md) names no tty, and only herdr holds the server's end of
+ * its client pipe, the one end that names a client's pid: there the clients are found by the process tree, from one read
+ * of the PTY host's table cut to four columns (pid, parent, image name, start), never its command lines. Nothing walks up
+ * from the server: its parent is its first client's pid, kept after that client ended, which Windows may hand to a newer
+ * process (Ken's VM, 2026-11-26). The walks go up from the caller to the server and up from each client.
  */
 import { opendir, readlink, stat } from 'node:fs/promises'
+import { win32 } from 'node:path'
+import { windowsStartTime } from '../../lib/windows/treeKill.js'
+import { FRONT_NONE, frontAppId } from './frontApp.js'
 import { HERDR_PANE } from './herdrClient.js'
+import { UNKNOWN_APP } from './hostDetect.js'
 import { RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
-import type { OuterLookup } from './outer.js'
-import { readPtyMaker, scannedApps, type ProcessName } from './scannedApp.js'
+import type { Fresh, MadeAnswer, OuterLookup } from './outer.js'
+import {
+  parentChain, readPtyMaker, scannedApps, windowsName, windowsPtyMaker, type ProcessName, type WindowsProcess,
+} from './scannedApp.js'
 import { clientTtyForm } from './tabs.js'
 import { heldAnswers, PID } from './tmux.js'
+import type { Nest } from './types.js'
 
-/** The herdr processes besides the server a lookup asks of at most: the highest pids, the newest. */
+/** The herdr processes besides the server a lookup asks of at most: the newest, by pid (by start on Windows). */
 export const HERDR_CLIENTS_A_LOOKUP = 16
 /** The out-of-form pane ids said skipped, each said once: past this many the oldest goes. */
 export const SKIPPED_IDS_KEPT = 64
@@ -59,6 +72,16 @@ export interface HerdrOuterDeps {
   onPath: OrcaDeps['onPath']
   /** The socket inodes among a process's descriptors (procSockets); nothing when they cannot be read. */
   sockets(pid: number): Promise<readonly string[] | undefined>
+  /** What the Windows lookup reads; with none there, it answers nothing. */
+  windows?: HerdrWindowsDeps
+}
+
+/** What the Windows lookup reads, given on Windows alone (services/devices.ts). */
+export interface HerdrWindowsDeps {
+  /** The PTY host's table, four columns a row (scannedApp.ts readWindowsProcesses); rejects when not read. */
+  processes(): Promise<readonly WindowsProcess[]>
+  /** The server herdr's marker names, checked against [rows] (herdrClient.ts herdrMarkerServer); none when unknown. */
+  server(rows: readonly WindowsProcess[]): Promise<number | undefined>
 }
 
 /** The app that holds the herdr client showing an agent's pane, that client's tty when it names a tab, and its process,
@@ -95,6 +118,8 @@ export async function procSockets(pid: number, proc = '/proc'): Promise<readonly
 
 /** The process is herdr itself, by its executable's name exactly: `herdr-dev` or a `herdr.app` is not. */
 const isHerdr = (p: ProcessName): boolean => p.executable.split('/').pop() === 'herdr'
+/** Windows' herdr, by its image name with no case: `herdr.exe`. */
+const isWindowsHerdr = (p: ProcessName): boolean => windowsName(p.executable) === 'herdr'
 
 /** A run's stdout whatever its exit code: lsof and ps exit 1 when a pid in their list has gone, with the rest of their
  *  output intact. Nothing when it printed nothing, timed out or did not start. */
@@ -210,6 +235,7 @@ async function clientsOf(deps: ClientDeps, form: RegExp, server: number, rows: r
   const left = candidates.filter((p) => ttyOf.has(p) && (p !== server || form.test(ttyOf.get(p) ?? '')))
   if (!left.length) return {}
   // A client inside tmux, Zellij or Herdr's terminal has parents that end at a detached server or holder: no app.
+  // Every other step answers its own word: the app scan's throw is the one left, which each caller says as `app`.
   const apps = await scannedApps(left, { platform: deps.platform, roots: deps.roots, processes: async () => rows, bundleId: deps.bundleId })
   const shown = left.filter((p) => apps.has(p))
   if (!shown.length) {
@@ -228,37 +254,79 @@ async function clientsOf(deps: ClientDeps, form: RegExp, server: number, rows: r
   return tty && form.test(tty) ? { app, tty, pid: client } : { app, pid: client }
 }
 
-/** tmux's heldAnswers, each answer said by its line: an lsof or ss that hangs to its timeout costs one timeout, not one
- *  an ask. */
-function saidAnswers(deps: ClientDeps): (key: string, place: () => Promise<ClientPlace | NotRead>) => Promise<ClientPlace> {
-  const held = heldAnswers<ClientPlace>(deps.now)
-
-  async function lookUp(place: () => Promise<ClientPlace | NotRead>): Promise<ClientPlace> {
-    // Every other step answers its own word: what is left to throw is the app scan.
-    const said = await place().catch((): NotRead => 'app')
-    if (typeof said === 'string') {
-      deps.log(`[device] herdr client · not read · ${said}`)
-      return {}
-    }
-    deps.log(`[device] herdr client · ${said.app ? 'found' : 'none'}`)
-    return said
+/** Of a client's walk (parentChain, nearest first, the client included), the nearest step a listed app names, or a
+ *  terminal with no page of its own (Windows Terminal, Alacritty), the process that owns its window; whichever comes
+ *  first. Neither (explorer, a console of Windows' default-terminal handoff, a parent gone or its pid reused): none. */
+function windowedBy(walk: readonly WindowsProcess[]): { app?: string; owner?: number } {
+  for (const step of walk) {
+    const app = frontAppId(win32.basename(step.executable))
+    if (app === UNKNOWN_APP) return { owner: step.pid }
+    if (app !== FRONT_NONE) return { app }
   }
+  return {}
+}
 
-  return (key, place) => held(key, () => lookUp(place))
+/** Windows, over [rows] (the table): the newest client in a listed app, its app and process; else the newest in a
+ *  terminal with no page, its window's owner alone, even when a newer client is in no window (Decision 5: the
+ *  default-terminal handoff's console names none); else `{}`, as when herdr's marker names another server. Newest by
+ *  start, on a tie the higher pid: Windows keeps no time of a client's last key. */
+async function windowsClientOf(windows: HerdrWindowsDeps, server: number, rows: readonly WindowsProcess[]): Promise<ClientPlace> {
+  // The hook sends no pane id for a named session's pane: a second guard.
+  const marked = await windows.server(rows)
+  if (marked !== undefined && marked !== server) return {}
+  const table = new Map(rows.map((p) => [p.pid, p]))
+  const herdrs = rows.filter((p) => p.pid !== server && isWindowsHerdr(p)).map((p) => ({ p, walk: parentChain(p.pid, table) }))
+  // A herdr's parent is the one its walk takes: a parent pid reused by a process that started after it names no parent.
+  const parents = new Set(herdrs.flatMap(({ walk }) => (walk[1] ? [walk[1].pid] : [])))
+  // A herdr under another is a pane's `herdr agent …` or a nested client, and one that started a herdr besides the
+  // server is a named session's client. A row with no start is another account's: the PTY host could not open it.
+  const candidates = herdrs.flatMap(({ p, walk }) => {
+    const start = windowsStartTime(p.startMarker ?? '')
+    return start === null || parents.has(p.pid) || walk.slice(1).some(isWindowsHerdr) ? [] : [{ pid: p.pid, start, walk }]
+  }).sort((a, b) => (a.start === b.start ? b.pid - a.pid : a.start > b.start ? -1 : 1)).slice(0, HERDR_CLIENTS_A_LOOKUP)
+  const placed = candidates.map(({ pid, walk }) => ({ pid, ...windowedBy(walk) }))
+  const inApp = placed.find((c) => c.app !== undefined)
+  if (inApp) return { app: inApp.app, pid: inApp.pid }
+  const owned = placed.find((c) => c.owner !== undefined)
+  return owned ? { pid: owned.owner } : {}
+}
+
+/** [place] said by its line: a step not read says its word and answers `{}`. A client in no app whose window can be
+ *  raised by its process (on Windows its window's owner) is found all the same: `none` would read as nothing found. */
+function said(deps: ClientDeps, place: ClientPlace | NotRead): ClientPlace {
+  if (typeof place === 'string') {
+    deps.log(`[device] herdr client · not read · ${place}`)
+    return {}
+  }
+  deps.log(`[device] herdr client · ${place.app ? 'found' : place.pid !== undefined ? 'found · window' : 'none'}`)
+  return place
+}
+
+/** tmux's heldAnswers, each answer said by its line: an lsof or ss that hangs to its timeout costs one timeout, not one
+ *  an ask. A fresh ask, a tap's or a rest's, reads the client again past FRESH_WITHIN_MS (eval I13). */
+function saidAnswers(deps: ClientDeps): (key: string, place: () => Promise<ClientPlace | NotRead>, opts?: Fresh) => Promise<ClientPlace> {
+  const held = heldAnswers<ClientPlace>(deps.now)
+  return (key, place, opts) => held(key, async () => said(deps, await place()), opts)
 }
 
 /**
  * Where the person sees an agent in a pane of their own herdr: in the app holding the herdr client they used last, at
- * that client's tty. Nothing at once on Windows, when the hints name no herdr pane in form or the caller is no pid; else
- * the client's place, its process alone when no app holds it, `{}` when no client is found or it runs inside a
- * multiplexer. Never rejects.
+ * that client's tty (on Windows, which names no tty, the client they attached from last). Nothing at once on Windows
+ * with no Windows table to read, when the hints name no herdr pane in form or the caller is no pid; else the client's
+ * place, its process alone (on Windows its window's owner) when no app holds it, `{}` when no client is found or it runs
+ * inside a multiplexer; with `nest: 'herdr'` once a herdr server made the caller's terminal, told as soon as that is
+ * read (OuterLookup's made), `unread` when that could not be read. Never rejects.
  */
 export function createHerdrOuter(deps: HerdrOuterDeps): OuterLookup {
-  // Windows has no `ps` to read a client's tty with, and no form for one.
+  const windows = deps.platform === 'win32' ? deps.windows : undefined
+  // Windows has no `ps` to read a client's tty with, and no form for one: its clients are found by the process tree.
   const form = clientTtyForm(deps.platform)
-  if (!form) return () => undefined
-  // By pane and caller, as tmux's.
-  const held = saidAnswers(deps)
+  const clientsFrom: ((server: number, rows: readonly WindowsProcess[]) => Promise<ClientPlace | NotRead>) | undefined = windows
+    ? (server, rows) => windowsClientOf(windows, server, rows)
+    : form && ((server, rows) => clientsOf(deps, form, server, rows))
+  if (!clientsFrom) return () => undefined
+  // By pane and caller, as tmux's, with the server's read.
+  const held = heldAnswers<ClientPlace & { nest?: Nest }, MadeAnswer>(deps.now)
   const skipped = new Set<string>()
 
   /** A herdr pane id the lookup cannot take is said, once an id: a lookup that answers nothing otherwise leaves the
@@ -270,21 +338,42 @@ export function createHerdrOuter(deps: HerdrOuterDeps): OuterLookup {
     deps.log('[device] herdr client · skipped · pane-id')
   }
 
-  /** `{}` when no herdr server made the caller's terminal; else the place from the server on. */
-  const placeOf = async (pid: number): Promise<ClientPlace | NotRead> => {
+  /** The server that made the caller's terminal and the table it was read over; else the answer, said: `{}` when no
+   *  herdr server made it, `unread` when that could not be read. */
+  const serverOf = async (pid: number): Promise<{ server: number; rows: readonly WindowsProcess[] } | (ClientPlace & { unread?: true })> => {
+    // A table or a terminal not read is no herdr saying the pane is not its own: an agent on herdr's page stays there
+    // (backlog 2026-11-30, pro-app-swipe point 5).
+    const unread = () => ({ ...said(deps, 'processes'), unread: true as const })
     // One read of the table serves the server's, the clients' and their apps' walks.
-    const rows = await deps.processes().catch(() => undefined)
-    if (!rows) return 'processes'
+    const table: Promise<readonly WindowsProcess[]> = windows ? windows.processes() : deps.processes()
+    const rows = await table.catch(() => undefined)
+    if (!rows) return unread()
     // The server is the herdr that made the caller's terminal, not the nearest among its parents: a terminal started
     // from a herdr pane has that server among its parents too, and keeps the pane's variables, yet its agents are in no
-    // herdr client. The table holds no terminal: the caller's and its parents' are read.
-    const maker = await readPtyMaker(pid, rows, deps.tty).catch(() => null)
-    if (maker === null) return 'processes'
-    if (maker?.host !== 'herdr') return {}
-    return clientsOf(deps, form, maker.pid, rows)
+    // herdr client. The table holds no terminal: the caller's and its parents' are read. Windows names none: its maker
+    // is the caller's nearest parent past shells and launchers.
+    const maker = windows ? windowsPtyMaker(pid, rows) : await readPtyMaker(pid, rows, deps.tty).catch(() => null)
+    if (maker === null) return unread()
+    if (maker?.host !== 'herdr') {
+      // Its own word: `none` is a herdr pane whose client was not found.
+      deps.log('[device] herdr client · outside')
+      return {}
+    }
+    return { server: maker.pid, rows }
   }
 
-  return (hints, pid) => {
+  /** `{}` when no herdr server made the caller's terminal; else the place from the server on, on herdr's page. */
+  const placeOf = (pid: number): MadeAnswer => {
+    const found = serverOf(pid)
+    // The pane is herdr's whatever the client steps read: found, none or not read, the agent is on herdr's page even
+    // with no app known (Diego, 2026-11-23). A step that throws is said as the app scan: a lookup never rejects.
+    const place = found.then(async (read) => ('server' in read
+      ? { ...said(deps, await clientsFrom(read.server, read.rows).catch((): NotRead => 'app')), nest: 'herdr' as const }
+      : read))
+    return Object.assign(place, { made: found.then((read) => 'server' in read) })
+  }
+
+  return (hints, pid, made, opts) => {
     const id = hints.HERDR_PANE_ID
     if (!id) return undefined
     if (!HERDR_PANE.test(id)) {
@@ -292,7 +381,9 @@ export function createHerdrOuter(deps: HerdrOuterDeps): OuterLookup {
       return undefined
     }
     if (!PID.test(String(pid))) return undefined
-    return held(`${id}:${pid}`, () => placeOf(pid))
+    const answer = held(`${id}:${pid}`, () => placeOf(pid), opts)
+    if (made) void answer.made.then((yes) => { if (yes) made('herdr') })
+    return answer
   }
 }
 
@@ -302,13 +393,16 @@ export function createHerdrOuter(deps: HerdrOuterDeps): OuterLookup {
  * ([rows]) and the agent's terminal's maker ([maker], the server) already, so neither is read again. Nothing at once on
  * Windows or when the pid or maker is no pid. Never rejects.
  */
-export function createHerdrNested(deps: ClientDeps): (found: { pid: number; maker: number; rows: readonly ProcessName[] }) => Promise<ClientPlace> | undefined {
+export function createHerdrNested(
+  deps: ClientDeps,
+): (found: { pid: number; maker: number; rows: readonly ProcessName[] }, opts?: Fresh) => Promise<ClientPlace> | undefined {
   const form = clientTtyForm(deps.platform)
   if (!form) return () => undefined
   // The answer depends on the server alone: two panes of one herdr cost one lookup.
   const held = saidAnswers(deps)
-  return ({ pid, maker, rows }) => {
+  return ({ pid, maker, rows }, opts) => {
     if (!PID.test(String(pid)) || !PID.test(String(maker))) return undefined
-    return held(String(maker), () => clientsOf(deps, form, maker, rows))
+    // A step that throws is said as the app scan: a lookup never rejects.
+    return held(String(maker), () => clientsOf(deps, form, maker, rows).catch((): NotRead => 'app'), opts)
   }
 }

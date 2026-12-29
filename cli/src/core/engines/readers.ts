@@ -9,6 +9,9 @@ import {
   READER_LAST_TURN, READER_PART, READER_PART_BYTES, READER_PARTED_BYTES, READER_SERVICES, READER_VERSION, READER_WAIT_MS,
 } from '../../engines/worker/protocol.js'
 
+/** Reads of one engine waiting for the worker: as many as the socket admits history reads (backendSocket.ts). */
+const READER_WAITING = 16
+
 export interface EngineReaderDeps {
   /** The services the master runs in their own processes; the other engines' worker only once it reads their transcripts. */
   isolated: ReadonlySet<string>
@@ -56,16 +59,32 @@ export function createEngineReaders(deps: EngineReaderDeps) {
   const services = [...Object.values(READER_SERVICES), OTHER_ENGINES_SERVICE]
   const states = new Map(services.map((service) => [service as string, { generation: 0, connected: false }]))
   // Per engine: the other engines share one worker, and one busy engine must not hold another's reads back.
-  const pending = new Map<string, number>()
+  const lines = new Map<string, { pending: number; waiting: Array<() => void> }>()
   const read = async (engine: string, type: string, session: TranscriptSession, ask?: HistoryAsk): Promise<unknown> => {
     const { service, session: snapshot } = route(engine, session)
     const state = states.get(service)!
-    if ((pending.get(engine) ?? 0) >= READER_IN_FLIGHT) throw new EngineReadError('ENGINE_BUSY')
-    // A cold request expects the first connection; a reconnect must not validate an older answer.
+    let line = lines.get(engine)
+    if (!line) lines.set(engine, line = { pending: 0, waiting: [] })
+    let waitMs = isOtherEngine(engine) ? readWaitMs(engine, type === READER_HISTORY) : READER_WAIT_MS
+    // Windows opened together read one agent at once, past the worker's own bound: the reads past it wait their turn,
+    // first come first served, within their deadline. A full line, or a wait that outlives its deadline, is busy; the
+    // expired waiter leaves the line at once, so it holds no place.
+    if (line.pending >= READER_IN_FLIGHT) {
+      if (line.waiting.length >= READER_WAITING) throw new EngineReadError('ENGINE_BUSY')
+      const waiting = line.waiting, deadline = performance.now() + waitMs
+      await new Promise<void>((resolve, reject) => {
+        const turn = () => { clearTimeout(timer); resolve() }
+        const timer = setTimeout(() => { waiting.splice(waiting.indexOf(turn), 1); reject(new EngineReadError('ENGINE_BUSY')) }, waitMs)
+        waiting.push(turn)
+      })
+      waitMs = Math.ceil(deadline - performance.now())
+    } else line.pending++
+    // A cold request expects the first connection; a reconnect must not validate an older answer. Taken as the read is
+    // sent, so a worker that restarted while it waited its turn answers it.
     const generation = state.generation + (state.connected ? 0 : 1)
-    const waitMs = isOtherEngine(engine) ? readWaitMs(engine, type === READER_HISTORY) : READER_WAIT_MS
-    pending.set(engine, (pending.get(engine) ?? 0) + 1)
     try {
+      // Handed its turn the moment its timer was due: sent nothing, and the turn passes on.
+      if (waitMs <= 0) throw new EngineReadError('ENGINE_BUSY')
       const answered = (reply: Record<string, unknown>): Record<string, unknown> => {
         if (reply.error === 'SERVICE_UNAVAILABLE' || reply.error === 'SERVICE_FAILED') throw new EngineReadError('ENGINE_UNAVAILABLE')
         if (state.generation !== generation) throw new EngineReadError('ENGINE_STALE_REPLY')
@@ -98,7 +117,11 @@ export function createEngineReaders(deps: EngineReaderDeps) {
       return checked.answer
     } catch (error) {
       throw error instanceof EngineReadError ? error : new EngineReadError('ENGINE_UNAVAILABLE')
-    } finally { pending.set(engine, pending.get(engine)! - 1) }
+    } finally {
+      const next = line.waiting.shift()
+      if (next) next()
+      else line.pending--
+    }
   }
   const makeReader = (engine: string): EngineTranscript => ({
     historyPage: (session, ask) => read(engine, READER_HISTORY, session, ask) as Promise<HistoryAnswer>,

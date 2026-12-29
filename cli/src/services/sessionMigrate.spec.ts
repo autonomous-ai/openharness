@@ -1,15 +1,35 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentView } from '../core/api.js'
 import { env } from '../config/env.js'
+import { openTranscript, TranscriptRefused } from '../engines/kit/transcriptOpen.js'
+import { probeEngines } from '../lib/engineProbe.js'
 import { createSessionMigrate, productionMigrateDeps, type MigrateDeps } from './sessionMigrate.js'
 
+vi.mock('../engines/kit/transcriptOpen.js', async (original) => {
+  const actual = await original<typeof import('../engines/kit/transcriptOpen.js')>()
+  return { ...actual, openTranscript: vi.fn(actual.openTranscript) }
+})
 vi.mock('../lib/engineProbe.js', () => ({ probeEngines: vi.fn(async (engines: string[]) => engines.map(engine => ({ engine, installed: true, signedIn: true }))) }))
 vi.mock('../lib/loginShellEnv.js', async (original) => ({ ...await original<object>(), warmLoginShellEnvironment: vi.fn(async () => ({})) }))
 const versionRun = vi.hoisted(() => ({ result: { code: 0, output: 'codex-cli 0.130.0\n' } as { code: number; output: string } | null }))
 vi.mock('../lib/engineLaunch.js', () => ({ commandOutputInInteractiveShell: vi.fn(async () => versionRun.result) }))
+/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts), and every path
+ *  stat'ed on the event loop: the rest is the real one. */
+const dead = vi.hoisted(() => new Set<string>())
+const statted = vi.hoisted((): string[] => [])
+vi.mock('../lib/folderCheck.js', async (real) => {
+  const actual = await real<typeof import('../lib/folderCheck.js')>()
+  const answer = (check: (path: string) => Promise<'folder' | 'missing' | 'not-answering'>) =>
+    async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : check(path)
+  return { ...actual, checkFolder: answer(actual.checkFolder), checkFolderAgain: answer(actual.checkFolderAgain) }
+})
+vi.mock('node:fs', async (real) => {
+  const actual = await real<typeof import('node:fs')>()
+  return { ...actual, statSync: ((path: string, ...rest: never[]) => { statted.push(String(path)); return actual.statSync(path, ...rest) }) as typeof actual.statSync }
+})
 
 /**
  * `agent_session_migrate`: the owner's alone, checked before anything is read; the agent's own vouched transcript
@@ -45,7 +65,7 @@ beforeEach(() => {
   transcript = join(dir, 'source.jsonl'); writeFileSync(transcript, claudeLines('c1'))
   claudeProjects = join(dir, 'claude', 'projects'); codexHome = join(dir, 'codex')
 })
-afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.restoreAllMocks(); vi.unstubAllEnvs(); dead.clear(); statted.length = 0 })
 
 describe('agent_session_migrate', () => {
   it('writes the conversation as a new Codex session in the home a new agent uses, and answers its id and folder', async () => {
@@ -77,7 +97,7 @@ describe('agent_session_migrate', () => {
     const findTranscript = vi.fn(async () => rollout)
     const d = deps({}, { resolve: vi.fn(async () => agent({ engine: 'codex', sessionId: 'x1', transcriptPath: '/stale.jsonl', codexHome: '/profile' })), transcriptOk, findTranscript })
     expect(await ask(d, { agentId: 'a1', targetEngine: 'claude' })).toStrictEqual({ engine: 'claude', sessionId: NEW_ID, cwd })
-    expect(findTranscript).toHaveBeenCalledWith('codex', 'x1', { codexHome: '/profile' })
+    expect(findTranscript).toHaveBeenCalledWith('codex', 'x1', { codexHome: '/profile', transcriptPath: '/stale.jsonl' })
     expect(transcriptOk).toHaveBeenCalledWith('codex', rollout, '/profile')
     const folder = join(claudeProjects, cwd.replace(/[^a-zA-Z0-9]/g, '-'))
     expect(readdirSync(folder)).toEqual([`${NEW_ID}.jsonl`])
@@ -117,6 +137,28 @@ describe('agent_session_migrate', () => {
     expect(logged.mock.calls.map(([line]) => line)).toContain('[migrate] a1____x refused · UNKNOWN_AGENT')
   })
 
+  it('refuses an agent whose folder is on a computer that does not answer (Windows), with no call on it', async () => {
+    // On Windows the service runs in the core's process, and a synchronous stat of a share whose computer does not
+    // answer holds the whole core for 43 s, past its master's heartbeat.
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    dead.add('192.0.2.1')
+    expect(await ask(deps({}, { resolve: vi.fn(async () => agent({ cwd: '//192.0.2.1/x/p' })) }))).toStrictEqual({ error: 'NO_SESSION' })
+    expect(statted.filter((path) => path.includes('192.0.2.1'))).toEqual([])
+  })
+
+  // A conversation that went on in another home leaves its copy, under the same id, in the one it left.
+  it('looks a lost transcript up in the home its row names', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const findTranscript = vi.fn<MigrateDeps['conversations']['findTranscript']>(async (_engine, _id, options) => {
+      if (options.claudeHome !== '/b') throw new Error('more than one transcript matches')
+      return transcript
+    })
+    const d = deps({}, { resolve: vi.fn(async () => agent({ claudeHome: '/b', transcriptPath: '/b/projects/-w/c1.jsonl' })), findTranscript,
+      transcriptOk: vi.fn(async (_engine: string, path: string) => path === transcript) })
+    expect(await ask(d)).not.toHaveProperty('error')
+    expect(findTranscript).toHaveBeenCalledWith('claude', 'c1', { claudeHome: '/b', transcriptPath: '/b/projects/-w/c1.jsonl' })
+  })
+
   it('reads only a transcript the core vouches for', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const unvouched = { transcriptOk: vi.fn(async () => false) }
@@ -125,6 +167,18 @@ describe('agent_session_migrate', () => {
     const subagent = deps({}, { resolve: vi.fn(async () => agent({ transcriptPath: null })), findTranscript: vi.fn(async () => '/p/s/subagents/agent-1.jsonl') })
     expect(await ask(subagent)).toStrictEqual({ error: 'NO_SESSION' })
     expect(subagent.conversations.transcriptOk).not.toHaveBeenCalled()
+  })
+
+  it('reads the agent\'s transcript through the one opener, and a refused one converts nothing', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await ask(deps())).not.toHaveProperty('error')
+    expect(openTranscript).toHaveBeenCalledWith(transcript)
+    rmSync(codexHome, { recursive: true })
+    vi.mocked(openTranscript).mockRejectedValueOnce(new TranscriptRefused('not-a-file'))
+    expect(await ask(deps())).toStrictEqual({ error: 'CONVERT_FAILED' })
+    expect(existsSync(codexHome)).toBe(false)
+    expect(failed.mock.calls.join()).not.toContain(transcript)
   })
 
   it('needs the other engine installed here and not signed out', async () => {
@@ -184,6 +238,12 @@ describe('the production facts', () => {
     expect(await d.home('claude')).toBe(env.CLAUDE_PROJECTS_DIR)
     vi.stubEnv('CLAUDE_CONFIG_DIR', join(dir, 'moved'))
     expect(await d.home('claude')).toBe(join(dir, 'moved', 'projects'))
+  })
+
+  it('hands the probe\'s status read the count of a run Harness ended (#5995)', async () => {
+    const ended = vi.fn()
+    await productionMigrateDeps(deps().conversations, ended).probe('codex')
+    expect(probeEngines).toHaveBeenLastCalledWith(['codex'], { accounts: true, statusEndedByHarness: ended })
   })
 
   it('converts all the same when the engine names no version', async () => {

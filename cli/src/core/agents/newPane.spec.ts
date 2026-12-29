@@ -9,6 +9,10 @@ import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { createPaneWatcher, type PaneWatcherDeps } from './newPane.js'
+import { paneServers } from '../../lib/paneServers.js'
+
+// The tmux server each tmux pane is on, as the daemon has it on record.
+beforeEach(() => { vi.spyOn(paneServers, 'of').mockImplementation((_agentId, runtime) => runtime.backend === 'tmux' ? '41:9' : undefined) })
 
 vi.mock('../../lib/paneEngineProcess.js', async (real) => ({
   ...await real<object>(),
@@ -17,6 +21,8 @@ vi.mock('../../lib/paneEngineProcess.js', async (real) => ({
 vi.mock('../../lib/engineLaunch.js', async (real) => ({ ...await real<object>(), commandAvailableInInteractiveShell: vi.fn(async () => true) }))
 
 const pending = { agentId: 'a1', sessionId: '', engine: 'claude', runtimes: [{ backend: 'tmux', paneId: '%7' }] } as RegisteredSession
+/** The creation receipt that made a row: what a held first launch is rebuilt from (lib/restoreAgents.ts `guardHold`). */
+const CREATION = 'create-0123456789abcdef'
 const runtime = { backend: 'tmux' as const, paneId: '%7' }
 const spawned = { runtime } as never
 const identity = { pid: 99, startMarker: 'now', executable: 'claude' }
@@ -193,12 +199,24 @@ describe('watching a new pane', () => {
     if (change === 'unpublished') vi.mocked(deps.registry.confirmLaunch).mockResolvedValue({ state: 'not-published' })
     if (change === 'release') releaseHold.mockImplementationOnce(async (_runtime, current) => {
       expect(current?.()).toBe(true)
-      rows.get('a1')!.sessionId = 'replacement'
+      Object.assign(rows.get('a1')!, { sessionId: 'replacement', processIdentity: { ...identity, startMarker: 'other' } })
       expect(current?.()).toBe(false)
     })
     await watch('claude', pending, spawned, ['claude'], undefined)
     expect(deps.announceSession).not.toHaveBeenCalled()
     expect(deps.triggerHint).not.toHaveBeenCalled()
+  })
+
+  it('says ready, with its conversation, an engine whose first hook binds it while its pane is handed back (#5716)', async () => {
+    const { deps, rows, watch } = setup()
+    vi.mocked(resolvePaneEngineProcess).mockResolvedValue(identity)
+    releaseHold.mockImplementationOnce(async (_runtime, current) => {
+      Object.assign(rows.get('a1')!, { sessionId: 's1', transcriptPath: '/t/s1', evidenceRevision: 9 })
+      expect(current?.()).toBe(true)
+    })
+    await watch('claude', pending, spawned, ['claude'], undefined)
+    expect(deps.announceSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 's1', launch: { state: 'ready' } }))
+    expect(deps.triggerHint).toHaveBeenCalledOnce()
   })
 
   it.each(['same', 'gone', 'unknown', 'dead', 'exit', 'process'] as const)('refreshes the exited pane before shell publication: %s', async proof => {
@@ -213,11 +231,12 @@ describe('watching a new pane', () => {
       : { dead: proof === 'dead', engineExit: proof === 'exit' ? 2 : 1 } as never)
     vi.mocked(resolvePaneEngineProcess).mockResolvedValueOnce(null).mockResolvedValue(proof === 'process' ? identity : null)
     await watch('claude', pending, spawned, ['claude'], undefined)
+    expect(paneState.mock.calls).toEqual([[runtime, '41:9'], [runtime, '41:9']])
     expect(releaseHold).toHaveBeenCalledTimes(proof === 'same' ? 1 : 0)
     expect(deps.announceSession).toHaveBeenCalledTimes(proof === 'same' ? 1 : 0)
   })
   it.each(['held', 'row removed', 'not held', 'unknown', 'no probe'] as const)('retains a post-rc native guard hold without failing or archiving: %s', async result => {
-    const entry = { ...pending, launch: { state: 'starting', nativeToken: 'fixture-native' } } as RegisteredSession
+    const entry = { ...pending, creationId: CREATION, launch: { state: 'starting', nativeToken: 'fixture-native' } } as RegisteredSession
     const waitingPane = vi.fn(async () => result === 'unknown' ? 'unknown' as const : result === 'held' || result === 'row removed')
     const { deps, rows, watch } = setup(result === 'no probe' ? {} : holding(waitingPane))
     rows.set('a1', entry)
@@ -246,7 +265,7 @@ describe('watching a new pane', () => {
 
   it('asks a ptyhost pane\'s own backend whether it holds the launch, never tmux', async () => {
     const pty = { backend: 'ptyhost' as const, instance: 'p1', paneId: '%7' }
-    const entry = { ...pending, runtimes: [pty], launch: { state: 'starting', nativeToken: 'fixture-native' } } as RegisteredSession
+    const entry = { ...pending, creationId: CREATION, runtimes: [pty], launch: { state: 'starting', nativeToken: 'fixture-native' } } as RegisteredSession
     const isHeld = vi.fn(async () => true as const)
     const ptyBackend = { ...backend, isHeld } as TerminalBackend
     const backendFor = vi.fn(() => ptyBackend)
@@ -256,6 +275,54 @@ describe('watching a new pane', () => {
     expect(backendFor).toHaveBeenCalledWith(pty)
     expect(isHeld).toHaveBeenCalledExactlyOnceWith(pty, 'fixture-native')
     expect(deps.registry.setLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ state: 'held', service: 'native', nativeToken: 'fixture-native' }))
+  })
+
+  describe('the guard held a new pane (2026-11-25)', () => {
+    const starting = (overrides: Partial<RegisteredSession>) =>
+      ({ ...pending, engine: 'codex', launch: { state: 'starting', nativeToken: 'fixture-native' }, ...overrides }) as RegisteredSession
+    const fork = (sessionId?: string) => ({ agentId: 'source', name: 'Source', ...(sessionId ? { sessionId } : {}) })
+
+    it.each([
+      ['a create', starting({ creationId: CREATION })],
+      ['a Codex fork of the session it forked', starting({ creationId: CREATION, forkedFrom: fork('source-session') })],
+    ])('a new pane the guard held starts again: startsAgain, "Starting again.", and the held passes are asked for it: %s', async (_name, entry) => {
+      const startAgain = vi.fn()
+      const { deps, rows, watch } = setup({ ...holding(vi.fn(async () => true as const)), startAgain })
+      rows.set('a1', entry)
+      await watch('codex', entry, spawned, ['codex'], undefined)
+      expect(deps.registry.setLaunch).toHaveBeenCalledExactlyOnceWith('a1',
+        { state: 'held', service: 'native', nativeToken: 'fixture-native', startsAgain: true, detail: 'Starting again.' })
+      expect(deps.announceSession).toHaveBeenCalledOnce()
+      expect(startAgain).toHaveBeenCalledExactlyOnceWith('a1')
+    })
+
+    it.each([
+      ['no creation id', starting({})],
+      ['a handoff fork', starting({ engine: 'opencode', creationId: CREATION, forkedFrom: fork('source-session') })],
+    ])('a held new pane with nothing to rebuild from fails with words that say what to do: %s', async (_name, entry) => {
+      const startAgain = vi.fn()
+      const { deps, rows, watch } = setup({ ...holding(vi.fn(async () => true as const)), startAgain })
+      rows.set('a1', entry)
+      await watch(entry.engine, entry, spawned, [entry.engine], undefined)
+      expect(deps.registry.setLaunch).toHaveBeenCalledExactlyOnceWith('a1',
+        { state: 'failed', error: 'ENGINE_DID_NOT_START', detail: 'This harness did not start. Close it and open a new one.' })
+      expect(deps.announceSession).toHaveBeenCalledOnce()
+      expect(console.warn).toHaveBeenCalledWith(`[agent] create failed · ${entry.engine} · ENGINE_DID_NOT_START`)
+      expect(startAgain).not.toHaveBeenCalled()
+    })
+
+    it('a watch that runs out is held as today, without startsAgain', async () => {
+      const startAgain = vi.fn()
+      const entry = starting({ creationId: CREATION })
+      const { deps, rows, watch } = setup({ ...holding(vi.fn(async () => false as const)), startAgain })
+      rows.set('a1', entry)
+      const watching = watch('codex', entry, spawned, ['codex'], undefined, 1)
+      await vi.advanceTimersByTimeAsync(50)
+      await watching
+      expect(deps.registry.setLaunch).toHaveBeenCalledExactlyOnceWith('a1', { state: 'held', service: 'native', nativeToken: 'fixture-native',
+        detail: 'Waiting to confirm the native engine process. The original launch and terminal are preserved.' })
+      expect(startAgain).not.toHaveBeenCalled()
+    })
   })
 
   it.each(['token', 'route', 'binding', 'removed', 'stopped', 'ready'] as const)('discards a delayed native hold after its %s changes', async change => {
@@ -321,9 +388,9 @@ describe('watching a new pane', () => {
     expect(deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', { processIdentity: identity }, expect.any(Object))
     expect(deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.any(Object), expect.any(Object))
     expect(deps.terminals.backendFor).toHaveBeenCalledWith(runtime)
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(backend, runtime, 'claude')
-    expect(paneState).toHaveBeenCalledWith(runtime)
-    expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function))
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(backend, runtime, 'claude', '41:9')
+    expect(paneState).toHaveBeenCalledWith(runtime, '41:9')
+    expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function), '41:9')
     expect(deps.announceSession).toHaveBeenCalledWith(expect.objectContaining({ launch: { state: 'ready' } }))
     expect(deps.triggerHint).toHaveBeenCalledWith(runtime, 'claude')
   })
@@ -361,6 +428,29 @@ describe('watching a new pane', () => {
     expect(deps.announceSession).toHaveBeenCalledWith(pending)
   })
 
+  it('is over when another tmux server answers, as when the pane closed', async () => {
+    const { deps, watch } = setup()
+    paneState.mockImplementation(async (_runtime, server) => server === '41:9' ? 'gone' : { dead: false, engineExit: null } as never)
+    const done = watch('claude', pending, spawned, ['claude'], undefined, 1_000)
+    await vi.advanceTimersByTimeAsync(2_000)
+    await done
+    expect(deps.registry.setTerminalAvailable).toHaveBeenCalledWith('a1', false)
+    expect(deps.registry.setLaunch).not.toHaveBeenCalled()
+  })
+
+  it('goes on with no server on record, and is ready with its engine', async () => {
+    vi.mocked(paneServers.of).mockReturnValue(undefined)
+    const { deps, watch } = setup()
+    paneState.mockResolvedValue({ dead: false, engineExit: null } as never)
+    vi.mocked(resolvePaneEngineProcess).mockResolvedValueOnce(null).mockResolvedValueOnce(identity)
+    const done = watch('claude', pending, spawned, ['claude'], undefined)
+    await vi.advanceTimersByTimeAsync(50)
+    await done
+    expect(paneState.mock.calls).toEqual([[runtime, undefined]])
+    expect(deps.registry.confirmLaunch).toHaveBeenCalledOnce()
+    expect(deps.registry.setTerminalAvailable).not.toHaveBeenCalled()
+  })
+
   it('asks again when tmux could not say, and finds the engine once it can', async () => {
     // A read that timed out while the daemon's event loop was held, then the engine it was looking for.
     const { deps, watch } = setup()
@@ -393,7 +483,7 @@ describe('watching a new pane', () => {
     await watch('claude', pending, spawned, ['claude'], undefined)
     expect(deps.registry.confirmEngineExit).toHaveBeenCalledWith('a1', 'shell', expect.any(Object))
     expect(deps.announceSession).toHaveBeenCalledWith(expect.objectContaining({ engine: 'terminal' }))
-    expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function))
+    expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function), '41:9')
     expect(warn.mock.calls.map(([line]) => String(line)).some((line) => line.includes('exited (2) before ready · agent a1 kept as a terminal'))).toBe(true)
     // A hook bound a conversation meanwhile: that conversation is kept, the engine not released.
     rows.set('a1', { ...pending, sessionId: 's1' } as RegisteredSession)
@@ -573,7 +663,7 @@ describe('watching a new pane', () => {
       await vi.advanceTimersByTimeAsync(50)
       await done
       expect(logLines().find((line) => line.includes('create ready'))).toMatch(/^\[agent\] create ready · openclaw · local · agent a1 · /)
-      expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function))
+      expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function), '41:9')
       expect(deps.triggerHint).toHaveBeenCalledWith(runtime, 'openclaw')
       expect(deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', { processIdentity: identity }, expect.any(Object))
       expect(rows.get('a1')).toMatchObject({ agentId: 'a1', launch: { state: 'ready' }, processIdentity: identity })

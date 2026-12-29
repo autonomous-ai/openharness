@@ -24,6 +24,7 @@ async function gather(relayOnly: boolean, withTurn = true): Promise<(typeof conf
     sendSignal() {},
     onData() {},
     selectStunUrls: async () => ({ urls: [], udpReachable: true }),
+    turnIpv4: async () => '192.0.2.7',
     onState: (state) => { if (state === 'failed') failed() },
   })
   peer.start()

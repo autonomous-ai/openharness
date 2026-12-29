@@ -112,6 +112,30 @@ describe('canonical engine CLI commands', () => {
     expect(installedEngineBin('cursor', snapshot)).toBe(join(cursorBin, 'agent'))
   })
 
+  it('names no installed Cursor when the only `agent` on PATH is Grok\'s', () => {
+    // Covered before only by a snapshot of the machine's own PATH on a Mac without Cursor (#4983).
+    const root = mkdtempSync(join(tmpdir(), 'engine-bin-grok-only-'))
+    tempDirs.push(root)
+    const grok = join(root, 'grok')
+    writeFileSync(grok, 'grok', { mode: 0o755 })
+    symlinkSync(grok, join(root, 'agent'))
+    process.env.PATH = root
+    const snapshot = agentCommandOwnershipSnapshot()
+    expect(agentAliasOwner([snapshot.agentCandidates[0]?.fileKey], snapshot)).toBe('grok')
+    expect(cursorRuntimeBin(snapshot)).toBeNull()
+    expect(installedEngineBin('cursor', snapshot)).toBeNull()
+    expect(installedEngineBin('grok', snapshot)).toBe(grok)
+  })
+
+  it('looks up no file for a plain terminal, which is never launched by name', () => {
+    const root = mkdtempSync(join(tmpdir(), 'engine-bin-terminal-'))
+    tempDirs.push(root)
+    writeFileSync(join(root, 'claude'), '#!/bin/sh\n', { mode: 0o755 })
+    process.env.PATH = root
+    expect(engineBin('terminal')).toBe('')
+    expect(installedEngineBin('terminal', agentCommandOwnershipSnapshot())).toBeNull()
+  })
+
   it('finds openclaw on PATH and honours OPENCLAW_PATH', () => {
     const root = mkdtempSync(join(tmpdir(), 'engine-bin-openclaw-'))
     tempDirs.push(root)

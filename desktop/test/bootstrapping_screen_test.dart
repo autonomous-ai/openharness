@@ -53,7 +53,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('Opening your workspace'), findsOneWidget);
-    expect(find.text('Opening Harness…'), findsOneWidget);
+    expect(find.text('Opening Tim…'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.textContaining('%'), findsNothing);
     final title = tester.widget<Text>(find.text('Opening your workspace'));
@@ -69,7 +69,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('Starting local service…'), findsOneWidget);
-    expect(find.bySemanticsLabel('Harness startup status'), findsOneWidget);
+    expect(find.bySemanticsLabel('Tim startup status'), findsOneWidget);
     final node = tester.getSemantics(find.byKey(const Key('boot-status')));
     expect(node.value, 'Starting local service…');
     semantics.dispose();
@@ -94,7 +94,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       try {
         for (final message in [
-          'Opening Harness…',
+          'Opening Tim…',
           'Checking account…',
           'Checking account…',
           'Starting local service…',
@@ -104,7 +104,7 @@ void main() {
           await tester.pumpWidget(_host(message: message, reduceMotion: true));
         }
         expect(find.text('Recent activity'), findsOneWidget);
-        expect(find.text('Opening Harness…'), findsNothing);
+        expect(find.text('Opening Tim…'), findsNothing);
         expect(find.text('Checking account…'), findsOneWidget);
         expect(find.text('Starting local service…'), findsOneWidget);
         expect(find.text('Connecting to local service…'), findsOneWidget);

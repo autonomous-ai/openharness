@@ -1,0 +1,4 @@
+[
+  { "source": "/giftcards", "destination": "/gift-cards", "permanent": true },
+  { "source": "/giftcards/balance", "destination": "/gift-cards/balance", "permanent": true, "preserveQuery": true }
+]

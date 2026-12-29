@@ -1,0 +1,10 @@
+{
+  "id": "dch_7Lm2Qx9Wv4",
+  "object": "charge",
+  "customer": "dcus_K4p8Tz2Ld9",
+  "amount": 300,
+  "currency": "gbp",
+  "description": "Late fee: Tile cutter, 5 days late",
+  "status": "succeeded",
+  "created": 1795001234
+}

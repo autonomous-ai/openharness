@@ -3,11 +3,12 @@
  * absence as a lost conversation blocked a retained harness even though search still showed it.
  * Nothing here runs during discovery, and the archive remains available after any failure. */
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, createReadStream, createWriteStream, fstatSync, linkSync, lstatSync, openSync, unlinkSync, type BigIntStats } from 'node:fs'
+import { closeSync, constants, createReadStream, createWriteStream, fstatSync, linkSync, lstatSync, openSync, type BigIntStats } from 'node:fs'
 import { dirname, join, basename } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import * as zlib from 'node:zlib'
+import { removeQuietly } from '../lib/removePath.js'
 import { sessionStoreOf } from './sessionStoreContracts.js'
 import { transcriptEvidence } from './transcriptBindings.js'
 import { NativeFiles } from './kit/nativeFiles.js'
@@ -15,6 +16,7 @@ import { nativeFileKey, verifyNativePathFacts } from './kit/nativePaths.js'
 import { firstLine, nativeSessionMeta } from './kit/nativeHeader.js'
 import { IdentityReadUnavailable } from './kit/identityScan.js'
 import { nativeUnavailable } from './kit/nativeEvidence.js'
+import { windowsShape } from './kit/transcriptOpen.js'
 import { completeZstdFrames } from './kit/zstdFrames.js'
 import type { AgentEngine } from './types.js'
 
@@ -33,12 +35,13 @@ const defaultLimits = { timeoutMs: 30_000, maxBytes: 4 * 1024 ** 3 }
 /** Caller holds the stopped harness's resume reservation, has ruled out its previous writer, and
  * checks this returned path with controlTranscriptEvidence before allocating an engine. */
 export async function materializeResumeTranscript(engine: AgentEngine, sessionId: string, path: string,
-  profile: string | undefined, current: () => boolean, limits = defaultLimits,
+  profile: string | undefined, current: () => boolean, limits = defaultLimits, platform: NodeJS.Platform = process.platform,
 ): Promise<string> {
   const store = sessionStoreOf(engine), compression = store?.compression, first = store?.first
   if (!compression || !first) return path
   const plain = path.endsWith(compression.suffix) ? path.slice(0, -compression.suffix.length) : path
-  if (!plain.endsWith(store.byId.suffix) || exists(plain) || !exists(plain + compression.suffix)) return plain
+  // That check refuses a Windows path that is not on a drive: none is looked for here.
+  if (windowsShape(plain, platform) || !plain.endsWith(store.byId.suffix) || exists(plain) || !exists(plain + compression.suffix)) return plain
   if (!nativeZstd.createZstdDecompress) return nativeUnavailable('opening compressed history requires the current Harness runtime (Node 22.15 or newer)')
 
   let input: number | undefined, output: number | undefined, temporary: string | undefined
@@ -124,6 +127,6 @@ export async function materializeResumeTranscript(engine: AgentEngine, sessionId
     clearTimeout(timer)
     if (input !== undefined) closeSync(input)
     if (output !== undefined) closeSync(output)
-    if (temporary !== undefined) unlinkSync(temporary)
+    if (temporary !== undefined) removeQuietly(temporary)
   }
 }

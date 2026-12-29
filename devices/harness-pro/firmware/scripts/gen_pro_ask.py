@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The asking look -> main/pod/pets_ask.c: pod_ask_bubble (the "?" bubble drawn over every pet in the Agent room) and pod_claude_ask (Claude's
-raised hand, from assets/claude/ask). Pixels are composited over the room ground, alpha 255 or 0 (ALPHA_CUT), quantised with Floyd-Steinberg dither:
+raised hand, from assets/claude/ask). Pixels are composited over a ground (the bubble's over black: only the agent room, PH_AGENT_BG, and the
+Max's Needs, both 0x000000, draw it; Claude's over the room ground), alpha 255 or 0 (ALPHA_CUT), quantised with Floyd-Steinberg dither:
 all of that is gen_pro_codex.py's, imported. Codex's ask scene is emitted by gen_pro_codex.py (it shares the send scene's frames).
 The bubble's pixels come from assets/ask/bubble.png, drawn once by --draw-bubble: FreeType renders the "?" differently on
 macOS and Linux, so drawing it at --check time made CI see the file as stale.
@@ -18,7 +19,8 @@ root = gc.root
 OUT = root / 'main/pod/pets_ask.c'
 FONT = root / 'fonts/Inter-Bold.ttf'
 BUBBLE = root / 'assets/ask/bubble.png'
-CREAM, INK = (0xF5, 0xF2, 0xED), gc.BG
+CREAM, INK = (0xF5, 0xF2, 0xED), (0x22, 0x1F, 0x1D)   # the "?" is drawn in PH_ROOM_BG's colour (baked into bubble.png)
+BUBBLE_GROUND = (0, 0, 0)                 # PH_AGENT_BG, the Max's GROUND
 BW, BH, TAIL = 64, 60, 14                  # the bubble, and the tail's extra rows below it
 CLAUDE_MS = 120
 CLAUDE_STEPS = [0] * 7 + [1] * 2 + [0] * 3  # up (hand raised) x7, down x2, up x3
@@ -36,7 +38,7 @@ def draw_bubble():
 
 
 def bubble():
-    return gc.prep(Image.open(BUBBLE).convert('RGBA'))
+    return gc.prep(Image.open(BUBBLE).convert('RGBA'), BUBBLE_GROUND)
 
 
 def bubble_code():

@@ -1,13 +1,26 @@
 import type { ServiceRequests } from '../../core/api.js'
-import type { EngineRuntime } from '../facets/runtime.js'
+import type { EngineRuntime, RuntimeContext, RuntimeNames } from '../facets/runtime.js'
 import { fillConfiguredEffort } from '../kit/runtime.js'
-import { type ReaderEngine } from './protocol.js'
+import { EngineReadError, type ReaderEngine, type ReaderErrorCode } from './protocol.js'
 import { runtimeContext, runtimeOperation, RUNTIME_CAPABILITIES, RUNTIME_IN_FLIGHT, RUNTIME_READ,
   RUNTIME_REPLY_BYTES, RUNTIME_REQUEST_BYTES, RUNTIME_VERSION, RUNTIME_WAIT_MS, type RuntimeAnswer } from './runtimeProtocol.js'
 
 const loadRuntime = {
   claude: async () => (await import('../claude/runtimeProfile.js')).runtime,
   codex: async () => (await import('../codex/runtimeProfile.js')).runtime,
+}
+
+/** The names are for show, and an engine may read a file for them: one that fails or is not there soon is left out, never
+ * the answer it stands beside. Well inside RUNTIME_WAIT_MS, past which the worker ends. */
+const NAMES_WAIT_MS = 300
+
+async function namesOf(adapter: EngineRuntime, { session, state }: RuntimeContext): Promise<RuntimeNames> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([adapter.names?.(session, state) ?? {},
+      new Promise<RuntimeNames>(resolve => { timer = setTimeout(resolve, NAMES_WAIT_MS, {}) })])
+  } catch { return {} }
+  finally { clearTimeout(timer) }
 }
 
 export interface RuntimeRequestDeps {
@@ -19,8 +32,7 @@ export interface RuntimeRequestDeps {
 export function engineRuntimeRequests(engine: ReaderEngine, deps: RuntimeRequestDeps = {}): ServiceRequests {
   let loaded: Promise<EngineRuntime> | null = null
   let pending = 0
-  const failure = (error: string) => ({ version: RUNTIME_VERSION, error,
-    retryable: error !== 'ENGINE_INVALID_REQUEST' && error !== 'ENGINE_REPLY_TOO_LARGE' })
+  const failure = (error: ReaderErrorCode) => ({ version: RUNTIME_VERSION, error, retryable: new EngineReadError(error).retryable })
   const handler = (type: string): ServiceRequests[string] => async (payload, asker, closed) => {
     if (!asker.owner || !asker.local || asker.connection !== undefined || payload.version !== RUNTIME_VERSION) return failure('ENGINE_INVALID_REQUEST')
     if (closed?.aborted) return failure('ENGINE_UNAVAILABLE')
@@ -47,7 +59,8 @@ export function engineRuntimeRequests(engine: ReaderEngine, deps: RuntimeRequest
         else if (operation.kind === 'effort') extra.effortAllowed = adapter.effortAllowed?.(operation.model, operation.effort, operation.listed) ?? false
         if (closed?.aborted) return failure('ENGINE_UNAVAILABLE')
         const answer: RuntimeAnswer = { state, cliVersion: session.cliVersion, control: control ?? null,
-          selectedModel: adapter.selectedModel(session, state), supportsControl: adapter.supportsControl(session), ...extra }
+          selectedModel: adapter.selectedModel(session, state), supportsControl: adapter.supportsControl(session),
+          ...await namesOf(adapter, context), ...extra }
         const reply = { version: RUNTIME_VERSION, answer }
         return Buffer.byteLength(JSON.stringify(reply)) <= RUNTIME_REPLY_BYTES ? reply : failure('ENGINE_REPLY_TOO_LARGE')
       })()])

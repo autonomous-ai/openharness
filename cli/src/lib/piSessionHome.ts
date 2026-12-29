@@ -8,15 +8,17 @@
  */
 import { constants, copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
+import { windowsShape } from '../engines/kit/transcriptOpen.js'
 
 /**
  * Copy [transcriptPath] into [sessionsDir] (Pi's own, `~/.pi/agent/sessions`) when it lies in a Pi home under one of
  * [roots] (each `<root>/<agent>/sessions/<folder>/<file>`), under the same `<folder>/<file>`. A file already there is
  * never replaced, and the original is left where it was. The path Pi will resume from, or null when there was nothing
- * to bring.
+ * to bring. On Windows only one on a drive is looked for.
  */
-export function bringPiSessionHome(transcriptPath: string | null | undefined, roots: readonly string[], sessionsDir: string): string | null {
-  if (!transcriptPath) return null
+export function bringPiSessionHome(transcriptPath: string | null | undefined, roots: readonly string[], sessionsDir: string,
+  platform: NodeJS.Platform = process.platform): string | null {
+  if (!transcriptPath || windowsShape(transcriptPath, platform)) return null
   for (const root of roots) {
     const parts = relative(root, transcriptPath).split(sep)
     if (parts.length !== 4 || parts[0] === '..' || parts[1] !== 'sessions' || !parts[3].endsWith('.jsonl')) continue

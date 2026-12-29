@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Place } from './adapter.js'
 import { MAX_TEXT, type OrcaDeps } from './orca.js'
 import { RECORDED_WEZTERM } from '../../testing/recordedWezterm.js'
-import { createWeztermAdapter, createWeztermTabAdapter, LISTED_PANES_MAX } from './wezterm.js'
+import { FOCUS_READ_MS } from './focusPoll.js'
+import { cutScreen, type DialogFound, SCREEN_BOUNDS } from './screenRead.js'
+import { screenFor } from '../../engines/screens.js'
+import { createWeztermAdapter, createWeztermTabAdapter, FOCUS_CLIENTS_MAX, LISTED_PANES_MAX } from './wezterm.js'
 
 const APP_WEZTERM = '/Applications/WezTerm.app/Contents/MacOS/wezterm'
 const FAKE_PATH_WEZTERM = '/fake/bin/wezterm'
@@ -54,6 +57,25 @@ describe('the WezTerm adapter', () => {
     const { calls, adapter } = recorder()
     expect(await adapter.type!(pane('7'), 'hello there', 'claude')).toBe(true)
     expect(calls).toEqual([send('7', 'hello there'), send('7', '\r')])
+  })
+
+  // A card's words are for the session that rang: each thing sent of them is asked of right before it goes.
+  it('a card\'s words go, and are submitted, only while its session is at its prompt; a plain voice\'s are asked nothing', async () => {
+    const steps = async (left: number, session?: string) => {
+      const { calls, adapter } = recorder()
+      const atPrompt = vi.fn(() => left-- > 0)
+      const typed = await adapter.type!(pane('7'), 'yes', 'claude', atPrompt, ...(session === undefined ? [] : [session]))
+      return { typed, words: calls.filter(({ args }) => args.includes('yes')).length, enter: calls.filter(({ args }) => args.includes('\r')).length,
+        asked: atPrompt.mock.calls.length }
+    }
+    expect(await steps(9, 'S1')).toEqual({ typed: true, words: 1, enter: 1, asked: 2 })
+    expect(await steps(1, 'S1')).toEqual({ typed: false, words: 1, enter: 0, asked: 2 })
+    expect(await steps(0, 'S1')).toEqual({ typed: false, words: 0, enter: 0, asked: 1 })
+    expect(await steps(0)).toEqual({ typed: true, words: 1, enter: 1, asked: 0 })
+    const { calls, adapter } = recorder()
+    expect(await adapter.type!(pane('7'), 'yes', 'claude', undefined, 'S1')).toBe(false)
+    expect(calls.filter(({ args }) => args.includes('yes'))).toEqual([])
+    expect(adapter.pins).toBe(true)
   })
 
   // A multiplexer, a terminal or an editor started in a WezTerm pane keeps its variables: that pane shows whichever of
@@ -348,6 +370,185 @@ describe("WezTerm's tab of an outer place", () => {
     // None found: nothing runs.
     const none = tabRecorder([], { onPath: () => null })
     expect(await none.adapter.show(tab('/dev/pts/0'), 'agent-1')).toBe('failed')
+    expect(none.calls).toEqual([])
+  })
+})
+
+/** A runner that runs nothing and answers each call the next of [answers], then exit 1: the focused pane is read from
+ *  what `list-clients` printed, a dialog's pane from what `list` printed and its screen from what `get-text` did. */
+function focusRecorder(answers: Array<{ code: number | null; stdout: string }>, over: Partial<OrcaDeps> = {}) {
+  const calls: Call[] = []
+  const deps: OrcaDeps = {
+    run: async (file, args, timeoutMs) => {
+      calls.push({ file, args, timeoutMs })
+      return answers.shift() ?? { code: 1, stdout: '' }
+    },
+    onPath: (name) => (name === 'wezterm' ? FAKE_PATH_WEZTERM : null),
+    exists: () => false,
+    platform: 'linux',
+    ...over,
+  }
+  return { calls, adapter: createWeztermAdapter(deps) }
+}
+
+const clients = RECORDED_WEZTERM.listClients
+const listClients: Call = { file: FAKE_PATH_WEZTERM, args: clients.argv.slice(1), timeoutMs: FOCUS_READ_MS }
+const recordedClient = (JSON.parse(clients.gui.stdout) as Array<Record<string, unknown>>)[0]!
+const answer = (...entries: unknown[]) => ({ code: 0, stdout: JSON.stringify(entries) })
+
+describe("WezTerm's focused pane (docs/plans/2026-11-23-dial-wezterm-kitty-focus-follow-design.md)", () => {
+  it('one list-clients, with the binary the verbs use, within FOCUS_READ_MS', async () => {
+    const { calls, adapter } = focusRecorder([
+      { code: clients.gui.exitCode, stdout: clients.gui.stdout },
+      { code: 0, stdout: clients.afterKey.stdout },
+      { code: 0, stdout: clients.afterActivate.stdout },
+    ])
+    expect(await adapter.focusedPane()).toBe('0')
+    expect(calls).toEqual([{ file: FAKE_PATH_WEZTERM, args: ['cli', '--no-auto-start', 'list-clients', '--format', 'json'], timeoutMs: 2_000 }])
+    expect(await adapter.focusedPane()).toBe('2')
+    expect(await adapter.focusedPane()).toBe('0')
+    expect(calls).toEqual([listClients, listClients, listClients])
+  })
+
+  // Only the GUI's one client was recorded: of several, the one the person typed or clicked in last is the one in front.
+  it('of several clients, the one idle least; of equals, the first', async () => {
+    const idle = (id: number, secs: number, nanos: number) => ({ ...recordedClient, focused_pane_id: id, idle_time: { secs, nanos } })
+    const { adapter } = focusRecorder([
+      answer(idle(4, 8, 0), idle(5, 2, 5)),
+      answer(idle(4, 2, 5), idle(5, 2, 9)),
+      answer(idle(4, 1, 900), idle(5, 2, 5)),
+      answer(idle(4, 2, 5), idle(5, 2, 5)),
+    ])
+    expect(await adapter.focusedPane()).toBe('5')
+    expect(await adapter.focusedPane()).toBe('4')
+    expect(await adapter.focusedPane()).toBe('4')
+    expect(await adapter.focusedPane()).toBe('4')
+  })
+
+  it('no client listed is null', async () => {
+    const { adapter } = focusRecorder([answer()])
+    expect(await adapter.focusedPane()).toBeNull()
+  })
+
+  const withPane = (focused_pane_id: unknown) => answer({ ...recordedClient, focused_pane_id })
+  const withIdle = (idle_time: unknown) => answer({ ...recordedClient, idle_time })
+  // Unrecorded: WezTerm's ClientInfo.focused_pane_id is an Option, null for a client with no pane yet (`wezterm connect`).
+  it('a client with no focused pane is passed over; with none other, null', async () => {
+    const idleLeast = { ...recordedClient, focused_pane_id: null, idle_time: { secs: 0, nanos: 0 } }
+    const { adapter } = focusRecorder([answer(idleLeast, recordedClient), withPane(null)])
+    expect(await adapter.focusedPane()).toBe('0')
+    expect(await adapter.focusedPane()).toBeNull()
+  })
+  it.each<[string, { code: number | null; stdout: string }]>([
+    ['no GUI (exit 1)', { code: clients.noGui.exitCode, stdout: clients.noGui.stdout }],
+    ['a timeout (exit null)', { code: null, stdout: '' }],
+    ['not JSON', { code: 0, stdout: 'not json' }],
+    ['not an array', { code: 0, stdout: '{}' }],
+    [`${FOCUS_CLIENTS_MAX + 1} clients`, answer(...Array.from({ length: FOCUS_CLIENTS_MAX + 1 }, () => recordedClient))],
+    ['an entry null', answer(recordedClient, null)],
+    ["focused_pane_id '1'", withPane('1')],
+    ['focused_pane_id -1', withPane(-1)],
+    ['focused_pane_id 1.5', withPane(1.5)],
+    ['focused_pane_id 1e10', withPane(1e10)],
+    ['focused_pane_id missing', withPane(undefined)],
+    ['idle_time missing', withIdle(undefined)],
+    ["idle_time secs '2'", withIdle({ secs: '2', nanos: 0 })],
+    ['idle_time with no nanos', withIdle({ secs: 2 })],
+  ])('out of form is undefined: %s', async (_, out) => {
+    const { calls, adapter } = focusRecorder([out])
+    expect(await adapter.focusedPane()).toBeUndefined()
+    expect(calls).toEqual([listClients])
+  })
+
+  it(`${FOCUS_CLIENTS_MAX} clients are read`, async () => {
+    expect(FOCUS_CLIENTS_MAX).toBe(16)
+    const { adapter } = focusRecorder([answer(...Array.from({ length: FOCUS_CLIENTS_MAX }, () => recordedClient))])
+    expect(await adapter.focusedPane()).toBe('0')
+  })
+
+  it('reads only focused_pane_id and idle_time', async () => {
+    const { username: _u, hostname: _h, pid: _p, workspace: _w, ...bare } = recordedClient
+    const { adapter } = focusRecorder([answer(bare), answer({ ...bare, username: 7, hostname: null, pid: 'x', workspace: [] })])
+    expect(await adapter.focusedPane()).toBe('0')
+    expect(await adapter.focusedPane()).toBe('0')
+  })
+
+  it('a failed call looks for the binary again at the next read, as the verbs do', async () => {
+    let looks = 0
+    const { calls, adapter } = focusRecorder([{ code: 1, stdout: '' }, { code: 0, stdout: clients.gui.stdout }],
+      { onPath: () => { looks++; return FAKE_PATH_WEZTERM } })
+    expect(await adapter.focusedPane()).toBeUndefined()
+    expect(await adapter.focusedPane()).toBe('0')
+    expect(looks).toBe(2)
+    expect(calls).toEqual([listClients, listClients])
+  })
+
+  it('no wezterm found runs nothing and is undefined', async () => {
+    const { calls, adapter } = focusRecorder([], { onPath: () => null })
+    expect(await adapter.focusedPane()).toBeUndefined()
+    expect(calls).toEqual([])
+  })
+})
+
+/** An engine process the dialog look found on a terminal WezTerm made (#5624). */
+const found = (pid: number, tty: string): DialogFound => ({ pid, tty, window: pid - 1, makers: [pid - 2] })
+const getText = RECORDED_WEZTERM.getText
+const missingText = RECORDED_WEZTERM.getTextMissing
+
+describe("a startup dialog in WezTerm's pane outside Harness (#5624)", () => {
+  it('dialogPanes reads the list once and names the pane on each tty', async () => {
+    const { calls, adapter } = focusRecorder([listed])
+    const panes = await adapter.dialogPanes([found(10, 'pts/0'), found(20, 'pts/2'), found(30, 'pts/9')])
+    expect(panes).toEqual(new Map<number, unknown>([[10, pane('0')], [20, pane('2')], [30, 'no pane']]))
+    expect(calls).toEqual([list])
+    // macOS names the tty as `ps` does too, `ttys004` for `/dev/ttys004`.
+    const mac = focusRecorder([{ code: 0, stdout: JSON.stringify([{ ...recordedEntries[0]!, pane_id: 4, tty_name: '/dev/ttys004' }]) }],
+      { platform: 'darwin' })
+    expect(await mac.adapter.dialogPanes([found(10, 'ttys004')])).toEqual(new Map([[10, pane('4')]]))
+    // Nothing found: nothing listed.
+    const none = focusRecorder([])
+    expect(await none.adapter.dialogPanes([])).toEqual(new Map())
+    expect(none.calls).toEqual([])
+  })
+
+  it('no wezterm, a list that failed or one out of form: each process found is not read', async () => {
+    const two = [found(10, 'pts/0'), found(20, 'pts/2')]
+    const notRead = new Map([[10, 'not read'], [20, 'not read']])
+    for (const answer of [{ code: 1, stdout: '' }, { code: null, stdout: '' }, { code: 0, stdout: 'not json' },
+      { code: 0, stdout: JSON.stringify([{ ...recordedEntries[0]!, pane_id: '0' }]) }]) {
+      const { calls, adapter } = focusRecorder([answer])
+      expect(await adapter.dialogPanes(two), JSON.stringify(answer)).toEqual(notRead)
+      expect(calls).toEqual([list])
+    }
+    const none = focusRecorder([], { onPath: () => null })
+    expect(await none.adapter.dialogPanes(two)).toEqual(notRead)
+    expect(none.calls).toEqual([])
+  })
+
+  it('readScreen gets the visible screen with its escapes', async () => {
+    const { calls, adapter } = focusRecorder([{ code: getText.exitCode, stdout: getText.stdout }])
+    const text = await adapter.readScreen!(pane(String(getText.argv[5])), SCREEN_BOUNDS)
+    expect(calls).toEqual([{ file: FAKE_PATH_WEZTERM, args: getText.argv.slice(1), timeoutMs: 2_000 }])
+    expect(getText.argv.slice(1)).toEqual(['cli', '--no-auto-start', 'get-text', '--pane-id', getText.argv[5], '--escapes'])
+    // WezTerm ends each row in \r\n and writes each colour reset after an `ESC ( B` (the recording): read as printed, the
+    // charset escape stays in front of the question's words and Claude Code's reader finds no dialog. The screen comes in
+    // the form a tmux capture has, rows ending in \n and SGR alone.
+    expect(screenFor('claude').inspect(getText.stdout).dialog).toBeNull()
+    expect(text).toBe(cutScreen(getText.stdout.replaceAll('\u001b(B', '').replaceAll('\r\n', '\n'), SCREEN_BOUNDS))
+    expect(screenFor('claude').inspect(text!).dialog).toBe('trust')
+  })
+
+  it('a pane no pane has, a failed run or one past its time reads null', async () => {
+    const { calls, adapter } = focusRecorder([{ code: missingText.exitCode, stdout: missingText.stdout }, { code: null, stdout: '' }])
+    expect(missingText.exitCode).not.toBe(0)
+    expect(await adapter.readScreen!(pane('99'), SCREEN_BOUNDS)).toBeNull()
+    expect(await adapter.readScreen!(pane('1'), SCREEN_BOUNDS)).toBeNull()
+    expect(calls.map(({ args }) => args)).toEqual([missingText.argv.slice(1), ['cli', '--no-auto-start', 'get-text', '--pane-id', '1', '--escapes']])
+    // A pane out of form, a held one among them, is never asked; with no wezterm nothing runs.
+    for (const id of ['held:1', '1; rm -rf /', '--help', '']) expect(await adapter.readScreen!(pane(id), SCREEN_BOUNDS), id).toBeNull()
+    expect(calls).toHaveLength(2)
+    const none = focusRecorder([], { onPath: () => null })
+    expect(await none.adapter.readScreen!(pane('1'), SCREEN_BOUNDS)).toBeNull()
     expect(none.calls).toEqual([])
   })
 })

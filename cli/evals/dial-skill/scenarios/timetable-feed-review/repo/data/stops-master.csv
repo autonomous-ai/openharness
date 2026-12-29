@@ -1,0 +1,9 @@
+stop_id,stop_name,stop_lat,stop_lon,shelter,served_by
+STN,Tramholt Station,52.61482,-1.83207,yes,7 12
+MKT,Market Street,52.61755,-1.82640,yes,12
+LIB,Library,52.62108,-1.82091,yes,12
+SCH,Hillcrest School,52.62533,-1.81379,no,12
+HIL,Hilltop,52.62971,-1.80852,yes,12
+BRG,Bridge Road,52.60917,-1.84115,no,7
+RVP,Riverside Park,52.60364,-1.85022,yes,7
+OLD,Old Mill (closed 2025),52.60011,-1.85830,no,

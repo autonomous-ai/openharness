@@ -1,0 +1,14 @@
+[
+  { "id": "n30", "name": "Harvest Moon", "day": "Friday", "start": "20:30", "end": "22:30", "places": 60, "talk": "What the Moon does to us", "speaker": "Noor", "objects": ["The Moon", "Albireo"] },
+  { "id": "n31", "name": "Summer Triangle", "day": "Saturday", "start": "20:45", "end": "22:45", "places": 60, "talk": "Three stars and a river", "speaker": "Noor", "objects": ["Vega", "Albireo", "M27"] },
+  { "id": "n32", "name": "Globular Night", "day": "Friday", "start": "20:30", "end": "22:30", "places": 60, "talk": "The oldest things you can see", "speaker": "Piers", "objects": ["M13", "M15", "M92", "Albireo", "M31"] },
+  { "id": "n33", "name": "School Night", "day": "Friday", "start": "19:30", "end": "21:00", "places": 60, "talk": "Is anybody out there", "speaker": "Piers", "objects": ["The Moon", "Saturn", "Vega"] },
+  { "id": "n34", "name": "Andromeda Rising", "day": "Saturday", "start": "20:00", "end": "22:00", "places": 60, "talk": "The next galaxy along", "speaker": "Noor", "objects": ["M31", "M15", "Saturn", "Albireo"] },
+  { "id": "n35", "name": "Moons of Jupiter", "day": "Friday", "start": "20:00", "end": "22:30", "places": 60, "talk": "What Galileo wrote down", "speaker": "Piers", "objects": ["Jupiter", "Saturn", "M45"] },
+  { "id": "n36", "name": "Hercules High", "day": "Saturday", "start": "19:30", "end": "21:30", "places": 60, "talk": "Counting to 300,000", "speaker": "Noor", "objects": ["M13", "M 92", "Vega"] },
+  { "id": "n37", "name": "Family Night", "day": "Saturday", "start": "18:00", "end": "19:30", "places": 60, "talk": "Why is it dark at night", "speaker": "Priya", "objects": ["The Moon", "Saturn", "M45"] },
+  { "id": "n38", "name": "Double Stars", "day": "Friday", "start": "19:30", "end": "21:30", "places": 60, "talk": "Two by two", "speaker": "Noor", "objects": ["Albireo", "Mizar", "Castor", "M45"] },
+  { "id": "n39", "name": "First Frost", "day": "Saturday", "start": "19:00", "end": "21:00", "places": 60, "talk": "The colours of stars", "speaker": "Priya", "objects": ["M45", "Jupiter", "Castor"] },
+  { "id": "n40", "name": "Winter Hexagon", "day": "Friday", "start": "19:00", "end": "21:00", "places": 60, "talk": "Six corners of the sky", "speaker": "Piers", "objects": ["M42", "Castor", "M45", "Jupiter"] },
+  { "id": "n41", "name": "Spare night", "day": "Saturday", "start": "19:00", "end": "21:00", "places": 60, "talk": "Whatever is up", "speaker": "Piers", "objects": ["M42", "Jupiter", "M45"] }
+]

@@ -34,10 +34,10 @@ static const esp_partition_t slot={8192,"inactive"}, running={8192,"running"};
 static uint8_t flash[8192], image[8192];
 static int fault, hash_fault, image_state;
 static bool voice, missing_slot, handle_live, corrupt_read, confirmed_log;
-static unsigned erases, writes, reads, aborts, accepts, progress, errors, done, reboots, boots, ui_closed, marks, rollbacks;
+static unsigned erases, writes, reads, aborts, accepts, progress, errors, done, reboots, boots, ui_stopped, ui_updated, marks, rollbacks;
 static uint32_t write_offset, ack;
 static int64_t clock_us;
-static char offered_version[32], error_text[96], hash_hex[65], slot_version[32];
+static char offered_version[32], error_text[96], hash_hex[65], slot_version[32], updated_version[32];
 static int slot_state;
 static void log_message(const char *tag,const char *fmt,...) {
     (void)tag; if(strstr(fmt,"image confirmed")) confirmed_log=true;
@@ -88,7 +88,9 @@ static int esp_ota_get_partition_description(const esp_partition_t *p,esp_app_de
 static int esp_ota_set_boot_partition(const esp_partition_t *p) { assert(p==&slot); if(fault==7)return 1; boots++;return 0; }
 static void esp_restart(void) { reboots++; }
 static void vTaskDelay(unsigned ticks) { assert(ticks==400); }
-static void ui_show_projects(void) { ui_closed++; }
+// No end of an update goes home by itself: each says it stopped (ui_ota_stopped), and that page goes home.
+static void ui_ota_stopped(void) { ui_stopped++; }
+static void ui_ota_updated(const char *v) { ui_updated++; snprintf(updated_version,sizeof updated_version,"%s",v); }
 static void ui_ota_boot_show(const char *v) { snprintf(offered_version,sizeof offered_version,"%s",v); }
 static void ui_ota_boot_pct(int pct) { assert(pct>=0 && pct<=100); }
 static void ui_show_ota_restarting(void) {}
@@ -118,9 +120,9 @@ static void reset(void) {
     assert(!s_active && !handle_live);
     reset_state(); fault=hash_fault=image_state=0;
     voice=missing_slot=corrupt_read=confirmed_log=false;
-    erases=writes=reads=aborts=accepts=progress=errors=done=reboots=boots=ui_closed=marks=rollbacks=0;
+    erases=writes=reads=aborts=accepts=progress=errors=done=reboots=boots=ui_stopped=ui_updated=marks=rollbacks=0;
     ack=write_offset=0; clock_us=123456;
-    error_text[0]=0; slot_version[0]=0; slot_state=0;
+    error_text[0]=0; slot_version[0]=0; updated_version[0]=0; slot_state=0;
 }
 static void hash_image(size_t n) {
     mbedtls_sha256_context ctx;mbedtls_sha256_init(&ctx);
@@ -161,35 +163,36 @@ int main(void) {
     for(int f=1;f<=10;f+=9) {
         reset();hash_image(1500);fault=f;
         assert(!fw_update_offer("valid",1500,hash_hex));
-        assert(!fw_update_active() && !handle_live && !accepts && !reboots && ui_closed==1);
+        assert(!fw_update_active() && !handle_live && !accepts && !reboots && ui_stopped==1);
     }
     reset();begin(1500);assert(!fw_update_offer("second",1500,hash_hex) && erases==1);
     fw_update_slice(NULL,100);fw_update_slice(image,0);assert(!writes);
     fw_update_slice(image,100);assert(writes==1 && ack==100);
-    fw_update_slice(image,SIZE_MAX);assert(!s_active && aborts==1 && errors==1 && writes==1 && !boots);
-    fw_update_slice(image,100);assert(writes==1);fw_update_abort("already gone");assert(aborts==1);
+    fw_update_slice(image,SIZE_MAX);assert(!s_active && aborts==1 && errors==1 && writes==1 && !boots && ui_stopped==1);
+    fw_update_slice(image,100);assert(writes==1);fw_update_abort("already gone");assert(aborts==1 && ui_stopped==1);
     reset();begin(1500);fw_update_slice(image,100);fw_update_abort("unplugged");
-    assert(!s_active && aborts==1 && !errors && !boots);
-    reset();begin(1500);clock_us+=14999999;fw_update_tick();assert(s_active);
-    clock_us++;fw_update_tick();assert(!s_active && errors==1 && aborts==1 && !boots);
-    fw_update_tick();assert(errors==1);
+    assert(!s_active && aborts==1 && !errors && !boots && ui_stopped==1);
+    reset();begin(1500);clock_us+=14999999;fw_update_tick();assert(s_active && !ui_stopped);
+    clock_us++;fw_update_tick();assert(!s_active && errors==1 && aborts==1 && !boots && ui_stopped==1);
+    fw_update_tick();assert(errors==1 && ui_stopped==1);
     reset();clock_us=(INT64_C(1)<<32)-100;begin(1500);clock_us+=14999999;fw_update_slice(image,100);
     clock_us+=14999999;fw_update_tick();assert(s_active);clock_us++;fw_update_tick();assert(!s_active);
     for(int f=2;f<=7;f++) {
         reset();begin(1500);fault=f;fw_update_slice(image,1500);
-        assert(!s_active && !handle_live && errors==1 && !boots && !done && !reboots);
+        assert(!s_active && !handle_live && errors==1 && !boots && !done && !reboots && ui_stopped==1);
         assert(aborts==(f==2));
     }
     for(int f=1;f<=3;f++) {
         reset();begin(1500);hash_fault=f;fw_update_slice(image,1500);
-        assert(!s_active && !handle_live && errors==1 && !boots);
+        assert(!s_active && !handle_live && errors==1 && !boots && ui_stopped==1);
     }
-    reset();begin(1500);corrupt_read=true;fw_update_slice(image,1500);assert(errors==1 && !boots && !s_active);
+    reset();begin(1500);corrupt_read=true;fw_update_slice(image,1500);assert(errors==1 && !boots && !s_active && ui_stopped==1);
     // Valid image, uppercase manifest hash, exact read-back and version match.
     reset();hash_image(1500);for(unsigned i=0;i<64;i++)if(hash_hex[i]>='a' && hash_hex[i]<='f')hash_hex[i]+='A'-'a';
     assert(fw_update_offer("test.64",1500,hash_hex));
     fw_update_slice(image,100);fw_update_slice(image+100,1024);fw_update_slice(image+1124,376);
     assert(done==1 && reboots==1 && boots==1 && !errors && !s_active && !handle_live && reads==2 && ack==1500 && progress==3);
+    assert(!ui_stopped);
     // Flash writes and read-back can cross every chunk boundary without exceeding buffers.
     for(unsigned n=1;n<=8192;n+=17) {
         reset();begin(n);
@@ -197,22 +200,23 @@ int main(void) {
             unsigned chunk=1+((offset*37+n)%1511);if(chunk>n-offset)chunk=n-offset;
             fw_update_slice(image+offset,chunk);offset+=chunk;
         }
-        assert(done==1 && reboots==1 && boots==1 && !errors && !s_active && !handle_live);
+        assert(done==1 && reboots==1 && boots==1 && !errors && !s_active && !handle_live && !ui_stopped);
         assert(reads==(n+1023)/1024);
     }
     // Not a fresh install: nothing to confirm and nothing to roll back, link or not.
     reset();fw_confirm_boot(false);assert(!marks && !rollbacks && !confirmed_log);
-    fw_confirm_boot(true);assert(!marks && !rollbacks);
+    fw_confirm_boot(true);assert(!marks && !rollbacks && !ui_updated);
     // A fresh install whose state cannot be read is left alone.
     image_state=ESP_OTA_IMG_PENDING_VERIFY;fault=8;fw_confirm_boot(true);assert(!marks && !rollbacks);
-    fw_confirm_boot(false);assert(!marks && !rollbacks);
+    fw_confirm_boot(false);assert(!marks && !rollbacks && !ui_updated);
     // A fresh install whose link started is confirmed (a failed confirm is logged, not retried here).
-    fault=9;fw_confirm_boot(true);assert(marks==1 && !confirmed_log && !rollbacks);
-    fault=0;fw_confirm_boot(true);assert(marks==2 && confirmed_log && !rollbacks);
+    fault=9;fw_confirm_boot(true);assert(marks==1 && !confirmed_log && !rollbacks && !ui_updated);
+    // Confirmed, the dial says so on its home face: "Updated to" the running version.
+    fault=0;fw_confirm_boot(true);assert(marks==2 && confirmed_log && !rollbacks && ui_updated==1 && !strcmp(updated_version,"current"));
     // A fresh install that cannot open the cable rolls back instead of being confirmed.
-    reset();image_state=ESP_OTA_IMG_PENDING_VERIFY;fw_confirm_boot(false);assert(rollbacks==1 && !marks);
+    reset();image_state=ESP_OTA_IMG_PENDING_VERIFY;fw_confirm_boot(false);assert(rollbacks==1 && !marks && !ui_updated);
     // A rollback that returns (no other valid image) leaves the dial running, still unconfirmed.
-    fault=11;fw_confirm_boot(false);assert(rollbacks==2 && !marks);
+    fault=11;fw_confirm_boot(false);assert(rollbacks==2 && !marks && !ui_updated);
     puts("OTA: malformed offers, overflow, stalled transfers, disconnect, 10 SDK failure paths, hash/version checks and 482 chunked images PASS (fake flash)");
 }
 '''

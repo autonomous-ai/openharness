@@ -66,7 +66,7 @@ export function startOrchestrator(core: CoreApi, ports: CorePorts, options: Orch
     // In its own process the core's answer cannot wait: not taken back here, and one the core did take back
     // is then heard rejected (`cancelled`), which the project reads as failed (`delivery` below).
     cancelDelivery: id => core.turns.cancelDelivery(id),
-    cancel: id => core.turns.stop(id),
+    cancel: id => core.turns.stop(id, 'program'),
     agent: id => {
       const agent = core.agents.resolve(id)
       if (!agent) return null

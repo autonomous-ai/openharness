@@ -247,6 +247,26 @@ void main() {
         expect(pipe.unavailable, isFalse);
       });
 
+      test(
+        'a body asked to go unproven is sent without the status probe',
+        () async {
+          // The devices' listener answers only `POST /` (405 to the probe),
+          // and their lock and unlock are nothing a squatter may not hear.
+          final daemon = await start(PipeDaemon.pipe(dir, _token));
+          writeDaemonRecord(dir, _port, daemon.path, _token);
+          final answer = await trustedPipe().request(
+            'POST',
+            '/',
+            body: utf8.encode('{"type":"lock"}'),
+            proveFirst: false,
+          );
+          expect(answer.status, 204);
+          expect(daemon.hits, ['POST /']);
+          expect(daemon.bodies, ['{"type":"lock"}']);
+          expect(daemon.refused, isEmpty);
+        },
+      );
+
       test('a long-poll request can keep its own receive deadline', () async {
         final pipe = TrustedPipe(
           lookup: () => DaemonPipeRecord(

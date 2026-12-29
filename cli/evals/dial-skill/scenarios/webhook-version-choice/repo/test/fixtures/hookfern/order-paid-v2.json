@@ -1,0 +1,14 @@
+{
+  "id": "evt_01KC4F7Y2M9VQK3T8RB5WN6HJD",
+  "type": "order.paid",
+  "api_version": "2",
+  "created": 1795874592,
+  "livemode": false,
+  "order_id": "ord_7Hq2LmN9xR4tVb",
+  "reference": "TM-10482",
+  "amount": 4800,
+  "currency": "usd",
+  "payment_id": "pay_3Kd8WqZ5yP1sNc",
+  "payment_method": "card",
+  "paid_at": "2026-11-28T14:03:11Z"
+}

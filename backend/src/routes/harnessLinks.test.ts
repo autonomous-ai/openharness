@@ -3,7 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 const m = vi.hoisted(() => ({
   prisma: { harnessLink: { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
-    harnessShare: { findFirst: vi.fn(), findMany: vi.fn() }, machine: { findFirst: vi.fn() } },
+    harnessShare: { findFirst: vi.fn(), findMany: vi.fn() }, machine: { findFirst: vi.fn() }, $transaction: vi.fn() },
   auth: vi.fn(), presence: vi.fn(), changed: vi.fn(),
 }))
 vi.mock('../lib/prisma.js', () => ({ prisma: m.prisma, machineAlive: { OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] } }))
@@ -25,6 +25,7 @@ describe('public/private browser links', () => {
   let app: FastifyInstance
   beforeEach(async () => {
     vi.resetAllMocks()
+    m.prisma.$transaction.mockImplementation(async save => save(m.prisma))
     m.auth.mockResolvedValue(owner)
     m.prisma.harnessLink.findFirst.mockResolvedValue(link)
     m.prisma.harnessLink.updateMany.mockResolvedValue({ count: 1 })
@@ -107,6 +108,18 @@ describe('public/private browser links', () => {
       expect((await put({ ...input, ...patch })).statusCode).toBe(400)
     }
     expect(m.prisma.harnessLink.upsert).not.toHaveBeenCalled()
+  })
+  it('a link is changed only by its owner', async () => {
+    m.prisma.harnessLink.upsert.mockRejectedValueOnce(Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }))
+    m.prisma.harnessLink.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...link, ownerId: 'stranger' })
+    expect((await put()).statusCode).toBe(403)
+    expect(m.prisma.harnessLink.upsert).toHaveBeenCalledTimes(1)
+  })
+  it('a save that runs again leaves a link taken back meanwhile as it is', async () => {
+    m.prisma.harnessLink.upsert.mockRejectedValueOnce({ code: 'P2034' })
+    m.prisma.harnessLink.findUnique.mockResolvedValueOnce(link).mockResolvedValueOnce({ ...link, revokedAt: new Date() })
+    expect((await put()).statusCode).toBe(403)
+    expect(m.prisma.harnessLink.upsert).toHaveBeenCalledTimes(1)
   })
   it('revokes only owner-scoped links; retries cannot revoke someone else’s link', async () => {
     const request = { method: 'DELETE' as const, url: `/api/harness-links/${id}`, headers: auth }

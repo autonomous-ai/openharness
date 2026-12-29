@@ -5,9 +5,14 @@
  *
  * WezTerm's tab of an outer place (docs/plans/2026-11-21-dial-linux-followups-design.md, "The tab"): the WezTerm pane
  * holding a multiplexer's client, found by the client's tty in `wezterm cli list`, and activated after WezTerm is in front.
+ *
+ * A startup dialog outside a pane (#5624): the pane of an engine process WezTerm made the terminal of, found by that
+ * process's tty in the same list, and its visible screen read by `wezterm cli get-text`.
  */
-import type { HostAdapter, Pane, Place } from './adapter.js'
+import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
+import { FOCUS_READ_MS } from './focusPoll.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
+import { cutScreen, type DialogFound, type DialogMiss, type ScreenBounds } from './screenRead.js'
 import { clientTtyForm } from './tabs.js'
 import type { PaneSwitch } from './types.js'
 
@@ -19,6 +24,8 @@ const HELD = 'held:'
 const CLI = ['cli', '--no-auto-start']
 /** The most panes a `wezterm cli list` is read with: a longer one is not WezTerm's answer to rely on. */
 export const LISTED_PANES_MAX = 256
+/** The most clients a `wezterm cli list-clients` is read with: a longer one is not WezTerm's answer to rely on. */
+export const FOCUS_CLIENTS_MAX = 16
 
 /** `wezterm cli`, found once: canType runs at every look, each second for each WezTerm agent, and finding it walks PATH.
  *  None found, or a run that failed, is asked again: WezTerm installed, moved or removed since. */
@@ -27,10 +34,10 @@ function weztermCli(deps: OrcaDeps) {
   const binary = () =>
     (found ??= deps.onPath('wezterm') ?? (deps.platform === 'darwin' && deps.exists(APP_WEZTERM) ? APP_WEZTERM : null))
   /** What the command printed, or null when it failed. */
-  const run = async (wezterm: string, args: string[]): Promise<string | null> => {
+  const run = async (wezterm: string, args: string[], timeoutMs = RUN_TIMEOUT_MS): Promise<string | null> => {
     let out: string | null = null
     try {
-      const { code, stdout } = await deps.run(wezterm, [...CLI, ...args], RUN_TIMEOUT_MS)
+      const { code, stdout } = await deps.run(wezterm, [...CLI, ...args], timeoutMs)
       if (code === 0) out = stdout
       return out
     } finally {
@@ -40,7 +47,14 @@ function weztermCli(deps: OrcaDeps) {
   return { binary, run }
 }
 
-export function createWeztermAdapter(deps: OrcaDeps): HostAdapter {
+export function createWeztermAdapter(deps: OrcaDeps): HostAdapter & {
+  /** The focused pane's id (`<n>`, as paneOf builds it) of the client idle least; null when no client is listed;
+   *  undefined when the call failed or its answer is out of form anywhere. */
+  focusedPane(): Promise<string | null | undefined>
+  /** Each found process's pane by its tty, keyed by its pid, from one `list`: `no pane` when no pane is on that tty,
+   *  `not read` for every one when there is no wezterm or the list failed or is out of form. */
+  dialogPanes(found: readonly DialogFound[]): Promise<ReadonlyMap<number, Pane | DialogMiss>>
+} {
   // Per pane, the words being typed: two sends at once would mix in its prompt. Busy queues nothing.
   const sending = new Set<string>()
   const cli = weztermCli(deps)
@@ -66,13 +80,14 @@ export function createWeztermAdapter(deps: OrcaDeps): HostAdapter {
       return ran(wezterm, ['activate-pane', '--pane-id', id])
     },
     canType: (pane) => WEZTERM_PANE.test(pane.id) && cli.binary() !== null,
-    async type(pane, text) {
+    async type(pane, text, _engine, atPrompt, session) {
       if (text === '' || text.length > MAX_TEXT || !WEZTERM_PANE.test(pane.id) || sending.has(pane.id)) return false
       const wezterm = cli.binary()
       if (!wezterm) return false
       // `--` keeps words that start with a dash from being read as flags; `--no-paste` types them as keys, so the agent
       // does not take them as a bracketed paste, and Enter, sent on its own, submits them.
-      const send = (words: string) => ran(wezterm, ['send-text', '--pane-id', pane.id, '--no-paste', '--', words])
+      const still = stillThere(session, atPrompt)
+      const send = async (words: string) => still() && ran(wezterm, ['send-text', '--pane-id', pane.id, '--no-paste', '--', words])
       sending.add(pane.id)
       try {
         return await send(text.replace(CONTROL, ' ')) && await send('\r')
@@ -80,14 +95,81 @@ export function createWeztermAdapter(deps: OrcaDeps): HostAdapter {
         sending.delete(pane.id)
       }
     },
+    // WezTerm names no session: the source's hooks do.
+    pins: true,
+    // `list`'s `is_active` is a pane's place in its own tab only, so it cannot say which tab or window has focus:
+    // `list-clients` names the pane keyboard input goes to (docs/plans/2026-11-23-dial-wezterm-kitty-focus-follow-design.md).
+    async focusedPane() {
+      const wezterm = cli.binary()
+      if (!wezterm) return undefined
+      const listed = await cli.run(wezterm, ['list-clients', '--format', 'json'], FOCUS_READ_MS)
+      return listed === null ? undefined : focusedOfClients(listed)
+    },
+    async dialogPanes(found) {
+      if (found.length === 0) return new Map()
+      const wezterm = cli.binary()
+      const listed = wezterm === null ? null : await cli.run(wezterm, ['list', '--format', 'json'])
+      const panes = listed === null ? undefined : ttyPanes(listed)
+      // `ps` names a tty without its folder (`pts/2`, `ttys004`); WezTerm's `tty_name` is its path.
+      return new Map(found.map(({ pid, tty }): [number, Pane | DialogMiss] => {
+        if (!panes) return [pid, 'not read']
+        const id = panes.get(`/dev/${tty}`)
+        return [pid, id === undefined ? 'no pane' : { adapter: 'wezterm', id }]
+      }))
+    },
+    // `get-text` with no range reads the visible screen alone (the recording's pane). A held pane is not this form, so it
+    // is never read.
+    async readScreen(pane: Pane, bounds: ScreenBounds) {
+      if (!WEZTERM_PANE.test(pane.id)) return null
+      const wezterm = cli.binary()
+      if (!wezterm) return null
+      const text = await cli.run(wezterm, ['get-text', '--pane-id', pane.id, '--escapes'], bounds.timeoutMs)
+      return text === null ? null : cutScreen(screenOfText(text), bounds)
+    },
   }
 }
 
-/** The id of the pane on [tty] in `wezterm cli list --format json`'s [stdout]; none when no pane holds it, or when the
- *  list is out of form anywhere: an answer not wholly WezTerm's names no pane to activate. Only `pane_id` and `tty_name`
- *  are read. A `tty_name` of null is WezTerm's own word for a pane on no tty (an SSH or serial domain's): no client is
- *  on it, so it is passed over. */
-function paneOnTty(stdout: string, tty: string): string | undefined {
+/** `get-text --escapes`' [text] in the form the engines' screen readers read, a tmux capture's: WezTerm ends each row in
+ *  \r\n and writes each colour reset after an `ESC ( B` (RECORDED_WEZTERM.getText). Left in, that charset escape, which
+ *  no screen reader strips, stands before the trust question's words, and Claude Code's reader found no dialog. */
+function screenOfText(text: string): string {
+  return text.replaceAll('\u001b(B', '').replaceAll('\r\n', '\n')
+}
+
+/** The `focused_pane_id` of the client idle least in `wezterm cli list-clients --format json`'s [stdout], of equals the
+ *  first; null when none is listed; undefined when the list is out of form anywhere: an answer not wholly WezTerm's
+ *  names no pane in front. Only `focused_pane_id` and `idle_time` are read. `idle_time` counts from the client's last
+ *  key or click, so the least is the one the person is at; only the GUI's one client was recorded. A `focused_pane_id`
+ *  of null, unrecorded, is WezTerm's own word (its ClientInfo's Option) for a client with no focused pane, as a
+ *  `wezterm connect` with no pane yet: it is passed over. */
+function focusedOfClients(stdout: string): string | null | undefined {
+  let entries: unknown
+  try {
+    entries = JSON.parse(stdout)
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(entries) || entries.length > FOCUS_CLIENTS_MAX) return undefined
+  let focused: { id: string; secs: number; nanos: number } | null = null
+  for (const entry of entries) {
+    if (typeof entry !== 'object' || entry === null) return undefined
+    const { focused_pane_id: id, idle_time: idle } = entry as { focused_pane_id?: unknown; idle_time?: unknown }
+    if ((id !== null && (typeof id !== 'number' || !WEZTERM_PANE.test(String(id)))) || typeof idle !== 'object' || idle === null) return undefined
+    const { secs, nanos } = idle as { secs?: unknown; nanos?: unknown }
+    if (typeof secs !== 'number' || !Number.isFinite(secs) || typeof nanos !== 'number' || !Number.isFinite(nanos)) return undefined
+    if (id === null) continue
+    if (focused === null || secs < focused.secs || (secs === focused.secs && nanos < focused.nanos)) {
+      focused = { id: String(id), secs, nanos }
+    }
+  }
+  return focused?.id ?? null
+}
+
+/** The id of the pane on each tty in `wezterm cli list --format json`'s [stdout], of two on one the first; undefined when
+ *  the list is out of form anywhere: an answer not wholly WezTerm's names no pane to activate or read. Only `pane_id` and
+ *  `tty_name` are read. A `tty_name` of null is WezTerm's own word for a pane on no tty (an SSH or serial domain's): no
+ *  process of this computer is on it, so it is passed over. */
+function ttyPanes(stdout: string): Map<string, string> | undefined {
   let entries: unknown
   try {
     entries = JSON.parse(stdout)
@@ -95,14 +177,14 @@ function paneOnTty(stdout: string, tty: string): string | undefined {
     return undefined
   }
   if (!Array.isArray(entries) || entries.length > LISTED_PANES_MAX) return undefined
-  let holding: string | undefined
+  const panes = new Map<string, string>()
   for (const entry of entries) {
     if (typeof entry !== 'object' || entry === null) return undefined
     const { pane_id: id, tty_name: name } = entry as { pane_id?: unknown; tty_name?: unknown }
     if (typeof id !== 'number' || !WEZTERM_PANE.test(String(id)) || (typeof name !== 'string' && name !== null)) return undefined
-    if (name === tty) holding ??= String(id)
+    if (name !== null && !panes.has(name)) panes.set(name, String(id))
   }
-  return holding
+  return panes
 }
 
 /** The WezTerm pane holding a multiplexer's client, by the client's tty: a rest activates it while WezTerm is in front,
@@ -120,7 +202,7 @@ HostAdapter & Required<Pick<HostAdapter, 'canShow' | 'show'>> {
     const wezterm = cli.binary()
     if (!wezterm) return false
     const listed = await cli.run(wezterm, ['list', '--format', 'json'])
-    const id = listed === null ? undefined : paneOnTty(listed, pane.id)
+    const id = listed === null ? undefined : ttyPanes(listed)?.get(pane.id)
     return id !== undefined && (await cli.run(wezterm, ['activate-pane', '--pane-id', id])) !== null
   }
   return {

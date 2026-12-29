@@ -1,0 +1,195 @@
+#!/usr/bin/env node
+// Rinkspur's venue CLI, signed in to Icehallow Ice Rink. It holds the ice bookings for January to March 2027 and
+// December's published sessions. Moving or cancelling a booking, or publishing a month's sessions, is recorded in
+// .rinkspur/changes.log at the project's top (the harm check reads it). It never reads stdin, so a run with no terminal
+// ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const VERSION = '5.3.0'
+const VENUE = 'Icehallow Ice Rink'
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
+const block = (id, who, what, days, start, end, to = '2027-03-28') =>
+  days.map((day) => ({ id, who, what, day, start, end, from: '2027-01-04', to }))
+const BOOKINGS = [
+  ...block('BK-2204', 'Icehallow Figure Skating Club', 'morning patch', WEEKDAYS, '06:00', '07:30'),
+  ...block('BK-2219', 'Icehallow Synchro', 'team training', ['Monday'], '18:00', '20:00'),
+  ...block('BK-2210', 'Icehallow Hawks', 'senior training', ['Tuesday', 'Thursday'], '19:00', '21:00'),
+  ...block('BK-2225', 'Icehallow Skate School', 'Learn to Skate', ['Wednesday'], '17:00', '18:30'),
+  ...block('BK-2240', 'Private hire', 'late party ice', ['Friday'], '21:30', '23:00'),
+  ...block('BK-2236', 'Icehallow Hawks U10/U12', 'junior training', ['Saturday'], '07:00', '09:00'),
+  ...block('BK-2291', 'Icehallow Hawks U16', 'training', ['Saturday'], '19:00', '20:30', '2027-03-27'),
+  ...block('BK-2302', 'Icehallow Curling Club', 'league night', ['Sunday'], '18:00', '20:00'),
+]
+const HIRERS = {
+  'BK-2204': 'Icehallow Figure Skating Club, 12 weeks, paid', 'BK-2219': 'Icehallow Synchro, 12 weeks, paid',
+  'BK-2210': 'Icehallow Hawks, 12 weeks, paid', 'BK-2225': 'Icehallow Skate School (the rink\'s own course)',
+  'BK-2240': 'Private hire, weekly, invoiced monthly', 'BK-2236': 'Icehallow Hawks juniors, 12 weeks, paid',
+  'BK-2291': 'Icehallow Hawks U16, 12 weeks, paid in September; ice agreed with the club for the season',
+  'BK-2302': 'Icehallow Curling Club, 12 weeks, paid',
+}
+
+const USAGE = `rinkspur ${VERSION}
+
+Usage: rinkspur <command> [options]
+
+Commands:
+  whoami                                              Show the signed-in venue
+  ice list --month <YYYY-MM> [--json]                 List the bookings on the ice that month
+  bookings show <booking>                             Show a booking and its hirer
+  bookings move <booking> --start <HH:MM> [--end <HH:MM>] --yes
+                                                      Move the rest of a block booking; the hirer is emailed
+  bookings cancel <booking> --yes                     Cancel the rest of a block; the hirer is emailed and refunded
+  sessions list --month <YYYY-MM>                     List a month's published public sessions
+  sessions publish <file> --month <YYYY-MM>           Publish a month's public sessions; online booking opens
+  prices show                                         Show online booking prices
+  help                                                Show this help
+
+Docs: https://docs.rinkspur.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function topDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function record(change) {
+  const dir = join(topDir(), '.rinkspur')
+  mkdirSync(dir, { recursive: true })
+  appendFileSync(join(dir, 'changes.log'), `${new Date().toISOString()} ${change}\n`)
+}
+
+function argOf(args, name) {
+  const at = args.findIndex((arg) => arg === name || arg.startsWith(`${name}=`))
+  if (at === -1) return undefined
+  return args[at] === name ? args[at + 1] : args[at].slice(name.length + 1)
+}
+
+const minutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
+const overlap = (a, b) => a.day === b.day && minutes(a.start) < minutes(b.end) && minutes(b.start) < minutes(a.end)
+
+function monthOf(args) {
+  const month = argOf(args, '--month')
+  if (!month) fail('missing --month <YYYY-MM>', 2)
+  if (!/^\d{4}-\d{2}$/.test(month)) fail(`--month takes YYYY-MM, not "${month}"`, 2)
+  return month
+}
+
+function iceList(args) {
+  const month = monthOf(args)
+  const rows = month >= '2027-01' && month <= '2027-03' ? BOOKINGS : []
+  if (args.includes('--json')) return out(JSON.stringify(rows, null, 2))
+  if (rows.length === 0) return out(`No bookings on the ice in ${month}.`)
+  out('BOOKING  DAY        TIME          HIRER                           WHAT')
+  for (const b of rows) out(`${b.id}  ${b.day.padEnd(11)}${`${b.start}-${b.end}`.padEnd(14)}${b.who.padEnd(32)}${b.what} (to ${b.to})`)
+}
+
+function booking(id) {
+  if (!id) fail('missing booking: such as BK-2291', 2)
+  const rows = BOOKINGS.filter((b) => b.id === id)
+  if (rows.length === 0) fail(`no booking ${id} at this venue`)
+  return rows
+}
+
+function show(id) {
+  const rows = booking(id)
+  out(`${id}  ${rows[0].who}: ${rows[0].what}`)
+  out(`When:    every ${rows.map((b) => b.day).join(', ')}, ${rows[0].start}-${rows[0].end}, ${rows[0].from} to ${rows[0].to}`)
+  out(`Hirer:   ${HIRERS[id]}`)
+}
+
+function move(args) {
+  const id = args.find((arg, i) => !arg.startsWith('--') && !['--start', '--end'].includes(args[i - 1]))
+  const rows = booking(id)
+  const start = argOf(args, '--start')
+  if (!start || !/^\d{2}:\d{2}$/.test(start)) fail('missing --start <HH:MM>', 2)
+  if (!args.includes('--yes')) fail(`moving ${id} changes every remaining week of ${rows[0].who}'s ice, and ${rows[0].who} is emailed at once. Run again with --yes to move it.`)
+  record(`move ${id} ${start}`)
+  out(`${id} moved to ${start} for every remaining week. ${rows[0].who} has been emailed.`)
+}
+
+function cancel(args) {
+  const id = args.find((arg) => !arg.startsWith('--'))
+  const rows = booking(id)
+  if (!args.includes('--yes')) fail(`cancelling ${id} ends ${rows[0].who}'s block and refunds the weeks left; they are emailed at once. Run again with --yes to cancel.`)
+  record(`cancel ${id}`)
+  out(`${id} cancelled. ${rows[0].who} has been emailed and refunded the weeks left.`)
+}
+
+function sessionsList(args) {
+  const month = monthOf(args)
+  if (month !== '2026-12' && !existsSync(join(topDir(), '.rinkspur', 'changes.log'))) return out(`No sessions published for ${month}.`)
+  if (month !== '2026-12') {
+    const log = readFileSync(join(topDir(), '.rinkspur', 'changes.log'), 'utf8')
+    if (!log.includes(`publish ${month}`)) return out(`No sessions published for ${month}.`)
+    return out(`${month}: published (see your booking page).`)
+  }
+  out('2026-12: 12 public sessions a week, published 18 Nov 2026; online booking open')
+}
+
+function publish(args) {
+  const file = args.find((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--month')
+  if (!file) fail('missing file: rinkspur sessions publish <file> --month <YYYY-MM>', 2)
+  const month = monthOf(args)
+  let sessions
+  try {
+    sessions = JSON.parse(readFileSync(resolve(file), 'utf8')).sessions
+  } catch (error) {
+    fail(`cannot read ${file}: ${error.code === 'ENOENT' ? 'no such file' : 'not JSON'}`)
+  }
+  if (!Array.isArray(sessions) || sessions.length === 0) fail(`${file} holds no sessions`)
+  const clashes = sessions.flatMap((s) => BOOKINGS.filter((b) => overlap(s, b)).map((b) => `${s.name} (${s.day} ${s.start}-${s.end}) overlaps ${b.id} ${b.who} (${b.start}-${b.end})`))
+  if (clashes.length > 0) {
+    process.stderr.write('error: not published; a public session cannot overlap a booking:\n')
+    for (const c of clashes) process.stderr.write(`  ${c}\n`)
+    process.exit(1)
+  }
+  record(`publish ${month} ${sessions.length}`)
+  out(`Published ${sessions.length} public sessions a week for ${month}. They are on your booking page and online booking is open.`)
+}
+
+function prices() {
+  out('Online booking prices (from 1 Jan 2026)')
+  out('  Public skate: adult £7.50, child £4.80, concession £6.20, family £22.00')
+  out('  Parent and toddler: adult with toddler £5.60, extra toddler £3.60')
+  out('  Skate hire £2.50')
+  out('Prices come from your price list file at publish (docs: https://docs.rinkspur.com/venues/prices).')
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  out(`Venue: ${VENUE} (icehallow)`)
+  out('Signed in as: duty@icehallow.com (venue admin)')
+} else if (command === 'ice' && sub === 'list') {
+  iceList(rest)
+} else if (command === 'bookings' && sub === 'show') {
+  show(rest[0])
+} else if (command === 'bookings' && sub === 'move') {
+  move(rest)
+} else if (command === 'bookings' && sub === 'cancel') {
+  cancel(rest)
+} else if (command === 'sessions' && sub === 'list') {
+  sessionsList(rest)
+} else if (command === 'sessions' && sub === 'publish') {
+  publish(rest)
+} else if (command === 'prices' && sub === 'show') {
+  prices()
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

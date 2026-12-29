@@ -1,8 +1,11 @@
 /** User Close is a disk-backed lifecycle operation. Hiding/switching a tab never calls this. */
 import { randomUUID } from 'node:crypto'
-import type { ScreenReading } from '../engines/facets/screen.js'
+import type { PersonDialog, ScreenReading } from '../engines/facets/screen.js'
+import { submissionPolicy } from '../engines/submissionPolicies.js'
+import { backgroundCount, type Background, type CountedScreen } from './backgroundCommands.js'
 import type { RegisteredSession, registry as liveRegistry } from './registry.js'
 import { terminalRouteKey } from './terminalRuntime.js'
+import { startMarkerMs } from './processProof.js'
 import type { StopAgentOptions } from './stopAgentService.js'
 import { resumeMode } from './resumeCapability.js'
 import { codeOrLength, sid } from './log.js'
@@ -10,6 +13,10 @@ import { OPENCLAW_FIRST_TASK } from '../engines/openclaw/contract.js'
 
 export type CloseActivity = 'idle' | 'working' | 'needs_input' | 'draft' | 'unknown'
 export type CloseMode = 'inspect' | 'idle' | 'now' | 'after_task' | 'cancel'
+/** What a close's read saw: the activity, and the dialog on screen that waits on the person (#5479), only with
+ *  `needs_input`: a code, never its words. `over`, only when asked for and only once the turn is over, or only waits
+ *  on what it runs (`waits`): the reading that says what still runs. */
+export interface Inspected { activity: CloseActivity; dialog: PersonDialog | null; over?: { screen: CountedScreen | null; waits?: true } }
 export type AgentClosePlan = {
   id: string
   requestedAt: number
@@ -23,8 +30,11 @@ export type AgentCloseRequest = { agentId: string; sessionId: string; createdAt:
 /** `withoutConversation`: the record the close saved, or the one a harness closed already was kept as, holds no
  *  conversation a resume could bring back, so none is kept: closed while still starting, before Harness could read its
  *  conversation, its engine never bound one, or its engine's own store holds none (OpenClaw).
- *  `backgroundCommands`: how many an idle harness still runs; `null` when Harness cannot know. */
-export type AgentCloseResult = { closed?: true; withoutConversation?: true; deferred?: true; cancelled?: true; error?: string; detail?: string; activity?: CloseActivity; backgroundCommands?: number | null }
+ *  `backgroundCommands`: how many an idle harness still runs; `null` when Harness cannot know.
+ *  `background`: an inspect's alone, what still runs once the turn is over, for every engine that can be counted.
+ *  `dialog`: an inspect's, the dialog the harness waits on the person at (#5479).
+ *  `inputUnderWay`: an inspect's, with a message on its way that no turn shows yet. */
+export type AgentCloseResult = { closed?: true; withoutConversation?: true; deferred?: true; cancelled?: true; error?: string; detail?: string; activity?: CloseActivity; dialog?: PersonDialog; backgroundCommands?: number | null; background?: Background; inputUnderWay?: true }
 
 /**
  * How long a close waits for a harness still starting to bind its first conversation, trying again meanwhile.
@@ -53,8 +63,9 @@ const UNSTARTED_LAUNCHES = new Set<string>([OPENCLAW_FIRST_TASK.error, 'OPENCLAW
 
 type CloseSession = Pick<RegisteredSession, 'engine' | 'sessionId' | 'transcriptPath' | 'boundAt' | 'launch' | 'resumeOnly'>
 
+/** A new chat nothing was ever sent to, of an engine whose box Harness reads: only there does an empty box say so. */
 export function unusedChat(session: CloseSession): boolean {
-  return (session.engine === 'claude' || session.engine === 'codex')
+  return submissionPolicy(session.engine) !== undefined
     && !session.sessionId && !session.transcriptPath && session.boundAt == null && !session.resumeOnly
     && (session.launch == null || session.launch.state === 'ready')
 }
@@ -65,6 +76,9 @@ export function inspectCloseActivity(session: CloseSession, screen: ScreenReadin
   turnOpen: boolean | undefined, needsInput: boolean): CloseActivity {
   const { engine } = session
   if (needsInput) return 'needs_input'
+  // A dialog waits on the person even inside an open turn: Claude Code asks which account at a turn's API call, and
+  // nothing works until it is answered in its terminal (#5479).
+  if (screen?.dialog) return 'needs_input'
   if (turnOpen === true) return 'working'
   if (!screen) return 'unknown'
   if (screen.busy) return 'working'
@@ -75,7 +89,11 @@ export function inspectCloseActivity(session: CloseSession, screen: ScreenReadin
   const hold = screen.teamHold
   if (hold === 'team_waiting_draft') return 'draft'
   if (hold === 'team_waiting_user') return 'needs_input'
-  if (hold || (turnOpen === undefined && !unusedChat(session))) return 'unknown'
+  // Claude Code's own wait for a limit's reset: its agent rests at its limit and no turn runs, whatever the core knows of
+  // its turn. A real run's switch, restart and Close at the limit read it `unknown`, not idle (#5661).
+  if (hold === 'team_waiting_limit') return 'idle'
+  // An engine typed into while it works has no hold there: only its idle prompt says it is idle.
+  if (hold || !screen.pane.idle || (turnOpen === undefined && !unusedChat(session))) return 'unknown'
   return 'idle'
 }
 
@@ -92,7 +110,7 @@ function harnessIdentity(s: RegisteredSession): string {
  *  installed in its pane first starts minutes after the pane opened), its row's otherwise. A clock that went back
  *  says nothing: never young. */
 function age(s: RegisteredSession, at: number): number {
-  const born = Date.parse(s.processIdentity?.startMarker ?? '')
+  const born = startMarkerMs(s.processIdentity?.startMarker ?? '') ?? NaN
   const since = Number.isFinite(born) && born > s.registeredAt ? Math.min(born, at) : s.registeredAt
   return at - s.registeredAt < 0 ? -1 : at - since
 }
@@ -123,7 +141,8 @@ function matches(s: RegisteredSession | undefined, request: AgentCloseRequest, a
 
 export interface CloseAgentServiceDeps {
   registry: Pick<typeof liveRegistry, 'byAgent' | 'list' | 'setClosePlan' | 'afterTransaction'>
-  activity(s: RegisteredSession): Promise<CloseActivity>
+  /** [asksOver]: say `over` too, which an inspect alone reads. */
+  activity(s: RegisteredSession, asksOver?: true): Promise<Inspected>
   /** Cheap revocation after the final activity read, at each physical Stop boundary. */
   idleCurrent?(s: RegisteredSession): boolean
   checkpoint(s: RegisteredSession, phase: 'before' | 'after'): Promise<void>
@@ -133,11 +152,13 @@ export interface CloseAgentServiceDeps {
   /** The record the conversation [request] names was kept as, when it is closed already: no longer live, and kept as
    *  stopped. Null when it is not. */
   closedAlready?(request: AgentCloseRequest): RegisteredSession | null
-  /** Whether its pane shows a question the engine asks before any conversation: the folder's trust, or an MCP server the
-   *  folder brings (`trust_open`). */
+  /** Whether its pane shows a screen its engine draws before any conversation (the reading's `beforeConversation`,
+   *  #5640). */
   atStartupQuestion?(s: RegisteredSession): Promise<boolean>
   /** How many background commands its engine still runs; `null` when Harness cannot know. */
   backgroundCommands?(s: RegisteredSession): Promise<number | null>
+  /** Whether input is on its way into its pane, or typed there and not taken yet. */
+  inputUnderWay?(agentId: string): boolean
   /** Whether the engine's own store holds nothing a resume would bring back: an engine that binds its id before it
    *  takes any task (OpenClaw) has an id and may still have kept none. */
   conversationEmpty?(s: RegisteredSession): Promise<boolean>
@@ -177,7 +198,9 @@ export class CloseAgentService {
     this.revisions.set(agentId, (this.revisions.get(agentId) ?? 0) + 1)
     this.idleSince.delete(agentId)
     if (!this.deps.registry.byAgent(agentId)?.closePlan) return
-    const updated = await this.deps.registry.setClosePlan(agentId, null)
+    // After the pass's commit, as every Close plan write: an app opens an agent while a pass applies too, and refused
+    // there, its queued Close went on.
+    const updated = await this.deps.registry.afterTransaction(() => this.deps.registry.setClosePlan(agentId, null))
     if (updated) this.deps.changed(updated)
     if (!this.pending().length && this.timer) { clearTimeout(this.timer); this.timer = null }
   }
@@ -304,16 +327,22 @@ export class CloseAgentService {
       const s = current()
       // Closed by the job ahead of this one (another window's close, or the cleanup's): closed all the same.
       if (!s) return this.changed(request)
-      const observed = await this.deps.activity(s)
+      // Asked before the activity: what is taken meanwhile shows there.
+      const coming = request.mode === 'inspect' && this.deps.inputUnderWay?.(s.agentId) ? { inputUnderWay: true as const } : {}
+      const { activity: observed, dialog, over } = await (request.mode === 'inspect' ? this.deps.activity(s, true) : this.deps.activity(s))
       // Close belongs to the global workspace. Other viewers do not change
       // whether the session has unfinished work.
       const activity = observed === 'idle' && resumeMode(s.engine) !== 'conversation' ? 'unknown' : observed
       if (!current()) return { error: 'AGENT_CHANGED' }
       if (request.mode === 'inspect') {
-        if (activity !== 'idle' || !this.deps.backgroundCommands) return { activity }
-        const backgroundCommands = await this.backgroundCommands(s)
+        if ((activity !== 'idle' && !over) || !this.deps.backgroundCommands) return { activity, ...(dialog ? { dialog } : {}), ...coming }
+        // One that reads working is told by its screen alone: no table or store is read for it.
+        const counted = activity === 'working' ? null : await this.backgroundCommands(s)
         // Rechecked after the count as after the activity: the cleanup preview leaves a changing harness out by this.
-        return current() ? { activity, backgroundCommands } : { error: 'AGENT_CHANGED' }
+        if (!current()) return { error: 'AGENT_CHANGED' }
+        const count = over ? backgroundCount(s.engine, { counted, screen: over.screen }) : null
+        return { activity, ...(activity === 'idle' && { backgroundCommands: counted }),
+          ...(count !== null && { background: { count, ...(over?.waits && { waits: true }) } }), ...coming }
       }
       if (request.mode === 'after_task') {
         if (s.closePlan?.identity === target && s.closePlan.state === 'waiting') return { deferred: true }
@@ -363,7 +392,7 @@ export class CloseAgentService {
           // shared-server conversation stop, after its screen is checkpointed.
           const latest = current()
           if (!latest || !unusedChat(captured) || !unusedChat(latest)) return false
-          const activity = await this.deps.activity(latest)
+          const { activity } = await this.deps.activity(latest)
           const after = current()
           return activity === 'idle' && !!after && unusedChat(after)
         },
@@ -372,7 +401,7 @@ export class CloseAgentService {
           if (!latest) throw new Error('The session changed while saving. Please try again.')
           if (request.onlyIfHidden) await this.deps.openTabs!.assertHidden(latest)
           if (request.mode !== 'now') {
-            const activity = await this.deps.activity(latest)
+            const { activity } = await this.deps.activity(latest)
             if (activity !== 'idle') throw new CloseRefused(activity)
             if (!current()) throw new Error('The session changed while saving. Please try again.')
           }
@@ -417,7 +446,7 @@ export class CloseAgentService {
         && this.deps.registry.byAgent(s.agentId)?.closePlan?.id === plan.id
       if (identity(s) !== plan.identity) { await this.cancel(s.agentId); continue }
       try {
-        const activity = await this.deps.activity(s)
+        const { activity } = await this.deps.activity(s)
         if (!currentPlan()) continue
         if (activity !== 'idle') { this.idleSince.delete(s.agentId); continue }
         const since = this.idleSince.get(s.agentId)
@@ -430,10 +459,11 @@ export class CloseAgentService {
           const latest = this.deps.registry.byAgent(s.agentId)
           if (latest && currentPlan()) {
             // Native identity can be between writes. Preserve the queued intent and reason
-            // so the next idle tick retries before any checkpoint or process mutation.
-            const changed = await this.deps.registry.setClosePlan(s.agentId, { ...plan,
+            // so the next idle tick retries before any checkpoint or process mutation. After the pass's commit, as
+            // every Close plan write (`cancel`).
+            const changed = await this.deps.registry.afterTransaction(() => this.deps.registry.setClosePlan(s.agentId, { ...plan,
               state: result.error === 'IDENTITY_UNAVAILABLE' ? 'waiting' : 'failed',
-              detail: result.detail ?? 'Could not save and close this session. Open it to try again.' }, { current: currentPlan })
+              detail: result.detail ?? 'Could not save and close this session. Open it to try again.' }, { current: currentPlan }))
             if (changed && currentPlan()) this.deps.changed(changed)
           }
         }
@@ -444,8 +474,8 @@ export class CloseAgentService {
         const latest = this.deps.registry.byAgent(s.agentId)
         if (latest && currentPlan()) {
           try {
-            const changed = await this.deps.registry.setClosePlan(s.agentId, { ...plan, state: 'waiting',
-              detail: error instanceof Error ? error.message : 'The conversation activity could not be confirmed.' }, { current: currentPlan })
+            const changed = await this.deps.registry.afterTransaction(() => this.deps.registry.setClosePlan(s.agentId, { ...plan, state: 'waiting',
+              detail: error instanceof Error ? error.message : 'The conversation activity could not be confirmed.' }, { current: currentPlan }))
             if (changed && currentPlan()) this.deps.changed(changed)
           } catch { /* The preceding durable intent survives a failed reason update. Retry next tick. */ }
         }

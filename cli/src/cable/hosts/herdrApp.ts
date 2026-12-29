@@ -298,6 +298,7 @@ export function createHerdrAppAdapter(deps: HerdrAppDeps): HerdrAppAdapter {
   return {
     id: 'herdr-app',
     tap: 'instead',
+    bundle: APP_BUNDLES.herdr,
     // A hint's address is Herdr's only in hc's own terminal, never in a program started from it.
     paneOf(place: Place): Pane | undefined {
       if (!mac || deps.hookIds !== true || place.host !== 'herdr' || !inHerdr(place.hints)) return undefined

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Flash the Harness Pro (ESP32-P4 rev v3.2, MAC e8:f6:0a:e7:63:7d) over its USB port.
+# Flash the Harness Pro (board PCB_LCD_ESP32P4_V3, ESP32-P4 rev v3.2, MAC e8:f6:0a:ef:2f:ce) over its USB port.
 #
 #   scripts/flash.sh [--build-dir DIR]     (default: build)
 #
 # The daemon holds the port, so it is stopped for the flash and started again afterwards, and the flasher
 # flag tells it the port is busy on purpose. The chip and MAC are checked first: a different unit or
 # silicon revision gets exit status 2 and nothing is written.
+# Another Harness board on the same USB hub gets exit status 3 before the daemon is stopped (one board per hub, #5086).
 set -u
 
 BUILD_DIR=build
@@ -17,10 +18,9 @@ while [ $# -gt 0 ]; do
 done
 
 PORT=${FLASH_PORT:-/dev/cu.usbmodem21101}   # another unit: FLASH_PORT=/dev/cu.usbmodemXXXX scripts/flash.sh
-ESPTOOL="$HOME/.harness/flasher/esptool-v5.3.1-macos-amd64/esptool-macos-amd64/esptool"
 FLAG="$HOME/.harness/flasher/flashing"
 WANT_CHIP="ESP32-P4 (revision v3.2)"
-WANT_MACS="e8:f6:0a:e7:63:7d e8:f6:0a:e7:64:61 e8:f6:0a:e7:64:86"   # the known units; a new one is added here after its chip-id is read
+WANT_MACS="e8:f6:0a:ef:2f:ce"   # the V3 units; a new one is added here after its chip-id is read (an IP5306 unit never: this image breaks its mic and button)
 
 cd "$(dirname "$0")/.." || exit 1
 APP=$(ls "$BUILD_DIR"/harness_pro.bin 2>/dev/null | head -n 1)
@@ -31,6 +31,24 @@ for f in "$BUILD_DIR/bootloader/bootloader.bin" "$BUILD_DIR/partition_table/part
         exit 1
     fi
 done
+
+# The esptool Harness's flasher picks for this machine and pins (#5111): an Apple Silicon Mac gets the arm64 build, so
+# it runs without Rosetta. Resolved with the other things this script needs, before it looks at the boards and stops the
+# daemon, so a failed install leaves the daemon running and the port untouched.
+ESPTOOL=$(bash ../../../website/src/app/flash-circle.sh/flash-circle.sh --esptool-path) || {
+    echo "error: no esptool for this Mac ($(uname -s)-$(uname -m))" >&2   # the flasher's reason is the line above
+    exit 1
+}
+
+# Checked before anything stops or writes. The script names each board on stdout (exit 1) or says why it cannot read
+# the USB device list on stderr (exit 2). An uncaught error exits 1 too, naming no board: a failed check, not a refusal.
+neighbours=$(python3 -I scripts/usb_neighbours.py --port "$PORT"); rc=$?
+if [ "$rc" -eq 1 ] && [ -n "$neighbours" ]; then
+    echo "refusing to flash: another Harness board shares this USB hub: ${neighbours//$'\n'/; }. Unplug it first: one board per hub while flashing." >&2
+    exit 3
+elif [ "$rc" -ne 0 ]; then
+    exit 1
+fi
 
 mkdir -p "$(dirname "$FLAG")"
 date +%s > "$FLAG"

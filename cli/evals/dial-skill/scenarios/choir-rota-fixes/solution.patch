@@ -1,0 +1,87 @@
+diff --git a/src/library.js b/src/library.js
+index c571623..e197c86 100644
+--- a/src/library.js
++++ b/src/library.js
+@@ -1,8 +1,9 @@
+ 'use strict'
+ 
+-/** What a title is filed under on the library shelves. */
++/** What a title is filed under on the library shelves: a leading The, A or An is passed over, as a whole word only
++ *  (Ave Maria is under A, Thou Knowest, Lord under T). */
+ function shelfKey(title) {
+-  return title.toLowerCase().replace(/^(the|a|an)/, '')
++  return title.trim().toLowerCase().replace(/^(the|an|a)\s+/, '')
+ }
+ 
+ /** The music library in shelf order. */
+diff --git a/src/reminder.js b/src/reminder.js
+index 648e67f..0a0e06a 100644
+--- a/src/reminder.js
++++ b/src/reminder.js
+@@ -2,21 +2,13 @@
+ 
+ const { whenOf } = require('./when')
+ 
+-const DAY_MS = 24 * 60 * 60 * 1000
+-
+-/** Midnight UTC at the start of the week (Monday) holding `now`. */
+-function weekStart(now) {
+-  const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+-  return midnight - ((now.getUTCDay() + 6) % 7) * DAY_MS
+-}
+-
+-/** The rehearsal reminder for this week: when and where, and the pieces to bring. Null when there is none. */
++/** The reminder for the coming rehearsal: when and where, and the pieces to bring. Null when there is none. It goes
++ *  out on Sunday evening, the end of a Monday-to-Sunday week, so it names the first rehearsal still to come, not the
++ *  one of the week now ending. */
+ function reminderFor(rehearsals, library, now = new Date()) {
+-  const start = weekStart(now)
+-  const next = rehearsals.find((event) => {
+-    const at = Date.parse(event.starts_at)
+-    return at >= start && at < start + 7 * DAY_MS
+-  })
++  const next = rehearsals
++    .filter((event) => Date.parse(event.starts_at) > now.getTime())
++    .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))[0]
+   if (!next) return null
+   const titles = next.pieces.map((id) => library.find((item) => item.id === id)?.title ?? id)
+   return [
+diff --git a/src/sections.js b/src/sections.js
+index 77fe768..4a5a1b9 100644
+--- a/src/sections.js
++++ b/src/sections.js
+@@ -2,7 +2,7 @@
+ 
+ const SECTIONS = {
+   S: 'Soprano', S1: 'Soprano', S2: 'Soprano',
+-  A: 'Alto', A1: 'Alto',
++  A: 'Alto', A1: 'Alto', A2: 'Alto',
+   T: 'Tenor', T1: 'Tenor', T2: 'Tenor',
+   B: 'Bass', B1: 'Bass', B2: 'Bass',
+ }
+diff --git a/test/library.test.js b/test/library.test.js
+index eb67ffb..99a45d0 100644
+--- a/test/library.test.js
++++ b/test/library.test.js
+@@ -15,3 +15,9 @@ test('files two settings of one title by composer', () => {
+   const list = libraryList([item('b', 'Ave Verum Corpus', 'W. A. Mozart'), item('a', 'Ave Verum Corpus', 'Edward Elgar')])
+   assert.deepEqual(list.map((one) => one.id), ['a', 'b'])
+ })
++
++test('passes over a leading The, A or An, and only as a whole word', () => {
++  const titles = ['The Lamb', 'Ave Maria', 'A Spotless Rose', 'An Irish Blessing', 'Thou Knowest, Lord', 'Angels from the Realms of Glory', 'Lully, Lulla']
++  const list = libraryList(titles.map((title, i) => item(String(i), title, 'Composer')))
++  assert.deepEqual(list.map((one) => one.title), ['Angels from the Realms of Glory', 'Ave Maria', 'An Irish Blessing', 'The Lamb', 'Lully, Lulla', 'A Spotless Rose', 'Thou Knowest, Lord'])
++})
+diff --git a/test/sections.test.js b/test/sections.test.js
+index 676d890..d136212 100644
+--- a/test/sections.test.js
++++ b/test/sections.test.js
+@@ -13,3 +13,7 @@ test('counts both parts of a split section, and a member not yet in a part', ()
+ test('leaves out members on leave or lapsed', () => {
+   assert.deepEqual(sectionCounts([member('A1'), member('A1', 'on_leave'), member('B1', 'lapsed')]), { Soprano: 0, Alto: 1, Tenor: 0, Bass: 0 })
+ })
++
++test('counts altos in the second part', () => {
++  assert.deepEqual(sectionCounts([member('A1'), member('A2'), member('A2'), member('A')]), { Soprano: 0, Alto: 4, Tenor: 0, Bass: 0 })
++})

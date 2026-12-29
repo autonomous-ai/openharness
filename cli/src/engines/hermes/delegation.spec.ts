@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
+import { runInNewContext } from 'node:vm'
 import { lastHermesTurnText, messageToEvents, newHermesTurnState, type HmMessage } from './normalizer.js'
 import { hermesSessionSource, isHermesSubagentSession } from './reader.js'
 import type { LiveEvent } from '../../lib/normalize.js'
@@ -91,6 +92,65 @@ describe('hermes async delegation', () => {
     expect(prompts).toHaveLength(1)
     expect(prompts[0]).not.toContain('ASYNC DELEGATION')
   })
+})
+
+describe('the tasks a batch-complete row names', () => {
+  /** How each of three tasks ended. One the row does not name ends as `completed`, so the cases use other words. */
+  const ended = (text: string): string[] => {
+    const state = newHermesTurnState()
+    state.delegations.set('deleg_1', ['a', 'b', 'c'])
+    const row = {
+      id: 1, role: 'user', content: `[ASYNC DELEGATION BATCH COMPLETE — deleg_1]\n${text}`,
+      toolCallId: null, toolCalls: null, toolName: null, finishReason: null, reasoning: null,
+    }
+    return messageToEvents(row as HmMessage, state, 'live').map((e) => {
+      const { id, status } = e.payload as { id: string; status: string }
+      return `${id} ${status}`
+    })
+  }
+  const none = ['a completed', 'b completed', 'c completed']
+
+  it.each([
+    ['a row of its own for each', '--- ✓ TASK 1/2: x (status=failed, api_calls=3, 18.27s) ---\ntext\n--- ✗ TASK 2/2: y (status=timed_out) ---',
+      ['a failed', 'b timed_out', 'c completed']],
+    ['tasks out of order', '--- TASK 3/3: x (status=failed) --- --- TASK 1/3: y (status=error) ---', ['c failed', 'a error', 'b completed']],
+    ['a task named twice: the first counts', '--- TASK 1/3: x (status=failed) --- --- TASK 1/3: y (status=error) ---',
+      ['a failed', 'b completed', 'c completed']],
+    ['a mark of three characters', '--- [x] TASK 1/3: x (status=failed) ---', ['a failed', 'b completed', 'c completed']],
+    ['a mark with space in it, and line breaks', '---\n\n x\ty \n TASK\n 1/3: x (status=failed)\n\n---', ['a failed', 'b completed', 'c completed']],
+    ['more than three dashes', '------- TASK 1/3: x (status=failed) ---', ['a failed', 'b completed', 'c completed']],
+    ['no space at all', '---TASK 1/3:(status=failed)---', ['a failed', 'b completed', 'c completed']],
+    ['a goal over several lines', '--- TASK 1/3: x\ny (z)\n(status=failed) ---', ['a failed', 'b completed', 'c completed']],
+    ['a status in the goal, no dashes after it', '--- TASK 1/3: x (status=error) y (status=failed) ---', ['a failed', 'b completed', 'c completed']],
+    ['a status in the goal that never closes', '--- TASK 1/3: x (status=error y (status=failed) ---', ['a error', 'b completed', 'c completed']],
+    ['a status that is no word', '--- TASK 1/3: x (status=1) --- (status=failed) ---', ['a failed', 'b completed', 'c completed']],
+    ['a task with no status: the next one is read as its own', '--- TASK 1/3: x --- --- TASK 2/3: y (status=failed) ---',
+      ['a failed', 'b completed', 'c completed']],
+    ['dashes that close one task and would open the next', '--- TASK 1/3: x (status=failed) --- TASK 2/3: y (status=error) ---',
+      ['a failed', 'b completed', 'c completed']],
+  ])('reads %s', (_name, text, expected) => { expect(ended(text)).toEqual(expected) })
+
+  it.each([
+    ['nothing', ''],
+    ['a mark of four characters', '--- [xy] TASK 1/3: x (status=failed) ---'],
+    ['a mark over two lines', '--- x\ny TASK 1/3: x (status=failed) ---'],
+    ['two dashes before', '-- TASK 1/3: x (status=failed) ---'],
+    ['two dashes after', '--- TASK 1/3: x (status=failed) --'],
+    ['no number of tasks', '--- TASK 1: x (status=failed) ---'],
+    ['a task it did not start', '--- TASK 4/4: x (status=failed) --- --- TASK 0/4: y (status=error) ---'],
+    ['a status that never closes', '--- TASK 1/3: x (status=failed ---'],
+    ['a status before its task', '(status=failed) --- TASK 1/3: x ---'],
+  ])('reads no task off %s', (_name, text) => { expect(ended(text)).toEqual(none) })
+
+  it('answers for a long text', () => {
+    // The read runs on the test's own thread, where only vm can hold it to a limit. The limit is generous: the case
+    // asks for an answer, not how fast this computer is.
+    const read = (text: string): unknown => runInNewContext('read(text)', { read: ended, text }, { timeout: 5_000 })
+    const open = '--- TASK 1/3: x (status=failed '.repeat(4_000)
+    expect(read(open)).toEqual(none)
+    expect(read(`${open}) ---`)).toEqual(['a failed', 'b completed', 'c completed'])
+    expect(read(`---${' '.repeat(60_000)}`)).toEqual(none)
+  }, 30_000)
 })
 
 describe('hermes sub-agent sessions are not agents of their own', () => {

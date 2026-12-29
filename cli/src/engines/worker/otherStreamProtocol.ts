@@ -13,7 +13,13 @@ import type { ProfileEvidence } from '../facets/runtime.js'
 import { liveEvent, liveStamp, type LiveStamp } from './liveProtocol.js'
 import { record } from './protocol.js'
 
-export const STREAM_VERSION = 1
+/**
+ * 3: an open names the byte its fold ends at (`end`) and the one a turn left open died at (`abandonAt`), in place of
+ * `abandon`. 2: a stamp's device and inode are exact decimal text. A core and a worker can be of two builds during an
+ * update on macOS and Linux (each process runs the bundle on disk as it starts, harnessd/master.ts); each refuses the
+ * other's version.
+ */
+export const STREAM_VERSION = 3
 export const STREAM_OPEN = 'engine_stream_open'
 export const STREAM_STORE = 'engine_stream_store'
 export const STREAM_OP = 'engine_stream_op'
@@ -24,6 +30,11 @@ export const STREAMS_WAIT_MS = 25_000
 export const STREAM_OPEN_WAIT_MS = 30_000
 /** An op works in memory, or reads once what is new. */
 export const STREAM_OP_WAIT_MS = 5_000
+/** How long a permission's card waits for the engine's record of its command, as for any screen read. */
+export const STREAM_WAITING_MS = 1_000
+/** The commands that wait at once in one session, at most, and the longest of them. */
+const WAITING_MAX = 64
+const WAITING_BYTES = 256 * 1024
 /** The frames one answer carries at most: the rest go with the next. One frame past it goes alone, in parts. */
 export const STREAM_ANSWER_BYTES = 3 * 1024 * 1024
 /** What a stream keeps unacknowledged before it gives up on the core taking it: the core opens it again. */
@@ -36,7 +47,7 @@ export const STREAMS_MAX = 512
 export const STREAM_FRAMES_MAX = 65_536
 export const STREAM_EVENTS_MAX = 65_536
 
-export type StreamOp = 'close' | 'abort' | 'cancel' | 'open' | 'drain' | 'tail' | 'task' | 'pane' | 'release' | 'forget'
+export type StreamOp = 'close' | 'abort' | 'cancel' | 'open' | 'drain' | 'tail' | 'task' | 'pane' | 'release' | 'forget' | 'waiting'
 
 /** A stream's turn as the worker last left it: the identity changes with every turn's start and end. */
 export interface StreamTurn { identity: string; turnOpen: boolean }
@@ -56,6 +67,8 @@ export interface StreamFrame {
   hold?: string | null
   /** The transcript was rewritten in place with too much history to replay: its session is attached again. */
   rewritten?: true
+  /** The transcript is not read any further: the stream ends with this frame. */
+  refused?: true
   /** Where the transcript's next record starts, once this frame is taken: a stream opened again resumes there. */
   offset?: number
   stamp?: LiveStamp | null
@@ -87,6 +100,10 @@ export interface StreamOpened {
 const text = (value: unknown, max = 1024 * 1024): value is string => typeof value === 'string' && value.length <= max
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
+export function waitingList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= WAITING_MAX && value.every(command => typeof command === 'string' && Buffer.byteLength(command) <= WAITING_BYTES)
+}
+
 export function streamTurn(value: unknown): value is StreamTurn {
   return record(value) && text(value.identity, 512) && typeof value.turnOpen === 'boolean'
 }
@@ -113,6 +130,7 @@ export function streamFrame(value: unknown): value is StreamFrame {
     && (value.evidence === undefined || evidenceList(value.evidence, STREAM_EVIDENCE))
     && (value.hold === undefined || value.hold === null || text(value.hold, 512))
     && (value.rewritten === undefined || value.rewritten === true)
+    && (value.refused === undefined || value.refused === true)
     && (value.offset === undefined || count(value.offset)) && (value.stamp === undefined || liveStamp(value.stamp)) && streamTurn(value.turn)
 }
 

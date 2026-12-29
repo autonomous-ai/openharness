@@ -1,0 +1,10 @@
+{
+  "name": "sconeharbour-menus",
+  "version": "3.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "node src/build.js"
+  }
+}

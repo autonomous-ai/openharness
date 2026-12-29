@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { condition, evaluate, graded, wrongSends } from './checks.js'
+import { observedAgentId } from '../../cable/hosts/observed.js'
+import { condition, deviceGap, evaluate, graded, wrongSends } from './checks.js'
+import { TABS_STREAM } from './itermRecords.js'
 import { uncaughtProbes } from './runner.js'
-import { agentIdOf, orcaPaneHandle, orcaWorktreeId, THRESHOLDS, type Check, type CheckResult, type Delivery, type Platform,
-  type Scenario, type Seen, type SessionDef, type Step, type Tier, type Until } from './types.js'
+import { agentIdOf, CHECK_KINDS, orcaPaneHandle, orcaWorktreeId, THRESHOLDS, type Check, type CheckResult, type Delivery, type Platform,
+  type ProScreen, type Scenario, type Seen, type SessionDef, type Step, type Tier, type Until } from './types.js'
 
 const uuid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const claude = (key: string, n: number): SessionDef =>
@@ -387,7 +389,7 @@ describe('open', () => {
 
 describe('state', () => {
   const s = scenario([write, { kind: 'hook', session: 'a', event: 'turn-start', label: 'go' }])
-  const state = (want: 'working' | 'needs-you' | 'done' | 'idle', session = 'a'): Check =>
+  const state = (want: 'working' | 'needs-you' | 'done' | 'idle' | 'failed', session = 'a'): Check =>
     ({ id: 'st', kind: 'state', dim: 'D4', session, state: want, after: 'go' })
   const ring = list(100, 'claude', [A, B, C])
 
@@ -424,6 +426,28 @@ describe('state', () => {
     expect(done(3001)).toEqual({ shown: 1, latency: 0.5 })
     expect(done(5501)).toEqual({ shown: 1, latency: 0 })
     expect(scores(run(state('idle'), s, seen(s, [50, 500], { frames: ring })))).toEqual({ shown: 1 })
+  })
+
+  it('failed is the turn.error frame, timed as done; a turn that ends well is not failed', () => {
+    const failed = (frames: Seen['frames']): CheckResult[] => run(state('failed'), s, seen(s, [50, 500], { frames: [...ring, ...frames] }))
+    const results = failed([frame(800, { t: 'turn.started', agentId: id(A), text: '' }), frame(3_100, { t: 'turn.error', agentId: id(A), message: 'x' })])
+    expect(scores(results)).toEqual({ shown: 1, latency: 0.5 })
+    expect(ms(results, 'latency')).toBe(2_600)
+    expect(results[0]!.evidence).toEqual(['a working at 800', 'a failed at 3100', 'a shown failed at 3100'])
+    expect(scores(failed([frame(800, { t: 'turn.done', agentId: id(A) })])).shown).toBe(0)
+  })
+
+  // A turn that failed while the round was unplugged: the drawer its attach sends marks the agent's row failed.
+  it("failed is also a drawer row marked failed, the round's after a replug; an unmarked row is no news", () => {
+    const failed = (frames: Seen['frames']): CheckResult[] => run(state('failed'), s, seen(s, [50, 500], { frames: [...ring, ...frames] }))
+    const drawer = (at: number, marked: boolean) => frame(at, { t: 'notif.replace', items: [
+      { agentId: id(B), name: B.title, machine: '', summary: 'Shipped.', question: false },
+      { agentId: id(A), name: A.title, machine: '', summary: 'Build failed', question: false, ...(marked ? { failed: true } : {}) }] })
+    const results = failed([frame(800, { t: 'turn.started', agentId: id(A), text: '' }), drawer(3_100, true)])
+    expect(scores(results)).toEqual({ shown: 1, latency: 0.5 })
+    expect(results[0]!.evidence).toEqual(['a working at 800', 'a failed at 3100', 'a shown failed at 3100'])
+    expect(scores(failed([drawer(3_100, false)])).shown).toBe(0)
+    expect(scores(run(state('idle', 'b'), s, seen(s, [50, 500], { frames: [...ring, drawer(3_100, true)] }))).shown).toBe(1)
   })
 
   it('a question\'s close puts the row back to working', () => {
@@ -505,6 +529,66 @@ describe('voice', () => {
     const results = run(voice, s, seen(s, [500], { frames }))
     expect(results.map((r) => [r.check, r.score])).toEqual([['v.reached', 0], ['v.once', 0], ['v.exact', 0]])
     expect(results[0]!.evidence).toEqual(['voice.error at 700', 'voice.transcript at 800', 'no delivery'])
+  })
+
+  it('a talk the round refused on its face (a row with no voice cap) scores 0 and says so, with that face, so its probe is caught', () => {
+    const refused = seen(s, [500], { faces: [face(400, A), { ...face(500, A), hint: 'See it in Claude' }], sent: [] })
+    const results = run(voice, s, refused)
+    expect(scores(results)).toEqual({ reached: 0, once: 0, exact: 0 })
+    expect(results[0]!.evidence).toEqual(['no voice.begin from the dial', 'face at 500: a'])
+    expect(uncaughtProbes({ probes: run({ ...voice, session: 'ghost' }, s, refused) })).toEqual([])
+  })
+})
+
+describe('refused', () => {
+  const s = scenario([{ kind: 'voice', transcript: 'Eval hello', target: 'a', label: 'go' }])
+  const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval see it.', after: 'go' }
+  /** The round's face with its hint line, as the dial records it while the hint shows. */
+  const hinted = (at: number, active: SessionDef, hint = 'Eval see it.'): Seen['faces'][number] => ({ ...face(at, active), hint })
+  const begin = (at: number): NonNullable<Seen['sent']>[number] => ({ at, message: { t: 'voice.begin', agentId: id(A) } })
+  const to = (at: number, target: string | null): Seen['deliveries'][number] => ({ at, path: 'mod', target, text: 'Eval hello' })
+
+  it("the dial's own sentence on the face the words were spoken to, no voice.begin sent and no words delivered, passes", () => {
+    const results = run(refused, s, seen(s, [500], { faces: [face(100, B), face(400, A), hinted(500, A), face(2500, A)], sent: [] }))
+    expect(scores(results)).toEqual({ said: 1, kept: 1 })
+    expect(results.every((r) => !r.timed)).toBe(true)
+    // The hint's face comes at the words' own time: the face they were spoken to is that one, on the same agent.
+    expect(results[0]!.evidence).toEqual(['face at 500: a', 'sentence on the face'])
+  })
+
+  it('another sentence fails said; a voice.begin sent, or words delivered to any session, fail kept', () => {
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A, 'Eval other.')], sent: [] })))).toEqual({ said: 0, kept: 1 })
+    const begun = run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)], sent: [begin(500)] }))
+    expect(scores(begun)).toEqual({ said: 1, kept: 0 })
+    expect(begun[0]!.evidence).toEqual(['face at 500: a', 'sentence on the face', 'voice.begin at 500'])
+    const delivered = run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)], sent: [], deliveries: [to(700, 'b')] }))
+    expect(scores(delivered)).toEqual({ said: 1, kept: 0 })
+    expect(delivered[0]!.evidence).toEqual(['face at 500: a', 'sentence on the face', 'delivery at 700 via mod to b'])
+  })
+
+  it("the daemon's refusal is not the dial's: a voice.begin answered by a voice.error with the sentence passes neither", () => {
+    const frames = [frame(600, { t: 'voice.error', message: 'Eval see it.' })]
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A)], frames, sent: [begin(500)] })))).toEqual({ said: 0, kept: 0 })
+  })
+
+  it('a driver that keeps no record of what the dial sent cannot show it sent nothing: kept fails', () => {
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)] })))).toEqual({ said: 1, kept: 0 })
+  })
+
+  it('words spoken to another session were not refused for this one, and a sentence before `after` is not this step\'s', () => {
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, B), hinted(600, B)], sent: [] })))).toEqual({ said: 0, kept: 0 })
+    expect(scores(run(refused, s, seen(s, [500], { faces: [hinted(450, A)], sent: [] })))).toEqual({ said: 0, kept: 1 })
+    // A face after the words is not the one they were spoken to.
+    expect(scores(run(refused, s, seen(s, [500], { faces: [face(400, B), hinted(550, A)], sent: [] })))).toEqual({ said: 0, kept: 0 })
+  })
+
+  it("a probe on a session never on the face is caught, and no evidence holds the words or the dial's sentence", () => {
+    const ghost: Check = { ...refused, session: 'ghost' }
+    const results = run(ghost, s, seen(s, [500], { faces: [face(400, A), hinted(500, A)], sent: [], deliveries: [to(700, 'a')] }))
+    expect(uncaughtProbes({ probes: results })).toEqual([])
+    for (const line of results.flatMap((r) => r.evidence)) expect(line).not.toMatch(/Eval/)
+    // A driver that saw nothing says nothing.
+    expect(run(refused, s, seen(s, [500])).flatMap((r) => r.evidence)).toEqual([])
   })
 })
 
@@ -881,7 +965,7 @@ describe('editors', () => {
       ...run({ id: 'apart', kind: 'ring', dim: 'D1', page: 'vscode', expect: ['va'], apart: ['z'], after: 'go' }, s, blind),
     ]
     expect(probes.flatMap((r) => r.evidence)).toEqual([])
-    expect(uncaughtProbes({ scenario: 'S1', platform: 'darwin', results: [], probes, wrongSends: [], gaps: [] })).toEqual(['open', 'apart'])
+    expect(uncaughtProbes({ probes })).toEqual(['open', 'apart'])
   })
 
   it("an editor's session apart is counted on its own app's page: under Terminal, or on its ring's own page, it is not", () => {
@@ -897,6 +981,29 @@ describe('editors', () => {
     // A Cursor session apart from Cursor's own page is nowhere it can be.
     expect(scores(run({ ...check, apart: ['ct'], expect: [] }, s, seen(s, [100], { frames: [frame(200, { t: 'apps', shown: 'cursor',
       apps: [{ id: 'cursor', count: 1 }, { id: 'vscode', count: 1 }] })] }))).apart).toBe(0)
+  })
+
+  it('apart: a ring that expects a session off its own pages counts it in the ring alone, on none of its pages', () => {
+    const s = scenario([{ kind: 'hook', session: 'va', event: 'start', label: 'w' }], sessions)
+    const check: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'cursor', expect: ['va'], apart: [], after: 'w' }
+    const apart = (others: Array<[string, number]>): number => run(check, s, seen(s, [100], { frames: [frame(200, { t: 'apps', shown: 'cursor',
+      apps: [{ id: 'cursor', count: 1 }, ...others.map(([id, count]) => ({ id, count }))] }), ...list(200, 'cursor', [VA]).slice(1)] }))
+      .find((r) => r.check === 'r.apart')!.score
+    expect(apart([])).toBe(1)
+    expect(apart([['vscode', 1]])).toBe(0)
+  })
+
+  it("apart: VS Code's ring of an agent in the person's tmux counts it on tmux's page too: tmux 1 passes, none or two fail", () => {
+    // Diego's 2026-11-26 rule (docs/plans/2026-11-26-dial-mux-host-pages-design.md): on VS Code's page and tmux's.
+    const VT = editor('vt', 28, 'vscode', { tmux: true })
+    const s = scenario([{ kind: 'hook', session: 'vt', event: 'start', label: 'w' }], [...sessions, VT])
+    const check: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'vscode', expect: ['vt'], apart: [], after: 'w' }
+    const apart = (others: Array<[string, number]>): number => run(check, s, seen(s, [100], { frames: [frame(200, { t: 'apps', shown: 'vscode',
+      apps: [{ id: 'vscode', count: 1 }, ...others.map(([id, count]) => ({ id, count }))] }), ...list(200, 'vscode', [VT]).slice(1)] }))
+      .find((r) => r.check === 'r.apart')!.score
+    expect(apart([['tmux', 1]])).toBe(1)
+    expect(apart([])).toBe(0)
+    expect(apart([['tmux', 2]])).toBe(0)
   })
 
   it('apart with no apps frame held scores 0 on every page, saying so', () => {
@@ -1119,6 +1226,158 @@ describe('Orca', () => {
       const s = input('tap', 'oz')
       expect(run({ ...open, session: 'oz' }, s, seen(s, [500])).flatMap((r) => r.evidence)).toEqual([])
     })
+
+    describe('under tmux', () => {
+      const OT = orca('ot', 43, { tab: 1, tmux: true })
+      const tmuxed = (kind: 'tap' | 'swipe' = 'tap'): Scenario => scenario([{ kind, session: 'ot', label: 'go' }], [OA, OB, OT, OZ])
+      const opened: Check = { ...open, session: 'ot' }
+      const shown = (s: Scenario, commands: Seen['commands']): Seen => seen(s, [500], { commands, frames: list(0, 'orca', [OA, OB, OT]) })
+      /** tmux showing a pane as the devices move it: its window and pane selected (Linux), or the client used last
+       *  switched to it (macOS, where tmux's lookup finds no app for the client); panes as tier A records them. */
+      const TMUX = '/opt/eval/bin/tmux'
+      const moved = (at: number, pane: string, platform: Platform, ok = true): Seen['commands'][number] => cmd(at, platform === 'linux'
+        ? [TMUX, 'select-window', '-t', pane, ';', 'select-pane', '-t', pane]
+        : [TMUX, 'switch-client', '-c', '/dev/ttys004', '-t', pane], ok)
+      const tapped = (platform: Platform, ...tmux: Seen['commands']): CheckResult[] => run(opened, tmuxed(),
+        shown(tmuxed(), [activate(600, 'w1', platform), switchTo(700, handle(OT), true, platform), ...tmux, cmd(800, RAISE[platform])]), 'a', platform)
+      const LEAK = /%[0-9]+|\/dev\/|ttys|pts\//
+
+      it("a tap passes on its tab's switch, tmux showing its pane and Orca's raise, by a select on Linux and a client switch on macOS", () => {
+        for (const platform of ['linux', 'darwin'] as const) {
+          const results = tapped(platform, moved(750, 'pane:ot', platform))
+          expect(results.map((r) => r.check)).toEqual(['o.worktree', 'o.switch', 'o.pane', 'o.raise', 'o.latency'])
+          expect(scores(results), platform).toEqual({ worktree: 1, switch: 1, pane: 1, raise: 1, latency: 1 })
+          expect(results[0]!.evidence).toEqual(['tap on ot at 500', 'command at 600: worktree', 'command at 700: switch ot',
+            'command at 750: pane ot', 'command at 800: front'])
+        }
+        // A rest shows its pane too, and raises nothing.
+        const rest = run(opened, tmuxed('swipe'), shown(tmuxed('swipe'), [switchTo(700, handle(OT)), moved(750, 'pane:ot', 'darwin')]))
+        expect(scores(rest)).toEqual({ worktree: 1, switch: 1, pane: 1, noRaise: 1 })
+      })
+
+      it("pane is 0 when tmux shows another session's pane, its move failed, or tmux ran nothing; the other parts as before", () => {
+        for (const platform of ['linux', 'darwin'] as const) {
+          for (const tmux of [[moved(750, 'pane:oa', platform)], [moved(750, 'pane:ot', platform, false)], [],
+            [moved(750, 'pane:ot', platform), moved(760, 'pane:other', platform)]]) {
+            expect(scores(tapped(platform, ...tmux)), platform).toEqual({ worktree: 1, switch: 1, pane: 0, raise: 1, latency: 1 })
+          }
+          expect(tapped(platform, moved(750, 'pane:oa', platform))[0]!.evidence).toContain('command at 750: pane oa')
+          expect(tapped(platform, moved(750, 'pane:ot', platform, false))[0]!.evidence).toContain('command at 750: pane ot failed')
+          expect(tapped(platform, moved(750, 'pane:other', platform))[0]!.evidence).toContain('command at 750: pane other')
+        }
+      })
+
+      it('a tap is timed to the later of the raise and its own pane shown, as iTerm2 times its latest part', () => {
+        for (const platform of ['linux', 'darwin'] as const) {
+          expect(scores(tapped(platform, moved(4500, 'pane:ot', platform))), platform)
+            .toEqual({ worktree: 1, switch: 1, pane: 1, raise: 1, latency: 0 })
+        }
+      })
+
+      it('no evidence line names a pane id or a client tty', () => {
+        for (const platform of ['linux', 'darwin'] as const) {
+          for (const tmux of [[moved(750, 'pane:ot', platform)], [moved(750, 'pane:oa', platform)], [moved(750, 'pane:ot', platform, false)],
+            [moved(750, 'pane:other', platform)], []]) {
+            for (const line of tapped(platform, ...tmux).flatMap((r) => r.evidence)) expect(line).not.toMatch(LEAK)
+          }
+        }
+      })
+
+      it('a plain Orca row has no pane part, nor a row under tmux in tier B', () => {
+        const s = input('tap')
+        const commands = [activate(600, 'w1'), switchTo(700, handle(OA)), moved(750, 'pane:oa', 'darwin'), cmd(800, RAISE.darwin)]
+        expect(scores(run(open, s, listed(s, [500], { commands })))).toEqual({ worktree: 1, switch: 1, raise: 1, latency: 1 })
+        const b = run(opened, tmuxed(), shown(tmuxed(), [activate(600, 'w1'), switchTo(700, handle(OT)), cmd(800, RAISE.darwin)]), 'b')
+        expect(scores(b)).toEqual({ worktree: 1, switch: 1, raise: 1, latency: 1 })
+      })
+    })
+  })
+
+  describe('chats', () => {
+    // Orca's CLI opens no chat: a tap and a rest bring its worktree up, and a tap then Orca forward
+    // (docs/plans/2026-11-23-dial-orca-chats-design.md, "Dial to Orca").
+    const chat = (key: string, n: number, kind: 'live' | 'resting', more: Partial<SessionDef> = {}): SessionDef => {
+      const worktree = more.worktree ?? 'w2'
+      return { key, app: 'orca', id: uuid(n), title: `Eval ${key}`, cwd: `/work/eval-${worktree}`, ageMs: 0, worktree, chat: kind, ...more }
+    }
+    const OC = chat('oc', 43, 'resting')
+    const OL = chat('ol', 44, 'live')
+    const chats = [OA, OB, OC, OL, OZ]
+    const on = (kind: 'tap' | 'swipe', key = 'oc'): Scenario => scenario([{ kind, session: key, label: 'go' }], chats)
+    const opened: Check = { ...open, session: 'oc' }
+    const shown = (s: Scenario, times: number[], parts: Partial<Omit<Seen, 'steps'>> = {}): Seen =>
+      seen(s, times, { ...parts, frames: [...list(0, 'orca', [OA, OB, OC, OL]), ...(parts.frames ?? [])] })
+
+    it("a tap on a chat passes on its worktree's activate, then Orca's raise, with no switch, on each platform", () => {
+      const s = on('tap')
+      for (const platform of ['darwin', 'linux', 'win32'] as const) {
+        const results = run(opened, s, shown(s, [500], { commands: [activate(600, 'w2', platform), cmd(800, RAISE[platform])] }), 'a', platform)
+        expect(scores(results), platform).toEqual({ worktree: 1, raise: 1, latency: 1 })
+        expect(ms(results, 'latency')).toBe(300)
+        expect(results[0]!.evidence).toEqual(['tap on oc at 500', 'command at 600: worktree', 'command at 800: front'])
+      }
+      // A live chat's row is its hooked copy's, opened the same way.
+      const live = on('tap', 'ol')
+      expect(scores(run({ ...opened, session: 'ol' }, live, shown(live, [500], { commands: [activate(600, 'w2'), cmd(800, RAISE.darwin)] }))))
+        .toEqual({ worktree: 1, raise: 1, latency: 1 })
+      // Tier B on Linux records no raise.
+      expect(scores(run(opened, s, shown(s, [500], { commands: [activate(600, 'w2', 'linux')] }), 'b', 'linux'))).toEqual({ worktree: 1 })
+    })
+
+    it("another worktree's activate, one that failed, or a raise before it fails a chat's tap, saying no activate", () => {
+      const s = on('tap')
+      const other = run(opened, s, shown(s, [500], { commands: [activate(600, 'w1'), cmd(800, RAISE.darwin)] }))
+      expect(scores(other)).toEqual({ worktree: 0, raise: 0, latency: 0 })
+      expect(other[0]!.evidence).toEqual(['tap on oc at 500', 'command at 600: worktree', 'command at 800: front', 'no activate'])
+      const failed = { ...activate(600, 'w2'), ok: false }
+      expect(scores(run(opened, s, shown(s, [500], { commands: [failed, cmd(800, RAISE.darwin)] })))).toEqual({ worktree: 0, raise: 0, latency: 0 })
+      const early = run(opened, s, shown(s, [500], { commands: [cmd(550, RAISE.darwin), activate(600, 'w2')] }))
+      expect(scores(early)).toEqual({ worktree: 1, raise: 0, latency: 0 })
+      expect(ms(early, 'latency')).toBeNull()
+      // A terminal switch is no part of a chat's opening.
+      expect(scores(run(opened, s, shown(s, [500], { commands: [switchTo(600, handle(OA)), cmd(800, RAISE.darwin)] }))))
+        .toEqual({ worktree: 0, raise: 0, latency: 0 })
+      // Nothing ran at all: a dead input.
+      expect(Object.values(scores(run(opened, s, shown(s, [500]))))).toEqual([0, 0, 0])
+    })
+
+    it("a rest on a chat passes on its worktree's activate with no raise, fails on a raise, and has no latency part", () => {
+      const s = on('swipe')
+      const rest = run(opened, s, shown(s, [500], { commands: [activate(600, 'w2')] }))
+      expect(scores(rest)).toEqual({ worktree: 1, noRaise: 1 })
+      expect(rest.every((r) => !r.timed)).toBe(true)
+      expect(scores(run(opened, s, shown(s, [500], { commands: [activate(600, 'w2'), cmd(800, RAISE.darwin)] })))).toEqual({ worktree: 1, noRaise: 0 })
+      expect(scores(run(opened, s, shown(s, [500], { commands: [] })))).toEqual({ worktree: 0, noRaise: 0 })
+    })
+
+    it("a resting chat is listed by its Orca session: a row by its Claude Code's id is none of its own", () => {
+      const s = on('tap')
+      const frames = list(0, 'orca', [OA, OB, [observedAgentId('claude', OC.id), OC.title], OL])
+      const never = run(opened, s, seen(s, [500], { frames, commands: [activate(600, 'w2'), cmd(800, RAISE.darwin)] }))
+      expect(never.map((r) => r.score)).toEqual([0, 0, 0])
+      expect(never[0]!.evidence).toContain('oc never listed')
+    })
+
+    it("a chat is named by its title, a Codex one too, and is no pane of any tab: a pane beside it is named by its own", () => {
+      // od, a Codex pane in w2's first tab, beside the live chat declared before it; oe, a Codex chat in a worktree Orca
+      // does not lay out.
+      const OD = orca('od', 45, { worktree: 'w2', engine: 'codex' })
+      const OE = chat('oe', 46, 'resting', { worktree: 'w3', engine: 'codex' })
+      const named = [OL, OD, OE]
+      const t = scenario([{ kind: 'orca.layout', worktrees: ['w1', 'w2'] }, { kind: 'hook', session: 'ol', event: 'start' },
+        { kind: 'hook', session: 'od', event: 'start' }, { kind: 'tap', session: 'od', label: 'end' }], named)
+      const times = [100, 200, 300, 1000]
+      const ring: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'orca', expect: ['od', 'ol', 'oe'], at: 'end' }
+      expect(scores(run(ring, t, seen(t, times, { frames: list(500, 'orca', [OD, OL, OE]) }))).names).toBe(1)
+      expect(scores(run(ring, t, seen(t, times, { frames: list(500, 'orca', [[id(OD), OL.title], OL, [id(OE), 'eval-w3']]) }))).names).toBe(1 / 3)
+    })
+
+    it('no evidence of a chat holds a worktree id or a name', () => {
+      const s = on('tap')
+      const lines = run(opened, s, shown(s, [500], { commands: [activate(600, 'w1'), activate(650, 'w2'), cmd(800, RAISE.darwin)] }))
+        .flatMap((r) => r.evidence)
+      for (const line of lines) expect(line).not.toMatch(/term_|eval-repo|\/work\/|Eval|orca\b|[0-9a-f]{8}-/)
+    })
   })
 
   describe('face', () => {
@@ -1220,5 +1479,593 @@ describe('Orca', () => {
     expect(lines).toContain('command at 760: send')
     expect(lines).toContain('command at 900: other')
     for (const line of lines) expect(line).not.toMatch(/term_|eval-repo|\/work\/|Eval|orca\b|[0-9a-f]{8}-/)
+  })
+})
+
+describe('iTerm2', () => {
+  const iterm = (key: string, n: number, more: Partial<SessionDef> = {}): SessionDef =>
+    ({ key, app: 'iterm', id: uuid(n), title: `Eval ${key}`, cwd: `/work/eval-${key}`, ageMs: 0, window: 'w1', tab: 0, split: 0, ...more })
+  const IA = iterm('ia', 61)
+  const IS = iterm('is', 62, { split: 1 })
+  const IB = iterm('ib', 63, { tab: 1 })
+  const IM = iterm('im', 64, { place: 'tmux', tab: 2 })
+  const IN = iterm('in', 65, { place: 'tmux', tab: 2, split: 1 })
+  const IH = iterm('ih', 66, { place: 'herdr', tab: 3 })
+  const IK = iterm('ik', 67, { place: 'herdr', tab: 3, split: 1 })
+  const IZ: SessionDef = { ...iterm('iz', 69, { tab: 5 }), ghost: true }
+  const sessions = [IA, IS, IB, IM, IN, IH, IK, IZ]
+  type Line = NonNullable<Seen['streams']>[number]
+  const select = (at: number, tab: string, raise = true): Line =>
+    ({ at, window: TABS_STREAM, line: raise ? { app: 'iterm', tab, raise: true } : { app: 'iterm', tab } })
+  const report = (at: number, tab: string): Line => ({ at, window: TABS_STREAM, line: { type: 'tab', app: 'iterm', tab } })
+  const cmd = (at: number, argv: string[], ok = true): Seen['commands'][number] => ({ at, argv, ok })
+  const front = (at: number): Seen['commands'][number] => cmd(at, ['/usr/bin/open', '-b', 'com.googlecode.iterm2'])
+  const tmuxPane = (at: number, key: string, ok = true): Seen['commands'][number] =>
+    cmd(at, ['/opt/eval/bin/tmux', 'select-window', '-t', `pane:${key}`, ';', 'select-pane', '-t', `pane:${key}`], ok)
+  const focus = (at: number, key: string, ok = true): Seen['commands'][number] =>
+    cmd(at, ['/opt/eval/bin/herdr', 'agent', 'focus', `pane:${key}`], ok)
+  const input = (kind: 'tap' | 'swipe', key = 'ia'): Scenario => scenario([{ kind, session: key, label: 'go' }], sessions)
+  const open = (key = 'ia', more: Partial<Extract<Check, { kind: 'open' }>> = {}): Check =>
+    ({ id: 'o', kind: 'open', dim: 'D3', session: key, link: false, after: 'go', ...more })
+  /** What the driver saw after a push that listed every iTerm2 row, the watch's tabs stream open. */
+  const listed = (s: Scenario, times: number[], parts: Partial<Omit<Seen, 'steps'>> = {}): Seen =>
+    seen(s, times, { ...parts, frames: [...list(0, 'iterm', [IA, IS, IB, IM, IN, IH, IK]), ...(parts.frames ?? [])],
+      streams: [{ at: 0, window: TABS_STREAM, line: { type: 'tabs' } }, ...(parts.streams ?? [])] })
+  const tapped = (key: string, parts: Partial<Omit<Seen, 'steps'>>, check: Check = open(key)): CheckResult[] => {
+    const s = input('tap', key)
+    return run(check, s, listed(s, [500], parts))
+  }
+
+  it('a Codex row\'s expected name is its folder\'s, a Claude Code row\'s its title, in a check and a wait alike', () => {
+    const IX = iterm('ix', 70, { engine: 'codex', tab: 4 })
+    const s = scenario([{ kind: 'hook', session: 'ix', event: 'start', label: 'w' }], [...sessions, IX])
+    const ring: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'iterm', expect: ['ia', 'ix'], after: 'w' }
+    expect(scores(run(ring, s, seen(s, [100], { frames: list(200, 'iterm', [IA, [id(IX), 'eval-ix']]) }))).names).toBe(1)
+    expect(scores(run(ring, s, seen(s, [100], { frames: list(200, 'iterm', [IA, IX]) }))).names).toBe(0.5)
+    expect(scores(run(ring, s, seen(s, [100], { frames: list(200, 'iterm', [[id(IA), 'eval-ia'], [id(IX), 'eval-ix']]) }))).names).toBe(0.5)
+    const until: Until = { kind: 'ring', page: 'iterm', expect: ['ia', 'ix'] }
+    expect(condition(until, s, seen(s, [], { frames: list(200, 'iterm', [IA, [id(IX), 'eval-ix']]) })).holds).toBe(true)
+  })
+
+  it("a ring on tmux's page reads the list the dial holds on tmux's page; the same list fails a ring on iTerm2's", () => {
+    const s = scenario([{ kind: 'hook', session: 'im', event: 'start', label: 'w' }], sessions)
+    const frames = list(200, 'tmux', [IM])
+    const onTmux: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'tmux', expect: ['im'], after: 'w' }
+    expect(scores(run(onTmux, s, seen(s, [100], { frames }))).recall).toBe(1)
+    const onIterm = run({ id: 'r', kind: 'ring', dim: 'D1', page: 'iterm', expect: ['im'], after: 'w' }, s, seen(s, [100], { frames }))
+    expect(scores(onIterm).recall).toBe(0)
+    expect(onIterm[0]!.evidence).toEqual(['list at 200 on tmux, not iterm: 1 rows im'])
+  })
+
+  it('a wait with apart holds once the other pages count them: iterm 1, tmux 1, herdr 1 does not hold for apart im, ih, ik; iterm 1, tmux 1, herdr 2 does', () => {
+    const s = scenario([{ kind: 'hook', session: 'ia', event: 'start', label: 'w' }], sessions)
+    const until: Until = { kind: 'ring', page: 'iterm', expect: ['ia'], apart: ['im', 'ih', 'ik'] }
+    const counted = (herdr: number): Seen['frames'] => [frame(200, { t: 'apps', shown: 'iterm', apps: [
+      { id: 'iterm', name: 'iTerm2', count: 1, waiting: 0 }, { id: 'tmux', name: 'tmux', count: 1, waiting: 0 },
+      { id: 'herdr', name: 'herdr', count: herdr, waiting: 0 }] }), ...list(200, 'iterm', [IA]).slice(1)]
+    expect(condition(until, s, seen(s, [], { frames: counted(1) })).holds).toBe(false)
+    expect(condition(until, s, seen(s, [], { frames: counted(2) })).holds).toBe(true)
+  })
+
+  it("a wait on the Apps screen holds once an apps frame since the last step shows that page and counts exactly those pages, what a person reads before a pick", () => {
+    const s = scenario([{ kind: 'devices.restart', label: 'restart' }], sessions)
+    const until: Until = { kind: 'apps', shown: 'iterm', counts: { iterm: 1, tmux: 1, herdr: 2 } }
+    const apps = (at: number, counts: Record<string, number>, shown = 'iterm'): Seen['frames'][number] => frame(at, { t: 'apps', shown,
+      apps: Object.entries(counts).map(([id, count]) => ({ id, name: id, count, waiting: 0 })) })
+    const right = { iterm: 1, tmux: 1, herdr: 2 }
+    expect(condition(until, s, seen(s, [1000], { frames: [apps(1500, right)] })))
+      .toEqual({ holds: true, evidence: ['apps at 1500 on iterm: iterm 1, tmux 1, herdr 2'] })
+    // The devices start again on the page the dial last showed, before they turn to the app in front.
+    expect(condition(until, s, seen(s, [1000], { frames: [apps(1000, right, 'herdr')] })))
+      .toEqual({ holds: false, evidence: ['apps at 1000 on herdr: iterm 1, tmux 1, herdr 2'] })
+    // The screen left from before the restart is not what the devices count now.
+    expect(condition(until, s, seen(s, [1000], { frames: [apps(500, right)] })))
+      .toEqual({ holds: false, evidence: ['no apps frame since the step at 1000'] })
+    // The scan has not found every agent yet, and a page that is not expected counts some.
+    expect(condition(until, s, seen(s, [1000], { frames: [apps(500, right), apps(1500, { iterm: 1, herdr: 2 })] })).holds).toBe(false)
+    expect(condition(until, s, seen(s, [1000], { frames: [apps(1500, { ...right, claude: 1 })] })).holds).toBe(false)
+    expect(condition(until, s, seen(s, [1000], { frames: [apps(1500, right), apps(1600, { iterm: 1, tmux: 1, herdr: 1 })] })))
+      .toEqual({ holds: false, evidence: ['apps at 1600 on iterm: iterm 1, tmux 1, herdr 1'] })
+  })
+
+  it("an iTerm2 session in tmux is shown in its state on tmux's page and on iTerm2's; the same frames with the list on herdr's page fail it", () => {
+    // Diego's 2026-11-26 rule (docs/plans/2026-11-26-dial-mux-host-pages-design.md): it is on both pages.
+    const s = scenario([{ kind: 'hook', session: 'im', event: 'turn-start', label: 'go' }], sessions)
+    const state: Check = { id: 'st', kind: 'state', dim: 'D4', session: 'im', state: 'working', after: 'go' }
+    const turn = frame(800, { t: 'turn.started', agentId: id(IM), text: '' })
+    expect(scores(run(state, s, seen(s, [500], { frames: [...list(100, 'tmux', [IM, IN]), turn] })))).toEqual({ shown: 1, latency: 1 })
+    expect(scores(run(state, s, seen(s, [500], { frames: [...list(100, 'iterm', [IA, IM, IN]), turn] })))).toEqual({ shown: 1, latency: 1 })
+    expect(scores(run(state, s, seen(s, [500], { frames: [...list(100, 'herdr', [IM, IN]), turn] }))).shown).toBe(0)
+  })
+
+  /** An apps frame shown on `page` counting these pages, then a whole ring of `rows` there. */
+  const countedOn = (page: string, counts: Record<string, number>, rows: SessionDef[]): Seen['frames'] => [frame(200, { t: 'apps', shown: page,
+    apps: Object.entries(counts).map(([id, count]) => ({ id, name: id, count, waiting: 0 })) }), ...list(200, page, rows).slice(1)]
+  const apartOf = (check: Check, frames: Seen['frames']): number => {
+    const s = scenario([{ kind: 'hook', session: 'ia', event: 'start', label: 'w' }], sessions)
+    return run(check, s, seen(s, [100], { frames })).find((r) => r.check === 'r.apart')!.score
+  }
+
+  it("apart: iTerm2's ring a, b, c, d with apart none passes on iterm 4, tmux 1, herdr 2 and fails on tmux 0", () => {
+    // Every listed session counts on its other pages too (Diego's 2026-11-26 rule).
+    const ring: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'iterm', expect: ['ia', 'im', 'ih', 'ik'], apart: [], after: 'w' }
+    const rows = [IA, IM, IH, IK]
+    expect(apartOf(ring, countedOn('iterm', { iterm: 4, tmux: 1, herdr: 2 }, rows))).toBe(1)
+    expect(apartOf(ring, countedOn('iterm', { iterm: 4, tmux: 0, herdr: 2 }, rows))).toBe(0)
+    expect(apartOf(ring, countedOn('iterm', { iterm: 4 }, rows))).toBe(0)
+  })
+
+  it("apart: tmux's ring b with apart a, c, d passes on iterm 4, herdr 2", () => {
+    const ring: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'tmux', expect: ['im'], apart: ['ia', 'ih', 'ik'], after: 'w' }
+    expect(apartOf(ring, countedOn('tmux', { iterm: 4, tmux: 1, herdr: 2 }, [IM]))).toBe(1)
+    // The 23/11 rule's counts, each agent on one page, are one page short now.
+    expect(apartOf(ring, countedOn('tmux', { iterm: 1, tmux: 1, herdr: 2 }, [IM]))).toBe(0)
+  })
+
+  it("a tap on a tab row passes on iTerm2 brought forward and its tab's select with raise", () => {
+    const results = tapped('ia', { commands: [front(600)], streams: [select(700, 'w1.0.0')] })
+    expect(scores(results)).toEqual({ tab: 1, front: 1, latency: 1 })
+    expect(ms(results, 'latency')).toBe(200)
+    expect(results[0]!.evidence).toEqual(['tap on ia at 500', 'command at 600: front', 'select at 700: w1.0.0 raise'])
+    // A split's own select is its split's label.
+    expect(scores(tapped('is', { commands: [front(600)], streams: [select(700, 'w1.0.1')] }))).toEqual({ tab: 1, front: 1, latency: 1 })
+    // Another app brought forward, or iTerm2's that failed, is not iTerm2 coming up.
+    expect(scores(tapped('ia', { commands: [cmd(600, ['/usr/bin/open', '-b', 'com.apple.Terminal'])], streams: [select(700, 'w1.0.0')] })))
+      .toEqual({ tab: 1, front: 0, latency: 0 })
+    const failed = tapped('ia', { commands: [cmd(600, ['/usr/bin/open', '-b', 'com.googlecode.iterm2'], false)], streams: [select(700, 'w1.0.0')] })
+    expect(scores(failed)).toEqual({ tab: 1, front: 0, latency: 0 })
+    expect(failed[0]!.evidence).toContain('command at 600: front failed')
+  })
+
+  it("a select of its split's sibling, or one more select of another tab in the window, fails tab", () => {
+    const sibling = tapped('ia', { commands: [front(600)], streams: [select(700, 'w1.0.1')] })
+    expect(scores(sibling)).toEqual({ tab: 0, front: 1, latency: 0 })
+    expect(ms(sibling, 'latency')).toBeNull()
+    expect(sibling[0]!.evidence).toEqual(['tap on ia at 500', 'command at 600: front', 'select at 700: w1.0.1 raise'])
+    expect(scores(tapped('ia', { commands: [front(600)], streams: [select(700, 'w1.0.0'), select(800, 'w1.1.0')] })).tab).toBe(0)
+    expect(scores(tapped('ia', { commands: [front(600)], streams: [select(650, 'w1.1.0', false), select(700, 'w1.0.0')] })).tab).toBe(0)
+    // The person's own report of another tab is no select the devices wrote; a select before the input is not this one's.
+    expect(scores(tapped('ia', { commands: [front(600)], streams: [select(400, 'w1.1.0'), select(700, 'w1.0.0'), report(800, 'w1.1.0')] })))
+      .toEqual({ tab: 1, front: 1, latency: 1 })
+  })
+
+  it("a select without raise fails a tap's tab, and one with raise fails a rest's", () => {
+    expect(scores(tapped('ia', { commands: [front(600)], streams: [select(700, 'w1.0.0', false)] }))).toEqual({ tab: 0, front: 1, latency: 0 })
+    const s = input('swipe')
+    expect(scores(run(open(), s, listed(s, [500], { streams: [select(700, 'w1.0.0')] })))).toEqual({ tab: 0, noRaise: 0 })
+  })
+
+  it('a rest has tab and noRaise and no latency, and an open -b in the window fails noRaise', () => {
+    const s = input('swipe')
+    const rest = run(open(), s, listed(s, [500], { streams: [select(700, 'w1.0.0', false)] }))
+    expect(scores(rest)).toEqual({ tab: 1, noRaise: 1 })
+    expect(rest.every((r) => !r.timed)).toBe(true)
+    expect(rest[0]!.evidence).toEqual(['swipe on ia at 500', 'select at 700: w1.0.0'])
+    expect(scores(run(open(), s, listed(s, [500], { commands: [front(800)], streams: [select(700, 'w1.0.0', false)] }))))
+      .toEqual({ tab: 1, noRaise: 0 })
+    // A dead rest showed nothing: it passes no part, its no raise neither, as Orca's does.
+    const dead = run(open(), s, listed(s, [500], { frames: [frame(600, { t: 'focus', id: id(IA) })] }))
+    expect(scores(dead)).toEqual({ tab: 0, noRaise: 0 })
+    expect(dead[0]!.evidence).toEqual(['swipe on ia at 500', 'no select'])
+  })
+
+  it("a tmux row also needs select-window ; select-pane for pane:<key> that succeeded, and fails on one for another session's pane or one that failed", () => {
+    const tab = select(800, 'w1.2.0')
+    const passed = tapped('im', { commands: [tmuxPane(600, 'im'), front(700)], streams: [tab] })
+    expect(scores(passed)).toEqual({ tab: 1, front: 1, pane: 1, latency: 1 })
+    expect(passed[0]!.evidence).toEqual(['tap on im at 500', 'command at 600: pane im', 'command at 700: front', 'select at 800: w1.2.0 raise'])
+    // Its window's other pane: the same tab, another session's pane.
+    const other = tapped('im', { commands: [tmuxPane(600, 'in'), front(700)], streams: [tab] })
+    expect(scores(other)).toEqual({ tab: 1, front: 1, pane: 0, latency: 0 })
+    expect(other[0]!.evidence).toContain('command at 600: pane in')
+    const failed = tapped('im', { commands: [tmuxPane(600, 'im', false), front(700)], streams: [tab] })
+    expect(scores(failed).pane).toBe(0)
+    expect(failed[0]!.evidence).toContain('command at 600: pane im failed')
+    expect(scores(tapped('im', { commands: [tmuxPane(600, 'im'), tmuxPane(650, 'in'), front(700)], streams: [tab] })).pane).toBe(0)
+    // herdr's focus is not tmux's select, and a tmux run that only reads the pane selects none.
+    expect(scores(tapped('im', { commands: [focus(600, 'im'), front(700)], streams: [tab] })).pane).toBe(0)
+    const read = tapped('im', { commands: [cmd(600, ['/opt/eval/bin/tmux', 'display-message', '-p', '-t', 'pane:im', '-F', '#{pane_pid}']),
+      front(700)], streams: [tab] })
+    expect(scores(read).pane).toBe(0)
+    expect(read[0]!.evidence).toContain('command at 600: other')
+    // A rest on it shows its tab and its pane, and raises nothing.
+    const s = input('swipe', 'im')
+    expect(scores(run(open('im'), s, listed(s, [500], { commands: [tmuxPane(700, 'im')], streams: [select(600, 'w1.2.0', false)] }))))
+      .toEqual({ tab: 1, pane: 1, noRaise: 1 })
+  })
+
+  it('a herdr row also needs herdr agent focus for pane:<key>', () => {
+    const tab = select(800, 'w1.3.0')
+    expect(scores(tapped('ih', { commands: [focus(600, 'ih'), front(700)], streams: [tab] }))).toEqual({ tab: 1, front: 1, pane: 1, latency: 1 })
+    expect(scores(tapped('ik', { commands: [focus(600, 'ik'), front(700)], streams: [tab] }))).toEqual({ tab: 1, front: 1, pane: 1, latency: 1 })
+    expect(scores(tapped('ih', { commands: [focus(600, 'ik'), front(700)], streams: [tab] })).pane).toBe(0)
+    expect(scores(tapped('ih', { commands: [focus(600, 'ih', false), front(700)], streams: [tab] })).pane).toBe(0)
+    expect(scores(tapped('ih', { commands: [tmuxPane(600, 'ih'), front(700)], streams: [tab] })).pane).toBe(0)
+    // A pane no session holds is another's too.
+    expect(scores(tapped('ih', { commands: [focus(600, 'ih'), focus(650, 'other'), front(700)], streams: [tab] })).pane).toBe(0)
+  })
+
+  it('an open check that brings grades a rest as a tap: front, tab and pane', () => {
+    const s = input('swipe', 'ih')
+    const brought = { commands: [focus(600, 'ih'), front(650)], streams: [select(700, 'w1.3.0')] }
+    const rest = run(open('ih', { brings: true }), s, listed(s, [500], brought))
+    expect(scores(rest)).toEqual({ tab: 1, pane: 1, front: 1, latency: 1 })
+    expect(ms(rest, 'latency')).toBe(200)
+    // A rest that brings nothing fails it, as a tap's would.
+    expect(scores(run(open('ih', { brings: true }), s, listed(s, [500], { commands: [focus(600, 'ih')], streams: [select(700, 'w1.3.0', false)] }))))
+      .toEqual({ tab: 0, pane: 1, front: 0, latency: 0 })
+    // Without it, a rest that raises still fails noRaise.
+    expect(scores(run(open('ih'), s, listed(s, [500], brought)))).toEqual({ tab: 0, pane: 1, noRaise: 0 })
+    expect(scores(run(open('ih'), s, listed(s, [500], { ...brought, streams: [select(700, 'w1.3.0', false)] }))))
+      .toEqual({ tab: 1, pane: 1, noRaise: 0 })
+  })
+
+  it("with check.tab the select must name that tab, not the session's own", () => {
+    const moved = open('im', { tab: 'w1.4.0' })
+    const commands = [tmuxPane(600, 'im'), front(700)]
+    expect(scores(tapped('im', { commands, streams: [select(800, 'w1.4.0')] }, moved))).toEqual({ tab: 1, front: 1, pane: 1, latency: 1 })
+    expect(scores(tapped('im', { commands, streams: [select(800, 'w1.2.0')] }, moved))).toEqual({ tab: 0, front: 1, pane: 1, latency: 0 })
+  })
+
+  it('latency is to the latest of the passing parts, null when one fails', () => {
+    const at = (frontAt: number, selectAt: number, paneAt: number): CheckResult[] =>
+      tapped('im', { commands: [tmuxPane(paneAt, 'im'), front(frontAt)], streams: [select(selectAt, 'w1.2.0')] })
+    expect(ms(at(600, 700, 3600), 'latency')).toBe(3100)
+    expect(scores(at(600, 700, 3600)).latency).toBe(0)
+    expect(ms(at(3400, 700, 600), 'latency')).toBe(2900)
+    expect(scores(at(3400, 700, 600)).latency).toBe(0.5)
+    expect(ms(at(600, 1500, 600), 'latency')).toBe(1000)
+    expect(scores(at(600, 1500, 600)).latency).toBe(1)
+    const noPane = tapped('im', { commands: [front(600)], streams: [select(700, 'w1.2.0')] })
+    expect(scores(noPane)).toEqual({ tab: 1, front: 1, pane: 0, latency: 0 })
+    expect(ms(noPane, 'latency')).toBeNull()
+  })
+
+  it("a tab row has no pane: a pane select naming it, tmux's or herdr's, is no part of its open nor of its latency", () => {
+    for (const pane of [focus(3600, 'ia'), tmuxPane(3600, 'ia')]) {
+      const results = tapped('ia', { commands: [front(600), pane], streams: [select(700, 'w1.0.0')] })
+      expect(scores(results)).toEqual({ tab: 1, front: 1, latency: 1 })
+      expect(ms(results, 'latency')).toBe(200)
+    }
+  })
+
+  it('an iTerm2 row the dial was never sent scores 0 on every part', () => {
+    for (const kind of ['tap', 'swipe'] as const) {
+      const s = input(kind, 'iz')
+      const never = run(open('iz'), s, listed(s, [500], { commands: [front(600)], streams: [select(700, 'w1.5.0', kind === 'tap')] }))
+      expect(never.length).toBeGreaterThan(0)
+      for (const r of never) expect(r.score).toBe(0)
+      expect(never[0]!.evidence).toContain('iz never listed')
+    }
+    // A row listed only after the window closed was not there to tap.
+    const t = scenario([{ kind: 'tap', session: 'ia', label: 'go' }, { kind: 'tap', session: 'ib', label: 'end' }], sessions)
+    const late = run(open('ia', { at: 'end' }), t, seen(t, [500, 900], { commands: [front(600)], streams: [select(700, 'w1.0.0')],
+      frames: list(1000, 'iterm', [IA, IB]) }))
+    expect(scores(late)).toEqual({ tab: 0, front: 0, latency: 0 })
+    // A driver that saw nothing says nothing.
+    const s = input('tap', 'iz')
+    expect(run(open('iz'), s, seen(s, [500])).flatMap((r) => r.evidence)).toEqual([])
+  })
+
+  it('no evidence holds a tty, a pane id or a tmux session name', () => {
+    const commands = [cmd(600, ['/opt/eval/bin/tmux', 'display-message', '-p', '-t', '%3', '-F', '#{pane_tty}']),
+      cmd(610, ['/opt/eval/bin/tmux', 'list-clients', '-t', 'eval-w1-2', '-F', '#{client_tty}']),
+      cmd(620, ['/opt/eval/bin/tmux', 'switch-client', '-c', '/dev/ttys004', '-t', 'pane:im']),
+      cmd(630, ['/opt/eval/bin/herdr', 'agent', 'focus', 'w1:p2']), cmd(640, ['/usr/sbin/lsof', '-a', '-U', '-p', '41000', '-F', 'pdn']),
+      tmuxPane(650, 'im'), front(700)]
+    // A select a driver failed to name by its label is printed as other.
+    const streams = [select(800, 'w1.2.0'), select(810, '/dev/ttys004'), select(820, 'ttys005', false)]
+    const lines = [...tapped('im', { commands, streams }), ...tapped('iz', { commands, streams })].flatMap((r) => r.evidence)
+    expect(lines).toContain('select at 810: other raise')
+    expect(lines).toContain('command at 650: pane im')
+    for (const line of lines) expect(line).not.toMatch(/ttys|\/dev\/|%[0-9]|:p[0-9]|eval-w|Eval|\/work\/|41000/)
+  })
+})
+
+describe('the Pro', () => {
+  // y1 is an agent of another app than a's and b's, as PR2's app Y.
+  const Y1 = thread('y1', 21)
+  const sessions = [A, B, Y1, GHOST]
+  const pro = (check: Check, s: Scenario, w: Seen): CheckResult[] => evaluate(check, s, w, 'a', 'darwin', 'pro')
+  type Agent = ProScreen['apps'][number]['agents'][number]
+  const row = (s: SessionDef, state: Agent['state'] = 'idle', failed = false): Agent => ({ id: id(s), name: s.title, state, failed })
+  const screen = (more: Partial<ProScreen> = {}): ProScreen =>
+    ({ stack: [{ view: 'tabs' }], card: { up: false, rows: [] }, appShown: '', apps: [], hits: [], runs: [], ...more })
+  const claudeApps = (count: number, ...agents: Agent[]): ProScreen['apps'] => [{ id: 'claude', count, agents }]
+  /** A face as the Pro's dial records it: active is the top agent frame's agent. */
+  const at = (when: number, sc: ProScreen): Seen['faces'][number] => {
+    const top = sc.stack.at(-1)
+    return { at: when, page: 'claude', tiles: [], active: top?.view === 'agent' ? top.agent ?? null : null, refused: 0, screen: sc }
+  }
+  const line = (text: string, y = 0, colour = 0xffffff): ProScreen['runs'][number] => ({ kind: 1, x: 0, y, w: 100, h: 20, colour, text })
+  const onAgent = (s: SessionDef, more: Partial<ProScreen> = {}): ProScreen =>
+    screen({ stack: [{ view: 'tabs' }, { view: 'agent', tab: 'app', tabId: 'claude', agent: id(s) }], ...more })
+
+  describe('ring', () => {
+    const ring: Check = { id: 'r', kind: 'ring', dim: 'P1', page: 'claude', expect: ['a', 'b'], after: 'w' }
+    const s = scenario([write], sessions)
+
+    it("reads the room's agents on the screen: the round's untimed parts but cap, and the Apps card's count", () => {
+      const frames = [frame(150, { t: 'apps', shown: 'claude', apps: [{ id: 'claude', count: 2 }] })]
+      const results = pro(ring, s, seen(s, [100], { frames, faces: [at(200, screen({ apps: claudeApps(2, row(A), row(B)) }))] }))
+      expect(scores(results)).toEqual({ recall: 1, precision: 1, order: 1, names: 1, archived: 1, count: 1 })
+      expect(results.every((r) => r.device === 'pro')).toBe(true)
+      expect(results[0]!.evidence).toEqual(['screen at 200 on claude: 2 agents a b, count 2'])
+      const counted = pro(ring, s, seen(s, [100], { frames, faces: [at(200, screen({ apps: claudeApps(3, row(A), row(B)) }))] }))
+      expect(scores(counted)).toEqual({ recall: 1, precision: 1, order: 1, names: 1, archived: 1, count: 0 })
+    })
+
+    // The count on the Apps card is the app's whole count, as the daemon's apps frame says and the round dial prints it
+    // (ui_habitat.c "40 agents"), not the rows of a ring the daemon caps at 16 or narrows to Orca's worktree (the PM,
+    // 2026-12-07, from pro-ring-order's V2/O2/O3/O16).
+    it("count is the apps frame's count for the page, as the round prints it, whatever the ring's rows", () => {
+      const counted = (frameCount: number | null, cardCount: number) => scores(pro(ring, s, seen(s, [100], {
+        frames: frameCount === null ? [] : [frame(150, { t: 'apps', shown: 'claude', apps: [{ id: 'claude', count: frameCount }] })],
+        faces: [at(200, screen({ apps: claudeApps(cardCount, row(A), row(B)) }))],
+      }))).count
+      expect(counted(40, 40)).toBe(1)
+      expect(counted(40, 2)).toBe(0)
+      expect(counted(2, 40)).toBe(0)
+      expect(counted(null, 2)).toBe(0)
+    })
+
+    it('the frames are not read for the room: a ring sent but not on the screen fails', () => {
+      const results = pro(ring, s, seen(s, [100], { frames: list(200, 'claude', [A, B]), faces: [at(200, screen())] }))
+      expect(scores(results)).toEqual({ recall: 0, precision: 0, order: 0, names: 0, archived: 0, count: 0 })
+      expect(results[0]!.evidence).toEqual(['screen at 200: no claude on the Apps list'])
+    })
+
+    it('change is the first face whose room is right, and apart reads the frames', () => {
+      const frames = [frame(150, { t: 'apps', shown: 'claude', apps: [{ id: 'claude', count: 2 }] })]
+      const faces = [at(300, screen({ apps: claudeApps(1, row(A)) })), at(900, screen({ apps: claudeApps(2, row(B), row(A)) }))]
+      const results = pro({ ...ring, timed: true, apart: [] }, s, seen(s, [100], { frames, faces }))
+      expect(scores(results)).toEqual({ recall: 1, precision: 1, order: 0, names: 1, archived: 1, count: 1, apart: 1, change: 1 })
+      expect(ms(results, 'change')).toBe(800)
+    })
+
+    it('a probe on a ghost fails, and nothing seen gives no evidence', () => {
+      expect(scores(pro({ ...ring, expect: ['ghost'] }, s, seen(s, [100], { faces: [at(200, screen({ apps: claudeApps(2, row(A), row(B)) }))] }))).recall)
+        .toBe(0)
+      for (const r of pro(ring, s, seen(s, [100]))) expect([r.score, r.evidence]).toEqual([0, []])
+    })
+
+    it('a ring wait on the Pro holds once the screen lists the ring', () => {
+      const until: Until = { kind: 'ring', page: 'claude', expect: ['a', 'b'] }
+      const listed = seen(s, [], { faces: [at(200, screen({ apps: claudeApps(2, row(A), row(B)) }))] })
+      expect(condition(until, s, listed, 'pro').holds).toBe(true)
+      expect(condition(until, s, seen(s, [], { faces: [at(200, screen({ apps: claudeApps(1, row(A)) }))] }), 'pro').holds).toBe(false)
+      // The frames alone are the round's, never the Pro's.
+      expect(condition(until, s, seen(s, [], { frames: list(200, 'claude', [A, B]) }), 'pro').holds).toBe(false)
+      expect(condition(until, s, seen(s, [], { frames: list(200, 'claude', [A, B]) })).holds).toBe(true)
+    })
+  })
+
+  it("state reads the row's state on the screen, asking as needs-you", () => {
+    const s = scenario([write], sessions)
+    const state: Check = { id: 'st', kind: 'state', dim: 'P3', session: 'a', state: 'needs-you', after: 'w' }
+    const faces = [at(50, screen({ apps: claudeApps(2, row(A), row(B)) })), at(600, screen({ apps: claudeApps(2, row(A, 'asking'), row(B)) }))]
+    const results = pro(state, s, seen(s, [100], { faces }))
+    expect(scores(results)).toEqual({ shown: 1, latency: 1 })
+    expect(ms(results, 'latency')).toBe(500)
+    expect(scores(pro({ ...state, state: 'working' }, s, seen(s, [100], { faces }))).shown).toBe(0)
+  })
+
+  it('failed is a listed row at rest with its failed flag up, timed as done; the same row idle without the flag fails', () => {
+    const s = scenario([write], sessions)
+    const state: Check = { id: 'st', kind: 'state', dim: 'D4', session: 'a', state: 'failed', after: 'w' }
+    const idle = at(50, screen({ apps: claudeApps(2, row(A), row(B)) }))
+    const failed = at(2_700, screen({ apps: claudeApps(2, row(A, 'idle', true), row(B)) }))
+    const results = pro(state, s, seen(s, [100], { faces: [idle, failed] }))
+    expect(scores(results)).toEqual({ shown: 1, latency: 0.5 })
+    expect(ms(results, 'latency')).toBe(2_600)
+    expect(results[0]!.evidence).toEqual(['a idle at 50', 'a failed at 2700', 'a shown failed at 2700'])
+    expect(scores(pro(state, s, seen(s, [100], { faces: [idle] }))).shown).toBe(0)
+    // A row the Pro draws failed is failed to every check, as the round's turn.error is: neither idle nor Done.
+    const doneFailed = at(2_700, screen({ apps: claudeApps(2, row(A, 'done', true), row(B)) }))
+    expect(scores(pro({ ...state, state: 'idle' }, s, seen(s, [100], { faces: [failed] }))).shown).toBe(0)
+    expect(scores(pro(state, s, seen(s, [100], { faces: [doneFailed] }))).shown).toBe(1)
+    expect(scores(pro({ ...state, state: 'done' }, s, seen(s, [100], { faces: [doneFailed] }))).shown).toBe(0)
+    // The flag is drawn at rest alone (ph_room_scene): a busy or offline row is its state, whatever the flag says.
+    const flagged = (busy: Agent['state']) => at(2_700, screen({ apps: claudeApps(2, row(A, busy, true), row(B)) }))
+    for (const busy of ['working', 'asking', 'offline'] as const) {
+      expect(scores(pro(state, s, seen(s, [100], { faces: [flagged(busy)] }))).shown, busy).toBe(0)
+    }
+    expect(scores(pro({ ...state, state: 'working' }, s, seen(s, [100], { faces: [flagged('working')] }))).shown).toBe(1)
+  })
+
+  describe('recap', () => {
+    const s = scenario([write, { kind: 'swipe', session: 'a', label: 'go' }], sessions)
+    const recap: Check = { id: 'c', kind: 'recap', dim: 'D6', session: 'a', text: 'Eval the last answer here', after: 'go' }
+    const shows = (agent: SessionDef, ...runs: ProScreen['runs']): ProScreen =>
+      screen({ stack: [{ view: 'tabs' }, { view: 'recap', tab: 'app', tabId: 'claude', agent: id(agent) }], runs })
+
+    it("a recap wrapped over two runs is the session's recap, its lines joined", () => {
+      const results = pro(recap, s, seen(s, [100, 500], { faces: [at(600, shows(A, line('Eval the last'), line('answer here', 20)))] }))
+      expect(scores(results)).toEqual({ exact: 1 })
+      for (const l of results.flatMap((r) => r.evidence)) expect(l).not.toMatch(/Eval/)
+    })
+
+    it("another session's recap, or other words, fail", () => {
+      expect(scores(pro(recap, s, seen(s, [100, 500], { faces: [at(600, shows(B, line('Eval the last answer here')))] }))).exact).toBe(0)
+      expect(scores(pro(recap, s, seen(s, [100, 500], { faces: [at(600, shows(A, line('Eval another answer')))] }))).exact).toBe(0)
+    })
+  })
+
+  describe('voice', () => {
+    const s = scenario([{ kind: 'voice', transcript: 'Eval hello', target: 'a', label: 'go' }], sessions)
+    const voice: Check = { id: 'v', kind: 'voice', dim: 'D5', session: 'a', text: 'Eval hello', after: 'go' }
+    const begin = (when: number): NonNullable<Seen['sent']>[number] => ({ at: when, message: { t: 'voice.begin', agentId: id(A) } })
+
+    it('a talk the Pro sent nothing for scores 0 and says so, with the screen the words were spoken to, so its probe is caught', () => {
+      // Refused on the glass (an app that takes no voice), or no agent screen to tap: the daemon is told nothing.
+      const refused = pro(voice, s, seen(s, [500], { faces: [at(400, onAgent(A))], sent: [] }))
+      expect(scores(refused)).toEqual({ reached: 0, once: 0, exact: 0 })
+      expect(refused[0]!.evidence).toEqual(['no voice.begin from the Pro', 'top at 400: agent app claude a'])
+      const home = pro({ ...voice, session: 'ghost' }, s, seen(s, [500], { faces: [at(400, screen())], sent: [] }))
+      expect(home[0]!.evidence).toEqual(['no voice.begin from the Pro', 'top at 400: tabs'])
+      expect(uncaughtProbes({ probes: home })).toEqual([])
+    })
+
+    it('a talk the Pro sent is graded on what came of it alone, and nothing seen says nothing', () => {
+      const frames = [frame(700, { t: 'voice.error', message: 'Eval refusal' })]
+      expect(pro(voice, s, seen(s, [500], { faces: [at(400, onAgent(A))], sent: [begin(600)], frames }))[0]!.evidence)
+        .toEqual(['voice.error at 700', 'no delivery'])
+      expect(pro(voice, s, seen(s, [500])).flatMap((r) => r.evidence)).toEqual([])
+    })
+  })
+
+  it("refused reads the sentence among the texts of the Pro's faces in the window", () => {
+    const s = scenario([{ kind: 'voice', transcript: 'Eval hello', target: 'a', label: 'go' }], sessions)
+    const refused: Check = { id: 'n', kind: 'refused', dim: 'D5', session: 'a', text: 'Eval see it.', after: 'go' }
+    expect(scores(pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A))], sent: [] })))).toEqual({ said: 0, kept: 1 })
+    const said = pro(refused, s, seen(s, [500], { faces: [at(400, onAgent(A)), at(650, onAgent(A, { runs: [line('Eval see it.')] }))],
+      sent: [] }))
+    expect(scores(said)).toEqual({ said: 1, kept: 1 })
+    for (const l of said.flatMap((r) => r.evidence)) expect(l).not.toMatch(/Eval/)
+  })
+
+  describe('screen', () => {
+    const s = scenario([write, { kind: 'wait', ms: 1000, label: 'landed' }], sessions)
+    const check: Check = { id: 'sc', kind: 'screen', dim: 'P1', view: 'agent', tab: 'app', tabId: 'claude', agent: 'a', at: 'landed' }
+
+    it("the top frame at the window's end matches each field given; ms is the first matching face's", () => {
+      const results = pro(check, s, seen(s, [100, 1000], { faces: [at(300, onAgent(A)), at(1500, screen())] }))
+      expect(results.map((r) => [r.check, r.score, r.timed, r.ms])).toEqual([['sc.screen', 1, false, 300]])
+      expect(results[0]!.evidence).toEqual(['top at 300: agent app claude a'])
+    })
+
+    it('Recent where the app was expected scores 0, and the evidence names session keys, never ids', () => {
+      const recent = screen({ stack: [{ view: 'tabs' }, { view: 'agent', tab: 'recent', agent: id(A) }] })
+      const results = pro(check, s, seen(s, [100, 1000], { faces: [at(300, recent)] }))
+      expect(scores(results)).toEqual({ screen: 0 })
+      expect(results[0]!.ms).toBeNull()
+      expect(results[0]!.evidence).toEqual(['top at 300: agent recent a'])
+      for (const l of results[0]!.evidence) expect(l).not.toContain(id(A))
+    })
+
+    it('a field not given is not graded, and nothing seen fails with no evidence', () => {
+      expect(scores(pro({ id: 'sc', kind: 'screen', dim: 'P2', view: 'tabs' }, s, seen(s, [100, 1000], { faces: [at(300, screen())] }))))
+        .toEqual({ screen: 1 })
+      expect(pro(check, s, seen(s, [100, 1000])).map((r) => [r.score, r.evidence])).toEqual([[0, []]])
+    })
+  })
+
+  it("text: shows must be among the face's texts and hides must not, its runs joined by one space", () => {
+    const s = scenario([write], sessions)
+    const text: Check = { id: 't', kind: 'text', dim: 'D6', shows: 'Eval answer', hides: 'z z z', after: 'w' }
+    expect(scores(pro(text, s, seen(s, [100], { faces: [at(200, onAgent(A, { runs: [line('Eval answer')] }))] })))).toEqual({ text: 1 })
+    const z = pro(text, s, seen(s, [100], { faces: [at(200, onAgent(A, { runs: [line('Eval answer'), line('z', 20), line('z', 40), line('z', 60)] }))] }))
+    expect(scores(z)).toEqual({ text: 0 })
+    expect(scores(pro(text, s, seen(s, [100], { faces: [at(200, onAgent(A))] })))).toEqual({ text: 0 })
+    // The screen's words are the session's: only whether they matched is printed.
+    expect(z[0]!.evidence).toEqual(['face at 200: shows found, hides present'])
+  })
+
+  describe('steady', () => {
+    const s = scenario([{ kind: 'wait', ms: 2000, label: 'hint' }], sessions)
+    const steady: Check = { id: 'sd', kind: 'steady', dim: 'P2', ms: 2000, at: 'hint' }
+    const still = screen({ runs: [line('Eval hint', 100)] })
+
+    it('a colour change 66 ms after its label scores 0, naming the time of the change', () => {
+      const changed = screen({ runs: [line('Eval hint', 100, 0x808080)] })
+      const results = pro(steady, s, seen(s, [2000], { faces: [at(1500, still), at(2066, changed)] }))
+      expect(scores(results)).toEqual({ steady: 0 })
+      expect(results[0]!.evidence).toEqual(['face at 1500', 'change at 2066'])
+    })
+
+    it('a new face with the same runs, or a change past its ms, is steady', () => {
+      const moved = screen({ stack: [{ view: 'tabs' }, { view: 'tab', tab: 'recent' }], runs: [line('Eval hint', 100)] })
+      const later = screen({ runs: [line('Eval hint', 120)] })
+      expect(scores(pro(steady, s, seen(s, [2000], { faces: [at(1500, still), at(2500, moved), at(4001, later)] })))).toEqual({ steady: 1 })
+      expect(scores(pro(steady, s, seen(s, [2000], { faces: [at(1500, still), at(4000, later)] })))).toEqual({ steady: 0 })
+      expect(pro(steady, s, seen(s, [2000])).map((r) => [r.score, r.evidence])).toEqual([[0, []]])
+    })
+  })
+
+  describe('opensIn', () => {
+    const s = scenario([write, { kind: 'swipe', session: 'y1', label: 'go' }], sessions)
+    const opensIn: Check = { id: 'in', kind: 'opensIn', dim: 'P1', page: 'chatgpt', after: 'go' }
+    const open = (when: number, agent: SessionDef): NonNullable<Seen['sent']>[number] =>
+      ({ at: when, message: { t: 'agent.open', agentId: id(agent), reason: 'swipe' } })
+
+    it("every agent.open from its after names an agent of that page's; one of another app's scores 0", () => {
+      expect(scores(pro(opensIn, s, seen(s, [100, 500], { sent: [open(400, A), open(600, Y1)] })))).toEqual({ opensIn: 1 })
+      const wrong = pro(opensIn, s, seen(s, [100, 500], { sent: [open(600, Y1), open(700, A)] }))
+      expect(scores(wrong)).toEqual({ opensIn: 0 })
+      expect(wrong[0]!.evidence).toEqual(['agent.open at 600: y1', 'agent.open at 700: a'])
+    })
+
+    it('none sent scores 0', () => {
+      expect(pro(opensIn, s, seen(s, [100, 500], { sent: [{ at: 600, message: { t: 'scroll' } }] })).map((r) => [r.score, r.evidence]))
+        .toEqual([[0, []]])
+    })
+  })
+
+  it('the four new checks are check kinds', () => {
+    expect(CHECK_KINDS).toEqual(expect.arrayContaining(['screen', 'text', 'steady', 'opensIn']))
+  })
+
+  it('deviceGap: no carousel face on the Pro, no Pro screen on the round, else none', () => {
+    const s = scenario([write], sessions)
+    const news: Check[] = [{ id: 'x', kind: 'screen', dim: 'P1', view: 'tabs' }, { id: 'x', kind: 'text', dim: 'P2', shows: 'Eval' },
+      { id: 'x', kind: 'steady', dim: 'P2', ms: 2000 }, { id: 'x', kind: 'opensIn', dim: 'P1', page: 'claude' }]
+    for (const check of news) {
+      expect(deviceGap(check, 'round', s)).toBe('the round dial has no Pro screen')
+      expect(deviceGap(check, 'pro', s)).toBeUndefined()
+    }
+    const face: Check = { id: 'f', kind: 'face', dim: 'D2' }
+    expect(deviceGap(face, 'pro', s)).toBe('the Pro has no carousel face')
+    expect(deviceGap(face, 'round', s)).toBeUndefined()
+    for (const device of ['round', 'pro'] as const) {
+      expect(deviceGap({ id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a'] }, device, s)).toBeUndefined()
+    }
+  })
+
+  it('deviceGap: a check of a P dimension is a gap on the round, whatever its kind, so the round never grades one', () => {
+    const s = scenario([write], sessions)
+    const ring: Check = { id: 'r', kind: 'ring', dim: 'P1', page: 'claude', expect: ['a'] }
+    expect(deviceGap(ring, 'round', s)).toBe('the round dial has no P dimension')
+    expect(deviceGap(ring, 'pro', s)).toBeUndefined()
+  })
+
+  // #4844: a tap on the Pro agent screen's header opens the agent's app, as the round's tap does, so the Pro's open
+  // checks after a tap are graded again (they were a gap from 2026-12-07 until the Pro had that gesture).
+  it("deviceGap: the Pro's open check after a tap is graded, as is one after a rest", () => {
+    const s = scenario([write, tap, { kind: 'swipe', session: 'b', label: 'rest' }], sessions)
+    const opened: Check = { id: 'o', kind: 'open', dim: 'D3', session: 'a', link: false, after: 'go' }
+    expect(deviceGap(opened, 'pro', s)).toBeUndefined()
+    expect(deviceGap({ ...opened, dim: 'D7', at: 'rest' }, 'pro', s)).toBeUndefined()
+    expect(deviceGap(opened, 'round', s)).toBeUndefined()
+    expect(deviceGap({ ...opened, session: 'b', after: 'rest' }, 'pro', s)).toBeUndefined()
+  })
+
+  // The round's frames carry no seq and it never asks for a resync (#4798 is the Pro's and the Max's): a summary lost on
+  // its link stays lost until the daemon next pushes one.
+  it("deviceGap: the round's recap check whose window opens at or after a lost frame is a gap; the Pro's is graded, as are the round's other checks", () => {
+    const lose: Step = { kind: 'lose', t: 'summary' }
+    const stop: Step = { kind: 'hook', session: 'a', event: 'turn-stop', lastAnswer: 'Eval answer.', label: 'stop' }
+    const recap: Check = { id: 'r', kind: 'recap', dim: 'D6', session: 'a', text: 'Eval answer.', after: 'stop' }
+    const lost = 'the round dial has no resync: a lost frame stays lost until the next push'
+    const s = scenario([write, lose, stop], sessions)
+    expect(deviceGap(recap, 'round', s)).toBe(lost)
+    expect(deviceGap(recap, 'pro', s)).toBeUndefined()
+    expect(deviceGap(recap, 'round', scenario([write, stop, { ...lose, label: 'gone' }], sessions))).toBeUndefined()
+    expect(deviceGap({ ...recap, after: 'gone' }, 'round', scenario([write, { ...lose, label: 'gone' }], sessions))).toBe(lost)
+    expect(deviceGap({ id: 'st', kind: 'state', dim: 'D4', session: 'a', state: 'done', after: 'stop' }, 'round', s)).toBeUndefined()
+  })
+
+  // The round's recap is read from its summary frames alone (recapParts): a lost frame of another kind takes none of it.
+  it("deviceGap: the round's recap check after a lost frame of another kind than summary is graded", () => {
+    const stop: Step = { kind: 'hook', session: 'a', event: 'turn-stop', lastAnswer: 'Eval answer.', label: 'stop' }
+    const recap: Check = { id: 'r', kind: 'recap', dim: 'D6', session: 'a', text: 'Eval answer.', after: 'stop' }
+    for (const t of ['apps', 'agent', 'turn.done']) {
+      expect(deviceGap(recap, 'round', scenario([write, { kind: 'lose', t, count: 2 }, stop], sessions)), t).toBeUndefined()
+    }
+  })
+
+  it('a round result carries its device too', () => {
+    const s = scenario([write])
+    const ring: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a', 'b', 'c'], after: 'w' }
+    expect(run(ring, s, seen(s, [100], { frames: list(200, 'claude', [A, B, C]) })).every((r) => r.device === 'round')).toBe(true)
   })
 })

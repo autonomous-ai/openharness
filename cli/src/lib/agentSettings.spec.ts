@@ -20,7 +20,7 @@ let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'agent-settings-')) })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); clearAuthSession() })
 
-const OFF = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false, programsReply: false, hachi: false }
+const OFF = { agentsStartAgents: false, pullRequestLine: false, agentMessages: false, agentMessagesHideSummary: false, agentsTellAgents: false, programsReply: false }
 const session = (over: Partial<AuthSession> = {}): AuthSession =>
   ({ version: 1, accessToken: 't', autonomousEnv: 'prod', computerId: 'c', machineId: 'm1', updatedAt: 0, ...over })
 const owner = { accountId: 'acct', machineId: 'm1' }
@@ -31,7 +31,7 @@ describe('what the person lets agents do', () => {
     expect(readAgentSettings(dir, session())).toEqual(OFF)
     expect(readAgentSettings(dir, null)).toEqual(OFF)
     expect(AGENT_SETTING_NAMES).toEqual({ 'agents-start-agents': 'agentsStartAgents', 'agents-tell-agents': 'agentsTellAgents', 'pull-request-line': 'pullRequestLine', 'agent-messages': 'agentMessages', 'agent-messages-hide-summary': 'agentMessagesHideSummary', 'programs-reply': 'programsReply' })
-    expect(AGENT_SETTING_EXPERIMENTS).toEqual({ agentsStartAgents: 'agents_start_agents', pullRequestLine: 'agent_pull_request_line', agentMessages: 'agent_messages', agentMessagesHideSummary: 'agent_messages_hide_summary', agentsTellAgents: 'agents_tell_agents', programsReply: 'programs_reply', hachi: 'hachi' })
+    expect(AGENT_SETTING_EXPERIMENTS).toEqual({ agentsStartAgents: 'agents_start_agents', pullRequestLine: 'agent_pull_request_line', agentMessages: 'agent_messages', agentMessagesHideSummary: 'agent_messages_hide_summary', agentsTellAgents: 'agents_tell_agents', programsReply: 'programs_reply' })
   })
 
   it('reads the copy kept for the account signed in here, written whole and private', () => {
@@ -47,7 +47,7 @@ describe('what the person lets agents do', () => {
   })
 
   it('never turns one account\'s experiments on for another, or for no one', () => {
-    saveAgentSettings(dir, owner, { agentsStartAgents: true, pullRequestLine: true, agentMessages: true, agentMessagesHideSummary: true, agentsTellAgents: true, programsReply: true, hachi: true })
+    saveAgentSettings(dir, owner, { agentsStartAgents: true, pullRequestLine: true, agentMessages: true, agentMessagesHideSummary: true, agentsTellAgents: true, programsReply: true })
     // Signed out, signed in with no machine yet, to another account's machine, or to another account.
     expect(readAgentSettings(dir, null)).toEqual(OFF)
     expect(readAgentSettings(dir, session({ machineId: undefined }))).toEqual(OFF)
@@ -65,6 +65,15 @@ describe('what the person lets agents do', () => {
     expect(readAgentSettings(dir, session())).toEqual({ ...OFF, agentsStartAgents: true })
     writeFileSync(agentSettingsPath(dir), 'not json')
     expect(readAgentSettings(dir, session())).toEqual(OFF)
+  })
+
+  // Hachi left the product (#5466): a copy an older CLI kept, and a backend that still answers its experiment, say
+  // `hachi`; it is read as any name this reader does not know.
+  it('reads a kept copy and a backend answer that still say hachi, and keeps no hachi', () => {
+    writeFileSync(agentSettingsPath(dir), JSON.stringify({ version: 2, accountId: 'acct', machineId: 'm1', ...OFF, hachi: true }))
+    expect(readAgentSettings(dir, session())).toEqual(OFF)
+    expect(agentSettingsFromAnswer({ status: 200, body: { success: true, data: { accountId: 'acct', features: { agents_start_agents: false, hachi: true } } } }))
+      .toEqual({ accountId: 'acct', settings: OFF })
   })
 
   it('takes the account\'s experiments from its answer, and nothing from any other', () => {

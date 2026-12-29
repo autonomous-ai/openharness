@@ -4,7 +4,7 @@ import { CodexAppSource, type CodexAppSourceDeps } from './codexAppSource.js'
 import type { CodexAppRead, CodexAppThread } from './codexAppThreads.js'
 import { observedAgentId } from './observed.js'
 import type { RingRank } from './select.js'
-import { capsLetters, type HostAgent, type PaneSwitch, type SendResult } from './types.js'
+import { capsLetters, type HostAgent, type PaneSwitch, type SendKind, type SendResult } from './types.js'
 
 const T = 1_763_000_000_000
 const LOG =
@@ -29,6 +29,12 @@ const FAILED: CodexAppRead = { ok: false, kind: 'ENOENT' }
 const rankOf = (order: CodexAppThread[]): RingRank => new Map(order.map((one, at) => [agentOf(one), at]))
 /** Lets what the source was answered be taken in. */
 const turn = () => new Promise((resolve) => setImmediate(resolve))
+/** Whether a start's promise has ended, read as the test goes. */
+const ending = (start: Promise<void>) => {
+  const state = { ended: false }
+  void start.then(() => { state.ended = true })
+  return state
+}
 
 /** Every line any source said, and each read started while another was under way: checked after each test. */
 const lines: string[] = []
@@ -65,7 +71,7 @@ describe("the ChatGPT app's source (docs/plans/2026-11-19-dial-chatgpt-ring-and-
     const show = vi.fn(async (_threadId: string, _agentId: string): Promise<PaneSwitch> => 'ok')
     const canLink = vi.fn((_threadId: string) => true)
     const canQueue = vi.fn(() => true)
-    const wake = { send: vi.fn(async (_target: WakeTarget, _text: string): Promise<SendResult> => ({ ok: true })), stop: vi.fn() }
+    const wake = { send: vi.fn(async (_target: WakeTarget, _text: string, _what?: SendKind): Promise<SendResult> => ({ ok: true })), stop: vi.fn() }
     /** What a read answers when the test does not say. */
     const answers = { read: ok([thread(1)]) }
     /** Codex's names the reader answers, by thread id, and the ids each names() call was asked for. */
@@ -188,6 +194,8 @@ describe("the ChatGPT app's source (docs/plans/2026-11-19-dial-chatgpt-ring-and-
             expect(capsLetters(caps)).toBe(link && queue && home ? 'svf' : 'sf')
             expect(s.canLink.mock.calls).toEqual(home ? [[one.id]] : [])
             expect(s.canQueue).toHaveBeenCalledTimes(home && link ? 1 : 0)
+            // A card's words go by the same queue, which names the thread.
+            expect(s.source.takesCard(agent!)).toBe(link && queue && home)
           }
         }
       }
@@ -240,13 +248,21 @@ describe("the ChatGPT app's source (docs/plans/2026-11-19-dial-chatgpt-ring-and-
       const s = await started(ok([one, thread(2)]))
       const [agent] = s.source.list()
       expect(await s.source.send(agent!, 'run the tests')).toEqual({ ok: true })
-      expect(s.wake.send.mock.calls).toEqual([[{ app: 'codex', threadId: one.id, agentId: agentOf(one), name: 'Task 1' }, 'run the tests']])
+      expect(s.wake.send.mock.calls).toEqual([[{ app: 'codex', threadId: one.id, agentId: agentOf(one), name: 'Task 1' }, 'run the tests', undefined]])
       // Renamed since: the next words name the row as it is then.
       await after(s, ok([{ ...one, name: 'Task 9' }, thread(2)]))
       const refusal = { ok: false, reason: 'Still opening Task 2. Try again in a moment.' }
       s.wake.send.mockResolvedValueOnce(refusal)
       expect(await s.source.send(agent!, 'and lint')).toBe(refusal)
-      expect(s.wake.send.mock.calls[1]).toEqual([{ app: 'codex', threadId: one.id, agentId: agentOf(one), name: 'Task 9' }, 'and lint'])
+      expect(s.wake.send.mock.calls[1]).toEqual([{ app: 'codex', threadId: one.id, agentId: agentOf(one), name: 'Task 9' }, 'and lint', undefined])
+    })
+
+    it('what its words are goes to the wake with them', async () => {
+      const one = thread(1)
+      const s = await started(ok([one]))
+      const [agent] = s.source.list()
+      expect(await s.source.send(agent!, 'run the tests', 'card')).toEqual({ ok: true })
+      expect(s.wake.send).toHaveBeenCalledWith(expect.objectContaining({ app: 'codex', agentId: agentOf(one) }), 'run the tests', 'card')
     })
 
     it('a row no longer listed answers did not answer and opens nothing', async () => {
@@ -468,6 +484,56 @@ describe("the ChatGPT app's source (docs/plans/2026-11-19-dial-chatgpt-ring-and-
       expect(ids(s)).toEqual([agentOf(thread(1))])
       expect(s.changes).toBe(1)
       expect(s.ranks).toEqual([rankOf([thread(1)])])
+    })
+
+    // The dial's greeting waits for it (devices.ts dialAttached), so its first list holds the app's threads.
+    it('a start ends once its first read has landed, its rows listed', async () => {
+      const s = setup()
+      const start = ending(s.source.start())
+      await turn()
+      expect(start.ended).toBe(false)
+      await s.land(ok([thread(1), thread(2)]))
+      expect(start.ended).toBe(true)
+      expect(ids(s)).toEqual([agentOf(thread(1)), agentOf(thread(2))])
+    })
+
+    it('a start whose first read fails ends too', async () => {
+      const s = setup()
+      const start = ending(s.source.start())
+      await s.land(FAILED)
+      expect(start.ended).toBe(true)
+    })
+
+    it('a start with no home ends at once', async () => {
+      const s = setup()
+      s.home.there = false
+      const start = ending(s.source.start())
+      await turn()
+      expect(start.ended).toBe(true)
+    })
+
+    it('a stop ends the start under way at once; the next start ends with its own read, not the stopped one', async () => {
+      const s = setup()
+      const first = ending(s.source.start())
+      s.source.stop()
+      await turn()
+      expect(first.ended).toBe(true)
+      const second = ending(s.source.start())
+      // The stopped read lands and takes nothing: the start's own read runs after it.
+      await s.land(ok([thread(2)]))
+      expect(second.ended).toBe(false)
+      await s.land(ok([thread(1)]))
+      expect(second.ended).toBe(true)
+      expect(ids(s)).toEqual([agentOf(thread(1))])
+    })
+
+    it('a start while it runs ends at once', async () => {
+      const s = setup()
+      s.source.start()
+      const again = ending(s.source.start())
+      await turn()
+      expect(again.ended).toBe(true)
+      await s.land()
     })
   })
 

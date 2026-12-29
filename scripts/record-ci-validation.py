@@ -32,13 +32,30 @@ SOURCE_INPUTS = {
     # The CLI's and the backend's release commands are here for scripts/tests/test_release_contains_last.py,
     # which runs all four release commands; the desktop's and the web's are in desktop/scripts/.
     # The release scripts' tests read the Device app's update key from its Tauri config.
+    # local-checks.py maps every path the core's two lists name to cli-core.
+    # The release uploads' fake-store tests run the CLI's publish scripts and what they call (#5406); upload-desktop.sh
+    # sources lib/gcs.sh.
+    # test_node_pin.py holds every copy of the Node pin to the root .node-version (#5422). The macOS/Linux Node publisher's
+    # fake-store test runs the signed-list check both Node publishers share, lib/verify-node-shasums.sh (#5422).
+    # test_workflow_checkouts.py walks what every sparse-checkout release job loads, so each script on those chains:
+    # release.yml's pty signature check and the install.ps1 it loads, and release-device.yml's scripts.
+    # test_sign_in_pins.py reads the sign-in pin guard's Containerfile and runs its run.sh with a fake docker (#5412).
     "process": (".github/", "scripts/", "desktop/scripts/", "cli/scripts/release-cli.sh", "backend/scripts/release-be.sh",
-                "device-app/src-tauri/tauri.conf.json", ".gitattributes", ".gitignore", ".gitmodules", "Makefile"),
+                "cli/scripts/upload-cli.sh", "cli/scripts/publish-cli-staging.sh", "cli/scripts/publish-pty-payload.sh", "cli/scripts/cli-entry.mjs", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
+                "cli/scripts/lib/verify-node-shasums.sh", ".node-version", "cli/scripts/publish-node-runtime-windows.sh", "cli/scripts/windows-cli-e2e/fake-cdn.sh",
+                "cli/scripts/windows-install-manifest.mjs", "desktop/RELEASE.md", "desktop/README.md", "desktop/CLAUDE.md",
+                "cli/src/architecture.coreFiles.txt", "cli/src/architecture.coreSpecs.txt",
+                "cli/scripts/install.ps1", "cli/scripts/windows-ci/check-pty-signatures.ps1",
+                "device-app/scripts/device-manifest.py", "device-app/scripts/release-build.sh",
+                "device-app/scripts/release-check.sh", "device-app/scripts/release-setup.sh",
+                "device-app/scripts/windows-sign.ps1", "website/scripts/device-install.sh",
+                "device-app/src-tauri/tauri.conf.json", ".gitattributes", ".gitignore", ".gitmodules", "Makefile",
+                "cli/e2e/signInPins/Containerfile", "cli/e2e/signInPins/run.sh"),
     # VM tests also read CLI protocol definitions, shared layout fixtures, daemon metadata and store catalog/artwork
     # (docs/images posters too); the Hub's publication rules that desktop/lib/community/hub_contract.dart mirrors and
-    # its usage counters that desktop/lib/measurement/hub_usage.dart sends (test/hub_usage_contract_test.dart); the
-    # phone's P2P/E2EE sources the web's copies are checked against (test/p2p/mobile_parity_test.dart); and the Device
-    # app's update key Desktop pins (test/tauri_signature_test.dart).
+    # its usage counters that desktop/lib/measurement/hub_usage.dart sends (test/hub_usage_contract_test.dart); and the
+    # Device app's update key Desktop pins (test/tauri_signature_test.dart). The phone's P2P/E2EE sources: no test reads
+    # them since the web's copies stopped being checked; they leave with ci.yml's sparse list, a workflow change.
     "desktop": (".github/", "scripts/", "desktop/", "cli/", "tests/", "daemons/", "store/", "docs/images/",
                 "mobile/pubspec.lock", "backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts",
                 "mobile/lib/p2p/terminal_p2p_plugin.dart", "mobile/lib/p2p/terminal_p2p_link.dart", "mobile/lib/p2p/terminal_p2p_policy.dart",
@@ -160,6 +177,14 @@ def check_run(run, repository, run_id):
         raise ValueError(f"CI has not passed: {run.get('status')}/{run.get('conclusion')}; follow the same run")
 
 
+def same_run(client, run):
+    """Re-read the run after its evidence: a rerun or update since then would pair new verdicts with old evidence."""
+    after = client.api(f"actions/runs/{run['id']}")
+    check_run(after, client.repository, run["id"])
+    if any(after[key] != run[key] for key in ["head_sha", "run_attempt", "updated_at"]):
+        raise ValueError("CI changed during queue evidence collection")
+
+
 def wait_for_run(client, run_id):
     """Observe one immutable run attempt; never dispatch, cancel, or rerun it."""
     identity, previous_state, announced_at = None, None, 0
@@ -205,18 +230,42 @@ def check_jobs(run, jobs, scope):
             raise ValueError(f"job contains a failed or unfinished step: {job['name']}")
 
 
-def summary_contents(artifact, archive, run, name):
+def artifact_members(artifact, archive, run, name, members, limit=8 * 1024 ** 2):
+    """Exactly the named members of one run's artifact, each read bounded; never extracted to disk."""
     provenance = artifact.get("workflow_run", {})
     if (artifact.get("name") != name or artifact.get("expired") is not False
             or provenance.get("id") != run["id"] or provenance.get("head_sha") != run["head_sha"]):
-        raise ValueError("summary artifact is expired or belongs to another source/run")
+        raise ValueError(f"{name} artifact is expired or belongs to another source/run")
     digest = "sha256:" + hashlib.sha256(archive).hexdigest()
     if artifact.get("digest") != digest:
-        raise ValueError("summary archive digest mismatch")
-    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-        if bundle.namelist() != [name + ".json"] or bundle.infolist()[0].file_size > 8 * 1024 ** 2:
-            raise ValueError("unexpected summary archive contents")
-        summary = json.loads(bundle.read(name + ".json"))
+        raise ValueError(f"{name} archive digest mismatch")
+    # Fixed words for whatever the zip library raises: its text can quote a name the run wrote, and zlib's error or an
+    # EOFError is none a caller handles. Only stored and deflated members are read, as upload-artifact writes them.
+    unreadable = ValueError(f"{name} archive cannot be read")
+    try:
+        bundle = zipfile.ZipFile(io.BytesIO(archive))
+    except Exception:
+        raise unreadable from None
+    with bundle:
+        entries = bundle.infolist()
+        if (sorted(bundle.namelist()) != sorted(members) or len(set(members)) != len(members)
+                or any(entry.file_size > limit or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                       for entry in entries)):
+            raise ValueError(f"unexpected {name} archive contents")
+        contents = {}
+        try:
+            for entry in entries:
+                # The uploader writes file_size. read(n) inflates at most n bytes; read() inflates all of a lying
+                # member first.
+                with bundle.open(entry) as member:
+                    contents[entry.filename] = member.read(entry.file_size)
+        except Exception:
+            raise unreadable from None
+    return contents
+
+
+def summary_contents(artifact, archive, run, name):
+    summary = json.loads(artifact_members(artifact, archive, run, name, [name + ".json"])[name + ".json"])
     if not isinstance(summary, dict):
         raise ValueError("invalid summary object")
     return summary

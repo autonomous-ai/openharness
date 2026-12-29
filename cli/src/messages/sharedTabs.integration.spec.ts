@@ -37,6 +37,9 @@ import { FakeBackend, resign, shareIdOf, type Pane } from './sharedTabsFixtures.
 const SHARE_ID = /^[a-f0-9]{24}$/
 const MAX_FRAME = 128 * 1024
 const NOT_IN_TAB = 'Not in this shared tab'
+// The daemon hands on a 4403's code alone, never the relay's words (#5366).
+const CLOSED_4403 = { code: 4403, reason: '' }
+const saidNotInTab = (m: Machine) => JSON.stringify(m.heard).includes(NOT_IN_TAB)
 
 interface Socket { ws: WebSocket; userId: string; machineId: string; share: string }
 
@@ -236,7 +239,8 @@ describe('shared tabs across three accounts, every piece real but the backend', 
 
     // Bob's machine is not admitted to Alice's tab, and a frame Alice addresses to it there is carried nowhere.
     await bob.relay.open(A)
-    await until(() => expect(bob.heard).toContainEqual({ sharedTabId: A, closed: { code: 4403, reason: NOT_IN_TAB } }))
+    await until(() => expect(bob.heard).toContainEqual({ sharedTabId: A, closed: CLOSED_4403 }))
+    expect(saidNotInTab(bob)).toBe(false)
     expect(relay.closes).toContainEqual({ share: A, machine: bob.id, code: 4403 })
     expect(await alice.relay.send(A, bob.id, { kind: 'probe' })).toBe(true)
     await until(() => expect(alice.heard).toContainEqual({ sharedTabId: A, undeliverable: bob.id }))
@@ -385,7 +389,8 @@ describe('shared tabs across three accounts, every piece real but the backend', 
   it('6. Alice removes Carol: the relay closes Carol\'s socket 4403 on its re-check, Carol forgets the tab, Bob\'s roster drops carol/web', async () => {
     const heard = carol.heard.length
     await alice.shared.removeMember(A, 'u-carol')
-    await until(() => expect(heardSince(carol, heard)).toContainEqual({ sharedTabId: A, closed: { code: 4403, reason: NOT_IN_TAB } }))
+    await until(() => expect(heardSince(carol, heard)).toContainEqual({ sharedTabId: A, closed: CLOSED_4403 }))
+    expect(saidNotInTab(carol)).toBe(false)
     expect(relay.closes).toContainEqual({ share: A, machine: carol.id, code: 4403 })
     await until(() => expect(carol.store.current(A)).toBeNull())
     expect(carol.shared.rosters()).toEqual([])
@@ -410,7 +415,8 @@ describe('shared tabs across three accounts, every piece real but the backend', 
   it('7. Alice stops sharing and shares tab-1 again: Bob is out, and the version carries on past the stopped share\'s', async () => {
     const before = published(A), heard = bob.heard.length
     await alice.shared.stop(A)
-    await until(() => expect(heardSince(bob, heard)).toContainEqual({ sharedTabId: A, closed: { code: 4403, reason: NOT_IN_TAB } }))
+    await until(() => expect(heardSince(bob, heard)).toContainEqual({ sharedTabId: A, closed: CLOSED_4403 }))
+    expect(saidNotInTab(bob)).toBe(false)
     await until(() => expect(bob.store.current(A)).toBeNull())
     expect(await alice.shared.share('tab-1', 'app')).toEqual({ sharedTabId: A })
     expect(published(A)).toBe(before + 2)
@@ -474,12 +480,12 @@ describe('Agent Messages between two accounts, each daemon\'s whole service over
         onNotice: (l) => { notices.add(l); return () => notices.delete(l) },
       },
     })
-    const service = startAgentMessages(core, { stateDir: join(dataDir, 'agent-messages'), inboxRoot: join(dataDir, 'inbox'), dataDir,
+    const service = startAgentMessages(core, { stateDir: join(dataDir, 'agent-messages'), inboxRoot: join(dataDir, 'inbox'), dataDir, answerWaitMs: 0, ownAgents: async () => [],
       // Each account here has one machine: nothing goes over a paired relay.
-      rpc: async () => { throw new MessageError('NO_PEER_LINK', 'That machine is not paired with this one.') },
+      rpc: async () => { throw new MessageError('NO_PEER_LINK') },
       watchSetting: () => () => {}, onTabFrame: (l) => { frames.add(l); return () => frames.delete(l) }, now: () => clock,
       // No test starts the real gh.
-      tasks: async () => { throw new MessageError('GH_MISSING', 'No gh runs in this test.') } })
+      tasks: async () => { throw new MessageError('GH_MISSING') } })
     return { id, userId, email, identity, relay, service, typed, notices,
       ask: (payload) => Promise.resolve(service.requests.agent_messages(payload, { local: true, owner: true })) as Promise<Record<string, unknown>> }
   }
@@ -523,25 +529,27 @@ describe('Agent Messages between two accounts, each daemon\'s whole service over
     desk(alice2)
     await until(async () => expect((await alice2.ask({ action: 'shares' }) as { rosters: Roster[] }).rosters[0].members.map((m) => m.accountId)).toEqual(['u-bob']))
     expect(await bob2.ask({ action: 'share_add', sharedTabId: tab, harness: { machineId: bob2.id, agentId: 'api', name: 'api', engine: 'claude' } })).toEqual({ queued: true })
-    await until(async () => expect(String((await alice2.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}api +Claude Code/m))
-    await until(async () => expect(String((await bob2.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}lead +Codex/m))
+    await until(async () => expect(String((await alice2.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}bob\/api-api +Claude Code/m))
+    await until(async () => expect(String((await bob2.ask({ action: 'send', pane: '%1' })).roster)).toMatch(/^ {2}alice\/lead-lead +Codex/m))
   })
 
   it('2. Alice → Bob: through the tab, typed into Bob\'s api headed with Alice\'s account, and Alice sees it delivered', async () => {
     const sent = await alice2.ask({ action: 'send', pane: '%1', to: 'api', text: 'the build is green' }) as { id: string; recipients: Array<Record<string, unknown>> }
-    expect(sent.recipients).toEqual([expect.objectContaining({ name: 'api', state: 'queued' })])
-    expect(typedOf(bob2, sent.id)).toEqual([['api', expect.stringContaining(`[${sent.id} from lead · alice's account · Codex · alice-ma]\nthe build is green`), expect.any(String)]])
-    // Alice's next look asks Bob's daemon, through the tab, what became of it.
+    expect(sent.recipients).toEqual([expect.objectContaining({ name: 'bob/api-api', state: 'queued' })])
+    // Named as Bob's daemon lists her lead (test 1), from its roster and the lead's agent id: never the name Alice's
+    // daemon wrote, `lead-lead` (the leader's decision 4, one name in every place).
+    expect(typedOf(bob2, sent.id)).toEqual([['api', expect.stringContaining(`[${sent.id} from alice/lead-lead · alice's account · Codex · alice-ma]\nthe build is green`), expect.any(String)]])
+    // Bob's daemon pushes Alice's what became of it, through the tab.
     await tick()
     await until(async () => expect(await statusOf(alice2, sent.id)).toMatchObject({ machineId: bob2.id, agentId: 'api', state: 'delivered', via: 'prompt' }))
   })
 
   it('3. Bob → Alice the same way: logged on Alice\'s computer under her desk tab, and Bob sees it delivered', async () => {
     const sent = await bob2.ask({ action: 'send', pane: '%1', to: 'lead', text: 'thanks, rebasing' }) as { id: string }
-    expect(typedOf(alice2, sent.id)).toEqual([['lead', expect.stringContaining(`[${sent.id} from api · bob's account · Claude Code · bob-mini]\nthanks, rebasing`), expect.any(String)]])
+    expect(typedOf(alice2, sent.id)).toEqual([['lead', expect.stringContaining(`[${sent.id} from bob/api-api · bob's account · Claude Code · bob-mini]\nthanks, rebasing`), expect.any(String)]])
     expect((await history(alice2)).find((m) => m.id === sent.id)!.tabId).toBe('tab-1')
     expect((await history(bob2)).find((m) => m.id === sent.id)!.tabId).toBe(tab)
-    // Bob's daemon asks at its next look that is REMOTE_STATUS_MS after its last.
+    // Alice's daemon pushes Bob's what became of it, through the tab.
     await until(async () => { await tick(); expect(await statusOf(bob2, sent.id)).toMatchObject({ machineId: alice2.id, agentId: 'lead', state: 'delivered' }) })
   })
 
@@ -549,11 +557,11 @@ describe('Agent Messages between two accounts, each daemon\'s whole service over
     relay2.goAway(bob2.id)
     await until(() => expect(relay2.live.has(`${tab}:${bob2.id}`)).toBe(false))
     const sent = await alice2.ask({ action: 'send', pane: '%1', to: 'api', text: 'when you are back' }) as { id: string; recipients: Array<Record<string, unknown>> }
-    expect(sent.recipients).toEqual([{ name: 'api', state: 'queued', reason: 'bob\'s computer is away: handed over once it is back' }])
+    expect(sent.recipients).toEqual([{ name: 'bob/api-api', state: 'queued', reason: 'bob\'s computer is away: handed over once it is back.' }])
     // Tried again while he is away: still waiting, never dropped.
     await tick(60_000)
     await tick()
-    expect(await statusOf(alice2, sent.id)).toMatchObject({ state: 'queued', reason: 'bob\'s computer is away: handed over once it is back' })
+    expect(await statusOf(alice2, sent.id)).toMatchObject({ state: 'queued', reason: 'bob\'s computer is away: handed over once it is back.' })
     expect(typedOf(bob2, sent.id)).toEqual([])
     relay2.comeBack(bob2.id)
     await until(() => expect(relay2.live.has(`${tab}:${bob2.id}`)).toBe(true))
@@ -615,8 +623,8 @@ describe('Agent Messages between two accounts, each daemon\'s whole service over
     carol2.relay.closeAll()
     await until(() => expect(relay2.live.has(`${tab}:${carol2!.id}`)).toBe(false))
     const sent = await alice2.ask({ action: 'send', pane: '%1', to: 'web', text: 'are you there?' }) as { id: string; recipients: Array<Record<string, unknown>> }
-    const away = { state: 'queued', reason: 'carol\'s computer is away: handed over once it is back' }
-    expect(sent.recipients).toEqual([{ name: 'web', ...away }])
+    const away = { state: 'queued', reason: 'carol\'s computer is away: handed over once it is back.' }
+    expect(sent.recipients).toEqual([{ name: 'carol/web-web', ...away }])
     for (let i = 0; i < 6; i++) await tick(60_000)
     expect(await statusOf(alice2, sent.id)).toMatchObject(away)
     expect(typedOf(carol2, sent.id)).toEqual([])

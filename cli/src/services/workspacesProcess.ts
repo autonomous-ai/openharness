@@ -11,7 +11,7 @@
  * removed on a timer (#4166). The git work is this process's alone: a hang or a crash in it costs workspaces, and the
  * master starts them again.
  */
-import type { AgentView, CoreApi } from '../core/api.js'
+import type { AgentView, CoreApi, CorePorts, ServiceRequests } from '../core/api.js'
 import { ACCOUNT_BACKEND_OFF, CONVERSATIONS_OFF, AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, DELIVERIES_OFF, emptyPorts, LANE_OFF, resolveAgent, TERMINALS_OFF } from '../core/api.js'
 import { gitProjectFolderOf } from '../lib/gitProjectFolder.js'
 import { errorKind } from '../lib/log.js'
@@ -31,7 +31,7 @@ export interface WorkspacesServiceOptions {
   /** Swapped in tests for one that does not touch the real socket or process. */
   run?: typeof runServiceProcess
   /** Swapped in tests for workspaces that touch no repository. */
-  start?: typeof startWorkspaces
+  start?: (core: CoreApi, ports: CorePorts) => ServiceRequests | void
 }
 
 const isSession = (value: unknown): value is RegisteredSession =>
@@ -90,8 +90,8 @@ export function workspacesCoreApi(
       summaries: UNASKED.summaries,
     },
     // The workspaces drive no agent: these are never asked of them.
-    turns: { send: () => {}, stop: () => {}, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
-    questions: { answer: () => {}, answerReviewed: async () => false },
+    turns: { send: () => {}, stop: async () => false, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
+    questions: { answer: () => {}, answerReviewed: async () => false, open: async () => null },
     transcripts: { databaseHistory: () => undefined, lastTurn: UNASKED.lastTurn },
 
     account: {
@@ -103,7 +103,7 @@ export function workspacesCoreApi(
       ...ACCOUNT_BACKEND_OFF,
       ...UNASKED.account,
     },
-    clients: { viewerChanged: () => {}, viewerFrame: () => false, gridNamed: () => {}, gridModelsChanged: () => {}, dshInstallStatus: () => {}, windows: () => {}, observer: () => false, ...UNASKED.clients },
+    clients: { viewerChanged: () => {}, viewerFrame: () => false, gridNamed: () => {}, dshInstallStatus: () => {}, windows: () => {}, observer: () => false, ...UNASKED.clients },
     daemon: DAEMON_UNKNOWN,
     wifi: UNASKED.wifi,
   }
@@ -129,10 +129,13 @@ export function runWorkspacesService(options: WorkspacesServiceOptions): Service
   const renamed = (agentId: string): void => { void core?.query('branchNamed', { agentId }).catch(() => {}) }
   const api = workspacesCoreApi(options.dataDir, { live: () => live }, renamed)
   api.agents.follow = lifecycle.follow
-  api.usage = processCoreApi(options.dataDir, 'workspaces', {
+  // Its usage and counts are the light services' (processCoreApi.ts); the rest of its API is its own.
+  const light = processCoreApi(options.dataDir, 'workspaces', {
     ask: (query, payload) => core?.query(query, payload) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
-  }).usage
-  ;(options.start ?? startWorkspaces)(publisher.scope(api), ports)
+  })
+  api.usage = light.usage
+  api.count = light.count
+  const answers = (options.start ?? startWorkspaces)(publisher.scope(api), ports) ?? {}
   if (!ports.workspaces) throw new Error('workspaces did not start')
   const workspaces = ports.workspaces
 
@@ -142,8 +145,10 @@ export function runWorkspacesService(options: WorkspacesServiceOptions): Service
     socketPath: options.socketPath,
     machineId: options.machineId,
     token: options.token,
-    // The apps ask workspaces nothing: only the core does, for the git it runs none of (core/workspacesLink.ts).
+    // The core asks for the git it runs none of (core/workspacesLink.ts); the apps follow and stop a clone from its pane
+    // (`project_clone_watch`, `project_clone_cancel`), which workspaces' start answers.
     requests: {
+      ...answers,
       prepareFolder: (payload) => {
         const project = gitProjectFolderOf(payload.project)
         return project ? workspaces.prepareFolder(project, { cloneFallback: payload.cloneFallback === true })

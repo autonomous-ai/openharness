@@ -580,7 +580,7 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
           ),
         ] else ...[
           Text(
-            '1. Install Harness for macOS, Windows or Linux.',
+            '1. Install Tim for macOS, Windows or Linux.',
             style: boxMonoStyle(),
           ),
           const SizedBox(height: 4),
@@ -592,7 +592,7 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
             spacing: 8,
             children: [
               _button(
-                'Download Harness',
+                'Download Tim',
                 () => unawaited(_download()),
                 focus: _guideFocus,
               ),

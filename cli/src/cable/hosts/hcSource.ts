@@ -19,7 +19,7 @@ import { hcPaneKey, type HcClient, type HcPrompt, type HcStatus, type HcTerminal
 import { MAX_AGENTS, MAX_CWD, shown } from './herdrSource.js'
 import { MAX_TEXT } from './orca.js'
 import { SocketAttempts } from './socketAttempts.js'
-import type { Caps, HostAgent, HostAgentState, HostSource, PaneSwitch, SendResult } from './types.js'
+import type { Caps, HostAgent, HostAgentState, HostSource, PaneSwitch, SendKind, SendResult } from './types.js'
 import type { SocketFault } from './unixSocket.js'
 
 const STATES: Record<HcStatus, HostAgentState> = { idle: 'idle', working: 'working', blocked: 'needs-you', done: 'done', error: 'error' }
@@ -86,6 +86,8 @@ export class HcSource implements HostSource {
   private over = 0
   /** The terminals the client left out past its own bound, this subscription's. */
   private unkept = 0
+  /** Ends the promise of this start, once its first snapshot came, its subscription ended or it stopped. */
+  private firstSnapshot: (() => void) | undefined
   private readonly attempts = new SocketAttempts({
     name: 'herdr-app',
     socketStamp: () => this.deps.client.socketStamp(),
@@ -101,15 +103,23 @@ export class HcSource implements HostSource {
 
   constructor(private readonly deps: HcSourceDeps) {}
 
-  start(): void {
-    if (this.running) return
+  /** Ends once this start's first snapshot has: Herdr's agents taken, the subscription failed, or the source stopped
+   *  meanwhile; with no socket, at once. The dial's greeting waits for it (devices.ts dialAttached), so its first list
+   *  holds Herdr's agents. A start while it runs ends at once. */
+  start(): Promise<void> {
+    if (this.running) return Promise.resolve()
     this.running = true
+    const first = new Promise<void>((resolve) => { this.firstSnapshot = resolve })
     this.attempts.start()
+    // No subscription opened: no socket, and nothing to wait for.
+    if (!this.subscription) this.firstSnapshotEnded()
+    return first
   }
 
   stop(): void {
     if (!this.running) return
     this.running = false
+    this.firstSnapshotEnded()
     this.close()
     this.attempts.stop()
     this.clear()
@@ -138,12 +148,13 @@ export class HcSource implements HostSource {
 
   /** The dial's words, as the observed source says them. Its own state refuses first; the client reads the terminal
    *  again before it types (hcClient.ts). */
-  async send(agent: HostAgent, text: string): Promise<SendResult> {
+  async send(agent: HostAgent, text: string, what: SendKind = 'plain'): Promise<SendResult> {
     const row = this.find(agent.id)
     const name = (row?.agent ?? agent).name
     const refuse = (what: 'busy' | 'waiting' | 'too-long' | 'no-answer', reason: string): SendResult => {
       this.deps.count(what)
-      return { ok: false, reason }
+      // Busy alone may wait for its prompt (#5177).
+      return what === 'busy' ? { ok: false, reason, busy: true } : { ok: false, reason }
     }
     const busy = `${name} is busy. Say it when it is done.`
     const silent = `${name} did not answer.`
@@ -154,6 +165,8 @@ export class HcSource implements HostSource {
     if (row.status === 'working') return refuse('busy', busy)
     // An agent that errored is at no prompt to take them (spec Q7).
     if (row.status === 'error') return refuse('no-answer', silent)
+    // A card's words are for the session that rang: hc names none, and holds a send up to a minute before it types it.
+    if (what !== 'plain') return refuse('no-answer', silent)
     const answer = await this.deps.prompt(row.address, row.agent.engine, text)
     if (answer.outcome === 'sent') {
       this.deps.count('herdr-app')
@@ -243,6 +256,8 @@ export class HcSource implements HostSource {
     this.subscription = this.deps.client.subscribe({
       snapshot: (terminals) => {
         listed = true
+        // Its waiters run once these terminals are taken.
+        this.firstSnapshotEnded()
         this.attempts.started()
         // Before the rows, whose change a listener may answer with a stop.
         this.attempts.listed()
@@ -262,7 +277,13 @@ export class HcSource implements HostSource {
   private closed(listed: boolean, reason: SocketFault): void {
     this.subscription = undefined
     this.following = false
+    this.firstSnapshotEnded()
     this.attempts.failed(!listed && (reason === 'rejected' || reason === 'bad_answer') ? 'list' : 'closed', reason)
+  }
+
+  private firstSnapshotEnded(): void {
+    this.firstSnapshot?.()
+    this.firstSnapshot = undefined
   }
 
   private close(): void {

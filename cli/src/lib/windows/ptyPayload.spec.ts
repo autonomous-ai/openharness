@@ -1,4 +1,5 @@
 import { execFileSync } from 'child_process'
+import * as fs from 'fs'
 import { existsSync, realpathSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -11,9 +12,12 @@ import {
 } from './ptyPayload.js'
 import { writeExecutable } from '../../testing/executableFixture.js'
 
+// Spy-able, for a removal that fails.
+vi.mock('fs', async (original) => ({ ...await original<object>() }))
+
 let tmp: string
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'pty-payload-')) })
-afterEach(() => { vi.useRealTimers(); rmSync(tmp, { recursive: true, force: true }) })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); rmSync(tmp, { recursive: true, force: true }) })
 
 function zipOf(names: readonly string[]): Buffer {
   const src = join(tmp, 'src'); rmSync(src, { recursive: true, force: true }); mkdirSync(src)
@@ -161,6 +165,17 @@ describe('preparePtyPayload failure kinds', () => {
     expect(err).not.toBeInstanceOf(PtyPayloadRefused)
     expect(leftovers()).toEqual([])
   })
+  it('an unzip tool that fails keeps its own error when Windows still holds the zip it was handed', async () => {
+    // What Windows answers to the removal of a file a scan still holds.
+    const held = (path: unknown) => String(path).endsWith('payload.zip') && existsSync(String(path))
+    const busy = () => Object.assign(new Error('EBUSY: fixture'), { code: 'EBUSY' })
+    const rm = fs.rmSync, unlink = fs.unlinkSync
+    vi.spyOn(fs, 'rmSync').mockImplementation((path, options) => { if (held(path)) throw busy(); rm(path, options) })
+    vi.spyOn(fs, 'unlinkSync').mockImplementation((path) => { if (held(path)) throw busy(); unlink(path) })
+    const err = await run({ download: async () => Buffer.from('not a zip') }).catch((e) => e)
+    expect(err).toBeInstanceOf(PtyPayloadUnpackFailed)
+    expect((err as PtyPayloadUnpackFailed).reason).toMatch(/^Command failed/)
+  })
   it('an unzip that fails is no refusal: it carries the verified bytes, which a later prepare unpacks without a download', async () => {
     const zip = zipOf(PTY_PAYLOAD_FILES)
     let downloads = 0
@@ -173,6 +188,27 @@ describe('preparePtyPayload failure kinds', () => {
     const again = await preparePtyPayload(entry, tmp + '/rt', { download: async () => { downloads++; return zip }, signatures: signed, probe: goodProbe(), serve: async () => {} }, err.zip)
     expect(downloads).toBe(1)
     expect(readdirSync(again.staging).sort()).toEqual([...PTY_PAYLOAD_FILES].sort())
+  })
+  // The terminal app is no longer on Windows (#5058): a payload without it is complete, and one an earlier release
+  // published, which still holds it, is taken too, without it, so this CLI moves to a host published before it. Nothing
+  // else extra.
+  it('takes a payload without harness-tui.exe, and an earlier one that still holds it, and refuses any other file', async () => {
+    const without = PTY_PAYLOAD_FILES.filter((name) => name !== 'harness-tui.exe')
+    expect(readdirSync((await run({}, without)).staging).sort()).toEqual([...without].sort())
+    expect(readdirSync((await run({}, [...without, 'harness-tui.exe'])).staging).sort()).toEqual([...without].sort())
+    const err = await run({}, [...without, 'other.exe']).catch((e) => e)
+    expect(err).toBeInstanceOf(PtyPayloadRefused)
+    expect(err.code).toBe('WRONG_FILES')
+    // By that name only a file: a folder is refused, not deleted with what it holds.
+    const unzip = async (_zip: Buffer, dest: string) => {
+      for (const name of without) writeFileSync(join(dest, name), name)
+      mkdirSync(join(dest, 'harness-tui.exe', 'inside'), { recursive: true })
+    }
+    const before = leftovers()
+    const folder = await run({ unzip }, without).catch((e) => e)
+    expect(folder).toBeInstanceOf(PtyPayloadRefused)
+    expect(folder.code).toBe('WRONG_FILES')
+    expect(leftovers()).toEqual(before)
   })
   it('a probe that rejects is a refusal', async () => {
     await expect(run({ probe: async () => { throw new Error('exit 1') } })).rejects.toBeInstanceOf(PtyPayloadRefused)

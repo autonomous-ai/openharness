@@ -126,6 +126,17 @@ describe('attention visit at this desk', () => {
     expect(await pending).toMatchObject({ ok: false, active: false })
     expect(f.frames.at(-1)?.payload.op).toBe('cancel')
     f.offline()
-    expect((await f.visit.command(open)).ok).toBe(false)
+    expect(await f.visit.command(open)).toMatchObject({ ok: false, error: 'Open Tim on this computer.' })
+  })
+
+  it('names the desktop app Tim when it has no pane or does not answer', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    f.focus(undefined)
+    expect(await f.visit.command(open)).toMatchObject({ ok: false, error: 'Select a terminal pane in Tim first.' })
+    f.focus({ connId: 'first', machineId: 'local', agentId: 'origin' })
+    const pending = f.visit.command(open)
+    await vi.advanceTimersByTimeAsync(101)
+    expect(await pending).toMatchObject({ ok: false, error: 'The app did not answer. Reopen Tim.' })
   })
 })

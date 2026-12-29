@@ -19,6 +19,7 @@ import { existsSync, realpathSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
 import { resolveBinaryOnPath } from '../src/lib/binaryOnPath.js'
 import { fakeCmux, touchStore, type FakeCmux, type FakeCmuxSession } from '../src/testing/fakeCmux.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
@@ -133,7 +134,7 @@ describe.skipIf(process.platform !== 'darwin')("cmux's agents on the dial, from 
     relay.speech = words
     const since = dial.messages.length
     dial.send({ t: 'voice.begin', agentId, uploadId, sr: 16_000, lang: 'en' })
-    dial.audio(Buffer.alloc(3_200, 1))
+    for (const frame of heardClip()) dial.audio(frame)
     dial.send({ t: 'voice.end', uploadId })
     return dial.next((m) => m.t === 'voice.transcript' || m.t === 'voice.error', 45_000, 'the answer to its words', since)
   }
@@ -209,15 +210,28 @@ describe.skipIf(process.platform !== 'darwin')("cmux's agents on the dial, from 
       expect(run.args.join(' ')).not.toContain('run the spoken tests')
     }
 
-    // 6. Working, it takes none, and nothing is pasted.
+    // 6. Working, it takes none at once: the words are held and answered as sent, nothing is pasted, and they are pasted
+    // once when its store says it is at its prompt (#5177).
     since = dial.messages.length
     fake.set({ sessions: [record('running')], mode: 'automation' })
     touchStore(home, 'claude')
     await dial.next((m) => m.t === 'turn.started' && m.agentId === id, 45_000, 'its next turn started', since)
-    const pastes = () => fake.calls().filter((run) => run.args.includes('paste')).length
+    const pastes = () => fake.calls().filter((run) => run.args.includes('paste'))
+    const spoke = dial.messages.length
+    const toasts = () => dial.messages.slice(spoke).filter((m) => m.t === 'toast').map((m) => m.text)
     expect(await speak(dial, relay, id, 'not now', 'spoken-3'))
-      .toMatchObject({ t: 'voice.error', message: 'api is busy. Say it when it is done.' })
-    expect(pastes()).toBe(1)
+      .toMatchObject({ t: 'voice.transcript', text: 'not now', agentId: id })
+    await said(d, `cable: outside hold · held ${String(id)} · 7 chars · queued`)
+    await until('the queued toast', () => toasts().includes('Queued for api.'), 30_000, 50)
+    expect(pastes()).toHaveLength(1)
+    fake.set({ sessions: [record('idle')], mode: 'automation' })
+    touchStore(home, 'claude')
+    await said(d, `cable: outside hold · sent ${String(id)} · 7 chars · ok`)
+    await until('the sent toast', () => toasts().includes('Sent to api.'), 30_000, 50)
+    expect(pastes().map((run) => run.stdin)).toEqual(['run the spoken tests', 'not now'])
+    expect(toasts()).toEqual(['Queued for api.', 'Sent to api.'])
+    for (const run of fake.calls()) expect(run.args.join(' ')).not.toContain('not now')
+    expect(d.log()).not.toContain('not now')
 
     // 7. Its process ended: the next read leaves it out, and the row goes.
     since = dial.messages.length

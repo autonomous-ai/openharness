@@ -271,9 +271,15 @@ describe('Orca actions', () => {
     const fake = fakeOrca('exit 3')
     const orca = createOrcaActions({ ...orcaDeps(), onPath: () => fake.file })
     expect(await orca.send(HANDLE, 'hi')).toBe(false)
-    expect(await orcaDeps().run(fake.file, [], 10_000)).toEqual({ code: 3, stdout: '' })
+    expect(await orcaDeps().run(fake.file, [], 10_000)).toEqual({ code: 3, stdout: '', stderr: '' })
     // A binary that cannot start has no exit code.
-    expect(await orcaDeps().run(join(dir, 'missing'), [], 10_000)).toEqual({ code: null, stdout: '' })
+    expect(await orcaDeps().run(join(dir, 'missing'), [], 10_000)).toEqual({ code: null, stdout: '', stderr: '' })
+  })
+
+  // kitty's focus read tells no match from a refusal by it: both exit 1 (kitty.ts focusedWindows).
+  it("a run's stderr is in its answer", async () => {
+    const fake = fakeOrca('echo nope >&2\nexit 1')
+    expect(await orcaDeps().run(fake.file, [], 10_000)).toEqual({ code: 1, stdout: '', stderr: 'nope\n' })
   })
 
   it('a run its file or an argument refuses before starting, a NUL byte in it, has no exit code and leaves no deadline', async () => {
@@ -284,10 +290,16 @@ describe('Orca actions', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  // kitty's focus read gives each run what is left of a deadline on the devices' performance.now() clock, a fraction.
+  it('a run whose timeout is a fraction of a millisecond runs the command', async () => {
+    const fake = fakeOrca('exit 3')
+    expect(await orcaDeps().run(fake.file, [], 1999.5)).toEqual({ code: 3, stdout: '', stderr: '' })
+  })
+
   // tmux's answer is what it printed: the pane's process (tmux.ts).
   it('run answers what the command printed', async () => {
     const fake = fakeOrca('echo 4242')
-    expect(await orcaDeps().run(fake.file, [], 10_000)).toEqual({ code: 0, stdout: '4242\n' })
+    expect(await orcaDeps().run(fake.file, [], 10_000)).toEqual({ code: 0, stdout: '4242\n', stderr: '' })
   })
 
   /** A `run` that holds each command until the test lets it end. */
@@ -500,11 +512,12 @@ describe('Orca adapter', () => {
       expect(adapter.paneOf({ ...madeBy(null), hints: { ORCA_TERMINAL_HANDLE: '--help' } })).toBeUndefined()
     })
 
-    // No maker is read on Windows (no `ps`): the handle stays the agent's own there.
-    it('Windows: the agent\'s own, as today', () => {
+    // The devices read the maker on Windows too, from the PTY host's process table: a handle is held there as elsewhere.
+    it('Windows: the agent\'s own only when Orca made its terminal, as elsewhere', () => {
       const { logs, adapter } = logged('win32')
-      for (const owner of [undefined, null, 'orca']) expect(adapter.paneOf(madeBy(owner)), String(owner)).toEqual(own)
-      expect(logs).toEqual([])
+      expect(adapter.paneOf(madeBy('orca'))).toEqual(own)
+      for (const owner of [undefined, null, 'wezterm']) expect(adapter.paneOf(madeBy(owner)), String(owner)).toEqual(held)
+      expect(logs).toEqual(['[device] orca · held'])
     })
 
     it('a held terminal takes a tap alone: the switch runs, a rest and words do nothing', async () => {
@@ -610,7 +623,7 @@ describe('a switch activates its terminal\'s worktree first', () => {
       expect(await shown, end).toBe('ok')
       expect(lines, end).toEqual(['[device] orca activate · failed'])
     }
-    // An activate that worked and a switch that failed: the switch's outcome.
+    // An activate that worked and a switch that failed: the switch's outcome, and the switch's line alone.
     const { waiting, lines, adapter, settled } = activating()
     const shown = adapter.show(pane(HANDLE), 'a1')
     await settled()
@@ -618,6 +631,30 @@ describe('a switch activates its terminal\'s worktree first', () => {
     await vi.waitFor(() => expect(waiting).toHaveLength(2))
     waiting[1](1)
     expect(await shown).toBe('failed')
+    expect(lines).toEqual(['[device] orca switch · failed'])
+  })
+
+  // 2026-12-07, a Pro swipe between Orca tabs left no line: a switch Orca refused is told apart from one never asked.
+  it('a switch that fails, times out or throws says one line with no id; one that works says none', async () => {
+    for (const end of ['code 1', 'timeout', 'throw'] as const) {
+      const { calls, waiting, refusing, lines, adapter, settled } = activating()
+      const shown = adapter.show(pane(OTHER), 'a1')
+      await settled()
+      expect(calls, end).toEqual([switched(OTHER)])
+      if (end === 'throw') {
+        refusing[0]()
+        await expect(shown).rejects.toThrow('made up')
+      } else {
+        waiting[0](end === 'code 1' ? 1 : null)
+        expect(await shown, end).toBe('failed')
+      }
+      expect(lines, end).toEqual(['[device] orca switch · failed'])
+    }
+    const { waiting, lines, adapter, settled } = activating()
+    const shown = adapter.show(pane(OTHER), 'a1')
+    await settled()
+    waiting[0]()
+    expect(await shown).toBe('ok')
     expect(lines).toEqual([])
   })
 
@@ -641,6 +678,61 @@ describe('a switch activates its terminal\'s worktree first', () => {
     expect(await typed).toBe(true)
     expect(calls).toHaveLength(3)
     expect(told).toEqual([[HANDLE, 1]])
+  })
+})
+
+// A card's words are for the session that rang: in the wait for a switch the person may have cleared it, and what is typed
+// then reaches another.
+describe('a card\'s words in an Orca terminal', () => {
+  const pane = { adapter: 'orca', id: HANDLE }
+  /** The switch under way, held until it is let go, and what ran after it. */
+  const switching = () => {
+    const sent: string[][] = []
+    let release = (): void => {}
+    const run: OrcaDeps['run'] = (_file, args) => {
+      if (args[1] !== 'switch') {
+        sent.push(args)
+        return Promise.resolve({ code: 0, stdout: '' })
+      }
+      return new Promise((resolve) => { release = () => resolve({ code: 0, stdout: '' }) })
+    }
+    const adapter = createOrcaAdapter({ ...quietDeps(), run })
+    const shown = adapter.show(pane, 'a1')
+    return { sent, adapter, shown, release: () => release() }
+  }
+
+  it('are asked of once the switch they waited for is over, and typed only while their session is at its prompt', async () => {
+    for (const still of [true, false]) {
+      const { sent, adapter, shown, release } = switching()
+      const asked = vi.fn(() => still)
+      const typed = adapter.type(pane, 'yes', 'claude', asked, 'S1')
+      release()
+      await shown
+      expect(await typed).toBe(still || 'busy')
+      expect(asked).toHaveBeenCalledTimes(1)
+      expect(sent.map((args) => args[1])).toEqual(still ? ['send'] : [])
+      expect(adapter.pins).toBe(true)
+    }
+  })
+
+  it('with nothing to ask are not typed', async () => {
+    const { sent, adapter, shown, release } = switching()
+    const typed = adapter.type(pane, 'yes', 'claude', undefined, 'S1')
+    release()
+    await shown
+    expect(await typed).toBe('busy')
+    expect(sent).toEqual([])
+  })
+
+  it('a plain voice\'s are typed after the switch, and nothing is asked', async () => {
+    const { sent, adapter, shown, release } = switching()
+    const asked = vi.fn(() => false)
+    const typed = adapter.type(pane, 'run the tests', 'claude', asked)
+    release()
+    await shown
+    expect(await typed).toBe(true)
+    expect(asked).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(1)
   })
 })
 
@@ -1239,10 +1331,10 @@ describe("Orca's commands on Windows", () => {
     vi.useRealTimers()
   })
 
-  /** execFile, once, answering exit 0 with [stdout] and starting nothing. */
+  /** execFile, once, answering exit 0 with [stdout], nothing on stderr, and starting nothing. */
   function answeredOnce(stdout = '') {
-    vi.mocked(execFile).mockImplementationOnce(((_file: string, _args: string[], _options: object, callback: (error: null, stdout: string) => void) => {
-      callback(null, stdout)
+    vi.mocked(execFile).mockImplementationOnce(((_file: string, _args: string[], _options: object, callback: (error: null, stdout: string, stderr: string) => void) => {
+      callback(null, stdout, '')
       return new ChildProcess()
     }) as never)
   }
@@ -1259,7 +1351,7 @@ describe("Orca's commands on Windows", () => {
   it('run starts orca.exe with the text as one argument, unchanged, hidden, with no shell and no environment of its own', async () => {
     answeredOnce('ok')
     const args = ['terminal', 'send', '--terminal', HANDLE, TEXT, '--enter', '--json']
-    expect(await orcaDeps('win32').run(ORCA_EXE, args, 10_000)).toEqual({ code: 0, stdout: 'ok' })
+    expect(await orcaDeps('win32').run(ORCA_EXE, args, 10_000)).toEqual({ code: 0, stdout: 'ok', stderr: '' })
     expect(vi.mocked(execFile).mock.calls.at(-1)).toEqual([ORCA_EXE, args, { timeout: 10_000, killSignal: 'SIGKILL', windowsHide: true }, expect.any(Function)])
   })
 
@@ -1274,7 +1366,7 @@ describe("Orca's commands on Windows", () => {
     const exe = place(join(root, 'Code.exe'))
     const script = place(join(root, '8a14f0cc1b', 'resources', 'app', 'out', 'cli.js'))
     answeredOnce()
-    expect(await orcaDeps('win32').run(launcher, ['--list-extensions'], 10_000)).toEqual({ code: 0, stdout: '' })
+    expect(await orcaDeps('win32').run(launcher, ['--list-extensions'], 10_000)).toEqual({ code: 0, stdout: '', stderr: '' })
     const [file, args, options] = vi.mocked(execFile).mock.calls.at(-1)! as unknown as [string, string[], { env?: NodeJS.ProcessEnv; windowsHide?: boolean }]
     expect([file, args]).toEqual([exe, [script, '--list-extensions']])
     expect(options.windowsHide).toBe(true)
@@ -1362,7 +1454,7 @@ describe("Orca's commands on Windows", () => {
   it('on macOS a batch file runs as named, and stopping a watch sends its signal', async () => {
     vi.mocked(endProcessTree).mockClear()
     answeredOnce()
-    expect(await orcaDeps('darwin').run('/made/up/orca.cmd', [TEXT], 10_000)).toEqual({ code: 0, stdout: '' })
+    expect(await orcaDeps('darwin').run('/made/up/orca.cmd', [TEXT], 10_000)).toEqual({ code: 0, stdout: '', stderr: '' })
     expect(vi.mocked(execFile).mock.calls.at(-1)!.slice(0, 2)).toEqual(['/made/up/orca.cmd', [TEXT]])
     const child = fakeChild(4321)
     createOrcaReads({ ...orcaDeps('darwin'), onPath: () => FAKE_PATH_ORCA, exists: () => false }).watchOrcaFocus(() => {}).stop()

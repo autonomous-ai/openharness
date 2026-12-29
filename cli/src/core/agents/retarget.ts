@@ -12,6 +12,7 @@
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
 import type { BackendSocket } from '../../backendSocket.js'
+import { namingEnded, namingNone } from './restart.js'
 import * as opencodeLaunch from '../../engines/launchControl.js'
 import { binaryOnPath } from '../../lib/binaryOnPath.js'
 import { builtinSqlite } from '../../lib/sqliteBuiltin.js'
@@ -19,8 +20,7 @@ import { describeGridLaunch, gridEnvVarNames } from '../../lib/gridLaunchWire.js
 import { validateLaunchOverrides, type LaunchOverridesDeps, type LaunchSource } from '../../lib/launchOverrides.js'
 import { codeOrLength, sid } from '../../lib/log.js'
 import { matchesLaunchReceipt, type registry, type RegisteredSession } from '../../lib/registry.js'
-import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
-import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
+import { publishEngine, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { bypassPermissionFor, restartAgent } from '../../lib/restartAgent.js'
 import type { RuntimeProfileManager } from '../../lib/runtimeProfile.js'
 import { parseRuntimeProfile } from '../../lib/runtimeProfileWire.js'
@@ -31,8 +31,9 @@ import type { MoveConversation } from '../../engines/facets/providerMove.js'
 import { engineBin } from '../../lib/engineBin.js'
 import { sessionCodexHome } from '../../lib/engineHomes.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
-import { sameProcessIdentity, terminalRouteKey } from '../../lib/terminalRuntime.js'
-import { workspaceMissing } from '../../lib/workspaceCheck.js'
+import { paneServers } from '../../lib/paneServers.js'
+import { terminalRouteKey } from '../../lib/terminalRuntime.js'
+import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import type { createLaunchHelpers } from './launch.js'
 import type { PaneSwap } from './swap.js'
 import { createLaunchAuthority } from './launchAuthority.js'
@@ -52,14 +53,15 @@ export interface RetargetDeps {
   /** Whether a purge holds this agent (PurgeAgentService.busy). */
   purgeBusy: (agentId: string) => boolean | undefined
   /** The backends, and each runtime's own: a row is retargeted in the pane it is in (`restartTargetOf`). */
-  terminals: Pick<TerminalBackendCoordinator, 'backendFor' | 'instances'>
+  terminals: Pick<TerminalBackendCoordinator, 'backendFor' | 'instances' | 'serverOf'>
   registry: typeof registry
   runtimeProfiles: Pick<RuntimeProfileManager, 'selectedModel'>
   launchOverridesDeps: LaunchOverridesDeps
   acquireTerminalControl: (id: string, opts?: { forAnswer?: boolean }) => (() => void) | null
   relaunchOverrides: LaunchHelpers['relaunchOverrides']
   downgradedPermission: LaunchHelpers['downgradedPermission']
-  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute'>
+  /** Its `endedWithServer` absent, no pane is known to have ended with its server. */
+  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute'> & Partial<Pick<TerminalAgentReconciler, 'endedWithServer'>>
   restartJobs: PaneSwap['restartJobs']
   paneSwapDeps: PaneSwap['paneSwapDeps']
   liveBypassPermission: PaneSwap['liveBypassPermission']
@@ -91,7 +93,8 @@ export function createAgentRetargeter({
     grid = grid && structuredClone(grid)
     const captureAuthority = () => {
       const owns = authority(session.agentId)
-      return () => !!registry.byAgent(session.agentId) && owns()
+      // Its pane ending with its server meanwhile changes no receipt of an agent already inactive: only the mark says so.
+      return () => !!registry.byAgent(session.agentId) && owns() && !agentReconciler.endedWithServer?.(session)
     }
     let current = captureAuthority()
     let nativeEffect: 'none' | 'uncertain' | 'applied' = 'none'
@@ -110,8 +113,12 @@ export function createAgentRetargeter({
     const { backend, runtime: pane } = place
     // The swap kills a process it has validated by pid + start marker. Without one there is nothing to
     // validate, and respawning over a pane whose occupant we cannot identify is how you replace
-    // something that was not ours.
-    if (!session.processIdentity) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
+    // something that was not ours. A row that names none since its own last restart has only that launch in its pane, and
+    // the swap looks there first (swap.ts `terminate`).
+    if (!session.processIdentity && !session.awaitsEngine) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
+    // Nor while its pane is one that ended with its server, until the core's second look (core/agents/discovery.ts): a
+    // new server numbers its panes from %0 again, so one of its id is someone else's (#5708).
+    if (agentReconciler.endedWithServer?.(session)) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
     // Leaving for a grid is the LAST moment this agent's own model is observable: once the pane is on
     // the grid, the engine reports the grid's model and the previous choice exists nowhere. So it is
     // read now and kept, and a later move back returns the person to it rather than to whatever
@@ -154,6 +161,11 @@ export function createAgentRetargeter({
       // Home, the model it was launched with too: it outranks the remembered one (lib/launchOverrides.ts, task #3449).
       ...(grid ? {} : { subscriptionModel: remembered, ...(session.launchModel ? { launchModel: session.launchModel } : {}) }),
     }
+    // Asked before the engine's inspection and the folder's synchronous check below, either of which a folder on a
+    // computer that does not answer would hold: bounded here.
+    const refused = await folderNotAnswering(session.cwd)
+    if (!current()) return changed()
+    if (refused) return refused
     const inspected = await launchOverridesDeps.native?.(session.engine, session, { id: session.agentId, current })
     if (!current()) return changed()
     if (inspected && !inspected.ok) return inspected
@@ -282,7 +294,7 @@ export function createAgentRetargeter({
       // A backend with no `clearEnv()` (the pty host keeps the pane's create env as tmux keeps its session's) clears
       // the same names in the respawn itself: `clearPaneEnv` below.
       if (!grid && backend.clearEnv) {
-        const cleared = await backend.clearEnv(pane, gridEnvVarNames(session.engine), dispatchCurrent)
+        const cleared = await backend.clearEnv(pane, gridEnvVarNames(session.engine), dispatchCurrent, await terminals.serverOf(session.agentId, pane))
         if (!dispatchCurrent()) return preparationChanged()
         if (cleared.state !== 'succeeded') {
           return failed('GRID_CLEAR_FAILED', 'reason' in cleared ? cleared.reason : 'tmux would not clear the pane environment')
@@ -297,12 +309,14 @@ export function createAgentRetargeter({
       // own login it goes on in a fork, its whole history with it; grid to grid is one provider and resumes.
       const movesProvider = !!launchContract(session.engine)?.providerBoundConversations
         && !!session.sessionId && onGrid !== !!grid
+      const swap = paneSwapDeps(session, place, !grid && !backend.clearEnv ? { ...built.overrides, clearPaneEnv: gridEnvVarNames(session.engine) } : built.overrides,
+        retargetPermission.permissionMode ?? null, dispatchCurrent)
       const outcome = await restartAgent(
         { engine: session.engine, sessionId: session.sessionId, ...(session.resumeOnly ? { resumeOnly: true as const } : {}),
           ...(movesProvider ? { continueInFork: true as const } : {}) },
         retargetPermission.bypassPermission === true,
-        { ...paneSwapDeps(session, place, !grid && !backend.clearEnv ? { ...built.overrides, clearPaneEnv: gridEnvVarNames(session.engine) } : built.overrides,
-          retargetPermission.permissionMode ?? null, dispatchCurrent), isCurrent: dispatchCurrent,
+        { ...swap, isCurrent: dispatchCurrent, isOwned: () => current(),
+          respawn: namingNone(registry, session.agentId, swap, () => current(), () => { current = captureAuthority() }),
           ...(movesProvider && moveConversation ? { prepareFork: () => {
             const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: sessionCodexHome(session), ...built.overrides.env, ...built.overrides.native?.environment }
             if (!grid) for (const name of gridEnvVarNames(session.engine)) delete env[name]
@@ -316,26 +330,26 @@ export function createAgentRetargeter({
       replacementStarted = outcome.ok
       if (!current()) return changed()
       if (!outcome.ok) {
+        if (outcome.held) namingEnded(registry, session.agentId, session.processIdentity)
         console.warn(`[grid] retarget ${sid(session.agentId)} failed · ${codeOrLength(outcome.error ?? outcome.detail)}`)
-        return failed('RESPAWN_FAILED', outcome.detail)
+        return outcome.error === 'AGENT_CHANGED' ? changed() : failed('RESPAWN_FAILED', outcome.detail)
       }
-      const publication = await registry.confirmLaunch(session.agentId, { processIdentity: outcome.processIdentity,
-        grid: grid ? { baseUrl: grid.baseUrl, model: grid.model ?? null } : null,
-        gridLaunchRecord: built.overrides.gridLaunchRecord ?? null, ...(grid && remembered ? { subscriptionModel: remembered } : {}),
-      }, { current: dispatchCurrent, refresh: async () => {
-        const observed = await resolvePaneEngineProcess(backend, pane, session.engine)
-        if (!sameProcessIdentity(observed, outcome.processIdentity) || observed?.executable !== outcome.processIdentity.executable) {
-          throw new IdentityReadUnavailable('the retargeted process changed before publication')
-        }
-      } })
+      const changedReason = 'the retargeted process changed before publication'
+      const publication = await publishEngine(outcome.processIdentity, () => resolvePaneEngineProcess(backend, pane, session.engine, paneServers.of(session.agentId, pane)),
+        { gone: changedReason, changed: changedReason }, (identity, refresh, expires) => {
+          if (identity !== outcome.processIdentity) console.log(`[retarget] publication · engine renamed · ${sid(session.agentId)}`)
+          return registry.confirmLaunch(session.agentId, { processIdentity: identity,
+            grid: grid ? { baseUrl: grid.baseUrl, model: grid.model ?? null } : null,
+            gridLaunchRecord: built.overrides.gridLaunchRecord ?? null, ...(grid && remembered ? { subscriptionModel: remembered } : {}),
+          }, { current, refresh, expires })
+        })
       const refreshed = publication.state === 'confirmed' ? publication.entry : null
       if (!refreshed) return changed()
       const committed = () => restartJobs.revision(session.agentId) === revision
         && terminals.backendFor(pane) === backend
         && matchesLaunchReceipt(registry.byAgent(session.agentId), refreshed)
-        && native?.current() !== false && built.overrides.native?.current() !== false
       if (!committed()) return changed()
-      await backend.releaseHold(pane, committed)
+      await backend.releaseHold(pane, committed, paneServers.of(session.agentId, pane))
       if (!committed()) return changed()
       // The app decides whether to still offer a move from what it is told here, so a silent success
       // would leave the banner up over an agent that had already been moved.

@@ -10,14 +10,28 @@
  * Every server is registered so shutdown can drain them (`drainAllSockets`) — `noServer` sockets are
  * invisible to `http.Server#close`, which is why the old shutdown just let `process.exit` cut them.
  */
-import { WebSocketServer } from 'ws'
+import { WebSocket, WebSocketServer } from 'ws'
+import type { IncomingMessage, Server } from 'http'
 import type { Socket } from 'net'
 
-// A raw upgrade socket carries its pre-auth-slot release fn under this symbol (set in server.ts). createWss
-// calls it on a successful upgrade so a completed handshake frees its slot immediately, rather than being
-// held for the connection's lifetime or a fixed timeout.
+// A raw upgrade socket carries its pre-auth-slot release fn under this symbol (set in server.ts). Every server made by
+// createWss calls it as a handshake completes, before the socket's own handler.
 export const RELEASE_UPGRADE_SLOT = Symbol('releaseUpgradeSlot')
 export type SlotSocket = Socket & { [RELEASE_UPGRADE_SLOT]?: () => void }
+
+/** First in every 'upgrade' handler: the socket has an error listener for its whole life. Node destroys an errored socket
+ *  and still emits 'close', which is what frees whatever the socket held. */
+export function keepErrorListener(socket: { on(event: 'error', listener: () => void): unknown }): void {
+  socket.on('error', () => { /* 'close' follows */ })
+}
+
+/** Every WebSocket accepted here: the same from its construction. `ws` closes it itself, with the error's close code. */
+class AcceptedWebSocket extends WebSocket {
+  constructor(...args: any[]) { // the server's own call, passed on as it is
+    super(...args as ConstructorParameters<typeof WebSocket>)
+    keepErrorListener(this)
+  }
+}
 
 export const WS_LIMITS = {
   /** Terminal envelopes are capped at 512 KiB (terminalRelay); chat/RPC frames are far smaller. */
@@ -34,6 +48,8 @@ export const WS_LIMITS = {
   adapter: 16 * 1024 * 1024,
   /** Sealed shared-tab frames between daemons are capped at 128 KiB by the relay; leave room for the envelope. */
   agentMessages: 256 * 1024,
+  /** The streaming voice socket's PCM chunks: one cable frame each, 1 KB today and at most 8 KB. */
+  voiceStream: 16 * 1024,
 } as const
 
 const servers = new Set<WebSocketServer>()
@@ -46,17 +62,19 @@ export interface CreateWssOptions {
 export function createWss(maxPayload: number, opts: CreateWssOptions = {}): WebSocketServer {
   const wss = new WebSocketServer({
     noServer: true,
+    WebSocket: AcceptedWebSocket,
     maxPayload,
     perMessageDeflate: false,
     ...(opts.echoFirstProtocol
       ? { handleProtocols: (protocols: Set<string>) => [...protocols][0] ?? false }
       : {}),
   })
-  // A successful upgrade means the pre-auth phase is over (the 101 was sent) → free its slot now. Sockets
-  // not created through server.ts's upgrade cap (e.g. the app-proxy) simply carry no release fn.
-  wss.on('connection', (ws) => {
-    const raw = (ws as unknown as { _socket?: SlotSocket })._socket
-    raw?.[RELEASE_UPGRADE_SLOT]?.()
+  // The callback means the pre-auth phase is over (the 101 was sent) → free its slot now. Sockets not taken
+  // through server.ts's upgrade cap (the app proxy's) carry no release fn.
+  const handleUpgrade = wss.handleUpgrade.bind(wss)
+  wss.handleUpgrade = (req, socket, head, accepted) => handleUpgrade(req, socket, head, (ws, request) => {
+    (socket as SlotSocket)[RELEASE_UPGRADE_SLOT]?.()
+    accepted(ws, request)
   })
   servers.add(wss)
   return wss
@@ -89,6 +107,17 @@ export async function drainAllSockets(graceMs = 4_000): Promise<void> {
   }
 }
 
+/** How long an idle connection is kept, for a gateway that uses it again: on Node's own 5 s it could pick one just closed
+ *  here, and answer 502 by itself (#6300). */
+export const KEEP_ALIVE_MS = 72_000
+
+/** Ends what still holds the closing [servers]: the WebSockets, then the connections of requests answered since they began
+ *  to close, which would else be kept for the whole keep-alive. */
+export async function drainServers(servers: Server[], graceMs?: number): Promise<void> {
+  await drainAllSockets(graceMs)
+  for (const server of servers) server.closeIdleConnections()
+}
+
 const UPGRADE_STATUS_TEXT: Record<number, string> = {
   400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 409: 'Conflict',
   429: 'Too Many Requests', 503: 'Service Unavailable',
@@ -97,4 +126,12 @@ const UPGRADE_STATUS_TEXT: Record<number, string> = {
 /** Reason phrase for a refused upgrade. Clients key off the number; this is for whoever reads a capture. */
 export function upgradeStatusText(status: number): string {
   return UPGRADE_STATUS_TEXT[status] ?? 'Service Unavailable'
+}
+
+/** A socket signed in with the person's SSO access token alone (the device and voice-stream sockets): precisely the
+ *  first WS subprotocol, never x-api-key. */
+export function accessTokenFromProtocol(req: IncomingMessage): string | undefined {
+  const raw = req.headers['sec-websocket-protocol']
+  const first = (Array.isArray(raw) ? raw[0] : raw)?.split(',')[0]?.trim()
+  return first || undefined
 }

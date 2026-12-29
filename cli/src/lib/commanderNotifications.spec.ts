@@ -51,7 +51,8 @@ describe('one completed-result decision for desktop and device', () => {
     mirror.ingest(turn, 's')
     await vi.runAllTimersAsync()
     expect(summarize).not.toHaveBeenCalled()
-    expect(device).toEqual([])
+    // Only the turn's start, which stays on this computer for its devices' rows (#5681).
+    expect(device.map(f => f.payload)).toEqual([{ kind: 'turn_started', unstreamed: true }])
     expect(desktop[0].payload.notification.kind).toBe('done')
     expect(mirror.recent('s')[0].text).toContain('The fix is complete.')
   })
@@ -70,14 +71,25 @@ describe('one completed-result decision for desktop and device', () => {
   it.each(['replay', 'subagent', 'question'] as const)('updates device recaps silently for %s, with no desktop notification', async mode => {
     const { mirror, desktop, device, policy } = setup({ isSubagent: () => mode === 'subagent' })
     mirror.ingest([turn[0]], 's', { replay: mode === 'replay' })
-    if (mode === 'question') {
-      policy.asked('s', 'q')
-      policy.answered('s', 'q')
-    }
+    // A question still open as the turn ends is the person's news instead of this end.
+    if (mode === 'question') policy.asked('s', 'q')
     mirror.ingest(turn.slice(1), 's', { replay: mode === 'replay' })
     await vi.runAllTimersAsync()
     expect(desktop[0].payload.notification).toBeNull()
-    expect(device.at(-1)?.payload.subagent).toBe(true)
+    expect(device.at(-1)?.payload).toMatchObject({ subagent: true, notNews: mode })
+  })
+
+  it('announces a turn that went on after its ask was answered, as any turn', async () => {
+    const { mirror, desktop, device, policy } = setup()
+    mirror.ingest([turn[0]], 's')
+    policy.asked('s', 'q')
+    policy.answered('s', 'q')
+    mirror.ingest(turn.slice(1), 's')
+    await vi.runAllTimersAsync()
+    expect(desktop[0].payload.notification.kind).toBe('done')
+    expect(device.at(-1)?.payload.notification).toEqual(desktop[0].payload.notification)
+    expect(device.at(-1)?.payload).not.toHaveProperty('subagent')
+    expect(device.at(-1)?.payload).not.toHaveProperty('notNews')
   })
 
   it('ignores aborted, duplicate and superseded ends', async () => {
@@ -89,6 +101,18 @@ describe('one completed-result decision for desktop and device', () => {
     await vi.runAllTimersAsync()
     expect(desktop.filter(f => f.payload.notification)).toHaveLength(1)
     expect(desktop[0].dbSessionId).toBe('finished')
+  })
+
+  // A restart, retarget or move ends the replaced engine's turn as aborted, in a batch of its own.
+  it('a turn whose engine Harness replaced, ended as aborted in a batch of its own, sends no recap and no Finished notice: only the bare done that clears Working', async () => {
+    const { mirror, device, desktop, summarize } = setup()
+    mirror.ingest([turn[0], turn[1]], 's')
+    mirror.ingest([{ type: 'turn_ended', payload: { aborted: true } }], 's')
+    await vi.runAllTimersAsync()
+    expect(summarize).not.toHaveBeenCalled()
+    expect(desktop.filter(f => f.payload.notification)).toEqual([])
+    expect(device.filter(f => f.payload.kind === 'summary')).toEqual([])
+    expect(device.at(-1)?.payload).toEqual({ kind: 'done', text: 'done' })
   })
 
   it('announces a live completion after attaching midway through the turn', async () => {

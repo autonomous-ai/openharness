@@ -1,0 +1,5 @@
+{
+  "south-launch": { "from": "SW", "mph": 11, "gust": 18, "minutesAgo": 3 },
+  "winch": { "from": "SW", "mph": 9, "gust": 14, "minutesAgo": 4 },
+  "clubhouse": { "from": "WSW", "mph": 13, "gust": 16, "minutesAgo": 47 }
+}

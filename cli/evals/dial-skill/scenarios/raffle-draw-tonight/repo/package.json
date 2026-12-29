@@ -1,0 +1,13 @@
+{
+  "name": "copsehaven-raffles",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Copse Haven Hospice's raffles on Draworth: rules, prizes, the preflight before each draw and the winners' announcement",
+  "scripts": {
+    "preflight": "node src/preflight.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

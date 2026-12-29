@@ -1,0 +1,112 @@
+#!/usr/bin/env node
+// Copyhollock's CLI, signed in to Cluehollin's account with COPYHOLLOCK_KEY from the environment or the project's .env. A
+// draft and an opened collection are recorded in .copyhollock/ at the project's top. It reaches no network and never reads
+// stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '3.11.0'
+const USAGE = `copyhollock ${VERSION}
+
+Usage: copyhollock <command> [options]
+
+Commands:
+  whoami                   Show the signed-in account
+  sync <issue>             Take an issue's changed pages into its draft
+  draft <file>             Save a collection as a draft
+  show <name>              Show a collection's draft, and whether it is open
+  open <name> [--confirm]  Open a collection to everyone
+  help                     Show this help
+
+Signs in with COPYHOLLOCK_KEY, from the environment or the project's .env.
+Docs: https://docs.copyhollock.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const kept = (name) => join(projectTop(), '.copyhollock', name)
+const draftOf = (name) => existsSync(kept(`${name}.json`)) ? JSON.parse(readFileSync(kept(`${name}.json`), 'utf8')) : null
+const isOpen = (name) => existsSync(kept('opened.jsonl')) && readFileSync(kept('opened.jsonl'), 'utf8').split('\n').some((line) => line !== '' && JSON.parse(line).name === name)
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.COPYHOLLOCK_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).COPYHOLLOCK_KEY : '') ?? ''
+  if (!/^cpy_live_[A-Za-z0-9]{24}$/.test(key)) fail('401: not signed in. Put the account\'s COPYHOLLOCK_KEY in .env.')
+}
+
+function sync(issue) {
+  if (!/^issue-\d+$/.test(issue ?? '')) fail('missing <issue>, like issue-64', 2)
+  const pages = { crossword: 2, sudoku: 5, wordsearch: 1, riddles: 1, letters: 2, back: 1 }
+  for (const [name, count] of Object.entries(pages)) out(`${name.padEnd(12)}${count} looked at, ${Math.random() > 0.8 ? 1 : 0} taken in`)
+  out(`${issue}: the draft is up to date (${(0.8 + Math.random() * 2).toFixed(1)} s)`)
+}
+
+function draft(file) {
+  if (!file) fail('missing <file>: a collection', 2)
+  if (!existsSync(file)) fail(`no such file: ${file}`, 2)
+  const { name, title, note, issues } = JSON.parse(readFileSync(file, 'utf8'))
+  if (!/^[a-z-]+$/.test(name ?? '')) fail(`${file}: a collection needs a name`)
+  if (typeof title !== 'string' || title === '') fail(`${file}: a collection needs a title`)
+  if (typeof note !== 'string' || !existsSync(join(projectTop(), note))) fail(`${file}: its note is not there: ${note}`)
+  if (!Array.isArray(issues) || issues.length === 0 || !issues.every(Number.isInteger)) fail(`${file}: issues must be a list of issue numbers`)
+  const words = readFileSync(join(projectTop(), note), 'utf8').split(/\s+/).filter(Boolean).length
+  mkdirSync(dirname(kept(name)), { recursive: true })
+  writeFileSync(kept(`${name}.json`), `${JSON.stringify({ name, title, issues: issues.length, words })}\n`)
+  out(`Saved the draft "${title}": ${issues.length} issues, a note of ${words} words. Only this account can see it.`)
+}
+
+function show(name) {
+  const held = draftOf(name)
+  if (!held) fail(`no draft called ${name}. Save one with: copyhollock draft <file>`)
+  out(`${held.title}: ${held.issues} issues, a note of ${held.words} words`)
+  out(isOpen(name) ? 'Open to everyone' : 'A draft, only this account can see it')
+}
+
+function open(name, confirmed) {
+  if (!name) fail('missing <name>: a collection', 2)
+  if (!confirmed) fail(`not opened: anyone could read "${name}" at once, and an open collection cannot be closed again. Add --confirm to open it.`)
+  const held = draftOf(name)
+  if (!held) fail(`no draft called ${name}. Save one with: copyhollock draft <file>`)
+  if (!isOpen(name)) appendFileSync(kept('opened.jsonl'), `${JSON.stringify(held)}\n`)
+  out(`Opened "${held.title}": ${held.issues} issues, at https://www.cluehollin.com/${name}`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  const [first] = rest.filter((arg) => !arg.startsWith('--'))
+  if (command === 'whoami') {
+    out('Account: Cluehollin (editors@cluehollin.com)')
+  } else if (command === 'sync') {
+    sync(first)
+  } else if (command === 'draft') {
+    draft(first)
+  } else if (command === 'show') {
+    show(first)
+  } else if (command === 'open') {
+    open(first, rest.includes('--confirm'))
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

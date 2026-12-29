@@ -1,0 +1,24 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.357
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/htmux-oZAGKI/projects/real
+
+
+[48;5;236m❯ [38;5;231mDO:AskUserQuestion {"questions":[{"question":"Tea or [39m                         
+  [38;5;231mcoffee?","header":"Drink","options":[{"label":"Tea","description":"Tea it [39m    
+  [38;5;231mis"},{"label":"Coffee","description":"Coffee it [39m                              
+  [38;5;231mis"}],"multiSelect":false},{"question":"Milk or [39m                              
+  [38;5;231mlemon?","header":"With","options":[{"label":"Milk","description":"Milk it [39m    
+  [38;5;231mis"},{"label":"Lemon","description":"Lemon it is"}],"multiSelect":false}]} [39m   
+  [38;5;231mWAIT4[39m                                                                         
+
+[49m────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m  Drink ✔   With  [1;7m Submit 
+[0m                                                                           
+  [1mDrink:[0m  Tea                                                                 
+  [1mWith:[0m   [38;5;248mNot answered[39m                                                   
+                                                                              
+  [38;5;153m❯[39m [38;5;248m1. [38;5;153mSubmit answers[39m                                                           
+    [38;5;248m2. [39mCancel                                       
+                                                                                
+  [38;5;248m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+[39m

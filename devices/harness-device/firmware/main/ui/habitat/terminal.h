@@ -149,6 +149,11 @@ typedef struct {
     // (cx16, cy16), over the angles mid +- half, in sixteenths of a pixel; (ux, uy) is the unit vector of mid
     // and `cosh` the cosine of half, all Q14 (y up). `w16` 0 draws nothing. ht_ring_arc() makes one.
     struct { uint8_t set; uint16_t colour, r16, w16; int16_t cx16, cy16, ux, uy, cosh; } ring;
+    // A vertical clip, when y1 > y0: a proportional run draws no glyph row outside [y0, y1). ht_clip() sets it.
+    struct { int16_t y0, y1; } clip;
+    // A FADE rather than text when `fade.h`: w x h at x, y, what is under it darkened toward the scene's background,
+    // linearly, all ground at its dark edge (the top when `up`). ht_fade() makes one.
+    struct { uint8_t h; bool up; } fade;
 } ht_run_t;
 typedef struct {
     uint16_t background;
@@ -203,6 +208,13 @@ typedef struct { uint16_t at, len; int16_t x, w; } ht_lv_line_t;
 typedef struct { char text[320]; ht_lv_line_t line[HT_LV_LINES]; int lines, w; } ht_lv_label_t;
 int ht_lv_label(ht_lv_label_t *label, const ht_font_t *font, const char *text, int width, int lines,
                 bool dots);
+// The same wrap of `text` at `width`, with no cut and no dots, laid out in place: its first `max` lines into `line`
+// (at is into `text`). Returns how many lines it needs. ht_lv_label lays out through the same walk.
+int ht_lv_lines(const ht_font_t *font, const char *text, int width, ht_lv_line_t *line, int max);
+// Clips a proportional run to the rows [y0, y1): its glyphs and its bounds, which are its damage.
+void ht_clip(ht_run_t *run, int y0, int y1);
+// A fade run (ht_run_t.fade), h 1..255 rows: drawn over the runs before it, so a text window's edge fades out.
+bool ht_fade(ht_scene_t *scene, int x, int y, int w, int h, bool up);
 int ht_fit_width(char *dst, size_t cap, const char *text, int width, const ht_font_t *font);
 // Fixed 24 px upper/lower arcs. Text stays in the scene; each mask is cached on
 // first rasterization and reused across strips, animation and color changes.
@@ -252,7 +264,7 @@ int ht_arc_measure(const ht_arc_face_t *face, const char *text);
 enum { HT_ARC_GAINS = 16 };
 void ht_arc_status_sweep(ht_scene_t *scene, uint16_t fg, const char *text, const ht_arc_face_t *face,
                          const uint8_t *gain);
-// Same conservative bounds used for damage; useful for matching curved hit areas.
+// Same conservative bounds used for damage, cut to a run's clip; useful for matching curved hit areas.
 ht_rect_t ht_run_bounds(const ht_run_t *run);
 uint32_t ht_arc_cache_builds(void);
 // A 1.28-second sweep and 0.768-second rest. Pure, wrap-safe integer clock.

@@ -2,16 +2,18 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { externalUnavailable, type ExternalSessionObservation } from '../../lib/externalSessionWire.js'
+import { externalUnavailable } from '../../lib/externalSessionWire.js'
+import { FOLDER_NOT_ANSWERING } from '../../lib/workspaceCheck.js'
 import { adoptionDecision, createAdoption } from './adopt.js'
+import type { InspectedAnswer } from './externalInspect.js'
 
 const cwd = mkdtempSync(join(tmpdir(), 'core-adopt-'))
 afterAll(() => rmSync(cwd, { recursive: true, force: true }))
 const request = { engine: 'claude' as const, sessionId: 'conversation' }
 const fact = { ...request, cwd, title: '', origin: 'terminal' as const, mtime: 1, transcriptPath: join(cwd, 'conversation.jsonl') }
 const owner = { pid: 7, engine: 'claude' as const, tty: '/dev/fixture-terminal', record: '/fixture/record' }
-const answer = (over: Partial<ExternalSessionObservation> = {}): ExternalSessionObservation =>
-  ({ ok: true, request, session: fact, owner: null, generation: null, busy: false, ...over })
+const answer = (over: Partial<Extract<InspectedAnswer, { ok: true }>> = {}): InspectedAnswer =>
+  ({ ok: true, request, session: fact, owner: null, generation: null, busy: false, folder: 'folder', ...over })
 const choose = (observation = answer(), takeOver: 'idle' | 'now' | 'wait' | null = null, held = (_: string) => false) =>
   adoptionDecision(request.sessionId, request.engine, takeOver, observation, held)
 
@@ -22,8 +24,18 @@ describe('core admission from search observations', () => {
     expect(choose(answer({ session: null }))).toMatchObject({ error: 'SESSION_NOT_FOUND' })
     expect(choose(answer({ session: { ...fact, engine: 'codex' } }))).toMatchObject({ error: 'INVALID_ENGINE' })
     expect(choose(answer({ session: { ...fact, archived: true } }))).toMatchObject({ error: 'SESSION_ARCHIVED' })
-    expect(choose(answer({ session: { ...fact, cwd: join(cwd, 'gone') } }))).toMatchObject({ error: 'SESSION_FOLDER_GONE' })
+    expect(choose(answer({ session: { ...fact, cwd: join(cwd, 'gone') }, folder: 'missing' }))).toMatchObject({ error: 'SESSION_FOLDER_GONE' })
     expect(adoptionDecision('conversation', 'claude', null, externalUnavailable(), () => false)).toMatchObject({ error: 'SEARCH_UNAVAILABLE' })
+  })
+  it('a conversation whose folder\'s computer does not answer is refused with the words', () => {
+    expect(choose(answer({ folder: 'not-answering' }))).toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING })
+  })
+  it('a missing folder is SESSION_FOLDER_GONE as today', async () => {
+    const gone = join(cwd, 'gone')
+    const detail = `The folder it ran in is gone: ${gone}`
+    expect(choose(answer({ session: { ...fact, cwd: gone }, folder: 'missing' }))).toEqual({ ok: false, error: 'SESSION_FOLDER_GONE', detail })
+    const api = createAdoption({ inspect: async () => ({ ok: true, request, session: { ...fact, cwd: gone }, owner: null, generation: null, busy: false }), held: () => false })
+    expect(await api.adoptableSession('conversation', 'claude', null)).toEqual({ ok: false, error: 'SESSION_FOLDER_GONE', detail })
   })
   // 15 refusals on Oct 22 and 26: the old text only said what was wrong, not what to do.
   it('says to open the harness that already has the conversation', () => {

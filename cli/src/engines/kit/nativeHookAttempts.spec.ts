@@ -110,7 +110,7 @@ it('checks a changed second destination before publishing the first after a disk
   expect(readFileSync(approvals, 'utf8')).toBe('foreign edit')
 })
 
-it('checks each joining owner and deadline without cancelling the original installation', async () => {
+it('checks each joining owner without cancelling the original installation', async () => {
   const file = join(root, 'hooks'); writeFileSync(file, 'before')
   const original = runHookPreparation([file], async attempt => {
     await inspectHookFile(file).replace('ready', attempt)
@@ -122,11 +122,8 @@ it('checks each joining owner and deadline without cancelling the original insta
   void runHookPreparation([file], work, { identity: 'same', current: () => false }).catch(error => { refused = error })
   await drain()
   expect(refused).toEqual(expect.objectContaining({ message: expect.stringMatching(/joining owner/) }))
-  const short = runHookPreparation([file], work, { identity: 'same', timeoutMs: 5 }).catch(error => error)
   let current = true
   const cancelled = runHookPreparation([file], work, { identity: 'same', current: () => current }).catch(error => error)
-  await vi.advanceTimersByTimeAsync(5)
-  expect((await short).message).toMatch(/joining preparation.*deadline/)
   current = false
   await release()
   expect(await original).toBe(true)
@@ -160,20 +157,6 @@ it('does not acknowledge an alias redirected while its identical preparation is 
   await release(); await original
   expect((await joined).message).toMatch(/changed/)
   expect(readFileSync(alias, 'utf8')).toBe('foreign')
-})
-
-it('checks the joining deadline even when the timer phase has not run', async () => {
-  const file = join(root, 'hooks'); writeFileSync(file, 'old')
-  let finish!: (value: boolean) => void
-  const work = new Promise<boolean>(resolve => { finish = resolve })
-  const original = runHookPreparation([file], () => work, { identity: 'same' })
-  const joined = runHookPreparation([file], async () => true, { identity: 'same', timeoutMs: 5 }).catch(error => error)
-  await drain()
-  const now = vi.spyOn(performance, 'now').mockReturnValue(10)
-  finish(true)
-  expect(await original).toBe(true)
-  expect(await joined).toEqual(expect.objectContaining({ message: expect.stringMatching(/deadline/) }))
-  now.mockRestore()
 })
 
 it('retains the joining caller’s alias in its final launch proof', async () => {

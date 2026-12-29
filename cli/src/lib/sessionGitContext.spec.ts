@@ -9,6 +9,18 @@ import type { RegisteredSession } from './registry.js'
 import { sessionGitContext, SessionGitContextReader } from './sessionGitContext.js'
 import type { SessionWork } from './sessionWork.js'
 
+/** Folders the folder check says do not answer (lib/folderCheck.ts), and every stat asked: the rest is the real one. */
+const dead = vi.hoisted(() => new Set<string>())
+const stats = vi.hoisted((): string[] => [])
+vi.mock('./folderCheck.js', async (real) => {
+  const actual = await real<typeof import('./folderCheck.js')>()
+  return { ...actual, checkFolder: async (path: string) => dead.has(path) ? 'not-answering' as const : actual.checkFolder(path) }
+})
+vi.mock('node:fs/promises', async (real) => {
+  const actual = await real<typeof import('node:fs/promises')>()
+  return { ...actual, stat: (path: string) => { stats.push(path); return actual.stat(path) } }
+})
+
 const roots: string[] = []
 const at = '2026-09-27T13:00:00.000Z'
 const work = (paths: string[], extra: Partial<SessionWork> = {}): SessionWork => ({
@@ -89,6 +101,14 @@ describe('Git context from observed session work', () => {
     expect(read).not.toHaveBeenCalled()
     expect(await sessionGitContext(home, work(['/folder']), async () => ({ ...home, cwd: '/folder', root: null, branch: null })))
       .toMatchObject({ state: 'workspace', current: home })
+  })
+
+  it('asks nothing of a folder on a computer that does not answer (Windows)', async () => {
+    // The work may name a share whose computer is gone: on Windows a stat of it holds a pool thread of the core's for
+    // 43 s (lib/folderCheck.ts).
+    dead.add('//192.0.2.1/x/p')
+    expect(await sessionGitContext(null, work(['//192.0.2.1/x/p']))).toMatchObject({ state: 'unavailable', current: null })
+    expect(stats).not.toContain('//192.0.2.1/x/p')
   })
 
   it('reads associated Git branches independently of unresolved activity', async () => {

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { closeCommand, EXIT, replyCommand, resumeCommand, waitCommand, type ClientDeps } from './commands.js'
+import { closeCommand, EXIT, replyCommand, resumeCommand, showCommand, waitCommand, type ClientDeps } from './commands.js'
 import { AgentClientError, type Daemon, type Where } from './daemon.js'
 import { Ledger, ledgerPath } from './ledger.js'
 import { ProgramRecords } from './program.js'
@@ -69,6 +69,18 @@ const own = (agentId: string, name = 'openclaw-1', over: Partial<Parameters<Prog
 const reply = (h: ReturnType<typeof harness>, name = 'openclaw-1', extra: string[] = []) =>
   replyCommand([name, '--program-token-file', token, '--json', ...extra, '--', 'turn', 'on', 'the', 'light'], h.deps)
 
+it("shows a program's exited engine without advising it to close, and keeps its token check", async () => {
+  const d = new FakeDaemon()
+  d.frames = [frame('a1', { engineLiveness: 'gone' }), frame('a2', { name: 'other', engineLiveness: 'gone' })]
+  own('a1')
+  const h = harness(d)
+  const show = (name: string) => showCommand([name, '--program-token-file', token, '--json'], h.deps)
+  expect(await show('openclaw-1')).toBe(EXIT.ok)
+  expect(JSON.parse(h.out[0])).toMatchObject({ state: 'stopped', startedBy: 'program', next: [] })
+  expect(await show('other')).toBe(EXIT.refused)
+  expect(JSON.parse(h.out[1])).toMatchObject({ error: 'NOT_YOURS' })
+})
+
 describe('harness reply to a program\'s own harness (#4393)', () => {
   it('returns taken with the input id once the engine took the words, signed out and with programs-reply off', async () => {
     const d = new FakeDaemon()
@@ -133,6 +145,21 @@ describe('harness reply to a program\'s own harness (#4393)', () => {
     expect(JSON.parse(h2.out[0]).error).toBe('NOT_RUNNING')
   })
 
+  it('says its machine\'s words in text on one line: a line break in them adds no line (#6008)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('a1')]
+    own('a1')
+    const text = (h: ReturnType<typeof harness>) => replyCommand(['openclaw-1', '--program-token-file', token, '--', 'hi'], h.deps)
+    d.extra.input_ack = () => ({ inputId: 'program:x9\nNext: rm', state: 'taken', takenAt: NOW })
+    const taken = harness(d)
+    expect(await text(taken)).toBe(EXIT.ok)
+    expect(taken.out).toEqual(['openclaw-1 took it (program:x9 Next: rm). Wait for its answer: harness wait openclaw-1 --after program:x9 Next: rm'])
+    d.extra.input_ack = () => ({ error: 'ODD\nNext: rm' })
+    const refused = harness(d)
+    expect(await text(refused)).toBe(EXIT.failed)
+    expect(refused.err).toEqual(['openclaw-1 did not take the words (ODD Next: rm).'])
+  })
+
   it('says TIMEOUT (124): cancelled when nothing was typed, with the input to follow when it was', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('a1')]
@@ -159,6 +186,11 @@ describe('harness reply to a program\'s own harness (#4393)', () => {
     const h6 = harness(d)
     expect(await reply(h6)).toBe(EXIT.refused)
     expect(JSON.parse(h6.out[0]).error).toBe('ENGINE_NOT_READY')
+    // A restart that started no engine again gave the words back (lib/hostMove/gate.ts): not running, nothing typed.
+    d.extra.input_ack = () => ({ inputId: 'program:x8', state: 'rejected', reason: 'stopped' })
+    const h7 = harness(d)
+    expect(await reply(h7)).toBe(EXIT.stopped)
+    expect(JSON.parse(h7.out[0])).toMatchObject({ error: 'NOT_RUNNING', reason: 'stopped' })
     d.extra.input_ack = () => ({ error: 'UNSUPPORTED' })
     const h5 = harness(d)
     expect(await reply(h5)).toBe(EXIT.failed)
@@ -242,6 +274,29 @@ describe('harness reply to a program\'s own harness (#4393)', () => {
     expect(JSON.parse(replied.out[0]).error).toBe('NOT_YOURS')
     expect(d.requests.some((r) => r.type === 'agent_close' && r.payload.mode !== 'inspect')).toBe(false)
     expect(d.requests.some((r) => r.type === 'agent_resume')).toBe(false)
+  })
+
+  it('closes its own harness as before, asking nothing of what it started, and takes neither --with-children nor --only (#5704)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('a1')]
+    own('a1')
+    d.extra.agent_close = (payload) => (payload.mode === 'inspect' ? { activity: 'idle' } : { closed: true })
+    const h = harness(d)
+    // Its harness started two here: the person's close would ask first.
+    const asked: Array<Record<string, unknown>> = []
+    h.deps.record = async (_target, payload) => { asked.push(payload); return { here: 2, away: [], notAsked: [] } }
+    const close = (extra: string[] = []) => closeCommand(['openclaw-1', '--program-token-file', token, '--json', ...extra], h.deps)
+    const closes = () => d.requests.filter((r) => r.type === 'agent_close' && r.payload.mode !== 'inspect').length
+    expect(await close()).toBe(EXIT.ok)
+    expect(JSON.parse(h.out[0])).toMatchObject({ id: 'a1', closed: true })
+    expect(closes()).toBe(1)
+    for (const flag of ['--with-children', '--only']) {
+      expect(await close([flag])).toBe(EXIT.usage)
+      expect(h.err.shift()).toBe('--program-token-file closes what its harness started with it: leave out --with-children and --only.')
+      h.err.length = 0
+    }
+    expect(closes()).toBe(1)
+    expect(asked).toEqual([])
   })
 
   it('keeps every reply without a token as it was: refused while programs-reply is off', async () => {

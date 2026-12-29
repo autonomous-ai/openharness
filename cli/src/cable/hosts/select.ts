@@ -12,6 +12,8 @@ export const APP_LIMIT = 16
 const needsYou = (a: HostAgent): boolean => a.state === 'needs-you'
 /** Idle for the ring, wider than the state 'idle': done (seen or not) and error too, as nobody is following those. */
 const idle = (a: HostAgent): boolean => a.state !== 'working' && !needsYou(a)
+/** No process runs it and nothing goes on in it. An Orca chat rests too, yet works and waits on the person. */
+const asleep = (a: HostAgent): boolean => a.resting === true && idle(a)
 
 /** A place per agent id in its app's own order (Orca's tabs). One object per read that landed: told apart by identity. */
 export type RingRank = ReadonlyMap<string, number>
@@ -23,6 +25,8 @@ export type RingRank = ReadonlyMap<string, number>
  * keeps its place from when it enters, and a new one enters at the end. Only an idle agent gives up its place (Diego,
  * 2026-11-14): one that works or waits on the person is one the person is following. An agent with no known activity
  * (a Harness agent nobody has reported on yet) counts from when it entered: missing data is not rest (PM, 2026-11-14).
+ * An idle resting row has no process, so nobody follows it: it gives up its place before any other agent, takes none of
+ * theirs, and is a new agent when a process runs it again (#6331).
  * With a rank the fixed order is the app's own (Orca's tabs, 2026-11-16) instead of first entry: the ring is put in rank
  * order only when its members change or a new rank lands, and holds still between two.
  */
@@ -30,8 +34,9 @@ export class DialRing {
   private ring: string[] = []
   /** When each ring id entered: the time of one with no known activity when choosing who goes. */
   private enteredAt = new Map<string, number>()
-  /** The ids the last pass listed: one met before enters a full ring only when it needs the person. */
-  private seen = new Set<string>()
+  /** The ids the last pass listed, each with whether a process ran it: one met before enters a full ring only when it
+   *  needs the person or has woken. */
+  private seen = new Map<string, boolean>()
   /** The last pass's rank: the same object again is the same read, so it moves nobody. */
   private rank: RingRank | undefined
 
@@ -44,22 +49,26 @@ export class DialRing {
     const outside = agents
       .map((a, i) => ({ a, i }))
       .filter((x) => !inRing.has(x.a.id))
-      .sort((x, y) => Number(needsYou(y.a)) - Number(needsYou(x.a)) || y.a.lastActivityAt - x.a.lastActivityAt || x.i - y.i)
+      .sort((x, y) => Number(needsYou(y.a)) - Number(needsYou(x.a)) || Number(asleep(x.a)) - Number(asleep(y.a)) || y.a.lastActivityAt - x.a.lastActivityAt || x.i - y.i)
       .map((x) => x.a)
     const entered = new Set<string>()
     const restedSince = (a: HostAgent): number => (a.lastActivityAt > 0 ? a.lastActivityAt : this.enteredAt.get(a.id)!)
+    /** Whether `b` gives up its place before `out`. */
+    const goesBefore = (b: HostAgent, out: HostAgent): boolean =>
+      asleep(b) === asleep(out) ? restedSince(b) < restedSince(out) : asleep(b)
     for (const a of outside) {
       if (inRing.size < RING_PLACES) {
         inRing.add(a.id)
         entered.add(a.id)
         continue
       }
-      if (this.seen.has(a.id) && !needsYou(a)) continue
+      const ran = this.seen.get(a.id)
+      if (ran !== undefined && (ran || a.resting) && !needsYou(a)) continue
       // Only an agent that was in the ring before this pass may go, so none that just entered is replaced.
       let out: HostAgent | undefined
       for (const id of before) {
         const b = byId.get(id)!
-        if (inRing.has(id) && idle(b) && (!out || restedSince(b) < restedSince(out))) out = b
+        if (inRing.has(id) && idle(b) && (!asleep(a) || asleep(b)) && (!out || goesBefore(b, out))) out = b
       }
       if (!out) break
       inRing.delete(out.id)
@@ -78,7 +87,7 @@ export class DialRing {
     this.ring = rows.map((a) => a.id)
     const at = this.now()
     this.enteredAt = new Map(this.ring.map((id) => [id, this.enteredAt.get(id) ?? at]))
-    this.seen = new Set(byId.keys())
+    this.seen = new Map(agents.map((a) => [a.id, !a.resting]))
     return { rows, total: agents.length }
   }
 }
@@ -90,8 +99,18 @@ interface AppRing {
   working: number
 }
 
-/** The app whose page an agent is on: an app outside the set is the unknown one, so there are never more than APP_IDS. */
-export const pageOf = (a: HostAgent): string => (APP_IDS.includes(a.app) ? a.app : UNKNOWN_APP)
+/**
+ * The pages an agent is on, the one rule every reader of the page goes through: its app's, then, for an agent in tmux
+ * or herdr, that multiplexer's (Diego, 2026-11-26, docs/plans/2026-11-26-dial-mux-host-pages-design.md §1). An app
+ * outside the set is the unknown one, so there are never more pages than APP_IDS. A nested agent whose app is none of the set
+ * (the unknown one, or still pending) has no app page: its client is in no app the dial can show. Orca's ring keeps its
+ * tab order with tmux in it: `devices.ts orcaAgents` takes `app === 'orca'`.
+ */
+export const pagesOf = (a: HostAgent): string[] => {
+  const app = APP_IDS.includes(a.app) ? a.app : UNKNOWN_APP
+  if (!a.nest) return [app]
+  return app === UNKNOWN_APP || app === a.nest ? [a.nest] : [app, a.nest]
+}
 
 /**
  * One `DialRing` per app, for the dial that shows one app at a time. The apps keep the order they appeared in, so the
@@ -109,10 +128,11 @@ export class AppRings {
   update(agents: HostAgent[], ranks?: ReadonlyMap<string, RingRank>): void {
     const byApp = new Map<string, HostAgent[]>()
     for (const a of agents) {
-      const app = pageOf(a)
-      const list = byApp.get(app)
-      if (list) list.push(a)
-      else byApp.set(app, [a])
+      for (const app of pagesOf(a)) {
+        const list = byApp.get(app)
+        if (list) list.push(a)
+        else byApp.set(app, [a])
+      }
     }
     for (const app of this.rings.keys()) if (!byApp.has(app)) this.rings.delete(app)
     for (const [app, list] of byApp) {
@@ -135,21 +155,24 @@ export class AppRings {
   }
 
   /** Each app's agents among these, of those the ones whose app is known (`inFront`), and of those the ones a process
-   *  runs (`known`), by the page each is on. Counted from the agents given, not the last update: the filter decides a
-   *  settle or a pick between two list reads on the agents there now. */
+   *  runs (`known`), on each page each is on: an app in front holding only tmux clients has agents in front. Counted
+   *  from the agents given, not the last update: the filter decides a settle or a pick between two list reads on the
+   *  agents there now. */
   counts(agents: readonly HostAgent[]): AppCounts {
     const all = new Map<string, number>()
     const known = new Map<string, number>()
     const inFront = new Map<string, number>()
     for (const a of agents) {
-      const app = pageOf(a)
-      all.set(app, (all.get(app) ?? 0) + 1)
-      // Where the scan learns no app (Windows) and nothing reports the app in front, an agent it found is placed by its
-      // first hook alone, which can be hours away: it counts as known, or the few agents that hooked would decide the
-      // dial's default over the many the person runs.
-      if (a.appPending && this.scanLearnsApps) continue
-      inFront.set(app, (inFront.get(app) ?? 0) + 1)
-      if (!a.resting) known.set(app, (known.get(app) ?? 0) + 1)
+      for (const app of pagesOf(a)) {
+        all.set(app, (all.get(app) ?? 0) + 1)
+        // Where the scan learns few apps (Windows, where it never learns Windows Terminal, the default terminal) and
+        // nothing reports the app in front, most agents it found are placed by their first hook alone, which can be
+        // hours away: such an agent counts as known, or the few agents that hooked would decide the dial's default over
+        // the many the person runs.
+        if (a.appPending && this.scanLearnsApps) continue
+        inFront.set(app, (inFront.get(app) ?? 0) + 1)
+        if (!a.resting) known.set(app, (known.get(app) ?? 0) + 1)
+      }
     }
     return { all, known, inFront }
   }

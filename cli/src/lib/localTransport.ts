@@ -13,7 +13,6 @@
  */
 import { existsSync, lstatSync, readdirSync } from 'node:fs'
 import { request } from 'node:http'
-import type { Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
@@ -22,13 +21,11 @@ import { localCredentialHeaders, PEER_LOOKUP_UNANSWERED } from './localCredentia
 import { unixSocketPath } from './localSocket.js'
 import { ownProcessRuns } from './ownProcess.js'
 import { NOT_RUNNING } from './unreachable.js'
-import { daemonPipe } from './windows/daemonPipe.js'
+import { clientDaemonPipe } from './windows/installedHost.js'
 import { newPipeNonce, PIPE_AUTH_HEADER, pipeAuthValue, pipeProven, readDaemonToken } from './windows/pipeAuth.js'
 import { pipeWebSocket, PipeUnproven, type PipeTarget } from './windows/pipeClient.js'
 
 const LOCAL_WS_PATH = '/api/local-ws'
-/** The sockets that carry overSocket's no-op 'error' listener. */
-const tolerated = new WeakSet<Socket>()
 
 /**
  * The daemon's socket for [port], or null where it has none. A socket is named for the port the daemon was configured
@@ -73,7 +70,10 @@ async function overSocket(socketPath: string, input: Request, pipe?: PipeTarget)
   const nonce = pipe ? newPipeNonce(pipe.pipe) : null
   if (pipe && nonce) headers[PIPE_AUTH_HEADER] = pipeAuthValue(pipe.token, nonce)
   return new Promise((resolve, reject) => {
-    const req = request({ socketPath, method: input.method, path: `${url.pathname}${url.search}`, headers, signal: input.signal }, (res) => {
+    // A connection of its own, never one kept alive: the devices listener closes a connection 2 s after its last answer,
+    // and a client whose loop was held then reads the close a turn late and writes its next request on it (EPIPE). A
+    // retry cannot tell a handled ECONNRESET from an unhandled one, so a notice could arrive twice.
+    const req = request({ socketPath, method: input.method, path: `${url.pathname}${url.search}`, headers, signal: input.signal, agent: false }, (res) => {
       if (pipe && nonce && !pipeProven(res.headers, pipe.token, nonce)) {
         reject(new PipeUnproven(pipe.pipe))
         res.destroy()
@@ -92,13 +92,8 @@ async function overSocket(socketPath: string, input: Request, pipe?: PipeTarget)
     // As fetch fails: a TypeError with the reason as its cause, which the callers' "is it running" texts read.
     req.on('error', (error) => { reject(input.signal.aborted ? error : Object.assign(new TypeError('fetch failed'), { cause: error })) })
     // A write the socket finishes after the answer was refused and the request destroyed fails with EPIPE on Linux, when
-    // nothing listens on the socket any more: the request has settled by then (Linux CI on #2605). Once per socket, which
-    // a kept-alive one serves many requests on.
-    req.on('socket', (socket) => {
-      if (tolerated.has(socket)) return
-      tolerated.add(socket)
-      socket.on('error', () => {})
-    })
+    // nothing listens on the socket any more: the request has settled by then (Linux CI on #2605).
+    req.on('socket', (socket) => { socket.on('error', () => {}) })
     req.end(body ?? undefined)
   })
 }
@@ -139,12 +134,12 @@ export function fetchOverPipe(target: () => PipeTarget | null): typeof fetch {
 
 /**
  * `fetch` for the daemon on [port] of [dataDir]: a request to its loopback address goes over its socket where it can
- * have one, and on Windows over its pipe ([pipe], `daemonPipe` by default) or nowhere. Any other address, such as a
+ * have one, and on Windows over its pipe ([pipe], `clientDaemonPipe` by default) or nowhere. Any other address, such as a
  * storage link, is the ordinary [base].
  */
 export function daemonFetch(
   dataDir: string, port: number, base: typeof fetch = fetch, platform: NodeJS.Platform = process.platform,
-  pipe: (dataDir: string, configuredPort: number) => Promise<PipeTarget | null> = daemonPipe,
+  pipe: (dataDir: string, configuredPort: number) => Promise<PipeTarget | null> = clientDaemonPipe,
 ): typeof fetch {
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))

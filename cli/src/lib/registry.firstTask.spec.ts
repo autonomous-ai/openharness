@@ -8,7 +8,9 @@ import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
 const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js'))
-vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original))
+// A registry image sync a test holds open, as a slow disk does.
+const preparation = vi.hoisted(() => ({ wait: undefined as undefined | (() => Promise<void>) }))
+vi.mock('node:fs/promises', original => deadline.slowSyncFsPromises(original, { afterSync: async () => { await preparation.wait?.() } }))
 vi.mock('./bootId.js', async original => ({ ...await original<object>(), currentBootId: () => 'fixture-boot', bootChanged: () => false }))
 vi.mock('./processLiveness.js', async original => ({ ...await original<object>(),
   processLockIdentity: () => ({ startMarker: 'fixture-start', generationMarker: 'fixture-generation' }), lockOwnerAlive: () => true,
@@ -30,7 +32,7 @@ beforeEach(() => {
     vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { lines.push(args.map(String).join(' ')) })
   }
 })
-afterEach(async () => { for (const instance of instances) await instance.flush({ exiting: true }).catch(() => {}); instances.clear(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.resetModules(); rmSync(root, { recursive: true, force: true }) })
+afterEach(async () => { preparation.wait = undefined; for (const instance of instances) await instance.flush({ exiting: true }).catch(() => {}); instances.clear(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.resetModules(); rmSync(root, { recursive: true, force: true }) })
 
 async function load() { vi.resetModules(); const mod = await import('./registry.js'); instances.add(mod.registry); mod.registry.load(); return mod }
 const disk = (): RegisteredSession[] => JSON.parse(readFileSync(join(root, 'registry.json'), 'utf8'))
@@ -192,6 +194,64 @@ it('confirming it inside a reconcile transaction waits for the commit', async ()
   })
   await expect(taken).resolves.toBe(true)
   expect(disk()[0]).not.toHaveProperty('firstTaskTyped')
+})
+
+/**
+ * [write] queued on the registry's writer behind a write a slow disk holds, while a reconcile pass opens its transaction
+ * and awaits its handlers: [write]'s turn comes with that pass still applying. What it answers, or its error's message.
+ */
+async function queuedIntoPass<T>(registry: Awaited<ReturnType<typeof load>>['registry'], write: () => Promise<T>): Promise<T | string> {
+  let entered!: () => void, release!: () => void, applied!: () => void
+  const reached = new Promise<void>(done => { entered = done }), released = new Promise<void>(done => { release = done })
+  preparation.wait = async () => { preparation.wait = undefined; entered(); await released }
+  const ahead = registry.openPendingAgent({ engine: 'openclaw', cwd: root, runtimes: [{ backend: 'tmux', paneId: '%2' }] })
+  const result = write().catch((error: Error) => error.message)
+  await reached
+  const pass = registry.transaction(() => new Promise<void>(resolve => { applied = resolve }))
+  release()
+  expect(await ahead).toBeTruthy()
+  // A pane the pass opens, queued behind [write]: its turn has come by then.
+  expect(await registry.openPendingAgent({ engine: 'openclaw', cwd: root, runtimes: [{ backend: 'tmux', paneId: '%3' }] })).toBeTruthy()
+  applied(); await pass
+  return result
+}
+const saved = (agentId: string) => disk().find(entry => entry.agentId === agentId)
+
+it('taking it after a commit, its write queued while a pass opens, still takes it', async () => {
+  const { registry, row } = await bound()
+  expect(await queuedIntoPass(registry, () => registry.afterTransaction(() => registry.takeFirstTask(row.agentId)))).toBe(TASK)
+  expect(saved(row.agentId)).not.toHaveProperty('firstTask')
+  expect(saved(row.agentId)?.firstTaskTyped?.text).toBe(TASK)
+})
+
+it('untyping it, its write queued while a pass opens, still puts it back', async () => {
+  const { registry, row } = await bound()
+  await registry.takeFirstTask(row.agentId)
+  expect(await queuedIntoPass(registry, () => registry.untypeFirstTask(row.agentId, TASK))).toBe(true)
+  expect(saved(row.agentId)?.firstTask).toBe(TASK)
+  expect(saved(row.agentId)).not.toHaveProperty('firstTaskTyped')
+})
+
+it('confirming it, its write queued while a pass opens, still removes it', async () => {
+  const { registry, row } = await bound()
+  await registry.takeFirstTask(row.agentId)
+  expect(await queuedIntoPass(registry, () => registry.firstTaskTaken(row.agentId))).toBe(true)
+  expect(saved(row.agentId)).not.toHaveProperty('firstTaskTyped')
+})
+
+it('taking it after a commit, refused by three passes in a row, is answered by the refusal', async () => {
+  const { registry, row } = await bound()
+  let attempts = 0
+  const taken = registry.afterTransaction(async () => {
+    attempts++
+    // A pass that opens as the write is made, as one does while the write waits its turn on the writer.
+    let applied!: () => void
+    const pass = registry.transaction(() => new Promise<void>(resolve => { applied = resolve }))
+    try { return await registry.takeFirstTask(row.agentId) } finally { applied(); await pass }
+  })
+  await expect(taken).rejects.toThrow('uncommitted registry transaction')
+  expect(attempts).toBe(3)
+  expect(saved(row.agentId)?.firstTask).toBe(TASK)
 })
 
 // A store read is evidence about the mark typed at `at`: a mark typed again since is newer than the read and stays.

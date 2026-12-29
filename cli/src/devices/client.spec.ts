@@ -322,6 +322,66 @@ describe('harness hardware watch', () => {
     expect(run.printed).toEqual(['{"attached":true,"fw":"0.0.95","muted":false}', '{"attached":false}'])
     await stillRunning(run)
   })
+  it('a status with an id and a voiceLang prints it after muted, and the mode stays last', async () => {
+    const run = watch()
+    await opened(run.socket)
+    connected(run.socket, ['dial-watch'])
+    dial(run.socket, { attached: true, id: 'usb-1', fw: '0.0.95', settings: { muted: false, voiceLang: 'vi' }, notify: 'you' })
+    expect(run.printed).toEqual(['{"attached":true,"fw":"0.0.95","muted":false,"voiceLang":"vi","notify":"you"}'])
+    await stillRunning(run)
+  })
+  it('a voiceLang prints without muted, and a code outside the seven that keeps the pattern prints too', async () => {
+    const run = watch()
+    await opened(run.socket)
+    connected(run.socket, ['dial-watch'])
+    for (const voiceLang of ['ja', 'pt', 'en-US']) dial(run.socket, { attached: true, id: 'usb-1', fw: '0.0.95', settings: { voiceLang } })
+    expect(run.printed).toEqual([
+      '{"attached":true,"fw":"0.0.95","voiceLang":"ja"}',
+      '{"attached":true,"fw":"0.0.95","voiceLang":"pt"}',
+      '{"attached":true,"fw":"0.0.95","voiceLang":"en-US"}',
+    ])
+    await stillRunning(run)
+  })
+  it('only a change of voiceLang prints again', async () => {
+    const run = watch()
+    await opened(run.socket)
+    connected(run.socket, ['dial-watch'])
+    const usb = { attached: true, id: 'usb-1', fw: '0.0.95' }
+    dial(run.socket, { ...usb, settings: { muted: false, voiceLang: 'en', brightness: 80 } })
+    dial(run.socket, { ...usb, settings: { muted: false, voiceLang: 'en', brightness: 20 } })
+    dial(run.socket, { ...usb, settings: { muted: false, voiceLang: 'fr', brightness: 20 } })
+    expect(run.printed).toEqual([
+      '{"attached":true,"fw":"0.0.95","muted":false,"voiceLang":"en"}',
+      '{"attached":true,"fw":"0.0.95","muted":false,"voiceLang":"fr"}',
+    ])
+    await stillRunning(run)
+  })
+  it('the watch line never carries screen', async () => {
+    const run = watch()
+    await opened(run.socket)
+    connected(run.socket, ['dial-watch'])
+    dial(run.socket, { attached: true, id: 'usb-1', fw: '0.0.95', settings: { muted: false, voiceLang: 'vi', screen: 'inbox' }, notify: 'you' })
+    expect(run.printed).toEqual(['{"attached":true,"fw":"0.0.95","muted":false,"voiceLang":"vi","notify":"you"}'])
+    await stillRunning(run)
+  })
+  it('without an id, settings or a voiceLang on the pattern the line is as before', async () => {
+    const run = watch()
+    await opened(run.socket)
+    connected(run.socket, ['dial-watch'])
+    const flat = { attached: true, fw: '0.0.95' }
+    dial(run.socket, flat)
+    for (const payload of [
+      { ...flat, settings: { voiceLang: 'vi' } },
+      { ...flat, id: '', settings: { voiceLang: 'vi' } },
+      { ...flat, id: 'usb-1' },
+      { ...flat, id: 'usb-1', settings: null },
+      ...[7, null, 'EN', 'english', 'vi\n', 'vi"}', '', 'en-us', 'en-USA', 'x'.repeat(200)]
+        .map(voiceLang => ({ ...flat, id: 'usb-1', settings: { voiceLang } })),
+      { ...flat, devices: [{ id: 'usb-2', settings: { voiceLang: 'vi' } }] },
+    ]) dial(run.socket, payload)
+    expect(run.printed).toEqual(['{"attached":true,"fw":"0.0.95"}'])
+    await stillRunning(run)
+  })
   it('exits 0 when stdin closes', async () => {
     const after = watch()
     expect(after.stdin.resume).toHaveBeenCalled()
@@ -357,6 +417,12 @@ describe('harness hardware watch', () => {
   it('anything else is its usage and exit 1', async () => {
     const run = watch({}, ['now'])
     expect(await run.done).toBe(1)
+    expect(run.printed).toEqual([DEVICES_USAGE])
+    expect(run.connect).not.toHaveBeenCalled()
+  })
+  it.each(['--help', '-h'])('%s after another word is its usage and exit 0, and watches nothing (#5974)', async (help) => {
+    const run = watch({}, ['--json', help])
+    expect(await run.done).toBe(0)
     expect(run.printed).toEqual([DEVICES_USAGE])
     expect(run.connect).not.toHaveBeenCalled()
   })
@@ -745,10 +811,11 @@ function tabStreams() {
   const send = (...lines: string[]) => opens.at(-1)!.chunk(Buffer.from(lines.map(line => `${line}\n`).join('')))
   return { selects, opens, send }
 }
-/** A watch the daemon has answered, its stream open. */
-async function streaming(over: Partial<DialWatchDeps> = {}) {
+/** A watch the daemon has answered, its stream open, and [heard] the lines on its stdin before that. */
+async function streaming(over: Partial<DialWatchDeps> = {}, heard = '') {
   const streams = tabStreams()
   const run = watch({ dataDir: LISTENING, selects: streams.selects, ...over })
+  if (heard) run.stdin.emit('data', heard)
   await opened(run.socket)
   connected(run.socket, ['dial-watch'])
   return { run, ...streams }
@@ -1056,6 +1123,167 @@ describe('harness hardware watch: the selected tab', () => {
   })
 })
 
+// Typing lines as the devices write them on the tabs stream (cable/hosts/tabsLines.ts), and the answer Harness Device
+// writes on the watch's stdin for each.
+const WRITE_ID = '0123456789abcdef'
+const ENTER_ID = 'fedcba9876543210'
+const WRITE = JSON.stringify({ write: { id: WRITE_ID, app: 'ghostty', tty: '/dev/ttys004', text: 'run the tests' } })
+const ENTER = JSON.stringify({ enter: { id: ENTER_ID, app: 'ghostty', tty: '/dev/ttys005' } })
+const wroteLine = (wrote: unknown) => `${JSON.stringify({ wrote })}\n`
+/** The line Harness Device writes first on every watch's stdin: it answers each write and enter line. */
+const WRITES_LINE = '{"writes":true}\n'
+/** The stream as a watch told that opens it, and the same standing by. */
+const WRITING = { type: 'tabs', writes: true }
+const WRITING_STANDBY = { type: 'tabs', standby: true, writes: true }
+/** A watch on macOS as Harness Device starts it: told writes first, the daemon answered and its stream open. */
+const writing = (over: Partial<DialWatchDeps> = {}) => streaming({ platform: 'darwin', ...over }, WRITES_LINE)
+
+describe('harness hardware watch: spoken words', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
+  it('on macOS a watch told writes opens its stream saying writes, and so does one that stands by', async () => {
+    const { run, opens, send } = await writing()
+    expect(opens[0]!.message).toStrictEqual(WRITING)
+    send('{"replaced":true}')
+    opens[0]!.end(true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(opens.map(({ message }) => message)).toStrictEqual([WRITING, WRITING_STANDBY])
+    await stillRunning(run)
+  })
+  // PM decision 3 (2026-11-25): Harness Device 0.1.x drops write and enter lines unanswered, and writes no writes line.
+  it('a watch never told writes opens its stream as before and prints no write or enter line, a select still', async () => {
+    const { run, opens, send } = await streaming({ platform: 'darwin' })
+    expect(opens[0]!.message).toStrictEqual(TABS)
+    send(WRITE, ENTER, '{"app":"terminal-app","tty":"/dev/ttys023"}')
+    expect(run.printed).toEqual([SELECT])
+    expect(run.errors).toEqual([])
+    await stillRunning(run)
+  })
+  it('told writes once its stream is open, the watch lets that stream go and opens it again saying writes, once', async () => {
+    const { run, opens, send } = await streaming({ platform: 'darwin' })
+    expect(opens[0]!.message).toStrictEqual(TABS)
+    run.stdin.emit('data', WRITES_LINE)
+    expect(opens[0]!.signal.aborted).toBe(true)
+    opens[0]!.end(true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(opens.map(({ message }) => message)).toStrictEqual([TABS, WRITING])
+    // Told again: the stream already says it, and is kept.
+    run.stdin.emit('data', WRITES_LINE)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(opens).toHaveLength(2)
+    expect(opens[1]!.signal.aborted).toBe(false)
+    send(WRITE)
+    expect(run.printed).toEqual([WRITE])
+    expect(run.errors).toEqual([])
+    await stillRunning(run)
+  })
+  it('a writes line that is not exactly {"writes":true} changes nothing', async () => {
+    const { run, opens, send } = await streaming({ platform: 'darwin' })
+    for (const line of [{ writes: false }, { writes: 'true' }, { writes: 1 }, { writes: null }, { writes: true, x: 1 }]) {
+      run.stdin.emit('data', `${JSON.stringify(line)}\n`)
+    }
+    send(WRITE)
+    expect(opens.map(({ message, signal }) => [message, signal.aborted])).toStrictEqual([[TABS, false]])
+    expect(run.printed).toEqual([])
+    await stillRunning(run)
+  })
+  // A watch of a CLI older than this line ignores it: Harness Device writes it to every watch, whatever its version.
+  it('a stdin line the watch does not take, as {"writes":true} is off macOS, is told nothing and printed nowhere, and the next line is told', async () => {
+    const { run, opens } = await streaming({ platform: 'linux' }, `${WRITES_LINE}{"else":true}\n`)
+    run.stdin.emit('data', tabLine(TAB))
+    await turn()
+    expect(told(run)).toEqual([{ type: 'tab', ...TAB }])
+    expect(opens.map(({ message, signal }) => [message, signal.aborted])).toStrictEqual([[TABS, false]])
+    expect([run.printed, run.errors]).toEqual([[], []])
+    await stillRunning(run)
+  })
+  it('on macOS a write line and an enter line print exactly as sent', async () => {
+    const { run, send } = await writing()
+    send(WRITE, ENTER)
+    expect(run.printed).toEqual([WRITE, ENTER])
+    expect(run.errors).toEqual([])
+    await stillRunning(run)
+  })
+  it('a write line of 64 KiB with its newline prints, one a byte longer prints nothing, and the next line prints', async () => {
+    const { run, send } = await writing()
+    // The longest text, 20,000 three-byte letters; spaces after the JSON, which it allows, make the line as long as asked.
+    const longest = JSON.stringify({ write: { id: WRITE_ID, app: 'ghostty', tty: '/dev/ttys004', text: '中'.repeat(20_000) } })
+    const padded = (bytes: number) => `${longest}${' '.repeat(bytes - Buffer.byteLength(longest))}`
+    send(padded(65_536))
+    send(ENTER)
+    expect(run.printed).toEqual([ENTER])
+    send(padded(65_535))
+    expect(run.printed).toEqual([ENTER, longest])
+    expect(run.errors).toEqual([])
+    await stillRunning(run)
+  })
+  it('a select keeps its own 96 bytes: a longer one prints nothing, and a select prints as before', async () => {
+    const { run, send } = await writing()
+    send(`{"app":"terminal-app","tty":"/dev/ttys023","pad":"${'x'.repeat(46)}"}`, `{"app":"iterm","tty":"/dev/ttys4","pad":"${'x'.repeat(1_000)}"}`)
+    expect(run.printed).toEqual([])
+    send('{"app":"terminal-app","tty":"/dev/ttys023"}')
+    expect(run.printed).toEqual([SELECT])
+    await stillRunning(run)
+  })
+  for (const platform of ['linux', 'win32'] as const) {
+    it(`on ${platform} a watch told writes opens its stream as before, write and enter lines print nothing, and a select still prints`, async () => {
+      const { run, opens, send } = await writing({ platform })
+      expect(opens.map(({ message }) => message)).toStrictEqual([TABS])
+      send(WRITE, ENTER, '{"app":"terminal-app","tty":"/dev/ttys023"}')
+      expect(run.printed).toEqual([SELECT])
+      expect(run.errors).toEqual([])
+      await stillRunning(run)
+    })
+  }
+  it('a line with Terminal.app, iTerm2, another tty, a short id, no text, a newline, a lone surrogate or another key prints nothing', async () => {
+    const { run, send } = await writing()
+    const write = { id: WRITE_ID, app: 'ghostty', tty: '/dev/ttys004', text: 'run the tests' }
+    const enter = { id: ENTER_ID, app: 'ghostty', tty: '/dev/ttys005' }
+    for (const line of [
+      { write: { ...write, app: 'terminal-app' } }, { enter: { ...enter, app: 'terminal-app' } },
+      { write: { ...write, app: 'iterm' } }, { enter: { ...enter, app: 'iterm' } },
+      { write: { ...write, tty: '/dev/pts/1' } }, { enter: { ...enter, tty: '/dev/pts/1' } },
+      { write: { ...write, id: WRITE_ID.slice(1) } }, { enter: { ...enter, id: ENTER_ID.slice(1) } },
+      { write: { ...write, text: '' } }, { write: { ...write, text: 'run\nthe tests' } },
+      { write: { ...write, cwd: '/Users/me' } }, { enter: { ...enter, text: 'run the tests' } },
+      { write, enter }, { write, raise: true },
+    ]) send(JSON.stringify(line))
+    // A lone surrogate is a JSON escape Harness Device cannot read into its text: the devices never send one (cleanWords).
+    send(`{"write":{"id":"${WRITE_ID}","app":"ghostty","tty":"/dev/ttys004","text":"run \\ud800 tests"}}`)
+    send(`{"write":{"id":"${WRITE_ID}","app":"ghostty","tty":"/dev/ttys004","text":"run \\udc00"}}`)
+    expect(run.printed).toEqual([])
+    send(WRITE)
+    expect(run.printed).toEqual([WRITE])
+    expect(run.errors).toEqual([])
+    await stillRunning(run)
+  })
+  it('a wrote line is told at once, one tell each, in order, though the one before has no answer yet', async () => {
+    const held = heldListener()
+    const { run } = await streaming({ platform: 'darwin', tell: held.tell })
+    run.stdin.emit('data', wroteLine({ id: WRITE_ID, ok: true }))
+    expect(told(run)).toEqual([{ type: 'wrote', id: WRITE_ID, ok: true }])
+    run.stdin.emit('data', `${wroteLine({ id: ENTER_ID, ok: false })}${wroteLine({ id: WRITE_ID, ok: true })}`)
+    expect(told(run)).toEqual([
+      { type: 'wrote', id: WRITE_ID, ok: true }, { type: 'wrote', id: ENTER_ID, ok: false }, { type: 'wrote', id: WRITE_ID, ok: true },
+    ])
+    expect(run.errors).toEqual([])
+    await stillRunning(run)
+  })
+  it('a wrote line with another key, a bad id or an ok that is not a boolean is told nothing', async () => {
+    const { run } = await streaming({ platform: 'darwin' })
+    for (const wrote of [
+      { id: WRITE_ID, ok: true, text: 'run the tests' }, { id: WRITE_ID }, { ok: true }, { id: WRITE_ID.slice(1), ok: true },
+      { id: WRITE_ID.toUpperCase(), ok: true }, { id: `${WRITE_ID}0`, ok: true }, { id: WRITE_ID, ok: 'true' }, null, [WRITE_ID, true],
+    ]) run.stdin.emit('data', wroteLine(wrote))
+    run.stdin.emit('data', `${JSON.stringify({ wrote: { id: WRITE_ID, ok: true }, x: 1 })}\n`)
+    await turn()
+    expect(told(run)).toEqual([])
+    expect(run.errors).toEqual([])
+    run.stdin.emit('data', wroteLine({ id: WRITE_ID, ok: true }))
+    expect(told(run)).toEqual([{ type: 'wrote', id: WRITE_ID, ok: true }])
+    await stillRunning(run)
+  })
+})
+
 // What the Harness Device app writes on the watch's stdin each time the title of ChatGPT's window in front changes.
 const threadLine = (value: unknown) => `${JSON.stringify({ thread: value })}\n`
 
@@ -1148,7 +1376,7 @@ const USB = { attached: true, id: 'usb-1', fw: '0.0.95', settings: { muted: fals
 const USB_LINE = '{"attached":true,"fw":"0.0.95","muted":false}'
 // A status the daemon puts in its answer: a watch that printed it would print a second line.
 const MUTED = { ...USB, settings: { muted: true } }
-interface SoundFrame { type: string; payload: { id: string; patch: { muted: boolean }; requestId: string } }
+interface SettingFrame { type: string; payload: { id: string; patch: { muted?: boolean; voiceLang?: string }; requestId: string } }
 /** A watch the daemon has answered, sent the dial's status. */
 async function attached(over: Partial<DialWatchDeps> = {}) {
   const run = watch(over)
@@ -1159,9 +1387,14 @@ async function attached(over: Partial<DialWatchDeps> = {}) {
 }
 // What the Harness Device app writes on the watch's stdin when Sound is clicked.
 const sound = (run: ReturnType<typeof watch>, value: unknown) => run.stdin.emit('data', `${JSON.stringify({ muted: value })}\n`)
-const sounds = (run: ReturnType<typeof watch>): SoundFrame[] =>
-  run.socket.send.mock.calls.map(([data]) => JSON.parse(data) as SoundFrame).filter(frame => frame.type === 'harness_device_settings')
-const answer = (run: ReturnType<typeof watch>, request: SoundFrame, reply: Record<string, unknown>) =>
+// What it writes when a Voice language item is clicked.
+const voice = (run: ReturnType<typeof watch>, value: unknown) => run.stdin.emit('data', `${JSON.stringify({ voiceLang: value })}\n`)
+/** Every change the watch sent the daemon, then those of Sound and those of Voice language. */
+const settings = (run: ReturnType<typeof watch>): SettingFrame[] =>
+  run.socket.send.mock.calls.map(([data]) => JSON.parse(data) as SettingFrame).filter(frame => frame.type === 'harness_device_settings')
+const sounds = (run: ReturnType<typeof watch>) => settings(run).filter(frame => 'muted' in frame.payload.patch)
+const voices = (run: ReturnType<typeof watch>) => settings(run).filter(frame => 'voiceLang' in frame.payload.patch)
+const answer = (run: ReturnType<typeof watch>, request: SettingFrame, reply: Record<string, unknown>) =>
   run.socket.emit('message', JSON.stringify({ type: 'harness_device_settings_result', payload: { ...reply, requestId: request.payload.requestId } }))
 
 describe('harness hardware watch: Sound', () => {
@@ -1290,6 +1523,180 @@ describe('harness hardware watch: Sound', () => {
     closed.socket.emit('close', 1006, '')
     expect(await closed.done).toBe(3)
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+// A status the daemon puts in its answer to a Voice language change: a watch that printed it would print a second line.
+const VIETNAMESE = { ...USB, settings: { muted: false, voiceLang: 'vi' } }
+
+describe('harness hardware watch: Voice language', () => {
+  // The event loop's turns stay real: only the watch's own timers are the test's.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
+  it("a voiceLang line sends one request for the last status's dial", async () => {
+    const run = await attached()
+    voice(run, 'vi')
+    expect(voices(run)).toEqual([{ type: 'harness_device_settings', payload: { id: 'usb-1', patch: { voiceLang: 'vi' }, requestId: expect.any(String) } }])
+    answer(run, voices(run)[0]!, { ok: true, revision: 3, status: VIETNAMESE })
+    dial(run.socket, { ...USB, id: 'usb-2' })
+    voice(run, 'ja')
+    expect(voices(run)).toHaveLength(2)
+    expect(voices(run)[1]).toEqual({ type: 'harness_device_settings', payload: { id: 'usb-2', patch: { voiceLang: 'ja' }, requestId: expect.any(String) } })
+    expect(run.errors).toEqual([])
+    expect(run.printed).toEqual([USB_LINE])
+    await stillRunning(run)
+  })
+  it('lines that are not exactly one of the seven languages send nothing', async () => {
+    const run = await attached()
+    for (const line of ['{"voiceLang":"pt"}', '{"voiceLang":"EN"}', '{"voiceLang":"en-US"}', '{"voiceLang":""}', '{"voiceLang":1}',
+      '{"voiceLang":null}', '{"voiceLang":["vi"]}', '{"voiceLang":"vi","muted":true}', '{"voiceLang":"vi","id":"usb-9"}',
+      '{"patch":{"voiceLang":"vi"}}', '[{"voiceLang":"vi"}]', '"voiceLang"', '{"voiceLang":"vi"']) run.stdin.emit('data', `${line}\n`)
+    expect(settings(run)).toEqual([])
+    expect(run.errors).toEqual([])
+    for (const [i, lang] of ['en', 'vi', 'es', 'fr', 'ja', 'it', 'de'].entries()) {
+      voice(run, lang)
+      expect(voices(run)).toHaveLength(i + 1)
+      answer(run, voices(run)[i]!, { ok: true })
+    }
+    expect(voices(run).map(frame => frame.payload.patch)).toEqual([
+      { voiceLang: 'en' }, { voiceLang: 'vi' }, { voiceLang: 'es' }, { voiceLang: 'fr' }, { voiceLang: 'ja' }, { voiceLang: 'it' }, { voiceLang: 'de' },
+    ])
+    expect(run.errors).toEqual([])
+    await stillRunning(run)
+  })
+  it('while one is in flight the latest language waits, and is sent when the first answers', async () => {
+    const run = await attached()
+    for (const lang of ['vi', 'es', 'fr', 'ja']) voice(run, lang)
+    expect(voices(run)).toHaveLength(1)
+    answer(run, voices(run)[0]!, { ok: true })
+    expect(voices(run)).toHaveLength(2)
+    expect(voices(run)[1]!.payload).toMatchObject({ id: 'usb-1', patch: { voiceLang: 'ja' } })
+    answer(run, voices(run)[1]!, { ok: true })
+    expect(voices(run)).toHaveLength(2)
+    expect(run.errors).toEqual([])
+    await stillRunning(run)
+  })
+  it('a waiting language keeps the dial it was read for', async () => {
+    const run = await attached()
+    voice(run, 'vi')
+    voice(run, 'es')
+    expect(voices(run)).toHaveLength(1)
+    dial(run.socket, { ...USB, id: 'usb-2' })
+    answer(run, voices(run)[0]!, { ok: true })
+    expect(voices(run)).toHaveLength(2)
+    expect(voices(run)[1]!.payload).toMatchObject({ id: 'usb-1', patch: { voiceLang: 'es' } })
+    await stillRunning(run)
+  })
+  it('Sound and Voice language each have their own slot', async () => {
+    const run = await attached()
+    sound(run, true)
+    voice(run, 'vi')
+    expect(sounds(run)).toHaveLength(1)
+    expect(voices(run)).toHaveLength(1)
+    sound(run, false)
+    voice(run, 'fr')
+    expect(settings(run)).toHaveLength(2)
+    // Each answer frees its own slot alone.
+    answer(run, voices(run)[0]!, { ok: true })
+    expect(voices(run)).toHaveLength(2)
+    expect(voices(run)[1]!.payload.patch).toEqual({ voiceLang: 'fr' })
+    expect(sounds(run)).toHaveLength(1)
+    answer(run, sounds(run)[0]!, { error: 'DEVICE_OFFLINE' })
+    expect(run.errors).toEqual(['sound: DEVICE_OFFLINE'])
+    expect(sounds(run)).toHaveLength(2)
+    expect(sounds(run)[1]!.payload.patch).toEqual({ muted: false })
+    answer(run, voices(run)[1]!, { error: 'DEVICE_UPDATING' })
+    expect(run.errors).toEqual(['sound: DEVICE_OFFLINE', 'voice: DEVICE_UPDATING'])
+    expect(sounds(run)).toHaveLength(2)
+    expect(voices(run)).toHaveLength(2)
+    expect(run.printed).toEqual([USB_LINE])
+    await stillRunning(run)
+  })
+  it('an error reply is one voice: line with its code, and nothing of the payload', async () => {
+    for (const code of ['DEVICE_OFFLINE', 'DEVICE_UPDATING', 'DEVICE_NOT_READY', 'DEVICE_WRITE_FAILED', 'SERVICE_UNAVAILABLE', 'BAD_DEVICE_SETTINGS', 'OWNER_REQUIRED']) {
+      const run = await attached()
+      voice(run, 'vi')
+      expect(voices(run)).toHaveLength(1)
+      answer(run, voices(run)[0]!, { error: code, service: 'devices', status: VIETNAMESE })
+      expect(run.errors).toEqual([`voice: ${code}`])
+      expect(run.printed).toEqual([USB_LINE])
+      await stillRunning(run)
+    }
+  })
+  it('a reply that is not ok and names no code prints voice: FAILED', async () => {
+    for (const reply of [
+      { error: 'The device at /dev/cu.usbmodem1 said no\nvoice: OK' }, { error: 'x'.repeat(200) }, { error: 'X'.repeat(33) },
+      { error: 'DEVICE_OFFLINE\n' }, { error: 'device_offline' }, { error: 5 }, {},
+    ]) {
+      const run = await attached()
+      voice(run, 'vi')
+      expect(voices(run)).toHaveLength(1)
+      answer(run, voices(run)[0]!, reply)
+      expect(run.errors).toEqual(['voice: FAILED'])
+      expect(run.printed).toEqual([USB_LINE])
+      await stillRunning(run)
+    }
+  })
+  it('before the daemon has answered, or with no dial, nothing is sent and stderr says so', async () => {
+    const run = watch()
+    await opened(run.socket)
+    voice(run, 'vi')
+    expect(run.errors).toEqual(['voice: NOT_CONNECTED'])
+    connected(run.socket, ['dial-watch'])
+    voice(run, 'vi')
+    expect(run.errors).toEqual(['voice: NOT_CONNECTED', 'voice: NO_DIAL'])
+    dial(run.socket, { attached: false })
+    voice(run, 'es')
+    expect(run.errors).toEqual(['voice: NOT_CONNECTED', 'voice: NO_DIAL', 'voice: NO_DIAL'])
+    expect(settings(run)).toEqual([])
+    await stillRunning(run)
+  })
+  it('no answer in 12 s frees the voice slot alone', async () => {
+    const run = await attached()
+    voice(run, 'vi')
+    voice(run, 'es')
+    await vi.advanceTimersByTimeAsync(6_000)
+    sound(run, true)
+    await vi.advanceTimersByTimeAsync(5_999)
+    expect(run.errors).toEqual([])
+    expect(voices(run)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run.errors).toEqual(['voice: NO_ANSWER'])
+    expect(voices(run)).toHaveLength(2)
+    expect(voices(run)[1]!.payload.patch).toEqual({ voiceLang: 'es' })
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(run.errors).toEqual(['voice: NO_ANSWER', 'sound: NO_ANSWER'])
+    expect(sounds(run)).toHaveLength(1)
+    // The first's answer, late: its slot is gone.
+    answer(run, voices(run)[0]!, { error: 'DEVICE_OFFLINE' })
+    expect(run.errors).toEqual(['voice: NO_ANSWER', 'sound: NO_ANSWER'])
+    await stillRunning(run)
+  })
+  it('stdin closing with both in flight exits 0 and leaves no timer', async () => {
+    const run = await attached()
+    sound(run, true)
+    voice(run, 'vi')
+    expect(settings(run)).toHaveLength(2)
+    run.stdin.emit('end')
+    expect(await run.done).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+    const closed = await attached()
+    sound(closed, true)
+    voice(closed, 'vi')
+    expect(settings(closed)).toHaveLength(2)
+    closed.socket.emit('close', 1006, '')
+    expect(await closed.done).toBe(3)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('harness hardware watch: no Screen', () => {
+  it("an older Device app's screen line sends nothing", async () => {
+    const run = await attached()
+    run.stdin.emit('data', '{"screen":"inbox"}\n')
+    expect(settings(run)).toEqual([])
+    expect(run.errors).toEqual([])
+    expect(run.printed).toEqual([USB_LINE])
+    await stillRunning(run)
   })
 })
 

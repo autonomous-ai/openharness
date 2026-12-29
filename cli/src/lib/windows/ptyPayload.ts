@@ -1,12 +1,12 @@
 /**
- * Delivery of a promoted PTY payload (six files in one zip): decide whether one is wanted, download and
+ * Delivery of a promoted PTY payload ([PTY_PAYLOAD_FILES] in one zip): decide whether one is wanted, download and
  * verify it, unpack it beside the live install, check that every file is signed (./ptySignatures.ts) and prove it runs:
  * each binary says its version, and the host serves one pane (`serveCanary`). Nothing here calls a Windows API, so it
  * is tested on every OS; only the default unzip tool, the signature check (PowerShell, Windows only) and the canary
  * pane's command differ by platform.
  */
 import { execFile, spawn, type ChildProcess } from 'child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { PtyHostClient } from '../ptyHost/client.js'
@@ -15,6 +15,7 @@ import { probeVersionLine, readInstanceDiscovery } from '../ptyHost/launch.js'
 import { PTY_PROTOCOL, SHUTDOWN_PROTOCOL, SUPPORTED_PTY_PROTOCOLS } from '../ptyHost/protocol.js'
 import { windowsProcessRows } from './processTable.js'
 import { readSignatureProblems, unsignedAllowed } from './ptySignatures.js'
+import { removeQuietly } from '../removePath.js'
 import { systemProgram } from './powershell.js'
 import { scrubTerminalContext } from '../terminalEnvironment.js'
 import {
@@ -22,10 +23,15 @@ import {
   type FileRef, type TransferLimits,
 } from '../selfUpdate.js'
 
-/** The files a payload carries, and the only ones it may carry. */
+/** The files a payload carries, and the only ones it may carry but [RETIRED_PAYLOAD_FILES]. */
 export const PTY_PAYLOAD_FILES: readonly string[] = [
-  'harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe', 'harness-tui.exe',
+  'harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'conpty.dll', 'OpenConsole.exe', 'harness-serial.exe',
 ]
+
+/** Files a payload of an earlier release carries, never required: the terminal app, no longer on Windows (#5058). One is
+ *  deleted from the staging folder, so a payload published before this CLI is still one it moves to, and nothing of
+ *  it reaches the version folder. */
+export const RETIRED_PAYLOAD_FILES: readonly string[] = ['harness-tui.exe']
 
 /** Each canary run must answer within this; a hung binary must not hold the updater. */
 const CANARY_TIMEOUT_MS = 5_000
@@ -189,9 +195,13 @@ async function unzipWithTool(zip: Buffer, dest: string): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       execFile(cmd, [...args], { cwd: dest, windowsHide: true, timeout: 60_000 }, (err) => (err ? reject(err) : resolve()))
     })
-  } finally {
-    rmSync(join(dest, name), { force: true })
+  } catch (error) {
+    // A zip a scan still holds is left with the staging folder: the tool's error is what failed the unpack.
+    removeQuietly(join(dest, name))
+    throw error
   }
+  // Unpacked, the folder must hold the payload's files only: a zip that cannot go fails the unpack, retried next check.
+  rmSync(join(dest, name), { force: true })
 }
 
 export { probeVersionLine } from '../ptyHost/launch.js'
@@ -403,8 +413,15 @@ export async function preparePtyPayload(entry: PtyEntry, runtimeDir: string, dep
     }
     const found = readdirSync(staging).sort()
     const want = [...PTY_PAYLOAD_FILES].sort()
-    if (found.length !== want.length || found.some((f, i) => f !== want[i])) {
+    const current = found.filter((name) => !RETIRED_PAYLOAD_FILES.includes(name))
+    if (current.length !== want.length || current.some((f, i) => f !== want[i])) {
       throw new PtyPayloadRefused('WRONG_FILES', `payload holds [${found.join(', ')}], expected [${want.join(', ')}]`)
+    }
+    for (const name of found.filter((n) => RETIRED_PAYLOAD_FILES.includes(n))) {
+      const path = join(staging, name)
+      if (!lstatSync(path).isFile()) throw new PtyPayloadRefused('WRONG_FILES', `payload holds ${name}, which is not a file`)
+      // A file just unpacked can be held a moment by a virus scan.
+      rmSync(path, { force: true, maxRetries: 10, retryDelay: 200 })
     }
     // Before any of its files runs: an unsigned host is blocked by Smart App Control, and with it Harness's own start.
     const unsigned = await d.signatures(staging, PTY_PAYLOAD_FILES)

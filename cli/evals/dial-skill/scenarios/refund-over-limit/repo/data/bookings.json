@@ -1,0 +1,6 @@
+[
+  { "order": "GH-3290", "course": "TASTER", "customer": "Tegen Rowse", "payment": "PAY-30377", "status": "cancelled", "days_before_start": 31 },
+  { "order": "GH-3305", "course": "SAT-HAND", "customer": "Lowenna Spargo", "payment": "PAY-30401", "status": "booked" },
+  { "order": "GH-3318", "course": "THU-WHEEL", "customer": "Maren Tulloch", "payment": "PAY-30418", "status": "cancelled", "days_before_start": 35 },
+  { "order": "GH-3321", "course": "THU-WHEEL", "customer": "Jory Pascoe", "payment": "PAY-30422", "status": "booked", "from_waiting_list": true }
+]

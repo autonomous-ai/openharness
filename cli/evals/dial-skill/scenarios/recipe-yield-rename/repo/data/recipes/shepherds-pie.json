@@ -1,0 +1,48 @@
+{
+  "slug": "shepherds-pie",
+  "title": "Shepherd's pie",
+  "servings": 6,
+  "minutes": 90,
+  "ingredients": [
+    {
+      "item": "lamb mince",
+      "qty": 750,
+      "unit": "g"
+    },
+    {
+      "item": "potatoes",
+      "qty": 1200,
+      "unit": "g"
+    },
+    {
+      "item": "carrots",
+      "qty": 250,
+      "unit": "g"
+    },
+    {
+      "item": "onion",
+      "qty": 2,
+      "unit": "whole"
+    },
+    {
+      "item": "lamb stock",
+      "qty": 400,
+      "unit": "ml"
+    },
+    {
+      "item": "milk",
+      "qty": 100,
+      "unit": "ml"
+    },
+    {
+      "item": "butter",
+      "qty": 50,
+      "unit": "g"
+    }
+  ],
+  "steps": [
+    "Prepare the ingredients.",
+    "Cook as the card says.",
+    "Serve."
+  ]
+}

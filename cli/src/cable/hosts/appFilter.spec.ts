@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AppFilter, FRONT_SETTLE_MS } from './appFilter.js'
+import { AppFilter, DIAL_BRINGS_MS, FRONT_SETTLE_MS } from './appFilter.js'
 import type { SwitchCause } from './types.js'
 
 /**
@@ -11,9 +11,11 @@ function setup(draws: number[] = []) {
   const counts = new Map<string, number>()
   let known: Map<string, number> | undefined
   let inFront: Map<string, number> | undefined
-  /** What the filter told, in order: a switch as its cause, a settle as `settled <app>`. */
+  /** What the filter told, in order: a switch as its cause, a settle as `settled <app>`, a settle kept for the dial as
+   *  `dial front`. */
   const told: string[] = []
   const switched = vi.fn((cause: SwitchCause) => { told.push(cause) })
+  const dialFront = vi.fn(() => { told.push('dial front') })
   const random = vi.fn(() => {
     const r = draws.shift()
     if (r === undefined) throw new Error('a draw nobody scripted')
@@ -36,6 +38,7 @@ function setup(draws: number[] = []) {
       settled.push(app)
       told.push(`settled ${app}`)
     },
+    dialFront,
   })
   const agents = (next: Record<string, number>, knownNext?: Record<string, number>, inFrontNext?: Record<string, number>): void => {
     counts.clear()
@@ -44,7 +47,7 @@ function setup(draws: number[] = []) {
     inFront = inFrontNext && new Map(Object.entries(inFrontNext))
   }
   const causes = (): SwitchCause[] => switched.mock.calls.map(([cause]) => cause)
-  return { filter, agents, random, after, causes, told, settled }
+  return { filter, agents, random, after, causes, told, settled, dialFront }
 }
 
 const settle = (): void => {
@@ -91,6 +94,37 @@ describe('AppFilter', () => {
     agents({ ghostty: 3, vscode: 3 })
     expect(filter.shown()).toBe('ghostty')
     expect(random).toHaveBeenCalledTimes(2)
+  })
+
+  it("tmux's or herdr's page wins a tie and draws nothing", () => {
+    const herdr = setup([0])
+    herdr.agents({ iterm2: 1, herdr: 1 })
+    expect(herdr.filter.shown()).toBe('herdr')
+    expect(herdr.random).not.toHaveBeenCalled()
+
+    const tmux = setup([0])
+    tmux.agents({ ghostty: 1, tmux: 1 })
+    expect(tmux.filter.shown()).toBe('tmux')
+    expect(tmux.random).not.toHaveBeenCalled()
+
+    const twoApps = setup([0])
+    twoApps.agents({ ghostty: 1, iterm2: 1, tmux: 1 })
+    expect(twoApps.filter.shown()).toBe('tmux')
+    expect(twoApps.random).not.toHaveBeenCalled()
+  })
+
+  it('a tie between tmux and herdr is drawn', () => {
+    const { filter, agents, random } = setup([0.9])
+    agents({ tmux: 1, herdr: 1 })
+    expect(filter.shown()).toBe('herdr')
+    expect(random).toHaveBeenCalledTimes(1)
+  })
+
+  it('a tie of tmux, herdr and a terminal app is drawn between tmux and herdr', () => {
+    const { filter, agents, random } = setup([0])
+    agents({ ghostty: 1, tmux: 1, herdr: 1 })
+    expect(filter.shown()).toBe('tmux')
+    expect(random).toHaveBeenCalledTimes(1)
   })
 
   it('the app in front is shown after 1 s, not before', () => {
@@ -671,6 +705,270 @@ describe('AppFilter', () => {
       const { filter, agents } = setup()
       agents({ claude: 16 }, {}, { claude: 16 })
       expect(filter.shown()).toBe('claude')
+    })
+  })
+
+  describe('an app the dial brought holds the page (docs/plans/2026-11-26-dial-mux-host-pages-design.md §6)', () => {
+    /** Ghostty settled in front and shown; then tmux, whose agent's client is in iTerm2, is picked on the dial. */
+    const tmuxPicked = () => {
+      const s = setup()
+      s.agents({ ghostty: 2, iterm: 1, tmux: 1 })
+      s.filter.front('ghostty')
+      settle()
+      expect(s.filter.shown()).toBe('ghostty')
+      expect(s.filter.pick('tmux')).toBe('switched')
+      return s
+    }
+
+    it("the first front report within 2 s of dialBrings settles and keeps tmux's page", () => {
+      const { filter, causes, dialFront, told } = tmuxPicked()
+      filter.dialBrings()
+      filter.front('iterm')
+      settle()
+      expect(filter.shown()).toBe('tmux')
+      expect(filter.settledApp()).toBe('iterm')
+      expect(causes()).toEqual(['pick'])
+      expect(dialFront).toHaveBeenCalledTimes(1)
+      expect(told).toEqual(['settled ghostty', 'pick', 'dial front', 'settled iterm'])
+      // iTerm2's own agents in front do not turn the dial either: the page holds as a pick does.
+      expect([filter.shown(), filter.shown()]).toEqual(['tmux', 'tmux'])
+      expect(causes()).toEqual(['pick'])
+    })
+
+    it("… also tmux's page shown by the default", () => {
+      const { filter, agents, causes, dialFront } = setup()
+      agents({ tmux: 3, iterm: 1 })
+      expect(filter.shown()).toBe('tmux')
+      filter.dialBrings()
+      filter.front('iterm')
+      settle()
+      expect(filter.shown()).toBe('tmux')
+      expect(filter.settledApp()).toBe('iterm')
+      expect(dialFront).toHaveBeenCalledTimes(1)
+      expect([filter.shown(), filter.shown()]).toEqual(['tmux', 'tmux'])
+      expect(causes()).toEqual([])
+    })
+
+    it("… and herdr's page", () => {
+      const { filter, agents, causes, dialFront } = setup()
+      agents({ herdr: 2, iterm: 1 })
+      expect(filter.shown()).toBe('herdr')
+      filter.dialBrings()
+      filter.front('iterm')
+      settle()
+      expect(filter.shown()).toBe('herdr')
+      expect(dialFront).toHaveBeenCalledTimes(1)
+      expect(causes()).toEqual([])
+    })
+
+    it('a front report after DIAL_BRINGS_MS turns the page', () => {
+      const { filter, causes, dialFront } = tmuxPicked()
+      filter.dialBrings()
+      vi.advanceTimersByTime(DIAL_BRINGS_MS)
+      expect(vi.getTimerCount()).toBe(0)
+      filter.front('iterm')
+      settle()
+      expect(filter.shown()).toBe('iterm')
+      expect(filter.settledApp()).toBe('iterm')
+      expect(dialFront).not.toHaveBeenCalled()
+      expect(causes()).toEqual(['pick', 'front'])
+    })
+
+    it('dialBrings again re-arms the window: one timer, 2 s from the last', () => {
+      const { filter, dialFront } = tmuxPicked()
+      filter.dialBrings()
+      vi.advanceTimersByTime(DIAL_BRINGS_MS - 500)
+      filter.dialBrings()
+      expect(vi.getTimerCount()).toBe(1)
+      vi.advanceTimersByTime(DIAL_BRINGS_MS - 1)
+      filter.front('iterm')
+      settle()
+      expect(filter.shown()).toBe('tmux')
+      expect(dialFront).toHaveBeenCalledTimes(1)
+    })
+
+    it('the second front report turns it', () => {
+      // After the dial's settle: the person's own switch.
+      const after = tmuxPicked()
+      after.filter.dialBrings()
+      after.filter.front('iterm')
+      settle()
+      expect(after.filter.shown()).toBe('tmux')
+      after.filter.front('ghostty')
+      settle()
+      expect(after.filter.shown()).toBe('ghostty')
+      expect(after.filter.settledApp()).toBe('ghostty')
+      expect(after.dialFront).toHaveBeenCalledTimes(1)
+      expect(after.causes()).toEqual(['pick', 'front'])
+
+      // Before the dial's app settles: the one that settles is not the dial's.
+      const before = tmuxPicked()
+      before.filter.dialBrings()
+      before.filter.front('iterm')
+      vi.advanceTimersByTime(300)
+      before.filter.front('ghostty')
+      vi.advanceTimersByTime(300)
+      before.filter.front('iterm')
+      settle()
+      expect(before.filter.shown()).toBe('iterm')
+      expect(before.filter.settledApp()).toBe('iterm')
+      expect(before.dialFront).not.toHaveBeenCalled()
+      expect(before.causes()).toEqual(['pick', 'front'])
+    })
+
+    it("on any other page the dial's settle is today's", () => {
+      const { filter, agents, causes, dialFront } = setup()
+      agents({ ghostty: 2, iterm: 1, tmux: 1 })
+      filter.front('ghostty')
+      settle()
+      expect(filter.pick('iterm')).toBe('switched')
+      filter.dialBrings()
+      filter.front('iterm')
+      settle()
+      expect(filter.shown()).toBe('iterm')
+      expect(filter.settledApp()).toBe('iterm')
+      expect(dialFront).not.toHaveBeenCalled()
+      // Nothing kept: the next app the person brings forward turns the dial.
+      filter.front('ghostty')
+      settle()
+      expect(filter.shown()).toBe('ghostty')
+      expect(causes()).toEqual(['pick', 'front'])
+    })
+
+    // The table of docs/plans/2026-11-30-pro-app-swipe-plan.md, task 7: `b` is a bring (`b ?` names no app), `f` a front
+    // report, each 50 ms apart, `1 s` a settle. `kept` counts the settles that kept the page for the dial.
+    describe('two brings before either app came forward', () => {
+      const APPS: Record<string, string> = { A: 'ghostty', B: 'iterm', C: 'vscode', terminal: 'terminal', none: 'none' }
+
+      const run = (filter: AppFilter, steps: string): void => {
+        for (const step of steps.split(', ')) {
+          const [what, app] = step.split(' ')
+          if (what === 'b') filter.dialBrings(APPS[app])
+          else if (what === 'f') filter.front(APPS[app])
+          else vi.advanceTimersByTime(Number(what) * 1_000)
+          vi.advanceTimersByTime(50)
+        }
+        settle()
+      }
+
+      const everywhere = () => {
+        const s = setup()
+        s.agents({ ghostty: 1, iterm: 1, vscode: 1, tmux: 3 })
+        return s
+      }
+
+      /** tmux's page picked with [inFront] settled in front. */
+      const picked = (inFront: string) => {
+        const s = everywhere()
+        s.filter.front(APPS[inFront])
+        settle()
+        expect(s.filter.pick('tmux')).toBe('switched')
+        return s
+      }
+
+      it.each([
+        ['1', 'C', 'b A, b B, f A, f B', 'tmux', 1],
+        ['2', 'C', 'b terminal, b A, f terminal, f A', 'tmux', 1],
+        ['3', 'C', 'b A, b B, f A, b A, f B, f A', 'tmux', 1],
+        ['4, two swipes within one app', 'A', 'b A, b A, f B', 'tmux', 1],
+        ['4, three swipes within one app', 'A', 'b A, b A, b A, f B', 'tmux', 1],
+        ['5, two swipes within one app', 'A', 'b A, b A, f B, f C', 'vscode', 0],
+        ['5, three swipes within one app', 'A', 'b A, b A, b A, f B, f C', 'vscode', 0],
+        ['6', 'A', 'b A, b A, b A, f B, 1 s, f C', 'vscode', 1],
+        ['7', 'A', 'b A, b A, b A, f B, 1 s, f A', 'ghostty', 1],
+        ['8', 'A', 'b A, b A, b A, f B, f A', 'tmux', 0],
+        ['9, two swipes within one app', 'A', 'b A, b A, 2 s, f B', 'iterm', 0],
+        ['9, three swipes within one app', 'A', 'b A, b A, b A, 2 s, f B', 'iterm', 0],
+        ['10', 'A', 'b A, b B, f B, 1 s, f A', 'ghostty', 1],
+        ['11', 'A', 'b A, b B, f B, f C', 'vscode', 0],
+        ['12', 'C', 'b A, b B, f B, f A', 'ghostty', 0],
+        ['13', 'C', 'b A, b B, f B', 'tmux', 1],
+        ['14', 'C', 'b A, b B, f A, f C', 'tmux', 0],
+        ['15, settled', 'C', 'b A, b B, f A, f B, 1 s, f A', 'ghostty', 1],
+        ['15, not settled', 'C', 'b A, b B, f A, f B, f A', 'ghostty', 0],
+        ['16', 'C', 'b A, b B, f A, 1 s, f B', 'iterm', 1],
+        ['17', 'C', 'b A, b B, f none, f A, f B', 'iterm', 0],
+        ['18', 'C', 'b A, b B, b A, f A, f B', 'iterm', 0],
+        ['19', 'C', 'b A, b B, b A, f A, f B, f A', 'ghostty', 0],
+        ['20', 'C', 'b ?, b A, f none, f A', 'ghostty', 0],
+        ['21', 'C', 'b A, b ?, f A, f terminal', 'tmux', 0],
+        ['22', 'C', 'b A, b B, 2 s, f A', 'ghostty', 0],
+      ])('row %s: %s in front, %s', (_row, inFront, steps, page, kept) => {
+        const { filter, dialFront } = picked(inFront)
+        run(filter, steps)
+        expect(filter.shown()).toBe(page)
+        expect(dialFront).toHaveBeenCalledTimes(kept)
+      })
+
+      it.each([
+        ['an app not brought, twice', 'A', 'b A, b B, f C, f none, f C', 'vscode'],
+        ['an app not brought, then one brought', 'A', 'b A, b B, f C, f B', 'iterm'],
+        ['the last brought, twice', 'C', 'b A, b B, f B, f none, f B', 'iterm'],
+        ['the last brought, then the one before it', 'C', 'b A, b B, f B, f A', 'ghostty'],
+      ])("one app's report never uses another app's turn more than once: %s (%s in front, %s)", (_what, inFront, steps, page) => {
+        const { filter, dialFront } = picked(inFront)
+        run(filter, steps)
+        expect(filter.shown()).toBe(page)
+        expect(dialFront).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['row 1', 'C', 'b A, b B, f A, f B'],
+        ['row 5', 'A', 'b A, b A, b A, f B, f C'],
+        ['row 16', 'C', 'b A, b B, f A, 1 s, f B'],
+        ['2 s', 'C', 'b A, b B, 2 s'],
+      ])('one timer, ended with the window: %s (%s in front, %s)', (_row, inFront, steps) => {
+        const { filter } = picked(inFront)
+        run(filter, steps)
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      it('one timer, however many brings', () => {
+        const { filter } = picked('C')
+        filter.dialBrings('iterm')
+        filter.dialBrings('iterm')
+        filter.dialBrings('iterm')
+        expect(vi.getTimerCount()).toBe(1)
+      })
+
+      it.each([
+        ['1', 'b A, b B, f A, f B', 'tmux', 1],
+        ['5, two swipes within one app', 'b A, b A, f B, f C', 'vscode', 0],
+        ['5, three swipes within one app', 'b A, b A, b A, f B, f C', 'vscode', 0],
+        ['7', 'b A, b A, b A, f B, 1 s, f A', 'ghostty', 1],
+        ['10', 'b A, b B, f B, 1 s, f A', 'ghostty', 1],
+      ])("the default's page, not picked: row %s: %s", (_row, steps, page, kept) => {
+        const { filter, dialFront } = everywhere()
+        expect(filter.shown()).toBe('tmux')
+        run(filter, steps)
+        expect(filter.shown()).toBe(page)
+        expect(dialFront).toHaveBeenCalledTimes(kept)
+      })
+
+      it("on an app's own page nothing is held", () => {
+        const { filter, dialFront } = everywhere()
+        filter.front('vscode')
+        settle()
+        expect(filter.pick('ghostty')).toBe('switched')
+        run(filter, 'b A, b B, f A, f B')
+        expect(filter.shown()).toBe('iterm')
+        expect(dialFront).not.toHaveBeenCalled()
+      })
+    })
+
+    it('showing() reads the page without switching', () => {
+      const { filter, agents, causes, random } = setup()
+      agents({ ghostty: 2, vscode: 2 })
+      expect(filter.showing()).toBeUndefined()
+      expect(random).not.toHaveBeenCalled()
+      agents({ ghostty: 3, vscode: 1 })
+      expect(filter.shown()).toBe('ghostty')
+      agents({ vscode: 2 })
+      expect(filter.showing()).toBe('ghostty')
+      expect(causes()).toEqual([])
+      expect(filter.shown()).toBe('vscode')
+      expect(filter.showing()).toBe('vscode')
+      expect(causes()).toEqual(['empty'])
     })
   })
 })

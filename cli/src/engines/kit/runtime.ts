@@ -1,5 +1,6 @@
 /** Shared runtime value and formatting mechanics; no engine registry or profile manager. */
 import { readFile } from 'node:fs/promises'
+import { settingsText } from '../../lib/settingsText.js'
 import type { EngineRuntime, ProfileEvidence, RuntimeControl, RuntimeField, RuntimeModelOption, RuntimeProfile, RuntimeSession, RuntimeState } from '../facets/runtime.js'
 
 /**
@@ -33,6 +34,13 @@ export const RUNTIME_EFFORTS: ReadonlySet<string> = new Set([
   'auto', 'none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'ultracode',
 ])
 
+/** A model id a client may be shown: one plain word of bounded length. It comes from an engine's own record or screen. */
+export const isModelId = (value: unknown): value is string => typeof value === 'string' && /^[!-~]{1,256}$/.test(value)
+
+/** An effort that is a level, not the engine's choice of one. */
+export const isKnownEffort = (value: unknown): value is string =>
+  typeof value === 'string' && value !== 'auto' && RUNTIME_EFFORTS.has(value)
+
 export function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 }
@@ -59,10 +67,6 @@ export function showEffort(state: RuntimeState, effort: string): void {
 
 export function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
-}
-
-export function stripAnsi(value: string): string {
-  return value.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
 }
 
 export function flattenContent(value: unknown): string {
@@ -119,7 +123,7 @@ export function currentPaneUi(paneText: string): string {
 }
 
 export async function readJson(file: string): Promise<Record<string, unknown> | null> {
-  try { return record(JSON.parse(await readFile(file, 'utf8'))) } catch { return null }
+  try { return record(JSON.parse(settingsText(await readFile(file)))) } catch { return null }
 }
 
 export function addOption(

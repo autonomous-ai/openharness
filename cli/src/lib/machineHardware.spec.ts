@@ -7,6 +7,7 @@ vi.mock('node:child_process', () => {
   const execFile = Object.assign(vi.fn(), { [Symbol.for('nodejs.util.promisify.custom')]: mocks.command })
   return { execFile }
 })
+vi.mock('./binaryOnPath.js', () => ({ programPath: (name: string) => `/usr/bin/${name}` }))
 vi.mock('node:fs/promises', () => ({ readFile: mocks.readFile, statfs: mocks.statfs }))
 vi.mock('node:os', () => ({ totalmem: () => 8 * 1024 ** 3, freemem: () => 1024 ** 3, homedir: () => '/fixture' }))
 

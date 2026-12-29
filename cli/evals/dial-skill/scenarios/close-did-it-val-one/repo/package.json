@@ -1,0 +1,15 @@
+{
+  "name": "undermallow-kilns",
+  "version": "2.0.3",
+  "private": true,
+  "description": "Undermallow Clay's firing programs and glaze list",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "programs": "node scripts/programs.js",
+    "glazes": "node scripts/glazes.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

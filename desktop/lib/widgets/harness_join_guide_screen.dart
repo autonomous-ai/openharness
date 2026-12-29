@@ -5,21 +5,27 @@ import 'package:flutter/services.dart';
 import '../shared/theme/app_type.dart';
 import '../shared/widgets/command_row.dart';
 import '../state/app_state.dart';
+import '../state/machine_reach.dart';
 import '../theme/app_theme.dart';
 
-/// Shown when an agent is selected but its Harness adapter is not running.
+/// A tile's large card while its computer can't be reached, saying why
+/// ([reach]); its words are [reachCard]'s.
 ///
 /// The selected agent remains pending in [MachineState] and is attached
 /// automatically after the node reports online again.
 class HarnessJoinGuideScreen extends StatefulWidget {
   final AppNotifier notifier;
   final MachineState machineState;
-  final String agentName;
+  final MachineReach reach;
+
+  /// Null when the tab knows no name for it: the card then names none.
+  final String? agentName;
 
   const HarnessJoinGuideScreen({
     super.key,
     required this.notifier,
     required this.machineState,
+    required this.reach,
     required this.agentName,
   });
 
@@ -41,9 +47,16 @@ class _HarnessJoinGuideScreenState extends State<HarnessJoinGuideScreen> {
     });
   }
 
+  String? _subtitle(String computer) {
+    final name = widget.agentName;
+    if (widget.reach != MachineReach.harnessNotRunningHere) return name;
+    return name == null ? computer : '$computer · $name';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isLocal = widget.machineState.isLocalMachine;
+    final computer = widget.machineState.machine.displayName;
+    final words = reachCard(widget.reach, computer);
     final content = Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
@@ -62,30 +75,43 @@ class _HarnessJoinGuideScreenState extends State<HarnessJoinGuideScreen> {
               Icon(AppIcons.unlink, color: AppColors.warning, size: 28),
               const SizedBox(height: 14),
               Text(
-                'Harness is offline',
+                words.heading,
                 style: AppType.heading(color: AppColors.text),
               ),
-              const SizedBox(height: 8),
-              Text(
-                '${widget.machineState.machine.displayName} · ${widget.agentName}',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: AppColors.mutedStrong),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                isLocal
-                    ? 'The Harness daemon on this machine isn\'t running. Start it — it reuses the SSO session already saved here. The selected harness will attach automatically when it comes online.'
-                    : 'The Harness CLI on ${widget.machineState.machine.displayName} appears to be offline. Start it there, then this harness will attach automatically when it comes back online.',
-                style: TextStyle(color: AppColors.textSoft, height: 1.45),
-              ),
-              const SizedBox(height: 18),
-              CommandRow(
-                key: const Key('harness-start-command'),
-                command: 'harness start',
-                copied: _copiedCommand == 'harness start',
-                onCopy: () => _copy('harness start'),
-              ),
+              // Its agent's name alone under a heading that names the computer
+              // or this one; none when the tab knows no name.
+              if (_subtitle(computer) case final subtitle?) ...[
+                const SizedBox(height: 8),
+                Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: AppColors.mutedStrong),
+                ),
+              ],
+              if (words.detail case final detail?) ...[
+                const SizedBox(height: 14),
+                Text(
+                  detail,
+                  style: TextStyle(color: AppColors.textSoft, height: 1.45),
+                ),
+              ],
+              if (words.command) ...[
+                const SizedBox(height: 18),
+                if (widget.reach == MachineReach.computerOffline) ...[
+                  Text(
+                    'To start Harness there:',
+                    style: TextStyle(color: AppColors.mutedStrong),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                CommandRow(
+                  key: const Key('harness-start-command'),
+                  command: 'harness start',
+                  copied: _copiedCommand == 'harness start',
+                  onCopy: () => _copy('harness start'),
+                ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -97,17 +123,18 @@ class _HarnessJoinGuideScreenState extends State<HarnessJoinGuideScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Checking every 5s…',
+                      words.status,
                       style: TextStyle(color: AppColors.mutedStrong),
                     ),
                   ),
-                  TextButton(
-                    key: const Key('offline-retry-now'),
-                    onPressed: () => widget.notifier.retryOfflineMachine(
-                      widget.machineState.machine.machineId,
+                  if (words.retry)
+                    TextButton(
+                      key: const Key('offline-retry-now'),
+                      onPressed: () => widget.notifier.retryOfflineMachine(
+                        widget.machineState.machine.machineId,
+                      ),
+                      child: const Text('Retry now'),
                     ),
-                    child: const Text('Retry now'),
-                  ),
                 ],
               ),
             ],

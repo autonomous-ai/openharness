@@ -1,0 +1,7 @@
+[
+  { "what": "The thread loops under the cloth", "why": "No tension on the upper thread", "page": "pages/tension/upper.md" },
+  { "what": "The cloth does not move", "why": "Lint packed under the feed dogs", "page": "pages/feed/cleaning.md" },
+  { "what": "It hums and does not turn", "why": "Worn carbon brushes", "page": "pages/motors/brushes.md" },
+  { "what": "It turns by hand but slips under power", "why": "A slack belt", "page": "pages/belts/fitting.md" },
+  { "what": "The needle hits the hook", "why": "The hook has moved on its shaft", "page": "pages/timing/hook.md" }
+]

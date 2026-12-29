@@ -4,6 +4,7 @@
  * as well (core/engines/otherStreams.ts); these check what the core sends, and answer only the core's own call.
  */
 import type { ServiceRequests } from '../../core/api.js'
+import { TranscriptRefused } from '../kit/transcriptOpen.js'
 import { isOtherEngine } from '../otherEngines.js'
 import { liveStamp } from '../worker/liveProtocol.js'
 import { record } from '../worker/protocol.js'
@@ -18,19 +19,24 @@ import { errorKind } from '../../lib/log.js'
 import { hermesDbPath } from '../hermes/contract.js'
 import { openclawSessionDb } from '../../lib/openclawStore.js'
 
-const OPS: readonly StreamOp[] = ['close', 'abort', 'cancel', 'open', 'drain', 'tail', 'task', 'pane', 'release', 'forget']
+const OPS: readonly StreamOp[] = ['close', 'abort', 'cancel', 'open', 'drain', 'tail', 'task', 'pane', 'release', 'forget', 'waiting']
+/** What is wrong with the transcript itself: the core answers each its own way. Anything else is this worker's failure. */
+const OPEN_ERRORS = ['ENGINE_TRANSCRIPT_CHANGED', 'ENGINE_TRANSCRIPT_REFUSED']
 const id = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200
+/** A byte of a transcript, when one is named. */
+const byte = (value: unknown): value is number | undefined => value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0)
 /** What a Task hook's input may hold: Cursor's own, as its hook sent it, bounded. */
 const TASK_INPUT_BYTES = 256 * 1024
 
 function openOf(payload: Record<string, unknown>): StreamOpen | null {
-  const s = payload.session, resume = payload.resume
+  const s = payload.session, resume = payload.resume, { end, abandonAt } = payload
   if (!id(payload.token) || !record(s) || !id(s.agentId) || !id(s.sessionId) || typeof s.engine !== 'string' || !isOtherEngine(s.engine)
     || (s.transcriptPath !== null && !readerPath(s.transcriptPath)) || (s.store !== null && !readerPath(s.store))
-    || typeof payload.live !== 'boolean' || typeof payload.abandon !== 'boolean' || typeof payload.held !== 'boolean'
+    || typeof payload.live !== 'boolean' || typeof payload.held !== 'boolean' || !byte(end) || !byte(abandonAt)
     || (resume !== undefined && !(record(resume) && typeof resume.turnOpen === 'boolean'
-      && (resume.offset === undefined || (Number.isSafeInteger(resume.offset) && (resume.offset as number) >= 0)) && (resume.stamp === undefined || liveStamp(resume.stamp))))) return null
-  return { token: payload.token, live: payload.live, abandon: payload.abandon, held: payload.held,
+      && byte(resume.offset) && (resume.stamp === undefined || liveStamp(resume.stamp))))) return null
+  return { token: payload.token, live: payload.live, held: payload.held,
+    ...(end !== undefined ? { end } : {}), ...(abandonAt !== undefined ? { abandonAt } : {}),
     session: { agentId: s.agentId, sessionId: s.sessionId, engine: s.engine, transcriptPath: s.transcriptPath as string | null, store: s.store as string | null },
     ...(resume !== undefined ? { resume: resume as StreamOpen['resume'] } : {}) }
 }
@@ -117,9 +123,10 @@ export function otherStreamRequests(deps: OtherStreamRequestDeps): ServiceReques
       let opened
       try { opened = await streams.open(ask) } catch (error) {
         const code = error instanceof Error && error.message === 'ENGINE_TRANSCRIPT_TOO_LARGE' ? 'LIVE_TRANSCRIPT_TOO_LARGE' : 'LIVE_OPEN_FAILED'
-        console.warn(`[engine ${ask.session.engine}] ${code}`)
+        // A refused one is said once, by the core, with the hold it ends in.
+        if (!(error instanceof TranscriptRefused)) console.warn(`[engine ${ask.session.engine}] ${code}`)
         streams.forget(ask.token)
-        return failure(error instanceof Error && error.message === 'ENGINE_TRANSCRIPT_CHANGED' ? 'ENGINE_TRANSCRIPT_CHANGED' : 'ENGINE_UNAVAILABLE')
+        return failure(error instanceof Error && OPEN_ERRORS.includes(error.message) ? error.message : 'ENGINE_UNAVAILABLE')
       } finally { closed?.removeEventListener('abort', aborted) }
       // A core that went while this opened has nobody to follow it for.
       if (closed?.aborted) { streams.forget(ask.token); return failure('ENGINE_UNAVAILABLE') }
@@ -171,6 +178,7 @@ export function otherStreamRequests(deps: OtherStreamRequestDeps): ServiceReques
           reply.quietFor = streams.pane(stream, { ready: reading.ready, gatewayLost: reading.gatewayLost, running: reading.running })
           break
         }
+        case 'waiting': reply.waiting = await streams.waiting(stream, typeof payload.rows === 'number' ? payload.rows : null); break
         default: await streams.release(stream)
       }
       // What the stream made before this op is the core's to take first, in order.

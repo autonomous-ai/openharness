@@ -1,14 +1,16 @@
 /** Claude Code runtime metadata and model policy, extracted without changing its observations. */
 import { join } from 'node:path'
 import { sessionClaudeHome } from '../../lib/engineHomes.js'
+import { checkFolder, checkFolderAgain, type FolderAnswer } from '../../lib/folderCheck.js'
 import type { EngineRuntime, RuntimeContext, RuntimeModelOption, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
+import { CLAUDE_EFFORTS } from './launch.js'
 import { listClaudeModels, type ClaudeListedModel } from './lists.js'
-import { addOption, currentPaneUi, encodeRuntimeProfile, flattenContent, parseVersion, readJson, record, showEffort, stripAnsi, text, versionAtLeast } from '../kit/runtime.js'
+import { addOption, currentPaneUi, encodeRuntimeProfile, flattenContent, isModelId, parseVersion, readJson, record, showEffort, text, versionAtLeast } from '../kit/runtime.js'
+import { stripAnsi } from '../kit/pane.js'
 
-const CLAUDE_EFFORTS = new Set(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'])
 const BASIC_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 const CLAUDE_ALIASES = ['default', 'opus', 'fable', 'sonnet', 'haiku'] as const
-const CLAUDE_ULTRACODE_MIN_VERSION: [number, number, number] = [2, 1, 209]
+export const CLAUDE_ULTRACODE_MIN_VERSION: [number, number, number] = [2, 1, 209]
 
 function confirmsClaudeAutoEffort(content: string): boolean {
   return [
@@ -18,18 +20,24 @@ function confirmsClaudeAutoEffort(content: string): boolean {
   ].some((pattern) => pattern.test(content))
 }
 
-function normalizeClaudeDisplay(value: string): string | null {
-  const cleaned = value
-    .replace(/\u001b\[[0-9;]*m/g, '')
+/**
+ * The model a `/model` reply names, from the words after `Set model to`, as an alias or a model id; null for any other.
+ * 2.1.357 quotes it (``Set model to `Sonnet 5.6` and saved as your default for new sessions``, the #6038 kit): only what
+ * the backticks hold is its name, and it counts only whole. Older ones bolded it, or left it bare, with words after it.
+ */
+export function normalizeClaudeDisplay(value: string): string | null {
+  const plain = value.replace(/\u001b\[[0-9;]*m/g, '')
+  const quoted = /^\s*`([^`\n]*)`/.exec(plain)
+  const cleaned = (quoted ? quoted[1] : plain
     .replace(/\s+\(default\).*$/i, '')
     .replace(/\s+and saved.*$/i, '')
-    .replace(/\s+for (?:the )?current session.*$/i, '')
+    .replace(/\s+for (?:the )?current session.*$/i, ''))
     .trim()
   if (!cleaned) return null
   const alias = /^(default|best|fable|opus|sonnet|haiku)(\[1m\])?$/i.exec(cleaned)
   if (alias) return `${alias[1].toLowerCase()}${alias[2]?.toLowerCase() ?? ''}`
   const family = /^(Fable|Opus|Sonnet|Haiku)\s+(\d+(?:\.\d+)*)(?:\s+\(1M context\))?/i.exec(cleaned)
-  if (family) return `claude-${family[1].toLowerCase()}-${family[2].replace(/\./g, '-')}${/1M context/i.test(cleaned) ? '[1m]' : ''}`
+  if (family && (!quoted || family[0] === cleaned)) return `claude-${family[1].toLowerCase()}-${family[2].replace(/\./g, '-')}${/1M context/i.test(cleaned) ? '[1m]' : ''}`
   if (/^claude-[a-z0-9._:-]+(?:\[1m\])?$/i.test(cleaned)) return cleaned.toLowerCase()
   return null
 }
@@ -39,6 +47,18 @@ function claudeAliasForModel(model: string): string | null {
   if ((CLAUDE_ALIASES as readonly string[]).includes(normalized)) return normalized
   return /^claude-(opus|fable|sonnet|haiku)(?:-|$)/.exec(normalized)?.[1] ?? null
 }
+
+/** [model] with its version, as people know it: no date, no context size, so a reply and a banner name one model alike.
+ * Null for an alias ("opus", "default"), which names no version. */
+function versionedId(model: string | null): string | null {
+  const id = model?.replace(/\[1m\]$/i, '').replace(/^(claude-.+)[-@]\d{8}$/i, '$1')
+  return isModelId(id) && /\d/.test(id) ? id : null
+}
+
+/** What a `/model` prints in its own record, never a tool's result or a prompt that quotes the words. */
+const isSwitch = (content: unknown): boolean => typeof content === 'string' && content.startsWith('<local-command-stdout>Set model to ')
+/** The level it ends on when its list set one too: `… with high effort`. */
+const SWITCH_EFFORT = / with `?(low|medium|high|xhigh|max|ultracode)`? effort\s*<\/local-command-stdout>\s*$/
 
 function claudeEfforts(model: string, cliVersion: string | null = null): string[] {
   // `[1m]` marks the 1M-context variant, not a different model — strip it so `claude-opus-5[1m]` gets
@@ -68,10 +88,14 @@ function availableModelMatches(model: string, allowed: string[]): boolean {
   })
 }
 
-function claudeSettingsFiles(session: RuntimeSession): string[] {
+/** [check]: the folder check a person's picker asks with a call (`checkFolderAgain`), an attach's from memory. */
+async function claudeSettingsFiles(session: RuntimeSession, check: (path: string) => Promise<FolderAnswer>): Promise<string[]> {
   const root = sessionClaudeHome(session)
   const files = [join(root, 'settings.json')]
-  if (session.cwd) {
+  // The project's own only while its folder answers: read at every transcript's attach, on Windows in the core's
+  // process, where a read of a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
+  // The home's settings stand alone meanwhile.
+  if (session.cwd && await check(session.cwd) !== 'not-answering') {
     files.push(join(session.cwd, '.claude', 'settings.json'))
     files.push(join(session.cwd, '.claude', 'settings.local.json'))
   }
@@ -80,7 +104,7 @@ function claudeSettingsFiles(session: RuntimeSession): string[] {
 
 async function claudeAvailableModels(session: RuntimeSession): Promise<string[]> {
   const merged: string[] = []
-  for (const file of claudeSettingsFiles(session)) {
+  for (const file of await claudeSettingsFiles(session, checkFolderAgain)) {
     const config = await readJson(file)
     const values = config?.availableModels
     if (!Array.isArray(values)) continue
@@ -98,7 +122,7 @@ async function claudeConfiguredEffort(session: RuntimeSession): Promise<string> 
   const launch = session.launchModel, launched = launch?.effort
   if (launched && (launch.model ? claudeEfforts(launch.model, session.cliVersion) : [...BASIC_EFFORTS]).includes(launched)) return launched
   let configured: string | null = null
-  for (const file of claudeSettingsFiles(session)) {
+  for (const file of await claudeSettingsFiles(session, checkFolder)) {
     const config = await readJson(file)
     const raw = text(config?.effortLevel) || text(config?.effort)
     const normalized = raw.toLowerCase() === 'default' ? 'auto' : raw.toLowerCase()
@@ -135,11 +159,13 @@ function decode(raw: Record<string, unknown>): RuntimeRecord | null {
   // Each reply records the effort it ran with. A session launched with --effort, or adopted, prints no "Set effort
   // level" and its banner names none: without this it read as "opus unknown" (2026-10-28).
   const replyEffort = raw.type === 'assistant' ? text(raw.effort).toLowerCase() : ''
+  const switched = [message?.content, raw.content].find(isSwitch) as string | undefined
   const effort = effortMatch?.[1].toLowerCase()
+    ?? (switched ? SWITCH_EFFORT.exec(stripAnsi(switched))?.[1] : null)
     ?? (CLAUDE_EFFORTS.has(replyEffort) ? replyEffort : null)
     ?? (confirmsClaudeAutoEffort(content) ? 'auto' : null)
   const version = parseVersion(cliVersion) ? cliVersion : null
-  return version || model || setModel || effort ? { version, model, setModel, nextModel, effort } : null
+  return version || model || setModel || effort ? { version, model, setModel, nextModel, effort, ...(switched ? { switched: true } : {}) } : null
 }
 
 function reduce({ session, state, control }: RuntimeContext, evidence: RuntimeRecord): void {
@@ -148,9 +174,12 @@ function reduce({ session, state, control }: RuntimeContext, evidence: RuntimeRe
   const model = text(evidence.model)
   if (model) {
     state.model = model
+    state.modelId = versionedId(model)
     state.observedAt = Date.now()
   }
   if (evidence.setModel === true) {
+    // The version goes with the model it belonged to, also when the words name a model this does not know.
+    if (evidence.switched === true) state.modelId = versionedId(text(evidence.nextModel))
     const nextModel = control?.target.model ?? (text(evidence.nextModel) || state.model)
     state.model = nextModel
     if (!control && nextModel && state.effort && !claudeEfforts(nextModel, session.cliVersion).includes(state.effort)) {
@@ -160,7 +189,8 @@ function reduce({ session, state, control }: RuntimeContext, evidence: RuntimeRe
     if (control) control.modelConfirmed = true
   }
   const effort = text(evidence.effort)
-  if (effort) {
+  // Harness's own switch types /effort after /model, and only that one's answer ends it.
+  if (effort && !(control && evidence.switched === true)) {
     showEffort(state, effort)
     if (control) control.effortConfirmed = control.target.effort === 'auto' || state.effort === control.target.effort
   }
@@ -172,10 +202,13 @@ function transcript(context: RuntimeContext, raw: Record<string, unknown>): void
 }
 
 function pane({ state }: RuntimeContext, paneText: string): void {
+  // A banner stays on the screen after a switch, so it names the version only until the session itself has.
+  const drawn = (model: string): void => { if (state.modelId === undefined) state.modelId = versionedId(model) }
   paneText = stripAnsi(paneText)
   const currentUi = currentPaneUi(paneText)
-  const banner = !state.model ? claudeStartupBanner(paneText) : null
-  if (banner) {
+  const banner = !state.model || state.modelId === undefined ? claudeStartupBanner(paneText) : null
+  if (banner) drawn(banner.model)
+  if (banner && !state.model) {
     state.model = banner.model
     if (banner.effort) showEffort(state, banner.effort)
     state.observedAt = Date.now()
@@ -185,6 +218,7 @@ function pane({ state }: RuntimeContext, paneText: string): void {
   const latest = matches[matches.length - 1]
   if (latest) {
     state.model = `claude-${latest[1].toLowerCase()}-${latest[2].replace(/\./g, '-')}${latest[3] ? '[1m]' : ''}`
+    drawn(state.model)
     showEffort(state, latest[4].toLowerCase())
   }
   const footer = paneText.split('\n').slice(-8).join('\n')
@@ -251,5 +285,11 @@ export const runtime: EngineRuntime = {
     const model = claudeAliasForModel(state.model) ?? state.model
     const effort = state.effort ?? (claudeEfforts(model).length === 0 ? 'auto' : null)
     return effort ? encodeRuntimeProfile({ sessionId: session.agentId, engine: session.engine, model, effort }) : null
+  },
+  // No effort of its own: a reply records the level it ran at, and `selectedModel` then says it.
+  names(_session, state) {
+    // Never a version beside another model: a relaunch's banner can name one before its first reply does.
+    const family = (model: string) => claudeAliasForModel(model) ?? versionedId(model)
+    return state.model && state.modelId && family(state.model) === family(state.modelId) ? { modelId: state.modelId } : {}
   },
 }

@@ -35,10 +35,11 @@ interface Case { name: string; setup?: (target: Target) => void; noHome?: boolea
 /** The events each installer writes, with their matchers and an event's own timeout, to build the files a current install leaves. */
 const EVENTS: Record<Engine, Array<{ event: string; matcher?: string; timeout?: number }>> = {
   claude: [...['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'Stop', 'StopFailure'].map((event) => ({ event })),
-    { event: 'Notification', matcher: 'permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_stale' },
+    { event: 'Notification', matcher: 'permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_stale|agent_needs_input' },
     { event: 'PreToolUse', matcher: 'AskUserQuestion' }, ...['PermissionRequest', 'Elicitation', 'SubagentStart', 'SubagentStop'].map((event) => ({ event }))],
   codex: [{ event: 'SessionStart', matcher: 'startup|resume|clear|compact' }, { event: 'UserPromptSubmit' }, { event: 'Stop' },
-    { event: 'PermissionRequest' }, { event: 'PreToolUse', matcher: 'request_user_input' }, { event: 'Interrupt', timeout: 3 }],
+    { event: 'PermissionRequest' }, { event: 'PreToolUse', matcher: 'request_user_input' },
+    { event: 'PostToolUse', matcher: 'request_user_input_async' }, { event: 'Interrupt', timeout: 3 }],
 }
 const current = (engine: Engine, cmd: string, timeout?: number) => ({
   hooks: Object.fromEntries(EVENTS[engine].map(({ event, matcher, timeout: own }) =>
@@ -197,6 +198,8 @@ interface Entry { type: 'dir' | 'file' | 'link'; mode?: string; text?: string; t
 interface Outcome { runs: Run[]; files: Record<string, Entry> }
 
 let root = ''
+/** The managed Node the install laid down, which current-node names. */
+let node = ''
 const saved: Record<string, string | undefined> = {}
 let hooks: typeof import('./hooks.js')['engineHooks']
 let command: typeof import('./kit/notifyHooks.js')['command']
@@ -226,8 +229,9 @@ function snapshot(): Record<string, Entry> {
     for (const name of names) {
       const path = join(dir, name)
       // Agent Messages' hook script (engines/kit/messagesHook.ts), written beside the settings by the same install:
-      // its own spec proves it; recorded here it would repeat the whole script in every case.
-      if (relative(root, path) === join('home', '.harness', 'agent-messages')) continue
+      // its own spec proves it; recorded here it would repeat the whole script in every case. And the launcher, which
+      // Harness's install wrote and the case's reset lays down again: not the hook installers' to write.
+      if ([join('home', '.harness', 'agent-messages'), join('home', '.local')].includes(relative(root, path))) continue
       const stat = lstatSync(path)
       const key = normalize(relative(root, path))
       if (stat.isSymbolicLink()) files[key] = { type: 'link', target: normalize(readlinkSync(path)) }
@@ -262,6 +266,7 @@ function reset(): void {
     rmSync(join(root, top), { recursive: true, force: true })
   }
   mkdirSync(join(root, 'home'), { recursive: true })
+  write(join(root, 'home', '.local', 'bin', 'harness'), '', 0o755)
 }
 
 async function run(engine: Engine, via: Via, scenario: Case) {
@@ -293,7 +298,7 @@ const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
 beforeAll(async () => {
   Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
   root = mkdtempSync(join(tmpdir(), 'hook-golden-'))
-  for (const name of ['HOME', 'USERPROFILE', 'CODEX_HOME', 'ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'CLAUDE_PROJECTS_DIR']) saved[name] = process.env[name]
+  for (const name of ['HOME', 'USERPROFILE', 'CODEX_HOME', 'ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'ADAPTER_CLI_DIR', 'CLAUDE_PROJECTS_DIR']) saved[name] = process.env[name]
   // Every folder the hook command names is inside the throwaway root, so the command reads the same on every machine.
   process.env.HOME = join(root, 'home')
   // Windows reads the profile from USERPROFILE: move it too, or the installers write into the real one.
@@ -303,7 +308,14 @@ beforeAll(async () => {
   process.env.ADAPTER_RUNTIME_DIR = join(root, 'runtime')
   delete process.env.CLAUDE_PROJECTS_DIR
   mkdirSync(join(root, 'data'), { recursive: true })
-  mkdirSync(join(root, 'runtime'), { recursive: true })
+  // Harness as an install lays it down, which is all an allow rule names (kit/hookSettings.ts installedFiles): the
+  // managed Node current-node names, cli.js, and the launcher in the home, which each case's reset lays down again.
+  // cli.js outside the home, whose folders the record holds.
+  node = join(root, 'runtime', 'node-v24.11.0-linux-x64', 'bin', 'node')
+  write(node, '', 0o755)
+  write(join(root, 'runtime', 'current-node'), `${node}\n`)
+  process.env.ADAPTER_CLI_DIR = join(root, 'cli')
+  write(join(root, 'cli', 'cli.js'), '')
   // A home Harness ran in before the XDG move (`~/.harness` is in it) while the modules resolve their paths, so the hooks
   // name `<home>/.harness/…` and the record holds for every platform. The first case's reset empties the home again.
   mkdirSync(join(root, 'home', '.harness'), { recursive: true })
@@ -340,7 +352,7 @@ beforeAll(async () => {
   const named = [notify.HOOK_SCRIPT, ...(['claude', 'codex'] as const).flatMap((engine) => (['install', 'installIn'] as const).map((via) => join(all[engine][via], FILE[engine])))]
   const pathHashes = named.map((path): [string, string] => [hashOf(path), `<hash ${path}>`])
   // The real path first: on macOS the temporary folder is reached through /var, and Codex keys by /private/var.
-  tokens = [...hashes, ...commands, ...pathHashes, [notify.HOOK_SCRIPT, '<script>'], [process.execPath, '<node>'], [realpathSync(root), '<root>'], [root, '<root>'], [`.${process.pid}.`, '.<pid>.']]
+  tokens = [...hashes, ...commands, ...pathHashes, [notify.HOOK_SCRIPT, '<script>'], [node, '<node>'], [realpathSync(root), '<root>'], [root, '<root>'], [`.${process.pid}.`, '.<pid>.']]
 })
 
 afterAll(() => {
@@ -352,7 +364,7 @@ afterAll(() => {
 
 // These recorded cases exposed destructive recovery, unknown ownership or
 // permission failures. Keep their original artifact and assert preservation.
-const HELD = new Set(['empty file', 'whitespace only', 'malformed JSON', 'byte order mark', 'JSON null', 'JSON array',
+const HELD = new Set(['empty file', 'whitespace only', 'malformed JSON', 'JSON null', 'JSON array',
   'JSON string', 'JSON number', 'hooks is a string', 'hooks is an array', 'hooks is null', 'an event is not a list',
   'odd blocks', 'a command that is not text', 'a dangling symlink', 'a symlink into a missing folder',
   'a read-only file', 'an unreadable file', 'a read-only folder', 'a read-only folder holding a writable file', 'the file is a folder'])

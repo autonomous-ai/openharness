@@ -1,0 +1,15 @@
+{
+  "recipe_ref": "om-flapjacks",
+  "source": "https://api.larderkin.io/v1/recipes/analyse",
+  "retrieved_at": "2026-11-18T10:42:00Z",
+  "basis": "whole recipe",
+  "totals": {
+    "energy_kcal": 3536,
+    "fat_g": 160,
+    "saturates_g": 92.8,
+    "carbohydrate_g": 472,
+    "sugars_g": 208,
+    "protein_g": 40,
+    "salt_g": 1.28
+  }
+}

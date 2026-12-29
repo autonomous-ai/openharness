@@ -3,10 +3,12 @@
 Lets a coding agent use [Harness](https://harness.autonomous.ai/agents): start Claude Code, Codex and other agents
 as harnesses the person can watch, wait for them, read their answers and close them.
 
-It holds two things:
+It holds:
 
 - `skills/harness/SKILL.md`: the `harness` skill, in the [Agent Skills](https://agentskills.io) format. When to use
   Harness instead of your own sub-agents, the commands, and the rules.
+- `skills/eye/SKILL.md`: the `eye` skill, in the same format. When to use `harness eye`, and what to do with each
+  exit code.
 - `.mcp.json` (Claude Code) and `mcp.json` (Cursor): Harness's MCP server, `harness mcp` over stdio. The two
   say the same.
 - `.codex-plugin/plugin.json` (Codex, which reads it before `.claude-plugin/plugin.json`): the same plugin and server,
@@ -30,12 +32,19 @@ claude plugin marketplace add autonomous-ai/openharness --sparse .claude-plugin 
 claude plugin install harness@openharness
 ```
 
+Where Harness Device already set up Claude Code, `openharness` is there: run only
+`claude plugin install harness@openharness`.
+
 Codex:
 
 ```
 codex plugin marketplace add autonomous-ai/openharness --sparse .claude-plugin --sparse plugins
 codex plugin add harness@openharness
 ```
+
+In a Codex home with this marketplace, Harness sets up no
+[Harness Device plugin](../harness-device/README.md#codex): the marketplace is yours, so Codex's waits outside a
+Harness pane do not reach the dial there.
 
 The marketplace is [`.claude-plugin/marketplace.json`](../../.claude-plugin/marketplace.json) at the root of this
 repository; Codex reads the same file. `--sparse` checks out only the marketplace and this folder: on October 11,
@@ -55,8 +64,13 @@ The skill describes commands agents run as written, so change it with the CLI (`
 `cli/src/lib/newCommand.ts`) and with the pages that say the same: `website/public/agents/index.html` and
 `website/public/llms.txt`. Check the plugin with `claude plugin validate .` from the repository root;
 `website/scripts/agents-site.spec.ts` and `website/scripts/listings.spec.ts` check the rest, including that the two
-MCP files agree. Where Harness is listed, and what each directory reads, is in
+MCP files agree. The `eye` skill changes with `cli/src/eye/`: `cli/src/eye/skill.spec.ts` fails when the two
+differ. Where Harness is listed, and what each directory reads, is in
 [docs/research/2026-10-11-listing-submissions.md](../../docs/research/2026-10-11-listing-submissions.md).
 
-The plugin has no `version`, so an install tracks the commit it came from and `claude plugin update` picks up
-changes on `main`.
+The plugin's `version` is `0.0.0` and a hash of the plugin's files but this README, so Claude Code shows an update when
+a file it loads changes, and a change to this README alone shows none. It is committed here because a marketplace added
+from GitHub installs this `plugin.json` as it is, and with no version Claude Code took the commit's, an update at every
+commit to `main` (#5562); the copy Harness carries for its own marketplace folder gets the same version. After changing
+a file Claude Code loads, run `npm run plugin-versions` in `cli/` and commit the `plugin.json` it writes:
+`cli/src/devices/claudePluginBundle.spec.ts` fails until it is run.

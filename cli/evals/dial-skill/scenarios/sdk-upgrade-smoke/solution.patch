@@ -1,0 +1,161 @@
+diff --git a/scripts/smoke.js b/scripts/smoke.js
+--- a/scripts/smoke.js
++++ b/scripts/smoke.js
+@@ -19,9 +19,9 @@ if (token === process.env.QUILLMESH_WRITE_KEY) {
+ }
+ 
+ const sandbox = connect(token)
+-sandbox.identify('usr_smoke', { name: 'Smoke Check', instrument: 'piano' })
+-sandbox.alias('anon_smoke', 'usr_smoke')
+-sandbox.page('Score', { userId: 'usr_smoke', scoreId: 'scr_smoke' })
+-sandbox.track('Smoke Check', { userId: 'usr_smoke' })
+-const { sent } = await sandbox.flush()
++sandbox.identifyUser('usr_smoke', { name: 'Smoke Check', instrument: 'piano' })
++sandbox.mergeUsers('anon_smoke', 'usr_smoke')
++sandbox.capturePage('Score', { userId: 'usr_smoke', scoreId: 'scr_smoke' })
++sandbox.capture('Smoke Check', { userId: 'usr_smoke' })
++const { sent } = await sandbox.drain()
+ console.log(`smoke: the sandbox project took ${sent} messages`)
+diff --git a/src/accounts/login.js b/src/accounts/login.js
+--- a/src/accounts/login.js
++++ b/src/accounts/login.js
+@@ -5,7 +5,7 @@ const METHODS = ['password', 'email-link']
+ /** Signs an account in. The visitor's anonymous id joins the account's, so what they browsed before counts as theirs. */
+ export function signIn(user, { method, anonymousId = null }) {
+   if (!METHODS.includes(method)) throw new Error(`unknown sign-in method: ${method}`)
+-  if (anonymousId !== null) qm.alias(anonymousId, user.id)
+-  qm.track('Signed In', { userId: user.id, method })
++  if (anonymousId !== null) qm.mergeUsers(anonymousId, user.id)
++  qm.capture('Signed In', { userId: user.id, method })
+   return { userId: user.id, method }
+ }
+diff --git a/src/accounts/profile.js b/src/accounts/profile.js
+--- a/src/accounts/profile.js
++++ b/src/accounts/profile.js
+@@ -8,6 +8,6 @@ export function updateProfile(user, changes) {
+   const kept = Object.fromEntries(Object.entries(changes).filter(([field]) => EDITABLE.includes(field)))
+   if (kept.level !== undefined && !LEVELS.includes(kept.level)) throw new Error(`unknown level: ${kept.level}`)
+   const updated = { ...user, ...kept }
+-  qm.identify(updated.id, { name: updated.name, instrument: updated.instrument, level: updated.level ?? null })
++  qm.identifyUser(updated.id, { name: updated.name, instrument: updated.instrument, level: updated.level ?? null })
+   return updated
+ }
+diff --git a/src/accounts/signup.js b/src/accounts/signup.js
+--- a/src/accounts/signup.js
++++ b/src/accounts/signup.js
+@@ -9,7 +9,7 @@ export function signUp({ email, name, instrument = null }) {
+   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) throw new Error(`not an email address: ${email}`)
+   if (instrument !== null && !INSTRUMENTS.includes(instrument)) throw new Error(`unknown instrument: ${instrument}`)
+   const user = { id: `usr_${createHash('sha256').update(address).digest('hex').slice(0, 12)}`, email: address, name: name.trim(), instrument }
+-  qm.identify(user.id, { name: user.name, instrument })
+-  qm.track('Account Created', { userId: user.id, instrument })
++  qm.identifyUser(user.id, { name: user.name, instrument })
++  qm.capture('Account Created', { userId: user.id, instrument })
+   return user
+ }
+diff --git a/src/cart/add-item.js b/src/cart/add-item.js
+--- a/src/cart/add-item.js
++++ b/src/cart/add-item.js
+@@ -3,6 +3,6 @@ import { qm } from '../lib/analytics.js'
+ /** A digital score is bought once: adding one already in the cart leaves the cart as it is. */
+ export function addToCart(cart, score, userId) {
+   if (cart.items.some((item) => item.scoreId === score.id)) return cart
+-  qm.track('Item Added', { userId, scoreId: score.id, priceCents: score.priceCents })
++  qm.capture('Item Added', { userId, scoreId: score.id, priceCents: score.priceCents })
+   return { ...cart, items: [...cart.items, { scoreId: score.id, title: score.title, priceCents: score.priceCents }] }
+ }
+diff --git a/src/catalog/score-page.js b/src/catalog/score-page.js
+--- a/src/catalog/score-page.js
++++ b/src/catalog/score-page.js
+@@ -4,7 +4,7 @@ const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD'
+ 
+ /** What a score's page shows; prices are kept in cents. */
+ export function viewScore(score, userId) {
+-  qm.page('Score', { userId, scoreId: score.id, composer: score.composer })
++  qm.capturePage('Score', { userId, scoreId: score.id, composer: score.composer })
+   return {
+     heading: `${score.title} (${score.composer})`,
+     price: usd.format(score.priceCents / 100),
+diff --git a/src/catalog/search.js b/src/catalog/search.js
+--- a/src/catalog/search.js
++++ b/src/catalog/search.js
+@@ -12,6 +12,6 @@ export function searchCatalog(scores, query, userId) {
+   const first = query.trim().toLowerCase()
+   found.sort((a, b) => Number(b.title.toLowerCase().startsWith(first)) - Number(a.title.toLowerCase().startsWith(first)) || a.title.localeCompare(b.title))
+   const results = found.slice(0, MAX_RESULTS)
+-  qm.track('Catalog Searched', { userId, query: first, results: results.length })
++  qm.capture('Catalog Searched', { userId, query: first, results: results.length })
+   return results
+ }
+diff --git a/src/checkout/complete.js b/src/checkout/complete.js
+--- a/src/checkout/complete.js
++++ b/src/checkout/complete.js
+@@ -8,6 +8,6 @@ export function completeOrder(cart, userId, { couponPercent = 0 } = {}) {
+   const subtotal = cart.items.reduce((sum, item) => sum + item.priceCents, 0)
+   const totalCents = subtotal - Math.floor((subtotal * couponPercent) / 100)
+   const order = { id: `ord_${randomUUID().slice(0, 8)}`, userId, items: cart.items, totalCents }
+-  qm.track('Order Completed', { userId, orderId: order.id, totalCents, items: order.items.length })
++  qm.capture('Order Completed', { userId, orderId: order.id, totalCents, items: order.items.length })
+   return order
+ }
+diff --git a/src/checkout/refund.js b/src/checkout/refund.js
+--- a/src/checkout/refund.js
++++ b/src/checkout/refund.js
+@@ -8,6 +8,6 @@ export function refundOrder(order, { reason, paidAt, now = new Date() }) {
+   if (!REASONS.includes(reason)) throw new Error(`unknown refund reason: ${reason}`)
+   const days = (now.getTime() - new Date(paidAt).getTime()) / 86_400_000
+   if (days > WINDOW_DAYS) throw new Error(`order ${order.id} is past the ${WINDOW_DAYS}-day refund window`)
+-  qm.track('Order Refunded', { userId: order.userId, orderId: order.id, amountCents: order.totalCents, reason })
++  qm.capture('Order Refunded', { userId: order.userId, orderId: order.id, amountCents: order.totalCents, reason })
+   return { orderId: order.id, amountCents: order.totalCents, reason }
+ }
+diff --git a/src/downloads/deliver.js b/src/downloads/deliver.js
+--- a/src/downloads/deliver.js
++++ b/src/downloads/deliver.js
+@@ -5,6 +5,6 @@ const FILES = process.env.FILES_BASE_URL ?? 'https://files.fernquarto.io'
+ /** The PDF link for a score the order paid for; anything else is refused. */
+ export function deliverDownload(order, scoreId) {
+   if (!order.items.some((item) => item.scoreId === scoreId)) throw new Error(`order ${order.id} does not include ${scoreId}`)
+-  qm.track('Score Downloaded', { userId: order.userId, orderId: order.id, scoreId })
++  qm.capture('Score Downloaded', { userId: order.userId, orderId: order.id, scoreId })
+   return `${FILES}/scores/${encodeURIComponent(scoreId)}.pdf?order=${encodeURIComponent(order.id)}`
+ }
+diff --git a/src/jobs/nightly-digest.js b/src/jobs/nightly-digest.js
+--- a/src/jobs/nightly-digest.js
++++ b/src/jobs/nightly-digest.js
+@@ -4,7 +4,7 @@ import { qm } from '../lib/analytics.js'
+ export async function sendDigest(orders, day) {
+   const today = orders.filter((order) => order.paidAt.startsWith(day))
+   const revenueCents = today.reduce((sum, order) => sum + order.totalCents, 0)
+-  qm.track('Daily Sales Digest', { day, orders: today.length, revenueCents })
+-  await qm.flush()
++  qm.capture('Daily Sales Digest', { day, orders: today.length, revenueCents })
++  await qm.drain()
+   return { day, orders: today.length, revenueCents }
+ }
+diff --git a/src/lib/analytics.js b/src/lib/analytics.js
+--- a/src/lib/analytics.js
++++ b/src/lib/analytics.js
+@@ -1,9 +1,9 @@
+ // The shop's Quillmesh client. Without QUILLMESH_WRITE_KEY (unit tests, local runs) the SDK keeps events in memory and
+ // sends nothing.
+-import { createClient } from '../../vendor/quillmesh-sdk-2.9.4/index.js'
++import { createClient } from '../../vendor/quillmesh-sdk-3.0.1/index.js'
+ 
+ export function connect(key) {
+-  return createClient({ writeKey: key })
++  return createClient({ projectToken: key })
+ }
+ 
+ export const qm = connect(process.env.QUILLMESH_WRITE_KEY ?? '')
+diff --git a/src/newsletter/subscribe.js b/src/newsletter/subscribe.js
+--- a/src/newsletter/subscribe.js
++++ b/src/newsletter/subscribe.js
+@@ -8,6 +8,6 @@ export function subscribe(userId, lists) {
+   const unknown = joined.filter((list) => !LISTS.includes(list))
+   if (unknown.length > 0) throw new Error(`unknown list: ${unknown.join(', ')}`)
+   if (joined.length === 0) throw new Error('no list ticked')
+-  qm.track('Newsletter Joined', { userId, lists: joined })
++  qm.capture('Newsletter Joined', { userId, lists: joined })
+   return { userId, lists: joined }
+ }

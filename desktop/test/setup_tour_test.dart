@@ -17,7 +17,7 @@ const _macTitles = [
 ];
 
 const _kickers = [
-  'WELCOME TO HARNESS',
+  'WELCOME TO TIM',
   'EVERY AGENT',
   'ALWAYS THERE',
   'ON THE GO',
@@ -109,10 +109,7 @@ void main() {
     final progress = ValueNotifier(SetupProgress.starting);
     addTearDown(progress.dispose);
     await _mount(tester, progress: progress);
-    expect(
-      tester.widget<Text>(_line).data,
-      'Setting up Harness on this computer',
-    );
+    expect(tester.widget<Text>(_line).data, 'Setting up Tim on this computer');
     expect(find.text('this computer'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
@@ -159,7 +156,7 @@ void main() {
     addTearDown(progress.dispose);
     await _mount(tester, progress: progress);
 
-    expect(tester.widget<Text>(_line).data, 'Setting up Harness on this Mac');
+    expect(tester.widget<Text>(_line).data, 'Setting up Tim on this Mac');
     expect(find.text('about 36 s left'), findsOneWidget);
     expect(find.text('Setup log body'), findsNothing);
     expect(_retry, findsNothing);
@@ -256,7 +253,7 @@ void main() {
         done: true,
       );
       await tester.pump();
-      expect(tester.widget<Text>(_line).data, 'Harness is ready. Opening…');
+      expect(tester.widget<Text>(_line).data, 'Tim is ready. Opening…');
       expect(find.text('about 0 s left'), findsNothing);
       await tester.pump(const Duration(seconds: 2));
       expect(opened, 0);

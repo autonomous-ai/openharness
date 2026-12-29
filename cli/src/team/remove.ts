@@ -10,13 +10,14 @@
  * Everything that touches the system goes through [TeamRemovalDeps]; the specs never run osascript, pkexec or PowerShell.
  */
 import { existsSync } from 'node:fs'
-import { homedir, userInfo } from 'node:os'
+import { userInfo } from 'node:os'
 import { runGuestCommand, type GuestRunner } from '../lib/guestRunner.js'
 import type { RunAdmin } from '../lib/windows/elevated.js'
 import { systemProgram } from '../lib/windows/powershell.js'
 import { WHOAMI_USER_ARGS, windowsUserSid } from '../lib/windows/whoami.js'
 import { readTeamConfig, teamConfigFile } from './config.js'
 import { REMOVE_REFUSED, buildLinuxRemoveScript, buildRemoveScript, type RemoveScriptInput } from './removeScript.js'
+import { accountHome } from '../lib/accountHome.js'
 
 export type TeamRemoval =
   /** [removed] false: there was no Team account here. [left]: what the removal could not take now (Windows' profile
@@ -51,7 +52,7 @@ const SETUP_HOMES: Partial<Record<NodeJS.Platform, string>> = {
 /** This computer's Team account, from its config; setup's own names when the config is there but unreadable. */
 export function teamRemovalTarget(platform: NodeJS.Platform = process.platform, exists: (path: string) => boolean = existsSync,
   read = () => readTeamConfig(teamConfigFile(platform), undefined, platform),
-  owner = () => ({ user: userInfo().username, home: homedir() })): TeamRemovalTarget | null {
+  owner = () => ({ user: userInfo().username, home: accountHome() })): TeamRemovalTarget | null {
   const config = read()
   if (config) return { user: config.user, home: config.home, owner: config.owner, ownerHome: config.ownerHome, realName: config.realName }
   const home = SETUP_HOMES[platform]
@@ -125,6 +126,14 @@ async function runOnWindows(deps: TeamRemovalDeps, target: TeamRemovalTarget): P
   const result = await (await deps.windowsAdmin())(buildWindowsRemoveScript(target), ownerSid)
   if (result.ok) return { ok: true, stdout: result.stdout }
   if (result.code === 'CANCELLED') return { ok: false, cancelled: true }
+  if (result.code === 'UNCONFIRMED') {
+    // Windows kept no exit status of the removal (#5754). The script removes the config near its end, so an account
+    // still named here was not removed, or not all of it: removing again finishes it.
+    if (deps.target() === null) return { ok: true, stdout: '' }
+    // The person is told what is so; that Windows gave no answer is for the log alone. On stderr: stdout is the answer.
+    console.error('[team] the administrator step ended with no answer from Windows, and the Team account is still here')
+    return { ok: false, cancelled: false, message: 'The Team account was not removed. Try again.', status: null }
+  }
   return { ok: false, cancelled: false, message: result.message, status: result.status ?? null }
 }
 
@@ -140,7 +149,7 @@ export async function removeTeamAccount(deps: TeamRemovalDeps): Promise<TeamRemo
     if (platform === 'win32') run = await runOnWindows(deps, target)
     else if (platform === 'darwin') run = await runAsRoot(deps, buildRemoveScript(target))
     else if (platform === 'linux') {
-      if (!deps.graphical()) return { ok: false, code: 'NO_PROMPT', message: 'No administrator prompt can be shown here: open Harness on this computer\'s desktop.' }
+      if (!deps.graphical()) return { ok: false, code: 'NO_PROMPT', message: 'No administrator prompt can be shown here: open Tim on this computer.' }
       run = await runAsRoot(deps, buildLinuxRemoveScript(target))
     } else return { ok: true, removed: false }
   } catch (error) {

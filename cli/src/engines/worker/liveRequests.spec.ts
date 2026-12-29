@@ -1,13 +1,24 @@
-import { appendFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdirSync, rmSync } from 'node:fs'
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { liveFor } from '../live.js'
+import { openTranscript } from '../kit/transcriptOpen.js'
+import { inChild } from '../../testing/inChild.js'
 import type { ServiceRequests } from '../../core/api.js'
-import type { LivePage, LiveSession } from './liveProtocol.js'
-import { LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET, LIVE_PART, LIVE_PREPARE, LIVE_READ, LIVE_WAIT_MS } from './liveProtocol.js'
+import { createLiveTransport } from '../../core/engines/liveTransport.js'
+import type { LivePage, LivePull, LiveSession } from './liveProtocol.js'
+import { LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET, LIVE_PAGE_BYTES, LIVE_PART, LIVE_PREPARE, LIVE_READ, LIVE_VERSION, LIVE_WAIT_MS } from './liveProtocol.js'
 import { engineLiveRequests, type LiveRequestDeps } from './liveRequests.js'
+import { slimRecord } from './liveStreams.js'
+import { READER_SERVICES } from './protocol.js'
 
+// Watched, and as it is: what is refused by name is not opened.
+vi.mock('../kit/transcriptOpen.js', async (original) => {
+  const real = await original<typeof import('../kit/transcriptOpen.js')>()
+  return { ...real, openTranscript: vi.fn(real.openTranscript) }
+})
 vi.mock('../../lib/runtimeProfile.js', () => { throw new Error('Engine workers must not load the monolithic runtime profile manager') })
 
 const dirs: string[] = []
@@ -25,7 +36,7 @@ async function setup(engine: 'claude' | 'codex' = 'claude', lines = '', limits?:
     cwd: dir, model: null, cliVersion: null, codexHome: dir }
   const fresh = () => engineLiveRequests(engine, { limits })
   let worker = fresh()
-  const payload = { version: 1, token: 'binding', session, cursor: null as LivePage['cursor'] | null, fromStart: false, replay: false }
+  const payload = { version: LIVE_VERSION, token: 'binding', session, cursor: null as LivePage['cursor'] | null, fromStart: false, replay: false }
   const send = (type = payload.cursor ? LIVE_READ : LIVE_PREPARE, overrides: Record<string, unknown> = {}) => worker[type]({ ...payload, ...overrides }, who) as Promise<Record<string, any>>
   const page = async (overrides: Record<string, unknown> = {}): Promise<LivePage> => {
     const reply = await send(undefined, overrides)
@@ -68,6 +79,32 @@ describe('engine live checkpoints', () => {
     const expected = await continuous[LIVE_READ](finalAsk, who) as { answer: LivePage }
     expect(recovered.frames.flatMap(frame => frame.events)).toEqual(expected.answer.frames.flatMap(frame => frame.events))
     expect(recovered.cursor.turn).toEqual(expected.answer.cursor.turn)
+  })
+
+  // A daemon started again has no cursor: it reads the open turn from its start (#6147).
+  it.each(['claude', 'codex'] as const)('%s: the asking of the turn open now reads the same in a reader started again, and moves with a result', async engine => {
+    const at = (row: object) => JSON.stringify({ ...row, timestamp: '2026-12-24T01:00:00.000Z' }) + '\n'
+    const asked = at(JSON.parse(prompt(engine, 'go')))
+    const call = (id: string) => at(engine === 'claude'
+      ? { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test' } }], stop_reason: 'tool_use' } }
+      : { type: 'response_item', payload: { type: 'function_call', call_id: id, name: 'exec_command', arguments: '{"cmd":"npm test"}' } })
+    const result = (id: string) => at(engine === 'claude'
+      ? { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } }
+      : { type: 'response_item', payload: { type: 'function_call_output', call_id: id, output: 'ok' } })
+    const t = await setup(engine, prompt(engine, 'old') + done(engine))
+    await t.page()
+    await appendFile(t.file, asked + call('a') + result('a') + call('b'))
+    const before = (await t.page()).cursor.turn
+    expect(before.asking).toEqual(expect.any(String))
+    t.restart()
+    t.payload.cursor = null
+    const after = (await t.page()).cursor.turn
+    expect(after.turnOpen).toBe(true)
+    expect(after.asking).toBe(before.asking)
+    await appendFile(t.file, result('b'))
+    const next = (await t.page()).cursor.turn.asking
+    expect(next).toEqual(expect.any(String))
+    expect(next).not.toBe(before.asking)
   })
 
   it('remembers a Codex goal across an ordinary turn and worker restart', async () => {
@@ -117,6 +154,9 @@ describe('engine live checkpoints', () => {
     expect(frames.map(frame => [frame.at, frame.over])).toEqual([[Date.parse('2026-11-17T01:00:00.000Z'), undefined], [undefined, undefined],
       [Date.parse('2026-11-17T01:00:01.000Z'), undefined], [Date.parse('2026-11-17T01:00:02.000Z'), true]])
     expect(frames.map(frame => 'at' in frame || 'over' in frame)).toEqual([true, false, true, true])
+    // An Esc with no turn open has no event: the frame says it all the same.
+    await appendFile(t.file, prompt('claude', '[Request interrupted by user]'))
+    expect((await t.page()).frames.map(frame => [frame.events, frame.over])).toEqual([[[], true]])
   })
 
   it('returns the exact unacknowledged page on a retry, even after new file content arrives', async () => {
@@ -261,6 +301,110 @@ describe('engine live checkpoints', () => {
     }
   })
 
+  // In a process of its own: a worker ends its own at LIVE_WAIT_MS.
+  it.skipIf(process.platform === 'win32').each(['claude', 'codex'] as const)('%s: a transcript that is not a regular file is refused by every pull, its cursor unmoved', async engine => {
+    const dir = await mkdtemp(join(tmpdir(), 'engine-stream-')); dirs.push(dir)
+    const run = inChild(`
+      const { engineLiveRequests } = await src('engines/worker/liveRequests.ts')
+      const { LIVE_PREPARE, LIVE_READ, LIVE_VERSION } = await src('engines/worker/liveProtocol.ts')
+      const { recoveryBoundary } = await src('lib/transcriptBoundary.ts')
+      const { notAFile } = await src('testing/notAFile.ts')
+      const { appendFileSync, renameSync, writeFileSync } = await import('node:fs')
+      const [dir, engine, line] = args, out = {}
+      const stream = (name, text) => {
+        const file = dir + '/' + name + '.jsonl', worker = engineLiveRequests(engine, { recycle: () => {} })
+        writeFileSync(file, text)
+        const payload = { version: LIVE_VERSION, token: name, cursor: null, fromStart: false, replay: false, session: { agentId: 'agent',
+          sessionId: 'session', engine, transcriptPath: file, cwd: dir, model: null, cliVersion: null, codexHome: dir } }
+        return { file, payload, send: () => worker[payload.cursor ? LIVE_READ : LIVE_PREPARE](payload, { owner: true, local: true }) }
+      }
+      for (const [name, text] of [['read', line], ['empty', '']]) {
+        const s = stream(name, text)
+        s.payload.cursor = (await s.send()).answer.cursor
+        renameSync(s.file, s.file + '.kept'); notAFile(s.file)
+        out[name] = await within(s.send)
+        renameSync(s.file + '.kept', s.file); appendFileSync(s.file, line)
+        out[name + 'After'] = (await within(s.send)).value?.answer?.frames.length
+      }
+      const attach = stream('attach', line); notAFile(attach.file)
+      out.attach = await within(attach.send)
+      attach.payload.liveStart = true
+      out.first = await within(attach.send)
+      const closed = stream('closed', line)
+      closed.payload.closes = [{ offset: line.length, reason: 'cancel', boundary: recoveryBoundary(closed.file) }]
+      closed.payload.cursor = (await closed.send()).answer.cursor
+      notAFile(closed.file)
+      out.closed = await within(closed.send)
+      say(out)`, [dir, engine, prompt(engine, 'one')])
+    const refused = { value: { version: LIVE_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED', retryable: false } }
+    expect({ ended: run.ended, said: run.said }).toEqual({ ended: true, said: { read: refused, readAfter: 1, empty: refused, emptyAfter: 1,
+      attach: refused, first: refused, closed: refused } })
+  })
+
+  // A folder stands for whatever is not a regular file (kit/transcriptOpen.spec.ts has the rest).
+  it('a transcript that is not a regular file is refused by the attach after a rewrite, before anything is opened', async () => {
+    const t = await setup('claude', prompt('claude', 'a much longer original turn') + done('claude'))
+    await t.page()
+    await writeFile(t.file, prompt('claude', 'history'))
+    expect(await t.send()).toMatchObject({ error: 'ENGINE_TRANSCRIPT_CHANGED' })
+    await rm(t.file)
+    await mkdir(t.file)
+    vi.mocked(openTranscript).mockClear()
+    expect(await t.send(LIVE_PREPARE, { token: 'next', cursor: null, rewritten: true, rewrittenFrom: 'binding' })).toMatchObject({ error: 'ENGINE_TRANSCRIPT_REFUSED' })
+    expect(openTranscript).not.toHaveBeenCalled()
+  })
+
+  /** The next open, then a folder in the transcript's place. Windows replaces no open file. */
+  const replacedOnceOpened = (file: string): void => {
+    const real = vi.mocked(openTranscript).getMockImplementation()!
+    vi.mocked(openTranscript).mockClear().mockImplementationOnce(async path => {
+      const handle = await real(path)
+      rmSync(file)
+      mkdirSync(file)
+      return handle
+    })
+  }
+
+  it.skipIf(process.platform === 'win32')('a transcript found rewritten and then not a regular file is opened no more', async () => {
+    const t = await setup('claude', prompt('claude', 'a much longer original turn') + done('claude'))
+    await t.page()
+    await writeFile(t.file, prompt('claude', 'history'))
+    replacedOnceOpened(t.file)
+    expect(await t.send()).toMatchObject({ error: 'ENGINE_TRANSCRIPT_CHANGED' })
+    expect(openTranscript).toHaveBeenCalledOnce()
+  })
+
+  it.skipIf(process.platform === 'win32')('a transcript that is no regular file once its turn is found is refused, and opened no more', async () => {
+    const t = await setup('claude', prompt('claude', 'one'))
+    replacedOnceOpened(t.file)
+    expect(await t.send(LIVE_PREPARE, { closes: [{ offset: 1, reason: 'cancel' }] })).toMatchObject({ error: 'ENGINE_TRANSCRIPT_REFUSED' })
+    expect(openTranscript).toHaveBeenCalledOnce()
+  })
+
+  it.each(['empty', 'missing'])('a transcript with a turn closed before it is %s is an empty stream, never refused', async is => {
+    const t = await setup('claude')
+    if (is === 'missing') await rm(t.file)
+    expect(await t.page({ closes: [{ offset: 0, reason: 'cancel' }] })).toMatchObject({ prepared: true, frames: [], cursor: { offset: 0 } })
+  })
+
+  // An engine has just created this file.
+  it.each([['claude', false], ['claude', true], ['codex', false], ['codex', true]] as const)('%s: an empty transcript is read, never refused, and its first record is delivered (live start %s)', async (engine, liveStart) => {
+    const t = await setup(engine)
+    expect(await t.page({ liveStart })).toMatchObject({ prepared: true, end: 0, frames: [], cursor: { offset: 0 } })
+    expect((await t.page()).frames).toEqual([])
+    await appendFile(t.file, prompt(engine, 'one'))
+    expect((await t.page()).frames.flatMap(frame => frame.events).some(event => event.type === 'turn_started')).toBe(true)
+  })
+
+  it.each([false, true])('a transcript not written yet is still an empty stream, and its first record is delivered (live start %s)', async liveStart => {
+    const t = await setup('claude')
+    await rm(t.file)
+    expect(await t.page({ liveStart })).toMatchObject({ prepared: true, end: 0, frames: [], cursor: { offset: 0 } })
+    expect((await t.page()).frames).toEqual([])
+    await appendFile(t.file, prompt('claude', 'one'))
+    expect((await t.page()).frames.flatMap(frame => frame.events).some(event => event.type === 'turn_started')).toBe(true)
+  })
+
   it('closes only the expected turn and preserves explicit closure through restart', async () => {
     const t = await setup('claude', prompt('claude', 'one'))
     const first = await t.page()
@@ -318,7 +462,7 @@ describe('engine live checkpoints', () => {
     const adapter = new Promise<NonNullable<ReturnType<typeof liveFor>>>(r => { resolve = r })
     const recycle = vi.fn()
     const requests = engineLiveRequests('claude', { load: () => adapter, recycle })
-    const payload = { version: 1, token: 'one', cursor: null, fromStart: false, replay: false,
+    const payload = { version: LIVE_VERSION, token: 'one', cursor: null, fromStart: false, replay: false,
       session: { agentId: 'agent', sessionId: 'one', engine: 'claude', transcriptPath: null, cwd: null, model: null, cliVersion: null } }
     const first = requests[LIVE_PREPARE](payload, who)
     expect(await requests[LIVE_PREPARE](payload, who)).toMatchObject({ error: 'ENGINE_BUSY' })
@@ -332,20 +476,198 @@ describe('engine live checkpoints', () => {
     const t = await setup()
     const load = vi.fn(async () => liveFor('claude')!)
     const requests: ServiceRequests = engineLiveRequests('claude', { load })
-    expect(await requests[LIVE_CAPABILITIES]({ version: 1 }, who)).toEqual({ version: 1, live: 1, engine: 'claude' })
+    expect(await requests[LIVE_CAPABILITIES]({ version: LIVE_VERSION }, who)).toEqual({ version: LIVE_VERSION, live: LIVE_VERSION, engine: 'claude' })
     for (const caller of [{ ...who, owner: false }, { ...who, local: false }, { ...who, connection: 'public' }]) {
       expect(await requests[LIVE_PREPARE](t.payload, caller)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     }
-    for (const fields of [{ version: 2 }, { token: '' }, { cursor: {} }, { session: { ...t.session, engine: 'codex' } },
+    for (const fields of [{ version: LIVE_VERSION + 1 }, { token: '' }, { cursor: {} }, { session: { ...t.session, engine: 'codex' } },
       { session: { ...t.session, transcriptPath: 'relative' } }, { fromStart: 'yes' }, { end: -1 },
       ...[null, {}, [null], [{ offset: -1, reason: 'cancel' }], [{ offset: 0, reason: 'unknown' }],
         [{ offset: 2, reason: 'cancel' }, { offset: 1, reason: 'cancel' }],
         Array.from({ length: 129 }, () => ({ offset: 0, reason: 'cancel' })),
-        [{ offset: 1, reason: 'cancel', boundary: { offset: 2, device: 1, inode: 1, digest: 'a'.repeat(64) } }],
-        [{ offset: 1, reason: 'cancel', boundary: { offset: 1, device: 1, inode: 1, digest: 'unknown' } }],
+        [{ offset: 1, reason: 'cancel', boundary: { offset: 2, device: '1', inode: '1', digest: 'a'.repeat(64) } }],
+        [{ offset: 1, reason: 'cancel', boundary: { offset: 1, device: '1', inode: '1', digest: 'unknown' } }],
       ].map(closes => ({ closes }))]) {
       expect(await requests[LIVE_PREPARE]({ ...t.payload, ...fields }, who)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     }
     expect(load).not.toHaveBeenCalled()
+  })
+
+  it('refuses a core that asks in live protocol 1, before a parser loads', async () => {
+    const t = await setup()
+    const load = vi.fn(async () => liveFor('claude')!)
+    const requests: ServiceRequests = engineLiveRequests('claude', { load })
+    expect(await requests[LIVE_CAPABILITIES]({ version: 1 }, who)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(await requests[LIVE_PREPARE]({ ...t.payload, version: 1 }, who)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(load).not.toHaveBeenCalled()
+  })
+})
+
+// A record over a page went to core whole, and core hashed and parsed it on its loop: 25-28 ms a 20 MB record, every
+// keystroke behind it (#5138). It goes slim: what core's readers take of it, its bodies emptied.
+describe('a record over a page goes to core slim', () => {
+  const MIB = 1024 * 1024
+  const at = (n: number) => `2026-12-12T00:00:0${n}.000Z`
+  const line = (row: unknown) => JSON.stringify(row) + '\n'
+  const base = { isSidechain: false, isMeta: false, sessionId: 'session', version: '2.1.209', cwd: '/work' }
+  const claudePrompt = { ...base, type: 'user', uuid: 'u1', parentUuid: null, timestamp: at(1), message: { role: 'user', content: 'Read the log.' } }
+  // A 5 MB tool_use input, a file of lines, beside the thinking and text of the same reply.
+  const claudeCall = { ...base, type: 'assistant', uuid: 'u2', parentUuid: 'u1', timestamp: at(2), message: { id: 'msg_1', role: 'assistant',
+    model: 'claude-opus-5', stop_reason: 'tool_use', content: [{ type: 'thinking', thinking: 't'.repeat(2000), signature: 'sig' }, { type: 'text', text: 'Writing it.' },
+      { type: 'tool_use', id: 'toolu_1', name: 'Write', input: { file_path: '/work/a', content: `${'w'.repeat(63)}\n`.repeat(5 * MIB / 64) } }] } }
+  // A 20 MB tool_result: Claude Code writes its body twice, in the block and in `toolUseResult`.
+  const claudeResult = { ...base, type: 'user', uuid: 'u3', parentUuid: 'u2', timestamp: at(3), toolUseResult: { stdout: 'r'.repeat(10 * MIB), stderr: '' },
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [{ type: 'text', text: 'r'.repeat(10 * MIB) }], is_error: false }] } }
+  const claudeFinal = { ...base, type: 'assistant', uuid: 'u4', parentUuid: 'u3', timestamp: at(4), message: { id: 'msg_2', role: 'assistant',
+    model: 'claude-opus-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] } }
+  // Codex: a prompt with a 3 MB image beside its text, a 5 MB call and its 20 MB output.
+  const codexRow = (ordinal: number, type: string, payload: Record<string, unknown>) => ({ timestamp: at(ordinal), ordinal, type, payload })
+  const codexPrompt = codexRow(1, 'response_item', { type: 'message', id: 'input-1', role: 'user',
+    content: [{ type: 'input_text', text: 'Read the log.' }, { type: 'input_image', image_url: `data:image/png;base64,${'i'.repeat(3 * MIB)}` }],
+    internal_chat_message_metadata_passthrough: { turn_id: 'turn-1', content_item_kinds: ['user.text', 'user.image'] } })
+  const codexCall = codexRow(2, 'response_item', { type: 'function_call', call_id: 'call-1', name: 'exec_command', arguments: JSON.stringify({ cmd: 'w'.repeat(5 * MIB) }) })
+  const codexOutput = codexRow(3, 'response_item', { type: 'function_call_output', call_id: 'call-1', output: 'r'.repeat(20 * MIB) })
+  const codexDone = codexRow(4, 'event_msg', { type: 'task_complete', turn_id: 'turn-1', last_agent_message: 'Done.' })
+  const slim = {
+    claude: new Map<unknown, unknown>([
+      [claudeCall, { ...claudeCall, message: { ...claudeCall.message, content: [{ type: 'thinking', thinking: '', signature: '' },
+        { type: 'text', text: 'Writing it.' }, { type: 'tool_use', id: 'toolu_1', name: 'Write', input: {} }] } }],
+      [claudeResult, { ...claudeResult, toolUseResult: {},
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [], is_error: false }] } }]]),
+    codex: new Map<unknown, unknown>([
+      [codexPrompt, { ...codexPrompt, payload: { ...codexPrompt.payload,
+        content: [{ type: 'input_text', text: 'Read the log.' }, { type: 'input_image', image_url: '' }] } }],
+      [codexCall, { ...codexCall, payload: { ...codexCall.payload, arguments: '' } }],
+      [codexOutput, { ...codexOutput, payload: { ...codexOutput.payload, output: '' } }]]),
+  }
+  const turns = { claude: [claudePrompt, claudeCall, claudeResult, claudeFinal], codex: [codexPrompt, codexCall, codexOutput, codexDone] }
+  /** The core's own transport to a worker: the frames it receives, and each reply's size as it arrives. */
+  const core = (engine: 'claude' | 'codex', session: LiveSession) => {
+    const worker = engineLiveRequests(engine)
+    const received: number[] = []
+    const transport = createLiveTransport({ call: async (_service, method, payload) => {
+      const reply = await worker[method](payload, who) as Record<string, unknown>
+      received.push(typeof reply.bytes === 'number' ? reply.bytes : Buffer.byteLength(JSON.stringify(reply)))
+      return reply
+    } })
+    transport.connected(READER_SERVICES[engine])
+    const ask: LivePull = { token: 'binding', session, cursor: null, fromStart: false, replay: true }
+    /** The attach, to its end; then what was appended since. */
+    const read = async (): Promise<LivePage['frames']> => {
+      const frames: LivePage['frames'] = []
+      for (const attaching = !ask.cursor; ;) {
+        const page = await transport.pull(ask)
+        frames.push(...page.frames)
+        ask.cursor = page.cursor
+        if (attaching ? page.prepared : !page.more) return frames
+      }
+    }
+    return { read, received }
+  }
+
+  it.each(['claude', 'codex'] as const)('%s: a frame over a page keeps what core reads, and its events, turn and runtime are the whole record\'s', async engine => {
+    const t = await setup(engine, '')
+    const c = core(engine, t.session)
+    await c.read()
+    await appendFile(t.file, turns[engine].map(line).join(''))
+    const read = await c.read()
+    expect(read).toHaveLength(4)
+    // What the same parser and runtime profile make of the whole records.
+    const parser = liveFor(engine)!.create(t.session)
+    parser.windowStart(0)
+    const { runtime } = engine === 'claude' ? await import('../claude/runtimeProfile.js') : await import('../codex/runtimeProfile.js')
+    for (const [i, row] of turns[engine].entries()) {
+      const whole = JSON.stringify(row)
+      const { events } = parser.ingest(whole)
+      // The open commands are said on the page's cursor alone.
+      const { identity: _identity, commands: _commands, ...turn } = parser.snapshot()
+      const { identity: _frameIdentity, ...frameTurn } = read[i].turn
+      expect(read[i].events).toEqual(events)
+      expect(frameTurn).toEqual(turn)
+      expect(read[i].runtime).toEqual(runtime.decode(row))
+      expect(Buffer.byteLength(read[i].raw)).toBeLessThanOrEqual(LIVE_PAGE_BYTES)
+      // A record under a page goes as it is; one over it goes slim.
+      if (slim[engine].has(row)) expect(JSON.parse(read[i].raw)).toEqual(slim[engine].get(row))
+      else expect(read[i].raw).toBe(whole)
+    }
+  })
+
+  it('says the open commands once a page, on its cursor (#6258)', async () => {
+    const t = await setup('codex', '')
+    await t.page()
+    const begun = line({ type: 'event_msg', payload: { type: 'task_started' } })
+    const turn = prompt('codex', 'go') + line({ type: 'response_item', payload: { type: 'function_call', call_id: 'a', name: 'exec_command', arguments: '{"cmd":"npm test"}' } })
+    await appendFile(t.file, begun + turn)
+    const { frames, cursor } = await t.page()
+    expect(cursor.turn.commands).toEqual(['npm test'])
+    expect(frames).toHaveLength(3)
+    // One attached to in its middle, as after a restart, is read from its start, over words sent since.
+    const over = line({ type: 'event_msg', payload: { type: 'task_complete' } })
+    const attached = async (content: string) => (await (await setup('codex', content)).page()).cursor.turn.commands
+    expect(await attached(begun + prompt('codex', 'before') + over + begun + turn + prompt('codex', 'and this'))).toEqual(['npm test'])
+    expect(await attached(begun + prompt('codex', 'before') + over + turn + prompt('codex', 'and this'))).toBeNull()
+    // A goal's next turn, whose name is read from the one before.
+    const goal = line({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<codex_internal_context source="goal">\n<objective>\nship it\n</objective>\n</codex_internal_context>' }] } })
+    expect(await attached(begun + goal + over + begun + goal + turn.slice(prompt('codex', 'go').length))).toEqual(['npm test'])
+    for (const frame of frames) expect(frame.turn).not.toHaveProperty('commands')
+  })
+
+  it('a record still over a page once slim goes whole', async () => {
+    const big = { ...claudeCall, message: { ...claudeCall.message, content: [{ type: 'text', text: 'x'.repeat(2 * MIB) },
+      { type: 'tool_use', id: 'toolu_1', name: 'Write', input: { content: 'w'.repeat(MIB) } }] } }
+    const t = await setup('claude', '')
+    const c = core('claude', t.session)
+    await c.read()
+    await appendFile(t.file, line(claudePrompt) + line(big))
+    expect((await c.read()).map(frame => frame.raw)).toEqual([JSON.stringify(claudePrompt), JSON.stringify(big)])
+  })
+
+  it('what core receives for such a turn stays within a page, at a re-attach and live', async () => {
+    const t = await setup('claude', turns.claude.map(line).join(''))
+    const c = core('claude', t.session)
+    const observed = (await c.read()).filter(frame => frame.observe)
+    await appendFile(t.file, turns.claude.map(line).join(''))
+    observed.push(...(await c.read()).filter(frame => frame.observe))
+    expect(observed.map(frame => JSON.parse(frame.raw).uuid)).toEqual(['u1', 'u2', 'u3', 'u4', 'u1', 'u2', 'u3', 'u4'])
+    expect(Math.max(...c.received)).toBeLessThanOrEqual(LIVE_PAGE_BYTES)
+  })
+
+  // A page counted only the slim record, so one read took every record over a page in a row off the disk, each parsed
+  // three times, with no bound but the worker's LIVE_WAIT_MS, whose miss ends the worker. A record over a page ends its page.
+  it('a record over a page still ends its page, slim or not', async () => {
+    const result = (uuid: string) => ({ ...claudeResult, uuid, toolUseResult: { stdout: 'r'.repeat(1.5 * MIB), stderr: '' },
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok', is_error: false }] } })
+    const t = await setup('claude', '')
+    const c = core('claude', t.session)
+    await c.read()
+    await appendFile(t.file, ['r1', 'r2', 'r3'].map(uuid => line(result(uuid))).join(''))
+    c.received.length = 0
+    const read = await c.read()
+    expect(read.map(frame => JSON.parse(frame.raw).uuid)).toEqual(['r1', 'r2', 'r3'])
+    expect(c.received).toHaveLength(3)
+  })
+
+  // The head an attach sends first, the transcript's first record, was counted slim too: a head over a page let its page
+  // go on through another page of records. It ends its page as any record over a page does.
+  it('a head over a page still ends its page, slim or not', async () => {
+    const head = { ...claudeResult, uuid: 'h0', parentUuid: null, toolUseResult: { stdout: 'r'.repeat(1.5 * MIB), stderr: '' },
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok', is_error: false }] } }
+    const t = await setup('claude', [head, claudePrompt, claudeFinal].map(line).join(''))
+    const c = core('claude', t.session)
+    const read = await c.read()
+    expect(read.map(frame => JSON.parse(frame.raw).uuid)).toEqual(['h0', 'u1', 'u4'])
+    expect(read[0].observe).toBe(false)
+    // The activation, then the head and the first record, then the rest.
+    expect(c.received).toHaveLength(3)
+  })
+
+  // The walk that empties the bodies recurses: a record nested past its stack (an MCP server's structured result can be)
+  // threw out of the read, and every read of the stream failed at that record. JSON.parse takes any depth.
+  it('a record the worker cannot slim goes whole: not JSON, or nested past the walk', () => {
+    const notJson = `{"uuid":"u1","text":"${'x'.repeat(2 * MIB)}`
+    const depth = 100_000
+    const deep = `{"uuid":"u1","pad":"${'x'.repeat(2 * MIB)}","mcpMeta":${'{"a":'.repeat(depth)}1${'}'.repeat(depth)}}`
+    expect(slimRecord(notJson)).toBe(notJson)
+    expect(slimRecord(deep)).toBe(deep)
   })
 })

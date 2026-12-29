@@ -21,6 +21,8 @@
 import { constants } from 'node:fs'
 import { open, stat, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, normalize } from 'node:path'
+import { windowsShape } from '../../engines/kit/transcriptOpen.js'
+import { settingsText } from '../../lib/settingsText.js'
 
 /** A settings file is about 1–10 KiB; a larger file is not read. */
 export const SETTINGS_MAX_BYTES = 256 * 1024
@@ -40,10 +42,13 @@ export interface RendererOptions {
 }
 
 /** `<home>` of a transcript path `<home>/projects/<slug>/<id>.jsonl`, from its shape alone. A path spelled any other
- *  way (relative, `..`, a doubled `/`) names none, so it never points the read at a folder it does not plainly name. */
-function homeOf(transcriptPath: string | undefined): string | undefined {
+ *  way (relative, `..`, a doubled `/`; on Windows, one neither on a drive nor on a share) names none, so it never points
+ *  the read at a folder it does not plainly name. */
+export function homeOf(transcriptPath: string | undefined, platform: NodeJS.Platform = process.platform): string | undefined {
   if (!transcriptPath || !isAbsolute(transcriptPath) || normalize(transcriptPath) !== transcriptPath) return undefined
   if (extname(transcriptPath) !== '.jsonl') return undefined
+  const shape = windowsShape(transcriptPath, platform)
+  if (shape && shape !== 'share') return undefined
   const projects = dirname(dirname(transcriptPath))
   return basename(projects) === 'projects' ? dirname(projects) : undefined
 }
@@ -67,7 +72,8 @@ export interface SettingsFs {
   open(path: string, flags: number): Promise<FileHandle>
 }
 
-/** One file's text: none when it is missing, not a regular file, over SETTINGS_MAX_BYTES or unreadable. Never rejects. */
+/** One file's text, without a leading BOM: none when it is missing, not a regular file, over SETTINGS_MAX_BYTES, not
+ *  UTF-8 or unreadable. Never rejects. */
 export async function readSettings(path: string, fs: SettingsFs = { stat, open }): Promise<string | undefined> {
   let file: FileHandle | undefined
   try {
@@ -83,7 +89,7 @@ export async function readSettings(path: string, fs: SettingsFs = { stat, open }
     // Its size, up to the cap, and one byte past it: a full buffer is a file over the cap, or one that grew meanwhile.
     const buffer = Buffer.alloc(Math.min(opened.size, SETTINGS_MAX_BYTES) + 1)
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
-    return bytesRead === buffer.length ? undefined : buffer.toString('utf8', 0, bytesRead)
+    return bytesRead === buffer.length ? undefined : settingsText(buffer.subarray(0, bytesRead))
   } catch {
     return undefined
   } finally {

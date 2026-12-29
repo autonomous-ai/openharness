@@ -1,0 +1,13 @@
+--- a/src/markdown.js
++++ b/src/markdown.js
+@@ -22,8 +22,9 @@
+   return escape(text).replace(BOLD, '<strong>$1</strong>').replace(LINK, '<a href="$2">$1</a>')
+ }
+ 
++// A reader of the plain text has nothing to click, so the address follows the words.
+ function inlineText(text) {
+-  return text.replace(BOLD, '$1').replace(LINK, '$1')
++  return text.replace(BOLD, '$1').replace(LINK, '$1 ($2)')
+ }
+ 
+ function toHtml(markdown) {

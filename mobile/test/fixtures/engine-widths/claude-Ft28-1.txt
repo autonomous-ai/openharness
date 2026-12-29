@@ -1,0 +1,15 @@
+────────────────────────────
+ Trust this folder?
+
+ │ /tmp/htmux-my3nd0/projec
+ │ ts/real
+
+ Files here can run code
+ without asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to
+ cancel

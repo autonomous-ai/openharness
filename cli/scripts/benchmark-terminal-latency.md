@@ -61,9 +61,7 @@ For validation:
 
 ```sh
 node --import tsx --test scripts/benchmark-route.test.ts
-npx tsc --noEmit --strict --module nodenext --moduleResolution nodenext \
-  --target es2023 --allowImportingTsExtensions --skipLibCheck \
-  scripts/benchmark-terminal-latency.mts scripts/benchmark-route.test.ts
+npm run typecheck
 ```
 
 ## Compare the three remote routes

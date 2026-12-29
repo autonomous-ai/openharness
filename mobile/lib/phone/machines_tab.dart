@@ -190,7 +190,7 @@ class _Body extends StatelessWidget {
         icon: LucideIcons.laptopMinimal300,
         title: 'No computers yet',
         message:
-            'Set up Harness on your computer, signed in to this account, and it '
+            'Set up Tim on your computer, signed in to this account, and it '
             'appears here.',
         action: FilledButton(
           key: const ValueKey('machines-set-up'),
@@ -266,7 +266,8 @@ class _Body extends StatelessWidget {
         rows.add(_GroupLine(word: group.word, hint: group.hint));
       }
       for (final state in ordered.sublist(start, end)) {
-        rows.add(_row(context, state, tty, ownLine: !gathered));
+        final asked = notifier.machineRemovalAsked(state.machine.machineId);
+        rows.add(_row(context, state, tty, ownLine: !gathered || asked));
       }
       start = end;
     }
@@ -330,6 +331,9 @@ class _Body extends StatelessWidget {
         'turn it on, or run harness start there',
       ),
     };
+    if (notifier.machineRemovalAsked(machineId)) {
+      detail = 'removal not confirmed yet';
+    }
     // Something asked of it by hand is still on its way: the row says so, rather than the state it
     // is about to leave.
     if (notifier.machineRemoving(machineId)) {
@@ -498,8 +502,7 @@ class _ConnectBarState extends State<_ConnectBar> {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: tty.ground,
-        // The new-device banner's rule: the list scrolls under this edge, and without it the last
-        // row ran into the button.
+        // The list scrolls under this edge, and without it the last row ran into the button.
         border: Border(top: BorderSide(color: tty.dim.withValues(alpha: 0.25))),
       ),
       child: Padding(
@@ -690,6 +693,16 @@ class _RefreshButtonState extends State<_RefreshButton>
   }
 }
 
+/// The harness Start opens among a computer's [agents]: OpenCode first, else any but a plain terminal, else none (and
+/// Start makes an OpenCode). Never a terminal: Harness OS's own screen starts one as it signs in, and Start opened that
+/// shell instead of the OpenCode it says it starts (MSI, 2026-11-26).
+Agent? startOpens(List<Agent> agents) {
+  bool opencode(Agent agent) =>
+      '${agent.name} ${agent.title ?? ''}'.toLowerCase().contains('opencode');
+  return agents.where(opencode).firstOrNull ??
+      agents.where((agent) => agent.engine != 'terminal').firstOrNull;
+}
+
 /// Start, on a computer just set up from this phone: its harness — OpenCode first — or, with none
 /// there yet, a new OpenCode in a fresh project of its own, opened as soon as it is up.
 class _StartButton extends StatefulWidget {
@@ -710,12 +723,8 @@ class _StartButtonState extends State<_StartButton> {
 
   AppNotifier get _app => widget.notifier;
 
-  Agent? _harness() {
-    final agents = _app.machineStates[widget.machineId]?.agents ?? const [];
-    bool opencode(Agent agent) =>
-        '${agent.name} ${agent.title ?? ''}'.toLowerCase().contains('opencode');
-    return agents.where(opencode).firstOrNull ?? agents.firstOrNull;
-  }
+  Agent? _harness() =>
+      startOpens(_app.machineStates[widget.machineId]?.agents ?? const []);
 
   Future<void> _start() async {
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -759,20 +768,16 @@ class _StartButtonState extends State<_StartButton> {
       }
     } else {
       _app.setMachineStarting(widget.machineId, false);
-      // There already, in a tab (the screen's own) or in none: one of none gets its "code" tab.
+      // There already, in a tab or in none: one of none gets its "code" tab. One in a tab opens as
+      // any harness does, and the pick follows it by Home's rule (`AppNotifier.noteDeskTab`) — on
+      // All it stays All.
       final ref = (machineId: widget.machineId, agentId: harness.id);
-      final tab = _app.deskTabs
-          .where(
-            (t) => t.panes.any(
-              (p) => p.machineId == ref.machineId && p.agentId == ref.agentId,
-            ),
-          )
-          .firstOrNull;
-      if (tab != null) {
-        _app.selectDeskTab(tab.id);
-      } else {
-        _app.createDeskTabFor(ref, name: 'code');
-      }
+      final inTab = _app.deskTabs.any(
+        (t) => t.panes.any(
+          (p) => p.machineId == ref.machineId && p.agentId == ref.agentId,
+        ),
+      );
+      if (!inTab) _app.createDeskTabFor(ref, name: 'code');
     }
     _app.sawMachine(widget.machineId);
     if (mounted) openAgent(context, _app, widget.machineId, harness.id);

@@ -13,7 +13,7 @@ set -euo pipefail
 vm_ssh=${VM_SSH:-admin@192.168.65.3}
 vm_dir=${VM_DIR:-C:/work/oh}
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-dirs=(pty term tui/vendor tui/Cargo.toml tui/Cargo.lock tui/src tui/tests tui/scripts tui/THIRD_PARTY_NOTICES.md)
+dirs=(pty term tui/vendor)
 [ "${1:-}" = "--cli" ] && dirs+=(cli store plugins)
 cd "$root"
 win_dir=${vm_dir//\//\\}

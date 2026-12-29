@@ -15,8 +15,8 @@ The Dell has Smart App Control on, and it stays on: Windows runs no unsigned pro
 CLI's build) nor a branch build of `harness-serial.exe` or `harness-pty.exe` runs. So:
 
 - the desk and the CLI are built on the Mac, `cd cli && node scripts/windows-dial-e2e/bundle.mjs <out>` (`<out>` empty
-  or new), and `<out>` is copied over whole. The desk is then `<out>\scripts\windows-dial-e2e\desk.mjs`, which needs no
-  `node_modules` and starts the `cli.js` beside it;
+  or new), and `<out>` is copied over whole. The desk is then `<out>\cli\scripts\windows-dial-e2e\desk.mjs`, which needs
+  no `node_modules` and starts the `cli.js` beside it;
 - they run under the installed release's own signed programs, in `%USERPROFILE%\.harness\runtime`: the `node.exe` that
   `current-node` names, and the `harness-serial.exe` and `harness-pty.exe` in `pty\<the folder current-pty names>`
   (release 0.6.22 or later). `--serial-bin` names that `harness-serial.exe`, and `HARNESS_PTY_BIN` that
@@ -45,7 +45,9 @@ can name them. It names local paths: it stays on the machine.
   root with Windows' own folders alone on its PATH, on a stand-in dial that greets as the firmware does. stdin takes
   one command a line: `list` (the rows of the last list), `tap <row>`, `rest <row>` (the dial turns to the row),
   `say <row> <text>` (the dial sends the text, `turn.send`), `pick <app>` (`app.pick`, a host id), `quit`. Each message
-  the daemon sends the dial is printed as one JSON line, its keepalive pings aside.
+  the daemon sends the dial is printed as one JSON line, its keepalive pings aside. The stand-in keeps a `settings.set`
+  as the firmware does: it answers `settings.state` with the values it holds and greets with them from then on, so
+  Voice language and the other settings can be checked.
 - **The stand-in, the account's own**: the same with `--own-account`. It uses the engines, editors and apps of the
   account it runs as, and sets their hooks up (in the `CLAUDE_CONFIG_DIR` and `CODEX_HOME` it is run with, when set),
   with Harness's folders in `%USERPROFILE%\.harness-dial-check`, kept

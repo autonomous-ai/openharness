@@ -515,4 +515,90 @@ void main() {
       isEmpty,
     );
   });
+
+  // A restart whose engine is still coming reads as Starting for a minute at most (cli
+  // core/agents/restart.ts, #6186). Meanwhile its terminal takes typing (pane_launch_failure_test.dart),
+  // and its pane restarts and closes as before; the list's Stop waits, as for any harness starting,
+  // and is back once it is not.
+  testWidgets(
+    'a harness starting after a restart keeps Restart and Close, and its Stop comes back',
+    (tester) async {
+      Future<void> push(String state) => app.handleEventForTest('m', {
+        'type': 'agent_synced',
+        'payload': {
+          'agent': {
+            'id': 'a0',
+            'name': _running.name,
+            'engine': 'claude',
+            'sessionId': 'conversation',
+            'terminal': {'available': true},
+            'launch': {'state': state},
+          },
+        },
+      });
+      Future<List<String>> commands() async {
+        await key(tester, LogicalKeyboardKey.keyP, cmd: true, shift: true);
+        final titles = resourceSearch(tester).rows
+            .map((row) => row.title)
+            .toList();
+        await key(tester, LogicalKeyboardKey.escape);
+        return titles;
+      }
+
+      await open(tester);
+      await push('starting');
+      await tester.pump();
+      final starting = harnessSessions(app)
+          .firstWhere((row) => row.agent.id == 'a0');
+      expect(
+        [starting.status, starting.live, starting.canControl],
+        ['Starting', true, false],
+      );
+      expect(await commands(), isNot(contains('Stop “Font styling review”')));
+      for (var i = 0; i < 3 && resourceField.evaluate().isNotEmpty; i++) {
+        await key(tester, LogicalKeyboardKey.escape);
+      }
+      expect(find.textContaining('You can answer setup prompts'), findsWidgets);
+      // Restart from the tile, while it starts: the press goes to the daemon, which says it is still starting.
+      await key(tester, LogicalKeyboardKey.keyE, cmd: true, shift: true);
+      await tester.pump();
+      expect(
+        connection.types.where((type) => type == 'agent_restart'),
+        hasLength(1),
+      );
+      connection.restartReplies.single.complete({
+        'error': 'AGENT_BUSY',
+        'detail': 'This harness is still starting.',
+      });
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('This harness is still starting.'),
+        findsWidgets,
+      );
+      await key(tester, LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      // Past its minute the daemon reads it as before: the list's Stop is back.
+      await push('ready');
+      await tester.pump();
+      final ready = harnessSessions(app)
+          .firstWhere((row) => row.agent.id == 'a0');
+      expect([ready.status, ready.canControl], ['Ready', true]);
+      await openWorkspaceTool(tester, 'harnesses');
+      await tester.pump();
+      await selectResource(tester, 'a0');
+      expect(await commands(), contains('Stop “Font styling review”'));
+      for (var i = 0; i < 3 && resourceField.evaluate().isNotEmpty; i++) {
+        await key(tester, LogicalKeyboardKey.escape);
+      }
+      // And the tile closes while it starts as any other.
+      await push('starting');
+      await tester.pump();
+      expect(app.allPanes, hasLength(1));
+      await key(tester, LogicalKeyboardKey.keyW, cmd: true, shift: true);
+      await tester.pumpAndSettle();
+      expect(app.allPanes, isEmpty);
+      expect(connection.stops, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

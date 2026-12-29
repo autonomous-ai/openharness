@@ -40,6 +40,7 @@ describe('WINDOWS_APPS', () => {
       [APP_BUNDLES.wezterm]: 'wezterm-gui.exe',
       [APP_BUNDLES.warp]: 'warp.exe',
       'org.alacritty': 'alacritty.exe',
+      'com.microsoft.WindowsTerminal': 'WindowsTerminal.exe',
       [APP_BUNDLES.claude]: 'Claude.exe',
       [APP_BUNDLES.codex]: 'ChatGPT.exe',
     })
@@ -52,6 +53,7 @@ describe('createWindowsRaise app', () => {
     [APP_BUNDLES.wezterm, 'wezterm-gui.exe'],
     [APP_BUNDLES.warp, 'warp.exe'],
     ['org.alacritty', 'alacritty.exe'],
+    ['com.microsoft.WindowsTerminal', 'WindowsTerminal.exe'],
   ])('raises %s by its program %s through the helper', async (bundle, exe) => {
     const { raise, runs } = raiseWith(says('raised\n'))
     expect(await raise.app(bundle)).toBe(true)
@@ -88,6 +90,48 @@ describe('createWindowsRaise app', () => {
   it.each(['com.googlecode.iterm2', 'ai.autonomous.harness', 'Code.exe', ''])('fails a tap on %j, which has no program, running nothing', async (bundle) => {
     const { raise, runs, counts } = raiseWith(says('raised\n'))
     expect(await raise.app(bundle)).toBe(false)
+    expect(runs).toEqual([])
+    expect(counts).toEqual(['none'])
+  })
+})
+
+// The window of the process herdr's lookup found holding the agent's client (herdrOuter.ts): Windows Terminal's, say.
+describe('createWindowsRaise window', () => {
+  it('raises the window of a process by its pid through the helper', async () => {
+    const { raise, runs } = raiseWith(says('raised\n'))
+    expect(await raise.window(4242)).toBe(true)
+    expect(runs).toEqual([{ file: PTY, args: ['raise', '--pid', '4242'], timeoutMs: RUN_TIMEOUT_MS }])
+  })
+
+  it.each(['raised', 'refused'] as const)('takes %s as a tap done, and counts it as itself', async (word) => {
+    const { raise, counts } = raiseWith(says(`${word}\n`))
+    expect(await raise.window(4242)).toBe(true)
+    expect(counts).toEqual([word])
+  })
+
+  it.each([
+    ['the helper finds no window', says('none\n')],
+    ['an older helper does not know the command', says('', 2)],
+    ['the helper does not answer in time', says('', null)],
+    ['the helper answers another word', says('raisedx\n')],
+    ['a refused word comes with a failed exit', says('refused\n', 1)],
+    ['the run fails to start', () => Promise.reject(new Error('spawn EACCES'))],
+  ])('fails the tap and counts none when %s', async (_, answer) => {
+    const { raise, counts } = raiseWith(answer)
+    expect(await raise.window(4242)).toBe(false)
+    expect(counts).toEqual(['none'])
+  })
+
+  it.each([0, -1, 1.5, 2 ** 40, Number.NaN])('fails a tap on pid %s, which no process has, running nothing', async (pid) => {
+    const { raise, runs, counts } = raiseWith(says('raised\n'))
+    expect(await raise.window(pid)).toBe(false)
+    expect(runs).toEqual([])
+    expect(counts).toEqual(['none'])
+  })
+
+  it('fails the tap with no helper, running nothing', async () => {
+    const { raise, runs, counts } = raiseWith(says('raised\n'), { binary: () => null })
+    expect(await raise.window(4242)).toBe(false)
     expect(runs).toEqual([])
     expect(counts).toEqual(['none'])
   })
@@ -202,19 +246,28 @@ describe('createWindowsRaise counts', () => {
     await raise.link('codex://threads/abc', APP_BUNDLES.codex)
     await raise.cursorFolder('C:\\src')
     await raise.desktop()
-    expect(counts.length).toBe(Object.keys(WINDOWS_APPS).length + 3)
+    await raise.window(4242)
+    await raise.window(0)
+    expect(counts.length).toBe(Object.keys(WINDOWS_APPS).length + 5)
     for (const outcome of counts) expect(['raised', 'refused', 'none']).toContain(outcome)
   })
 })
 
 describe('harnessDesktopLauncher', () => {
   const LOCAL = "C:\\Users\\Nguyễn Văn A' & 100%\\AppData\\Local"
-  const AT = `${LOCAL}\\Programs\\Harness\\Harness.exe`
+  const AT = `${LOCAL}\\Programs\\Tim\\Tim.exe`
+  const LEGACY = `${LOCAL}\\Programs\\Harness\\Harness.exe`
 
   it('is the launcher in this account\'s programs folder when it is there', () => {
     const asked: string[] = []
     expect(harnessDesktopLauncher({ LOCALAPPDATA: LOCAL }, (file) => (asked.push(file), true))).toBe(AT)
     expect(asked).toEqual([AT])
+  })
+
+  it('is the Harness launcher of an install that has not moved to Tim yet', () => {
+    const asked: string[] = []
+    expect(harnessDesktopLauncher({ LOCALAPPDATA: LOCAL }, (file) => (asked.push(file), file === LEGACY))).toBe(LEGACY)
+    expect(asked).toEqual([AT, LEGACY])
   })
 
   it('is null when the launcher is not there', () => {

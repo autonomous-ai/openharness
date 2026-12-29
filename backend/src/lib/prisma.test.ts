@@ -1,7 +1,18 @@
 import type { PrismaClient } from '@prisma/client'
 import { describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
-import { prisma, prismaSecondary, readReplica } from './prisma.js'
+import { prisma, prismaSecondary, readReplica, writesLand } from './prisma.js'
+import { renewingClient } from './renewingClient.js'
+
+vi.mock('./renewingClient.js', async (original) => {
+  const real = await original<typeof import('./renewingClient.js')>()
+  return { ...real, renewingClient: vi.fn(real.renewingClient) }
+})
+
+it('takes a new client for requests and secondary reads only while writes land', () => {
+  const asks = Object.fromEntries(vi.mocked(renewingClient).mock.calls.map(([name, , , answers]) => [name, answers]))
+  expect(asks).toEqual({ ping: undefined, requests: writesLand, secondary: writesLand })
+})
 
 it('leaves the database connected on a shutdown signal, for the process to close after its drain', () => {
   const disconnect = vi.spyOn(prisma, '$disconnect').mockResolvedValue()

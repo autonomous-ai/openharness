@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../logging/app_log.dart';
+import '../logging/redact.dart';
 import 'harness_file_store.dart';
 import 'test_run.dart';
 
@@ -22,7 +23,8 @@ class CrashLog {
   @visibleForTesting
   static File? testFile;
 
-  static File get _file =>
+  /// `errors.log`, beside the app's state.
+  static File get file =>
       testFile ?? File('${HarnessFileStore.defaultDirectoryPath()}/errors.log');
 
   static void record(Object error, StackTrace? stackTrace, {String? context}) {
@@ -42,7 +44,7 @@ class CrashLog {
     );
     if (kUnderTest && testFile == null) return;
     try {
-      final file = _file;
+      final file = CrashLog.file;
       // The directory may not exist yet, and the first run is exactly when this
       // matters: an error thrown while the environment is still being
       // provisioned lands before anything has written `~/.harness/desktop-app`.
@@ -56,9 +58,13 @@ class CrashLog {
         file.writeAsStringSync('');
       }
       final where = context == null ? '' : ' [$context]';
+      // What the app log writes too: an error's words can hold a sign-in's
+      // code (#5910).
       file.writeAsStringSync(
-        '${DateTime.now().toIso8601String()}$where $error\n'
-        '${stackTrace ?? StackTrace.current}\n\n',
+        maskLogText(
+          '${DateTime.now().toIso8601String()}$where $error\n'
+          '${stackTrace ?? StackTrace.current}\n\n',
+        ),
         mode: FileMode.append,
       );
     } catch (_) {

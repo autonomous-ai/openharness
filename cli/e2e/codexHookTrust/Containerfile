@@ -1,0 +1,40 @@
+# Real Codex against the Harness Codex plugin, with no network (codexHookTrust.e2e.ts). Built by run.sh, the only step
+# with network: everything the check needs is in the image, and the container runs with --network none.
+FROM docker.io/library/node:24-bookworm
+
+# zsh: IsolatedDaemon refuses to start without it (a daemon under test runs its tiles under zsh). tmux: the private
+# server the Codex TUI runs in. procps, lsof, psmisc: the daemon reads processes with them.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tmux zsh procps lsof psmisc git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+# Each Codex in its own prefix: 0.172.0, the last before Codex 0.173 hashed `onFailure` (#4782), and the newest, read
+# anew at each build (run.sh builds with --no-cache). Both versions print in the build log.
+RUN for v in 0.172.0 latest; do \
+      npm install --no-audit --no-fund --prefix "/opt/codex/$v" "@openai/codex@$v" \
+      && mkdir -p "/opt/codex/$v/bin" \
+      && ln -s "/opt/codex/$v/node_modules/.bin/codex" "/opt/codex/$v/bin/codex" \
+      && echo "codex $v: $("/opt/codex/$v/bin/codex" --version)" || exit 1; \
+    done
+
+RUN mkdir -p /deps /work /out && chown node:node /deps /work /out
+USER node
+
+# The CLI's packages for the e2e harness, installed here: a mounted checkout cannot hold Linux packages, and a Mac's
+# would not run here. Owned by the user the check runs as, since vitest writes its cache under node_modules.
+COPY --chown=node:node package.json package-lock.json /deps/
+RUN cd /deps && npm ci --no-audit --no-fund
+
+ENV CODEX_TRUST_BUNDLE=/bundle \
+    CODEX_TRUST_CODEX=/opt/codex/0.172.0:/opt/codex/latest \
+    CODEX_TRUST_OUT=/out \
+    TMPDIR=/tmp \
+    LANG=C.UTF-8
+
+# The checkout is mounted read-only at /repo: its cli/ is copied without its packages and build, with the firmware
+# version the fake dial reads, and run from /work.
+CMD ["sh", "-c", "set -e; \
+  tar -C /repo --exclude=cli/node_modules --exclude=cli/dist -cf - cli devices/harness-device/firmware/version.txt | tar -C /work -xf -; \
+  ln -s /deps/node_modules /work/cli/node_modules; \
+  cd /work/cli; \
+  exec npx vitest run --config vitest.e2e.config.ts e2e/codexHookTrust.e2e.ts --reporter=default --reporter=json --outputFile.json=/out/result.json"]

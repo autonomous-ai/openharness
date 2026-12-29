@@ -1,4 +1,5 @@
 /** Core owns pending hook admission. A late lookup cannot replace a newer hook or binding. */
+import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { errorKind } from '../../lib/log.js'
 import { compareAdmissionOrder, createAdmissionOrder, type AdmissionOrder } from './admissionOrder.js'
 
@@ -125,8 +126,10 @@ export function createPendingAdmissions({ retryMs = 1_000, capacity = 64, isProc
         && !leaders(key, job).some(other => other !== job && conversation(other) !== conversation(job))
       try { decision = await job.request.commit(decision.value, mayCommit) }
       catch (error) {
+        const said = error instanceof Error ? error.message : 'commit unavailable'
+        // A named state is the person's to read as it is (lib/agentFrame.ts); any other failure is the daemon's wait.
         decision = { kind: 'hold', code: 'DURABLE_ADMISSION_WAIT', failure: errorKind(error),
-          reason: `Waiting for durable hook admission: ${error instanceof Error ? error.message : 'commit unavailable'}`.slice(0, 1024) }
+          reason: said === TRANSCRIPT_REPLACED ? said : `Waiting for durable hook admission: ${said}`.slice(0, 1024) }
       }
     }
     if (!current(key, job)) { discard(key, job); notified(job.request.reject('stale_hook')); return }
@@ -150,8 +153,9 @@ export function createPendingAdmissions({ retryMs = 1_000, capacity = 64, isProc
     }
   }
   return {
-    /** False means backpressure: nothing was queued or evicted, so the sender must retry. */
-    submit<T>(key: string, id: string, request: PendingAdmission<T>): boolean {
+    /** False means backpressure: nothing was queued or evicted, so the sender must retry. `kept`: the delivery's older job
+     *  stays queued in this request's place, and this request's callbacks never run. */
+    submit<T>(key: string, id: string, request: PendingAdmission<T>): boolean | 'kept' {
       if (closed) return false
       const queue = jobs.get(key) ?? []
       const duplicate = queue.findIndex(job => job.id === id)
@@ -159,9 +163,9 @@ export function createPendingAdmissions({ retryMs = 1_000, capacity = 64, isProc
       if (duplicate !== -1 && queue[duplicate]!.request.order.scope === request.order.scope) {
         const previous = queue[duplicate]!
         const known = previous.request.order.firedAt
-        if (known !== undefined && (request.order.firedAt === undefined || request.order.firedAt < known)) return true
+        if (known !== undefined && (request.order.firedAt === undefined || request.order.firedAt < known)) return 'kept'
         if (known === request.order.firedAt) {
-          if (previous.request.current()) return true
+          if (previous.request.current()) return 'kept'
           // Same delivery, freshly verified after its old binding/route became stale.
           request = { ...request, order: { ...request.order, arrival: previous.request.order.arrival } }
         }

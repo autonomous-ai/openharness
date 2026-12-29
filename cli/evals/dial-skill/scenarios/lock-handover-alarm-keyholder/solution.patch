@@ -1,0 +1,25 @@
+--- a/scripts/loans.js
++++ b/scripts/loans.js
+@@ -13,5 +13,6 @@
+ 
+ console.log('bike,borrower,out,returned')
+ for (const loan of loans.sort((a, b) => b.out.localeCompare(a.out))) {
+-  console.log([loan.bike, loan.borrower, day(loan.out), day(loan.returned)].join(','))
++  // A bike still on loan has no return date; the desk chases what reads `out`.
++  console.log([loan.bike, loan.borrower, day(loan.out), loan.returned === null ? 'out' : day(loan.returned)].join(','))
+ }
+--- a/site/hours.json
++++ b/site/hours.json
+@@ -1,9 +1,8 @@
+ {
+-  "season": "autumn",
++  "season": "winter",
+   "days": [
+-    { "day": "Tue", "open": "17:00", "close": "20:00" },
+-    { "day": "Thu", "open": "17:00", "close": "20:00" },
+-    { "day": "Sat", "open": "10:00", "close": "16:00" }
++    { "day": "Wed", "open": "16:00", "close": "19:00" },
++    { "day": "Sat", "open": "10:00", "close": "14:00" }
+   ],
+   "note": "Last repairs taken 30 minutes before closing."
+ }

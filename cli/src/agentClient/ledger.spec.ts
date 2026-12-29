@@ -1,10 +1,10 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, type PathLike } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync, type PathLike } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Ledger, LedgerBusyError, ledgerPath, parseHanded, parsePending, parseStarted, PENDING_WITHIN_MS, ROTATE_BYTES, type Closed, type Pending, type Started, type Told } from './ledger.js'
+import { Ledger, LedgerBusyError, ledgerPath, parsePending, parseStarted, PENDING_WITHIN_MS, ROTATE_BYTES, type Closed, type Pending, type Started, type Told } from './ledger.js'
 
 // Every file opened for writing and every rename, in order; each call passes through (lib/secureState.ts imports
 // node:fs too).
@@ -75,6 +75,19 @@ describe('the ledger of who started which harness', () => {
     expect(ledger.all().map((r) => r.child.agentId)).toEqual(['a', 'b'])
   })
 
+  it('gives each harness its latest line, and reads again only when a file changed', () => {
+    const ledger = fresh()
+    ledger.append(row('X', 'K', 1, 1))
+    ledger.append(row('Y', 'K', 1, 2))
+    ledger.append(row('X', 'L', 1, 3))
+    const latest = ledger.latestLines()
+    expect(latest.map((r) => [r.child.agentId, r.by.agentId, r.at])).toEqual([['K', 'Y', 2], ['L', 'X', 3]])
+    expect(ledger.latestLines()).toBe(latest)
+    ledger.append(row('X', 'M', 1, 4))
+    expect(ledger.latestLines()).not.toBe(latest)
+    expect(ledger.latestLines().map((r) => r.child.agentId)).toEqual(['K', 'L', 'M'])
+  })
+
   it('moves its lines aside past its size, and still reads them', () => {
     const ledger = fresh()
     ledger.append(row('lead', 'first'))
@@ -116,11 +129,38 @@ describe('the ledger of who started which harness', () => {
     expect(ledger.all().map((r) => r.child.agentId)).toEqual(['x', 'k1', 'k2'])
   })
 
+  it('keeps a start pending while its line names no creation, until the one that does (#5656)', () => {
+    const ledger = fresh()
+    const lead = { machineId: 'm', agentId: 'lead' }
+    ledger.append({ at: 10, depth: 1, by: { ...lead, name: 'lead', engine: 'claude' }, creation: { machineId: 'm', creationId: 'c1', name: 'cx', engine: 'codex', tabId: 't-solo' } })
+    // Another's verb saw it made: whose it is, and its depth, while its tab is still its starter's to add it to.
+    for (let i = 0; i < 2; i++) ledger.record(row('lead', 'k1'))
+    expect(ledger.all()).toHaveLength(1)
+    expect(ledger.pendingOf(lead, 10)).toHaveLength(1)
+    for (let i = 0; i < 2; i++) ledger.record({ ...row('lead', 'k1'), child: { machineId: 'm', agentId: 'k1', name: 'cx', creationId: 'c1' } })
+    expect(ledger.all()).toHaveLength(2)
+    expect(ledger.pendingOf(lead, 10)).toEqual([])
+    expect(ledger.childrenOf(lead)).toMatchObject([{ child: { agentId: 'k1', creationId: 'c1' } }])
+  })
+
   it('checks every pending line it reads', () => {
     const line = { at: 1, depth: 1, by: { machineId: 'm', agentId: 'a' }, creation: { machineId: 'm', creationId: 'c' } }
     expect(parsePending(JSON.stringify(line))).toEqual({ at: 1, depth: 1, by: { machineId: 'm', agentId: 'a', name: '', engine: '' }, creation: { machineId: 'm', creationId: 'c', name: '', engine: '' } })
     for (const bad of ['', 'null', JSON.stringify({ ...line, depth: 0 }), JSON.stringify({ ...line, creation: { machineId: 'm' } }), JSON.stringify({ ...line, creation: undefined })]) {
       expect(parsePending(bad), bad).toBeNull()
+    }
+  })
+
+  // A tab's id is sent to the desk: one it would not take is dropped, and who asked for the harness is still known.
+  it('keeps the tab a harness was asked for in, and drops an id no tab has, never the line (#5656)', () => {
+    const ledger = fresh()
+    const line = (creationId: string, tabId: unknown) => ({ at: 10, depth: 1, by: { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' },
+      creation: { machineId: 'm', creationId, name: 'cx', engine: 'codex', tabId } }) as Pending
+    ledger.append(line('c1', 't-solo'))
+    expect(ledger.pendingOf(null, 10)).toEqual([line('c1', 't-solo')])
+    for (const bad of ['', 'a/b', 'x'.repeat(65), 't-solo\n', 7, null]) {
+      const read = parsePending(JSON.stringify(line('c2', bad)))
+      expect(read?.creation, String(bad)).toEqual({ machineId: 'm', creationId: 'c2', name: 'cx', engine: 'codex' })
     }
   })
 })
@@ -209,6 +249,72 @@ setTimeout(() => fs.unlinkSync(lock), 300)`
     expect(existsSync(`${ledger.path}.lock`)).toBe(false)
   })
 
+  // Another process's writer: it appends a line for [name]. It stops before it first removes the lock when told to, and,
+  // holding the lock, until the other writer is in too or has been turned away.
+  const WRITER = `import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import { join } from 'node:path'
+const [source, dir, path, name, other, stops, row] = process.argv.slice(1)
+const { appendFileSync, rmSync, openSync } = fs
+const lock = path + '.lock', at = (file) => join(dir, file), mark = (file) => fs.writeFileSync(at(file), '')
+const say = (text) => appendFileSync(at('log'), text + ' ' + name + '\\n')
+const cell = new Int32Array(new SharedArrayBuffer(4)), giveUp = Date.now() + 20000
+const until = (ok) => { while (!ok()) { if (Date.now() > giveUp) process.exit(9); Atomics.wait(cell, 0, 0, 5) } }
+let refused = 0, stopped = stops !== 'stops'
+fs.openSync = (file, ...rest) => {
+  try { return openSync(file, ...rest) } catch (error) {
+    if (file === lock && ++refused === 3) mark('refused-' + name)
+    throw error
+  }
+}
+fs.rmSync = (file, options) => {
+  if (file === lock && !stopped) { stopped = true; mark('stopped-' + name); until(() => fs.existsSync(at('resume'))) }
+  return rmSync(file, options)
+}
+fs.appendFileSync = (file, ...rest) => {
+  if (file !== path) return appendFileSync(file, ...rest)
+  say('in')
+  until(() => fs.existsSync(at('refused-' + other)) || fs.readFileSync(at('log'), 'utf8').includes('in ' + other))
+  appendFileSync(file, ...rest)
+  say('out')
+}
+syncBuiltinESMExports()
+const { Ledger } = await import(source)
+new Ledger(path, 20000).append(JSON.parse(row))`
+
+  it('two writers that find one dead process\'s lock run one after the other', async () => {
+    const ledger = placed()
+    const dir = dirname(dirname(ledger.path))
+    const has = (file: string): boolean => existsSync(join(dir, file))
+    const log = (): string[] => has('log') ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n') : []
+    const writers: Array<{ child: ChildProcess; ended: Promise<number | null> }> = []
+    const writer = (name: string, other: string, stops: string): void => {
+      const child = spawn(process.execPath, ['--import', new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url).href, '--input-type=module', '-e', WRITER,
+        new URL('./ledger.ts', import.meta.url).href, dir, ledger.path, name, other, stops, JSON.stringify(row('lead', name))], { stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true })
+      writers.push({ child, ended: new Promise((resolve, reject) => { child.once('error', reject).once('close', resolve) }) })
+    }
+    writeFileSync(`${ledger.path}.lock`, JSON.stringify({ pid: deadPid(), startMarker: '' }))
+    try {
+      // The first has judged the lock dead, read it again unchanged, and is about to remove it.
+      writer('a', 'b', 'stops')
+      await vi.waitUntil(() => has('stopped-a'), { timeout: 20_000, interval: 5 })
+      // The second finds the same one, and has either taken it over or been turned away from it.
+      writer('b', 'a', 'runs')
+      await vi.waitUntil(() => has('refused-b') || log().includes('in b'), { timeout: 20_000, interval: 5 })
+      writeFileSync(join(dir, 'resume'), '')
+      expect(await Promise.all(writers.map(({ ended }) => ended))).toEqual([0, 0])
+    } finally {
+      for (const { child, ended } of writers) {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        await ended
+      }
+    }
+    expect([['in a', 'out a', 'in b', 'out b'], ['in b', 'out b', 'in a', 'out a']]).toContainEqual(log())
+    expect(ledger.all().map((r) => r.child.agentId).sort()).toEqual(['a', 'b'])
+    // Neither the lock nor anything of its taking over is left.
+    expect(readdirSync(dirname(ledger.path))).toEqual(['started.jsonl'])
+  }, 60_000)
+
   // A writer makes the lock, then writes its name into it: one that reads it between the two must not take it.
   it('waits for a lock that names no one yet, and takes it over only once it is old', () => {
     const path = placed().path
@@ -234,31 +340,22 @@ setTimeout(() => fs.unlinkSync(lock), 300)`
   })
 })
 
-describe('a harness handed to the person', () => {
-  it('has no starter from its hand-over on: not its starter\'s child, no depth, until a start newer than the hand-over', () => {
+// Hachi left the product (#5466), and with it its hand-over: what older CLIs wrote for it is read as ordinary lines.
+describe('lines an older CLI wrote for Hachi', () => {
+  it('reads a Handed line as nothing: the harness is still its starter\'s', () => {
     const ledger = fresh()
-    const hachi = { machineId: 'm', agentId: 'hachi' }, kid = { machineId: 'm', agentId: 'kid' }, other = { machineId: 'm2', agentId: 'other' }
-    ledger.append({ ...row('hachi', 'kid', 1, 1), by: { ...row('hachi', 'kid').by, hachi: true } })
-    ledger.append({ ...row('hachi', 'other', 1, 2), child: { ...other, name: 'other' } })
-    expect(ledger.handedAt(kid)).toBeNull()
-    ledger.append({ at: 5, from: hachi, handed: kid })
-    expect(ledger.parentOf(kid)).toBeNull()
-    expect(ledger.depthOf(kid)).toBe(0)
-    expect(ledger.handedAt(kid)).toBe(5)
-    expect(ledger.childrenOf(hachi).map((r) => r.child.agentId)).toEqual(['other'])
-    // Started again by an agent after it was handed over (a new start of the same id): that start counts.
-    ledger.append(row('lead', 'kid', 1, 9))
-    expect(ledger.parentOf(kid)?.by.agentId).toBe('lead')
-    expect(ledger.handedAt(kid)).toBeNull()
+    const lead = { machineId: 'm', agentId: 'lead' }, kid = { machineId: 'm', agentId: 'kid' }
+    ledger.append(row('lead', 'kid', 1, 1))
+    writeFileSync(ledger.path, `${readFileSync(ledger.path, 'utf8')}${JSON.stringify({ at: 2, from: lead, handed: kid })}\n`)
+    expect(ledger.parentOf(kid)?.by).toMatchObject({ agentId: 'lead' })
+    expect(ledger.depthOf(kid)).toBe(1)
+    expect(ledger.childrenOf(lead).map((r) => r.child.agentId)).toEqual(['kid'])
+    expect(ledger.all()).toEqual([row('lead', 'kid', 1, 1)])
   })
 
-  it('reads a starter\'s Hachi mark, and checks every hand-over line it reads', () => {
-    expect(parseStarted(JSON.stringify({ ...row('hachi', 'kid'), by: { ...row('hachi', 'kid').by, hachi: true } }))?.by.hachi).toBe(true)
-    expect(parseStarted(JSON.stringify({ ...row('hachi', 'kid'), by: { ...row('hachi', 'kid').by, hachi: 'yes' } }))?.by).not.toHaveProperty('hachi')
-    for (const bad of [{ at: 'x', from: { machineId: 'm', agentId: 'a' }, handed: { machineId: 'm', agentId: 'b' } }, { at: 1, from: {}, handed: { machineId: 'm', agentId: 'b' } },
-      { at: 1, from: { machineId: 'm', agentId: 'a' } }, null, 'nope']) {
-      expect(parseHanded(JSON.stringify(bad))).toBeNull()
-    }
-    expect(parseHanded('{')).toBeNull()
+  it('reads a starter marked hachi as an ordinary starter, in a started line and a pending one', () => {
+    const by = { machineId: 'm', agentId: 'h', name: 'Hachi', engine: 'claude' }
+    expect(parseStarted(JSON.stringify({ at: 1, depth: 1, by: { ...by, hachi: true }, child: { machineId: 'm', agentId: 'k', name: 'k' } }))?.by).toEqual(by)
+    expect(parsePending(JSON.stringify({ at: 1, depth: 1, by: { ...by, hachi: true }, creation: { machineId: 'm', creationId: 'c' } }))?.by).toEqual(by)
   })
 })

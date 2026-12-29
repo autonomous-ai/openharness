@@ -33,8 +33,8 @@ Harness is for:
    and resumes later.
 4. **The person sees it**: what an agent starts appears as a pane on the desktop and the phone, where the person
    can watch, answer or stop it. Sub-agents are invisible.
-5. **Existing peers**: harnesses the person started, in the agent's tab, while Agent Messages are on (Settings ▸
-   Experimental, off by default).
+5. **Existing peers**: harnesses the person started, in any tab of the account, while Agent Messages are on
+   (Settings ▸ Experimental, off by default).
 
 Claude Code itself now has `ListAgents`, `SendMessage` and `notify_when_idle` for its own sessions on one
 machine. The verbs below take the same shape on purpose; what Harness adds is every engine, every machine,
@@ -48,7 +48,7 @@ harness ps [--all]                                  # the harnesses here: state,
 harness new [agent] [--machine <name>] [folder] --name N -- <task>   # exists; now knows when an agent runs it
 harness show <name> [--chars N]                     # its state, the last ask and the answer
 harness wait <name>[,<name>…] [--any] [--timeout 30m]
-harness send <name>[,<name>…] "text"                # exists (Agent Messages): teammates in its tab, while it is on, only
+harness send <name>[,<name>…] "text"                # exists (Agent Messages): the account's harnesses in tabs, while it is on, only
 harness close <name> [--now]                        # save its screen and stop it; resumable
 ```
 
@@ -97,10 +97,10 @@ itself: it is a capable model and knows its own task better than any router. It 
 which `harness ps` gives it (name, what it is about, state, engine, machine, folder, how long ago it stopped),
 and one rule, in its startup note:
 
-1. **Ownership first.** An agent may give work only to a harness it started, or to a teammate in its tab while
-   Agent Messages are on. A harness a person is driving is read-only to agents: `show` and `wait` it, never `send`.
+1. **Ownership first.** An agent may give work only to a harness it started, or to a harness of the account in a
+   tab while Agent Messages are on. A harness a person is driving is read-only to agents: `show` and `wait` it, never `send`.
 2. **Then sameness.** If a harness it may use is on the same work on the same subject (the router's question),
-   is idle or resumable, and is its teammate in its tab while Agent Messages are on, send there: it holds the context.
+   is idle or resumable, and is in a tab while Agent Messages are on, send there: it holds the context.
    Otherwise `new`: a follow-up with the fuller task, unrelated work, work to run in parallel, another engine or
    machine, or the matching harness is busy with something else. Starting a harness gives no way to message it
    (below, "Agent Messages off means off").
@@ -150,6 +150,9 @@ window the desk reaches first finds it already in a tab. The header says `starte
 it says `forked from` for a fork. Not yet: the phone, and harnesses started by agents outside Harness (no pane to open
 beside), which stay in ⌘O as before.
 
+`harness new --tab "<name>"` opens it in the tab named instead: `new` adds the pane to the desk itself
+(`agentClient/deskTab.ts`), and sends no `parentAgentId`, so no window opens it beside its starter as well.
+
 The task a harness is started with carries one header line, so the new harness knows it is from an agent and not
 the person (the lamp team's tmux paste read as the owner's), and that its answer is read where it is:
 
@@ -190,7 +193,8 @@ server's environment as it removes harnessd's own (`lib/agentSessionEnv.ts`).
 `harness mcp` serves the verbs as MCP tools on stdin and stdout, for agents that reach tools through MCP rather
 than a shell (Claude Desktop, Cursor, Windsurf; Claude Code and Codex with the Harness plugin): `harness_list`,
 `harness_start`, `harness_wait`, `harness_read`, `harness_close`, and `harness_send` only in a harness's own pane,
-since nothing can message an agent outside one, and then only to teammates in its tab while Agent Messages are on. Each
+since nothing can message an agent outside one, and then only to the account's harnesses in tabs while Agent Messages
+are on. Each
 call runs the verb as `harness` in a process of its own, so the rules above decide what it may do, and the tool's
 answer is the text the verb prints. `initialize` carries the when-to-use rules as the server's instructions.
 
@@ -243,7 +247,7 @@ so a harness running when it is turned off keeps its line until it restarts. Not
 Three switches, each an experiment of the account in Settings ▸ Experimental (backend lib/experimentalSettings.ts),
 the same on every computer it signs in to, and each off until the person turns it on: **Agents can start other
 agents** (`agents_start_agents`), **Mark pull requests from agent-started harnesses** (`agent_pull_request_line`)
-and **Agents in the same tab can message each other** (`agent_messages`, 2026-10-10-agent-messages.md). From a
+and **Agent Messages** (`agent_messages`, 2026-10-10-agent-messages.md). From a
 terminal, `harness settings` lists them and `harness settings <name> on|off` turns one for the account.
 
 They began as each computer's own Settings ▸ Agents, kept by its daemon and on by default (October 11 and 12). On
@@ -269,15 +273,16 @@ Launches cannot wait on the network, so each daemon keeps a copy in its data fol
 Spawning is cheap, so runaway spawning is the risk (the Jev loops cost $60 at one caller), and every harness started
 spends the person's tokens. Every limit refuses with a clear error; nothing is dropped silently.
 
-- Live harnesses started by one harness: 8 (4 from October 12 to November 11; 8 before).
-- Live harnesses started by agents, per machine: 40.
+- A tab holds 128 harnesses, and a full one refuses the start: the starter's own tab, or the one `--tab` names. How many
+  run is not counted, per harness or per machine (until December 18: 8 and 40; #5656).
 - Depth: one level. A harness another agent started may not start harnesses itself (two levels until October 12):
   `A harness another agent started may not start harnesses itself. Do the work yourself, or say in your answer what
   else is needed.` Told by its line in the record, or by the core's row when the record has none: every frame says
   `startedBy: agent` for a harness another agent started, from another machine or from outside Harness too (the
   record is kept where the starter ran, and only `parentAgentId` was in the frame before; the review of #1234).
 - `new` per harness: 20 in 10 minutes.
-- An agent never answers a permission dialog, and never closes a harness it did not start.
+- An agent answers no dialog, but any harness of the account may in another of the account's, with `harness keys`; an
+  agent never closes a harness it did not start.
 - Agents start harnesses only while the account lets them (Settings ▸ Experimental, `harness settings
   agents-start-agents on`), off by default: otherwise every agent's `harness new` and `harness_start` is refused with
   where the person turns it on, and reading, waiting and closing what it started still work. The person is never
@@ -288,7 +293,8 @@ spends the person's tokens. Every limit refuses with a clear error; nothing is d
 "No asking. Just do. The best UX." Every verb needs the daemon, which Codex's sandbox cannot reach, so Codex asked
 the person before each one: about four questions for one hand-off (new, wait, show, close). In its auto mode it
 answered itself, but only after a failed try inside the sandbox. The safety is Harness's own, above: the switch for
-agents starting agents, the limits, closing only what you started, and Agent Messages only within a tab. So the engines run
+agents starting agents, the limits, closing only what you started, and Agent Messages only between harnesses in tabs.
+So the engines run
 the verbs without asking.
 
 - **Codex, shell.** `<CODEX_HOME>/rules/harness.rules`, which Harness owns whole (written at every daemon start and
@@ -336,13 +342,86 @@ the edge host; `core/agentCleanupLink.ts` is the core's side). A close is `harne
 process stopped, the conversation kept, so the person can resume it and `harness show` still reads its answer. One log
 line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
 
-- **With its starter.** Closing a harness closes the harnesses it started on this machine (registry `parentAgentId`),
-  at once and working or not: an orphan that keeps working spends tokens for a starter that will never read it. Every
-  stop goes through one place in the core (`core/agents/lifecycle.ts` `stopAgent`): a window's or the phone's close
-  (`agent_close`), Stop Harness (`agent_delete`), `harness close` and a purge, so the apps, the CLI and an agent
-  closing its own are all covered. The core tells the cleanup once the stop is done (`AgentCleanupPort.closed`). Not
-  once the starter is live again (resumed while the notice was held for a process that was down), and once for two
-  notices of one stop. A close that fails is tried twice more, five seconds apart.
+- **With its starter.** Closing a harness closes the harnesses it started on any of the person's computers, at once and
+  working or not: an orphan that keeps working spends tokens for a starter that will never read it. Every stop goes
+  through one place in the core (`core/agents/lifecycle.ts` `stopAgent`): a window's or the phone's close
+  (`agent_close`), Stop Harness (`agent_delete`), `harness close` and a purge, so the apps, the CLI and an agent closing
+  its own are all covered. The core tells the cleanup once the stop is done (`AgentCleanupPort.closed`). Not once the
+  starter is live again (resumed while the notice was held for a process that was down), and once for two notices of
+  one stop. A close that fails is tried twice more, five seconds apart, those it left open alone. A try at which the
+  core could not say which harnesses live, the first too, leaves the close to the next minute look, within the same
+  three tries and with no timer of its own; still open once they are spent so, what stayed open is counted in one line,
+  no names, no ids: `[agent-cleanup] could not close 1 harness (the harness that started it was closed); the core did
+  not say which harnesses live`, or `could not close what 1 stopped starter started (…)` when no try could say.
+  - **Here**, by the core's row (`parentAgentId`), or by the ledger's latest line for one opened in another tab with
+    `--tab`.
+  - **On another computer** (#5693), by each child's latest line in the ledger: that computer is told the stop once,
+    `starter_stopped` through the messages service's account relay, which checks the sender is the computer the relay
+    says (`fromAsker`). At most 16 computers a stop, those of the newest children, one at a time, each waited for
+    10 seconds and never asked again. One request at a time goes to a computer, whatever the stops: the others wait
+    for it, 128 at most (`TELL_QUEUE_MAX`), the oldest dropped first and said in its stop's line. A computer found out
+    of reach is skipped by every stop for a minute (`SKIP_AWAY_MS`), and what waits for it is counted out of reach: a
+    tab of 128 agents closing at once would otherwise wait 10 seconds a stop on a computer that is off. That computer's
+    messages service keeps the stop in `<data>/agent-cleanup-starters.json` (`lib/starterStops.ts`: 64 at most, each
+    24 hours from when it heard it, ids and times only) and closes nothing itself. Its cleanup watches the file and
+    closes by its own ledger and its own record of which harnesses the person joined, only those whose latest line is
+    older than the stop: a line after it is a run the starter began since.
+  - **A computer that was off** heard no stop. Its cleanup asks, as it first connects to its core and the core says
+    which harnesses live (`onCoreReady`, at the next connection or look when it could not), and again at its next
+    minute look for the harnesses the core restored after (it can reach its core before the core has loaded them,
+    #5711): each computer a live harness here from before this run was started from, 16 at most over both, is asked
+    which of those starters, 64 at most, stopped (`starters_live`), each starter once. A harness started since, or one
+    that comes live after the second look (resumed by the person or an agent), is not asked about. One it did not
+    reach (out of reach, or no answer within 10 seconds) is asked the same again at each of the cleanup's next 5 minute
+    looks until it answers (`START_ASK_AGAIN_LOOKS`), with no timer of its own; one that refused is not. An
+    answer the core could not then say which harnesses live to close by is not asked again: its close is kept for the
+    next looks as any close is. That computer answers only for agents its own ledger says started harnesses on the
+    asker, and only those whose every row is stopped and whose live row its core does not hold (one it is restoring as
+    it starts is held); what it says stopped closes as a told stop does.
+  - **The person's close warns first** (#5704). Before the Desktop, the phone, `harness close` or `harness delete`
+    stops an agent of the person's, it asks the agent's computer how many live harnesses the agent started, here and on
+    each other computer (`agent_messages` `children`), never counting one the person typed into or started, nor one
+    the same close closes (`closing`: a tab's on the Desktop, the agent alone on the phone and the CLI). With any,
+    the person picks Close all, Only <name> or Cancel; `harness close` and `harness delete` ask on a terminal, and with
+    none need `--with-children` or `--only` or are refused (`CHILDREN_LIVE`, exit 5). An agent's own `harness close` or
+    `harness delete` asks nothing: what it closes started none; nor does deleting a closed harness. A program's close
+    (`--program-token-file`) and `harness ensure`'s ask nothing either: what its harness started closes with it, as
+    before, and `--with-children` or `--only` with its token is a usage error. The close itself is unchanged.
+    - **Only** keeps them as the person's: the messages service writes the agent to `<data>/agent-cleanup-kept.json`
+      (`lib/keptStarters.ts`: 128 at most, each 24 hours by that computer's clock, ids and times only) on its own
+      computer and, with `keep_children { from }`, on each other computer with its harnesses. Each computer's cleanup
+      reads the file before every cascade, not a watch that could come late: what the cascade would close becomes the
+      person's, as a harness they typed into does, and the entry is forgotten once used. An entry past 24 hours keeps
+      nothing, so a close that never stopped its agent keeps nothing from a stop days later. A computer that did not
+      take the keep closes them as before, and the person is told after the close (`Mac Studio did not keep them: they
+      close with Builder08.`). A keep that fails on the agent's own computer closes nothing, and says so.
+    - **Close all** first drops any keep an earlier Only left (`keep_children` with `keep: false`), here and on each
+      computer told; a drop that fails only keeps harnesses, so the close goes on.
+    - **An ask that fails** (the messages service down, no answer in 15 seconds, any error) still warns, with no count:
+      `Could not check what it started.` and the same three choices; `harness close` with no terminal is refused
+      (`CHILDREN_UNCHECKED`). Only an agent's computer too old for the ask (`UNKNOWN_ACTION`) closes as before.
+  - **Log lines:** `[agent-cleanup] told 1 other computer; 1 out of reach; 1 dropped from a full queue; 1 refused
+    UNKNOWN_ACTION` for a stop, `[agent-cleanup] asked 2 other computers which starters stopped: 1 stopped` for the
+    start's ask, `[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped; 1 out of reach` for
+    a look that asked again, `[agent-cleanup] could not close what 1 stopped starter started (the harness that started
+    it on another computer was closed); the core did not say which harnesses live` for a stop or an answer it never
+    could close by, `[agent-cleanup] told 0 other computers; the core did not say which harnesses live` for a stop it
+    could not tell, and each close as any other, `the harness that started it on another computer was closed`.
+    For the person's close, by kind and count only, no names and no ids:
+    `[messages] children: 3 here, 1 away, 0 not asked` once a warning, `[messages] keep_children: only, 2 here, 1 not
+    kept` (or `all`) once a choice, `[agent-cleanup] kept 3 as the person's` for a cascade that kept some,
+    `[agent-cleanup] could not forget which harnesses the person kept: <kind>` for one that kept them but could not
+    take the entries it used out of the kept file (they lapse within 24 hours), and `[agent-cleanup] could not read
+    which harnesses the person kept; closed none` once, for one whose last try could not read the kept file;
+    the apps log `children: all`, `only` or `cancel` once a warning, and `children ask: <kind>`
+    (`old`, `guest`, `unavailable`, `timeout`, `error`) for an ask that failed. `harness close` keeps no log: the person
+    sees its outcome.
+  - **What still differs.** A computer whose relay reconnects without a restart misses a stop sent meanwhile: its
+    Claude Code and Codex harnesses close by the idle rule below, the others stay until the person closes them, as no
+    component outside the core hears its relay come back. A stop dropped because 128 already waited for its computer
+    leaves what it started there the same way. A harness whose engine is still installing when its starter closes is
+    not closed, on any computer: it starts after the stop. A computer on an older CLI answers `UNKNOWN_ACTION`, logged
+    by its code, and keeps its harnesses as one out of reach does.
 - **When idle.** A harness another agent started (`startedBy: agent`, so an agent outside Harness's too) that has sat
   30 minutes (`IDLE_CLOSE_MS`) after its last answer is closed, once its screen says it is idle: never one that works,
   waits for the person or holds a draft (`agent_close` `idle`). Looked at once a minute, by when its conversation last
@@ -367,14 +446,18 @@ A close of a harness already closed, the same conversation, is answered closed (
 a window closing a tab closes its panes one at a time, and the starter's close had already taken the next pane's
 harness with it; that pane's close was answered `AGENT_CHANGED` and shown as "Could not confirm that it stopped".
 
-Agents are told too: `harness show` on an idle harness of theirs ends with `Next: harness close <name>  (once you
-have what you need)`, and an agent's `harness ps` ends with `Next: harness show <name>  (read its answer, then close
-it: harness close <name>)`; the MCP tools name `harness_close` instead (2026-10-15-agent-experience.md). `wait` on one Harness closed says where
-its answer still is: `kid: stopped · it was stopped; its answer is kept: harness show kid`.
+Agents are told too: `harness show` on an idle harness of theirs that runs no background commands ends with `Next:
+harness close <name>  (once you have what you need)`, and an agent's `harness ps` ends with `Next: harness show <name>
+(read its answer, then close it: harness close <name>)`; the MCP tools name `harness_close` instead
+(2026-10-15-agent-experience.md). `wait` on one Harness closed says where its answer still is: `kid: stopped · it was stopped; its answer is kept: harness show kid`.
 
-Not covered: harnesses an agent started on another machine when its starter closes (each machine's cleanup sees only
-its own); a cascade cut short by a restart (it is kept in memory; the idle close catches what then goes quiet); a
-harness the person drives from a tmux of their own, which no window carries; and a harness the person typed into
+Not covered: harnesses an agent started on another machine when that machine misses the stop: its relay was away and
+came back without a restart, or the starter was deleted while it was off (the idle close catches Claude Code and Codex
+harnesses, the others stay until the person closes them;
+[cross-computer design](../plans/2026-12-18-cross-computer-harness-design.md#found-not-done)); a harness whose engine
+is still installing when its starter closes, on any machine; a cascade cut short by a restart (it is kept in memory; the idle close catches what then goes quiet); one
+asked for with `--tab` that started by itself after an install, when its starter closes before any agent's command here
+has recorded it (the idle close catches it); a harness the person drives from a tmux of their own, which no window carries; and a harness the person typed into
 before this version, which nothing recorded (closable, conversation kept, once idle half an hour after the upgrade).
 
 ## How it works
@@ -392,7 +475,9 @@ No core change, no new service.
   agent, and so is a caller the daemon did not answer about: they may look, not close or start.
 - **Listing.** Live harnesses only, unless a verb needs the stopped ones (`ps --all`, a name no live harness has,
   a waited-on harness that left the list): with every stopped one the list took 128 ms against 10 ms here (391
-  harnesses, 21 live).
+  harnesses, 21 live). On macOS and Linux, `ps`, `show` and `wait` ask the owning daemon to check the recorded
+  processes of tmux harnesses. An exited engine reads as stopped even while discovery keeps its pane in the live list.
+  If that check cannot tell, `ps` and `show` report unknown and `wait` keeps waiting.
 - **`ps`**: `agents_list`, plus `agent_recent` (the daemon's stored turn summaries and the person's last asks,
   no transcript read) for up to 40 live harnesses. 0.8 s for 22 harnesses on the owner's Mac.
 - **`show`**: `agent_close` in `inspect` mode for needs-input (the screen, as the windows read it), and
@@ -401,7 +486,7 @@ No core change, no new service.
   also answers `backgroundCommands`, how many background commands it still runs (`null` when Harness cannot know, and
   from an older daemon); above 0, `show` says so and names `wait`, not `close`.
 - **`wait`**: a round every 3 s: one live list per machine, and the screen (`inspect`) only for a harness the daemon
-  does not already call working. Since Hachi 2 (docs/design/2026-11-12-hachi.md), a harness here is followed by what
+  does not already call working. A harness here is followed by what
   the daemon pushes for the harnesses a tool names (`agents_watch`, `core/toolWatches.ts`): a round comes when one
   changes, to confirm an idle look, or once a minute as a backstop, and every 3 s only for a cloud harness, another
   machine's or an older daemon. Done when it is idle on two looks in a row with the same last turn, and it either
@@ -416,15 +501,14 @@ No core change, no new service.
   `idle` mode it inspects first and refuses on the client, sending no close, while `backgroundCommands` is above 0: the
   daemon's `idle` close keeps its rule for the windows' Close.
 - **`new`**: `lib/newCommand.ts` asks `agentOrigin()` when run from an agent's pane: the limits, the header, the
-  record. The limits count the caller's harnesses on other machines as those machines list them (one closed there
-  frees its place); a machine that cannot be asked has its last day's starts counted. A harness started on another
-  machine is recorded there too (Agent Messages' `started`, from another of the owner's machines only), so its depth
-  and that machine's limits count it; an older daemon there that cannot keep it is said in words. A launch the daemon
+  record. The limits count the caller's starts and its depth, not what runs; a full tab refuses besides. A harness
+  started on another machine is recorded there too (Agent Messages' `started`, from another of the owner's machines
+  only), so its depth is known there; an older daemon there that cannot keep it is said in words. A launch the daemon
   holds is asked after by its creation id for up to a minute, so a held launch is not left running with an agent's
   task and no record. `new` also stopped printing "Created" for a launch the daemon refused or could not confirm.
   Two starts at the same moment from one harness can both pass the limits: they count what was recorded before.
-- **`send`**: nothing of its own. A harness messages another only in a tab the two share, while Agent Messages are
-  on, like any teammate (`harness send` also takes the start of an id there).
+- **`send`**: nothing of its own. A harness messages another only when both are in tabs of the account, while Agent
+  Messages are on, like any other (`harness send` also takes the start of an id there).
 - **Another machine.** `new --machine mini` (it was `new @mini` until 2026-10-14); `show`, `wait` and `close` find a
   harness the caller started there through its record and reach it over the paired relay. Anyone, a person or a
   program outside Harness, names the machine for the rest: `ps`, `show`, `wait` and `close` take `--machine <name>`
@@ -440,19 +524,19 @@ it to. With CLI 0.3.75 live, the owner found agents messaging each other before 
 anywhere, and decided: **Agent Messages off means off; a harness started by another gets no exception.** A harness
 may message another only where the person turned Agent Messages on, like any teammate: then a tab's chat icon,
 since October 12 one switch of the account, off by default, within a tab the two share (Settings ▸ Experimental,
-2026-10-10-agent-messages.md).
+2026-10-10-agent-messages.md), and since December 10 between any two of the account's harnesses in tabs (#5104).
 
-- `messages/service.ts` reads who started what only to keep another machine's record (`started`, for limits and
-  depth); `send`, `harness send` alone and delivery go through the tabs alone. A send to a harness one started, with
-  no shared tab, is refused with the same words as any other recipient: `MESSAGES_OFF` while Agent Messages are off
-  on the computer, `NO_TEAMMATES` for a harness alone in its tab or in none, `UNKNOWN_RECIPIENT` ("No teammate named
-  …") otherwise.
+- `messages/service.ts` reads who started what only to keep another machine's record (`started`, for limits and depth),
+  and its stops (`starter_stopped`, `starters_live`, for the cleanup above); `send`, `harness send` alone and delivery
+  go through the tabs alone. A send to a harness one started, with no tab, is refused with the same words as any other
+  recipient: `MESSAGES_OFF` while Agent Messages are off on the computer, `NO_TEAMMATES` for one with no other harness
+  to reach, `UNKNOWN_RECIPIENT` (`No harness named "x" in your account. harness send lists them.`) otherwise.
 - A message an older version queued under `started` is never delivered: it is failed and its inbox file withdrawn
   as the service starts, before the directory is read (the hook takes what waits in an inbox without asking, and a
   directory that cannot be read would have left it there), even between two that now share a tab.
 - The record (`agent-client/started.jsonl`) stays: `ps`, the limits, the depth and `close` read it.
-- For a follow-up to a harness it started, an agent starts it with everything in the task, or, where the two share
-  a tab and Agent Messages are on, sends.
+- For a follow-up to a harness it started, an agent starts it with everything in the task, or, where both are in
+  tabs and Agent Messages are on, sends.
 
 ### Verified
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { resumeStoppedAgent, waitForResumedAgent } from './resumeStoppedAgent.js'
+import { holdsLaunch, resumeStoppedAgent, waitForResumedAgent } from './resumeStoppedAgent.js'
 import { AgentRestartCoordinator } from './restartAgent.js'
 import { ENGINE_SETTLE_MS, type RuntimeCheck } from './paneEngineProcess.js'
 import type { RegisteredSession } from './registry.js'
@@ -17,6 +17,39 @@ function fixture() {
     launch: vi.fn(async () => ({ ok: true as const, session: saved, resumed: true })),
   }
 }
+
+describe('a launch once published, held still by its row', () => {
+  const published = { ...saved, registeredAt: 1, active: true, launch: { state: 'ready' }, transcriptPath: '/profile/one', evidenceRevision: 1,
+    processIdentity: { pid: 7, startMarker: 'seven' } } as RegisteredSession
+  const moved = { sessionId: 'next', transcriptPath: '/profile/two', evidenceRevision: 2, earlierSessionIds: [saved.sessionId] }
+  const pending = { ...published, launch: { state: 'ready', home: { home: '/other', transcriptPath: '/other/one' } } } as RegisteredSession
+
+  it.each([
+    ['unchanged', published, {}],
+    ['moved onto another conversation by its own hook', published, moved],
+    ['bound to its first conversation', { ...published, sessionId: '' } as RegisteredSession, { sessionId: 'first', transcriptPath: '/profile/first', evidenceRevision: 2 }],
+    ['settled in the home its launch left pending', pending, { codexHome: '/other', transcriptPath: '/other/one', evidenceRevision: 2, launch: { state: 'ready' } }],
+  ])('%s', (_what, receipt, change) => {
+    expect(holdsLaunch({ ...receipt, ...change } as RegisteredSession, receipt)).toBe(true)
+  })
+
+  it.each([
+    ['on another process', { processIdentity: { pid: 8, startMarker: 'eight' } }],
+    ['with no process', { processIdentity: undefined }],
+    ['never in the conversation it left', { earlierSessionIds: undefined }],
+    ['in another home', { codexHome: '/other' }],
+    ['registered again', { registeredAt: 2 }],
+    ['launched again', { launch: { state: 'starting' } }],
+    ['stopped', { active: false }],
+  ])('no more: another conversation, %s', (_what, change) => {
+    expect(holdsLaunch({ ...published, ...moved, ...change } as RegisteredSession, published)).toBe(false)
+  })
+
+  it('no more: the row is gone, or its evidence changed in the same conversation', () => {
+    expect(holdsLaunch(undefined, published)).toBe(false)
+    expect(holdsLaunch({ ...published, evidenceRevision: 2 }, published)).toBe(false)
+  })
+})
 
 describe('Enter resumes stopped work', () => {
   it('attaches an already live harness without launching or stopping it', async () => {
@@ -253,7 +286,7 @@ describe('exact conversation readiness', () => {
     expect(deps.now()).toBe(250 + ENGINE_SETTLE_MS)
   })
   // A row whose bound conversation is no longer the one being resumed is still refused — that check
-  // is on the row, ahead of any proof, and is what `registry.register`'s mismatch guard feeds.
+  // is on the row, ahead of any proof, and is what a hook's rotation of the row (`registry.register`) feeds.
   it('still refuses a row that reports another conversation', async () => {
     const deps = readiness()
     deps.set({ sessionId: 'fresh-conversation' })
@@ -338,9 +371,11 @@ describe('resume refusal and readiness edge cases', () => {
     }
     expect(await resumeStoppedAgent(deps)).toMatchObject({ error: 'AGENT_CHANGED' }); expect(deps.launch).not.toHaveBeenCalled()
   })
-  it('asks a live but unconfirmed process for confirmation again instead of repeating the verdict', async () => {
+  // RESUME_SESSION_MISMATCH too: an older build's verdict for a hook of its own process naming another conversation,
+  // which nothing sets any more. Pressed before discovery heals the row, Resume repeated it over a running engine.
+  it.each(['RESUME_UNCONFIRMED', 'RESUME_SESSION_MISMATCH'])('asks a live process failed %s for confirmation again instead of repeating the verdict', async error => {
     const deps = fixture()
-    const existing: RegisteredSession = { ...saved, resumeOnly: true, launch: { state: 'failed', error: 'RESUME_UNCONFIRMED' } }
+    const existing: RegisteredSession = { ...saved, resumeOnly: true, launch: { state: 'failed', error } }
     deps.live.mockReturnValue(existing)
     expect(await resumeStoppedAgent(deps)).toMatchObject({ ok: true, resumed: true })
     expect(deps.waitForReady).toHaveBeenCalledWith(existing)
@@ -348,9 +383,9 @@ describe('resume refusal and readiness edge cases', () => {
   })
   // Reported as itself, not as "not confirmed yet": the verdict is the only thing that explains the
   // pane the person is looking at, and relabelling it sent them to check a terminal that is fine.
-  it('repeats the real verdict of a live process that reported another conversation', async () => {
-    const deps = fixture(); deps.live.mockReturnValue({ ...saved, resumeOnly: true, launch: { state: 'failed', error: 'RESUME_SESSION_MISMATCH', detail: 'fixture detail' } })
-    expect(await resumeStoppedAgent(deps)).toMatchObject({ ok: false, error: 'RESUME_SESSION_MISMATCH', detail: 'fixture detail' })
+  it('repeats the real verdict of a live process', async () => {
+    const deps = fixture(); deps.live.mockReturnValue({ ...saved, resumeOnly: true, launch: { state: 'failed', error: 'RESUME_FAILED', detail: 'fixture detail' } })
+    expect(await resumeStoppedAgent(deps)).toMatchObject({ ok: false, error: 'RESUME_FAILED', detail: 'fixture detail' })
     expect(deps.waitForReady).not.toHaveBeenCalled(); expect(deps.launch).not.toHaveBeenCalled()
   })
   it.each(['cancelled', 'removed', 'failed', 'different engine', 'no process', 'different start', 'missing launch'] as const)('handles readiness: %s', async mode => {

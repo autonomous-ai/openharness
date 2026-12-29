@@ -15,15 +15,17 @@ static inline int ht_pro_vietnamese_index(uint32_t cp)
     return -1;
 }
 // Position of cp in the face's extras table (the marks baked after the Vietnamese entries), or -1. The atlas
-// index is 102 + position. The table is per face (gen_fonts.py): Pets 9 marks, old faces none.
+// index is 102 + position. The table is per face (gen_fonts.py): every Pets face 9 marks, the three faces that draw a card's text
+// (ph_rg_36, ph_sb_34, ph_sb_32) A3's 19 after them, the base faces none.
 static inline int ht_pro_extra_pos(const ht_pro_font_t *f, uint32_t cp)
 {
+    if (cp < 0x100) return -1;   // every face draws Latin-1 natively, so no extra is below it (test_fonts.py): ASCII skips the search
     for (unsigned i = 0; f && f->extras && i < f->extra_count; i++)
         if (cp == f->extras[i]) return (int)i;
     return -1;
 }
-// Does the face draw cp from its extras table? (Latin-1 and Vietnamese are always drawn; the typographic quotes and
-// dashes alias to ASCII.)
+// Does the face draw cp from its extras table? (Latin-1 and Vietnamese are always drawn; a face whose table lacks the
+// typographic quotes and dashes draws them as ASCII.)
 static inline bool ht_pro_can_draw(const ht_pro_font_t *f, uint32_t cp)
 {
     return ht_pro_extra_pos(f, cp) >= 0;

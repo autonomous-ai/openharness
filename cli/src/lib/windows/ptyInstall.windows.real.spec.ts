@@ -8,13 +8,14 @@
 // install behind it.
 //   cd cli && npx vitest run src/lib/windows/ptyInstall.windows.real.spec.ts
 import { spawn, type ChildProcess } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { removeRoot } from '../../testing/removeRoot.js'
 import { PTY_PAYLOAD_FILES } from './ptyPayload.js'
-import { defaultPtyInstallFs, installPreparedPty, sweepAsideFiles, type PtyInstallFs } from './ptyInstall.js'
+import { defaultPtyInstallFs, installPreparedPty, retireBinFiles, sweepAsideFiles, type PtyInstallFs } from './ptyInstall.js'
 
 const BIN_FILES = ['harness.exe', 'harness-launch.exe']
 
@@ -45,7 +46,7 @@ describe.runIf(process.platform === 'win32')('ptyInstall on real Windows', () =>
       child.kill()
     })))
     children = []
-    rmSync(root, { recursive: true, force: true })
+    await removeRoot(root)
   })
 
   /** A program file: this Node, with [tag] appended so each version's bytes differ (Windows ignores the overlay). */
@@ -78,7 +79,7 @@ describe.runIf(process.platform === 'win32')('ptyInstall on real Windows', () =>
     const staging = join(ptyRoot, `.staging-${process.pid}-${Date.now()}`)
     payload(staging, 'new')
 
-    // 1. Copies of both bin files run, so neither can be overwritten or deleted.
+    // 1. Copies of the bin files run, so none can be overwritten or deleted.
     const running = await Promise.all(BIN_FILES.map((name) => started(join(bin, name))))
 
     // 2. The real calls, recorded: every call in order, whether a rename over a bin file was refused, and whether
@@ -158,4 +159,23 @@ describe.runIf(process.platform === 'win32')('ptyInstall on real Windows', () =>
     expect(left).toBe(0)
     expect(aside()).toEqual([])
   }, 120_000)
+
+  // The terminal app is no longer on Windows (#5058): an hn.exe an earlier install laid goes, even while it runs.
+  it('takes away a running hn.exe: aside at once, gone once it has exited', async () => {
+    const bin = join(root, 'bin')
+    mkdirSync(bin)
+    program(join(bin, 'hn.exe'), 'old')
+    const child = await started(join(bin, 'hn.exe'))
+    // Nothing left held: a failure here names the rename's error code, which the bin listing alone cannot.
+    expect(retireBinFiles(root)).toEqual([])
+    expect(readdirSync(bin)).toEqual([expect.stringMatching(/^hn\.exe\.old-\d+-\d+$/)])
+    await new Promise<void>((resolve) => { child.once('exit', () => resolve()); child.kill() })
+    // Windows releases an image a moment after the process is reported gone.
+    let left = sweepAsideFiles(root)
+    for (let attempt = 0; left > 0 && attempt < 100; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      left = sweepAsideFiles(root)
+    }
+    expect(readdirSync(bin)).toEqual([])
+  }, 60_000)
 })

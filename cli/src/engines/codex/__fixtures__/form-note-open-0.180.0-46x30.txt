@@ -1,0 +1,30 @@
+mode.
+
+[38;5;255m[48;5;238m
+[1;2m› [0m[38;5;255m[48;5;238mDO:request_user_input {"questions": [{"id":
+  "beds", "header": "Beds", "question":
+  "Where should the tomatoes go?", "options":
+  [{"label": "Greenhouse", "description":
+  "Warm"}, {"label": "South wall",
+  "description": "Sun"}]}, {"id": "water",
+  "header": "Water", "question": "How often
+  to water?", "options": [{"label": "Daily",
+  "description": "Often"}, {"label":
+  "Weekly", "description": "Seldom"}]}]}
+
+[39m[49m
+
+  [2mQuestion 1/2 (2 unanswered)[0m
+  [38;5;75mWhere should the tomatoes go?[39m
+
+  [1;7m› 1. Greenhouse         [0;7mWarm[1m              [0m
+    2. South wall         [2mSun[0m
+    3. None of the above  [2mOptionally, add[0m
+                          [2mdetails in notes[0m
+                          [2m(tab)[0m
+  [38;5;244m──────────────────────────────────────────[39m
+  [1m›[0m [2mAdd notes[0m
+  [38;5;244m──────────────────────────────────────────[39m
+  [1mtab[0;2m or [0;1mesc[0;2m to clear notes[0m
+  [1menter[0m to submit answer
+

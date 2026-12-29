@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/foundation.dart' show immutable, listEquals;
 
+import '../accounts/accounts_models.dart' show AgentAccountState;
 import 'agent_activity.dart';
 import 'runtime_model_name.dart';
 import 'agent_git_context.dart';
@@ -75,11 +76,16 @@ class SharedHarness {
     this.engine,
     required this.expiresAt,
     this.ownerPublicKey,
+    this.permission = 'read',
   });
   final String id, agentId, name;
   final String? engine;
   final DateTime expiresAt;
   final String? ownerPublicKey;
+
+  /// `'write'` when the owner let this account control the harness, else
+  /// `'read'` (#5035).
+  final String permission;
   factory SharedHarness.fromJson(Map<String, dynamic> j) => SharedHarness(
     id: j['id'] as String,
     agentId: j['agentId'] as String,
@@ -87,6 +93,8 @@ class SharedHarness {
     engine: j['engine'] as String?,
     expiresAt: DateTime.parse(j['expiresAt'] as String),
     ownerPublicKey: j['ownerPublicKey'] as String?,
+    // Anything but an explicit write is read: an older backend names none.
+    permission: j['permission'] == 'write' ? 'write' : 'read',
   );
 }
 
@@ -298,9 +306,17 @@ class ForkedFrom {
 }
 
 /// The agent's own Chrome, as its daemon reports it (cli agentFrame.ts `browser`). Only values this build has words for are
-/// kept: a newer daemon's step or error is dropped rather than shown as a code.
+/// kept: a newer daemon's step, error, cause or platform is dropped rather than shown as a code.
 class AgentBrowser {
-  const AgentBrowser({required this.state, this.step, this.error});
+  const AgentBrowser({
+    required this.state,
+    this.step,
+    this.error,
+    this.cause,
+    this.machine,
+    this.platform,
+    this.screen,
+  });
 
   /// `setup`, `starting`, `ready` or `failed`.
   final String state;
@@ -310,6 +326,30 @@ class AgentBrowser {
 
   /// During `failed`: one of [errors].
   final String? error;
+
+  /// During `failed` with `needs_setup`: one of [causes], which picks the fix.
+  final String? cause;
+
+  /// During `failed`: the Podman machine the browser runs on. The panel prints it in a command a person may paste into
+  /// a shell, so only a plain name is kept ([_plainMachine], the daemon's own rule).
+  final String? machine;
+
+  /// During `failed`: the browser's computer, one of [platforms]; the panel picks its commands by it.
+  final String? platform;
+
+  /// In every state: the browser's screen in pixels, which sets a Browser's width in List. Null when the CLI sends
+  /// none (an older CLI, or a state file it cannot read) or one this build cannot use; read [defaultScreen] then.
+  final ({int width, int height})? screen;
+
+  /// The browser's own default screen (the CLI's `1080x1920`).
+  static const defaultScreen = (width: 1080, height: 1920);
+
+  /// The largest side a screen may have: 16384 px, far past any real display, so a broken frame can't size a tile.
+  static const _maxScreenSide = 16384;
+
+  static const causes = {'no_podman', 'no_machine', 'wont_start'};
+  static const platforms = {'darwin', 'linux'};
+  static final _plainMachine = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
 
   static const steps = {'installing', 'starting_podman', 'building'};
   static const errors = {
@@ -336,13 +376,36 @@ class AgentBrowser {
       return null;
     }
     final step = raw['step'], error = raw['error'];
+    final cause = raw['cause'], machine = raw['machine'];
+    final platform = raw['platform'];
+    final screen = raw['screen'];
+    final failed = state == 'failed';
+    final known = failed && errors.contains(error) ? error as String : null;
     return AgentBrowser(
       state: state,
       step: state == 'setup' && steps.contains(step) ? step as String : null,
-      error: state == 'failed' && errors.contains(error)
-          ? error as String
+      error: known,
+      cause: known == 'needs_setup' && causes.contains(cause)
+          ? cause as String
           : null,
+      machine: failed && machine is String && _plainMachine.hasMatch(machine)
+          ? machine
+          : null,
+      platform: failed && platforms.contains(platform)
+          ? platform as String
+          : null,
+      screen: _screen(screen),
     );
+  }
+
+  static ({int width, int height})? _screen(Object? raw) {
+    if (raw is! Map) return null;
+    final width = raw['width'], height = raw['height'];
+    bool side(Object? value) =>
+        value is int && value >= 1 && value <= _maxScreenSide;
+    return side(width) && side(height)
+        ? (width: width as int, height: height as int)
+        : null;
   }
 
   @override
@@ -350,9 +413,14 @@ class AgentBrowser {
       other is AgentBrowser &&
       state == other.state &&
       step == other.step &&
-      error == other.error;
+      error == other.error &&
+      cause == other.cause &&
+      machine == other.machine &&
+      platform == other.platform &&
+      screen == other.screen;
   @override
-  int get hashCode => Object.hash(state, step, error);
+  int get hashCode =>
+      Object.hash(state, step, error, cause, machine, platform, screen);
 }
 
 /// Display-only fallbacks; never send these to a CLI as a user rename.
@@ -474,8 +542,34 @@ class AgentCloud {
   }
 }
 
+/// The commands an agent's ended turn left running (`background` on its frame).
+class AgentBackground {
+  const AgentBackground(this.count, {this.waits = false});
+  final int count;
+
+  /// Its engine still holds the turn open, only to wait for them.
+  final bool waits;
+
+  /// Null for a count that says nothing runs, or is no count.
+  static AgentBackground? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final count = value['count'];
+    if (count is! int || count < 1) return null;
+    return AgentBackground(count, waits: value['waits'] == true);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AgentBackground && count == other.count && waits == other.waits;
+  @override
+  int get hashCode => Object.hash(count, waits);
+}
+
 class Agent {
   final AgentActivity? activity;
+
+  /// Null when none runs, and from an older daemon.
+  final AgentBackground? background;
   final String id;
   final String? sessionId;
   final String name;
@@ -496,10 +590,11 @@ class Agent {
   /// of [gridModel], which determines subscription versus local-model routing.
   final String? modelName;
 
-  /// Effort reported with [modelName], never inferred from a model default.
+  /// Effort reported with [modelName], never inferred from a model default: the frame's `modelEffort` where
+  /// `selectedModel` says auto (#6271).
   final String? modelEffort;
 
-  /// [modelName] as the engine names it (`claude-opus-5-5`), for a launch.
+  /// [modelName] as the engine names it (`claude-opus-5-6`): the frame's `modelId`, else `selectedModel`'s (#6271).
   final String? modelId;
 
   /// Where the engine's own tools work when that is not the pane's folder (OpenClaw's workspace),
@@ -511,6 +606,10 @@ class Agent {
   /// `OpenClaw Gateway is not running. Start it with openclaw gateway.`). Null when nothing does,
   /// and from an older daemon.
   final String? namedState;
+
+  /// What the accounts service of its computer says of its account (`accountState`): a switch that is offered at a usage
+  /// limit, one under way, or how one ended. Null when there is nothing to say, and from an older daemon.
+  final AgentAccountState? accountState;
 
   /// The grid model this agent is CURRENTLY running on, or null for its own vendor login.
   ///
@@ -646,6 +745,7 @@ class Agent {
 
   const Agent({
     this.activity,
+    this.background,
     required this.id,
     this.sessionId,
     required this.name,
@@ -660,6 +760,7 @@ class Agent {
     this.modelId,
     this.workspace,
     this.namedState,
+    this.accountState,
     this.gridModel,
     this.gridWebSearch,
     this.gridBaseUrl,
@@ -752,10 +853,21 @@ class Agent {
       resumeMode == 'fresh' ||
       (resumeMode == 'conversation' && (sessionId?.isEmpty ?? true));
 
+  // Agent is immutable. A new snapshot gets its own label, and the association
+  // lets old snapshots go without a cache keyed by agent id.
+  static final _displayNames = Expando<String>();
+
   /// Explicit names win. An automatic CLI label gives way to its session title.
-  String get displayName => _automaticHarnessName.hasMatch(name)
-      ? (title?.trim().isNotEmpty == true ? title!.trim() : kUntitledPane)
-      : name;
+  String get displayName => _displayNames[this] ??= _resolveDisplayName();
+
+  String _resolveDisplayName() {
+    final label = name;
+    if (!isAutomaticHarnessName(label)) return label;
+    final sessionTitle = title?.trim();
+    return sessionTitle == null || sessionTitle.isEmpty
+        ? kUntitledPane
+        : sessionTitle;
+  }
 
   /// The engines whose sessions can be forked — natively (Claude Code's
   /// `--fork-session`, `codex fork`) or by a handoff message (OpenCode takes a
@@ -817,8 +929,11 @@ class Agent {
       agentId: j['id'] as String,
       engine: _safeEngine(j['engine']),
     );
+    // The full id the engine named (#6271); absent or null, `selectedModel`'s, as an older CLI sends.
+    final modelId = runtimeModelId(j['modelId']) ?? model?.id;
     return Agent(
       activity: AgentActivity.fromJson(j['activity']),
+      background: AgentBackground.fromJson(j['background']),
       id: j['id'] as String,
       sessionId: _safeLabel(j['sessionId']),
       name: j['name'] as String? ?? 'harness',
@@ -830,11 +945,14 @@ class Agent {
       claudeHome: j['engine'] == 'claude'
           ? _safeCodexHome(j['claudeHome'])
           : null,
-      modelName: model?.name,
-      modelEffort: model?.effort,
-      modelId: model?.id,
+      modelName: modelId == null ? null : modelDisplayName(modelId),
+      modelEffort: model?.effort == null || model?.effort == 'auto'
+          ? runtimeEffort(j['modelEffort'])
+          : runtimeEffort(model?.effort),
+      modelId: modelId,
       workspace: _safeDetail(j['workspace']),
       namedState: _safeDetail(j['namedState']),
+      accountState: AgentAccountState.read(j['accountState']),
       gridModel: _safeLabel(grid?['model']),
       gridWebSearch: GridWebSearch.fromWire(grid?['webSearch']),
       gridBaseUrl: _safeUrl(grid?['baseUrl']),
@@ -914,6 +1032,7 @@ class Agent {
     bool clearClosePlan = false,
   }) => Agent(
     activity: activity,
+    background: background,
     id: id,
     sessionId: sessionId,
     name: name ?? this.name,
@@ -928,6 +1047,7 @@ class Agent {
     modelId: modelId,
     workspace: workspace,
     namedState: namedState,
+    accountState: accountState,
     gridModel: gridModel,
     gridWebSearch: gridWebSearch,
     gridBaseUrl: gridBaseUrl,
@@ -1696,9 +1816,9 @@ class GridModels {
     this.reachable = true,
   });
 
-  /// The daemon's `grid_models_list` reply — and the `grid_models_changed` push, which carries the
-  /// same document — read defensively: the fields of an older or newer daemon are simply absent or
-  /// ignored, never a failure. `reachable` is false only when the daemon answered with an `error`.
+  /// The daemon's `grid_models_list` reply, read defensively: the fields of an older or newer
+  /// daemon are simply absent or ignored, never a failure. `reachable` is false only when the daemon
+  /// answered with an `error`.
   factory GridModels.fromReply(Map<String, dynamic> reply) {
     List<GridModel> parseModels(Object? raw, {String? grid}) =>
         (raw is List ? raw : const <dynamic>[])

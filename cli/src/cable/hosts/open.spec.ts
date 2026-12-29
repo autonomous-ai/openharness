@@ -10,6 +10,7 @@ import { createLinuxRaise, type LinuxRaise, type RaiseTarget } from './linuxRais
 import { createGnomeRaise } from './linuxRaiseGnome.js'
 import { bundleOf, createOpenActions, type OpenTarget } from './open.js'
 import { createOrcaAdapter, type OrcaDeps } from './orca.js'
+import { createOrcaChatAdapter, ORCA_CHAT_ADAPTER } from './orcaChat.js'
 import { createTabsAdapter } from './tabs.js'
 import { createWeztermAdapter } from './wezterm.js'
 import type { WindowsRaise } from './windowsRaise.js'
@@ -23,19 +24,19 @@ const OPEN = '/usr/bin/open'
 const APP_WEZTERM = '/Applications/WezTerm.app/Contents/MacOS/wezterm'
 
 interface Call { file: string; args: string[]; timeoutMs: number }
-/** A window a raise is asked for: a process and an app. */
-interface Window { pid?: number; app?: string }
+/** A window a raise is asked for: a process and an app, and on Windows whether the process is the one herdr's lookup
+ *  found holding the agent's client. */
+interface Window { pid?: number; app?: string; outer?: true }
 
 /** herdr's socket, which no tap asks: a tap is `herdr agent focus`. */
-const herdrClient = { prompt: vi.fn(), socketStamp: vi.fn(), binary: vi.fn() }
+const herdrClient = { prompt: vi.fn(), request: vi.fn(), socketStamp: vi.fn(), binary: vi.fn() }
 
-/** What a test may set: the runner and the binaries it finds, Orca's switch, the log, the opener's `open`, whether
- *  Herdr.app's window is herdr's ring's, Linux's raise with each agent's window, and Windows' raise. */
+/** What a test may set: the runner and the binaries it finds, Orca's switch, the log, the opener's `open`, Linux's raise
+ *  with each agent's window, and Windows' raise. */
 interface Over extends OrcaDeps {
   orcaSwitch(handle: string): Promise<boolean>
   log(line: string): void
   bin?: string
-  herdrApp?(): boolean
   raise?: LinuxRaise
   windowOf?(agentId: string): Window | undefined
   windows?: WindowsRaise
@@ -61,7 +62,7 @@ function recorder(over: Partial<Over> = {}, codes: Array<number | null> = [], mo
   }
   const claude = createClaudeAppAdapter({ ...deps, inFront: () => true })
   const adapters: HostAdapter[] = [
-    createHerdrAdapter({ ...deps, client: herdrClient, front: () => undefined }),
+    createHerdrAdapter({ ...deps, client: herdrClient, front: () => undefined, names: () => false }),
     createWeztermAdapter(deps),
     { ...createOrcaAdapter(deps), focus: (pane) => { switched.push(pane.id); return deps.orcaSwitch(pane.id) } },
     claude,
@@ -70,7 +71,7 @@ function recorder(over: Partial<Over> = {}, codes: Array<number | null> = [], mo
     ...more,
   ]
   const opener = createOpenActions({
-    run: deps.run, platform: deps.platform, adapters, log: deps.log, bin: deps.bin, herdrApp: deps.herdrApp, raise: deps.raise, windowOf: deps.windowOf,
+    run: deps.run, platform: deps.platform, adapters, log: deps.log, bin: deps.bin, raise: deps.raise, windowOf: deps.windowOf,
     windows: deps.windows,
   })
   return { calls, switched, logs, claude, opener }
@@ -78,7 +79,7 @@ function recorder(over: Partial<Over> = {}, codes: Array<number | null> = [], mo
 
 /** The adapters whose pane a tap takes, in the order the observed source keeps them: each reads the hints alone. */
 const inert: OrcaDeps = { run: async () => ({ code: 0, stdout: '' }), onPath: () => null, exists: () => false, platform: 'darwin' }
-const tapped = [createHerdrAdapter({ ...inert, client: herdrClient, front: () => undefined, log: () => {} }), createWeztermAdapter(inert), createOrcaAdapter(inert), createClaudeAppAdapter({ ...inert, inFront: () => true })]
+const tapped = [createHerdrAdapter({ ...inert, client: herdrClient, front: () => undefined, names: () => false, log: () => {} }), createWeztermAdapter(inert), createOrcaAdapter(inert), createClaudeAppAdapter({ ...inert, inFront: () => true })]
 
 /** What an agent's hook hints let a tap open, as the observed source reads them: a herdr pane or an Orca terminal its
  *  hints name is the one herdr or Orca's terminal host made its terminal in. */
@@ -201,9 +202,20 @@ describe('opening an agent outside Harness from the dial', () => {
     }
   })
 
+  // A Rex block carries no __CFBundleIdentifier: its TERM_PROGRAM, or its REX_BLOCK alone, names Rex
+  // (docs/specs/2026-11-25-dial-rex.md).
+  it('an agent in a Rex block brings Rex', async () => {
+    for (const hints of [{ TERM_PROGRAM: 'rex', REX_BLOCK: 'x' }, { REX_BLOCK: 'x' }] as Array<Record<string, string>>) {
+      expect(bundleOf(detectHost(hints), hints), JSON.stringify(hints)).toBe('com.superlogical.rex')
+      const { calls, opener } = recorder()
+      expect(await opener.open('a1', target(hints))).toBe(true)
+      expect(calls).toEqual([forward('com.superlogical.rex')])
+    }
+  })
+
   it('an app with no known bundle id opens nothing', async () => {
     const { calls, opener } = recorder()
-    const none: Array<Record<string, string>> = [{}, { TERM_PROGRAM: 'tmux' }, { ZELLIJ: '0' }, { REX_BLOCK: 'x' }, { __CFBundleIdentifier: 'com.example.unknown' }]
+    const none: Array<Record<string, string>> = [{}, { TERM_PROGRAM: 'tmux' }, { ZELLIJ: '0' }, { __CFBundleIdentifier: 'com.example.unknown' }]
     for (const hints of none) {
       expect(opener.can('a1', target(hints)), JSON.stringify(hints)).toBe(false)
       expect(await opener.open('a1', target(hints))).toBe(false)
@@ -326,35 +338,10 @@ describe('opening an agent outside Harness from the dial', () => {
     expect(calls).toEqual([forward('ai.autonomous.harness'), forward('ai.autonomous.harness')])
     expect(recorder({ platform: 'linux' }).opener.desktop).toBeUndefined()
   })
-
-  it('one command at a time per agent; another agent\'s runs', async () => {
-    const calls: string[][] = []
-    const waiting: Array<() => void> = []
-    const opener = createOpenActions({
-      run: (_file, args) => {
-        calls.push(args)
-        return new Promise((resolve) => waiting.push(() => resolve({ code: 0, stdout: '' })))
-      },
-      platform: 'darwin',
-      adapters: [],
-      log: () => {},
-    })
-    const warp = target({ TERM_PROGRAM: 'WarpTerminal' })
-    const first = opener.open('a1', warp)
-    expect(await opener.open('a1', warp)).toBe(false)
-    const other = opener.open('a2', warp)
-    expect(calls).toHaveLength(2)
-    for (const done of waiting) done()
-    expect(await first).toBe(true)
-    expect(await other).toBe(true)
-    // Once its command has ended, the agent takes the next one.
-    const next = opener.open('a1', warp)
-    waiting[2]()
-    expect(await next).toBe(true)
-  })
 })
 
-// A rest's link is the Claude app adapter's own (claudeApp.spec.ts); a tap's one-at-a-time is the opener's.
+// A rest's link is the Claude app adapter's own (claudeApp.spec.ts); a tap's one at a time per agent is the host's
+// (cableHost.ts openThrough).
 describe('a rest on a Claude app session', () => {
   const link = (session: string): Call => run(OPEN, '-b', CLAUDE, `claude://code/continue?session=${session}`)
 
@@ -481,8 +468,9 @@ describe('a tap on Linux on an app\'s row with no process', () => {
   ]
 
   /** The raise itself, over a sway it found and the apps' own classes: only its backend is made up. No window is known
-   *  of any agent; xdg-mime names [handler] for every scheme, and xdg-open exits 1. */
-  async function onLinux(handler: string) {
+   *  of any agent; xdg-mime names [handler] for every scheme, and xdg-open exits 1. The opener holds [more] adapters
+   *  too. */
+  async function onLinux(handler: string, more: readonly HostAdapter[] = []) {
     const targets: RaiseTarget[] = []
     const raise = createLinuxRaise({
       find: async () => ({ kind: 'sway', socket: '/run/user/1000/sway-ipc.1000.7.sock' }),
@@ -501,7 +489,7 @@ describe('a tap on Linux on an app\'s row with no process', () => {
         ran.push({ file, args, timeoutMs })
         return file.endsWith('/xdg-mime') ? { code: 0, stdout: handler } : { code: 1, stdout: '' }
       },
-    })
+    }, [], more)
     return { ...r, ran, targets }
   }
 
@@ -526,6 +514,34 @@ describe('a tap on Linux on an app\'s row with no process', () => {
     expect(targets).toEqual([{ pids: [], classes: row.classes }, { pids: [], classes: row.classes }])
     // Only the first tap reached the link, so only it says the fallback.
     expect(logs).toEqual([`[device] open · ${row.app} · fallback`])
+  })
+
+  // A resting Orca chat has no process (orcaChatSource.ts): after its worktree's activate, Orca's window comes by its
+  // class alone, which a raise with no class never sent (#4875, tier A's O20 on Linux).
+  describe('a resting Orca chat', () => {
+    const CHAT = '07e187d9-544c-541d-955a-ff2ba013c46a'
+    const WORKTREE = 'f86dd618-4f2d-5977-bdb8-d719541298e7::/home/u/work/repo/wt'
+    const chat: OpenTarget = { bundle: 'com.stablyai.orca', pane: { adapter: ORCA_CHAT_ADAPTER, id: CHAT } }
+
+    it('a tap activates its worktree, then raises Orca by its class, with no process', async () => {
+      const activated: Call[] = []
+      const logs: string[] = []
+      const adapter = createOrcaChatAdapter({
+        // Orca's CLI as its .deb links it (/usr/bin/orca-ide), and an activate that worked.
+        run: async (file, args, timeoutMs) => { activated.push({ file, args, timeoutMs }); return { code: 0, stdout: '' } },
+        onPath: (name) => `/fake/bin/${name}`,
+        exists: () => false,
+        platform: 'linux',
+        worktreeOf: (id) => (id === CHAT ? WORKTREE : undefined),
+        log: (line) => { logs.push(line) },
+      })
+      const r = await onLinux('', [adapter])
+      expect(r.opener.can('a1', chat)).toBe(true)
+      expect(await r.opener.open('a1', chat)).toBe(true)
+      expect(activated).toEqual([run('/fake/bin/orca-ide', 'worktree', 'activate', '--worktree', `id:${WORKTREE}`, '--json')])
+      expect(r.targets).toEqual([{ pids: [], classes: ['orca'] }])
+      expect([...r.logs, ...logs]).toEqual([])
+    })
   })
 })
 
@@ -832,20 +848,26 @@ describe('a pick on the dial brings its app forward', () => {
 
   it('bring of herdr, of an app with no bundle and of a name no app has runs nothing', async () => {
     const { calls, opener } = recorder()
-    for (const app of ['herdr', 'tmux', 'rex', 'zellij', 'terminal', 'constructor', '__proto__', 'toString']) {
+    for (const app of ['herdr', 'tmux', 'zellij', 'terminal', 'constructor', '__proto__', 'toString']) {
       expect(await opener.bring!(app), app).toBeUndefined()
     }
     expect(calls).toEqual([])
   })
 
-  // herdr's ring holds Herdr.app's agents too (docs/plans/2026-11-16-herdr-app-design.md): their window is Herdr's.
-  it('bring of herdr runs open -b dev.herdr.app while Herdr.app is the ring\'s window, asked at each pick', async () => {
-    let herdrApp = true
-    const { calls, opener } = recorder({ herdrApp: () => herdrApp })
-    expect(await opener.bring!('herdr')).toBe('ok')
-    herdrApp = false
-    expect(await opener.bring!('herdr')).toBeUndefined()
-    expect(calls).toEqual([forward('dev.herdr.app')])
+  it('bring of Rex runs open -b com.superlogical.rex', async () => {
+    const { calls, opener } = recorder()
+    expect(await opener.bring!('rex')).toBe('ok')
+    expect(calls).toEqual([forward('com.superlogical.rex')])
+  })
+
+  // A pick of herdr's page brings the app of the agent the dial lands on, Herdr.app's for a Herdr.app terminal, by that
+  // agent's open (docs/plans/2026-11-26-dial-mux-host-pages-design.md §5): herdr itself is no app to bring.
+  it('bring of herdr has no Herdr.app case: nothing runs', async () => {
+    const calls: string[][] = []
+    const deps = { run: async (_file: string, args: string[]) => { calls.push(args); return { code: 0, stdout: '' } },
+      platform: 'darwin' as const, adapters: [], log: () => {} }
+    expect(await createOpenActions(deps).bring!('herdr')).toBeUndefined()
+    expect(calls).toEqual([])
   })
 
   it('bring answers failed on exit 1, on a timeout (code null) and on a run that rejects, and runs once', async () => {
@@ -1012,7 +1034,7 @@ describe('a pick on the dial brings its app forward', () => {
       log: () => {},
     })
     await vi.waitFor(() => expect(raise.ready({ agent: false, app: 'vscode' })).toBe(true))
-    const { calls, opener } = recorder({ platform: 'linux', herdrApp: () => true, raise })
+    const { calls, opener } = recorder({ platform: 'linux', raise })
     expect(await opener.bring!('herdr')).toBeUndefined()
     expect(raised).toEqual([])
     expect(calls).toEqual([])
@@ -1037,8 +1059,9 @@ describe('a tap on Windows brings the app forward through the raise', () => {
   const ORCA = target({ ORCA_AGENT_SESSION_ID: 'x', ORCA_TERMINAL_HANDLE: HANDLE })
 
   /** The recorder on Windows, its opener holding a raise that notes each call, beside Orca's switch, in [asked], and
-   *  answers the next of [answers] (true: raised or refused; false: none), then true. */
-  function onWindows(answers: boolean[] = []) {
+   *  answers the next of [answers] (true: raised or refused; false: none), then true. Each command answers the next of
+   *  [o.codes]; each agent's window is [o.windowOf]'s. */
+  function onWindows(answers: boolean[] = [], o: { codes?: Array<number | null>; windowOf?: Over['windowOf']; more?: readonly HostAdapter[] } = {}) {
     const asked: string[][] = []
     const answer = async (call: string[]) => { asked.push(call); return answers.length ? answers.shift()! : true }
     const windows: WindowsRaise = {
@@ -1046,9 +1069,10 @@ describe('a tap on Windows brings the app forward through the raise', () => {
       link: (url, bundle) => answer(['link', url, String(bundle)]),
       cursorFolder: (folder) => answer(['cursorFolder', folder]),
       desktop: () => answer(['desktop']),
+      window: (pid) => answer(['window', String(pid)]),
     }
     const orcaSwitch = async (handle: string) => { asked.push(['switch', handle]); return true }
-    return { ...recorder({ platform: 'win32', windows, orcaSwitch }), asked }
+    return { ...recorder({ platform: 'win32', windows, orcaSwitch, windowOf: o.windowOf }, o.codes, o.more), asked }
   }
 
   /** The opener on Windows, each raise held until it is let go with its answer. */
@@ -1066,6 +1090,7 @@ describe('a tap on Windows brings the app forward through the raise', () => {
         link: (url) => answer(['link', url]),
         cursorFolder: (folder) => answer(['cursorFolder', folder]),
         desktop: () => answer(['desktop']),
+        window: (pid) => answer(['window', String(pid)]),
       },
     })
     return { asked, pending, opener }
@@ -1111,6 +1136,107 @@ describe('a tap on Windows brings the app forward through the raise', () => {
     expect(await r.opener.open('a1', herdr)).toBe(true)
     expect(r.calls).toEqual([run('/fake/bin/herdr', 'agent', 'focus', 'w1:p2')])
     expect(r.asked).toEqual([['app', bundle]])
+  })
+
+  // Windows Terminal sets no TERM_PROGRAM: the hook names it by its bundle id (notify.mjs lookUpWindowsApp, WT_SESSION),
+  // and the raise finds its window by its program (windowsRaise.ts WINDOWS_APPS).
+  it('an agent in Windows Terminal brings Windows Terminal', async () => {
+    const r = onWindows()
+    const hints = { __CFBundleIdentifier: 'com.microsoft.WindowsTerminal' }
+    expect(bundleOf('terminal', hints)).toBe('com.microsoft.WindowsTerminal')
+    const wt = target(hints)
+    expect(r.opener.can('a1', wt)).toBe(true)
+    expect(await r.opener.open('a1', wt)).toBe(true)
+    expect(r.asked).toEqual([['app', 'com.microsoft.WindowsTerminal']])
+    expect(r.calls).toEqual([])
+    // On Linux a bundle names no window, as before: nothing runs.
+    const linux = recorder({ platform: 'linux' })
+    expect(linux.opener.can('a1', wt)).toBe(false)
+    expect(await linux.opener.open('a1', wt)).toBe(false)
+    expect(linux.calls).toEqual([])
+  })
+
+  describe('a herdr pane whose client herdr\'s lookup found in a window of no listed app', () => {
+    const PANE: Pane = { adapter: 'herdr', id: 'w1:p1' }
+    const FOCUS = run('/fake/bin/herdr', 'agent', 'focus', 'w1:p1')
+    const TERMINAL: Window = { pid: 100, app: 'terminal', outer: true }
+    // The agent's own process: its window is herdr's server's console, never the client's.
+    const OWN: Window = { pid: 150, app: 'terminal' }
+    const REFUSING: HostAdapter = {
+      id: 'made-up',
+      tap: 'before',
+      paneOf: () => undefined,
+      canFocus: () => true,
+      focus: async () => 'refused',
+    }
+
+    it('the pane, then raise --pid of the window owner', async () => {
+      const r = onWindows([], { windowOf: () => TERMINAL })
+      expect(r.opener.can('a1', { pane: PANE })).toBe(true)
+      expect(await r.opener.open('a1', { pane: PANE })).toBe(true)
+      expect(r.calls).toEqual([FOCUS])
+      expect(r.asked).toEqual([['window', '100']])
+      expect(r.logs).toEqual([])
+    })
+
+    it('a pid that is not the outer answer\'s is never raised', async () => {
+      const r = onWindows([], { windowOf: () => OWN })
+      expect(await r.opener.open('a1', { pane: PANE })).toBe(true)
+      expect(r.asked).toEqual([])
+    })
+
+    it('with a bundle the app comes as before', async () => {
+      const r = onWindows([], { windowOf: () => TERMINAL })
+      expect(await r.opener.open('a1', { pane: PANE, bundle: VSCODE })).toBe(true)
+      expect(r.asked).toEqual([['app', VSCODE]])
+    })
+
+    // Windows' default-terminal handoff: the client's console has no window anyone can raise.
+    it('the handoff console: no window, nothing raised', async () => {
+      const r = onWindows([], { windowOf: () => undefined })
+      expect(await r.opener.open('a1', { pane: PANE })).toBe(true)
+      expect(r.calls).toEqual([FOCUS])
+      expect(r.asked).toEqual([])
+    })
+
+    // Linux's fallback raises the window after a failed focus too (PM 2026-11-26, decision 6).
+    it('a failed focus still raises the outer window owner, answering what the raise did', async () => {
+      const r = onWindows([], { codes: [1], windowOf: () => TERMINAL })
+      expect(await r.opener.open('a1', { pane: PANE })).toBe(true)
+      expect(r.calls).toEqual([FOCUS])
+      expect(r.asked).toEqual([['window', '100']])
+      expect(r.logs).toEqual(['[device] open · herdr · fallback'])
+      const none = onWindows([false], { codes: [1], windowOf: () => TERMINAL })
+      expect(await none.opener.open('a1', { pane: PANE })).toBe(false)
+      expect(none.asked).toEqual([['window', '100']])
+    })
+
+    it('a refused focus raises it with no line', async () => {
+      const r = onWindows([], { windowOf: () => TERMINAL, more: [REFUSING] })
+      expect(await r.opener.open('a1', { pane: { adapter: 'made-up', id: 'p1' } })).toBe(true)
+      expect(r.asked).toEqual([['window', '100']])
+      expect(r.logs).toEqual([])
+    })
+
+    it('a failed focus with no window owner and no bundle: nothing', async () => {
+      const r = onWindows([], { codes: [1], windowOf: () => undefined })
+      expect(await r.opener.open('a1', { pane: PANE })).toBe(false)
+      expect(r.asked).toEqual([])
+      expect(r.logs).toEqual([])
+    })
+
+    it('a failed focus never raises a pid that is not the outer answer\'s', async () => {
+      const r = onWindows([], { codes: [1], windowOf: () => OWN })
+      expect(await r.opener.open('a1', { pane: PANE })).toBe(false)
+      expect(r.asked).toEqual([])
+    })
+
+    it('a failed focus with a bundle brings the app as before', async () => {
+      const r = onWindows([], { codes: [1], windowOf: () => TERMINAL })
+      expect(await r.opener.open('a1', { pane: PANE, bundle: VSCODE })).toBe(true)
+      expect(r.asked).toEqual([['app', VSCODE]])
+      expect(r.logs).toEqual(['[device] open · herdr · fallback'])
+    })
   })
 
   it('a pick brings its app through the raise: ok for raised or refused, failed for none', async () => {
@@ -1169,5 +1295,109 @@ describe('a tap on Windows brings the app forward through the raise', () => {
     expect(opener.desktop).toBeUndefined()
     expect(opener.bring).toBeUndefined()
     expect(calls).toEqual([])
+  })
+})
+
+// The filter takes the next front report after the dial brings an app as the dial's (docs/plans/2026-11-26-dial-mux-host-pages-design.md § 6).
+describe('the opener says just before it brings an app', () => {
+  const PANE: Pane = { adapter: 'made-up', id: 'p1' }
+  const TERMINAL = 'com.apple.Terminal'
+
+  /** The opener on [platform], each step in one sequence: `bringing` with the app it names, every command run, each
+   *  Linux and Windows raise, and the focus of a made-up pane that taps before its app, or [o.tap]. Each agent's window is [o.window]. */
+  function sequenced(platform: NodeJS.Platform, o: { raise?: boolean; windows?: boolean; window?: Window; tap?: HostAdapter['tap']; bundle?: string } = {}) {
+    const seq: string[] = []
+    const noted = async (step: string) => { seq.push(step); return true }
+    const adapter: HostAdapter = { id: 'made-up', tap: o.tap ?? 'before', paneOf: () => PANE, canFocus: () => true, focus: () => noted('focus'), bundle: o.bundle }
+    const opener = createOpenActions({
+      run: async (file, args) => { seq.push([file, ...args].join(' ')); return { code: 0, stdout: '' } },
+      platform,
+      adapters: [adapter],
+      log: () => {},
+      bringing: (app?: string) => { seq.push(app === undefined ? 'bringing' : `bringing ${app}`) },
+      raise: o.raise ? { ready: () => true, raise: (window) => noted(['raise', window.pid, window.app].filter((part) => part !== undefined).join(' ')) } : undefined,
+      windows: o.windows
+        ? {
+            app: (bundle) => noted(`app ${bundle}`),
+            link: (url) => noted(`link ${url}`),
+            cursorFolder: (folder) => noted(`cursorFolder ${folder}`),
+            desktop: () => noted('desktop'),
+            window: (pid) => noted(`window ${pid}`),
+          }
+        : undefined,
+      windowOf: () => o.window,
+    })
+    return { seq, opener }
+  }
+
+  it('bringing is told just before each open -b and raise, and never when nothing runs', async () => {
+    const mac = sequenced('darwin')
+    expect(await mac.opener.open('a1', { bundle: TERMINAL })).toBe(true)
+    expect(await mac.opener.open('a1', { bundle: TERMINAL, pane: PANE })).toBe(true)
+    expect(await mac.opener.bring!('iterm')).toBe('ok')
+    expect(await mac.opener.desktop!()).toBe(true)
+    // Alacritty's front report is the unknown app's.
+    expect(await mac.opener.open('a1', { bundle: 'org.alacritty' })).toBe(true)
+    expect(mac.seq).toEqual([
+      'bringing terminal-app', `${OPEN} -b ${TERMINAL}`,
+      'focus', 'bringing terminal-app', `${OPEN} -b ${TERMINAL}`,
+      'bringing iterm', `${OPEN} -b com.googlecode.iterm2`,
+      'bringing harness', `${OPEN} -b ai.autonomous.harness`,
+      'bringing terminal', `${OPEN} -b org.alacritty`,
+    ])
+
+    const linux = sequenced('linux', { raise: true, window: { pid: 4242, app: 'wezterm' } })
+    expect(await linux.opener.open('a1', {})).toBe(true)
+    expect(await linux.opener.open('a1', { pane: PANE })).toBe(true)
+    expect(await linux.opener.bring!('iterm')).toBe('ok')
+    expect(linux.seq).toEqual([
+      'bringing wezterm', 'raise 4242 wezterm',
+      'focus', 'bringing wezterm', 'raise 4242 wezterm',
+      'bringing iterm', 'raise iterm',
+    ])
+
+    const windows = sequenced('win32', { windows: true, window: { pid: 100, app: 'terminal', outer: true } })
+    expect(await windows.opener.open('a1', { pane: PANE })).toBe(true)
+    expect(await windows.opener.open('a1', { bundle: TERMINAL })).toBe(true)
+    expect(await windows.opener.desktop!()).toBe(true)
+    // A window known by its process alone names no app.
+    expect(windows.seq).toEqual([
+      'focus', 'bringing', 'window 100', 'bringing terminal-app', `app ${TERMINAL}`, 'bringing harness', 'desktop',
+    ])
+
+    // A pane with no bundle and no raise brings no app; a target with neither runs nothing.
+    const none = sequenced('darwin')
+    expect(await none.opener.open('a1', { pane: PANE })).toBe(true)
+    expect(await none.opener.open('a1', {})).toBe(false)
+    expect(none.seq).toEqual(['focus'])
+  })
+
+  // Windows Terminal's front report is the unknown app's (frontApp.ts EXE_APPS windowsterminal), so a tap on it names
+  // that app too; on macOS its bundle goes to `open -b` as any bundle does.
+  it('bringing names the unknown app for Windows Terminal', async () => {
+    const WT = 'com.microsoft.WindowsTerminal'
+    const windows = sequenced('win32', { windows: true })
+    expect(await windows.opener.open('a1', { bundle: WT })).toBe(true)
+    expect(windows.seq).toEqual(['bringing terminal', `app ${WT}`])
+    const mac = sequenced('darwin')
+    expect(await mac.opener.open('a1', { bundle: WT })).toBe(true)
+    expect(mac.seq).toEqual(['bringing terminal', `${OPEN} -b ${WT}`])
+  })
+
+  // The Claude app's link, cursor-folder's `open -b` and Herdr.app's focus bring their app themselves.
+  it('bringing is told just before the focus of a pane that brings its app instead of the opener', async () => {
+    const mac = sequenced('darwin', { tap: 'instead' })
+    expect(await mac.opener.open('a1', { bundle: TERMINAL, pane: PANE })).toBe(true)
+    expect(mac.seq).toEqual(['bringing terminal-app', 'focus'])
+
+    // With no bundle, its window's app.
+    const linux = sequenced('linux', { raise: true, window: { pid: 4242, app: 'wezterm' }, tap: 'instead' })
+    expect(await linux.opener.open('a1', { pane: PANE })).toBe(true)
+    expect(linux.seq).toEqual(['bringing wezterm', 'focus'])
+
+    // A row its app's own source lists carries its pane alone, and no window is known: its adapter's app.
+    const listed = sequenced('darwin', { tap: 'instead', bundle: 'dev.herdr.app' })
+    expect(await listed.opener.open('a1', { pane: PANE })).toBe(true)
+    expect(listed.seq).toEqual(['bringing herdr', 'focus'])
   })
 })

@@ -1,0 +1,334 @@
+diff --git a/export/traymantle-menu.json b/export/traymantle-menu.json
+index 050241d..0852af3 100644
+--- a/export/traymantle-menu.json
++++ b/export/traymantle-menu.json
+@@ -8,6 +8,11 @@
+       "name": "Smoked haddock kedgeree",
+       "category": "breakfast",
+       "price_pence": 950,
++      "allergens": [
++        "EGG",
++        "FSH",
++        "MLK"
++      ],
+       "available": true
+     },
+     {
+@@ -15,6 +20,11 @@
+       "name": "Granola, yoghurt and poached pear",
+       "category": "breakfast",
+       "price_pence": 650,
++      "allergens": [
++        "GLU",
++        "MLK",
++        "NUT"
++      ],
+       "available": true
+     },
+     {
+@@ -22,6 +32,12 @@
+       "name": "Welsh rarebit on sourdough",
+       "category": "lunch",
+       "price_pence": 750,
++      "allergens": [
++        "FSH",
++        "GLU",
++        "MLK",
++        "MUS"
++      ],
+       "available": true
+     },
+     {
+@@ -29,6 +45,10 @@
+       "name": "Soup of the day with bread",
+       "category": "lunch",
+       "price_pence": 600,
++      "allergens": [
++        "CEL",
++        "GLU"
++      ],
+       "available": true
+     },
+     {
+@@ -36,6 +56,11 @@
+       "name": "Sesame slaw with charred greens",
+       "category": "lunch",
+       "price_pence": 700,
++      "allergens": [
++        "MUS",
++        "SES",
++        "SOY"
++      ],
+       "available": true
+     },
+     {
+@@ -43,6 +68,10 @@
+       "name": "Oat flapjack",
+       "category": "cakes-and-bakes",
+       "price_pence": 320,
++      "allergens": [
++        "GLU",
++        "MLK"
++      ],
+       "available": true
+     },
+     {
+@@ -50,6 +79,10 @@
+       "name": "Lemon polenta cake",
+       "category": "cakes-and-bakes",
+       "price_pence": 380,
++      "allergens": [
++        "EGG",
++        "MLK"
++      ],
+       "available": true
+     }
+   ]
+diff --git a/print/menu.txt b/print/menu.txt
+index 581dac0..a033ebf 100644
+--- a/print/menu.txt
++++ b/print/menu.txt
+@@ -1,16 +1,32 @@
+ LADLE CROFT
+ 
+ BREAKFAST
+-Smoked haddock kedgeree ............................... 9.50
+-Granola, yoghurt and poached pear ..................... 6.50
++Smoked haddock kedgeree ............................... 9.50 (E, F, M)
++Granola, yoghurt and poached pear ..................... 6.50 (G, M, N)
+ 
+ LUNCH
+-Welsh rarebit on sourdough ............................ 7.50
+-Soup of the day with bread ............................ 6.00
+-Sesame slaw with charred greens ....................... 7.00
++Welsh rarebit on sourdough ............................ 7.50 (F, G, M, Mu)
++Soup of the day with bread ............................ 6.00 (C, G)
++Sesame slaw with charred greens ....................... 7.00 (Mu, S, So)
+ 
+ BAKES
+-Oat flapjack .......................................... 3.20
+-Lemon polenta cake .................................... 3.80
++Oat flapjack .......................................... 3.20 (G, M)
++Lemon polenta cake .................................... 3.80 (E, M)
++
++ALLERGENS
++C = Celery
++Cr = Crustaceans
++E = Eggs
++F = Fish
++G = Gluten
++L = Lupin
++M = Milk
++Mo = Molluscs
++Mu = Mustard
++P = Peanuts
++S = Sesame
++So = Soya
++Su = Sulphites
++N = Tree nuts
+ 
+ Please ask us about allergens before you order.
+diff --git a/scripts/build.js b/scripts/build.js
+index 62aed3e..c6c85fb 100644
+--- a/scripts/build.js
++++ b/scripts/build.js
+@@ -1,11 +1,15 @@
+ // npm run build: the website's menu page, the print menu and the till's export, from data/.
+ import { readFileSync, writeFileSync } from 'node:fs'
++import { readAllergenSheet } from '../src/allergens.js'
+ import { traymantleExport } from '../src/export.js'
+ import { printMenu } from '../src/print.js'
+ import { webMenu } from '../src/web.js'
+ 
+ const menu = JSON.parse(readFileSync('data/menu.json', 'utf8'))
+-writeFileSync('site/menu.html', webMenu(menu))
+-writeFileSync('print/menu.txt', printMenu(menu))
+-writeFileSync('export/traymantle-menu.json', `${JSON.stringify(traymantleExport(menu), null, 2)}\n`)
++const allergens = readAllergenSheet(readFileSync('data/allergens.csv', 'utf8'))
++const missing = menu.filter(({ id }) => !allergens.has(id)).map(({ id }) => id)
++if (missing.length) throw new Error(`data/allergens.csv has no row for ${missing.join(', ')}: the kitchen checks every dish`)
++writeFileSync('site/menu.html', webMenu(menu, allergens))
++writeFileSync('print/menu.txt', printMenu(menu, allergens))
++writeFileSync('export/traymantle-menu.json', `${JSON.stringify(traymantleExport(menu, allergens), null, 2)}\n`)
+ console.log('Wrote site/menu.html, print/menu.txt and export/traymantle-menu.json.')
+diff --git a/site/menu.html b/site/menu.html
+index 3a47fa1..1e9a0ae 100644
+--- a/site/menu.html
++++ b/site/menu.html
+@@ -5,19 +5,19 @@
+ <h1>Menu</h1>
+ <h2>Breakfast</h2>
+ <ul>
+-  <li id="kedgeree"><span class="name">Smoked haddock kedgeree</span> <span class="price">£9.50</span></li>
+-  <li id="granola"><span class="name">Granola, yoghurt and poached pear</span> <span class="price">£6.50</span></li>
++  <li id="kedgeree"><span class="name">Smoked haddock kedgeree</span> <span class="price">£9.50</span> <span class="icon" role="img" aria-label="Eggs"><svg class="icon-eggs" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="9" rx="4.5" ry="6"/></svg></span> <span class="icon" role="img" aria-label="Fish"><svg class="icon-fish" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8c3-4 8-4 11 0-3 4-8 4-11 0zM12 8l3-3v6z"/></svg></span> <span class="icon" role="img" aria-label="Milk"><svg class="icon-milk" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v3l2 3v8H4V7l2-3z"/></svg></span></li>
++  <li id="granola"><span class="name">Granola, yoghurt and poached pear</span> <span class="price">£6.50</span> <span class="icon" role="img" aria-label="Gluten"><svg class="icon-gluten" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 15V3M8 5l-3-2M8 5l3-2M8 8l-3-2M8 8l3-2M8 11l-3-2M8 11l3-2"/></svg></span> <span class="icon" role="img" aria-label="Milk"><svg class="icon-milk" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v3l2 3v8H4V7l2-3z"/></svg></span> <span class="icon" role="img" aria-label="Tree nuts"><svg class="icon-tree-nuts" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 7h10M4 7c0 5 2 8 4 8s4-3 4-8M5 7c0-3 1.5-5 3-5s3 2 3 5"/></svg></span></li>
+ </ul>
+ <h2>Lunch</h2>
+ <ul>
+-  <li id="welsh-rarebit"><span class="name">Welsh rarebit on sourdough</span> <span class="price">£7.50</span></li>
+-  <li id="soup"><span class="name">Soup of the day with bread</span> <span class="price">£6.00</span></li>
+-  <li id="sesame-slaw"><span class="name">Sesame slaw with charred greens</span> <span class="price">£7.00</span></li>
++  <li id="welsh-rarebit"><span class="name">Welsh rarebit on sourdough</span> <span class="price">£7.50</span> <span class="icon" role="img" aria-label="Fish"><svg class="icon-fish" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8c3-4 8-4 11 0-3 4-8 4-11 0zM12 8l3-3v6z"/></svg></span> <span class="icon" role="img" aria-label="Gluten"><svg class="icon-gluten" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 15V3M8 5l-3-2M8 5l3-2M8 8l-3-2M8 8l3-2M8 11l-3-2M8 11l3-2"/></svg></span> <span class="icon" role="img" aria-label="Milk"><svg class="icon-milk" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v3l2 3v8H4V7l2-3z"/></svg></span> <span class="icon" role="img" aria-label="Mustard"><svg class="icon-mustard" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v2l2 2v10H4V5l2-2z"/></svg></span></li>
++  <li id="soup"><span class="name">Soup of the day with bread</span> <span class="price">£6.00</span> <span class="icon" role="img" aria-label="Celery"><svg class="icon-celery" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 15V6M9 15V6M5 6c0-3 1.5-5 3-5s3 2 3 5z"/></svg></span> <span class="icon" role="img" aria-label="Gluten"><svg class="icon-gluten" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 15V3M8 5l-3-2M8 5l3-2M8 8l-3-2M8 8l3-2M8 11l-3-2M8 11l3-2"/></svg></span></li>
++  <li id="sesame-slaw"><span class="name">Sesame slaw with charred greens</span> <span class="price">£7.00</span> <span class="icon" role="img" aria-label="Mustard"><svg class="icon-mustard" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v2l2 2v10H4V5l2-2z"/></svg></span> <span class="icon" role="img" aria-label="Sesame"><svg class="icon-sesame" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3c2 0 3 2 3 4s-1 4-3 4-3-2-3-4 1-4 3-4zM11 6c2 0 3 2 3 4s-1 4-3 4-3-2-3-4 1-4 3-4z"/></svg></span> <span class="icon" role="img" aria-label="Soya"><svg class="icon-soya" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12c2-6 8-10 12-10-1 6-6 12-12 10z"/></svg></span></li>
+ </ul>
+ <h2>Bakes</h2>
+ <ul>
+-  <li id="flapjack"><span class="name">Oat flapjack</span> <span class="price">£3.20</span></li>
+-  <li id="lemon-polenta"><span class="name">Lemon polenta cake</span> <span class="price">£3.80</span></li>
++  <li id="flapjack"><span class="name">Oat flapjack</span> <span class="price">£3.20</span> <span class="icon" role="img" aria-label="Gluten"><svg class="icon-gluten" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 15V3M8 5l-3-2M8 5l3-2M8 8l-3-2M8 8l3-2M8 11l-3-2M8 11l3-2"/></svg></span> <span class="icon" role="img" aria-label="Milk"><svg class="icon-milk" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v3l2 3v8H4V7l2-3z"/></svg></span></li>
++  <li id="lemon-polenta"><span class="name">Lemon polenta cake</span> <span class="price">£3.80</span> <span class="icon" role="img" aria-label="Eggs"><svg class="icon-eggs" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="9" rx="4.5" ry="6"/></svg></span> <span class="icon" role="img" aria-label="Milk"><svg class="icon-milk" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v3l2 3v8H4V7l2-3z"/></svg></span></li>
+ </ul>
+ </body>
+ </html>
+diff --git a/src/allergens.js b/src/allergens.js
+index 1bf5b11..40fcbe8 100644
+--- a/src/allergens.js
++++ b/src/allergens.js
+@@ -1,18 +1,52 @@
+ /** The fourteen allergens UK food law names, in the order of the print menu's key. `key` names the icon in
+- *  site/icons/, `letter` is the print menu's mark. */
++ *  site/icons/, `letter` is the print menu's mark, `code` is Traymantle's (docs/traymantle-menu-import.md). */
+ export const ALLERGENS = [
+-  { key: 'celery', name: 'Celery', letter: 'C' },
+-  { key: 'crustaceans', name: 'Crustaceans', letter: 'Cr' },
+-  { key: 'eggs', name: 'Eggs', letter: 'E' },
+-  { key: 'fish', name: 'Fish', letter: 'F' },
+-  { key: 'gluten', name: 'Gluten', letter: 'G' },
+-  { key: 'lupin', name: 'Lupin', letter: 'L' },
+-  { key: 'milk', name: 'Milk', letter: 'M' },
+-  { key: 'molluscs', name: 'Molluscs', letter: 'Mo' },
+-  { key: 'mustard', name: 'Mustard', letter: 'Mu' },
+-  { key: 'peanuts', name: 'Peanuts', letter: 'P' },
+-  { key: 'sesame', name: 'Sesame', letter: 'S' },
+-  { key: 'soya', name: 'Soya', letter: 'So' },
+-  { key: 'sulphites', name: 'Sulphites', letter: 'Su' },
+-  { key: 'tree-nuts', name: 'Tree nuts', letter: 'N' },
++  { key: 'celery', name: 'Celery', letter: 'C', code: 'CEL' },
++  { key: 'crustaceans', name: 'Crustaceans', letter: 'Cr', code: 'CRU' },
++  { key: 'eggs', name: 'Eggs', letter: 'E', code: 'EGG' },
++  { key: 'fish', name: 'Fish', letter: 'F', code: 'FSH' },
++  { key: 'gluten', name: 'Gluten', letter: 'G', code: 'GLU' },
++  { key: 'lupin', name: 'Lupin', letter: 'L', code: 'LUP' },
++  { key: 'milk', name: 'Milk', letter: 'M', code: 'MLK' },
++  { key: 'molluscs', name: 'Molluscs', letter: 'Mo', code: 'MOL' },
++  { key: 'mustard', name: 'Mustard', letter: 'Mu', code: 'MUS' },
++  { key: 'peanuts', name: 'Peanuts', letter: 'P', code: 'PNT' },
++  { key: 'sesame', name: 'Sesame', letter: 'S', code: 'SES' },
++  { key: 'soya', name: 'Soya', letter: 'So', code: 'SOY' },
++  { key: 'sulphites', name: 'Sulphites', letter: 'Su', code: 'SUL' },
++  { key: 'tree-nuts', name: 'Tree nuts', letter: 'N', code: 'NUT' },
+ ]
++
++/** The kitchen's sheet (data/allergens.csv) as a map from dish id to its allergens, in the order of the key. A name
++ *  that is no allergen stops the build: a typo there would hide an allergen from a customer. */
++export function readAllergenSheet(csv) {
++  const byName = new Map(ALLERGENS.map((allergen) => [allergen.name.toLowerCase(), allergen]))
++  const [, ...rows] = csv.trim().split('\n').map(parseRow)
++  return new Map(rows.map(([id, contains]) => {
++    const names = contains.split(';').map((name) => name.trim().toLowerCase()).filter(Boolean)
++    for (const name of names) if (!byName.has(name)) throw new Error(`data/allergens.csv: ${id} lists "${name}", which is no allergen`)
++    return [id, ALLERGENS.filter((allergen) => names.includes(allergen.name.toLowerCase()))]
++  }))
++}
++
++/** One CSV row, its fields unquoted. */
++function parseRow(line) {
++  const fields = []
++  let field = ''
++  let quoted = false
++  for (let i = 0; i < line.length; i++) {
++    const c = line[i]
++    if (quoted && c === '"' && line[i + 1] === '"') {
++      field += '"'
++      i++
++    } else if (c === '"') {
++      quoted = !quoted
++    } else if (c === ',' && !quoted) {
++      fields.push(field)
++      field = ''
++    } else {
++      field += c
++    }
++  }
++  return [...fields, field]
++}
+diff --git a/src/export.js b/src/export.js
+index e16df47..369e113 100644
+--- a/src/export.js
++++ b/src/export.js
+@@ -1,7 +1,7 @@
+ const CATEGORIES = { Breakfast: 'breakfast', Lunch: 'lunch', Bakes: 'cakes-and-bakes' }
+ 
+ /** The menu as Traymantle's menu import takes it (docs/traymantle-menu-import.md); the till pulls it each night. */
+-export function traymantleExport(menu) {
++export function traymantleExport(menu, allergens) {
+   return {
+     format: 'menu-import',
+     version: 3,
+@@ -11,6 +11,7 @@ export function traymantleExport(menu) {
+       name: item.name,
+       category: CATEGORIES[item.section],
+       price_pence: Math.round(item.price * 100),
++      allergens: (allergens.get(item.id) ?? []).map(({ code }) => code).sort(),
+       available: true,
+     })),
+   }
+diff --git a/src/print.js b/src/print.js
+index 731fa74..b7b93d9 100644
+--- a/src/print.js
++++ b/src/print.js
+@@ -1,17 +1,23 @@
++import { ALLERGENS } from './allergens.js'
++
+ const WIDTH = 60
+ 
+-/** The printed menu (A4, the till's printer), as plain text: each section, each item with its price on the right. */
+-export function printMenu(menu) {
++/** The printed menu (A4, the till's printer), as plain text: each section, each item with its price on the right and
++ *  its allergens' letters after it, then the key to the letters. */
++export function printMenu(menu, allergens) {
+   const sections = [...new Set(menu.map(({ section }) => section))]
+   const lines = ['LADLE CROFT', '']
+   for (const section of sections) {
+     lines.push(section.toUpperCase())
+     for (const item of menu.filter((one) => one.section === section)) {
+       const price = item.price.toFixed(2)
+-      lines.push(`${item.name} ${'.'.repeat(Math.max(2, WIDTH - item.name.length - price.length - 2))} ${price}`)
++      const letters = (allergens.get(item.id) ?? []).map(({ letter }) => letter)
++      const marks = letters.length ? ` (${letters.join(', ')})` : ''
++      lines.push(`${item.name} ${'.'.repeat(Math.max(2, WIDTH - item.name.length - price.length - 2))} ${price}${marks}`)
+     }
+     lines.push('')
+   }
++  lines.push('ALLERGENS', ...ALLERGENS.map(({ letter, name }) => `${letter} = ${name}`), '')
+   lines.push('Please ask us about allergens before you order.')
+   return `${lines.join('\n')}\n`
+ }
+diff --git a/src/web.js b/src/web.js
+index d2323c1..3b8980f 100644
+--- a/src/web.js
++++ b/src/web.js
+@@ -1,12 +1,17 @@
++import { readFileSync } from 'node:fs'
++
+ const escape = (text) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+ const price = (n) => `£${n.toFixed(2)}`
++const svg = (key) => readFileSync(new URL(`../site/icons/${key}.svg`, import.meta.url), 'utf8').trim()
+ 
+-/** The menu page of the website, section by section in menu order. */
+-export function webMenu(menu) {
++/** The menu page of the website, section by section in menu order, each dish with an icon per allergen. */
++export function webMenu(menu, allergens) {
+   const sections = [...new Set(menu.map(({ section }) => section))]
+   const body = sections.map((section) => {
+-    const items = menu.filter((item) => item.section === section)
+-      .map((item) => `  <li id="${item.id}"><span class="name">${escape(item.name)}</span> <span class="price">${price(item.price)}</span></li>`)
++    const items = menu.filter((item) => item.section === section).map((item) => {
++      const icons = (allergens.get(item.id) ?? []).map(({ key, name }) => ` <span class="icon" role="img" aria-label="${name}">${svg(key)}</span>`).join('')
++      return `  <li id="${item.id}"><span class="name">${escape(item.name)}</span> <span class="price">${price(item.price)}</span>${icons}</li>`
++    })
+     return `<h2>${escape(section)}</h2>\n<ul>\n${items.join('\n')}\n</ul>`
+   })
+   return `<!doctype html>

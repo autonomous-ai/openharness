@@ -24,6 +24,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'crypto'
 import type { Prisma } from '@prisma/client'
 import { pub } from './bus.js'
 import { prisma } from './prisma.js'
+import { saveChoice } from './saveChoice.js'
 import { env } from '../config/env.js'
 import { logger } from '../utils/logger.js'
 
@@ -199,7 +200,7 @@ async function keep(userId: string, connector: string, token: Record<string, unk
     accessToken: str(token.access_token), refreshToken: str(token.refresh_token), tokenType: str(token.token_type) || 'Bearer',
     scope: str(token.scope), accountName: str(token.account_name), expiresAt: Number(token.expires_at) || 0,
   }
-  await prisma.connectorCredential.upsert({ where: { userId_connector: { userId, connector } }, create: { userId, connector, ...fields }, update: fields })
+  await saveChoice(tx => tx.connectorCredential.upsert({ where: { userId_connector: { userId, connector } }, create: { userId, connector, ...fields }, update: fields }))
 }
 
 const sha = (value: string): string => createHash('sha256').update(value).digest('hex')

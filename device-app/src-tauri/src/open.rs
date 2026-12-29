@@ -324,21 +324,22 @@ mod tests {
     #[test]
     fn what_opens_starts_without_what_the_appimage_set() {
         use crate::appimage_env::tests::{PERSON_PATH, assert_outside, from_an_appimage};
-        use std::{fs, sync::mpsc, thread, time::Duration};
+        use crate::testing::WAIT;
+        use std::{fs, thread, time::Duration, time::Instant};
         // A page, the logs' folder, Harness and Linux's terminal all start this way.
         let folder = tempfile::tempdir().unwrap();
-        let fifo = folder.path().join("env");
-        let made = {
-            let _spawning = crate::cli::spawn_lock();
-            Command::new("mkfifo").arg(&fifo).status().unwrap()
-        };
-        assert!(made.success());
+        let printed = folder.path().join("env");
+        // Whole, then renamed into place, so `env` is there only complete. A file, not a FIFO: on a loaded Mac a FIFO's
+        // reader can miss its end and wait for good (#5374).
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", r#"env > "$0""#]).arg(&fifo).envs(from_an_appimage(&[("PATH", PERSON_PATH)]));
+        command.args(["-c", r#"env > "$0.part" && mv "$0.part" "$0""#]).arg(&printed);
+        command.envs(from_an_appimage(&[("PATH", PERSON_PATH)]));
         start(&mut command, None).unwrap();
-        // Read on a thread, so a child that never writes fails the test instead of hanging it.
-        let (send, printed) = mpsc::channel();
-        thread::spawn(move || send.send(fs::read_to_string(fifo)));
-        assert_outside(&printed.recv_timeout(Duration::from_secs(5)).unwrap().unwrap());
+        let end = Instant::now() + WAIT;
+        while !printed.exists() {
+            assert!(Instant::now() < end, "the started child never wrote its environment");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_outside(&fs::read_to_string(printed).unwrap());
     }
 }

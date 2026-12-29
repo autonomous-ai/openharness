@@ -8,8 +8,8 @@ import 'app_state.dart';
 import 'harness_attachments.dart';
 
 /// How long a new harness has to open its terminal and start its engine.
-/// An observed Codex update waits for completion or pane closure instead: the
-/// person may leave its confirmation open for longer than this deadline.
+/// A Codex update can wait for confirmation longer than this deadline. Once
+/// the update finishes, give the launcher a fresh deadline to restart Codex.
 const kAttachedTaskOpenTimeout = Duration(minutes: 2);
 
 /// A beat after the engine reports ready, for its input to be drawn.
@@ -19,12 +19,12 @@ const kAttachedTaskSettle = Duration(milliseconds: 800);
 /// chat may not have a session ID yet either. Read only the visible terminal,
 /// looking for its composer as the last thing drawn, not a menu's selected row
 /// or an old prompt in scrollback.
-enum _CodexStartup { waiting, updating, ready }
+enum _CodexStartup { waiting, updating, restarting, ready }
 
-/// Codex's composer row (CLI engines/codex/composer.ts), never a numbered row
-/// of a menu: a trust, hooks or update question selects its first row with `›`.
-final _codexComposer = RegExp(r'^\s*›(?:\s|$)');
-final _codexMenuRow = RegExp(r'^\s*[›>]?\s*\d+\.\s');
+/// Codex's composer markers match the CLI reader (engines/codex/composer.ts).
+/// A numbered menu choice can also start with either marker.
+final _codexComposer = RegExp(r'^\s*[›»](?:\s|$)');
+final _codexMenuRow = RegExp(r'^\s*[›»>]?\s*\d+\.\s');
 
 /// Under the composer Codex draws only its footer, at most a few rows. More
 /// is some other screen below a prompt left in the conversation.
@@ -35,7 +35,7 @@ const _codexFooterRows = 3;
 /// read as an update, it cancelled the open timeout and the files waited
 /// forever.
 final _codexUpdating = RegExp(
-  r'^\s*[›>]?\s*1\. Update now|Updating Codex via|Update ran successfully! Please restart Codex\.',
+  r'^\s*[›>]?\s*1\. Update now|Updating Codex via',
   multiLine: true,
 );
 
@@ -46,6 +46,13 @@ _CodexStartup _codexStartup(Terminal terminal) {
       buffer.lines[row].getText(),
   ];
   if (_codexComposerIsLast(lines)) return _CodexStartup.ready;
+  // Match the updater and launch wrapper's notices across terminal rows.
+  // A narrow pane can wrap either one, and keyframes keep physical rows.
+  final notices = lines.join();
+  if (notices.contains('Update ran successfully! Please restart Codex.') ||
+      notices.contains('harness: Codex updated. Continuing startup…')) {
+    return _CodexStartup.restarting;
+  }
   if (_codexUpdating.hasMatch(lines.join('\n'))) return _CodexStartup.updating;
   return _CodexStartup.waiting;
 }
@@ -75,6 +82,18 @@ bool canAttachFiles(AppNotifier app, String machineId) {
       machine.terminalPasteRawAvailable;
 }
 
+/// The engine [agentId]'s task is meant for, taken before the wait for its terminal: it can end in that wait, and its pane
+/// is a terminal then. Empty where its row doesn't say, or is a terminal's already: a task is never for one.
+String _meantFor(AppNotifier app, String machineId, String agentId) {
+  final engine = app
+      .stateOf(machineId)
+      ?.agents
+      .where((agent) => agent.id == agentId)
+      .firstOrNull
+      ?.engine;
+  return engine == null || engine == 'terminal' ? '' : engine;
+}
+
 /// Hands a new harness its files, then its first message.
 ///
 /// A first message given at creation reaches the engine as a launch argument,
@@ -93,23 +112,33 @@ Future<String?> deliverAttachedTask(
   bool Function()? stillWanted,
 }) async {
   appLog.info('attach', 'waiting on $agentId for ${files.length} file(s)');
-  final session = await _readySession(
+  final engine = _meantFor(app, machineId, agentId);
+  final readiness = await _readySession(
     app,
     machineId,
     agentId,
     terminal: terminal,
     stillWanted: stillWanted,
   );
+  final session = readiness?.session;
   if (session == null) {
     appLog.warn('attach', '$agentId never took input');
-    return 'The harness did not open in time. Attach the files in its pane.';
+    return readiness?.problem ??
+        (_guestHolds(app, machineId, agentId, terminal)
+            ? 'A guest controls the harness. Attach the files in its pane.'
+            : 'The harness did not open in time. Attach the files in its pane.');
   }
   for (final (index, file) in files.indexed) {
     if (stillWanted != null && !stillWanted()) {
       return 'Attachment delivery stopped.';
     }
-    if (!await session.pasteFile(file.name, await file.readBytes()) ||
-        !await session.pasteText(' ')) {
+    // Both the app's own puts, not a person's draft: the task goes in with them (#6217).
+    if (!await session.pasteFile(
+          file.name,
+          await file.readBytes(),
+          app: true,
+        ) ||
+        !await session.appPaste(' ')) {
       // A file's name is the person's content: the log names its place.
       appLog.warn(
         'attach',
@@ -123,13 +152,62 @@ Future<String?> deliverAttachedTask(
   if (stillWanted != null && !stillWanted()) {
     return 'The files are attached, but the task was not sent.';
   }
-  return await session.sendComposerText(task)
+  return await session.sendComposerText(task, engine: engine)
       ? null
       : 'The files are attached, but the task was not sent.';
 }
 
-/// The harness's terminal once its engine is up and the pane takes input.
-Future<TerminalSession?> _readySession(
+/// Hands [files], then [task], to the agent a New Harness started, detached
+/// from its form, which may already be gone: [report] is told of a problem.
+void handOverFiles(
+  AppNotifier app, {
+  required String machineId,
+  required String agentId,
+  required List<HarnessAttachment> files,
+  required String task,
+  required void Function(String message)? report,
+}) {
+  if (files.isEmpty) return;
+  unawaited(
+    deliverAttachedTask(
+      app,
+      machineId: machineId,
+      agentId: agentId,
+      files: files,
+      task: task,
+    ).then((problem) {
+      if (problem != null) report?.call(problem);
+    }),
+  );
+}
+
+/// What a form says of files for a machine that cannot take them.
+String cannotAttachFiles(String machine) =>
+    'Update Harness CLI on $machine to attach files, or remove them.';
+
+/// What is said when a start named no agent to hand the files to.
+const kStartedWithoutFiles =
+    'The harness started without its files. Attach them in its pane.';
+
+/// A guest of a write-shared harness drives [agentId]'s terminal, which the
+/// wait never takes from them: its end says so, not a failure to open that
+/// would send the person looking for a fault.
+bool _guestHolds(
+  AppNotifier app,
+  String machineId,
+  String agentId, [
+  TerminalSession? terminal,
+]) =>
+    terminal?.heldByGuest == true ||
+    app
+        .panesFor(machineId)
+        .any(
+          (pane) =>
+              pane.agentId == agentId && pane.session?.heldByGuest == true,
+        );
+
+/// The input-ready terminal or a reason that waiting cannot proceed.
+Future<({TerminalSession? session, String? problem})?> _readySession(
   AppNotifier app,
   String machineId,
   String agentId, {
@@ -137,9 +215,18 @@ Future<TerminalSession?> _readySession(
   bool Function()? stillWanted,
 }) async {
   var claimed = false;
+  var awaitingRestart = false;
   TerminalSession? watchedSession;
   Terminal? watchedTerminal;
   Timer? timeout;
+  final found = Completer<({TerminalSession? session, String? problem})?>();
+  Timer openDeadline({String? problem}) => Timer(kAttachedTaskOpenTimeout, () {
+    if (!found.isCompleted) {
+      found.complete(
+        problem == null ? null : (session: null, problem: problem),
+      );
+    }
+  });
   late void Function() check;
   TerminalSession? ready() {
     final agent = app
@@ -169,30 +256,61 @@ Future<TerminalSession?> _readySession(
     }
     if (session.acceptsInput) {
       if (agent?.engine == 'codex') {
-        final startup = _codexStartup(session.terminal);
-        if (startup == _CodexStartup.updating) timeout?.cancel();
-        if (startup != _CodexStartup.ready) return null;
+        switch (_codexStartup(session.terminal)) {
+          case _CodexStartup.waiting:
+            return null;
+          case _CodexStartup.updating:
+            if (!awaitingRestart) timeout?.cancel();
+            return null;
+          case _CodexStartup.restarting:
+            if (!awaitingRestart) {
+              awaitingRestart = true;
+              timeout?.cancel();
+              timeout = openDeadline(problem: 'Restart Codex, then try again.');
+            }
+            return null;
+          case _CodexStartup.ready:
+            break;
+        }
       }
       return session;
     }
     // A pane that arrives over the desk opens as a watcher, and another window
-    // on the account (the Mac's own app) may hold the terminal. Pressing New
-    // Harness with files is this person asking to type here: take it, once,
-    // as the band's "Take control" does.
+    // on the account (the Mac's own app) may hold the terminal or take it from
+    // this one. Pressing New Harness with files is this person asking to type
+    // here: take it, once, as a pick would, without moving focus. A holder it
+    // can name is taken at once; one nobody named may be a guest, so it is
+    // asked first, and the answer decides (#5358).
+    //
+    // Never from a guest of a write-shared harness: only Take control on the
+    // page takes from one (#5035). The wait's end says a guest holds it.
+    final pane = app.allPanes
+        .where((pane) => identical(pane.session, session))
+        .firstOrNull;
     if (!claimed &&
-        session.streamId != null &&
+        pane != null &&
+        !session.heldByGuest &&
         (session.watching ||
             session.status == TerminalSessionStatus.takenOver)) {
       claimed = true;
       appLog.info('attach', 'taking control of $agentId to hand it its files');
-      // A local takeover can notify synchronously. Check again after reopen
-      // returns so that notification cannot be cancelled by this call's null.
-      unawaited(session.reopen(force: true).then((_) => check()));
+      unawaited(
+        app.takeControlOf(pane).then((sent) {
+          // A local takeover can notify synchronously: check again after the
+          // take returns so that notification cannot be cancelled by this
+          // call's null. A take that sent nothing (its machine cannot open the
+          // pane yet) is not spent: the next change asks again.
+          if (sent) {
+            check();
+          } else {
+            claimed = false;
+          }
+        }),
+      );
     }
     return null;
   }
 
-  final found = Completer<TerminalSession?>();
   TerminalSession? candidate;
   Timer? settle;
   check = () {
@@ -215,7 +333,7 @@ Future<TerminalSession?> _readySession(
     settle = Timer(kAttachedTaskSettle, () {
       if (found.isCompleted) return;
       if (identical(ready(), session)) {
-        found.complete(session);
+        found.complete((session: session, problem: null));
       } else {
         candidate = null;
         check();
@@ -223,15 +341,13 @@ Future<TerminalSession?> _readySession(
     });
   };
 
-  timeout = Timer(kAttachedTaskOpenTimeout, () {
-    if (!found.isCompleted) found.complete(null);
-  });
+  timeout = openDeadline();
   app.addListener(check);
   check();
   try {
     return await found.future;
   } finally {
-    timeout.cancel();
+    timeout?.cancel();
     settle?.cancel();
     watchedSession?.removeListener(check);
     watchedTerminal?.removeListener(check);
@@ -252,13 +368,18 @@ Future<String?> deliverTask(
   required String task,
   bool Function()? stillWanted,
 }) async {
-  final session = await _readySession(app, machineId, agentId);
+  final engine = _meantFor(app, machineId, agentId);
+  final readiness = await _readySession(app, machineId, agentId);
+  final session = readiness?.session;
   if (session == null) {
     appLog.warn('route', '$agentId never took input');
-    return 'The harness did not open in time. Nothing was sent.';
+    return readiness?.problem ??
+        (_guestHolds(app, machineId, agentId)
+            ? 'A guest controls the harness. Nothing was sent.'
+            : 'The harness did not open in time. Nothing was sent.');
   }
   if (stillWanted != null && !stillWanted()) return 'Nothing was sent.';
-  return await session.sendComposerText(task)
+  return await session.sendComposerText(task, engine: engine)
       ? null
       : 'The task did not reach the harness. Send it from its pane.';
 }

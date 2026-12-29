@@ -4,11 +4,13 @@
 //! the installer's own. What is whose is the first `Exec=` line: the installer leaves a file whose line is not its own
 //! `<launcher> start`, and this app takes over any entry that is on, so the desktop session starts the app, and the app
 //! the daemon. An entry the person turned off stays off, and one they deleted stays deleted: neither side writes a
-//! second file.
+//! second file. The entry the app writes or takes over reads `Name=Harness Device`, as Startup Applications lists it;
+//! a name the person gave it stays.
 
 use crate::app_list::write;
 #[cfg(target_os = "linux")]
-use crate::loginitem::{LoginItem, SystemLoginItem};
+use crate::loginitem::{LoginItem, SystemLoginItem, TURNED_OFF, TURNED_ON};
+use crate::types::APP_NAME;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -72,9 +74,9 @@ fn quoted(path: &Path) -> Option<String> {
     (!text.chars().any(refused)).then(|| format!("'{}'", text.replace('%', "%%")))
 }
 
-/// A new entry, in the installer's format but for the line.
+/// A new entry, in the installer's format but for its `Exec=` line and its name.
 pub fn fresh(exec: &str) -> String {
-    format!("[Desktop Entry]\nType=Application\nName=Harness\nExec={exec}\nX-GNOME-Autostart-enabled=true\n")
+    format!("[Desktop Entry]\nType=Application\nName={APP_NAME}\nExec={exec}\nX-GNOME-Autostart-enabled=true\n")
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -85,7 +87,8 @@ pub enum Change {
 
 /// What the entry becomes. None there: written on the app's first registration only, so one the person deleted (KDE's
 /// way of turning it off) stays deleted. Turned off: left as it is. On, with another `Exec=` line (the installer's, or
-/// an AppImage since moved): that line becomes the app's, and the rest is kept.
+/// an AppImage since moved): that line becomes the app's, the entry is named (`named`), and the rest is kept. On and
+/// the app's: written only while it is still named Harness, so once.
 pub fn change(existing: Option<&str>, exec: &str, first: bool) -> Change {
     let Some(existing) = existing else {
         return if first { Change::Write(fresh(exec)) } else { Change::Leave };
@@ -100,13 +103,47 @@ pub fn change(existing: Option<&str>, exec: &str, first: bool) -> Change {
         let content = line.strip_suffix('\n').unwrap_or(line);
         if content.starts_with("Exec=") {
             if content == own {
-                return Change::Leave;
+                return named(existing, false).map_or(Change::Leave, Change::Write);
             }
-            return Change::Write(format!("{}{own}{}", &existing[..start], &existing[start + content.len()..]));
+            let taken = format!("{}{own}{}", &existing[..start], &existing[start + content.len()..]);
+            return Change::Write(named(&taken, true).unwrap_or(taken));
         }
         start += line.len();
     }
     Change::Write(fresh(exec))
+}
+
+/// The entry with the app's name, None when that changes nothing. Its name line is the first `Name` key (not a
+/// language's `Name[xx]`) in its `[Desktop Entry]` group, read as `is_off` reads a line. Harness, the name the
+/// installer and older apps wrote, becomes the app's; any other name is the person's and stays. With `add`, an entry
+/// with no name line gets one after the group's `Type=` line, else after its header. An entry with no header has no
+/// group to name.
+fn named(entry: &str, add: bool) -> Option<String> {
+    let name = format!("Name={APP_NAME}");
+    let (mut start, mut group, mut typed) = (0, None, None);
+    for line in entry.split_inclusive('\n') {
+        let content = line.strip_suffix('\n').unwrap_or(line);
+        let end = start + line.len();
+        if group.is_none() {
+            group = (content == "[Desktop Entry]").then_some(end);
+        } else if content.starts_with('[') {
+            break;
+        } else if let Some((key, value)) = content.split_once('=') {
+            match (key.trim(), value.trim()) {
+                ("Name", "Harness") => {
+                    return Some(format!("{}{name}{}", &entry[..start], &entry[start + content.len()..]));
+                }
+                ("Name", _) => return None,
+                ("Type", _) if typed.is_none() => typed = Some(end),
+                _ => {}
+            }
+        }
+        start = end;
+    }
+    let (before, after) = entry.split_at(typed.or(group).filter(|_| add)?);
+    // A last line with no newline gets one, so the name is a line of its own.
+    let newline = if before.ends_with('\n') { "" } else { "\n" };
+    Some(format!("{before}{newline}{name}\n{after}"))
 }
 
 /// Turned off where the person turns off any login item, as the installer reads it (install.sh login_entry_off), with
@@ -119,19 +156,78 @@ fn is_off(line: &str) -> bool {
     )
 }
 
+/// Whether the desktop session starts the app, or the daemon, from the entry.
+pub fn is_on(existing: Option<&str>) -> bool {
+    existing.is_some_and(|entry| !entry.lines().any(is_off))
+}
+
+/// The entry turned off: `Hidden=true`, which every desktop reads, in its `[Desktop Entry]` group and written as the
+/// installer looks for it, in place of any `Hidden` line it has.
+pub fn turned_off(existing: &str) -> String {
+    let hidden = |line: &&str| line.split_once('=').is_some_and(|(key, _)| key.trim() == "Hidden");
+    let mut entry = String::new();
+    let mut said = false;
+    for line in existing.split_inclusive('\n').filter(|line| !hidden(line)) {
+        entry.push_str(line);
+        if !line.ends_with('\n') {
+            entry.push('\n');
+        }
+        if !said && line.trim_end() == "[Desktop Entry]" {
+            entry.push_str("Hidden=true\n");
+            said = true;
+        }
+    }
+    if !said {
+        entry.push_str("Hidden=true\n");
+    }
+    entry
+}
+
+/// The entry turned on: with no line that says off, and the app's own, as `change` makes one that is on.
+pub fn turned_on(existing: Option<&str>, exec: &str) -> String {
+    let on = existing.map(|entry| entry.split_inclusive('\n').filter(|line| !is_off(line)).collect::<String>());
+    match change(on.as_deref(), exec, true) {
+        Change::Write(entry) => entry,
+        Change::Leave => on.unwrap_or_default(),
+    }
+}
+
+/// The person's click on the menu's row. Off with no entry is off already.
+pub fn set(entry: &Path, appimage: Option<&Path>, launcher: &Path, on: bool) -> Result<(), String> {
+    let existing = read(entry).map_err(|error| failed("set", &error))?;
+    let text = if on {
+        let exec = exec_line(appimage.ok_or(NOT_AN_APPIMAGE)?, launcher).ok_or(PATH_NOT_SUPPORTED)?;
+        turned_on(existing.as_deref(), &exec)
+    } else {
+        let Some(existing) = existing else { return Ok(()) };
+        turned_off(&existing)
+    };
+    write(entry, text.as_bytes()).map_err(|error| failed("set", &error))
+}
+
+/// The entry's text, None when there is no entry.
+fn read(entry: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(entry) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// What the menu's row shows.
+pub fn on_at(entry: &Path) -> Result<bool, String> {
+    read(entry).map(|existing| is_on(existing.as_deref())).map_err(|error| failed("read", &error))
+}
+
 /// Brings the entry at `entry` to what `change` says for this run's AppImage file, None outside one. Ok(true): it
 /// wrote the entry.
 pub fn apply(entry: &Path, appimage: Option<&Path>, launcher: &Path, first: bool) -> Result<bool, String> {
     let Some(appimage) = appimage else { return skipped(first, NOT_AN_APPIMAGE) };
     let Some(exec) = exec_line(appimage, launcher) else { return skipped(first, PATH_NOT_SUPPORTED) };
-    let existing = match fs::read_to_string(entry) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(failed(&error)),
-    };
+    let existing = read(entry).map_err(|error| failed("set", &error))?;
     match change(existing.as_deref(), &exec, first) {
         Change::Leave => Ok(false),
-        Change::Write(text) => write(entry, text.as_bytes()).map(|()| true).map_err(|error| failed(&error)),
+        Change::Write(text) => write(entry, text.as_bytes()).map(|()| true).map_err(|error| failed("set", &error)),
     }
 }
 
@@ -141,10 +237,10 @@ fn skipped(first: bool, why: &str) -> Result<bool, String> {
 }
 
 /// The error's code only, as on macOS and Windows.
-fn failed(error: &io::Error) -> String {
+fn failed(to: &str, error: &io::Error) -> String {
     match error.raw_os_error() {
-        Some(code) => format!("Login item not set (error {code})."),
-        None => format!("Login item not set ({:?}).", error.kind()),
+        Some(code) => format!("Login item not {to} (error {code})."),
+        None => format!("Login item not {to} ({:?}).", error.kind()),
     }
 }
 
@@ -158,17 +254,30 @@ impl LoginItem for SystemLoginItem {
     fn refresh(&self) -> Result<bool, String> {
         system(false)
     }
+
+    fn is_on(&self) -> Result<bool, String> {
+        paths().map_or(Ok(false), |(entry, _)| on_at(&entry))
+    }
+
+    fn set(&self, on: bool) -> Result<&'static str, String> {
+        let (entry, launcher) = paths().ok_or(PATH_NOT_SUPPORTED)?;
+        set(&entry, this_appimage().as_ref().map(|run| run.file.as_path()), &launcher, on)?;
+        Ok(if on { TURNED_ON } else { TURNED_OFF })
+    }
+}
+
+/// The entry, and the launcher the installer puts in ~/.local/bin. None with a relative home, which would put the entry
+/// under the app's working folder.
+#[cfg(target_os = "linux")]
+fn paths() -> Option<(PathBuf, PathBuf)> {
+    let home = std::env::home_dir().filter(|home| home.is_absolute())?;
+    let entry = entry_path(std::env::var_os("XDG_CONFIG_HOME").as_deref(), &home);
+    Some((entry, home.join(".local").join("bin").join("harness")))
 }
 
 #[cfg(target_os = "linux")]
 fn system(first: bool) -> Result<bool, String> {
-    // A relative home would put the entry under the app's working folder.
-    let Some(home) = std::env::home_dir().filter(|home| home.is_absolute()) else {
-        return skipped(first, PATH_NOT_SUPPORTED);
-    };
-    let entry = entry_path(std::env::var_os("XDG_CONFIG_HOME").as_deref(), &home);
-    // The launcher the installer puts in ~/.local/bin.
-    let launcher = home.join(".local").join("bin").join("harness");
+    let Some((entry, launcher)) = paths() else { return skipped(first, PATH_NOT_SUPPORTED) };
     apply(&entry, this_appimage().as_ref().map(|run| run.file.as_path()), &launcher, first)
 }
 
@@ -179,7 +288,7 @@ mod tests {
     use std::fs;
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::process::{Command, Stdio};
 
     const APPIMAGE: &str = "/a/H.AppImage";
     const LAUNCHER: &str = "/h/.local/bin/harness";
@@ -188,6 +297,11 @@ mod tests {
 
     fn exec() -> String {
         exec_line(Path::new(APPIMAGE), Path::new(LAUNCHER)).unwrap()
+    }
+
+    /// The entry with the installer's `Exec=` line made the app's, and nothing else changed.
+    fn owned(entry: &str) -> String {
+        entry.replace(INSTALLERS, &format!("Exec={}", exec()))
     }
 
     /// What a session that reads the entry itself (GLib's way) runs for an `Exec=` value: the string's escape (`\\`),
@@ -363,7 +477,14 @@ mod tests {
         // Both ways a session reads the entry.
         let run = |reading: fn(&str) -> Vec<String>| {
             let argv = reading(&exec_line(&appimage, &launcher).unwrap());
-            let output = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
+            let child = {
+                // As around every spawn (cli::spawn_lock); the wait runs without it.
+                let _spawning = crate::cli::spawn_lock();
+                let mut command = Command::new(&argv[0]);
+                command.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+                command.spawn().unwrap()
+            };
+            let output = child.wait_with_output().unwrap();
             assert!(output.status.success(), "{argv:?}: {output:?}");
             String::from_utf8(output.stdout).unwrap()
         };
@@ -380,7 +501,7 @@ mod tests {
     fn a_fresh_entry_is_dial_linuxs_format() {
         assert_eq!(
             fresh("X"),
-            "[Desktop Entry]\nType=Application\nName=Harness\nExec=X\nX-GNOME-Autostart-enabled=true\n"
+            "[Desktop Entry]\nType=Application\nName=Harness Device\nExec=X\nX-GNOME-Autostart-enabled=true\n"
         );
     }
 
@@ -402,12 +523,100 @@ mod tests {
         }
     }
 
+    /// The lines install.sh's login_entry_off looks for, whole (`grep -x`).
+    const INSTALLERS_OFF: [&str; 3] =
+        ["Hidden=true", "X-GNOME-Autostart-enabled=false", "X-MATE-Autostart-enabled=false"];
+
+    #[test]
+    fn the_row_is_on_while_an_entry_is_there_and_not_off() {
+        assert!(!is_on(None));
+        assert!(is_on(Some(&fresh(&exec()))));
+        // The installer's own, which starts the daemon.
+        assert!(is_on(Some(&format!("[Desktop Entry]\nType=Application\nName=Harness\n{INSTALLERS}\n"))));
+        for off in INSTALLERS_OFF {
+            assert!(!is_on(Some(&format!("{}{off}\n", fresh(&exec())))), "{off}");
+        }
+    }
+
+    #[test]
+    fn off_is_one_line_every_desktop_and_the_installer_read() {
+        let off = "[Desktop Entry]\nHidden=true\nType=Application\n";
+        assert_eq!(turned_off("[Desktop Entry]\nType=Application\n"), off);
+        // Never a second Hidden key.
+        for hidden in ["Hidden=false\n", "Hidden = false\n", "Hidden=true\n"] {
+            assert_eq!(turned_off(&format!("[Desktop Entry]\nType=Application\n{hidden}")), off, "{hidden}");
+        }
+        // In the entry's own group, and the rest kept.
+        let grouped = "# mine\n[Desktop Entry]\nType=Application\n\n[Desktop Action x]\nExec=x\n";
+        let expected = "# mine\n[Desktop Entry]\nHidden=true\nType=Application\n\n[Desktop Action x]\nExec=x\n";
+        assert_eq!(turned_off(grouped), expected);
+        // No header, no last newline: a line of its own.
+        assert_eq!(turned_off("Type=Application"), "Type=Application\nHidden=true\n");
+        for entry in [fresh(&exec()), "Type=Application".into(), "[Desktop Entry]".into()] {
+            let entry = turned_off(&entry);
+            assert!(entry.lines().any(|line| INSTALLERS_OFF.contains(&line)), "{entry}");
+            // The app's next start leaves it off, as an update's does.
+            assert_eq!(change(Some(&entry), &exec(), false), Change::Leave);
+        }
+    }
+
+    #[test]
+    fn on_again_is_the_apps_entry_with_no_line_that_says_off() {
+        assert_eq!(turned_on(None, &exec()), fresh(&exec()));
+        assert_eq!(turned_on(Some(&turned_off(&fresh(&exec()))), &exec()), fresh(&exec()));
+        for off in INSTALLERS_OFF.into_iter().chain(["Hidden = true"]) {
+            let entry = format!("[Desktop Entry]\nType=Application\nName=Harness\n{INSTALLERS}\n{off}\nX-Mine=kept\n");
+            let on = turned_on(Some(&entry), &exec());
+            let expected =
+                format!("[Desktop Entry]\nType=Application\nName=Harness Device\nExec={}\nX-Mine=kept\n", exec());
+            assert_eq!(on, expected, "{off}");
+            assert!(is_on(Some(&on)), "{off}");
+        }
+    }
+
+    #[test]
+    fn a_click_writes_the_entry_and_off_outlasts_a_new_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, entry) = (dir.path().join("H.AppImage"), entry_path(None, dir.path()));
+        let (launcher, moved) = (Path::new(LAUNCHER), dir.path().join("moved").join("H.AppImage"));
+        let read = || fs::read_to_string(&entry).ok();
+        // Off with no entry: it is off already, and nothing is written.
+        assert_eq!(set(&entry, Some(&file), launcher, false), Ok(()));
+        assert_eq!(read(), None);
+        assert_eq!(set(&entry, Some(&file), launcher, true), Ok(()));
+        assert!(is_on(read().as_deref()));
+        assert_eq!(set(&entry, Some(&file), launcher, false), Ok(()));
+        let off = read();
+        assert!(off.is_some() && !is_on(off.as_deref()), "{off:?}");
+        // A new launch, and an update's, from another file.
+        for file in [&file, &moved] {
+            assert_eq!(apply(&entry, Some(file), launcher, false), Ok(false));
+            assert_eq!(read(), off);
+        }
+        // Off needs no AppImage. On does, and one that cannot be written leaves the entry off.
+        assert_eq!(set(&entry, None, launcher, false), Ok(()));
+        assert_eq!(set(&entry, None, launcher, true), Err("Login item not set (not an AppImage).".into()));
+        assert_eq!(read(), off);
+        assert_eq!(set(&entry, Some(&moved), launcher, true), Ok(()));
+        assert_eq!(read(), Some(fresh(&exec_line(&moved, launcher).unwrap())));
+        // One that cannot be read is an error with its code, never an entry written over it.
+        fs::remove_file(&entry).unwrap();
+        fs::create_dir(&entry).unwrap();
+        assert_eq!(on_at(&entry), Err(format!("Login item not read (error {}).", libc::EISDIR)));
+        for on in [true, false] {
+            assert_eq!(
+                set(&entry, Some(&file), launcher, on),
+                Err(format!("Login item not set (error {}).", libc::EISDIR))
+            );
+        }
+    }
+
     #[test]
     fn an_entry_that_is_on_is_taken_over_and_keeps_its_other_lines() {
         let installers = format!(
             "[Desktop Entry]\nType=Application\nName=Harness\n{INSTALLERS}\nX-GNOME-Autostart-enabled=true\nHidden=false\n"
         );
-        let taken = installers.replace(INSTALLERS, &format!("Exec={}", exec()));
+        let taken = owned(&installers).replace("Name=Harness\n", "Name=Harness Device\n");
         // An older AppImage's line too: another path is not this app's own.
         let moved = installers.replace(
             INSTALLERS,
@@ -421,10 +630,85 @@ mod tests {
     }
 
     #[test]
-    fn the_apps_own_entry_is_not_rewritten() {
-        let own = fresh(&exec());
+    fn a_taken_over_entry_without_a_name_gets_one() {
+        // After the group's Type= line.
+        let typed = format!("[Desktop Entry]\nType=Application\n{INSTALLERS}\nHidden=false\n");
+        let named = format!("[Desktop Entry]\nType=Application\nName=Harness Device\n{INSTALLERS}\nHidden=false\n");
+        assert_eq!(change(Some(&typed), &exec(), false), Change::Write(owned(&named)));
+        // With none, right after the header.
+        let untyped = format!("[Desktop Entry]\n{INSTALLERS}\nHidden=false\n");
+        let named = format!("[Desktop Entry]\nName=Harness Device\n{INSTALLERS}\nHidden=false\n");
+        assert_eq!(change(Some(&untyped), &exec(), false), Change::Write(owned(&named)));
+        // A Type= line last, with no newline: the name goes on a line of its own.
+        let last = format!("[Desktop Entry]\n{INSTALLERS}\nType=Application");
+        let named = format!("[Desktop Entry]\n{INSTALLERS}\nType=Application\nName=Harness Device\n");
+        assert_eq!(change(Some(&last), &exec(), false), Change::Write(owned(&named)));
+    }
+
+    #[test]
+    fn a_name_the_person_gave_is_kept() {
+        let mine = format!("[Desktop Entry]\nType=Application\nName=My dial\n{INSTALLERS}\nHidden=false\n");
+        assert_eq!(change(Some(&mine), &exec(), false), Change::Write(owned(&mine)));
         for first in [true, false] {
-            assert_eq!(change(Some(&own), &exec(), first), Change::Leave);
+            assert_eq!(change(Some(&owned(&mine)), &exec(), first), Change::Leave);
+        }
+    }
+
+    #[test]
+    fn localized_names_and_other_groups_are_kept() {
+        let localized = format!("[Desktop Entry]\nType=Application\nName[vi]=Harness\nName=Harness\n{INSTALLERS}\n");
+        let renamed = localized.replace("\nName=Harness\n", "\nName=Harness Device\n");
+        assert_eq!(change(Some(&localized), &exec(), false), Change::Write(owned(&renamed)));
+        assert_eq!(change(Some(&owned(&localized)), &exec(), false), Change::Write(owned(&renamed)));
+        // Another group's Name= is that group's: the entry's own goes in [Desktop Entry].
+        let action = "\n[Desktop Action x]\nName=Harness\nExec=x\n";
+        let grouped = format!("[Desktop Entry]\nType=Application\n{INSTALLERS}\n{action}");
+        let named = format!("[Desktop Entry]\nType=Application\nName=Harness Device\n{INSTALLERS}\n{action}");
+        assert_eq!(change(Some(&grouped), &exec(), false), Change::Write(owned(&named)));
+        assert_eq!(change(Some(&owned(&grouped)), &exec(), false), Change::Leave);
+    }
+
+    #[test]
+    fn a_name_with_spaces_around_the_equals_is_the_name_line() {
+        // Read as is_off reads a line: the one name line, never a second Name key.
+        let spaced = format!("[Desktop Entry]\nType=Application\nName = Harness\n{INSTALLERS}\n");
+        let renamed = spaced.replace("Name = Harness", "Name=Harness Device");
+        assert_eq!(change(Some(&spaced), &exec(), false), Change::Write(owned(&renamed)));
+        assert_eq!(change(Some(&owned(&spaced)), &exec(), false), Change::Write(owned(&renamed)));
+        let mine = format!("[Desktop Entry]\nType=Application\nName = My dial\n{INSTALLERS}\n");
+        assert_eq!(change(Some(&mine), &exec(), false), Change::Write(owned(&mine)));
+    }
+
+    #[test]
+    fn an_entry_without_the_header_gets_no_name() {
+        let named = format!("Type=Application\nName=Harness\n{INSTALLERS}\n");
+        for entry in [format!("Type=Application\n{INSTALLERS}\n"), named] {
+            assert_eq!(change(Some(&entry), &exec(), false), Change::Write(owned(&entry)));
+            assert_eq!(change(Some(&owned(&entry)), &exec(), false), Change::Leave);
+        }
+    }
+
+    #[test]
+    fn the_apps_own_entry_named_harness_is_renamed_once() {
+        // As the app wrote it while it was named Harness.
+        let old = format!(
+            "[Desktop Entry]\nType=Application\nName=Harness\nExec={}\nX-GNOME-Autostart-enabled=true\n",
+            exec()
+        );
+        let renamed = old.replace("Name=Harness\n", "Name=Harness Device\n");
+        for first in [true, false] {
+            assert_eq!(change(Some(&old), &exec(), first), Change::Write(renamed.clone()));
+            assert_eq!(change(Some(&renamed), &exec(), first), Change::Leave);
+        }
+    }
+
+    #[test]
+    fn the_apps_own_entry_is_not_rewritten() {
+        let unnamed = format!("[Desktop Entry]\nType=Application\nExec={}\n", exec());
+        for own in [fresh(&exec()), unnamed] {
+            for first in [true, false] {
+                assert_eq!(change(Some(&own), &exec(), first), Change::Leave);
+            }
         }
     }
 

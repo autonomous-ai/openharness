@@ -1,0 +1,10 @@
+{
+  "name": "booking-mail",
+  "version": "1.5.2",
+  "private": true,
+  "description": "Court booking confirmations for members, from Courtpennant's booking webhooks.",
+  "scripts": {
+    "test": "node --test",
+    "preview": "node scripts/preview.js"
+  }
+}

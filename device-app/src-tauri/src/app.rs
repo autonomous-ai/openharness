@@ -5,18 +5,27 @@ use crate::keepalive::{Keep, KeepAlive};
 use crate::logs::reason;
 use crate::model::{about_credits, due, menu, menu_log};
 use crate::types::{
-    Action, AppState, AppUpdate, CliState, Daemon, Effect, Event, FollowState, LoginEvent, LogsExport, MenuAction,
-    MenuItem, NotifyMode, Phase, Saved, Screen, UpdateFailure, View,
+    Action, AppState, AppUpdate, CliState, Daemon, Effect, Event, LoginEvent, LogsExport, MenuAction, MenuItem,
+    NotifyMode, Phase, Saved, Screen, UpdateFailure, View,
 };
+use crate::update::{newer, plain_version};
+use std::ffi::OsString;
 
 /// The menu reads the account and the CLI's version again at most this often.
 const READ_EVERY_SECS: u64 = 60;
+
+/// Account reads in a round while the account is unknown: a CLI's first cold start can outlast a read's deadline, and
+/// an unknown account offers no sign-in.
+const ACCOUNT_TRIES: u32 = 4;
 
 /// The app asks for its own update at most this often: as often as the CLI's updater.
 const CHECK_EVERY_SECS: u64 = 60;
 
 /// The longest a version whose download, signature or install failed waits to be tried again.
 const RETRY_MAX_SECS: u64 = 3_600;
+
+/// The one launch argument the app reads, from its Windows installer (installer-hooks.nsh).
+const HELD_ARGUMENT: &str = "--update-held=";
 
 /// Where a person whose app cannot replace itself gets the new one. Fixed: nothing of the manifest reaches `open`.
 const DEVICE_PAGE: &str = "https://harness.autonomous.ai/device";
@@ -39,11 +48,15 @@ pub struct App {
     step: &'static str,
     /// The CLI was found and the account has not answered since: its first answer chooses the first screen.
     awaiting_account: bool,
-    /// The follow state the log said last: None until a door is told.
-    follow_said: Option<bool>,
     /// The last time an event told, for the keep-alive.
     now: u64,
     last_read: u64,
+    /// Account reads that have not answered: an empty answer asks again only when none runs, so runs never pile.
+    reading: u32,
+    /// Account reads in this round, the first included.
+    tries: u32,
+    /// An empty answer left the account unknown: the next tick asks again.
+    ask_again: bool,
     /// The app started the daemon: its first status line reads the account again, at once, as a read made while it
     /// was down may have needed it.
     read_when_up: bool,
@@ -67,6 +80,8 @@ pub struct App {
     install_exits_app: bool,
     /// An update is downloaded where installing ends the app: it installs on the first tick with nothing running.
     install_held: bool,
+    /// Why the login item could not be read, last said: a read every 5 s (Linux) says it once.
+    login_unread: Option<String>,
 }
 
 impl App {
@@ -84,11 +99,11 @@ impl App {
             dial: None,
             signed_in: None,
             desktop_installed,
+            starts_at_login: false,
             saved,
             app_update: AppUpdate::None,
             cli_version: None,
             logs: LogsExport::Idle,
-            follow: FollowState::default(),
         };
         let mut app = App {
             state,
@@ -99,9 +114,11 @@ impl App {
             login: None,
             step: GETTING_READY,
             awaiting_account: false,
-            follow_said: None,
             now,
             last_read: now,
+            reading: 0,
+            tries: 0,
+            ask_again: false,
             read_when_up: false,
             desktop_running: false,
             checked_at: None,
@@ -112,17 +129,19 @@ impl App {
             relaunch: false,
             install_exits_app,
             install_held: false,
+            login_unread: None,
         };
         let mut effects = Vec::new();
+        if !saved.login_item {
+            effects.push(Effect::RegisterLoginItem);
+        }
+        effects.push(Effect::ReadLoginItem);
         // A CLI seen once and gone now was removed on purpose: it stays Removed, never installed on its own.
         if cli_found {
             app.found(&mut effects);
             effects.push(Effect::SpawnWatch);
         } else if !saved.cli_seen {
             app.install(&mut effects);
-        }
-        if !saved.login_item {
-            effects.push(Effect::RegisterLoginItem);
         }
         app.send_menu(&mut effects);
         (app, effects)
@@ -133,6 +152,31 @@ impl App {
         self.apply(event, &mut effects);
         self.send_menu(&mut effects);
         effects
+    }
+
+    /// The launch's arguments, after the program's own path. The app reads one, which only its Windows installer
+    /// passes: `--update-held=<version>,<tries>` when an update found harness-device.exe held or could not move it
+    /// aside, or failed and put it back, installed nothing and started this app again (installer-hooks.nsh). That
+    /// version then waits as one whose install failed `tries` times, from this start, so a file held for good costs a
+    /// growing wait, not a download every half minute; a newer version is tried at once. An installer that did install passes the same argument on
+    /// to the version it installed, which is then told to wait for itself, and the updater passes the app's arguments
+    /// on to every later relaunch: so a held version that is not newer than this app's `own` version is dropped,
+    /// unsaid. Anything else is ignored and said once, without its text.
+    pub fn launched(&mut self, args: &[OsString], own: &str) -> Vec<Effect> {
+        let held = match args {
+            [arg] => arg.to_str().and_then(held_argument),
+            _ => None,
+        };
+        match held {
+            Some((version, _)) if !newer(&version, own) => Vec::new(),
+            Some((version, tries)) => {
+                let line = format!("update: held {version} (try {tries}), retry after {} s", retry_wait(tries));
+                self.failed = Some(Failed { version, tries, at: self.now });
+                vec![Effect::Log(line)]
+            }
+            None if args.is_empty() => Vec::new(),
+            None => vec![Effect::Log("update: ignored launch argument".into())],
+        }
     }
 
     /// The binary keeps the view each Show hands it; only the tests ask the rules.
@@ -147,12 +191,14 @@ impl App {
                 self.now = now;
                 if self.relaunch && !self.relaunch_waits() {
                     self.relaunch = false;
+                    self.forget_unanswered(effects);
                     self.stop_watch(effects);
                     effects.push(Effect::Relaunch);
                     return;
                 }
                 if self.install_held && !self.relaunch_waits() {
                     self.install_held = false;
+                    self.forget_unanswered(effects);
                     self.installing();
                     // Drawn and said first: the install ends this process before anything after it runs.
                     self.send_menu(effects);
@@ -173,6 +219,11 @@ impl App {
                     CliState::Removed | CliState::InstallFailed => effects.push(Effect::FindCli),
                     CliState::Installing => {}
                 }
+                // A sign-in that finished meanwhile knows the account: no retry then.
+                let unknown = self.state.cli == CliState::Found && self.state.signed_in.is_none();
+                if std::mem::take(&mut self.ask_again) && unknown {
+                    self.ask(effects);
+                }
                 self.desktop_running = desktop_running;
                 // abs_diff: a clock set back checks too.
                 let due = self.checked_at.is_none_or(|at| now.abs_diff(at) >= CHECK_EVERY_SECS);
@@ -185,6 +236,7 @@ impl App {
             Event::MenuOpened { now, desktop_installed } => {
                 self.now = now;
                 self.state.desktop_installed = desktop_installed;
+                effects.push(Effect::ReadLoginItem);
                 // abs_diff: a clock set back reads again too.
                 if self.state.cli == CliState::Found && now.abs_diff(self.last_read) >= READ_EVERY_SECS {
                     self.read(effects);
@@ -204,6 +256,8 @@ impl App {
                 self.state.signed_in = None;
                 self.state.cli_version = None;
                 self.awaiting_account = false;
+                self.reading = 0;
+                self.ask_again = false;
                 if self.window.is_some() {
                     self.show(None, effects);
                 }
@@ -252,10 +306,16 @@ impl App {
                     self.show(Some(screen_at(Screen::Install, Phase::Failed, lines)), effects);
                 }
             }
-            // A read that failed keeps the last answer.
+            // A read that failed keeps the last answer. Only a real answer chooses the first screen: unknown is not
+            // signed out.
             Event::Auth(answer) if self.state.cli == CliState::Found => {
-                self.state.signed_in = answer.or(self.state.signed_in);
-                self.first_screen(effects);
+                self.reading = self.reading.saturating_sub(1);
+                if answer.is_some() {
+                    self.state.signed_in = answer;
+                    self.first_screen(effects);
+                } else if self.state.signed_in.is_none() && self.reading == 0 {
+                    self.no_answer(effects);
+                }
             }
             Event::CliVersion(version) if self.state.cli == CliState::Found => {
                 self.state.cli_version = version.or(self.state.cli_version.take());
@@ -267,6 +327,22 @@ impl App {
             Event::LoginItem(registered) => {
                 if registered {
                     self.remember(|saved| saved.login_item = true, effects);
+                }
+            }
+            Event::PointerOver => effects.push(Effect::ReadLoginItem),
+            Event::StartsAtLogin(Ok(on)) => {
+                self.login_unread = None;
+                self.state.starts_at_login = on;
+                // On is registered, by whoever: taken away after this, it is not registered again.
+                if on {
+                    self.remember(|saved| saved.login_item = true, effects);
+                }
+            }
+            // The row keeps what the system last said.
+            Event::StartsAtLogin(Err(why)) => {
+                if self.login_unread.as_ref() != Some(&why) {
+                    effects.push(Effect::Log(format!("login item: {why}")));
+                    self.login_unread = Some(why);
                 }
             }
             Event::Menu(action) => match action {
@@ -282,6 +358,21 @@ impl App {
                     let mode = if action == MenuAction::NotifyFull { NotifyMode::Full } else { NotifyMode::You };
                     effects.push(Effect::SetNotify(mode));
                     // As Sound's: the check moves when the watch's next line says the mode was saved.
+                    effects.push(Effect::Menu(self.menu.clone()));
+                }
+                MenuAction::Voice(lang) => {
+                    effects.push(Effect::SetVoice(lang));
+                    // As Sound's: the check moves when the watch's next line says the language was saved.
+                    effects.push(Effect::Menu(self.menu.clone()));
+                }
+                MenuAction::LoginOn | MenuAction::LoginOff => {
+                    let on = action == MenuAction::LoginOn;
+                    // Their choice stands: a first registration that never worked is not tried again over it.
+                    if !on {
+                        self.remember(|saved| saved.login_item = true, effects);
+                    }
+                    effects.extend([Effect::SetLoginItem(on), Effect::ReadLoginItem]);
+                    // As Sound's: the check moves when the system says the item did.
                     effects.push(Effect::Menu(self.menu.clone()));
                 }
                 MenuAction::Update => effects.push(Effect::OpenUrl(DEVICE_PAGE.into())),
@@ -303,34 +394,14 @@ impl App {
             Event::Act(action) => self.act(action, effects),
             // Decision 2: closing answers an offer, and never stops what runs.
             Event::WindowClosed => {
-                // Closing Sign in is its Later: the Follow screen waiting behind it shows.
+                // Closing Sign in is its Later.
                 if self.showing(Screen::SignIn) {
                     self.remember(|saved| saved.asked_sign_in = true, effects);
                     self.next(effects);
                     return;
                 }
-                // Closing the Follow screen is Not now.
+                // Any other screen closes.
                 self.show(None, effects);
-            }
-            Event::Follow { trusted, gated } => {
-                // Said at start, so a Mac that starts without the permission says so, then at each change. No door
-                // has nothing to say: it is no missing permission.
-                if (trusted || gated) && self.follow_said != Some(trusted) {
-                    let word = if trusted { "on" } else { "off · no permission" };
-                    effects.push(Effect::Log(format!("chatgpt: follow {word}")));
-                    self.follow_said = Some(trusted);
-                }
-                self.state.follow = FollowState { trusted, gated };
-                // The permission is what the screen asked for: it closes, and only it.
-                if trusted && self.showing(Screen::Follow) {
-                    self.show(None, effects);
-                }
-                // Asked once by itself, remembered once it shows (`show`), and only when it is the screen due and
-                // nothing shows: before the first screen is chosen, or with Install or Sign in due, it waits, and
-                // first_screen or next() shows it after them.
-                if self.window.is_none() && !self.awaiting_account && due(&self.state) == Some(Screen::Follow) {
-                    self.show(Some(self.view_of(Screen::Follow)), effects);
-                }
             }
             // Nothing newer: a row that offered a version goes, as this app is at least as new.
             Event::UpdateChecked(None) => {
@@ -345,8 +416,7 @@ impl App {
                 // two checks, then four, eight, up to an hour, as the CLI's updater waits on a build it refused. A
                 // newer version is tried at once.
                 if let Some(failed) = self.failed.as_ref().filter(|failed| failed.version == version) {
-                    let wait = (CHECK_EVERY_SECS << failed.tries.min(6)).min(RETRY_MAX_SECS);
-                    if self.now.abs_diff(failed.at) < wait {
+                    if self.now.abs_diff(failed.at) < retry_wait(failed.tries) {
                         self.updating = false;
                         return;
                     }
@@ -436,10 +506,27 @@ impl App {
         self.state.cli == CliState::Installing || self.login.is_some()
     }
 
-    /// The relaunch, and an install that ends the app, would also cut short a daemon start or what the window shows,
-    /// so they wait for them too; a check does not, as the first launch's window is open right after the CLI install.
+    /// The relaunch, and an install that ends the app, would cut short a run or a daemon start, so they wait for
+    /// them, each bounded by its deadline. Never for the window: it has no deadline, so it held the update for as
+    /// long as it stayed open, and its screens hold nothing typed, so the new process shows them again.
     fn relaunch_waits(&self) -> bool {
-        self.running() || self.keep.starting() || self.window.is_some()
+        self.running() || self.keep.starting()
+    }
+
+    /// The process ends with the window open, its screen never answered, so the new process asks again: Sign in opened
+    /// from the menu was asked before. Sign in that shows though this computer signed in elsewhere is no question left.
+    /// A first CLI install that failed runs again at the start by itself.
+    fn forget_unanswered(&mut self, effects: &mut Vec<Effect>) {
+        let Some(screen) = self.window.as_ref().map(|shown| shown.screen) else { return };
+        let signed_in = self.state.signed_in == Some(true);
+        self.remember(
+            |saved| match screen {
+                Screen::SignIn if !signed_in => saved.asked_sign_in = false,
+                Screen::SignIn => {}
+                Screen::Install => {}
+            },
+            effects,
+        );
     }
 
     /// Only a button the window shows does something, so a second click on one that started a run does nothing.
@@ -462,18 +549,6 @@ impl App {
                 effects.push(Effect::CancelLogin);
                 self.show(Some(screen_at(Screen::SignIn, Phase::Offer, Vec::new())), effects);
             }
-            // macOS shows its dialog only the first time it is asked: after that, the Accessibility list opens too. The
-            // window closes at once, out of the way of either.
-            (Screen::Follow, Phase::Offer, Action::Allow) => {
-                effects.push(Effect::AskAx);
-                if self.state.saved.asked_ax {
-                    effects.push(Effect::OpenAxSettings);
-                }
-                self.remember(|saved| saved.asked_ax = true, effects);
-                effects.push(Effect::Log("chatgpt: asked".into()));
-                self.show(None, effects);
-            }
-            (Screen::Follow, Phase::Offer, Action::Later) => self.show(None, effects),
             _ => {}
         }
     }
@@ -512,6 +587,7 @@ impl App {
         self.login = None;
         self.state.signed_in = Some(true);
         self.remember(|saved| saved.asked_sign_in = true, effects);
+        self.reading += 1;
         effects.push(Effect::ReadAuth);
         if self.showing(Screen::SignIn) {
             self.next(effects);
@@ -548,9 +624,35 @@ impl App {
         self.show(Some(self.view_of(Screen::Install)), effects);
     }
 
+    /// A new round of reads, with its own tries. The menu's minute counts from a round's start.
     fn read(&mut self, effects: &mut Vec<Effect>) {
-        effects.extend([Effect::ReadAuth, Effect::ReadVersion]);
+        self.tries = 0;
+        self.ask_again = false;
         self.last_read = self.now;
+        effects.push(Effect::ReadVersion);
+        self.ask(effects);
+    }
+
+    /// The account alone: a retry asks no version, which only About shows, beside a slow cold start.
+    fn ask(&mut self, effects: &mut Vec<Effect>) {
+        effects.push(Effect::ReadAuth);
+        self.reading += 1;
+        self.tries += 1;
+    }
+
+    /// The account is still unknown and no read runs: the next tick asks again, while the round has tries left.
+    fn no_answer(&mut self, effects: &mut Vec<Effect>) {
+        if self.tries < ACCOUNT_TRIES {
+            self.ask_again = true;
+            let next = self.tries + 1;
+            effects.push(Effect::Log(format!("account: no answer; asking again ({next} of {ACCOUNT_TRIES})")));
+        } else {
+            effects.push(Effect::Log(format!("account: no answer after {ACCOUNT_TRIES} tries")));
+            // The install has finished: its screen gives way, as at an answer.
+            if self.showing(Screen::Install) {
+                self.next(effects);
+            }
+        }
     }
 
     /// At the account's first answer, the window shows the screen that is due. A window that shows another screen keeps
@@ -579,7 +681,6 @@ impl App {
         match screen {
             Screen::Install => screen_at(screen, Phase::Working, vec![self.step.to_string()]),
             Screen::SignIn => self.login.clone().unwrap_or_else(|| screen_at(screen, Phase::Offer, Vec::new())),
-            Screen::Follow => screen_at(screen, Phase::Offer, Vec::new()),
         }
     }
 
@@ -595,10 +696,6 @@ impl App {
     }
 
     fn show(&mut self, view: Option<View>, effects: &mut Vec<Effect>) {
-        // The Follow screen counts as asked once it shows: one the app quit before is asked at the next start.
-        if view.as_ref().is_some_and(|shown| shown.screen == Screen::Follow) {
-            self.remember(|saved| saved.asked_follow = true, effects);
-        }
         self.window = view.clone();
         effects.push(Effect::Show(view));
     }
@@ -637,6 +734,23 @@ struct Failed {
     at: u64,
 }
 
+/// How long a version that failed `tries` times waits: two checks, then four, eight, up to an hour.
+fn retry_wait(tries: u32) -> u64 {
+    (CHECK_EVERY_SECS << tries.min(6)).min(RETRY_MAX_SECS)
+}
+
+/// `--update-held=<version>,<tries>` and nothing else: a version as the manifest's (X.Y.Z, `plain_version`), and tries
+/// from 1 to 99 written plain, as the installer writes them. None for any other text.
+fn held_argument(arg: &str) -> Option<(String, u32)> {
+    let (version, tries) = arg.strip_prefix(HELD_ARGUMENT)?.split_once(',')?;
+    let plain =
+        matches!(tries.len(), 1 | 2) && !tries.starts_with('0') && tries.bytes().all(|byte| byte.is_ascii_digit());
+    if !plain {
+        return None;
+    }
+    Some((plain_version(version)?, tries.parse().ok()?))
+}
+
 fn screen_at(screen: Screen, phase: Phase, lines: Vec<String>) -> View {
     View { screen, phase, lines }
 }
@@ -645,10 +759,12 @@ fn screen_at(screen: Screen, phase: Phase, lines: Vec<String>) -> View {
 mod tests {
     use super::*;
     use crate::install::{DOWNLOADING_HARNESS, GETTING_READY, INSTALLING_TMUX};
+    use crate::model::UPDATING_APP;
     use crate::types::{
         Action, DialStatus, Effect, Event, ExportFailure, Exported, LoginEvent, MenuAction, MenuItem, NotifyMode,
-        Phase, Saved, Screen, UpdateFailure, View,
+        Phase, Saved, Screen, UpdateFailure, View, VoiceLang,
     };
+    use std::ffi::OsString;
     use std::path::PathBuf;
 
     /// Second 0 of a minute.
@@ -658,14 +774,7 @@ mod tests {
     const M1: u64 = 60;
 
     /// A CLI seen before and a login item registered: only what each test does is saved.
-    const SEEN: Saved = Saved {
-        version: 1,
-        cli_seen: true,
-        asked_sign_in: false,
-        login_item: true,
-        asked_follow: false,
-        asked_ax: false,
-    };
+    const SEEN: Saved = Saved { version: 1, cli_seen: true, asked_sign_in: false, login_item: true };
 
     fn found() -> App {
         found_where(false)
@@ -808,15 +917,18 @@ mod tests {
     #[test]
     fn a_cli_that_was_seen_and_is_gone_is_never_reinstalled() {
         let (app, effects) = App::new(SEEN, false, false, B, false);
-        assert!(effects.iter().all(|effect| matches!(effect, Effect::Menu(_) | Effect::Log(_))), "{effects:?}");
-        assert_eq!(rows(&effects), ["Harness removed", "Install", "About", "Quit"]);
+        assert!(
+            effects.iter().all(|effect| matches!(effect, Effect::Menu(_) | Effect::Log(_) | Effect::ReadLoginItem)),
+            "{effects:?}"
+        );
+        assert_eq!(rows(&effects), ["Harness removed", "Install", "Start at login", "About", "Quit"]);
         assert_eq!(app.view(), None);
 
         let mut app = found();
         let effects = app.handle(Event::Cli(false));
         assert!(has(&effects, &Effect::StopWatch));
         assert!(!has(&effects, &Effect::RunInstall));
-        assert_eq!(rows(&effects), ["Harness removed", "Install", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Harness removed", "Install", "Start at login", "About", "Quit"]);
     }
 
     #[test]
@@ -826,7 +938,7 @@ mod tests {
         let effects = app.handle(Event::Cli(false));
         assert!(has(&effects, &Effect::StopWatch));
         assert_eq!(shows(&effects), [None]);
-        assert_eq!(rows(&effects), ["Harness removed", "Install", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Harness removed", "Install", "Start at login", "About", "Quit"]);
 
         // The sign-in it was running is gone with it: a CLI that comes back can sign in again.
         app.handle(Event::Cli(true));
@@ -839,7 +951,7 @@ mod tests {
         let mut app = found();
         let mut effects = app.handle(Event::Cli(false));
         effects.extend(app.handle(Event::Auth(Some(true))));
-        assert_eq!(rows(&effects), ["Harness removed", "Install", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Harness removed", "Install", "Start at login", "About", "Quit"]);
     }
 
     #[test]
@@ -855,6 +967,114 @@ mod tests {
 
         let (mut app, _) = App::new(saved, true, false, B, false);
         assert!(app.handle(Event::LoginItem(false)).is_empty());
+    }
+
+    /// The Start at login row of the last menu sent.
+    fn login_row(effects: &[Effect]) -> MenuItem {
+        let row = |item: &MenuItem| matches!(item, MenuItem::Check(_, label, _) if label == "Start at login");
+        menu_of(effects).into_iter().find(row).expect("a Start at login row")
+    }
+
+    fn login_on() -> MenuItem {
+        MenuItem::Check(MenuAction::LoginOff, "Start at login".into(), true)
+    }
+
+    fn login_off() -> MenuItem {
+        MenuItem::Check(MenuAction::LoginOn, "Start at login".into(), false)
+    }
+
+    #[test]
+    fn the_login_item_is_read_at_start_and_when_the_menu_may_open() {
+        for (saved, cli) in [(Saved::default(), false), (SEEN, true), (SEEN, false)] {
+            let (mut app, effects) = App::new(saved, cli, false, B, false);
+            assert_eq!(count(&effects, &Effect::ReadLoginItem), 1, "{saved:?}");
+            // After a first registration, so it says what that left.
+            let at = |effect: &Effect| effects.iter().position(|each| each == effect);
+            assert!(at(&Effect::RegisterLoginItem) < at(&Effect::ReadLoginItem), "{saved:?}");
+            // Before anything the CLI answers, so no menu with the dial's rows shows an item that is on as off.
+            assert_eq!(at(&Effect::ReadLoginItem), Some(usize::from(!saved.login_item)), "{saved:?}");
+            // At each opening, with no wait between two, whatever became of the CLI.
+            for _ in 0..2 {
+                assert_eq!(app.handle(Event::PointerOver), [Effect::ReadLoginItem]);
+                let opened = app.handle(Event::MenuOpened { now: B + 1, desktop_installed: false });
+                assert_eq!(opened, [Effect::ReadLoginItem]);
+            }
+        }
+    }
+
+    #[test]
+    fn the_login_row_is_what_the_system_says() {
+        let mut app = found();
+        assert_eq!(login_row(&app.handle(Event::StartsAtLogin(Ok(true)))), login_on());
+        assert!(app.handle(Event::StartsAtLogin(Ok(true))).is_empty());
+        // Turned off in the system's own settings.
+        assert_eq!(login_row(&app.handle(Event::StartsAtLogin(Ok(false)))), login_off());
+        // It stays through what takes every row of the dial and the CLI away.
+        app.handle(Event::StartsAtLogin(Ok(true)));
+        assert_eq!(login_row(&app.handle(Event::Cli(false))), login_on());
+    }
+
+    #[test]
+    fn a_login_item_that_cannot_be_read_keeps_its_row_and_is_said_once() {
+        let mut app = found();
+        app.handle(Event::StartsAtLogin(Ok(true)));
+        let unread = |code: u32| Event::StartsAtLogin(Err(format!("Login item not read (error {code}).")));
+        let said = |code: u32| [Effect::Log(format!("login item: Login item not read (error {code})."))];
+        assert_eq!(app.handle(unread(13)), said(13));
+        // Linux reads it every 5 s: the same failure is not a line each time.
+        assert!(app.handle(unread(13)).is_empty());
+        assert_eq!(app.handle(unread(5)), said(5));
+        assert!(app.handle(Event::StartsAtLogin(Ok(true))).is_empty());
+        assert_eq!(app.handle(unread(5)), said(5));
+    }
+
+    #[test]
+    fn a_click_on_start_at_login_changes_it_and_draws_the_row_where_the_system_is() {
+        for on in [true, false] {
+            let mut app = found();
+            app.handle(Event::StartsAtLogin(Ok(!on)));
+            let menu = app.menu.clone();
+            let click = if on { MenuAction::LoginOn } else { MenuAction::LoginOff };
+            // A native check flips by itself: the menu drawn again puts it back until the system answers.
+            assert_eq!(
+                app.handle(Event::Menu(click)),
+                [Effect::SetLoginItem(on), Effect::ReadLoginItem, Effect::Menu(menu)]
+            );
+            // The change failed, or waits for System Settings: nothing moves.
+            assert!(app.handle(Event::StartsAtLogin(Ok(!on))).is_empty());
+            let row = if on { login_on() } else { login_off() };
+            assert_eq!(login_row(&app.handle(Event::StartsAtLogin(Ok(on)))), row);
+        }
+    }
+
+    /// The person's own off, though the first registration never worked: the next start does not register again.
+    #[test]
+    fn a_login_item_turned_off_from_the_menu_is_never_registered_again() {
+        let saved = Saved { cli_seen: true, ..Saved::default() };
+        let (mut app, _) = App::new(saved, true, false, B, false);
+        app.handle(Event::LoginItem(false));
+        let kept = Saved { login_item: true, ..saved };
+        assert!(has(&app.handle(Event::Menu(MenuAction::LoginOff)), &Effect::Save(kept)));
+        let (_, effects) = App::new(kept, true, false, B, false);
+        assert!(!has(&effects, &Effect::RegisterLoginItem));
+        // One that is on needs no first registration either: taken away in the system later, it stays away.
+        let (mut app, _) = App::new(saved, true, false, B, false);
+        assert!(!has(&app.handle(Event::Menu(MenuAction::LoginOn)), &Effect::Save(kept)));
+        assert!(has(&app.handle(Event::StartsAtLogin(Ok(true))), &Effect::Save(kept)));
+    }
+
+    /// The state an older version left, its item since removed or turned off in the system: the update's first start
+    /// reads the item and sets nothing.
+    #[test]
+    fn an_update_sets_no_login_item() {
+        for install_exits_app in [true, false] {
+            let (mut app, mut effects) = App::new(SEEN, true, false, B, install_exits_app);
+            effects.extend(app.handle(Event::StartsAtLogin(Ok(false))));
+            effects.extend(app.handle(Event::MenuOpened { now: B + 1, desktop_installed: false }));
+            effects.extend(app.handle(tick(B + 5)));
+            let sets = |effect: &Effect| matches!(effect, Effect::RegisterLoginItem | Effect::SetLoginItem(_));
+            assert!(!effects.iter().any(sets), "{effects:?}");
+        }
     }
 
     #[test]
@@ -1051,10 +1271,122 @@ mod tests {
         assert_eq!(reads(&app.handle(opened(B + 70, false))), [false; 2]);
 
         let effects = app.handle(opened(B + 80, true));
-        assert_eq!(rows(&effects), ["Starting Harness", "Open Harness", "Export logs", "About", "Quit"]);
-        assert_eq!(rows(&app.handle(opened(B + 90, false))), ["Starting Harness", "Export logs", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Starting Harness", "Start at login", "Open Tim", "Export logs", "About", "Quit"]);
+        assert_eq!(
+            rows(&app.handle(opened(B + 90, false))),
+            ["Starting Harness", "Start at login", "Export logs", "About", "Quit"]
+        );
 
         assert_eq!(reads(&removed().handle(opened(B + 120, false))), [false; 2]);
+    }
+
+    /// Whether the menu offers Sign in.
+    fn offers_sign_in(app: &App) -> bool {
+        app.menu.iter().any(|item| matches!(item, MenuItem::Action(MenuAction::SignIn, _)))
+    }
+
+    #[test]
+    fn an_account_read_with_no_answer_asks_again_at_the_next_tick() {
+        let reads = |effects: &[Effect]| [Effect::ReadAuth, Effect::ReadVersion].map(|read| has(effects, &read));
+        let mut app = found();
+        let effects = app.handle(Event::Auth(None));
+        assert_eq!(logs(&effects), ["account: no answer; asking again (2 of 4)"]);
+        assert_eq!(reads(&effects), [false; 2]);
+        assert!(shows(&effects).is_empty());
+        // Only the account is asked again: the version waits for the menu's next read, beside no second cold start.
+        assert_eq!(reads(&app.handle(tick(B + 5))), [true, false]);
+        assert_eq!(reads(&app.handle(tick(B + 10))), [false; 2]);
+
+        // Unknown is not signed out: the answer that comes then still offers sign-in, once.
+        let effects = answer(&mut app, false);
+        assert_eq!(shows(&effects), [shown(Screen::SignIn, Phase::Offer, &[])]);
+        assert!(rows(&effects).contains(&"Sign in…".to_string()));
+    }
+
+    #[test]
+    fn an_account_that_never_answers_is_asked_four_times_in_all() {
+        let mut app = found();
+        let mut asked = 1;
+        for now in [B + 5, B + 10, B + 15] {
+            app.handle(Event::Auth(None));
+            asked += count(&app.handle(tick(now)), &Effect::ReadAuth);
+        }
+        assert_eq!(asked, 4);
+        let effects = app.handle(Event::Auth(None));
+        assert_eq!(logs(&effects), ["account: no answer after 4 tries"]);
+        for now in [B + 20, B + 25] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        // Left unknown: nothing is offered on a guess.
+        assert_eq!(app.view(), None);
+        assert!(!offers_sign_in(&app));
+
+        // A later read starts its own four, and its answer still offers sign-in.
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        assert!(has(&app.handle(tick(B + 65)), &Effect::ReadAuth));
+        assert_eq!(shows(&answer(&mut app, false)), [shown(Screen::SignIn, Phase::Offer, &[])]);
+        assert!(offers_sign_in(&app));
+    }
+
+    #[test]
+    fn the_install_screen_waits_for_the_tries_then_closes() {
+        let mut app = fresh();
+        app.handle(Event::InstallDone(Ok(())));
+        for now in [B + 5, B + 10, B + 15] {
+            assert!(shows(&app.handle(Event::Auth(None))).is_empty());
+            assert!(has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        assert_eq!(shows(&app.handle(Event::Auth(None))), [None]);
+    }
+
+    #[test]
+    fn a_known_account_is_not_asked_again_early() {
+        let mut app = found();
+        answer(&mut app, false);
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        let effects = app.handle(Event::Auth(None));
+        assert!(logs(&effects).is_empty(), "{effects:?}");
+        for now in [B + 65, B + 70] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        assert!(offers_sign_in(&app));
+    }
+
+    #[test]
+    fn an_account_known_before_the_tick_is_not_asked_again() {
+        let mut app = found();
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        // A sign-in that finished meanwhile knows the account, and reads it once itself.
+        assert_eq!(count(&app.handle(login(LoginEvent::Done(Ok(())))), &Effect::ReadAuth), 1);
+        assert!(!has(&app.handle(tick(B + 5)), &Effect::ReadAuth));
+    }
+
+    #[test]
+    fn a_cli_found_again_counts_only_its_own_reads() {
+        let mut app = found();
+        // The first CLI goes with its read unanswered; its answer, late, is read by nothing.
+        app.handle(Event::Cli(false));
+        app.handle(Event::Auth(None));
+        app.handle(Event::Cli(true));
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        assert!(has(&app.handle(tick(B + 5)), &Effect::ReadAuth));
+    }
+
+    #[test]
+    fn no_account_read_is_asked_while_one_runs() {
+        let mut app = found();
+        for now in [B + 5, B + 10] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        // The menu's read runs beside the first: the first's empty answer waits for it.
+        assert!(has(&app.handle(Event::MenuOpened { now: B + 60, desktop_installed: false }), &Effect::ReadAuth));
+        assert!(logs(&app.handle(Event::Auth(None))).is_empty());
+        for now in [B + 65, B + 70] {
+            assert!(!has(&app.handle(tick(now)), &Effect::ReadAuth));
+        }
+        assert_eq!(logs(&app.handle(Event::Auth(None))), ["account: no answer; asking again (2 of 4)"]);
+        assert!(has(&app.handle(tick(B + 75)), &Effect::ReadAuth));
     }
 
     /// Whether any effect is about Orca, which the devices service sets up on its own.
@@ -1093,6 +1425,7 @@ mod tests {
                 problem: None,
                 muted: None,
                 notify: None,
+                voice_lang: None,
             })
         };
 
@@ -1128,12 +1461,39 @@ mod tests {
             problem: None,
             muted: None,
             notify: None,
+            voice_lang: None,
         };
         let menu = menu_of(&app.handle(Event::WatchLine(line)));
         // Twice over: a click remembers nothing, so the same click gives the same effects.
         for _ in 0..2 {
             for (action, on) in [(MenuAction::SoundOff, false), (MenuAction::SoundOn, true)] {
                 assert_eq!(app.handle(Event::Menu(action)), [Effect::SetSound(on), Effect::Menu(menu.clone())]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_voice_click_asks_the_dial_and_draws_the_menu_again() {
+        let mut app = found();
+        let line = DialStatus {
+            attached: true,
+            fw: Some("0.0.95".into()),
+            hw: None,
+            board: None,
+            updating: None,
+            problem: None,
+            muted: None,
+            notify: None,
+            voice_lang: None,
+        };
+        let menu = menu_of(&app.handle(Event::WatchLine(line)));
+        // Twice over: a click remembers nothing, so the same click gives the same effects.
+        for _ in 0..2 {
+            for lang in VoiceLang::ALL {
+                assert_eq!(
+                    app.handle(Event::Menu(MenuAction::Voice(lang))),
+                    [Effect::SetVoice(lang), Effect::Menu(menu.clone())]
+                );
             }
         }
     }
@@ -1151,17 +1511,24 @@ mod tests {
                 problem: None,
                 muted: Some(muted),
                 notify: None,
+                voice_lang: None,
             })
         };
         let checks = |effects: &[Effect]| -> Vec<MenuItem> {
-            menu_of(effects).into_iter().filter(|item| matches!(item, MenuItem::Check(..))).collect()
+            menu_of(effects)
+                .into_iter()
+                .filter(|item| matches!(item, MenuItem::Check(_, label, _) if label == "Sound"))
+                .collect()
         };
         let on = MenuItem::Check(MenuAction::SoundOff, "Sound".into(), true);
         let off = MenuItem::Check(MenuAction::SoundOn, "Sound".into(), false);
 
         let effects = app.handle(line(false));
         assert_eq!(checks(&effects), vec![on.clone()]);
-        assert!(has(&effects, &Effect::Log("menu: Device ready | Sound ✓ | Export logs | About | Quit".into())));
+        assert!(has(
+            &effects,
+            &Effect::Log("menu: Device ready | Sound ✓ | Start at login | Export logs | About | Quit".into())
+        ));
 
         // The click's own check flipped natively: the menu drawn again puts it back where the dial is.
         let effects = app.handle(Event::Menu(MenuAction::SoundOff));
@@ -1170,9 +1537,76 @@ mod tests {
 
         let effects = app.handle(line(true));
         assert_eq!(checks(&effects), [off]);
-        assert!(has(&effects, &Effect::Log("menu: Device ready | Sound | Export logs | About | Quit".into())));
+        assert!(has(
+            &effects,
+            &Effect::Log("menu: Device ready | Sound | Start at login | Export logs | About | Quit".into())
+        ));
 
         assert!(checks(&app.handle(Event::WatchExit(Some(3)))).is_empty());
+    }
+
+    #[test]
+    fn the_voice_check_follows_the_dial_not_the_click() {
+        let mut app = found();
+        let line = |voice_lang| {
+            Event::WatchLine(DialStatus {
+                attached: true,
+                fw: Some("0.0.95".into()),
+                hw: None,
+                board: None,
+                updating: None,
+                problem: None,
+                muted: None,
+                notify: None,
+                voice_lang,
+            })
+        };
+        let submenus = |effects: &[Effect]| -> Vec<MenuItem> {
+            menu_of(effects).into_iter().filter(|item| matches!(item, MenuItem::Submenu(..))).collect()
+        };
+        let checked = |held: Option<VoiceLang>| {
+            let choices = VoiceLang::ALL
+                .into_iter()
+                .map(|lang| MenuItem::Check(MenuAction::Voice(lang), lang.name().into(), held == Some(lang)))
+                .collect();
+            MenuItem::Submenu("Voice language".into(), choices)
+        };
+        let menu_line = |effects: &[Effect]| {
+            effects.iter().any(|effect| matches!(effect, Effect::Log(text) if text.starts_with("menu:")))
+        };
+
+        let effects = app.handle(line(Some(Some(VoiceLang::En))));
+        assert_eq!(submenus(&effects), [checked(Some(VoiceLang::En))]);
+        assert!(has(
+            &effects,
+            &Effect::Log(
+                "menu: Device ready | Voice language: English | Start at login | Export logs | About | Quit".into()
+            )
+        ));
+
+        // The click's own check flipped natively: the menu drawn again puts it back where the dial is.
+        let effects = app.handle(Event::Menu(MenuAction::Voice(VoiceLang::Vi)));
+        assert_eq!(submenus(&effects), [checked(Some(VoiceLang::En))]);
+        assert!(!menu_line(&effects));
+
+        let effects = app.handle(line(Some(Some(VoiceLang::Vi))));
+        assert_eq!(submenus(&effects), [checked(Some(VoiceLang::Vi))]);
+        assert!(has(
+            &effects,
+            &Effect::Log(
+                "menu: Device ready | Voice language: Tiếng Việt | Start at login | Export logs | About | Quit".into()
+            )
+        ));
+
+        // The dial holds a code outside the seven.
+        let effects = app.handle(line(Some(None)));
+        assert_eq!(submenus(&effects), [checked(None)]);
+        assert!(has(
+            &effects,
+            &Effect::Log("menu: Device ready | Voice language | Start at login | Export logs | About | Quit".into())
+        ));
+
+        assert!(submenus(&app.handle(Event::WatchExit(Some(3)))).is_empty());
     }
 
     fn notifying(mode: NotifyMode) -> Event {
@@ -1185,6 +1619,7 @@ mod tests {
             problem: None,
             muted: None,
             notify: Some(mode),
+            voice_lang: None,
         })
     }
 
@@ -1221,7 +1656,9 @@ mod tests {
         assert_eq!(submenus(&effects), [checked(true, false)]);
         assert!(has(
             &effects,
-            &Effect::Log("menu: Device ready | Notifications: All | Export logs | About | Quit".into())
+            &Effect::Log(
+                "menu: Device ready | Notifications: All | Start at login | Export logs | About | Quit".into()
+            )
         ));
 
         // The click's own check flipped natively: the menu drawn again puts it back where the watch says.
@@ -1233,7 +1670,9 @@ mod tests {
         assert_eq!(submenus(&effects), [checked(false, true)]);
         assert!(has(
             &effects,
-            &Effect::Log("menu: Device ready | Notifications: Needs you | Export logs | About | Quit".into())
+            &Effect::Log(
+                "menu: Device ready | Notifications: Needs you | Start at login | Export logs | About | Quit".into()
+            )
         ));
 
         assert!(submenus(&app.handle(Event::WatchExit(Some(3)))).is_empty());
@@ -1251,10 +1690,11 @@ mod tests {
             problem: None,
             muted: None,
             notify: None,
+            voice_lang: None,
         };
         let effects = app.handle(Event::WatchLine(line.clone()));
         assert_eq!(rows(&effects)[0], "Device ready");
-        assert!(has(&effects, &Effect::Log("menu: Device ready | Export logs | About | Quit".into())));
+        assert!(has(&effects, &Effect::Log("menu: Device ready | Start at login | Export logs | About | Quit".into())));
         assert!(app.handle(Event::WatchLine(line)).is_empty());
 
         assert_eq!(rows(&app.handle(Event::WatchExit(Some(3))))[0], "Starting Harness");
@@ -1311,7 +1751,7 @@ mod tests {
         for effect in [Effect::SpawnWatch, Effect::ReadAuth, Effect::ReadVersion] {
             assert!(has(&effects, &effect), "{effect:?}");
         }
-        assert_eq!(rows(&effects), ["Starting Harness", "Export logs", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Starting Harness", "Start at login", "Export logs", "About", "Quit"]);
 
         // An install under way is not looked past.
         assert!(!has(&fresh().handle(tick(B + 5)), &Effect::FindCli));
@@ -1361,7 +1801,7 @@ mod tests {
         let mut app = fresh();
         assert_eq!(app.handle(Event::WindowClosed), [Effect::Show(None)]);
         let effects = app.handle(Event::InstallDone(Err(vec!["x".into()])));
-        assert_eq!(rows(&effects), ["Setting up Harness", "Install", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Setting up Harness", "Install", "Start at login", "About", "Quit"]);
         assert!(shows(&effects).is_empty());
     }
 
@@ -1475,15 +1915,15 @@ mod tests {
         assert!(!has(&effects, &Effect::InstallUpdate));
         assert_eq!(logs(&effects), ["update: found 0.1.3"]);
         let menu = menu_of(&effects);
-        let row = MenuItem::Text("Updating Harness…".into());
+        let row = MenuItem::Text(UPDATING_APP.into());
         let at = menu.iter().position(|item| *item == row).expect("the row");
-        assert_eq!(menu[at + 1], MenuItem::Separator);
+        assert_eq!(menu[at + 1..at + 3], [login_off(), MenuItem::Separator]);
         assert_eq!(app.handle(Event::UpdateDownloaded), [Effect::InstallUpdate]);
         assert!(!has(&app.handle(tick(B + 5 + M1)), &Effect::CheckUpdate));
 
         let effects = app.handle(Event::UpdateInstalled);
         assert_eq!(logs(&effects), ["update: installed 0.1.3"]);
-        assert!(!rows(&effects).contains(&"Updating Harness…".to_string()));
+        assert!(!rows(&effects).contains(&UPDATING_APP.to_string()));
         assert!(!has(&effects, &Effect::Relaunch));
         assert_eq!(app.handle(tick(B + 10 + M1)), [Effect::StopWatch, Effect::Relaunch]);
     }
@@ -1497,7 +1937,7 @@ mod tests {
         assert_eq!(app.handle(Event::UpdateDownloaded), [Effect::InstallUpdate]);
         app.handle(Event::UpdateInstalled);
         assert!(!has(&app.handle(tick(B + 10)), &Effect::Relaunch));
-        // Signed in, the window closes: nothing holds the relaunch any more.
+        // Signed in: nothing holds the relaunch any more.
         app.handle(login(LoginEvent::Done(Ok(()))));
         assert!(app.handle(tick(B + 15)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
     }
@@ -1525,30 +1965,72 @@ mod tests {
         assert!(app.handle(tick(B + 20)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
     }
 
+    /// The app the relaunch starts, from what this one saved.
+    fn relaunched(app: &App) -> App {
+        App::new(app.state.saved, true, false, B, false).0
+    }
+
     #[test]
-    fn an_open_window_delays_the_relaunch() {
+    fn an_open_window_does_not_delay_the_relaunch() {
+        // Sign in left open, as at a first launch: never answered, it was never saved as asked, and the new process
+        // offers it again.
         let mut app = on_sign_in();
         installed(&mut app);
-        assert!(!has(&app.handle(tick(B + 10)), &Effect::Relaunch));
-        app.handle(Event::WindowClosed);
-        assert!(app.handle(tick(B + 15)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
+        assert_eq!(app.handle(tick(B + 10)), [Effect::StopWatch, Effect::Relaunch]);
+        assert_eq!(shows(&answer(&mut relaunched(&app), false)), [shown(Screen::SignIn, Phase::Offer, &[])]);
+    }
+
+    #[test]
+    fn sign_in_opened_from_the_menu_and_open_at_the_relaunch_is_offered_again_by_the_new_process() {
+        // Later at the first launch, then Sign in from the menu, left open.
+        let later = Saved { asked_sign_in: true, ..SEEN };
+        let mut app = App::new(later, true, false, B, false).0;
+        answer(&mut app, false);
+        app.handle(Event::Menu(MenuAction::SignIn));
+        installed(&mut app);
+        assert_eq!(app.handle(tick(B + 10)), [Effect::Save(SEEN), Effect::StopWatch, Effect::Relaunch]);
+        assert_eq!(shows(&answer(&mut relaunched(&app), false)), [shown(Screen::SignIn, Phase::Offer, &[])]);
+
+        // Where installing ends the app, the install ends it too.
+        let mut app = App::new(later, true, false, B, true).0;
+        answer(&mut app, false);
+        app.handle(Event::Menu(MenuAction::SignIn));
+        assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate));
+        held(&mut app);
+        let effects = app.handle(tick(B + 10));
+        assert_eq!(effects[0], Effect::Save(SEEN), "{effects:?}");
+        starts_the_held_install(&effects[1..]);
+
+        // Signed in elsewhere, as with `harness login`, while it shows: the Later stays saved.
+        let mut app = App::new(later, true, false, B, false).0;
+        answer(&mut app, false);
+        app.handle(Event::Menu(MenuAction::SignIn));
+        app.handle(Event::Auth(Some(true)));
+        installed(&mut app);
+        assert_eq!(app.handle(tick(B + 10)), [Effect::StopWatch, Effect::Relaunch]);
     }
 
     #[test]
     fn an_install_waiting_to_relaunch_checks_no_more() {
-        let mut app = on_sign_in();
-        installed(&mut app);
-        // The window stays open past a minute: this process is still the old version, and a check would find the
-        // installed one again and install it a second time.
-        assert!(!has(&app.handle(tick(B + 10 + M1)), &Effect::CheckUpdate));
-        app.handle(Event::WindowClosed);
-        assert!(app.handle(tick(B + 15 + M1)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
+        let mut app = found();
+        app.handle(Event::WatchExit(Some(3)));
+        assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate));
+        app.handle(Event::WatchExit(Some(3)));
+        assert!(has(&app.handle(tick(B + 10)), &Effect::RunStart));
+        app.handle(Event::UpdateChecked(Some("0.1.3".into())));
+        app.handle(Event::UpdateDownloaded);
+        app.handle(Event::UpdateInstalled);
+        // A daemon start holds the relaunch past a minute: this process is still the old version, and a check would
+        // find the installed one again and install it a second time.
+        assert!(!has(&app.handle(tick(B + 5 + M1)), &Effect::CheckUpdate));
+        app.handle(Event::StartDone { ok: true });
+        assert!(app.handle(tick(B + 10 + M1)).ends_with(&[Effect::StopWatch, Effect::Relaunch]));
     }
 
     /// The check finds 0.1.3 and its download answers, where installing ends the app: no row and no install yet.
     fn held(app: &mut App) {
         assert!(has(&app.handle(Event::UpdateChecked(Some("0.1.3".into()))), &Effect::DownloadUpdate));
-        assert!(!rows_now(app).contains(&"Updating Harness…".to_string()));
+        assert!(!rows_now(app).contains(&UPDATING_APP.to_string()));
         assert!(app.handle(Event::UpdateDownloaded).is_empty());
     }
 
@@ -1556,19 +2038,17 @@ mod tests {
     /// the watch is not stopped and nothing relaunches.
     fn starts_the_held_install(effects: &[Effect]) {
         assert_eq!(effects.len(), 4, "{effects:?}");
-        assert!(rows(&effects[..1]).contains(&"Updating Harness…".to_string()), "{effects:?}");
+        assert!(rows(&effects[..1]).contains(&UPDATING_APP.to_string()), "{effects:?}");
         assert_eq!(effects[2..], [Effect::Log("update: installing 0.1.3".into()), Effect::InstallUpdate]);
     }
 
     #[test]
     fn where_the_install_exits_the_app_it_waits_for_what_a_relaunch_waits_for() {
-        // The window open.
+        // The window open does not hold it: the new process shows it again.
         let mut app = on_sign_in_where(true);
         assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate));
         held(&mut app);
-        assert!(!has(&app.handle(tick(B + 10)), &Effect::InstallUpdate));
-        app.handle(Event::WindowClosed);
-        starts_the_held_install(&app.handle(tick(B + 15)));
+        starts_the_held_install(&app.handle(tick(B + 10)));
 
         // A sign-in running, its window closed.
         let mut app = on_sign_in_where(true);
@@ -1604,15 +2084,16 @@ mod tests {
 
     #[test]
     fn a_held_install_starts_no_second_check() {
-        let mut app = on_sign_in_where(true);
+        let mut app = found_where(true);
+        app.handle(Event::WatchExit(Some(3)));
         assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate));
+        app.handle(Event::WatchExit(Some(3)));
+        assert!(has(&app.handle(tick(B + 10)), &Effect::RunStart));
         held(&mut app);
-        // The window stays open for minutes: the download waits to be installed, and a check would fetch it again.
-        for now in [B + 5 + M1, B + 5 + 2 * M1] {
-            assert!(!has(&app.handle(tick(now)), &Effect::CheckUpdate), "{now}");
-        }
-        app.handle(Event::WindowClosed);
-        starts_the_held_install(&app.handle(tick(B + 10 + 2 * M1)));
+        // A daemon start holds it past a minute: the download waits to be installed, and a check would fetch it again.
+        assert!(!has(&app.handle(tick(B + 5 + M1)), &Effect::CheckUpdate));
+        app.handle(Event::StartDone { ok: true });
+        starts_the_held_install(&app.handle(tick(B + 10 + M1)));
     }
 
     #[test]
@@ -1623,7 +2104,7 @@ mod tests {
         starts_the_held_install(&app.handle(tick(B + 10)));
         let effects = app.handle(Event::UpdateFailed(UpdateFailure::Install));
         assert_eq!(logs(&effects), ["update: failed install"]);
-        assert!(!rows(&effects).contains(&"Updating Harness…".to_string()));
+        assert!(!rows(&effects).contains(&UPDATING_APP.to_string()));
         // Still checked every minute; the same version waits two checks before it is fetched again, as on a Mac.
         assert!(has(&app.handle(tick(B + 10 + M1)), &Effect::CheckUpdate));
         assert!(app.handle(Event::UpdateChecked(Some("0.1.3".into()))).is_empty());
@@ -1649,7 +2130,7 @@ mod tests {
                 app.handle(Event::UpdateChecked(Some("0.1.3".into())));
                 let effects = app.handle(Event::UpdateFailed(kind));
                 assert_eq!(logs(&effects), [format!("update: failed {word}")], "{install_exits_app}");
-                assert!(!rows_now(&app).contains(&"Updating Harness…".to_string()), "{install_exits_app} {kind:?}");
+                assert!(!rows_now(&app).contains(&UPDATING_APP.to_string()), "{install_exits_app} {kind:?}");
                 assert!(has(&app.handle(tick(B + 5 + M1)), &Effect::CheckUpdate), "{install_exits_app} {kind:?}");
                 assert!(app.handle(Event::UpdateChecked(Some("0.1.3".into()))).is_empty(), "{install_exits_app}");
             }
@@ -1680,7 +2161,7 @@ mod tests {
             assert_eq!(logs(&effects), [format!("update: failed {word}")]);
             assert!(!has(&effects, &Effect::InstallUpdate) && !has(&effects, &Effect::Relaunch), "{kind:?}");
             sent.extend(effects);
-            assert!(!rows(&sent).contains(&"Updating Harness…".to_string()), "{kind:?}");
+            assert!(!rows(&sent).contains(&UPDATING_APP.to_string()), "{kind:?}");
             let effects = app.handle(tick(B + 10));
             assert!(!has(&effects, &Effect::CheckUpdate) && !has(&effects, &Effect::Relaunch), "{kind:?}");
             assert!(has(&app.handle(tick(B + 5 + M1)), &Effect::CheckUpdate), "{kind:?}");
@@ -1717,6 +2198,127 @@ mod tests {
         }
     }
 
+    /// The app's own version in the launch tests: older than the 0.1.3 they offer.
+    const OWN: &str = "0.1.2";
+
+    /// The app started with these arguments after its own path, as version OWN.
+    fn launched_with(app: &mut App, args: &[&str]) -> Vec<Effect> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        app.launched(&args, OWN)
+    }
+
+    #[test]
+    fn the_installers_held_argument_is_read_strictly() {
+        assert_eq!(held_argument("--update-held=0.1.3,1"), Some(("0.1.3".into(), 1)));
+        assert_eq!(held_argument("--update-held=10.200.30000,99"), Some(("10.200.30000".into(), 99)));
+        for arg in [
+            "",
+            "--update-held=",
+            "--update-held=0.1.3",
+            "--update-held=0.1.3,",
+            "--update-held=,1",
+            // Tries from 1 to 99, written plain.
+            "--update-held=0.1.3,0",
+            "--update-held=0.1.3,100",
+            "--update-held=0.1.3,-1",
+            "--update-held=0.1.3,+1",
+            "--update-held=0.1.3,01",
+            "--update-held=0.1.3,1a",
+            // A version as the manifest's: X.Y.Z, digits only.
+            "--update-held=0.1,1",
+            "--update-held=0.1.3.4,1",
+            "--update-held=v0.1.3,1",
+            "--update-held=0.1.3-rc,1",
+            "--update-held=0..3,1",
+            "--update-held=0.1.123456,1",
+            // Its shape.
+            "--update-held=0.1.3,1,2",
+            "--update-held=0.1.3, 1",
+            "--update-held=0.1.3,1 ",
+            "--update-held=0.1.3;1",
+            "--update-held 0.1.3,1",
+            "--Update-Held=0.1.3,1",
+            "update-held=0.1.3,1",
+            "-psn_0_12345",
+        ] {
+            assert_eq!(held_argument(arg), None, "{arg:?}");
+        }
+    }
+
+    #[test]
+    fn a_launch_by_an_installer_that_found_the_app_held_waits_as_a_failed_install() {
+        // Try 1: two checks pass before the same version is fetched again.
+        let mut app = found_where(true);
+        let effects = launched_with(&mut app, &["--update-held=0.1.3,1"]);
+        assert_eq!(logs(&effects), ["update: held 0.1.3 (try 1), retry after 120 s"]);
+        for now in [B + 5, B + 5 + M1] {
+            assert!(has(&app.handle(tick(now)), &Effect::CheckUpdate), "{now}");
+            assert!(app.handle(Event::UpdateChecked(Some("0.1.3".into()))).is_empty(), "{now}");
+        }
+        assert!(has(&app.handle(tick(B + 5 + 2 * M1)), &Effect::CheckUpdate));
+        let effects = app.handle(Event::UpdateChecked(Some("0.1.3".into())));
+        assert!(has(&effects, &Effect::DownloadUpdate));
+        assert_eq!(logs(&effects), ["update: found 0.1.3"]);
+        assert!(app.handle(Event::UpdateDownloaded).is_empty());
+        starts_the_held_install(&app.handle(tick(B + 10 + 2 * M1)));
+
+        // Try 2: four checks.
+        let mut app = found_where(true);
+        let effects = launched_with(&mut app, &["--update-held=0.1.3,2"]);
+        assert_eq!(logs(&effects), ["update: held 0.1.3 (try 2), retry after 240 s"]);
+        for now in [B + 5, B + 5 + M1, B + 5 + 2 * M1, B + 5 + 3 * M1] {
+            assert!(has(&app.handle(tick(now)), &Effect::CheckUpdate), "{now}");
+            assert!(app.handle(Event::UpdateChecked(Some("0.1.3".into()))).is_empty(), "{now}");
+        }
+        assert!(has(&app.handle(tick(B + 5 + 4 * M1)), &Effect::CheckUpdate));
+        assert!(has(&app.handle(Event::UpdateChecked(Some("0.1.3".into()))), &Effect::DownloadUpdate));
+
+        // Up to an hour, as the app's own failures.
+        let mut app = found_where(true);
+        let effects = launched_with(&mut app, &["--update-held=0.1.3,99"]);
+        assert_eq!(logs(&effects), ["update: held 0.1.3 (try 99), retry after 3600 s"]);
+
+        // A newer version is tried at once.
+        let mut app = found_where(true);
+        launched_with(&mut app, &["--update-held=0.1.3,5"]);
+        assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate));
+        let effects = app.handle(Event::UpdateChecked(Some("0.1.4".into())));
+        assert!(has(&effects, &Effect::DownloadUpdate));
+        assert_eq!(logs(&effects), ["update: found 0.1.4"]);
+    }
+
+    #[test]
+    fn a_held_version_no_newer_than_the_app_is_dropped_unsaid() {
+        // The installer that installed 0.1.3 passes its argument on to 0.1.3, and the updater to every later relaunch.
+        for own in ["0.1.3", "0.1.4", "0.2.0"] {
+            let mut app = found_where(true);
+            let args = [OsString::from("--update-held=0.1.3,4")];
+            assert!(app.launched(&args, own).is_empty(), "{own}");
+            assert!(app.failed.is_none(), "{own}");
+            // A newer version is tried at once.
+            assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate), "{own}");
+            assert!(has(&app.handle(Event::UpdateChecked(Some("0.2.1".into()))), &Effect::DownloadUpdate), "{own}");
+        }
+    }
+
+    #[test]
+    fn any_other_launch_argument_is_ignored_and_said_once_without_its_text() {
+        let other: [&[&str]; 4] = [
+            &["--flag"],
+            &["--update-held=0.1.3,0"],
+            &["--update-held=0.1.3,1", "--update-held=0.1.3,1"],
+            &[r"C:\Users\a@b.c\x", "--y"],
+        ];
+        for args in other {
+            let mut app = found_where(true);
+            assert_eq!(logs(&launched_with(&mut app, args)), ["update: ignored launch argument"], "{args:?}");
+            assert!(has(&app.handle(tick(B + 5)), &Effect::CheckUpdate), "{args:?}");
+            assert!(has(&app.handle(Event::UpdateChecked(Some("0.1.3".into()))), &Effect::DownloadUpdate), "{args:?}");
+        }
+        // No argument, as every launch but the installer's: nothing is said.
+        assert!(launched_with(&mut found_where(true), &[]).is_empty());
+    }
+
     #[test]
     fn a_check_that_fails_never_makes_a_version_wait_longer() {
         // The check downloaded nothing: only a failed download, signature or install counts against a version.
@@ -1741,7 +2343,7 @@ mod tests {
         let menu = menu_of(&effects);
         let row = MenuItem::Action(MenuAction::Update, "Update 0.1.3…".into());
         let at = menu.iter().position(|item| *item == row).expect("the row");
-        assert_eq!(menu[at + 1], MenuItem::Separator);
+        assert_eq!(menu[at + 1..at + 3], [login_off(), MenuItem::Separator]);
         // The fixed page, with nothing of the manifest in it.
         assert_eq!(
             app.handle(Event::Menu(MenuAction::Update)),
@@ -1808,7 +2410,7 @@ mod tests {
         let effects = app.handle(Event::LogsExported(Ok(exported())));
         assert!(has(&effects, &Effect::Reveal(exported().zip)));
         assert_eq!(logs(&effects), ["logs: exported"]);
-        assert_eq!(rows(&effects), ["Starting Harness", "Export logs", SAVED_LINE, "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Starting Harness", "Start at login", "Export logs", SAVED_LINE, "About", "Quit"]);
         // The menu's own log line says Saved: the zip may be outside the home, and named whole.
         for effect in &effects {
             if let Effect::Log(line) = effect {
@@ -1830,7 +2432,14 @@ mod tests {
             let effects = app.handle(Event::LogsExported(Err(failure)));
             assert_eq!(
                 rows(&effects),
-                ["Starting Harness", "Export logs", &format!("Export failed: {reason}"), "About", "Quit"],
+                [
+                    "Starting Harness",
+                    "Start at login",
+                    "Export logs",
+                    &format!("Export failed: {reason}"),
+                    "About",
+                    "Quit"
+                ],
                 "{failure:?}"
             );
             assert_eq!(logs(&effects), [format!("logs: export failed: {reason}")]);
@@ -1845,16 +2454,16 @@ mod tests {
         app.handle(Event::LogsExported(Ok(exported())));
         app.handle(tick(B + 5));
         app.handle(Event::MenuOpened { now: B + 10, desktop_installed: false });
-        assert_eq!(rows_now(&app), ["Starting Harness", "Export logs", SAVED_LINE, "About", "Quit"]);
+        assert_eq!(rows_now(&app), ["Starting Harness", "Start at login", "Export logs", SAVED_LINE, "About", "Quit"]);
 
         // A CLI that goes away takes the row, not the line.
         app.handle(Event::Cli(false));
-        assert_eq!(rows_now(&app), ["Harness removed", "Install", SAVED_LINE, "About", "Quit"]);
+        assert_eq!(rows_now(&app), ["Harness removed", "Install", "Start at login", SAVED_LINE, "About", "Quit"]);
 
         app.handle(Event::Cli(true));
-        assert_eq!(rows_now(&app), ["Starting Harness", "Export logs", SAVED_LINE, "About", "Quit"]);
+        assert_eq!(rows_now(&app), ["Starting Harness", "Start at login", "Export logs", SAVED_LINE, "About", "Quit"]);
         app.handle(Event::Menu(MenuAction::ExportLogs));
-        assert_eq!(rows_now(&app), ["Starting Harness", "Exporting logs…", "About", "Quit"]);
+        assert_eq!(rows_now(&app), ["Starting Harness", "Start at login", "Exporting logs…", "About", "Quit"]);
     }
 
     #[test]
@@ -1865,212 +2474,8 @@ mod tests {
         let effects = app.handle(Event::LogsExported(Err(ExportFailure::NoAnswer)));
         assert_eq!(
             rows(&effects),
-            ["Harness removed", "Install", "Export failed: Harness did not answer", "About", "Quit"]
+            ["Harness removed", "Install", "Start at login", "Export failed: Harness did not answer", "About", "Quit"]
         );
         assert_eq!(logs(&effects), ["logs: export failed: Harness did not answer"]);
-    }
-
-    fn follow_offer() -> Option<View> {
-        shown(Screen::Follow, Phase::Offer, &[])
-    }
-
-    /// What the runner tells of the follow door: macOS's asks for the permission (`gated`), every door off macOS is
-    /// trusted and asks nothing, and no door (GNOME or KDE on Wayland) is neither.
-    fn follow(trusted: bool, gated: bool) -> Event {
-        Event::Follow { trusted, gated }
-    }
-
-    fn attached() -> Event {
-        Event::WatchLine(DialStatus {
-            attached: true,
-            fw: Some("0.0.95".into()),
-            hw: None,
-            board: None,
-            updating: None,
-            problem: None,
-            muted: None,
-            notify: None,
-        })
-    }
-
-    /// Found and signed in: nothing shows.
-    fn signed_in() -> App {
-        let mut app = found();
-        answer(&mut app, true);
-        assert_eq!(app.view(), None);
-        app
-    }
-
-    fn saves(effects: &[Effect]) -> bool {
-        effects.iter().any(|effect| matches!(effect, Effect::Save(_)))
-    }
-
-    /// Found and signed in, then this Mac's door told without the permission: the Follow screen shows.
-    fn on_follow() -> App {
-        let mut app = signed_in();
-        assert_eq!(shows(&app.handle(follow(false, true))), [follow_offer()]);
-        app
-    }
-
-    #[test]
-    fn the_follow_screen_shows_at_the_first_launch_on_macos_without_the_permission_and_is_remembered() {
-        // No dial and no ChatGPT app: neither is waited for.
-        let mut app = signed_in();
-        let effects = app.handle(follow(false, true));
-        assert_eq!(shows(&effects), [follow_offer()]);
-        assert!(has(&effects, &Effect::Save(Saved { asked_follow: true, ..SEEN })));
-        assert_eq!(app.view(), follow_offer());
-
-        // Asked at an earlier start: never again.
-        let mut app = App::new(Saved { asked_follow: true, ..SEEN }, true, false, B, false).0;
-        answer(&mut app, true);
-        let effects = app.handle(follow(false, true));
-        assert!(shows(&effects).is_empty());
-        assert!(!saves(&effects));
-    }
-
-    #[test]
-    fn the_follow_screen_never_shows_with_the_permission_off_macos_or_with_no_door() {
-        for door in [follow(true, true), follow(true, false), follow(false, false)] {
-            let mut app = signed_in();
-            assert!(shows(&app.handle(door.clone())).is_empty(), "{door:?}");
-            assert!(!app.state.saved.asked_follow, "{door:?}");
-        }
-        // macOS's permission taken back later: asked then.
-        let mut app = signed_in();
-        app.handle(follow(true, true));
-        assert_eq!(shows(&app.handle(follow(false, true))), [follow_offer()]);
-    }
-
-    #[test]
-    fn the_follow_screen_comes_after_install_and_sign_in() {
-        let mut app = on_sign_in();
-        assert!(shows(&app.handle(follow(false, true))).is_empty());
-        assert_eq!(app.view(), shown(Screen::SignIn, Phase::Offer, &[]));
-        assert_eq!(shows(&app.handle(Event::Act(Action::Later))), [follow_offer()]);
-
-        // Closing Sign in is its Later.
-        let mut app = on_sign_in();
-        assert!(!saves(&app.handle(follow(false, true))));
-        let effects = app.handle(Event::WindowClosed);
-        assert!(has(&effects, &Effect::Save(Saved { asked_sign_in: true, asked_follow: true, ..SEEN })));
-        assert_eq!(shows(&effects), [follow_offer()]);
-
-        let mut app = fresh();
-        assert!(shows(&app.handle(follow(false, true))).is_empty());
-        assert_eq!(app.view(), shown(Screen::Install, Phase::Working, &[GETTING_READY]));
-        app.handle(Event::InstallDone(Ok(())));
-        assert_eq!(shows(&answer(&mut app, true)), [follow_offer()]);
-    }
-
-    #[test]
-    fn the_follow_screen_found_before_the_first_screen_waits_for_it() {
-        let mut app = found();
-        assert!(shows(&app.handle(follow(false, true))).is_empty());
-        assert_eq!(shows(&answer(&mut app, false)), [shown(Screen::SignIn, Phase::Offer, &[])]);
-        assert_eq!(shows(&app.handle(Event::Act(Action::Later))), [follow_offer()]);
-
-        let mut app = found();
-        app.handle(follow(false, true));
-        assert_eq!(shows(&answer(&mut app, true)), [follow_offer()]);
-    }
-
-    #[test]
-    fn a_follow_screen_never_shown_is_asked_at_the_next_start() {
-        let mut app = on_sign_in();
-        app.handle(follow(false, true));
-        assert!(!saves(&app.handle(Event::Menu(MenuAction::Quit))));
-        assert!(!app.state.saved.asked_follow);
-    }
-
-    #[test]
-    fn not_now_and_closing_decline_for_good() {
-        for decline in [Event::Act(Action::Later), Event::WindowClosed] {
-            let mut app = on_follow();
-            let effects = app.handle(decline.clone());
-            assert_eq!(shows(&effects), [None], "{decline:?}");
-            assert!(!saves(&effects), "{decline:?}");
-            // The permission given and taken back: nothing asks again.
-            for event in [follow(true, true), follow(false, true)] {
-                assert!(shows(&app.handle(event)).is_empty(), "{decline:?}");
-            }
-            assert_eq!(app.view(), None);
-        }
-    }
-
-    #[test]
-    fn allow_asks_macos_and_opens_the_settings_once_asked_before() {
-        let mut app = on_follow();
-        let effects = app.handle(Event::Act(Action::Allow));
-        assert!(has(&effects, &Effect::AskAx));
-        assert!(!has(&effects, &Effect::OpenAxSettings));
-        assert!(has(&effects, &Effect::Save(Saved { asked_follow: true, asked_ax: true, ..SEEN })));
-        assert_eq!(logs(&effects), ["chatgpt: asked"]);
-        assert_eq!(shows(&effects), [None]);
-        assert_eq!(app.view(), None);
-
-        // An app before this one asked macOS already, which shows its dialog only the first time: the settings open.
-        let mut app = App::new(Saved { asked_ax: true, ..SEEN }, true, false, B, false).0;
-        answer(&mut app, true);
-        assert_eq!(shows(&app.handle(follow(false, true))), [follow_offer()]);
-        let effects = app.handle(Event::Act(Action::Allow));
-        assert!(has(&effects, &Effect::AskAx));
-        assert!(has(&effects, &Effect::OpenAxSettings));
-        assert_eq!(logs(&effects), ["chatgpt: asked"]);
-    }
-
-    #[test]
-    fn the_permission_given_closes_the_follow_screen() {
-        let mut app = on_follow();
-        assert_eq!(shows(&app.handle(follow(true, true))), [None]);
-        assert_eq!(app.view(), None);
-
-        // Another screen stays.
-        let mut app = on_sign_in();
-        app.handle(follow(false, true));
-        assert!(shows(&app.handle(follow(true, true))).is_empty());
-        assert_eq!(app.view(), shown(Screen::SignIn, Phase::Offer, &[]));
-    }
-
-    #[test]
-    fn no_menu_has_a_follow_item() {
-        let mut app = signed_in();
-        app.handle(attached());
-        let plain = rows_now(&app);
-        for event in [follow(false, true), follow(true, true), follow(false, false), follow(true, false)] {
-            app.handle(event.clone());
-            assert_eq!(rows_now(&app), plain, "{event:?}");
-        }
-    }
-
-    #[test]
-    fn the_follow_state_is_said_at_start_then_at_each_change() {
-        // A Mac that starts without the permission says so, with no dial and no ChatGPT app.
-        let mut app = signed_in();
-        assert_eq!(logs(&app.handle(follow(false, true))), ["chatgpt: follow off · no permission"]);
-        assert!(logs(&app.handle(follow(false, true))).is_empty());
-        assert_eq!(logs(&app.handle(follow(true, true))), ["chatgpt: follow on"]);
-        assert!(logs(&app.handle(follow(true, true))).is_empty());
-        assert_eq!(logs(&app.handle(follow(false, true))), ["chatgpt: follow off · no permission"]);
-
-        // A Mac with the permission, and every door off macOS, always trusted.
-        for door in [follow(true, true), follow(true, false)] {
-            let mut app = signed_in();
-            assert_eq!(logs(&app.handle(door.clone())), ["chatgpt: follow on"], "{door:?}");
-        }
-
-        // No door (GNOME or KDE on Wayland): nothing is said, never `no permission`.
-        let mut app = signed_in();
-        assert!(logs(&app.handle(follow(false, false))).is_empty());
-        assert!(logs(&app.handle(attached())).iter().all(|line| !line.starts_with("chatgpt:")));
-    }
-
-    #[test]
-    fn only_allow_and_not_now_act_on_the_follow_screen() {
-        let mut app = on_follow();
-        for action in [Action::Retry, Action::SignIn, Action::Cancel] {
-            assert!(app.handle(Event::Act(action)).is_empty(), "{action:?}");
-        }
-        assert_eq!(app.view(), follow_offer());
     }
 }

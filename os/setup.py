@@ -28,6 +28,7 @@ import ctypes
 import ctypes.util
 import fcntl
 import hmac
+import http.client
 import http.server
 import importlib.util
 import json
@@ -44,7 +45,6 @@ import tempfile
 import threading
 import time
 import urllib.parse
-import urllib.request
 import uuid
 
 STATE = Path('/var/lib/harness-os')
@@ -61,8 +61,20 @@ PHONE_SETUP = Path('/run/harness-os/phone-setup.json')
 DEVICE_WAIT = 30
 HEADLESS = Path('/etc/harness-os/headless')
 DRM = Path('/sys/class/drm')
-USER = 'me'
+# The person's account: `me`, as Harness OS installs it; a computer set up on another Linux names its own
+# (os/platforms/omarchy/install.sh).
+ACCOUNT = Path('/etc/harness-os/user')
+
+
+def account_name(path=ACCOUNT):
+    return path.read_text().strip() if path.is_file() else 'me'
+
+
+USER = account_name()
 HOME = Path('/home') / USER
+# A computer whose Harness lives in the person's home, not in /usr (os/platforms/omarchy): that home as it
+# left the factory, signed out and with no computer id, which a factory reset puts back instead of the skeleton.
+FACTORY_HOME = STATE / 'factory-home.tar.zst'
 # A sign-in the backend did not answer is tried this many times in all, this many seconds apart.
 SIGN_IN_ATTEMPTS = 4
 SIGN_IN_PAUSE = 5
@@ -783,6 +795,11 @@ def watch():
                     # Asked for by hand: leave the current Wi-Fi so the radio can host the hotspot.
                     nmcli('device', 'disconnect', device)
                 setup_mode(device, asked=forced)
+                # An ask made while that hotspot was up was answered by it. MSI, 2026-11-26: a factory reset signs
+                # out first, so the hotspot came up by itself before the reset's own ask (open_hotspot) at its end;
+                # read only once the phone had set it up, that ask took it off the Wi-Fi just given, for a second
+                # hotspot.
+                asked_now()
                 waiting_since = None
         time.sleep(5)
 
@@ -825,8 +842,6 @@ def change(request):
 
 
 HN = '/usr/lib/harness/harness-tui'
-# The account's daemon on this computer (cli hookServer), for the desk.
-DAEMON = 'http://127.0.0.1:18473'
 RESET_UNIT = 'harness-factory-reset'
 # The recovery partition and its GRUB entry (installer.py RECOVERY_*), on a computer installed with one.
 RECOVERY_CONF = Path('/etc/harness-os/recovery.conf')
@@ -886,17 +901,42 @@ def wipe(folder, keep):
             path.unlink(missing_ok=True)
 
 
+class DaemonConnection(http.client.HTTPConnection):
+    """HTTP to the account's daemon on this computer (cli hookServer) over its own socket. Its TCP port wants the
+    person's local credential, sent by the person's own process; this root process is neither, and was refused 401
+    there: a factory reset left the computer in its account and its tabs on the desk, and the next setup opened
+    them again (MSI, 2026-11-26). Over the socket the filesystem says who this is."""
+
+    def __init__(self, timeout):
+        super().__init__('localhost', timeout=timeout)
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(str(data_root() / 'cli' / 'data' / 'daemon-18473.sock'))
+
+
+def daemon_call(method, path, body=None, timeout=15):
+    """[method] [path] of the local daemon: the answer's body. Raises OSError when it is not 2xx."""
+    connection = DaemonConnection(timeout)
+    try:
+        connection.request(method, path, body=json.dumps(body).encode() if body is not None else None,
+                           headers={'Content-Type': 'application/json', 'X-Adapter-Local': '1'})
+        response = connection.getresponse()
+        answer = response.read()
+        if not 200 <= response.status < 300:
+            raise OSError(f'HTTP {response.status}')
+        return answer
+    finally:
+        connection.close()
+
+
 def desk_ops(ops=None):
     """The account's desk through the local daemon (its /api/desk proxy, signed in as this computer):
     read it, or with [ops] write them. The answer's tabs, or None."""
-    request = urllib.request.Request(DAEMON + ('/api/desk/ops' if ops else '/api/desk'),
-                                     data=json.dumps({'ops': ops}).encode() if ops else None,
-                                     headers={'Content-Type': 'application/json', 'X-Adapter-Local': '1'},
-                                     method='POST' if ops else 'GET')
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            body = json.loads(response.read())
-    except (OSError, ValueError):
+        body = json.loads(daemon_call('POST', '/api/desk/ops', {'ops': ops}) if ops else daemon_call('GET', '/api/desk'))
+    except (OSError, ValueError, http.client.HTTPException):
         return None
     body = body.get('data', body) if isinstance(body, dict) else None
     return body.get('tabs') if isinstance(body, dict) and isinstance(body.get('tabs'), list) else None
@@ -936,12 +976,10 @@ def remove_from_account():
     machine = this_machine()
     if not machine:
         return
-    request = urllib.request.Request(DAEMON + '/api/machines/' + urllib.parse.quote(machine, safe=''),
-                                     headers={'X-Adapter-Local': '1'}, method='DELETE')
     try:
-        with urllib.request.urlopen(request, timeout=20):
-            log('removed from its account')
-    except (OSError, ValueError) as error:
+        daemon_call('DELETE', '/api/machines/' + urllib.parse.quote(machine, safe=''), timeout=20)
+        log('removed from its account')
+    except (OSError, http.client.HTTPException) as error:
         log(f'factory reset: could not remove this computer from its account ({error})')
 
 
@@ -1135,10 +1173,13 @@ def factory_reset(keep_wifi=False, keep_ssh=False, reboot=False):
     subprocess.run(['pkill', '-KILL', '-u', USER], capture_output=True)
     time.sleep(1)
     shutil.rmtree(f'/tmp/hn-{account.pw_uid}', ignore_errors=True)
-    # Home as the installer made it: the skeleton and an empty ~/projects.
+    # Home as the installer made it: the skeleton and an empty ~/projects, or the factory's own copy.
     wipe(HOME, {})
-    subprocess.run(['cp', '-a', '/etc/skel/.', str(HOME)], check=True, timeout=120)
-    (HOME / 'projects').mkdir(exist_ok=True)
+    if FACTORY_HOME.is_file():
+        subprocess.run(['tar', '--zstd', '-xpf', str(FACTORY_HOME), '-C', str(HOME)], check=True, timeout=900)
+    else:
+        subprocess.run(['cp', '-a', '/etc/skel/.', str(HOME)], check=True, timeout=120)
+        (HOME / 'projects').mkdir(exist_ok=True)
     subprocess.run(['chown', '-R', f'{account.pw_uid}:{account.pw_gid}', str(HOME)], check=True, timeout=120)
     HOME.chmod(0o700)
     for path in (RESULT, FROM_PHONE, SCREEN):
@@ -1210,7 +1251,7 @@ def main():
             raise SystemExit('Could not start: ' + (started.stderr.strip() or 'systemd-run failed'))
         if reset:
             print('Resetting this computer to as it was installed: it leaves its account, and everything in '
-                  '/home/me goes — projects, sign-ins, harnesses, settings'
+                  f'{HOME} goes — projects, sign-ins, harnesses, settings'
                   + ('' if arguments.keep_wifi else '; its Wi-Fi is forgotten')
                   + '. Its password is the installation\'s again, and its setup hotspot opens for a phone '
                   'in about a minute.')

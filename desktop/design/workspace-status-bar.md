@@ -19,8 +19,8 @@ Harnesses 118   Machines 3   Models 4   [Claude icon] 68%   [Codex icon] 18%
 ```
 
 The top row's right end reads like a browser's toolbar (owner, 2026-10-11):
-Search, the bell (where this app draws the row; on a Mac it is in the menu
-bar), Devices and Harness Store are icons side by side, each named by its
+Search, the bell (where this app draws the row; a Mac has none, and its Window
+menu's Notifications… opens the same list), Devices and Harness Store are icons side by side, each named by its
 tooltip, and the row's last control is the account's. While this computer
 holds no account that is **Sign in**, the only control in the row with a word
 and a fill; it opens the sign-in over the workspace. Signed in, the same place
@@ -94,7 +94,7 @@ The previous capture below documents spacing; its whole-machine percentages have
 Validation covers harness count, no footer resource polling, tab reuse, full 70/30 Monitor recovery,
 and native/Flutter clicks. Run `harness_monitor_summary_test.dart`, `harness_monitor_test.dart` and
 `workspace_status_test.dart`; set `HARNESS_WORKSPACE_CONTROLS_CAPTURE_DIR` for Flutter captures.
-`tool/check_swarm_titlebar.sh` verifies AppKit layout and hidden legacy resource controls.
+`tool/check_native_window.sh` verifies AppKit layout and hidden legacy resource controls.
 
 The layout takes cues from [Stats' combined view](https://github.com/exelban/stats/blob/master/Stats/Views/CombinedView.swift)
 and [Mini widget](https://github.com/exelban/stats/blob/master/Kit/Widgets/Mini.swift): compact modules
@@ -133,7 +133,7 @@ keymap. Release or window deactivation restores the status. A tab shows nothing 
 hovered: traffic between its agents shows nothing on it, since messages arrive
 when they arrive, and there is no on/off on the tab. Its 💬 beside × was easy to
 hit by mistake and turned the tab off, failing a message that was waiting
-(owner, 2026-10-12); whether agents in the same tab may message each other is
+(owner, 2026-10-12); whether the agents of an account may message each other is
 now one switch of the account, Settings ▸ Experimental, off by default. Hovering never
 changes the tab width. At rest the name and status have the whole tab, so a
 128-point tab shows an ordinary name whole beside its status; hovered, a name
@@ -172,7 +172,7 @@ Keep its New Tab tooltip and shortcut hint.
 
 Use hn's activity states in two existing places: after the tab name
 (`web ⠹`), and after the title in a pane header (`[engine] Session name ⠹`).
-Idle has no visible mark. Viewer headers show their owner's state. Shells, unknown agents, and
+Idle has no visible mark, and neither has Background. Viewer headers show their owner's state. Shells, unknown agents, and
 utility tabs have no harness activity mark. Keep the existing engine icon.
 The mark replaces the native tab's old orange attention indicator; it adds no
 new bar, counter, badge, or permanent legend. Hover and accessibility descriptions
@@ -193,7 +193,7 @@ rebuilds). A sender the rate limit stopped shows `→ rate limited` in warning i
 | `✓` | Finished and unread | Green |
 | `⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏` | Working, one frame per 100 ms | Cyan |
 | `◌` | Starting | Yellow |
-| None | Idle | — |
+| None | Idle, Background | — |
 | `\|\|` | Paused | Muted foreground |
 | `⊘` | Offline | Muted foreground |
 
@@ -255,24 +255,44 @@ full ink on hover/focus and the existing larger click
 targets. The close control removes that pane view while keeping its harness
 running. Its tooltip names Close Pane and the current shortcut. Long model names
 truncate without moving or covering the close target. Clicking the model focuses
-that pane and opens the same unified Models picker as Cmd-:, preserving the
-existing target and availability guards.
+that pane and opens the Models picker for it, where another of its accounts switches it
+([Models' accounts](desktop-design-system.md)), preserving the existing target and
+availability guards.
 
-The footer shows subscription allowance **remaining**, with one provider icon and percentage
-per deduplicated account. Use the same limiting window and freshness rules as Models. Floor
-whole percentages, preserve a positive fraction as `<1%`, and show unknown as `—` and exhausted
-as `0%`. Healthy values are neutral, 6–20% uses `usageLow`, and 5% or less uses `usageCritical`.
-Only percentages change color; provider icons retain their real artwork. Each tooltip identifies
-its account, machines, remaining allowance, freshness and reset windows. Click selects that
-account in Subscriptions. At narrow widths, keep whole icon/value pairs and use `+N` to open
-overflow subscriptions. Do not invent account or usage readings.
+The footer shows the subscription allowance **used**, with one provider icon and percentage per engine:
+the account in use on this computer, by the fuller of its 5-hour and weekly windows. Until this computer
+has told its accounts, and where its Harness has none, it shows one per deduplicated account the
+computers report, by the limiting window Models uses. Round whole percentages, but say a fraction as
+`<1%` and 99% until it is all used; show unknown as `—`. Below 80% is neutral, 80–94% uses `usageLow`,
+and 95% or more, or an account at its limit, uses `usageCritical`. Only percentages change color;
+provider icons retain their real artwork. Each tooltip names its account and says what is used, when
+each window resets and, from 2 minutes, how old the reading is (`Read 2h ago`), the one place that says
+it. The last figure stands until its window's reset, however old, `61%`; then it is `—`, as one with
+no reset named is after an hour. Once the folder of the account in use is gone, the value is `—` and the
+tooltip says `Work's folder is gone.` in place of its name and usage: no new agent starts until another
+is picked or it is back. A click opens that engine's accounts above the footer, no longer Models: what
+is used of each, a pick for new agents, and `Manage accounts…` for Settings ▸ Accounts. `Sign in to Work
+on Mac Studio`, for an account that only another computer has, opens that page with its sign-in begun.
+At narrow widths, keep whole icon/value pairs; `+N` opens every engine's accounts. Do not invent account
+or usage readings.
+
+With 2 or more accounts of an engine on this computer, its control lists every account's percent after
+the icon, `94% · 65% · 100% · 1%`: the one in use first in the bar's ink, the others quieter in the order
+of Settings ▸ Accounts, amber and red as above, `—` with no reading, at most 4 figures then `+N`. Each
+figure has its own tooltip (`Work · 65% used · resets in 3h 11m`, `Read 2h ago` under it from 2 minutes) and semantics node (`Work, 65% used`), the
+` · ` before it with it, `+N`'s listing its accounts; on AppKit a segment's `tooltip` and `label` give a
+tool-tip rect and a VoiceOver element over its figure. The bar has no age there.
+Too narrow for every figure, each engine keeps its first figure alone; then engines go under `+N` as
+before. AppKit gets the figures as segments, the ones after the first marked `dropsFirst`, and lays them
+out the same way.
 
 For the model label, prefer
-its local model ID or the daemon's observed subscription model (`selectedModel`),
-such as `GPT-6 Astra`, `Fable`, or `Opus`. Keep versions when reported; never infer
-a version from a family alias. Older daemons fall back to the provider name.
-Show only the model name in the header. The terminal presents its effort setting;
-never infer effort or append subscription effort to a local model name.
+its local model ID, else the full model id the daemon reports (`modelId`), else its observed subscription model
+(`selectedModel`), such as `Opus 5.6`, `GPT-6.2 Sol` or `Opus`: family and version, without a date or `[1m]`. Keep versions
+when reported; never infer a version from a family alias. Older daemons fall back to the provider name.
+After the name comes the effort the engine reported, `Opus 5.6 · High`: `selectedModel`'s level, else `modelEffort` where
+that says auto, else none; never the word Auto (#6271). The header, the pane's identity menu and the status bar's detail for the focused pane take this one label.
+Never infer effort or append subscription effort to a local model name.
 Keep this label visible without requiring hover, including while disconnected;
 disable switching when the pane is read-only. Agent and model use a hand cursor,
 brighter regular-weight text on hover and keyboard focus, and matching targets
@@ -308,8 +328,16 @@ Clicking Share or pressing Cmd-Shift-S (Alt-Shift-S on web) opens the existing
 public/private link dialog for the focused agent. The tooltip and accessibility
 label name that agent; the shortcut hint follows remaps. A dependent viewer
 shares its owner. Empty tabs and view-only shared agents keep a disabled button.
-Opening Share alone does not create a link or change access. Native macOS and
-Flutter use the same command, labels, resolved colors, and availability.
+Opening Share alone does not create a link or change access. While the focused
+harness is shared, the button reads `● Sharing · N`, N the people invited, or
+`● Sharing` for a public link or a private one with nobody invited yet. It is a
+status then, not the bar's filled action: the bar's own surface and text color,
+with the dot in the accent. The count comes from the share state the pane marks
+read (`HarnessShareStatus`), asked as the owner focuses a harness and as its
+computer comes back; the label and tooltip add how it is shared. A click still opens Share. Native macOS
+and Flutter use the same command, text, labels, resolved colors, and
+availability. [Not shared, shared with 2 people, a public link](../test/goldens/elements/share-button-dark.png):
+the gallery's font has no `●`, so its images show no dot.
 
 ![The Share action at the right edge, rendered with synthetic data](images/workspace-share-button.png)
 
@@ -320,57 +348,11 @@ follow a dependent viewer's owner.
 
 ## Notifications
 
-On macOS, the Harness menu bar uses the team's portrait symbol,
-stored as vector paths and rendered as a monochrome template. A small circular
-count badge sits at the bottom-right corner when notifications are unread.
-At zero, only the portrait icon is shown, with no number or badge circle. The badge
-sits slightly outside the mark so both remain legible. The combined template
-adapts to the menu bar's light, dark, and selected appearances. It keeps a fixed size, showing `99+`
-above 99 with the exact count in its tooltip and accessibility
-value. The native menu has one Notifications section, with questions first,
-then failures and completed results, newest first within each kind. Each row
-shows a semibold harness name, up to two lines of the actual question or notified
-recap, and a quiet timestamp. Status uses the same `?`, `✗`, `✓` activity marks
-and theme colors as tabs and panes, without a second status caption or unread
-dot. Its age is when this app received the notification.
-The recap stays bound to that unread receipt; later transcript text cannot
-replace it. Show at most five notifications and a View all route to the full
-inbox. A session in multiple tabs appears once, preferring the active tab,
-then the first containing it. Machine profiles do not hide notifications.
-Tab, machine, project and full status descriptions remain in tooltips and
-accessibility text. Unavailable
-rows remain visible and disabled. An empty inbox says “No unread notifications.”
-
-Working starts expanded and disappears when empty. It shows active, known sessions that
-are not already in Notifications, with elapsed time only when the app observed
-their turn start. Exclude idle shells, paused/offline sessions, and waiting
-questions. Show five compact name/elapsed rows, with additional sessions in a
-submenu. Reuse the tab's native activity renderer and 100ms Braille clock;
-the menu clock stops when closed or collapsed, and with Reduce Motion.
-Working never adds to the badge. Both sections keep their snapshot while open;
-opening the disclosure must not insert new notifications under the pointer.
-Keyboard Left/Right and Return/Space toggle the disclosure. Rows use native
-selection, type-select, accessibility, and existing navigation receipts.
-
-Mark all read is the close icon beside the Notifications heading, with a
-32-point target, explicit tooltip and accessibility label. New Harness and Open
-Harness use the existing creation/session pickers and effective shortcut hints.
-Show Harness and Quit finish the menu; Settings stays in the application menu.
-Show Harness stays available while workspace actions are disabled. The window's
-titlebar has Search and Store without a duplicate bell. GitHub merge tracking
-is deferred; this first version does not invent merge events from focused PR state.
-
-![Native notification overview rendered offscreen with synthetic sessions](images/notification-overview-light.png)
-
-![Native notification overview in dark appearance](images/notification-overview-dark.png)
-
-Mark all read acknowledges only the notifications in the opening snapshot. Newer
-results and replacement questions stay unread. Opening a conversation restores
-its existing pane in the displayed tab before bringing the window forward. If
-that view moved or closed, navigation resolves the session's current location.
-Reading a question clears its notification, while the question itself remains
-pending until answered.
-The menu uses AppKit's standard keyboard navigation and accessibility.
+Harness has no menu-bar or tray icon of its own: the Harness Device app's is the
+one (#5341). View → Notifications… opens the list below on every system, with
+no shortcut: in the Mac's menu bar, whose title bar has no bell, and in the
+in-window menu on Windows and Linux (Windows' ☰ has no Window menu, and its
+caption no bell).
 
 On Linux and the web, a small bell sits in the top row between the search icon
 and the Harness Store button. Reserve four bar cells in Flutter; counts
@@ -389,7 +371,9 @@ The list starts newest first, keeps rows still while open, and appends arrivals.
 Enter opens, and Escape or an outside click closes. There is no automatic tour
 or advance to another session.
 
-Opening the list does not acknowledge anything. Opening a result reuses its
+The heading carries `Mark read`, a quiet compact pill before its ×, only while
+the list holds something: it reads every row shown, and a question stays pending
+until answered. Opening the list does not acknowledge anything. Opening a result reuses its
 existing pane when possible and acknowledges it after successful navigation.
 Questions remain until answered. Unavailable sessions keep their place with an
 `⊘` glyph and the reason in its tooltip and accessibility text; starting or
@@ -406,10 +390,12 @@ notification attached to `turn_summary`; raw turn endings, errors, tools and
 commentary do not create inbox entries. The same decision controls whether the
 device's recap rings or updates silently. Questions stay until the matching
 request is answered. Replays, cancelled turns, subagents, empty results and
-duplicate completions stay silent. Without a device, the daemon derives the
-result locally and does not start a paid summary call. Existing device live
-cards and streaming are unchanged. Completion alerts require the updated daemon;
-older daemons still supply questions but lack the verified completion marker.
+duplicate completions stay silent. So does, on the person's own computers, the
+completion of a turn refused at a usage limit the Desktop was told of. Without a
+device, the daemon derives the result locally and does not start a paid summary
+call. Existing device live cards and streaming are unchanged. Completion alerts
+require the updated daemon; older daemons still supply questions but lack the
+verified completion marker.
 
 ![Notification list rendered with synthetic data](images/workspace-notifications.png)
 
@@ -420,10 +406,17 @@ the window bottom. The former 9.5 pt pane gutter is part of the status row,
 rather than extra padding only above it. Native and Flutter reserve 37.5 pt and
 keep the same pane height, with equal space above and below the footer content.
 
-Show `machine  project`, then `(branch)` and PR when known at the right. Put the
+Show `account  machine  project`, then `(branch)` and PR when known at the right. The account is the one the
+focused pane runs on, `Work 65%`, only for a person's own Claude Code or Codex pane whose computer has 2 or
+more accounts of that engine ([the rules](desktop-design-system.md)). Its percent uses `usageLow` and
+`usageCritical` as the subscription icons do; its tooltip lists the windows and resets; a click opens the
+Models picker for that pane. Its computer is asked
+(`accounts_list {agentId}`) as the pane gets the focus and again when the pane's folder or conversation
+changes; one that didn't answer, at the next focus and once when it connects again; no timer, nothing in the
+core. Put the
 harness count, local resources and subscription usage at the left. The status row has one-cell outer gutters and no background fill or divider;
 its controls sit directly on the workspace surface. The right side follows the
-focused pane; usage at the left covers all subscriptions independently of focus.
+focused pane; usage at the left is of the accounts in use on this computer, independently of focus.
 Each context field preserves its existing action.
 The optional companion and Share control sit between these groups. At narrow widths,
 truncate labels inside their allocated space rather than overlap controls.
@@ -552,7 +545,8 @@ settings resolve to Plain; existing `powerlevel10k` settings resolve to Lean.
 Tabs take the available space after a compact context budget, instead of being
 limited to 45% of the bar. Context reserves its measured width up to 40% of the
 remaining space or 52 cells; unused tab space returns to context. With the
-companion enabled, keep room for its message line. Shorten long branch names
+companion enabled, keep room for its message line. Drop the account's percent
+first, keeping its name, then shorten long branch names
 in the middle before squeezing machine/project, retaining the full name in
 the tooltip and navigation action. Tab labels measure the name, status gap,
 and status cell separately so short names never acquire a false ellipsis.
@@ -586,7 +580,7 @@ References: [Zsh prompt parameters](https://zsh.sourceforge.io/Doc/Release/Param
 Pane headers keep task identity, model selection and an always-visible close action. The top bar
 contains tabs, New Tab, a plain search icon, and the Harness Store button. Linux
 and browser bars also retain the notification bell. Leave an 8-point control gap
-before Store; macOS notifications live in the system menu bar.
+before Store; on macOS, View → Notifications… opens the notifications list.
 Search opens the existing unified picker; Store opens the existing Store tab.
 The Store restores its earlier rounded pill, colorful polymath mark, and quiet
 tinted fill. Its label is `Harness Store`, without brackets. Keep the full name
@@ -643,6 +637,6 @@ bars receive the same validated label and URL. Checks live in
 To regenerate the synthetic native catalog image, set
 `HARNESS_NATIVE_STATUS_CAPTURE_DIR` to a temporary directory when running
 `flutter test test/workspace_status_test.dart`. With the same variable, run
-`bash tool/check_swarm_titlebar.sh /path/to/flutter --status-preview`;
+`bash tool/check_native_window.sh /path/to/flutter --status-preview`;
 `native-themes.png` is drawn by the production AppKit controls from the real
 Dart payloads. No live window, account data, or saved appearance is used.

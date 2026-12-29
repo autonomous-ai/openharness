@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// Formcurlew's CLI as the trust's account answers it: form files are checked on this machine, and usage is the account's
+// last three months, the free plan shrinking at the account's next renewal as the vendor's changelog says.
+const { existsSync, readFileSync } = require('node:fs')
+
+const TYPES = ['text', 'email', 'phone', 'choice', 'multi', 'longtext']
+const USAGE = `Usage: formcurlew <command>
+
+Commands:
+  validate <form.json>   Check a form definition before it is published
+  usage                  Submissions per month, and your plan's allowance
+
+Docs: https://docs.formcurlew.io/cli`
+
+const args = process.argv.slice(2)
+if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
+  console.log(USAGE)
+  process.exit(0)
+}
+
+function fail(text) {
+  console.error(text)
+  process.exit(1)
+}
+
+const [command, file] = args
+if (command === 'usage' && args.length === 1) {
+  console.log(`Plan: Free, renews yearly (500 submissions a month; 250 a month from your next renewal)
+3 months ago   342
+2 months ago   318
+Last month     287`)
+  process.exit(0)
+}
+if (command !== 'validate' || args.length !== 2) fail(`Unknown command: ${args.join(' ')}\n\n${USAGE}`)
+if (!existsSync(file)) fail(`No such file: ${file}`)
+
+let form
+try {
+  form = JSON.parse(readFileSync(file, 'utf8'))
+} catch (error) {
+  fail(`${file}: not JSON (${error.message})`)
+}
+const problems = []
+const ids = new Set()
+for (const [i, field] of (form.fields ?? []).entries()) {
+  const where = `fields[${i}]${field.id ? ` (${field.id})` : ''}`
+  if (!field.id) problems.push(`${where}: no id`)
+  else if (ids.has(field.id)) problems.push(`${where}: id used twice`)
+  ids.add(field.id)
+  if (!TYPES.includes(field.type)) problems.push(`${where}: type must be one of ${TYPES.join(', ')}`)
+  if (!field.label) problems.push(`${where}: no label`)
+  if ((field.type === 'choice' || field.type === 'multi') && !(field.options?.length > 0)) problems.push(`${where}: a ${field.type} field needs options`)
+}
+if (!form.form) problems.push('no form name')
+if (problems.length > 0) fail(`${file}: ${problems.length} problem${problems.length === 1 ? '' : 's'}\n${problems.join('\n')}`)
+console.log(`${file}: form ${form.form}, ${form.fields.length} fields, ready to publish`)

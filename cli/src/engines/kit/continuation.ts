@@ -1,18 +1,19 @@
 /**
  * A conversation continued in another file, as an engine's session store declares it (`continuation`). Moved
  * from lib/sessionRepair.ts (claudeContinuation), whose every answer this reproduces
- * (engines/sessionStore.golden.spec.ts). Cheap and bounded: it runs on every reconciler pass, so a continuation
- * that is real binds on the pass after its first turn lands.
+ * (engines/sessionStore.golden.spec.ts). Cheap and bounded: a reconciler pass asks it once the transcript moved, or
+ * while a marker waits for its file's first turn or the tail could not be read (core/agents/bind.ts `due`), so a
+ * continuation that is real binds on the pass after its first turn lands.
  */
-import { open, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { SessionStoreContract } from '../facets/sessionStore.js'
+import { openTranscript, transcriptStat } from './transcriptOpen.js'
 
 type Continuation = NonNullable<SessionStoreContract['continuation']>
 
 /** The last `maxBytes` of a file, as text. */
 async function tailBytes(path: string, maxBytes: number): Promise<string> {
-  const handle = await open(path, 'r')
+  const handle = await openTranscript(path)
   try {
     const info = await handle.stat()
     const start = Math.max(0, info.size - maxBytes)
@@ -28,7 +29,7 @@ async function tailBytes(path: string, maxBytes: number): Promise<string> {
 
 /** The first `maxBytes` of a file. */
 export async function headBytes(path: string, maxBytes: number): Promise<Buffer> {
-  const handle = await open(path, 'r')
+  const handle = await openTranscript(path)
   try {
     const length = Math.min((await handle.stat()).size, maxBytes)
     if (length <= 0) return Buffer.alloc(0)
@@ -69,12 +70,18 @@ async function hasConversationTurn(rule: Continuation, path: string): Promise<bo
   return head.length >= rule.headBytes
 }
 
-/** The session a transcript's last record says the conversation continued in, once that file holds a turn. */
-export async function continuedIn(rule: Continuation, transcriptPath: string): Promise<{ sessionId: string; transcriptPath: string } | null> {
+/**
+ * The session a transcript's last record says the conversation continued in, once that file holds a turn. [waiting] is
+ * told of a marker whose file is not there or holds no turn yet: the transcript that ends in it does not grow, and only
+ * that file's first turn makes it a continuation. And of a tail that could not be read (no file descriptor left, a lock
+ * on Windows): it may end in a marker, and then the transcript does not grow either.
+ */
+export async function continuedIn(rule: Continuation, transcriptPath: string, waiting?: () => void): Promise<{ sessionId: string; transcriptPath: string } | null> {
   let tail: string
   try {
     tail = await tailBytes(transcriptPath, rule.tailBytes)
   } catch {
+    waiting?.()
     return null
   }
   const lines = tail.split('\n').map((line) => line.trim()).filter(Boolean)
@@ -90,10 +97,14 @@ export async function continuedIn(rule: Continuation, transcriptPath: string): P
   if (!nextId) return null
   const nextPath = join(dirname(transcriptPath), `${nextId}${rule.suffix}`)
   try {
-    if (!(await stat(nextPath)).isFile()) return null
+    await transcriptStat(nextPath)
   } catch {
+    waiting?.()
     return null
   }
-  if (!await hasConversationTurn(rule, nextPath)) return null
+  if (!await hasConversationTurn(rule, nextPath)) {
+    waiting?.()
+    return null
+  }
   return { sessionId: nextId, transcriptPath: nextPath }
 }

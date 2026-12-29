@@ -1,0 +1,13 @@
+{
+  "name": "vestry-hallow-burials",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Vestry Hallow's burial registers, imported from Glyphwarren's OCR for the parish's burial index",
+  "scripts": {
+    "test": "node --test",
+    "import": "node tools/import.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -8,6 +8,7 @@ void cable_transport_benchmark(void);
 #endif
 #include "display.h"
 #include "touch.h"
+#include "focus.h"
 #include "ui_perf.h"
 #include "audio_capture.h"
 #include "cable_link.h"
@@ -364,7 +365,6 @@ static void render_task(void *arg)
         display_lock();
         habitat_tick();
         bool fresh = habitat_scene_take(&scenes[front ^ 1]);
-        uint32_t receipt = habitat_scene_receipt();
         uint32_t wake_ms = habitat_next_wake_ms();
 #ifdef DEVICE_RENDER_STRESS
         if (stress_wake_ms < wake_ms) wake_ms = stress_wake_ms;
@@ -396,7 +396,6 @@ static void render_task(void *arg)
                 paint(&scenes[front ^ 1], &damage);
             front ^= 1;
             painted = true;
-            if (receipt) habitat_scene_presented(receipt);
         }
         if (!on && fresh) {
             front ^= 1;
@@ -449,6 +448,9 @@ void display_init(void)
         assert(pixels[i]);
     }
     display_bump_activity();
+    // A board with no touch chip (board_detect found none, #5669): the face's lines never ask for a tap or a hold.
+    // Before the render task, which is the only reader.
+    ht_focus_set_touch(board()->touch != TOUCH_NONE);
     // 12288: the old 24 KB was for the ROM inflater, which only the deleted companion pack used.
     // Measured peak use 5,596 B (lowest alive stack_free 18,980 of 24,576, fw >= 0.0.94).
     assert(xTaskCreatePinnedToCore(render_task, "habitat_render", 12288, NULL, 5, &renderer, 1) ==

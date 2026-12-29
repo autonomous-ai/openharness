@@ -9,7 +9,7 @@
  * shows, and would turn a failed link into a 30 s wait. Nothing but the session id binds: the observed copy whose id
  * and Claude Code session id are the row's, and a poll of that session id, never the dial's current row, the app's
  * front session or its last attach. The mod's inbox is keyed by that id, so the words can only reach the process that
- * runs that session. `Inbox.ready()` is not read: it stays true for 35 s after the last run's last poll, so only a poll
+ * runs that session. `Inbox.ready()` is not read: it stays true for 5 s after the last run's last poll, so only a poll
  * heard after the words arrived counts.
  *
  * ChatGPT app (docs/plans/2026-11-23-dial-chatgpt-voice-resting-design.md, § 3): once the thread's link opened, the
@@ -25,7 +25,7 @@
 import type { CodexQueue } from './codexQueue.js'
 import type { ObservedSource } from './observed.js'
 import { MAX_TEXT } from './orca.js'
-import type { HostAgent, PaneSwitch, SendResult } from './types.js'
+import type { HostAgent, PaneSwitch, SendKind, SendResult } from './types.js'
 
 /** The bound from the words' arrival to ready (Decision 1): fits the dial's 65 s reply wait with transcription. */
 export const WAKE_MS = 30_000
@@ -41,7 +41,8 @@ export type WakeTarget =
 export interface AppWakeDeps {
   /** A Claude app session's tap link without its fallback; false when it definitely failed. */
   open(localId: string, agentId: string): Promise<boolean>
-  observed: Pick<ObservedSource, 'list' | 'onChange' | 'send'>
+  /** `wordsOut` is a ChatGPT thread's, which no send of the observed source marks. */
+  observed: Pick<ObservedSource, 'list' | 'onChange' | 'send' | 'wordsOut'>
   /** Called synchronously as the inbox holds a session's poll, with its Claude Code session id; its stop. */
   onPoll(listener: (sessionId: string) => void): () => void
   /** A timer; its cancel is returned. */
@@ -50,6 +51,9 @@ export interface AppWakeDeps {
   openThread(threadId: string, agentId: string): Promise<PaneSwitch>
   /** Codex's queue, where a ChatGPT thread's words go once its link opened. */
   queue: Pick<CodexQueue, 'send'>
+  /** The Codex home the thread's words are queued under: Harness's own (env.CODEX_HOME). A thread with no process has
+   *  no rollout a hook named, and the ChatGPT app's source offers voice only when this is the app's home (devices.ts). */
+  codexHome: string
   monotonic(): number
   log(line: string): void
   count(what: string): void
@@ -66,16 +70,18 @@ export class AppWake {
 
   constructor(private readonly deps: AppWakeDeps) {}
 
-  send(target: WakeTarget, text: string): Promise<SendResult> {
+  /** [what] the words are: a Claude app session's copy's own send marks them on their way (ObservedSource.wordsOut), and
+   *  a ChatGPT thread's wake does. */
+  send(target: WakeTarget, text: string, what: SendKind = 'plain'): Promise<SendResult> {
     if (text.length > MAX_TEXT) return Promise.resolve(this.refuse(target.app, 'too long', 'Too long. Say it shorter.'))
     // Refused, never queued (Decision 3), whichever app the wake under way opens.
     if (this.running) {
       return Promise.resolve(this.refuse(target.app, 'busy', `Still opening ${this.running.name}. Try again in a moment.`))
     }
-    return target.app === 'claude' ? this.wakeClaude(target, text) : this.wakeCodex(target, text)
+    return target.app === 'claude' ? this.wakeClaude(target, text, what) : this.wakeCodex(target, text, what)
   }
 
-  private wakeClaude(target: Extract<WakeTarget, { app: 'claude' }>, text: string): Promise<SendResult> {
+  private wakeClaude(target: Extract<WakeTarget, { app: 'claude' }>, text: string, what: SendKind): Promise<SendResult> {
     const { deps } = this
     return new Promise((resolve) => {
       const opened = deps.monotonic()
@@ -100,7 +106,7 @@ export class AppWake {
         phase = 'delivering'
         release()
         // No await before it: called from the poll's listener, that very poll takes the words.
-        deps.observed.send(copy, text).then(
+        deps.observed.send(copy, text, what).then(
           (result) =>
             result.ok ? end('sent', result, `sent · ${Math.round(deps.monotonic() - opened)} ms`) : end('refused', result),
           () => fail('refused', `${target.name} did not answer.`),
@@ -143,19 +149,24 @@ export class AppWake {
     })
   }
 
-  private wakeCodex(target: Extract<WakeTarget, { app: 'codex' }>, text: string): Promise<SendResult> {
+  private wakeCodex(target: Extract<WakeTarget, { app: 'codex' }>, text: string, what: SendKind): Promise<SendResult> {
     const { deps } = this
     return new Promise((resolve) => {
       const opened = deps.monotonic()
       let phase: 'linking' | 'queueing' | 'over' = 'linking'
-      const end = (word: Word, result: SendResult, line: string = word): void => {
+      // Before the link, which can start the thread.
+      const answered = deps.observed.wordsOut(target.agentId, what)
+      const end = (word: Word, result: SendResult, line: string = word, refused = false): void => {
         phase = 'over'
         cancel()
         this.running = undefined
+        answered(refused)
         this.say('codex', word, line)
         resolve(result)
       }
-      const fail = (word: Word, reason: string) => end(word, { ok: false, reason })
+      const fail = (word: Word, reason: string) => end(word, { ok: false, reason }, word, true)
+      /** The queue's timeout or throw, no definite refusal: the words stay marked on their way. */
+      const lose = (word: Word, reason: string) => end(word, { ok: false, reason })
       // Over the link only: once queueing, `codex queue`'s own timeout bounds it, and its answer stands (it may be
       // queued already).
       const cancel = deps.after(WAKE_MS, () => fail('timeout', `${target.name} did not open in ChatGPT. Try again.`))
@@ -175,18 +186,18 @@ export class AppWake {
         if (link === 'busy') return fail('busy', `Still opening ${target.name}. Try again in a moment.`)
         phase = 'queueing'
         cancel()
-        deps.queue.send(target.threadId, text, true).then((result) => {
+        deps.queue.send(target.threadId, text, true, deps.codexHome).then((result) => {
           switch (result.outcome) {
             case 'queued': return end('sent', { ok: true }, `sent · ${Math.round(deps.monotonic() - opened)} ms`)
             case 'busy': return fail('pending', `${target.name} has not taken your last words yet.`)
             // It may be queued: never retried.
-            case 'timeout': return fail('queue timeout', `${target.name} did not answer.`)
+            case 'timeout': return lose('queue timeout', `${target.name} did not answer.`)
             case 'failed':
               return result.reason === 'refused'
                 ? fail('refused', `${target.name} did not answer.`)
                 : fail('queue failed', 'Update ChatGPT, then try again.')
           }
-        }, () => fail('refused', `${target.name} did not answer.`))
+        }, () => lose('refused', `${target.name} did not answer.`))
       })
     })
   }
@@ -194,7 +205,7 @@ export class AppWake {
   /**
    * Whether a wake still opens or waits for that session, its words not handed on: a Claude Code session id, or a
    * ChatGPT thread's id, which is its Codex session id. Its copy can be listed meanwhile, and the dial's next words then
-   * take the copy's own path: a mod the inbox counts ready (a poll held while the link runs, or the last run's, 35 s)
+   * take the copy's own path: a mod the inbox counts ready (a poll held while the link runs, or the last run's, 5 s)
    * would hand them the first poll, and the copy's own `codex queue` would queue them, ahead of these. They are refused
    * instead (Decision 3). A Claude wake's own words ask this as they go, once it no longer waits.
    */

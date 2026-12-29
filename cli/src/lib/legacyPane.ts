@@ -1,11 +1,15 @@
 import type { AgentEngine } from '../engines/types.js'
 import type { PaneInspection } from '../engines/facets/screen.js'
 import { inspectPane, stripAnsi } from '../engines/kit/pane.js'
+import { readAgyPane } from '../engines/agy/pane.js'
+import { inspectKiloPane } from '../engines/kilo/pane.js'
 import { inspectOpenclawPane } from '../engines/openclaw/runtimeProfile.js'
 import { parsePiFooterProfile } from '../engines/pi/runtimeProfile.js'
 const PI_FOOTER_BUDGET = /\d+(?:\.\d+)?%\s*\/\s*\S+/
 export function inspectRuntimePane(engine: AgentEngine, capture: string): PaneInspection {
   if (engine === 'openclaw') return inspectOpenclawPane(capture)
+  if (engine === 'agy') return readAgyPane(capture).pane
+  if (engine === 'kilo') return inspectKiloPane(capture)
   return engine === 'pi' ? inspectPiPane(capture) : inspectPane(engine, capture)
 }
 function inspectPiPane(capture: string): PaneInspection {

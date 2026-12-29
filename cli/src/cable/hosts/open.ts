@@ -2,7 +2,8 @@
  * A tap on an agent outside Harness brings it forward (docs/specs/2026-11-13-device-claude-orca.md): its own pane, where
  * its app has a way in that asks for no new permission, and on macOS the app itself, by its bundle id; on Linux its window,
  * through the raise (linuxRaise.ts, docs/plans/2026-11-19-dial-linux-design.md § 2.1); on Windows the app by its bundle,
- * through Windows' raise (windowsRaise.ts, docs/plans/2026-11-19-dial-windows-design.md, part C). Here is only what every
+ * through Windows' raise (windowsRaise.ts, docs/plans/2026-11-19-dial-windows-design.md, part C), or a herdr client's
+ * window by its process (docs/plans/2026-11-25-dial-herdr-windows-app-design.md). Here is only what every
  * app shares: each pane, and whether it comes before its app, instead of it or after it, is its adapter's (adapter.ts). Every
  * value of a tap came from a hook: a bundle is one of the apps below, a pane is checked by its adapter, and each command
  * runs with no shell, every value one argument. A pick in the dial's list of apps brings that app forward too
@@ -11,14 +12,15 @@
  */
 import { isAbsolute } from 'node:path'
 import type { HostAdapter, Pane } from './adapter.js'
-import { APP_BUNDLES, BUNDLE_APPS, HARNESS_BUNDLE, inCmux, inHerdr } from './hostDetect.js'
+import { frontAppId } from './frontApp.js'
+import { APP_BUNDLES, BUNDLE_APPS, HARNESS_BUNDLE, inCmux, inHerdr, WINDOWS_TERMINAL_BUNDLE } from './hostDetect.js'
 import type { LinuxRaise } from './linuxRaise.js'
 import { RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 import type { WindowsRaise } from './windowsRaise.js'
 
-/** Every app a tap brings forward. Alacritty is known by its bundle id alone: no other hint names it. Only one of these
- *  ever reaches `open`, never a hint's own value. */
-const BUNDLES: ReadonlySet<string> = new Set([...Object.values(APP_BUNDLES), 'org.alacritty'])
+/** Every app a tap brings forward. Alacritty and Windows Terminal are known by their bundle ids alone: no other hint names
+ *  them. Only one of these ever reaches `open`, never a hint's own value. */
+const BUNDLES: ReadonlySet<string> = new Set([...Object.values(APP_BUNDLES), 'org.alacritty', WINDOWS_TERMINAL_BUNDLE])
 /** `open`'s own path, so no `open` earlier on PATH runs instead. */
 const OPEN = '/usr/bin/open'
 
@@ -53,15 +55,19 @@ export interface OpenDeps {
   log(line: string): void
   /** The raw `HARNESS_OPEN_BIN` (openPath). */
   bin?: string
-  /** Herdr.app's window is herdr's ring's: the ring holds an agent in Herdr (hostDetect.ts inHerdr, or one the hc source
-   *  lists). Asked at each pick. None: herdr's ring is herdr 0.8.0's alone. */
-  herdrApp?(): boolean
   /** Linux's way to bring a window forward, where macOS runs `open -b`; none on macOS. */
   raise?: LinuxRaise
   /** Windows' way to bring an app forward by its bundle, where macOS runs `open -b`; none elsewhere. */
   windows?: WindowsRaise
-  /** An agent's window as the observed source knows it: its process and app (observed.ts windowOf). */
-  windowOf?(agentId: string): { pid?: number; app?: string } | undefined
+  /** An agent's window as the observed source knows it: its process and app (observed.ts windowOf), and `outer` when the
+   *  process is the outer lookup's answer (the agent's multiplexer client, or on Windows the terminal holding herdr's),
+   *  not the agent's own. */
+  windowOf?(agentId: string): { pid?: number; app?: string; outer?: true } | undefined
+  /** Called just before every `open -b`, Linux raise and Windows raise, and the focus of a pane that brings its app
+   *  itself (tap 'instead'): the filter takes the next front report as the dial's, so the app it brought keeps tmux's
+   *  or herdr's page (docs/plans/2026-11-26-dial-mux-host-pages-design.md § 6). `app` is the one its front report names,
+   *  none for a window known by its process alone. */
+  bringing?(app?: string): void
 }
 
 export function createOpenActions(deps: OpenDeps): {
@@ -77,8 +83,6 @@ export function createOpenActions(deps: OpenDeps): {
   // Windows brings an app forward by its bundle, as macOS does: every path that takes a bundle takes it there too.
   const byBundle = deps.platform === 'darwin' || !!windows
   const raise = deps.raise
-  // One command at a time per agent: a second tap while the first runs would only bring the same app forward twice.
-  const running = new Set<string>()
   const openBin = openPath(deps.bin)
   // The last pick wins, so the front app ends matching the dial's ring (spec decision 4): one bring runs at a time for
   // any app, and a later one takes the single waiting place, answering the one it replaces at once.
@@ -112,30 +116,44 @@ export function createOpenActions(deps: OpenDeps): {
     !!paneOn(target) || (byBundle && !!target.bundle) || !!raise?.ready({ agent: true, app: windowFor(agentId, target)?.app })
   // Harness Desktop is started by its launcher on Windows, never raised: a running one takes the launch over and comes
   // forward itself (windowsRaise.ts).
-  const forward = async (bundle: string): Promise<boolean> => windows
-    ? bundle === HARNESS_BUNDLE ? windows.desktop() : windows.app(bundle)
-    : (await deps.run(openBin, ['-b', bundle], RUN_TIMEOUT_MS)).code === 0
+  const forward = async (bundle: string): Promise<boolean> => {
+    deps.bringing?.(frontAppId(bundle))
+    return windows
+      ? bundle === HARNESS_BUNDLE ? windows.desktop() : windows.app(bundle)
+      : (await deps.run(openBin, ['-b', bundle], RUN_TIMEOUT_MS)).code === 0
+  }
 
-  // herdr 0.8.0's agents, whose terminal nobody knows (#4366), have no window of their own: herdr's ring brings Herdr
-  // only while Herdr.app's window is the ring's.
+  // herdr is no app: a pick of its page brings the app of the agent the dial lands on, Herdr.app's for a Herdr.app
+  // terminal, by that agent's open (cableHost.ts pickLanded, docs/plans/2026-11-26-dial-mux-host-pages-design.md §5).
   const bundleFor = (app: string): string | undefined => {
     if (app === 'harness') return HARNESS_BUNDLE
-    if (app === 'herdr') return deps.herdrApp?.() ? APP_BUNDLES.herdr : undefined
+    if (app === 'herdr') return undefined
     return Object.hasOwn(APP_BUNDLES, app) ? APP_BUNDLES[app] : undefined
   }
   // On Linux a pick raises its app's window by the app's class, which only a desktop found and the app's own row give:
   // a pick has no process. With neither, nothing runs and nothing is logged (herdr, whose agents have no window of their
   // own there, has no class).
   const pickOf = (app: string): (() => Promise<boolean>) | undefined => {
-    if (raise) return raise.ready({ agent: false, app }) ? () => raise.raise({ app }) : undefined
+    if (raise) return raise.ready({ agent: false, app }) ? () => { deps.bringing?.(app); return raise.raise({ app }) } : undefined
     const bundle = bundleFor(app)
     return bundle ? () => forward(bundle) : undefined
+  }
+
+  // On Windows the window of the process herdr's lookup found holding the agent's client, in a terminal with no page
+  // (Windows Terminal, Alacritty): only that answer's pid, never the agent's own, whose window is herdr's server's console.
+  // No bundle names that terminal: a pane's hints are herdr's first client's, so only the lookup's app gives one
+  // (observed.ts placeApp).
+  const ownerWindow = (agentId: string): (() => Promise<boolean>) | undefined => {
+    const window = windows && deps.windowOf?.(agentId)
+    const pid = window?.outer ? window.pid : undefined
+    return windows && pid !== undefined ? () => { deps.bringing?.(); return windows.window(pid) } : undefined
   }
 
   // Linux's raise brings forward the agent's window, where macOS brings its app: the window of [pid] when the pane's app
   // named the process holding it (a multiplexer's client its focus switched), else of the agent's own process.
   const raiseWindow = (linux: LinuxRaise, agentId: string, target: OpenTarget, pid?: number): Promise<boolean> => {
     const window = windowFor(agentId, target)
+    deps.bringing?.(window?.app)
     return linux.raise({ pid: pid ?? window?.pid, app: window?.app })
   }
 
@@ -166,6 +184,13 @@ export function createOpenActions(deps: OpenDeps): {
   async function open(agentId: string, target: OpenTarget): Promise<boolean> {
     const own = paneOn(target)
     const bundle = byBundle ? target.bundle : undefined
+    // A pane instead of its app brings the app itself (the Claude app's link, cursor-folder's `open -b`, Herdr.app's
+    // focus): the filter is told as before the opener's own. A row its app's own source lists (Herdr Core's, cmux's)
+    // carries its pane alone, so its adapter names the app.
+    if (own?.adapter.tap === 'instead') {
+      const brought = bundle ?? own.adapter.bundle
+      deps.bringing?.(brought ? frontAppId(brought) : windowFor(agentId, target)?.app)
+    }
     const shown = own ? await own.adapter.focus(own.pane) : false
     if (own && shown === true) {
       // A pane that comes before its app still needs its app at the front; one instead of it (the Claude app's link)
@@ -173,10 +198,13 @@ export function createOpenActions(deps: OpenDeps): {
       if (own.adapter.tap === 'before') {
         if (bundle) await forward(bundle)
         else if (raise) await raiseWindow(raise, agentId, target, own.adapter.windowPid?.(own.pane))
+        else await ownerWindow(agentId)?.()
       }
       return true
     }
-    const app = bundle ? () => forward(bundle) : raise && (() => raiseWindow(raise, agentId, target))
+    // A failed or refused focus still raises the client's window on Windows, as Linux's fallback raises the agent's (PM
+    // 2026-11-26).
+    const app = bundle ? () => forward(bundle) : raise ? () => raiseWindow(raise, agentId, target) : ownerWindow(agentId)
     if (!app) return false
     // The Claude app's link is undocumented and may change with any release: the app still comes forward. Which app
     // only, never its session, pane or handle. A pane refused has said so already.
@@ -189,13 +217,10 @@ export function createOpenActions(deps: OpenDeps): {
     async open(agentId, target) {
       // A tapped notice turns the dial to its own app: a pick waiting would turn it away again.
       dropWaiting()
-      if (!can(agentId, target) || running.has(agentId)) return false
-      running.add(agentId)
-      try {
-        return await open(agentId, target)
-      } finally {
-        running.delete(agentId)
-      }
+      // One open at a time per agent is the host's: a tap, rest or pick on an agent whose open runs joins it before its
+      // source reads anything (cableHost.ts openThrough).
+      if (!can(agentId, target)) return false
+      return open(agentId, target)
     },
     // A tap on a Harness agent with no window, which turns the dial to Harness's ring: it drops a pick waiting, as `open`.
     desktop: byBundle ? () => { dropWaiting(); return forward(HARNESS_BUNDLE) } : undefined,

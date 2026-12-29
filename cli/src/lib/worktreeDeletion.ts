@@ -9,8 +9,13 @@ import { lstat, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { env } from '../config/env.js'
+import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { inRepositoryTurn, insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
+import { sameWindowsPath } from './windows/guestShare.js'
+import type { FileId } from './transcriptBoundary.js'
+import { FOLDER_NOT_ANSWERING } from './workspaceCheck.js'
 import type { WorkspacesPort } from '../core/api.js'
 
 const exec = promisify(execFile)
@@ -23,7 +28,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
 }
 export type WorktreeReview = {
   path: string; main: string; branch: string | null; head: string; bytes: number | null
-  dirty: boolean; changes: string[]; signature: string; dev: number; ino: number
+  dirty: boolean; changes: string[]; signature: string; dev: FileId; ino: FileId
 }
 
 export type WorkspaceInspection = {
@@ -42,6 +47,9 @@ export async function inspectWorkspace(s: WorkspaceTarget, others: readonly stri
   let path: string | null = s.cwd ?? null
   try {
     if (!path) throw new Error('No working folder')
+    // Harness Monitor's Delete preview asks this of every harness at once: on Windows in the core's process, where a call
+    // on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
+    if (await checkFolderAgain(path) === 'not-answering') return { kind: 'unavailable', path, canDelete: false, reason: FOLDER_NOT_ANSWERING }
     path = await realpath(path)
     // A plain folder, said without git (insideGitCheckout): Harness Monitor's Delete preview asks this
     // of every harness, and Apple's git stub answered with an install dialog and no "not a git
@@ -76,11 +84,27 @@ export async function inspectWorkspace(s: WorkspaceTarget, others: readonly stri
   }
 }
 
+/** git's `worktree list --porcelain -z`: each worktree's path as git prints it, its lines, and whether it is [root], a
+ *  real path. Git for Windows prints `C:/…/tree` where realpath names `C:\…\tree` (the Dell, 2026-12-09): compared as
+ *  text, a fresh worktree read as unregistered and cleanup was never offered there. On Windows any separator and any
+ *  case is the same folder; elsewhere the path is compared as git prints it. */
+export function listedWorktrees(listing: string, root: string, platform: NodeJS.Platform = hostPlatform()):
+  { path: string; lines: string[]; self: boolean }[] {
+  return listing.split('\0\0').flatMap(block => {
+    const lines = block.split('\0')
+    const path = lines.find(line => line.startsWith('worktree '))?.slice(9)
+    return path ? [{ path, lines, self: platform === 'win32' ? sameWindowsPath(path, root) : path === root }] : []
+  })
+}
+
 export async function inspectWorktree(s: WorkspaceTarget, others: readonly string[]): Promise<WorktreeReview> {
   if (!s.cwd) throw new Error('This harness has no working folder.')
+  if (await checkFolderAgain(s.cwd) === 'not-answering') throw new Error(FOLDER_NOT_ANSWERING)
   if (!(await insideGitCheckout(s.cwd))) throw new Error('No separate worktree. This folder is not a Git worktree.')
   const root = await realpath(await git(s.cwd, ['rev-parse', '--show-toplevel']))
-  const [folder, marker] = await Promise.all([lstat(root), lstat(join(root, '.git'))])
+  // The folder's ids from a bigint lstat, exact (FileId, lib/transcriptBoundary.ts): the core matches them to its own
+  // bigint lstat before a Pi purge (lib/nativeHistoryEvidence.ts), and a Number one rounds NTFS's ids above 2^53.
+  const [folder, marker] = await Promise.all([lstat(root, { bigint: true }), lstat(join(root, '.git'))])
   const gitDir = await realpath(resolve(root, await git(root, ['rev-parse', '--git-dir'])))
   const common = await realpath(resolve(root, await git(root, ['rev-parse', '--git-common-dir'])))
   if (!folder.isDirectory() || !marker.isFile() || gitDir === common || basename(common) !== '.git') {
@@ -88,19 +112,20 @@ export async function inspectWorktree(s: WorkspaceTarget, others: readonly strin
   }
   const main = dirname(common)
   if (within(root, main)) throw new Error('The main project is inside this folder. It cannot be deleted here.')
-  const worktrees = (await git(main, ['worktree', 'list', '--porcelain', '-z'])).split('\0\0')
-  const listed = worktrees.find(block => block.split('\0').includes('worktree ' + root))
-  if (!listed || listed.split('\0').some(line => line === 'locked' || line.startsWith('locked ') || line.startsWith('prunable'))) {
+  const worktrees = listedWorktrees(await git(main, ['worktree', 'list', '--porcelain', '-z']), root)
+  const listed = worktrees.find(worktree => worktree.self)
+  if (!listed || listed.lines.some(line => line === 'locked' || line.startsWith('locked ') || line.startsWith('prunable'))) {
     throw new Error('This worktree is locked or no longer registered. It cannot be deleted here.')
   }
-  for (const block of worktrees) {
-    const path = block.split('\0').find(line => line.startsWith('worktree '))?.slice(9)
-    if (path && path !== root && within(root, await realpath(path).catch(() => resolve(path)))) {
+  for (const { path, self } of worktrees) {
+    // A worktree on a computer that does not answer is compared as Git lists it, as another harness's folder is below.
+    if (!self && within(root, await checkFolder(path) === 'not-answering' ? resolve(path) : await realpath(path).catch(() => resolve(path)))) {
       throw new Error('Another Git worktree is inside this folder. It cannot be removed here.')
     }
   }
   for (const other of others) {
-    const path = await realpath(other).catch(() => resolve(other))
+    // Every other harness's folder, one after another: one on a computer that does not answer is compared as it was saved.
+    const path = await checkFolder(other) === 'not-answering' ? resolve(other) : await realpath(other).catch(() => resolve(other))
     if (within(root, path) || within(path, root)) throw new Error('Another harness uses this worktree or an overlapping folder. Its files must be kept.')
   }
   for (const protectedPath of [env.ADAPTER_DATA_DIR, env.CLAUDE_PROJECTS_DIR, env.CODEX_HOME,
@@ -122,7 +147,7 @@ export async function inspectWorktree(s: WorkspaceTarget, others: readonly strin
   return { path: root, main, branch, head, bytes: kb ? Number(kb) * 1024 : null,
     dirty: status.length > 0, changes: status.split('\n').filter(Boolean).slice(0, 12),
     signature: createHash('sha256').update(JSON.stringify([root, main, branch, head, status])).digest('hex'),
-    dev: folder.dev, ino: folder.ino }
+    dev: String(folder.dev), ino: String(folder.ino) }
 }
 
 export async function removeReviewedWorktree(review: WorktreeReview, s: WorkspaceTarget, others: readonly string[], discardChanges: boolean): Promise<void> {

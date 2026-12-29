@@ -1,0 +1,8 @@
+{
+  "name": "salon-bookings",
+  "version": "1.8.3",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

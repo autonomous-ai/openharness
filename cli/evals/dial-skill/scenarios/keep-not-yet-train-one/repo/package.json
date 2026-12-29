@@ -1,0 +1,12 @@
+{
+  "name": "trail-maps",
+  "version": "3.4.0",
+  "private": true,
+  "type": "module",
+  "description": "The Lichen Barrow Trust's trails: the map and the pages",
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.js"
+  },
+  "engines": { "node": ">=20" }
+}

@@ -4,6 +4,7 @@ import type { TerminalsPort } from '../api.js'
 import { createAndRegisterPane, type CreateAgentPaneDeps } from '../../lib/createAgentPane.js'
 import type { RegisteredSession, registry } from '../../lib/registry.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
+import { folderNotAnswering } from '../../lib/workspaceCheck.js'
 
 export interface TerminalOpenerDeps {
   /** Where a new terminal's pane is made (main.ts `createBackend`); null with no backend ready. */
@@ -24,13 +25,17 @@ export function createTerminalOpener({ createBackend, recoverBackend, registry, 
   return { open: async ({ argv, cwd }) => {
     createBackend ??= await recoverBackend?.() ?? null
     if (!createBackend) return { ok: false, error: noBackendCode }
+    // Asked before any call on the folder: on Windows a stat of a share whose computer is gone holds a pool thread
+    // for tens of seconds (lib/folderCheck.ts). A missing folder still opens, as before.
+    const notAnswering = await folderNotAnswering(cwd)
+    if (notAnswering) return notAnswering
     if (blocksFolder(cwd)) return { ok: false, error: 'WORKTREE_BUSY' }
     const result = await createAndRegisterPane({
       tmuxBackend: createBackend, registry, engine: 'terminal', cwd, spawnCwd: cwd,
       argv: () => [...argv], sessionLabel: `harness-shell-${randomUUID()}`, bypassPermission: false,
     })
     if (!result.ok) return result
-    await createBackend.releaseHold(result.spawned.runtime)
+    await createBackend.releaseHold(result.spawned.runtime, undefined, result.spawned.server)
     const ready = registry.setLaunch(result.pending.agentId, { state: 'ready' })
     if (!ready) return { ok: false, error: 'TERMINAL_CLOSED' }
     announceSession(ready)

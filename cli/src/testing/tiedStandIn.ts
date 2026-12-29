@@ -28,8 +28,9 @@ export interface TiedScene {
   program(name: string, options?: { withChild?: boolean }): string
   pids(): number[]
   /** Runs `body` (an ES module's text, through tsx) in a Node process of its own, in place of the service's, with
-   *  `env` over this process's. Once `count` pids are logged (1 unless said) it is SIGKILLed, and every logged pid
-   *  must be gone within 10 s. */
+   *  `env` over this process's. Once `count` pids are logged (1 unless said) it is SIGKILLed. Returns the pids. */
+  killsItsProcess(body: string, options?: { env?: NodeJS.ProcessEnv; count?: number }): Promise<number[]>
+  /** `killsItsProcess`, and every logged pid must be gone within 10 s. */
   endsWithItsProcess(body: string, options?: { env?: NodeJS.ProcessEnv; count?: number }): Promise<void>
 }
 
@@ -61,7 +62,7 @@ export function tiedScene(): TiedScene {
       ].join('\n'), { mode: 0o755 })
       return path
     },
-    async endsWithItsProcess(body, { env = {}, count = 1 } = {}) {
+    async killsItsProcess(body, { env = {}, count = 1 } = {}) {
       const script = join(dir, 'stand-in.mts')
       writeFileSync(script, `${body}\nsetInterval(() => {}, 1 << 30)\n`)
       const service = spawn(process.execPath, ['--import', 'tsx', script],
@@ -73,7 +74,10 @@ export function tiedScene(): TiedScene {
       await vi.waitFor(() => { if (ended === undefined) expect(pids()).toHaveLength(count) }, { timeout: 60_000, interval: 20 })
       expect(pids(), `the stand-in ended (${ended}) before its pids were logged`).toHaveLength(count)
       service.kill('SIGKILL')
-      await gone(pids())
+      return pids()
+    },
+    async endsWithItsProcess(body, options) {
+      await gone(await this.killsItsProcess(body, options))
     },
   }
 }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tim's mark (logo B), the adaptive icon's monochrome layer (themed icons): written by
+     docs/branding/tim/build_icons.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#5FCB9F"
+        android:pathData="M49.5,0H51.75V49.5H108V51.75H51.75V108H49.5Z"/>
+</vector>

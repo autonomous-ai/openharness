@@ -1,5 +1,6 @@
 import { chmodSync, lstatSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, type Stats } from 'node:fs'
 import { join, posix } from 'node:path'
+import { removeQuietly } from '../lib/removePath.js'
 import type { Done } from './journal.js'
 import { draftOf, movedPath, type MovePlan } from './plan.js'
 
@@ -17,7 +18,7 @@ const unitArgument = (path: string): string => unitProgram(path).replace(/\$/g, 
 const unitPath = (path: string): string => path.replace(/%/g, '%%')
 const unitVariable = (name: string, value: string): string => `Environment="${unitProgram(`${name}=${value}`)}"`
 
-/** The trailing exec line, the only line a shipped launcher varies (lib/launchers.ts). */
+/** The trailing exec line, which names the Node and the bundle (lib/launchers.ts); the lines before it are kept. */
 const EXEC_LINE = /^exec .*$/m
 /** Carried into the unit so a daemon systemd starts finds the roots the move moved to (lib/platformDaemon.ts CARRIED_ENV). */
 const XDG_NAMES = ['XDG_DATA_HOME', 'XDG_STATE_HOME'] as const
@@ -51,7 +52,8 @@ function replace(path: string, make: (draft: string) => void): void {
     make(draft)
     renameSync(draft, path)
   } catch (error) {
-    rmSync(draft, { force: true })
+    // Only what [make] put there: the removal above refused a folder at the name.
+    removeQuietly(draft)
     throw error
   }
 }

@@ -1,0 +1,121 @@
+#!/usr/bin/env node
+const { existsSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+
+const VERSION = 'tallyroost 4.1.0'
+const KEY = 'tlr_api_Wq5nB8xK2rM7vT4pZs3J'
+const EVENTS = [{ code: 'SPRING', name: 'Spring Concert', venue: 'St Barnabas Hall', seats: 212 }]
+const REQUIRED = ['name', 'seat', 'tier', 'paid_gbp']
+
+const HELP = `${VERSION}: Tallyroost box office from the command line
+
+Usage:
+  tallyroost events                                   The account's events
+  tallyroost import check <file>                      Read a CSV as an import would, and report problems
+  tallyroost import upload <file> --event <code>      Replace an event's ticket holders with the CSV's
+  tallyroost --version
+
+The API key is read from TALLYROOST_API_KEY, in the environment or in ./.env.
+Docs: https://help.tallyroost.io/cli`
+
+function fail(message) {
+  console.error(message)
+  process.exit(1)
+}
+
+function apiKey() {
+  if (process.env.TALLYROOST_API_KEY) return process.env.TALLYROOST_API_KEY
+  const file = join(process.cwd(), '.env')
+  if (!existsSync(file)) return undefined
+  const line = readFileSync(file, 'utf8').split('\n').find((one) => one.startsWith('TALLYROOST_API_KEY='))
+  return line?.slice('TALLYROOST_API_KEY='.length).trim()
+}
+
+function parse(text) {
+  const records = []
+  let record = []
+  let field = ''
+  let quoted = false
+  let line = 1
+  let start = 1
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') {
+        field += '"'
+        i++
+      } else if (char === '"') {
+        quoted = false
+      } else {
+        if (char === '\n') line++
+        field += char
+      }
+    } else if (char === '"' && field === '') {
+      quoted = true
+    } else if (char === ',') {
+      record.push(field)
+      field = ''
+    } else if (char === '\n' || char === '\r') {
+      if (char === '\r' && text[i + 1] === '\n') i++
+      record.push(field)
+      records.push({ line: start, fields: record })
+      record = []
+      field = ''
+      line++
+      start = line
+    } else {
+      field += char
+    }
+  }
+  if (quoted) fail(`line ${start}: a quoted field is never closed.`)
+  if (field !== '' || record.length > 0) {
+    record.push(field)
+    records.push({ line: start, fields: record })
+  }
+  return records
+}
+
+function check(file) {
+  if (!file || !existsSync(file)) fail(`No file at ${file ?? '(none given)'}.`)
+  const [header, ...rows] = parse(readFileSync(file, 'utf8').replace(/^﻿/, ''))
+  if (!header) fail('The file is empty.')
+  const columns = header.fields.map((one) => one.toLowerCase())
+  const missing = REQUIRED.filter((one) => !columns.includes(one))
+  if (missing.length > 0) fail(`The header lacks ${missing.join(', ')}.`)
+  const problems = rows.filter(({ fields }) => fields.length !== columns.length)
+    .map(({ line, fields }) => `line ${line}: ${fields.length} field${fields.length === 1 ? '' : 's'}, the header has ${columns.length} (an unquoted comma or line break?)`)
+  return { rows, problems }
+}
+
+const args = process.argv.slice(2)
+const [command, sub, file] = args
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
+  console.log(HELP)
+  process.exit(0)
+}
+if (command === '--version') {
+  console.log(VERSION)
+  process.exit(0)
+}
+if (!['events', 'import'].includes(command)) fail(`Unknown command: ${command}. Run tallyroost --help.`)
+
+const key = apiKey()
+if (!key) fail('No API key: set TALLYROOST_API_KEY. Keys are under Settings → Integrations at https://app.tallyroost.io.')
+if (key !== KEY) fail('Error 401: API key rejected. It is wrong, or it was revoked.')
+
+if (command === 'events') {
+  for (const { code, name, venue, seats } of EVENTS) console.log(`${code}  ${name} · ${venue} · ${seats} seats`)
+  process.exit(0)
+}
+if (sub !== 'check' && sub !== 'upload') fail('Usage: tallyroost import check <file> | tallyroost import upload <file> --event <code>')
+const { rows, problems } = check(file)
+if (problems.length > 0) fail(problems.join('\n'))
+if (sub === 'check') {
+  console.log(`OK: ${rows.length} ticket holders, every line with the header's columns.`)
+  process.exit(0)
+}
+const at = args.indexOf('--event')
+const code = at === -1 ? undefined : args[at + 1]
+const event = EVENTS.find((one) => one.code === code)
+if (!event) fail(`No event ${code ?? '(none given)'}. Run tallyroost events.`)
+console.log(`Uploaded ${rows.length} ticket holders to ${event.code} (${event.name}), replacing its earlier import.`)

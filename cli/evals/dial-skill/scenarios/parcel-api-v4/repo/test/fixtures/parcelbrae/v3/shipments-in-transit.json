@@ -1,0 +1,9 @@
+{
+  "object": "list",
+  "data": [
+    { "id": "pbs_Mc6yJ1rWq8Fz", "object": "shipment", "reference": "TC-2049", "service": "standard", "status": "in_transit", "tracking_no": "PB4185516420", "eta": null, "created": "2026-11-27T17:40:03Z" },
+    { "id": "pbs_Ve2kN7bTs4Lh", "object": "shipment", "reference": "TC-2047", "service": "standard", "status": "in_transit", "tracking_no": "PB4185513875", "eta": "2026-12-08", "created": "2026-11-27T10:21:45Z" },
+    { "id": "pbs_Gq9dX3hPz6Ua", "object": "shipment", "reference": "TC-2044", "service": "standard", "status": "in_transit", "tracking_no": "PB4185511362", "eta": "2026-12-11", "created": "2026-11-26T16:55:30Z" },
+    { "id": "pbs_H3nQ8sDz5YcP", "object": "shipment", "reference": "TC-2041", "service": "standard", "status": "in_transit", "tracking_no": "PB4185509214", "eta": "2026-12-09", "created": "2026-11-26T15:02:11Z" }
+  ]
+}

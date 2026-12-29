@@ -1,0 +1,13 @@
+{
+  "status": 401,
+  "headers": {
+    "content-type": "application/json",
+    "x-marshtax-request-id": "rq_02d6aa8f31"
+  },
+  "body": {
+    "error": {
+      "type": "authentication_failed",
+      "message": "The API key was rejected."
+    }
+  }
+}

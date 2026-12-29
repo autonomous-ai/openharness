@@ -41,8 +41,8 @@ export function terminalRecordNames(rule: TerminalRecordRule, terminal: Terminal
 
 /** What is at each name now, so a record is read again only once it changed: one `lstat` per name. */
 export async function terminalRecordStamp(rule: TerminalRecordRule, home: string, names: readonly string[]): Promise<string> {
-  const stamps = await Promise.all(names.map(name => lstat(join(home, rule.directory, name))
-    .then(info => `${info.ino}:${info.size}:${info.mtimeMs}`, () => '-')))
+  const stamps = await Promise.all(names.map(name => lstat(join(home, rule.directory, name), { bigint: true })
+    .then(info => `${info.ino}:${info.size}:${info.mtimeNs}`, () => '-')))
   return stamps.join('|')
 }
 
@@ -68,12 +68,13 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true })
 async function readOne(rule: TerminalRecordRule, file: string, sinceMs: number): Promise<TerminalRecordRead> {
   let bytes: Buffer
   try {
-    const seen = await lstat(file)
+    // Exact ids: NTFS's run past 2^53, where a Number stat reads two files as one (#5007).
+    const seen = await lstat(file, { bigint: true })
     if (!seen.isFile()) return ignored('not a regular file')
     if (seen.size > rule.maxBytes) return ignored('oversized')
     const handle = await open(file, READ_FLAGS)
     try {
-      const opened = await handle.stat()
+      const opened = await handle.stat({ bigint: true })
       if (!opened.isFile() || opened.ino !== seen.ino || opened.dev !== seen.dev) return ignored('not a regular file')
       // One byte past the limit tells a file that grew since it was looked at.
       bytes = Buffer.alloc(rule.maxBytes + 1)

@@ -9,16 +9,18 @@
  * beside the handoff, whose conversation facts (`core.conversations`) it asks the core for as it needs them.
  */
 import { randomUUID } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { statSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import type { ConversationReads } from '../core/api.js'
 import { env } from '../config/env.js'
+import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { claudeSessionPath, codexRolloutPath, convertSession, MIGRATE_ENGINES, writeNewSessionFile, type MigrateEngine } from '../engines/migrate/session.js'
 import { launchCodexHome, sessionClaudeHome } from '../lib/engineHomes.js'
 import { commandOutputInInteractiveShell } from '../lib/engineLaunch.js'
 import { probeEngines } from '../lib/engineProbe.js'
+import { checkFolderAgain } from '../lib/folderCheck.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { errorKind } from '../lib/log.js'
 import { isSubagentTranscript } from '../lib/subagentTranscript.js'
@@ -49,10 +51,11 @@ export interface MigrateDeps {
   maxBytes?: number
 }
 
-/** The probe the New dialog asks (lib/engineProbe.ts), and the homes a launch made now would use (lib/engineHomes.ts). */
-export const productionMigrateDeps = (conversations: MigrateDeps['conversations']): MigrateDeps => ({
+/** The probe the New dialog asks (lib/engineProbe.ts), and the homes a launch made now would use (lib/engineHomes.ts).
+ *  [statusEndedByHarness]: told of the probe's status run that Harness ended, to count (lib/engineAccount.ts). */
+export const productionMigrateDeps = (conversations: MigrateDeps['conversations'], statusEndedByHarness?: () => void): MigrateDeps => ({
   conversations,
-  probe: async (engine) => (await probeEngines([engine], { accounts: true }))[0]!,
+  probe: async (engine) => (await probeEngines([engine], { accounts: true, statusEndedByHarness }))[0]!,
   home: async (engine) => {
     // The person's shell may move CLAUDE_CONFIG_DIR or CODEX_HOME, and the agent's pane runs in that shell.
     await warmLoginShellEnvironment()
@@ -120,15 +123,19 @@ async function migrate(deps: MigrateDeps, agentId: string, target: MigrateEngine
   const from = session.engine
   if (!(MIGRATE_ENGINES as readonly string[]).includes(from) || from === target) throw new MigrateError('BAD_ENGINE')
   const cwd = session.cwd
-  // A row bound to a subagent's file holds the subagent's session, not this agent's own (lib/agentHandoff.ts).
-  if (!session.sessionId || session.identityHold || !cwd || !isAbsolute(cwd) || !isFolder(cwd)
+  // A row bound to a subagent's file holds the subagent's session, not this agent's own (lib/agentHandoff.ts). Its
+  // folder is asked with a call before the stat (lib/folderCheck.ts): on Windows in the core's process, where a stat of a
+  // share whose computer does not answer holds the whole core for 43 s.
+  if (!session.sessionId || session.identityHold || !cwd || !isAbsolute(cwd)
+    || await checkFolderAgain(cwd) === 'not-answering' || !isFolder(cwd)
     || session.transcriptPath && isSubagentTranscript(session.transcriptPath)) throw new MigrateError('NO_SESSION')
   // The same evidence the handoff reads a transcript on: a path the core vouches is this engine's file.
   const home = session.codexHome ?? null
   const vouched = async (path: string | null | undefined) => !!path && !isSubagentTranscript(path) && await reads.transcriptOk(from, path, home)
   let path = await vouched(session.transcriptPath) ? session.transcriptPath : null
   if (!path) {
-    const found = await reads.findTranscript(from, session.sessionId, home ? { codexHome: home } : {})
+    const found = await reads.findTranscript(from, session.sessionId,
+      { codexHome: home ?? undefined, claudeHome: session.claudeHome, transcriptPath: session.transcriptPath })
     tick()
     if (await vouched(found)) path = found
   }
@@ -147,7 +154,9 @@ async function migrate(deps: MigrateDeps, agentId: string, target: MigrateEngine
 
   const size = (await stat(path)).size
   if (size > (deps.maxBytes ?? MIGRATE_MAX_BYTES)) throw new MigrateError('CONVERT_FAILED')
-  const text = await readFile(path, 'utf8')
+  const source = await openTranscript(path)
+  let text: string
+  try { text = await source.readFile('utf8') } finally { await source.close() }
   tick()
   const now = (deps.now ?? Date.now)(), sessionId = (deps.newId ?? randomUUID)()
   const converted = convertSession(from as MigrateEngine, text, { sessionId, cwd, now, ...(cliVersion ? { cliVersion } : {}) })

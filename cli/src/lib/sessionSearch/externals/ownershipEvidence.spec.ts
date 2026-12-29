@@ -1,10 +1,16 @@
-import { expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { externalEvidence } from '../evidence.js'
 import { opencodeProvider } from './opencode.js'
 import { piProvider } from './pi.js'
 import { commandcodeProvider } from './commandcode.js'
 import { museProvider } from './muse.js'
 import type { ExternalProvider, ProcessView } from './types.js'
+
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => { vi.unstubAllEnvs() })
 
 const providers: Array<[string, () => ExternalProvider]> = [
   ['opencode', () => opencodeProvider({ engine: 'opencode', dbPath: '/fixture/store.db' })],

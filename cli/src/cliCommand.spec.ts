@@ -21,9 +21,9 @@ const servers: Server[] = []
  * at its deadline (testing/spawnedRuns.ts). Twelve `cli.ts start` runs of this file that never exited
  * were found nine hours later, one spinning a core: tsx runs the CLI in a child of its own, a dev-mode
  * start becomes the daemon, and nothing killed either when a test timed out. The daemon a run's pid
- * file names counts as the run's when it is this checkout's CLI.
+ * file names counts as the run's when the run wrote the file and that pid started in the run's time.
  */
-const runs = new SpawnedRuns((command) => command.includes(CLI_SOURCE))
+const runs = new SpawnedRuns()
 // A worker that exits with a run still going (a cancelled run) takes the run's group with it.
 process.once('exit', () => runs.killAllSync())
 
@@ -128,12 +128,27 @@ function seedRunningDaemon(root: string): { pid: number; exited: Promise<void> }
 
 /** The daemon's status through this user's private socket, plus its occupied TCP control port. */
 async function daemonStatusServer(root: string, machineId: string, extra: Record<string, unknown> = {}): Promise<number> {
-  const handler: RequestListener = (_req, res) => {
+  return serveDaemon(root, (_req, res) => {
     res.setHeader('content-type', 'application/json')
     // A daemon says its pid (and, under a master, the master's), as every release with the socket has:
     // start-up tells a live daemon from the core of a master that is gone by it (lib/localSocket.ts).
     res.end(JSON.stringify({ machineId, version: '0.0.0-test', sessions: [], pid: process.pid, corePid: process.pid, ...extra }))
-  }
+  })
+}
+
+/** A daemon that answers every request with `{}` and records it, as `<method> <path>`. */
+async function recordingDaemon(root: string): Promise<{ port: number; asked: string[] }> {
+  const asked: string[] = []
+  const port = await serveDaemon(root, (req, res) => {
+    asked.push(`${req.method} ${req.url}`)
+    res.setHeader('content-type', 'application/json')
+    res.end('{}')
+  })
+  return { port, asked }
+}
+
+/** [handler] through this user's private socket, plus its occupied TCP control port. */
+async function serveDaemon(root: string, handler: RequestListener): Promise<number> {
   const server = createServer(handler)
   servers.push(server)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -229,19 +244,19 @@ describe('the processes this spec starts', () => {
   const idle = `['-e', 'setInterval(() => {}, 1000)']`
 
   it('a run that exits leaving processes behind is caught, and teardown ends every one', async () => {
-    const guard = new SpawnedRuns((command) => command.includes('--guard-daemon'))
+    const guard = new SpawnedRuns()
     const root = freshRoot()
     mkdirSync(join(root, 'data'), { recursive: true })
-    // Three ways a run leaves a process: a child in its group, a child in a session of its own that
-    // names the root, and a daemon in a session of its own that only the pid file names.
+    // Two ways a run leaves a process: a child in its group, and a daemon in a session of its own that
+    // only the pid file names. A child in a session of its own whose parent has gone is launchd's, and
+    // nothing but its pid, parent and group is read of a process outside the run's tree (spawnedRuns.ts).
     const script = `
       const { spawn } = require('node:child_process')
       const kept = spawn(process.execPath, ${idle}, { stdio: 'ignore' })
-      const orphan = spawn(process.execPath, [...${idle}, ${JSON.stringify(root)}], { stdio: 'ignore', detached: true })
-      const daemon = spawn(process.execPath, [...${idle}, '--', '--guard-daemon'], { stdio: 'ignore', detached: true })
+      const daemon = spawn(process.execPath, ${idle}, { stdio: 'ignore', detached: true })
       require('node:fs').writeFileSync(${JSON.stringify(join(root, 'data', 'adapter.pid'))}, daemon.pid + '\\n')
-      console.log(JSON.stringify([kept.pid, orphan.pid, daemon.pid]))
-      for (const child of [kept, orphan, daemon]) child.unref()
+      console.log(JSON.stringify([kept.pid, daemon.pid]))
+      for (const child of [kept, daemon]) child.unref()
     `
     const result = await guard.complete(root, ['-e', script], { label: 'leaky' })
     expect(result.status, result.stderr).toBe(0)
@@ -250,7 +265,7 @@ describe('the processes this spec starts', () => {
     expect(guard.belonging(result.run).map((row) => row.pid).sort()).toEqual([...pids].sort())
 
     const { leftBehind, survivors } = await guard.endAll()
-    expect(leftBehind).toHaveLength(3)
+    expect(leftBehind).toHaveLength(2)
     expect(survivors).toEqual([])
     expect(pids.filter(alive)).toEqual([])
   }, 30_000)
@@ -350,13 +365,13 @@ describe('status shows the daemon Node', () => {
 })
 
 describe('start --help', () => {
-  it.each(['--help', '-h'])('%s prints the start options and starts, stops and writes nothing', async (flag) => {
+  it.each([['--help'], ['-h'], ['--restart', '--help']])('%s prints the start options and starts, stops and writes nothing', async (...flags) => {
     const root = freshRoot()
     seedSession(root)
     const daemon = seedRunningDaemon(root)
     const port = await daemonStatusServer(root, 'm_other')
 
-    const result = await runAsync(root, ['start', flag], { PORT: String(port) })
+    const result = await runAsync(root, ['start', ...flags], { PORT: String(port) })
 
     expect(result.timedOut).toBe(false)
     expect(result.status).toBe(0)
@@ -366,6 +381,37 @@ describe('start --help', () => {
     expect(result.stdout).not.toContain('already running')
     expect(alive(daemon.pid)).toBe(true)
     expect(readFileSync(join(root, 'data', 'adapter.pid'), 'utf8').trim()).toBe(String(daemon.pid))
+  }, ONE_RUN_TEST_MS)
+})
+
+// #5974: `harness stop --help` stopped the real daemon. --help was read only as the first word, and the rest of the
+// commands drop a flag they do not know, so each ran as if it had not been typed.
+describe('a command asked for help runs nothing', () => {
+  it.each([['stop', '--help'], ['stop', '-h']])('%s %s prints the usage and leaves the daemon running', async (...args) => {
+    const root = freshRoot()
+    const daemon = seedRunningDaemon(root)
+
+    const result = await runAsync(root, args, {})
+
+    expect(result.timedOut).toBe(false)
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('stop the background adapter')
+    expect(result.stdout).not.toContain('machine stopped')
+    expect(alive(daemon.pid)).toBe(true)
+    expect(readFileSync(join(root, 'data', 'adapter.pid'), 'utf8').trim()).toBe(String(daemon.pid))
+  }, ONE_RUN_TEST_MS)
+
+  it('unpair --all --help asks the daemon nothing', async () => {
+    const root = freshRoot()
+    const daemon = await recordingDaemon(root)
+
+    const result = await runAsync(root, ['unpair', '--all', '--help'], { PORT: String(daemon.port) })
+
+    expect(result.timedOut).toBe(false)
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain('unpair every browser')
+    expect(result.stdout).not.toContain('Unpaired')
+    expect(daemon.asked).toEqual([])
   }, ONE_RUN_TEST_MS)
 })
 

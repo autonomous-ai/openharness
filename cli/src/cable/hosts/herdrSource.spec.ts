@@ -1,13 +1,16 @@
 import { dirname } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fakeHerdr, RECORDED, type FakeHerdr } from '../../testing/fakeHerdr.js'
+import { fakeHerdr, RECORDED, type FakeHerdr, type FakeHerdrRequest } from '../../testing/fakeHerdr.js'
 import { createHerdrAdapter } from './herdr.js'
-import { createHerdrClient, type HerdrPrompt } from './herdrClient.js'
-import { HerdrSource, type HerdrSourceDeps } from './herdrSource.js'
+import { createHerdrClient, type HerdrPrompt, type HerdrSubscriber } from './herdrClient.js'
+import { HerdrSource, shown, type HerdrSourceDeps } from './herdrSource.js'
 import { MAX_TEXT } from './orca.js'
 import type { HostAgent } from './types.js'
 
 const KINDS = [{ type: 'pane.agent_detected' }, { type: 'pane.closed' }, { type: 'pane.exited' }]
+/** The focus subscription's entries: a subscription of its own, as herdr refuses a whole one naming a kind it does not
+ *  know (docs/plans/2026-11-24-dial-tmux-pane-focus-follow-plan.md, probe row 10). */
+const FOCUS = [{ type: 'pane.focused' }]
 const statusEntry = (pane: string) => ({ type: 'pane.agent_status_changed', pane_id: pane })
 /** The wall clock the test starts at. */
 const WALL = 1_700_000_000_000
@@ -15,8 +18,13 @@ const WALL = 1_700_000_000_000
  *  after WALL, so it is never young. */
 const stampAt = (ms: number) => `7:${BigInt(ms) * 1_000_000n}`
 
-const agent = (pane: string, status = 'idle', more: Record<string, unknown> = {}) =>
-  ({ pane_id: pane, agent: 'claude', agent_status: status, cwd: '/work/api', ...more })
+/** An agent as herdr lists it once its integration reported the session: a row listed with none is listed again. */
+const agent = (pane: string, status = 'idle', more: Record<string, unknown> = {}) => ({
+  pane_id: pane, agent: 'claude', agent_status: status, cwd: '/work/api',
+  agent_session: { source: 'herdr:claude', agent: 'claude', kind: 'id', value: `s-${pane}` }, ...more,
+})
+/** An agent herdr lists before its session is reported, or with no integration to report one. */
+const NO_SESSION = { agent_session: undefined }
 const lines = (recorded: string[]) => `${recorded.join('\n')}\n`
 const statusLine = (pane: string, status: string) =>
   JSON.stringify({ data: { agent: 'claude', agent_status: status, pane_id: pane, workspace_id: pane.split(':')[0] }, event: 'pane.agent_status_changed' })
@@ -24,7 +32,22 @@ const detected = (pane: string, more: Record<string, unknown> = {}) =>
   ({ agent: 'claude', pane_id: pane, type: 'pane_agent_detected', workspace_id: pane.split(':')[0], ...more })
 const refusal = (code: string) => ({ line: { error: { code, message: code } } })
 const method = (request: unknown) => (request as { method: string }).method
-const LOG_LINE = /^\[herdr\] (listed · \d+ agents|over · \d+ left out|skipped · \d+ pane-id|list · [a-z_]+|closed · [a-z_]+|retry · \d+|socket · (none|stale|live))$/
+/** Lets what the source was answered be taken in. */
+const turn = () => new Promise((resolve) => setImmediate(resolve))
+/** Whether a start's promise has ended, read as the test goes. */
+const ending = (start: Promise<void>) => {
+  const state = { ended: false }
+  void start.then(() => { state.ended = true })
+  return state
+}
+/** Whether a request is the focus subscription. */
+const isFocus = ({ request }: FakeHerdrRequest) => method(request) === 'events.subscribe'
+  && JSON.stringify((request as { params: { subscriptions: unknown } }).params.subscriptions) === JSON.stringify(FOCUS)
+/** A pane taking the focus, as herdr 0.9.5 told it (RECORDED.focused). */
+const focusedLine = (pane: string) => JSON.stringify({ data: { pane_id: pane, type: 'pane_focused', workspace_id: pane.split(':')[0] }, event: 'pane_focused' })
+/** The focus subscription's refusal, said. */
+const FOCUS_LINE = /^\[herdr\] focus · /
+const LOG_LINE = /^\[herdr\] (listed · \d+ agents|over · \d+ left out|skipped · \d+ pane-id|list · [a-z_]+|closed · [a-z_]+|focus · [a-z_]+|retry · \d+|socket · (none|stale|live))$/
 
 describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026-11-16-device-herdr.md)', () => {
   let server: FakeHerdr
@@ -46,9 +69,11 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     const client = herdrClient()
     const adapter = createHerdrAdapter({
       run: async () => ({ code: 0, stdout: '' }), onPath: () => null, exists: () => false, platform: process.platform, client,
-      front: () => undefined, log: () => {},
+      front: () => undefined, names: () => true, log: () => {},
     })
     let mono = 0
+    // How far each read of the monotonic clock moves it on, as performance.now() does between two reads.
+    let step = 0
     let wall = WALL
     const timers: Array<{ at: number; ms: number; run: () => void }> = []
     const watchers = new Set<() => void>()
@@ -59,8 +84,9 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     const settle = () => { for (const check of checks) if (check()) checks.delete(check) }
     let ids = 0
     let changes = 0
-    const prompt = vi.fn((pane: string, kind: string, text: string): Promise<HerdrPrompt> => adapter.prompt(pane, kind, text))
+    const prompt = vi.fn((...call: Parameters<typeof adapter.prompt>): Promise<HerdrPrompt> => adapter.prompt(...call))
     const focus = vi.fn(async (_pane: string) => true)
+    const onFocus = vi.fn((_pane: string) => settle())
     const deps: HerdrSourceDeps = {
       client,
       watch: (changed) => {
@@ -72,6 +98,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       // No hooked agent holds a herdr pane.
       held: () => false,
       focus,
+      onFocus,
       after: (ms, run) => {
         const timer = { at: mono + ms, ms, run }
         timers.push(timer)
@@ -82,7 +109,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
         }
       },
       now: () => wall,
-      monotonic: () => mono,
+      monotonic: () => (mono += step),
       uuid: () => `u${++ids}`,
       log: (line) => {
         log.push(line)
@@ -101,8 +128,10 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     })
     const due = () => timers.filter(({ at }) => at <= mono).sort((a, b) => a.at - b.at)[0]
     return {
-      source, client, prompt, focus, timers, watchers, log, counts,
+      source, client, prompt, focus, onFocus, timers, watchers, log, counts,
       get changes() { return changes },
+      /** Each read of the monotonic clock from here on moves it on by [ms]. */
+      tick: (ms: number) => { step = ms },
       until: (check: () => boolean) => new Promise<void>((resolve) => {
         const done = () => {
           if (!check()) return false
@@ -137,6 +166,22 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
   async function listRead(n: number): Promise<void> {
     const { connection } = await server.got('agent.list', n)
     await server.ended(connection)
+  }
+
+  /** The n-th subscription for the agents, from 1, or with [focus] the n-th focus subscription, once it has arrived. */
+  async function subscribed(n: number, focus = false): Promise<FakeHerdrRequest> {
+    for (let i = 1; ; i++) {
+      const sub = await server.got('events.subscribe', i)
+      if (isFocus(sub) === focus && --n === 0) return sub
+    }
+  }
+
+  /** Once the n-th focus subscription tells: a pane taking the focus on it is told. */
+  async function focusHeard(s: Setup, n: number): Promise<void> {
+    await subscribed(n, true)
+    const told = s.onFocus.mock.calls.length
+    server.event('pane_focused', { pane_id: 'w9:p9', type: 'pane_focused', workspace_id: 'w9' })
+    await s.until(() => s.onFocus.mock.calls.length > told)
   }
 
   /** Starts the source and follows it to its second subscription, which names each listed pane: live, with no timer. */
@@ -180,7 +225,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(s.timers).toHaveLength(1)
     s.advance(1)
     await listRead(2)
-    expect(server.requests.map(({ request }) => request)).toEqual([
+    expect(server.requests.filter((request) => !isFocus(request)).map(({ request }) => request)).toEqual([
       { id: expect.any(String), method: 'events.subscribe', params: { subscriptions: KINDS } },
       { id: expect.any(String), method: 'agent.list', params: {} },
       { id: expect.any(String), method: 'events.subscribe', params: { subscriptions: [...KINDS, statusEntry('w1:p1')] } },
@@ -189,16 +234,225 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(s.timers).toEqual([])
   })
 
+  it('the focus is a subscription of its own, naming pane.focused alone, opened once the first has listed', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    const subscribe = vi.spyOn(s.client, 'subscribe')
+    s.source.start()
+    expect(subscribe.mock.calls.map(([entries]) => entries)).toEqual([KINDS])
+    await listRead(1)
+    expect(subscribe.mock.calls.map(([entries]) => entries)).toEqual([KINDS, FOCUS])
+    expect((await subscribed(1, true)).request).toEqual({ id: expect.any(String), method: 'events.subscribe', params: { subscriptions: FOCUS } })
+  })
+
+  it('a focus event tells its pane, and changes no row', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    await live(s)
+    await subscribed(1, true)
+    const changes = s.changes
+    // The recording: the `pane.focus` RPC moving herdr's focus to w2:p1.
+    server.send(lines(RECORDED.focused.slice(1)))
+    await s.until(() => s.onFocus.mock.calls.length > 0)
+    expect(s.onFocus.mock.calls).toEqual([['w2:p1']])
+    expect(s.changes).toBe(changes)
+  })
+
+  it('a focus event with a pane id out of form, or another event, tells nothing', async () => {
+    const s = setup()
+    s.source.start()
+    await listRead(1)
+    await subscribed(1, true)
+    server.send(lines([focusedLine('w2:pI'), focusedLine('w2'), JSON.stringify({ data: { pane_id: 7, type: 'pane_focused' }, event: 'pane_focused' }),
+      JSON.stringify({ data: { pane_id: 'w3:p1', type: 'pane_closed', workspace_id: 'w3' }, event: 'pane_closed' }), focusedLine('w2:p1')]))
+    await s.until(() => s.onFocus.mock.calls.length > 0)
+    expect(s.onFocus.mock.calls).toEqual([['w2:p1']])
+  })
+
+  // The devices read it when a VS Code terminal that holds a herdr client takes the focus (dial-mux-host-pages design §7).
+  it('focusedPane is the pane herdr said took the focus last, and none once the attempt ends', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    await live(s)
+    await subscribed(1, true)
+    expect(s.source.focusedPane()).toBeUndefined()
+    // One write, read in one go (unixSocket.ts): the lines out of form after w2:p1 are read by the time it is told.
+    server.send(lines([focusedLine('w1:p1'), focusedLine('w2:p1'), focusedLine('w2:pI'), focusedLine('w2'),
+      JSON.stringify({ data: { pane_id: 7, type: 'pane_focused' }, event: 'pane_focused' })]))
+    await s.until(() => s.onFocus.mock.calls.length === 2)
+    expect(s.source.focusedPane()).toBe('w2:p1')
+    s.source.stop()
+    expect(s.source.focusedPane()).toBeUndefined()
+
+    // A closed subscription fails the attempt: its focus goes with it.
+    s.source.start()
+    s.advance(1000)
+    await listRead(3)
+    await focusHeard(s, 2)
+    expect(s.source.focusedPane()).toBe('w9:p9')
+    server.drop()
+    await s.until(() => s.log.at(-1) === '[herdr] retry · 1')
+    expect(s.source.focusedPane()).toBeUndefined()
+  })
+
+  // A focus herdr moves while no focus subscription runs is unheard: the last one heard is no longer herdr's.
+  it('focusedPane is none once the focus subscription alone ends, while the agents\' rows stay', async () => {
+    server.agents = [agent('w1:p1')]
+    const client = herdrClient()
+    let focusing: HerdrSubscriber | undefined
+    const s = setup({
+      client: {
+        ...client,
+        subscribe: (entries, to) => {
+          if (JSON.stringify(entries) !== JSON.stringify(FOCUS)) return client.subscribe(entries, to)
+          focusing = to
+          return { close: () => {} }
+        },
+      },
+    })
+    await live(s)
+    focusing!.started()
+    focusing!.event('pane_focused', { pane_id: 'w2:p1', type: 'pane_focused', workspace_id: 'w2' })
+    expect(s.source.focusedPane()).toBe('w2:p1')
+    focusing!.closed('ended')
+    expect(s.source.focusedPane()).toBeUndefined()
+    expect(row(s, 'w1:p1')).toBeDefined()
+  })
+
+  it('the focus subscription stays while the next for agents replaces the first, and is not opened twice', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    await live(s)
+    await focusHeard(s, 1)
+    expect(server.requests.filter(isFocus)).toHaveLength(1)
+  })
+
+  // A herdr that does not know `pane.focused` refuses the subscription naming it, and closes it (the plan's probe, row 10).
+  it('herdr refusing the focus subscription: one line, the agents\' rows stay, and no subscription for agents opens it again', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    s.source.start()
+    await subscribed(1)
+    // The next subscription is the focus one, opened once the list is read: herdr refuses it.
+    server.answer('events.subscribe', refusal('invalid_request'))
+    await subscribed(1, true)
+    server.answer('events.subscribe')
+    await s.until(() => s.log.includes('[herdr] focus · rejected'))
+    s.advance(1000)
+    await listRead(2)
+    server.event('pane_agent_detected', detected('w2:p1'))
+    await s.until(() => s.timers.length === 1)
+    server.agents = [agent('w1:p1'), agent('w2:p1')]
+    s.advance(1000)
+    await listRead(3)
+    expect(s.source.list().map(({ paneKeys }) => paneKeys)).toEqual([['herdr:w1:p1'], ['herdr:w2:p1']])
+    expect(server.requests.filter(isFocus)).toHaveLength(1)
+    expect(s.log.filter((line) => FOCUS_LINE.test(line))).toEqual(['[herdr] focus · rejected'])
+    expect(s.timers).toEqual([])
+  })
+
+  // A herdr that started again may know it.
+  it('refused, the focus is asked for again with the next attempt only', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    s.source.start()
+    await subscribed(1)
+    server.answer('events.subscribe', refusal('invalid_request'))
+    await subscribed(1, true)
+    server.answer('events.subscribe')
+    await s.until(() => s.log.includes('[herdr] focus · rejected'))
+    server.drop()
+    await s.until(() => s.log.at(-1) === '[herdr] retry · 1')
+    s.advance(1000)
+    await listRead(2)
+    await focusHeard(s, 2)
+  })
+
+  it('an answer to the focus subscription out of form is a refusal too: one line, and no subscription opens it again', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    const subscribe = vi.spyOn(s.client, 'subscribe')
+    s.source.start()
+    await subscribed(1)
+    server.answer('events.subscribe', { line: { result: { type: 'agent_list' } } })
+    await subscribed(1, true)
+    server.answer('events.subscribe')
+    await s.until(() => s.log.includes('[herdr] focus · bad_answer'))
+    s.advance(1000)
+    await listRead(2)
+    expect(subscribe.mock.calls.map(([entries]) => entries)).toEqual([KINDS, FOCUS, [...KINDS, statusEntry('w1:p1')]])
+    expect(s.log.filter((line) => FOCUS_LINE.test(line))).toEqual(['[herdr] focus · bad_answer'])
+  })
+
+  // A connection lost, a deadline or a line out of form is no refusal: focus-follow would stay off for the whole attempt.
+  it('the focus subscription ending of itself is opened again with the next agents\' list', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    const subscribe = vi.spyOn(s.client, 'subscribe')
+    s.source.start()
+    await subscribed(1)
+    server.answer('events.subscribe', 'close')
+    const first = await subscribed(1, true)
+    server.answer('events.subscribe')
+    await server.ended(first.connection)
+    s.advance(1000)
+    await listRead(2)
+    expect(subscribe.mock.calls.map(([entries]) => entries)).toEqual([KINDS, FOCUS, [...KINDS, statusEntry('w1:p1')], FOCUS])
+    await focusHeard(s, 2)
+  })
+
+  // Its end beside the agents' has no fixed order: only a refusal is a fault to see.
+  it('the focus subscription ending of itself says nothing', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    s.source.start()
+    await subscribed(1)
+    server.answer('events.subscribe', 'close')
+    const first = await subscribed(1, true)
+    server.answer('events.subscribe')
+    await server.ended(first.connection)
+    s.advance(1000)
+    await listRead(2)
+    await focusHeard(s, 2)
+    expect(s.log.filter((line) => FOCUS_LINE.test(line))).toEqual([])
+  })
+
+  it('the focus subscription closes with the agents\': at a stop, and as an attempt fails, and opens again with the next', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    await live(s)
+    const first = await subscribed(1, true)
+    s.source.stop()
+    await server.ended(first.connection)
+    s.source.start()
+    s.advance(1000)
+    await listRead(3)
+    const second = await subscribed(2, true)
+    // The list of a new subscription for agents fails: the attempt ends, its focus subscription with it.
+    server.answer('agent.list', refusal('invalid_request'))
+    server.event('pane_agent_detected', detected('w2:p1'))
+    await s.until(() => s.timers.length === 1)
+    s.advance(1000)
+    await s.until(() => s.log.at(-1) === '[herdr] retry · 1')
+    await server.ended(second.connection)
+    server.answer('agent.list')
+    s.advance(1000)
+    await listRead(5)
+    await focusHeard(s, 3)
+    // Closed with the agents', it says nothing of its own.
+    expect(s.log.filter((line) => FOCUS_LINE.test(line))).toEqual([])
+  })
+
   it('the new subscription opens before the old one closes', async () => {
     server.agents = [agent('w1:p1')]
     const s = setup()
     s.source.start()
     await listRead(1)
-    const { connection } = await server.got('events.subscribe', 1)
+    const { connection } = await subscribed(1)
     let closed = false
     void server.ended(connection).then(() => { closed = true })
     s.advance(1000)
-    await server.got('events.subscribe', 2)
+    await subscribed(2)
     expect(closed).toBe(false)
     await server.ended(connection)
   })
@@ -259,7 +513,8 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(w1()).toEqual({ state: 'done', unseenDone: true })
     expect(await hear('idle')).toBe(1)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
-    expect(await hear('unknown', 'idle')).toBe(0)
+    // Each one changes whether words are taken, though the row shows idle at both (#5177).
+    expect(await hear('unknown', 'idle')).toBe(2)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
     expect(await hear('working', 'unknown')).toBe(2)
     expect(w1()).toEqual({ state: 'idle', unseenDone: false })
@@ -288,6 +543,38 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(s.changes).toBe(changes)
   })
 
+  // Words are refused as busy at unknown, yet the row shows idle there as at idle: a change between the two is told all the
+  // same, so words held for its prompt go once herdr says it is there (#5177).
+  it('a status that changes whether words are taken tells a change, though the row shows the same', async () => {
+    server.agents = [agent('w1:p1', 'unknown'), agent('w2:p1')]
+    const s = setup()
+    await live(s)
+    const busy = { ok: false, reason: 'api is busy. Say it when it is done.', busy: true }
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual(busy)
+    for (const [status, told] of [['idle', 1], ['unknown', 1], ['unknown', 0], ['done', 1]] as const) {
+      const changes = s.changes
+      server.send(`${statusLine('w1:p1', status)}\n`)
+      // w2:p1's own change is the last.
+      await heard(s, 'w2:p1')
+      expect(s.changes - changes - 1, status).toBe(told)
+    }
+    server.send(`${statusLine('w1:p1', 'unknown')}\n`)
+    await heard(s, 'w2:p1')
+    expect(row(s, 'w1:p1')!.state).toBe('idle')
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual(busy)
+
+    // The same from a list: a reconnect's list that says idle where unknown was.
+    server.agents[0].agent_status = 'idle'
+    const changes = s.changes
+    server.drop()
+    await s.until(() => s.log.at(-1) === '[herdr] retry · 1')
+    s.advance(1000)
+    await listRead(3)
+    expect(row(s, 'w1:p1')!.state).toBe('idle')
+    expect(s.changes).toBe(changes + 1)
+    expect(await s.source.send(row(s, 'w1:p1')!, 'yes')).toEqual({ ok: true })
+  })
+
   it('a status event sets the state, and tells once', async () => {
     server.agents = [agent('w1:p1', 'idle', { cwd: '/work/hh' })]
     const s = setup()
@@ -313,7 +600,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     await heard(s, 'w1:p1')
     expect(s.changes).toBe(changes + 1)
     expect(s.timers).toEqual([])
-    expect(server.requests.filter(({ request }) => method(request) === 'events.subscribe')).toHaveLength(2)
+    expect(server.requests.filter((sub) => method(sub.request) === 'events.subscribe' && !isFocus(sub))).toHaveLength(2)
   })
 
   it('a released detection, a closed pane and an exited pane each drop the pane at once', async () => {
@@ -334,7 +621,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       ['herdr:w1:p1'],
     ])
     expect(s.timers).toEqual([])
-    expect(server.requests.filter(({ request }) => method(request) === 'events.subscribe')).toHaveLength(2)
+    expect(server.requests.filter((sub) => method(sub.request) === 'events.subscribe' && !isFocus(sub))).toHaveLength(2)
   })
 
   it('what a subscription tells while its list is in flight wins over that list', async () => {
@@ -381,7 +668,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(s.timers.map(({ ms }) => ms)).toEqual([1000])
     server.agents = [agent('w9:p1'), agent('w1:p1'), agent('w2:p1'), agent('w3:p1')]
     s.advance(1000)
-    const third = await server.got('events.subscribe', 3)
+    const third = await subscribed(3)
     expect(third.request).toMatchObject({
       params: { subscriptions: [...KINDS, ...['w9:p1', 'w1:p1', 'w2:p1', 'w3:p1'].map(statusEntry)] },
     })
@@ -397,7 +684,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     s.source.start()
     await listRead(1)
     s.advance(1000)
-    const second = await server.got('events.subscribe', 2)
+    const second = await subscribed(2)
     expect(second.request).toMatchObject({ params: { subscriptions: [...KINDS, statusEntry('w1:p1'), statusEntry('w2:p1')] } })
     await listRead(2)
     // The second subscription's replay of w2:p1 has been heard.
@@ -414,7 +701,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     await s.until(() => s.timers.length === 1)
     server.answer('events.subscribe', 'hold')
     s.advance(1000)
-    await server.got('events.subscribe', 3)
+    await subscribed(3)
     server.event('pane_agent_detected', detected('w3:p1'))
     await heard(s, 'w1:p1')
     expect(s.timers).toEqual([])
@@ -431,7 +718,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(s.source.list()).toHaveLength(64)
     expect(s.log).toEqual(['[herdr] socket · live', '[herdr] listed · 64 agents', '[herdr] over · 1 left out'])
     s.advance(1000)
-    const second = await server.got('events.subscribe', 2)
+    const second = await subscribed(2)
     expect(second.request).toMatchObject({
       params: { subscriptions: [...KINDS, ...Array.from({ length: 64 }, (_, i) => statusEntry(`w${i + 1}:p1`))] },
     })
@@ -453,7 +740,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     server.send(detections(1, 64))
     await heard(s, 'w1:p1')
     s.advance(1000)
-    const third = await server.got('events.subscribe', 3)
+    const third = await subscribed(3)
     expect(third.request).toMatchObject({
       params: { subscriptions: [...KINDS, statusEntry('w1:p1'), ...Array.from({ length: 63 }, (_, i) => statusEntry(`w${i + 1}:p9`))] },
     })
@@ -481,7 +768,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     server.event('pane_agent_detected', detected('w3:p1'))
     await s.until(() => s.timers.length === 1)
     s.advance(1000)
-    const fifth = await server.got('events.subscribe', 5)
+    const fifth = await subscribed(5)
     expect(fifth.request).toMatchObject({ params: { subscriptions: [...KINDS, statusEntry('w1:p1'), statusEntry('w3:p1')] } })
   })
 
@@ -571,6 +858,238 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(s.source.list().map(({ sessionId }) => sessionId)).toEqual(['abc-123', undefined, undefined, undefined, undefined])
   })
 
+  /** Live with w1:p1, then w2:p1 detected and listed by the third list with no session: its re-lists are the next ones. */
+  async function listedBare(s: Setup): Promise<void> {
+    server.agents = [agent('w1:p1')]
+    await live(s)
+    server.event('pane_agent_detected', detected('w2:p1'))
+    await s.until(() => s.timers.length === 1)
+    server.agents = [agent('w1:p1'), agent('w2:p1', 'idle', NO_SESSION)]
+    s.advance(1000)
+    await listRead(3)
+    expect(row(s, 'w2:p1')?.sessionId).toBeUndefined()
+  }
+  const lists = () => server.requests.filter(({ request }) => method(request) === 'agent.list').length
+
+  it('a row listed with no session is listed again 1 s later, and takes the session herdr reported with no event', async () => {
+    const s = setup()
+    await listedBare(s)
+    expect(s.timers.map(({ ms }) => ms)).toEqual([1000])
+    // herdr's integration reports the session now, and tells no subscription (herdr 0.9.5).
+    server.agents = [agent('w1:p1'), agent('w2:p1')]
+    const changes = s.changes
+    s.advance(1000)
+    await listRead(4)
+    expect(row(s, 'w2:p1')?.sessionId).toBe('s-w2:p1')
+    expect(s.changes).toBe(changes + 1)
+    expect(s.timers).toEqual([])
+  })
+
+  it('a row whose session never comes is listed again 3 times, 1, 2 and 4 s after it was first, then never', async () => {
+    const s = setup()
+    await listedBare(s)
+    expect(s.timers.map(({ ms }) => ms)).toEqual([1000])
+    s.advance(1000)
+    await listRead(4)
+    expect(s.timers.map(({ ms }) => ms)).toEqual([1000])
+    s.advance(1000)
+    await listRead(5)
+    expect(s.timers.map(({ ms }) => ms)).toEqual([2000])
+    s.advance(2000)
+    await listRead(6)
+    expect(s.timers).toEqual([])
+    s.advance(600_000)
+    await heard(s, 'w1:p1')
+    expect(lists()).toBe(6)
+    expect(row(s, 'w2:p1')?.sessionId).toBeUndefined()
+  })
+
+  // Node counts a timer in whole ms, and performance.now() does not: a timer can run up to 1 ms before its time there.
+  it('a re-list whose timer runs a little before its time counts all the same: the next one is the second', async () => {
+    const s = setup()
+    await listedBare(s)
+    expect(s.timers.map(({ ms }) => ms)).toEqual([1000])
+    s.advance(999)
+    s.timers.splice(0, 1)[0].run()
+    s.advance(1)
+    await listRead(4)
+    expect(s.timers.map(({ ms }) => ms)).toEqual([1000])
+  })
+
+  // performance.now() moves on between two reads: rows one list gave no session are due a few µs apart.
+  it('rows one list gave no session share each re-list, whose timer runs a little before its time', async () => {
+    server.agents = [agent('w1:p1')]
+    const s = setup()
+    await live(s)
+    server.event('pane_agent_detected', detected('w2:p1'))
+    server.event('pane_agent_detected', detected('w3:p1'))
+    await s.until(() => s.timers.length === 1)
+    server.agents = [agent('w1:p1'), agent('w2:p1', 'idle', NO_SESSION), agent('w3:p1', 'idle', NO_SESSION)]
+    s.advance(1000)
+    s.tick(0.001)
+    await listRead(3)
+    s.tick(0)
+    expect(s.timers.map(({ ms }) => Math.round(ms))).toEqual([1000])
+    s.advance(999)
+    s.timers.splice(0, 1)[0].run()
+    s.advance(1)
+    await listRead(4)
+    expect(s.timers.map(({ ms }) => Math.round(ms))).toEqual([1000])
+  })
+
+  it('a pane that closes before its re-list is due is not listed again', async () => {
+    const s = setup()
+    await listedBare(s)
+    server.event('pane_closed', { pane_id: 'w2:p1', type: 'pane_closed', workspace_id: 'w2' })
+    await s.until(() => row(s, 'w2:p1') === undefined)
+    expect(s.timers).toEqual([])
+    s.advance(600_000)
+    await heard(s, 'w1:p1')
+    expect(lists()).toBe(3)
+  })
+
+  it('a stop with a re-list due leaves no timer, and lists nothing more', async () => {
+    const s = setup()
+    await listedBare(s)
+    s.source.stop()
+    expect(s.timers).toEqual([])
+    s.advance(600_000)
+    expect(lists()).toBe(3)
+  })
+
+  it('a drop with a re-list due leaves the retry alone, and the retry\'s list asks for the re-list again', async () => {
+    const s = setup()
+    await listedBare(s)
+    server.drop()
+    await s.until(() => s.log.at(-1) === '[herdr] retry · 1')
+    expect(s.timers.map(({ ms }) => ms)).toEqual([1000])
+    s.advance(1000)
+    await listRead(4)
+    expect(row(s, 'w2:p1')?.sessionId).toBeUndefined()
+    // The first re-list fell due as the retry listed: it is the next list.
+    expect(s.timers.map(({ ms }) => ms)).toEqual([0])
+    server.agents = [agent('w1:p1'), agent('w2:p1')]
+    s.advance(1000)
+    await listRead(5)
+    expect(row(s, 'w2:p1')?.sessionId).toBe('s-w2:p1')
+    expect(s.timers).toEqual([])
+  })
+
+  // After herdr starts again each session runs twice, in the pane herdr restored and a new one (dial eval I14), and its
+  // panes are numbered afresh: a pane id seen before is another agent, whose session is not reported yet either.
+  it('a herdr that starts again gives a row with no session its three re-lists anew, at a pane id whose ran out', async () => {
+    const s = setup()
+    await listedBare(s)
+    for (const [ms, n] of [[1000, 4], [1000, 5], [2000, 6]]) {
+      s.advance(ms)
+      await listRead(n)
+    }
+    expect(s.timers).toEqual([])
+    await server.stop()
+    await server.start()
+    await s.until(() => s.log.at(-1) === '[herdr] retry · 1')
+    s.advance(1000)
+    await listRead(7)
+    expect(row(s, 'w2:p1')?.sessionId).toBeUndefined()
+    // Its first re-list, and the subscription that names the panes listed.
+    expect(s.timers.map(({ ms }) => ms)).toEqual([1000, 1000])
+    for (const [ms, n, next] of [[1000, 8, [1000]], [1000, 9, [2000]], [2000, 10, []]] as const) {
+      s.advance(ms)
+      await listRead(n)
+      expect(s.timers.map(({ ms }) => ms)).toEqual(next)
+    }
+  })
+
+  // herdr 0.9.5 that stops while a re-list's subscription opens ends the current one, then refuses the new one (CI run
+  // 45721544951): the attempt failed as `closed · rejected`, a word that says nothing of a herdr that stopped.
+  it('herdr stopping while a re-list subscription opens fails the attempt as the current one ended, and its rows go', async () => {
+    const client = herdrClient()
+    let hold = false
+    let opening: { to: HerdrSubscriber; closed: boolean } | undefined
+    let currentEnded!: () => void
+    const ended = new Promise<void>((resolve) => { currentEnded = resolve })
+    const s = setup({
+      client: {
+        ...client,
+        subscribe: (entries, to) => {
+          if (JSON.stringify(entries) === JSON.stringify(FOCUS)) return client.subscribe(entries, to)
+          if (!hold) {
+            return client.subscribe(entries, { ...to, closed: (reason) => {
+              to.closed(reason)
+              currentEnded()
+            } })
+          }
+          // The re-list's subscription, unanswered until the test says.
+          const held = { to, closed: false }
+          opening = held
+          return { close: () => { held.closed = true } }
+        },
+      },
+    })
+    await listedBare(s)
+    hold = true
+    s.advance(1000)
+    expect(opening).toBeDefined()
+    const said = s.log.length
+    await server.stop()
+    await ended
+    // As the real client does, a subscription the source closed tells nothing.
+    if (!opening!.closed) opening!.to.closed('rejected')
+    expect(s.log.slice(said)).toEqual(['[herdr] closed · ended', '[herdr] retry · 1'])
+    // Only the retry is due: no re-list opens a subscription to a herdr that stopped.
+    expect(s.timers.map(({ ms }) => ms)).toEqual([1000])
+    s.advance(1000)
+    expect(s.source.list()).toEqual([])
+    expect(s.timers).toEqual([])
+    expect(s.log.at(-1)).toBe('[herdr] socket · none')
+  })
+
+  // The other order (CI run 45724079684): herdr 0.9.5 that stops refuses the re-list's subscription before the current
+  // one's end reaches the source. The attempt failed as `closed · rejected`, by a subscription that never started.
+  it('herdr stopping refuses a re-list subscription before the current one ends: it is dropped, and the current one fails the attempt', async () => {
+    const client = herdrClient()
+    let hold = false
+    let opening: HerdrSubscriber | undefined
+    let endCurrent: (() => void) | undefined
+    let currentEnded!: () => void
+    const ended = new Promise<void>((resolve) => { currentEnded = resolve })
+    const s = setup({
+      client: {
+        ...client,
+        subscribe: (entries, to) => {
+          if (JSON.stringify(entries) === JSON.stringify(FOCUS)) return client.subscribe(entries, to)
+          if (!hold) {
+            // The current one's end is held, so the refusal reaches the source first.
+            return client.subscribe(entries, { ...to, closed: (reason) => {
+              endCurrent = () => to.closed(reason)
+              currentEnded()
+            } })
+          }
+          // The re-list's subscription, unanswered until the test says.
+          opening = to
+          return { close: () => {} }
+        },
+      },
+    })
+    await listedBare(s)
+    hold = true
+    s.advance(1000)
+    expect(opening).toBeDefined()
+    const said = s.log.length
+    await server.stop()
+    await ended
+    opening!.closed('rejected')
+    expect(s.log.slice(said)).toEqual(['[herdr] dropped · rejected'])
+    endCurrent!()
+    expect(s.log.slice(said)).toEqual(['[herdr] dropped · rejected', '[herdr] closed · ended', '[herdr] retry · 1'])
+    // Only the retry is due: the dropped re-list asks for no other.
+    expect(s.timers.map(({ ms }) => ms)).toEqual([1000])
+    s.advance(1000)
+    expect(s.source.list()).toEqual([])
+    expect(s.timers).toEqual([])
+    expect(s.log.at(-1)).toBe('[herdr] socket · none')
+  })
+
   it('the id is kept across a reconnect while the pane stays listed, and is another once it left', async () => {
     server.agents = [agent('w1:p1')]
     const s = setup()
@@ -610,7 +1129,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(s.source.list()[0]).toMatchObject({ state: 'done', unseenDone: false })
     expect(s.changes).toBe(changes + 1)
     // It asks herdr nothing.
-    expect(server.requests.map(({ request }) => method(request))).toEqual(['events.subscribe', 'agent.list', 'events.subscribe', 'agent.list'])
+    expect(server.requests.filter((request) => !isFocus(request)).map(({ request }) => method(request))).toEqual(['events.subscribe', 'agent.list', 'events.subscribe', 'agent.list'])
   })
 
   it('with no socket it watches, and connects when the socket appears', async () => {
@@ -929,12 +1448,14 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     server.agents = [agent('w1:p1')]
     s.advance(1000)
     await s.until(() => s.source.list().length === 1)
-    const { connection: live } = await server.got('events.subscribe', 2)
+    const { connection: live } = await subscribed(2)
+    // Its focus subscription has started, its deadline cleared on real timers.
+    await focusHeard(s, 1)
     // That list asks for a subscription naming w1:p1, which herdr never starts.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     server.answer('events.subscribe', 'hold')
     s.advance(1000)
-    const { connection: held } = await server.got('events.subscribe', 3)
+    const { connection: held } = await subscribed(3)
     vi.advanceTimersByTime(10_000)
     await s.until(() => s.log.at(-1) === '[herdr] retry · 2')
     expect(s.log.slice(-2)).toEqual(['[herdr] closed · timeout', '[herdr] retry · 2'])
@@ -944,17 +1465,19 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     await server.ended(live)
   })
 
-  it('while live and idle it holds one connection and no timer', async () => {
+  it('while live and idle it holds two connections, the second subscription and the focus one, and no timer', async () => {
     server.agents = [agent('w1:p1')]
     const s = setup()
     await live(s)
-    expect(server.connections).toBe(4)
-    for (const connection of [1, 2, 4]) await server.ended(connection)
+    expect(server.connections).toBe(5)
+    for (const { connection } of [await subscribed(1), await server.got('agent.list', 1), await server.got('agent.list', 2)]) {
+      await server.ended(connection)
+    }
     expect(s.timers).toEqual([])
     expect(s.watchers.size).toBe(0)
-    // The third connection, the second subscription, still tells.
     await heard(s, 'w1:p1')
-    expect(server.connections).toBe(4)
+    await focusHeard(s, 1)
+    expect(server.connections).toBe(5)
   })
 
   it('stop while the list is in flight: its answer lists nothing, and no connection, watch or timer is left', async () => {
@@ -982,7 +1505,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(s.changes).toBe(changes + 1)
     s.source.stop()
     expect(s.changes).toBe(changes + 1)
-    await server.ended(3)
+    for (const { connection } of [await subscribed(2), await subscribed(1, true)]) await server.ended(connection)
 
     const subscribe = vi.spyOn(s.client, 'subscribe')
     s.source.start()
@@ -995,13 +1518,164 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     expect(s.source.list().map(({ id }) => id)).toEqual(['u2'])
   })
 
-  it('start twice is one subscription', async () => {
+  it('start twice is one subscription, and one focus subscription', async () => {
     const s = setup()
     const subscribe = vi.spyOn(s.client, 'subscribe')
     s.source.start()
     s.source.start()
     await listRead(1)
-    expect(subscribe).toHaveBeenCalledTimes(1)
+    expect(subscribe.mock.calls.map(([entries]) => entries)).toEqual([KINDS, FOCUS])
+  })
+
+  // The dial's greeting waits for it (devices.ts dialAttached), so its first list holds herdr's agents.
+  describe('the end of a start', () => {
+    it('a start ends once its first list has landed, its agents listed', async () => {
+      server.agents = [agent('w1:p1')]
+      const s = setup()
+      await s.source.start()
+      expect(s.source.list().map(({ paneKeys }) => paneKeys)).toEqual([['herdr:w1:p1']])
+    })
+
+    it('a start whose first list fails ends too', async () => {
+      server.answer('agent.list', refusal('invalid_request'))
+      const s = setup()
+      await s.source.start()
+      expect(s.log).toEqual(['[herdr] socket · live', '[herdr] list · rejected', '[herdr] retry · 1'])
+    })
+
+    it('a start whose subscription closes ends too: a stale socket', async () => {
+      await server.stale()
+      const s = holding(stampAt(WALL - 60_000))
+      await s.source.start()
+      expect(s.log).toEqual(['[herdr] socket · stale'])
+    })
+
+    it('with no socket a start ends at once', async () => {
+      await server.stop()
+      const s = setup()
+      const start = ending(s.source.start())
+      await turn()
+      expect(start.ended).toBe(true)
+      expect(s.log).toEqual(['[herdr] socket · none'])
+    })
+
+    it('a stop ends the start under way at once; the next start ends with its own list, not the stopped one', async () => {
+      server.agents = [agent('w1:p1')]
+      const real = herdrClient()
+      let held!: () => void
+      const holding = new Promise<void>((resolve) => { held = resolve })
+      let release!: () => void
+      let lists = 0
+      // The first list's answer is read only once the source has stopped and started again.
+      const s = setup({
+        client: {
+          ...real,
+          request: async (method, params) => {
+            const answer = await real.request(method, params)
+            if (method === 'agent.list' && ++lists === 1) await new Promise<void>((resolve) => { release = resolve; held() })
+            return answer
+          },
+        },
+      })
+      const first = ending(s.source.start())
+      await holding
+      expect(first.ended).toBe(false)
+      s.source.stop()
+      await turn()
+      expect(first.ended).toBe(true)
+      const second = ending(s.source.start())
+      // The stopped list lands and takes nothing; the new subscription waits out the rest of the second since the last
+      // one opened.
+      release()
+      await turn()
+      expect(second.ended).toBe(false)
+      expect(s.source.list()).toEqual([])
+      s.advance(1000)
+      await s.until(() => s.source.list().length === 1)
+      await turn()
+      expect(second.ended).toBe(true)
+    })
+
+    it('a start while it runs ends at once', async () => {
+      server.answer('agent.list', 'hold')
+      const s = setup()
+      void s.source.start()
+      const again = ending(s.source.start())
+      await turn()
+      expect(again.ended).toBe(true)
+      s.source.stop()
+    })
+  })
+
+  // The row keeps the session it was listed with: herdr's status names none, so `/clear` changes nothing here. Only the read
+  // before the words says which conversation they would reach.
+  describe('a card\'s words', () => {
+    const CARDS = ['card', 'clarify'] as const
+    const SILENT = { ok: false, reason: 'api did not answer.' }
+    const prompted = () => server.requests.filter(({ request }) => method(request) === 'agent.prompt').length
+    const started = async (more: Record<string, unknown> = {}) => {
+      server.agents = [agent('w1:p1', 'idle', more)]
+      const s = setup()
+      await live(s)
+      return { ...s, api: row(s, 'w1:p1')! }
+    }
+
+    it.each(CARDS)('reach the session that rang, which the read names (%s)', async (what) => {
+      const s = await started()
+      expect(await s.source.send(s.api, 'yes', what)).toEqual({ ok: true })
+      expect(s.prompt.mock.calls).toEqual([['w1:p1', 'claude', 'yes', 's-w1:p1']])
+      expect(s.counts).toEqual(['herdr'])
+    })
+
+    it.each(CARDS.flatMap((what) => [
+      ['another session took the pane', { agent_session: { agent: 'claude', kind: 'id', value: 's-next' } }, what],
+      ['the read names none', NO_SESSION, what],
+    ] as const))('are refused when %s, and plain voice is typed as it was', async (_why, says, what) => {
+      const s = await started()
+      Object.assign(server.agents[0], says)
+      expect(await s.source.send(s.api, 'yes', what)).toEqual(SILENT)
+      expect([prompted(), s.counts]).toEqual([0, ['no-answer']])
+      expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
+      expect(prompted()).toBe(1)
+    })
+
+    it('are refused to a row with no session, and no read is made', async () => {
+      const s = await started(NO_SESSION)
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual(SILENT)
+      expect(s.prompt).not.toHaveBeenCalled()
+      expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
+    })
+
+    // herdr learns a session from its integration's hooks, and Codex sends no word of `/new` before the new thread's first
+    // turn: till then herdr names the thread that is no longer there.
+    it('are refused to a Codex row, whose session herdr learns late', async () => {
+      const s = await started({ agent: 'codex', agent_session: { agent: 'codex', kind: 'id', value: 's-cx' } })
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual(SILENT)
+      expect(s.prompt).not.toHaveBeenCalled()
+      expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
+    })
+
+    // The busy refusal alone is held outside a pane (#5177): a prompt open in the terminal would take Enter as its answer.
+    it('keep the sentences of a busy and a waiting agent, and say busy as data', async () => {
+      const s = await started({ agent_status: 'working' })
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.', busy: true })
+      server.event('pane.agent_status_changed', { agent: 'claude', agent_status: 'blocked', pane_id: 'w1:p1' })
+      await s.until(() => row(s, 'w1:p1')!.state === 'needs-you')
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is waiting for your answer in herdr.' })
+    })
+
+    it('have a route to a Claude Code row whose session herdr named, and to no other', async () => {
+      server.agents = [agent('w1:p1'), agent('w2:p1', 'idle', NO_SESSION),
+        agent('w3:p1', 'idle', { agent: 'codex', agent_session: { agent: 'codex', kind: 'id', value: 's-cx' } })]
+      const s = setup()
+      await live(s)
+      expect(['w1:p1', 'w2:p1', 'w3:p1'].map((pane) => s.source.takesCard(row(s, pane)!))).toEqual([true, false, false])
+      expect(s.source.takesCard({ ...row(s, 'w1:p1')!, id: 'nobody' })).toBe(false)
+      // What its adapter asks of a hooked agent's pane (herdr.ts).
+      expect(['w1:p1', 'w2:p1', 'w9:p1'].map((pane) => s.source.names(pane))).toEqual([true, false, false])
+      s.source.stop()
+      expect(s.source.names('w1:p1')).toBe(false)
+    })
   })
 
   it('voice', async () => {
@@ -1019,12 +1693,12 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       expect(await s.source.send(api(), text)).toEqual({ ok: true })
       expect(s.prompt.mock.calls.slice(calls)).toEqual([['w1:p1', 'claude', text]])
     }
+    const BUSY = 'api is busy. Say it when it is done.'
     const refused = async (reason: string, text = 'run the tests', of: HostAgent = api()) => {
       const calls = s.prompt.mock.calls.length
-      expect(await s.source.send(of, text)).toEqual({ ok: false, reason })
+      expect(await s.source.send(of, text)).toEqual(reason === BUSY ? { ok: false, reason, busy: true } : { ok: false, reason })
       return s.prompt.mock.calls.length - calls
     }
-    const BUSY = 'api is busy. Say it when it is done.'
 
     // Idle, done, and a turn that ended idle; ten minutes of fast speech and a passage reach it whole.
     await sent()
@@ -1091,7 +1765,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     const s = setup({ held })
     await live(s)
     expect(await s.source.send(row(s, 'w1:p1')!, 'run the tests')).toEqual({ ok: true })
-    expect(held.mock.calls).toEqual([['herdr:w1:p1', { engine: 'claude' }]])
+    expect(held.mock.calls).toEqual([['herdr:w1:p1', { engine: 'claude', sessionId: 's-w1:p1' }]])
     expect(s.prompt.mock.calls).toEqual([['w1:p1', 'claude', 'run the tests']])
   })
 
@@ -1136,5 +1810,20 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       expect(line).toMatch(LOG_LINE)
       expect(line).not.toMatch(/w1|secret|words/)
     }
+  })
+})
+
+describe('shown', () => {
+  const fake = (...parts: string[]) => parts.join('')
+  const KEY = fake('sk-', 'F4keKey0'.repeat(4))
+  const leaks = (text: string, key: string) => Array.from({ length: key.length - 5 }, (_, i) => key.slice(i, i + 6)).some((part) => text.includes(part))
+
+  it('masks a key before its 64-character cut', () => {
+    // The key starts at character 58, so a cut at 64 before masking would keep its first 7 characters.
+    const name = shown(`${'n'.repeat(56)} ${KEY}`)
+    expect(leaks(name, KEY)).toBe(false)
+    // Cut before the mask the 64 cut goes through.
+    expect(name).toBe('n'.repeat(56))
+    expect(shown(`fix ${KEY}`)).toBe('fix [secret]')
   })
 })

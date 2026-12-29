@@ -14,14 +14,13 @@
  * definitions run on any computer: HARNESSD_TEST_PLATFORM picks the one `harness service` uses.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { LAUNCHD_LABEL, SYSTEMD_UNIT, launchdPlist, systemdUnit } from '../src/harnessd/platform.js'
 import { savedDaemonPort } from '../src/lib/daemonRecord.js'
-import { processTable } from '../src/testing/spawnedRuns.js'
 import { assertNodeAlone } from '../src/testing/testNode.js'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until, type DaemonOptions } from './harness/daemon.js'
@@ -81,6 +80,21 @@ function harness(m: Machine, ...args: string[]): Promise<{ status: number | null
     child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
     child.on('close', (status) => resolve({ status, stdout, stderr }))
   })
+}
+/** Run it as a person does, its stdout a terminal: a pane of this machine's private tmux server. */
+async function inTerminal(m: Machine, ...args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const quote = (text: string) => `'${text.replace(/'/g, "'\\''")}'`
+  const dir = mkdtempSync(join(m.daemon.root, 'terminal-'))
+  const [errors, status] = [join(dir, 'stderr'), join(dir, 'status')]
+  const env = Object.entries(m.env).flatMap(([name, value]) => value === undefined ? [] : ['-e', `${name}=${value}`])
+  const pane = await m.daemon.tmux.run('new-session', '-d', '-P', '-F', '#{pane_id}', '-c', m.daemon.root, ...env, [
+    `${[m.node, m.cli, ...args].map(quote).join(' ')} 2>${quote(errors)}`, `echo $? >${quote(`${status}.tmp`)}`,
+    `mv ${quote(`${status}.tmp`)} ${quote(status)}`, 'sleep 600',
+  ].join('; '))
+  try {
+    const code = await until('the command in the terminal to end', () => existsSync(status) ? readFileSync(status, 'utf8').trim() : null, 60_000)
+    return { status: Number(code), stdout: await m.daemon.tmux.run('capture-pane', '-p', '-J', '-S', '-', '-t', pane), stderr: readFileSync(errors, 'utf8') }
+  } finally { await m.daemon.tmux.run('kill-pane', '-t', pane) }
 }
 const said = (run: { stdout: string; stderr: string }) => `${run.stdout}\n${run.stderr}`
 
@@ -263,6 +277,64 @@ describe('harness start, stop and status from the installed bundle', () => {
     expect(calls(m), 'no platform tool was asked anything').toEqual([])
   })
 
+  // A folder stands in for a computer-id Windows will not open: the core stays up in safe mode, its pid file claimed,
+  // and every start said "started" or "already running" over it.
+  // Only a terminal's start fails by it: Desktop and Harness Device capture its output (lib/startReport.ts).
+  it('says a daemon that cannot work, at its start and beside it running: 1 in a terminal, 0 to a program that reads it', async () => {
+    const m = await install()
+    const id = join(m.daemon.env.HOME!, '.harness', 'computer-id')
+    // The harness pins an id, which needs no file.
+    delete m.env.ADAPTER_COMPUTER_ID
+    m.env.ADAPTER_COMPUTER_ID_FILE = id
+    rmSync(id, { force: true })
+    mkdirSync(id)
+    /** What the printed next step runs, as a person types it. */
+    const advised = (run: { stderr: string }) => /run `harness ([^`]+)`/.exec(run.stderr)?.[1]!.split(' ') ?? []
+    const cannotWork = (run: { status: number | null; stdout: string; stderr: string }, status: number) => {
+      expect(run.status, said(run)).toBe(status)
+      expect(run.stderr).toContain('✗ Harness started, but it cannot work: could not establish a computer id')
+      expect(advised(run)[0]).toBe('start')
+      expect(run.stdout).not.toContain('already running')
+      expect(run.stdout).not.toContain('● started')
+    }
+
+    cannotWork(await harness(m, 'start'), 0)
+    const first = pidOf(m)!
+    seen.add(first)
+    expect(alive(first), 'the daemon is up, in safe mode').toBe(true)
+
+    cannotWork(await harness(m, 'start'), 0)
+    cannotWork(await inTerminal(m, 'start'), 1)
+    expect(pidOf(m), 'a start beside it leaves it alone').toBe(first)
+
+    cannotWork(await harness(m, 'start', '--restart'), 0)
+    const second = pidOf(m)!
+    seen.add(second)
+    expect(second).not.toBe(first)
+
+    const restarted = await inTerminal(m, 'start', '--restart')
+    cannotWork(restarted, 1)
+    const third = pidOf(m)!
+    seen.add(third)
+    expect(third).not.toBe(second)
+
+    // readState's own line about the file may come first on stderr.
+    const made = await harness(m, 'new')
+    expect(made.status, said(made)).toBe(1)
+    expect(made.stderr).toContain('✗ computer-id cannot be read (EISDIR)')
+    expect(said(made)).not.toContain('    at ')
+
+    rmdirSync(id)
+    // The safe-mode daemon is still up: the printed next step alone gets past it.
+    const works = await inTerminal(m, ...advised(restarted))
+    expect(pidOf(m)).not.toBe(third)
+    seen.add(pidOf(m)!)
+    expect(works.status, said(works)).toBe(0)
+    expect(works.stdout).toContain('● started')
+    expect(works.stderr).not.toContain('cannot work')
+    expect((await harness(m, 'stop')).status).toBe(0)
+  })
+
   // Another program's token, an agent's session and a provider key, as the shell that runs `harness start` may hold
   // them: made-up values (docs/plans/2026-11-17-daemon-minimal-env-design.md).
   it('starts the daemon with only the allowlist of the shell: a pane has none of its tokens, and the env file\'s variables', async () => {
@@ -361,7 +433,13 @@ describe('harness start, stop and status from the installed bundle', () => {
   // One machine for both halves: without the unit no platform is asked, whatever HARNESSD_TEST_PLATFORM names.
   it('two starts at once, as the login entry and Desktop: one master', async () => {
     const m = await install('systemd')
-    const masters = () => processTable().filter((row) => row.command.includes(`${m.daemon.root}/`) && row.command.endsWith(' __harnessd'))
+    // Of every process, as this check alone still reads them: a second master a start left to launchd is in no tree of
+    // the test's own (testing/spawnedRuns.ts processTree).
+    const masters = () => execFileSync('ps', ['-A', '-ww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+      .split('\n').flatMap((line) => {
+        const row = /^\s*(\d+)\s+(.*)$/.exec(line)
+        return row && row[2]!.includes(`${m.daemon.root}/`) && row[2]!.endsWith(' __harnessd') ? [{ pid: Number(row[1]) }] : []
+      })
     const together = async () => {
       const runs = await Promise.all([harness(m, 'start'), harness(m, 'start')])
       for (const run of runs) expect(run.status, said(run)).toBe(0)

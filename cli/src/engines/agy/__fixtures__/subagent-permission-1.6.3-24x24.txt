@@ -1,0 +1,24 @@
+[1m[34m  ync\":5000}","Role":"
+  Reader","TypeName":"s
+  elf"}
+
+[0m[32m[49m●[39m [1m[33mSpawned[0m[39m[49m 1 subag...
+[37m(ctrl+o to expand)
+
+[39m  Done with the tool.
+
+ [33m┃[39m [94mself: Reader[39m needs
+ [33m┃[39m approval for [1m[33mBash
+[0m[39m[49m [33m┃[39m [90m──────────────────[39m
+ [33m┃[39m
+ [33m┃[39m echo hi
+ [33m┃
+[39m [33m┃[39m [1m[33mctrl+k[0m[39m[49m approve ·
+ [33m┃[39m [1m[33malt+j[0m[39m[49m manage
+[90m────────────────────────
+[94m>
+[90m────────────────────────
+[39m  [38;5;220m●[39m Agent(self: Reade...
+[90m────────────────────────
+[33m⚑ 1 needs you[2m[39m · alt+[ ag
+

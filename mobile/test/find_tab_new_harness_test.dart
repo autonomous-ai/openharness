@@ -9,12 +9,13 @@ import 'package:harness_mobile/state/app_state.dart';
 import 'agent_pager_fixture.dart';
 import 'desk_fixture.dart';
 
-/// Find's New Harness makes its harness in the tab the chips are narrowed to.
+/// Find's New Harness makes its harness in the tab the chips are narrowed to, and on All in the
+/// tab of the harness on screen.
 ///
 /// ⚠️ The regression this is here for: Find opened over `a` (a Desktop harness), narrowed to
-/// Docker, New Harness tapped — and the new harness landed in Desktop. The phone counts itself in
-/// the tab of the harness on screen, and the chip only narrowed the list; nothing carried it to
-/// the form. The form now holds the tab ([NewAgentPage.deskTabId]) and the desk write takes it
+/// Docker, New Harness tapped — and the new harness landed in Desktop: the chip only narrowed the
+/// list, and nothing carried it to the form. The form now holds the tab — the chip's, or on All
+/// the harness on screen's ([NewAgentPage.deskTabId]) — and the desk write takes it
 /// (`desk_writes_test.dart`, `phone_desk_test.dart`).
 void main() {
   Future<AppNotifier> openFind(WidgetTester tester) async {
@@ -27,8 +28,8 @@ void main() {
       ],
     );
     addTearDown(app.dispose);
-    // What the home screen records under the harness on screen.
-    app.noteDeskTab('t1');
+    // The tab picked: Find opens on Desktop.
+    app.selectDeskTab('t1');
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -100,14 +101,17 @@ void main() {
     await unmount(tester);
   });
 
-  testWidgets('on All the tab the phone is in still decides', (tester) async {
+  testWidgets('on All it joins the tab of the harness on screen', (
+    tester,
+  ) async {
     await openFind(tester);
     await pickTab(tester, 'Docker');
     await pickTab(tester, 'All');
 
     await openForm(tester, find.byKey(const ValueKey('find-new-harness')));
 
-    expect(formTab(tester), isNull);
+    // Find is over `a`, on Desktop.
+    expect(formTab(tester), 't1');
     await unmount(tester);
   });
 
@@ -190,7 +194,7 @@ void main() {
       ],
     );
     addTearDown(app.dispose);
-    app.noteDeskTab('t1');
+    app.selectDeskTab('t1');
     await tester.pumpWidget(MaterialApp(home: PickUpPage(notifier: app)));
     await tester.pump();
     await pickTab(tester, 'Docker');

@@ -3,7 +3,8 @@
  * (lib/engineLaunch.ts `buildEngineLaunchArgv`), so the pane's command is the engine itself (lib/windows/launch.ts),
  * and what that script does on Unix is done here, by the daemon, or by the pty host:
  *
- * - The screen's variables and a native launch's marker: the pane's env (`engineLaunchEnv`).
+ * - The screen's variables, the engine's every run's and a native launch's marker: the pane's env (`engineLaunchEnv`).
+ *   The shell after the engine gets the person's own values of the run's back (`shellValues`).
  * - `cd` into the workspace after the rc files: there are no rc files, so the pane starts in it (`windowsPaneLaunch`).
  * - Codex's owned-process probe (`--no-daemon`): the daemon reads the engine's help as it inspects the launch
  *   (engines/nativeLaunch.ts `startupArgs`), and the flag goes first in the argv (`windowsStartupArgs`). A launch with
@@ -103,13 +104,24 @@ export const ENGINE_EXIT_NOTICE_PS = "Write-Host ''; Write-Host ('harness: ' + $
 /** What cmd.exe, the shell where there is no PowerShell, runs first: both variables taken out again, fixed text. */
 export const ENGINE_EXIT_CLEAR_CMD = 'set HARNESS_ENGINE_COMMAND=& set HARNESS_ENGINE_EXIT='
 
-/** The shell a Windows engine's pane becomes when the engine exits (`afterExit`), named by [command] in its notice. */
-export function windowsAfterExit(command: string, shell: string[] = defaultWindowsShell()): TerminalAfterExit {
+/** The shell a Windows engine's pane becomes when the engine exits (`afterExit`), named by [command] in its notice.
+ *  [own]: variables it starts with over the pane's. */
+export function windowsAfterExit(command: string, shell: string[] = defaultWindowsShell(),
+  own: Readonly<Record<string, string>> = {}): TerminalAfterExit {
   const powershell = /^(?:pwsh|powershell)(?:\.exe)?$/i.test(shell[0]!.split(/[\\/]/).pop()!)
   return {
     command: powershell ? [...shell, '-NoExit', '-Command', ENGINE_EXIT_NOTICE_PS] : [...shell, '/k', ENGINE_EXIT_CLEAR_CMD],
-    env: { HARNESS_ENGINE_COMMAND: command },
+    env: { HARNESS_ENGINE_COMMAND: command, ...own },
   }
+}
+
+/**
+ * What the shell after [engine] starts with in place of the variables the engine's run has (facets/launch.ts
+ * `runEnvironment`), which are in the pane's environment here (`engineLaunchEnv`): the values [environment] has. The
+ * host can set a name for that shell and not remove one, so a name with no value there is empty.
+ */
+export function shellValues(engine: AgentEngine, environment: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(Object.keys(launchContract(engine)?.runEnvironment ?? {}).map((name) => [name, environment[name] ?? '']))
 }
 
 /** What a pane request takes beside its argv on Windows (`windowsPaneLaunch`). */
@@ -161,7 +173,8 @@ export function windowsPaneLaunch(engine: AgentEngine, launch: WindowsPaneLaunch
     ...(launch.cwd ? { cwd: launch.cwd } : {}),
     ...(clearInherited.length ? { clearInherited } : {}),
     ...(enginePane ? { env: windowsPaneEnv(launch) } : {}),
-    ...(enginePane ? { afterExit: windowsAfterExit(engineBin(engine, platform).split(/[\\/]/).pop() || engine) } : {}),
+    ...(enginePane ? { afterExit: windowsAfterExit(engineBin(engine, platform).split(/[\\/]/).pop() || engine, undefined,
+      shellValues(engine, launch.environment ?? process.env)) } : {}),
   }
 }
 

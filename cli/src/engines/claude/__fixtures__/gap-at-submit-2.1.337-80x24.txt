@@ -1,0 +1,23 @@
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m/tmp/htmux-Nc65I9/projects/real
+
+
+[48;5;237m❯ [38;5;231mDO:AskUserQuestion {"questions":[{"question":"Tea or [39m                         
+  [38;5;231mcoffee?","header":"Drink","options":[{"label":"Tea","description":"Tea it [39m    
+  [38;5;231mis"},{"label":"Coffee","description":"Coffee it [39m                              
+  [38;5;231mis"}],"multiSelect":false},{"question":"Milk or [39m                              
+  [38;5;231mlemon?","header":"With","options":[{"label":"Milk","description":"Milk it [39m    
+  [38;5;231mis"},{"label":"Lemon","description":"Lemon it is"}],"multiSelect":false}]} [39m   
+  [38;5;231mWAIT4[39m                                                                         
+
+[49m────────────────────────────────────────────────────────────────────────────────
+←  ☒ Drink  ☐ With [38;5;16m[48;5;153m ✔ Submit [38;5;246m[49m →
+
+[1m[39mReview your answers
+
+[0m[38;5;220m⚠[39m [38;5;220mSome questions are unanswered[39m                  
+                                                                              
+ ● Tea or coffee?                                                             
+   [38;5;114m→ Tea[39m                                                                        
+
+[38;5;153m❯[39m [38;5;246m1. [38;5;153mSubmit answers[39m                                                             
+  [38;5;246m2. [39mCancel

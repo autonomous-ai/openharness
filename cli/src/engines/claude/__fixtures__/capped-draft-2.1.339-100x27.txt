@@ -1,0 +1,27 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.339[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mOpus 5.5 with high effort · Claude Ultra[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m~/work/uploader[39m
+
+
+
+
+
+
+
+
+
+
+  [38;5;246mtmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tra…[39m
+[38;5;244m───[39m [2m↑ 12 more[0m [38;5;244m──────────────────────────────────────────────────────────────────────────────────────
+[39m  fail; kiểm tra lại giúp em phần thử lại → rồi báo kết quả. Please review the retry change in
+  the uploader, then run the tests for the queue and tell me which ones fail; kiểm tra lại giúp em
+  phần thử lại → rồi báo kết quả. Please review the retry change in the uploader, then run the
+  tests for the queue and tell me which ones fail; kiểm tra lại giúp em phần thử lại → rồi báo kết
+  quả. Please review the retry change in the uploader, then run the tests for the queue and tell
+  me which ones fail; kiểm tra lại giúp em phần thử lại → rồi báo kết quả. Please review the retry
+  change in the uploader, then run the tests for the queue and tell me which ones fail; kiểm tra
+  lại giúp em phần thử lại → rồi báo kết quả. Please review the retry change in
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────
+
+[39m  [38;5;220m⏵⏵ auto mode on[38;5;246m (shift+tab to cycle)[39m

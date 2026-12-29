@@ -1,6 +1,6 @@
 // A stand-in for harness-serial.exe (serial/), speaking its stdio contract
 // (docs/superpowers/specs/2026-10-19-windows-dial-design.md §1), so cable/windowsSerial.ts is tested on any OS.
-// Run as `node fakeHarnessSerial.mjs <watch | open COMn | probe COMn>`; the environment picks its behaviour:
+// Run as `node fakeHarnessSerial.mjs <watch | open COMn | probe COMn | version>`; the environment picks its behaviour:
 //   FAKE_SERIAL_LINES  watch: a JSON array of lines to print, 20 ms apart
 //   FAKE_SERIAL_SPLIT  watch: print each line in two writes, 30 ms apart
 //   FAKE_SERIAL_EXIT   watch: after the lines, say `error: enumeration failed` and exit with this code
@@ -9,6 +9,7 @@
 //   FAKE_SERIAL_OPEN   open: echo (default) | busy | gone | silent | partial | stubborn | stubborn-open | unplug:<ms>
 //                      | bridge:<endpoint>: carry the bytes to and from a Unix socket or \\.\pipe\… that a test's dial serves
 //   FAKE_SERIAL_PROBE  probe: free (default) | busy | gone
+//   FAKE_SERIAL_VERSION version: the line to print (default: protocol 2's)
 // Every write that is followed by an exit waits for its callback: on a pipe a write can still be in flight.
 import { connect } from 'node:net'
 
@@ -77,6 +78,8 @@ if (mode === 'watch') {
   }
 } else if (mode === 'probe') {
   process.exit({ busy: 3, gone: 4 }[env.FAKE_SERIAL_PROBE] ?? 0)
+} else if (mode === 'version') {
+  await write(process.stdout, `${env.FAKE_SERIAL_VERSION ?? '{"version":"0.0.0-fake","protocol":2}'}\n`)
 } else {
   await write(process.stderr, 'usage: harness-serial watch | open COMn | probe COMn | version\n')
   process.exit(2)

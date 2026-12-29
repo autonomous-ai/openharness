@@ -66,9 +66,9 @@ impl Finished {
     pub fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         match &self.outcome {
-            Outcome::Installed { version } => lines.push(format!("Harness {version} is installed, and it is opening now.")),
+            Outcome::Installed { version } => lines.push(format!("Tim {version} is installed, and it is opening now.")),
             Outcome::Failed { step, message } => {
-                lines.push(format!("Harness could not be installed. The step that failed: {}.", step.name()));
+                lines.push(format!("Tim could not be installed. The step that failed: {}.", step.name()));
                 lines.push(message.clone());
             }
             Outcome::Cancelled => lines.push("The install was cancelled. Nothing was installed.".to_owned()),
@@ -76,7 +76,7 @@ impl Finished {
         if let Some((dir, why)) = &self.left {
             lines.push(format!("Temporary files remain at {}.", dir.display()));
             lines.push(match self.outcome {
-                Outcome::Installed { .. } => "Harness was installed and can be used.".to_owned(),
+                Outcome::Installed { .. } => "Tim was installed and can be used.".to_owned(),
                 _ => "The install failed for the reason above.".to_owned(),
             });
             lines.push(format!("Close anything using that folder, then remove it. {why}"));
@@ -104,7 +104,7 @@ fn sha256_of(path: &Path) -> Result<(u64, String), String> {
 
 /// How a window whose Cancel was pressed ends once the run is over: with this exit code, or (None) by showing the
 /// end face. The window hears of each step only after the worker enters it, so a Cancel can arrive after
-/// `Harness.exe --install` has started: an install it could not stop is then reported, never hidden.
+/// `Tim.exe --install` has started: an install it could not stop is then reported, never hidden.
 pub fn after_cancel(outcome: &Outcome) -> Option<i32> {
     match outcome {
         Outcome::Installed { .. } => Some(model::EXIT_OK),
@@ -202,7 +202,7 @@ fn steps(
         .map_err(|err| Stop::Failed(format!("The manifest {} is not valid JSON: {err}", manifest.display())))?;
     let entry = model::select_entry(&document, machine).map_err(Stop::Failed)?;
     report.log(&format!(
-        "Installing the Harness desktop app {} for {} ({})",
+        "Installing Tim {} for {} ({})",
         entry.version,
         machine.platform(),
         entry.key
@@ -258,16 +258,20 @@ fn steps(
     enter(report, step, Step::Unpack)?;
     let folder = dir.join("zip");
     host.unpack(&tar, &zip, &folder).map_err(Stop::Failed)?;
-    let launcher = folder.join("Harness.exe");
+    let launcher = folder.join(entry.launcher);
     if !host.is_file(&launcher) {
-        return Err(Stop::Failed(model::no_launcher()));
+        return Err(Stop::Failed(model::no_launcher(entry.launcher)));
     }
 
-    // The last point a cancel is taken: Harness.exe --install stages and renames, and is not stopped halfway.
+    // The last point a cancel is taken: Tim.exe --install stages and renames, and is not stopped halfway.
     enter(report, step, Step::Install)?;
     let code = host.install(&launcher).map_err(Stop::Failed)?;
     if code != 0 {
-        return Err(Stop::Failed(model::install_stopped(code, &host.local_app_data())));
+        return Err(Stop::Failed(model::install_stopped(
+            code,
+            entry.launcher,
+            &host.local_app_data(),
+        )));
     }
     Ok(entry.version)
 }
@@ -281,7 +285,7 @@ mod tests {
     use std::fs;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    const URL: &str = "https://cdn.autonomous.ai/harness/desktop/1.4.0/Harness-windows-x64.zip";
+    const URL: &str = "https://cdn.autonomous.ai/harness/desktop/1.4.0/Tim-windows-x64.zip";
     const BODY: &[u8] = b"a zip, as far as this test cares";
 
     fn sha(bytes: &[u8]) -> String {
@@ -289,7 +293,7 @@ mod tests {
     }
 
     fn manifest_for(url: &str, size: usize, sha256: &str) -> Vec<u8> {
-        serde_json::json!({ "desktop-windows-x64": { "version": "1.4.0", "url": url, "sha256": sha256, "size": size } })
+        serde_json::json!({ "tim-windows-x64": { "version": "1.4.0", "url": url, "sha256": sha256, "size": size } })
             .to_string()
             .into_bytes()
     }
@@ -313,6 +317,8 @@ mod tests {
         downloads: VecDeque<Result<Vec<u8>, String>>,
         download_calls: u32,
         launcher: bool,
+        /// The launcher the fake zip holds: Tim.exe in Tim's package, Harness.exe in the old keys' one.
+        launcher_name: &'static str,
         unpack: Result<(), String>,
         exit: Result<i32, String>,
         installed: Vec<PathBuf>,
@@ -331,6 +337,7 @@ mod tests {
                 downloads: VecDeque::from([Ok(BODY.to_vec())]),
                 download_calls: 0,
                 launcher: true,
+                launcher_name: "Tim.exe",
                 unpack: Ok(()),
                 exit: Ok(0),
                 installed: Vec::new(),
@@ -385,7 +392,7 @@ mod tests {
             fs::create_dir_all(into).unwrap();
             fs::remove_file(archive).unwrap();
             if self.launcher {
-                fs::write(into.join("Harness.exe"), b"MZ").unwrap();
+                fs::write(into.join(self.launcher_name), b"MZ").unwrap();
             }
             Ok(())
         }
@@ -458,11 +465,11 @@ mod tests {
         assert_eq!(finished.exit_code(), model::EXIT_OK);
         assert_eq!(seen.steps, [Step::Check, Step::Manifest, Step::Download, Step::Unpack, Step::Install]);
         assert_eq!(fake.installed.len(), 1);
-        assert!(fake.installed[0].ends_with(Path::new("zip").join("Harness.exe")));
+        assert!(fake.installed[0].ends_with(Path::new("zip").join("Tim.exe")));
         assert!(fake.made.iter().all(|dir| !dir.exists()));
         assert_eq!(seen.progress.last(), Some(&(BODY.len() as u64, BODY.len() as u64)));
-        assert!(seen.log.contains(&"Installing the Harness desktop app 1.4.0 for win32-x64 (desktop-windows-x64)".to_owned()));
-        assert_eq!(seen.log.last().unwrap(), "Harness 1.4.0 is installed, and it is opening now.");
+        assert!(seen.log.contains(&"Installing Tim 1.4.0 for win32-x64 (tim-windows-x64)".to_owned()));
+        assert_eq!(seen.log.last().unwrap(), "Tim 1.4.0 is installed, and it is opening now.");
     }
 
     #[test]
@@ -510,7 +517,7 @@ mod tests {
         let finished = go(&mut fake, &mut seen);
         assert_eq!(
             failed(&finished),
-            (Step::Manifest, "The desktop manifest has no Harness desktop app for this computer (win32-x64) yet.")
+            (Step::Manifest, "The desktop manifest has no Tim app for this computer (win32-x64) yet.")
         );
     }
 
@@ -607,8 +614,31 @@ mod tests {
         let (mut fake, mut seen) = (Fake::new(), Seen::default());
         fake.launcher = false;
         let finished = go(&mut fake, &mut seen);
-        assert_eq!(failed(&finished), (Step::Unpack, model::no_launcher().as_str()));
+        assert_eq!(failed(&finished), (Step::Unpack, model::no_launcher("Tim.exe").as_str()));
         assert!(fake.installed.is_empty());
+
+        // Tim's key promises Tim's package: a Harness.exe in it is no launcher for it.
+        let (mut fake, mut seen) = (Fake::new(), Seen::default());
+        fake.launcher_name = "Harness.exe";
+        assert_eq!(failed(&go(&mut fake, &mut seen)), (Step::Unpack, model::no_launcher("Tim.exe").as_str()));
+        assert!(fake.installed.is_empty());
+    }
+
+    // Before the bridge release the manifest has only the old keys: their Harness-shaped package installs, then moves
+    // itself to Tim, so an installer published before the bridge still installs.
+    #[test]
+    fn before_the_bridge_it_installs_the_old_keys_package_with_its_harness_launcher() {
+        let (mut fake, mut seen) = (Fake::new(), Seen::default());
+        fake.manifest = VecDeque::from([Ok(serde_json::json!({ "desktop-windows-x64": {
+            "version": "1.4.0", "url": URL.replace("Tim-windows", "Harness-windows"), "sha256": sha(BODY), "size": BODY.len()
+        } })
+        .to_string()
+        .into_bytes())]);
+        fake.launcher_name = "Harness.exe";
+        let finished = go(&mut fake, &mut seen);
+        assert_eq!(finished.outcome, Outcome::Installed { version: "1.4.0".into() });
+        assert!(fake.installed[0].ends_with(Path::new("zip").join("Harness.exe")));
+        assert!(seen.log.contains(&"Installing Tim 1.4.0 for win32-x64 (desktop-windows-x64)".to_owned()));
     }
 
     // Cancel can land just as the worker enters Installing Harness, before the window has heard of it.
@@ -626,10 +656,13 @@ mod tests {
         let (mut fake, mut seen) = (Fake::new(), Seen::default());
         fake.exit = Ok(1);
         let finished = go(&mut fake, &mut seen);
-        assert_eq!(failed(&finished), (Step::Install, model::install_stopped(1, "L").as_str()));
+        assert_eq!(
+            failed(&finished),
+            (Step::Install, model::install_stopped(1, model::LAUNCHER, "L").as_str())
+        );
         assert_eq!(
             finished.lines()[..1],
-            ["Harness could not be installed. The step that failed: Installing Harness.".to_owned()]
+            ["Tim could not be installed. The step that failed: Installing Tim.".to_owned()]
         );
     }
 
@@ -644,7 +677,7 @@ mod tests {
         assert_eq!(why, "held by another program");
         let lines = finished.lines();
         assert_eq!(lines[1], format!("Temporary files remain at {}.", fake.made[0].display()));
-        assert_eq!(lines[2], "Harness was installed and can be used.");
+        assert_eq!(lines[2], "Tim was installed and can be used.");
         fs::remove_dir_all(&fake.root).unwrap();
     }
 }

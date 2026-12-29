@@ -103,6 +103,46 @@ void main() {
     expect(rig.app.agentCloning('m', 'a'), isFalse);
   });
 
+  test(
+    'a clone of Claude Code keeps its account, the one its frame says now',
+    () async {
+      Map<String, dynamic> on(String? home) =>
+          agentJson('a', extra: {'claudeHome': ?home});
+      final rig = await rigWith([on('/made/up/work')]);
+      final conn = rig.conn('m');
+      final before = conn.payloadsOf('accounts_list').length;
+
+      expect(await rig.app.cloneAgent('m', 'a'), isNull);
+      expect(
+        conn.payloadsOf('agent_create').last['claudeHome'],
+        '/made/up/work',
+      );
+
+      // It was switched meanwhile, and nothing else of it changed.
+      conn.answers['agents_list'] = (_) => {
+        'agents': [on(r'C:\made\up\other')],
+      };
+      await rig.app.reloadMachineData('m');
+      await rig.app.cloneAgent('m', 'a');
+      expect(
+        conn.payloadsOf('agent_create').last['claudeHome'],
+        r'C:\made\up\other',
+      );
+
+      // On System default it stays there, whichever account is in use.
+      conn.answers['agents_list'] = (_) => {
+        'agents': [on(null)],
+      };
+      await rig.app.reloadMachineData('m');
+      await rig.app.cloneAgent('m', 'a');
+      expect(
+        conn.payloadsOf('agent_create').last.keys,
+        isNot(contains('claudeHome')),
+      );
+      expect(conn.payloadsOf('accounts_list'), hasLength(before));
+    },
+  );
+
   test('a launch the machine never recorded clones the way a new one '
       'opens', () async {
     final rig = await rigWith([agentJson('a')]);
@@ -234,8 +274,7 @@ void main() {
 
     expect(
       await rig.app.cloneAgent('m', 'a'),
-      'The project folder is unavailable on Machine m. Choose another '
-      'folder and try again.',
+      'That folder is no longer on Machine m. Choose another project.',
     );
 
     conn.answers['agent_create'] = (p) => {

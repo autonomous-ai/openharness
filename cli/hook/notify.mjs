@@ -12,8 +12,9 @@
  * Outside a pane, or in a tmux pane the person opened (ownPane): tells the devices what the session did
  *   (postObserved), and registers nothing.
  *
- * Always exits 0 quickly and swallows every error, so it can never block or
- * delay claude's session start/teardown.
+ * Always ends with 0 quickly, by itself and never by process.exit (#5784), and
+ * swallows every error, so it can never block or delay claude's session
+ * start/teardown.
  */
 
 import http from 'node:http'
@@ -40,7 +41,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
-import { homedir, uptime } from 'node:os'
+import { homedir, uptime, userInfo } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const BOOT_TOLERANCE_SEC = 120
@@ -93,6 +94,51 @@ function argPort() {
   const i = process.argv.indexOf('--port')
   if (i !== -1 && process.argv[i + 1]) return parseInt(process.argv[i + 1], 10)
   return parseInt(process.env.AGENT_ADAPTER_PORT || '18473', 10)
+}
+
+/** The account's home: on Windows the profile Windows keeps for it (userInfo, the process's token), not USERPROFILE,
+ *  which whatever starts the hook may set (src/lib/accountHome.ts accountHome). Windows is told by the path module,
+ *  as homePath does: a test that names its platform win32 elsewhere keeps its own home. */
+function accountHome() {
+  return sep === '\\' ? userInfo().homedir : homedir()
+}
+
+/**
+ * On Windows, a path that names another computer or a device (two separators first: `\\host\share`, `\\?\…`,
+ * `\\.\…`, or `\??\`), or a drive with no separator after it (`C:data`, found from a current folder per drive):
+ * src/config/localPath.ts refusedPath, which every Harness process applies (#5070). The hook is a file of its own, so
+ * it carries a copy; localPath.hook.spec.ts runs it on the same vectors.
+ */
+function refusedPath(value, platform = process.platform) {
+  if (platform !== 'win32' || typeof value !== 'string') return false
+  const path = value.replace(/^[\s\u0085]+/, '')
+  return /^[\\/][\\/]/.test(path) || /^[\\/]\?\?[\\/]/.test(path) || /^[^\\/]:(?![\\/])/.test(path)
+}
+
+/**
+ * A `\\?\X:\…` path in its plain form, `X:\…`, when every part is a name Windows keeps as written; any other value as
+ * it came. src/config/localPath.ts plainPath, which the daemon applies too: real Codex 0.177.4 names a resumed rollout
+ * `\\?\C:\…`, and the admission refused it (#6111). The hook is a file of its own, so it carries a copy;
+ * localPath.hook.spec.ts holds it equal on __fixtures__/plain-path-vectors.json.
+ */
+function plainPath(value, platform = process.platform) {
+  if (platform !== 'win32' || typeof value !== 'string' || !/^\\\\\?\\[A-Za-z]:\\/.test(value)) return value
+  // With the prefix Windows does not clean a path: a part the cleaning would touch names another file, or a device.
+  const same = (part) => part !== '' && !/[. ]$/.test(part) && !/[\u0000-\u001f/:*?"<>|]/.test(part)
+    && !/^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$) *(?:\.|$)/i.test(part)
+  return value.slice(7).split('\\').every(same) ? value.slice(4) : value
+}
+
+/** The flags and settings the hook reads as folders or programs. One off this computer and the hook does nothing, as
+ *  for a payload it cannot read: it never opens it. A program named bare is looked up on PATH, below. */
+const PATH_FLAGS = ['--data-dir', '--claude-projects-dir', '--codex-home', '--grok-home', '--cursor-home', '--hermes-home',
+  '--commandcode-home', '--devin-home', '--copilot-home', '--agy-home']
+const PATH_SETTINGS = ['ADAPTER_DATA_DIR', 'ADAPTER_RUNTIME_DIR', 'HARNESS_HOOK_ROUTES_DIR', 'HARNESS_PTY_BIN', 'CLAUDE_PROJECTS_DIR',
+  'CODEX_HOME', 'GROK_HOME', 'CURSOR_DATA_DIR', 'CURSOR_HOME', 'HERMES_HOME', 'COMMANDCODE_HOME', 'DEVIN_HOME', 'COPILOT_HOME',
+  'AGY_HOME', 'CLAUDE_PATH', 'CODEX_PATH', 'CURSOR_PATH', 'HERMES_PATH', 'COMMANDCODE_PATH', 'DEVIN_PATH', 'MUSE_PATH',
+  'GROK_PATH', 'AGY_PATH', 'COPILOT_PATH', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR']
+function offComputer() {
+  return PATH_FLAGS.some((flag) => refusedPath(argValue(flag, ''))) || PATH_SETTINGS.some((name) => refusedPath(process.env[name]?.trim()))
 }
 
 function argValue(name, fallback) {
@@ -149,9 +195,9 @@ function agyStopStatus(input) {
  * XDG ones (a variable counts only as an absolute path); ~/.harness elsewhere.
  */
 function harnessRoots() {
-  const legacy = join(homedir(), '.harness')
+  const legacy = join(accountHome(), '.harness')
   if (process.platform !== 'linux') return { data: legacy, state: legacy }
-  const base = (name, ...fallback) => isAbsolute(process.env[name] || '') ? process.env[name] : join(homedir(), ...fallback)
+  const base = (name, ...fallback) => isAbsolute(process.env[name] || '') ? process.env[name] : join(accountHome(), ...fallback)
   const xdg = { data: join(base('XDG_DATA_HOME', '.local', 'share'), 'harness'), state: join(base('XDG_STATE_HOME', '.local', 'state'), 'harness') }
   return isRegularFile(join(xdg.data, '.harness-root')) || !existsSync(legacy) ? xdg : { data: legacy, state: legacy }
 }
@@ -163,7 +209,7 @@ function harnessRoots() {
  */
 function homePath(value) {
   if (!value) return value
-  return isAbsolute(value) && !(sep === '\\' && /^[\\/](?![\\/])/.test(value)) ? value : resolve(homedir(), value)
+  return isAbsolute(value) && !(sep === '\\' && /^[\\/](?![\\/])/.test(value)) ? value : resolve(accountHome(), value)
 }
 
 /** A regular file, through a link as the installers' `test -f` looks; a folder, or nothing, is none. */
@@ -174,15 +220,15 @@ function isRegularFile(path) {
 function paths() {
   // Every installed command names its data folder: the rule is looked up only for one that does not.
   const dataDir = routed?.dataDir ?? (argValue('--data-dir', '') || homePath(process.env.ADAPTER_DATA_DIR) || join(harnessRoots().data, 'cli', 'data'))
-  const claudeProjectsDir = argValue('--claude-projects-dir', process.env.CLAUDE_PROJECTS_DIR || join(homedir(), '.claude', 'projects'))
-  const codexHome = argValue('--codex-home', process.env.CODEX_HOME || join(homedir(), '.codex'))
-  const grokHome = argValue('--grok-home', process.env.GROK_HOME || join(homedir(), '.grok'))
-  const cursorHome = process.env.CURSOR_DATA_DIR?.trim() || argValue('--cursor-home', process.env.CURSOR_HOME || join(homedir(), '.cursor'))
-  const hermesHome = argValue('--hermes-home', process.env.HERMES_HOME || join(homedir(), '.hermes'))
-  const commandcodeHome = argValue('--commandcode-home', process.env.COMMANDCODE_HOME || join(homedir(), '.commandcode'))
-  const devinHome = argValue('--devin-home', process.env.DEVIN_HOME || join(homedir(), '.local', 'share', 'devin', 'cli'))
-  const copilotHome = argValue('--copilot-home', process.env.COPILOT_HOME || join(homedir(), '.copilot'))
-  const agyHome = argValue('--agy-home', process.env.AGY_HOME || join(homedir(), '.gemini', 'antigravity-cli'))
+  const claudeProjectsDir = argValue('--claude-projects-dir', process.env.CLAUDE_PROJECTS_DIR || join(accountHome(), '.claude', 'projects'))
+  const codexHome = argValue('--codex-home', process.env.CODEX_HOME || join(accountHome(), '.codex'))
+  const grokHome = argValue('--grok-home', process.env.GROK_HOME || join(accountHome(), '.grok'))
+  const cursorHome = process.env.CURSOR_DATA_DIR?.trim() || argValue('--cursor-home', process.env.CURSOR_HOME || join(accountHome(), '.cursor'))
+  const hermesHome = argValue('--hermes-home', process.env.HERMES_HOME || join(accountHome(), '.hermes'))
+  const commandcodeHome = argValue('--commandcode-home', process.env.COMMANDCODE_HOME || join(accountHome(), '.commandcode'))
+  const devinHome = argValue('--devin-home', process.env.DEVIN_HOME || join(accountHome(), '.local', 'share', 'devin', 'cli'))
+  const copilotHome = argValue('--copilot-home', process.env.COPILOT_HOME || join(accountHome(), '.copilot'))
+  const agyHome = argValue('--agy-home', process.env.AGY_HOME || join(accountHome(), '.gemini', 'antigravity-cli'))
   return {
     dataDir,
     registryFile: join(dataDir, 'registry.json'),
@@ -239,9 +285,10 @@ function agyTranscriptPath(p, conversationId) {
   return join(p.agyBrainDir, conversationId, '.system_generated', 'logs', 'transcript_full.jsonl')
 }
 
-/** True when the path is a real file on disk right now (undefined/missing → false). */
+/** True when the path is a real file on disk right now (undefined/missing → false). A path the rule refuses reads as not
+ *  there, before any file call. */
 function existsPath(file) {
-  if (typeof file !== 'string' || !file) return false
+  if (typeof file !== 'string' || !file || refusedPath(file)) return false
   try { return statSync(file).isFile() } catch { return false }
 }
 
@@ -294,19 +341,15 @@ function isDevinSession(input, p) {
 function readStdin() {
   return new Promise((resolve) => {
     let data = ''
+    // Safety: if stdin never ends, don't hang. The hook ends by itself (main()), so past the wait it lets go of stdin,
+    // which the exit used to cut, and once stdin ends the timer holds it no longer.
+    const wait = setTimeout(() => { resolve(data); process.stdin.destroy() }, 1000)
+    const read = () => { clearTimeout(wait); resolve(data) }
     process.stdin.setEncoding('utf8')
     process.stdin.on('data', (c) => (data += c))
-    process.stdin.on('end', () => resolve(data))
-    process.stdin.on('error', () => resolve(data))
-    // Safety: if stdin never ends, don't hang.
-    setTimeout(() => resolve(data), 1000)
+    process.stdin.on('end', read)
+    process.stdin.on('error', read)
   })
-}
-
-function boundedPrompt(prompt) {
-  // An oversized/escape-heavy prompt must still announce its submission so the daemon
-  // clears earlier scope. Keep the serialized field within the hook receiver's bounds.
-  return Buffer.byteLength(JSON.stringify(prompt)) <= 128 * 1024 ? prompt : ''
 }
 
 /**
@@ -474,7 +517,6 @@ function post(port, path, body, onResponse, facts = {}) {
           'X-Harness-Hook-Fired-At': String(FIRED_AT),
           'X-Harness-Hook-Delivery-Id': DELIVERY_ID,
         },
-        timeout: Math.max(1, Math.min(500, remainingBudget())),
       },
       (res) => {
         // Before the body is read: an answer on the pipe without the daemon's proof is whatever took its name, not the
@@ -501,11 +543,20 @@ function post(port, path, body, onResponse, facts = {}) {
       if (!socket.connecting) connected = true
       else socket.once('connect', () => { connected = true })
     })
-    req.on('error', () => resolve(false))
-    req.on('timeout', () => {
+    const giveUp = () => {
       req.destroy()
       resolve(connected ? 'late' : false)
+    }
+    // A loaded machine can stall the hook right after req.end for longer than the answer's bound, and a request cut
+    // before it is written never reaches a daemon that is up. So until it is written only the hook's budget bounds it.
+    const writing = setTimeout(giveUp, Math.max(1, remainingBudget()))
+    req.on('finish', () => {
+      clearTimeout(writing)
+      // Written: a daemon slow to answer must still not hold the engine.
+      req.setTimeout(Math.max(1, Math.min(500, remainingBudget())))
     })
+    req.on('error', () => { clearTimeout(writing); resolve(false) })
+    req.on('timeout', giveUp)
     req.write(payload)
     req.end()
   })
@@ -514,8 +565,10 @@ function post(port, path, body, onResponse, facts = {}) {
 /**
  * post() for a session outside a pane, which only the devices hear of (core/observedHook.ts): written, never waited on.
  * The engine waits for this hook, and nothing in the daemon's answer changes what the hook does. So it resolves once
- * the request is handed to the socket ('finish'), which the exit in main()'s finally then cannot cut, or after 150 ms,
- * so a daemon that takes the request and never answers cannot hold the engine.
+ * the request is handed to the socket ('finish'), never on the answer, and lets go of the socket then: the request
+ * already written still reaches the daemon as the hook ends, and a daemon that takes it and never answers cannot hold
+ * the engine. Only a daemon that accepts no connection holds it, at most the hook's budget: a shorter timer would let a
+ * loaded machine, which can stall the hook past it right after req.end, end the hook before the request is written.
  */
 function postObserved(port, body) {
   return new Promise((resolve) => {
@@ -528,9 +581,10 @@ function postObserved(port, body) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), ...route.headers },
     })
-    setTimeout(resolve, 150)
-    req.on('finish', resolve)
-    req.on('error', resolve)
+    const writing = setTimeout(() => { req.destroy(); resolve() }, Math.max(1, remainingBudget()))
+    const done = () => { clearTimeout(writing); resolve() }
+    req.on('finish', () => { req.socket?.unref(); done() })
+    req.on('error', done)
     req.end(payload)
   })
 }
@@ -552,10 +606,17 @@ function postObserved(port, body) {
  * another terminal: it is sent from the default session alone. And on macOS alone: hc runs on Linux too, but macOS is
  * the one platform the devices try Herdr's window on (Q5).
  *
+ * REX_BLOCK and REX_SESSION are Rex's ids of the block (pane) the agent runs in and of the session holding it
+ * (`block:<uuid>`, `session:<uuid>`), which `rex send -s <session> -b <block>` targets: ids, no credential. REX_SESSION
+ * is sent only for a session on this home's own Rex server (onOwnRexServer), and whole.
+ *
  * CMUX_SURFACE_ID and CMUX_WORKSPACE_ID are cmux's ids of the terminal and the workspace it sits in (UUIDs): ids, no
  * credential. cmux sets TERM_PROGRAM=ghostty, so without them an agent in cmux reads as Ghostty's. Sent on macOS alone,
  * the one platform cmux runs on. cmux sets CMUX_SOCKET_PASSWORD and other CMUX_ names there too, and they must never
  * leave this process.
+ *
+ * CTERM_SESSION is CTerm's id of the terminal (a UUID): an id, no credential, which `cterm://session/<uuid>` shows the tab
+ * of. Sent on macOS alone, the one platform CTerm runs on.
  *
  * ZELLIJ_PANE_ID is Zellij's id of the pane (digits) and ZELLIJ_SESSION_NAME the name of the Zellij session holding it,
  * which `zellij --session <name> action …` targets: an id and a name, no credential. KITTY_LISTEN_ON is the address of
@@ -566,8 +627,10 @@ function postObserved(port, body) {
  * In order: the app's names first, then the hosts from the nearest, as detectHost reads them (cable/hosts/hostDetect.ts),
  * so a session with more than MAX_HINTS set loses the farthest. Zellij's names come before kitty's: a session in Zellij
  * inside kitty keeps Zellij's, the nearer host. HC_TERMINAL_ID comes after the multiplexers: one started
- * in an hc terminal keeps that terminal's address, and is the nearer host. cmux's ids come after them: a multiplexer
- * started in a cmux terminal keeps cmux's ids, and is the nearer host. CLAUDE_CODE_ENTRYPOINT is last, the first the
+ * in an hc terminal keeps that terminal's address, and is the nearer host. cmux's ids and CTerm's come after them: a
+ * multiplexer started in a terminal of theirs keeps the ids, and is the nearer host. ORCA_TERMINAL_HANDLE comes before
+ * ORCA_AGENT_SESSION_ID: a session id with no handle is an Orca chat's (cable/hosts/orcaChat.ts orcaChatId), so the cap
+ * never makes an Orca terminal's agent look like a chat. CLAUDE_CODE_ENTRYPOINT is last, the first the
  * cap drops: without it a tap still brings the app forward.
  *
  * On Windows no app sets __CFBundleIdentifier, and Cursor and VS Code both set TERM_PROGRAM=vscode: the hook finds the
@@ -593,17 +656,36 @@ function postObserved(port, body) {
  *   docs/plans/2026-11-19-dial-windows-vm-notes.md). An image path the pty host read, never another process's
  *   environment.
  * - ALACRITTY_LOG, the one variable Alacritty sets on Windows (its log file, whose path is never read): Alacritty.
- * - Last, WEZTERM_PANE and TERM_PROGRAM=WarpTerminal, which WezTerm and Warp set on Windows too (read from their
- *   source): their apps. Those names are sent as they are, but a multiplexer inside them (herdr) is the nearer host, and
- *   its own bundle names no window a tap can raise there (cable/hosts/windowsRaise.ts WINDOWS_APPS).
+ * - WEZTERM_PANE and TERM_PROGRAM=WarpTerminal, which WezTerm and Warp set on Windows too (read from their source):
+ *   their apps. Those names are sent as they are, but a multiplexer inside them (herdr) is the nearer host, and its own
+ *   bundle names no window a tap can raise there (cable/hosts/windowsRaise.ts WINDOWS_APPS).
+ * - Last, WT_SESSION, which Windows Terminal gives each tab, with no TERM_PROGRAM, which it never sets: Windows Terminal.
+ *   Its value, a tab's id, is never sent. Every program started from a tab inherits WT_SESSION, so it is read after
+ *   every app above, and only with no TERM_PROGRAM: one an app set names that app (Orca's, whose agents carry no bundle
+ *   id, cable/hosts/hostDetect.ts inOrca). Nor in an Orca chat (ORCA_AGENT_SESSION_ID), which runs on no terminal with
+ *   Orca's own environment and no TERM_PROGRAM, so with the tab's WT_SESSION when Orca was started from one: the chat's
+ *   session id names Orca (cable/hosts/hostDetect.ts detectHost).
  */
-const HOST_HINTS = ['TERM_PROGRAM', '__CFBundleIdentifier', 'HERDR_PANE_ID', 'REX_BLOCK', 'ZELLIJ', 'ZELLIJ_PANE_ID',
-  'ZELLIJ_SESSION_NAME', 'TMUX_PANE', 'HC_TERMINAL_ID', 'CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'KITTY_WINDOW_ID',
-  'KITTY_LISTEN_ON', 'WEZTERM_PANE', 'ORCA_AGENT_SESSION_ID', 'ORCA_TERMINAL_HANDLE', 'CLAUDE_CODE_HOST_SESSION_ID',
-  'CLAUDE_CODE_ENTRYPOINT']
+const HOST_HINTS = ['TERM_PROGRAM', '__CFBundleIdentifier', 'HERDR_PANE_ID', 'REX_BLOCK', 'REX_SESSION', 'ZELLIJ',
+  'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'TMUX_PANE', 'HC_TERMINAL_ID', 'CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID',
+  'CTERM_SESSION', 'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON', 'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID',
+  'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT']
 /** The hints a cut would turn into another pane, session or socket (see HOST_HINTS): sent whole or not at all. */
-const WHOLE_HINTS = ['ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'KITTY_LISTEN_ON',
+const WHOLE_HINTS = ['REX_SESSION', 'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'KITTY_LISTEN_ON',
   'CLAUDE_CODE_HOST_SESSION_ID']
+
+/**
+ * Whether a Rex block's session is on the Rex server the devices reach: this home's own, the one `rex` reaches with no
+ * flag (docs/specs/2026-11-25-dial-rex.md). REX_SERVER, the socket's URL, is too long to send (73 characters in a home
+ * of 10), and on another server (shared, remote, a login server) the same session id names nothing, or another session:
+ * so the hook decides here and sends REX_SESSION only for this server, as a named herdr session sends no pane id. macOS
+ * only, where the Rex app runs.
+ */
+function onOwnRexServer() {
+  if (process.platform !== 'darwin') return false
+  const server = process.env.REX_SERVER
+  return !server || server === `unix://${encodeURI(join(accountHome(), 'Library', 'Application Support', 'rex', 'server.sock'))}`
+}
 /** The core's observed route takes no more (core/observedHook.ts MAX_HINTS, which hookNotify.spec.ts keeps this equal to). */
 const MAX_HINTS = 10
 
@@ -621,6 +703,8 @@ function hostHints(appBundle) {
     // herdr sets HERDR_SESSION in its panes alone (herdr 0.8.0): the devices follow the default session, where this id
     // would be another agent's pane. Skipped before the cap counts it, so it costs no other hint its place.
     if (name === 'HERDR_PANE_ID' && process.env.HERDR_SESSION) continue
+    // A Rex session on a server the devices do not reach (onOwnRexServer). Skipped before the cap counts it too.
+    if (name === 'REX_SESSION' && !onOwnRexServer()) continue
     // The same for a named hc session's terminal address (see HOST_HINTS), and off macOS, where the devices do not try
     // Herdr. And in a herdr pane, the nearer host: a named herdr session sends no HERDR_PANE_ID above, and the address
     // alone would read as Herdr's own terminal (hostDetect.ts inHerdr).
@@ -628,8 +712,9 @@ function hostHints(appBundle) {
       || process.env.HERDR_SESSION || (process.env.HC_SESSION && process.env.HC_SESSION !== 'default'))) continue
     // cmux's ids off macOS (see HOST_HINTS), and under herdr or hc, the nearer host when started in a cmux terminal: a
     // named session of either sends no pane id or address above, and the ids alone would read as cmux's own terminal
-    // (hostDetect.ts inCmux), which the dial's words are pasted into. Skipped before the cap counts them too.
-    if ((name === 'CMUX_SURFACE_ID' || name === 'CMUX_WORKSPACE_ID') && (process.platform !== 'darwin'
+    // (hostDetect.ts inCmux), which the dial's words are pasted into. CTerm's session the same (inCterm). Skipped before
+    // the cap counts them too.
+    if ((name === 'CMUX_SURFACE_ID' || name === 'CMUX_WORKSPACE_ID' || name === 'CTERM_SESSION') && (process.platform !== 'darwin'
       || process.env.HERDR_PANE_ID || process.env.HERDR_SESSION || process.env.HC_TERMINAL_ID)) continue
     // Skipped before the cap counts it too.
     if (WHOLE_HINTS.includes(name) && process.env[name]?.length > 64) continue
@@ -678,7 +763,9 @@ async function lookUpWindowsApp(engine) {
   }
   if (process.env.ALACRITTY_LOG) return 'org.alacritty'
   if (process.env.WEZTERM_PANE) return 'com.github.wez.wezterm'
-  return process.env.TERM_PROGRAM === 'WarpTerminal' ? 'dev.warp.Warp-Stable' : undefined
+  if (process.env.TERM_PROGRAM === 'WarpTerminal') return 'dev.warp.Warp-Stable'
+  const inTab = process.env.WT_SESSION && !process.env.TERM_PROGRAM && !process.env.ORCA_AGENT_SESSION_ID
+  return inTab ? 'com.microsoft.WindowsTerminal' : undefined
 }
 
 /** The endpoint variables that say an engine is routed through OpenRouter: these names exactly. Their values never leave this process. */
@@ -699,8 +786,31 @@ function ownGateway() {
 function ownCodexHome() {
   const home = process.env.CODEX_HOME
   const absolute = home && (process.platform === 'win32' ? /^[A-Za-z]:\\/.test(home) : home.startsWith('/'))
-  return absolute && home.length <= 1_024 && !CONTROL.test(home) && home !== join(homedir(), '.codex')
+  return absolute && home.length <= 1_024 && !CONTROL.test(home) && home !== join(accountHome(), '.codex')
     ? home : undefined
+}
+
+/**
+ * [path], a Codex rollout, under this hook's own Codex home as that home spells it. Codex 0.175 names a resumed rollout by
+ * its real path (its state_5 `threads.rollout_path`): in an added account, whose `sessions` is a link to System default's
+ * (#5900), that is System default's folder, and the conversation read as not in the home it runs in, so no switch went
+ * back (a real run, 2026-12-22). Here, where the path comes in, every reader of it gets the home's own. Only through a link
+ * that is the home's own `sessions` or `archived_sessions`; any other path as it is.
+ */
+function ownCodexRollout(path) {
+  const home = ownCodexHome()
+  // The path is checked first: one the rule refuses is never resolved, and stays as it came.
+  if (!home || typeof path !== 'string' || !isAbsolute(path) || refusedPath(path)) return path
+  for (const top of ['sessions', 'archived_sessions']) {
+    const folder = join(home, top)
+    if (isWithin(folder, path)) return path
+    try {
+      if (!lstatSync(folder).isSymbolicLink()) continue
+      const target = realpathSync.native(folder), file = realpathSync.native(path)
+      if (file !== target && isWithin(target, file)) return join(folder, relative(target, file))
+    } catch { /* not there: as it is */ }
+  }
+  return path
 }
 
 /**
@@ -724,8 +834,13 @@ const OBSERVED_EVENTS = new Map([
 ])
 
 /** Claude Code's Notification types that wait for the person's answer: a permission, an MCP server's question or
- *  link, or a resume after the quota ran out. */
-const NEEDS_INPUT = ['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'quota_auto_resume_stale']
+ *  link, a resume after the quota ran out, or any screen at which the agent says it needs input (2.1.351's auto mode
+ *  that can't check its actions is one): each of them, not only the screens the pane reader knows. */
+const NEEDS_INPUT = ['permission_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'quota_auto_resume_stale', 'agent_needs_input']
+
+/** Claude Code's permission_prompt for a sandboxed command's network host: on 2.1.351 the host is already refused and
+ *  the turn goes on, so nothing waits on the person. */
+const SANDBOX_NETWORK_NOTICE = 'A sandboxed command needs network access'
 
 /** Claude Code and Codex wait on the person at these, each run before its dialog is drawn: PreToolUse for its question
  *  tool alone, so a matcher edited by hand cannot turn each tool call into a request to the daemon. */
@@ -740,6 +855,41 @@ function waitsOnPerson(engine, event, input) {
  */
 function countsSubagent(event, input) {
   return event !== 'SubagentStop' || !!input.agent_type
+}
+
+/** As the daemon takes them (src/engines/kit/runningSubagents.ts): a subagent's id names a file of its own. */
+const SUBAGENT_ID = /^[\w.@-]{1,64}$/
+const SUBAGENTS_MAX = 64
+const isSubagentId = (value) => typeof value === 'string' && SUBAGENT_ID.test(value)
+
+/** The background tasks a Stop's list names whole. A workflow's agents, a teammate and a type not known here run with no
+ *  entry of their own (2.1.357). */
+const NAMED_TASKS = ['subagent', 'shell', 'monitor', 'MCP task']
+
+/**
+ * Which of a Claude Code session's subagents this event is about: a subagent event's own, or, of a Stop's
+ * `background_tasks`, the subagents and workflows that run, and whether there is work the list does not name. Ids alone:
+ * a task's description, command and name never leave the hook. Nothing for a version that sends no list.
+ */
+function subagentFacts(event, input) {
+  if (event !== 'Stop') return isSubagentId(input.agent_id) ? { subagentId: input.agent_id } : {}
+  if (!Array.isArray(input.background_tasks)) return {}
+  const running = { ids: [] }
+  for (const task of input.background_tasks) {
+    if (!NAMED_TASKS.includes(task?.type)) running.unnamed = true
+    if ((task?.type !== 'subagent' && task?.type !== 'workflow') || task.status !== 'running') continue
+    if (isSubagentId(task.id) && running.ids.length < SUBAGENTS_MAX) running.ids.push(task.id)
+    // One left out is work not named.
+    else running.unnamed = true
+  }
+  return { running }
+}
+
+/** Those facts for a pane's hook, as headers (post): JSON of plain ids, at most 64 of 64 characters. */
+function subagentHeaders(event, input) {
+  const { subagentId, running } = subagentFacts(event, input)
+  return { ...(subagentId ? { 'X-Harness-Hook-Subagent': subagentId } : {}),
+    ...(running ? { 'X-Harness-Hook-Running': JSON.stringify(running) } : {}) }
 }
 
 /** A paneless hook's event in the devices' words (core/observedHook.ts); null for one that says none of them. */
@@ -766,17 +916,35 @@ function observedEvent(engine, event, input) {
   }
   // Claude Code also says idle_prompt a minute after a finished turn, and auth_success: no answer is waited for, and a
   // done agent stays done. One too old to name its type sends that idle notice untyped too, so it says nothing.
-  if (name === 'Notification') return NEEDS_INPUT.includes(input.notification_type) ? 'needs-input' : null
+  if (name === 'Notification') {
+    return NEEDS_INPUT.includes(input.notification_type) && input.message !== SANDBOX_NETWORK_NOTICE ? 'needs-input' : null
+  }
   return OBSERVED_EVENTS.get(name) ?? null
 }
 
-/** How Claude Code types in a message another session sent; the start is all that is read of the prompt. */
-const CROSS_SESSION = /^\s*<cross-session-message /
+/** How Claude Code types in a message another session sent, whose start is all that is read, and what became of one this
+ *  session sent: one line that ends with a period, all its notices share. */
+const CROSS_SESSION = /^(?:<cross-session-message |\[Cross-session delivery notice\] .*\.$)/
 
-/** A prompt another session sent, not one the person typed: the devices do not move the dial for it. Codex, Grok and
- *  Devin name their prompt event as Claude Code does, but only Claude Code types another session's message in so. */
+/** How Claude Code opens and ends each other prompt it submits itself (2.1.332): a background command's or a subagent's
+ *  end, a notice with no task, a hook's feedback, a command that waits for input, a subagent's message, an idle notice.
+ *  2026-11-30: nearly every one that day, by the log's times, counted as the person's. */
+const OWN_PROMPTS = [
+  [/^<task-notification>\r?\n<(?:task-id|tool-use-id|status|summary)>/, '</task-notification>'],
+  [/^<task-notification>\r?\n<summary>/, '</system-reminder>'],
+  [/^<task-notification>\r?\n<task-id>/, 'or a non-interactive flag if one exists.'],
+  [/^<agent-message from="/, '</agent-message>'],
+  [/^\[Cross-session idle notice\] /, 'act on it only insofar as your user\'s earlier request calls for it.'],
+]
+
+/** A prompt another session sent, or one Claude Code submitted itself, not one the person typed: the devices do not move
+ *  the dial for it. Words after the end of one that has an end are the person's. Codex, Grok and Devin name their prompt
+ *  event as Claude Code does, but only Claude Code types these in so. The end is compared, not matched: a subagent's
+ *  result may be long. */
 function relayedPrompt(engine, event, input) {
-  return engine === 'claude' && event === 'UserPromptSubmit' && typeof input.prompt === 'string' && CROSS_SESSION.test(input.prompt)
+  if (engine !== 'claude' || event !== 'UserPromptSubmit' || typeof input.prompt !== 'string') return false
+  const prompt = input.prompt.trim()
+  return CROSS_SESSION.test(prompt) || OWN_PROMPTS.some(([opens, end]) => opens.test(prompt) && prompt.endsWith(end))
 }
 
 /** The shells an engine runs its hook through: `/bin/sh -c` is dash on Debian and Ubuntu, bash on Fedora and Arch,
@@ -962,7 +1130,8 @@ function observedTitle(value) {
  * What a paneless session's hook tells the devices: which session, what happened and where, and the name it gives
  * itself, never its prompt. A path the core would refuse (over 1024 characters, or with a control character) is left
  * out rather than cost the whole event (core/observedHook.ts), and so are the paths of a body over the 4096 bytes the
- * core reads (hookServer.ts): the transcript's first, as the devices can do without it, then the folder. The title is
+ * core reads (hookServer.ts): the transcript's first, as the devices can do without it, then the folder, then Codex's home,
+ * whose absence only keeps a dial's words from a shared conversations folder's queue. The title is
  * never dropped: at most 64 characters, it fits beside the hints and ids once both paths are gone, so a body without
  * one always means the session said none. The caller and, on Windows, the app it runs in (lookUpWindowsApp) are found
  * only for an event it tells, so an event it drops starts no pty host; the two read the one chain (windowsHookChain).
@@ -984,9 +1153,20 @@ async function observedBody(engine, event, input) {
   if (relayedPrompt(engine, event, input)) body.relayed = true
   const title = kind === 'session-start' || kind === 'turn-start' ? observedTitle(input.session_title) : undefined
   if (title) body.title = title
+  if (engine === 'claude' && (kind === 'turn-stop' || kind === 'subagent-start' || kind === 'subagent-stop')) {
+    const facts = subagentFacts(event, input)
+    // With when the engine ran this hook, which puts them in order.
+    if (facts.subagentId || facts.running) Object.assign(body, facts, { firedAt: FIRED_AT })
+  }
+  // The account it runs under, null for the default: an added account's conversations are System default's by a link, so a
+  // rollout's path names none (cable/hosts/observed.ts queueHome, #5900).
+  if (engine === 'codex') body.codexHome = ownCodexHome() ?? null
   const fits = () => Buffer.byteLength(JSON.stringify(body)) <= 4096
   if (!fits()) delete body.transcriptPath
   if (!fits()) delete body.cwd
+  if (!fits()) delete body.codexHome
+  // The Stop itself is worth more than its list.
+  if (!fits()) { delete body.running; delete body.firedAt }
   return body
 }
 
@@ -1100,7 +1280,7 @@ function readHookCredential(name = 'hook-credential') {
  * refused.
  */
 function readWindowsStateFile(dataDir, file, maxBytes) {
-  const roots = [homedir(), dataDir].flatMap((root) => { try { return [realpathSync.native(root)] } catch { return [] } })
+  const roots = [accountHome(), dataDir].flatMap((root) => { try { return [realpathSync.native(root)] } catch { return [] } })
   const inside = (target) => roots.some((root) => {
     const rel = win32.relative(root, target)
     return rel === '' || (rel !== '..' && !rel.startsWith('..\\') && !win32.isAbsolute(rel))
@@ -1149,7 +1329,10 @@ function execFileText(cmd, args, timeout, env, options = {}) {
     // step threw, and the offline registration it was part of was dropped.
     const budget = Math.floor(Math.min(stepLimit(timeout), remainingBudget()))
     if (budget < 50) { resolve(null); return }
-    execFile(cmd, args, { timeout: budget, ...(env && { env }), ...options }, (err, stdout) => {
+    // SIGKILL as in src/lib/patientExec.ts: a tmux client still sending, from an agent's large environment, hears no
+    // SIGTERM, and the engine waited for this hook.
+    const killSignal = cmd === 'tmux' ? 'SIGKILL' : 'SIGTERM'
+    execFile(cmd, args, { timeout: budget, killSignal, ...(env && { env }), ...options }, (err, stdout) => {
       resolve(err ? null : stdout)
     })
   })
@@ -1237,8 +1420,9 @@ function daemonPaneOwner(dataDir) {
 }
 
 /**
- * The pane, as tmux describes it, in one call: its root process, its session, and the tag of the daemon
- * that made it (from the pane's option, or before tmux 3.0 from its start command). Read once per hook:
+ * The pane, as tmux describes it, in one call: its root process, whether the engine Harness started there has
+ * ended (src/lib/engineExitOption.ts), its session, and the tag of the daemon that made it (from the pane's
+ * option, or before tmux 3.0 from its start command). Read once per hook:
  * the route to the daemon is chosen from it first, and the offline fallback reads it again. Undefined
  * when tmux could not answer.
  */
@@ -1249,17 +1433,18 @@ function describePane(pane) {
 }
 async function readPaneDescription(pane) {
   const format = (await tmuxHasPaneOptions()) ? PANE_OWNER_FORMAT : PANE_OWNER_FORMAT_OLD_TMUX
-  const stdout = await execFileText('tmux', ['display-message', '-p', '-t', pane, `#{pane_pid}|#{session_name}|${format}`], 2000)
+  const stdout = await execFileText('tmux', ['display-message', '-p', '-t', pane, `#{pane_pid}:#{@harness_engine_exit}|#{session_name}|${format}`], 2000)
   if (stdout === null) return undefined
   const line = (stdout || '').trim()
   const first = line.indexOf('|')
   const last = line.lastIndexOf('|')
   if (first < 0 || last <= first) return undefined
-  const pid = Number(line.slice(0, first))
+  const [root, exit] = line.slice(0, first).split(':')
+  const pid = Number(root)
   const session = line.slice(first + 1, last)
   const field = line.slice(last + 1)
   const owner = field.startsWith(OWNER_COMMAND_PREFIX) ? field.slice(OWNER_COMMAND_PREFIX.length).split(' ')[0] : field
-  return { pid: Number.isSafeInteger(pid) && pid > 0 ? pid : null, session, owner }
+  return { pid: Number.isSafeInteger(pid) && pid > 0 ? pid : null, session, owner, ended: !!exit }
 }
 
 /**
@@ -1274,11 +1459,11 @@ async function readPaneDescription(pane) {
 async function paneFacts(pane, dataDir) {
   const described = await describePane(pane)
   if (!described) return undefined
-  const { pid, session, owner } = described
+  const { pid, session, owner, ended } = described
   const taken = owner ? (owner === daemonPaneOwner(dataDir) ? 'yes' : 'no')
     : session.startsWith(HARNESS_SESSION_PREFIX) ? 'yes'
     : /^[a-z][a-z0-9]*-\d{13}$/.test(session) ? 'if-held' : 'no'
-  return { pid, taken }
+  return { pid, taken, ended }
 }
 
 /**
@@ -1327,7 +1512,7 @@ async function routeToPaneOwner(pane) {
     const record = JSON.parse(readPrivateStateFile(join(dir, `${tag}.json`), 4096))
     const dataDir = record?.dataDir
     const port = record?.port
-    if (typeof dataDir !== 'string' || !isAbsolute(dataDir) || !Number.isInteger(port) || port < 1 || port > 65535) return null
+    if (typeof dataDir !== 'string' || !isAbsolute(dataDir) || refusedPath(dataDir) || !Number.isInteger(port) || port < 1 || port > 65535) return null
     // The record must be the tag's own, and its folder still there: a folder since removed would be
     // created again by the offline write, for a daemon that will never read it.
     if (daemonPaneOwner(dataDir) !== tag || !statSync(dataDir).isDirectory()) return null
@@ -1424,7 +1609,8 @@ const ENGINE_PATH_ENV = {
 function executableIdentity(path) {
   try {
     const realPath = realpathSync(path)
-    const stat = statSync(realPath)
+    // Exact ids: NTFS gives ids above 2^53, which a Number stat rounds, so two binaries could share one key (#5007).
+    const stat = statSync(realPath, { bigint: true })
     return stat.isFile() ? { realPath, fileKey: `${String(stat.dev)}:${String(stat.ino)}` } : null
   } catch {
     return null
@@ -1437,7 +1623,10 @@ function commandIdentity(command) {
     try { accessSync(command, constants.X_OK) } catch { return null }
     return executableIdentity(command)
   }
-  for (const dir of String(process.env.PATH || '').split(delimiter).filter(Boolean)) {
+  // On Windows a drive's full path only, as src/config/localPath.ts pathEntries: a share's is another computer, and
+  // any other entry is found from the folder the hook runs in.
+  const entries = String(process.env.PATH || '').split(delimiter).filter(Boolean)
+  for (const dir of process.platform === 'win32' ? entries.filter((entry) => /^[A-Za-z]:[\\/]/.test(entry)) : entries) {
     const path = join(dir, command)
     try { accessSync(path, constants.X_OK) } catch { continue }
     const identity = executableIdentity(path)
@@ -1537,7 +1726,7 @@ function ptyHostBinary() {
   const override = process.env.HARNESS_PTY_BIN?.trim()
   if (override) return override
   const binary = 'harness-pty.exe'
-  const root = join(homePath(process.env.ADAPTER_RUNTIME_DIR) || join(homedir(), '.harness', 'runtime'), 'pty')
+  const root = join(homePath(process.env.ADAPTER_RUNTIME_DIR) || join(accountHome(), '.harness', 'runtime'), 'pty')
   let version = ''
   try { version = readFileSync(join(root, 'current-pty'), 'utf8').trim() } catch { /* none installed */ }
   if (/^\d+(\.\d+)*$/.test(version)) {
@@ -1827,21 +2016,25 @@ function rebootedSinceSnapshot(bootFile) {
 
 function isWithin(root, file) {
   const rel = relative(root, file)
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith('/') && !rel.startsWith('\\'))
+  // On Windows a file on another drive is answered as an absolute path.
+  return rel === '' || (!rel.startsWith('..') && !rel.startsWith('/') && !rel.startsWith('\\') && !isAbsolute(rel))
 }
 
-function validTranscriptPath(engine, filePath, p) {
+/** [filePath] is a transcript of this account's under [folder]: the sessions folder [engine]'s command names unless given. */
+function validTranscriptPath(engine, filePath, p, folder) {
+  const sessions = folder ? folder
+    : engine === 'codex' ? p.codexSessionsDir
+    : engine === 'grok' ? p.grokSessionsDir
+    : engine === 'agy' ? p.agyBrainDir
+    : engine === 'copilot' ? p.copilotSessionsDir
+    : engine === 'cursor' ? p.cursorProjectsDir
+    : engine === 'commandcode' ? p.commandcodeProjectsDir
+    : p.claudeProjectsDir
+  // The path is checked first: a file or folder the rule refuses is never resolved, and holds no transcript.
+  if (refusedPath(filePath) || refusedPath(sessions)) return false
   try {
     const actual = realpathSync(filePath)
-    const root = realpathSync(
-      engine === 'codex' ? p.codexSessionsDir
-        : engine === 'grok' ? p.grokSessionsDir
-        : engine === 'agy' ? p.agyBrainDir
-        : engine === 'copilot' ? p.copilotSessionsDir
-        : engine === 'cursor' ? p.cursorProjectsDir
-        : engine === 'commandcode' ? p.commandcodeProjectsDir
-        : p.claudeProjectsDir,
-    )
+    const root = realpathSync(sessions)
     const st = statSync(actual)
     if (!st.isFile() || !isWithin(root, actual)) return false
     if (engine === 'cursor') {
@@ -1855,6 +2048,89 @@ function validTranscriptPath(engine, filePath, p) {
   }
 }
 
+/** The home [row]'s launch is on its way to (src/lib/registry.ts HomeFacts), read as the registry reads a saved one. */
+function pendingHome(row) {
+  const { state, home: facts } = row?.launch ?? {}
+  if (state !== 'starting' && state !== 'ready' || !facts || typeof facts !== 'object') return null
+  const path = (value) => typeof value === 'string' && isAbsolute(value)
+  return (facts.home === null || path(facts.home)) && path(facts.transcriptPath) ? facts : null
+}
+
+/**
+ * The homes the daemon adopted for [engine], which are the machine's default as its own home is: those of its first file
+ * and of each record beside it (src/engines/kit/homeAdoption.ts). One that cannot be read names none, and a home pending
+ * then waits for the daemon.
+ */
+function adoptedHomes(engine, p) {
+  const file = join(p.dataDir, 'engine-homes.json'), homes = []
+  const take = (path, listOf) => {
+    try {
+      const listed = listOf(JSON.parse(readPrivateStateFile(path, 65 * 1024)))[engine]
+      homes.push(...listed.filter((home) => typeof home === 'string' && isAbsolute(home)))
+    } catch { /* none there */ }
+  }
+  take(file, (saved) => saved)
+  let records = []
+  try { records = readdirSync(`${file}.adoptions`).filter((name) => /^\d{3}\.json$/.test(name)) } catch { /* none adopted */ }
+  for (const name of records) take(join(`${file}.adoptions`, name), (record) => record.homes)
+  return homes
+}
+
+/** Whether the sessions folder [root] holds [path], as it is written or through a link to its home. The home is compared,
+ *  not the sessions in it, which two homes can share. */
+function holdsPath(root, path) {
+  // The path is checked first: a folder or file the rule refuses is never resolved, and holds nothing.
+  if (refusedPath(root) || refusedPath(path)) return false
+  if (isWithin(root, path)) return true
+  const real = (folder) => { try { return realpathSync.native(folder) } catch { return null } }
+  const home = real(dirname(root))
+  for (let at = dirname(path); home && dirname(at) !== at; at = dirname(at)) {
+    if (basename(at) === basename(root) && real(dirname(at)) === home) return true
+  }
+  return false
+}
+
+/**
+ * Which home [row]'s conversation is in, the [pending] one or the row's own, by the transcript its engine announced:
+ * `registry.register()`'s rule (src/lib/engineHomes.ts homeHolding), in the hook's words. A path is first taken as it is
+ * written, a named home before the machine's default, then through links, as Codex names a rollout by its home's real path
+ * while a row keeps the home as it was spelled. With it, the transcript there: the one announced, or the one the row knows
+ * in that home when Claude Code announced a path it never writes (src/engines/kit/hookRules.ts knownTranscript).
+ * `undefined`: neither holds it, or this Codex runs in another home than its transcript's.
+ */
+function homeAnnounced(engine, row, pending, sessionId, transcriptPath, p) {
+  const codex = engine === 'codex'
+  const sessionsIn = (home) => join(home, codex ? 'sessions' : 'projects')
+  const reported = codex ? ownCodexHome() : undefined
+  if (reported && !holdsPath(sessionsIn(reported), transcriptPath)) return undefined
+  const homes = [pending.home, (codex ? row.codexHome : row.claudeHome) || null], named = homes.filter((home) => home !== null)
+  // The daemon's own home, which its command names. Codex's command names whichever home it is in: that is the default when
+  // Codex says no other, or says the one that holds the transcript known for the default. The daemon's environment can move
+  // its own home, and nothing else read here says where to.
+  let own = codex ? p.codexSessionsDir : p.claudeProjectsDir
+  if (reported) {
+    const known = pending.home === null ? pending.transcriptPath : row.transcriptPath
+    own = known && holdsPath(sessionsIn(reported), known) ? sessionsIn(reported) : null
+  }
+  const defaults = homes.includes(null) ? [...own ? [own] : [], ...adoptedHomes(engine, p).map(sessionsIn)] : []
+  const place = () => {
+    const written = named.find((home) => isWithin(sessionsIn(home), transcriptPath))
+    if (written) return written
+    if (homes.includes(null) && own && isWithin(own, transcriptPath)) return null
+    const linked = named.find((home) => holdsPath(sessionsIn(home), transcriptPath))
+    return linked ?? (defaults.some((root) => holdsPath(root, transcriptPath)) ? null : undefined)
+  }
+  const home = place()
+  if (home === undefined) return undefined
+  // Claude Code's homes may share one project, whose files are then in either; a Codex home's are its own.
+  const roots = !codex ? [...named.map(sessionsIn), ...defaults] : home === null ? defaults : [sessionsIn(home)]
+  const known = (home === pending.home ? pending.transcriptPath : row.transcriptPath) || ''
+  // The path is checked first: one the rule refuses reads as not there.
+  const unwritten = !codex && (refusedPath(transcriptPath) || !existsSync(transcriptPath)) && row.sessionId === sessionId && basename(known) === `${sessionId}.jsonl`
+  const file = unwritten ? known : transcriptPath
+  return roots.some((root) => validTranscriptPath(engine, file, p, root)) ? { home, transcriptPath: file } : undefined
+}
+
 function isCodexSubagent(input, p) {
   const source = input && typeof input.source === 'object' && !Array.isArray(input.source)
     ? input.source
@@ -1864,7 +2140,9 @@ function isCodexSubagent(input, p) {
   if (!file || !validTranscriptPath('codex', file, p)) return false
   let fd = null
   try {
-    fd = openSync(file, 'r')
+    // What is not a regular file is not read. Windows has no O_NONBLOCK: an absent flag is 0.
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK)
+    if (!fstatSync(fd).isFile()) return false
     const buffer = Buffer.alloc(CODEX_META_MAX_BYTES)
     const bytes = readSync(fd, buffer, 0, buffer.length, 0)
     const firstLine = buffer.subarray(0, bytes).toString('utf8').split('\n').find((line) => line.trim())
@@ -2172,6 +2450,185 @@ const REGISTRY_ENGINES = new Set([
   'agy', 'copilot', 'openclaw', 'terminal',
 ])
 
+// Each engine's name in a sentence: the daemon's engineName (src/lib/agentNames.ts), which the hook cannot
+// import (it runs without the adapter's modules); hookNotify.spec.ts keeps this one equal to it. Every engine
+// argEngine() answers is in ENGINES (that spec holds it too), so every one has its name here.
+const ENGINE_NAMES = {
+  claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', opencode: 'OpenCode', pi: 'Pi', omp: 'Oh My Pi', hermes: 'Hermes',
+  commandcode: 'Command Code', devin: 'Devin', muse: 'Muse', amp: 'Amp', kilo: 'Kilo', grok: 'Grok', agy: 'Antigravity',
+  copilot: 'Copilot', openclaw: 'OpenClaw', terminal: 'Terminal',
+}
+
+// ---- AskUserQuestion's questions, as the daemon is told them (src/hookNotify.question.spec.ts) ----
+// The words of a Claude Code question its pane shows cut off (#4874). The hook cannot import the daemon's mask, and a
+// second shipped file would break every older installer's update, so this block keeps a copy, which that spec runs on
+// its own (Buffer its one global) and holds to the daemon's code.
+
+// How much /api/hook/question takes: src/hookServer.ts HOOK_QUESTION_BOUNDS, which that spec keeps this equal to.
+const QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, callId: 128, bodyBytes: 49152 }
+
+// A copy of src/lib/secretMask.ts, every constant and regex as there: its comments give each rule's reason.
+const MASK = '[secret]'
+
+const SHAPES = new RegExp([
+  /-----BEGIN[A-Z\s]*PRIVATE\s+KEY(?:\s+BLOCK)?-----[\s\S]*?(?:-----END[A-Z\s]*PRIVATE\s+KEY(?:\s+BLOCK)?-----|$)/,
+  /(?<![A-Za-z0-9])sk-[\w-]{20,}/,
+  /(?<![A-Za-z0-9])gh[opsur]_[A-Za-z0-9]{36,}/,
+  /(?<![A-Za-z0-9])github_pat_\w{22,}/,
+  /(?<![A-Za-z0-9])xox[a-z]-[A-Za-z0-9-]{10,}/,
+  /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/,
+  /(?<![A-Za-z0-9])glpat-[\w-]{20,}/,
+  /(?<![A-Za-z0-9])AIza[\w-]{35}/,
+  /(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{24,}/,
+  /(?<![A-Za-z\d-])eyJ(?:[A-Za-z\d-]|_(?!eyJ))+\.eyJ[\w-]+\.[\w-]*/,
+].map((shape) => shape.source).join('|'), 'g')
+
+const AUTH_TOKEN = /(\b(?:bearer|basic)\s+|\bauthorization:\s*(?:[a-z]+\s+)?)((?:[\w~+/-]|\[secret\])+(?:\.(?:[\w~+/-]|\[secret\])+)*={0,2})/gi
+const MIN_AUTH_TOKEN = 16
+
+const URL_PASSWORD = /(:\/\/[^\s:/?#]*:)([^\s/?#]+)(?=@)/g
+
+const AWS_SECRET = /(?<![^\s"'`=:])[A-Za-z\d/+]{40}(?=[.,;)]*(?![^\s"'`=:]))/g
+
+const TOKENS = /sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}|[\w+-]{32,}={0,2}/g
+const INTEGRITY = /^sha(?:256|384|512)-/
+
+const MIN_ENTROPY = 4.3
+const MIN_CLASS_CHANGES = 0.4
+const MIN_LETTER_DIGIT = 0.2
+
+function entropy(token) {
+  const counts = new Map()
+  for (const c of token) counts.set(c, (counts.get(c) ?? 0) + 1)
+  let bits = 0
+  for (const n of counts.values()) bits -= (n / token.length) * Math.log2(n / token.length)
+  return bits
+}
+
+const DIGIT = 2
+const OTHER = 3
+const charClass = (c) => (/[a-z]/.test(c) ? 0 : /[A-Z]/.test(c) ? 1 : /\d/.test(c) ? DIGIT : OTHER)
+
+function changes(token) {
+  let classes = 0
+  let letterDigit = 0
+  for (let i = 1; i < token.length; i++) {
+    const [a, b] = [charClass(token[i - 1]), charClass(token[i])]
+    if (a === b) continue
+    classes++
+    if (a !== OTHER && b !== OTHER && (a === DIGIT || b === DIGIT)) letterDigit++
+  }
+  return { classes: classes / (token.length - 1), letterDigit: letterDigit / (token.length - 1) }
+}
+
+function looksRandom(token) {
+  if (INTEGRITY.test(token) || !/[A-Za-z]/.test(token) || !/\d/.test(token) || entropy(token) < MIN_ENTROPY) return false
+  const { classes, letterDigit } = changes(token)
+  return classes >= MIN_CLASS_CHANGES || letterDigit >= MIN_LETTER_DIGIT
+}
+
+function looksLikeAuthToken(token) {
+  if (token.length < MIN_AUTH_TOKEN || !/[A-Z\d]/.test(token.slice(1))) return false
+  return /\d/.test(token) || changes(token).classes >= MIN_CLASS_CHANGES
+}
+
+function maskSecrets(text) {
+  let count = 0
+  const mask = () => {
+    count++
+    return MASK
+  }
+  const masked = text
+    .replace(SHAPES, mask)
+    .replace(AUTH_TOKEN, (match, scheme, token) =>
+      token.includes(MASK) ? scheme + MASK : looksLikeAuthToken(token) ? scheme + mask() : match)
+    .replace(URL_PASSWORD, (_match, user, password) => user + (password.includes(MASK) ? MASK : mask()))
+    .replace(AWS_SECRET, (key) => (!key.startsWith('/') && !key.includes('//') && looksRandom(key) ? mask() : key))
+    .replace(TOKENS, (token) => (looksRandom(token) ? mask() : token))
+  return { text: masked, count }
+}
+
+// A copy of src/lib/paneQuestionMask.ts's norm, DIAL_LABEL_BYTES, dialCut and alike: how the daemon reads a label, and
+// when it could take an answer meant for one label as another's.
+function norm(value) {
+  return value.toLowerCase().replace(/\s+/g, ' ').replace(/[.…]+$/, '').trim()
+}
+
+const DIAL_LABEL_BYTES = 80
+const dialCut = (label) => Buffer.from(label).subarray(0, DIAL_LABEL_BYTES).toString()
+
+function alike(a, b) {
+  return a.startsWith(b) || b.startsWith(a) || dialCut(a) === dialCut(b)
+}
+
+/** [text] on one line, as the daemon's join folds the screen's: Claude Code wraps a long question or label. */
+const foldText = (text) => text.replace(/\s+/g, ' ').trim()
+
+/**
+ * The questions of an AskUserQuestion call ([toolInput], Claude Code's own) in the one shape /api/hook/question takes
+ * (src/hookServer.ts hookQuestionBody): each question and its options' labels, with no header, multiSelect or
+ * description, shaped as src/lib/paneQuestionMask.ts maskPaneView shapes a whole dialog, so a cut dialog's rows on screen
+ * read as the start of these labels: masked, a label that reads as another only once masked gains its number, a question
+ * the mask changed in a call of two or more gains its place. Null for any other input, a text empty or holding a control
+ * character once folded, or one past its bound before or after the shaping: a cut text could pass for a whole one, and
+ * the raw bound comes first, so a huge input is never masked.
+ */
+function askedQuestions(toolInput) {
+  const asked = toolInput?.questions
+  if (!Array.isArray(asked) || asked.length < 1 || asked.length > QUESTION_BOUNDS.questions) return null
+  const shaped = []
+  for (const [i, entry] of asked.entries()) {
+    const options = entry?.options
+    if (typeof entry?.question !== 'string' || entry.question.length > QUESTION_BOUNDS.question
+      || !Array.isArray(options) || options.length < 1 || options.length > QUESTION_BOUNDS.options
+      || !options.every((option) => typeof option?.label === 'string' && option.label.length <= QUESTION_BOUNDS.label)) return null
+    const texts = [entry.question, ...options.map((option) => option.label)].map(foldText)
+    // C1 too, as the route refuses (src/hookServer.ts NOT_TEXT): U+009B is a terminal's CSI, U+0085 a break no fold takes.
+    if (texts.some((text) => !text || /[\u0000-\u001f\u007f-\u009f]/.test(text))) return null
+    const [question, ...labels] = texts
+    const maskedQuestion = maskSecrets(question).text
+    const masked = labels.map((label) => maskSecrets(label).text)
+    const read = masked.map(norm)
+    const raw = labels.map(norm)
+    const words = maskedQuestion !== question && asked.length >= 2 ? `(${i + 1}) ${maskedQuestion}` : maskedQuestion
+    const shapedLabels = masked.map((label, j) =>
+      (read.some((other, m) => alike(other, read[j]) && !alike(raw[m], raw[j])) ? `(${j + 1}) ${label}` : label))
+    if (words.length > QUESTION_BOUNDS.question || shapedLabels.some((label) => label.length > QUESTION_BOUNDS.label)) return null
+    shaped.push({ question: words, options: shapedLabels })
+  }
+  return shaped
+}
+
+/**
+ * The questions of a Codex call that asks without stopping its turn (`request_user_input_async`, [toolInput] as its
+ * PostToolUse hook gives it: `{ questions: [{ title, options }] }`, each option a label) as askedQuestions shapes
+ * Claude Code's, with the same fold, mask and bounds (#5520). Null for any other input. A title the mask changed in a
+ * call of two or more gains its `(i)` place there, which Codex's pane never draws: the daemon's check of the title on
+ * screen refuses that question, so nothing is typed for it and the person answers it on the computer.
+ */
+function queuedQuestions(toolInput) {
+  const asked = toolInput?.questions
+  if (!Array.isArray(asked) || !asked.every((entry) => typeof entry?.title === 'string' && Array.isArray(entry.options)
+    && entry.options.every((option) => typeof option === 'string'))) return null
+  return askedQuestions({ questions: asked.map(({ title, options }) => ({ question: title, options: options.map((label) => ({ label })) })) })
+}
+// ---- end of AskUserQuestion's questions ----
+
+/** Whether [value] is a Codex call's id the question route takes: Codex's own are short runs of printable ASCII, so
+ *  anything else, a space or line break included, is not sent rather than refused there (src/hookServer.ts). */
+function codexCallId(value) {
+  return typeof value === 'string' && value.length <= QUESTION_BOUNDS.callId && /^[\x21-\x7e]+$/.test(value)
+}
+
+/** Whether Codex queued a `request_user_input_async` call: its tool response, JSON text, says `accepted: true`. */
+function codexAccepted(response) {
+  try {
+    return typeof response === 'string' && JSON.parse(response)?.accepted === true
+  } catch {
+    return false
+  }
+}
+
 function validRegistryString(value, max = 4096) {
   return typeof value === 'string' && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value)
 }
@@ -2206,7 +2663,9 @@ function validV2Registry(rows) {
     const placementKeys = row.runtimes.map(runtimePlacementKey)
     if (new Set(placementKeys).size !== placementKeys.length) return false
     const routeKeys = row.runtimes.map(runtimeRouteKey)
-    if (row.active ? !routeKeys.includes(row.primaryRuntimeKey) : row.primaryRuntimeKey !== '') return false
+    // An agent that failed, is held or stopped names its pane still, as src/lib/registry.ts strictPersistedRow has it; an
+    // older build's names none. Refused, that one row kept every other agent's hook from writing.
+    if (row.primaryRuntimeKey ? !routeKeys.includes(row.primaryRuntimeKey) : row.active) return false
     const tmuxProjection = row.runtimes.find((runtime) => runtime.backend === 'tmux')?.paneId
     if (tmuxProjection ? row.tmuxPane !== tmuxProjection : Object.hasOwn(row, 'tmuxPane')) return false
     if (agents.has(row.agentId)) return false
@@ -2294,7 +2753,10 @@ async function fallbackRegister(input, engine, tmuxPane) {
   if (!sessionId) return
   const transcriptOptional = ['cursor', 'opencode', 'kilo', 'pi', 'hermes', 'commandcode', 'devin', 'grok', 'agy', 'copilot', 'openclaw'].includes(engine)
   if (!transcriptOptional && !transcriptPath) return
-  if (transcriptPath && !validTranscriptPath(engine, transcriptPath, p)) return
+  // The daemon's refresh writes the default's projects folder into every Claude Code home's command, so a transcript
+  // outside it may still be under a home some row has pending.
+  const announced = !transcriptPath || validTranscriptPath(engine, transcriptPath, p)
+  if (!announced && !(engine === 'claude' && readRegistryState(p.registryFile)?.some(pendingHome))) return
   const observations = []
   const pane = /^%\d+$/.test(tmuxPane || '') ? await paneFacts(tmuxPane, p.dataDir) : undefined
   const taken = pane?.taken ?? 'no'
@@ -2331,6 +2793,8 @@ async function fallbackRegister(input, engine, tmuxPane) {
       : s.tmuxPane && routeKeys.has(runtimeRouteKey({ backend: 'tmux', paneId: s.tmuxPane })))
     // A session an older build named is the daemon's only while its registry holds an agent there.
     if (taken === 'if-held' && !sessions.some(onRoute)) return
+    // A conversation from elsewhere is on its way into this pane (src/lib/externalResume.ts externalResumePending).
+    if (sessions.some((s) => onRoute(s) && s.externalResume && s.externalResume.phase !== 'admitted')) return
     const now = Date.now()
     const sameRuntime = (s) => s && s.engine === engine
       && s.processIdentity?.pid === process.identity.pid
@@ -2338,16 +2802,42 @@ async function fallbackRegister(input, engine, tmuxPane) {
         ? s.processIdentity.startTicks === process.identity.startTicks
         : s.processIdentity?.startMarker === process.identity.startMarker)
     let existingIndex = sessions.findIndex(sameRuntime)
+    // A start has no process on its row until the daemon sees its engine, also one held or given up on, and a restart takes
+    // the old one off, so a daemon that ended meanwhile left a row only its pane can tell, whatever conversation the engine
+    // is in by now. Taken for a stranger, the agent lost its id, its name and its harness. Once the engine it waited for
+    // has ended, one on another conversation is the person's, as the daemon has it (src/core/agents/discovery.ts, #6146):
+    // the row's stays its own. Not in a switch of homes, where the engine may still be the old one, in a pane one before
+    // it left its exit on.
+    const awaited = (s) => (['starting', 'held', 'failed'].includes(s.launch?.state) && !s.launch.home || s.awaitsEngine)
+      && !(pane.ended && s.sessionId && s.sessionId !== sessionId)
+    if (existingIndex < 0) existingIndex = sessions.findIndex((s) => s?.engine === engine
+      && !s.processIdentity && (pendingHome(s) || awaited(s)) && onRoute(s))
     // An engine typed into a terminal is that terminal's agent from then on, as the daemon adopts it
     // (registry.adoptEngine): the same agent, its name and its tile, now this engine's. Taken for a
     // stranger on its pane, the terminal's row was dropped for a new agent, and the tile the person had
     // open was gone when the daemon came back (e2e/hookclient.e2e.ts).
     if (existingIndex < 0) existingIndex = sessions.findIndex((s) => s?.engine === 'terminal' && onRoute(s))
     const existing = existingIndex >= 0 ? sessions[existingIndex] : null
-    // A resumed session moves to this process agent; the previous process remains visible but unbound.
-    sessions = sessions.map((s) => s && s.sessionId === sessionId && !sameRuntime(s)
-      ? { ...s, sessionId: '', boundAt: null, transcriptPath: null, source: null, updatedAt: now }
-      : s)
+    const pending = ['claude', 'codex'].includes(existing?.engine) ? pendingHome(existing) : null
+    const settled = pending ? homeAnnounced(engine, existing, pending, sessionId, transcriptPath, p) : undefined
+    if (pending ? !settled : !announced) return
+    const transcript = settled?.transcriptPath ?? transcriptPath
+    // An agent that took this conversation over under another of its ids has it still, and binding it twice makes a file
+    // the daemon refuses whole (registry.register()'s admittedAlias; src/lib/externalResume.ts externalReservations).
+    if (sessions.some((s) => {
+      if (!s || s === existing || s.sessionId === sessionId || s.externalResume?.phase !== 'admitted') return false
+      const { request, session } = s.externalResume
+      return (!s.sessionId || s.sessionId === session?.sessionId)
+        && [request?.sessionId, session?.sessionId, ...(session?.aliases ?? [])].includes(sessionId)
+    })) return
+    // A resumed session moves to this process agent, as registry.register() moves it: a running agent it leaves remains
+    // visible but unbound, with nothing of that conversation, and one that no longer runs goes.
+    sessions = sessions.flatMap((s) => {
+      if (!s || s === existing || s.sessionId !== sessionId) return [s]
+      if (s.active === false) return []
+      const { externalResume: _taken, resumeOnly: _resumeOnly, identityHold: _identity, interpretationHold: _interpretation, forkedFrom: _forked, ...left } = s
+      return [{ ...left, sessionId: '', boundAt: null, transcriptPath: null, source: null, updatedAt: now }]
+    })
     if (existingIndex < 0) sessions = sessions.filter((s) => !onRoute(s))
     const agentId = typeof existing?.agentId === 'string' && existing.agentId ? existing.agentId : randomUUID()
     const runtimes = mergeRuntimes(existing?.runtimes, observedRuntimes)
@@ -2380,8 +2870,8 @@ async function fallbackRegister(input, engine, tmuxPane) {
     // restart leaves the daemon down relaunched a harness as a plain engine, out of the mode it was made
     // in and under another name, and never closed an agent its person had asked to close (#831;
     // e2e/hookclient.e2e.ts). The launch is over once a hook comes, as `registry.register()` has it:
-    // left behind, or `ready` on a row that may only be resumed.
-    const { launch: _launch, ...kept } = existing ?? {}
+    // left behind, or `ready` on a row that may only be resumed. So is the request that created it.
+    const { launch: _launch, creationId: _creationId, ...kept } = existing ?? {}
     const entry = {
       ...kept,
       ...(existing?.resumeOnly === true ? { launch: { state: 'ready' } } : {}),
@@ -2392,11 +2882,11 @@ async function fallbackRegister(input, engine, tmuxPane) {
       sessionId,
       engine,
       boundAt: Date.now(),
-      transcriptPath: transcriptPath || existing?.transcriptPath || null,
+      transcriptPath: transcript || existing?.transcriptPath || null,
       projectDir: engine === 'grok'
         ? basename(typeof input.cwd === 'string' ? input.cwd : '') || sessionId
-        : transcriptPath
-        ? basename(dirname(transcriptPath))
+        : transcript
+        ? basename(dirname(transcript))
         : basename(typeof input.cwd === 'string' ? input.cwd : '') || sessionId,
       // The row's folder outranks the hook's for the session the row already holds: Claude reports
       // its tracked shell directory, which follows every Bash `cd`, and a resume or restore `cd`s
@@ -2423,7 +2913,8 @@ async function fallbackRegister(input, engine, tmuxPane) {
       lastTranscriptAt: typeof existing?.lastTranscriptAt === 'number' ? existing.lastTranscriptAt : now,
     }
     if (!tmuxProjection) delete entry.tmuxPane
-    if (existingIndex >= 0) sessions[existingIndex] = entry
+    if (settled) entry[engine === 'codex' ? 'codexHome' : 'claudeHome'] = settled.home
+    if (existing) sessions[sessions.indexOf(existing)] = entry
     else sessions.push(entry)
     if (!process.current()) return
     // Commit rows before advancing their boot authority. If the native fence or durability
@@ -2439,7 +2930,11 @@ async function fallbackSessionEnd(sessionId, reason, engine, tmuxPane) {
   void sessionId; void reason; void engine; void tmuxPane
 }
 
+// Claude Code's StopFailure `error` kinds: src/hookServer.ts CLAUDE_STOP_FAILURE_KINDS, which its spec keeps this equal to.
+const CLAUDE_STOP_FAILURE_KINDS = ['rate_limit', 'authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'billing_error', 'invalid_request', 'model_not_found', 'server_error', 'max_output_tokens', 'cloud_credential_error', 'unknown']
+
 async function main() {
+  if (offComputer()) return
   let port = argPort()
   const engine = argEngine()
   const raw = await readStdin()
@@ -2450,6 +2945,9 @@ async function main() {
     return
   }
 
+  // Codex on Windows names a resumed rollout \\?\C:\… (#6111): every check below, and what is stored, reads it plain.
+  if (input && typeof input === 'object') for (const key of ['transcript_path', 'transcriptPath']) if (typeof input[key] === 'string') input[key] = plainPath(input[key])
+  if (engine === 'codex' && input && typeof input === 'object') input.transcript_path = ownCodexRollout(input.transcript_path)
   const event = input.hook_event_name || input.hookEventName
   const tmuxPane = process.env.TMUX_PANE
   // A pane: tmux's, or a pty host's (Windows). Routing to another daemon and the offline registry fallback read
@@ -2600,7 +3098,6 @@ async function main() {
       engine,
       hookEvent: grokEventName,
       sessionId,
-      ...(grokEventName === 'UserPromptSubmit' && typeof input.prompt === 'string' ? { prompt: boundedPrompt(input.prompt) } : {}),
       transcriptPath,
       cwd,
       ...await terminalHookFields(tmuxPane),
@@ -2622,15 +3119,17 @@ async function main() {
   }
 
   if (((engine === 'claude' || engine === 'devin') && event === 'SessionEnd') || (engine === 'cursor' && event === 'sessionEnd')) {
+    let pending = false
     const ok = await post(port, '/api/hook/session-end', {
       sessionId: input.session_id || input.conversation_id,
       reason: input.reason,
       ...mutationFields,
-    })
+    }, (reply) => { pending = reply?.pending === true })
     if (ok === false) await fallbackSessionEnd(input.session_id || input.conversation_id, input.reason, engine, tmuxPane)
-    // Only once the daemon has taken the end in: a reply that did not come in time ('late') is no answer,
-    // and the tasks it would have settled are still the daemon's to settle.
-    if (engine === 'cursor' && ok === true) await clearCursorTasks(input.session_id || input.conversation_id)
+    // Only once the daemon has taken the end in: a reply that did not come in time ('late') is no answer, nor is one
+    // kept pending behind its session's admission, which may still refuse it, and the tasks it would have settled are
+    // still the daemon's to settle.
+    if (engine === 'cursor' && ok === true && !pending) await clearCursorTasks(input.session_id || input.conversation_id)
     return
   }
 
@@ -2684,14 +3183,38 @@ async function main() {
   }
 
   // What Claude Code and Codex tell the daemon of a pane's turn beyond its registration: a wait on the person, a
-  // subagent of Claude Code's, and Codex's own turn end and interrupt. The event and the tool's name only, never a tool's
-  // input or what is asked. Every answer, none included, leaves the hook silent on stdout with exit 0, which both
-  // engines read as no decision (main()'s finally).
+  // subagent of Claude Code's, and Codex's own turn end and interrupt. The wait carries the event and the tool's name
+  // only, never a tool's input or what is asked; Claude Code's AskUserQuestion questions, and those Codex queues while it
+  // works, go on their own to /api/hook/question, masked and bounded (askedQuestions). Every answer, none included,
+  // leaves the hook silent on stdout with exit 0, which both engines read as no decision (main()'s finally).
   if (engine === 'claude' || engine === 'codex') {
     const sessionId = input.session_id
     if (event === 'PreToolUse' || event === 'PermissionRequest' || event === 'Elicitation') {
       if (waitsOnPerson(engine, event, input)) {
-        await post(port, '/api/hook/wait', { sessionId, hookEvent: event, toolName: input.tool_name, ...mutationFields })
+        const waited = await post(port, '/api/hook/wait', { sessionId, hookEvent: event, toolName: input.tool_name, ...mutationFields })
+        // After the wait, which a daemon of an older build takes while it has no such route: its 404 costs nothing. Only
+        // to a daemon that has the wait, answered or 'late': a busy one answers after this hook's 500 ms, and lost the
+        // words of every dialog it was slow on; it runs these after that wait (src/hookServer.ts). Not to one that
+        // refused it or none: Claude Code holds the dialog for this hook, and a hung daemon costs it one more 500 ms at
+        // most. Claude Code's PreToolUse waits on the person for AskUserQuestion alone (waitsOnPerson).
+        const taken = waited === true || waited === 'late'
+        const questions = taken && engine === 'claude' && event === 'PreToolUse' ? askedQuestions(input.tool_input) : null
+        const body = questions && { sessionId, questions, ...mutationFields }
+        // Past the route's own limit nothing is sent, never fewer questions.
+        if (body && Buffer.byteLength(JSON.stringify(body)) <= QUESTION_BOUNDS.bodyBytes) await post(port, '/api/hook/question', body)
+      }
+      return
+    }
+    // A Codex question queued under its working line, which waits on the person while Codex works on (#5520). From
+    // PostToolUse, never PreToolUse: Codex runs PreToolUse before it checks the call's input, and only a call it
+    // accepted queues anything. The call's id keeps its questions apart from another call's, since no wait came first.
+    if (engine === 'codex' && event === 'PostToolUse') {
+      if (input.tool_name === 'request_user_input_async' && codexAccepted(input.tool_response)
+        && codexCallId(input.tool_use_id)) {
+        const questions = queuedQuestions(input.tool_input)
+        const body = questions && { sessionId, callId: input.tool_use_id, questions, ...mutationFields }
+        // Past the route's own limit nothing is sent, never fewer questions.
+        if (body && Buffer.byteLength(JSON.stringify(body)) <= QUESTION_BOUNDS.bodyBytes) await post(port, '/api/hook/question', body)
       }
       return
     }
@@ -2699,7 +3222,9 @@ async function main() {
     // (facts-codex §2).
     if (engine === 'claude' && (event === 'SubagentStart' || event === 'SubagentStop')) {
       // A subagent's events carry its lead's session_id (facts-claude §2).
-      if (countsSubagent(event, input)) await post(port, '/api/hook/subagent', { sessionId, hookEvent: event, ...mutationFields })
+      if (countsSubagent(event, input)) {
+        await post(port, '/api/hook/subagent', { sessionId, hookEvent: event, ...mutationFields }, undefined, subagentHeaders(event, input))
+      }
       return
     }
     if (engine === 'codex' && (event === 'Stop' || event === 'Interrupt')) {
@@ -2738,12 +3263,16 @@ async function main() {
       })
       if (registered === false) await fallbackRegister(input, engine, tmuxPane)
     }
+    // A Claude Code failure's kind decides its card's words (src/engines/kit/stopHook.ts). The kind alone: its details and
+    // last message are the API's text.
+    const failed = engine === 'claude' && event === 'StopFailure'
     await post(port, '/api/hook/turn-stop', {
       sessionId: input.session_id,
       transcriptPath: input.transcript_path,
       status: event === 'StopFailure' ? 'error' : undefined,
+      reason: failed ? (CLAUDE_STOP_FAILURE_KINDS.includes(input.error) ? input.error : 'unknown') : undefined,
       ...mutationFields,
-    })
+    }, undefined, engine === 'claude' && event === 'Stop' ? subagentHeaders(event, input) : {})
     return
   }
 
@@ -2764,8 +3293,6 @@ async function main() {
     engine,
     hookEvent: event,
     sessionId: input.session_id || input.conversation_id,
-    ...(event === 'UserPromptSubmit' && (engine === 'claude' || engine === 'codex') && typeof input.prompt === 'string'
-      ? { prompt: boundedPrompt(input.prompt) } : {}),
     transcriptPath,
     // Devin's payload carries no cwd; the hook process inherits the session's working directory.
     cwd: Array.isArray(input.workspace_roots) ? input.workspace_roots[0] : (input.cwd || (engine === 'devin' ? process.cwd() : undefined)),
@@ -2786,13 +3313,23 @@ async function main() {
     ok = await post(port, '/api/hook/session-start', body, undefined, facts)
     held ||= ok === 'held'
   }
-  if (held && ok !== true) process.stderr.write('[harness] Hermes admission is held; this delivery could not be confirmed. The current conversation is unchanged.\n')
+  if (held && ok !== true) process.stderr.write(`[harness] ${ENGINE_NAMES[engine]} admission is held; this delivery could not be confirmed. The current conversation is unchanged.\n`)
   if (ok === false && !held) await fallbackRegister(input, engine, tmuxPane)
 }
+
+// An engine may close the hook's stdout or stderr before the hook writes to it (the `{}` below, the admission line).
+// process.exit in the write's callback used to come before the write's `error`; ending by itself, the hook hears it,
+// and unheard it crashes the hook with a stack and code 1, which the engine shows as a failed hook (#5784).
+process.stdout.on('error', () => {})
+process.stderr.on('error', () => {})
 
 main()
   .catch(() => {})
   .finally(() => {
+    // The hook ends by itself, once nothing holds it, never by process.exit: Node can lock up inside it
+    // (nodejs/node#54918), and the engine waits on its hook meanwhile. #5775 measured 24 of 120 starts hung with
+    // process.exit under two V8 switches, 0 of 120 that ended by themselves (#5784).
+    process.exitCode = 0
     // Cursor and Hermes parse the hook's stdout as JSON; `{}` is the explicit no-op (for Hermes it also
     // guarantees a pre_llm_call hook never injects context). Claude/Codex want no stdout at all.
     const e = argEngine()
@@ -2801,6 +3338,5 @@ main()
     // — there `decision` is required, and `{}` reads as a denial (measured: every tool call of the turn
     // came back "Tool call denied by pre-tool hook").
     // Copilot parses stdout as JSON too; `{}` is the documented no-op for every event installed here.
-    if (e === 'cursor' || e === 'hermes' || e === 'agy' || e === 'copilot') process.stdout.write('{}\n', () => process.exit(0))
-    else process.exit(0)
+    if (e === 'cursor' || e === 'hermes' || e === 'agy' || e === 'copilot') process.stdout.write('{}\n')
   })

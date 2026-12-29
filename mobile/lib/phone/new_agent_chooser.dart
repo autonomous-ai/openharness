@@ -50,9 +50,9 @@ class ChooserItem<T> {
 ///
 /// Long lists scroll in full. [autofocusSearch] always shows the search field and opens its keyboard.
 ///
-/// ⚠️ **Null is the sheet put away, so no row's value may be null** — hence `T extends Object`. The
-/// Profile chooser's Default row once was, and a pull down came back as "Default", resetting the
-/// profile it was meant to leave alone. A choice of "none" travels inside a value of its own.
+/// ⚠️ **Null is the sheet put away, so no row's value may be null** — hence `T extends Object`. A
+/// chooser's "none" row once was, and a pull down came back as that row, resetting the choice it was
+/// meant to leave alone. A choice of "none" travels inside a value of its own.
 Future<T?> showNewAgentChooser<T extends Object>(
   BuildContext context, {
   required String hint,

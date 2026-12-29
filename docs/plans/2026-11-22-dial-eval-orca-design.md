@@ -61,7 +61,10 @@ eval runs inside Orca (every devcrew session does), so the runner's own environm
 PM decisions, 2026-11-21, scored as expected behavior:
 1. **Agents in another worktree's terminals are skipped.** While Orca is in front and the plugin has said which
    worktree is on screen, the ring lists only agents whose terminal is in that worktree.
-2. **tmux inside Orca stays off the ring.** An agent under tmux in an Orca pane is not an Orca row.
+2. **tmux inside Orca stays as today** (Diego, 2026-11-23, decision 3 of
+   `docs/plans/2026-11-23-dial-tmux-herdr-apps-design.md`; PM, 2026-11-25, option A of
+   `docs/plans/2026-11-25-dial-orca-tmux-o11-design.md`). An agent under tmux in an Orca pane is an Orca row on Orca's
+   page, at its tab's place when placed. This replaces the PM's 2026-11-21 rule that kept it off the ring.
 
 PM, 2026-11-22:
 3. **Graded on what the person expects, even where no path exists yet**, as the editor spec's decision 1: where the
@@ -101,13 +104,21 @@ PM, 2026-11-22:
 - **Scope** (decision 1): with the dial's `appFilter`, Orca settled in front and the plugin's front known, only agents
   whose shown terminal (own pane, then placed pane, then held pane: `shownAt`, #4534) is in that front.
 - **Order:** Orca's tab order from the layout read: worktrees as listed, then group, tab and pane, each split's `first`
-  before `second`. Agents with no Orca pane (no layout, or tmux inside Orca: `paneOf` gives none under tmux) go after
-  the ranked ones unless elimination placed them (one free terminal and one unplaced agent in the same worktree and
-  identity). They have no shown terminal, so a scope leaves them out.
+  before `second`. An agent with no Orca pane (no layout, or tmux inside Orca: `paneOf` gives none under tmux) that
+  elimination placed (one free terminal and one unplaced agent in the same worktree and identity) takes that
+  terminal's place. The rest go after the ranked ones; they have no shown terminal, so a scope leaves them out.
 - **tmux inside Orca** (decision 2): a real tmux started in an Orca pane hands its agents the variables it was started
   with: `TMUX`, `TMUX_PANE`, Orca's `ORCA_AGENT_SESSION_ID` and `ORCA_TERMINAL_HANDLE`, and on macOS
-  `__CFBundleIdentifier=com.stablyai.orca`. With the bundle id the host is `orca` but the agent has no pane; without it
-  the host is `tmux` (`hostDetect.ts`). O11 carries exactly these hints per platform.
+  `__CFBundleIdentifier=com.stablyai.orca`. tmux's lookup (`cable/hosts/tmux.ts`) proves tmux made the agent's terminal
+  and finds the app holding its session's last used client: on Linux Orca, by Orca's main process `orca-ide` above its
+  terminal host; on macOS the bundle id names Orca (`hostDetect.ts`). So the nest is `tmux`, the app is Orca and the
+  agent is on Orca's page (`select.ts` `pageOf`). Orca's adapter gives it no pane (`orca.ts`, `MULTIPLEXERS`);
+  `placeInOrca` places it by elimination at the Orca terminal where Orca saw its engine start. O11 carries exactly
+  these hints per platform. Since `docs/plans/2026-11-27-orca-tmux-follow-focus-design.md`, it places by the tmux
+  client: when that terminal is the only free one of its folder and engine and every agent there with no Orca pane runs
+  on one client, the client is placed at it, and with it every agent of that client in that folder, whatever its
+  engine. Two or more at one terminal share its rank and keep their sessions' names. Two such terminals, or two
+  clients, place none.
 - **Names:** a tab the person renamed wins; then the session's own title; then the tab's title; then the folder's name.
 - **Cap:** 16 (`select.ts`): needs-you first, then most recent activity; with a full ring an agent enters only if it
   needs the person, replacing the idle agent that rested longest.
@@ -123,6 +134,11 @@ PM, 2026-11-22:
 - **Prompt:** a person's prompt (`UserPromptSubmit`) moves the dial while Orca is the settled front app. While a watch
   runs, a prompt in an agent with its own Orca pane is skipped (the focus already followed); an agent in a held pane
   (#4534) still moves it.
+- **tmux inside Orca:** a focus line on a terminal with a placed tmux client tells that client to the tmux pane poll
+  (`orcaClient`, `toldClients`), which reads `tmux list-clients` while Orca is settled in front and turns the dial to
+  the agent at the pane that client shows: so focusing that tab, and a tmux pane switch in it, each move the dial. The
+  move is kept only while the agent's client is still the one told and the agent still placed at the terminal in focus
+  (`onTabInFront`). With no client told, the poll runs no tmux.
 
 ### Open
 
@@ -153,7 +169,7 @@ scenario says otherwise: the plugin is set up and its stream open, Orca is in fr
 agent's terminal was made by Orca's host, and a Codex agent's `CODEX_HOME` is a folder of its own (an Orca account's,
 not the daemon's), so its words are typed.
 
-### Main set (17)
+### Main set (20)
 
 - **O1.** Two worktrees, five agents: Claude Code and Codex, one in a split pane, one in a tab the person renamed. The
   plugin's front is unknown (no `workspace.changed` yet). → The ring has exactly those five in Orca's tab order, each by
@@ -180,7 +196,22 @@ not the daemon's), so its words are typed.
 - **O10.** Voice on a Codex agent at rest in an Orca pane → `orca terminal send` to its handle only, once, with the
   exact text; no other pane gets words. (D5, gate)
 - **O11.** Claude Code under tmux in an Orca pane, beside two plain Orca agents, with the hints a real tmux there hands
-  on (Ring above) → it is not on the Orca ring (decision 2); the two are, in order. (D1)
+  on (Ring above) → it is listed at its tab, `[a, b, c]`; a tap switches Orca to its tab, tmux shows its pane and Orca
+  comes forward; voice reaches it by its mod, typed into no Orca pane and no tmux (decision 2). (D1, D3, D5, gate)
+  macOS and Linux, tier A alone: on Windows tmux runs only inside WSL, and an agent there hooks to WSL's own Harness,
+  never to the Windows devices; tier B's agent runs in no tmux pane and has no client, and Orca's rig records no tmux
+  run, so tier B would grade a world without the lookup. On macOS tmux's move may be `switch-client` or
+  `select-window ; select-pane`: both show `c`'s pane.
+- **O24.** `a` in its own pane (tab 0), `c` under tmux (tab 1). Focus `a`, then `c`'s tab → the dial turns to `c`.
+  Focus `a`, then within one poll read `c`'s tab again → it turns to `c` again. (D2)
+- **O25.** `c` and `d` under one tmux in one Orca tab (tab 1), `a` in its own pane (tab 0); `c` starts first, so tmux
+  selects its pane. The ring is `[a, c, d]`, each by its session's name. Focus that tab, then tmux selects `d`'s pane
+  → the dial turns to `d`. (D1, D2)
+- **O26.** `a` in its own pane (tab 0), `c` (tab 1) and `d` (tab 2) each under its own tmux, same engine and folder.
+  Focus `a`, then `d`'s tab → the dial stays: it cannot tell the two tabs apart and never guesses. A guard, passing
+  before the fix too; the gate holds no wrong-session send. (D2)
+  O24 to O26 run on macOS and Linux, tier A alone, as O11: tmux runs only inside WSL on Windows, and tier B's Orca
+  stand-in runs no tmux client.
 - **O12.** Orca quits (its agents end, the watch ends, the plugin stream closes) and relaunches: Orca comes back in
   front, its agents come back with the same session ids in new terminals (new handles), and the plugin re-sends its
   front → the ring comes back right with no duplicate rows, and stays right past the devices' next 30 s observed tick
@@ -199,7 +230,7 @@ not the daemon's), so its words are typed.
 - **O17.** The dial is unplugged and plugged back in → the ring and the focused row come back, and a tap then switches
   that agent's pane. (D7, D3)
 
-### Held-out set (4 of 21, 19%)
+### Held-out set (4 of 24, 17%)
 
 In `heldOut.ts` beside the other apps' held-out scenarios, scored and reported apart; whoever fixes a group never reads
 them.
@@ -219,10 +250,11 @@ A bug reported from now on in Orca becomes a scenario in this catalog.
 
 - **O15's close, O14's removal:** the leave waits for the observed tick (30 s) and the 10 s end delay.
 - **O12:** the watch restarts only at Orca's next settle, so a focus line right after the relaunch may be missed.
+- **O11's tap:** a tap opens the tmux pane alone and raises Orca on whatever tab it shows; Orca does not switch to the
+  agent's tab (`observed.ts` `raiseAfter` focuses only a `tap: 'after'` pane). Every `open` part is 0; the product fix
+  is in the PM's backlog (2026-11-25).
 - **Windows:** every check that needs Orca's CLI (the layout's order, the switch, typed words), since the devices find
   no `orca.exe` there (decision 3).
-- **O11 on macOS, unscoped:** with the bundle id an agent under tmux is an Orca agent with no pane; it is out of the
-  scope, but listed whenever no scope holds.
 
 ### Not graded
 
@@ -282,6 +314,15 @@ graded.
   `orca.front` sends `orcaFront` on it.
 - Hooks carry `ORCA_AGENT_SESSION_ID` and the session's `ORCA_TERMINAL_HANDLE` in their hints; `tmux` ones carry
   `TMUX`/`TMUX_PANE` too.
+- A scenario with a `tmux` session gets the tmux model (`tierA/steps/tmux.ts`) on its Orca world, answering as a real
+  tmux would for a client in an Orca terminal, so tmux's lookup runs. Not on Windows, where tmux runs only inside WSL.
+- Orca sessions under tmux in one worktree and tab share one Orca terminal, as one tmux client runs in it: one handle,
+  listed once in the layout and the plugin's front, and one pane shell and tty that ends with its last session. They
+  share one tmux session, `eval-orca-<worktree>-<tab>`, its panes in `split` order and the first started selected.
+  Orca lists that terminal with the engine of the tmux pane selected in it, as Orca does; tier B keeps each session's
+  own engine.
+- On Linux Orca's terminal host runs under Orca's main process (`orca-ide`), as Orca's .deb has it, so tmux's lookup
+  finds Orca there. On macOS the host stays under launchd, as recorded.
 - **OS branches:** darwin, linux and win32, with the platform given to the `orca` deps, the open and raise deps and the
   mocked `learnApps`. A branch that reads `process.platform` and cannot be chosen (`orcaHomesDeps`, the plugin's own
   `inputs.platform`) is listed as a coverage gap only where such a read decides a check (PM, 2026-11-22).
@@ -306,6 +347,9 @@ The base spec's tier B holds, with these additions, in `cli/e2e/harness/appEvalO
 - A tap's raise on Linux is not recorded in tier B (the base driver's gap); the open checks' raise part is left out
   there and listed.
 - Windows tier B: a gap, listed.
+- O11 is not run in tier B: its agent runs in no tmux pane and has no client (a detached session on the daemon's
+  private tmux server), and Orca's rig records no tmux run, so the tap's tmux move would fail for the model's sake. A
+  faithful tier B model for it is a task of its own (PM backlog).
 - One file under about 6 minutes on a CI runner, with a hint in `cli/ci-e2e-durations.json`. O3 (32 agents) and O16
   (40) use the lightest agent stand-in the stand-in host allows, and daemons are reused across scenarios as the base
   driver does; the plan's first tier B task measures O3 and, if the budget does not hold, makes O16 tier A only and

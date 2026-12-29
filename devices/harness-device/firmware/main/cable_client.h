@@ -180,7 +180,6 @@ typedef struct {
     bool failed; // Optional explicit host metadata; never inferred from prose.
     // Local display bookkeeping. Incoming snapshots never supply these values.
     bool read_on_dial;
-    uint32_t display_revision;
     uint32_t received_ms; // ms() when the row was filed; rows expire 6 h later (notice_expire)
 } cable_notif_t;
 
@@ -223,7 +222,16 @@ void cable_client_send_focus(const char *agent_id);
 // came up on its own. The window opens a tab for a tap; for a question it only brings the agent forward
 // when it is already on screen, and otherwise leaves the desk alone (a reconnect re-shows every
 // unanswered question, and each used to open a tab).
-void cable_client_send_open(const char *agent_id, const char *reason);
+// `row` is the id of the Needs you row that was tapped, as an agent may have more than one card; NULL for every other
+// open.
+void cable_client_send_open(const char *agent_id, const char *reason, const char *row);
+
+// Clarify on a Needs you row, answered by one `clarify.result` with the same `request`. The dial names the card and the
+// button and never a text. False: nothing went.
+bool cable_client_clarify(const char *id, const char *request);
+// Ask for a Needs you card's whole text, answered by one `needs.text` naming the same card. False: no id, one the answer
+// could not name whole, or nothing went.
+bool cable_client_needs_text(const char *id);
 
 // One report of a finger on the glass, on its way to the window on the computer.
 //

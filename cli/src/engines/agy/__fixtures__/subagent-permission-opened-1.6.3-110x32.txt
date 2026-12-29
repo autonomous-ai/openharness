@@ -1,0 +1,32 @@
+  [94mmain › self: Reader
+[39m  [38;5;220m●[39m running · Gemini 4 Neon (High) · 5s · 3 steps
+  [90mID: 00000000-0000-4000-8000-000000000000
+[39m  [90m────────────────────────────────────────────────────────────
+
+[39m  [1mPrompt
+[0m[39m[49m  [37mCALL run_command {"CommandLine":"echo hi","toolSummary":"Say hi","WaitMsBeforeAsync":5000}
+[39m  [90m────────────────────────────────────────────────────────────
+
+[39m  [1mTools
+[0m[39m[49m    [37mBash
+[39m  [90m────────────────────────────────────────────────────────────
+
+[39m  [1m[38;5;220m⚠ Approval Required
+[0m[39m[49m    [94m> Bash
+[39m      echo hi
+      [94m> 1. Yes, approve
+[39m        2. No, deny
+
+  [90m────────────────────────────────────────────────────────────
+
+[39m  [1mTrajectory — self: Reader (3 steps)
+
+[0m[39m[49m  [33m●[39m [1m[33mBash[0m[37m[49m(echo hi)[39m [37m(ctrl+o to expand)
+
+
+
+
+
+
+[39m  [1m[94m↑/↓[0m[90m[49m navigate · [1m[94m/[0m[90m[49m select · [1m[94menter[0m[90m[49m confirm · [1m[94mesc[0m[90m[49m cancel
+[39m                                    [2mGemini 4 Neon · high · 1 subagent · /agents · [0m[33m[49m⚑ 1 needs you[2m[39m · alt+[ agents

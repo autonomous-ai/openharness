@@ -1,0 +1,20 @@
+[38;2;177;185;249m────────────────────────────────────────────────────────────
+[39m [1m[38;2;177;185;249mPowerShell command
+[0m [38;2;168;168;168mMake three files
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [2m│[0m $names = 'alpha','beta','gamma'
+ [2m│[0m New-Item -ItemType Directory out
+ [2m│[0m foreach ($n in $names) {
+ [2m│[0m   Set-Content "out/$n.txt" $n
+ [2m│[0m }
+ [2m│[0m Get-ChildItem out
+[38;2;80;80;80m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [2m│[0m A variable or command inside double quotes in this
+ [2m│[0m command can't be checked before it runs
+
+ Do you want to proceed?
+ [38;2;177;185;249m>[39m [38;2;168;168;168m1.[39m [38;2;177;185;249mYes
+[39m   [38;2;168;168;168m2.[39m No
+
+ [38;2;168;168;168mtab[39m [38;2;168;168;168mto[39m [38;2;168;168;168mamend[39m [38;2;168;168;168m·[39m [38;2;168;168;168mesc[39m [38;2;168;168;168mto[39m [38;2;168;168;168mcancel
+

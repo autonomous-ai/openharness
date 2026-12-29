@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
 import { chatGptPlaces } from '../src/cable/hosts/appPlaces.js'
 import { observedAgentId } from '../src/cable/hosts/observed.js'
 import { codexAppFixture } from '../src/testing/codexAppFixture.js'
@@ -104,7 +105,7 @@ const wakeLines = (d: IsolatedDaemon): string[] => d.log().split('\n').filter((l
 const speak = (dial: FakeDial, agentId: string, uploadId: string): Promise<DialMessage> => {
   const since = dial.messages.length
   dial.send({ t: 'voice.begin', agentId, uploadId, sr: 16_000, lang: 'en' })
-  dial.audio(Buffer.alloc(3_200, 1))
+  for (const frame of heardClip()) dial.audio(frame)
   dial.send({ t: 'voice.end', uploadId })
   return dial.next((m) => (m.t === 'voice.transcript' || m.t === 'voice.error') && m.uploadId === uploadId, 65_000,
     'the answer to its words', since)
@@ -170,7 +171,7 @@ describe.skipIf(process.platform === 'win32')('words to a resting ChatGPT app th
       { id: t1, cwd: codex.cwd, recencyAtMs: now - 1_000 },
       { id: t2, cwd: `/work/e2e-${t2.slice(0, 8)}`, recencyAtMs: now - 2_000 },
     ])
-    fixture.name(t1, 'Fixture Wake')
+    fixture.names([[t1, 'Fixture Wake']])
 
     const file = join(d.root, 'dials.json')
     d.env.HARNESSD_TEST_DIAL_PORT = file
@@ -228,10 +229,10 @@ describe.skipIf(process.platform === 'win32')('words to a resting ChatGPT app th
     for (const secret of [t1, t2, 'Fixture Wake', words]) expect(log).not.toContain(secret)
 
     // 6. The app runs the thread: its hooks make it one live row under the same id, working, still with voice, on the
-    // ChatGPT app's page. Its host is what its hooks' hints name: the app's bundle id on macOS; on Linux a hook carries
-    // none, so a terminal's (hostDetect.ts detectHost), and its process, named as the app's program, puts it on the app's
-    // page once its parents are walked (observed.ts learnApp). The list it asked for can come before that walk, so the
-    // first list that holds it is read, with the page it was sent on.
+    // ChatGPT app's page, which its row names. Its hooks' hints name the app by its bundle id on macOS; on Linux a hook
+    // carries none, and its process, named as the app's program, puts it on the app's page once its parents are walked
+    // (observed.ts learnApp). The list it asked for can come before that walk, so the first list that holds it is read,
+    // with the page it was sent on.
     const since = dial.messages.length
     await codex.hook('SessionStart', { source: 'resume' })
     await codex.hook('UserPromptSubmit')
@@ -246,7 +247,7 @@ describe.skipIf(process.platform === 'win32')('words to a resting ChatGPT app th
     }, 30_000, 50)
     expect(live.page).toBe('codex')
     const mine = live.rows.filter((row) => row.id === id)
-    expect(mine).toEqual([expect.objectContaining({ id, host: LINUX ? 'terminal' : 'codex', caps: expect.stringContaining('v') })])
+    expect(mine).toEqual([expect.objectContaining({ id, host: 'codex', caps: expect.stringContaining('v') })])
     for (const rows of rosters(dial)) expect(rows.filter((row) => row.id === id).length, JSON.stringify(rows)).toBeLessThanOrEqual(1)
     expect(openRuns(runs, process.platform as 'darwin' | 'linux')).toEqual([{ argv: opened(t1), ok: true }])
   })

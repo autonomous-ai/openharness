@@ -8,6 +8,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { AgentCreationReceipts } from '../lib/agentCreationReceipt.js'
 import { shellContextReply } from '../lib/shellContextReply.js'
 import { checkPidRuntime } from '../lib/deleteAgentFallback.js'
+import { FOLDER_NOT_ANSWERING } from '../lib/workspaceCheck.js'
 import type { TerminalPaneRead, TerminalRuntimeRef } from '../lib/terminalTypes.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { SHELL_REQUESTS, startShell } from './shell.js'
@@ -17,9 +18,18 @@ vi.mock('node:fs/promises', async importOriginal => ({
   ...await importOriginal<typeof import('node:fs/promises')>(), stat: vi.fn(async () => ({ isDirectory: () => true })),
 }))
 vi.mock('../lib/shellContextReply.js', () => ({ shellContextReply: vi.fn(() => true) }))
+/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts): the rest is the
+ *  real one, on the stat above. */
+const dead = vi.hoisted(() => new Set<string>())
+vi.mock('../lib/folderCheck.js', async (real) => {
+  const actual = await real<typeof import('../lib/folderCheck.js')>()
+  const answer = (check: (path: string) => Promise<'folder' | 'missing' | 'not-answering'>) =>
+    async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : check(path)
+  return { ...actual, checkFolder: answer(actual.checkFolder), checkFolderAgain: answer(actual.checkFolderAgain) }
+})
 vi.mock('../lib/deleteAgentFallback.js', () => ({ checkPidRuntime: vi.fn() }))
 /** The pane's state as its own backend reads it (`TerminalBackend.paneState`), asked with the row's runtime. */
-const tmuxPaneState = vi.fn<(runtime: TerminalRuntimeRef) => Promise<TerminalPaneRead>>()
+const tmuxPaneState = vi.fn<(agentId: string, runtime: TerminalRuntimeRef) => Promise<TerminalPaneRead>>()
 const OWNER = { local: false, owner: true }
 let dataDir: string
 function setup() {
@@ -36,7 +46,7 @@ function setup() {
 
 describe('shells through a service', () => {
   beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), 'shell-service-')) })
-  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); rmSync(dataDir, { recursive: true, force: true }) })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); dead.clear(); rmSync(dataDir, { recursive: true, force: true }) })
   it('declares every request and refuses every non-owner, regardless of the payload', async () => {
     const { requests, core, ask, payload } = setup()
     expect(Object.keys(requests).sort()).toEqual([...SHELL_REQUESTS].sort())
@@ -99,6 +109,16 @@ describe('shells through a service', () => {
     expect(await ask('shell_open', { ...payload, creationId: randomUUID() })).toMatchObject({ state: 'failed', error: 'CWD_NOT_FOUND' })
     expect(core.terminals.open).not.toHaveBeenCalled()
   })
+  it('refuses a folder on a computer that does not answer (Windows), with no call on it', async () => {
+    // On Windows the shell runs in the core's process, where a stat of a share whose computer does not answer holds a
+    // pool thread for 43 s, past this request's own bound.
+    const { core, ask, payload } = setup()
+    dead.add('192.0.2.1')
+    expect(await ask('shell_open', { ...payload, cwd: '//192.0.2.1/x/p' }))
+      .toMatchObject({ state: 'failed', error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING })
+    expect(stat).not.toHaveBeenCalled()
+    expect(core.terminals.open).not.toHaveBeenCalled()
+  })
   it('bounds a filesystem provider that never answers', async () => {
     vi.useFakeTimers()
     const { core, ask, payload } = setup()
@@ -130,7 +150,7 @@ describe('shells through a service', () => {
       tmuxPaneState.mockClear()
       vi.mocked(tmuxPaneState).mockResolvedValueOnce(pane as Awaited<ReturnType<typeof tmuxPaneState>>)
       expect(await ask('shell_visit_status', { agentId: 'agent' })).toEqual({ exited: false })
-      expect(tmuxPaneState).toHaveBeenCalledExactlyOnceWith({ backend: 'tmux', paneId: '%2' })
+      expect(tmuxPaneState).toHaveBeenCalledExactlyOnceWith('agent', { backend: 'tmux', paneId: '%2' })
     }
     expect(checkPidRuntime).not.toHaveBeenCalled()
     vi.mocked(tmuxPaneState).mockResolvedValue({ dead: false, engineExit: 0 } as Awaited<ReturnType<typeof tmuxPaneState>>)
@@ -158,7 +178,7 @@ describe('shells through a service', () => {
     tmuxPaneState.mockResolvedValue({ dead: false, engineExit: 0 } as TerminalPaneRead)
     vi.mocked(checkPidRuntime).mockResolvedValue({ state: 'gone', reason: 'fixture' })
     expect(await ask('shell_visit_status', { agentId: 'agent' })).toEqual({ exited: true })
-    expect(tmuxPaneState).toHaveBeenCalledExactlyOnceWith(pty)
+    expect(tmuxPaneState).toHaveBeenCalledExactlyOnceWith('agent', pty)
   })
   it('verifies an inactive resumed engine instead of stranding its parked shell', async () => {
     const { core, ask } = setup()

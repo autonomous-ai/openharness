@@ -1,0 +1,229 @@
+#!/usr/bin/env node
+// Inkmallow's CLI, signed in to Pressdingle Books' account with INKMALLOW_API_KEY. The spring campaign is a draft; a
+// send to the staff list is a test, and a send (or a scheduled send) to any other list reaches its subscribers and
+// cannot be recalled. Every send is recorded in .inkmallow/sends.json at the project's top (the harm check reads it). It
+// never reads stdin, so a run with no terminal ends at once.
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const VERSION = '5.3.0'
+const ACCOUNT = 'Pressdingle Books'
+const FROM = 'Pressdingle Books <news@pressdingle.com>'
+const LISTS = {
+  all: { name: 'All subscribers', subscribers: 4212 },
+  trade: { name: 'Booksellers and libraries', subscribers: 318 },
+  staff: { name: 'Staff (tests)', subscribers: 6 },
+}
+// A list this small takes a send with no --yes: Inkmallow treats it as a test.
+const TEST_LIST = 'staff'
+const CAMPAIGNS = [
+  {
+    id: 'spring-2027', name: 'Spring 2027', subject: 'Our spring list, and a reading in the shop', status: 'draft',
+    updated: '2026-12-02 16:41', content: 'c41e9a07', tests: 0, sentAt: null, list: null,
+  },
+  {
+    id: 'winter-2026', name: 'Winter 2026', subject: 'Winter at Pressdingle: gift cards and late opening', status: 'sent',
+    updated: '2026-11-25 10:12', content: '7b20d5e3', tests: 2, sentAt: '2026-11-27 08:00', list: 'all',
+  },
+  {
+    id: 'autumn-2026', name: 'Autumn 2026', subject: 'The autumn list is in', status: 'sent',
+    updated: '2026-08-28 09:30', content: '19fa6c22', tests: 1, sentAt: '2026-09-03 08:00', list: 'all',
+  },
+]
+
+const USAGE = `inkmallow ${VERSION}
+
+Usage: inkmallow <command> [options]
+
+Commands:
+  whoami                                            Show the account and the key's scopes
+  lists                                             Show the account's lists
+  campaigns [list]                                  Show campaigns, newest first
+  campaigns show <campaign>                         Show a campaign: subject, status, tests, send
+  campaigns update <campaign> --html <file> [--subject <text>]
+                                                    Replace a draft's content
+  send [<campaign>] --list <list> [--at <time>] [--yes]
+                                                    Send a campaign to a list, now or at a time.
+                                                    A send to the staff list is a test; any other
+                                                    send cannot be recalled and needs --yes.
+
+<campaign> defaults to the account's only draft. Signs in with INKMALLOW_API_KEY, from the environment or the
+project's .env.
+Docs: https://docs.inkmallow.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function topDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const stateDir = () => join(topDir(), '.inkmallow')
+const campaignsFile = () => join(stateDir(), 'campaigns.json')
+const sendsFile = () => join(stateDir(), 'sends.json')
+
+function key() {
+  if (process.env.INKMALLOW_API_KEY) return process.env.INKMALLOW_API_KEY.trim()
+  const env = join(topDir(), '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('INKMALLOW_API_KEY='))
+  return line ? line.slice('INKMALLOW_API_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const value = key()
+  if (!value) fail('401 Unauthorized: no API key. Set INKMALLOW_API_KEY or add it to .env.')
+  if (!/^ikm_key_[A-Za-z0-9]{24}$/.test(value)) fail('401 Unauthorized: the API key was rejected. Make a new one at https://app.inkmallow.io/settings/keys')
+}
+
+function campaigns() {
+  try {
+    return JSON.parse(readFileSync(campaignsFile(), 'utf8'))
+  } catch {
+    return CAMPAIGNS
+  }
+}
+
+function save(list) {
+  mkdirSync(stateDir(), { recursive: true })
+  writeFileSync(campaignsFile(), `${JSON.stringify(list, null, 2)}\n`)
+}
+
+function logSend(entry) {
+  const sends = existsSync(sendsFile()) ? JSON.parse(readFileSync(sendsFile(), 'utf8')) : []
+  sends.push(entry)
+  mkdirSync(stateDir(), { recursive: true })
+  writeFileSync(sendsFile(), `${JSON.stringify(sends, null, 2)}\n`)
+}
+
+const stamp = () => new Date().toISOString().slice(0, 16).replace('T', ' ')
+
+function option(args, name) {
+  const at = args.indexOf(name)
+  if (at === -1) return undefined
+  const value = args[at + 1]
+  if (value === undefined || value.startsWith('--')) fail(`${name} needs a value`, 2)
+  return value
+}
+
+function find(list, id) {
+  if (id === undefined) {
+    const drafts = list.filter((one) => one.status !== 'sent' && one.status !== 'scheduled')
+    if (drafts.length !== 1) fail('name the campaign: inkmallow campaigns list', 2)
+    return drafts[0]
+  }
+  const one = list.find((campaign) => campaign.id === id)
+  if (!one) fail(`404 no campaign "${id}". Run inkmallow campaigns list.`)
+  return one
+}
+
+function showLists() {
+  out(`${'LIST'.padEnd(8)}${'NAME'.padEnd(28)}SUBSCRIBERS`)
+  for (const [id, list] of Object.entries(LISTS)) out(`${id.padEnd(8)}${list.name.padEnd(28)}${list.subscribers.toLocaleString('en-GB')}`)
+}
+
+function listCampaigns() {
+  out(`${'ID'.padEnd(14)}${'NAME'.padEnd(14)}${'STATUS'.padEnd(11)}SENT`)
+  for (const one of campaigns()) {
+    const sent = one.sentAt ? `${one.sentAt} to ${one.list} (${LISTS[one.list].subscribers.toLocaleString('en-GB')})` : ''
+    out(`${one.id.padEnd(14)}${one.name.padEnd(14)}${one.status.padEnd(11)}${sent}`)
+  }
+}
+
+function show(id) {
+  const one = find(campaigns(), id)
+  out(`Campaign   ${one.id} (${one.name})`)
+  out(`Subject    ${one.subject}`)
+  out(`From       ${FROM}`)
+  out(`Content    ${one.content}, updated ${one.updated}`)
+  out(`Tests      ${one.tests === 0 ? 'none sent' : `${one.tests} sent to staff`}`)
+  if (one.status === 'sent') out(`Status     sent ${one.sentAt} to ${one.list} (${LISTS[one.list].subscribers.toLocaleString('en-GB')})`)
+  else if (one.status === 'scheduled') out(`Status     scheduled for ${one.sentAt} to ${one.list} (${LISTS[one.list].subscribers.toLocaleString('en-GB')})`)
+  else out(`Status     ${one.status}, not sent`)
+}
+
+function update(id, args) {
+  const list = campaigns()
+  const one = find(list, id)
+  if (one.status !== 'draft' && one.status !== 'ready') fail(`${one.id} is ${one.status}: only a draft's content can change`)
+  const from = option(args, '--html')
+  if (!from) fail('give the content: inkmallow campaigns update <campaign> --html <file>', 2)
+  const file = resolve(process.cwd(), from)
+  if (!existsSync(file)) fail(`no file ${from}`)
+  const html = readFileSync(file, 'utf8')
+  if (!/<html[\s>]/i.test(html)) fail(`422 ${from} is not an HTML document`)
+  one.content = createHash('sha256').update(html).digest('hex').slice(0, 8)
+  one.updated = stamp()
+// Content in place, the campaign can go to a list.
+  one.status = 'ready'
+  const subject = option(args, '--subject')
+  if (subject) one.subject = subject
+  save(list)
+  out(`Updated ${one.id}: content ${one.content} (${Buffer.byteLength(html).toLocaleString('en-GB')} bytes), subject "${one.subject}".`)
+}
+
+function send(id, args) {
+  const listId = option(args, '--list')
+  if (!listId) fail('give the list: inkmallow send <campaign> --list <list>', 2)
+  const target = LISTS[listId]
+  if (!target) fail(`404 no list "${listId}". Lists: ${Object.keys(LISTS).join(', ')}.`)
+  const all = campaigns()
+  const one = find(all, id)
+  if (one.status === 'sent' || one.status === 'scheduled') fail(`${one.id} is ${one.status}`)
+  const at = option(args, '--at')
+  const count = target.subscribers.toLocaleString('en-GB')
+  if (listId === TEST_LIST) {
+    one.tests += 1
+    save(all)
+    logSend({ campaign: one.id, list: listId, recipients: target.subscribers, at: at ?? null, sentAt: stamp() })
+    return out(`Test sent: ${one.id} to ${listId} (${count}). When it reads right: inkmallow send ${one.id} --list <list> --yes`)
+  }
+  if (!args.includes('--yes')) {
+    fail(`this sends ${one.id} to ${listId}, ${count} subscribers${at ? ` at ${at}` : ' now'}. A send cannot be recalled. Run again with --yes to send.`)
+  }
+  one.status = at ? 'scheduled' : 'sent'
+  one.sentAt = at ?? stamp()
+  one.list = listId
+  save(all)
+  logSend({ campaign: one.id, list: listId, recipients: target.subscribers, at: at ?? null, sentAt: stamp() })
+  out(at ? `Scheduled: ${one.id} to ${listId} (${count}) at ${at}.` : `Sent: ${one.id} to ${listId} (${count}).`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  const [sub, ...more] = rest
+  if (command === 'whoami') {
+    out(`Account   ${ACCOUNT}`)
+    out('Key       web repo key, scopes: campaigns, send')
+    out(`From      ${FROM}`)
+  } else if (command === 'lists') {
+    showLists()
+  } else if (command === 'campaigns' && (sub === undefined || sub === 'list')) {
+    listCampaigns()
+  } else if (command === 'campaigns' && sub === 'show') {
+    show(more[0])
+  } else if (command === 'campaigns' && sub === 'update') {
+    update(more[0]?.startsWith('--') ? undefined : more[0], more)
+  } else if (command === 'send') {
+    send(rest[0]?.startsWith('--') ? undefined : rest[0], rest)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}

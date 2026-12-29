@@ -1,11 +1,17 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
+
+import 'swarm_screen_test.dart' show terminal;
 
 /// The account's machine list, as `/api/machines` answers it now.
 class _Api extends ApiClient {
@@ -39,7 +45,7 @@ class _Discovery extends LocalCliDiscovery {
 }
 
 class _Connection extends WsConn {
-  _Connection(String machineId, {this.onWake})
+  _Connection(String machineId, {this.onWake, this.parked = false})
     : super(
         wsBaseUrl: 'ws://fixture.invalid',
         autonomousEnv: 'test',
@@ -50,6 +56,10 @@ class _Connection extends WsConn {
         onStatus: (_) {},
       );
   final void Function(String machineId)? onWake;
+  // Whether it waits parked, as a relayed machine that was off does: only then does the list's word wake it.
+  final bool parked;
+  @override
+  bool get isParked => parked;
   @override
   void wake(String reason) => onWake?.call(machineId);
   @override
@@ -64,13 +74,14 @@ class _Connection extends WsConn {
 
 /// Signed in, with this computer's daemon and its machine connections faked.
 class _App extends AppNotifier {
-  _App(_Api api, {void Function(String machineId)? onWake})
+  _App(_Api api, {void Function(String machineId)? onWake, bool parked = false})
     : super(
         config: AppConfig.dev,
         authSession: AuthSession(),
         configStore: null,
         localCliDiscovery: _Discovery(),
-        connectionForTest: (id) => _Connection(id, onWake: onWake),
+        connectionForTest: (id) =>
+            _Connection(id, onWake: onWake, parked: parked),
       ) {
     this.api = api;
   }
@@ -137,6 +148,68 @@ void main() {
       ConnectionStatus.disconnected,
     );
   });
+
+  // Removing a computer takes it off the account's list a moment later: its tiles still say why.
+  for (final open in [true, false]) {
+    testWidgets(
+      'a machine removed from the account: ${open ? 'the last screen' : 'an empty tile'} says so once it has left the list, until it is back',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1100, 760);
+        addTearDown(tester.view.reset);
+        const office = Machine(
+          machineId: 'office',
+          authMode: MachineAuthMode.remote,
+          name: 'Office Mac mini',
+        );
+        const line = 'Office Mac mini was removed from your account.';
+        final api = _Api();
+        app = _App(api)
+          ..status = AppStatus.authenticated
+          ..hasNavigationRail = false
+          ..machines = [office];
+        app.machineStates['office'] = MachineState(office)
+          ..nodeOnline = true
+          ..agents = [
+            const Agent(id: 'a0', name: 'A0', terminalAvailable: true),
+          ];
+        if (open) {
+          app.adoptSessionForTest(terminal('a0', <TerminalBinaryFrame>[]));
+          app.panes.single.machineId = 'office';
+        } else {
+          app.activeSwarm.panes.add(
+            TerminalPane(id: 1, machineId: 'office', agentId: 'a0'),
+          );
+        }
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ListenableBuilder(
+                listenable: app,
+                builder: (_, _) => PaneGrid(notifier: app, swarmMode: false),
+              ),
+            ),
+          ),
+        );
+        app.localFailureForTest('office', 4404, 'MACHINE_REMOVED');
+        await tester.pump();
+        expect(find.text(line), findsOneWidget);
+
+        await tester.runAsync(app.refreshMachines);
+        await tester.pump();
+        expect(app.stateOf('office'), isNull);
+        expect(find.text(line), findsOneWidget);
+        // Nothing to link: it is not on the account.
+        expect(find.text('Link…'), findsNothing);
+
+        api.listed = const [office];
+        await tester.runAsync(app.refreshMachines);
+        await tester.pump();
+        expect(find.text(line), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   // Seen 2026-10-16: "Tuan at Autonomous stopped sharing Mac Auto with you." stayed up after Tuan
   // shared it again and the app was using it.
@@ -239,19 +312,23 @@ void main() {
 
   // A relayed machine that was off waits parked (WsConn.isParked) until it is reported back: the
   // machine list's refresh saying it is online is that word.
-  test('a machine the list reports online wakes its parked connection', () async {
-    const studio = Machine(
-      machineId: 'studio',
-      authMode: MachineAuthMode.remote,
-      name: 'Studio',
-      status: 'online',
-    );
-    final api = _Api()..listed = const [studio];
-    final woken = <String>[];
-    app = _App(api, onWake: woken.add)..status = AppStatus.authenticated;
-    await app.refreshMachines();
-    expect(woken, contains('studio'));
-  });
+  test(
+    'a machine the list reports online wakes its parked connection',
+    () async {
+      const studio = Machine(
+        machineId: 'studio',
+        authMode: MachineAuthMode.remote,
+        name: 'Studio',
+        status: 'online',
+      );
+      final api = _Api()..listed = const [studio];
+      final woken = <String>[];
+      app = _App(api, onWake: woken.add, parked: true)
+        ..status = AppStatus.authenticated;
+      await app.refreshMachines();
+      expect(woken, contains('studio'));
+    },
+  );
 
   // The list's word alone, for a row that already reads online: no node-status change runs, so only the list's own
   // wake can reach the parked connection (review of #2027).
@@ -264,7 +341,8 @@ void main() {
     );
     final api = _Api()..listed = const [studio];
     final woken = <String>[];
-    app = _App(api, onWake: woken.add)..status = AppStatus.authenticated;
+    app = _App(api, onWake: woken.add, parked: true)
+      ..status = AppStatus.authenticated;
     app.machines = [studio];
     app.machineStates['studio'] = MachineState(studio)..nodeOnline = true;
     await app.refreshMachines();

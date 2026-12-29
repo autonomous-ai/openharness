@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { typedByPerson } from './typedInput.js'
+import { holdsArrow, typedByPerson } from './typedInput.js'
 import { unlink } from 'node:fs/promises'
 import { deflateSync } from 'node:zlib'
 import { ENGINES } from '../engines/types.js'
@@ -20,7 +20,7 @@ import {
   type TerminalStreamHandle,
   type TerminalStreamSize,
 } from './terminalTypes.js'
-import type { MoveGate } from './hostMove/gate.js'
+import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
 import {
   TerminalBinaryKind,
   TERMINAL_LOCAL_IMAGE_PASTE_MAX_PAYLOAD_BYTES,
@@ -52,6 +52,8 @@ interface PendingUpload {
   /** Indexed by chunk seq; sparse until every chunk has arrived. */
   chunks: (Buffer | undefined)[]
   bytesReceived: number
+  /** Begun with `put: "app"`: the app's own put once pasted, never a person's (#6217). */
+  put: boolean
 }
 
 type FramePayload = Record<string, unknown>
@@ -134,6 +136,8 @@ interface ActiveStream {
   ownerId: string
   /** What the client declared on open, or what `describeClient` could tell; absent when neither knew. */
   client?: TerminalClientDescriptor
+  /** Whose puts this stream's are (`TerminalStreamManagerDeps.clientKey`), taken at open; null marks nothing. */
+  clientKey: string | null
   streamId: string
   /** A stream opened as a WATCHER: it renders, but it never took the control lease and its input is
    *  refused. See the `takeover: false` branch of `open()`. */
@@ -162,8 +166,9 @@ interface ActiveStream {
   lastSyncAt: number
   nextSeq: number
   lastInputSeq: number
-  /** Keystrokes that came ahead of one still on its way, by their seq — see `input`. */
-  heldInput: Map<number, Uint8Array>
+  /** Keystrokes that came ahead of one still on its way, by their seq — see `input`. `put`: an `appInput`, still the
+   *  app's when it goes. */
+  heldInput: Map<number, { bytes: Uint8Array; put: boolean }>
   heldInputBytes: number
   heldInputTimer: ReturnType<typeof setTimeout> | null
   /** When the oldest keystroke still waiting began to wait (traced only). */
@@ -186,6 +191,8 @@ interface ActiveStream {
   repaintTail: Buffer
   snapshotting: boolean
   resyncing: boolean
+  /** The pane's process was replaced in place while a keyframe was being taken: one more follows it (`respawned`). */
+  respawnedMidKeyframe: boolean
   closing: boolean
   outputPaused: boolean
   stallTimer: ReturnType<typeof setTimeout> | null
@@ -230,6 +237,37 @@ export interface TerminalStreamManagerDeps {
    * pane opens can go to the phone the person is typing on (core/terminals/browser.ts).
    */
   onInput?: (agentId: string, typed: boolean, from: { connId: string, kind: string | null }) => void
+  /**
+   * Whose puts a connection's are: the paired identity, not the connection, so the same app on a new link is the same
+   * client; null for one whose puts mark nothing. Read once, at `terminal_open`.
+   */
+  clientKey?: (connId: string) => string | null
+  /**
+   * An agent's terminal just took what an app put in its box itself (`appPaste`, `appInput`, an upload begun with
+   * `put: "app"` once it is pasted), from the stream that holds it: never told as typed (`onInput`), so the app's puts
+   * are never read as a person's draft (#6217). `client`: the stream's `clientKey`. Cheap, and must not throw.
+   */
+  onPut?: (agentId: string, from: { connId: string, client: string | null }) => void
+  /**
+   * An agent's terminal just took an upload with no mark (a person's Cmd-V picture in a Desktop tile, a write guest's, an
+   * older phone's), once it goes to be pasted: a person's in the box's record, so the app's next message waits for it
+   * (#6217). Told to that record alone, never as typed (`onInput`): it wakes no grid and answers no question. Cheap, and
+   * must not throw.
+   */
+  onUnmarkedPut?: (agentId: string) => void
+  /**
+   * An agent's terminal just took an arrow and nothing typed: it may have brought words into the box, or only moved or scrolled.
+   * Told to the box's record alone (#6217). Cheap, and must not throw.
+   */
+  onArrow?: (agentId: string) => void
+  /** A write from a terminal into this agent's pane just ended: what it wrote is drawn soon (#6217). Cheap, and must not throw. */
+  onLanded?: (agentId: string) => void
+  /**
+   * An agent's pane printed a chunk to a stream that follows it, or its backend ended that stream: what runs there may
+   * have started or stopped, and discovery looks within 5 s (#5674). Called for every chunk on the terminal's hot path,
+   * so it must cost a field check and must not throw.
+   */
+  onOutput?: (agentId: string) => void
   /** While an agent changes host, every write to its terminal waits here, and goes to the pane it ends on;
    *  its streams follow it through `retarget`. Absent: nothing is ever held. */
   moveGate?: MoveGate
@@ -288,6 +326,8 @@ function loggedExtension(filename: string | undefined): { ext?: string } {
 
 export class TerminalStreamManager {
   private readonly streams = new Map<string, ActiveStream>()
+  /** The opens still on their way, each `gone` once its connection closes: what they open is then for nobody. */
+  private readonly opening = new Set<{ connId: string; gone: boolean }>()
   private readonly controllerByAgent = new Map<string, string>()
   private readonly controllerByPlacement = new Map<string, string>()
   // Terminal opens from different backend connections can arrive concurrently. Serialize opens for
@@ -299,6 +339,8 @@ export class TerminalStreamManager {
   // The agents whose tiles each loopback window shows (`app_focus.visibleAgents`). A window that never
   // sent a list is absent, and counts as looking at everything it streams (older desktops).
   private readonly visibleByConn = new Map<string, ReadonlySet<string>>()
+  /** How many writes from streams are under way into each agent's pane: one outlasts its stream. */
+  private readonly writes = new Map<string, number>()
   private readonly now: () => number
   private readonly expiryTimer: ReturnType<typeof setInterval>
   private lastSweepAt: number
@@ -359,9 +401,12 @@ export class TerminalStreamManager {
       case 'terminal_capabilities':
         this.capabilities(connId, payload.requestId)
         return true
-      case 'terminal_open':
-        await this.open(connId, payload)
+      case 'terminal_open': {
+        const asking = { connId, gone: false }
+        this.opening.add(asking)
+        try { await this.open(connId, payload, asking) } finally { this.opening.delete(asking) }
         return true
+      }
       case 'terminal_alive':
         this.alive(connId, payload)
         return true
@@ -410,21 +455,24 @@ export class TerminalStreamManager {
     // read-only (`terminal_ready`) and withholds input itself; this is the backstop.
     if (this.isWatching(connId, { streamId: frame.streamId })) return
     if (frame.kind !== TerminalBinaryKind.input && frame.kind !== TerminalBinaryKind.paste
-      && frame.kind !== TerminalBinaryKind.imagePaste && frame.kind !== TerminalBinaryKind.pasteFile) return
+      && frame.kind !== TerminalBinaryKind.imagePaste && frame.kind !== TerminalBinaryKind.pasteFile
+      && frame.kind !== TerminalBinaryKind.appPaste && frame.kind !== TerminalBinaryKind.appInput) return
     const state = this.streams.get(frame.streamId)
     if (!state || state.connId !== connId || state.closing) return
     if (frame.kind === TerminalBinaryKind.imagePaste || frame.kind === TerminalBinaryKind.pasteFile) {
       await this.receiveUploadChunk(state, frame.kind, frame.seq, frame.bytes)
       return
     }
-    if (frame.kind === TerminalBinaryKind.paste) {
+    // The app's own puts go the way a person's paste and keys go, the keys in the same line of seqs (#6217).
+    const put = frame.kind === TerminalBinaryKind.appPaste || frame.kind === TerminalBinaryKind.appInput
+    if (frame.kind === TerminalBinaryKind.paste || frame.kind === TerminalBinaryKind.appPaste) {
       // A paste carries no number to wait in line by: it must not go ahead of keystrokes typed before it, so
       // any still waiting for a missing one are given up first, as they were before anything waited.
       if (state.heldInput.size > 0) this.giveUpHeldInput(state)
-      await this.paste(state, frame.bytes)
+      await this.paste(state, frame.bytes, put)
       return
     }
-    await this.input(state, frame.seq, frame.bytes)
+    await this.input(state, frame.seq, frame.bytes, put)
   }
 
   private capabilities(connId: string, requestId: unknown): void {
@@ -472,6 +520,19 @@ export class TerminalStreamManager {
         // `terminal_open` honours `watch: true`: always a watcher, even of a terminal nobody holds,
         // and never counted as holding it when another client opens politely. See `open()`.
         watchOnly: !this.deps.readOnly,
+        // A `message` with a `messageId` is answered by `message_outcome` (core/input.ts): without this a client waits for none.
+        messageOutcome: !this.deps.readOnly,
+        // A client that only watches (`watch: true`) may send, answer and stop for its agent without taking the terminal, and
+        // `cancel` ends a turn by the engine's own key and presses nothing when none runs (#6216). A `message` waits for a
+        // prompt half typed in the box only from a client that also sends `marksPuts` (#6217, below): another's is typed into
+        // the box as it stands. A client has to see this before relying on it; a client then takes the terminal as before.
+        // Named `watchingChat`, never `chatWatches`: an app that watches on `chatWatches` marks none of its puts, so on this
+        // computer it keeps taking the terminal.
+        watchingChat: !this.deps.readOnly,
+        // The app's own puts are told apart (`appPaste`, `appInput`, an upload's `put: "app"`), and a `message` with
+        // `marksPuts: true` goes with its sender's and waits for anyone else's (#6217). A client marks nothing, and sends
+        // no `marksPuts`, to a CLI that does not say this: there its kinds would go nowhere.
+        marksPuts: !this.deps.readOnly,
       },
       engines: terminalEngineCapabilities(this.deps.streamingAvailable),
     })
@@ -489,7 +550,7 @@ export class TerminalStreamManager {
     })
   }
 
-  private async open(connId: string, payload: FramePayload): Promise<void> {
+  private async open(connId: string, payload: FramePayload, asking: { gone: boolean }): Promise<void> {
     const requestId = payload.requestId
     if (payload.protocolVersion !== PROTOCOL_VERSION) {
       this.sendError(connId, 'TERMINAL_PROTOCOL_UNSUPPORTED', { requestId })
@@ -545,7 +606,10 @@ export class TerminalStreamManager {
     // The fallback is read as strictly as a claim: a machine name the backend handed out is not
     // this module's to trust with the wire shape either.
     const client = clientDescriptorFrom(payload.client) ?? clientDescriptorFrom(this.deps.describeClient?.(connId))
+    const clientKey = this.deps.clientKey?.(connId) ?? null
     await this.withLeaseLock(reservedPlacement, async () => {
+      // Gone while it waited: nobody loses the terminal to it.
+      if (asking.gone) return
       const incumbents = this.incumbentsFor(session.agentId, reservedPlacement, ownerId)
       // Inside the lock, so the answer cannot go stale against an open racing this one for the
       // same placement.
@@ -592,10 +656,16 @@ export class TerminalStreamManager {
           onData: (bytes) => {
             if (!state) buffered.push(Buffer.from(bytes))
             else if (state.subscription === 0) this.onOutput(state, bytes)
+            else return
+            this.deps.onOutput?.(session.agentId)
           },
           onClose: (reason) => {
-            if (state?.subscription === 0) void this.closeStream(state, reason, true)
+            if (state?.subscription !== 0) return
+            this.deps.onOutput?.(session.agentId)
+            void this.closeStream(state, reason, true)
           },
+          // Before the stream is ready, nothing: its opening keyframe is taken after.
+          onRespawn: () => { if (state?.subscription === 0) this.respawned(state) },
         }, this.deps.readOnly || watching)
       } catch {
         if (this.controllerByAgent.get(session.agentId) === ownerId) this.controllerByAgent.delete(session.agentId)
@@ -612,11 +682,12 @@ export class TerminalStreamManager {
 
       const placementKey = terminalPlacementKey(opened.value.runtime)
       const actualController = this.controllerByPlacement.get(placementKey)
-      if (!this.deps.readOnly && !watching && actualController && actualController !== ownerId) {
+      const lost = !this.deps.readOnly && !watching && !!actualController && actualController !== ownerId
+      if (lost || asking.gone) {
         if (this.controllerByAgent.get(session.agentId) === ownerId) this.controllerByAgent.delete(session.agentId)
         if (this.controllerByPlacement.get(reservedPlacement) === ownerId) this.controllerByPlacement.delete(reservedPlacement)
         await opened.value.close().catch(() => { /* best effort */ })
-        this.sendError(connId, 'CONTROL_LEASE_HELD', { requestId })
+        if (!asking.gone) this.sendError(connId, 'CONTROL_LEASE_HELD', { requestId })
         return
       }
       if (reservedPlacement !== placementKey && this.controllerByPlacement.get(reservedPlacement) === ownerId) {
@@ -636,6 +707,7 @@ export class TerminalStreamManager {
         connId,
         ownerId,
         ...(client ? { client } : {}),
+        clientKey,
         streamId,
         watching,
         watchOnly: watching && watchOnly,
@@ -670,6 +742,7 @@ export class TerminalStreamManager {
         repaintTail: Buffer.alloc(0),
         snapshotting: false,
         resyncing: false,
+        respawnedMidKeyframe: false,
         closing: false,
         outputPaused: false,
         stallTimer: null,
@@ -771,14 +844,14 @@ export class TerminalStreamManager {
    * what was expected. Anything else — a number already used, a frame that is malformed — is refused at once, and
    * what waited goes with it ([refuseInput]).
    */
-  private async input(state: ActiveStream, inputSeq: number, bytes: Uint8Array): Promise<void> {
+  private async input(state: ActiveStream, inputSeq: number, bytes: Uint8Array, put: boolean): Promise<void> {
     // A seq that is not a safe integer at all is an ordering fault too, as far as the client is concerned.
     const malformed = !Number.isSafeInteger(inputSeq) ? 'seq' : bytes.length === 0 ? 'empty' : bytes.length > INPUT_MAX_BYTES ? 'size' : null
     if (malformed) { this.refuseInput(state, malformed, inputSeq, bytes.length); return }
     const expectedSeq = state.lastInputSeq + 1
     if (inputSeq === expectedSeq) {
       state.inputHoldOff = false
-      this.writeInput(state, inputSeq, bytes)
+      this.writeInput(state, inputSeq, bytes, put)
       this.releaseHeldInput(state)
       return
     }
@@ -788,7 +861,7 @@ export class TerminalStreamManager {
       if (state.heldInput.size < INPUT_REORDER_MAX_FRAMES && state.heldInputBytes + bytes.length <= INPUT_REORDER_MAX_BYTES) {
         if (state.heldInput.size === 0) state.heldSince = this.now()
         this.deps.typingTrace?.(`stream=${state.streamId.slice(0, 8)} seq=${inputSeq} held: ${expectedSeq} has not come (${state.heldInput.size + 1} waiting)`)
-        state.heldInput.set(inputSeq, bytes)
+        state.heldInput.set(inputSeq, { bytes, put })
         state.heldInputBytes += bytes.length
         state.heldInputTimer ??= setTimeout(() => this.giveUpHeldInput(state), INPUT_REORDER_WAIT_MS)
         return
@@ -827,10 +900,10 @@ export class TerminalStreamManager {
   private releaseHeldInput(state: ActiveStream): void {
     if (state.heldInput.size === 0) return
     const from = state.lastInputSeq + 1
-    for (let next = from, bytes = state.heldInput.get(next); bytes; next++, bytes = state.heldInput.get(next)) {
+    for (let next = from, held = state.heldInput.get(next); held; next++, held = state.heldInput.get(next)) {
       state.heldInput.delete(next)
-      state.heldInputBytes -= bytes.length
-      this.writeInput(state, next, bytes)
+      state.heldInputBytes -= held.bytes.length
+      this.writeInput(state, next, held.bytes, held.put)
     }
     if (state.lastInputSeq >= from) {
       this.deps.typingTrace?.(`stream=${state.streamId.slice(0, 8)} seq=${from}..${state.lastInputSeq} released after ${Math.round(this.now() - state.heldSince)}ms`)
@@ -857,17 +930,22 @@ export class TerminalStreamManager {
     state.heldInputBytes = 0
   }
 
-  private writeInput(state: ActiveStream, inputSeq: number, bytes: Uint8Array): void {
+  private writeInput(state: ActiveStream, inputSeq: number, bytes: Uint8Array, put: boolean): void {
     state.lastInputSeq = inputSeq
     if (this.deps.typingTrace) state.echoProbe = { seq: inputSeq, at: this.now() }
     state.expiresAt = this.now() + HEARTBEAT_TIMEOUT_MS
-    this.tookInput(state, typedByPerson(bytes))
+    if (put) this.tookPut(state)
+    else {
+      const typed = typedByPerson(bytes)
+      this.tookInput(state, typed)
+      if (!typed && this.deps.onArrow && holdsArrow(bytes)) this.told(state, 'arrow_listener_failed', this.deps.onArrow)
+    }
     // The agent is changing host: the pane this stream writes to is going away. The keystrokes wait, in order
     // with every other write to the agent, and are written once the move ends. The seq is spent either way.
     const gate = this.heldGate(state)
     if (gate) {
       const held = Uint8Array.from(bytes)
-      gate.enqueue(state.agentId, () => this.reportInput(state, this.writeRawTo(state, held, true)), () => this.moveRefused(state, 'TERMINAL_INPUT_FAILED'))
+      gate.enqueue(state.agentId, () => this.underWay(state, this.reportInput(state, this.writeRawTo(state, held, true))), (why) => this.writeRefused(state, 'TERMINAL_INPUT_FAILED', why))
       return
     }
     // Not awaited. `writeRaw` hands its `send-keys` to the control client's FIFO synchronously, so
@@ -876,7 +954,7 @@ export class TerminalStreamManager {
     // socket (localWsServer.ts serialises every message behind this call) for one tmux round-trip
     // per keystroke; now the round-trips overlap, which is what ControlCommandQueue pipelines for.
     // The result still matters, only later: a failure is reported when tmux says so.
-    void this.reportInput(state, state.handle.writeRaw(bytes))
+    void this.underWay(state, this.reportInput(state, state.handle.writeRaw(bytes)))
   }
 
   /** A keystroke write's outcome, told to the client when it failed. */
@@ -901,6 +979,22 @@ export class TerminalStreamManager {
     })
   }
 
+  /** [write] into [state]'s agent's pane, counted until it ends. */
+  private async underWay(state: ActiveStream, write: Promise<void>): Promise<void> {
+    this.writes.set(state.agentId, (this.writes.get(state.agentId) ?? 0) + 1)
+    try { await write } finally {
+      const left = this.writes.get(state.agentId)! - 1
+      if (left) this.writes.set(state.agentId, left)
+      else this.writes.delete(state.agentId)
+      this.told(state, 'landed_listener_failed', this.deps.onLanded)
+    }
+  }
+
+  /** Whether a write that passed the gate is still on its way into [agentId]'s pane: a hold counts only what comes after it. */
+  writesUnderWay(agentId: string): boolean {
+    return this.writes.has(agentId)
+  }
+
   /** The gate, when [state]'s agent is changing host: then every write from the stream waits on it. */
   private heldGate(state: ActiveStream): MoveGate | null {
     const gate = this.deps.moveGate
@@ -909,8 +1003,12 @@ export class TerminalStreamManager {
 
   private moveRefused(state: ActiveStream, code: string): boolean {
     if (!this.deps.moveGate?.refused(state.agentId)) return false
-    this.sendError(state.connId, code, { streamId: state.streamId, message: 'This harness is held until the daemon restarts.' })
+    this.writeRefused(state, code, 'held')
     return true
+  }
+
+  private writeRefused(state: ActiveStream, code: string, why: HoldRefusal): void {
+    this.sendError(state.connId, code, { streamId: state.streamId, message: HOLD_REFUSAL_TEXT[why] })
   }
 
   /**
@@ -950,6 +1048,25 @@ export class TerminalStreamManager {
     }
   }
 
+  /** See `TerminalStreamManagerDeps.onPut`. As with `tookInput`, a listener's failure never holds the put up. */
+  private tookPut(state: ActiveStream): void {
+    try { this.deps.onPut?.(state.agentId, { connId: state.connId, client: state.clientKey }) } catch (error) {
+      this.diagnostic(state, 'put_listener_failed', { kind: errorKind(error) })
+    }
+  }
+
+  /** See `TerminalStreamManagerDeps.onUnmarkedPut`. As with `tookPut`, a listener's failure never holds the paste up. */
+  private tookUnmarkedPut(state: ActiveStream): void {
+    try { this.deps.onUnmarkedPut?.(state.agentId) } catch (error) {
+      this.diagnostic(state, 'put_listener_failed', { kind: errorKind(error) })
+    }
+  }
+
+  /** Tells [listener] of [state]'s agent. As with `tookPut`, its failure never holds a write up. */
+  private told(state: ActiveStream, failed: string, listener?: (agentId: string) => void): void {
+    try { listener?.(state.agentId) } catch (error) { this.diagnostic(state, failed, { kind: errorKind(error) }) }
+  }
+
   private async resize(connId: string, payload: FramePayload): Promise<void> {
     const state = this.streamFor(connId, payload)
     if (!state) return
@@ -982,7 +1099,7 @@ export class TerminalStreamManager {
    * (TERMINAL_*_PASTE_MAX_*_BYTES in terminalBinary.ts) — anything over that never decodes into a
    * frame at all, so there is nothing left to check here.
    */
-  private async paste(state: ActiveStream, bytes: Uint8Array): Promise<void> {
+  private async paste(state: ActiveStream, bytes: Uint8Array, put: boolean): Promise<void> {
     if (bytes.length === 0) return
     let text: string
     try {
@@ -992,14 +1109,15 @@ export class TerminalStreamManager {
       return
     }
     state.expiresAt = this.now() + HEARTBEAT_TIMEOUT_MS
-    this.tookInput(state, true)
+    if (put) this.tookPut(state)
+    else this.tookInput(state, true)
     // Held while the agent changes host, in order with its keystrokes (see `input`).
     const gate = this.heldGate(state)
     if (gate) {
-      gate.enqueue(state.agentId, () => this.deliverPaste(state, text, true), () => this.moveRefused(state, 'TERMINAL_PASTE_FAILED'))
+      gate.enqueue(state.agentId, () => this.underWay(state, this.deliverPaste(state, text, true)), (why) => this.writeRefused(state, 'TERMINAL_PASTE_FAILED', why))
       return
     }
-    await this.deliverPaste(state, text)
+    await this.underWay(state, this.deliverPaste(state, text))
   }
 
   private async deliverPaste(state: ActiveStream, text: string, held = false): Promise<void> {
@@ -1064,7 +1182,12 @@ export class TerminalStreamManager {
     // 'unavailable', even though the outcome — no OS clipboard to write to — is identical), the user
     // still needs the image. Hard-failing here used to freeze the whole session over what is, from
     // the engine's perspective, just a degraded paste. Fall back to the file's path as ordinary
-    // text, and keep the file: it has to keep resolving after this call returns.
+    // text, and keep the file: it has to keep resolving after this call returns. The log names the
+    // way it went by state and code: a reason's words can carry what the clipboard tool printed.
+    this.diagnostic(state, 'paste_image_path_fallback', {
+      clipboard: clipboard.state,
+      ...('code' in clipboard ? { code: clipboard.code } : {}),
+    })
     const result = await this.pasteRawTo(state, path, held)
     if (state.closing) return
     if (result.state !== 'succeeded') {
@@ -1170,6 +1293,8 @@ export class TerminalStreamManager {
       expectedChunks: Math.ceil(totalBytes / UPLOAD_CHUNK_BYTES),
       chunks: [],
       bytesReceived: 0,
+      // Only the app's own mark: a person's Cmd-V image in a tile is an upload with none (#6217).
+      put: payload.put === 'app',
     }
     this.diagnostic(state, 'chunked_upload_begin', { uploadKind: payload.uploadKind, totalBytes, ...loggedExtension(filename) })
     this.deps.sendTarget(connId, 'terminal_chunked_upload_begin_result', { streamId, accepted: true })
@@ -1239,10 +1364,14 @@ export class TerminalStreamManager {
     const deliver = (held: boolean): Promise<void> => kind === TerminalBinaryKind.imagePaste
       ? this.pasteImage(state, assembled, held)
       : this.pasteFile(state, pending.filename!, assembled, held)
+    // Told as it goes to be pasted, as a paste is told before it lands: a message read behind it finds it the app's, or,
+    // with no mark, a person's.
+    if (pending.put) this.tookPut(state)
+    else this.tookUnmarkedPut(state)
     // Held while the agent changes host, in order with its keystrokes (see `input`).
     const gate = this.heldGate(state)
-    if (gate) gate.enqueue(state.agentId, () => deliver(true), () => this.moveRefused(state, 'TERMINAL_PASTE_FAILED'))
-    else await deliver(false)
+    if (gate) gate.enqueue(state.agentId, () => this.underWay(state, deliver(true)), (why) => this.writeRefused(state, 'TERMINAL_PASTE_FAILED', why))
+    else await this.underWay(state, deliver(false))
   }
 
   /** Scroll gestures arrive stream-scoped, same as resize — no ordering/seq guard needed since,
@@ -1271,8 +1400,8 @@ export class TerminalStreamManager {
     }
     // A scroll writes keys into the pane (PageUp/PageDown), so it waits with the agent's other writes.
     const gate = this.heldGate(state)
-    if (gate) gate.enqueue(state.agentId, deliver, () => this.moveRefused(state, 'TERMINAL_SCROLL_FAILED'))
-    else await deliver()
+    if (gate) gate.enqueue(state.agentId, deliver, (why) => this.writeRefused(state, 'TERMINAL_SCROLL_FAILED', why))
+    else await this.underWay(state, deliver())
   }
 
   private async resyncRequested(connId: string, payload: FramePayload): Promise<void> {
@@ -1416,12 +1545,23 @@ export class TerminalStreamManager {
   }
 
   /**
-   * `reason`: what asked for it, for the log — an open, a resize, a client's resync, input that may have run, or the
-   * engine's print after a resize that began as live output; `print` says whether that print is still `printing`,
-   * which the snapshot then waits out, or `ended`.
+   * The pane's process was replaced in place (`TerminalStreamSink.onRespawn`): tmux reset its screen and sent no byte of
+   * it, so the view kept the old screen and the new agent drew over it, old rows and old line ends left (#5842). A
+   * keyframe replaces the view's screen with tmux's, and only output after its cut follows. A keyframe being taken as
+   * it came may have been cut before it: another follows that one.
+   */
+  private respawned(state: ActiveStream): void {
+    if (state.resyncing) state.respawnedMidKeyframe = true
+    else void this.sendKeyframe(state, 'respawn')
+  }
+
+  /**
+   * `reason`: what asked for it, for the log — an open, a resize, a client's resync, input that may have run, the
+   * engine's print after a resize that began as live output, or the pane's process replaced in place; `print` says
+   * whether that print is still `printing`, which the snapshot then waits out, or `ended`.
    */
   private async sendKeyframe(
-    state: ActiveStream, reason: 'open' | 'resize' | 'resync' | 'input' | 'repaint' | 'retarget', print?: 'printing' | 'ended',
+    state: ActiveStream, reason: 'open' | 'resize' | 'resync' | 'input' | 'repaint' | 'retarget' | 'respawn', print?: 'printing' | 'ended',
   ): Promise<void> {
     if (state.closing || state.resyncing) return
     const startedAt = this.now()
@@ -1558,6 +1698,10 @@ export class TerminalStreamManager {
     handle.endSnapshot()
     this.flushOutput(state)
     if (state.pendingBytes > PAUSE_HIGH_WATERMARK_BYTES && !state.outputPaused) void this.pauseOutput(state)
+    if (state.respawnedMidKeyframe) {
+      state.respawnedMidKeyframe = false
+      void this.sendKeyframe(state, 'respawn')
+    }
   }
 
   private sendSync(state: ActiveStream, now: number): void {
@@ -1772,6 +1916,13 @@ export class TerminalStreamManager {
     await Promise.all(streams.map((state) => this.retargetStream(state, target)))
   }
 
+  /** End [agentId]'s streams on [runtime]: that pane is another agent's. */
+  async end(agentId: string, runtime: TerminalRuntimeRef): Promise<void> {
+    const placementKey = terminalPlacementKey(runtime)
+    await Promise.all([...this.streams.values()].filter((state) => state.agentId === agentId && state.placementKey === placementKey)
+      .map((state) => this.closeStream(state, 'TERMINAL_RUNTIME_UNAVAILABLE', true)))
+  }
+
   private async retargetStream(state: ActiveStream, target: RegisteredSession | null): Promise<void> {
     if (!target) {
       await this.closeStream(state, 'the agent is no longer registered', true)
@@ -1781,8 +1932,17 @@ export class TerminalStreamManager {
     let opened: Awaited<ReturnType<TerminalBackendCoordinator['openStream']>>
     try {
       opened = await this.deps.terminals.openStream(target, state.size, {
-        onData: (bytes) => { if (state.subscription === subscription) this.onOutput(state, bytes) },
-        onClose: (reason) => { if (state.subscription === subscription) void this.closeStream(state, reason, true) },
+        onData: (bytes) => {
+          if (state.subscription !== subscription) return
+          this.deps.onOutput?.(state.agentId)
+          this.onOutput(state, bytes)
+        },
+        onClose: (reason) => {
+          if (state.subscription !== subscription) return
+          this.deps.onOutput?.(state.agentId)
+          void this.closeStream(state, reason, true)
+        },
+        onRespawn: () => { if (state.subscription === subscription) this.respawned(state) },
       }, this.deps.readOnly === true || state.watching)
     } catch (error) {
       opened = { state: 'failed', reason: error instanceof Error ? error.message : String(error) }
@@ -1835,8 +1995,7 @@ export class TerminalStreamManager {
   async closeConnection(connId: string, reason = 'connection closed', notify = false): Promise<void> {
     this.focusByConn.delete(connId)
     this.visibleByConn.delete(connId)
-    const states = [...this.streams.values()].filter((state) => state.connId === connId)
-    await Promise.all(states.map((state) => this.closeStream(state, reason, notify)))
+    await this.closeConnectionsWhere((id) => id === connId, reason, notify)
   }
 
   /** Close one transport class without disturbing streams owned by another transport. */
@@ -1845,6 +2004,7 @@ export class TerminalStreamManager {
     reason: string,
     notify = false,
   ): Promise<void> {
+    for (const asking of this.opening) if (predicate(asking.connId)) asking.gone = true
     const states = [...this.streams.values()].filter((state) => predicate(state.connId))
     await Promise.all(states.map((state) => this.closeStream(state, reason, notify)))
   }

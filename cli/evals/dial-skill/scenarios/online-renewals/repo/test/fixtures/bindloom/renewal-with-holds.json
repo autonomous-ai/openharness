@@ -1,0 +1,11 @@
+{
+  "id": "brn_5Tg6HcV1rB",
+  "object": "renewal",
+  "loan": "bln_Wd4Lr8NbZc",
+  "renewal_number": 2,
+  "renewed_on": "2026-11-28",
+  "due_date": "2026-12-19",
+  "max_renewals": 3,
+  "period_days": 21,
+  "allow_with_holds": true
+}

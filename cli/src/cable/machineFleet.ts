@@ -11,6 +11,7 @@ import type { ReviewedAnswer } from './questionInbox.js'
 import type { CableAgent } from './cableSession.js'
 import type { RecentTurn } from './cableHost.js'
 import type { Tier } from '../lib/notifyTier.js'
+import type { NotNews } from '../lib/agentNotifications.js'
 
 /** One of the owner's machines, as the fleet knows it. The local row is added by the host, not here. */
 /**
@@ -45,11 +46,19 @@ export class FleetError extends Error {
 /** A card from an attached machine, already translated into the dial's four kinds. */
 export type FleetEvent =
   | { machineId: string; kind: 'processing' | 'done' | 'summary' | 'error'; agentId: string; text: string; recap: string; subagent?: boolean; update?: string
+      /** Why a silent card is not news, as that machine's recaps said it (lib/agentNotifications.ts): this dial logs it. */
+      notNews?: NotNews
       /** A summary's tier, as that machine's recaps decided it (services/recaps.ts): the dial follows it. */
       tier?: Tier
       /** A summary of a failed turn: a card with no tier (a cloud harness's) is decided here, where it rings. */
-      failed?: boolean }
-  | { machineId: string; kind: 'question'; agentId: string; requestId: string; questions: unknown }
+      failed?: boolean
+      /** An error that ends no turn: what the person sent that agent may not have arrived. */
+      undelivered?: true }
+  | { machineId: string; kind: 'question'; agentId: string; requestId: string; questions: unknown[]
+      /** Its agent queued it while it works (#5520): the dial rings that agent's next one in place. */
+      queued?: true
+      /** A command's card as that machine read it (#6063): this computer's dials make their own card from it. */
+      permission?: unknown }
   | { machineId: string; kind: 'questionClosed'; agentId: string; requestId: string }
   | { machineId: string; kind: 'state'; state: FleetMachine['state'] }
 
@@ -87,7 +96,8 @@ export interface MachineFleet {
   release(immediate?: boolean): void
   listAgents(machineId: string): Promise<CableAgent[]>
   sendTurn(machineId: string, agentId: string, text: string): void
-  stopTurn(machineId: string, agentId: string): void
+  /** False when that computer says that the Stop failed; true too where nothing is known of it. */
+  stopTurn(machineId: string, agentId: string): Promise<boolean>
   answer(machineId: string, agentId: string, requestId: string, answers: Record<string, string>): void
   answerReviewed?(machineId: string, answer: ReviewedAnswer): void
   updateAgent(machineId: string, agentId: string, model?: string, effort?: string): void

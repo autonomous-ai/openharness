@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "board/board.h"
+#include "board/power.h"
 #include "cJSON.h"
 #include "cable_features.h"
 #include "cable_frame.h"
@@ -15,12 +16,14 @@
 #include "cable_link.h"
 #include "cable_machines.h"
 #include "cable_scroll.h"
+#include "display/terminal.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "hello_pace.h"
 #include "app/pro_voice.h"
 #include "pod/pod_mem.h"
 #include "pod/pod_model.h"
@@ -32,21 +35,33 @@
 #include "esp_task_wdt.h"
 #include "task_stacks.h"
 
+// The hello's board and whether it offers the update path; another device that builds this file sets them (Harness
+// Max: CABLE_BOARD="max", CABLE_HELLO_OTA=1). The Pro's build sets neither.
+#ifndef CABLE_BOARD
+#define CABLE_BOARD "pro"
+#endif
+#ifndef CABLE_HELLO_OTA
+#define CABLE_HELLO_OTA 1
+#endif
+
 static const char *TAG = "pro_cable";
 
 // ── session timing ──────────────────────────────────────────────────────────────────────────────────
 // Over a cable the daemon quitting looks exactly like the daemon having nothing to say: both are silence. The daemon
 // pings on a fixed cadence while it is alive, and a gap reads as absence. The device greets on a cadence of its own
-// (it has no port-open event to wait on): often while alone, slowly as a keepalive once a session is up, which also
-// re-introduces it to a daemon that restarted inside the silence window.
-#define HELLO_ALONE_MS   2000
-#define HELLO_SESSION_MS 15000
+// (hello_pace.h).
 #define SILENCE_MS       15000
+// The host gone (no USB start-of-frame) on every reader tick for this long ends the link at once; the screen holds what
+// it showed until SILENCE_MS. A single absent read can be a delayed tick on a live bus, and an end aborts a transfer.
+#define HOST_GONE_MS     300
 // Self re-plug (replug_tick). After a cold start beside a booting Mac the link could stay dead both ways until a hand
 // replugged the Pro; a fresh enumeration is that replug. A daemon greets within a hello or two, so a host driving the port
 // with no session for 30 s is stuck or has no daemon; the waits double to 10 min so the second case sees it rarely.
 #define REPLUG_ALONE_MS  30000
 #define REPLUG_MAX_MS    600000
+// A host with no welcome for this long has no daemon answering (a daemon greets within a hello or two): the first screen
+// asks for the app, as the round dial does.
+#define OPEN_APP_HINT_MS 5000
 #define NOTIF_ROWS       16   // notif.replace items kept (the daemon sends at most 8)
 
 // Everything below runs on the cable_link task (12 KB stack) unless the comment says otherwise. Parsing therefore
@@ -55,9 +70,18 @@ _Static_assert(POD_RECAP_BYTES == PRO_RECAP_BYTES, "the recap buffers of pro_cab
 
 static atomic_bool s_session;
 static atomic_uint s_features;
+static bool supports(uint32_t features) { return (atomic_load(&s_features) & features) == features; }
 static bool        s_started;
 // Only the cable_link task touches these after start.
 static int64_t     s_last_rx_us;
+// pro_app still shows a session's state: from a welcome until the silence, through a link that dropped with the host.
+static bool        s_shown;
+static int64_t     s_gone_since_us = -1;   // the first tick of the host's current absence; -1: the host is there
+static bool        s_host_seen;            // the host on the last tick
+static bool        s_host_away = true;     // the host gone by HOST_GONE_MS, or never seen: its next sighting is an arrival
+static int64_t     s_host_at_us = -1;      // the host's last arrival with no session; -1: none waits for a welcome
+static int64_t     s_alone_since_us;       // the host's last arrival or the session's last tick: the open-app hint's clock
+static pod_link_hint_t s_link_hint;        // the hint pro_app last heard
 static uint32_t    s_bad, s_unknown;
 static char        s_machine_name[CABLE_NAME_MAX];
 static char        s_machine_id[MACHINE_ID_MAX];
@@ -66,8 +90,19 @@ static cable_machines_t s_machines;
 static int64_t     s_seq_last = -1;   // -1: none seen this session
 static uint32_t    s_seq_gaps;
 static bool        s_resync_pending;
+// The seqs the gaps skipped since the last resync, lowest to highest: the daemon replays only what it knows was lost
+// (#4771: a lost restore summary left an agent on "z z z"). -1: none.
+static int64_t     s_lost_from = -1, s_lost_to;
 static unsigned    s_replugs;         // self re-plugs since the last session
 static bool        s_seq_on;          // the welcome carried a seq
+// A frame with no seq inside a numbered session comes from a daemon that never sent this session's welcome: a restarted
+// devices process pings before the next hello. Ended on the tick: link_down resets the decoder, which must not happen in
+// its own callback.
+static bool        s_forgotten;
+// A list not heard whole is not installed: its missing row may be the open room's agent, and the room would close.
+static bool        s_agents_building; // between agents.begin and agents.end
+static uint32_t    s_agents_gaps;     // s_seq_gaps at agents.begin
+static bool        s_agents_torn;     // link_resync asks until a whole list lands
 
 // The id of the recording in flight: written by the voice task, read by the cable_link task to match a reply.
 static SemaphoreHandle_t s_upload_lock;
@@ -107,19 +142,24 @@ static const char *cut_of(const cJSON *o, const char *key, char *buf, size_t cap
 
 // ── outbound ────────────────────────────────────────────────────────────────────────────────────────
 
-// Serialise and send. Takes ownership of `root`, so an early return cannot leak a tree.
-static bool send_json_with(cJSON *root, bool wait)
+// Serialise and send with `send`, one of cable_link's kinds. Takes ownership of `root`, so an early return cannot leak a tree.
+static bool send_json_with(cJSON *root, bool (*send)(uint8_t, const uint8_t *, size_t))
 {
     if (!root) return false;
     char *text = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!text) return false;
-    const bool ok = wait ? cable_link_send(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text))
-                         : cable_link_send_nowait(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text));
+    const bool ok = send(CABLE_TYPE_JSON, (const uint8_t *)text, strlen(text));
     cJSON_free(text);
     return ok;
 }
-static bool send_json(cJSON *root) { return send_json_with(root, true); }
+// A reply the daemon waits on or a person's action: never shed (cable_link.h).
+static bool send_json(cJSON *root) { return send_json_with(root, cable_link_send); }
+// A re-ask the device makes again, or a read receipt: never waits, and may be shed for a reply the daemon waits on
+// (#5472, #5475). False: dropped, never shown as not sent.
+static bool send_update(cJSON *root) { return send_json_with(root, cable_link_send_update); }
+// The voice sender's messages go on its own path, with its PCM, so none overtakes another (#5475).
+static bool send_voice_json(cJSON *root) { return send_json_with(root, cable_link_send_voice); }
 
 static cJSON *msg(const char *t)
 {
@@ -157,7 +197,8 @@ const char *pro_cable_fw_version(void)
 // ── settings ────────────────────────────────────────────────────────────────────────────────────────
 // The app's per-device card (Sound, Brightness, Voice language). The wire brightness is a percent, like the round
 // dial's; NVS and the panel keep 0..255. The round-only fields are fixed: the app parses the object only when every key
-// is present, and a set that names one of them differently is refused.
+// is present, and a set that names one of them differently is refused. face is the glass, in pixels across (HT_WIDTH:
+// the Pro's 720, a Max's 1920), for the app's facts line; no host sets it.
 static int bright_pct(void) { return (config_load_brightness() * 100 + 127) / 255; }
 
 static bool msg_settings(cJSON **root)
@@ -168,7 +209,7 @@ static bool msg_settings(cJSON **root)
     cJSON *o = cJSON_CreateObject();
     if (!o || !cJSON_AddItemToObject(*root, "settings", o)) { cJSON_Delete(o); return msg_check(root, false); }
     return msg_check(root, cJSON_AddNumberToObject(o, "brightness", bright_pct()) &&
-                           cJSON_AddNumberToObject(o, "character", 0) && cJSON_AddNumberToObject(o, "face", 0) &&
+                           cJSON_AddNumberToObject(o, "character", 0) && cJSON_AddNumberToObject(o, "face", HT_WIDTH) &&
                            cJSON_AddStringToObject(o, "voiceLang", lang) &&
                            cJSON_AddBoolToObject(o, "muted", config_load_muted()) &&
                            cJSON_AddBoolToObject(o, "quiet", false) && cJSON_AddBoolToObject(o, "straightTitle", false) &&
@@ -185,10 +226,11 @@ static void handle_settings_set(const cJSON *p)
         const cJSON *v = cJSON_GetObjectItemCaseSensitive(p, flags[i]);
         if (cJSON_IsTrue(v)) error = "Not on this device.";
     }
-    const char *numbers[] = {"character", "face"};
-    for (unsigned i = 0; i < 2; i++) {
-        const cJSON *v = cJSON_GetObjectItemCaseSensitive(p, numbers[i]);
-        if (cJSON_IsNumber(v) && v->valuedouble != 0) error = "Not on this device.";
+    // The fixed numbers as msg_settings reports them: a set that repeats one is taken, one that differs is refused.
+    static const struct { const char *key; double held; } fixed[] = {{"character", 0}, {"face", HT_WIDTH}};
+    for (unsigned i = 0; i < sizeof fixed / sizeof fixed[0]; i++) {
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(p, fixed[i].key);
+        if (cJSON_IsNumber(v) && v->valuedouble != fixed[i].held) error = "Not on this device.";
     }
     const cJSON *bright = cJSON_GetObjectItemCaseSensitive(p, "brightness");
     const cJSON *muted = cJSON_GetObjectItemCaseSensitive(p, "muted");
@@ -222,13 +264,13 @@ static void send_hello(void)
     msg_string(&root, "product", CABLE_PRODUCT);
     msg_number(&root, "proto", CABLE_PROTO_VERSION);
     msg_string(&root, "hw", board()->name);
-    msg_string(&root, "board", "pro");
+    msg_string(&root, "board", CABLE_BOARD);
     msg_string(&root, "swarms", "members-v1");
     msg_string(&root, "recap", "long-v1");
     msg_string(&root, "activity", "steps-v1");
     msg_string(&root, "stats", "turn-v1");
     msg_string(&root, "player", "library-v1");
-    msg_string(&root, "ota", "v1");
+    if (CABLE_HELLO_OTA) msg_string(&root, "ota", "v1");
     msg_string(&root, "appFilter", "v1");
     msg_string(&root, "questionTier", "v1");
     msg_string(&root, "appCards", "v1");
@@ -236,6 +278,13 @@ static void send_hello(void)
     device_mac_str(mac, sizeof(mac));
     msg_string(&root, "mac", mac);
     msg_settings(&root);
+    msg_string(&root, "needs", "v1");
+    msg_string(&root, "needsPick", "v1");   // the card draws a menu row's choices and sends needs.pick (#5326)
+    msg_string(&root, "needsRows", "v1");   // holds HT_NEEDS_MAX rows, a list in several frames (#5826)
+    msg_string(&root, "needsAge", "v1");    // a row's ageS may pass a day, to 99: the card and Notices show it (#5735)
+    msg_string(&root, "clock", "v1");
+    msg_string(&root, "wake", "v1");
+    msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
     send_json(root);
 }
 
@@ -266,12 +315,74 @@ void fw_update_send_error(const char *message)
     send_json(root);
 }
 
-bool pro_cable_send_open(const char *agent_id)
+// A Needs you row's id as the daemon sent it: 1..15 B (handle_needs). NULL or "" is no row.
+static bool row_fits(const char *id) { return !id || strlen(id) < sizeof ((ht_need_t *)0)->id; }
+
+bool pro_cable_send_open(const char *agent_id, const char *row_id, bool swipe)
 {
-    if (!agent_id || !agent_id[0]) return false;
+    // A swipe lands on an agent, never on a card's row: a row id with it would make the daemon read a tap on that row.
+    if (!agent_id || !agent_id[0] || !row_fits(row_id) || (swipe && row_id && row_id[0])) return false;
     cJSON *root = msg("agent.open");
     msg_string(&root, "agentId", agent_id);
+    if (swipe) msg_string(&root, "reason", "swipe");
+    // Absent for a tap on an agent: the daemon reads the frame exactly as before.
+    if (row_id && row_id[0]) msg_string(&root, "id", row_id);
     return send_json(root);
+}
+
+bool pro_cable_clarify(const char *id, const char *request)
+{
+    if (!id || !id[0] || !row_fits(id) ||
+        !request || !request[0] || strlen(request) >= sizeof ((ht_needs_t *)0)->request) return false;
+    cJSON *root = msg("clarify");
+    msg_string(&root, "id", id);
+    msg_string(&root, "requestId", request);
+    return send_json(root);
+}
+
+bool pro_cable_needs_text(const char *id)
+{
+    if (!supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) || !id || !id[0] || !row_fits(id)) return false;
+    cJSON *root = msg("needs.text");
+    msg_string(&root, "id", id);
+    return send_update(root);   // asked again by its own retry
+}
+
+bool pro_cable_needs_ignore_supported(void) { return supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_IGNORE); }
+
+bool pro_cable_needs_ignore(const char *id)
+{
+    if (!pro_cable_needs_ignore_supported() || !id || !id[0] || !row_fits(id)) return false;
+    cJSON *root = msg("needs.ignore");
+    msg_string(&root, "id", id);
+    return send_json(root);
+}
+
+bool pro_cable_needs_pick(const char *id, const char *key)
+{
+    bool known = false;
+    for (int k = 0; key && k < HT_PICK_KEYS; k++) known |= !strcmp(key, ht_need_keys[k]);
+    if (!supports(CABLE_FEATURE_NEEDS) || !id || !id[0] || !row_fits(id) || !known) return false;
+    cJSON *root = msg("needs.pick");
+    msg_string(&root, "id", id);
+    msg_string(&root, "key", key);
+    return send_json(root);
+}
+
+// One of the pet's two asks (#5643) by its wire name, else NULL.
+static const char *ask_name(const char *ask)
+{
+    return ask && (!strcmp(ask, "status") || !strcmp(ask, "needs")) ? ask : NULL;
+}
+static bool agent_fits(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
+
+bool pro_cable_ask(const char *agent_id, const char *ask)
+{
+    if (!atomic_load(&s_session) || !supports(CABLE_FEATURE_ASK) || !agent_fits(agent_id) || !ask_name(ask)) return false;
+    cJSON *root = msg("ask");
+    msg_string(&root, "agentId", agent_id);
+    msg_string(&root, "ask", ask);
+    return send_json(root);   // a person's action: never shed
 }
 
 bool pro_cable_send_app_pick(const char *app)
@@ -299,7 +410,7 @@ bool pro_cable_request_library(int offset, uint32_t request)
     cJSON *root = msg("player.library.get");
     msg_number(&root, "offset", offset);
     msg_number(&root, "request", request);
-    return send_json_with(root, false);   // from the render task: a request not sent is asked for again by the sweep
+    return send_json_with(root, cable_link_send_nowait);   // a request not sent is asked for again by the sweep
 }
 
 static void remember_upload(const char *upload_id)
@@ -316,15 +427,16 @@ static bool upload_matches(const char *upload_id)
     if (!upload_id) return true;
     bool same = false;
     if (s_upload_lock && xSemaphoreTake(s_upload_lock, portMAX_DELAY) == pdTRUE) {
-        same = !strcmp(upload_id, s_upload);
+        same = s_upload[0] && !strcmp(upload_id, s_upload);   // none open: no named reply is its
         xSemaphoreGive(s_upload_lock);
     }
     return same;
 }
 
-bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id)
+bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id,
+                           const char *reply_id)
 {
-    if (!upload_id || !upload_id[0]) return false;
+    if (!upload_id || !upload_id[0] || !row_fits(reply_id)) return false;
     remember_upload(upload_id);
     cJSON *root = msg("voice.begin");
     // OMITTED, not empty, without an agent: absence tells the daemon to route the transcript itself.
@@ -332,43 +444,56 @@ bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_ra
     msg_string(&root, "lang", lang && lang[0] ? lang : "en");
     msg_number(&root, "sr", sample_rate);
     msg_string(&root, "uploadId", upload_id);
-    return send_json(root);
+    if (reply_id && reply_id[0]) msg_string(&root, "replyId", reply_id);
+    return send_voice_json(root);
 }
 
 bool pro_cable_voice_pcm(const uint8_t *pcm, size_t len)
 {
-    return cable_link_send(CABLE_TYPE_PCM, pcm, len);
+    return cable_link_send_voice(CABLE_TYPE_PCM, pcm, len);
 }
 
 bool pro_cable_voice_end(const char *upload_id)
 {
     cJSON *root = msg("voice.end");
     msg_string(&root, "uploadId", upload_id ? upload_id : "");
-    return send_json(root);
+    return send_voice_json(root);
+}
+
+// A discarded upload is the open one no more: its late replies are dropped (#5666). One that is not the open one (an
+// older clip's cancel) leaves it.
+static void forget_upload(const char *upload_id)
+{
+    if (!s_upload_lock || !upload_id || !upload_id[0]) return;
+    xSemaphoreTake(s_upload_lock, portMAX_DELAY);
+    if (!strcmp(s_upload, upload_id)) s_upload[0] = 0;
+    xSemaphoreGive(s_upload_lock);
 }
 
 bool pro_cable_voice_abort(const char *upload_id, const char *why)
 {
+    forget_upload(upload_id);
     cJSON *root = msg("voice.abort");
     if (why && why[0]) msg_string(&root, "why", why);
     msg_string(&root, "uploadId", upload_id ? upload_id : "");
-    return send_json(root);
+    return send_voice_json(root);
 }
 
 bool pro_cable_voice_cancel(const char *upload_id)
 {
     if (!upload_id || !upload_id[0]) return false;
+    forget_upload(upload_id);
     cJSON *root = msg("voice.abort");
     msg_string(&root, "uploadId", upload_id);
     msg_string(&root, "why", "discarded");
-    return send_json(root);
+    return send_voice_json(root);
 }
 
 bool pro_cable_connected(void) { return atomic_load(&s_session); }
 
 bool pro_cable_library_supported(void)
 {
-    return atomic_load(&s_session) && (atomic_load(&s_features) & CABLE_FEATURE_PLAYER_LIBRARY);
+    return atomic_load(&s_session) && supports(CABLE_FEATURE_PLAYER_LIBRARY);
 }
 
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown)
@@ -385,16 +510,31 @@ static void track_seq(const cJSON *root, bool welcome)
 {
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(root, "seq");
     const bool ok = cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble < 4294967296.0;
-    if (welcome) s_seq_on = ok;   // a daemon that does not number its frames is not checked at all
+    if (welcome) {
+        s_seq_on = ok;   // a daemon that does not number its frames is not checked at all
+        s_lost_from = -1;   // the count restarts: the old numbers name nothing now
+        if (!ok) { s_agents_gaps = s_seq_gaps; s_agents_torn = false; }
+    }
+    if (s_seq_on && !ok && atomic_load(&s_session)) s_forgotten = true;
     if (!s_seq_on || !ok) return;
     const int64_t seq = (int64_t)v->valuedouble;
-    if (!welcome && s_seq_last >= 0 && seq != s_seq_last + 1) { s_seq_gaps++; s_resync_pending = true; }
+    if (!welcome && s_seq_last >= 0 && seq != s_seq_last + 1) {
+        s_seq_gaps++;
+        s_resync_pending = true;
+        if (seq > s_seq_last) {   // one that went backwards skipped nothing
+            const int64_t from = s_seq_last + 1, to = seq - 1;
+            const bool none = s_lost_from < 0;
+            if (none || from < s_lost_from) s_lost_from = from;
+            if (none || to > s_lost_to) s_lost_to = to;
+        }
+        if (s_agents_building) s_agents_torn = true;   // here, not at agents.end: that may be the frame that was lost
+    }
     s_seq_last = seq;   // a welcome restarts the count
 }
 
 // ── the agent list ──────────────────────────────────────────────────────────────────────────────────
 // It arrives streamed (begin, one `agent` per agent, end) because a frame is capped and a list is not. The Pro
-// holds it in static scratch and hands pro_app the whole roster once, at `agents.end`.
+// holds it in static scratch and hands pro_app the whole roster once, at `agents.end`, unless the list is torn.
 
 typedef struct {
     char id[ID_MAX], name[CABLE_NAME_MAX], engine[12], machine_id[ID_MAX], machine[CABLE_NAME_MAX], host[16];
@@ -403,7 +543,6 @@ typedef struct {
 static EXT_RAM_BSS_ATTR agent_store_t s_agent_store[POD_AGENTS_MAX];
 static pro_agent_row_t s_agent_rows[POD_AGENTS_MAX];
 static int  s_agent_count;
-static bool s_agents_building;
 
 // As the round dial's caps_of: no `caps` grants all four; a string grants exactly its letters (s v f a, others nothing).
 static uint8_t caps_of(const char *letters)
@@ -417,9 +556,10 @@ static uint8_t caps_of(const char *letters)
 
 static void handle_agent(const cJSON *p)
 {
+    if (!s_agents_building) { s_agents_torn = s_seq_on; return; }   // its agents.begin was lost
     const char *id = str_of(p, "id");
     // Ids are opaque routing targets: a cut or duplicated one would make a name point at another pane.
-    if (!s_agents_building || !id || !id[0] || strlen(id) >= ID_MAX || s_agent_count >= POD_AGENTS_MAX) return;
+    if (!id || !id[0] || strlen(id) >= ID_MAX || s_agent_count >= POD_AGENTS_MAX) return;
     for (int i = 0; i < s_agent_count; i++)
         if (!strcmp(s_agent_store[i].id, id)) return;
     agent_store_t *a = &s_agent_store[s_agent_count];
@@ -442,8 +582,10 @@ static void handle_agent(const cJSON *p)
 
 static void handle_agents_end(const cJSON *p)
 {
-    if (!s_agents_building) return;
+    if (!s_agents_building) { s_agents_torn = s_seq_on; return; }
     s_agents_building = false;
+    s_agents_torn = s_seq_gaps != s_agents_gaps;
+    if (s_agents_torn) { ESP_LOGW(TAG, "agents: torn %d", s_agent_count); return; }
     for (int i = 0; i < s_agent_count; i++) {
         const agent_store_t *a = &s_agent_store[i];
         s_agent_rows[i] = (pro_agent_row_t){ a->id, a->name, a->engine, a->machine_id, a->machine, a->host, a->caps_off };
@@ -715,7 +857,7 @@ bool pro_cable_send_notif_read(const char *agent_id, const char *read_token)
     cJSON *root = msg("notif.read");
     msg_string(&root, "agentId", agent_id);
     msg_string(&root, "readToken", read_token);
-    return send_json(root);
+    return send_update(root);   // a read receipt, no person's action
 }
 
 // notif.replace {items:[{agentId, name, machine, summary, question, readToken?}]}: the whole unread list. The rows point into
@@ -757,7 +899,7 @@ static void handle_question(const char *id, const cJSON *p)
     copy_cut(s_text, PRO_QUESTION_BYTES, prompt ? prompt : "Needs your answer");
     // Only a daemon that said question.tier means "told again" by it; anything else stays an alert.
     const char *tier = str_of(p, "tier");
-    const bool list = (atomic_load(&s_features) & CABLE_FEATURE_QUESTION_TIER) && tier && !strcmp(tier, "list");
+    const bool list = supports(CABLE_FEATURE_QUESTION_TIER) && tier && !strcmp(tier, "list");
     pro_app_question(id, request, s_text, list);
 }
 
@@ -765,7 +907,134 @@ static void handle_question_close(const char *id, const cJSON *p)
 {
     const char *request = str_of(p, "id");
     if (!request || !request[0] || strlen(request) >= 64) return;
-    pro_app_question_close(id);
+    pro_app_question_close(id, request);
+}
+
+// ── the Needs you rows, named by `needs: "v1"` in the hello (cable.md section 2), read as the round reads them ──────
+// A row is a claim that a card is open and that a press reaches its agent: an id that was cut would name another one, and
+// words that were cut would ask something else. So a row with a field that does not fit is dropped whole.
+
+// False: the field does not fit `cap`, or is no text. Only one that is not `must` may be empty or absent. `out` NULL: the
+// field is checked and not kept.
+static bool need_text(const cJSON *row, const char *key, char *out, size_t cap, bool must)
+{
+    const char *value = str_of(row, key);
+    if (!value) return !must && !cJSON_GetObjectItemCaseSensitive(row, key);
+    const size_t len = strlen(value);
+    if (len >= cap || (must && !len)) return false;
+    if (out) memcpy(out, value, len);
+    return true;
+}
+
+// An `m` row's `opts` (cable.md needs.pick): 1..3 choices, each a key of ht_need_keys and a label of 1..41 B, into
+// `row`. Any other shape is no menu: false, nothing kept, and the row stays the pane row it is without them.
+static bool need_opts(const cJSON *it, ht_need_t *row)
+{
+    const cJSON *opts = cJSON_GetObjectItemCaseSensitive(it, "opts"), *o = NULL;
+    const int count = cJSON_IsArray(opts) ? cJSON_GetArraySize(opts) : 0;
+    if (count < 1 || count > HT_NEED_OPTS) return false;
+    cJSON_ArrayForEach(o, opts) {
+        ht_need_opt_t *opt = &row->opt[row->opts];
+        const char *key = str_of(o, "key");
+        int k = 0;
+        while (k < HT_PICK_KEYS && (!key || strcmp(key, ht_need_keys[k]))) k++;
+        if (k == HT_PICK_KEYS || !need_text(o, "label", opt->label, sizeof opt->label, true)) {
+            memset(row->opt, 0, sizeof row->opt);
+            row->opts = 0;
+            return false;
+        }
+        opt->key = (uint8_t)k;
+        row->opts++;
+    }
+    return true;
+}
+
+// The `needs` list its frames are building, by its number; -1: none.
+static int s_needs_list = -1;
+
+// `needs` {items}: the whole list, replaced on arrival. A list that is not an array keeps the Pro's rows, as every
+// other malformed list does.
+static void handle_needs(const cJSON *p)
+{
+    const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
+    if (!supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
+    static EXT_RAM_BSS_ATTR ht_need_t rows[HT_NEEDS_MAX];   // 10.6 KB: too much for a stack, or for internal RAM
+    // A list of more rows than a frame holds comes in several (#5826): each names its list and its first row's place, and
+    // all but the last say `more`. The rows shown stay until the last lands. One of another list, or after a lost one, is
+    // left out, and so is all that follows it.
+    static int seen, n;   // the items read of this list, and the rows kept of them
+    const cJSON *at = cJSON_GetObjectItemCaseSensitive(p, "offset"), *of = cJSON_GetObjectItemCaseSensitive(p, "list");
+    const int offset = cJSON_IsNumber(at) ? at->valueint : 0, list = cJSON_IsNumber(of) ? of->valueint : 0;
+    if (!offset) { seen = n = 0; s_needs_list = list; }
+    else if (list != s_needs_list || offset != seen) { s_needs_list = -1; return; }
+    seen += cJSON_GetArraySize(items);
+    cJSON_ArrayForEach(it, items) {
+        if (n >= HT_NEEDS_MAX) break;
+        ht_need_t *row = &rows[n];
+        memset(row, 0, sizeof *row);
+        // Nothing shows the machine, but a row whose `ageS` is not 0..99 days (needsAge, #5735) or whose `machine` does
+        // not fit is malformed and dropped whole, as the round's.
+        const cJSON *age = cJSON_GetObjectItemCaseSensitive(it, "ageS");
+        const char *kind = str_of(it, "kind");
+        if (!need_text(it, "id", row->id, sizeof row->id, true) ||
+            !need_text(it, "agentId", row->agent, sizeof row->agent, true) ||
+            !need_text(it, "name", row->name, sizeof row->name, false) ||
+            !need_text(it, "machine", NULL, sizeof row->name, false) ||
+            !need_text(it, "engine", row->engine, sizeof row->engine, false) ||
+            !need_text(it, "text", row->text, sizeof row->text, true) ||
+            !need_text(it, "where", row->where, sizeof row->where, false) || !kind ||
+            !cJSON_IsNumber(age) || !(age->valuedouble >= 0 && age->valuedouble <= HT_NEEDS_AGE_MAX_S)) continue;
+        row->age_s = (uint32_t)age->valuedouble;
+        if (!strcmp(kind, "card")) row->kind = HT_NEED_CARD;
+        else if (!strcmp(kind, "wait")) row->kind = HT_NEED_WAIT;
+        else if (!strcmp(kind, "pane")) row->kind = HT_NEED_PANE;
+        else continue;
+        // An unknown letter is a button of a later daemon's.
+        bool menu = false;
+        for (const char *act = str_of(it, "act"); act && *act; act++) {
+            if (*act == 'v') row->act |= HT_NEED_VOICE;
+            else if (*act == 'c') row->act |= HT_NEED_CLARIFY;
+            else if (*act == 'm') menu = true;
+        }
+        // `m`: Claude Code's usage-limit menu, a pane row (#5326). Its choices are drawn only when they came whole.
+        if (menu && row->kind == HT_NEED_PANE && need_opts(it, row)) row->act |= HT_NEED_PICK;
+        row->ring = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "ring"));
+        row->take = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "take"));
+        n++;
+    }
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "more"))) return;
+    s_needs_list = -1;
+    pro_app_needs(rows, n);
+}
+
+// `needs.text` {id, text}: a card's whole text. One that was cut would ask something else, so it is dropped whole.
+static void handle_needs_text(const cJSON *p)
+{
+    const char *id = str_of(p, "id"), *text = str_of(p, "text");
+    if (!supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id ||
+        !text || !text[0] || strlen(text) >= HT_NEEDS_TEXT_BYTES) return;
+    pro_app_needs_text(id, text);
+}
+
+// `clarify.result` {id, requestId, ok, message?}. A message that does not fit is left out: the page has its own words.
+static void handle_clarify_result(const cJSON *p)
+{
+    const char *id = str_of(p, "id"), *request = str_of(p, "requestId"), *message = str_of(p, "message");
+    if (!supports(CABLE_FEATURE_NEEDS) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id ||
+        !request || !request[0] || strlen(request) >= sizeof ((ht_needs_t *)0)->request) return;
+    if (message && strlen(message) >= sizeof ((ht_needs_t *)0)->line) message = NULL;
+    pro_app_clarify_result(id, request, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "ok")), message);
+}
+
+// `ask.done` {agentId, ask, ok} (#5643): the answer to one of the pet's asks, whole or not at all.
+static void handle_ask_done(const cJSON *p)
+{
+    const char *agent = str_of(p, "agentId"), *ask = ask_name(str_of(p, "ask"));
+    const cJSON *ok = cJSON_GetObjectItemCaseSensitive(p, "ok");
+    if (!agent_fits(agent) || !ask || !cJSON_IsBool(ok)) { s_bad++; return; }
+    pro_app_ask_done(agent, ask, cJSON_IsTrue(ok));
 }
 
 // ── the player library ──────────────────────────────────────────────────────────────────────────────
@@ -845,6 +1114,23 @@ static void handle_context(const cJSON *p)
                     cut_of(p, "engine", engine, sizeof engine) ? engine : "");
 }
 
+// ── the wall clock (cable.md section 2: `clock`) ─────────────────────────────────────────────────
+
+// `clock` {epochS, offsetMin, h24}: the computer's wall clock, taken whole or not at all. The rest screen shows it: a wrong
+// time would be shown as true, so a dropped frame keeps the last one (or none before the first). h24 is checked though the Pro
+// always shows 24-hour time: a frame wrong anywhere is not believed. A drop names the first field that failed.
+static void handle_clock(const cJSON *p)
+{
+    double epoch = 0, offset = 0;
+    const cJSON *h24 = cJSON_GetObjectItemCaseSensitive(p, "h24");
+    const char *bad = !whole_number(p, "epochS", 0, UINT32_MAX, &epoch)       ? "epochS"
+                      : !whole_number(p, "offsetMin", -720, 840, &offset) ? "offsetMin"
+                      : !cJSON_IsBool(h24)                                 ? "h24"
+                                                                           : NULL;
+    if (bad) { ESP_LOGI(TAG, "clock dropped: %s", bad); return; }
+    pro_app_wall((uint32_t)epoch, (int)offset);
+}
+
 // ── voice replies ───────────────────────────────────────────────────────────────────────────────────
 
 static void handle_voice_transcript(const char *agent_id, const cJSON *p)
@@ -858,14 +1144,22 @@ static void handle_voice_transcript(const char *agent_id, const cJSON *p)
         msg_string(&root, "agentId", agent_id);
         send_json(root);
     }
-    pro_app_voice_result(PRO_VOICE_OK, agent_id ? agent_id : "");
+    pro_app_voice_result(PRO_VOICE_OK, agent_id ? agent_id : "", str_of(p, "uploadId"));
 }
 
 static void handle_voice_error(const cJSON *p)
 {
     if (!upload_matches(str_of(p, "uploadId"))) return;
     const char *message = cut_of(p, "message", s_verb, sizeof s_verb);
-    pro_app_voice_result(PRO_VOICE_ERROR, message ? message : "");
+    pro_app_voice_result(PRO_VOICE_ERROR, message ? message : "", str_of(p, "uploadId"));
+}
+
+// A toast with no words has nothing to show: refused and counted.
+static void handle_toast(const cJSON *p)
+{
+    const char *text = cut_of(p, "text", s_verb, sizeof s_verb);
+    if (!text || !text[0]) { s_bad++; return; }
+    pro_app_toast(text);
 }
 
 // ── session ─────────────────────────────────────────────────────────────────────────────────────────
@@ -874,7 +1168,9 @@ static void session_up(const cJSON *p)
 {
     atomic_store(&s_features, cable_features_parse(p));
     // On every welcome, the keepalive one too: a daemon that restarted inside the silence window may say otherwise now.
-    pro_app_apps_switch((atomic_load(&s_features) & CABLE_FEATURE_APPS_SWITCH) != 0);
+    pro_app_apps_switch(supports(CABLE_FEATURE_APPS_SWITCH));
+    pro_app_needs_on(supports(CABLE_FEATURE_NEEDS), supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
+    pro_app_asks_on(supports(CABLE_FEATURE_ASK));
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *name = str_of(machine, "name");
     copy_cut(s_machine_name, sizeof s_machine_name, name ? name : "Machine");
@@ -884,13 +1180,18 @@ static void session_up(const cJSON *p)
     snprintf(previous, sizeof previous, "%s", s_machine_id);
     if (mid) copy_cut(s_machine_id, sizeof s_machine_id, mid); else s_machine_id[0] = 0;
     const bool was = atomic_load(&s_session);
-    const bool moved = was && strcmp(previous, s_machine_id) != 0;
+    // Against what the screen shows, so the same computer's welcome after an unplug is not another host.
+    const bool moved = s_shown && strcmp(previous, s_machine_id) != 0;
     atomic_store(&s_session, true);
     if (!was) {
         // Route the log through the link only once a peer is listening. Unplugged, the port stays an ordinary
         // console and `idf.py monitor` behaves as it always has.
         cable_link_set_log_framing(true);
         ESP_LOGI(TAG, "session up: %s", s_machine_name);
+        if (s_host_at_us >= 0) {   // the replug's target is under 1 s; this reads it from the field
+            ESP_LOGI(TAG, "session up %lld ms after host", (long long)((esp_timer_get_time() - s_host_at_us) / 1000));
+            s_host_at_us = -1;
+        }
         if (s_replugs) ESP_LOGW(TAG, "usb: came back after %u self re-plug(s)", s_replugs);
         s_replugs = 0;
         fw_confirm_session_up((uint32_t)(esp_timer_get_time() / 1000));   // starts the clock a fresh image is confirmed on (fw_update.h)
@@ -899,36 +1200,57 @@ static void session_up(const cJSON *p)
     // Anything held belonged to another host. Drop a half-streamed roster before its end can make it current.
     cable_machines_clear(&s_machines);
     s_agents_building = false;
+    s_agents_torn = false;
     s_agent_count = 0;
     atomic_store(&s_lib_requested, false);
-    pro_app_link(true, s_machine_name);
+    // The same computer back inside the hold: pro_app would read another link-up as a new host and empty the app ring.
+    // It relinks instead, asking again for the library whose request the unplug dropped.
+    if (!s_shown || moved) pro_app_link(true, s_machine_name);
+    else pro_app_relink();
+    s_shown = true;
     // ASK FOR BOTH, EXPLICITLY: a rebooted device greets with the same mac and version, which the daemon reads as a
     // keepalive and answers with nothing.
     send_json(msg("machines.list"));
     send_json(msg("agents.list"));
-    if (!was) last_words_report();   // now that someone is listening: why this boot happened
+    if (!was) {   // now that someone is listening: why this boot happened
+        last_words_report();
+        power_report();
+    }
+}
+
+// The link half: the session and what was in flight on it. The screen keeps what it shows (session_down clears it), so a
+// replug inside the silence window loses nothing, and the next welcome is a new session.
+static void link_down(const char *why)
+{
+    if (!atomic_load(&s_session)) return;
+    atomic_store(&s_session, false);
+    atomic_store(&s_lib_requested, false);
+    s_agents_building = false;
+    s_agents_torn = false;
+    s_needs_list = -1;
+    s_seq_last = -1;
+    s_seq_on = false;
+    s_forgotten = false;
+    s_resync_pending = false;
+    s_lost_from = -1;
+    cable_link_reset_decoder();   // runs on the tick: whatever is half-received belonged to the session that ended
+    cable_link_set_log_framing(false);   // first: what follows should be readable on a plain monitor
+    ESP_LOGI(TAG, "session down (%s)", why);
+    fw_confirm_session_down();   // an unplug never counts toward a fresh image's 30 s session
+    fw_update_abort("session down");
 }
 
 static void session_down(const char *why)
 {
-    if (!atomic_load(&s_session)) return;
-    atomic_store(&s_session, false);
+    if (!atomic_load(&s_session) && !s_shown) return;
+    link_down(why);
+    s_shown = false;
     atomic_store(&s_features, 0);
-    atomic_store(&s_lib_requested, false);
     // A row is a claim that something is reachable right now; with the cable gone nothing vouches for it.
     cable_machines_clear(&s_machines);
-    s_agents_building = false;
     s_agent_count = 0;
     s_machine_name[0] = 0;
     s_machine_id[0] = 0;
-    s_seq_last = -1;
-    s_seq_on = false;
-    s_resync_pending = false;
-    cable_link_reset_decoder();   // runs on the tick: whatever is half-received belonged to the session that ended
-    cable_link_set_log_framing(false);   // first: what follows should be readable on a plain monitor
-    ESP_LOGI(TAG, "session down (%s)", why);
-    fw_confirm_session_down();
-    fw_update_abort("session down");
     pro_app_machines(s_machines.rows, 0, "");
     pro_app_link(false, NULL);
 }
@@ -945,10 +1267,10 @@ static void handle_message(const cJSON *root)
     // Everything else belongs to a session: before the welcome (or after the session ended) there is no link for
     // pro_app to show, so a stray frame must not build a roster or open a question on a screen that says "Not connected".
     if (!atomic_load(&s_session)) { s_unknown++; return; }
-    if (!strcmp(t, "agents.begin")) { s_agent_count = 0; s_agents_building = true; return; }
+    if (!strcmp(t, "agents.begin")) { s_agent_count = 0; s_agents_building = true; s_agents_gaps = s_seq_gaps; return; }
     if (!strcmp(t, "agent")) { handle_agent(p); return; }
     if (!strcmp(t, "agents.end")) { handle_agents_end(p); return; }
-    if (!strcmp(t, "agent.updated")) { send_json(msg("agents.list")); return; }   // cheapest correct answer: re-ask
+    if (!strcmp(t, "agent.updated")) { send_update(msg("agents.list")); return; }   // cheapest correct answer: re-ask
     if (!strcmp(t, "machines.begin")) { cable_machines_begin(&s_machines); return; }
     if (!strcmp(t, "machine")) { stage_machine(p); return; }
     if (!strcmp(t, "machines.end")) { handle_machines_end(p); return; }
@@ -960,6 +1282,14 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "settings.set")) { handle_settings_set(p); return; }
     if (!strcmp(t, "notif.replace")) { handle_notif_replace(p); return; }
     if (!strcmp(t, "notif.seen")) { handle_notif_seen(p); return; }
+    if (!strcmp(t, "needs")) { handle_needs(p); return; }
+    if (!strcmp(t, "needs.text")) { handle_needs_text(p); return; }
+    if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
+    if (!strcmp(t, "ask.done")) { handle_ask_done(p); return; }
+    if (!strcmp(t, "clock")) { handle_clock(p); return; }
+    if (!strcmp(t, "wake")) { pro_app_host_wake(); return; }
+    if (!strcmp(t, "sleep")) { pro_app_host_sleep(); return; }
+    if (!strcmp(t, "toast")) { handle_toast(p); return; }
 
     if (!strcmp(t, "fw.offer")) {
         // A missing or mistyped field becomes NULL/0, which fw_update refuses (and answers with fw.error).
@@ -1003,9 +1333,23 @@ static void handle_message(const cJSON *root)
     }
 
     // Everything else the round dial uses (carry, draft, form, visit, workspace, selection, metrics,
-    // models, speech, toast, wifi...). Counted, never fatal.
+    // models, speech, wifi...). Counted, never fatal.
     s_unknown++;
     ESP_LOGD(TAG, "unhandled message '%s'", t);
+}
+
+// A refused frame's type for its measure line (the guard's or cJSON's refusal), from the first 32 bytes only: `{"t":"clock"` as the
+// daemon writes it (`t` first), else "other". Never the frame's own words: the line carries no name, id or text.
+static const char *refused_type(const uint8_t *payload, size_t payload_len)
+{
+    static const char head[] = "{\"t\":\"";
+    const size_t n = payload_len < 32 ? payload_len : 32, h = sizeof head - 1;
+    if (!payload || n <= h || memcmp(payload, head, h)) return "other";
+    const uint8_t *name = payload + h, *quote = memchr(name, '"', n - h);
+    if (!quote) return "other";
+    const size_t len = (size_t)(quote - name);
+    if (len == 5 && !memcmp(name, "clock", 5)) return "clock";
+    return "other";
 }
 
 void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, size_t payload_len, void *ctx)
@@ -1024,7 +1368,14 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
         return;
     }
     // Parse straight from the bounded frame; the guard caps depth and token count so cJSON fits the cable_link stack.
-    if (!cable_json_guard(payload, payload_len)) { s_bad++; ESP_LOGW(TAG, "frame refused by the guard: %u B", (unsigned)payload_len); return; }
+    // A refusal is a measure: its type, the reason and the size, never the frame's words.
+    cable_guard_why_t why;
+    if (!cable_json_guard(payload, payload_len, &why)) {
+        s_bad++;
+        ESP_LOGW(TAG, "frame refused by the guard: %s, %s, %u B", refused_type(payload, payload_len),
+                 cable_guard_why_name(why), (unsigned)payload_len);
+        return;
+    }
     const char *end = NULL;
     cJSON *root = cJSON_ParseWithLengthOpts((const char *)payload, payload_len, &end, false);
     if (root) {
@@ -1032,7 +1383,11 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
         while (end < limit && (*end == ' ' || *end == '\t' || *end == '\n' || *end == '\r')) end++;
         if (end != limit || !cJSON_IsObject(root)) { cJSON_Delete(root); root = NULL; }
     }
-    if (!root) { s_bad++; ESP_LOGW(TAG, "frame did not parse: %u B", (unsigned)payload_len); return; }
+    if (!root) {
+        s_bad++;
+        ESP_LOGW(TAG, "frame did not parse: %s, %u B", refused_type(payload, payload_len), (unsigned)payload_len);
+        return;
+    }
     s_last_rx_us = esp_timer_get_time();
     const char *kind = str_of(root, "t");
     track_seq(root, kind && !strcmp(kind, "welcome"));
@@ -1042,26 +1397,36 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
 
 // A frame lost on the way in (a bad CRC or a seq gap) may have been a roster push; `resync` (when the welcome advertises it, else the
 // old swarms.list + agents.list) asks the daemon for the whole snapshot: machines, swarms, agents, notices and open questions. During a transfer the resend logic covers it (the loss
-// is consumed, not replayed after). At most once per 2 s.
+// is consumed, not replayed after). At most once per 2 s. A torn agent list is asked for again until a whole one lands:
+// the daemon's own 2 s limit may have dropped the request, and a transfer does not repair it.
 static void link_resync(void)
 {
     static uint32_t seen;
     static int64_t last_us = -2000000;
     uint32_t corrupt = 0, discarded = 0;
     cable_link_counters(&corrupt, &discarded);
-    if ((corrupt == seen && !s_resync_pending) || !atomic_load(&s_session)) return;
+    if ((corrupt == seen && !s_resync_pending && !s_agents_torn) || !atomic_load(&s_session)) return;
     const int64_t now = esp_timer_get_time();
-    if (fw_update_active()) { seen = corrupt; s_resync_pending = false; return; }
+    if (fw_update_active()) { seen = corrupt; s_resync_pending = false; s_lost_from = -1; return; }
     if (now - last_us < 2000000) return;   // keep it pending; the next tick after the window answers
     seen = corrupt;
     s_resync_pending = false;
     last_us = now;
-    if (atomic_load(&s_features) & CABLE_FEATURE_RESYNC) {
-        send_json(msg("resync"));
+    if (supports(CABLE_FEATURE_RESYNC)) {
+        // `lost` names the seqs a gap skipped, so the daemon can replay what they carried (a summary is not in the
+        // snapshot). A bad CRC or a torn list alone names none: the bare frame.
+        cJSON *m = msg("resync");
+        if (m && s_lost_from >= 0) {
+            const double range[2] = {(double)s_lost_from, (double)s_lost_to};
+            cJSON *lost = cJSON_CreateDoubleArray(range, 2);
+            if (!msg_check(&m, lost && cJSON_AddItemToObject(m, "lost", lost))) cJSON_Delete(lost);
+        }
+        send_json(m);
     } else {   // a daemon that predates `resync`: the old refresh
-        send_json(msg("swarms.list"));
-        send_json(msg("agents.list"));
+        send_update(msg("swarms.list"));
+        send_update(msg("agents.list"));
     }
+    s_lost_from = -1;
 }
 
 // Before the silence check, so the clock starts at the session's last tick. Only a host that is there counts, but its
@@ -1097,10 +1462,43 @@ void pro_cable_tick(void *ctx)
     last_words_phase(LW_CABLE, fw_update_active() ? "ota" : "cable.read");
     last_words_rx((uint32_t)(s_last_rx_us / 1000));
     fw_update_tick((uint32_t)(esp_timer_get_time() / 1000));
+    config_store_tick();   // a brightness held back by its bound, once its second is up (#5477)
     link_resync();
     replug_tick(esp_timer_get_time());
-    if (atomic_load(&s_session) && esp_timer_get_time() - s_last_rx_us > (int64_t)SILENCE_MS * 1000)
+    const int64_t now = esp_timer_get_time();
+    const bool host = cable_link_host_present();
+    // Before the silence check, so a session that ends on this tick starts the count here. An arrival by the link's own rule:
+    // the host back from the self re-plug or a misread of the bus is the same host, and its 5 s do not start again.
+    if (atomic_load(&s_session) || (host && s_host_away)) s_alone_since_us = now;
+    // The raw read: the 300 ms rule is for leaving, not arriving. Not under a session: that is a blip the link rode
+    // through, and a session started later must not be timed from it.
+    if (host && !s_host_seen && !atomic_load(&s_session)) s_host_at_us = now;
+    s_host_seen = host;
+    if (host) s_gone_since_us = -1;
+    else if (s_gone_since_us < 0) s_gone_since_us = now;
+    const bool gone = s_gone_since_us >= 0 && now - s_gone_since_us >= (int64_t)HOST_GONE_MS * 1000;
+    s_host_away = !host && (s_host_away || gone);
+    if (gone) link_down("unplug");
+    // The screen holds for the welcome the next hello gets, at most 2 s off (HELLO_ALONE_MS), which relinks. The voice
+    // goes now: the new daemon never heard of the clip, and the cable still carries its PCM, so nothing else stops the mic.
+    if (s_forgotten) {
+        link_down("daemon restarted");
+        pro_voice_link_lost();
+    }
+    if ((atomic_load(&s_session) || s_shown) && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000)
         session_down("silence");
+    // No host is the link's own rule (HOST_GONE_MS): the self re-plug and a misread of the bus take the host away for less,
+    // and the line on the glass stays through them rather than flash "Check the USB cable.".
+    const pod_link_hint_t hint = atomic_load(&s_session) ? POD_HINT_NONE
+                               : gone ? POD_HINT_NO_COMPUTER
+                               : !host ? s_link_hint
+                               : now - s_alone_since_us >= (int64_t)OPEN_APP_HINT_MS * 1000 ? POD_HINT_OPEN_APP
+                               : POD_HINT_NONE;
+    // Only on a change: this runs on every read and the setter takes pro_app's lock.
+    if (hint != s_link_hint) {
+        s_link_hint = hint;
+        pro_app_link_hint(hint);
+    }
 }
 
 static void hello_task(void *arg)
@@ -1108,14 +1506,13 @@ static void hello_task(void *arg)
     (void)arg;
     // Reserve the task before exposing the reader: it must not send until the USB driver is ready.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    int64_t next_hello_us = 0;
+    hello_pace_t pace = {0};
     for (;;) {
-        const int64_t now = esp_timer_get_time();
-        if (now >= next_hello_us) {
-            send_hello();
-            next_hello_us = now + (int64_t)(atomic_load(&s_session) ? HELLO_SESSION_MS : HELLO_ALONE_MS) * 1000;
-        }
-        vTaskDelay(pdMS_TO_TICKS(250));
+        // Reads only the host presence and the session flag: the link's state is the reader's to change.
+        if (hello_pace_due(&pace, esp_timer_get_time(), cable_link_host_present(), atomic_load(&s_session))) send_hello();
+        // A tick past HELLO_BURST_MS: the wake comes 251 ticks after the tick the clock was last read in, so always more
+        // than 250 ms after that read. An exact 250 ms lands a few µs either side of it, and an early one skips a turn.
+        vTaskDelay(pdMS_TO_TICKS(HELLO_BURST_MS) + 1);
     }
 }
 

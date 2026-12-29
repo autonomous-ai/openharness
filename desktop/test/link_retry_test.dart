@@ -6,6 +6,7 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/state/account_devices.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -21,6 +22,9 @@ class _Socket extends WsConn {
         onStatus: (_) {},
       );
   int closes = 0;
+  bool parked = false;
+  @override
+  bool get isParked => parked;
   Completer<void>? closing;
   @override
   Future<void> close() async {
@@ -114,6 +118,38 @@ void main() {
       });
     });
   }
+
+  test('said to be off after it said why it asks: it is linked, and off', () {
+    fakeAsync((clock) {
+      setup();
+      app.localFailureForTest('remote', 4404, 'MACHINE_REMOVED');
+      expect(state.linkAsk, LinkAsk.removed);
+      // A dial or a drop says nothing of the link.
+      app.connectionStatusForTest('remote', ConnectionStatus.connecting);
+      app.connectionStatusForTest('remote', ConnectionStatus.reconnecting);
+      expect(state.linkAsk, LinkAsk.removed);
+      socket.parked = true;
+      app.connectionStatusForTest('remote', ConnectionStatus.reconnecting);
+      expect(state.needsLink, isFalse);
+      expect(state.linkAskLine, isNull);
+      clock.elapse(const Duration(minutes: 1));
+      expect(state.nodeOnline, isFalse);
+      expect(socket.closes, 0);
+      app.dispose();
+      clock.flushMicrotasks();
+    });
+  });
+
+  test('a daemon that gives no reason says off of one not linked too', () {
+    fakeAsync((clock) {
+      setup();
+      socket.parked = true;
+      app.connectionStatusForTest('remote', ConnectionStatus.reconnecting);
+      expect(state.needsLink, isTrue);
+      app.dispose();
+      clock.flushMicrotasks();
+    });
+  });
 
   test('manual Connect bypasses backoff and is not replaced by a retry', () {
     fakeAsync((clock) {

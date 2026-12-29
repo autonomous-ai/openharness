@@ -2,14 +2,21 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { codexProvider, codexServer, codexTitles, codexTurnOpen, readCodexHead, rollouts } from './codex.js'
 import { scanMemo } from './support.js'
 import { type ProcessView, UNSETTLED } from './types.js'
 
 const dirs: string[] = []
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+beforeEach(() => {
+  // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
+  vi.stubEnv('PATH', '')
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
 function home(): string {
   const dir = mkdtempSync(join(tmpdir(), 'externals-codex-'))
   dirs.push(dir)
@@ -54,6 +61,14 @@ describe('readCodexHead', () => {
     const endless = join(dir, 'endless.jsonl')
     writeFileSync(endless, 'x'.repeat(1024 * 1024 + 10))
     expect(await readCodexHead(endless)).toBeNull()
+  })
+
+  it('reads a terminal\'s Codex its daemon runs as a terminal\'s, not an editor\'s', async () => {
+    // Codex 0.167+ runs a `codex` typed in a terminal as a client of its daemon (`codex app-server`), which writes the
+    // rollout as an app server's: `vscode`, from the TUI's own originator (Diego, CLI 0.6.90).
+    const dir = home()
+    const path = write(join(dir, 'daemon.jsonl'), [meta(C, 'vscode', 'codex-tui'), event('x')])
+    expect(await readCodexHead(path)).toEqual({ sessionId: C, cwd: '/work/cohorts', origin: 'terminal' })
   })
 })
 

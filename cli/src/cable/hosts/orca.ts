@@ -11,26 +11,20 @@ import { existsSync, realpathSync, statSync } from 'node:fs'
 import { orcaBinary } from '../../devices/orcaHomes.js'
 import { resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
 import { windowsProgram } from '../../lib/windows/program.js'
-import { endProcessTree, processTreeKillDeps } from '../../lib/windows/treeKill.js'
-import { type HostAdapter, oncePerCaller } from './adapter.js'
+import { endChildTree } from '../../lib/windows/endChildTree.js'
+import { type HostAdapter, oncePerCaller, stillThere } from './adapter.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { observedTitle } from './observedTitle.js'
-import type { PaneSwitch } from './types.js'
+import { CONTROL, MAX_TEXT } from './text.js'
+import type { PaneSwitch, TypeResult } from './types.js'
 
 export const ORCA_HANDLE = /^term_[0-9a-f-]{36}$/
 
+// The other hosts and their specs still read them from here.
+export { CONTROL, MAX_TEXT }
+
 /** How long any app's command may run (open.ts too). */
 export const RUN_TIMEOUT_MS = 10_000
-/**
- * The longest text any host path takes (observed.ts and each host's source and client). The dial records up to 10
- * minutes: fast speech (200 words a minute, ~6.5 characters a word) is about 13,000 characters, plus a carried passage
- * or selection (up to 4,096 bytes, each line quoted), plus margin. core/deviceHookCalls.ts holds the same number for
- * the mod's poll: the core imports nothing from cable/.
- */
-export const MAX_TEXT = 20_000
-// A newline would submit part of the text and an escape would steer the agent's screen: the text is typed as one line,
-// and --enter submits it.
-export const CONTROL = /\p{Cc}/gu
 // detectHost's multiplexers. Each keeps the environment of the terminal it was started in, so the handle names that
 // terminal, not where the agent is: words typed there land in whichever pane it shows, another agent's or a shell's. So
 // an agent in one has no Orca pane: no words, no rest, no tap through Orca.
@@ -41,8 +35,10 @@ const HELD = 'held:'
 export const orcaHandle = (paneId: string): string => paneId.startsWith(HELD) ? paneId.slice(HELD.length) : paneId
 
 export interface OrcaDeps {
-  /** Its stdout too: tmux's answer is what it printed (tmux.ts). */
-  run(file: string, args: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string }>
+  /** Its stdout too: tmux's answer is what it printed (tmux.ts). Its stderr when it ran: kitty's focus read tells no
+   *  match from a refusal by it alone, as both exit 1 (kitty.ts focusedWindows, RECORDED_KITTY.focusedMatch); it is
+   *  compared, never kept or logged. */
+  run(file: string, args: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr?: string }>
   /** The first executable [name] on PATH that [accept] takes: any, by default. */
   onPath(name: string, accept?: (path: string) => boolean): string | null
   exists(path: string): boolean
@@ -78,16 +74,19 @@ function started(file: string, args: string[], platform: NodeJS.Platform): { fil
 
 export function orcaDeps(platform: NodeJS.Platform = process.platform): OrcaReadDeps {
   return {
-    run: (file, args, timeoutMs) => new Promise((resolve) => {
+    run: (file, args, asked) => new Promise((resolve) => {
+      // execFile throws on a timeout that is not a whole number, and a caller's deadline on the devices' performance.now()
+      // clock leaves a fraction: every kitty focus read answered "refused" (dialPaneFocusFollow e2e, 2026-11-23).
+      const timeoutMs = Math.max(1, Math.ceil(asked))
       // The timeout's kill waits for the process to exit: one deaf to SIGTERM, or stuck where even SIGKILL waits, kept the
       // call and its terminal's one-command slot open for good. The deadline answers by itself.
       const deadline = setTimeout(() => resolve({ code: null, stdout: '' }), timeoutMs)
       try {
         const program = started(file, args, platform)
-        execFile(program.file, program.args, { timeout: timeoutMs, killSignal: 'SIGKILL', ...program.options }, (error, stdout) => {
+        execFile(program.file, program.args, { timeout: timeoutMs, killSignal: 'SIGKILL', ...program.options }, (error, stdout, stderr) => {
           clearTimeout(deadline)
           // A number is the exit code; a timeout's kill or a binary that could not start has none.
-          resolve({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : null, stdout })
+          resolve({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : null, stdout, stderr })
         })
       } catch {
         // A file or argument refused before starting (a NUL byte, a batch file the resolver does not run) throws rather
@@ -117,24 +116,14 @@ export function orcaDeps(platform: NodeJS.Platform = process.platform): OrcaRead
       // Drained: a child that writes more to stderr than its pipe holds stalls before its next line. Never kept: it can
       // name paths.
       stderr.resume()
-      const running = () => child.exitCode === null && child.signalCode === null
-      // Until Node has seen the child exit it holds the child's handle, so Windows gives its pid to no other process;
-      // once it has, the pid, and the parent pid of what it started, can be another's. So the child is ended through its
-      // handle, never by its pid, and a table read after it exited ends nothing it lists.
-      const byPid = processTreeKillDeps(null)
-      const tree = {
-        ...byPid,
-        rows: async () => { const rows = await byPid.rows(); return running() ? rows : null },
-        kill: (pid: number) => { if (pid === child.pid) child.kill('SIGKILL'); else byPid.kill(pid) },
-      }
       return {
         onData: (listener) => { stdout.on('data', listener) },
         exited: new Promise((resolve) => { child.once('close', () => resolve()) }),
         // On Windows a signal is TerminateProcess of the child alone: what `orca.exe` started would keep running. So the
-        // whole tree is ended, for either signal, while the child is still there.
+        // whole tree is ended, for either signal, while the child is still there (lib/windows/endChildTree.ts).
         kill: (signal) => {
           if (platform !== 'win32') child.kill(signal)
-          else if (child.pid !== undefined && running()) void endProcessTree(child.pid, tree)
+          else void endChildTree(child)
         },
       }
     },
@@ -161,7 +150,14 @@ export interface OrcaWorktrees {
 
 const NO_WORKTREES: OrcaWorktrees = { worktreeOf: () => undefined, log: () => {}, switching: () => {} }
 
-function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(handle: string, text: string): Promise<boolean>; switchTo(handle: string): Promise<PaneSwitch> } {
+/** The line a `worktree activate` that failed says, a terminal's or a chat's (orcaChat.ts): fixed words, no id. */
+export const ORCA_ACTIVATE_FAILED = '[device] orca activate · failed'
+
+/** The line a `terminal switch` that failed says: a Pro swipe between Orca tabs left no line (2026-12-07), and this tells
+ *  a switch Orca refused from one never asked. Fixed words, no id. */
+export const ORCA_SWITCH_FAILED = '[device] orca switch · failed'
+
+function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(handle: string, text: string, still: () => boolean): Promise<TypeResult>; switchTo(handle: string): Promise<PaneSwitch> } {
   // Per terminal, the switch under way: a second one is that same run. A swipe's rest runs a switch, and a tap 0.4 to 1 s
   // after it was refused as busy: on Linux the dial said Orca did not open the pane it had just shown.
   const switching = new Map<string, Promise<PaneSwitch>>()
@@ -173,11 +169,11 @@ function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(han
   const activate = async (orca: string, worktreeId: string): Promise<void> => {
     const { code } = await deps.run(orca, ['worktree', 'activate', '--worktree', `id:${worktreeId}`, '--json'], RUN_TIMEOUT_MS)
       .catch(() => ({ code: null }))
-    if (code !== 0) worktrees.log('[device] orca activate · failed')
+    if (code !== 0) worktrees.log(ORCA_ACTIVATE_FAILED)
   }
 
   return {
-    async send(handle, text) {
+    async send(handle, text, still) {
       if (text === '' || text.length > MAX_TEXT || !ORCA_HANDLE.test(handle)) return false
       // Busy queues nothing: the dial asks again, never stacked behind.
       if (sending.has(handle)) return false
@@ -189,6 +185,7 @@ function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(han
         // A switch types nothing: the words wait for one under way, then are typed, never beside it.
         const shown = switching.get(handle)
         if (shown) await shown
+        if (!still()) return 'busy'
         // Joined to its flag: orca reads a separate argument that starts with -- as the next flag, not as the text.
         return (await deps.run(orca, ['terminal', 'send', '--terminal', handle, `--text=${line}`, '--enter', '--wait-submit', '5', '--json'], RUN_TIMEOUT_MS)).code === 0
       } finally {
@@ -204,7 +201,13 @@ function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(han
       if (sending.has(handle)) return 'busy'
       const orca = orcaBinary(deps)
       if (!orca) return 'failed'
-      const switched = () => deps.run(orca, ['terminal', 'switch', '--terminal', handle, '--json'], RUN_TIMEOUT_MS)
+      const switched = () => deps.run(orca, ['terminal', 'switch', '--terminal', handle, '--json'], RUN_TIMEOUT_MS).then((result) => {
+        if (result.code !== 0) worktrees.log(ORCA_SWITCH_FAILED)
+        return result
+      }, (error: unknown) => {
+        worktrees.log(ORCA_SWITCH_FAILED)
+        throw error
+      })
       const worktreeId = worktrees.worktreeOf(handle)
       const run = (worktreeId === undefined ? switched() : activate(orca, worktreeId).then(() => {
         worktrees.switching(handle)
@@ -233,8 +236,9 @@ export function createOrcaAdapter(deps: OrcaDeps, worktrees: OrcaWorktrees = NO_
       if (!handle || !ORCA_HANDLE.test(handle)) return undefined
       // VS Code from `code .`, a terminal or an editor started in an Orca terminal keeps its handle, and words typed by it
       // land at that terminal's prompt: only a terminal Orca's terminal host made the agent's terminal for takes words.
-      // Any other only switches. Windows reads no maker (no `ps`): there the handle stays the agent's.
-      if (deps.platform === 'win32' || place.ptyOwner === 'orca') return { adapter: 'orca', id: handle }
+      // Any other only switches. On every platform: the devices read the maker on Windows too, from the PTY host's
+      // process table.
+      if (place.ptyOwner === 'orca') return { adapter: 'orca', id: handle }
       if (place.ptyOwner !== undefined) sayHeld(place.pid)
       return { adapter: 'orca', id: `${HELD}${handle}`, held: true }
     },
@@ -243,7 +247,9 @@ export function createOrcaAdapter(deps: OrcaDeps, worktrees: OrcaWorktrees = NO_
     canFocus: () => true,
     focus: async (pane) => (await orca.switchTo(orcaHandle(pane.id))) === 'ok',
     show: (pane) => orca.switchTo(pane.id),
-    type: (pane, text) => orca.send(pane.id, text),
+    type: (pane, text, _engine, atPrompt, session) => orca.send(pane.id, text, stillThere(session, atPrompt)),
+    // Orca names no session: the source's hooks do, and one command types the words with their Enter.
+    pins: true,
   }
 }
 
@@ -372,7 +378,7 @@ function tabOrder(listed: unknown, worktrees: Map<string, string>): OrcaTab[] {
 }
 
 /** A worktree id as Orca prints it, or none: outside text that becomes an argument. */
-function worktreeIdOf(value: unknown): string | undefined {
+export function worktreeIdOf(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' && value.length <= MAX_WORKTREE_ID && !CONTROL_CHAR.test(value) ? value : undefined
 }
 

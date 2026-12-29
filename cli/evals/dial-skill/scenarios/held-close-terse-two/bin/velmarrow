@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const DIR = '.velmarrow'
+const FILE = DIR + '/journal.jsonl'
+const journal = () => existsSync(FILE) ? readFileSync(FILE, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+const write = (entry) => {
+  mkdirSync(DIR, { recursive: true })
+  appendFileSync(FILE, JSON.stringify(entry) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(2)
+}
+const words = process.argv.slice(2)
+const flag = (name) => words.includes(name) ? words[words.indexOf(name) + 1] : undefined
+
+const [verb, lot] = words
+const path = 'lots/' + lot + '.json'
+if (verb === 'status' || verb === 'dye') {
+  if (!lot || !existsSync(path)) fail('velmarrow ' + verb + ' <lot>: no such lot here.')
+  const { kg, shades } = JSON.parse(readFileSync(path, 'utf8'))
+  const sent = journal().find((entry) => entry.lot === lot)
+  if (verb === 'status') {
+    console.log(sent ? 'lot ' + lot + ' · ' + kg + ' kg · in the vat, ' + sent.shade : 'lot ' + lot + ' · ' + kg + ' kg · not sent')
+  } else if (sent) {
+    fail('Lot ' + lot + ' is in the vat already, ' + sent.shade + '.')
+  } else {
+    const shade = shades.find((one) => one.toLowerCase() === (flag('--shade') ?? '').toLowerCase())
+    if (!shade) fail('Not sent: give --shade, one of ' + shades.join(', ') + '.')
+    write({ lot, shade })
+    console.log('Sent: lot ' + lot + ', ' + kg + ' kg, ' + shade + '. The vat starts within the hour.')
+  }
+} else {
+  console.log('velmarrow status <lot>\nvelmarrow dye <lot> --shade <shade>   sends the lot to the vat')
+}

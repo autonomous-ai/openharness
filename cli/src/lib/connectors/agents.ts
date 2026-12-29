@@ -5,18 +5,19 @@
  * needs no config change, and an agent already running keeps working.
  *
  * Only entries Harness made are changed or removed: their names are recorded in projections.json, so a
- * server the person added by hand keeps its name and contents. A config that is not plain JSON (comments)
- * is left exactly as it is. Configs are replaced through a symlink, as engines/kit/folderTrust.ts does.
+ * server the person added by hand keeps its name and contents. A config that is not plain JSON (comments), or not
+ * UTF-8, is left exactly as it is; one saved with a BOM is read past it (settingsText.ts). Configs are replaced through
+ * a symlink, as engines/kit/folderTrust.ts does.
  */
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync, mkdirSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { defaultCodexHome, listCodexProfiles } from '../codexProfiles.js'
-import { errorKind } from '../log.js'
+import { errorKind, hashOf } from '../log.js'
 import { managedNodePath } from '../nodeRuntime.js'
 import { ownProcessRuns } from '../ownProcess.js'
 import { atomicWriteFile } from '../secureState.js'
+import { settingsText } from '../settingsText.js'
 import { MCP_SHIM_SOURCE } from './mcpShimSource.js'
 import { CODE, locked, writePrivate, type Store } from './store.js'
 import { transport } from './rest.js'
@@ -24,6 +25,8 @@ import { socketPathIn } from '../localSocket.js'
 import { isPipePath } from '../windows/pipeAuth.js'
 import type { PipeTarget } from '../windows/pipeClient.js'
 import { BRIDGE_PIPE_FILE } from './bridge.js'
+import { pathEntries } from '../../config/localPath.js'
+import { envHome } from '../accountHome.js'
 
 const validPort = (port: unknown): port is number => typeof port === 'number' && Number.isInteger(port) && port >= 0 && port < 65536
 
@@ -151,11 +154,11 @@ function writeShim(vault: Store): string {
   return path
 }
 
-function home(env: NodeJS.ProcessEnv): string { return env.HOME || homedir() }
+function home(env: NodeJS.ProcessEnv): string { return envHome(env) }
 
 function onPath(binary: string, env: NodeJS.ProcessEnv): boolean {
   const names = process.platform === 'win32' ? [binary + '.cmd', binary + '.exe', binary] : [binary]
-  return (env.PATH ?? '').split(delimiter).some(dir => dir && names.some(name => existsSync(join(dir, name))))
+  return pathEntries(env.PATH).some(dir => names.some(name => existsSync(join(dir, name))))
 }
 
 /** Replace a config atomically, through a symlink, keeping its permissions. */
@@ -202,7 +205,7 @@ class JsonAgent implements Agent {
     if (this.profile && !within(this.profile, this.path)) return owned
     let data: Record<string, unknown> = {}
     if (existsSync(this.path)) {
-      try { data = JSON.parse(readFileSync(this.path, 'utf8')) } catch { return owned }
+      try { data = JSON.parse(settingsText(readFileSync(this.path))) } catch { return owned }
       if (!data || typeof data !== 'object' || Array.isArray(data)) return owned
     }
     const current = data[this.key]
@@ -237,7 +240,7 @@ class CodexAgent implements Agent {
     if (this.profile && !within(this.profile, this.path)) return owned
     let lines: string[] = []
     if (existsSync(this.path)) {
-      try { lines = readFileSync(this.path, 'utf8').split('\n') } catch { return owned }
+      try { lines = settingsText(readFileSync(this.path)).split('\n') } catch { return owned }
       if (lines.at(-1) === '') lines.pop()
     }
     const kept: string[] = []
@@ -277,16 +280,31 @@ export function agents(env: NodeJS.ProcessEnv = process.env): Agent[] {
   ]
 }
 
-let listedCodex: { key: string; at: number; folders: Set<string> } | null = null
+/** The Codex profiles this machine lists (the real paths). Not `complete` when discovery's bound cut it off: it may lack some. */
+interface CodexListing { folders: Set<string>; complete: boolean }
 
-/** The Codex profiles this machine lists (the real paths), read at most every 30 s: discovery reads shell startup files. */
-function codexProfileFolders(env: NodeJS.ProcessEnv): Set<string> {
+let listedCodex: { key: string; at: number; listing: CodexListing } | null = null
+
+/** The core waits 5 s for a launch's sync (core/connectorsLink.ts SYNC_WAIT_MS): its listing and the vault's lock end
+ *  within this of its start. */
+const LAUNCH_SYNC_MS = 4_500
+/** A listing's part of it: discovery's 3 s bound (lib/codexProfileDiscovery.ts), then what is left for the folders' looks,
+ *  each of which may wait on a disk that doesn't answer (accounts/answered.ts). The lock keeps half a second at least. */
+const LISTING_MS = 4_000
+
+/**
+ * The Codex profiles this machine lists, read at most every 30 s: discovery reads shell startup files. Only a complete listing
+ * is kept, so a cut-off one never stands in for the machine's profiles for half a minute (#5388). Within LISTING_MS: the
+ * folders not looked at by then are not in it, and it is not complete.
+ */
+async function codexProfileFolders(env: NodeJS.ProcessEnv): Promise<CodexListing> {
   const key = `${home(env)}\0${env.CODEX_HOME ?? ''}`
-  if (!listedCodex || listedCodex.key !== key || Date.now() - listedCodex.at > 30_000) {
-    const environment = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
-    listedCodex = { key, at: Date.now(), folders: new Set(listCodexProfiles([], { home: home(env), environment }).map(profile => profile.path)) }
-  }
-  return listedCodex.folders
+  if (listedCodex && listedCodex.key === key && Date.now() - listedCodex.at <= 30_000) return listedCodex.listing
+  const environment = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+  const { profiles, complete } = await listCodexProfiles([], { home: home(env), environment }, Date.now() + LISTING_MS)
+  const listing = { folders: new Set(profiles.map(profile => profile.path)), complete }
+  if (complete) listedCodex = { key, at: Date.now(), listing }
+  return listing
 }
 
 /** Test seam: forget the Codex profiles read so far. */
@@ -296,11 +314,11 @@ export function resetProfileCache(): void { listedCodex = null }
  * The agent for a Claude profile (CLAUDE_CONFIG_DIR) or Codex profile (CODEX_HOME) folder: the default homes' entries, in the
  * profile's own files. Its name carries the folder, so projections.json records what Harness wrote there apart from the default
  * home; an agent runs under the folder, so the engine counts as installed. It never writes through a link that leaves the folder.
- * Null for the default home (the default agent has it, wherever a link leads), for a folder that is not an absolute path and, with
- * [listed], for a Codex folder this machine does not list as a profile (a Claude folder is checked where the launch is asked for,
- * core/agents/launches.ts).
+ * Null for the default home (the default agent has it, wherever a link leads) and for a folder that is not an absolute path. Whether
+ * this machine lists a Codex folder as a profile is its callers' check, against a listing taken before the vault's lock (a Claude
+ * folder is checked where the launch is asked for, core/agents/launches.ts).
  */
-function profileAgent(engine: 'claude' | 'codex', folder: string, env: NodeJS.ProcessEnv, listed = true): Agent | null {
+function profileAgent(engine: 'claude' | 'codex', folder: string, env: NodeJS.ProcessEnv): Agent | null {
   if (!isAbsolute(folder)) return null
   const name = `${engine}:${folder}`
   if (engine === 'claude') {
@@ -308,24 +326,34 @@ function profileAgent(engine: 'claude' | 'codex', folder: string, env: NodeJS.Pr
     return new JsonAgent(name, 'claude', join(folder, '.claude.json'), env, 'mcpServers', claudeEntry, folder)
   }
   if (real(folder) === defaultCodexHome(home(env), env)) return null
-  if (listed && !codexProfileFolders(env).has(real(folder))) return null
   return new CodexAgent(join(folder, 'config.toml'), env, name, folder)
 }
 
 /**
- * The profile homes Harness has written entries into, from projections.json. A folder that is gone took its entries with it; one
- * that is no longer a profile of this machine has them taken out (`release`). Both are forgotten.
+ * How a log line names an agent: a profile's name carries its folder, which holds the person's user name, and Export logs sends
+ * the log off the machine. A profile is its engine and a tag, the same within a run (#5401); a default agent keeps its name.
  */
-function recordedProfiles(record: Record<string, unknown>, env: NodeJS.ProcessEnv): { gone: string[]; agents: Agent[]; release: Agent[] } {
+function logLabel(name: string): string {
+  const profile = /^(claude|codex):(.+)$/.exec(name)
+  return profile ? `${profile[1]} profile ${hashOf(profile[2])}` : name
+}
+
+/**
+ * The profile homes Harness has written entries into, from projections.json. A folder that is gone took its entries with it; a Codex
+ * one that a complete listing ([codex]) no longer holds has them taken out (`release`). Both are forgotten. A Codex home missing from
+ * a cut-off listing, or recorded with no listing taken ([codex] null: another writer recorded it after sync's look at the record), is
+ * left as it is: a listing that stopped at its bound does not know the folder is gone, so it takes nothing away (#5388).
+ */
+function recordedProfiles(record: Record<string, unknown>, env: NodeJS.ProcessEnv, codex: CodexListing | null): { gone: string[]; agents: Agent[]; release: Agent[] } {
   const found: { gone: string[]; agents: Agent[]; release: Agent[] } = { gone: [], agents: [], release: [] }
   for (const key of Object.keys(record)) {
     const match = /^(claude|codex):(.+)$/.exec(key)
     if (!match) continue
     const engine = match[1] as 'claude' | 'codex'
     const agent = existsSync(match[2]) ? profileAgent(engine, match[2], env) : null
-    if (agent) { found.agents.push(agent); continue }
-    const unlisted = existsSync(match[2]) ? profileAgent(engine, match[2], env, false) : null
-    if (unlisted) found.release.push(unlisted)
+    if (agent && (engine === 'claude' || codex?.folders.has(real(match[2])))) { found.agents.push(agent); continue }
+    if (agent && engine === 'codex' && !codex?.complete) continue
+    if (agent) found.release.push(agent)
     found.gone.push(key)
   }
   return found
@@ -354,7 +382,7 @@ function project(vault: Store, env: NodeJS.ProcessEnv, list: (record: Record<str
     }
     // One agent whose config cannot be written (a read-only home) leaves the others, and what was recorded, as they are.
     const attempt = (agent: Agent, work: () => void): void => {
-      try { work() } catch (error) { console.warn(`[connections] could not update ${agent.name}: ${errorKind(error)}`) }
+      try { work() } catch (error) { console.warn(`[connections] could not update ${logLabel(agent.name)}: ${errorKind(error)}`) }
     }
     const changed: Record<string, string[]> = {}
     for (const agent of targets) {
@@ -374,24 +402,45 @@ function project(vault: Store, env: NodeJS.ProcessEnv, list: (record: Record<str
 /**
  * Give every installed agent exactly the connections that have MCP tools, in its default home and in each profile home an agent
  * was launched under (syncProfileHome), so a connection made or removed later reaches a running profile's config too.
+ *
+ * The Codex profile listing is awaited before the vault's lock is taken, and only when the record holds a Codex profile home:
+ * discovery reads shell startup files and can take seconds (#5388: one stalled read held a listing 12 s), and the lock is every
+ * writer's, so it is never held across an await.
  */
-export function sync(vault: Store, env: NodeJS.ProcessEnv = process.env, list?: Agent[], platform: NodeJS.Platform = process.platform): Record<string, string[]> {
+export async function sync(vault: Store, env: NodeJS.ProcessEnv = process.env, list?: Agent[], platform: NodeJS.Platform = process.platform): Promise<Record<string, string[]>> {
+  const codex = !list && Object.keys(vault.file('projections.json')).some(key => key.startsWith('codex:')) ? await codexProfileFolders(env) : null
   return project(vault, env, record => {
     if (list) return { agents: list }
-    const profiles = recordedProfiles(record, env)
+    const profiles = recordedProfiles(record, env, codex)
     return { agents: [...agents(env), ...profiles.agents], gone: profiles.gone, release: profiles.release }
   }, undefined, platform)
 }
 
 /**
  * Give the agent about to run under [folder] (its Claude profile or Codex profile) the same entries the default home has. The
- * default home, a Codex folder this machine does not list as a profile and a link out of the folder change nothing. Called as an
- * agent launches, so it waits for the vault's lock for seconds, not the half minute a connection change may.
+ * default home, a Codex folder this machine does not list as a profile, a folder that is not there and a link out of the folder
+ * change nothing. Called as an agent launches, so it waits for the vault's lock for seconds, not the half minute a connection
+ * change may.
  */
-export function syncProfileHome(vault: Store, engine: 'claude' | 'codex', folder: string, env: NodeJS.ProcessEnv = process.env): string[] {
+export async function syncProfileHome(vault: Store, engine: 'claude' | 'codex', folder: string, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
   const agent = profileAgent(engine, folder, env)
   if (!agent) return []
-  // Desktop's "Add Claude account" names the folder before Claude Code makes it.
-  if (engine === 'claude') mkdirSync(folder, { recursive: true, mode: 0o700 })
-  return project(vault, env, () => ({ agents: [agent], remember: [agent.name] }), 3_000)[agent.name] ?? []
+  let waitMs = 3_000
+  if (engine === 'codex') {
+    const started = Date.now()
+    const listing = await codexProfileFolders(env)
+    if (!listing.folders.has(real(folder))) {
+      // Harness writes only into a folder the machine lists; the next sync with a complete listing reaches this one.
+      if (!listing.complete) console.warn('[connections] profile home not listed in time; launched with what its config holds')
+      return []
+    }
+    waitMs = Math.min(3_000, LAUNCH_SYNC_MS - (Date.now() - started))
+  }
+  // Not made: a Remove may have just deleted it (accounts/folders.ts), and made again it would be the folder of no account
+  // (#5896). Looked at last: from here to the write, the vault's lock and its wait too, this process runs nothing else.
+  if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
+    console.warn(`[connections] ${engine} profile home not there · nothing written`)
+    return []
+  }
+  return project(vault, env, () => ({ agents: [agent], remember: [agent.name] }), waitMs)[agent.name] ?? []
 }

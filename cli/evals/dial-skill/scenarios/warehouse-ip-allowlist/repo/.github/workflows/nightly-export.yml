@@ -1,0 +1,17 @@
+name: nightly export
+
+on:
+  schedule:
+    - cron: '15 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  export:
+    runs-on: [self-hosted, linux-v2]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm test
+      - run: npm run export:nightly
+        env:
+          GARNERLOFT_KEY: ${{ secrets.GARNERLOFT_KEY }}

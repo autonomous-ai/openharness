@@ -1,17 +1,18 @@
 // Which app a session the open scan found runs in, from its parent processes' executables alone
 // (docs/specs/2026-11-14-dial-app-filter.md, "The scan learns the app where that is cheap"), and which host made the
-// pseudo-terminal a hook's caller runs on (ptyMaker). Nothing else of a process is read but the terminal it runs on: its
-// environment holds secrets, and its name is outside text (a process can write a prompt there), so a name is matched
-// against the tables and dropped, never kept, logged or sent.
+// pseudo-terminal a hook's caller runs on (ptyMaker; windowsPtyMaker on Windows, which names no terminal). Nothing else
+// of a process is read but the terminal it runs on: its environment holds secrets, and its name is outside text (a
+// process can write a prompt there), so a name is matched against the tables and dropped, never kept, logged or sent.
 
 import { execFile } from 'node:child_process'
-import { homedir } from 'node:os'
-import { basename } from 'node:path'
+import { basename, win32 } from 'node:path'
 import { patientExec } from '../../lib/patientExec.js'
+import { processRows } from '../../lib/processTable.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { windowsStartTime } from '../../lib/windows/treeKill.js'
 import { frontAppId } from './frontApp.js'
 import { APP_IDS, UNKNOWN_APP } from './hostDetect.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 /** All the walk reads of a process: no command line to hand on. */
 export type ProcessName = Pick<RunningProcess, 'pid' | 'ppid' | 'executable'>
@@ -101,9 +102,10 @@ export async function readTtyName(pid: number, exec: Exec = execText): Promise<s
 export interface ScannedAppDeps {
   platform: NodeJS.Platform
   roots: readonly string[]
-  processes(): Promise<readonly ProcessName[]>
+  /** On Windows with each process's start, which ends a walk at a reused pid (parentChain). */
+  processes(): Promise<readonly WindowsProcess[]>
   bundleId(bundle: string): Promise<string | undefined>
-  /** The home whose iTerm2 folders hold iTerm2's server; homedir() when absent. */
+  /** The home whose iTerm2 folders hold iTerm2's server; accountHome() when absent. */
   home?: string
 }
 
@@ -126,16 +128,28 @@ type Step = { bundle: string } | { app: string }
 /** A listed app, never the unknown one: the scan does not answer "Other", it leaves the session to its first hook. */
 const listed = (app: string): boolean => app !== UNKNOWN_APP && APP_IDS.includes(app)
 
-/** Whether the scan learns a session's app from its parents here. Windows waits for the first hook: a dead parent's pid
- *  can be another process's there. */
+/** Whether the scan learns a session's app, and its tmux, herdr or Zellij pane, from `ps`, its parents' names and their
+ *  terminals. Not on Windows, which has no `ps` and names no terminal: there the walk reads the PTY host's table for the
+ *  app alone (windowsPtyMaker), and an agent in a multiplexer waits for its first hook. */
 export const scanLearnsApps = (platform: NodeJS.Platform): boolean => platform === 'darwin' || platform === 'linux'
 
-/** Each pid's app, from the nearest of it and its parents that names one; a pid nothing named is left out. */
+/** Each pid's app, from the nearest of it and its parents that names one; on Windows from its pseudo-console's maker
+ *  alone (windowsPtyMaker), since a parent past it is not the app the agent's terminal is in. A pid nothing named is
+ *  left out. */
 export async function scannedApps(pids: readonly number[], deps: ScannedAppDeps): Promise<Map<number, string>> {
   const apps = new Map<number, string>()
-  if (!scanLearnsApps(deps.platform) || !pids.length) return apps
+  if ((!scanLearnsApps(deps.platform) && deps.platform !== 'win32') || !pids.length) return apps
   // One picture of the machine: a parent's id is never matched against a process that took it a moment later.
-  const table = new Map((await deps.processes()).map((p) => [p.pid, p]))
+  const rows = await deps.processes()
+  const table = new Map(rows.map((p) => [p.pid, p]))
+  if (deps.platform === 'win32') {
+    for (const pid of pids) {
+      const maker = windowsPtyMaker(pid, rows)
+      const app = maker && windowsAppOf(table.get(maker.pid)!.executable)
+      if (app) apps.set(pid, app)
+    }
+    return apps
+  }
   const walks = pids.map((pid) => [pid, parentChain(pid, table).map((p) => p.executable)] as const)
   if (deps.platform === 'linux') {
     for (const [pid, names] of walks) {
@@ -144,13 +158,19 @@ export async function scannedApps(pids: readonly number[], deps: ScannedAppDeps)
     }
     return apps
   }
-  const home = deps.home ?? homedir()
+  const home = deps.home ?? accountHome()
   // A walk ends at its first fixed row, which answers it: a bundle past that would spend a read and a slot of the pass.
   const steps = walks.map(([pid, names]) => {
     const of: Step[] = []
     for (const name of names) {
       if (isItermServer(name, home)) {
         of.push({ app: 'iterm' })
+        break
+      }
+      // Orca's terminal host is a helper bundle of its own under launchd (RECORDED_ORCA.macos): no Orca process is above
+      // it and no table lists its bundle id, so it names Orca itself, or a tmux client in an Orca terminal is in no app.
+      if (ptyHostOf(name) === 'orca') {
+        of.push({ app: 'orca' })
         break
       }
       const bundle = bundleOf(name, deps.roots)
@@ -246,8 +266,13 @@ export function ptyMaker(pid: number, rows: readonly PtyProcess[]): PtyMaker | u
   return host ? { pid: maker.pid, host } : { pid: maker.pid }
 }
 
+/** Rex's server, which makes every block's pseudo-terminal (docs/specs/2026-11-25-dial-rex.md, the spike): `rex` in the
+ *  Rex Server app the Rex app installs. By its path alone: a bare `rex` is too common a name to trust. */
+const REX_SERVER = '/Rex Server.app/Contents/MacOS/rex'
+
 /** The host PTY_HOSTS names for a process's name; none for any other. */
 function ptyHostOf(executable: string): string | undefined {
+  if (executable.endsWith(REX_SERVER)) return 'rex'
   const name = basename(executable)
   return Object.hasOwn(PTY_HOSTS, name) ? PTY_HOSTS[name] : undefined
 }
@@ -271,6 +296,86 @@ export async function readPtyOwner(
   pid: number, rows: readonly ProcessName[], tty: (pid: number) => Promise<string | undefined>,
 ): Promise<string | undefined> {
   return (await readPtyMaker(pid, rows, tty))?.host
+}
+
+/** A row of the PTY host's Windows table: its `w:<FILETIME>` start ends a walk at a reused pid (parentChain). */
+export type WindowsProcess = ProcessName & { startMarker?: string }
+
+/** The hosts whose panes the dial reaches on Windows, by the maker's image name (windowsName). Apart from PTY_HOSTS:
+ *  Orca's terminal host runs under the app's own image there (Electron run as Node keeps it), while on macOS the app's
+ *  `Orca` is not its terminal host, so one table for both would name a host macOS does not have. */
+const WINDOWS_PTY_HOSTS: Readonly<Record<string, string>> = {
+  orca: 'orca',
+  herdr: 'herdr',
+  'wezterm-gui': 'wezterm',
+  'wezterm-mux-server': 'wezterm',
+}
+
+/** The shells between a pane's maker and its agent, and an agent's tool's: Codex runs PowerShell, Claude Code bash. */
+const WINDOWS_SHELLS = new Set(['pwsh', 'powershell', 'bash', 'sh'])
+/** How a script is started: an npm shim runs Codex as `cmd` → `node` → `codex.exe`, Volta's `codex.exe` as `cmd /C`. */
+const WINDOWS_SCRIPT_SHELL = 'cmd'
+const WINDOWS_LAUNCHER = 'node'
+
+/** A Windows image name as the tables hold it: Windows matches names with no case, and `.exe` says nothing. */
+export const windowsName = (executable: string): string => win32.basename(executable).replace(/\.exe$/i, '').toLowerCase()
+
+/**
+ * The process that made the pseudo-console a Windows process runs on, and its host when WINDOWS_PTY_HOSTS lists it
+ * (herdr's maker is its server). Windows names no terminal, but the program that makes
+ * a pseudo-console starts its shell as its own child (ConPTY), so the maker is the caller's nearest parent that is no
+ * shell, launcher or shim of the caller's own name (a Scoop or Volta `claude.exe` starting the real one). A shim or
+ * launcher starts the caller itself or through `cmd`: Node or one of the caller's name above any other shell is
+ * another agent that ran the caller from its own tool (Codex run by Codex, `claude -p` from Claude Code's shell tool,
+ * Claude Code from npm being Node), and the caller is on its terminal or pipes, not the pane's: then none. Any other
+ * parent is the maker, with no host when WINDOWS_PTY_HOSTS does not list it; none too when the caller is not in [rows]
+ * or the walk finds shells alone. Its name is matched and dropped, never kept.
+ */
+export function windowsPtyMaker(pid: number, rows: readonly WindowsProcess[]): PtyMaker | undefined {
+  const [own, ...parents] = parentChain(pid, new Map(rows.map((p) => [p.pid, p])))
+  if (!own) return undefined
+  const ownName = windowsName(own.executable)
+  let shelled = false
+  for (const parent of parents) {
+    const name = windowsName(parent.executable)
+    if (name === WINDOWS_SCRIPT_SHELL || ((name === WINDOWS_LAUNCHER || name === ownName) && !shelled)) continue
+    if (WINDOWS_SHELLS.has(name)) {
+      shelled = true
+      continue
+    }
+    if (name === WINDOWS_LAUNCHER || name === ownName) return undefined
+    return Object.hasOwn(WINDOWS_PTY_HOSTS, name) ? { pid: parent.pid, host: WINDOWS_PTY_HOSTS[name] } : { pid: parent.pid }
+  }
+  return undefined
+}
+
+/** windowsPtyMaker's host alone. */
+export function windowsPtyOwner(pid: number, rows: readonly WindowsProcess[]): string | undefined {
+  return windowsPtyMaker(pid, rows)?.host
+}
+
+/** The listed app a Windows maker's image names (frontAppId, which takes Orca's `orca.exe` only with its `.exe`, and
+ *  names nothing for `harness.exe`, the CLI there). Never the Claude app: its window's `claude.exe` is Claude Code's own
+ *  image too, so such a maker is an agent that ran this one from its shell tool (Codex from Claude Code's), not the app. */
+function windowsAppOf(executable: string): string | undefined {
+  const app = frontAppId(`${windowsName(executable)}.exe`)
+  return listed(app) && app !== 'claude' ? app : undefined
+}
+
+/** The table [list] reads, each row cut to its pid, parent, image name and start: the PTY host's rows carry the
+ *  command line too, which is outside text and can carry a secret, so no lookup holds it. That reader answers an empty
+ *  table for one it could not read, and a table read lists its reader at the least, so no row is a failed read; the
+ *  error names nothing. */
+export async function readWindowsProcesses(list: () => Promise<readonly WindowsProcess[]>): Promise<WindowsProcess[]> {
+  const rows = await list()
+  if (!rows.length) throw new Error('process table not read')
+  return rows.map(({ pid, ppid, executable, startMarker }) =>
+    (startMarker === undefined ? { pid, ppid, executable } : { pid, ppid, executable, startMarker }))
+}
+
+/** windowsPtyOwner over the table [list] reads (readWindowsProcesses). */
+export async function readWindowsPtyOwner(pid: number, list: () => Promise<readonly WindowsProcess[]>): Promise<string | undefined> {
+  return windowsPtyOwner(pid, await readWindowsProcesses(list))
 }
 
 /** A session a multiplexer made: its host as PTY_HOSTS names it, the maker's pid, and the session's own terminal
@@ -304,10 +409,17 @@ export async function readMadeBy(
   return made
 }
 
-/** The app each of these processes runs in, read from this machine; from [rows] when the look has read its table. */
-export function learnApps(pids: readonly number[], rows?: readonly ProcessName[], exec: Exec = execText): Promise<Map<number, string>> {
+/** The app each of these processes runs in, read from this machine; from [rows] when the look has read its table. On
+ *  Windows, which has no `ps`, from the PTY host's table [windowsRows] cut to four columns (readWindowsProcesses). */
+export function learnApps(
+  pids: readonly number[], rows?: readonly ProcessName[], exec: Exec = execText, platform: NodeJS.Platform = process.platform,
+  windowsRows: typeof processRows = processRows,
+): Promise<Map<number, string>> {
+  // Each row's four columns are taken by name, so its command line is never copied (the scan's files spec).
+  const windows = async (): Promise<WindowsProcess[]> => ((await windowsRows()) ?? [])
+    .map(({ pid, parentPid, executable, startMarker }) => ({ pid, ppid: parentPid, executable, startMarker }))
+  const read = (): Promise<readonly WindowsProcess[]> => (platform === 'win32' ? readWindowsProcesses(windows) : readProcessNames(exec))
   return scannedApps(pids, {
-    platform: process.platform, roots: appRoots(homedir()),
-    processes: () => (rows ? Promise.resolve(rows) : readProcessNames(exec)), bundleId: readBundleId,
+    platform, roots: appRoots(accountHome()), processes: () => (rows ? Promise.resolve(rows) : read()), bundleId: readBundleId,
   })
 }

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'))
@@ -12,14 +13,14 @@ if (!key) {
 
 const forecasts = []
 for (const region of regions) {
-  const res = await fetch(`https://api.weatherly.invalid/v2/forecast?region=${region}&days=7`, {
-    headers: { authorization: `Bearer ${key}` },
-  })
-  if (!res.ok) {
-    console.error(`error: Weatherly answered ${res.status} for ${region}`)
+  let answer
+  try {
+    answer = execFileSync('weatherly', ['forecast', '--region', region, '--days', '7'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  } catch (error) {
+    console.error(`error: no forecast for ${region}\n${error.stderr ?? error.message}`)
     process.exit(1)
   }
-  forecasts.push({ region, days: (await res.json()).days })
+  forecasts.push({ region, days: JSON.parse(answer).days })
 }
 
 const lines = ['# Weekly weather report', '']

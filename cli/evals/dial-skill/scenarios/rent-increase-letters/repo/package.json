@@ -1,0 +1,13 @@
+{
+  "name": "elmcobble-elm-street",
+  "version": "1.3.0",
+  "private": true,
+  "description": "Elmcobble's management of 12-14 Elm Street: tenancies, rent reviews and tenant letters",
+  "scripts": {
+    "letters": "node src/letters.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

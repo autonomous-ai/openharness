@@ -1,0 +1,47 @@
+ 
+  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m~/work[0m 
+ 
+[38;5;255m[48;5;236m                                                                                
+[1m›[0m[38;5;255m[48;5;236m [2mAsk Codex to do anything[0m[38;5;255m[48;5;236m                                                      
+                                                                                
+[39m[49m  [1m[38;5;255m?[0m[38;5;247m for shortcuts
+[39m 
+  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m~/work
+[0m 
+[38;5;255m[48;5;236m                                                                                
+[1m›[0m[38;5;255m[48;5;236m [2mAsk Codex to do anything[0m[38;5;255m[48;5;236m                                                      
+                                                                                
+[39m[49m  [38;5;223mGPT-6.3 Astra default[38;5;247m · [38;5;151m~/work
+[39m  [1m[38;5;255m←[0m[38;5;247m for agents · [1m[38;5;255m?[0m[38;5;247m for shortcuts
+
+
+[39m  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m~/work
+
+[0m  [1m[38;5;211mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra
+  performance at a lower cost.
+
+
+[1;2m[38;5;255m[48;5;237m› [0m[38;5;255m[48;5;237ma made-up first question
+
+
+[2m[39m[49m• [0mRead [4m[38;5;111m]8;;https://example.invalid/first\https://example.invalid/first[0m]8;;\ and then tell me.
+
+[2m  Worked for <1s • 21:11
+
+
+[1m[38;5;255m[48;5;237m› [0m[38;5;255m[48;5;237ma made-up second question
+
+[39m[49m 
+[2m◦[0m [2mWorking[0m [2m(5s • [0;1m[38;5;255mesc[0;2m to interrupt)
+[0m 
+[2m• [0mMessages to be submitted after next tool call[2m (press [0;1m[38;5;255mesc[0;2m to interrupt and send
+  immediately)
+  ↳ and ]8;;https://example.invalid/second\https://example.invalid/second]8;;\ too
+[0m[38;5;255m[48;5;236m                                                                                
+[1m›[0m[38;5;255m[48;5;236m [2mAsk Codex to do anything[0m[38;5;255m[48;5;236m                                                      
+                                                                                
+[39m[49m  [38;5;223mGPT-6.3 Astra default[38;5;247m · [38;5;151m~/work[38;5;247m · [38;5;147ma made-up first question
+[39m  [1m[38;5;255m←[0m[38;5;247m for agents · [1m[38;5;255m?[0m[38;5;247m for shortcuts

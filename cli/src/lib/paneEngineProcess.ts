@@ -2,11 +2,18 @@
  * Which process in a pane is the engine — asked of whichever terminal backend holds the pane. The backend
  * answers only for the pane's own root process; the walk below it is the process table's (processTable.ts).
  */
+import { execFile } from 'node:child_process'
+import { psEnv } from './childLocale.js'
+import { patientExec } from './patientExec.js'
+import { processExists } from './processLiveness.js'
 import { agentCommandOwnershipSnapshotAsync, type AgentCommandOwnershipSnapshot } from './engineBin.js'
+import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import type { AgentEngine } from '../engines/types.js'
 import { errorKind } from './log.js'
-import { registry, type ProcessIdentity, type RegisteredSession } from './registry.js'
-import { comparableStartMarker, enrichProcessRows, processRows, processTreePids, selectEngineProcess, type ProcessRow } from './processTable.js'
+import { paneServers } from './paneServers.js'
+import { registry, type LaunchPublication, type ProcessIdentity, type RegisteredSession } from './registry.js'
+import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+import { comparableStartMarker, enrichProcessRows, processRows, processTreePids, programName, selectEngineProcess, LSTART_MARKER_RE, parseProcessRow, withStartTicks, type ProcessRow } from './processTable.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { processIdentityOf, sameProcessIdentity, terminalRuntimeLabel } from './terminalRuntime.js'
 import type { TerminalRuntimeRef } from './terminalTypes.js'
@@ -31,11 +38,13 @@ export async function lookupPaneEngineProcess(
   backend: PaneRootSource,
   runtime: TerminalRuntimeRef,
   engine: AgentEngine,
+  /** The tmux server the agent's pane is on (paneServers.ts): the next server's pane of its number can run another's engine. */
+  server?: string,
   /** The table to read; the backend's own when it has one (a guest's host), else the machine's. */
   readRows: () => Promise<ProcessRow[] | null> = backend.processTable?.() ?? processRows,
 ): Promise<PaneProcessLookup> {
   const label = terminalRuntimeLabel(runtime)
-  const rootPid = await backend.rootProcess(runtime)
+  const rootPid = await backend.rootProcess(runtime, server)
   // tmux saying it has no such pane is an answer: the pane is gone. The reconciler asks exactly when a
   // pane has dropped out of `tmux list-panes`, and reading that as "could not ask" kept an agent whose
   // pane was killed counted as active for good. A failed call is still no evidence either way.
@@ -65,9 +74,39 @@ export async function resolvePaneEngineProcess(
   backend: PaneRootSource,
   runtime: TerminalRuntimeRef,
   engine: AgentEngine,
+  server?: string,
 ): Promise<ProcessIdentity | null> {
-  const found = await lookupPaneEngineProcess(backend, runtime, engine)
+  const found = await lookupPaneEngineProcess(backend, runtime, engine, server)
   return found.ok ? found.identity : null
+}
+
+const run = patientExec(execFile)
+
+/** Liveness of already identified Unix engines, without reading other processes' rows or any arguments. */
+export type EngineLiveness = RuntimeCheck['state']
+
+export function readEngineLiveness(identities: readonly ProcessIdentity[]): Promise<Map<ProcessIdentity, EngineLiveness>> {
+  const pids = [...new Set(identities.map(({ pid }) => pid))]
+  if (!pids.length) return Promise.resolve(new Map())
+  return new Promise((resolve) => {
+    run('ps', ['-p', pids.join(','), '-o', 'pid=,ppid=,state=,lstart='], { timeout: 2_000, env: psEnv() }, (err, stdout, stderr) => {
+      const result = new Map<ProcessIdentity, EngineLiveness>()
+      // Both BSD and procps exit 1, with no output, when no selected PID exists.
+      if (stderr.trim() || (err && (err.code !== 1 || stdout.trim()))) { resolve(result); return }
+      const rows = stdout.trim() ? stdout.trim().split('\n').map(parseProcessRow) : []
+      if (rows.some(row => !row || !LSTART_MARKER_RE.test(row.startMarker))) { resolve(result); return }
+      const live = new Map(withStartTicks(rows.filter(row => row !== null)).map(row => [row.pid, row]))
+      for (const identity of identities) {
+        const row = live.get(identity.pid)
+        const state = row?.executable[0]
+        result.set(identity, !row ? processExists(identity.pid) ? 'unknown' : 'gone'
+          : state === 'Z' || (process.platform === 'linux' && (state === 'X' || state === 'x')) ? 'gone'
+          : state === '?' || !LSTART_MARKER_RE.test(identity.startMarker) ? 'unknown'
+          : sameProcessIdentity(row, identity) ? 'alive' : 'gone')
+      }
+      resolve(result)
+    })
+  })
 }
 
 /**
@@ -95,7 +134,7 @@ export async function checkSessionRuntime<Ref extends TerminalRuntimeRef>(
   session: RegisteredSession,
   runtime: NoInfer<Ref>,
 ): Promise<RuntimeCheck> {
-  const found = await lookupPaneEngineProcess(backend, runtime, session.engine)
+  const found = await lookupPaneEngineProcess(backend, runtime, session.engine, paneServers.of(session.agentId, runtime))
   if (!found.ok) return { state: found.unknown ? 'unknown' : 'gone', reason: found.reason }
   const live = found.identity
   const saved = session.processIdentity
@@ -123,6 +162,50 @@ export async function checkSessionRuntime<Ref extends TerminalRuntimeRef>(
   }
   if (!saved) registry.updateProcessIdentity(session.sessionId, live)
   return { state: 'alive' }
+}
+
+/** What a Node engine runs as until it names itself (`programName` reads `node.exe` as `node`). */
+const NODE_RUNTIMES = new Set(['node', 'nodejs'])
+
+/** [observed] is the [recorded] process under the name it gave itself: a Node runtime that is one no longer. */
+export function renamedEngine(recorded: ProcessIdentity, observed: ProcessIdentity): boolean {
+  return sameProcessIdentity(recorded, observed)
+    && NODE_RUNTIMES.has(programName(recorded.executable)) && !NODE_RUNTIMES.has(programName(observed.executable))
+}
+
+/** A refresh saw the recorded engine renamed, as [observed]. Should one escape, it reads as the site's changed hold. */
+export class EngineRenamed extends IdentityReadUnavailable {
+  constructor(readonly observed: ProcessIdentity, reason: string) { super(reason) }
+}
+
+/**
+ * Publish a relaunched engine through [publish] (the site's own `registry.confirmLaunch`), whose [refresh] [look]s at
+ * the pane again; when that look sees the engine renamed, publish it once more under its new name, within the same
+ * [expires]. Claude Code installed with npm starts as `node` and sets `process.title`, which on Linux changes `comm`
+ * (measured 2026-11-24). A refresh that refused that rename left the row on a dead pid, the restart answered INTERNAL,
+ * and discovery made a second agent about 1.5 s later; #4584 covered only a rename between the wait's two looks. The
+ * re-write's refresh checks against the new name, which is no Node runtime's, so a second rename is refused.
+ */
+export async function publishEngine(
+  identity: ProcessIdentity,
+  look: () => Promise<ProcessIdentity | null>,
+  reasons: { gone: string; changed: string },
+  publish: (identity: ProcessIdentity, refresh: () => Promise<void>, expires: number) => Promise<LaunchPublication>,
+  expires: number = performance.now() + REGISTRY_WRITE_DEADLINE_MS,
+): Promise<LaunchPublication> {
+  const refresh = (recorded: ProcessIdentity) => async () => {
+    const observed = await look()
+    if (!observed) throw new IdentityReadUnavailable(reasons.gone)
+    if (sameProcessIdentity(recorded, observed) && observed.executable === recorded.executable) return
+    if (renamedEngine(recorded, observed)) throw new EngineRenamed(observed, reasons.changed)
+    throw new IdentityReadUnavailable(reasons.changed)
+  }
+  try {
+    return await publish(identity, refresh(identity), expires)
+  } catch (error) {
+    if (!(error instanceof EngineRenamed)) throw error
+    return publish(error.observed, refresh(error.observed), expires)
+  }
 }
 
 /**

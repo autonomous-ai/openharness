@@ -1,4 +1,4 @@
-import 'usage_source.dart';
+import 'usage_failure.dart';
 import 'usage_window.dart';
 
 /// Pure mapping of CLI-reported limit windows; performs no I/O.

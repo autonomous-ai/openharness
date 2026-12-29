@@ -1,0 +1,11 @@
+[
+  { "id": "ST-01", "street": "Quarry Bank", "crates": 11 },
+  { "id": "ST-02", "street": "Priory Close", "crates": 7 },
+  { "id": "ST-03", "street": "Long Row", "crates": 14 },
+  { "id": "ST-04", "street": "Sexton's Yard", "crates": 5 },
+  { "id": "ST-05", "street": "Beacon Road", "crates": 12 },
+  { "id": "ST-06", "street": "Tanner's Hill", "crates": 9 },
+  { "id": "ST-07", "street": "The Crescent", "crates": 13 },
+  { "id": "ST-08", "street": "Furnace Lane", "crates": 8 },
+  { "id": "ST-09", "street": "St Bride's", "crates": 10 }
+]

@@ -113,7 +113,7 @@ int? markerMatch(
   return null;
 }
 
-final _controls = RegExp(r'[\p{Cc}\p{Cf}]', unicode: true);
+final _controls = RegExp(r'[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', unicode: true);
 String _clean(String s) => s.replaceAll(_controls, '');
 
 /// Only `[\w.-]`: other runs, and runs of `-`, one `-`, none at either end, at

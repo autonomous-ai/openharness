@@ -1,0 +1,50 @@
+[
+  {
+    "id": "stollen-large",
+    "name": "Stollen (large)",
+    "price": 14.5,
+    "ingredients": ["wheat flour", "butter", "milk", "eggs", "almonds", "marzipan", "dried fruit", "sugar", "yeast"],
+    "allergens": ["gluten", "milk", "eggs", "nuts"],
+    "max_per_order": 4
+  },
+  {
+    "id": "mince-pies-6",
+    "name": "Mince pies, box of 6",
+    "price": 7.2,
+    "ingredients": ["wheat flour", "butter", "mincemeat", "sugar", "milk"],
+    "allergens": ["gluten", "milk"],
+    "max_per_order": 6
+  },
+  {
+    "id": "seeded-rye",
+    "name": "Seeded rye",
+    "price": 4.1,
+    "ingredients": ["rye flour", "water", "sunflower seeds", "sesame seeds", "salt", "rye starter"],
+    "allergens": ["gluten"],
+    "max_per_order": 3
+  },
+  {
+    "id": "panettone",
+    "name": "Panettone",
+    "price": 16,
+    "ingredients": ["wheat flour", "butter", "eggs", "milk", "candied peel", "raisins", "sugar", "yeast"],
+    "allergens": ["gluten", "milk", "eggs"],
+    "max_per_order": 2
+  },
+  {
+    "id": "sourdough-white",
+    "name": "White sourdough",
+    "price": 4.6,
+    "ingredients": ["wheat flour", "water", "salt", "starter"],
+    "allergens": ["gluten"],
+    "max_per_order": 4
+  },
+  {
+    "id": "gingerbread-house",
+    "name": "Gingerbread house kit",
+    "price": 12,
+    "ingredients": ["wheat flour", "butter", "golden syrup", "ginger", "eggs", "icing sugar"],
+    "allergens": ["gluten", "milk", "eggs"],
+    "max_per_order": 2
+  }
+]

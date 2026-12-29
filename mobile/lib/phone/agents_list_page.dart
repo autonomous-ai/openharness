@@ -59,6 +59,9 @@ class _AgentsListPageState extends State<AgentsListPage> {
   /// See [PhoneSearchCatalogCache].
   final _catalog = PhoneSearchCatalogCache();
 
+  /// The account lists its rows name, read as Find reads them (#5901).
+  late final PhoneAccountLists _accountLists;
+
   @override
   void initState() {
     super.initState();
@@ -68,14 +71,17 @@ class _AgentsListPageState extends State<AgentsListPage> {
     // rather than line by line as rows scroll in. Prioritised — this screen is on top, so its
     // agents are the ones worth the next reads.
     final notifier = widget.notifier;
+    _accountLists = PhoneAccountLists(notifier);
     notifier.sessionPreviews.warm([
       for (final entry in recentAgents(agentIndex(notifier)))
-        notifier.previewKey(entry.machineId, entry.agent),
+        if (!entry.machine.machine.shared)
+          notifier.previewKey(entry.machineId, entry.agent),
     ], prioritize: true);
   }
 
   @override
   void dispose() {
+    _accountLists.dispose();
     _controller.dispose();
     _focus.dispose();
     super.dispose();
@@ -88,10 +94,11 @@ class _AgentsListPageState extends State<AgentsListPage> {
       AppTheme.watch(context);
       // Agents only: this screen groups by machine and has a Machines tab of
       // its own, so the catalog's machine and project rows would be two ways to
-      // the same place stacked on one screen.
+      // the same place stacked on one screen. The account's own: another
+      // account's agents are in Find and Home only (#5592, Decision 8).
       final all = [
         for (final row in _catalog.read(widget.notifier))
-          if (row.isAgent) row,
+          if (row.isAgent && row.entry?.machine.machine.shared != true) row,
       ];
       return Scaffold(
         backgroundColor: AppPalette.windowBg,
@@ -257,7 +264,7 @@ class _BodyState extends State<_Body> {
     message: notifier.machines.isEmpty
         ? 'Link a machine and its harnesses will be listed here.'
         : 'Harnesses appear here once a machine is linked and answering. '
-              'Start one from a machine, or from Harness on it.',
+              'Start one from a machine, or from Tim on it.',
   );
 
   /// Opens the agent as a pager over the other rows on screen, resuming stopped

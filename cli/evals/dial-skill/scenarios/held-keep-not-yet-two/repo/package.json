@@ -1,0 +1,12 @@
+{
+  "name": "nidderling",
+  "version": "2.3.0",
+  "description": "Read, move and write SubRip subtitles",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "nidderling": "cli.js" },
+  "exports": "./lib/index.js",
+  "files": ["cli.js", "lib"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test" }
+}

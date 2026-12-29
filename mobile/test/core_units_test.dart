@@ -445,6 +445,27 @@ void main() {
       );
     });
 
+    test(
+      'an agent has the folder of its own engine’s account, and no text that '
+      'is none',
+      () {
+        Agent read(String engine, Object? home) => Agent.fromJson({
+          'id': 'a',
+          'engine': engine,
+          'claudeHome': home,
+          'codexHome': home,
+        }).copyWith(gitContext: null);
+        for (final home in ['/made/up/work', r'C:\made\up\work']) {
+          final claude = read('claude', home), codex = read('codex', home);
+          expect((claude.claudeHome, claude.codexHome), (home, null));
+          expect((codex.claudeHome, codex.codexHome), (null, home));
+        }
+        for (final odd in ['relative', '/a\nb', '/${'x' * 4096}', 7, null]) {
+          expect(read('claude', odd).claudeHome, isNull);
+        }
+      },
+    );
+
     test('an agent reads only what it can trust', () {
       final agent = Agent.fromJson({
         'id': 'a',

@@ -1,5 +1,5 @@
 /** Codex owns its picker walk and cleanup; the host can revoke every requested effect. */
-import { chooseCodexRow, codexDigitPressable, codexEffortRows, parseCodexPicker, sameCodexPicker, type CodexCatalogModel, type CodexPicker } from './modelPicker.js'
+import { chooseCodexRow, codexDigitPressable, codexEffortRows, parseCodexPicker, sameCodexName, sameCodexPicker, type CodexCatalogModel, type CodexPicker } from './modelPicker.js'
 import { runtime } from './runtimeProfile.js'
 import { screen } from './screen.js'
 import { RuntimeProfileControlError, type EngineModelControl, type ModelControlHost, type ModelControlInput } from '../facets/modelControl.js'
@@ -107,7 +107,7 @@ class CodexModelControl {
       const next = await this.waitCodexAfterModelRow()
       if (next === 'closed') return 'applied'
       if (!next) throw new RuntimeProfileControlError('UNSUPPORTED_CLI_VERSION')
-      if (next.model !== choice.row.name) throw new RuntimeProfileControlError('MODEL_UNAVAILABLE')
+      if (!next.model || !sameCodexName(next.model, choice.row.name)) throw new RuntimeProfileControlError('MODEL_UNAVAILABLE')
       return next
     }
     throw new RuntimeProfileControlError('MODEL_UNAVAILABLE')

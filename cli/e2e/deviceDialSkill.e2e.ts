@@ -2,11 +2,13 @@
  * Claude Code and Codex set up to ring the dial from its first attach (docs/plans/2026-11-17-dial-agents-always-on-design.md),
  * on the real daemon with a fake dial on the desk (harness/desk.ts), homes of the test's own and a fake Claude Code
  * recent enough for its plugin, whose `claude plugin` notes each call (harness/fakeEngine.mjs):
- * - a computer with no dial gets nothing; the first attach, with no command run, installs Claude Code's plugin and
- *   writes the skill in both default homes;
+ * - a computer with no dial gets nothing; the first attach, with no command run, installs Claude Code's plugin from
+ *   Harness's own marketplace folder and writes the skill in both default homes;
+ * - a CLI update writes the folder at its own version, and Claude Code's update is counted;
  * - a Codex in another home gets the skill once the open scan sees the rollout it holds, and a file 0.6.58 wrote in the
  *   default home is brought current; a skill the person deletes stays deleted, `disable` removes every copy Harness
- *   wrote and leaves a person's own, and `enable` brings it back with no restart;
+ *   wrote and leaves a person's own, and `enable` brings it back with no restart; a Codex in a home under the daemon's
+ *   temporary folder gets nothing in the same scans;
  * - Claude Code's `disable` stays through an attach, and its `enable` brings the plugin and the skill back;
  * - the plugin uninstalled with Claude Code's own `claude plugin` is never installed again, and its skill goes;
  * - with the plugin not on, a Claude agent Harness runs brings Claude Code's skill
@@ -18,22 +20,24 @@
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
-import { DIAL_PLUGIN_ID, DIAL_SKILL } from '../src/devices/dialSkill.js'
+import { harnessPath, thisComputer } from '../src/config/harnessHome.js'
+import { MIN_CODEX } from '../src/devices/codexPlugin.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILLS, DIAL_SKILL_NAMES } from '../src/devices/dialSkill.js'
+import { readSetup, writeSetup } from '../src/devices/dialSkillFiles.js'
 import { copyNode } from '../src/testing/placeNode.js'
+import { killServer, startTimes } from '../src/testing/spawnedRuns.js'
 import { VERSION } from '../src/version.js'
 import { LocalClient } from './harness/client.js'
-import { IsolatedDaemon, SOURCES_CLI, until } from './harness/daemon.js'
+import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import type { FakeDial } from './harness/fakeDial.js'
+import { fileBundle } from './harness/fileBundle.js'
 
-// The run's bundle when there is one (E2E_BUNDLE), as the daemon runs. Run from the caller's folder, where a bare
-// `--import tsx` would not resolve: tsx and the sources by their paths.
-const CLI_ENTRY = process.env.E2E_BUNDLE_PATH
-  ? [process.env.E2E_BUNDLE_PATH]
-  : SOURCES_CLI
+// The daemons and the commands on a build: from the sources the CLI carries no plugin to set up.
+const bundle = fileBundle()
 
 /**
  * Codex 0.167.1's app-server as the scan sees it: a process named `codex`, with no terminal, holding one rollout open.
@@ -48,7 +52,8 @@ process.stdout.write('held\\n')
 process.stdin.on('end', () => process.exit(0)).resume()
 `
 
-const skillOf = (home: string): string => join(home, 'skills', 'dial', 'SKILL.md')
+/** The skill's file in [home], under [name]: most homes here are Codex's. */
+const skillOf = (home: string, name = DIAL_SKILL_NAMES.codex): string => join(home, 'skills', name, 'SKILL.md')
 const read = (file: string): string | null => existsSync(file) ? readFileSync(file, 'utf8') : null
 const rollout = (folder: string): string => join(folder, `rollout-2026-11-16T00-00-00-${randomUUID()}.jsonl`)
 const INSTALL = `plugin install ${DIAL_PLUGIN_ID} --scope user`
@@ -64,6 +69,8 @@ const setupRecord = (d: IsolatedDaemon): { dial?: boolean; plugin?: string; home
 /** Whether the plugin is on in [claudeHome]'s user settings, Claude Code's own record. */
 const pluginOn = (claudeHome: string): boolean =>
   JSON.parse(read(join(claudeHome, 'settings.json')) ?? '{}').enabledPlugins?.[DIAL_PLUGIN_ID] === true
+/** Harness's folder Claude Code adds as its marketplace, where the paths rule puts it for the daemon's home. */
+const marketplaceFolder = (d: IsolatedDaemon): string => harnessPath('claude-marketplace', d.env.HOME!, process.platform, thisComputer(d.env))
 /** The log's lines that hold [text]. */
 const logLines = (d: IsolatedDaemon, text: string): string[] => d.log().split('\n').filter((line) => line.includes(text))
 /** The setup's lines and the tally's say counts and fixed words, never a path. */
@@ -78,19 +85,6 @@ const daemonLsofLines = (d: IsolatedDaemon, ...args: string[]): string[] =>
 /** The open files `lsof` shows the daemon. */
 const daemonLsof = (d: IsolatedDaemon, ...args: string[]): string[] =>
   daemonLsofLines(d, ...args).filter((line) => line.startsWith('n')).map((line) => line.slice(1))
-
-/** Each process whose executable is under [folder]: `comm` is that path on macOS, /proc says it on Linux. */
-function executablesUnder(folder: string): number[] {
-  const under = (path: string): boolean => path.startsWith(`${folder}/`)
-  if (process.platform === 'linux') {
-    return readdirSync('/proc').filter((name) => /^\d+$/.test(name)).filter((pid) => {
-      try { return under(readlinkSync(`/proc/${pid}/exe`)) } catch { return false }
-    }).map(Number)
-  }
-  return execFileSync('ps', ['-axww', '-o', 'pid=,comm=']).toString().split('\n')
-    .map((line) => line.trim().match(/^(\d+)\s+(.*)$/)).filter((match): match is RegExpMatchArray => !!match && under(match[2]))
-    .map((match) => Number(match[1]))
-}
 
 describe('the dial set up from its first attach', () => {
   let daemon: IsolatedDaemon | undefined
@@ -107,7 +101,7 @@ describe('the dial set up from its first attach', () => {
   /** A daemon with a fake dial's port, started, whose fake Claude Code is [claudeVersion]: by default recent enough for
    *  its plugin. */
   const fresh = async (claudeVersion = '2.1.287'): Promise<{ d: IsolatedDaemon; desk: Desk }> => {
-    const d = await IsolatedDaemon.create({ env: { CABLE_DISABLE: 'false' }, claudeVersion })
+    const d = await IsolatedDaemon.create({ scriptPath: bundle.path, env: { CABLE_DISABLE: 'false' }, claudeVersion })
     daemon = d
     const file = join(d.root, 'dials.json')
     d.env.HARNESSD_TEST_DIAL_PORT = file
@@ -124,9 +118,9 @@ describe('the dial set up from its first attach', () => {
     return dial
   }
 
-  /** The real command from source, with the daemon's environment, or [env] beside it. */
+  /** The real command from the file's bundle, with the daemon's environment, or [env] beside it. */
   async function device(d: IsolatedDaemon, words: string[], env: Record<string, string> = {}): Promise<{ code: number | null; err: string }> {
-    const child = spawn(process.execPath, [...CLI_ENTRY, 'device', ...words], { cwd: d.root, env: { ...d.env, ...env }, stdio: ['ignore', 'ignore', 'pipe'] })
+    const child = spawn(process.execPath, [bundle.path, 'device', ...words], { cwd: d.root, env: { ...d.env, ...env }, stdio: ['ignore', 'ignore', 'pipe'] })
     children.push(child)
     let err = ''
     child.stderr!.on('data', (chunk: Buffer) => { err += chunk.toString('utf8') })
@@ -159,16 +153,53 @@ describe('the dial set up from its first attach', () => {
     await until('the services to connect', () => d.log().includes('[services] search connected'), 30_000, 100)
     expect(d.log()).not.toContain('[harnessd] service devices started')
     expect(setupRecord(d)).toBeNull()
-    expect([read(skillOf(claudeHome)), read(skillOf(d.env.CODEX_HOME!))]).toEqual([null, null])
+    expect([read(skillOf(claudeHome, DIAL_SKILL_NAMES.claude)), read(skillOf(d.env.CODEX_HOME!))]).toEqual([null, null])
     expect(pluginCalls(d)).toEqual([])
 
     await plugged(desk)
-    await until('Codex\'s skill', () => read(skillOf(d.env.CODEX_HOME!)) === DIAL_SKILL, 45_000, 100)
+    await until('Codex\'s skill', () => read(skillOf(d.env.CODEX_HOME!)) === DIAL_SKILLS.codex, 45_000, 100)
     // Written once the plugin is on: Claude Code's own settings say so.
-    await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILL, 45_000, 100)
+    await until('Claude Code\'s skill', () => read(skillOf(claudeHome, DIAL_SKILL_NAMES.claude)) === DIAL_SKILLS.claude, 45_000, 100)
     expect(pluginCalls(d)).toContain(INSTALL)
+    // Added from Harness's own folder, by its absolute path: no git, no GitHub.
+    const folder = marketplaceFolder(d)
+    expect(pluginCalls(d)).toContain(`plugin marketplace add ${folder}`)
+    expect(pluginCalls(d).filter((call) => call.includes('--sparse') || call.includes('autonomous-ai/openharness'))).toEqual([])
+    expect(existsSync(join(folder, '.claude-plugin', 'marketplace.json'))).toBe(true)
+    // The hook Claude Code runs; Windows has no mode bits.
+    if (process.platform !== 'win32') expect(statSync(join(folder, 'plugins', 'harness-device', 'hooks', 'asked')).mode & 0o777).toBe(0o700)
     expect(setupRecord(d)).toMatchObject({ dial: true, plugin: VERSION })
     await until('the day\'s tally', () => logLines(d, '[device] dial setup · day ').length > 0, 30_000, 50)
+    noPathLogged(d)
+  })
+
+  it('a CLI update writes the plugin\'s folder at its version, and Claude Code\'s update is counted', async () => {
+    const { d, desk } = await fresh()
+    await plugged(desk)
+    await until('the plugin recorded', () => setupRecord(d)?.plugin === VERSION, 45_000, 50)
+    const manifest = join(marketplaceFolder(d), 'plugins', 'harness-device', '.claude-plugin', 'plugin.json')
+    const built = JSON.parse(readFileSync(manifest, 'utf8')) as { version: string }
+
+    // As an older CLI left them: its version in the record and in the folder, which Claude Code reads its plugin from.
+    await desk.unplug('E2E-A')
+    await d.stop()
+    const older = '0.0.0+00000000'
+    expect(built.version).not.toBe(older)
+    writeFileSync(manifest, `${JSON.stringify({ ...built, version: older }, null, 2)}\n`)
+    const { unread, ...setup } = readSetup(d.dataDir)
+    expect(unread).toBeUndefined()
+    expect(writeSetup(d.dataDir, { ...setup, plugin: '0.0.0' })).toBeUndefined()
+    const calls = pluginCalls(d).length
+    await d.start()
+    await plugged(desk)
+
+    await until('the update counted', () => logLines(d, '[device] dial setup · claude · updated').length > 0, 45_000, 50)
+    expect(JSON.parse(readFileSync(manifest, 'utf8'))).toEqual(built)
+    expect(setupRecord(d)).toMatchObject({ plugin: VERSION })
+    const since = pluginCalls(d).slice(calls)
+    expect(since).toContain('plugin marketplace update openharness')
+    expect(since).toContain(`plugin update ${DIAL_PLUGIN_ID} --scope user`)
+    expect(since.filter((call) => call.startsWith('plugin marketplace add') || call === INSTALL)).toEqual([])
     noPathLogged(d)
   })
 
@@ -176,32 +207,44 @@ describe('the dial set up from its first attach', () => {
     const { d, desk } = await fresh()
     const codexHome = d.env.CODEX_HOME!
     const other = join(d.env.HOME!, 'codex-other'), mine = join(d.env.HOME!, 'codex-mine'), old = join(d.env.HOME!, 'codex-old')
-    const theirs = '---\nname: dial\ndescription: my own\n---\n\nMine.\n'
+    const temporary = join(d.env.TMPDIR!, 'codex-temporary')
+    const theirs = `---\nname: ${DIAL_SKILL_NAMES.codex}\ndescription: my own\n---\n\nMine.\n`
     mkdirSync(dirname(skillOf(mine)), { recursive: true })
     writeFileSync(skillOf(mine), theirs)
-    mkdirSync(dirname(skillOf(codexHome)), { recursive: true })
-    writeFileSync(skillOf(codexHome), OLD_SKILL)
+    // Where every release before #6075 wrote Codex's skill.
+    mkdirSync(dirname(skillOf(codexHome, 'dial')), { recursive: true })
+    writeFileSync(skillOf(codexHome, 'dial'), OLD_SKILL)
     const day = ['sessions', '2026', '11', '16']
     await hold(d, rollout(join(other, ...day)))
     await hold(d, rollout(join(mine, ...day)))
     await hold(d, rollout(join(old, 'archived_sessions')))
-    // What the scan will read: the three rollouts, each held.
-    await until('the three rollouts held', () => daemonLsof(d, '-c', 'codex').filter((name) => name.includes('/rollout-')).length === 3, 30_000, 100)
+    await hold(d, rollout(join(temporary, ...day)))
+    // What the scan will read: the four rollouts, each held.
+    await until('the four rollouts held', () => daemonLsof(d, '-c', 'codex').filter((name) => name.includes('/rollout-')).length === 4, 30_000, 100)
     const recorded = (): string[] => [...setupRecord(d)?.homes?.codex ?? []].sort()
     const leftRemoved = (): number => logLines(d, '[device] dial setup · codex · left removed').length
+    /** The passes that wrote a Codex skill, each over once it reports. */
+    const wrote = (): number => logLines(d, 'dial skill: ').filter((line) => /codex wrote [1-9]/.test(line)).length
+    /** A scan read the temporary home, said so once a process, and left it as its Codex made it. */
+    const temporaryLeft = (): void => {
+      expect(readdirSync(temporary)).toEqual(['sessions'])
+      expect(logLines(d, '[device] dial setup · codex · skipped · temporary')).toHaveLength(1)
+    }
 
     await plugged(desk)
-    await until('0.6.58\'s file brought current', () => read(skillOf(codexHome)) === DIAL_SKILL, 45_000, 100)
-    await until('the skill in the other home', () => read(skillOf(other)) === DIAL_SKILL, 45_000, 100)
-    await until('both homes recorded', () => recorded().join() === [join(codexHome, 'skills'), join(other, 'skills')].sort().join(), 30_000, 50)
+    await until('0.6.58\'s file brought current', () => read(skillOf(codexHome)) === DIAL_SKILLS.codex, 45_000, 100)
+    expect(existsSync(skillOf(codexHome, 'dial'))).toBe(false)
+    await until('the skill in the other home', () => read(skillOf(other)) === DIAL_SKILLS.codex, 45_000, 100)
     // The attach's pass wrote the default home, the scan's the other: each pass reports once it is over, so every
     // owner the scan read was handled by then.
-    await until('the scan\'s report', () => logLines(d, 'dial skill: ').filter((line) => /codex wrote [1-9]/.test(line)).length >= 2, 30_000, 50)
+    await until('the scan\'s report', () => wrote() >= 2, 30_000, 50)
     expect(read(skillOf(mine))).toBe(theirs)
     expect(existsSync(join(old, 'skills'))).toBe(false)
+    temporaryLeft()
+    await until('both homes recorded', () => recorded().join() === [join(codexHome, 'skills'), join(other, 'skills')].sort().join(), 30_000, 50)
 
     // The person deletes the other home's skill: the next attach finds it gone and leaves it so.
-    rmSync(join(other, 'skills', 'dial'), { recursive: true })
+    rmSync(join(other, 'skills', DIAL_SKILL_NAMES.codex), { recursive: true })
     await desk.unplug('E2E-A')
     await plugged(desk)
     await until('the deleted skill counted', () => leftRemoved() >= 1, 30_000, 50)
@@ -222,12 +265,18 @@ describe('the dial set up from its first attach', () => {
     expect(existsSync(skillOf(codexHome))).toBe(false)
     expect(existsSync(skillOf(other))).toBe(false)
 
-    // Enabled, and an attach runs a scan: the same daemon, never restarted.
-    expect(await device(d, ['codex', 'enable'])).toMatchObject({ code: 0, err: '' })
-    expect(read(skillOf(codexHome))).toBe(DIAL_SKILL)
+    // Enabled, and an attach runs a scan: the same daemon, never restarted. The daemon's fake Codex is 0.160.0
+    // (harness/fakeEngine.mjs), older than the plugin `enable` also sets up: the skill comes back, and the person is told.
+    const wroteBefore = wrote()
+    expect(await device(d, ['codex', 'enable'])).toMatchObject({ code: 1, err: `Codex ${MIN_CODEX} or later is needed.\n` })
+    expect(read(skillOf(codexHome))).toBe(DIAL_SKILLS.codex)
     await desk.unplug('E2E-A')
     await plugged(desk)
-    await until('the skill in the other home again', () => read(skillOf(other)) === DIAL_SKILL, 45_000, 100)
+    await until('the skill in the other home again', () => read(skillOf(other)) === DIAL_SKILLS.codex, 45_000, 100)
+    // That scan's pass is over, so it read the temporary home too. The default home's skill is the one `enable` wrote:
+    // the attach's pass writes nothing, and only the scan's reports.
+    await until('that scan\'s report', () => wrote() > wroteBefore, 30_000, 50)
+    temporaryLeft()
     expect(read(skillOf(mine))).toBe(theirs)
     noPathLogged(d)
   })
@@ -239,13 +288,13 @@ describe('the dial set up from its first attach', () => {
     const shell = { CLAUDE_CONFIG_DIR: claudeHome }
     const leftRemoved = (): number => logLines(d, '[device] dial setup · claude · left removed').length
     await plugged(desk)
-    await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILL, 45_000, 100)
+    await until('Claude Code\'s skill', () => read(skillOf(claudeHome, DIAL_SKILL_NAMES.claude)) === DIAL_SKILLS.claude, 45_000, 100)
     await until('the plugin recorded', () => setupRecord(d)?.plugin === VERSION, 30_000, 50)
 
     // Taken before the disable: a scan may read the removal before the next attach does.
     const before = leftRemoved()
     expect(await device(d, ['claude', 'disable'], shell)).toMatchObject({ code: 0, err: '' })
-    expect(existsSync(skillOf(claudeHome))).toBe(false)
+    expect(existsSync(skillOf(claudeHome, DIAL_SKILL_NAMES.claude))).toBe(false)
     expect(pluginOn(claudeHome)).toBe(false)
     const calls = pluginCalls(d)
 
@@ -255,11 +304,11 @@ describe('the dial set up from its first attach', () => {
     await until('the removal read', () => leftRemoved() > before && setupRecord(d)?.homes?.claude.length === 0, 30_000, 50)
     expect(pluginCalls(d)).toEqual(calls)
     expect(pluginOn(claudeHome)).toBe(false)
-    expect(existsSync(skillOf(claudeHome))).toBe(false)
+    expect(existsSync(skillOf(claudeHome, DIAL_SKILL_NAMES.claude))).toBe(false)
 
     expect(await device(d, ['claude', 'enable'], shell)).toMatchObject({ code: 0, err: '' })
     expect(pluginOn(claudeHome)).toBe(true)
-    expect(read(skillOf(claudeHome))).toBe(DIAL_SKILL)
+    expect(read(skillOf(claudeHome, DIAL_SKILL_NAMES.claude))).toBe(DIAL_SKILLS.claude)
     expect(pluginCalls(d).filter((call) => call === INSTALL)).toEqual([INSTALL, INSTALL])
     noPathLogged(d)
   })
@@ -268,7 +317,7 @@ describe('the dial set up from its first attach', () => {
     const { d, desk } = await fresh()
     const claudeHome = dirname(d.env.CLAUDE_PROJECTS_DIR!)
     await plugged(desk)
-    await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILL, 45_000, 100)
+    await until('Claude Code\'s skill', () => read(skillOf(claudeHome, DIAL_SKILL_NAMES.claude)) === DIAL_SKILLS.claude, 45_000, 100)
     await until('the plugin recorded', () => !!setupRecord(d)?.plugin, 30_000, 50)
 
     // As the person would, from a shell whose Claude Code home is the daemon's.
@@ -278,7 +327,7 @@ describe('the dial set up from its first attach', () => {
     await plugged(desk)
     // The first pass that reads none once none has held a scan's minute (dialHomeSetup.ts NONE_HELD_MS), on a monotonic
     // clock no test moves: with scans a minute apart, 1-3 minutes after the attach.
-    await until('Claude Code\'s skill gone', () => !existsSync(skillOf(claudeHome)), 150_000, 100)
+    await until('Claude Code\'s skill gone', () => !existsSync(skillOf(claudeHome, DIAL_SKILL_NAMES.claude)), 150_000, 100)
     expect(pluginCalls(d).filter((call) => call === INSTALL)).toEqual([INSTALL])
     noPathLogged(d)
   }, 300_000)
@@ -297,7 +346,7 @@ describe('the dial set up from its first attach', () => {
 
       await plugged(desk)
       // The attach's pass, or the first scan a minute later when the devices' view of the agents landed after it.
-      await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILL, 90_000, 100)
+      await until('Claude Code\'s skill', () => read(skillOf(claudeHome, DIAL_SKILL_NAMES.claude)) === DIAL_SKILLS.claude, 90_000, 100)
       expect(pluginCalls(d)).not.toContain(INSTALL)
       expect(pluginOn(claudeHome)).toBe(false)
       noPathLogged(d)
@@ -308,7 +357,7 @@ describe('the dial set up from its first attach', () => {
 
   it.runIf(!!process.env.E2E_REAL_CODEX)('a real Codex app-server\'s rollout gives its home', async () => {
     const codex = process.env.E2E_REAL_CODEX!
-    const { d, desk } = await fresh()
+    const { d, desk: theDesk } = await fresh()
     const home = join(d.env.HOME!, 'codex-real'), work = join(d.root, 'work'), sessions = join(home, 'sessions')
     mkdirSync(home, { recursive: true })
     mkdirSync(work, { recursive: true })
@@ -329,6 +378,10 @@ trust_level = "trusted"
     // Read before its server goes, and printed when the case fails.
     let screen = ''
     onTestFailed(() => { console.log(`---- the Codex pane\n${screen}`) })
+    /** The app server Codex's pid file names, and its start read before the close. */
+    let server: { pid: number; started: string | undefined } | undefined
+    /** The updater Codex 0.172 records beside it, read the same way; null: Codex wrote no updater file. */
+    let updater: { pid: number; started: string | undefined } | null | undefined
     try {
       tmux('new-session', '-d', '-s', 'codex', '-x', '200', '-y', '50', '-c', work, codex)
       // Its composer, `›` at a line's start, is drawn once Codex takes input; the banner comes before it.
@@ -354,20 +407,42 @@ trust_level = "trusted"
       const args = execFileSync('ps', ['-ww', '-o', 'args=', '-p', String(held)]).toString()
       console.log(`the rollout's holder is an app-server: ${args.includes('app-server') ? 'yes' : 'no'}`)
 
-      await plugged(desk)
-      await until('the skill in the real Codex\'s home', () => read(skillOf(home)) === DIAL_SKILL, 45_000, 100)
+      await plugged(theDesk)
+      await until('the skill in the real Codex\'s home', () => read(skillOf(home)) === DIAL_SKILLS.codex, 45_000, 100)
       noPathLogged(d)
     } finally {
       try { screen = tmux('capture-pane', '-p', '-t', 'codex') } catch { /* gone */ }
-      try { tmux('kill-server') } catch { /* already gone */ }
-      // Codex's managed app-server runs from its home's packages/ and outlives the pane.
-      for (const pid of executablesUnder(home)) { try { process.kill(pid, 'SIGTERM') } catch { /* gone */ } }
+      // Its pane, whose Codex writes into the daemon's root, gone before the daemon's close removes the root (#5028). One
+      // still running is left to that close, which ends what names the root and fails on it: never this cleanup's error.
+      await killServer(async (...args) => tmux(...args).trim()).catch(() => { /* left to the daemon's close */ })
+      // Codex's app server outlives the pane: IsolatedDaemon.close() ends it through <home>/app-server-daemon/daemon.pid
+      // (rootProcesses.ts), so the sweep is the one cleanup and this case proves it. Its start, read before, tells it
+      // from a process given its pid since.
+      // A pid file missing or cut short fails the case below, never this cleanup, which would hide the case's own error.
       try {
-        await until('Codex\'s processes to end', () => executablesUnder(home).length === 0, 5_000, 100)
-      } catch {
-        for (const pid of executablesUnder(home)) { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } }
+        const { pid } = JSON.parse(readFileSync(join(home, 'app-server-daemon', 'daemon.pid'), 'utf8')) as { pid: number }
+        server = { pid, started: startTimes([pid]).get(pid) }
+      } catch { /* no server read: the expect below says so */ }
+      try {
+        const { pid } = JSON.parse(readFileSync(join(home, 'app-server-daemon', 'daemon-updater.pid'), 'utf8')) as { pid: number }
+        updater = { pid, started: startTimes([pid]).get(pid) }
+      } catch (error) {
+        // Missing: Codex wrote none. One cut short stays unread, and the expect below says so.
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') updater = null
       }
-      await until('no process left under the Codex home', () => executablesUnder(home).length === 0, 5_000, 100)
+      // The desk first: its close writes dials.json in the root the daemon's close removes. Each is cleared once closed, so
+      // afterEach closes neither again.
+      await theDesk.close()
+      desk = undefined
+      await d.close()
+      daemon = undefined
+    }
+    expect(server?.started, 'the Codex app server its pid file names, running before the close').toBeDefined()
+    expect(startTimes([server!.pid]).get(server!.pid), 'the Codex app server after the close').not.toBe(server!.started)
+    // A Codex before 0.172 writes no updater file; one it recorded and that ran before the close is gone after it.
+    if (updater !== null) {
+      expect(updater, 'the Codex updater its pid file names').toBeDefined()
+      if (updater!.started !== undefined) expect(startTimes([updater!.pid]).get(updater!.pid), 'the Codex updater after the close').not.toBe(updater!.started)
     }
   })
 })

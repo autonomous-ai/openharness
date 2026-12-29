@@ -8,6 +8,7 @@ import { utcDayKey } from '../types/analytics.js'
 import { releaseBucket } from '../types/productHealthContract.js'
 import { markActivity, recordRelayUsage, type RelayUsageMetric } from './productUsage.js'
 import { prisma } from './prisma.js'
+import { inStampLane } from './stampLane.js'
 import { logger } from '../utils/logger.js'
 
 export interface PresenceTouchOpts { isNewConnection: boolean; countryCode?: string }
@@ -38,28 +39,50 @@ export function machineConnectChanges(row: MachineConnectRow, next: MachineConne
   return changes
 }
 
-/** A row's `lastSeenAt` as a socket's write state: a new socket floors its stamps on the row's last stamp, so a
- *  reconnect a minute after the last one does not stamp again. A row never stamped is due at once. */
-export function presenceStateFromRow(lastSeenAt: Date | null | undefined): PresenceWriteState {
-  return lastSeenAt ? { dayKey: utcDayKey(lastSeenAt), wroteAt: lastSeenAt.getTime() } : { dayKey: null, wroteAt: 0 }
-}
-
 export interface MachineTouchOpts extends PresenceTouchOpts {
-  /** Connection facts that changed, written in the same update as the stamp. */
+  /** Connection facts that changed, written in the same command as the stamp. */
   changes?: MachineConnectChanges
-  /** false when the row's stamp is not due: only `changes` are written. */
-  stamp?: boolean
+  /** For a second try of `changes`: the row they were found against. A fact somebody has written since is newer, and stays. */
+  foundIn?: MachineConnectRow
+  /** Stamp the row when its own stamp is this old; absent, only `changes` are written. */
+  stampAfterMs?: number
 }
 
-/** One update of the machine's row: the changed facts and its `lastSeenAt` (the caller floors it), none when both are
- *  empty; and a connect's total. Both start together, so a failed total never costs the stamp; either failure rejects,
- *  so the caller's floor does not advance and its next heartbeat retries. */
-export async function touchMachineOnlineDay(userId: string, machineId: string, now: Date, opts: MachineTouchOpts): Promise<void> {
-  const data = { ...opts.changes, ...(opts.stamp === false ? {} : { lastSeenAt: now }) }
-  await Promise.all([
-    Object.keys(data).length ? prisma.machine.update({ where: { machineId }, data }) : undefined,
+/** How long one write of a row may take in the database. It can wait there for a row that another write holds. */
+const ROW_WRITE_MS = 5_000
+
+/** The changed facts and the last-seen stamp of one row, in one command without a transaction: two at once wait for each other
+ *  in the database, where Prisma's `update` starts its transaction again and again for 12 s. The database compares the stamp:
+ *  one that is not due, or older than the row's, leaves it as it is. Answers the stamp the row has now; rejects when there is
+ *  no such row (it was removed). */
+export async function writeSeen(collection: 'machines' | 'device_bindings', row: { machineId: string } | { deviceId: string }, now: Date,
+  opts: { changes?: Record<string, string>; foundIn?: Record<string, string | null | undefined>; stampAfterMs?: number }): Promise<Date | null> {
+  // `$literal`: a name is the person's own words, and one that starts with `$` is no expression.
+  const set: Record<string, unknown> = Object.fromEntries(Object.entries(opts.changes ?? {}).map(([field, value]) => [field, opts.foundIn
+    ? { $cond: [{ $eq: [{ $ifNull: [`$${field}`, null] }, { $literal: opts.foundIn[field] ?? null }] }, { $literal: value }, `$${field}`] }
+    : { $literal: value }]))
+  if (opts.stampAfterMs !== undefined) {
+    const upTo = { $date: new Date(now.getTime() - opts.stampAfterMs).toISOString() }
+    set.lastSeenAt = { $cond: [{ $lte: [{ $ifNull: ['$lastSeenAt', upTo] }, upTo] }, { $date: now.toISOString() }, '$lastSeenAt'] }
+  }
+  if (!Object.keys(set).length) return null
+  const answer = await prisma.$runCommandRaw({ findAndModify: collection, query: row, update: [{ $set: set }], new: true,
+    fields: { _id: 0, lastSeenAt: 1 }, maxTimeMS: ROW_WRITE_MS } as never) as
+    { ok?: number; value?: { lastSeenAt?: { $date: string } | null } | null; writeConcernError?: { code?: number } }
+  if (answer.ok !== 1 || answer.writeConcernError) throw new Error(`last seen not written (${answer.writeConcernError?.code ?? 'no answer'})`)
+  if (!answer.value) throw new Error('last seen not written: no such row')
+  return answer.value.lastSeenAt ? new Date(answer.value.lastSeenAt.$date) : null
+}
+
+/** One write of the machine's row, none without changes or a stamp; and a connect's total. Both start together, so a failed
+ *  total never costs the stamp; either failure rejects. Answers the row's stamp as `writeSeen` does. */
+export async function touchMachineOnlineDay(userId: string, machineId: string, now: Date, opts: MachineTouchOpts): Promise<Date | null> {
+  const [seen] = await Promise.all([
+    opts.stampAfterMs !== undefined || Object.keys(opts.changes ?? {}).length
+      ? inStampLane(() => writeSeen('machines', { machineId }, now, opts)) : null,
     opts.isNewConnection ? recordRelayUsage(userId, now, 'relay_machine_connections') : undefined,
   ])
+  return seen
 }
 export async function recordTurnStarted(userId: string, now: Date): Promise<void> {
   // Started together, so a failed mark never costs this turn's total.

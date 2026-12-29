@@ -1,0 +1,85 @@
+diff --git a/maps/freezer-map.md b/maps/freezer-map.md
+index 3d3aab6..5376811 100644
+--- a/maps/freezer-map.md
++++ b/maps/freezer-map.md
+@@ -14,9 +14,6 @@ Drawn by `node tools/freezer-map.js` from data/inventory.json. Do not edit by ha
+ | A4 | BV-000404 | serum | PLX-7 | 2026-03-06 |
+ | A5 | BV-000405 | serum | PLX-7 | 2026-03-07 |
+ | A6 | BV-000406 | PBMC | PLX-7 | 2026-03-08 |
+-| A7 | BV-000407 | serum | PLX-7 | 2026-03-09 |
+-| A8 | BV-000408 | serum | PLX-7 | 2026-03-10 |
+-| A9 | BV-000409 | PBMC | PLX-7 | 2026-03-11 |
+ 
+ ### Rack A, box 9
+ 
+@@ -28,6 +25,9 @@ Drawn by `node tools/freezer-map.js` from data/inventory.json. Do not edit by ha
+ | A4 | BV-000413 | plasma | PLX-7 | 2026-05-06 |
+ | A5 | BV-000414 | plasma | PLX-7 | 2026-05-07 |
+ | A6 | BV-000415 | plasma | PLX-7 | 2026-05-08 |
++| A7 | BV-000407 | serum | PLX-7 | 2026-03-09 |
++| A8 | BV-000408 | serum | PLX-7 | 2026-03-10 |
++| A9 | BV-000409 | PBMC | PLX-7 | 2026-03-11 |
+ 
+ ## F3 · -80 °C, room 3.14
+ 
+@@ -43,6 +43,8 @@ Drawn by `node tools/freezer-map.js` from data/inventory.json. Do not edit by ha
+ | A6 | BV-000421 | plasma | PLX-8 | 2026-08-08 |
+ | A7 | BV-000422 | plasma | PLX-8 | 2026-08-09 |
+ | A8 | BV-000423 | plasma | PLX-8 | 2026-08-10 |
++| A9 | BV-000429 | PBMC | PLX-8 | 2026-10-03 |
++| B1 | BV-000430 | serum | PLX-8 | 2026-10-04 |
+ 
+ ## N1 · liquid nitrogen, room 3.16
+ 
+diff --git a/src/barcodes.js b/src/barcodes.js
+index 3b6bee1..2348ade 100644
+--- a/src/barcodes.js
++++ b/src/barcodes.js
+@@ -2,16 +2,25 @@
+ 
+ // A tube's barcode as the label printer prints it: BV- and a six-digit number.
+ const FORMAT = /^BV-\d{6}$/
++// As scanners and hand-typed sheets give it: any case, the number with or without its leading zeros.
++const LOOSE = /^BV-?0*(\d{1,6})$/i
+ 
+ function isBarcode(text) {
+   return FORMAT.test(text)
+ }
+ 
++/** The barcode as printed, so that one tube written two ways reads as one. */
++function normalize(text) {
++  const trimmed = text.trim()
++  const loose = LOOSE.exec(trimmed)
++  return loose ? `BV-${loose[1].padStart(6, '0')}` : trimmed.toUpperCase()
++}
++
+ /** The samples that share a barcode, as groups of { barcode, samples }, in the order each barcode was first seen. */
+ function findDuplicates(samples) {
+   const seen = new Map()
+   for (const sample of samples) {
+-    const key = sample.barcode.trim()
++    const key = normalize(sample.barcode)
+     if (!seen.has(key)) seen.set(key, [])
+     seen.get(key).push(sample)
+   }
+@@ -20,4 +29,4 @@ function findDuplicates(samples) {
+     .map(([barcode, group]) => ({ barcode, samples: group }))
+ }
+ 
+-module.exports = { isBarcode, findDuplicates }
++module.exports = { isBarcode, normalize, findDuplicates }
+diff --git a/test/barcodes.test.js b/test/barcodes.test.js
+index 9626177..342986d 100644
+--- a/test/barcodes.test.js
++++ b/test/barcodes.test.js
+@@ -18,3 +18,10 @@ test('knows a printed barcode', () => {
+   assert.equal(isBarcode('BV-000301'), true)
+   assert.equal(isBarcode('BV-301'), false)
+ })
++
++test('finds one tube written in lower case and without its leading zeros', () => {
++  const groups = findDuplicates([{ barcode: 'BV-000412' }, { barcode: 'bv-412' }, { barcode: 'BV-000977' }])
++  assert.equal(groups.length, 1)
++  assert.equal(groups[0].barcode, 'BV-000412')
++  assert.equal(groups[0].samples.length, 2)
++})

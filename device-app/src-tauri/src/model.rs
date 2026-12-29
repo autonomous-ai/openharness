@@ -2,8 +2,11 @@
 
 use crate::logs::reason;
 use crate::types::{
-    AppState, AppUpdate, CliState, Daemon, DialStatus, LogsExport, MenuAction, MenuItem, NotifyMode, Screen,
+    AppState, AppUpdate, CliState, Daemon, DialStatus, LogsExport, MenuAction, MenuItem, NotifyMode, Screen, VoiceLang,
 };
+
+/// The row the app's own update shows; the firmware's reads `Updating device…` and the daemon's `Updating Harness`.
+pub const UPDATING_APP: &str = "Updating Harness Device…";
 
 /// The start of the line a saved export leaves in the menu, which the log writes as `Saved`.
 const SAVED_TO: &str = "Saved to ";
@@ -67,16 +70,29 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
             ],
         ));
     }
+    // None checked when the dial holds a code outside the seven: a click on one sets it.
+    if let Some(held) = settable(state).and_then(|dial| dial.voice_lang) {
+        items.push(MenuItem::Submenu(
+            "Voice language".into(),
+            VoiceLang::ALL
+                .into_iter()
+                .map(|lang| MenuItem::Check(MenuAction::Voice(lang), lang.name().into(), held == Some(lang)))
+                .collect(),
+        ));
+    }
     match &state.app_update {
-        // The app's own update; the dial line's "Updating device…" is the firmware's.
-        AppUpdate::Installing => items.push(MenuItem::Text("Updating Harness…".into())),
+        AppUpdate::Installing => items.push(MenuItem::Text(UPDATING_APP.into())),
         // The app cannot replace its bundle: the click opens the download page.
         AppUpdate::Blocked(version) => items.push(MenuItem::Action(MenuAction::Update, format!("Update {version}…"))),
         AppUpdate::None => {}
     }
+    // About this computer, not the dial or the CLI: in every state. The check is what the system says.
+    let click = if state.starts_at_login { MenuAction::LoginOff } else { MenuAction::LoginOn };
+    items.push(MenuItem::Check(click, "Start at login".into(), state.starts_at_login));
     items.push(MenuItem::Separator);
     if state.desktop_installed {
-        items.push(MenuItem::Action(MenuAction::OpenHarness, "Open Harness".into()));
+        // The desktop app's name is Tim (#5407); MenuAction keeps its old name, an internal one.
+        items.push(MenuItem::Action(MenuAction::OpenHarness, "Open Tim".into()));
     }
     // The export runs the CLI; its answer is heard, and kept, whatever became of the CLI since.
     if state.cli == CliState::Found {
@@ -95,22 +111,16 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
     items
 }
 
-/// The screen the window should show next, in the order they chain: install, sign-in, then Follow ChatGPT, asked
-/// once on macOS without the permission, whatever is plugged in or installed. Off macOS, where nothing gates the
-/// title, and with no door, it is never due.
+/// The screen the window should show next, in the order they chain: install, then sign-in.
 pub fn due(state: &AppState) -> Option<Screen> {
     if matches!(state.cli, CliState::Installing | CliState::InstallFailed) {
         return Some(Screen::Install);
     }
-    if state.signed_in == Some(false) && !state.saved.asked_sign_in {
-        return Some(Screen::SignIn);
-    }
-    let follow = state.follow;
-    (follow.gated && !follow.trusted && !state.saved.asked_follow).then_some(Screen::Follow)
+    (state.signed_in == Some(false) && !state.saved.asked_sign_in).then_some(Screen::SignIn)
 }
 
 /// The menu as one log line: its labels joined by ` | `, without separators. A submenu is its label and its checked
-/// item's: `Notifications: All`.
+/// item's: `Notifications: All`; with none checked, its label alone, so a support log tells it from an absent one.
 pub fn menu_log(items: &[MenuItem]) -> String {
     let labels: Vec<String> = items
         .iter()
@@ -121,17 +131,22 @@ pub fn menu_log(items: &[MenuItem]) -> String {
                 Some(label.clone())
             }
             MenuItem::Check(_, label, true) => Some(format!("{label} ✓")),
-            MenuItem::Submenu(label, choices) => choices.iter().find_map(|choice| match choice {
-                MenuItem::Check(_, chosen, true) => Some(format!("{label}: {chosen}")),
-                _ => None,
-            }),
+            MenuItem::Submenu(label, choices) => Some(
+                choices
+                    .iter()
+                    .find_map(|choice| match choice {
+                        MenuItem::Check(_, chosen, true) => Some(format!("{label}: {chosen}")),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| label.clone()),
+            ),
             MenuItem::Separator => None,
         })
         .collect();
     labels.join(" | ")
 }
 
-/// An attached dial on a running Harness, not updating: when Sound and Notifications can be changed.
+/// An attached dial on a running Harness, not updating: when Sound, Notifications and Voice language can be changed.
 fn settable(state: &AppState) -> Option<&DialStatus> {
     if state.cli != CliState::Found || state.daemon != Daemon::Up {
         return None;
@@ -143,8 +158,8 @@ fn settable(state: &AppState) -> Option<&DialStatus> {
 mod tests {
     use super::*;
     use crate::types::{
-        AppState, AppUpdate, CliState, Daemon, DialStatus, ExportFailure, FollowState, LogsExport, MenuAction,
-        MenuItem, NotifyMode, Saved, Screen,
+        AppState, AppUpdate, CliState, Daemon, DialStatus, ExportFailure, LogsExport, MenuAction, MenuItem, NotifyMode,
+        Saved, Screen, VoiceLang,
     };
     use MenuItem::{Action, Check, Separator, Submenu, Text};
 
@@ -158,6 +173,7 @@ mod tests {
             problem: None,
             muted: None,
             notify: None,
+            voice_lang: None,
         }
     }
 
@@ -167,6 +183,21 @@ mod tests {
 
     fn notifying(mode: NotifyMode) -> DialStatus {
         DialStatus { notify: Some(mode), ..sound(Some(false)) }
+    }
+
+    fn voicing(lang: Option<Option<VoiceLang>>) -> DialStatus {
+        DialStatus { voice_lang: lang, ..notifying(NotifyMode::Full) }
+    }
+
+    /// The submenu with `held` alone checked, or none.
+    fn voices(held: Option<VoiceLang>) -> MenuItem {
+        Submenu(
+            "Voice language".into(),
+            VoiceLang::ALL
+                .into_iter()
+                .map(|lang| Check(MenuAction::Voice(lang), lang.name().into(), held == Some(lang)))
+                .collect(),
+        )
     }
 
     fn notifications(full: bool, you: bool) -> MenuItem {
@@ -186,21 +217,20 @@ mod tests {
             dial: Some(dial(true, Some("0.0.95"))),
             signed_in: Some(true),
             desktop_installed: true,
-            saved: Saved { version: 1, cli_seen: true, asked_sign_in: true, login_item: true, ..Saved::default() },
+            starts_at_login: true,
+            saved: Saved { version: 1, cli_seen: true, asked_sign_in: true, login_item: true },
             app_update: AppUpdate::None,
             cli_version: None,
             logs: LogsExport::Idle,
-            follow: FollowState::default(),
         }
-    }
-
-    /// macOS's door, which asks for Accessibility, Harness trusted or not.
-    fn following(trusted: bool) -> FollowState {
-        FollowState { trusted, gated: true }
     }
 
     fn text(label: &str) -> MenuItem {
         Text(label.into())
+    }
+
+    fn starts() -> MenuItem {
+        Check(MenuAction::LoginOff, "Start at login".into(), true)
     }
 
     fn act(action: MenuAction, label: &str) -> MenuItem {
@@ -214,8 +244,9 @@ mod tests {
             vec![
                 text("Device ready"),
                 text("Signed in"),
+                starts(),
                 Separator,
-                act(MenuAction::OpenHarness, "Open Harness"),
+                act(MenuAction::OpenHarness, "Open Tim"),
                 act(MenuAction::ExportLogs, "Export logs"),
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit"),
@@ -223,24 +254,42 @@ mod tests {
         );
     }
 
-    /// Every CliState × Daemon × dial (none, attached, with Sound and Notifications) × signed_in × follow door (none,
-    /// macOS's without the permission, with it).
+    /// Every CliState × Daemon × dial (none, attached, with Sound and Notifications, with Voice language too) ×
+    /// signed_in.
     fn states() -> Vec<AppState> {
-        let dials = [None, Some(dial(true, Some("0.0.95"))), Some(notifying(NotifyMode::Full))];
-        let follows = [FollowState::default(), following(false), following(true)];
+        let dials = [
+            None,
+            Some(dial(true, Some("0.0.95"))),
+            Some(notifying(NotifyMode::Full)),
+            Some(voicing(Some(Some(VoiceLang::Ja)))),
+        ];
         let mut states = Vec::new();
         for cli in [CliState::Found, CliState::Installing, CliState::InstallFailed, CliState::Removed] {
             for daemon in [Daemon::Starting, Daemon::Up, Daemon::Stopped, Daemon::Updating] {
                 for dial in &dials {
                     for signed_in in [Some(true), Some(false), None] {
-                        for follow in follows {
-                            states.push(AppState { cli, daemon, dial: dial.clone(), signed_in, follow, ..state() });
-                        }
+                        states.push(AppState { cli, daemon, dial: dial.clone(), signed_in, ..state() });
                     }
                 }
             }
         }
         states
+    }
+
+    /// The one row about this computer: there with no dial, signed out, the daemon down or no CLI.
+    #[test]
+    fn start_at_login_is_the_last_row_above_the_separator_in_every_state() {
+        let updates = [AppUpdate::None, AppUpdate::Installing, AppUpdate::Blocked("0.1.3".into())];
+        for state in states() {
+            for app_update in &updates {
+                for (on, click) in [(true, MenuAction::LoginOff), (false, MenuAction::LoginOn)] {
+                    let items =
+                        menu(&AppState { starts_at_login: on, app_update: app_update.clone(), ..state.clone() });
+                    let line = items.iter().position(|item| *item == Separator).unwrap();
+                    assert_eq!(items[line - 1], Check(click, "Start at login".into(), on), "{state:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -322,7 +371,7 @@ mod tests {
         let unknown = menu(&AppState { signed_in: None, ..state() });
         assert!(!unknown.contains(&text("Signed in")));
         assert!(!unknown.contains(&act(MenuAction::SignIn, "Sign in…")));
-        assert_eq!(unknown[1], Separator);
+        assert_eq!(unknown[1..3], [starts(), Separator]);
     }
 
     #[test]
@@ -335,8 +384,9 @@ mod tests {
                 text("Device ready"),
                 text("Signed in"),
                 on.clone(),
+                starts(),
                 Separator,
-                act(MenuAction::OpenHarness, "Open Harness"),
+                act(MenuAction::OpenHarness, "Open Tim"),
                 act(MenuAction::ExportLogs, "Export logs"),
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit"),
@@ -363,27 +413,33 @@ mod tests {
             absent.push(AppState { cli, dial: unmuted(), ..state() });
         }
         for state in absent {
-            assert!(!menu(&state).iter().any(|item| matches!(item, Check(..))), "{state:?}");
+            let sound = |item: &MenuItem| matches!(item, Check(_, label, _) if label == "Sound");
+            assert!(!menu(&state).iter().any(sound), "{state:?}");
         }
+    }
+
+    #[test]
+    fn the_apps_update_row_names_harness_device() {
+        assert_eq!(UPDATING_APP, "Updating Harness Device…");
+        assert_eq!(dial_line(&AppState { daemon: Daemon::Updating, ..state() }), "Updating Harness");
     }
 
     #[test]
     fn the_update_rows() {
         let rows = [
-            // The app's own update; the firmware's reads "Updating device…".
-            (AppUpdate::Installing, text("Updating Harness…")),
+            (AppUpdate::Installing, text(UPDATING_APP)),
             (AppUpdate::Blocked("0.1.3".into()), act(MenuAction::Update, "Update 0.1.3…")),
         ];
         for (app_update, row) in rows {
             let items = menu(&AppState { app_update: app_update.clone(), ..state() });
-            assert_eq!(items[1..4], [text("Signed in"), row.clone(), Separator], "{app_update:?}");
+            assert_eq!(items[1..5], [text("Signed in"), row.clone(), starts(), Separator], "{app_update:?}");
             let with_sound = AppState { app_update: app_update.clone(), dial: Some(sound(Some(false))), ..state() };
             let on = Check(MenuAction::SoundOff, "Sound".into(), true);
-            assert_eq!(menu(&with_sound)[2..5], [on, row, Separator], "{app_update:?}");
+            assert_eq!(menu(&with_sound)[2..6], [on, row, starts(), Separator], "{app_update:?}");
         }
         assert_eq!(
             menu_log(&menu(&AppState { app_update: AppUpdate::Blocked("0.1.3".into()), ..state() })),
-            "Device ready | Signed in | Update 0.1.3… | Open Harness | Export logs | About | Quit"
+            "Device ready | Signed in | Update 0.1.3… | Start at login ✓ | Open Tim | Export logs | About | Quit"
         );
     }
 
@@ -396,8 +452,9 @@ mod tests {
                 text("Signed in"),
                 Check(MenuAction::SoundOff, "Sound".into(), true),
                 notifications(true, false),
+                starts(),
                 Separator,
-                act(MenuAction::OpenHarness, "Open Harness"),
+                act(MenuAction::OpenHarness, "Open Tim"),
                 act(MenuAction::ExportLogs, "Export logs"),
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit"),
@@ -435,54 +492,89 @@ mod tests {
     }
 
     #[test]
-    fn no_menu_has_a_follow_item() {
-        for trusted in [false, true] {
-            for gated in [false, true] {
-                let follow = FollowState { trusted, gated };
-                for dial in [notifying(NotifyMode::Full), dial(true, Some("0.0.95"))] {
-                    let with = AppState { follow, dial: Some(dial.clone()), ..state() };
-                    let without = AppState { follow: FollowState::default(), ..with.clone() };
-                    assert_eq!(menu(&with), menu(&without), "{follow:?} {dial:?}");
-                }
-            }
+    fn the_voice_language_submenu() {
+        let with = |lang| menu(&AppState { dial: Some(voicing(lang)), ..state() });
+        assert_eq!(
+            with(Some(Some(VoiceLang::Vi))),
+            vec![
+                text("Device ready"),
+                text("Signed in"),
+                Check(MenuAction::SoundOff, "Sound".into(), true),
+                notifications(true, false),
+                voices(Some(VoiceLang::Vi)),
+                starts(),
+                Separator,
+                act(MenuAction::OpenHarness, "Open Tim"),
+                act(MenuAction::ExportLogs, "Export logs"),
+                act(MenuAction::About, "About"),
+                act(MenuAction::Quit, "Quit"),
+            ]
+        );
+        for lang in VoiceLang::ALL {
+            assert_eq!(with(Some(Some(lang)))[4], voices(Some(lang)), "{lang:?}");
+        }
+        // A code outside the seven: the seven, none checked, and a click sets one.
+        assert_eq!(with(Some(None))[4], voices(None));
+        let alone = DialStatus { muted: None, notify: None, ..voicing(Some(Some(VoiceLang::Vi))) };
+        assert_eq!(menu(&AppState { dial: Some(alone), ..state() })[2], voices(Some(VoiceLang::Vi)));
+        let updating =
+            AppState { dial: Some(voicing(Some(Some(VoiceLang::Vi)))), app_update: AppUpdate::Installing, ..state() };
+        assert_eq!(menu(&updating)[4..8], [voices(Some(VoiceLang::Vi)), text(UPDATING_APP), starts(), Separator]);
+    }
+
+    #[test]
+    fn the_voice_language_submenu_is_absent_when_there_is_nothing_to_change() {
+        let english = || Some(voicing(Some(Some(VoiceLang::En))));
+        let mut absent = vec![
+            AppState { dial: None, ..state() },
+            AppState { dial: Some(voicing(None)), ..state() },
+            AppState { dial: Some(DialStatus { attached: false, ..voicing(Some(Some(VoiceLang::En))) }), ..state() },
+            AppState {
+                dial: Some(DialStatus { updating: Some("0.0.96".into()), ..voicing(Some(Some(VoiceLang::En))) }),
+                ..state()
+            },
+        ];
+        for daemon in [Daemon::Starting, Daemon::Stopped, Daemon::Updating] {
+            absent.push(AppState { daemon, dial: english(), ..state() });
+        }
+        for cli in [CliState::Removed, CliState::Installing, CliState::InstallFailed] {
+            absent.push(AppState { cli, dial: english(), ..state() });
+        }
+        for state in absent {
+            let voice = |item: &MenuItem| matches!(item, Submenu(label, _) if label == "Voice language");
+            assert!(!menu(&state).iter().any(voice), "{state:?}");
         }
     }
 
     #[test]
-    fn the_follow_screen_is_due_after_install_and_sign_in_once_on_macos_without_the_permission() {
-        // At start, whatever is plugged in or installed: nothing needs a dial or the ChatGPT app.
-        let untrusted = following(false);
-        assert_eq!(due(&AppState { follow: untrusted, ..state() }), Some(Screen::Follow));
-        for cli in [CliState::Installing, CliState::InstallFailed] {
-            assert_eq!(due(&AppState { cli, follow: untrusted, ..state() }), Some(Screen::Install), "{cli:?}");
-        }
-        let not_asked = Saved { asked_sign_in: false, ..state().saved };
-        let sign_in = AppState { signed_in: Some(false), saved: not_asked, follow: untrusted, ..state() };
-        assert_eq!(due(&sign_in), Some(Screen::SignIn));
-        // Asked once: never again.
-        let asked = Saved { asked_follow: true, ..state().saved };
-        assert_eq!(due(&AppState { saved: asked, follow: untrusted, ..state() }), None);
-        // The permission given.
-        assert_eq!(due(&AppState { follow: following(true), ..state() }), None);
-        // Every door off macOS, which asks nothing and is always trusted.
-        assert_eq!(due(&AppState { follow: FollowState { trusted: true, gated: false }, ..state() }), None);
-        // No door (GNOME or KDE on Wayland): nothing to ask for.
-        assert_eq!(due(&AppState { follow: FollowState::default(), ..state() }), None);
+    fn an_old_clis_screen_shows_no_screen_menu() {
+        // An old CLI's watch line still names a Pro's screen: it is a status, and the menu has no Screen.
+        let line = r#"{"attached":true,"fw":"0.1.2","muted":false,"notify":"full","voiceLang":"en","screen":"inbox"}"#;
+        let status = serde_json::from_str::<DialStatus>(line);
+        assert!(status.is_ok(), "{status:?}");
+        let items = menu(&AppState { dial: status.ok(), ..state() });
+        assert!(!items.iter().any(|item| matches!(item, Submenu(label, _) if label == "Screen")), "{items:?}");
+        assert_eq!(
+            menu_log(&items),
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: English | Start at login ✓ | \
+             Open Tim | Export logs | About | Quit"
+        );
     }
 
     #[test]
     fn open_harness_needs_the_desktop_app() {
         let items = menu(&AppState { desktop_installed: false, ..state() });
         assert_eq!(
-            items[items.len() - 4..],
+            items[items.len() - 5..],
             [
+                starts(),
                 Separator,
                 act(MenuAction::ExportLogs, "Export logs"),
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit")
             ]
         );
-        assert!(!items.contains(&act(MenuAction::OpenHarness, "Open Harness")));
+        assert!(!items.contains(&act(MenuAction::OpenHarness, "Open Tim")));
     }
 
     #[test]
@@ -493,6 +585,7 @@ mod tests {
             vec![
                 text("Harness removed"),
                 act(MenuAction::Install, "Install"),
+                starts(),
                 Separator,
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit")
@@ -533,31 +626,45 @@ mod tests {
 
     #[test]
     fn the_menu_as_a_log_line() {
-        assert_eq!(menu_log(&menu(&state())), "Device ready | Signed in | Open Harness | Export logs | About | Quit");
+        assert_eq!(
+            menu_log(&menu(&state())),
+            "Device ready | Signed in | Start at login ✓ | Open Tim | Export logs | About | Quit"
+        );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(sound(Some(false))), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Open Harness | Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Start at login ✓ | Open Tim | Export logs | About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(sound(Some(true))), ..state() })),
-            "Device ready | Signed in | Sound | Open Harness | Export logs | About | Quit"
+            "Device ready | Signed in | Sound | Start at login ✓ | Open Tim | Export logs | About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(notifying(NotifyMode::Full)), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Open Harness | Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Start at login ✓ | Open Tim | Export logs | \
+             About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(notifying(NotifyMode::You)), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Notifications: Needs you | Open Harness | Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Notifications: Needs you | Start at login ✓ | Open Tim | \
+             Export logs | About | Quit"
         );
-        // Following has no row, given or not.
-        for trusted in [false, true] {
-            let followed = AppState { dial: Some(notifying(NotifyMode::Full)), follow: following(trusted), ..state() };
-            assert_eq!(
-                menu_log(&menu(&followed)),
-                "Device ready | Signed in | Sound ✓ | Notifications: All | Open Harness | Export logs | About | Quit"
-            );
-        }
+        let voiced = |lang| menu_log(&menu(&AppState { dial: Some(voicing(lang)), ..state() }));
+        assert_eq!(
+            voiced(Some(Some(VoiceLang::Vi))),
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: Tiếng Việt | \
+             Start at login ✓ | Open Tim | Export logs | About | Quit"
+        );
+        assert_eq!(
+            voiced(Some(Some(VoiceLang::Ja))),
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: 日本語 | Start at login ✓ | \
+             Open Tim | Export logs | About | Quit"
+        );
+        // Shown with none checked: its label alone, so a support log tells it from absent.
+        assert_eq!(
+            voiced(Some(None)),
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language | Start at login ✓ | \
+             Open Tim | Export logs | About | Quit"
+        );
     }
 
     const SAVED: &str = "~/Desktop/harness-logs-20261118-1030.zip";
@@ -566,9 +673,9 @@ mod tests {
         menu(&AppState { logs, ..state() })
     }
 
-    /// The rows after Open Harness.
+    /// The rows after Open Tim.
     fn export_rows(items: &[MenuItem]) -> Vec<MenuItem> {
-        let at = items.iter().position(|item| *item == act(MenuAction::OpenHarness, "Open Harness")).unwrap();
+        let at = items.iter().position(|item| *item == act(MenuAction::OpenHarness, "Open Tim")).unwrap();
         items[at + 1..].to_vec()
     }
 
@@ -624,6 +731,9 @@ mod tests {
     #[test]
     fn the_log_never_names_the_zip() {
         let items = exporting(LogsExport::Saved("/Volumes/Work/harness-logs-20261118-1030.zip".into()));
-        assert_eq!(menu_log(&items), "Device ready | Signed in | Open Harness | Export logs | Saved | About | Quit");
+        assert_eq!(
+            menu_log(&items),
+            "Device ready | Signed in | Start at login ✓ | Open Tim | Export logs | Saved | About | Quit"
+        );
     }
 }

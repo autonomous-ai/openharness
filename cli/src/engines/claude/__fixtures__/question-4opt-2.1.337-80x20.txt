@@ -1,0 +1,20 @@
+     [38;5;246mKeep Redis as the cache and add a write-through layer in the binder. It is 
+[39m     [38;5;246malready deployed and monitored, so nothing new runs, but every writer needs
+[39m     [38;5;246mthe new client and a retry on timeouts.
+[39m  [38;5;246m2.[39m Postgres                                                         
+     [38;5;246mMove the cache into Postgres with an unlogged table. One store fewer to run
+[39m     [38;5;246mand back up; reads get slower under load and the table needs a nightly 
+[39m     [38;5;246mvacuum to keep its size down.[39m             
+  [38;5;246m3.[39m In-process
+     [38;5;246mUse an in-process LRU in each daemon and drop the shared cache. Fastest 
+[39m     [38;5;246mreads and no network hop; entries go stale across machines until their TTL 
+[39m     [38;5;246mends, which the relay must tolerate.
+[39m  [38;5;246m4.[39m Measure first
+     [38;5;246mLeave the cache as it is and measure first. Costs nothing now; we add a 
+[39m     [38;5;246mcounter for misses and decide next week with numbers, at the price of one 
+[39m     [38;5;246mmore week of slow cold starts.
+[39m  [38;5;246m5. Type something.[39m                                                          
+[38;5;246m────────────────────────────────────────────────────────────────────────────────
+[39m  6. Chat about this
+[38;5;220m ↑ 5 more lines [39m                                                                
+[38;5;246mEnter to select · ↑/↓ to navigate · Esc to cancel[39m                       

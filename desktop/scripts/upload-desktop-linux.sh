@@ -4,7 +4,7 @@
 # built the files with neither, and sign-desktop-linux.sh signed them with the key and no bucket write.
 #
 # Usage: bash desktop/scripts/upload-desktop-linux.sh <X.Y.Z> <folder>
-#   <folder> holds, for x64 and arm64, Harness-linux-<arch>.AppImage, its .sha256 (sha256sum form) and its .sig.
+#   <folder> holds, for x64 and arm64, Tim-linux-<arch>.AppImage, its .sha256 (sha256sum form) and its .sig.
 # Environment, from release-desktop.yml's version job: ARTIFACT_PREFIX (harness/desktop/<version>, a candidate's
 # prefix, or the disposable promotion check's), SCRATCH_PREFIX (harness/desktop/.ci/<run>-<attempt>),
 # CDN_ASSET_BASE_URL and GCS_BUCKET.
@@ -14,7 +14,7 @@ set +x
 VERSION="${1:-}"
 DIR="${2:-}"
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ -z "$DIR" ] || [ "$#" -ne 2 ]; then
-  echo "usage: $0 <X.Y.Z> <folder with Harness-linux-<x64|arm64>.AppImage, .sha256 and .sig>" >&2
+  echo "usage: $0 <X.Y.Z> <folder with Tim-linux-<x64|arm64>.AppImage, .sha256 and .sig>" >&2
   exit 2
 fi
 GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
@@ -38,19 +38,13 @@ for tool in gcloud python3; do
   command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool is required" >&2; exit 1; }
 done
 
-# gcs_cp <src> <dst> [cache-control] [content-type] [generation-match].
-gcs_cp() {
-  local src="$1" dst="$2" cc="${3:-}" ct="${4:-}" generation="${5:-}" args=(storage cp)
-  if [ -n "$cc" ]; then args+=("--cache-control=$cc"); fi
-  if [ -n "$ct" ]; then args+=("--content-type=$ct"); fi
-  if [ -n "$generation" ]; then args+=("--if-generation-match=$generation"); fi
-  gcloud "${args[@]}" "$src" "$dst"
-}
-
+# The one check before every versioned upload (#5382): nothing there uploads create-only, the same sha-256 skips
+# (a rerun of the release goes on), other bytes fail naming the path and are never overwritten.
+PUT_ONCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/scripts/gcs_put_once.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 # Every file is checked, and both parts written, before the first upload, so a bad file uploads nothing.
-python3 - "$WORK" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "$DIR" <<'PY'
+python3 -I - "$WORK" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "$DIR" <<'PY'
 import base64
 import hashlib
 import json
@@ -58,7 +52,7 @@ import pathlib
 import re
 import sys
 
-work, version, base, folder = sys.argv[1:5]
+work, version, base, folder = sys.argv[1:]
 
 
 def refuse(message):
@@ -66,7 +60,7 @@ def refuse(message):
 
 
 for arch in ("x64", "arm64"):
-    name = f"Harness-linux-{arch}.AppImage"
+    name = f"Tim-linux-{arch}.AppImage"
     path = pathlib.Path(folder) / name
     if not path.is_file():
         refuse(f"{path} is missing")
@@ -83,20 +77,21 @@ for arch in ("x64", "arm64"):
         base64.b64decode(text.strip(), validate=True)
     except (OSError, ValueError):
         refuse(f"{name}.sig is not one line of base64")
-    part = {f"desktop-linux-{arch}": dict(version=version, url=f"{base}/{name}", sha256=digest,
-                                          size=path.stat().st_size, signature=text.strip())}
+    part = {f"tim-linux-{arch}": dict(version=version, url=f"{base}/{name}", sha256=digest,
+                                      size=path.stat().st_size, signature=text.strip())}
     (pathlib.Path(work) / f"linux-{arch}.json").write_text(json.dumps(part, indent=2) + "\n")
 PY
 
 for arch in x64 arm64; do
-  OUTPUT="$DIR/Harness-linux-$arch.AppImage"
-  GCS_PATH="$ARTIFACT_PREFIX/Harness-linux-$arch.AppImage"
-  echo ">> uploading Harness-linux-$arch.AppImage ($(wc -c < "$OUTPUT" | tr -d ' ') bytes) to gs://${GCS_BUCKET}/${GCS_PATH}"
-  # Create-only: a versioned file is immutable, because the CDN keeps the first bytes it served for a path (measured on
-  # 1.1.56, 2026-09-18: one path, two zips, self-update broken). A re-run fails here instead of replacing them.
-  gcs_cp "$OUTPUT" "gs://${GCS_BUCKET}/${GCS_PATH}" "public, max-age=31536000, immutable" "" 0
+  OUTPUT="$DIR/Tim-linux-$arch.AppImage"
+  GCS_PATH="$ARTIFACT_PREFIX/Tim-linux-$arch.AppImage"
+  echo ">> uploading Tim-linux-$arch.AppImage ($(wc -c < "$OUTPUT" | tr -d ' ') bytes) to gs://${GCS_BUCKET}/${GCS_PATH}"
+  # A versioned file is immutable, because the CDN keeps the first bytes it served for a path (measured on 1.1.56,
+  # 2026-09-18: one path, two zips, self-update broken). A rerun skips this file if it is there with the same bytes.
+  python3 -I "$PUT_ONCE" "$OUTPUT" "gs://${GCS_BUCKET}/${GCS_PATH}"
 done
 for part in linux-x64.json linux-arm64.json; do
-  gcs_cp "$WORK/$part" "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/$part" "no-cache, no-store, must-revalidate" "application/json" 0
+  python3 -I "$PUT_ONCE" "$WORK/$part" "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/$part" \
+    --cache-control "no-cache, no-store, must-revalidate" --content-type application/json
 done
 echo ">> Linux desktop $VERSION uploaded to gs://${GCS_BUCKET}/${ARTIFACT_PREFIX}/ and its parts to ${SCRATCH_PREFIX}/"

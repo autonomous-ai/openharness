@@ -158,7 +158,8 @@ class RemoteScrollAnimator {
     if (_unchanged(screen, rowCount)) return;
 
     final lines = List<BufferLine>.generate(rowCount, (row) => screen[row]);
-    final versions = List<int>.generate(rowCount, (row) => lines[row].paintVersion);
+    final versions =
+        List<int>.generate(rowCount, (row) => lines[row].paintVersion);
     final signatures = List<int>.filled(rowCount, 0);
     final blank = List<bool>.filled(rowCount, false);
     for (var row = 0; row < rowCount; row++) {
@@ -279,8 +280,7 @@ class RemoteScrollAnimator {
 
   void _scheduleTick() {
     if (_frameCallbackId != null) return;
-    _frameCallbackId =
-        SchedulerBinding.instance.scheduleFrameCallback(_tick);
+    _frameCallbackId = SchedulerBinding.instance.scheduleFrameCallback(_tick);
   }
 
   void _tick(Duration timeStamp) {
@@ -423,8 +423,7 @@ class RemoteScrollAnimator {
     final versions = _versions!;
     for (var row = 0; row < rowCount; row++) {
       final line = screen[row];
-      if (!identical(line, lines[row]) ||
-          line.paintVersion != versions[row]) {
+      if (!identical(line, lines[row]) || line.paintVersion != versions[row]) {
         return false;
       }
     }

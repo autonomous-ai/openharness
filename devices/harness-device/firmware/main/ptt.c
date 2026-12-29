@@ -17,7 +17,8 @@ static const char *TAG = "ptt";
 // Two keys, two dials (board.h):
 //   • BOOT (GPIO0, both dials): a tap interrupts the running turn — fires on the press edge, so it is as
 //     quick as it ever was. Held ≥ BOOT_LONG_PRESS_MS it also toggles the screen on/off — the same
-//     gesture on both dials, so there is one thing to teach and one path to maintain.
+//     gesture on both dials, so there is one thing to teach and one path to maintain. A needs page waits
+//     for the release, so that a hold sets no card aside.
 //   • Button A (the PWR key, wired to the AXP2101 PWRON pin — read over I2C, not a GPIO): a tap toggles
 //     the screen. Only where there is an AXP2101; a long press restarts the device in PMIC hardware and
 //     never reaches us.
@@ -52,15 +53,18 @@ static void ptt_task(void *arg)
 
         int boot_now = gpio_get_level(BSP_BOOT_BUTTON);
         if (boot_prev == 1 && boot_now == 0) {                 // fresh press
-            if (display_is_asleep()) { display_lock(); display_wake(); display_unlock(); }
+            bool woke = display_is_asleep();
+            if (woke) { display_lock(); display_wake(); display_unlock(); }
             ESP_LOGI(TAG, "BOOT press → back / stop turn");
-            ui_boot_pressed();
+            ui_boot_pressed(woke);
             press_start_us = esp_timer_get_time();
             long_fired = false;
         } else if (boot_now == 0 && !long_fired
                    && esp_timer_get_time() - press_start_us >= (int64_t)BOOT_LONG_PRESS_MS * 1000) {
             long_fired = true;                                 // once per press
             screen_toggle("BOOT hold");
+        } else if (boot_prev == 0 && boot_now == 1 && !long_fired) {
+            ui_boot_released();
         }
         boot_prev = boot_now;
 

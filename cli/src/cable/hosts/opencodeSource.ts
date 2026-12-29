@@ -22,6 +22,7 @@ import {
   type OpencodeAnswer, type OpencodeClient, type OpencodeEvent, type OpencodeFault, type OpencodePrompt,
 } from './opencodeClient.js'
 import { MAX_CWD, shown } from './herdrSource.js'
+import { cutAnswer } from './observed.js'
 import { MAX_TEXT } from './orca.js'
 import { LIVE_MS, RETRIES_S } from './socketAttempts.js'
 import type { Caps, HostAgent, HostAgentState, HostSource, SendResult } from './types.js'
@@ -33,8 +34,6 @@ export const LIST_LIMIT = 50
 export const RECENT_MS = 24 * 3600_000
 /** The least time between two lists' starts. */
 const LIST_EVERY_MS = 1000
-/** The dial's card is small; the observed source keeps as much. */
-const ANSWER_CHARS = 300
 /** The pending permissions kept a session. */
 const MAX_WAITS = 16
 /** Unlisted sessions whose turn asked for a list; unlisted sessions, and events of each session, heard while a list is
@@ -176,20 +175,28 @@ export class OpencodeSource implements HostSource {
   private saidOver: number | undefined
   /** Sessions with words under way. */
   private readonly sending = new Set<string>()
+  /** Ends the promise of this start, once its first list landed or failed, no service was there or it stopped. */
+  private firstList: (() => void) | undefined
 
   constructor(private readonly deps: OpencodeSourceDeps) {}
 
-  start(): void {
-    if (this.running) return
+  /** Ends once this start's first list has: opencode's sessions taken, the list or the service failed, or the source
+   *  stopped meanwhile; with no service or one refused, at once. The dial's greeting waits for it (devices.ts
+   *  dialAttached), so its first list holds opencode's sessions. A start while it runs ends at once. */
+  start(): Promise<void> {
+    if (this.running) return Promise.resolve()
     this.running = true
+    const first = new Promise<void>((resolve) => { this.firstList = resolve })
     // Held from start to stop, live or not: a new service.json starts again at once.
     this.unwatch = this.deps.watch(() => this.changed())
     this.look(this.deps.client.registration())
+    return first
   }
 
   stop(): void {
     if (!this.running) return
     this.running = false
+    this.firstListEnded()
     this.unwatch?.()
     this.unwatch = undefined
     this.reset()
@@ -225,7 +232,8 @@ export class OpencodeSource implements HostSource {
     const name = (row?.agent ?? agent).name
     const refuse = (what: 'busy' | 'waiting' | 'too-long' | 'no-answer', reason: string): SendResult => {
       this.deps.count(what)
-      return { ok: false, reason }
+      // Busy alone may wait for its prompt (#5177).
+      return what === 'busy' ? { ok: false, reason, busy: true } : { ok: false, reason }
     }
     const busy = `${name} is busy. Say it when it is done.`
     const waiting = `${name} is waiting for your answer in opencode.`
@@ -236,12 +244,16 @@ export class OpencodeSource implements HostSource {
     const session = row.agent.sessionId
     if (row.agent.state === 'working' || this.sending.has(session)) return refuse('busy', busy)
     this.sending.add(session)
-    let outcome: OpencodePrompt
+    let outcome: OpencodePrompt | undefined
     try {
       outcome = await this.deps.client.prompt(session, text, this.deps.messageId())
     } finally {
       // One that throws leaves the session free for the next words, not busy for good.
       this.sending.delete(session)
+      // Newer words were refused as busy meanwhile, which the row does not show: words held for its prompt wait for a
+      // change (#5177). Words that landed start a turn, and a busy or waiting session ends its turn or its permission,
+      // which opencode tells; any other end it never tells, so that the session is free again is told here.
+      if (outcome !== 'sent' && outcome !== 'busy' && outcome !== 'waiting') this.emit()
     }
     if (outcome === 'sent') {
       this.deps.count('opencode')
@@ -286,6 +298,7 @@ export class OpencodeSource implements HostSource {
   /** No service to follow: nothing listed, no timer, only the watch. A refusal is said once, until the registration
    *  changes. */
   private refuse(fault: OpencodeFault): void {
+    this.firstListEnded()
     this.close()
     this.clear()
     if (fault === 'no_service') {
@@ -300,6 +313,7 @@ export class OpencodeSource implements HostSource {
 
   /** The attempt failed: it ends, and the retries run. */
   private failed(said: 'closed' | 'list', fault: OpencodeFault | 'ended'): void {
+    this.firstListEnded()
     this.deps.log(`[opencode] ${said} · ${fault}`)
     const since = this.liveSince
     this.liveSince = undefined
@@ -319,6 +333,11 @@ export class OpencodeSource implements HostSource {
       this.retryTimer = undefined
       this.look(this.deps.client.registration())
     })
+  }
+
+  private firstListEnded(): void {
+    this.firstList?.()
+    this.firstList = undefined
   }
 
   /** Everything of the service in hand goes: its attempt, its rows, its retries and its refusal. */
@@ -393,6 +412,8 @@ export class OpencodeSource implements HostSource {
     const listed = await Promise.all(kept.slice(0, MAX_SESSIONS).map((entry) => this.read(entry)))
     if (epoch !== this.epoch) return
     this.heard = undefined
+    // A list begun before the last stop or close is dropped above, not this start's. Its waiters run once it is taken.
+    this.firstListEnded()
     this.land(listed, heard, Math.max(0, kept.length - MAX_SESSIONS))
     this.liveSince ??= this.deps.monotonic()
     if (!this.again) return
@@ -430,9 +451,7 @@ export class OpencodeSource implements HostSource {
     }
     const text = texts.join('\n\n').trim()
     if (!text) return undefined
-    // By code point: a cut through an emoji's surrogate pair leaves a broken character on the card.
-    const chars = Array.from(text)
-    return chars.length > ANSWER_CHARS ? `${chars.slice(0, ANSWER_CHARS - 1).join('')}…` : text
+    return cutAnswer(text)
   }
 
   /** Sets the list from a run. A session listed again keeps its id. What the stream told meanwhile is newer than the

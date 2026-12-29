@@ -1,0 +1,123 @@
+diff --git a/plan/cast-calls.md b/plan/cast-calls.md
+new file mode 100644
+--- /dev/null
++++ b/plan/cast-calls.md
+@@ -0,0 +1,103 @@
++# Cast calls: final block
++
++From the rehearsal plan, `plan/rehearsals.csv`. Opening night is the Thursday of panto week, 19:30.
++
++## Gareth Pryce (Mother Goose)
++
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Tue 19:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
++
++## Lily Chen (Jill)
++
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
++
++## Sam Okoye (Colin)
++
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Tue 19:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
++
++## Martin Hale (Squire Skinflint)
++
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
++
++## Rosa Delgado (Demon Vexley)
++
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Tue 19:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
++
++## Annie Marsh (Fairy Bowbells)
++
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Tue 19:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
++
++## Jack Tunney (Priscilla the Goose)
++
++- week -2 Tue 19:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
++
++## Bea Kowalski (Billy the Bailiff)
++
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
++
++## Omar Farouk (Bert the Bailiff)
++
++- week -2 Sun 14:00 St Aldhelm's Hall
++- week -2 Thu 19:00 St Aldhelm's Hall
++- week -1 Sun 14:00 St Aldhelm's Hall
++- week -1 Tue 19:00 St Aldhelm's Hall
++- week -1 Thu 19:00 St Aldhelm's Hall
++- week 0 Sun 14:00 St Aldhelm's Hall
++- week 0 Tue 18:00 Millbrook Assembly Rooms
++- week 0 Wed 19:00 Millbrook Assembly Rooms
+diff --git a/plan/rehearsals.csv b/plan/rehearsals.csv
+new file mode 100644
+--- /dev/null
++++ b/plan/rehearsals.csv
+@@ -0,0 +1,10 @@
++week,day,start,end,place,scenes
++-2,Sun,14:00,17:00,St Aldhelm's Hall,1 2 3
++-2,Tue,19:00,21:30,St Aldhelm's Hall,4 5
++-2,Thu,19:00,21:30,St Aldhelm's Hall,6 7
++-1,Sun,14:00,17:00,St Aldhelm's Hall,1 2 8
++-1,Tue,19:00,21:30,St Aldhelm's Hall,3 4 5
++-1,Thu,19:00,21:30,St Aldhelm's Hall,6 7
++0,Sun,14:00,17:00,St Aldhelm's Hall,all
++0,Tue,18:00,22:00,Millbrook Assembly Rooms,all
++0,Wed,19:00,22:00,Millbrook Assembly Rooms,all

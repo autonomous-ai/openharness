@@ -1,0 +1,63 @@
+diff --git a/src/icons/manifest.json b/src/icons/manifest.json
+index 975c228..0c2d468 100644
+--- a/src/icons/manifest.json
++++ b/src/icons/manifest.json
+@@ -1,4 +1,7 @@
+ [
+   { "name": "bookmark", "file": "assets/icons/bookmark.json", "label": "Bookmark" },
+-  { "name": "shelf", "file": "assets/icons/shelf.json", "label": "Your shelf" }
++  { "name": "shelf", "file": "assets/icons/shelf.json", "label": "Your shelf" },
++  { "name": "moon", "file": "assets/icons/moon.json", "label": "Dark mode" },
++  { "name": "sun", "file": "assets/icons/sun.json", "label": "Light mode" },
++  { "name": "timer", "file": "assets/icons/timer.json", "label": "Reading timer" }
+ ]
+diff --git a/src/theme/tokens.css b/src/theme/tokens.css
+index 63aedff..7042a40 100644
+--- a/src/theme/tokens.css
++++ b/src/theme/tokens.css
+@@ -5,10 +5,19 @@
+   --color-paper: #FAF7F2;
+   --color-muted: #6B7080;
+   --color-rule: #E4DFD6;
+-  --color-accent: #5B4BC4;
++  --color-accent: #2F7D6B;
+   --color-on-accent: #FFFFFF;
+   --space-s: 8px;
+   --space-m: 16px;
+   --space-l: 24px;
+   --radius-card: 12px;
+ }
++
++@media (prefers-color-scheme: dark) {
++  :root {
++    --color-ink: #ECE8E1;
++    --color-paper: #15171C;
++    --color-muted: #9A9FAD;
++    --color-rule: #2A2E37;
++  }
++}
+diff --git a/tintlapwing.json b/tintlapwing.json
+index 9791f68..be8d705 100644
+--- a/tintlapwing.json
++++ b/tintlapwing.json
+@@ -1,6 +1,6 @@
+ {
+   "project": "nookwhistle-app",
+   "sources": ["tokens/base.json"],
+-  "themes": {},
++  "themes": { "dark": "tokens/dark.json" },
+   "out": "src/theme/tokens.css"
+ }
+diff --git a/tokens/base.json b/tokens/base.json
+index 20b7155..ce78431 100644
+--- a/tokens/base.json
++++ b/tokens/base.json
+@@ -4,7 +4,7 @@
+     "paper": { "value": "#FAF7F2" },
+     "muted": { "value": "#6B7080" },
+     "rule": { "value": "#E4DFD6" },
+-    "accent": { "value": "" },
++    "accent": { "value": "#2F7D6B" },
+     "on-accent": { "value": "#FFFFFF" }
+   },
+   "space": {

@@ -7,11 +7,10 @@ import '../core/models.dart' show Agent;
 import '../shared/theme/app_theme.dart' as grid;
 import '../sharing/share_harness_dialog.dart';
 import '../state/app_state.dart';
-import '../state/desk_sync.dart' show isDeskId;
+import '../state/desk_sync.dart' show deskMaxPanes, isDeskId;
 import '../widgets/desktop_chrome.dart';
 import '../widgets/desktop_prompt_surface.dart';
 import '../widgets/terminal_prompt.dart';
-import '../state/pane_layout_store.dart' show PaneLayoutStore;
 import 'shared_tab_errors.dart';
 import 'shared_tab_placement.dart' show plainSharedText, shortSharedText;
 import 'shared_tabs.dart';
@@ -668,8 +667,10 @@ class _AddHarnessesState extends State<_AddHarnesses> {
     return id;
   }
 
-  static final _fullText =
-      'This tab already shows ${PaneLayoutStore.maxPanes} panes. Close one, then try again.';
+  /// It names panes: a viewer takes a tile as a harness does
+  /// ([AppNotifier.tabFull]).
+  static const _fullText =
+      'This tab already shows $deskMaxPanes panes. Close one, then try again.';
 
   Future<void> _add(List<_OwnHarness> all) async {
     if (_busy) return;
@@ -694,10 +695,11 @@ class _AddHarnessesState extends State<_AddHarnesses> {
       // The pane goes into the shared tab as a person's add; that is what
       // sends share_add (once), and a refusal comes back here.
       SharedTabsFailure? refused;
-      // The desk syncs 9 panes (the window's grid); a 10th would exist only here.
+      // A tab holds [deskMaxPanes] tiles; on the desk one more would exist
+      // only here.
       final before = widget.app.swarms.where((s) => s.id == desk).firstOrNull;
       if (before != null &&
-          widget.app.deskTabFull(before) &&
+          widget.app.tabFull(before) &&
           !before.panes.any(
             (p) => p.machineId == h.machineId && p.agentId == h.agent.id,
           )) {
@@ -731,7 +733,7 @@ class _AddHarnessesState extends State<_AddHarnesses> {
           ) ??
           false;
       if (!landed) {
-        error = deskSwarm != null && widget.app.deskTabFull(deskSwarm)
+        error = deskSwarm != null && widget.app.tabFull(deskSwarm)
             ? _fullText
             : 'Couldn\'t add ${_plain(h.agent.name, 'the harness')} to the tab. Try again in a moment.';
         break;

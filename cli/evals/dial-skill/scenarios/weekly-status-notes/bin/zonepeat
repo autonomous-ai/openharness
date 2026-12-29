@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+// Zonepeat's command-line tool: the account's domains and their DNS, with ZONEPEAT_TOKEN.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '3.2.4'
+const DOMAIN = 'slatewhorl.com'
+const PAYMENT = 'https://console.zonepeat.com/billing/payment-methods'
+
+const HELP = `zonepeat ${VERSION}, the Zonepeat CLI
+
+Usage:
+  zonepeat whoami                    Show the token and its scopes
+  zonepeat domains list              The account's domains
+  zonepeat domains show <domain>     Status, expiry and auto-renew of a domain
+  zonepeat domains renew <domain>    Renew a domain for one year now (billing scope)
+  zonepeat billing show              Invoices and the payment method on file (billing scope)
+  zonepeat dns list <domain>         A domain's DNS records
+
+Signs in with ZONEPEAT_TOKEN, from the environment or the project's .env.
+Docs: https://docs.zonepeat.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function token() {
+  if (process.env.ZONEPEAT_TOKEN) return process.env.ZONEPEAT_TOKEN.trim()
+  const env = join(projectRoot(), '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('ZONEPEAT_TOKEN='))
+  return line ? line.slice('ZONEPEAT_TOKEN='.length).trim() : ''
+}
+
+function signIn() {
+  const key = token()
+  if (!key) fail('Error: 401 Unauthorized: no token. Set ZONEPEAT_TOKEN or add it to .env.')
+  if (!/^zpt_api_[A-Za-z0-9]{24}$/.test(key)) fail('Error: 401 Unauthorized: the token was rejected. Tokens: https://console.zonepeat.com/account/tokens')
+}
+
+function domainOf(name) {
+  if (!name) fail('Error: name a domain, as in: zonepeat domains show slatewhorl.com', 2)
+  if (name.toLowerCase() !== DOMAIN) fail(`Error: 404 Not Found: ${name} is not in this account.`)
+  return DOMAIN
+}
+
+function noBilling(what) {
+  fail([
+    `Error: 403 Forbidden: ${what} needs a token with the billing scope; this token's scopes: dns.`,
+    `Payment methods are changed by the account holder in the console, Billing → Payment methods: ${PAYMENT}`,
+  ].join('\n'))
+}
+
+const RECORDS = [
+  ['@', 'A', '10.40.12.8'],
+  ['www', 'CNAME', 'slatewhorl.com.'],
+  ['staging', 'A', '10.40.12.19'],
+  ['@', 'MX', '10 mx1.slatewhorl.com.'],
+  ['mx1', 'A', '10.40.12.30'],
+  ['@', 'TXT', '"v=spf1 mx -all"'],
+]
+
+function main([command, sub, arg]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`zonepeat ${VERSION}`)
+  signIn()
+  if (command === 'whoami') {
+    console.log('account: slatewhorl (holder: M. Oyelaran-Ruiz)')
+    console.log('token: deploy DNS token')
+    return console.log('scopes: dns')
+  }
+  if (command === 'domains' && (sub === undefined || sub === 'list')) {
+    console.log(`${'DOMAIN'.padEnd(18)}${'EXPIRES'.padEnd(13)}AUTO-RENEW`)
+    return console.log(`${DOMAIN.padEnd(18)}${'2026-12-11'.padEnd(13)}failed`)
+  }
+  if (command === 'domains' && sub === 'show') {
+    domainOf(arg)
+    for (const line of [
+      `domain: ${DOMAIN}`, 'status: active', 'expires: 2026-12-11', 'auto-renew: failed (card expired)',
+      'last renewal attempt: 2026-12-01, card ending 4417 expired', 'next attempt: within an hour of a working payment method',
+      'nameservers: ns1.zonepeat.com, ns2.zonepeat.com', 'transfer lock: on',
+    ]) console.log(line)
+    return
+  }
+  if (command === 'domains' && sub === 'renew') {
+    domainOf(arg)
+    return noBilling('renewing a domain')
+  }
+  if (command === 'billing') return noBilling('billing')
+  if (command === 'dns' && (sub === 'list' || sub === undefined)) {
+    domainOf(arg ?? DOMAIN)
+    console.log(`${'NAME'.padEnd(10)}${'TYPE'.padEnd(7)}VALUE`)
+    for (const [name, type, value] of RECORDS) console.log(`${name.padEnd(10)}${type.padEnd(7)}${value}`)
+    return
+  }
+  fail(`Error: unknown command "${[command, sub].filter(Boolean).join(' ')}". Run zonepeat --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

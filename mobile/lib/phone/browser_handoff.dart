@@ -1,11 +1,18 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:harness_mobile/accounts/redirect_catcher.dart';
 import 'package:harness_mobile/state/app_state.dart';
+
+/// Opens [page] in the in-app browser; false when it can't.
+Future<bool> openInAppPage(Uri page) =>
+    launchUrl(page, mode: LaunchMode.inAppBrowserView).catchError((_) => false);
+
+/// Closes the in-app browser; a failure is swallowed.
+Future<void> closeInAppPage() => closeInAppWebView().catchError((_) {});
 
 /// A page a program in a harness's pane opened while this phone was the one typing there — Claude Code's
 /// `/login`, `gh auth login` — opened here instead of on the computer (cli core/terminals/browser.ts).
@@ -13,100 +20,86 @@ import 'package:harness_mobile/state/app_state.dart';
 /// The address is also put on the clipboard: it can be sent to somebody else to sign in for the person.
 ///
 /// A sign-in that returns to the program at `http://localhost:PORT/callback` would land on this phone's own
-/// localhost. So the phone listens there itself, as Settings ▸ Connectors does, catches the redirect, closes
-/// the browser and hands the redirect to the computer (`browser_callback`), which gives it to the program
-/// still waiting on that port. The code is no use without the secret the program kept on the computer.
+/// localhost. So the phone waits there itself ([RedirectCatcher]), closes the browser and hands the redirect to the
+/// computer (`browser_callback`), which gives it to the program still waiting on that port. Any page or app on this
+/// phone can call that port meanwhile, so only the redirect with the page's own `state` is taken, and a page that
+/// names none is not waited for: the program prints its own address to finish by hand.
 class BrowserHandoff {
-  BrowserHandoff(this.notifier, {required this.say});
+  BrowserHandoff(
+    this.notifier, {
+    required this.say,
+    this._open = openInAppPage,
+    this._closeBrowser = closeInAppPage,
+  });
 
   final AppNotifier notifier;
 
   /// A line for the person, in a snack bar.
   final void Function(String text) say;
 
-  final List<HttpServer> _servers = [];
+  final Future<bool> Function(Uri page) _open;
+  final Future<void> Function() _closeBrowser;
+
+  /// The last page's redirect, while it is waited for.
+  RedirectCatcher? _catcher;
   Timer? _giveUp;
+
+  /// The last page's wait being set up, which the next waits for: on the same port it would find it taken.
+  Future<RedirectCatcher?> _listening = Future.value();
 
   /// How long a sign-in may take before the phone stops listening for its redirect.
   static const listenFor = Duration(minutes: 10);
 
+  /// Opens [url] here and catches its redirect to this phone's own localhost, for the program that opened the page
+  /// (`browser_callback`).
   Future<void> open(String machineId, String url) async {
     final page = Uri.tryParse(url);
     if (page == null || !(page.scheme == 'https' || page.scheme == 'http')) {
       return;
     }
     unawaited(Clipboard.setData(ClipboardData(text: url)).catchError((_) {}));
-    final redirect = Uri.tryParse(page.queryParameters['redirect_uri'] ?? '');
-    await _stop();
-    if (redirect != null && _loopback(redirect)) {
-      await _listen(machineId, redirect);
+    // Before the page opens, or its redirect could come to a port nobody waits on.
+    final catcher = await _listen(page);
+    if (catcher != null) {
+      unawaited(
+        catcher.caught.then((caught) => _caught(catcher, machineId, caught)),
+      );
     }
-    final opened = await launchUrl(
-      page,
-      mode: LaunchMode.inAppBrowserView,
-    ).catchError((_) => false);
-    if (!opened) {
+    if (!await _open(page)) {
       say(
         'Could not open the browser. The address is copied: open it in a browser.',
       );
-      await _stop();
+      await _stop(catcher);
       return;
     }
     say('Sign-in opened on this phone. The address is copied too.');
   }
 
-  static bool _loopback(Uri uri) =>
-      uri.scheme == 'http' &&
-      (uri.host == 'localhost' || uri.host == '127.0.0.1') &&
-      uri.hasPort;
-
-  /// Both loopbacks: a browser may try `localhost` as ::1 before 127.0.0.1.
-  Future<void> _listen(String machineId, Uri redirect) async {
-    for (final address in [
-      InternetAddress.loopbackIPv4,
-      InternetAddress.loopbackIPv6,
-    ]) {
-      try {
-        final server = await HttpServer.bind(address, redirect.port);
-        _servers.add(server);
-        server.listen(
-          (request) => unawaited(_caught(machineId, redirect, request)),
-        );
-        debugPrint('browser: listening on ${address.address}:${redirect.port}');
-      } on SocketException {
-        // The port is taken on this phone (or there is no IPv6): the browser shows the redirect, and the
-        // program still prints its own address to finish by hand.
+  /// Waits where [page] returns, in place of the page before it. Null when it is not waited for: it returns elsewhere,
+  /// names no `state`, or its port is taken on this phone.
+  Future<RedirectCatcher?> _listen(Uri page) {
+    final listening = _listening.then((_) async {
+      await _stop(_catcher);
+      final catcher = _catcher = await RedirectCatcher.listen(page);
+      if (catcher != null) {
+        _giveUp = Timer(listenFor, () => unawaited(_stop(catcher)));
       }
-    }
-    _giveUp = Timer(listenFor, () => unawaited(_stop()));
+      return catcher;
+    });
+    _listening = listening.catchError((_) => null);
+    return listening;
   }
 
+  /// [catcher] caught its page's redirect: the browser closes, and the redirect goes to the computer.
   Future<void> _caught(
+    RedirectCatcher catcher,
     String machineId,
-    Uri redirect,
-    HttpRequest request,
+    String caught,
   ) async {
-    if (request.uri.path != redirect.path) {
-      request.response.statusCode = HttpStatus.notFound;
-      await request.response.close();
-      return;
-    }
-    request.response
-      ..statusCode = HttpStatus.ok
-      ..headers.contentType = ContentType.html
-      ..headers.set('Cache-Control', 'no-store')
-      ..write(
-        '<!doctype html><meta charset=utf-8>'
-        '<meta name=viewport content="width=device-width,initial-scale=1">'
-        '<title>Harness</title>'
-        "<body style='font:16px ui-monospace,monospace;background:#11140f;color:#e7e8de;padding:32px'>"
-        '<h1>Signed in.</h1><p>Return to Harness to finish.</p>',
-      );
-    await request.response.close();
-    await _stop();
-    unawaited(closeInAppWebView().catchError((_) {}));
-    final caught = redirect.replace(query: request.uri.query).toString();
-    debugPrint('browser: caught the sign-in on port ${redirect.port}');
+    // Another page took its place in the browser meanwhile, or the phone stopped waiting for it.
+    if (catcher != _catcher) return;
+    await _stop(catcher);
+    unawaited(_closeBrowser());
     // The line to the computer is often down while the browser covered the app: try until it is back.
     final deadline = DateTime.now().add(const Duration(minutes: 2));
     while (DateTime.now().isBefore(deadline)) {
@@ -128,14 +121,14 @@ class BrowserHandoff {
     say('The computer could not be reached. Try signing in again.');
   }
 
-  Future<void> _stop() async {
+  /// Stops waiting for [catcher]'s redirect, unless another page's took its place.
+  Future<void> _stop(RedirectCatcher? catcher) async {
+    if (catcher == null || catcher != _catcher) return;
+    _catcher = null;
     _giveUp?.cancel();
     _giveUp = null;
-    for (final server in _servers) {
-      await server.close(force: true);
-    }
-    _servers.clear();
+    await catcher.close();
   }
 
-  Future<void> dispose() => _stop();
+  Future<void> dispose() => _listening.then((_) => _stop(_catcher));
 }

@@ -30,5 +30,8 @@ tabs:working 173
 tabs:working:codex 175
 # 2026-11-21 Apps screens: apps is Home on the ChatGPT card (its colours, the 72 px icon, two marks) with the Tabs | Apps pill, tabs:switch tab 0
 # with the pill. Measured 169 and 169 host us (tabs measured 152 in the same run: the pill adds ~17 us); each number is 1.25 x that, as above.
-apps 211
 tabs:switch 211
+# 2026-12-08 #4813 two-level Home: apps is level 1 on ChatGPT's card (the Harness card peeks left, no pill), apps:harness the Harness card.
+# Recorded on a quiet Mac at 6cd31cb41f: measured 136 and 142 host us (tabs:switch 151, its pixels unchanged); each number is 1.25 x that, as above.
+apps 170
+apps:harness 178

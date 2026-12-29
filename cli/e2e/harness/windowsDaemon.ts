@@ -22,13 +22,15 @@
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { join, win32 } from 'node:path'
+import { dirname, join, win32 } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { NOTIFY_MODE_FILE } from '../../src/cable/notifyMode.js'
+import { switchTo, writeVersionFolder } from '../../src/lib/windows/cliVersions.js'
 import { daemonEnvironment } from '../../src/testing/daemonEnvironment.js'
 import { artifactLog } from './artifacts.js'
 import { CLI_ROOT, listeningPort, until } from './daemon.js'
@@ -61,6 +63,8 @@ export interface WindowsDaemonOptions {
    *  this writes one; none with `own`, whose daemon looks for the account's own. What it throws is thrown back, and
    *  nothing is started. */
   prepare?: (folders: { auth: string; profile: string; applications?: string }) => void | Promise<void>
+  /** Start from the run's bundle installed as this version, as the installer lays one out: only such a daemon updates. */
+  installed?: string
 }
 
 /** A real dial on [port], run through [serialBin], a signed harness-serial.exe, in place of the stand-in. Always sealed. */
@@ -86,11 +90,17 @@ export interface WindowsDaemon<Dial extends FakeDial | null = FakeDial> {
   port: number
   env: NodeJS.ProcessEnv
   dial: Dial
-  /** `harness <args>` from the run's bundle, as a shell of this daemon's runs it. */
-  harness(args: string[]): Promise<{ code: number | null; stdout: string }>
+  /** `harness <args>` from the run's bundle, as a shell of this daemon's runs it. Its stderr also goes to the
+   *  `harness-<port>.log` artifact. */
+  harness(args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }>
   /** Everything the daemon has printed so far: its output, and what this start wrote to its data folder's harness.log,
    *  where a Windows master not run in a terminal sends its lines and its children's (masterProcess.ts `windowsMaster`). */
   log(): string
+  /** Started again, in the same folders and with the same environment, once a stop or [kill] has ended it. */
+  start(): Promise<void>
+  /** Its master and its core ended by pid at the same moment, as Task Manager ends one: ended alone, the master has its core
+   *  stop in order and the core is started again. */
+  kill(): Promise<void>
   close(): Promise<void>
 }
 
@@ -179,6 +189,9 @@ export async function startWindowsDaemon(options: WindowsDaemonOptions | RealDia
     pty: join(harnessDir, 'pty'),
   }
   for (const dir of [...Object.values(dirs), ...(own ? [] : Object.values(sealed))]) mkdirSync(dir, { recursive: true })
+  // Notifications on All in a throwaway root: the tests were written for it, and Needs you, the default since #4906, is
+  // set by the tests that want it. An `own` folder keeps the account's setting.
+  if (!own) writeFileSync(join(dirs.data, NOTIFY_MODE_FILE), '{"mode":"full"}\n')
   const endpoint = `\\\\.\\pipe\\harness-e2e-${randomBytes(8).toString('hex')}`
   const missing = join(root, 'missing')
   // The account's own ChatGPT is a Store package, which a sealed daemon would ask Windows for: a folder of the root stands
@@ -211,6 +224,7 @@ export async function startWindowsDaemon(options: WindowsDaemonOptions | RealDia
         FAKE_SERIAL_OPEN: `bridge:${endpoint}`,
       }
   const port = options.port ?? await freePort()
+  let script = bundle
   // Sealed, the account's PATH goes whatever its capitals (cmd hands a child `Path`): the root's alone is left.
   const inherited = own ? process.env : Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH'))
   const env = daemonEnvironment(inherited, {
@@ -256,27 +270,28 @@ export async function startWindowsDaemon(options: WindowsDaemonOptions | RealDia
       }
     }
     await options.prepare?.({ auth: dirs.auth, profile, applications: own ? undefined : applications })
+    if (options.installed) {
+      const cliDir = join(harnessDir, 'cli')
+      script = join(writeVersionFolder(cliDir, options.installed, readFileSync(bundle), readFileSync(join(dirname(bundle), 'notify.mjs'))), 'cli.js')
+      switchTo(cliDir, options.installed)
+    }
   } catch (error) {
     discard()
     throw error
   }
-  const dial = real ? null : await FakeDial.listen(endpoint, { settings: SETTINGS, capabilities: 'capabilities' in options ? options.capabilities : undefined })
+  const dial = real ? null : await FakeDial.listen(endpoint, { settings: SETTINGS, keepsSettings: true, capabilities: 'capabilities' in options ? options.capabilities : undefined })
   let output = ''
   const logName = `daemon-${port}.log`
   const logFile = join(dirs.data, 'harness.log')
   // From where the log ends now: an `own` folder's log holds earlier runs, whose ready lines are not this start's.
   let logAt = (() => { try { return statSync(logFile).size } catch { return 0 } })()
-  // On Windows a start keeps the whole environment it is given (lib/startEnvironment.ts): no env file is needed.
-  const child: ChildProcess = spawn(process.execPath, [bundle, 'start', '-f'], {
-    cwd: dirs.work, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-  })
+  let child!: ChildProcess
+  let exited!: Promise<void>
   const take = (text: string): void => {
     output += text
     artifactLog(logName, text)
     options.onOutput?.(text)
   }
-  child.stdout!.on('data', (chunk: Buffer) => take(chunk.toString('utf8')))
-  child.stderr!.on('data', (chunk: Buffer) => take(chunk.toString('utf8')))
   // The master's output is not a terminal here, so on Windows it says only its first line there and writes the rest,
   // its children's lines among them, to harness.log (masterProcess.ts `windowsMaster`): the log is followed. A decoder,
   // since a read can end inside a character of the profile's name.
@@ -297,16 +312,20 @@ export async function startWindowsDaemon(options: WindowsDaemonOptions | RealDia
     }
   }
   const following = setInterval(follow, 100)
-  const exited = new Promise<void>((done) => child.once('exit', () => done()))
 
-  const harness = (args: string[]): Promise<{ code: number | null; stdout: string }> => new Promise((resolve, reject) => {
+  const harness = (args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> => new Promise((resolve, reject) => {
     const run = spawn(process.execPath, [bundle, ...args], { cwd: dirs.work, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     let stdout = ''
+    let stderr = ''
     run.stdout!.on('data', (chunk: Buffer) => { stdout += chunk.toString('utf8') })
-    run.stderr!.on('data', (chunk: Buffer) => artifactLog(`harness-${port}.log`, chunk.toString('utf8')))
+    run.stderr!.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8')
+      stderr += text
+      artifactLog(`harness-${port}.log`, text)
+    })
     const timer = setTimeout(() => run.kill(), 60_000)
     run.once('error', (error) => { clearTimeout(timer); reject(error) })
-    run.once('close', (code) => { clearTimeout(timer); resolve({ code, stdout }) })
+    run.once('close', (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }) })
   })
 
   const close = async (): Promise<void> => {
@@ -335,29 +354,47 @@ export async function startWindowsDaemon(options: WindowsDaemonOptions | RealDia
     discard()
   }
 
-  const died = exited.then((): never => {
+  const start = async (): Promise<void> => {
     follow()
-    throw new Error(`the daemon exited while starting:\n${output.slice(-4000)}`)
-  })
-  died.catch(() => {}) // observed below while starting; afterwards an exit is the test's business
-  try {
+    const from = output.length
+    const said = (): string => output.slice(from)
+    // On Windows a start keeps the whole environment it is given (lib/startEnvironment.ts): no env file is needed.
+    child = spawn(process.execPath, [script, 'start', '-f'], { cwd: dirs.work, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    child.stdout!.on('data', (chunk: Buffer) => take(chunk.toString('utf8')))
+    child.stderr!.on('data', (chunk: Buffer) => take(chunk.toString('utf8')))
+    exited = new Promise<void>((done) => child.once('exit', () => done()))
+    const died = exited.then((): never => {
+      follow()
+      throw new Error(`the daemon exited while starting:\n${said().slice(-4000)}`)
+    })
+    died.catch(() => {}) // observed below while starting; afterwards an exit is the test's business
     await Promise.race([
       died,
       (async () => {
         await until('the daemon to answer on its port', async () => {
-          const said = listeningPort(output)
-          if (said === null) throw new Error('the daemon has not said which port it listens on yet')
-          const response = await fetch(`http://127.0.0.1:${said}/api/health`, { signal: AbortSignal.timeout(5_000) })
+          const at = listeningPort(said())
+          if (at === null) throw new Error('the daemon has not said which port it listens on yet')
+          const response = await fetch(`http://127.0.0.1:${at}/api/health`, { signal: AbortSignal.timeout(5_000) })
           return response.ok
         }, 90_000, 200)
-        await until('the daemon to finish starting', () => /\[cli\] ready/.test(output), 60_000, 100)
+        await until('the daemon to finish starting', () => /\[cli\] ready/.test(said()), 60_000, 100)
       })(),
     ])
+  }
+  const kill = async (): Promise<void> => {
+    const core = Number([...output.matchAll(/core ready \(pid (\d+)\)/g)].at(-1)![1])
+    for (const pid of [core, child.pid!]) process.kill(pid)
+    await exited
+    await until('the core to be gone', () => { try { process.kill(core, 0); return false } catch { return true } }, KILLED_WAIT_MS)
+  }
+
+  try {
+    await start()
   } catch (error) {
     // Both, when closing fails too: what it left (a folder held open) must not hide why the start failed.
     const closing = await close().then(() => null, (failure: unknown) => failure)
     if (closing) throw new AggregateError([error, closing], `${String(error)}\nand closing failed: ${String(closing)}`)
     throw error
   }
-  return { dataDir: dirs.data, root, port, env, dial, harness, log: () => output, close }
+  return { dataDir: dirs.data, root, port, env, dial, harness, log: () => output, start, kill, close }
 }

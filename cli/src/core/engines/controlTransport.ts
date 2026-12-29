@@ -35,7 +35,7 @@ export function createControlTransport(deps: ControlTransportDeps, contract: Con
     const generation = state.generation + (state.connected ? 0 : 1)
     const sameSession = () => sessionBinding(deps.resolve(session.agentId)) === binding
     const current = () => sameSession() && (!isolated || (state.connected && state.generation === generation))
-    const run = async <T>(ms: number, work: (allowed: () => boolean, call: (method: string, payload: Record<string, unknown>) => Promise<void>) => Promise<T>): Promise<T> => {
+    const run = async <T>(ms: number, work: (allowed: () => boolean, call: (method: string, payload: Record<string, unknown>) => Promise<Record<string, unknown>>) => Promise<T>): Promise<T> => {
       if (!sameSession() || state.pending >= contract.inFlight) throw contract.unavailable()
       state.pending++
       let active = true
@@ -45,6 +45,7 @@ export function createControlTransport(deps: ControlTransportDeps, contract: Con
         const reply = await deps.call(service, method, { version: contract.version, ...payload }, Math.max(1, Math.ceil(deadline - performance.now())))
         if (!allowed()) throw contract.unavailable()
         contract.result(reply)
+        return reply
       }
       try {
         return await boundedControl((async () => {

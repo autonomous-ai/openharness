@@ -1,0 +1,15 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "cat-7f2a91d0"
+  },
+  "body": {
+    "slug": "linen-apron",
+    "title": "Linen apron",
+    "price_cents": 2400,
+    "currency": "USD",
+    "collections": ["kitchen"],
+    "updated_at": "2026-11-20T16:42:07Z"
+  }
+}

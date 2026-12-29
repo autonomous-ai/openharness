@@ -1,18 +1,40 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
+import { once } from 'events'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { WebSocketServer } from 'ws'
 import type { AddressInfo } from 'net'
 
-// The one module here imported statically rather than in beforeAll: a test timeout is needed when
-// `it()` is DEFINED, long before beforeAll runs. Safe because passwordPake.js is pure crypto —
+// The one module here imported statically rather than in beforeAll: a hook's timeout is needed when
+// the hook is DEFINED, long before beforeAll runs. Safe because passwordPake.js is pure crypto —
 // noble plus core.js — and reaches config/env.js by no path, which is the only thing the deferral
 // above exists to keep out until ADAPTER_DATA_DIR is set.
-import { PW_SCRYPT_TEST_TIMEOUT_MS } from './passwordPake.js'
+import { PW_SCRYPT_TEST_TIMEOUT_MS, stretchPassword } from './passwordPake.js'
 
-/** How long a joiner waits for its claim: its own scrypt and the manager's both run inside it. No case is
- *  about this deadline; at 5 s the two scrypts ran past it under load. Inside each case's budget. */
+// Every `stretchPassword`, the manager's (store.ts) and the joiner's (relayClient.ts), passes through
+// here. Each is a real scrypt (N=2^17, ~128 MB; a security control, never lowered for a test), run once
+// per password and machine for the whole file: under load one took ~7 s, and every password case ran
+// two or more inside itself. Deterministic for a password and machine, so the memo changes no answer.
+// Each caller gets its own copy of the bytes, as from the real function.
+const scrypts = vi.hoisted(() => ({ realScrypts: 0, memo: new Map<string, Promise<Uint8Array>>() }))
+vi.mock('./passwordPake.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./passwordPake.js')>()
+  return {
+    ...real,
+    stretchPassword: async (password: string, machineId: string): Promise<Uint8Array> => {
+      const key = JSON.stringify([password, machineId])
+      let stretched = scrypts.memo.get(key)
+      if (!stretched) {
+        scrypts.realScrypts++
+        scrypts.memo.set(key, stretched = real.stretchPassword(password, machineId))
+      }
+      return (await stretched).slice()
+    },
+  }
+})
+
+/** How long a joiner waits for its claim. No case is about this deadline. */
 const CLAIM_TIMEOUT_MS = 20_000
 
 // Same reason as manager.test.ts: ADAPTER_DATA_DIR must be set before any transitive import of
@@ -27,6 +49,19 @@ let RemoteRelayPool: typeof import('../remoteRelay.js')['RemoteRelayPool']
 
 const MACHINE_ID = 'f2e0383771b734e4fc00f0bc8ccf060f'
 const REMOTE_PASSWORD = 'correct horse battery staple'
+// The lockout counts attempts, not distinct passwords: one wrong password serves every wrong attempt.
+const WRONG = 'definitely the wrong password'
+const NEW_PASSWORD = 'a brand new remote password'
+
+/**
+ * A fake backend on 127.0.0.1, where the clients dial. On every address instead, macOS may give it a port another
+ * program already holds on 127.0.0.1, and that program answers the dial ("relay refused: HTTP 404").
+ */
+async function loopbackServer(): Promise<WebSocketServer> {
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  await once(wss, 'listening')
+  return wss
+}
 
 beforeAll(async () => {
   process.env.ADAPTER_DATA_DIR = mkdtempSync(join(tmpdir(), 'e2ee-link-'))
@@ -39,8 +74,19 @@ beforeAll(async () => {
   RemoteRelayPool = (await import('../remoteRelay.js')).RemoteRelayPool
 })
 
+// Each password's one real scrypt, here rather than inside a case (the guard below holds that).
+for (const password of [REMOTE_PASSWORD, WRONG, NEW_PASSWORD]) {
+  beforeAll(async () => { await stretchPassword(password, MACHINE_ID) }, PW_SCRYPT_TEST_TIMEOUT_MS)
+}
+
 beforeEach(() => {
+  scrypts.realScrypts = 0
   try { rmSync(join(process.env.ADAPTER_DATA_DIR as string, 'e2e'), { recursive: true, force: true }) } catch { /* none */ }
+})
+
+// A real scrypt takes seconds under load (N=2^17, ~128 MB): one inside a case put it past its budget.
+afterEach(() => {
+  expect(scrypts.realScrypts, 'A password case ran its own scrypt (seconds under load). Stretch each password once, in a beforeAll.').toBe(0)
 })
 
 describe('MachinePeerStore', () => {
@@ -60,17 +106,14 @@ describe('MachinePeerStore', () => {
   })
 })
 
-// Every password case runs at least two real scrypts, the manager's (`setRemotePassword`) and the joiner's
-// (`connectWithPassword`): PW_SCRYPT_TEST_TIMEOUT_MS for all of them, as manager.test.ts gives its own.
-// The ones without it timed out at vitest's 5 s under load (the full unit suite at load 36 and 100).
-describe('remote-password link + relay session crypto (interop with the real E2eeManager)', { timeout: PW_SCRYPT_TEST_TIMEOUT_MS }, () => {
+describe('remote-password link + relay session crypto (interop with the real E2eeManager)', () => {
   it('connectWithPassword pins the correct adapter pubkey, then hello/welcome + frame/terminal round-trip succeed', async () => {
     const inbox: Frame[] = []
     // Fakes just enough of backend's `/api/web-ws` (machine_select -> connected, then generic e2e_*
     // frame relay) to drive a REAL E2eeManager on the "adapter" side against real client-role code —
     // no backend involved, but the exact same frame shapes cross the exact same transport primitive
     // (a WebSocket) that production uses.
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const manager = new E2eeManagerCtor({
       machineId: MACHINE_ID,
       sendTo: (_connId, frame) => {
@@ -268,7 +311,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
   /** Spin up the same fake `/api/web-ws` (machine_select -> connected, then e2e_* frame relay) used
    *  above, wired to a fresh real E2eeManager, and return both plus a cleanup function. */
   function fakeMachine(onPeerLinked?: (peer: import('./manager.js').LinkedPeer) => void): { manager: InstanceType<typeof E2eeManagerCtor>; wsBase: Promise<string>; close: () => Promise<void> } {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 })
     const manager = new E2eeManagerCtor({
       machineId: MACHINE_ID,
       sendTo: (_connId, frame) => { for (const client of wss.clients) client.send(JSON.stringify(frame)) },
@@ -319,11 +362,20 @@ describe('remote-password link + relay session crypto (interop with the real E2e
       expect(result.mutual).toBe(true)
       expect(linked).toEqual([{ pub: C.b64e(joiner.pub), machineId: JOINER_ID, kind: 'machine', label: 'studio-mac' }])
       const paired = manager.pairedPeers().find((p) => p.identityPub === C.b64e(joiner.pub))
-      expect(paired).toMatchObject({ machineId: JOINER_ID, kind: 'machine', label: 'studio-mac', role: 'web' })
+      expect(paired).toMatchObject({ machineId: JOINER_ID, kind: 'machine', label: 'studio-mac', role: 'web', byPerson: true })
+      expect(paired!.linkedAt).toBe(paired!.pairedAt)
+      manager.trustPeer({ pub: C.b64e(joiner.pub), machineId: JOINER_ID, kind: 'machine', label: 'renamed' })
+      expect(manager.pairedPeers()).toEqual([expect.objectContaining({ label: 'renamed', byPerson: true })])
+      // Its entry's stamp is kept beside when it was paired here, and only a later one replaces it.
+      const { pairedAt } = manager.pairedPeers()[0]
+      for (const [at, kept] of [[5, pairedAt], [pairedAt + 9, pairedAt + 9], [pairedAt + 7, pairedAt + 9]]) {
+        manager.trustPeer({ pub: C.b64e(joiner.pub), machineId: JOINER_ID, kind: 'machine', label: 'renamed' }, at)
+        expect(manager.pairedPeers()[0]).toMatchObject({ pairedAt, linkedAt: kept })
+      }
     } finally {
       await close()
     }
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('an older joiner (no self description) still links one-way under the default label', async () => {
     const linked: Array<import('./manager.js').LinkedPeer> = []
@@ -348,7 +400,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     } finally {
       await close()
     }
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('a machine joiner with a malformed machineId is not taken for a machine', async () => {
     const linked: Array<import('./manager.js').LinkedPeer> = []
@@ -371,7 +423,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     } finally {
       await close()
     }
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('trustPeer makes a linked machine able to open a session here (the mutual half)', async () => {
     const other = C.newIdentity()
@@ -445,7 +497,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
       await manager.setRemotePassword(REMOTE_PASSWORD)
       const result = await connectWithPassword({
         targetMachineId: MACHINE_ID,
-        password: 'definitely the wrong password',
+        password: WRONG,
         selfIdentity: C.newIdentity(),
         accessToken: 'unused',
         backendWsBase: await wsBase,
@@ -469,7 +521,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
       for (let i = 0; i < 5; i++) {
         const attempt = await connectWithPassword({
           targetMachineId: MACHINE_ID,
-          password: `wrong-${i}`,
+          password: WRONG,
           selfIdentity: C.newIdentity(),
           accessToken: 'unused',
           backendWsBase: base,
@@ -495,8 +547,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     } finally {
       await close()
     }
-    // One scrypt per wrong-password attempt — see PW_SCRYPT_TEST_TIMEOUT_MS.
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
   it('setting a new password clears an existing lockout', async () => {
     const { manager, wsBase, close } = fakeMachine()
@@ -506,7 +557,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
       for (let i = 0; i < 5; i++) {
         await connectWithPassword({
           targetMachineId: MACHINE_ID,
-          password: `wrong-${i}`,
+          password: WRONG,
           selfIdentity: C.newIdentity(),
           accessToken: 'unused',
           backendWsBase: base,
@@ -521,7 +572,6 @@ describe('remote-password link + relay session crypto (interop with the real E2e
       expect(stillLocked.ok).toBe(false)
       expect((stillLocked as { error: string }).error).toBe('RATE_LIMITED')
 
-      const NEW_PASSWORD = 'a brand new remote password'
       await manager.setRemotePassword(NEW_PASSWORD)
       const result = await connectWithPassword({
         targetMachineId: MACHINE_ID, password: NEW_PASSWORD, selfIdentity: C.newIdentity(),
@@ -531,16 +581,15 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     } finally {
       await close()
     }
-    // One scrypt per wrong-password attempt — see PW_SCRYPT_TEST_TIMEOUT_MS.
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 })
 
-describe('RemoteRelayPool drops a peer the responder no longer trusts', { timeout: PW_SCRYPT_TEST_TIMEOUT_MS }, () => {
+describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
   // A fake AuthSessionManager — RemoteRelayPool only ever calls .accessToken({force}).
   const fakeAuth = { accessToken: async () => 'unused-in-this-fake' } as unknown as import('../authRefresh.js').AuthSessionManager
 
   it('isolates concurrent fleet clients from each other and the desktop connection', async () => {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const sockets = new Map<string, import('ws').WebSocket>()
     const manager = new E2eeManagerCtor({
       machineId: MACHINE_ID, isConnected: () => true,
@@ -588,10 +637,10 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', { timeou
       for (const ws of wss.clients) ws.terminate()
       await new Promise<void>(resolve => wss.close(() => resolve()))
     }
-  }, PW_SCRYPT_TEST_TIMEOUT_MS)
+  })
 
-  it('e2e_denied during the handshake unlinks the peer and surfaces NO_PEER_LINK', async () => {
-    const wss = new WebSocketServer({ port: 0 })
+  it('e2e_denied during the handshake unlinks the peer and says it was refused, then and at each later select', async () => {
+    const wss = await loopbackServer()
     wss.on('connection', (ws) => {
       let selected = false
       ws.on('message', (raw) => {
@@ -618,15 +667,18 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', { timeou
       const sink = { sendFrame: () => true, sendBinary: () => true }
       await expect(
         pool.acquire(MACHINE_ID, 'prod', { type: 'machine_select', payload: { machineId: MACHINE_ID } }, sink, () => {}),
-      ).rejects.toThrow('NO_PEER_LINK')
+      ).rejects.toMatchObject({ message: 'E2E_DENIED', closeCode: 4404 })
       expect(peers.get(MACHINE_ID)).toBeNull()
+      const again = { type: 'machine_select', payload: { machineId: MACHINE_ID } }
+      await expect(pool.acquire(MACHINE_ID, 'prod', again, sink, () => {})).rejects.toMatchObject({ message: 'E2E_DENIED', closeCode: 4404 })
+      await expect(pool.acquireIsolated(MACHINE_ID, 'prod', again, sink, () => {})).rejects.toMatchObject({ message: 'E2E_DENIED', closeCode: 4404 })
     } finally {
       await new Promise<void>((resolve) => wss.close(() => resolve()))
     }
   })
 
   it('e2e_denied from a machine the device key log names keeps the pin for a few tries, then drops it', async () => {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     wss.on('connection', (ws) => {
       ws.on('message', (raw) => {
         let frame: Frame
@@ -645,10 +697,10 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', { timeou
       const pool = new RemoteRelayPool(fakeAuth, `ws://127.0.0.1:${port}`, C.newIdentity(), peers, { expectsTrust })
       const sink = { sendFrame: () => true, sendBinary: () => true }
       const dial = () => pool.acquire(MACHINE_ID, 'prod', { type: 'machine_select', payload: { machineId: MACHINE_ID } }, sink, () => {})
-      await expect(dial()).rejects.toThrow('NO_PEER_LINK')
-      await expect(dial()).rejects.toThrow('NO_PEER_LINK')
+      await expect(dial()).rejects.toThrow('E2E_DENIED')
+      await expect(dial()).rejects.toThrow('E2E_DENIED')
       expect(peers.get(MACHINE_ID)?.pub).toBe(pinned)
-      await expect(dial()).rejects.toThrow('NO_PEER_LINK')
+      await expect(dial()).rejects.toThrow('E2E_DENIED')
       expect(peers.get(MACHINE_ID)).toBeNull()
       expect(expectsTrust).toHaveBeenCalledTimes(3)
     } finally {
@@ -658,7 +710,7 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', { timeou
 
   it('a mid-session e2e_denied unlinks the peer and closes the local session with 4404', async () => {
     const inbox: Frame[] = []
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const manager = new E2eeManagerCtor({
       machineId: MACHINE_ID,
       sendTo: (_connId, frame) => {
@@ -719,8 +771,18 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', { timeou
       })
 
       const result = await closed
-      expect(result.code).toBe(4404)
+      expect(result).toEqual({ code: 4404, reason: 'E2E_DENIED' })
       expect(peers.get(MACHINE_ID)).toBeNull()
+      // Linked again, it is refused no more; unlinked here after that, it is only not linked.
+      peers.pin(MACHINE_ID, C.b64e(claim.peerPub), 'harness link')
+      await manager.setRemotePassword(REMOTE_PASSWORD)
+      const sink = { sendFrame: () => true, sendBinary: () => true }
+      const again = { type: 'machine_select', payload: { machineId: MACHINE_ID } }
+      const session = await pool.acquire(MACHINE_ID, 'prod', again, sink, () => {})
+      session.detach()
+      pool.close()
+      peers.unlink(MACHINE_ID)
+      await expect(pool.acquire(MACHINE_ID, 'prod', again, sink, () => {})).rejects.toThrow('NO_PEER_LINK')
     } finally {
       await new Promise<void>((resolve) => wss.close(() => resolve()))
     }
@@ -728,7 +790,7 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', { timeou
 
   it('invalidate() drops a pooled entry so the next acquire() dials fresh, without firing its old onClosed', async () => {
     let selects = 0
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const manager = new E2eeManagerCtor({
       machineId: MACHINE_ID,
       sendTo: (_connId, frame) => {
@@ -822,7 +884,7 @@ describe('RemoteRelayPool closes the upstream socket when the handshake fails', 
   /** Dials once against a fake backend and reports how it ended: the acquire() rejection and the close
    *  code the SERVER saw on the socket (-1 = never closed within 2s, i.e. leaked). */
   async function dialAgainst(serverBehaviour: (ws: import('ws').WebSocket) => void): Promise<{ rejection: unknown; closeCode: number }> {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     let resolveClose!: (code: number) => void
     const serverSawClose = new Promise<number>((resolve) => { resolveClose = resolve })
     wss.on('connection', (ws) => {
@@ -943,7 +1005,7 @@ describe('a client\'s sessions with one machine never open the same broadcast tw
   })
 
   it('RemoteRelayPool carries the record from a session to its next: a replayed broadcast is not forwarded', async () => {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const sockets = new Map<string, import('ws').WebSocket>()
     const client = C.newIdentity()
     const manager = new E2eeManagerCtor({ machineId: MACHINE_ID, isConnected: () => true, sendTo: (id, frame) => sockets.get(id)?.send(JSON.stringify(frame)) })
@@ -995,7 +1057,7 @@ describe('RemoteRelayPool retires a session the machine no longer has', () => {
 
   it('e2e_session_unknown closes the local connection as for node_status offline, keeps the pin, and the next acquire dials a new session', async () => {
     const E2eeStore = (await import('./store.js')).E2eeStore
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const sockets = new Map<string, import('ws').WebSocket>()
     const client = C.newIdentity()
     const manager = new E2eeManagerCtor({ machineId: MACHINE_ID, isConnected: () => true, sendTo: (id, frame) => sockets.get(id)?.send(JSON.stringify(frame)) })

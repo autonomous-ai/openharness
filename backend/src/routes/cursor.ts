@@ -125,7 +125,7 @@ async function cursorAuth(req: FastifyRequest, reply: FastifyReply): Promise<voi
  * Pin the language rather than auto-detect: on a short clip detection is worse than being told.
  *
  * Anything unrecognised falls back to 'vi' — this endpoint's callers are Vietnamese-first, and that was
- * the behaviour before the other five languages were accepted.
+ * the behaviour before the other languages were accepted.
  */
 function pickLang(value: unknown): string {
   const v = typeof value === 'string' ? value.toLowerCase() : ''
@@ -197,7 +197,10 @@ export async function cursorRoutes(app: FastifyInstance): Promise<void> {
   // Registered inside this plugin's scope, not in server.ts: multipart parsing exists for the STT route
   // and nothing else, so no other endpoint's body handling changes by adding it. The JSON route below
   // is unaffected — Fastify still parses application/json normally.
-  await app.register(multipart, { limits: { fileSize: MAX_AUDIO_BYTES, files: 1 } })
+  // The app may send `lang` as a form field: up to 20 fields, far above what it needs, and the one file.
+  await app.register(multipart, { limits: { fileSize: MAX_AUDIO_BYTES, files: 1, fields: 20, fieldSize: 64 * 1024, parts: 21 } })
+  // What an answered upload still sends is read and dropped, so its connection serves the next request.
+  app.addHook('onResponse', async (req) => { req.raw.resume() })
 
   app.post(CURSOR_STT_PATH, { preHandler: [cursorAuth] }, async (req, reply) => {
     let file

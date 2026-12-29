@@ -31,12 +31,11 @@ function setup(platform: NodeJS.Platform = 'linux') {
     platform,
     defaultHome: HOME,
     registry: { byAgent: vi.fn((agentId: string): RegisteredSession | undefined => agent({ agentId })) },
-    paneInfo: vi.fn(async (_runtime: TerminalRuntimeRef): Promise<TerminalPaneInfo | null> => ({ command: 'hermes', path: '/work', pid: 42, tty: '/dev/pts/3' })),
+    paneInfo: vi.fn(async (_agentId: string, _runtime: TerminalRuntimeRef): Promise<TerminalPaneInfo | null> => ({ command: 'hermes', path: '/work', pid: 42, tty: '/dev/pts/3', rows: 24 })),
     names: vi.fn((terminal: Terminal) => terminalRecordNames(HERMES_TERMINAL_RECORD, terminal)),
     stamp: vi.fn(async (_home: string, _names: readonly string[]) => '7:60:1000'),
     read: vi.fn(async (_home: string, _names: readonly string[], _sinceMs: number) => RECORD),
     kind: vi.fn(async (_home: string, _sessionId: string): Promise<'own' | 'waiting' | 'other'> => 'own'),
-    endedSince: vi.fn(async (_home: string, _sessionId: string, _sinceMs: number) => false),
     storeStamp: vi.fn(async (_home: string) => 'store'),
     recordSeen: vi.fn((_home: string) => {}),
     now: vi.fn(() => clock),
@@ -65,23 +64,23 @@ describe('following a Hermes from its terminal record', () => {
     await t.follow(agent(), observed(), pass())
     await t.follow(agent(), observed(), pass())
     expect(deps.names).toHaveBeenCalledExactlyOnceWith({ tty: '/dev/pts/3', tmuxPane: '%5' })
-    expect(deps.paneInfo).toHaveBeenCalledExactlyOnceWith(TMUX)
+    expect(deps.paneInfo).toHaveBeenCalledExactlyOnceWith(agent().agentId, TMUX)
 
     // The primary runtime is the one asked, and a pty host's pane has no tmux pane id.
     const pty = setup()
     await pty.t.follow(agent(), observed({ runtimes: [TMUX, PTY], primaryRuntimeKey: terminalRouteKey(PTY) }), pass())
-    expect(pty.deps.paneInfo).toHaveBeenCalledExactlyOnceWith(PTY)
+    expect(pty.deps.paneInfo).toHaveBeenCalledExactlyOnceWith(agent().agentId, PTY)
     expect(pty.deps.names).toHaveBeenCalledExactlyOnceWith({ tty: '/dev/pts/3', tmuxPane: null })
     expect(pty.deps.read).toHaveBeenCalledWith(HOME, ['tty-dev-pts-3'], expect.any(Number))
 
     // A runtime no longer primary falls back to the first.
     const first = setup()
     await first.t.follow(agent(), observed({ runtimes: [PTY, TMUX], primaryRuntimeKey: 'gone' }), pass())
-    expect(first.deps.paneInfo).toHaveBeenCalledExactlyOnceWith(PTY)
+    expect(first.deps.paneInfo).toHaveBeenCalledExactlyOnceWith(agent().agentId, PTY)
 
     // A tty the backend does not name is asked for again on the next pass.
     const unnamed = setup()
-    unnamed.deps.paneInfo.mockResolvedValueOnce(null).mockResolvedValueOnce({ command: 'hermes', path: '/work', pid: 42, tty: '' })
+    unnamed.deps.paneInfo.mockResolvedValueOnce(null).mockResolvedValueOnce({ command: 'hermes', path: '/work', pid: 42, tty: '', rows: 24 })
     expect(await unnamed.t.follow(agent(), observed({ runtimes: [PTY], primaryRuntimeKey: terminalRouteKey(PTY) }), pass())).toBe('none')
     expect(await unnamed.t.follow(agent(), observed({ runtimes: [PTY], primaryRuntimeKey: terminalRouteKey(PTY) }), pass())).toBe('none')
     expect(unnamed.deps.stamp).not.toHaveBeenCalled()
@@ -138,41 +137,10 @@ describe('following a Hermes from its terminal record', () => {
     expect(deps.kind).not.toHaveBeenCalled()
   })
 
-  it('confirms a resumed row a `/new` left before a pass saw its record, then follows the record', async () => {
-    // Resumed on OLD, then `/new` before the pass: the record already names S. Hermes ends the session a terminal leaves
-    // (`end_session`), so OLD ended since this process started was open in it: confirmed first, never failed.
-    const { deps, t } = setup()
-    deps.endedSince.mockResolvedValue(true)
-    const resumed = agent({ sessionId: OLD, resumeOnly: true, lastHookAt: 0 })
-    expect(await t.follow(resumed, observed(), pass())).toEqual({ sessionId: OLD })
-    expect(deps.endedSince).toHaveBeenCalledExactlyOnceWith(HOME, OLD, Date.parse(STARTED) - 5_000)
-    expect(await t.follow({ ...resumed, lastHookAt: 1 }, observed(), pass())).toEqual({ sessionId: S })
-    expect(deps.endedSince).toHaveBeenCalledOnce()
-  })
-
-  it('follows a resumed row onto another session only when its own was never left', async () => {
-    // A resume whose own conversation the process never had open reports another: the registry fails it, as with a hook.
-    const { deps, t } = setup()
+  it('follows a resumed row a /new left straight onto the session its record names', async () => {
+    // Resumed on OLD, then `/new` before the pass: the record already names S, and the registry takes it as a rotation.
+    const { t } = setup()
     expect(await t.follow(agent({ sessionId: OLD, resumeOnly: true, lastHookAt: 0 }), observed(), pass())).toEqual({ sessionId: S })
-    expect(deps.endedSince).toHaveBeenCalledOnce()
-    // A bound row that is no resume is not asked.
-    const bound = setup()
-    expect(await bound.t.follow(agent({ sessionId: OLD, lastHookAt: 0 }), observed(), pass())).toEqual({ sessionId: S })
-    expect(bound.deps.endedSince).not.toHaveBeenCalled()
-  })
-
-  it('waits on a resumed row whose store cannot say, or whose pass ended while it was asked', async () => {
-    const { deps, t } = setup()
-    deps.endedSince.mockRejectedValueOnce(new Error('the store is busy'))
-    const resumed = agent({ sessionId: OLD, resumeOnly: true, lastHookAt: 0 })
-    const unreadable = pass()
-    expect(await t.follow(resumed, observed(), unreadable)).toBe('wait')
-    expect(unreadable.hold).not.toHaveBeenCalled()
-    expect(deps.kind).not.toHaveBeenCalled()
-    deps.storeStamp.mockResolvedValue('readable again')
-    deps.endedSince.mockResolvedValueOnce(true)
-    expect(await t.follow(resumed, observed(), pass({ current: vi.fn(() => false) }))).toBe('wait')
-    expect(deps.endedSince).toHaveBeenCalledTimes(2)
   })
 
   it('never falls back while a record of this process waits for its row, and says nothing of it', async () => {
@@ -223,17 +191,6 @@ describe('following a Hermes from its terminal record', () => {
     deps.storeStamp.mockResolvedValue('readable again')
     deps.kind.mockResolvedValue('own')
     expect(await t.follow(agent(), observed(), pass())).toEqual({ sessionId: S })
-
-    // As is a resumed row's, whose own session's end could not be read.
-    const resumed = setup()
-    resumed.deps.endedSince.mockRejectedValue(new Error('the store is busy'))
-    const row = agent({ sessionId: OLD, resumeOnly: true, lastHookAt: 0 })
-    expect(await resumed.t.follow(row, observed(), pass())).toBe('wait')
-    expect(await resumed.t.follow(row, observed(), pass())).toBe('wait')
-    expect(resumed.deps.endedSince).toHaveBeenCalledOnce()
-    resumed.deps.storeStamp.mockResolvedValue('readable again')
-    resumed.deps.endedSince.mockResolvedValue(true)
-    expect(await resumed.t.follow(row, observed(), pass())).toEqual({ sessionId: OLD })
   })
 
   it('asks a store it could not read again a minute on, though it never changed', async () => {

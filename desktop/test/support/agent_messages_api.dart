@@ -76,9 +76,9 @@ Future<AgentMessagesApi> joinAgentMessagesDesk(
 }
 
 /// The account's Agent Messages switch (Settings ▸ Experimental), as the
-/// backend answers it. Tab Activity, the leader and the People and Tasks of a
-/// tab that is not shared need it on beside the daemon's and backend's support
-/// (final review I1); [joinAgentMessagesDesk] turns it on.
+/// backend answers it. Tab Activity and the People and Tasks of a tab that is
+/// not shared need it on beside the daemon's and backend's support (final
+/// review I1); [joinAgentMessagesDesk] turns it on.
 Future<void> agentMessagesSwitch(AppNotifier app, bool on) async {
   final store = app.experimentalFeatures;
   final account = store.accountId ?? 'u-test';

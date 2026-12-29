@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, win32 } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { freshMarker } from '../startIfDown.js'
 import { systemRoot } from '../windows/powershell.js'
-import { checkRemovable, finalRemovalDeps, finalRemovalScript, listEntries, removalPlan, removeNow, scheduleFinalRemoval, type FinalRemovalDeps, type PlanInput, type RemovalPlan, type RootEntry } from './removal.js'
+import { WAIT_TRIES, checkRemovable, finalRemovalDeps, finalRemovalScript, inlineFs, listEntries, removalPlan, removeInline, removeNow, scheduleFinalRemoval, type FinalRemovalDeps, type InlineFs, type PlanInput, type RemovalPlan, type RootEntry } from './removal.js'
 import { UNINSTALL_MARKER } from './marker.js'
 
 const d = (name: string): RootEntry => ({ name, dir: true })
@@ -222,14 +223,14 @@ describe('removalPlan with --keep-data keeps the person\'s data', () => {
   })
 })
 
-describe('removeNow', () => {
-  const dirs: string[] = []
-  afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
-  const home = () => { const dir = mkdtempSync(join(tmpdir(), 'removal-')); dirs.push(dir); return dir }
-  const planOf = (root: string, keepData = false, extra: Partial<PlanInput> = {}) => removalPlan({
-    platform: process.platform, root, cliDir: join(root, 'cli'), dataDir: join(root, 'cli', 'data'), entries: listEntries(root), cliEntries: listEntries(join(root, 'cli')), keepData, ...extra,
-  })
+const dirs: string[] = []
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+const home = () => { const dir = mkdtempSync(join(tmpdir(), 'removal-')); dirs.push(dir); return dir }
+const planOf = (root: string, keepData = false, extra: Partial<PlanInput> = {}) => removalPlan({
+  platform: process.platform, root, cliDir: join(root, 'cli'), dataDir: join(root, 'cli', 'data'), entries: listEntries(root), cliEntries: listEntries(join(root, 'cli')), keepData, ...extra,
+})
 
+describe('removeNow', () => {
   it('checkRemovable refuses before anything goes what removeNow and the last step would refuse at the end', () => {
     const base = home()
     const root = join(base, '.harness')
@@ -397,6 +398,431 @@ describe('removeNow', () => {
   })
 })
 
+// Windows, in the command itself and before the last step: what is still there afterwards reaches the summary. Every
+// case runs over a throwaway tree, with the pass's own disk calls changed one at a time, and never waits for real.
+describe('removeInline', () => {
+  const waits: number[] = []
+  afterEach(() => { waits.length = 0 })
+  /** The real disk with [changed] in place of its own calls. */
+  const disk = (changed: Partial<InlineFs> = {}): InlineFs => ({ ...inlineFs, wait: (ms) => { waits.push(ms) }, ...changed })
+  const failure = (code: string) => Object.assign(new Error(code), { code })
+  const put = (path: string, text = 'x') => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text) }
+  /** What an installed Harness looks like on Windows, its uninstall under way. */
+  const installed = () => {
+    const base = home()
+    const root = join(base, '.harness')
+    for (const file of [
+      ['auth', 'session.json'], ['bin', 'harness.exe'], ['cli', '0.7.3', 'cli.js'], ['cli', 'bin', 'harness-dsh.mjs'], ['cli', 'current'],
+      ['cli', 'data', 'hook-credential'], ['cli', 'data', 'hook-token'], ['cli', 'data', 'sessions', 's.json'], ['computer-id'],
+      ['pty', 'hn.json'], ['runtime', 'node-v24', 'node.exe'], [UNINSTALL_MARKER],
+    ]) put(join(root, ...file))
+    return { base, root, token: join(root, 'cli', 'data', 'hook-token') }
+  }
+  /** Every file and empty folder under [dir], by its path in it. */
+  const tree = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const inner = entry.isDirectory() ? tree(join(dir, entry.name)) : []
+    return inner.length ? inner.map((path) => `${entry.name}/${path}`) : [entry.name]
+  }).sort()
+  /** What the inline pass leaves to the last step. */
+  const LAST_STEP = ['bin/harness.exe', 'runtime/node-v24/node.exe', UNINSTALL_MARKER]
+  /** [dir] moved away, and a link to [target] in its place. */
+  const becomesLink = (dir: string, target: string) => { renameSync(dir, `${dir}-moved`); symlinkSync(target, dir, 'junction') }
+
+  it('removes the plan but the root\'s own bin and runtime, and never the marker nor the root', () => {
+    const { root } = installed()
+    expect(removeInline(planOf(root), { fs: disk() })).toEqual([])
+    expect(tree(root)).toEqual(LAST_STEP)
+    expect(waits).toEqual([])
+  })
+
+  it('never takes the marker, even from a plan that names it', () => {
+    const { root } = installed()
+    const plan = planOf(root)
+    plan.remove.push({ path: join(root, UNINSTALL_MARKER), dir: false })
+    expect(removeInline(plan, { fs: disk() })).toEqual([])
+    expect(tree(root)).toEqual(LAST_STEP)
+  })
+
+  it('with --keep-data leaves cli/data, auth and the rest of the person\'s data', () => {
+    const { root } = installed()
+    expect(removeInline(planOf(root, true), { fs: disk() })).toEqual([])
+    expect(tree(root)).toEqual([
+      'auth/session.json', 'bin/harness.exe', 'cli/data/hook-credential', 'cli/data/hook-token', 'cli/data/sessions/s.json', 'computer-id',
+      'runtime/node-v24/node.exe', UNINSTALL_MARKER,
+    ])
+  })
+
+  it('leaves what the plan keeps, and what came into the root since', () => {
+    const { root } = installed()
+    put(join(root, 'desktop-app-v2', 'state.json'))
+    const plan = planOf(root)
+    put(join(root, 'arrived-later'))
+    expect(removeInline(plan, { fs: disk() })).toEqual([])
+    expect(tree(root)).toEqual(['arrived-later', 'bin/harness.exe', 'desktop-app-v2/state.json', 'runtime/node-v24/node.exe', UNINSTALL_MARKER])
+  })
+
+  // On Windows a name is the same in any case: a Bin is the bin harness.exe runs from.
+  it('leaves bin, runtime and the marker of any case on Windows, and takes a cli\\bin', () => {
+    const root = 'C:\\Users\\u\\.harness'
+    const files = new Set(['Bin\\harness.exe', 'RUNTIME\\node.exe', 'Uninstalling', 'cli\\bin\\x.mjs', 'auth\\session.json'].map((file) => win32.join(root, file)))
+    const left = removeInline(
+      { root, remove: ['Bin', 'RUNTIME', 'Uninstalling', 'cli', 'AUTH'].map((name) => ({ path: win32.join(root, name), dir: true })), kept: [], removeRoot: true },
+      {
+        platform: 'win32', home: 'C:\\Users\\u',
+        fs: {
+          // A disk in memory: a folder is there while a file is in it.
+          list: (dir) => {
+            const under = [...files].filter((file) => file.startsWith(`${dir}\\`)).map((file) => file.slice(dir.length + 1).split('\\'))
+            if (!under.length) throw failure('ENOENT')
+            return [...new Map(under.map(([name, ...rest]) => [name, { name, dir: rest.length > 0 }])).values()]
+          },
+          unlink: (path) => { files.delete(path) },
+          rmdir: () => {}, isLink: () => false, wait: (ms) => { waits.push(ms) },
+        },
+      },
+    )
+    expect(left).toEqual([])
+    expect([...files]).toEqual([`${root}\\Bin\\harness.exe`, `${root}\\RUNTIME\\node.exe`, `${root}\\Uninstalling`])
+  })
+
+  // Seen on 0.6.87 (hook-token) and 0.7.3 (computer-id): the delete answers, and the name stays listed.
+  it('names a file whose delete returned and whose name stays listed, its siblings gone', () => {
+    const { root, token } = installed()
+    const left = removeInline(planOf(root), { fs: disk({ unlink: (path) => { if (path !== token) inlineFs.unlink(path) } }) })
+    expect(left).toEqual([{ path: token, code: null }])
+    expect(tree(root)).toEqual(['bin/harness.exe', 'cli/data/hook-token', 'runtime/node-v24/node.exe', UNINSTALL_MARKER])
+    // 11 tries, so about 5 s in all, however many files there are.
+    expect(waits).toEqual(Array(10).fill(500))
+  })
+
+  // Windows refuses every open of a name it is still deleting, so the tries after the first throw EPERM.
+  it('a delete that returned once is still being deleted, whatever the later tries answer', () => {
+    const { root, token } = installed()
+    let asked = 0
+    const left = removeInline(planOf(root), { fs: disk({ unlink: (path) => { if (path !== token) inlineFs.unlink(path); else if (++asked > 1) throw failure('EPERM') } }) })
+    expect(left).toEqual([{ path: token, code: null }])
+    expect(asked).toBe(11)
+  })
+
+  it('names a file whose delete threw every time, with its code', () => {
+    const { root, token } = installed()
+    const left = removeInline(planOf(root), { fs: disk({ unlink: (path) => { if (path === token) throw failure('EPERM'); inlineFs.unlink(path) } }) })
+    expect(left).toEqual([{ path: token, code: 'EPERM' }])
+    expect(tree(root)).toEqual(['bin/harness.exe', 'cli/data/hook-token', 'runtime/node-v24/node.exe', UNINSTALL_MARKER])
+    expect(waits).toEqual(Array(10).fill(500))
+  })
+
+  it('tries a held file again, and stops once nothing is left', () => {
+    const { root, token } = installed()
+    let held = 2
+    const left = removeInline(planOf(root), { fs: disk({ unlink: (path) => { if (path === token && held-- > 0) throw failure('EBUSY'); inlineFs.unlink(path) } }) })
+    expect(left).toEqual([])
+    expect(tree(root)).toEqual(LAST_STEP)
+    expect(waits).toEqual([500, 500])
+  })
+
+  it('names each of several files by its own path', () => {
+    const { root, token } = installed()
+    const id = join(root, 'computer-id')
+    const left = removeInline(planOf(root), {
+      fs: disk({ unlink: (path) => { if (path === token) throw failure('EBUSY'); if (path !== id) inlineFs.unlink(path) } }),
+    })
+    expect(left).toHaveLength(2)
+    expect(left).toContainEqual({ path: token, code: 'EBUSY' })
+    expect(left).toContainEqual({ path: id, code: null })
+  })
+
+  // The folder's listing decides: a delete that says ENOENT of a name still listed has removed nothing.
+  it('a name still listed is never read as gone, whatever its delete said', () => {
+    const { root, token } = installed()
+    const left = removeInline(planOf(root), { fs: disk({ unlink: (path) => { if (path === token) throw failure('ENOENT'); inlineFs.unlink(path) } }) })
+    expect(left).toEqual([{ path: token, code: 'ENOENT' }])
+  })
+
+  it('names a folder it cannot list, with the code, and takes nothing in it', () => {
+    const { root } = installed()
+    const data = join(root, 'cli', 'data')
+    const left = removeInline(planOf(root), { fs: disk({ list: (dir) => { if (dir === data) throw failure('EPERM'); return inlineFs.list(dir) } }) })
+    expect(left).toEqual([{ path: data, code: 'EPERM' }])
+    expect(tree(data)).toEqual(['hook-credential', 'hook-token', 'sessions/s.json'])
+    expect(readdirSync(join(root, 'cli'))).toEqual(['data'])
+  })
+
+  it('names a folder that cannot be listed again after its deletes', () => {
+    const { root } = installed()
+    const data = join(root, 'cli', 'data')
+    let listed = 0
+    const left = removeInline(planOf(root), { fs: disk({ list: (dir) => { if (dir === data && ++listed % 2 === 0) throw failure('EACCES'); return inlineFs.list(dir) } }) })
+    expect(left).toEqual([{ path: data, code: 'EACCES' }])
+  })
+
+  it('nothing is left of what is already gone', () => {
+    const { root } = installed()
+    expect(removeInline(planOf(root), { fs: disk({ list: () => { throw failure('ENOENT') } }) })).toEqual([])
+    // Another program's delete of the same file, between the listing and this one's.
+    const raced = disk({ unlink: (path) => { inlineFs.unlink(path); throw failure('ENOENT') }, rmdir: (path) => { inlineFs.rmdir(path); throw failure('ENOENT') } })
+    expect(removeInline(planOf(root), { fs: raced })).toEqual([])
+    expect(tree(root)).toEqual(LAST_STEP)
+    const plan = planOf(root)
+    rmSync(root, { recursive: true })
+    expect(removeInline(plan, { fs: disk() })).toEqual([])
+    expect(waits).toEqual([])
+  })
+
+  it('names a folder only when nothing in it is: one that would not go, and one Windows still lists', () => {
+    const { root } = installed()
+    const sessions = join(root, 'cli', 'data', 'sessions')
+    const auth = join(root, 'auth')
+    const left = removeInline(planOf(root), {
+      fs: disk({ rmdir: (path) => { if (path === sessions) throw failure('ENOTEMPTY'); if (path !== auth) inlineFs.rmdir(path) } }),
+    })
+    expect(left).toHaveLength(2)
+    expect(left).toContainEqual({ path: sessions, code: 'ENOTEMPTY' })
+    expect(left).toContainEqual({ path: auth, code: null })
+  })
+
+  it('a folder whose delete returned once is still being deleted when it cannot be listed any more', () => {
+    const { root } = installed()
+    const auth = join(root, 'auth')
+    let accepted = false
+    const left = removeInline(planOf(root), {
+      fs: disk({
+        rmdir: (path) => { if (path === auth) accepted = true; else inlineFs.rmdir(path) },
+        list: (dir) => { if (dir === auth && accepted) throw failure('EPERM'); return inlineFs.list(dir) },
+      }),
+    })
+    expect(left).toEqual([{ path: auth, code: null }])
+  })
+
+  it('takes at its next try what came into a folder of the plan meanwhile', () => {
+    const { root, token } = installed()
+    let late = true
+    const left = removeInline(planOf(root), {
+      fs: disk({ unlink: (path) => { inlineFs.unlink(path); if (path === token && late) { late = false; put(join(root, 'cli', 'data', 'late')) } } }),
+    })
+    expect(late).toBe(false)
+    expect(left).toEqual([])
+    expect(tree(root)).toEqual(LAST_STEP)
+  })
+
+  it('removes a folder link as a link, at the root and deeper, and never what it points to', () => {
+    const { base, root } = installed()
+    const outside = join(base, 'outside')
+    put(join(outside, 'deep', 'keep.txt'), 'k')
+    symlinkSync(outside, join(root, 'linked'), 'junction')
+    symlinkSync(outside, join(root, 'cli', 'data', 'linked'), 'junction')
+    expect(removeInline(planOf(root), { fs: disk() })).toEqual([])
+    expect(tree(root)).toEqual(LAST_STEP)
+    expect(tree(outside)).toEqual(['deep/keep.txt'])
+  })
+
+  // A listing that marks a junction as both: it is a link first.
+  it('never enters what the listing calls a link and a folder', () => {
+    const { base, root } = installed()
+    const outside = join(base, 'outside')
+    put(join(outside, 'keep.txt'), 'k')
+    symlinkSync(outside, join(root, 'cli', 'linked'), 'junction')
+    const both = disk({ list: (dir) => inlineFs.list(dir).map((entry) => (entry.link ? { ...entry, dir: true } : entry)) })
+    expect(removeInline(planOf(root), { fs: both })).toEqual([])
+    expect(tree(root)).toEqual(LAST_STEP)
+    expect(tree(outside)).toEqual(['keep.txt'])
+  })
+
+  it('never enters a link the listing calls a folder: it stays, ELOOP', () => {
+    const { base, root } = installed()
+    const outside = join(base, 'outside')
+    put(join(outside, 'keep.txt'), 'k')
+    const linked = join(root, 'cli', 'linked')
+    symlinkSync(outside, linked, 'junction')
+    const misread = disk({ list: (dir) => inlineFs.list(dir).map((entry) => (entry.link ? { name: entry.name, dir: true } : entry)) })
+    expect(removeInline(planOf(root), { fs: misread })).toEqual([{ path: linked, code: 'ELOOP' }])
+    expect(tree(outside)).toEqual(['keep.txt'])
+  })
+
+  // Skipped where this account cannot make a file symlink (Windows, a standard user without Developer Mode).
+  it.skipIf(!fileLinks)('removes a file link, a dangling one too, never the file it points to', () => {
+    const { base, root } = installed()
+    put(join(base, 'keep.txt'), 'k')
+    symlinkSync(join(base, 'keep.txt'), join(root, 'cli', 'data', 'linked'), 'file')
+    symlinkSync(join(base, 'nothing-here'), join(root, 'dangling'), 'file')
+    expect(removeInline(planOf(root), { fs: disk() })).toEqual([])
+    expect(tree(root)).toEqual(LAST_STEP)
+    expect(readFileSync(join(base, 'keep.txt'), 'utf8')).toBe('k')
+  })
+
+  it('a folder turned into a link between two tries is not entered', () => {
+    const { base, root, token } = installed()
+    const outside = join(base, 'outside')
+    put(join(outside, 'hook-token'), 'k')
+    let held = true
+    const left = removeInline(planOf(root), {
+      fs: disk({
+        unlink: (path) => { if (path === token && held) throw failure('EBUSY'); inlineFs.unlink(path) },
+        wait: () => { if (held) becomesLink(dirname(token), outside); held = false },
+      }),
+    })
+    expect(held).toBe(false)
+    // The link itself is in a folder the plan takes, and goes as any link does.
+    expect(left).toEqual([])
+    expect(tree(root)).toEqual(LAST_STEP)
+    expect(readFileSync(join(outside, 'hook-token'), 'utf8')).toBe('k')
+  })
+
+  it('a folder on the way to a target turned into a link between two tries is left, ELOOP', () => {
+    const { base, root } = installed()
+    const current = join(root, 'cli', 'current')
+    const outside = join(base, 'outside')
+    put(join(outside, 'current'), 'k')
+    let held = true
+    const entered: string[] = []
+    const left = removeInline(planOf(root, true), {
+      fs: disk({
+        unlink: (path) => { if (path === current && held) throw failure('EBUSY'); inlineFs.unlink(path) },
+        list: (dir) => { if (!held) entered.push(dir); return inlineFs.list(dir) },
+        wait: () => { if (held) becomesLink(join(root, 'cli'), outside); held = false },
+      }),
+    })
+    expect(left).toEqual([{ path: join(root, 'cli'), code: 'ELOOP' }])
+    expect(entered).not.toContain(join(root, 'cli'))
+    expect(readFileSync(join(outside, 'current'), 'utf8')).toBe('k')
+  })
+
+  // Its listing at the last try is the far side's: what it does not list is not gone.
+  it('a folder turned into a link under the last try is left, ELOOP, never read as empty', () => {
+    const { base, root } = installed()
+    const current = join(root, 'cli', 'current')
+    const outside = join(base, 'outside')
+    put(join(outside, 'keep.txt'), 'k')
+    let asked = 0
+    const left = removeInline(planOf(root, true), {
+      fs: disk({
+        unlink: (path) => {
+          if (path !== current) return inlineFs.unlink(path)
+          if (++asked === 11) becomesLink(join(root, 'cli'), outside)
+          throw failure('EBUSY')
+        },
+      }),
+    })
+    expect(left).toEqual([{ path: join(root, 'cli'), code: 'ELOOP' }])
+    expect(tree(outside)).toEqual(['keep.txt'])
+  })
+
+  it.each([false, true])('a root turned into a link between two tries is left, ELOOP, and nothing behind it is touched (--keep-data: %s)', (keepData) => {
+    const { root } = installed()
+    const current = join(root, 'cli', 'current')
+    const other = installed().root
+    const before = tree(other)
+    let held = true
+    const left = removeInline(planOf(root, keepData), {
+      fs: disk({
+        unlink: (path) => { if (path === current && held) throw failure('EBUSY'); inlineFs.unlink(path) },
+        wait: () => { if (held) becomesLink(root, other); held = false },
+      }),
+    })
+    // With --keep-data the plan takes some of the root and some of its cli.
+    expect(left).toEqual([root, ...(keepData ? [join(root, 'cli')] : [])].map((path) => ({ path, code: 'ELOOP' })))
+    expect(tree(other)).toEqual(before)
+    expect(existsSync(join(`${root}-moved`, 'cli', 'current'))).toBe(true)
+  })
+
+  it.each([['its own files', 'data'], ['a folder in it', 'sessions']])('a folder turned into a link while the pass is in %s takes nothing of its far side', (_, under) => {
+    const { base, root } = installed()
+    const data = join(root, 'cli', 'data')
+    const outside = join(base, 'outside')
+    for (const file of ['hook-credential', 'hook-token']) put(join(outside, file), 'k')
+    mkdirSync(join(outside, 'sessions'))
+    let swapped = false
+    removeInline(planOf(root), {
+      fs: disk({
+        // After the first file deleted in that folder, whichever it is.
+        unlink: (path) => {
+          inlineFs.unlink(path)
+          if (!swapped && dirname(path) === (under === 'data' ? data : join(data, under))) { swapped = true; becomesLink(data, outside) }
+        },
+      }),
+    })
+    expect(swapped).toBe(true)
+    expect(tree(outside)).toEqual(['hook-credential', 'hook-token', 'sessions'])
+  })
+
+  it('an empty folder is not removed through a link that came on the way to it', () => {
+    const { base, root } = installed()
+    const data = join(root, 'cli', 'data')
+    const sessions = join(data, 'sessions')
+    const outside = join(base, 'outside')
+    mkdirSync(join(outside, 'sessions'), { recursive: true })
+    // The folder's second listing, which finds it empty, is the last thing before its own removal.
+    let listed = 0
+    removeInline(planOf(root), {
+      fs: disk({
+        list: (dir) => {
+          const entries = inlineFs.list(dir)
+          if (dir === sessions && ++listed === 2) becomesLink(data, outside)
+          return entries
+        },
+      }),
+    })
+    expect(listed).toBe(2)
+    expect(tree(outside)).toEqual(['sessions'])
+  })
+
+  // A name Windows would read as another path: what it names could be outside the folder.
+  it('leaves a name that could reach outside its folder, and calls nothing on it', () => {
+    const { base, root } = installed()
+    put(join(base, 'precious'), 'p')
+    const cli = join(root, 'cli')
+    const touched: string[] = []
+    const left = removeInline(planOf(root), {
+      fs: disk({
+        list: (dir) => [...inlineFs.list(dir), ...(dir === cli ? [f('..'), d('.'), f('../../precious')] : [])],
+        unlink: (path) => { touched.push(path); inlineFs.unlink(path) },
+        rmdir: (path) => { touched.push(path); inlineFs.rmdir(path) },
+      }),
+    })
+    expect(left.map((each) => each.code)).toEqual(['EINVAL', 'EINVAL', 'EINVAL'])
+    expect(touched.filter((path) => path.includes('..') || /[\\/]\.$/.test(path) || path === cli)).toEqual([])
+    expect(readFileSync(join(base, 'precious'), 'utf8')).toBe('p')
+    expect(tree(cli)).toEqual([])
+  })
+
+  it('refuses a plan, however made, that names a path outside its root, and removes nothing', () => {
+    const { base, root } = installed()
+    put(join(base, 'precious'), 'p')
+    const before = tree(base)
+    const good = planOf(root)
+    const bad: RemovalPlan[] = [
+      { ...good, remove: [...good.remove, { path: join(base, 'precious'), dir: false }] },
+      { ...good, remove: [...good.remove, { path: `${root}/cli/../../precious`, dir: false }] },
+      { ...good, remove: [...good.remove, { path: root, dir: true }] },
+      { ...good, root: base },
+    ]
+    for (const plan of bad) expect(() => removeInline(plan, { fs: disk() })).toThrow(/Harness will not remove/)
+    expect(() => removeInline(good, { fs: disk(), home: root })).toThrow(/home/)
+    expect(tree(base)).toEqual(before)
+  })
+
+  it('refuses a root that is itself a link, and touches nothing behind it', () => {
+    const { root } = installed()
+    const before = tree(root)
+    const linked = join(home(), '.harness')
+    symlinkSync(root, linked, 'junction')
+    expect(() => removeInline(planOf(linked), { fs: disk() })).toThrow(/it is a link to another folder/)
+    expect(tree(root)).toEqual(before)
+  })
+
+  it('run again, reports only what is still listed, then nothing once it is free', () => {
+    const { root, token } = installed()
+    const held = disk({ unlink: (path) => { if (path !== token) inlineFs.unlink(path) } })
+    expect(removeInline(planOf(root), { fs: held })).toEqual([{ path: token, code: null }])
+    expect(removeInline(planOf(root), { fs: held })).toEqual([{ path: token, code: null }])
+    waits.length = 0
+    expect(removeInline(planOf(root), { fs: disk() })).toEqual([])
+    expect(tree(root)).toEqual(LAST_STEP)
+    expect(removeInline(planOf(root), { fs: disk() })).toEqual([])
+    expect(waits).toEqual([])
+  })
+})
+
 describe('finalRemovalScript', () => {
   const plan = {
     root: 'C:\\Users\\u 100%\\.harness', removeRoot: true, kept: [],
@@ -438,7 +864,19 @@ describe('finalRemovalScript', () => {
   it('waits a bounded time, with delayed expansion off', () => {
     const lines = script.split('\r\n')
     expect(lines[1]).toBe('setlocal DisableDelayedExpansion')
-    expect(lines).toContain('if %tries% GEQ 120 goto remove')
+    expect(lines).toContain(`if %tries% GEQ ${WAIT_TRIES} goto remove`)
+  })
+
+  // The command is not over once the last step is scheduled: its inline pass runs inside that wait. Cut short, the step
+  // ran beside it, and took the marker that keeps the desktop app from starting a daemon.
+  it('waits for the command as long as the uninstall marker counts, no less and no more', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'removal-marker-'))
+    try {
+      const file = join(dir, UNINSTALL_MARKER)
+      writeFileSync(file, '1000\n')
+      const secondsIn = (seconds: number) => freshMarker(file, (1000 + seconds) * 1000)
+      expect([secondsIn(WAIT_TRIES - 1), secondsIn(WAIT_TRIES)]).toEqual([true, false])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   it('refuses at run time a root that has become a link', () => {

@@ -33,7 +33,6 @@ export const STATES: { name: string; view: View; focused?: true }[] = [
     view: { screen: 'sign_in', phase: 'browser', lines: ['Harness is finishing an update'] },
   },
   { name: 'Sign in · failed', view: { screen: 'sign_in', phase: 'failed', lines: ['Sign-in did not finish.'] } },
-  { name: 'Follow ChatGPT · offer', view: { screen: 'follow', phase: 'offer', lines: [] } },
 ]
 
 // The window's size in tauri.conf.json.
@@ -51,7 +50,7 @@ function theme(name: 'light' | 'dark'): HTMLElement {
   const tray = document.createElement('img')
   tray.className = 'tray'
   tray.src = '../src-tauri/icons/tray.png'
-  tray.alt = 'Harness'
+  tray.alt = 'Harness Device'
   bar.append(tray)
 
   const grid = document.createElement('div')

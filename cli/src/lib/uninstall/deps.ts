@@ -1,9 +1,9 @@
 /** This computer's side of `harness uninstall` (command.ts): every module it needs, loaded only when it runs. */
 import { existsSync, readFileSync, rmSync, writeSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { env } from '../../config/env.js'
 import { HARNESS_ENTRIES, harnessPath, harnessRoot, harnessRoots, legacyHarnessHome } from '../../config/harnessHome.js'
+import { accountHome } from '../accountHome.js'
 import { openDaemon, whereFor } from '../../agentClient/daemon.js'
 import { readBridge, removeBridge } from '../../homeMove/bridge.js'
 import { moveLockPath } from '../../homeMove/lock.js'
@@ -11,6 +11,7 @@ import { AUTH_DIR } from '../authSession.js'
 import { daemonPort, isAlive, readPid } from '../daemonState.js'
 import { SpawnLockBusyError, withSpawnLock } from '../daemonSpawnLock.js'
 import { stopDaemonProcess } from '../daemonStop.js'
+import { engineRuns } from '../engineRuns.js'
 import { gridCredentialsPath, gridCredentialsExist } from '../gridCredentials.js'
 import { ownedBinEntries } from '../launchers.js'
 import { runtimeShortRoot } from '../localSocket.js'
@@ -25,7 +26,7 @@ import { removeLoginEntry } from './loginEntry.js'
 import { UNINSTALL_MARKER } from './marker.js'
 import { endPtyHosts, ptyHostsDeps } from './ptyHosts.js'
 import { filesWithHarnessPathLines, removeHarnessPathLines } from './rcFiles.js'
-import { checkRemovable, finalRemovalDeps, listEntries, removeNow, scheduleFinalRemoval } from './removal.js'
+import { checkRemovable, finalRemovalDeps, listEntries, removeInline, removeNow, scheduleFinalRemoval } from './removal.js'
 import { removeUserPathEntry } from './windowsPath.js'
 
 const SERVICE_NAMES: Record<string, string> = { launchd: 'launchd', systemd: 'systemd', taskscheduler: 'Task Scheduler' }
@@ -40,7 +41,7 @@ function line(fd: 1 | 2, text: string): void {
 }
 
 export async function uninstallDeps(options: { tildify: (path: string) => string; ask: (question: string) => Promise<string> }): Promise<UninstallDeps> {
-  const home = homedir()
+  const home = accountHome()
   // config/harnessHome.ts: Harness's roots, which no setting moves.
   const roots = harnessRoots(home)
   const binDir = harnessPath('bin', home)
@@ -48,6 +49,7 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
   const service = platform.service
   const out = (text: string) => line(1, text)
   const marker = harnessPath(UNINSTALL_MARKER, home)
+  const runs = engineRuns(env.ADAPTER_DATA_DIR)
   return {
     platform: process.platform, cwd: process.cwd(), home, roots, binDir,
     cliDir: env.ADAPTER_CLI_DIR, dataDir: env.ADAPTER_DATA_DIR, authDir: AUTH_DIR,
@@ -112,6 +114,30 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
       }
       return (await removeEngineHooks(targets)).map((hook) => labelHookRemoval(hook, labels))
     },
+    removeDialPlugin: async (keepData, starting) => {
+      const { claudePointed, engineLookup } = await import('../../devices/claudePlugin.js')
+      const { codexPointed } = await import('../../devices/codexPlugin.js')
+      const { removeDialPlugin } = await import('./dialPlugin.js')
+      // Found as the devices found the engine they set up, the login shell's PATH read too: at most once each, for a
+      // home that needs a command, and each command is run to its own end.
+      let claude: Promise<string | null> | undefined
+      let codex: Promise<string | null> | undefined
+      return removeDialPlugin({
+        platform: process.platform, dataDir: env.ADAPTER_DATA_DIR, folder: harnessPath('claude-marketplace', home),
+        claudeHome: dirname(env.CLAUDE_PROJECTS_DIR), codexHome: env.CODEX_HOME,
+        claudeIn: async (engineHome) => {
+          const bin = await (claude ??= engineLookup('claude', true))
+          return bin === null ? null : claudePointed(bin, engineHome, engineHome)
+        },
+        codexIn: async (engineHome) => {
+          const bin = await (codex ??= engineLookup('codex', true))
+          return bin === null ? null : codexPointed(bin, engineHome, engineHome)
+        },
+        hold: (engine, waitMs) => runs.hold(engine, waitMs), running: (engine) => runs.running(engine),
+        starting, now: Date.now, tildify: options.tildify,
+      }, { keepData })
+    },
+    runningCommands: () => runs.running(),
     // The managed tmux link points into runtime, under the root the table gives it.
     removeLaunchers: () => ownedBinEntries(env.HARNESS_BIN_DIR, join(env.ADAPTER_CLI_DIR, 'cli.js'), harnessRoot(HARNESS_ENTRIES.runtime, home)).map((path) => {
       // Unlinked, never followed (ownedBinEntries): rmSync without recursive removes a link, not what it names.
@@ -144,6 +170,7 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
     checkRemovable: (plan) => { checkRemovable(plan, process.platform === 'win32' ? { tempDir: finalRemovalDeps().tempDir } : {}) },
     removeNow: (plan) => removeNow(plan),
     scheduleFinalRemoval: (plan) => scheduleFinalRemoval(plan, finalRemovalDeps()),
+    removeInline: (plan) => removeInline(plan),
     // Not `warnIfGridSignInRemains`: its `harness grid logout` is a command this one has just removed.
     afterword: () => {
       if (gridCredentialsExist()) out(`· left your Grid sign-in in ${options.tildify(gridCredentialsPath())}: it is Grid's, not Harness's. Delete it if you no longer use Grid.`)

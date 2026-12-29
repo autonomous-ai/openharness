@@ -43,7 +43,7 @@ request (Ken, 2026-11-23).
 | Does a new dial work fast? | From the moment a dial is connected **and** an agent is running on the computer (whichever comes last) to the first agent on the dial: under 1 min, 1–3, 3–10, over 10, none within an hour. On the first connection ever and, apart, on each day's first connection | devices component |
 | Which engines and hosts? | Computers whose dial showed an agent of each engine; of each host; distinct agents shown by engine and by host (capped per computer per day) | devices component |
 | Does the dial find the agents? | Of the agents the daemon knows from their hooks (Claude Code, Codex and the other hooked engines): placed on a host's page, on "Other", held (voice not delivered by design), or not shown, by engine; agents on "Other" by the app holding them, from a fixed product list (Warp, Zed, Cursor, Windsurf, Alacritty, Terminal.app, …) plus `unlisted`. An agent with no hook is invisible to both sides: the review says recognition covers hooked engines only | devices component |
-| Does voice reach the agent? | Voice sent: delivered (the agent's turn began within 10 s), failed by fixed code, held, cancelled; tap to open ok / failed by code; by host | devices component |
+| Does voice reach the agent? | Voice sent: delivered (the agent's turn began within 10 s); queued (sent to an agent working or waiting on the person, whose turn did not begin within 10 s: Claude Code holds typed words until its turn ends, Codex 0.106+ steers them into the running turn); failed by fixed code (`no_turn` only for an agent that was not working; an empty voice by its cause: `no_audio`, no audio came; `too_long`, the recording passed the length cap; `no_speech`, an empty transcript of a recording the dial firmware's voice gate hears no speech in, no 320 ms of loud 10 ms blocks in a row; `no_words`, an empty transcript of a recording that gate hears speech in); held; cancelled. Tap to open ok / failed by code; by host | devices component |
 | What does voice cost? | Seconds of audio transcribed and transcription time: per-account-day buckets (under 1 min, 1–5, 5–20, over 20) and in total. Per account, not per computer: the route knows the account, not the computer, and the question is the price per person (harness-pm, 2026-11-23) | **backend, at the transcription route** (`backend/src/routes/voice.ts`): it already handles every second, signed in, and is exact |
 
 ### Phase 2
@@ -107,6 +107,55 @@ request (Ken, 2026-11-23).
     incomplete, each gets one line, with its Flutter test, in this pull request; if they speak generically, they stay,
     and the pull request says so.
   - Backend rule 5: a growth estimate from the vocabulary in the pull request, no production reads.
+- A wait answered by words from the dial, spoken or a reviewed draft, is the dial's once they reached the agent: a turn
+  within 10 s or while they were on their way, or, for a notice alone, queued behind its turn. A wait opened after the
+  person finished speaking (for a draft, pressed Send) is not answered by them. An answer elsewhere is counted 10 s after
+  it. Numbers from that CLI on do not compare with earlier ones (harness-pm, 2026-11-30;
+  [the rule](2026-11-30-small-fixes-1130-design.md#the-rule)).
+
+## Value
+
+2026-11-25. About 47 computers have a dial connected a day and about 11 operate it. Use is not value: Ken counts what a
+computer got from the dial, not only that someone touched it. The wait counts cannot say the dial caused an answer, as
+the person may have looked at the agent's own app anyway. These counts take the cases where the dial is the likely
+reason: it rang or announced, the agent's app was not in front, and the person acted soon after.
+
+| Name | Counted when |
+|---|---|
+| `dial_value_installation_days` | Any of the counts below, that UTC day (a flag) |
+| `dial_value_ring_answered_2m`, `_10m` | The dial rang and the person answered that agent, anywhere, within 2 / 10 min. Cumulative: within 2 min counts in both |
+| `dial_value_ring_away_answered_2m`, `_10m` | The same, with the agent's app not in front at the ring |
+| `dial_value_done_away_prompted_10m` | A finished turn the dial announced with its app not in front, then the person's next prompt to that agent within 10 min |
+| `dial_value_week_installations`, `dial_value_28d_installations` | Gateway, as a day closes: distinct computers a Monday week / fixed 28-day period, as for dial used |
+
+Each event count has its computer flag beside it (`<name>_installation_days`). Settled (harness-pm, 2026-11-25):
+
+1. **Rang** is a wait the dial's counts already open (a question or permission ask, a notice that is not `proceeding`,
+   an outside agent whose hook says it waits on the person), which only happens while a dial is attached. **Answered**
+   is that wait's answered end, wherever the answer came from, timed from the ring. No timers: counted at the end.
+2. **Away** is read at the ring or the announcement: the agent's row is known, its app (the outermost app the person
+   sees) is a known app, the app in front is known, and the two differ. Anything unknown (no row, the unknown app, an
+   app the scan has still to tell, no front, another machine's agent) is not away.
+3. **Announced** is a finished turn's summary sent to the dial at `alert` or `list`, or a failed turn, which always
+   rings; a silent one (on screen, a sub-agent's, no dial, the notice's turn, Needs you lowering it) is not. It counts
+   only with a dial attached and the agent away at that moment; at most 16 are kept. A summary held behind its
+   turn's done (up to 2 s, for the tokens) past the agent's next turn start announces nothing: that start was the
+   prompt.
+4. **The person's prompt** is counted only where its source can be told; any next turn start ends the announcement,
+   counted or not. It is the dial's own voice delivered to that agent (a voice waiting as the turn starts, or a turn
+   the words started before their send returned), or an outside hooked agent's turn start whose prompt hook says the
+   person or the dial typed it.
+
+Which hosts can tell the person's prompt: outside hooked agents with a prompt hook, Claude Code (not another session's
+relayed message), Codex, Cursor, Copilot, Grok and the others whose prompt event maps to a turn start; never agy or
+commandcode, whose turn starts on a model or tool call. Harness's own panes and agents seen only through a listing
+(herdr, opencode, the Claude and ChatGPT app stores, Orca chats with no hook) count only through the dial's own voice;
+other machines' agents never.
+
+Limits: a glance at the dial cannot be measured, as there is no sensor, so these are counts, not proof. A notice counts
+answered at its agent's next turn, whoever started it. Away needs the app in front known.
+
+Release: backend first, then the CLI, since an older backend refuses a report with an unknown name.
 
 ## Design (docs/feature-design-rules.md)
 
@@ -120,7 +169,10 @@ request (Ken, 2026-11-23).
    the day it was used, L days earlier.
 4. Scale: counters join the one daily report per computer; the devices component batches its file writes (one write
    per few seconds at most, not one per turn of the dial), and the gateway reads the file once per report tick.
-5. Compatibility: older CLIs send none; an older backend drops unknown names without refusing the report.
+5. Compatibility: older CLIs send none. An older backend refuses a whole report that holds a name it does not know, and
+   the gateway then drops that report's dial counts (`cli/src/gateway/productUsage.ts`): the backend that knows a new
+   name is released before the CLI that sends it. CLIs from 0.6.85 until the four empty-voice codes and `queued` came
+   (2026-11-25) report every empty voice as `no_speech` and a voice to a working agent as `no_turn`.
 6. Migration/rollback: none; removing the names stops the counts.
 7. Audience: written by clients, read by the team's review.
 8. Identity: the existing report's account link only.

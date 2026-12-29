@@ -461,8 +461,8 @@ it.each(['Stop', 'checkpointed Stop', 'unknown process', 'unknown descriptors', 
   const { terminateDeletedAgent } = await import('./deleteAgentFallback.js')
   const checkpoint = vi.fn(), save = vi.fn(), kill = vi.fn()
   const deps: StopAgentServiceDeps = {
-    registry: { resolve: () => row }, stoppedAgents: { save } as unknown as StopAgentServiceDeps['stoppedAgents'],
-    restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => ({ kill }),
+    registry: { resolve: () => row, list: () => [row] }, stoppedAgents: { save } as unknown as StopAgentServiceDeps['stoppedAgents'],
+    restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => ({ kill, paneState: vi.fn() }), serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: vi.fn(), markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: vi.fn(),
   }
@@ -479,14 +479,13 @@ it.each(['Stop', 'checkpointed Stop', 'unknown process', 'unknown descriptors', 
 it('retains lossless descriptor identity when numeric stat values round two inodes together', async () => {
   const path = file(join(root, 'large-inode'), 'exact')
   const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
-  const original = await actual.stat(path)
-  const version = { ...original, dev: 5, ino: 9007199254740992, fileKey: { device: 5n, inode: 9007199254740992n } }
-  expect(Number(9007199254740993n)).toBe(version.ino)
+  const original = await actual.stat(path, { bigint: true })
+  const version = { ...original, dev: 5n, ino: 9007199254740992n, fileKey: { device: 5n, inode: 9007199254740992n } }
+  expect(Number(9007199254740993n)).toBe(Number(version.ino))
   vi.mocked(fs.open).mockImplementation(async (...args) => {
     const handle = await actual.open(...args)
-    vi.spyOn(handle, 'stat').mockImplementation(async (options?: { bigint?: boolean }) => options?.bigint
-      ? { ...original, dev: 5n, ino: 9007199254740993n } as never
-      : { ...original, dev: 5, ino: version.ino, isFile: () => true } as never)
+    vi.spyOn(handle, 'stat').mockImplementation(async () =>
+      ({ ...original, dev: 5n, ino: 9007199254740993n, isFile: () => true }) as never)
     return handle
   })
   await expect(identityBytes(path, 64, version)).rejects.toThrow('not the file held by the process')

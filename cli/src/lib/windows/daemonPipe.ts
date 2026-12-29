@@ -36,6 +36,7 @@ export async function daemonPipe(dataDir: string, port: number, liveness: HostLi
 
 export interface LocalDaemonOptions {
   platform?: NodeJS.Platform
-  /** The daemon's pipe on Windows; `daemonPipe` by default. */
+  /** The daemon's pipe on Windows: by default a client's (installedHost.ts `clientDaemonPipe`), and `daemonPipe` for the
+   *  core's own start-up ask (localSocket.ts `servedFolderDeps`). */
   pipe?: (dataDir: string, configuredPort: number) => Promise<PipeTarget | null>
 }

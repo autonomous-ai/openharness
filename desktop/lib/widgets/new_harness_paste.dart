@@ -4,6 +4,7 @@ import 'package:file_selector/file_selector.dart' show XFile;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../clipboard/clipboard_unread.dart';
 import '../clipboard/copied_files.dart';
 import '../clipboard/native_clipboard.dart';
 import '../clipboard/pasted_files.dart';
@@ -107,6 +108,14 @@ class _NewHarnessPasteTargetState extends State<NewHarnessPasteTarget> {
   /// name as text and its icon as a picture, and neither is what was copied.
   Future<void> _paste(VoidCallback pasteText) async {
     if (!widget.enabled) return pasteText();
+    try {
+      await _pasteClipboard(pasteText);
+    } on PlatformException catch (error) {
+      if (!sayIfClipboardUnread(error)) rethrow;
+    }
+  }
+
+  Future<void> _pasteClipboard(VoidCallback pasteText) async {
     // The box this paste was made in, held until the clipboard has answered.
     final target = widget.attachments;
     final copied = await widget.readFiles();
@@ -142,7 +151,9 @@ class _NewHarnessPasteTargetState extends State<NewHarnessPasteTarget> {
   Future<String?> _clipboardText() async {
     try {
       return (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    } on PlatformException {
+    } on PlatformException catch (error) {
+      // The field's own paste would wait for it all over again.
+      if (error.code == NativeClipboard.timedOut) rethrow;
       return null;
     }
   }

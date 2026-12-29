@@ -1,0 +1,22 @@
+{
+  "harlow-road": {
+    "address": "8 Harlow Road",
+    "panels": 14,
+    "panelWatts": 435,
+    "inverterKw": 5,
+    "sunHours": 679.3,
+    "equipment": 5480,
+    "labour": 1650,
+    "scaffolding": 720
+  },
+  "pound-cottage": {
+    "address": "Pound Cottage",
+    "panels": 8,
+    "panelWatts": 435,
+    "inverterKw": 3.6,
+    "sunHours": 702.5,
+    "equipment": 3320,
+    "labour": 1100,
+    "scaffolding": 480
+  }
+}

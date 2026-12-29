@@ -14,8 +14,9 @@
  * What is left after cleaning can still be no name at all: an engine's own name before the first
  * prompt ("Claude Code"), or just the folder. Those fall through to the numbered default.
  */
-import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import { closeSync, readSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { openTranscriptSync } from '../engines/kit/transcriptOpen.js'
 import { ENGINES } from '../engines/types.js'
 import { launchCodexHome, sessionCodexHome } from './engineHomes.js'
 
@@ -97,7 +98,7 @@ function readNames(text: string, names: Map<string, string>): void {
 
 /**
  * Codex's own name for a thread, from `session_index.jsonl` under the agent's CODEX_HOME: one line per named thread,
- * later lines win, and Codex appends. Asked of every Codex session at each terminal sweep, so it reads only what was
+ * later lines win, and Codex appends. Asked of every Codex session at each discovery pass, so it reads only what was
  * appended since it last looked, and at most the index's last MiB: read whole, it grows with every thread ever named.
  * A missing or unreadable file is simply no name.
  */
@@ -121,7 +122,7 @@ export function codexThreadName(sessionId: string | null | undefined, codexHome?
     const at = mid ? start - 1 : start
     let bytes = Buffer.alloc(stat.size - at)
     try {
-      const fd = openSync(path, 'r')
+      const fd = openTranscriptSync(path, { share: true }) // a Codex home may be on a share
       try { bytes = bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, at)) } finally { closeSync(fd) }
     } catch { codexIndexes.delete(path); return null }
     // A line begun before the read is dropped. The end after the last newline is read again next time, whole by then,
@@ -173,7 +174,7 @@ export function ompSessionTitle(transcriptPath: string | null | undefined): stri
   if (!transcriptPath) return null
   let head = ''
   try {
-    const fd = openSync(transcriptPath, 'r')
+    const fd = openTranscriptSync(transcriptPath)
     try {
       const buffer = Buffer.alloc(OMP_TITLE_HEAD_BYTES)
       const read = readSync(fd, buffer, 0, buffer.length, 0)

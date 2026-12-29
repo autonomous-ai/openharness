@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { APP_LIMIT, AppRings, DialRing, RING_PLACES } from './select.js'
+import { APP_LIMIT, AppRings, DialRing, RING_PLACES, pagesOf } from './select.js'
 import type { HostAgent } from './types.js'
 
 function agent(id: string, over: Partial<HostAgent> = {}): HostAgent {
@@ -62,6 +62,77 @@ describe('DialRing', () => {
     list[0] = needs(list[0])
     // a1 is idle the longest and waits on the person: it stays. a2 and a3 are cut.
     expect(ids(new DialRing().select(list).rows)).toEqual(['a1', ...ids(row(15, 'a', 4))])
+  })
+
+  // A resting row has no process: CTerm's sleeping agents, the desktop apps' own sessions (#6331).
+  describe('resting rows on a full ring', () => {
+    const rest = (a: HostAgent): HostAgent => ({ ...a, state: 'idle', resting: true })
+
+    it('a new resting row takes no running agent\'s place, only the one of the resting row idle the longest', () => {
+      const ring = new DialRing()
+      const live = row(16)
+      ring.select(live)
+      expect(ids(ring.select([...live, rest(agent('s', { lastActivityAt: 99 }))]).rows)).toEqual(ids(live))
+      const mixed = new DialRing()
+      const held = [...row(14), rest(agent('s1', { lastActivityAt: 50 })), rest(agent('s2', { lastActivityAt: 60 }))]
+      mixed.select(held)
+      expect(ids(mixed.select([...held, rest(agent('s3', { lastActivityAt: 99 }))]).rows)).toEqual([...ids(row(14)), 's2', 's3'])
+    })
+
+    it('a new running agent takes a resting row\'s place before that of one that runs, whichever was idle the longest', () => {
+      const ring = new DialRing(() => 1_000)
+      // No known activity: it counts from when it entered, later than every running agent's.
+      const held = [...row(15), rest(agent('s'))]
+      ring.select(held)
+      expect(ids(ring.select([...held, agent('n', { lastActivityAt: 99 })]).rows)).toEqual([...ids(row(15)), 'n'])
+    })
+
+    it('one outside the ring that wakes enters as a new agent does', () => {
+      const ring = new DialRing()
+      const held = [...row(15), rest(agent('s1', { lastActivityAt: 50 }))]
+      const out = rest(agent('s2', { lastActivityAt: 40 }))
+      expect(ids(ring.select([...held, out]).rows)).toEqual(ids(held))
+      expect(ids(ring.select([...held, working({ ...out, resting: undefined })]).rows)).toEqual([...ids(row(15)), 's2'])
+    })
+
+    // Orca's chats rest too, and are followed while they work or wait.
+    it('one that waits on the person, or a new one mid-turn, enters as a running agent does, and shuts no other out', () => {
+      const chat = (state: HostAgent['state']): HostAgent => ({ ...rest(agent('c')), state })
+      const ring = new DialRing()
+      const held = row(16)
+      ring.select([...held, chat('idle')])
+      expect(ids(ring.select([...held, chat('needs-you'), agent('n')]).rows)).toEqual([...ids(row(14, 'a', 3)), 'c', 'n'])
+      const other = new DialRing()
+      other.select(held)
+      expect(ids(other.select([...held, chat('working')]).rows)).toEqual([...ids(row(15, 'a', 2)), 'c'])
+    })
+
+    it('one met before that starts a turn stays outside, as a running agent met before does', () => {
+      const ring = new DialRing()
+      const held = row(16)
+      ring.select([...held, rest(agent('c'))])
+      expect(ids(ring.select([...held, { ...rest(agent('c')), state: 'working' }]).rows)).toEqual(ids(held))
+    })
+
+    it('at sixteen or fewer resting and running rows keep one order: none leaves, and one that sleeps or wakes stays put', () => {
+      const ring = new DialRing()
+      const list = row(14).map((a, i) => (i % 2 ? rest(a) : a))
+      const order = ids(list)
+      expect(ids(ring.select(list).rows)).toEqual(order)
+      // Each runs where it rested and rests where it ran, in another order of the sources.
+      const turned = list.map((a) => (a.resting ? working({ ...a, resting: undefined }) : rest(a)))
+      expect(ids(ring.select([...turned].reverse()).rows)).toEqual(order)
+      const full = [...turned, rest(agent('s')), agent('n')]
+      expect(ids(ring.select(full).rows)).toEqual([...order, 's', 'n'])
+      expect(ids(ring.select([...full].reverse()).rows)).toEqual([...order, 's', 'n'])
+    })
+
+    it('the first ring takes the running agents before the resting ones', () => {
+      const list = [...Array.from({ length: 10 }, (_, i) => rest(agent(`s${i}`, { lastActivityAt: 100 + i }))), ...row(10)]
+      const held = ids(new DialRing().select(list).rows)
+      expect(held).toHaveLength(16)
+      expect(held.filter((id) => id.startsWith('a'))).toEqual(ids(row(10)))
+    })
   })
 
   it('a full ring: a new agent takes the place of the one idle the longest, and goes to the end', () => {
@@ -492,6 +563,86 @@ describe('AppRings', () => {
     expect(ringIds(rings, 'ghostty')).toEqual(['g1', 'g2'])
   })
 
+  describe('the pages of an agent in tmux or herdr: its terminal app\'s and the multiplexer\'s (Diego, 2026-11-26)', () => {
+    const pages = (agents: HostAgent[]) => {
+      const rings = new AppRings()
+      rings.update(agents)
+      return rings.apps().map(({ id, count }) => [id, count])
+    }
+    // Diego's iTerm2: a plain, b in tmux, c and d in herdr.
+    const diego = (): HostAgent[] => [
+      agent('a', { app: 'iterm', host: 'iterm' }),
+      agent('b', { app: 'iterm', host: 'tmux', nest: 'tmux' }),
+      agent('c', { app: 'iterm', host: 'herdr', nest: 'herdr' }),
+      agent('d', { app: 'iterm', host: 'herdr', nest: 'herdr' }),
+    ]
+
+    it('Diego\'s iTerm2 counts iterm 4, tmux 1, herdr 2; iTerm2\'s ring is a, b, c, d in entry order', () => {
+      const rings = new AppRings()
+      rings.update(diego())
+      expect(rings.apps().map(({ id, count }) => [id, count])).toEqual([['iterm', 4], ['tmux', 1], ['herdr', 2]])
+      expect(ringIds(rings, 'iterm')).toEqual(['a', 'b', 'c', 'd'])
+      expect(ringIds(rings, 'tmux')).toEqual(['b'])
+      expect(ringIds(rings, 'herdr')).toEqual(['c', 'd'])
+    })
+
+    it('each page lists an agent once, update after update', () => {
+      const rings = new AppRings()
+      rings.update(diego())
+      rings.update(diego())
+      for (const app of ['iterm', 'tmux', 'herdr']) {
+        const listed = ringIds(rings, app)
+        expect(new Set(listed).size, app).toBe(listed.length)
+      }
+    })
+
+    it('tmux in VS Code\'s or Cursor\'s terminal is on its app\'s page and tmux\'s; an inherited TMUX_PANE with no nest stays on its app\'s only', () => {
+      expect(pages([
+        agent('v', { app: 'vscode', host: 'tmux', nest: 'tmux' }),
+        agent('c', { app: 'cursor', host: 'tmux', nest: 'tmux' }),
+        agent('i', { app: 'vscode', host: 'tmux' }),
+      ])).toEqual([['vscode', 2], ['tmux', 2], ['cursor', 1]])
+    })
+
+    it('tmux and herdr in Orca are on Orca\'s page and their multiplexer\'s; tmux in Herdr.app on herdr\'s and tmux\'s', () => {
+      expect(pages([
+        agent('ot', { app: 'orca', host: 'tmux', nest: 'tmux' }),
+        agent('oh', { app: 'orca', host: 'herdr', nest: 'herdr' }),
+        agent('ht', { app: 'herdr', host: 'tmux', nest: 'tmux' }),
+      ])).toEqual([['orca', 2], ['tmux', 2], ['herdr', 2]])
+    })
+
+    it('Ghostty holding only herdr panes has a ghostty row; a nested agent whose client is in no listed app is on its multiplexer\'s page alone', () => {
+      expect(pages([
+        agent('h1', { app: 'ghostty', host: 'herdr', nest: 'herdr' }),
+        agent('h2', { app: 'terminal', host: 'herdr', nest: 'herdr' }),
+        agent('t', { app: 'unknown-app', host: 'tmux', nest: 'tmux' }),
+      ])).toEqual([['ghostty', 1], ['herdr', 2], ['tmux', 1]])
+    })
+
+    it('counts: a nested agent counts for its app\'s page and its multiplexer\'s in all, known and inFront', () => {
+      const { all, known, inFront } = new AppRings().counts([
+        agent('p', { app: 'iterm' }),
+        agent('t', { app: 'iterm', host: 'tmux', nest: 'tmux' }),
+      ])
+      for (const counted of [all, known, inFront]) expect([...counted]).toEqual([['iterm', 2], ['tmux', 1]])
+    })
+
+    it('twenty agents in tmux across three terminals: one tmux ring of 16, count 20; each terminal counts its own', () => {
+      const apps = ['iterm', 'ghostty', 'vscode']
+      const rings = new AppRings()
+      rings.update(row(20).map((a, i) => ({ ...a, app: apps[i % 3], host: 'tmux', nest: 'tmux' as const })))
+      expect(rings.apps()).toEqual([
+        { id: 'iterm', count: 7, waiting: 0, working: 0 },
+        { id: 'tmux', count: 20, waiting: 0, working: 0 },
+        { id: 'ghostty', count: 7, waiting: 0, working: 0 },
+        { id: 'vscode', count: 6, waiting: 0, working: 0 },
+      ])
+      expect(rings.ring('tmux').rows).toHaveLength(RING_PLACES)
+      expect(rings.ring('tmux').total).toBe(20)
+    })
+  })
+
   it('the map is bounded: 20 agents with 20 unknown app ids make one terminal ring', () => {
     const rings = new AppRings()
     rings.update(row(20).map((a, i) => at(`unknown-${i}`)(a)))
@@ -499,5 +650,42 @@ describe('AppRings', () => {
     expect(rings.ring('terminal').rows).toHaveLength(RING_PLACES)
     expect(rings.ring('terminal').total).toBe(20)
     expect(rings.ring('unknown-0')).toEqual({ rows: [], total: 0 })
+  })
+})
+
+describe('pagesOf: the app\'s page first, then the multiplexer\'s (Diego, 2026-11-26)', () => {
+  it('a plain agent has one page', () => {
+    expect(pagesOf(agent('a', { app: 'iterm', host: 'iterm' }))).toEqual(['iterm'])
+  })
+
+  it('b in tmux in iTerm2 is on iTerm2\'s and tmux\'s', () => {
+    expect(pagesOf(agent('b', { app: 'iterm', host: 'tmux', nest: 'tmux' }))).toEqual(['iterm', 'tmux'])
+  })
+
+  it('a detached tmux agent is on tmux\'s alone', () => {
+    expect(pagesOf(agent('t', { app: 'tmux', host: 'tmux', nest: 'tmux' }))).toEqual(['tmux'])
+  })
+
+  it('tmux in VS Code is on VS Code\'s and tmux\'s; an inherited TMUX_PANE with no nest is on its app\'s alone', () => {
+    expect(pagesOf(agent('v', { app: 'vscode', host: 'tmux', nest: 'tmux' }))).toEqual(['vscode', 'tmux'])
+    expect(pagesOf(agent('i', { app: 'vscode', host: 'tmux' }))).toEqual(['vscode'])
+  })
+
+  it('tmux in Orca and in Rex is on that app\'s page and tmux\'s', () => {
+    expect(pagesOf(agent('o', { app: 'orca', host: 'tmux', nest: 'tmux' }))).toEqual(['orca', 'tmux'])
+    expect(pagesOf(agent('r', { app: 'rex', host: 'tmux', nest: 'tmux' }))).toEqual(['rex', 'tmux'])
+  })
+
+  it('a Herdr.app terminal is on herdr\'s alone', () => {
+    expect(pagesOf(agent('h', { app: 'herdr', host: 'herdr' }))).toEqual(['herdr'])
+  })
+
+  it('a nested agent with no listed app (appPending with none, an app outside the set) is on its multiplexer\'s alone', () => {
+    expect(pagesOf(agent('p', { app: 'terminal', host: 'tmux', nest: 'tmux', appPending: true }))).toEqual(['tmux'])
+    expect(pagesOf(agent('u', { app: 'unknown-app', host: 'herdr', nest: 'herdr' }))).toEqual(['herdr'])
+  })
+
+  it('a plain agent of an app outside the set is on the unknown app\'s page', () => {
+    expect(pagesOf(agent('x', { app: 'unknown-app' }))).toEqual(['terminal'])
   })
 })

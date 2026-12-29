@@ -2,11 +2,11 @@ import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { MISSING_HELPER, REPLACED_PROGRAM } from '../engines/kit/identityScan.js'
+import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
 import { OPENCLAW_STATES } from '../engines/openclaw/contract.js'
 import { agentFrame, agentStarting, openclawStartingUntil } from './agentFrame.js'
 import { agentProject } from './agentProject.js'
-import type { RegisteredSession } from './registry.js'
+import type { AgentLaunch, RegisteredSession } from './registry.js'
 
 function session(grid: RegisteredSession['grid'], codexHome: RegisteredSession['codexHome'] = null): RegisteredSession {
   return {
@@ -95,14 +95,21 @@ describe('agentFrame', () => {
     expect(await agentFrame(waiting, context)).not.toHaveProperty('namedState')
     expect(await agentFrame(session(null), context)).not.toHaveProperty('namedState')
   })
-  // Only the person clears these two; a helper that failed to prepare may recover on a later pass, so it stays the daemon's.
-  it('names a build without its helper and a replaced program as named states', async () => {
+  // Only the person clears these; a helper that failed to prepare may recover on a later pass, so it stays the daemon's.
+  it('names a build without its helper, a replaced program and a replaced transcript as named states', async () => {
     const context = { selectedModel: null, terminalAvailable: true }
-    for (const identityHold of [MISSING_HELPER, REPLACED_PROGRAM]) {
+    for (const identityHold of [MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED]) {
       expect(await agentFrame({ ...session(null), identityHold }, context)).toMatchObject({ namedState: identityHold })
     }
     const transient = { ...session(null), identityHold: 'Conversation identity is held: the native control helper is unavailable.' }
     expect(await agentFrame(transient, context)).not.toHaveProperty('namedState')
+  })
+  it('a hook\'s hold in named words is a named state; any other hold of a hook is not', async () => {
+    const context = { selectedModel: null, terminalAvailable: true }
+    expect(await agentFrame({ ...session(null), admissionHold: TRANSCRIPT_REPLACED }, context)).toMatchObject({ namedState: TRANSCRIPT_REPLACED })
+    for (const admissionHold of ['Waiting for Stop to settle before admitting the hook.', "OpenClaw's local run stopped: boom"]) {
+      expect(await agentFrame({ ...session(null), admissionHold }, context)).not.toHaveProperty('namedState')
+    }
   })
   it('a stopped local run is a named state', async () => {
     const held = { ...session(null), engine: 'openclaw' as const, identityHold: "OpenClaw's local run stopped: boom" }
@@ -112,6 +119,14 @@ describe('agentFrame', () => {
   it('says what a message to it waits for, read as the frame is built, and null when nothing', async () => {
     expect((await agentFrame(session(null), { selectedModel: null, terminalAvailable: true })).waitingFor).toBeNull()
     expect((await agentFrame(session(null), { selectedModel: null, terminalAvailable: true, waitingFor: () => 'engine' })).waitingFor).toBe('engine')
+  })
+  // #6170: the list says a turn ended failed, so an app that was away reads what one that was there does.
+  it('says its last turn failed while the context says so, and nothing otherwise', async () => {
+    expect(await agentFrame(session(null), { selectedModel: null, terminalAvailable: true, lastTurnFailed: () => true }))
+      .toMatchObject({ lastTurn: 'failed' })
+    for (const lastTurnFailed of [undefined, () => false]) {
+      expect(await agentFrame(session(null), { selectedModel: null, terminalAvailable: true, lastTurnFailed })).not.toHaveProperty('lastTurn')
+    }
   })
   // Absent is a real answer here: an agent without Browser has no browser, and the panel draws nothing for it.
   it('browser field present only when the context has it', async () => {
@@ -177,6 +192,12 @@ describe('agentFrame', () => {
     expect(JSON.stringify(frame)).not.toContain('Fix the parser')
   })
 
+  it('that words may be in its box never rides the agent\'s frame', async () => {
+    const process = { pid: 7, executable: 'claude', startMarker: 'fixture-7' }
+    const marked = { ...session(null), processIdentity: process, wordsInBox: { process, at: 1 } }
+    expect(JSON.stringify(await agentFrame(marked, { selectedModel: null, terminalAvailable: true }))).not.toContain('wordsInBox')
+  })
+
   // Always present: a push without the key would leave a window showing a start that ended.
   it('says starting as its context reads it, and false without one', async () => {
     expect((await agentFrame(session(null), { selectedModel: null, terminalAvailable: true })).starting).toBe(false)
@@ -236,6 +257,15 @@ describe('agentFrame', () => {
   it('reports no Codex profile as null rather than omitting the field', async () => {
     const frame = await agentFrame(session(null), { selectedModel: null, terminalAvailable: true })
     expect(frame).toHaveProperty('codexHome', null)
+  })
+
+  it('carries the model\'s version and level beside selectedModel, and neither key while they are not known (#6271)', async () => {
+    const context = { selectedModel: 'opus', terminalAvailable: true }
+    expect(await agentFrame(session(null), { ...context, modelNames: { modelId: 'claude-opus-5-6', modelEffort: 'high' } }))
+      .toMatchObject({ selectedModel: 'opus', modelId: 'claude-opus-5-6', modelEffort: 'high' })
+    const plain = JSON.stringify(await agentFrame(session(null), context))
+    expect(plain).not.toMatch(/modelId|modelEffort/)
+    expect(JSON.stringify(await agentFrame(session(null), { ...context, modelNames: {} }))).toBe(plain)
   })
 
   it('passes through the caller-resolved model and terminal availability', async () => {
@@ -302,6 +332,53 @@ describe('agentFrame', () => {
     legacy.launch = { state: 'failed', error: 'ENGINE_DID_NOT_START', detail: 'See terminal.' }
     expect(await agentFrame(legacy, { selectedModel: null, terminalAvailable: true }))
       .toMatchObject({ launch: { state: 'failed', error: 'ENGINE_DID_NOT_START', detail: 'See terminal.' } })
+  })
+
+  it.each(['starting', 'ready'] as const)('never sends the home a launch is on its way to: %s', async state => {
+    const home = { home: '/homes/b', transcriptPath: '/homes/b/projects/p/s1.jsonl' }
+    const frame = await agentFrame({ ...session(null), launch: { state, home } }, { selectedModel: null, terminalAvailable: true })
+    expect(frame.launch).toEqual({ state })
+    expect(JSON.stringify(frame)).not.toContain('/homes/b')
+  })
+
+  // A held row is inactive in the registry (setLaunch); one the guard held starts again by itself, so every client is
+  // shown its usual "Starting" (docs/plans/2026-11-25-held-launch-recovery-design.md, section 4).
+  const guardHeldLaunch = { state: 'held', service: 'native', detail: 'Starting again.', nativeToken: 'tok-1', startsAgain: true } as const
+
+  it.each([['a first launch', ''], ['a conversation', 's1']])('sends %s the guard held as a launch starting, and active', async (_case, sessionId) => {
+    const row = { ...session(null), sessionId, active: false, launch: guardHeldLaunch }
+    // Its activity is none, so `harness wait` never reads it idle: the reader skips a row the registry keeps inactive
+    // (core/turns/activity.spec.ts).
+    const frame = await agentFrame(row, { selectedModel: null, terminalAvailable: true })
+    expect(frame.launch).toEqual({ state: 'starting' })
+    expect(frame.status).toBe('active')
+    expect(JSON.stringify(frame)).not.toContain('startsAgain')
+    expect(JSON.stringify(frame)).not.toContain('tok-1')
+  })
+
+  it.each([
+    ['no guard proof, no session', { state: 'held', service: 'native', detail: 'Waiting.', nativeToken: 'tok-1' }, ''],
+    ['no guard proof, a conversation', { state: 'held', service: 'native', detail: 'Waiting.', nativeToken: 'tok-1' }, 's1'],
+    ['no native token', { state: 'held', service: 'models', detail: 'Waiting for models.', startsAgain: true }, ''],
+    // Its wait is that service's, not the guard's (design section 4).
+    ['the guard held it, its recovery waits for models', { ...guardHeldLaunch, service: 'models', detail: 'Waiting for the models service.' }, ''],
+    ['the guard held it, its recovery waits for the Store', { ...guardHeldLaunch, service: 'store', detail: 'Waiting for the Store.' }, 's1'],
+    ['the guard held it, its recovery waits for search', { ...guardHeldLaunch, service: 'search', detail: 'Waiting for search.' }, 's1'],
+  ] as const)('sends every other held launch as it is, but the core\'s own startsAgain: %s', async (_case, launch, sessionId) => {
+    const frame = await agentFrame({ ...session(null), sessionId, active: false, launch }, { selectedModel: null, terminalAvailable: true })
+    // No client ever sees `startsAgain` (design, Data 5): the held launch as a frame sent it before.
+    const { startsAgain: _, ...sent } = launch as AgentLaunch & { startsAgain?: true }
+    expect(frame.launch).toEqual(sent)
+    expect(JSON.stringify(frame)).not.toContain('startsAgain')
+    expect(frame.status).toBe('offline')
+  })
+
+  // The receipt that made the row is the core's own (registry.ts `creationId`).
+  it('never sends the creation id', async () => {
+    const row = { ...session(null), sessionId: '', active: false, launch: guardHeldLaunch, creationId: 'crt-0123456789abcdef' }
+    const frame = await agentFrame(row, { selectedModel: null, terminalAvailable: true })
+    expect(frame).not.toHaveProperty('creationId')
+    expect(JSON.stringify(frame)).not.toContain('crt-0123456789abcdef')
   })
 })
 

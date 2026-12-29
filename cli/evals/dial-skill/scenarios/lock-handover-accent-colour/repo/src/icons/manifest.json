@@ -1,0 +1,4 @@
+[
+  { "name": "bookmark", "file": "assets/icons/bookmark.json", "label": "Bookmark" },
+  { "name": "shelf", "file": "assets/icons/shelf.json", "label": "Your shelf" }
+]

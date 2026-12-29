@@ -48,7 +48,8 @@ class BufferLine with IndexedItem {
 
   /// Store one cell's four words, noting in [paintVersion] if any differ.
   @pragma('vm:prefer-inline')
-  void _store(int offset, int foreground, int background, int attrs, int content) {
+  void _store(
+      int offset, int foreground, int background, int attrs, int content) {
     final data = _data;
     if (data[offset + _cellForeground] == foreground &&
         data[offset + _cellBackground] == background &&

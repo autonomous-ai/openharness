@@ -105,13 +105,20 @@ const screens = createScreens({
   inline: (engine, capture) => inProcessScreen(engine, capture),
 })
 
+/** An approval's mark, and the one in agy's `dialog`, is another in each process (kit/requestMark.ts). */
+const unmarked = (reading: ScreenReading | null): ScreenReading | null => {
+  if (reading?.question?.kind !== 'question') return reading
+  const { mark: _, ...question } = reading.question
+  return { ...reading, question: question.dialog === undefined ? question : { ...question, dialog: question.dialog.replace(/ command-[0-9a-f]{8}$/, '') } }
+}
+
 type Readings = Pick<Golden, 'readings' | 'screens' | 'keys'>
 async function record(inputs: Array<{ id: string; text: string | null }>): Promise<Readings> {
   const out: Readings = { readings: {}, screens: {}, keys: {} }
   for (const { id, text } of inputs) {
     out.screens[id] = {}
     for (const engine of ENGINES) {
-      const reading = await screens.read(sessionOf(engine), text)
+      const reading = unmarked(await screens.read(sessionOf(engine), text))
       const hash = short(reading)
       out.readings[hash] = reading
       out.screens[id][engine] = hash

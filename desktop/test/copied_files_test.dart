@@ -87,5 +87,16 @@ void main() {
       );
       expect(await NativeClipboard.readFilePaths(), isEmpty);
     });
+
+    test('are unread, not none, when the read timed out', () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => throw PlatformException(code: NativeClipboard.timedOut),
+      );
+      await expectLater(
+        NativeClipboard.readFilePaths(),
+        throwsA(isA<PlatformException>()),
+      );
+    });
   }, skip: !Platform.isMacOS && !Platform.isLinux);
 }

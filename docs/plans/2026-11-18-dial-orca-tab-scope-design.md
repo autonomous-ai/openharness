@@ -1,5 +1,9 @@
 # The dial's swipe in Orca stays in the worktree on screen (Diego, 2026-11-18)
 
+For Orca picked on a Harness Pro this is replaced there by
+[A pick of Orca on a Pro lists what its card counts](2026-11-30-pro-app-swipe-design.md) (Diego, 2026-11-30); it stays for
+Orca brought forward by hand, and in full on a round dial.
+
 On top of [the dial follows Orca's tabs](2026-11-16-dial-orca-focus-order-design.md) (#4363, #4381), the per-app rings
 (`select.ts` `AppRings`), the app in front (#4373), Orca's account homes (#4421) and
 [the Harness Device plugin for Orca](../specs/2026-11-16-orca-device-plugin.md).

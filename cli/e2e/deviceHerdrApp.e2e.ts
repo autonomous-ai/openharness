@@ -23,6 +23,7 @@ import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
 import { observedAgentId } from '../src/cable/hosts/observed.js'
 import { resolveBinaryOnPath } from '../src/lib/binaryOnPath.js'
 import { herdrAppStatus } from '../src/testing/herdrAppStatus.js'
@@ -157,7 +158,7 @@ describe.skipIf(!hcBinary)("Herdr's agents on the dial, from a private Herdr Cor
     relay.speech = words
     const since = dial.messages.length
     dial.send({ t: 'voice.begin', agentId, uploadId, sr: 16_000, lang: 'en' })
-    dial.audio(Buffer.alloc(3_200, 1))
+    for (const frame of heardClip()) dial.audio(frame)
     dial.send({ t: 'voice.end', uploadId })
     return dial.next((m) => m.t === 'voice.transcript' || m.t === 'voice.error', 45_000, 'the answer to its words', since)
   }
@@ -196,13 +197,26 @@ describe.skipIf(!hcBinary)("Herdr's agents on the dial, from a private Herdr Cor
     await until('the words in its terminal', async () => (await hc.screen(t)).includes('GOT[run the spoken tests]'), 90_000, 100)
     await said(d, '[device] voice · herdr-app')
 
-    // 4. Working, it takes none.
+    // 4. Working, it takes none at once: the words are held and answered as sent, and typed once at its prompt (#5177).
     since = dial.messages.length
     await hc.report(t, 'working')
     await dial.next((m) => m.t === 'turn.started' && m.agentId === id, 45_000, 'its next turn started', since)
-    expect(await speak(dial, relay, id, 'not now', 'spoken-2')).toMatchObject({ t: 'voice.error' })
+    const spoke = dial.messages.length
+    const toasts = () => dial.messages.slice(spoke).filter((m) => m.t === 'toast').map((m) => m.text)
+    expect(await speak(dial, relay, id, 'not now', 'spoken-2')).toMatchObject({ t: 'voice.transcript', text: 'not now', agentId: id })
     await said(d, '[device] voice · busy')
+    await said(d, `cable: outside hold · held ${String(id)} · 7 chars · queued`)
+    await until('the queued toast', () => toasts().includes('Queued for api.'), 30_000, 50)
     expect(await hc.screen(t)).not.toContain('not now')
+    since = dial.messages.length
+    await hc.report(t, 'idle')
+    await dial.next((m) => m.t === 'turn.done' && m.agentId === id, 45_000, 'its next turn done', since)
+    await until('the held words in its terminal', async () => (await hc.screen(t)).includes('GOT[not now]'), 90_000, 100)
+    await said(d, `cable: outside hold · sent ${String(id)} · 7 chars · ok`)
+    await until('the sent toast', () => toasts().includes('Sent to api.'), 30_000, 50)
+    expect((await hc.screen(t)).split('GOT[not now]')).toHaveLength(2)
+    expect(toasts()).toEqual(['Queued for api.', 'Sent to api.'])
+    expect(d.log().split('\n').filter((line) => line.includes('cable: outside hold · sent '))).toHaveLength(1)
 
     // 5. No address, folder or words in the log.
     const log = d.log()
@@ -417,7 +431,7 @@ describe.skipIf(!hcBinary)("Herdr's agents on the dial, from a private Herdr Cor
     // stroke goes nowhere, and herdr-app scrolls nothing.
     shown('tbzzzz')
     await stroke([8, 8, 8])
-    await said(d, '[device] scroll · herdr-app · not on screen')
+    await said(d, '[device] scroll · skipped · not on screen')
 
     // 5. Orca in front: the stroke goes nowhere, and herdr-app is not asked.
     shown(TAB)
@@ -441,7 +455,7 @@ describe.skipIf(!hcBinary)("Herdr's agents on the dial, from a private Herdr Cor
     expect(tallies.every((tally) => tally.dropped === 0)).toBe(true)
     expect(sum(tallies.map((tally) => tally.lines))).toBe(3)
     const log = d.log()
-    expect(log.split('\n').filter((line) => line.endsWith('[device] scroll · herdr-app · not on screen'))).toHaveLength(1)
+    expect(log.split('\n').filter((line) => line.endsWith('[device] scroll · skipped · not on screen'))).toHaveLength(1)
     expect(log).not.toContain('[herdr-app] scroll · failed')
     expect(log).not.toContain('[herdr-app] status · failed')
     expect(log).not.toMatch(new RegExp(`(^|[^A-Za-z0-9_])${t}([^A-Za-z0-9_]|$)`, 'm'))

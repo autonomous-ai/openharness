@@ -6,14 +6,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ProcessRow } from '../../lib/processTable.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { RECORDED_HERDR } from '../../testing/recordedHerdr.js'
 import { RECORDED_ORCA } from '../../testing/recordedOrca.js'
 import { ObservedSource, type ObservedDeps } from './observed.js'
 import {
   appRoots, learnApps, parseProcessNames, ptyMaker, readBundleId, readMadeBy, readProcessNames, readPtyMaker,
-  readPtyOwner, readTtyName, scannedApps,
-  WALK_PARENTS, type ProcessName, type PtyProcess, type ScannedAppDeps,
+  readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scannedApps, windowsPtyMaker, windowsPtyOwner,
+  WALK_PARENTS, type ProcessName, type PtyProcess, type ScannedAppDeps, type WindowsProcess,
 } from './scannedApp.js'
 
 // The patient exec, as the scan's default reads get it: each call is kept, and a command a test gives an answer for is
@@ -76,6 +77,28 @@ describe('scannedApps on macOS', () => {
     expect(await scannedApps([500], d)).toEqual(new Map([[500, 'orca']]))
   })
 
+  // Orca's terminal host is a helper bundle of its own, copied under Orca's folder and run by launchd (RECORDED_ORCA.macos):
+  // no Orca process is above it, and its bundle id is not recorded, so no table lists it. Eval O11 found a tmux client in
+  // an Orca terminal in no app on macOS, its agent off Orca's page (2026-11-26).
+  it("a session and a tmux client in Orca's terminals are in Orca by its terminal host, whatever bundle id the helper reads", async () => {
+    const [agent, shell, login, host] = RECORDED_ORCA.macos.chain.map(({ comm }) => comm)
+    const mine = host.replace('/Users/u/', `${HOME}/`)
+    const cases: Array<[string, Record<string, string>]> = [
+      // At its recorded path, outside the roots read: no id is read.
+      [host, {}],
+      // In the person's home, where its id is read: one no table lists, or none.
+      [mine, { [mine.slice(0, mine.indexOf('/Contents/'))]: 'com.example.helper' }],
+      [mine, {}],
+    ]
+    for (const [top, bundles] of cases) {
+      const d = deps([
+        [500, 499, agent], [499, 498, shell], [498, 497, login],
+        [600, 599, 'tmux'], [599, 598, shell], [598, 497, login], [497, 1, top],
+      ], bundles)
+      expect(await scannedApps([500, 600], d), top).toEqual(new Map([[500, 'orca'], [600, 'orca']]))
+    }
+  })
+
   it('the outermost .app of a helper\'s path is the app', async () => {
     const d = deps([
       [700, 690, 'claude'], [690, 680, '/bin/zsh'],
@@ -124,10 +147,18 @@ describe('scannedApps on macOS', () => {
     expect(await scannedApps([800, 900], d)).toEqual(new Map([[800, 'claude'], [900, 'kitty']]))
   })
 
-  it('an app no table lists names nothing: never the unknown app', async () => {
-    const d = deps([[1000, 990, 'claude'], [990, 1, '/Applications/Alacritty.app/Contents/MacOS/alacritty']],
-      { '/Applications/Alacritty.app': 'org.alacritty' })
-    expect(await scannedApps([1000], d)).toEqual(new Map())
+  it('Alacritty, the unknown app, and an app no table lists name nothing: never the unknown app', async () => {
+    const d = deps([
+      [1000, 990, 'claude'], [990, 1, '/Applications/Alacritty.app/Contents/MacOS/alacritty'],
+      [1100, 1090, 'claude'], [1090, 1, '/Applications/Rio.app/Contents/MacOS/rio'],
+    ], { '/Applications/Alacritty.app': 'org.alacritty', '/Applications/Rio.app': 'com.raphaelamorim.rio' })
+    expect(await scannedApps([1000, 1100], d)).toEqual(new Map())
+  })
+
+  it('a session under Warp Preview is in Warp', async () => {
+    const d = deps([[1000, 990, 'claude'], [990, 980, '/bin/zsh'], [980, 1, '/Applications/WarpPreview.app/Contents/MacOS/preview']],
+      { '/Applications/WarpPreview.app': 'dev.warp.Warp-Preview' })
+    expect(await scannedApps([1000], d)).toEqual(new Map([[1000, 'warp']]))
   })
 
   it('tmux, launchd and a parent the table does not hold name nothing', async () => {
@@ -284,16 +315,75 @@ describe('scannedApps elsewhere', () => {
     expect(await scannedApps([500], d)).toEqual(new Map())
   })
 
-  it('on Linux windowsterminal and a name no table lists name nothing', async () => {
-    const d = deps([[10, 1, 'windowsterminal'], [20, 1, 'alacritty']], {}, 'linux')
-    expect(await scannedApps([10, 20], d)).toEqual(new Map())
+  it('on Linux windowsterminal and alacritty, the unknown app, and a name no table lists name nothing', async () => {
+    const d = deps([[10, 1, 'windowsterminal'], [20, 1, 'alacritty'], [30, 1, 'foot']], {}, 'linux')
+    expect(await scannedApps([10, 20, 30], d)).toEqual(new Map())
   })
 
-  it('on Windows nothing is learned and nothing is read', async () => {
-    const d = deps([[10, 1, 'code']], {}, 'win32')
-    expect(await scannedApps([10], d)).toEqual(new Map())
-    expect(d.processes).not.toHaveBeenCalled()
+  it('on Linux a session under Warp\'s warp is in Warp', async () => {
+    const d = deps([[10, 9, 'claude'], [9, 8, 'zsh'], [8, 1, 'warp']], {}, 'linux')
+    expect(await scannedApps([10], d)).toEqual(new Map([[10, 'warp']]))
+  })
+
+})
+
+// After a daemon restart the scan found Claude Code in VS Code's terminal on Windows, but its row was on Other's page
+// until its next hook (docs/plans/2026-11-26-windows-rescan-after-restart-design.md): the walk learnt nothing there.
+describe('scannedApps on Windows', () => {
+  /** A session (10) of image [own] under these parents, nearest first, the last on no parent; each started before its
+   *  child, as `w:<FILETIME>` markers rise down a real tree. */
+  const under = (own: string, ...names: string[]): WindowsProcess[] => [own, ...names].map((executable, i, all) => ({
+    pid: 10 + i, ppid: i === all.length - 1 ? 1 : 11 + i, executable, startMarker: `w:${1000 - i * 10}`,
+  }))
+  const appOf = async (rows: readonly WindowsProcess[]): Promise<string | undefined> => {
+    const d = { platform: 'win32' as const, roots: ROOTS, processes: vi.fn(async () => rows), bundleId: vi.fn(async () => undefined) }
+    const app = (await scannedApps([10], d)).get(10)
+    expect(d.processes).toHaveBeenCalledTimes(1)
     expect(d.bundleId).not.toHaveBeenCalled()
+    return app
+  }
+
+  it('an agent in VS Code\'s or Cursor\'s terminal is in that editor, past the shell and the editor\'s own helpers', async () => {
+    expect(await appOf(under('claude.exe', 'pwsh.exe', 'Code.exe', 'Code.exe'))).toBe('vscode')
+    expect(await appOf(under('claude.exe', 'pwsh.exe', 'Cursor.exe', 'Cursor.exe'))).toBe('cursor')
+    // Codex from npm: its shim runs `cmd` → `node` → `codex.exe`.
+    expect(await appOf(under('codex.exe', 'node.exe', 'cmd.exe', 'pwsh.exe', 'Code.exe'))).toBe('vscode')
+  })
+
+  it('an agent in an Orca terminal is in Orca', async () => {
+    expect(await appOf(under('claude.exe', 'pwsh.exe', 'orca.exe'))).toBe('orca')
+  })
+
+  it('a parent that started after its child names nothing: another process on a reused pid', async () => {
+    const rows = under('claude.exe', 'pwsh.exe', 'Code.exe')
+    expect(await appOf(rows.map((p) => (p.pid === 12 ? { ...p, startMarker: 'w:2000' } : p)))).toBeUndefined()
+  })
+
+  it('an agent another agent ran from its shell tool names nothing, never the Claude app', async () => {
+    // `claude -p` from Claude Code's shell tool, and Codex run the same way.
+    expect(await appOf(under('claude.exe', 'bash.exe', 'claude.exe', 'pwsh.exe', 'Code.exe'))).toBeUndefined()
+    expect(await appOf(under('codex.exe', 'bash.exe', 'claude.exe', 'pwsh.exe', 'Code.exe'))).toBeUndefined()
+  })
+
+  it('a maker no table lists, or Windows Terminal, the unknown app, names nothing', async () => {
+    expect(await appOf(under('claude.exe', 'pwsh.exe', 'explorer.exe'))).toBeUndefined()
+    expect(await appOf(under('claude.exe', 'pwsh.exe', 'WindowsTerminal.exe'))).toBeUndefined()
+  })
+
+  it('an agent a Harness command ran names nothing, never Harness: harness.exe is the CLI, not Harness Desktop', async () => {
+    // `harness api <connection> run -- claude` in VS Code's terminal: the CLI's harness.exe starts Node, which starts
+    // the tool on the same console.
+    expect(await appOf(under('claude.exe', 'node.exe', 'harness.exe', 'pwsh.exe', 'Code.exe'))).toBeUndefined()
+  })
+
+  it('learnApps reads the PTY host\'s table, and rejects when it could not be read', async () => {
+    const rows: ProcessRow[] = under('claude.exe', 'pwsh.exe', 'Code.exe')
+      .map(({ pid, ppid, executable, startMarker }) => ({ pid, parentPid: ppid, executable, startMarker: startMarker!, args: executable }))
+    expect(await learnApps([10], undefined, undefined, 'win32', async () => rows)).toEqual(new Map([[10, 'vscode']]))
+    for (const failed of [null, []]) {
+      // The error names nothing of the table: a process name is outside text.
+      await expect(learnApps([10], undefined, undefined, 'win32', async () => failed)).rejects.toEqual(new Error('process table not read'))
+    }
   })
 })
 
@@ -504,6 +594,128 @@ describe('the host that owns a process\'s terminal, read', () => {
   })
 })
 
+describe('the host that made a Windows process\'s terminal', () => {
+  /** A made-up Windows table, each row `[pid, ppid, executable]`, and its `w:<FILETIME>` start after when it has one. */
+  const win = (rows: Array<[number, number, string, string?]>): WindowsProcess[] =>
+    rows.map(([pid, ppid, executable, startMarker]) => ({ pid, ppid, executable, ...(startMarker === undefined ? {} : { startMarker }) }))
+  const ORCA = win([[10, 9, 'claude.exe'], [9, 8, 'pwsh.exe'], [8, 1, 'Orca.exe']])
+  /** A caller (10) under these parents, nearest first, the last on no parent. */
+  const under = (...names: string[]): WindowsProcess[] =>
+    win([[10, 11, 'claude.exe'], ...names.map((name, i): [number, number, string] => [11 + i, i === names.length - 1 ? 1 : 12 + i, name])])
+
+  it('names orca for an agent in a shell Orca made', () => {
+    expect(windowsPtyOwner(10, ORCA)).toBe('orca')
+    expect(windowsPtyOwner(10, under('pwsh.exe', 'C:\\Users\\someone\\AppData\\Local\\Programs\\Orca\\Orca.exe'))).toBe('orca')
+    expect(windowsPtyOwner(10, under('pwsh.exe', 'ORCA.EXE'))).toBe('orca')
+  })
+
+  it('passes cmd and node, and a shim of the caller\'s own name', () => {
+    const codex = win([[10, 11, 'codex.exe'], [11, 12, 'node.exe'], [12, 13, 'cmd.exe'], [13, 14, 'pwsh.exe'], [14, 1, 'Orca.exe']])
+    expect(windowsPtyOwner(10, codex)).toBe('orca')
+    expect(windowsPtyOwner(10, under('claude.exe', 'powershell.exe', 'Orca.exe'))).toBe('orca')
+    expect(windowsPtyOwner(10, under('bash.exe', 'sh.exe', 'pwsh.exe', 'Orca.exe'))).toBe('orca')
+    // Volta's shim runs Codex's script as `cmd /C`, whose Node starts the real `codex.exe`.
+    expect(windowsPtyOwner(10, win([[10, 11, 'codex.exe'], [11, 12, 'node.exe'], [12, 13, 'cmd.exe'], [13, 14, 'codex.exe'],
+      [14, 15, 'pwsh.exe'], [15, 1, 'Orca.exe']]))).toBe('orca')
+    // A Scoop shim of a shim.
+    expect(windowsPtyOwner(10, under('claude.exe', 'claude.exe', 'pwsh.exe', 'Orca.exe'))).toBe('orca')
+    // Claude Code from npm is Node itself.
+    expect(windowsPtyOwner(10, win([[10, 11, 'node.exe'], [11, 12, 'cmd.exe'], [12, 13, 'pwsh.exe'], [13, 1, 'Orca.exe']]))).toBe('orca')
+  })
+
+  // Node or the caller's own name above a shell is no launcher or shim: it is another agent that ran this one from its own
+  // tool, whose terminal (Codex's own pseudo-console) or pipes (Claude Code's shell tool) the caller runs on, not Orca's.
+  it('names none for another agent above a shell', () => {
+    // Codex run by Codex in an Orca terminal: Codex's shell tool runs PowerShell on a pseudo-console Codex made.
+    expect(windowsPtyOwner(10, win([[10, 11, 'codex.exe'], [11, 12, 'pwsh.exe'], [12, 13, 'codex.exe'], [13, 14, 'node.exe'],
+      [14, 15, 'cmd.exe'], [15, 16, 'pwsh.exe'], [16, 1, 'Orca.exe']]))).toBeUndefined()
+    // `claude -p` from Claude Code's shell tool in an Orca terminal.
+    expect(windowsPtyOwner(10, under('bash.exe', 'claude.exe', 'pwsh.exe', 'Orca.exe'))).toBeUndefined()
+    // The same with Claude Code from npm: the agent above the shell is Node.
+    expect(windowsPtyOwner(10, win([[10, 11, 'node.exe'], [11, 12, 'bash.exe'], [12, 13, 'node.exe'], [13, 14, 'cmd.exe'],
+      [14, 15, 'pwsh.exe'], [15, 1, 'Orca.exe']]))).toBeUndefined()
+  })
+
+  it('names herdr and wezterm for theirs', () => {
+    expect(windowsPtyOwner(10, under('pwsh.exe', 'herdr.exe'))).toBe('herdr')
+    expect(windowsPtyOwner(10, under('pwsh.exe', 'wezterm-gui.exe'))).toBe('wezterm')
+    expect(windowsPtyOwner(10, under('pwsh.exe', 'wezterm-mux-server.exe'))).toBe('wezterm')
+  })
+
+  it('names none for a terminal another program made', () => {
+    expect(windowsPtyOwner(10, under('pwsh.exe', 'Code.exe'))).toBeUndefined()
+    // The first other parent decides: a terminal made inside Orca's pane is that terminal's.
+    expect(windowsPtyOwner(10, under('pwsh.exe', 'eval-terminal', 'Orca.exe'))).toBeUndefined()
+  })
+
+  it('names none when a parent started after its child', () => {
+    expect(windowsPtyOwner(10, win([[10, 9, 'claude.exe', 'w:200'], [9, 8, 'pwsh.exe', 'w:150'], [8, 1, 'Orca.exe', 'w:300']]))).toBeUndefined()
+    expect(windowsPtyOwner(10, win([[10, 9, 'claude.exe', 'w:200'], [9, 8, 'pwsh.exe', 'w:150'], [8, 1, 'Orca.exe', 'w:100']]))).toBe('orca')
+  })
+
+  it('names none for a caller not in the table, a walk of shells alone, or a shell whose parent is gone', () => {
+    expect(windowsPtyOwner(99, ORCA)).toBeUndefined()
+    expect(windowsPtyOwner(10, win([[10, 9, 'claude.exe'], [9, 1, 'pwsh.exe']]))).toBeUndefined()
+    expect(windowsPtyOwner(10, win([[10, 9, 'claude.exe'], [9, 8, 'pwsh.exe']]))).toBeUndefined()
+  })
+
+  it('macOS and Linux names are not read here, and Windows names not there', async () => {
+    expect(windowsPtyOwner(10, under('pwsh.exe', 'Orca Agents'))).toBeUndefined()
+    // macOS's `Orca` is the app, not its terminal host.
+    const mac = table([[10, 9, 'claude', 'ttys003'], [9, 8, '-zsh', 'ttys003'], [8, 1, '/Applications/Orca.app/Contents/MacOS/Orca']])
+    const ttyOf = (rows: readonly PtyProcess[]) => async (pid: number) => rows.find((r) => r.pid === pid)?.tty
+    expect(await readPtyOwner(10, mac, ttyOf(mac))).toBeUndefined()
+    const exe = table([[10, 9, 'claude', 'pts/3'], [9, 8, 'bash', 'pts/3'], [8, 1, 'Orca.exe']])
+    expect(await readPtyOwner(10, exe, ttyOf(exe))).toBeUndefined()
+  })
+
+  it('readWindowsPtyOwner rejects on an empty table and answers the walk otherwise', async () => {
+    const error = await readWindowsPtyOwner(10, async () => []).catch((e: unknown) => e)
+    // The error names nothing of the table: a process name is outside text.
+    expect(error).toEqual(new Error('process table not read'))
+    expect(await readWindowsPtyOwner(10, async () => ORCA)).toBe('orca')
+    expect(await readWindowsPtyOwner(10, async () => under('pwsh.exe', 'Code.exe'))).toBeUndefined()
+  })
+
+  it('windowsPtyMaker gives the herdr server\'s pid', () => {
+    // The spec's tree: a `w:<FILETIME>` start a row, so a larger pid started later.
+    const mark = (n: number): string => `w:${134080735400000000n + BigInt(n)}`
+    const tree = win([
+      [50, 0, 'explorer.exe', mark(50)], [100, 50, 'WindowsTerminal.exe', mark(100)], [110, 100, 'pwsh.exe', mark(110)],
+      [120, 110, 'herdr.exe', mark(120)], [130, 120, 'herdr.exe', mark(130)], [140, 130, 'pwsh.exe', mark(140)],
+      [150, 140, 'claude.exe', mark(150)],
+    ])
+    expect(windowsPtyMaker(150, tree)).toEqual({ pid: 130, host: 'herdr' })
+    // A maker no table lists is still the maker: its pid, and no host.
+    expect(windowsPtyMaker(10, under('pwsh.exe', 'Code.exe'))).toEqual({ pid: 12 })
+    expect(windowsPtyMaker(99, tree)).toBeUndefined()
+    expect(windowsPtyMaker(10, win([[10, 9, 'claude.exe'], [9, 1, 'pwsh.exe']]))).toBeUndefined()
+  })
+})
+
+describe('the Windows table a lookup reads', () => {
+  it('readWindowsProcesses keeps four columns', async () => {
+    // A command line is outside text and can carry a secret: no row a lookup reads holds one.
+    const listed = [
+      { pid: 1, ppid: 0, executable: 'herdr.exe', startMarker: 'w:1', args: 'herdr --secret', commandPath: 'x' },
+      { pid: 2, ppid: 1, executable: 'pwsh.exe', args: 'pwsh' },
+    ]
+    expect(await readWindowsProcesses(async () => listed)).toStrictEqual([
+      { pid: 1, ppid: 0, executable: 'herdr.exe', startMarker: 'w:1' }, { pid: 2, ppid: 1, executable: 'pwsh.exe' },
+    ])
+  })
+
+  it('readWindowsProcesses rejects on an empty table, naming nothing', async () => {
+    await expect(readWindowsProcesses(async () => [])).rejects.toThrow(new Error('process table not read'))
+  })
+
+  it('a Windows row carries no command line', () => {
+    const row: WindowsProcess = { pid: 1, ppid: 0, executable: 'a.exe' }
+    // @ts-expect-error the lookup's rows carry no command line
+    void row.args
+  })
+})
+
 // herdr's own-pane check and its client lookup need the process itself, not only its host: herdr's server is where its
 // sockets are (docs/plans/2026-11-21-dial-linux-followups-design.md § 1).
 describe('the process that made a pseudo-terminal', () => {
@@ -700,7 +912,7 @@ describe.skipIf(process.platform === 'win32')('the scan\'s process read', () => 
     const src = new ObservedSource({
       now: () => 0,
       platform: 'darwin',
-      processes: async () => [...owners.values()].map(({ pid }) => ({ pid, generation: `g${pid}` })),
+      processes: async () => [...owners.values()].map(({ pid }) => ({ pid, ppid: 1, executable: 'claude', args: 'claude', generation: `g${pid}` })),
       alive: () => true,
       openSessions: { owners: async () => new Map(owners), busy: async () => false } as unknown as ObservedDeps['openSessions'],
       sessionRows: {
@@ -829,9 +1041,10 @@ describe('the scan\'s files', () => {
 
   // A tty column made every read of the table three times as slow on macOS (27 ms to 82 ms, 638 processes): only one
   // process's terminal is read, and only for the own-pane check.
+  // On Windows, which has no `ps`, the PTY host's table: its pid, parent, image and start alone.
   it('read the processes with one ps, comm last, and a terminal one process at a time: no command line, no cut name', () => {
     const source = readFileSync(fileURLToPath(new URL('./scannedApp.ts', import.meta.url)), 'utf8')
-    for (const reader of [/listProcesses/, /processTable/, /processRows/, /\bargs=/, /\bcommand=/, /lstart/, /\/proc\//]) {
+    for (const reader of [/listProcesses/, /\.args\b/, /nativeArgv/, /imagePath/, /commandPath/, /\bargs=/, /\bcommand=/, /lstart/, /\/proc\//]) {
       expect(source).not.toMatch(reader)
     }
     expect(source.match(/'ps'/g)).toEqual(["'ps'", "'ps'"])

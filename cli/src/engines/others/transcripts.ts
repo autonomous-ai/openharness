@@ -15,9 +15,9 @@
  * still read a whole conversation from their stores and cut the page from it, in this process now and never in the
  * core's.
  */
-import { stat } from 'node:fs/promises'
 import type { EngineTranscript, HistoryAnswer, HistoryAsk, TranscriptSession } from '../facets/transcript.js'
 import type { LastTurnText, SessionEvent } from '../kit/events.js'
+import { TranscriptRefused, transcriptStat } from '../kit/transcriptOpen.js'
 import { loadEngine, type InProcessModules } from '../inProcess.js'
 import { isOtherEngine, keepsStore, type OtherEngine } from '../otherEngines.js'
 import { sid } from '../../lib/log.js'
@@ -34,12 +34,13 @@ import { tailFileCapped, WHOLE_READ_CAP_BYTES } from '../../lib/transcriptTail.j
  * all is worse than a partial one. Which source answered is logged either way: silently serving the lesser
  * record is exactly how the missing tool cards went unnoticed for a day.
  */
-async function ampHistory(amp: InProcessModules['amp'], sessionId: string, lines: string[]): Promise<SessionEvent[]> {
+async function ampHistory(amp: InProcessModules['amp'], sessionId: string, { lines, refused }: FileLines): Promise<SessionEvent[]> {
   const messages = await amp.readAmpThread(sessionId)
   if (messages) {
     console.log(`[history] ${sessionId.slice(0, 12)} amp · ${messages.length} message(s) from amp's own store`)
     return amp.ampThreadToEvents(messages)
   }
+  if (refused) throw refused
   console.warn(`[history] ${sessionId.slice(0, 12)} amp · export unavailable — falling back to the local transcript`)
   return amp.ampMessagesToEvents(lines)
 }
@@ -110,19 +111,33 @@ async function storeHistory(engine: OtherEngine, session: TranscriptSession, ask
   }
 }
 
+interface FileLines { lines: string[]; truncated: boolean; refused?: TranscriptRefused }
+
+/** A file engine's newest lines. Amp's file is only its fallback, so its refusal is kept: its export may still answer. */
+async function fileLines(engine: OtherEngine, path: string): Promise<FileLines> {
+  try {
+    return await tailFileCapped(path)
+  } catch (error) {
+    if (engine === 'amp' && error instanceof TranscriptRefused) return { lines: [], truncated: false, refused: error }
+    throw error
+  }
+}
+
 /**
  * A file engine's history: read from the end and bounded, because these engines have no pages of their own yet, and one
  * huge transcript read whole would take the process down (lib/transcriptTail.ts). History past the cap is not shown,
  * and the reply says so.
  */
 async function fileHistory(engine: OtherEngine, transcriptPath: string, sessionId: string, { limit, before }: HistoryAsk): Promise<HistoryAnswer> {
-  const { lines, truncated: capped } = await tailFileCapped(transcriptPath)
+  const file = await fileLines(engine, transcriptPath)
+  const { lines, truncated: capped, refused } = file
   if (capped) console.warn(`[backend] session_get ${sid(sessionId)}: the transcript is over ${WHOLE_READ_CAP_BYTES / 1024 / 1024} MB · its oldest history is not shown`)
   const truncated = capped ? { truncated: true as const } : {}
-  const st = await stat(transcriptPath).catch(() => null)
+  const st = await transcriptStat(transcriptPath).catch(() => null)
   const timestamp = new Date(st?.mtimeMs ?? Date.now()).toISOString()
   // The engine's replays and windows are its own code: one that could not load shows an empty conversation.
   const other = await loadEngine(engine)
+  if (other === null && refused) throw refused
   if (other === null) return emptyPage(timestamp)
   const code = <Name extends OtherEngine>(_name: Name): InProcessModules[Name] => other as InProcessModules[Name]
 
@@ -132,7 +147,7 @@ async function fileHistory(engine: OtherEngine, transcriptPath: string, sessionI
         : engine === 'muse'
           ? code('muse').museMessagesToEvents(lines)
           : engine === 'amp'
-          ? await ampHistory(code('amp'), sessionId, lines)
+          ? await ampHistory(code('amp'), sessionId, file)
           : engine === 'grok'
             ? wholeHistoryPage(code('grok').grokMessagesToEvents(lines), false).events
           : engine === 'agy'
@@ -164,7 +179,7 @@ async function fileHistory(engine: OtherEngine, transcriptPath: string, sessionI
           : null
     return {
       events: engine === 'amp'
-        ? await ampHistory(code('amp'), sessionId, lines)
+        ? await ampHistory(code('amp'), sessionId, file)
         : wholePage
           ? wholePage.events
           : code('muse').museMessagesToEvents(lines),
@@ -217,7 +232,7 @@ async function lastTurn(engine: OtherEngine, session: TranscriptSession): Promis
     return m && session.store ? m.lastOpenclawTurnText(await m.readOpenclawHistory(session.store, sessionId)) : null
   }
   if (!session.transcriptPath) return null
-  const { lines } = await tailFileCapped(session.transcriptPath)
+  const { lines } = await fileLines(engine, session.transcriptPath)
   if (engine === 'cursor') return (await loadEngine('cursor'))?.lastCursorTurnText(lines) ?? null
   if (engine === 'muse') return (await loadEngine('muse'))?.lastMuseTurnText(lines) ?? null
   if (engine === 'amp') return (await loadEngine('amp'))?.lastAmpTurnText(lines) ?? null

@@ -20,7 +20,7 @@ bool get _touch =>
 ///
 /// One switch per CHANNEL, because people differ about them — a banner is
 /// welcome in a quiet office where a sound is not, and a notification from the
-/// system reaches somebody the window cannot. "Finished" and
+/// system reaches somebody the window cannot. "Done" and
 /// "needs you" are not split the same way: those are two triggers of one thing,
 /// and somebody who wants to know about a stuck agent wants to know about a
 /// finished one.
@@ -122,12 +122,12 @@ String _systemDetail({
   required NotificationPermission permission,
 }) {
   final base =
-      'Let the system tell you at the same two moments while Harness is not '
+      'Let the system tell you at the same two moments while Tim is not '
       'in front.${clickOpensAgent ? ' Click one to go to that harness.' : ''}';
   if (!on) return base;
   return switch (permission) {
     NotificationPermission.denied =>
-      'Harness is not allowed to post notifications. $deniedAdvice',
+      'Tim is not allowed to post notifications. $deniedAdvice',
     NotificationPermission.unavailable =>
       'Notifications cannot be posted from this build or this computer. The '
           'on-screen banner still works.',

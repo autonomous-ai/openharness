@@ -18,6 +18,8 @@ import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/no_accounts.dart';
+
 const _folder = '/home/lee/harnesses/payments';
 
 /// A machine whose `agent_create` refuses a new project with [refusal].
@@ -48,6 +50,7 @@ class _Machine extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'engines_probe':
         return {
@@ -183,19 +186,22 @@ void main() {
     expect(machines['office']!.creates.last['cwd'], folder);
   });
 
-  test('a Windows machine offers an existing folder under a network home', () async {
-    const folder = r'\\server\share\harnesses\payments';
-    machines['office']!.refusal = {
-      'code': 'PROJECT_EXISTS',
-      'existingFolder': folder,
-    };
-    final draft = box('office');
-    expect(await draft.create(), NewHarnessOutcome.failed);
-    expect(draft.error, contains('“payments” already exists on office.'));
-    expect(draft.existingFolder, folder);
-    expect(await draft.useExistingFolder(), NewHarnessOutcome.created);
-    expect(machines['office']!.creates.last['cwd'], folder);
-  });
+  test(
+    'a Windows machine offers an existing folder under a network home',
+    () async {
+      const folder = r'\\server\share\harnesses\payments';
+      machines['office']!.refusal = {
+        'code': 'PROJECT_EXISTS',
+        'existingFolder': folder,
+      };
+      final draft = box('office');
+      expect(await draft.create(), NewHarnessOutcome.failed);
+      expect(draft.error, contains('“payments” already exists on office.'));
+      expect(draft.existingFolder, folder);
+      expect(await draft.useExistingFolder(), NewHarnessOutcome.created);
+      expect(machines['office']!.creates.last['cwd'], folder);
+    },
+  );
 
   test('nothing is offered for a refusal with no folder to start in, or any other refusal', () async {
     // What is there is a file, or the machine predates naming the folder.
@@ -227,7 +233,9 @@ void main() {
     draft.setQuery('owner/payments');
     draft.accept();
     expect(draft.project.repository?.name, 'payments');
-    expect(await draft.create(), NewHarnessOutcome.failed);
+    // The clone's own tile says what refused it; the box has closed.
+    expect(await draft.create(), NewHarnessOutcome.created);
+    await pumpEventQueue();
     expect(machines['office']!.creates.single['repositoryUrl'], isNotNull);
     expect(draft.existingFolder, isNull);
   });

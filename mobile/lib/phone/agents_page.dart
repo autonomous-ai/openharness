@@ -192,9 +192,9 @@ class _AgentsBody extends StatelessWidget {
     if (status == PhoneMachineStatus.offline) {
       return EmptyState(
         icon: LucideIcons.cloudOff300,
-        title: "Harness isn't running there",
+        title: "Tim isn't running there",
         message:
-            'Start Harness on ${machine.machine.displayName} and its harnesses '
+            'Start Tim on ${machine.machine.displayName} and its harnesses '
             'will show up here.',
       );
     }
@@ -217,7 +217,7 @@ class _AgentsBody extends StatelessWidget {
       return EmptyState(
         icon: LucideIcons.squareTerminal300,
         title: 'No harnesses yet',
-        message: 'Start one here, or from Harness on that machine.',
+        message: 'Start one here, or from Tim on that machine.',
         action: FilledButton(
           onPressed: () => openNewAgent(context, notifier, _machineId),
           child: const Text('New Harness'),
@@ -230,6 +230,11 @@ class _AgentsBody extends StatelessWidget {
       itemBuilder: (context, index) => AgentTile(
         machine: machine,
         agent: agents[index],
+        limitLine: notifier.limitLine(
+          _machineId,
+          agents[index],
+          h24: MediaQuery.alwaysUse24HourFormatOf(context),
+        ),
         onTap: () => openAgent(context, notifier, _machineId, agents[index].id),
         onLongPress: () =>
             showAgentActions(context, notifier, _machineId, agents[index]),
@@ -260,16 +265,15 @@ Future<void> showAgentActions(
         confirmDeleteAgent(context, notifier, machineId, agent.id, agent.name),
       ),
     ),
-    // The conversation too, for good — not for a terminal, which keeps none.
-    if (agent.engine != 'terminal')
-      PhoneSheetAction(
-        icon: LucideIcons.trash300,
-        label: 'Delete Harness…',
-        destructive: true,
-        onTap: () => unawaited(
-          confirmPurgeAgent(context, notifier, machineId, agent.id, agent.name),
-        ),
+    // The conversation too, for good; a stopped terminal leaves the list ([confirmPurgeAgent]).
+    PhoneSheetAction(
+      icon: LucideIcons.trash300,
+      label: 'Delete Harness…',
+      destructive: true,
+      onTap: () => unawaited(
+        confirmPurgeAgent(context, notifier, machineId, agent.id, agent.name),
       ),
+    ),
   ],
 );
 

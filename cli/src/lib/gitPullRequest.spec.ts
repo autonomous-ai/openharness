@@ -11,6 +11,22 @@ vi.mock('./gitOnPath.js', () => ({ gitPath: async () => '/opt/git/bin/git', ghPa
 // The real runner's exec, answering as git and gh would for a GitHub checkout with one open pull request.
 const execFile = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', async (original) => ({ ...await original<typeof import('node:child_process')>(), execFile }))
+/** Folders the folder check says do not answer (lib/folderCheck.ts), and every path a call was made on: the rest is the
+ *  real one. */
+const dead = vi.hoisted(() => new Set<string>())
+const asked = vi.hoisted((): string[] => [])
+vi.mock('./folderCheck.js', async (real) => {
+  const actual = await real<typeof import('./folderCheck.js')>()
+  return { ...actual, checkFolder: async (path: string) => dead.has(path) ? 'not-answering' as const : actual.checkFolder(path) }
+})
+vi.mock('node:fs/promises', async (real) => {
+  const actual = await real<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    realpath: (path: string) => { asked.push(path); return actual.realpath(path) },
+    stat: (path: string) => { asked.push(path); return actual.stat(path) },
+  }
+})
 const row = (extra = {}) => ({ number: 12, html_url: 'https://github.com/acme/repo/pull/12', state: 'open', draft: false, merged_at: null, head: { ref: 'feature', repo: { full_name: 'acme/repo' } }, ...extra })
 function fixture(rows: unknown = [row()]) {
   let branch = 'feature'
@@ -74,6 +90,15 @@ describe('the programs the pull request reader runs', () => {
     const [file, , options] = execFile.mock.calls[0]!
     expect(file).toBe(GH)
     expect(options).toMatchObject({ cwd: tmpdir() })
+  })
+  it('runs nothing in a folder on a computer that does not answer (Windows)', async () => {
+    // The branch badge of a pane a window shows: on Windows in the core's process, where git's look for the checkout
+    // holds a pool thread for 43 s for each call on a share whose computer does not answer (lib/folderCheck.ts).
+    answerAsGitAndGh('dead-share')
+    dead.add('//192.0.2.1/x/p')
+    expect(await readGitPullRequest('//192.0.2.1/x/p')).toEqual({ status: 'unavailable' })
+    expect(asked.filter((path) => path.includes('192.0.2.1'))).toEqual([])
+    expect(execFile).not.toHaveBeenCalled()
   })
   it('is unavailable when no gh is found, as a missing gh gives', async () => {
     answerAsGitAndGh('gh-missing')

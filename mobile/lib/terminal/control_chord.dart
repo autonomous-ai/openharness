@@ -14,7 +14,8 @@ String? controlChordFor(String character) {
   // A phone types lowercase, and Ctrl has never cared about case.
   if (code >= 0x61 && code <= 0x7a) return String.fromCharCode(code - 0x60);
   // The two that table cannot reach, and that shells lean on anyway.
-  if (code == 0x20) return '\x00'; // Ctrl+Space — NUL, set-mark in emacs/readline
+  if (code == 0x20)
+    return '\x00'; // Ctrl+Space — NUL, set-mark in emacs/readline
   if (code == 0x3f) return '\x7f'; // Ctrl+? — DEL
 
   return null;

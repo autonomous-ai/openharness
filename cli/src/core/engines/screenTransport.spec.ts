@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenFor } from '../../engines/screens.js'
 import { engineScreenRequests } from '../../engines/worker/screenRequests.js'
@@ -31,6 +32,23 @@ describe('screen transport', () => {
     transport.connected('other'); transport.disconnected('other')
     await expect(transport.read('other', capture)).rejects.toThrow('ENGINE_INVALID_REQUEST')
     await expect(transport.read('claude', 'x'.repeat(300_000))).rejects.toThrow('ENGINE_INVALID_REQUEST')
+  })
+  // A line its terminal wrapped is one, wider than the pane: the pane's columns say where its rows end (#6253).
+  it('sends the pane\'s columns where they are known, and refuses what is none', async () => {
+    const t = setup()
+    await t.transport.read('claude', capture, 43); await t.read()
+    expect(t.call.mock.calls.map(([, , payload]) => payload)).toEqual([{ version: 1 }, { version: 1, capture, cols: 43 }, { version: 1, capture }])
+    await expect(t.transport.read('claude', capture, 0)).rejects.toThrow('ENGINE_INVALID_REQUEST')
+    expect(t.call).toHaveBeenCalledTimes(3)
+  })
+  // A master that did not start its services anew after an update runs a worker from before the field.
+  it('reads without the columns where a worker knows no such field, and only there', async () => {
+    const t = setup()
+    t.call.mockImplementation(async (_s, method, payload) => method === SCREEN_CAPABILITIES ? capability : 'cols' in payload ? { version: 1, error: 'ENGINE_INVALID_REQUEST' } : answer)
+    expect(await t.transport.read('claude', capture, 43)).toEqual(answer.answer)
+    t.call.mockClear().mockResolvedValue({ version: 1, error: 'ENGINE_BUSY' })
+    await expect(t.transport.read('claude', capture, 43)).rejects.toThrow('ENGINE_BUSY')
+    expect(t.call).toHaveBeenCalledOnce()
   })
   it('bounds requests, fences replaced connections, and releases slots', async () => {
     const t = setup(); await t.read()
@@ -77,6 +95,19 @@ describe('screen transport', () => {
     const result = expect(hung.read()).rejects.toThrow('ENGINE_UNAVAILABLE')
     await vi.advanceTimersByTimeAsync(SCREEN_WAIT_MS)
     await result
+  })
+  it('carries a command card\'s command and whole together, never one alone (#6063)', async () => {
+    const card = readFileSync(new URL('../../engines/claude/__fixtures__/permission-ordinary-2.1.357-100x30.txt', import.meta.url), 'utf8')
+    const read = screenFor('claude').inspect(card)
+    expect(read.question).toMatchObject({ command: 'touch ordinary.txt', whole: true })
+    const t = setup(); t.call.mockImplementation(async (_s, method) => method === SCREEN_CAPABILITIES ? capability : { version: 1, answer: read })
+    expect(await t.read()).toEqual(read)
+    const asked = read.question as unknown as Record<string, unknown>
+    for (const question of [{ ...asked, whole: undefined }, { ...asked, command: undefined }, { ...asked, command: 7 }, { ...asked, whole: 'yes' }, { ...asked, mark: 'rm -r Docs' }]) {
+      const bad = setup(); bad.call.mockImplementation(async (_s, method) => method === SCREEN_CAPABILITIES ? capability
+        : { version: 1, answer: { ...read, question: JSON.parse(JSON.stringify(question)) } })
+      await expect(bad.read()).rejects.toThrow('ENGINE_INVALID_REPLY')
+    }
   })
   it('rejects wrong capabilities, errors and malformed or oversized answers', async () => {
     for (const reply of [{ ...capability, screen: 2 }, { ...capability, engine: 'codex' }, { ...capability, version: 2 },

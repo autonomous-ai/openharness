@@ -18,13 +18,13 @@
 import { randomUUID } from 'node:crypto'
 import { open } from 'node:fs/promises'
 import type { Socket } from 'node:net'
-import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import type { ProcessRow } from '../../lib/processTable.js'
 import { windowsProcessRows } from '../../lib/windows/processTable.js'
 import { windowsStartTime } from '../../lib/windows/treeKill.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS } from './orca.js'
 import { connectLines, markerStampOf, socketStampOf, type SocketFault } from './unixSocket.js'
+import { accountHome } from '../../lib/accountHome.js'
 
 /** herdr's pane id, `w2:pE`: its workspace and pane numbers in herdr's own base 32 over
  *  `123456789ABCDEFGHJKMNPQRSTVWXYZ0` (src/workspace.rs `encode_public_number`, 0.8.0 to 0.9.5), so a workspace's tenth
@@ -68,7 +68,7 @@ export const herdrPipeOf = (marker: string): string => `\\\\.\\pipe\\${marker}`
 const processTable = (): Promise<ProcessRow[] | null> => windowsProcessRows(null)
 
 export function herdrClientDeps(): HerdrClientDeps {
-  const home = homedir()
+  const home = accountHome()
   const socketPath = herdrSocketPath(process.env, home)
   return {
     socketPath, endpoint: process.platform === 'win32' ? herdrPipeOf(socketPath) : socketPath,
@@ -83,12 +83,8 @@ const MARKER_MAX_BYTES = 64
 /** The Unix epoch as a FILETIME: 100 ns since 1601. */
 const UNIX_EPOCH_FILETIME = 116_444_736_000_000_000n
 
-/**
- * The herdr that wrote the marker at [path], while it runs: the process it names is a herdr.exe this account may open
- * (the table lists another account's with no start marker, pty/src/ps.rs), started before the marker's time (a later
- * one took the pid of a herdr that exited). Never rejects.
- */
-async function markerHerdr(path: string, rows: () => Promise<ProcessRow[] | null>): Promise<ProcessRow | undefined> {
+/** The server pid in the marker at [path], and when the marker was written as a FILETIME. Never rejects. */
+async function readMarker(path: string): Promise<{ pid: number; written: bigint } | undefined> {
   let text: string
   try {
     const file = await open(path, 'r')
@@ -102,12 +98,33 @@ async function markerHerdr(path: string, rows: () => Promise<ProcessRow[] | null
     return undefined
   }
   const marker = MARKER.exec(text)
-  if (!marker) return undefined
-  const pid = Number(marker[1])
-  const written = BigInt(marker[2]!) / 100n + UNIX_EPOCH_FILETIME
-  const row = (await rows().catch(() => null))?.find((row) => row.pid === pid)
-  const started = row ? windowsStartTime(row.startMarker) : null
-  return row?.executable.toLowerCase() === 'herdr.exe' && started !== null && started < written ? row : undefined
+  return marker ? { pid: Number(marker[1]), written: BigInt(marker[2]!) / 100n + UNIX_EPOCH_FILETIME } : undefined
+}
+
+type MarkerRow = { pid: number; executable: string; startMarker?: string }
+
+/**
+ * The row of the herdr that wrote [marker], while it runs: the process it names is a herdr.exe this account may open
+ * (the table lists another account's with no start marker, pty/src/ps.rs), started before the marker's time (a later
+ * one took the pid of a herdr that exited).
+ */
+function markerRow<R extends MarkerRow>(marker: { pid: number; written: bigint }, rows: readonly R[] | null): R | undefined {
+  const row = rows?.find((row) => row.pid === marker.pid)
+  const started = row?.startMarker ? windowsStartTime(row.startMarker) : null
+  return row?.executable.toLowerCase() === 'herdr.exe' && started !== null && started < marker.written ? row : undefined
+}
+
+/** The herdr that wrote the marker at [path], while it runs (markerRow). Never rejects. */
+async function markerHerdr(path: string, rows: () => Promise<ProcessRow[] | null>): Promise<ProcessRow | undefined> {
+  const marker = await readMarker(path)
+  return marker && markerRow(marker, await rows().catch(() => null))
+}
+
+/** The pid of the herdr server that wrote the marker at [path], while [rows] show it running (markerRow): the lookup of
+ *  herdr's clients passes the table it already read, so no second one is read. Never rejects. */
+export async function herdrMarkerServer(path: string, rows: readonly MarkerRow[]): Promise<number | undefined> {
+  const marker = await readMarker(path)
+  return marker && markerRow(marker, rows)?.pid
 }
 
 /** Why a request has no result: the client's own word, or herdr's refusal (`rejected`) with herdr's code beside it.
@@ -115,10 +132,13 @@ async function markerHerdr(path: string, rows: () => Promise<ProcessRow[] | null
 export type HerdrFailure = { fault: Exclude<SocketFault, 'rejected'> } | { fault: 'rejected'; code: string }
 export type HerdrAnswer = { ok: true; result: Record<string, unknown> } | ({ ok: false } & HerdrFailure)
 /** A prompt not sent says why: as a request does, or that the client would not send it (`bad_request`), or that the pane
- *  holds another kind (`not_that_agent`). */
+ *  holds another kind, or not the session a card's words are for (`not_that_agent`). */
 export type HerdrPrompt = { outcome: 'sent' | 'busy' }
   | ({ outcome: 'failed' } & (HerdrFailure | { fault: 'bad_request' | 'not_that_agent' }))
-export type HerdrEntry = { type: 'pane.agent_detected' | 'pane.closed' | 'pane.exited' } | { type: 'pane.agent_status_changed'; pane_id: string }
+/** `pane.focused`'s event is `pane_focused`, its data `pane_id` and `workspace_id` (herdr 0.9.5: fakeHerdr.ts
+ *  RECORDED.focused). */
+export type HerdrEntry = { type: 'pane.agent_detected' | 'pane.closed' | 'pane.exited' | 'pane.focused' }
+  | { type: 'pane.agent_status_changed'; pane_id: string }
 export interface HerdrSubscriber {
   started(): void
   event(name: string, data: Record<string, unknown>): void
@@ -127,7 +147,8 @@ export interface HerdrSubscriber {
 export interface HerdrClient {
   request(method: string, params: Record<string, unknown>): Promise<HerdrAnswer>
   subscribe(entries: readonly HerdrEntry[], to: HerdrSubscriber): { close(): void }
-  prompt(paneId: string, kind: string, text: string): Promise<HerdrPrompt>
+  /** [session]: the one a card's words are for, which the read of the pane must name; plain words name none. */
+  prompt(paneId: string, kind: string, text: string, session?: string): Promise<HerdrPrompt>
   /** The socket's inode and change time while it is a socket of this user's, on Windows the marker's (unixSocket.ts
    *  markerStampOf); else none. */
   socketStamp(): string | undefined
@@ -138,6 +159,14 @@ export interface HerdrClient {
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A session id as herdr's own integrations report one; anything else is not taken for one. */
+const SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/
+
+/** herdr's session id of an agent: only an id, of the pane's own agent, in its form. */
+export const herdrSessionOf = (session: unknown, kind: string): string | undefined =>
+  isObject(session) && session.kind === 'id' && session.agent === kind && typeof session.value === 'string'
+    && SESSION_ID.test(session.value) ? session.value : undefined
 
 /** A line's object, or none for a line that is no JSON object. */
 const parse = (text: string): Record<string, unknown> | undefined => {
@@ -279,7 +308,7 @@ export function createHerdrClient(deps: HerdrClientDeps): HerdrClient {
     return handle
   }
 
-  const prompt = async (paneId: string, kind: string, text: string): Promise<HerdrPrompt> => {
+  const prompt = async (paneId: string, kind: string, text: string, session?: string): Promise<HerdrPrompt> => {
     // A newline would submit part of the text and an escape would steer the agent's screen: herdr types the text as it is.
     const line = text.replace(CONTROL, ' ')
     // A text that is blank once its control characters are spaces (a transcript of newlines) has nothing to type.
@@ -292,10 +321,27 @@ export function createHerdrClient(deps: HerdrClientDeps): HerdrClient {
     // Only this pane's agent_info says what the pane holds now.
     if (read.result.type !== 'agent_info' || agent.pane_id !== paneId) return { outcome: 'failed', fault: 'bad_answer' }
     if (agent.agent !== kind) return { outcome: 'failed', fault: 'not_that_agent' }
+    // A card's words reach the session that rang, or none: the pane may hold another by now, which no status tells.
+    if (session !== undefined && herdrSessionOf(agent.agent_session, kind) !== session) return { outcome: 'failed', fault: 'not_that_agent' }
     if (agent.agent_status !== 'idle' && agent.agent_status !== 'done') return { outcome: 'busy' }
     const sent = await request('agent.prompt', { target: paneId, text: line })
     return sent.ok ? { outcome: 'sent' } : failed(sent)
   }
 
   return { request, subscribe, prompt, socketStamp, binary: () => look?.image }
+}
+
+/** A pane's shell as herdr names it, or why not: as a request's, or a pane id out of form (`bad_request`). */
+export type HerdrShell = { ok: true; shell: number } | ({ ok: false } & (HerdrFailure | { fault: 'bad_request' }))
+
+/** The shell herdr started in [paneId] (`pane.process_info`), within the request's timeout: the devices find the pane of
+ *  an agent herdr's row names no session for by it (services/devices.ts placeInHerdr). A function beside the client, so
+ *  every HerdrClient has it. */
+export async function herdrShellOf(client: Pick<HerdrClient, 'request'>, paneId: string): Promise<HerdrShell> {
+  if (!HERDR_PANE.test(paneId)) return { ok: false, fault: 'bad_request' }
+  const answer = await client.request('pane.process_info', { pane_id: paneId })
+  if (!answer.ok) return answer
+  const info = answer.result.process_info
+  const shell = isObject(info) ? info.shell_pid : undefined
+  return Number.isSafeInteger(shell) && (shell as number) > 0 ? { ok: true, shell: shell as number } : { ok: false, fault: 'bad_answer' }
 }

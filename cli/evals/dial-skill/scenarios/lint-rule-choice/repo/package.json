@@ -1,0 +1,13 @@
+{
+  "name": "quaverbank-lessons",
+  "version": "1.7.3",
+  "private": true,
+  "description": "Quaverbank music school's lesson booking: teachers, pupils, practice rooms and lesson notes",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

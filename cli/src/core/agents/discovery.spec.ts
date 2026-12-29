@@ -1,14 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RegisteredSession } from '../../lib/registry.js'
+import { paneServers } from '../../lib/paneServers.js'
+import { registry, type RegisteredSession } from '../../lib/registry.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { bypassPermissionActive, permissionModeFromArgv } from '../../lib/processTable.js'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { env } from '../../config/env.js'
+import { removeRegistryAgent } from '../../testing/registryFixtures.js'
 import { OPENCLAW_FIRST_TASK, OPENCLAW_STATES } from '../../engines/openclaw/contract.js'
 import { createDiscoveryHandlers, type DiscoveryDeps } from './discovery.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 vi.mock('../../lib/paneEngineProcess.js', () => ({ resolvePaneEngineProcess: vi.fn() }))
+import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
+vi.mock('../../lib/deleteAgentFallback.js', () => ({ checkPidRuntime: vi.fn(async () => ({ state: 'gone', reason: 'fixture' })) }))
 
 // The pane's backend, asked what became of an unconfirmed start's pane.
 const paneState = vi.fn<TerminalBackend['paneState']>(async () => 'gone')
@@ -65,6 +71,7 @@ function setup(over: Partial<DiscoveryDeps> = {}) {
     forgetSession: vi.fn(),
     announceSession: vi.fn(),
     bindObservedAgent: vi.fn(async () => {}),
+    bindDue: vi.fn(async () => false),
     syncRecapPool: vi.fn(),
     attachSession: vi.fn(async () => true),
     invalidateTerminalControl: vi.fn(),
@@ -75,6 +82,8 @@ function setup(over: Partial<DiscoveryDeps> = {}) {
     retainExitedSession: vi.fn(async () => ({ state: 'confirmed' as const, entry: null })),
     stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => null), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) },
     send: vi.fn(),
+    sendCommander: vi.fn(),
+    publishStoppedAgent: vi.fn(async () => {}),
     restoreDegraded: (agentId) => restoreDegraded(agentId),
     terminals: { backendFor: vi.fn(() => paneBackend) },
     ...over,
@@ -296,11 +305,11 @@ describe('discovery', () => {
       const capture = vi.fn(async () => ({ state: 'succeeded' as const, value: screen }))
       const run = setup({ terminals: { backendFor: vi.fn(() => ({ paneState, capture }) as unknown as TerminalBackend) } })
       run.rows.set('a1', row({ engine: 'openclaw', sessionId: '' }))
-      const openclaw = seen({ engine: 'openclaw', args: 'openclaw' })
+      const openclaw = seen({ engine: 'openclaw', args: 'openclaw', server: '41:9' })
       vi.mocked(run.deps.registry.openProcessAgent).mockResolvedValue({ entry: row({ agentId: 'new', engine: 'openclaw' }), isNew: true, evicted: [] } as never)
       await run.handlers.onObserved(openclaw, row({ engine: 'terminal' } as Partial<RegisteredSession>))
       await run.handlers.onDiscovered(openclaw)
-      expect(capture).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' })
+      expect(capture.mock.calls).toEqual([[{ backend: 'tmux', paneId: '%0' }, undefined, '41:9'], [{ backend: 'tmux', paneId: '%0' }, undefined, '41:9']])
       expect(run.deps.registry.adoptEngine).not.toHaveBeenCalled()
       expect(run.deps.registry.openProcessAgent).not.toHaveBeenCalled()
       expect(run.deps.bindObservedAgent).not.toHaveBeenCalled()
@@ -316,6 +325,25 @@ describe('discovery', () => {
       await run.handlers.onObserved(openclaw, row({ engine: 'openclaw' }))
       expect(capture).not.toHaveBeenCalled()
       expect(run.deps.registry.updateProcessIdentity).toHaveBeenCalled()
+    })
+
+    // Typed into a pane nobody views: with a pass every 30 s, one that came before the TUI drew its footer left the pane
+    // for the next (#5674). Another `openclaw` command draws none however long it runs.
+    it('looks again soon at an `openclaw` that shows no TUI yet, for its first minute', async () => {
+      const capture = vi.fn(async () => ({ state: 'succeeded' as const, value: '$ openclaw logs --follow\n' }))
+      const run = setup({ terminals: { backendFor: vi.fn(() => ({ paneState, capture }) as unknown as TerminalBackend) } })
+      run.rows.set('a1', row({ engine: 'terminal' } as Partial<RegisteredSession>))
+      const startedAt = (ms: number) => seen({ engine: 'openclaw', args: 'openclaw', processIdentity: { pid: 42, startMarker: new Date(ms).toISOString(), executable: 'openclaw' } })
+      for (const [openclaw, answer] of [
+        [startedAt(Date.now()), 'soon'], [startedAt(Date.now() - 61_000), undefined],
+        // A start that cannot be read says nothing of its first minute.
+        [seen({ engine: 'openclaw', args: 'openclaw' }), undefined],
+      ] as const) {
+        expect(await run.handlers.onDiscovered(openclaw)).toBe(answer)
+        expect(await run.handlers.onObserved(openclaw, row({ engine: 'terminal' } as Partial<RegisteredSession>))).toBe(answer)
+      }
+      expect(run.deps.registry.openProcessAgent).not.toHaveBeenCalled()
+      expect(run.deps.registry.adoptEngine).not.toHaveBeenCalled()
     })
 
     it('never takes an `openclaw` process for OpenClaw while its screen cannot be read', async () => {
@@ -614,6 +642,18 @@ describe('discovery', () => {
       expect(run.deps.attachSession).toHaveBeenCalledTimes(4)
     })
 
+    // Nothing says whose the engine in that pane is, so the row waits on, and the pass asks again (#6146).
+    it('takes no engine for a waiting row while no backend answers for its pane', async () => {
+      const run = setup({ terminals: { backendFor: vi.fn(() => undefined) } })
+      const waits = row({ processIdentity: null, awaitsEngine: true })
+      run.rows.set('a1', waits)
+      await expect(run.handlers.onObserved(seen(), waits)).resolves.toBe('soon')
+      expect(run.deps.registry.confirmLaunch).not.toHaveBeenCalled()
+      expect(run.deps.registry.updateProcessIdentity).not.toHaveBeenCalled()
+      expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
+      expect(run.deps.registry.setActive).not.toHaveBeenCalled()
+    })
+
     it('marks a launch ready once its process runs, and wakes it', async () => {
       const run = setup()
       run.rows.set('a1', row())
@@ -622,6 +662,35 @@ describe('discovery', () => {
       expect(run.deps.attachSession).toHaveBeenCalled()
       await run.handlers.onObserved(seen(), row({ launch: { state: 'ready' } } as Partial<RegisteredSession>))
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledTimes(1)
+    })
+
+    // The registration that bound it attaches it, with the first-turn rule only it knows (bind.ts `handleRegistered`):
+    // a plain attach here read a new agent's first turn first, as history, and no window was told it (#6073).
+    it.each<[string, Partial<RegisteredSession>, Partial<RegisteredSession>]>([
+      ['a new conversation bound', { sessionId: '', boundAt: null, launch: { state: 'starting' } }, { sessionId: 's2', boundAt: 2 }],
+      ['its conversation replaced', { active: false, boundAt: 1 }, { sessionId: 's2', boundAt: 2 }],
+      ['its transcript found', { active: false, boundAt: 1 }, { transcriptPath: '/t.jsonl' }],
+      ['its resume confirmed by its hook', { resumeOnly: true, boundAt: null, launch: { state: 'starting' } }, { boundAt: 5 }],
+    ])('leaves a binding made while it looked to the attach that follows it: %s', async (_case, observed, change) => {
+      const run = setup()
+      run.rows.set('a1', row(observed))
+      // Where the bind's commit, or a hook's registration during the pass, lands.
+      vi.mocked(run.deps.bindObservedAgent).mockImplementationOnce(async () => { Object.assign(run.rows.get('a1')!, change) })
+      await run.handlers.onObserved(seen(), row(observed))
+      expect(run.deps.attachSession).not.toHaveBeenCalled()
+      expect(run.deps.announceSession).toHaveBeenCalledWith(run.rows.get('a1'))
+      expect(run.deps.syncRecapPool).toHaveBeenCalled()
+    })
+
+    it('still attaches a row bound before it looked, whose process moved', async () => {
+      const run = setup(), moved = seen({ processIdentity: { pid: 43, startMarker: 'later' } } as Partial<DiscoveredTerminalAgent>)
+      run.rows.set('a1', row({ active: false, boundAt: 1 }))
+      vi.mocked(run.deps.registry.updateProcessIdentity).mockImplementation((id, processIdentity) => {
+        Object.assign(run.rows.get(id)!, { processIdentity })
+        return true
+      })
+      await run.handlers.onObserved(moved, row({ active: false, boundAt: 1 }))
+      expect(run.deps.attachSession).toHaveBeenCalledExactlyOnceWith(run.rows.get('a1'))
     })
 
     it('leaves a launch failed on a first task OpenClaw never took while the same TUI runs, and confirms a new one', async () => {
@@ -647,6 +716,18 @@ describe('discovery', () => {
         launch: { state: 'failed', error: 'START_TIMEOUT' } } as Partial<RegisteredSession>)
       await run.handlers.onObserved(seen({ engine: 'openclaw', args: 'openclaw' }), timedOut)
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledTimes(2)
+    })
+
+    // An older build failed a resumed row RESUME_SESSION_MISMATCH when a hook of its own process named another
+    // conversation, and nothing sets that verdict any more: its running engine confirms it as any launch.
+    it('confirms a resumed row an older build failed for another conversation while its engine runs', async () => {
+      const run = setup()
+      const failed = row({ active: false, resumeOnly: true, lastHookAt: 0, processIdentity: seen().processIdentity,
+        launch: { state: 'failed', error: 'RESUME_SESSION_MISMATCH', detail: 'fixture' } } as Partial<RegisteredSession>)
+      run.rows.set('a1', structuredClone(failed))
+      await run.handlers.onObserved(seen(), failed)
+      expect(run.deps.registry.confirmLaunch).toHaveBeenCalledExactlyOnceWith('a1', expect.objectContaining({ processIdentity: seen().processIdentity }), expect.any(Object))
+      expect(run.rows.get('a1')).toMatchObject({ active: true, launch: { state: 'ready' } })
     })
 
     it('a start that went dormant and wakes, and a launch that turns ready, are told too', async () => {
@@ -688,7 +769,131 @@ describe('discovery', () => {
     })
   })
 
+  // A pass skips an observation that has not changed only once this says nothing is due for its row (#5674): every write
+  // onObserved makes, and everything it does beyond a look, is under a condition asked here too.
+  describe('an unchanged observation', () => {
+    /** A bound, active, ready Claude row that records everything `seen()` says. */
+    const settled = (over: Partial<RegisteredSession> = {}) => row({ processIdentity: seen().processIdentity,
+      launch: { state: 'ready' }, ...over } as Partial<RegisteredSession>)
+    const writers = ['openProcessAgent', 'adoptEngine', 'reinstateArchived', 'confirmLaunch', 'updateRuntimes', 'updateProcessIdentity',
+      'setBypassPermission', 'setPermissionMode', 'setCodexHome', 'setHermesHome', 'setLaunch', 'setActive', 'setTerminalAvailable'] as const
+    /** Its pane available, as the pass that applied it left it (registry.ts `updateRuntimes`). */
+    function over(current: RegisteredSession, deps: Partial<DiscoveryDeps> = {}) {
+      const run = setup(deps)
+      run.rows.set(current.agentId, current)
+      vi.mocked(run.deps.registry.terminalAvailable).mockReturnValue(true)
+      return run
+    }
+
+    it('is settled for a bound, active, ready Claude row whose transcript has not moved: the followers are told a look and nothing is written', async () => {
+      const current = settled()
+      const run = over(current)
+      await expect(run.handlers.onUnchanged(seen(), current)).resolves.toBe(true)
+      for (const writer of writers) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+      expect(run.deps.bindDue).toHaveBeenCalledWith(current)
+      expect(run.deps.bindObservedAgent).not.toHaveBeenCalled()
+      expect(run.deps.attach).toHaveBeenCalledExactlyOnceWith(current)
+      expect(run.deps.announceSession).not.toHaveBeenCalled()
+    })
+
+    it('tells no look of a row removed while the bind was asked', async () => {
+      const current = settled()
+      const run = over(current, { bindDue: vi.fn(async () => { run.rows.delete(current.agentId); return false }) })
+      await expect(run.handlers.onUnchanged(seen(), current)).resolves.toBe(true)
+      expect(run.deps.attach).not.toHaveBeenCalled()
+    })
+
+    // One row per write onObserved makes, and per thing it does beyond a look.
+    it.each<[string, Partial<RegisteredSession>, Partial<DiscoveredTerminalAgent>?, ((run: ReturnType<typeof setup>) => void)?]>([
+      // It returns before anything while a resume is not admitted; an unready launch is confirmed (`confirmLaunch`).
+      ['a resume waits to be admitted', { externalResume: { phase: 'waiting' } as RegisteredSession['externalResume'] }],
+      ['its launch is starting', { launch: { state: 'starting' } }],
+      ['its launch failed', { launch: { state: 'failed', ...OPENCLAW_FIRST_TASK } }],
+      // Woken: attached and announced.
+      ['it is dormant', { active: false }],
+      // A terminal the engine runs in adopts it, or gives the pane back to the harness it was archived from.
+      ['it is a terminal an engine runs in', { engine: 'terminal' }],
+      // What `updateRuntimes` and `updateProcessIdentity` write: a pane moved or added, another process, its gateway and
+      // grid as its command line says them, and its pane marked available.
+      ['its panes differ', { runtimes: [{ backend: 'tmux', paneId: '%0' }, { backend: 'tmux', paneId: '%1' }] }],
+      ['its primary pane differs', { primaryRuntimeKey: 'tmux:%1' }],
+      ['its process differs', { processIdentity: { pid: 42, startMarker: 'earlier' } as RegisteredSession['processIdentity'] }],
+      ['its pane is not marked available', {}, {}, (run) => { vi.mocked(run.deps.registry.terminalAvailable).mockReturnValue(false) }],
+      ['its gateway differs', {}, { gateway: 'ori' }],
+      ['its grid moved', { grid: grid('g1') } as Partial<RegisteredSession>, { grid: grid('g2') } as Partial<DiscoveredTerminalAgent>],
+      ['its command line names no grid, where it had none recorded', {}, { grid: null }],
+      // The fill-ins: `setBypassPermission`, `setPermissionMode`, `setCodexHome`, `setHermesHome`.
+      ['its bypass flag differs', { permissionMode: 'full' }, { args: 'claude --dangerously-skip-permissions' }],
+      ['there is a permission mode to learn', {}, { args: 'claude --permission-mode plan' }],
+      ['there is a Codex home to learn', {}, { codexHome: '/codex' }],
+      ['there is a Hermes home to learn', {}, { hermesHome: '/hermes' }],
+      // The bind: a repair, a hold to revalidate, or a read due (core/agents/bind.ts `due`).
+      ['it has no session', { sessionId: '' }],
+      ['it is held', { identityHold: 'waiting for native evidence' }],
+      ['its binding is due', {}, {}, (run) => { vi.mocked(run.deps.bindDue).mockResolvedValue(true) }],
+    ])('is not settled when %s', async (_why, rowOver, seenOver = {}, arrange) => {
+      const current = settled(rowOver)
+      const run = over(current)
+      arrange?.(run)
+      await expect(run.handlers.onUnchanged(seen(seenOver), current)).resolves.toBe(false)
+      expect(run.deps.attach).not.toHaveBeenCalled()
+      for (const writer of writers) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+    })
+
+    it('onObserved writes only what differs: over a row that records the observation it looks and binds, and writes nothing', async () => {
+      const current = settled()
+      const run = over(current)
+      // The bypass is told each time: the registry writes it only when it changed (registry.ts `setBypassPermission`).
+      const writes = writers.filter(writer => writer !== 'setBypassPermission')
+      await run.handlers.onObserved(seen(), current)
+      for (const writer of writes) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+      expect(run.deps.registry.setBypassPermission).toHaveBeenCalledExactlyOnceWith('a1', false)
+      expect(run.deps.attach).toHaveBeenCalledExactlyOnceWith(current)
+      expect(run.deps.bindObservedAgent).toHaveBeenCalledWith(seen())
+      // Each differing field is written, and only it.
+      await run.handlers.onObserved(seen({ args: 'claude --permission-mode plan' }), current)
+      expect(run.deps.registry.setPermissionMode).toHaveBeenCalledExactlyOnceWith('a1', 'plan')
+      for (const writer of writes.filter(writer => writer !== 'setPermissionMode')) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+    })
+
+    // The next pass within the activity period, not at the backstop: a session repair still sweeping, an OpenClaw pane
+    // that waits (bind.ts).
+    it('onObserved and onDiscovered answer soon when the bind does', async () => {
+      const run = setup({ bindObservedAgent: vi.fn(async () => 'soon' as const) })
+      run.rows.set('a1', row())
+      await expect(run.handlers.onObserved(seen(), row())).resolves.toBe('soon')
+      // Woken, with and without a conversation.
+      await expect(run.handlers.onObserved(seen(), row({ active: false }))).resolves.toBe('soon')
+      run.rows.set('a1', row({ sessionId: '' }))
+      await expect(run.handlers.onObserved(seen(), row({ active: false, sessionId: '' }))).resolves.toBe('soon')
+      // Its grid moved.
+      await expect(run.handlers.onObserved(seen({ grid: grid('g2') } as Partial<DiscoveredTerminalAgent>), row())).resolves.toBe('soon')
+      vi.mocked(run.deps.registry.openProcessAgent).mockResolvedValueOnce({ entry: row({ agentId: 'new' }), isNew: true, evicted: [] } as never)
+      await expect(run.handlers.onDiscovered(seen())).resolves.toBe('soon')
+      expect(run.deps.bindObservedAgent).toHaveBeenCalledTimes(5)
+    })
+  })
+
   describe('a row whose engine exited', () => {
+    it('says once that an agent waits for its engine, and keeps nothing of one that is gone (#6146)', async () => {
+      const run = setup(), absent = 'engine process absent after 2 confirmed scans'
+      paneState.mockResolvedValue({ dead: false, exitStatus: null, command: 'zsh', engineExit: null })
+      const waits = (agentId: string) => row({ agentId, processIdentity: null, awaitsEngine: true })
+      const said = () => vi.mocked(console.log).mock.calls.map(([line]) => String(line)).filter(line => line.includes('waits for its engine'))
+      const one = waits('a1'), two = waits('a2')
+      run.rows.set('a1', one); run.rows.set('a2', two)
+      await run.handlers.onDormant(one, absent)
+      await run.handlers.onDormant(one, absent)
+      expect(said()).toEqual(['[discovery] a1 waits for its engine · claude'])
+      run.rows.delete('a1')
+      await run.handlers.onDormant(two, absent)
+      // Said again: the first wait went with its agent.
+      run.rows.set('a1', one)
+      await run.handlers.onDormant(one, absent)
+      expect(said()).toEqual(['a1', 'a2', 'a1'].map(id => `[discovery] ${id} waits for its engine · claude`))
+      expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
+    })
+
     it('keeps its conversation, letting go of input, questions and the heartbeat', async () => {
       const run = setup()
       const exited = row({ resumeOnly: true } as Partial<RegisteredSession>)
@@ -698,15 +903,27 @@ describe('discovery', () => {
       expect(run.deps.deviceInput.forget).toHaveBeenCalledWith('a1')
       expect(run.deps.questionWatcher.stop).toHaveBeenCalledWith('s1')
       expect(run.deps.stopHeartbeat).toHaveBeenCalledWith('s1')
-      expect(run.deps.retainExitedSession).toHaveBeenCalledWith(exited, true, expect.any(Object))
+      expect(run.deps.retainExitedSession).toHaveBeenCalledWith(exited, true, expect.any(Object), { dormant: true })
       expect(run.deps.stoppedAgents.finishResume).toHaveBeenCalledWith('a1')
     })
 
     it('keeps the conversation of an agent that was not a resume, with nothing to finish', async () => {
       const run = setup()
       await run.handlers.onDormant(row(), 'engine process absent after 2 confirmed scans')
-      expect(run.deps.retainExitedSession).toHaveBeenCalledWith(row(), true, expect.any(Object))
+      expect(run.deps.retainExitedSession).toHaveBeenCalledWith(row(), true, expect.any(Object), { dormant: true })
       expect(run.deps.stoppedAgents.finishResume).not.toHaveBeenCalled()
+    })
+
+    // Every row loads inactive at the core's start (core/main.ts). An engine that died while the core was down stays on
+    // its inactive row: this guard keeps it from a retain, which would tell its exit as a stop mid-turn (#5545).
+    it('an engine found gone on an inactive row, as every row is at the core\'s start, is never retained', async () => {
+      const run = setup()
+      const gone = row({ active: false, launch: { state: 'ready' } } as Partial<RegisteredSession>)
+      run.rows.set('a1', gone)
+      await run.handlers.onDormant(gone, 'engine process absent after 2 confirmed scans')
+      await settle()
+      expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
+      expect(run.deps.input.forget).not.toHaveBeenCalled()
     })
 
     describe('an OpenClaw that left before it bound a session', () => {
@@ -720,6 +937,7 @@ describe('discovery', () => {
 
       it('for want of a Gateway token fails its launch, saying what to run, and is not retained', async () => {
         const { capture, terminals } = paneShowing({ state: 'succeeded', value: tokenless })
+        vi.spyOn(paneServers, 'of').mockReturnValue('41:9')
         const run = setup({ terminals })
         const starting = row({ engine: 'openclaw', sessionId: '', launch: { state: 'starting' } } as Partial<RegisteredSession>)
         run.rows.set('a1', starting)
@@ -729,7 +947,7 @@ describe('discovery', () => {
         const failed = { ...running, active: false, launch: noToken } as RegisteredSession
         vi.mocked(run.deps.registry.setLaunch).mockReturnValueOnce(failed)
         await run.handlers.onDormant(running, 'engine process absent after 2 confirmed scans')
-        expect(capture).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' })
+        expect(capture).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' }, undefined, '41:9')
         expect(run.deps.registry.setLaunch).toHaveBeenCalledExactlyOnceWith('a1', noToken)
         expect(run.deps.announceSession).toHaveBeenLastCalledWith(failed)
         expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
@@ -788,7 +1006,25 @@ describe('discovery', () => {
       expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
     })
 
+    // Its own server has ended, and a shell runs in the next one's pane of that number.
+    it.each([['on record', '41:9', true], ['it waits on, none on record', undefined, '41:9']] as const)(
+      'keeps no agent waiting for an engine in the next server\'s pane: the server %s', async (_which, record, awaitsEngine) => {
+        vi.spyOn(paneServers, 'of').mockReturnValue(record)
+        paneState.mockImplementation(async (_pane, server) => server === '41:9' ? 'gone' : { dead: false, exitStatus: null, command: 'zsh', engineExit: null })
+        const waits = row({ awaitsEngine })
+        const absent = setup()
+        absent.rows.set('a1', waits)
+        await absent.handlers.onDormant(waits, 'engine process absent after 2 confirmed scans')
+        expect(absent.deps.retainExitedSession).toHaveBeenCalledOnce()
+        const another = setup()
+        another.rows.set('a1', waits)
+        expect(await another.handlers.onObserved(seen(), waits)).toBe('soon')
+        expect(another.deps.retainExitedSession).toHaveBeenCalledOnce()
+        expect(another.deps.registry.updateProcessIdentity).not.toHaveBeenCalled()
+      })
+
     it('holds a failed resume while its pane may still be about to launch the engine', async () => {
+      vi.spyOn(paneServers, 'of').mockReturnValue('41:9')
       const run = setup()
       const failed = row({ resumeOnly: true, tmuxPane: '%0', runtimes: [{ backend: 'tmux', paneId: '%0' }], launch: { state: 'failed' } } as Partial<RegisteredSession>)
       await run.handlers.onDormant(failed, 'engine process absent after 2 confirmed scans') // the pane is gone: the reconciler's to remove
@@ -804,7 +1040,16 @@ describe('discovery', () => {
       await run.handlers.onDormant(failed, 'engine process absent after 2 confirmed scans')
       expect(run.deps.retainExitedSession).toHaveBeenCalledTimes(2)
       expect(run.deps.terminals.backendFor).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' })
-      expect(paneState).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' })
+      expect(paneState).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' }, '41:9')
+    })
+
+    it('holds a failed resume whose pane has no tmux server on record, with nothing asked by its number', async () => {
+      vi.spyOn(paneServers, 'of').mockReturnValue(undefined)
+      const run = setup()
+      paneState.mockResolvedValue({ dead: true, engineExit: null } as never)
+      await run.handlers.onDormant(row({ resumeOnly: true, tmuxPane: '%0', runtimes: [{ backend: 'tmux', paneId: '%0' }], launch: { state: 'failed' } } as Partial<RegisteredSession>), 'engine process absent after 2 confirmed scans')
+      expect(paneState).not.toHaveBeenCalled()
+      expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
     })
 
     it('asks a failed resume\'s own backend about its pane, never tmux about a ptyhost pane\'s id', async () => {
@@ -833,6 +1078,144 @@ describe('discovery', () => {
     expect(run.deps.forgetSession).toHaveBeenCalledTimes(1)
     expect(run.deps.registry.setActive).toHaveBeenCalledWith('a1', false)
     expect(run.deps.announceSession).toHaveBeenCalled()
+  })
+
+  // The tmux server holding every agent ended (#5407). Retired as closed, every agent's `agent_deleted` closed every
+  // tab's panes on the desk. Each is saved instead, and the windows told so: the pane says Stopped, with Open.
+  it('saves a row whose pane ended with its terminal server, and tells the windows it is saved, not deleted', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const saved = { ...row(), active: false }
+    const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => saved), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) } })
+    await run.handlers.onRemoved(row(), 'terminal server gone')
+    expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+    expect(run.deps.stoppedAgents.get).toHaveBeenCalledWith('a1')
+    expect(run.deps.publishStoppedAgent).toHaveBeenCalledWith(saved)
+    expect(run.deps.send).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledWith('[discovery] a1 saved · terminal server gone')
+    // A held launch and a row restore never rebuilt stay as they are, whatever took the pane.
+    const held = row({ launch: { state: 'held', service: 'store', detail: 'Waiting for preparation.' } })
+    await run.handlers.onRemoved(held, 'terminal server gone')
+    run.degrade()
+    await run.handlers.onRemoved(row(), 'terminal server gone')
+    expect(run.deps.forgetSession).toHaveBeenCalledTimes(1)
+    expect(run.deps.publishStoppedAgent).toHaveBeenCalledTimes(1)
+    log.mockRestore()
+  })
+
+  describe('a pane that ended with its terminal server', () => {
+    const removedAsBefore = (run: ReturnType<typeof setup>, agent: RegisteredSession) => {
+      expect(run.deps.forgetSession).toHaveBeenCalledExactlyOnceWith(agent.agentId, { force: true, captured: agent })
+      expect(run.deps.publishStoppedAgent).not.toHaveBeenCalled()
+    }
+    beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}) })
+    afterEach(() => vi.restoreAllMocks())
+
+    // A person's `exit` in the last shell pane ends the server too (a shell pane is not kept when its process
+    // exits): that pane was closed, and nothing is left to Open.
+    it('retires a shell as before', async () => {
+      const run = setup()
+      const shell = row({ engine: 'terminal', sessionId: '' } as Partial<RegisteredSession>)
+      await run.handlers.onRemoved(shell, 'terminal server gone')
+      removedAsBefore(run, shell)
+    })
+
+    const running = (over: Partial<RegisteredSession> = {}) =>
+      row({ processIdentity: { pid: 42, startMarker: 'now', executable: 'claude' }, ...over } as Partial<RegisteredSession>)
+    const keptAsItIs = (run: ReturnType<typeof setup>, agent: RegisteredSession) => {
+      expect(run.deps.forgetSession).not.toHaveBeenCalled()
+      expect(run.deps.send).not.toHaveBeenCalled()
+      expect(run.deps.sendCommander).not.toHaveBeenCalled()
+      expect(run.deps.registry.setActive).toHaveBeenCalledWith(agent.agentId, false)
+      expect(run.deps.announceSession).toHaveBeenCalledWith(agent)
+    }
+
+    // An engine still exiting as its server ends reads as running: the agent was retired at once, and its pane left the
+    // tab (#5708). It stays as it is for one more look, which the pass that reaches it next makes, whatever that pass's
+    // reason: a new server that answered meanwhile makes it no less a pane that ended with its server.
+    it.each(['terminal server gone', 'terminal runtime absent after 2 confirmed scans'] as const)(
+      'keeps an agent whose engine runs at the first look, and saves it once its engine is gone at the second: %s', async (second) => {
+        const saved = { ...row(), active: false }
+        const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => saved), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) } })
+        const agent = running()
+        run.rows.set(agent.agentId, agent)
+        vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'alive' })
+        await expect(run.handlers.onRemoved(agent, 'terminal server gone')).resolves.toBe('soon')
+        keptAsItIs(run, agent)
+        vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'gone', reason: 'fixture' })
+        await run.handlers.onRemoved(agent, second)
+        expect(run.deps.forgetSession).toHaveBeenCalledExactlyOnceWith('a1', { force: true, captured: agent, keepViews: true })
+        expect(run.deps.publishStoppedAgent).toHaveBeenCalledWith(saved)
+        expect(run.deps.send).not.toHaveBeenCalled()
+        expect(console.log).toHaveBeenCalledWith('[discovery] a1 saved at a second look · terminal server gone')
+      })
+
+    // One that outlives its server by a whole look is not exiting: it runs on, as when the socket of a server that runs was
+    // removed, and Open would start a second one on the same conversation. Retired as before, once, at the second look.
+    it.each(['alive', 'unknown'] as const)('retires an agent whose engine process is %s at both looks, once, at the second', async (state) => {
+      const run = setup()
+      const agent = running()
+      run.rows.set(agent.agentId, agent)
+      vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state, reason: 'fixture' } as never)
+      await run.handlers.onRemoved(agent, 'terminal server gone')
+      keptAsItIs(run, agent)
+      vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state, reason: 'fixture' } as never)
+      await expect(run.handlers.onRemoved(agent, 'terminal server gone')).resolves.toBeUndefined()
+      expect(checkPidRuntime).toHaveBeenLastCalledWith(agent)
+      removedAsBefore(run, agent)
+    })
+
+    // What is kept for a second look is only the rows still in the registry: one decided elsewhere meanwhile (deleted,
+    // or its pane taken) is not remembered.
+    it('forgets a kept agent that left the registry before its second look', async () => {
+      const run = setup()
+      const agent = running(), other = running({ agentId: 'a2' })
+      run.rows.set(agent.agentId, agent)
+      vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'alive' })
+      await run.handlers.onRemoved(agent, 'terminal server gone')
+      run.rows.delete(agent.agentId)
+      run.rows.set(other.agentId, other)
+      vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'alive' })
+      await run.handlers.onRemoved(other, 'terminal server gone')
+      // The same row again, with the same process: a first look, not a second.
+      run.rows.set(agent.agentId, agent)
+      vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'alive' })
+      await expect(run.handlers.onRemoved(agent, 'terminal server gone')).resolves.toBe('soon')
+      expect(run.deps.forgetSession).not.toHaveBeenCalled()
+    })
+
+    it('does not hold the pass for the saved announcement', async () => {
+      const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => row()), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) },
+        publishStoppedAgent: vi.fn(() => new Promise<void>(() => {})) })
+      let done = false
+      void run.handlers.onRemoved(row(), 'terminal server gone').then(() => { done = true })
+      await settle()
+      expect(done).toBe(true)
+      expect(run.deps.publishStoppedAgent).toHaveBeenCalledOnce()
+    })
+
+    it('keeps it saved when the saved announcement fails, and says so', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => row()), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) },
+        publishStoppedAgent: vi.fn(async () => { throw new Error('fixture') }) })
+      await expect(run.handlers.onRemoved(row(), 'terminal server gone')).resolves.toBeUndefined()
+      await settle()
+      expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+      expect(run.deps.send).not.toHaveBeenCalled()
+      expect(run.deps.sendCommander).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith('[discovery] a1 saved, not announced · Error')
+    })
+
+    it.each(['missing', 'unreadable'] as const)('closes its views as before when its saved record is %s', async (fault) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const get = vi.fn(() => { if (fault === 'unreadable') throw new Error('fixture'); return null })
+      const run = setup({ stoppedAgents: { finishResume: vi.fn(), get, list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) } })
+      await run.handlers.onRemoved(row(), 'terminal server gone')
+      expect(run.deps.forgetSession).toHaveBeenCalledWith('a1', { force: true, captured: row(), keepViews: true })
+      expect(run.deps.publishStoppedAgent).not.toHaveBeenCalled()
+      expect(run.deps.send).toHaveBeenCalledExactlyOnceWith({ type: 'agent_deleted', payload: { agentId: 'a1', retained: true } })
+      expect(run.deps.sendCommander).toHaveBeenCalledExactlyOnceWith({ type: 'agent_deleted', payload: { agentId: 'a1' } })
+      expect(warn).toHaveBeenCalledWith('[discovery] a1 saved, its saved record unreadable; its views close')
+    })
   })
 
   it('keeps only the rows restore could not look at, and retires any other whose pane is gone', () => {
@@ -914,4 +1297,50 @@ it('cannot promote an unadmitted external waiting pane into a live engine', asyn
   expect(test.deps.registry.updateProcessIdentity).not.toHaveBeenCalled()
   expect(test.deps.registry.setLaunch).not.toHaveBeenCalled()
   expect(test.deps.bindObservedAgent).not.toHaveBeenCalled()
+})
+
+// A pass can read the new CODEX_HOME off the rollout its process holds open before the engine's hook has run. Over the
+// registry itself: filled then, the row would name the new home with the transcript of the old one.
+describe('a Codex on its way to another home', () => {
+  const id = '33333333-3333-4333-8333-333333333333', pane = { backend: 'tmux' as const, paneId: '%71' }
+  const started = { pid: 7102, startMarker: 'new', executable: 'codex' }, codexHome = env.CODEX_HOME
+  let root = ''
+  afterEach(async () => {
+    for (const entry of registry.list()) await removeRegistryAgent(registry, entry.agentId)
+    await registry.flush()
+    env.CODEX_HOME = codexHome
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it.each(['onObserved', 'onDiscovered'] as const)('keeps its agent, and its home and transcript together, until its hook: %s', async pass => {
+    root = mkdtempSync(join(tmpdir(), 'discovery-home-'))
+    const rollout = (home: string) => join(root, home, 'sessions', `rollout-${id}.jsonl`)
+    for (const home of ['old', 'new']) {
+      mkdirSync(join(root, home, 'sessions'), { recursive: true })
+      writeFileSync(rollout(home), JSON.stringify({ type: 'session_meta', payload: { id, cwd: root, source: 'cli' } }) + '\n')
+    }
+    env.CODEX_HOME = join(root, 'old')
+    const hook = (home: string, processIdentity: typeof started) => registry.register({ engine: 'codex', sessionId: id, transcriptPath: rollout(home),
+      cwd: root, runtimes: [pane], processIdentity }, { verifiedNativeSource: true })
+    const { agentId } = (await registry.openPendingAgent({ engine: 'codex', runtimes: [pane], cwd: root }))!
+    const before = { ...started, pid: 7101, startMarker: 'old' }
+    registry.updateProcessIdentity(agentId, before)
+    expect(await hook('old', before)).not.toBeNull()
+    expect(await registry.beginHomeRestart(agentId, '11111111-1111-1111-1111-111111111111',
+      { home: join(root, 'new'), transcriptPath: rollout('new') })).not.toBeNull()
+
+    vi.mocked(resolvePaneEngineProcess).mockResolvedValue(started)
+    const observed = seen({ engine: 'codex', cwd: root, runtimes: [pane], primaryRuntimeKey: registry.byAgent(agentId)!.primaryRuntimeKey,
+      processIdentity: started, args: 'codex', codexHome: join(root, 'new') })
+    const { handlers } = setup({ registry })
+    for (let look = 0; look < 2; look++) {
+      if (pass === 'onObserved') await handlers.onObserved(observed, registry.byAgent(agentId)!)
+      else await handlers.onDiscovered(observed)
+      expect(registry.list()).toHaveLength(1)
+      expect(registry.byAgent(agentId)).toMatchObject({ processIdentity: started, codexHome: null, transcriptPath: rollout('old'),
+        launch: { state: 'ready', home: { home: join(root, 'new') } } })
+    }
+    expect(await hook('new', started)).not.toBeNull()
+    expect(registry.byAgent(agentId)).toMatchObject({ codexHome: join(root, 'new'), transcriptPath: rollout('new') })
+  })
 })

@@ -1,0 +1,41 @@
+{
+  "object": "list_members",
+  "list_id": "almanac",
+  "page": 1,
+  "per_page": 4,
+  "total_pages": 2,
+  "data": [
+    {
+      "id": "mbr_7QkT2mWc9LxR4aZe",
+      "email": "ines@bramblefold.io",
+      "name": "Ines Varga",
+      "status": "subscribed",
+      "subscribed_at": "2026-08-02T09:15:00Z",
+      "tags": ["seed-club"]
+    },
+    {
+      "id": "mbr_Hd3pV8nYq2KsB6uF",
+      "email": "lena@hollowsill.com",
+      "name": "Lena Brandt",
+      "status": "subscribed",
+      "subscribed_at": "2026-09-30T13:55:00Z",
+      "tags": []
+    },
+    {
+      "id": "mbr_Ux5rN1cJ7wGe0tPa",
+      "email": "tomas@tillmoss.io",
+      "name": "Tomas Reyes, Jr.",
+      "status": "subscribed",
+      "subscribed_at": "2026-10-28T17:40:12Z",
+      "tags": ["wholesale"]
+    },
+    {
+      "id": "mbr_Lb9eW4hZs6QmC2vX",
+      "email": "jo@crateholm.com",
+      "name": "Jo Whitlock",
+      "status": "subscribed",
+      "subscribed_at": "2026-11-03T07:21:09Z",
+      "tags": []
+    }
+  ]
+}

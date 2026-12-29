@@ -8,8 +8,9 @@ type Fields = Readonly<Record<string, unknown>>
 type Update = { source: AgentView; agentId: string; frameEpoch: string | undefined; fields: Fields; bytes: number; fingerprint: string }
 type Pending = { next?: Update; bytes: number; cancel(): void }
 
+/** [legacy]: what a core from before frame parts is asked in their place. Null: nothing, of a service that came after them. */
 export function createFramePublisher(
-  legacy: (session: Pick<AgentView, 'agentId'>, fields: Fields) => { query: string; payload: Record<string, unknown> },
+  legacy: ((session: Pick<AgentView, 'agentId'>, fields: Fields) => { query: string; payload: Record<string, unknown> }) | null,
   log: (line: string) => void = line => console.warn(line),
 ) {
   let connection: CoreConnection | null = null, generation = 0, failed = false, heldBytes = 0
@@ -56,7 +57,7 @@ export function createFramePublisher(
       let answer = await source.query('frame_part', { agentId, frameEpoch, fields: update.fields })
       if (!current() || !owns(agentId, frameEpoch, session)) return
       // Published clients keep their fields; an older core receives its former query. Delete 2026-12-18.
-      if (answer.error === 'UNKNOWN_QUERY') {
+      if (legacy && answer.error === 'UNKNOWN_QUERY') {
         const old = legacy({ agentId }, update.fields)
         answer = await source.query(old.query, old.payload)
       }

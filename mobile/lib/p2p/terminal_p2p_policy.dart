@@ -13,6 +13,9 @@ const _maxTurnSecretChars = 512;
 const _defaultOpenWaitMs = 1500;
 const _maxOpenWaitMs = 5000;
 
+/// Cloudflare's longest credential is 48 hours.
+const _maxLifeMs = 48 * 60 * 60 * 1000;
+
 /// Cloudflare hands out one credential covering several urls. The CLI keeps only
 /// one (werift's limit); libwebrtc takes the whole list, so the phone passes it all.
 class TerminalP2pTurn {
@@ -20,14 +23,21 @@ class TerminalP2pTurn {
     required this.urls,
     required this.username,
     required this.credential,
+    this.handedAt,
+    this.endsAt,
   });
 
   final List<String> urls;
   final String username;
   final String credential;
 
+  /// This phone's clock when the credential came, and when it ends: the backend says how long it has left
+  /// (`expiresInMs`), so the two clocks need not agree. Null from a backend that does not say.
+  final DateTime? handedAt;
+  final DateTime? endsAt;
+
   /// Shared by both peers in the CLI: same validation, same reason.
-  static TerminalP2pTurn? parse(Object? raw) {
+  static TerminalP2pTurn? parse(Object? raw, {required DateTime now}) {
     if (raw is! Map) return null;
     final username = raw['username'];
     final credential = raw['credential'];
@@ -53,10 +63,16 @@ class TerminalP2pTurn {
               .toList(growable: false)
         : const <String>[];
     if (urls.isEmpty) return null;
+    final left = raw['expiresInMs'];
+    final known = left is num && left.isFinite && left >= 0;
     return TerminalP2pTurn(
       urls: urls,
       username: username,
       credential: credential,
+      handedAt: known ? now : null,
+      endsAt: known
+          ? now.add(Duration(milliseconds: left.round().clamp(0, _maxLifeMs)))
+          : null,
     );
   }
 
@@ -88,7 +104,7 @@ class TerminalP2pPolicy {
 
   /// Null unless the backend enabled P2P for this user+machine at the protocol this
   /// build speaks — either is the same "ws relay only" answer.
-  static TerminalP2pPolicy? parse(Object? raw) {
+  static TerminalP2pPolicy? parse(Object? raw, {DateTime? now}) {
     if (raw is! Map) return null;
     if (raw['enabled'] != true) return null;
     if (raw['protocolVersion'] != terminalP2pProtocolVersion) return null;
@@ -110,7 +126,14 @@ class TerminalP2pPolicy {
     return TerminalP2pPolicy(
       stunUrls: stunUrls,
       openWaitMs: openWaitMs,
-      turn: TerminalP2pTurn.parse(raw['turn']),
+      turn: TerminalP2pTurn.parse(raw['turn'], now: now ?? DateTime.now()),
     );
+  }
+
+  /// This policy without a TURN credential that has ended at [now]: gathering with one is a refused allocation.
+  TerminalP2pPolicy usableAt(DateTime now) {
+    final endsAt = turn?.endsAt;
+    if (endsAt == null || now.isBefore(endsAt)) return this;
+    return TerminalP2pPolicy(stunUrls: stunUrls, openWaitMs: openWaitMs);
   }
 }

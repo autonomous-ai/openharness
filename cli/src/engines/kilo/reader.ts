@@ -88,7 +88,14 @@ async function loadKiloMessages(
       msg.parts.push({ id: pid, type: str(pdata.type), data: pdata })
     }
   }
-  return order.map((id) => byId.get(id)!)
+  return order.map((id) => {
+    const msg = byId.get(id)!
+    // A turn the person ended has no `step-finish` of its own: only this error says so (7.11.3).
+    if (str(object(msg.data.error)?.name) === 'MessageAbortedError') {
+      msg.parts.push({ id: `${id}:stop`, type: 'step-finish', data: { type: 'step-finish', reason: 'stop', aborted: true } })
+    }
+    return msg
+  })
 }
 
 export class KiloSqliteMissing extends Error {
@@ -349,7 +356,7 @@ export class KiloReader {
     if (part.type === 'step-finish' && str(part.data.reason) === 'stop') {
       if (!this.open) return []
       this.open = false
-      return [{ type: 'turn_ended', payload: {} }]
+      return [{ type: 'turn_ended', payload: part.data.aborted ? { aborted: true } : {} }]
     }
     return []
   }

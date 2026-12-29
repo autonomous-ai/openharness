@@ -152,7 +152,7 @@ List<String> _downloadCodes(WidgetTester tester) => [
 ];
 
 /// The phone signing in to the account, as this computer's daemon says it:
-/// a `device_key_added` frame, which is what puts up the "New device" band.
+/// a `device_key_added` frame, which is what marks it New in Machines.
 ///
 /// Run outside the fake clock: the frame also re-reads the daemon's pending
 /// list, a real request to a loopback port nobody answers here.
@@ -206,7 +206,7 @@ void main() {
         Uri.splitQueryString(Uri.parse(_qrData(tester)).fragment)['h'],
         'h1',
       );
-      expect(find.text('Scan with the Harness mobile app.'), findsOneWidget);
+      expect(find.text('Scan with Tim on your phone.'), findsOneWidget);
       expect(find.text('No app yet?'), findsOneWidget);
       expect(
         find.descendant(
@@ -256,7 +256,7 @@ void main() {
       expect(find.byKey(const ValueKey('add-phone-ready')), findsOneWidget);
       expect(find.text('Dee’s iPhone is ready.'), findsOneWidget);
       expect(find.byType(PhonePairQr), findsNothing);
-      expect(find.text('Scan with the Harness mobile app.'), findsNothing);
+      expect(find.text('Scan with Tim on your phone.'), findsNothing);
       expect(find.byKey(const ValueKey('add-phone-close')), findsNothing);
       expect(
         find.byKey(const ValueKey('add-phone-see-phones')),
@@ -389,7 +389,7 @@ void main() {
       );
       expect(find.byKey(const ValueKey('add-phone-cancel')), findsOneWidget);
       expect(find.text('Sign in first'), findsNothing);
-      expect(find.text('Scan with the Harness mobile app.'), findsNothing);
+      expect(find.text('Scan with Tim on your phone.'), findsNothing);
       expect(find.byType(PhonePairQr), findsNothing);
       expect(daemon.codes, isEmpty);
       expect(signIn.minted, 0);
@@ -716,7 +716,7 @@ void main() {
           'Your phone will ask for a code from your email.',
         );
         // Still the QR to scan, as with an older CLI.
-        expect(find.text('Scan with the Harness mobile app.'), findsOneWidget);
+        expect(find.text('Scan with Tim on your phone.'), findsOneWidget);
 
         // The pipe is back by the next renewal: the code is in the QR, the sentence gone.
         unavailable = false;
@@ -763,7 +763,7 @@ void main() {
           signIn: 'h1',
         ).toString(),
       );
-      expect(find.text('Scan with the Harness mobile app.'), findsOneWidget);
+      expect(find.text('Scan with Tim on your phone.'), findsOneWidget);
       expect(find.byKey(const ValueKey('add-phone-status')), findsNothing);
 
       await tester.pump(const Duration(milliseconds: 1500));
@@ -936,7 +936,7 @@ void main() {
       expect(find.byType(PhonePairQr), findsNothing);
       expect(
         find.bySemanticsLabel(
-          'QR code for Harness on the App Store or Google Play',
+          'QR code for Tim on the App Store or Google Play',
         ),
         findsOneWidget,
       );
@@ -949,7 +949,7 @@ void main() {
       );
       // Few words: no heading or caption of its own; Close stays.
       expect(find.text('Get Harness on your phone'), findsNothing);
-      expect(find.text('Scan with the Harness mobile app.'), findsNothing);
+      expect(find.text('Scan with Tim on your phone.'), findsNothing);
       expect(find.byKey(const ValueKey('add-phone-close')), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('add-phone-hide-downloads')));
@@ -1011,7 +1011,6 @@ void main() {
       expect(find.byType(AddPhoneDialog), findsOneWidget);
       await _joins(tester, app, pub: 'existing');
       await _joins(tester, app, pub: 'new-phone');
-      app.newDevices.clear();
       await _joins(tester, app, pub: 'new-phone');
       app.notifyListeners();
       await tester.pump();
@@ -1031,7 +1030,6 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(usage.pairings, [AddPhoneOpening.menu]);
-      app.newDevices.clear();
       await _joins(tester, app, pub: 'existing');
       await _joins(tester, app, pub: 'new-phone');
       await tester.pump();
@@ -1147,8 +1145,7 @@ void main() {
       await _joins(tester, app, pub: 'new-one');
       await tester.pump();
       expect(usage.pairings, [from]);
-      // Remove the banner so the same real notice is emitted again.
-      app.newDevices.clear();
+      // The daemon may say one again.
       await _joins(tester, app, pub: 'new-one');
       app.notifyListeners();
       await tester.pump();

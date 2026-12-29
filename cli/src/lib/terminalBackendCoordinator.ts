@@ -1,15 +1,21 @@
-import type { AgentEngine } from '../engines/types.js'
+import { isTerminalEngine, type AgentEngine } from '../engines/types.js'
 import { errorKind } from './log.js'
+import { paneServers } from './paneServers.js'
+import { patientDeadline } from './patientExec.js'
 import type { RegisteredSession } from './registry.js'
 import { TERMINAL_UNAVAILABLE_CODE, type TerminalBackend, type TerminalBackendPrepared } from './terminalBackend.js'
 import { processIdentityKey, terminalInstanceId, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
 import {
+  TERMINAL_LEASE_REFUSED,
   terminalActionNotStarted,
   type RuntimeValidation,
   type SubmitOptions,
+  type PaneTitle,
   type TerminalActionResult,
   type TerminalCaptureOptions,
   type TerminalLogicalKey,
+  type TerminalPaneInfo,
+  type TerminalPaneRead,
   type TerminalReadResult,
   type TerminalRuntimeRef,
   type TerminalStreamHandle,
@@ -53,24 +59,39 @@ function runtimeGeneration(session: Pick<RegisteredSession, 'engine' | 'processI
   return `${process}\u0000${primaryPlacement(session)}\u0000${session.runtimes.map(terminalPlacementKey).sort().join('\u0001')}`
 }
 
+function leaseOf(session: RegisteredSession, runtime: TerminalRuntimeRef): TerminalControlLease {
+  return { agentId: session.agentId, runtime, placementKey: terminalPlacementKey(runtime), generation: runtimeGeneration(session) }
+}
+
 const LEGACY_KEYS: Record<string, TerminalLogicalKey> = {
   Enter: 'enter', Escape: 'escape', Tab: 'tab', BTab: 'backtab', Up: 'up', Down: 'down', Left: 'left', Right: 'right',
+  'S-Left': 'shift-left', 'S-Right': 'shift-right',
   Home: 'home', End: 'end', BSpace: 'backspace', DC: 'delete', PPage: 'pageup', NPage: 'pagedown',
-  'C-c': 'ctrl-c', 'C-d': 'ctrl-d', 'C-u': 'ctrl-u', 'C-w': 'ctrl-w', Space: 'space',
+  'C-c': 'ctrl-c', 'C-d': 'ctrl-d', 'C-u': 'ctrl-u', 'C-w': 'ctrl-w', 'M-m': 'alt-m', Space: 'space',
   '0': '0', '1': '1', '2': '2', '3': '3', '4': '4', '5': '5', '6': '6', '7': '7', '8': '8', '9': '9',
 }
 
+/** A key by its tmux name, or null: only the table's own names, never what every object inherits (`toString`, `__proto__`). */
 export function terminalLogicalKey(key: string): TerminalLogicalKey | null {
-  return LEGACY_KEYS[key] ?? null
+  return Object.hasOwn(LEGACY_KEYS, key) ? LEGACY_KEYS[key] : null
 }
 
 /** How long to wait before asking a runtime again when its validation could not answer: about 8 s in
  *  all, the longest a held event loop is expected to keep a probe's answer unread (e2e/stall.e2e.ts). */
 export const UNKNOWN_RETRY_MS: readonly number[] = [250, 500, 1_000, 2_000, 4_000]
 
+/** The longest an open or a stop waits for a discovery pass to say which tmux server its pane is on. */
+const PANE_SERVER_WAIT_MS = 5_000
+
 export interface TerminalBackendCoordinatorOptions {
   unknownRetryMs?: readonly number[]
   sleep?: (ms: number) => Promise<void>
+  /** Told just before a write (text, a key) goes to a backend: what Harness types can start or stop an engine, in a
+   *  pane nobody views too, so discovery looks within 5 s (#5674). For a read, only one that failed: its pane may be gone,
+   *  or be another server's. Must not throw. */
+  onWrite?: () => void
+  /** A discovery pass now, and its end: an open or a stop needs the tmux server of a pane no pass has seen yet, or was refused. */
+  look?: () => Promise<unknown>
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => {
@@ -86,6 +107,8 @@ export class TerminalBackendCoordinator {
   private readonly added = new Set<TerminalBackend>()
   private readonly unknownRetryMs: readonly number[]
   private readonly sleep: (ms: number) => Promise<void>
+  private readonly onWrite: () => void
+  private readonly look: () => Promise<unknown>
   private changing: (agentId: string) => boolean = () => false
 
   constructor(
@@ -95,6 +118,8 @@ export class TerminalBackendCoordinator {
   ) {
     this.unknownRetryMs = options.unknownRetryMs ?? UNKNOWN_RETRY_MS
     this.sleep = options.sleep ?? defaultSleep
+    this.onWrite = options.onWrite ?? (() => {})
+    this.look = async () => { try { await options.look?.() } catch { /* the pass says why itself, and the next one tries again */ } }
     this.replaceBackends(backends)
   }
 
@@ -124,7 +149,8 @@ export class TerminalBackendCoordinator {
    * process on it.
    */
   private async validateRuntime(backend: TerminalBackend, runtime: TerminalRuntimeRef, session: RegisteredSession): Promise<RuntimeValidation> {
-    const ask = () => backend.validate(runtime, { engine: session.engine, processIdentity: session.processIdentity ?? undefined })
+    const ask = () => backend.validate(runtime, { engine: session.engine, processIdentity: session.processIdentity ?? undefined,
+      server: paneServers.of(session.agentId, runtime) })
     let result = await ask()
     for (const ms of this.unknownRetryMs) {
       if (result.state === 'alive' || (result.state === 'gone' && !result.replaced
@@ -159,21 +185,12 @@ export class TerminalBackendCoordinator {
     return [...this.byInstance.values()]
   }
 
-  async titles(): Promise<Map<string, string>> {
-    const snapshots = await Promise.all(this.instances().map((backend) =>
-      backend.titles().catch(() => ({ state: 'failed' as const, reason: 'terminal title snapshot failed' }))))
-    const titles = new Map<string, string>()
-    for (const snapshot of snapshots) {
-      if (snapshot.state !== 'succeeded') continue
-      for (const [route, title] of snapshot.value) titles.set(route, title)
-    }
-    return titles
-  }
-
-  titleFor(session: RegisteredSession, titles: ReadonlyMap<string, string>): string | undefined {
+  /** The title [session]'s panes show, its primary pane's first, among [titles] by route: what a discovery pass read
+   *  (terminalAgentReconciler.ts `onTitles`). */
+  titleFor(session: RegisteredSession, titles: ReadonlyMap<string, PaneTitle>): string | undefined {
     for (const runtime of this.orderedRuntimes(session)) {
-      const title = titles.get(terminalRouteKey(runtime))
-      if (title) return title
+      const said = titles.get(terminalRouteKey(runtime))
+      if (said && said.server === paneServers.of(session.agentId, runtime)) return said.title
     }
     return undefined
   }
@@ -210,19 +227,23 @@ export class TerminalBackendCoordinator {
     if (!session.active) return { state: 'failed', reason: 'terminal agent is dormant' }
     for (const runtime of this.orderedRuntimes(session)) {
       const validation = await this.validateRuntime(this.backendFor(runtime)!, runtime, session)
-      if (validation.state === 'alive') {
-        return {
-          state: 'succeeded',
-          value: {
-            agentId: session.agentId,
-            runtime,
-            placementKey: terminalPlacementKey(runtime),
-            generation: runtimeGeneration(session),
-          },
-        }
-      }
+      if (validation.state === 'alive') return { state: 'succeeded', value: leaseOf(session, runtime) }
     }
     return { state: 'failed', reason: 'no terminal runtime could be leased' }
+  }
+
+  /**
+   * The shell of a plain Terminal, leased for a person's message to it and nothing else (terminals/control.ts
+   * `terminalShell`): no engine runs there, so `validate`, and every write that asks for it, finds it gone. Never an
+   * agent's, nor a dormant row's, whose pane id may be another's by now. `ended` is known; `unknown`, a pane that could not
+   * be asked for, is no reason to write.
+   */
+  async leaseShell(session: RegisteredSession): Promise<TerminalControlLease | 'ended' | 'unknown'> {
+    const [runtime] = session.active && isTerminalEngine(session.engine) ? this.orderedRuntimes(session) : []
+    if (!runtime) return 'unknown'
+    const pane = await this.paneState(session.agentId, runtime)
+    if (pane === 'unknown') return pane
+    return pane === 'gone' || pane.dead ? 'ended' : leaseOf(session, runtime)
   }
 
   leaseIsCurrent(lease: TerminalControlLease, session: RegisteredSession): boolean {
@@ -255,19 +276,46 @@ export class TerminalBackendCoordinator {
   async captureRetained(session: RegisteredSession, options?: TerminalCaptureOptions): Promise<TerminalReadResult<string>> {
     let reason = 'no configured terminal runtime is available'
     for (const runtime of this.orderedRuntimes(session)) {
-      const result = await this.backendFor(runtime)!.capture(runtime, options)
+      const result = await this.backendFor(runtime)!.capture(runtime, options, paneServers.of(session.agentId, runtime))
       if (result.state === 'succeeded') return result
       reason = result.reason
     }
+    this.onWrite()
     return { state: 'failed', reason }
   }
 
   async captureLease(lease: TerminalControlLease, options?: TerminalCaptureOptions): Promise<TerminalReadResult<string>> {
     const backend = this.backendFor(lease.runtime)
-    return backend ? backend.capture(lease.runtime, options) : { state: 'failed', reason: 'leased terminal backend is disabled' }
+    if (!backend) return { state: 'failed', reason: 'leased terminal backend is disabled' }
+    const result = await backend.capture(lease.runtime, options, paneServers.of(lease.agentId, lease.runtime))
+    if (result.state === 'failed') this.onWrite()
+    return result
   }
 
-  /** Open a byte stream on the first validated streaming-capable runtime. */
+  /** What the agent's pane runs and where, on its own server; null when it cannot be said. */
+  async paneInfo(agentId: string, runtime: TerminalRuntimeRef): Promise<TerminalPaneInfo | null> {
+    return await this.backendFor(runtime)?.paneInfo(runtime, paneServers.of(agentId, runtime)) ?? null
+  }
+
+  /** The state of the agent's pane, on its own server; `unknown` with none on record. */
+  async paneState(agentId: string, runtime: TerminalRuntimeRef): Promise<TerminalPaneRead> {
+    const server = paneServers.of(agentId, runtime)
+    if (runtime.backend === 'tmux' && !server) return 'unknown'
+    return await this.backendFor(runtime)?.paneState(runtime, server) ?? 'unknown'
+  }
+
+  /** The tmux server the agent's pane is on; a pane that has none on record is looked for first, in one discovery pass. */
+  async serverOf(agentId: string, runtime: TerminalRuntimeRef): Promise<string | undefined> {
+    if (runtime.backend !== 'tmux') return undefined
+    if (!paneServers.of(agentId, runtime)) await new Promise<void>((resolve) => {
+      const due = patientDeadline(PANE_SERVER_WAIT_MS, resolve)
+      void this.look().then(() => { due(); resolve() })
+    })
+    return paneServers.of(agentId, runtime)
+  }
+
+  /** Open a byte stream on the first validated streaming-capable runtime. Every window's stream, first or reopened, opens
+   *  here: on tmux with the server the agent's pane is on, never one learned from the server being opened. */
   async openStream(
     session: RegisteredSession,
     size: TerminalStreamSize,
@@ -283,28 +331,39 @@ export class TerminalBackendCoordinator {
     for (const runtime of this.orderedRuntimes(session)) {
       const backend = this.backendFor(runtime)
       if (!backend?.openStream) continue
+      const tmux = runtime.backend === 'tmux'
+      const server = tmux ? await this.serverOf(session.agentId, runtime) : undefined
+      if (tmux && !server) continue
       const result = await backend.openStream(runtime, {
         engine: session.engine,
         processIdentity: session.processIdentity ?? undefined,
+        ...(server ? { server } : {}),
       }, size, sink, readOnly)
-      if (result.state === 'succeeded') return result as TerminalReadResult<TerminalStreamHandle>
+      if (result.state === 'succeeded') {
+        if (!server || paneServers.of(session.agentId, runtime) === server) return result as TerminalReadResult<TerminalStreamHandle>
+        // The pane turned out to be another agent's as it was opened: its windows have been ended by then (paneServers.ts `onMoved`).
+        await result.value.close().catch(() => { /* best effort */ })
+        continue
+      }
       reason = result.reason
+      // Its pane is likely gone: the agent is saved as stopped now, not at the next pass that would have come.
+      if (tmux) void this.look()
     }
     return { state: 'failed', reason }
   }
 
   typeLiteralLease(lease: TerminalControlLease, text: string, allowed?: () => boolean): Promise<TerminalActionResult> {
     const backend = this.backendFor(lease.runtime)
-    return backend
-      ? backend.typeLiteral(lease.runtime, text, allowed)
-      : Promise.resolve(terminalActionNotStarted('leased terminal backend is disabled'))
+    if (!backend) return Promise.resolve(terminalActionNotStarted('leased terminal backend is disabled'))
+    this.onWrite()
+    return backend.typeLiteral(lease.runtime, text, allowed)
   }
 
   submitTextLease(lease: TerminalControlLease, text: string, options?: SubmitOptions): Promise<TerminalActionResult> {
     const backend = this.backendFor(lease.runtime)
-    return backend
-      ? backend.submitText(lease.runtime, text, options)
-      : Promise.resolve(terminalActionNotStarted('leased terminal backend is disabled'))
+    if (!backend) return Promise.resolve(terminalActionNotStarted('leased terminal backend is disabled'))
+    this.onWrite()
+    return backend.submitText(lease.runtime, text, options)
   }
 
   /** Single-operation lease dispatch with exact-once-safe fallback to another validated locator. */
@@ -314,7 +373,10 @@ export class TerminalBackendCoordinator {
     text: string,
     options?: SubmitOptions,
   ): Promise<TerminalActionResult> {
-    if (!this.leaseIsCurrent(lease, session)) return terminalActionNotStarted('terminal control lease changed')
+    // Refused as any lease is, so the input path asks again on the new generation: restore records a resumed
+    // engine after the row already reads active, and a message sent in between held a lease from before it
+    // (e2e adopt). Nothing was written yet, so asking again cannot type it twice.
+    if (!this.leaseIsCurrent(lease, session)) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
     const ordered = this.orderedRuntimes(session)
     const candidates = [
       lease.runtime,
@@ -326,7 +388,11 @@ export class TerminalBackendCoordinator {
       if (!backend) continue
       const validation = await this.validateRuntime(backend, runtime, session)
       if (validation.state !== 'alive') continue
+      // Asked again after the check, as validateLease does: it waits while a restart records its new engine, then
+      // answers `alive` for THAT engine, whose screen the input path never read. Nothing is written yet either.
+      if (!this.leaseIsCurrent(lease, session)) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
       if (options?.allowed && !options.allowed()) return terminalActionNotStarted('terminal control revoked')
+      this.onWrite()
       const result = await backend.submitText(runtime, text, options)
       if (result.state === 'succeeded') {
         lease.runtime = runtime
@@ -336,18 +402,21 @@ export class TerminalBackendCoordinator {
       if (result.dispatch === 'possibly_executed') return result
       last = result
       if (result.dispatch !== 'not_started' && result.dispatch !== 'rejected') return result
+      options?.at?.('waiting')
     }
     return last
   }
 
-  sendLegacyKeyLease(lease: TerminalControlLease, key: string, allowed?: () => boolean): Promise<TerminalActionResult> {
+  sendLegacyKeyLease(lease: TerminalControlLease, key: string, allowed?: () => boolean, leaveScroll?: true): Promise<TerminalActionResult> {
     const backend = this.backendFor(lease.runtime)
     const logical = terminalLogicalKey(key)
-    return backend && logical
-      ? backend.sendKey(lease.runtime, logical, allowed)
-      : Promise.resolve(terminalActionNotStarted(backend
+    if (!backend || !logical) {
+      return Promise.resolve(terminalActionNotStarted(backend
         ? 'unsupported logical terminal key'
         : 'leased terminal backend is disabled'))
+    }
+    this.onWrite()
+    return leaveScroll ? backend.sendKey(lease.runtime, logical, allowed, leaveScroll) : backend.sendKey(lease.runtime, logical, allowed)
   }
 
   private async sideEffect(
@@ -370,15 +439,24 @@ export class TerminalBackendCoordinator {
   }
 
   submitText(session: RegisteredSession, text: string, options?: SubmitOptions): Promise<TerminalActionResult> {
-    return this.sideEffect(session, (backend, runtime) => backend.submitText(runtime, text, options))
+    return this.sideEffect(session, (backend, runtime) => {
+      this.onWrite()
+      return backend.submitText(runtime, text, options)
+    })
   }
 
   typeLiteral(session: RegisteredSession, text: string): Promise<TerminalActionResult> {
-    return this.sideEffect(session, (backend, runtime) => backend.typeLiteral(runtime, text))
+    return this.sideEffect(session, (backend, runtime) => {
+      this.onWrite()
+      return backend.typeLiteral(runtime, text)
+    })
   }
 
   sendKey(session: RegisteredSession, key: TerminalLogicalKey, allowed?: () => boolean): Promise<TerminalActionResult> {
-    return this.sideEffect(session, (backend, runtime) => backend.sendKey(runtime, key, allowed))
+    return this.sideEffect(session, (backend, runtime) => {
+      this.onWrite()
+      return backend.sendKey(runtime, key, allowed)
+    })
   }
 
   sendLegacyKey(session: RegisteredSession, key: string, allowed?: () => boolean): Promise<TerminalActionResult> {
@@ -387,10 +465,6 @@ export class TerminalBackendCoordinator {
   }
 
   setTitle(session: RegisteredSession, title: string): Promise<TerminalActionResult> {
-    return this.sideEffect(session, (backend, runtime) => backend.setTitle(runtime, title))
-  }
-
-  notify(session: RegisteredSession, title: string, body: string): Promise<TerminalActionResult> {
-    return this.sideEffect(session, (backend, runtime) => backend.notify(runtime, title, body))
+    return this.sideEffect(session, async (backend, runtime) => backend.setTitle(runtime, title, await this.serverOf(session.agentId, runtime)))
   }
 }

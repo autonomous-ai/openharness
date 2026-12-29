@@ -14,12 +14,13 @@
  */
 import { execFile } from 'node:child_process'
 import { accessSync, constants, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join, sep } from 'node:path'
 import { env as appEnv } from '../config/env.js'
 import { homePath } from '../config/envFields.js'
 import { binaryOnPath } from './binaryOnPath.js'
 import { interactiveEngineShell } from './engineLaunch.js'
+import { accountHome } from './accountHome.js'
+import { askShell } from './askShell.js'
 
 // `$0` is a label, `$1` the command being resolved — the same positional shape the engine
 // availability probe uses, so a command name can never be interpolated into shell source.
@@ -62,7 +63,7 @@ export function tmuxInstallDirectories(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string[] {
-  const home = env.HOME || homedir()
+  const home = env.HOME || accountHome()
   const userBin = homePath(env.HARNESS_BIN_DIR ?? '', home) || join(home, '.local', 'bin')
   const brew = platform === 'darwin'
     ? (env.HARNESS_HOMEBREW_PREFIXES ?? '/opt/homebrew /usr/local').split(/\s+/).filter(Boolean)
@@ -125,23 +126,26 @@ export async function resolveViaLoginShell(
   return await probe(interactive.path, ['-lic'], command)
 }
 
-/** One question to one shell: where is `command`? Null unless it answers with an absolute path. */
-export function probe(shellPath: string, args: readonly string[], command: string): Promise<string | null> {
-  return new Promise<string | null>((resolve) => {
-    execFile(
-      shellPath,
-      [...args, RESOLVE_SCRIPT, 'harness-tmux-probe', command],
-      { timeout: 5_000 },
-      (error, stdout) => {
-        // Login rc files are allowed to be chatty. In particular, nvm commonly prints a
-        // "Now using node …" banner before `command -v` writes the actual path. Looking only at
-        // stdout's first line then made a perfectly installed Homebrew tmux appear absent whenever
-        // Harness was started by the desktop app's minimal PATH.
-        const found = String(stdout ?? '').split('\n').map((line) => line.trim()).find(isAbsolute)
-        resolve(!error && found ? found : null)
-      },
-    )
+/** One question to one shell: where is `command`? Null unless it answers with an absolute path, within the deadline
+ *  (lib/askShell.ts: a shell that does not answer is cut with all it started). */
+export async function probe(
+  shellPath: string,
+  args: readonly string[],
+  command: string,
+  deadlineMs = 5_000,
+): Promise<string | null> {
+  const answer = await askShell(shellPath, [...args, RESOLVE_SCRIPT, 'harness-tmux-probe', command], {
+    // execFile's own default, which the probe had.
+    deadlineMs, maxBytes: 1024 * 1024,
   })
+  // No path, command or id: the shell's path names the person's home.
+  if (answer.ended === 'deadline') console.error(`[tmux] login shell probe cut at ${deadlineMs} ms`)
+  if (answer.ended !== 'exited' || answer.code !== 0) return null
+  // Login rc files are allowed to be chatty. In particular, nvm commonly prints a
+  // "Now using node …" banner before `command -v` writes the actual path. Looking only at
+  // stdout's first line then made a perfectly installed Homebrew tmux appear absent whenever
+  // Harness was started by the desktop app's minimal PATH.
+  return answer.stdout.split('\n').map((line) => line.trim()).find(isAbsolute) ?? null
 }
 
 /**

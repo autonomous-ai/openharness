@@ -1,5 +1,5 @@
-import { open, stat } from 'node:fs/promises'
 import type { ActivityMatch, SessionStoreContract } from '../engines/facets/sessionStore.js'
+import { openTranscript, transcriptStat } from '../engines/kit/transcriptOpen.js'
 import { sessionStoreOf } from '../engines/sessionStoreContracts.js'
 
 type Activity = NonNullable<SessionStoreContract['activity']>
@@ -50,7 +50,7 @@ async function readActivity(path: string, size: number, rule: Activity): Promise
   if (reading >= 4) await new Promise<void>(resolve => waiting.push(resolve))
   else reading++
   try {
-    const file = await open(path, 'r')
+    const file = await openTranscript(path)
     try {
       let end = size
       let remaining = MAX_TAIL_BYTES
@@ -97,11 +97,12 @@ async function readActivity(path: string, size: number, rule: Activity): Promise
  * `activity`). Bounded tail reads are shared by list/push frames and cached until the file changes; no
  * transcript text is retained. Other engines use the caller's last hook instead of pretending their
  * database/file modification time is activity. */
-export async function transcriptActivityAt(path: string | null, engine: string): Promise<number | null> {
+export async function transcriptActivityAt(path: string | null, engine: string,
+  platform: NodeJS.Platform = process.platform): Promise<number | null> {
   const rule = sessionStoreOf(engine)?.activity
   if (!path || !rule) return null
-  const info = await stat(path).catch(() => null)
-  if (!info?.isFile() || !info.size) return null
+  const info = await transcriptStat(path, platform).catch(() => null)
+  if (!info?.size) return null
   const key = `${engine}:${path}`
   const signature = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
   const found = cache.get(key)

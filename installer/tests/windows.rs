@@ -62,11 +62,11 @@ fn manifest_for(dir: &Path, file: &str, sha256: Option<&str>) -> PathBuf {
     let hash = sha256.map(str::to_owned).unwrap_or_else(|| Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect());
     let entry = serde_json::json!({ "version": "9.8.7", "url": file, "sha256": hash, "size": bytes.len() });
     let path = dir.join("metadata.json");
-    fs::write(&path, serde_json::json!({ "desktop-windows-x64": entry, "desktop-windows-arm64": entry }).to_string()).unwrap();
+    fs::write(&path, serde_json::json!({ "tim-windows-x64": entry, "tim-windows-arm64": entry }).to_string()).unwrap();
     path
 }
 
-/// A zip with one file that is not Harness.exe, made by Windows' own tar.
+/// A zip with one file that is not Tim.exe, made by Windows' own tar.
 fn zip_without_launcher(dir: &Path) {
     let content = dir.join("content");
     fs::create_dir_all(&content).unwrap();
@@ -91,7 +91,7 @@ fn a_manifest_that_does_not_exist_fails_reading_it() {
     let dir = scratch();
     let (code, log) = quiet(&dir, Some(&dir.join("missing.json")), &["--quiet"]);
     assert_eq!(code, 1);
-    assert!(log.contains("Harness could not be installed. The step that failed: Reading the release manifest."), "{log}");
+    assert!(log.contains("Tim could not be installed. The step that failed: Reading the release manifest."), "{log}");
     assert!(log.contains("does not exist."), "{log}");
 }
 
@@ -103,7 +103,7 @@ fn a_download_whose_hash_differs_installs_nothing_and_leaves_no_temp_folder() {
     let manifest = manifest_for(&dir, "app.zip", Some(&"f".repeat(64)));
     let (code, log) = quiet(&dir, Some(&manifest), &["--quiet"]);
     assert_eq!(code, 1);
-    assert!(log.contains("The step that failed: Downloading Harness."), "{log}");
+    assert!(log.contains("The step that failed: Downloading Tim."), "{log}");
     assert!(log.contains("failed its checksum"), "{log}");
     assert_eq!(staging_left(&dir), Vec::<String>::new());
 }
@@ -117,8 +117,8 @@ fn unpacks_under_a_unicode_profile_and_refuses_a_zip_with_no_launcher() {
     let manifest = manifest_for(&dir, "other.zip", None);
     let (code, log) = quiet(&dir, Some(&manifest), &["--quiet"]);
     assert_eq!(code, 1);
-    assert!(log.contains("The step that failed: Unpacking Harness."), "{log}");
-    assert!(log.contains("The download has no Harness.exe, so it is not a Harness desktop app."), "{log}");
+    assert!(log.contains("The step that failed: Unpacking Tim."), "{log}");
+    assert!(log.contains("The download has no Tim.exe, so it is not the Tim app."), "{log}");
     assert_eq!(staging_left(&dir), Vec::<String>::new());
 }
 
@@ -133,7 +133,7 @@ fn a_second_copy_does_not_start_a_second_install() {
     let (code, log) = quiet(&dir, Some(&dir.join("missing.json")), &["--quiet"]);
     unsafe { CloseHandle(held) };
     assert_eq!(code, 1);
-    assert!(log.contains("Another Harness installer is already running."), "{log}");
+    assert!(log.contains("Another Tim installer is already running."), "{log}");
     assert!(!log.contains("Reading the release manifest"), "{log}");
 }
 
@@ -152,7 +152,7 @@ fn a_second_copy_keeps_the_first_copys_log() {
     unsafe { CloseHandle(held) };
     assert_eq!(code, 1);
     assert!(text.starts_with("[   0.0s] the first copy's steps\n"), "{text}");
-    assert!(text.contains("Another Harness installer is already running."), "{text}");
+    assert!(text.contains("Another Tim installer is already running."), "{text}");
 }
 
 /// The names the executable imports, read from its PE import table (PE32+).
@@ -237,8 +237,8 @@ fn the_executable_asks_for_no_elevation_and_names_harness() {
         let chars = unsafe { std::slice::from_raw_parts(text as *const u16, length as usize) };
         String::from_utf16_lossy(chars).trim_end_matches('\0').to_owned()
     };
-    assert_eq!(value("FileDescription"), "Install Harness");
-    assert_eq!(value("ProductName"), "Harness");
+    assert_eq!(value("FileDescription"), "Install Tim");
+    assert_eq!(value("ProductName"), "Tim");
     assert_eq!(value("CompanyName"), "Autonomous");
     assert_eq!(value("OriginalFilename"), "harness-install.exe");
 }

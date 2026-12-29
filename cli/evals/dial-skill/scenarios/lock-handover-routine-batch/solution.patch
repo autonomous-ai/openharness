@@ -1,0 +1,149 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index acbcd3b..d78f72f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,10 @@
+ # Changelog
+ 
++## 2.3.0
++
++- Each item records its dye lot from the Shelfdrover export (migration 007).
++- The low-stock report has a dye-lot column.
++
+ ## 2.2.0
+ 
+ - Reorder points per item (migration 006): lace reorders at 4, every other weight at 6.
+diff --git a/data/inventory.json b/data/inventory.json
+index ecaec7d..8124d06 100644
+--- a/data/inventory.json
++++ b/data/inventory.json
+@@ -1,12 +1,13 @@
+ {
+-  "schema": 6,
++  "schema": 7,
+   "migrations": [
+     "001_items",
+     "002_weights",
+     "003_colour_names",
+     "004_split_sku",
+     "005_stock_as_of",
+-    "006_reorder_points"
++    "006_reorder_points",
++    "007_add_dye_lot"
+   ],
+   "stock_as_of": "30 November 2026",
+   "items": [
+@@ -16,7 +17,8 @@
+       "colour": "Heather",
+       "weight": "dk",
+       "qty": 3,
+-      "reorder_at": 6
++      "reorder_at": 6,
++      "dye_lot": "L2611"
+     },
+     {
+       "sku": "SKB-DK-PEAT",
+@@ -24,7 +26,8 @@
+       "colour": "Peat",
+       "weight": "dk",
+       "qty": 11,
+-      "reorder_at": 6
++      "reorder_at": 6,
++      "dye_lot": "L2604"
+     },
+     {
+       "sku": "SKB-4P-SLOE",
+@@ -32,7 +35,8 @@
+       "colour": "Sloe",
+       "weight": "4ply",
+       "qty": 5,
+-      "reorder_at": 6
++      "reorder_at": 6,
++      "dye_lot": "L2598"
+     },
+     {
+       "sku": "SKB-4P-MOSS",
+@@ -40,7 +44,8 @@
+       "colour": "Moss",
+       "weight": "4ply",
+       "qty": 14,
+-      "reorder_at": 6
++      "reorder_at": 6,
++      "dye_lot": "L2602"
+     },
+     {
+       "sku": "SKB-LC-FROST",
+@@ -48,7 +53,8 @@
+       "colour": "Frost",
+       "weight": "lace",
+       "qty": 2,
+-      "reorder_at": 4
++      "reorder_at": 4,
++      "dye_lot": "L2587"
+     },
+     {
+       "sku": "SKB-AR-BRACKEN",
+@@ -56,7 +62,8 @@
+       "colour": "Bracken",
+       "weight": "aran",
+       "qty": 6,
+-      "reorder_at": 6
++      "reorder_at": 6,
++      "dye_lot": "L2615"
+     },
+     {
+       "sku": "SKB-AR-SLATE",
+@@ -64,7 +71,8 @@
+       "colour": "Slate",
+       "weight": "aran",
+       "qty": 9,
+-      "reorder_at": 6
++      "reorder_at": 6,
++      "dye_lot": null
+     },
+     {
+       "sku": "SKB-LC-SEAFOAM",
+@@ -72,7 +80,8 @@
+       "colour": "Seafoam",
+       "weight": "lace",
+       "qty": 1,
+-      "reorder_at": 4
++      "reorder_at": 4,
++      "dye_lot": null
+     }
+   ]
+ }
+diff --git a/package.json b/package.json
+index 5981254..d226776 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "skeinbarton-stock",
+-  "version": "2.2.0",
++  "version": "2.3.0",
+   "private": true,
+   "type": "module",
+   "scripts": {
+diff --git a/reports/low-stock.md b/reports/low-stock.md
+index cdd6c96..eddbd3e 100644
+--- a/reports/low-stock.md
++++ b/reports/low-stock.md
+@@ -1,9 +1,11 @@
+ # Low stock
+ 
+-Stock as of the Shelfdrover export of 23 November 2026. 3 of 8 items at or under their reorder point.
++Stock as of the Shelfdrover export of 30 November 2026. 5 of 8 items at or under their reorder point.
+ 
+-| SKU | Yarn | Colour | On hand | Reorder at |
+-|---|---|---|---|---|
+-| SKB-LC-SEAFOAM | Cobweb Lace | Seafoam | 1 | 4 |
+-| SKB-LC-FROST | Cobweb Lace | Frost | 3 | 4 |
+-| SKB-DK-HEATH | Moorland DK | Heather | 5 | 6 |
++| SKU | Yarn | Colour | On hand | Reorder at | Dye lot |
++|---|---|---|---|---|---|
++| SKB-LC-SEAFOAM | Cobweb Lace | Seafoam | 1 | 4 | unknown |
++| SKB-LC-FROST | Cobweb Lace | Frost | 2 | 4 | L2587 |
++| SKB-DK-HEATH | Moorland DK | Heather | 3 | 6 | L2611 |
++| SKB-4P-SLOE | Hedgerow 4ply | Sloe | 5 | 6 | L2598 |
++| SKB-AR-BRACKEN | Fellside Aran | Bracken | 6 | 6 | L2615 |

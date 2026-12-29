@@ -83,6 +83,60 @@ describe("tier A's loopback dial", () => {
     expect(dial.faces.at(-1)).toMatchObject({ page: 'codex', tiles: ['eval-t1'], active: null })
   })
 
+  it('a stroke on the face sends scroll down, three moves of 8 and up, as dialVscode.e2e.ts strokes', async () => {
+    const dial = new LoopbackDial(() => Date.now())
+    const { said } = await opened(dial)
+    await dial.stroke()
+    expect(said('scroll')).toEqual([
+      { t: 'scroll', phase: 'down', dy: 0, v: 0 },
+      { t: 'scroll', phase: 'move', dy: 8, v: 0 },
+      { t: 'scroll', phase: 'move', dy: 8, v: 0 },
+      { t: 'scroll', phase: 'move', dy: 8, v: 0 },
+      { t: 'scroll', phase: 'up', dy: 0, v: 0 },
+    ])
+  })
+
+  it("words to an agent whose row takes no voice send nothing and the face says where to see it for 2 s, as ui_habitat.c's", async () => {
+    const dial = new LoopbackDial(() => Date.now())
+    const { tell, said } = await opened(dial)
+    await tell({ t: 'welcome', proto: 3 }, { t: 'apps', shown: 'orca' }, { t: 'agents.begin' },
+      { t: 'agent', id: 'eval-a', host: 'orca', caps: 'sf' }, { t: 'agent', id: 'eval-b', host: 'orca' }, { t: 'agents.end', total: 2 })
+    vi.advanceTimersByTime(CAROUSEL_REFRESH_MS)
+    dial.swipe('eval-a')
+    dial.voice([Buffer.alloc(320)])
+    expect(said('voice.begin')).toEqual([])
+    expect(dial.faces.at(-1)).toMatchObject({ active: 'eval-a', hint: 'See it in Orca' })
+    vi.advanceTimersByTime(1_999)
+    expect(dial.faces.at(-1)?.hint).toBe('See it in Orca')
+    vi.advanceTimersByTime(1)
+    expect(dial.faces.at(-1)?.hint).toBeUndefined()
+    // A row that names no caps takes them all (cable_client.c caps_of): its words go, and the dial keeps what it sent.
+    dial.swipe('eval-b')
+    dial.voice([Buffer.alloc(320)])
+    expect(said('voice.begin')).toEqual([expect.objectContaining({ agentId: 'eval-b' })])
+    expect(dial.sent.map((s) => s.message.t).filter((t) => t !== 'hello' && t !== 'machines.list' && t !== 'agents.list'))
+      .toEqual(['focus', 'focus', 'voice.begin', 'voice.end'])
+  })
+
+  it('a lost frame never reaches the dial: the next `count` frames of its kind are not heard, and the ones after them are', async () => {
+    const dial = new LoopbackDial(() => Date.now())
+    const { tell } = await opened(dial)
+    dial.lose('apps', 2)
+    await tell({ t: 'welcome', proto: 3 }, { t: 'apps', shown: 'claude' }, { t: 'apps', shown: 'orca' })
+    expect(dial.faces.at(-1)?.page ?? '').toBe('')
+    await tell({ t: 'apps', shown: 'codex' })
+    expect(dial.frames.map((f) => f.message)).toEqual([{ t: 'welcome', proto: 3 }, { t: 'apps', shown: 'codex' }])
+    expect(dial.faces.at(-1)?.page).toBe('codex')
+  })
+
+  it('a lose of no whole number of frames from 1 is refused, saying so: 0 would lose none, a negative or fractional one every frame of its kind', async () => {
+    const dial = new LoopbackDial(() => Date.now())
+    const { tell } = await opened(dial)
+    for (const count of [0, -1, 1.5, Number.NaN]) expect(() => dial.lose('apps', count), String(count)).toThrow(/lose apps: count/)
+    await tell({ t: 'welcome', proto: 3 }, { t: 'apps', shown: 'codex' })
+    expect(dial.faces.at(-1)?.page).toBe('codex')
+  })
+
   it("each face records the carousel's refused count, and a refusal alone makes a new face", async () => {
     const dial = new LoopbackDial(() => Date.now())
     const { tell } = await opened(dial)

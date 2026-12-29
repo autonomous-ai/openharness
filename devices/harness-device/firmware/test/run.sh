@@ -17,6 +17,12 @@ trap 'rm -rf "$out"' EXIT
 python3 "$here/../scripts/gen_cable_vectors.py" --check
 python3 "$here/../scripts/gen_pets.py" --check
 python3 "$here/../scripts/gen_arc_geometry.py" --check
+python3 "$here/../scripts/gen_needs_bubble.py" --check
+python3 "$here/test_needs_bubble.py"
+python3 "$here/test_needs_glow.py"
+python3 "$here/test_ring_raster.py"
+python3 "$here/test_pets_layout.py"
+python3 "$here/test_pets_golden.py"
 
 cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
    -I "$here/../main" -o "$out/test_character" "$here/test_character.c" "$here/../main/pet_store.c" "$here/../main/elapsed.c" \
@@ -175,21 +181,33 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bou
    -o "$out/test_draft" "$here/test_draft.c" "$here/../main/ui/habitat/draft.c"
 "$out/test_draft"
 
+# The needs rows with no renderer and no RTOS beside them; again under the address sanitizer, as each list is copied over
+# the rows the page, a send and the bell point at.
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
+   -o "$out/test_needs" "$here/test_needs.c" "$here/../main/ui/habitat/needs.c"
+"$out/test_needs"
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${PET_SANITIZERS:-address,undefined}" \
+   -o "$out/test_needs_asan" "$here/test_needs.c" "$here/../main/ui/habitat/needs.c"
+"$out/test_needs_asan"
+
 python3 "$here/test_search_ui.py"
 python3 "$here/test_draft_ui.py"
 python3 "$here/test_question_ui.py"
 python3 "$here/test_voice_ui.py"
+python3 "$here/test_no_inbox.py"
 python3 "$here/test_touch_ui.py"
 python3 "$here/test_brightness_ui.py"
 # The preferences the desktop app now owns, driven through the device's own read/apply/worker path.
 python3 "$here/test_device_settings.py"
 python3 "$here/test_touch_driver.py"
+python3 "$here/test_ptt.py"
 python3 "$here/test_render_guard.py"
 python3 "$here/test_display_power.py"
 python3 "$here/test_machine_ui.py"
 python3 "$here/test_reload_threads.py"
 python3 "$here/test_agent_snapshot.py"
 python3 "$here/test_cable_session.py"
+python3 "$here/test_hello_pace.py"
 python3 "$here/test_cable_idle.py"
 python3 "$here/test_fw_update.py"
 python3 "$here/test_cable_logging.py"
@@ -216,5 +234,6 @@ if [[ -n "${IDF_PATH:-}" ]]; then
     python3 "$here/test_cable_identity.py"
     python3 "$here/test_cable_models.py"
     python3 "$here/test_cable_outbound.py"
+    python3 "$here/test_cable_needs.py"
 fi
 

@@ -1,11 +1,11 @@
 /**
  * `harness stop` on Windows, the CLI's half: POST /api/daemon/stop to the core over the daemon's pipe, which asks its
  * master to stop everything (core/daemonStopRoute.ts). The pipe, its token and the dead-process check come from
- * ./daemonPipe.ts `daemonPipe`; the auth (a nonce bound to the pipe's id) and the proof check from
+ * ./installedHost.ts `clientDaemonPipe`; the auth (a nonce bound to the pipe's id) and the proof check from
  * ./pipeClient.ts `pipeRequest`. Reaching the pipe proves nothing on Windows, so only an answer with the token's
  * proof counts: a process that took the pipe's name after the daemon died is never believed.
  */
-import { daemonPipe } from './daemonPipe.js'
+import { clientDaemonPipe } from './installedHost.js'
 import { pipeRequest, type PipeReply, type PipeRequest, type PipeTarget } from './pipeClient.js'
 
 export const DAEMON_STOP_PATH = '/api/daemon/stop'
@@ -13,14 +13,14 @@ export const DAEMON_STOP_PATH = '/api/daemon/stop'
 export const STOP_CALL_TIMEOUT_MS = 3_000
 
 export interface StopCallDeps {
-  /** The daemon's pipe and token (./daemonPipe.ts `daemonPipe`); null when there is none to dial. */
+  /** The daemon's pipe and token (./installedHost.ts `clientDaemonPipe`); null when there is none to dial. */
   pipe(): Promise<PipeTarget | null>
   /** One proven request (./pipeClient.ts `pipeRequest`): it rejects an answer without the token's proof. */
   request(target: PipeTarget, request: PipeRequest): Promise<PipeReply>
 }
 
 export function processStopCallDeps(dataDir: string, configuredPort: number): StopCallDeps {
-  return { pipe: () => daemonPipe(dataDir, configuredPort), request: pipeRequest }
+  return { pipe: () => clientDaemonPipe(dataDir, configuredPort), request: pipeRequest }
 }
 
 /** Whether the daemon took the stop: it answered 202, with the token's proof. */

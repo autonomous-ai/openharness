@@ -248,7 +248,9 @@ carousel.
 - **Baseline:** a committed JSON file beside the catalog: each check's score keyed by tier, platform, scenario and
   check, and the app scores. Tier B entries are kept per platform; a platform with no baseline entry is graded and
   reported, and only the gate is asserted for it. In this pull request tier B's baseline holds macOS only: Linux is
-  gate-only until a later item adds its entries (PM, 2026-11-21).
+  gate-only until a later item adds its entries (PM, 2026-11-21). Tier B entries hold its untimed results only, and its
+  app scores are made of those, as is the report's delta: a timed one scores the host's clock, which moves between runs
+  of the same commit. The headline still counts it (PM, 2026-11-25).
 - **Report** (printed, and written as JSON and Markdown to `DIAL_EVAL_OUT`, default a temp folder): the score table app ×
   dimension (main set), the held-out table, per-tier and per-platform rows, the gate result with each wrong-session send,
   each failing check with its evidence (the frames, commands, deliveries or log lines it saw), the ranked groups by
@@ -266,6 +268,9 @@ carousel.
   fails. Latency-graded checks are reported, never asserted (they depend on the runner).
 - A score below 95 never fails CI: the eval measures, the ratchet holds.
 - If the baseline run itself shows a wrong-session send, the pull request stops and asks the PM before merging.
+- A pull request that changes a tier A score, the round's or the Harness Pro's (a firmware or daemon fix included),
+  updates the baseline in the same pull request (`--update-baseline`). After a rebase onto a `main` that changed one, the
+  baseline is written again before the push (the PM, 2026-12-07).
 
 ## Local gates
 

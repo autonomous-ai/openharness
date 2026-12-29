@@ -5,8 +5,10 @@ import { localCredentialHeaders } from '../lib/localCredential.js'
 import { daemonFetch, openLocalWs } from '../lib/localTransport.js'
 import type { ClientSocket } from '../lib/clientSocket.js'
 import { deviceSettingsPatchSchema } from '../lib/harnessDevices.js'
+import { helpAsked } from '../lib/helpAsked.js'
 import { frontAppId } from '../cable/hosts/frontApp.js'
 import { REPLACED_LINE, tabOf, type Tab } from '../cable/hosts/tabs.js'
+import { TYPE_LINE_MAX, typingOf, wroteOf } from '../cable/hosts/tabsLines.js'
 import { threadTitleOf } from '../cable/hosts/threadTitle.js'
 import { isNotifyMode, type NotifyMode } from '../cable/notifyMode.js'
 import { askDevices, streamDevices, tellDevices } from './listenerClient.js'
@@ -64,10 +66,13 @@ export const DEVICES_USAGE = `harness hardware — your Harness hardware across 
 Offline computers never receive queued changes. A write is complete only when confirmed.`
 
 export interface DialWatchDeps extends Pick<DevicesClientDeps, 'port' | 'dataDir' | 'machineId' | 'connect'> {
-  /** The Harness Device app writes on it a `{"front":"<bundle id or exe name>"}` line each time the app in front changes,
+  /** The Harness Device app writes on it `{"writes":true}` first, as it answers each write and enter line the watch
+   *  prints, then a `{"front":"<bundle id or exe name>"}` line each time the app in front changes,
    *  a `{"tab":{"app","tty"}}` line each time the selected tab of a tab app in front does, a `{"thread":"<title>"}`
    *  line each time the title of ChatGPT's window in front does, a `{"muted":<bool>}` line each time its Sound item is
-   *  clicked, and a `{"notify":"full"|"you"}` line each time a Notifications item is. */
+   *  clicked, a `{"voiceLang":"<code>"}` line each time a Voice language item is, a `{"notify":"full"|"you"}` line
+   *  each time a Notifications item is, and a `{"wrote":{"id","ok"}}` line each time it ran, or refused, a write or
+   *  enter line the watch printed. */
   stdin: {
     on(event: 'end' | 'close', listener: () => void): unknown
     on(event: 'data', listener: (chunk: Buffer | string) => void): unknown
@@ -77,17 +82,18 @@ export interface DialWatchDeps extends Pick<DevicesClientDeps, 'port' | 'dataDir
   print(line: string): void
   /** stderr: stdout carries only the app's NDJSON. */
   printError(line: string): void
-  /** Tells the devices' own listener which app is in front, which tab is selected in it, or which ChatGPT thread is
-   *  open: true when it took it. `tellDevices` by default. */
-  tell?: (message: { type: 'front'; app: string } | { type: 'tab'; app: string; tty: string } | { type: 'thread'; title: string }) => Promise<boolean>
+  /** Tells the devices' own listener which app is in front, which tab is selected in it, which ChatGPT thread is
+   *  open, or how Harness Device answered a write: true when it took it. `tellDevices` by default. */
+  tell?: (message: { type: 'front'; app: string } | { type: 'tab'; app: string; tty: string } | { type: 'thread'; title: string }
+    | { type: 'wrote'; id: string; ok: boolean }) => Promise<boolean>
   /** Opens the devices' stream of the tabs a swipe or a tap selects, handing on each chunk until it ends or [signal]
    *  aborts: true when it had opened. One asked with `standby` opens only while no other watch holds it.
    *  `streamDevices` by default. */
-  selects?: (message: { type: 'tabs'; standby?: true }, chunk: (data: Buffer) => void, signal: AbortSignal) => Promise<boolean>
+  selects?: (message: { type: 'tabs'; standby?: true; writes?: true }, chunk: (data: Buffer) => void, signal: AbortSignal) => Promise<boolean>
   /** Hands the Notifications setting to the devices' listener, which keeps it: its answer, the status of one that is
    *  not a 200, null for none. `askDevices` by default, bounded at NOTIFY_ANSWER_MS. */
   notifyMode?: (mode: NotifyMode) => Promise<Record<string, unknown> | number | null>
-  /** For this command's tests: the platform the devices' stream is opened for. */
+  /** For this command's tests: the platform the devices' stream is opened for, and whose write lines are printed. */
   platform?: NodeJS.Platform
 }
 
@@ -110,13 +116,19 @@ const SELECT_LINE_MAX = 96
 // devices process that is gone is not asked once a second.
 const STREAM_RETRY_MS = 1_000
 const STREAM_RETRY_MAX_MS = 30_000
-// deviceRequest's bound: a Sound change a hung devices process never answers frees its slot, so the next click is sent.
-const SOUND_ANSWER_MS = 12_000
+// deviceRequest's bound, on every setting's slot: a Sound or Voice language change a hung devices process never answers
+// frees its slot, so the next click is sent.
+const SETTING_ANSWER_MS = 12_000
 // The same bound on a Notifications change: a hung devices process frees its slot, so the next click is sent.
 const NOTIFY_ANSWER_MS = 12_000
-// All of a refused Sound or Notifications change that goes on stderr, and from there into the app's log: a code, never
-// the daemon's words.
+// All of a refused Sound, Voice language or Notifications change that goes on stderr, and from there into the app's log:
+// a code, never the daemon's words.
 const CODE = /^[A-Z][A-Z0-9_]{0,31}$/
+// The languages the dial's voice is heard in: the backend's `VOICE_LANGS` (backend/src/lib/deepgram.ts), which the CLI
+// cannot import, and the ones Desktop offers (desktop/lib/devices/device_settings.dart). A Voice language line names one.
+const VOICE_LANGS = ['en', 'vi', 'es', 'fr', 'ja', 'it', 'de'] as const
+type VoiceLang = (typeof VOICE_LANGS)[number]
+const isVoiceLang = (value: unknown): value is VoiceLang => (VOICE_LANGS as readonly unknown[]).includes(value)
 
 /** One call per line of at most [max] bytes; a longer line is dropped whole, its start included. */
 function lines(max: number, line: (text: string) => void): (chunk: Buffer | string) => void {
@@ -134,27 +146,35 @@ function lines(max: number, line: (text: string) => void): (chunk: Buffer | stri
 }
 
 /**
- * A dial_status reduced to what the menu-bar app shows, so a change of any setting but `muted` and `notify` prints
- * nothing. `muted` only for a dial with an id, the one a Sound change can name; read from the primary's flat fields,
- * never `devices`. `notify`, the Notifications setting, only with a dial attached: it is this computer's, kept by the
- * devices' listener, and the status carries it beside the dial's own settings.
+ * A dial_status reduced to what the menu-bar app shows, so a change of any setting but `muted`, `voiceLang` and `notify`
+ * prints nothing. `muted` and `voiceLang` only for a dial with an id, the one a Sound or Voice language change can name;
+ * read from the primary's flat fields, never `devices`. `voiceLang` only on the settings patch's own pattern, so no
+ * other text of the dial reaches the app. `notify`, the Notifications setting, only with a dial attached: it is this
+ * computer's, kept by the devices' listener, and the status carries it beside the dial's own settings.
  */
 export function dialWatchLine(payload: unknown): string {
   const status = (typeof payload === 'object' && payload !== null ? payload : {}) as Record<string, unknown>
   const line: Record<string, unknown> = { attached: status.attached === true }
   for (const field of DIAL_FIELDS) if (typeof status[field] === 'string') line[field] = status[field]
   const settings = status.settings
-  if (typeof status.id === 'string' && status.id !== '' && typeof settings === 'object' && settings !== null
-    && typeof (settings as Record<string, unknown>).muted === 'boolean') line.muted = (settings as Record<string, unknown>).muted
+  if (typeof status.id === 'string' && status.id !== '' && typeof settings === 'object' && settings !== null) {
+    const { muted, voiceLang } = settings as Record<string, unknown>
+    if (typeof muted === 'boolean') line.muted = muted
+    if (typeof voiceLang === 'string' && deviceSettingsPatchSchema.shape.voiceLang.safeParse(voiceLang).success) line.voiceLang = voiceLang
+  }
   if (line.attached === true && isNotifyMode(status.notify)) line.notify = status.notify
   return JSON.stringify(line)
 }
 
 /**
  * Not runDevicesCommand, which turns every error into 1: the app reads these codes as its probe of the daemon.
- * 3 the daemon cannot be reached (before or after `connected`) or sends no `connected` in 10 s, 4 it has no dial-watch, 0 stdin closed, 1 the usage.
+ * 3 the daemon cannot be reached (before or after `connected`) or sends no `connected` in 10 s, 4 it has no dial-watch, 0 stdin closed or help asked, 1 the usage.
  */
 export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<number> {
+  if (helpAsked(argv)) {
+    deps.print(DEVICES_USAGE)
+    return Promise.resolve(0)
+  }
   if (argv.some(word => word !== '--json')) {
     deps.print(DEVICES_USAGE)
     return Promise.resolve(1)
@@ -236,13 +256,26 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
     // no stream is open, so the two do not take it from each other once a second.
     let replaced = false
     const platform = deps.platform ?? process.platform
+    // Whether Harness Device said on stdin that it answers write and enter lines, taken only on macOS, where it types.
+    // Harness Device 0.1.x never says it and drops them unanswered: the stream then says nothing of writes, and the
+    // devices send no words on it.
+    let writes = false
     const listening = platform === 'win32' || devicesListenerPath(dataDir, platform) !== null
     const selects = deps.selects ?? ((message, chunk, signal) => streamDevices(dataDir, message, chunk, { signal }))
-    // A select as Harness Device reads it: the tab, and `"raise":true` for a tap's. Nothing else of the line goes on.
-    const printSelect = (line: string): void => {
+    // A write or enter line goes on as its checked fields alone, only to a Harness Device that said writes. A select as
+    // Harness Device reads it: the tab, and `"raise":true` for a tap's. Nothing else of the line goes on, and none of it
+    // reaches stderr: the watch's stderr is Harness Device's log line by line (DA/cli.rs).
+    const printStreamLine = (line: string): void => {
       if (settled) return
       let value: unknown
       try { value = JSON.parse(line) } catch { return }
+      const typing = typingOf(value)
+      if (typing) {
+        // typingOf refuses a lone surrogate, which Harness Device cannot read into its text.
+        if (writes) deps.print(JSON.stringify(typing))
+        return
+      }
+      if (Buffer.byteLength(line) > SELECT_LINE_MAX) return
       const selected = tabOf(value)
       if (!selected) return
       const { raise } = value as { raise?: unknown }
@@ -254,9 +287,11 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
       clearTimeout(reopen)
       stream = new AbortController()
       let taken = false
-      // Lines of its own: the start of a line an ended stream left never joins the next stream's first.
-      const read = lines(SELECT_LINE_MAX, line => { if (line === REPLACED_LINE) taken = true; else printSelect(line) })
-      void selects(replaced ? { type: 'tabs', standby: true } : { type: 'tabs' }, read, stream.signal).then(hadOpened => {
+      // Lines of its own: the start of a line an ended stream left never joins the next stream's first. TYPE_LINE_MAX
+      // counts the newline, which a line handed on has not.
+      const read = lines(TYPE_LINE_MAX - 1, line => { if (line === REPLACED_LINE) taken = true; else printStreamLine(line) })
+      const message = { type: 'tabs' as const, ...(replaced && { standby: true as const }), ...(writes && { writes: true as const }) }
+      void selects(message, read, stream.signal).then(hadOpened => {
         stream = undefined
         if (settled) return
         if (hadOpened) {
@@ -271,32 +306,49 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
     }
     // Whether the daemon answered with dial-watch: before that, only machine_select goes on the socket.
     let answered = false
-    // The dial the last status named, the one a Sound line changes; the change on the socket, and the newest line read
-    // meanwhile, kept with the dial it was read for. Fast clicks never queue up, and a dial that became the primary
-    // since is never changed by a click made for another.
+    // The dial the last status named, the one a Sound or Voice language line changes.
     let dialId: string | undefined
-    let sounding: { requestId: string; timer: ReturnType<typeof setTimeout> } | undefined
-    let waiting: { id: string; muted: boolean } | undefined
-    const sendSound = (id: string, muted: boolean): void => {
-      const requestId = randomUUID()
-      sounding = { requestId, timer: setTimeout(() => soundDone('NO_ANSWER'), SOUND_ANSWER_MS) }
-      socket!.send(JSON.stringify({ type: 'harness_device_settings', payload: { id, patch: { muted }, requestId } }))
+    // A setting of the dial changed from a line, under its own word on stderr: the change on the socket, and the newest
+    // line read meanwhile, kept with the dial it was read for. Fast clicks never queue up, and a dial that became the
+    // primary since is never changed by a click made for another. Each setting has a slot of its own, so a Sound click
+    // never waits behind a Voice language one, nor is freed by its answer.
+    const dialSetting = <T>(key: 'muted' | 'voiceLang', word: 'sound' | 'voice') => {
+      let inFlight: { requestId: string; timer: ReturnType<typeof setTimeout> } | undefined
+      let waiting: { id: string; value: T } | undefined
+      const send = (id: string, value: T): void => {
+        const requestId = randomUUID()
+        inFlight = { requestId, timer: setTimeout(() => done('NO_ANSWER'), SETTING_ANSWER_MS) }
+        socket!.send(JSON.stringify({ type: 'harness_device_settings', payload: { id, patch: { [key]: value }, requestId } }))
+      }
+      // The change on the socket answered, or not in time: a failure is one line, and what waited is sent.
+      const done = (failure?: string): void => {
+        clearTimeout(inFlight?.timer)
+        inFlight = undefined
+        if (failure) deps.printError(`${word}: ${failure}`)
+        const next = waiting
+        waiting = undefined
+        if (next) send(next.id, next.value)
+      }
+      return {
+        change(value: T): void {
+          if (!answered) return deps.printError(`${word}: NOT_CONNECTED`)
+          if (!dialId) return deps.printError(`${word}: NO_DIAL`)
+          if (inFlight) waiting = { id: dialId, value }
+          else send(dialId, value)
+        },
+        // True only for the answer to its own change on the socket: another request's, or one that came after its
+        // 12 s, frees no slot.
+        answer(reply: { requestId?: unknown; ok?: unknown; error?: unknown } | null | undefined): boolean {
+          if (!inFlight || reply?.requestId !== inFlight.requestId) return false
+          // The daemon's own words (a path, a newline) never reach stderr: only a code does.
+          done(reply.ok === true ? undefined : typeof reply.error === 'string' && CODE.test(reply.error) ? reply.error : 'FAILED')
+          return true
+        },
+        stop(): void { clearTimeout(inFlight?.timer) },
+      }
     }
-    // The change on the socket answered, or not in time: a failure is one line, and what waited is sent.
-    const soundDone = (failure?: string): void => {
-      clearTimeout(sounding?.timer)
-      sounding = undefined
-      if (failure) deps.printError(`sound: ${failure}`)
-      const next = waiting
-      waiting = undefined
-      if (next) sendSound(next.id, next.muted)
-    }
-    const sound = (muted: boolean): void => {
-      if (!answered) return deps.printError('sound: NOT_CONNECTED')
-      if (!dialId) return deps.printError('sound: NO_DIAL')
-      if (sounding) waiting = { id: dialId, muted }
-      else sendSound(dialId, muted)
-    }
+    const sound = dialSetting<boolean>('muted', 'sound')
+    const voice = dialSetting<VoiceLang>('voiceLang', 'voice')
     // Whether the last status said a dial is attached: the menu offers Notifications only then, though the setting is
     // this computer's. A change goes to the devices' listener, which keeps it, one at a time; the newest line read
     // meanwhile waits. The line moves only with the dial_status the devices send once they have kept it.
@@ -333,7 +385,8 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
       clearTimeout(tabGap)
       clearTimeout(threadGap)
       clearTimeout(reopen)
-      clearTimeout(sounding?.timer)
+      sound.stop()
+      voice.stop()
       stream?.abort()
       deps.stdin.pause()
       try { socket?.close() } catch { /* already closed */ }
@@ -359,12 +412,26 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
     deps.stdin.on('close', quit)
     deps.stdin.on('data', lines(FRONT_LINE_MAX, line => {
       if (settled) return
-      let value: { front?: unknown; tab?: unknown; thread?: unknown; muted?: unknown; notify?: unknown } | null
+      let value: { front?: unknown; tab?: unknown; thread?: unknown; muted?: unknown; voiceLang?: unknown; notify?: unknown; wrote?: unknown; writes?: unknown } | null
       try { value = JSON.parse(line) } catch { return }
+      // Harness Device's first line, `writes` alone, taken once: a stream already open without it is let go, and opened
+      // again saying it on its usual wait.
+      if (value?.writes === true && Object.keys(value).length === 1) {
+        if (platform !== 'darwin' || writes) return
+        writes = true
+        stream?.abort()
+        return
+      }
       // The Sound item's click: exactly one boolean `muted`, so no other line, nor a key beside it, changes the dial.
-      if (typeof value?.muted === 'boolean' && Object.keys(value).length === 1) return sound(value.muted)
+      if (typeof value?.muted === 'boolean' && Object.keys(value).length === 1) return sound.change(value.muted)
+      // A Voice language item's click, held to the same: exactly one of the seven, alone.
+      if (isVoiceLang(value?.voiceLang) && Object.keys(value).length === 1) return voice.change(value.voiceLang)
       // A Notifications item's click, held to the same: exactly one known mode, alone.
       if (isNotifyMode(value?.notify) && Object.keys(value).length === 1) return notify(value.notify)
+      // Harness Device's answer to a write, `wrote` alone: told at once, each in a tell of its own, as the devices wait
+      // on each id up to TYPE_ANSWER_MS.
+      const wrote = wroteOf(value?.wrote)
+      if (wrote && Object.keys(value!).length === 1) return void tell({ type: 'wrote', ...wrote })
       // The title of ChatGPT's window, held to the same: `thread` alone, and the rule Harness Device keeps.
       const title = threadTitleOf(value?.thread)
       if (title !== null && Object.keys(value!).length === 1) {
@@ -405,11 +472,9 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
         }
         if (frame?.type === 'harness_device_settings_result') {
           const reply = frame.payload as { requestId?: unknown; ok?: unknown; error?: unknown } | null | undefined
-          // Another request's answer, or one that came after its 12 s: it frees no slot.
-          if (!sounding || reply?.requestId !== sounding.requestId) return
-          if (reply.ok === true) return soundDone()
-          // The daemon's own words (a path, a newline) never reach stderr: only a code does.
-          return soundDone(typeof reply.error === 'string' && CODE.test(reply.error) ? reply.error : 'FAILED')
+          // The slot whose change it answers takes it; one that answers neither is dropped.
+          if (!sound.answer(reply)) voice.answer(reply)
+          return
         }
         if (frame?.type !== 'dial_status' || typeof frame.payload !== 'object' || frame.payload === null) return
         // The devices process usually starts with the dial, after this watch: it hears the app in front as the dial attaches.
@@ -466,7 +531,7 @@ function observed(reply: Record<string, unknown>, id: string): Record<string, un
 export async function devicesCommand(argv: string[], deps: DevicesClientDeps): Promise<Record<string, unknown>> {
   const words = argv.filter(word => word !== '--json')
   const command = words.shift() ?? 'list'
-  if (command === 'help' || command === '--help') return { help: DEVICES_USAGE }
+  if (command === 'help' || helpAsked(argv)) return { help: DEVICES_USAGE }
   if (command !== 'list' && command !== 'set') throw new Error(DEVICES_USAGE)
   const options: Record<string, string> = {}
   if (command === 'list' && words.length) throw new Error(DEVICES_USAGE)

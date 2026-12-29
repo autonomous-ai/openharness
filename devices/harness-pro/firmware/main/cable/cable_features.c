@@ -15,6 +15,10 @@ uint32_t cable_features_parse(const cJSON *welcome)
         if (!strcmp(item->valuestring, "resync")) result |= CABLE_FEATURE_RESYNC;
         if (!strcmp(item->valuestring, "apps.switch")) result |= CABLE_FEATURE_APPS_SWITCH;
         if (!strcmp(item->valuestring, "question.tier")) result |= CABLE_FEATURE_QUESTION_TIER;
+        if (!strcmp(item->valuestring, "needs")) result |= CABLE_FEATURE_NEEDS;
+        if (!strcmp(item->valuestring, "needsText")) result |= CABLE_FEATURE_NEEDS_TEXT;
+        if (!strcmp(item->valuestring, "needsIgnore")) result |= CABLE_FEATURE_NEEDS_IGNORE;
+        if (!strcmp(item->valuestring, "ask")) result |= CABLE_FEATURE_ASK;
     }
     return result;
 }

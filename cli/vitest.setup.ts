@@ -12,7 +12,7 @@
  * fake the spec put on PATH. `src/config/envIsolation.spec.ts` pins both.
  */
 import { afterAll, vi } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { removeRoot, removeRootSync } from './src/testing/removeRoot.js'
@@ -35,18 +35,44 @@ for (const name of Object.keys(process.env)) if (name.startsWith('HARNESSD_')) d
 // ~/.codex/sessions (homes, sessionRepair), read ~/.codex/config.toml (dsh/runtime), ~/.harness/computer-id
 // (serviceProcess) and ~/.harness/runtime/current-node (hooks). CI's runner has an empty home, so nothing
 // there showed it. A spec that wants a home of its own still sets one.
-const home = process.env.HOME = mkdtempSync(join(tmpdir(), 'adapter-test-home-'))
+// Short on Windows, where the temporary folder goes inside it (below): store/tools' specs keep a temporary root of 60
+// bytes at most (store/tools/test-folders.mjs), and C:\Users\<name>\AppData\Local\Temp takes 36 already.
+const home = process.env.HOME = mkdtempSync(join(tmpdir(), process.platform === 'win32' ? 'h-' : 'adapter-test-home-'))
+// Windows' own name for it too: a run from source follows it there (src/lib/accountHome.ts FOLLOWS_ENV_HOME), and a
+// run whose home is not this throwaway one is refused before any spec can write the account's profile (#5070).
+process.env.USERPROFILE = home
+// And its temporary folder inside it, as a Windows profile holds its own (AppData\Local\Temp): state a spec makes in
+// tmpdir() is then inside the profile, the one place Windows state is trusted (lib/secureState.ts windowsStateRoots).
+if (process.platform === 'win32') {
+  process.env.TEMP = process.env.TMP = join(home, 'T')
+  mkdirSync(process.env.TEMP)
+}
+if ((await import('./src/lib/accountHome.js')).accountHome() !== home) {
+  throw new Error('vitest.setup: the home is not the throwaway one, so no spec runs')
+}
+// Loaded again by each spec that needs it, under that spec's own mocks of node:os.
+vi.resetModules()
 // And no engine's or desktop's folder handed down from the shell that ran the suite (a Codex or Claude Code
 // session sets some of these for its own children), which would outrank that home. Nor an engine's binary: the
 // daemon's own lookup (lib/engineBin.ts) takes CLAUDE_PATH and the rest first, so a spec that looks for `claude` there
 // would find, and run, the developer's. Nor the account's runtime folder, where Linux puts a socket too long for its
-// folder (lib/localSocket.ts): a spec's socket would land in the developer's, or CI's, and not where the spec looks.
+// folder (lib/localSocket.ts): a spec's socket would land in the developer's, or CI's, and not where the spec looks. Nor
+// the file config/loadEnv.ts reads as config/env loads: it would set any of these again after they are gone. Every variable
+// that can name a path is here, or in src/testing/vitestSetupVariables.spec.ts with why not.
 for (const name of [
+  'HARNESS_ENV_FILE', 'DOTENV_CONFIG_PATH',
   'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'CLAUDE_PROJECTS_DIR', 'GROK_HOME', 'COPILOT_HOME', 'CURSOR_HOME', 'CURSOR_CONFIG_DIR',
   'CURSOR_DATA_DIR', 'HERMES_HOME', 'PI_HOME', 'PI_CODING_AGENT_DIR', 'PI_CODING_AGENT_SESSION_DIR', 'COMMANDCODE_HOME',
   'AGY_HOME', 'AGY_CONFIG_DIR', 'OPENCODE_DB', 'KILO_DB', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR',
   'CLAUDE_PATH', 'CODEX_PATH', 'CURSOR_PATH', 'OPENCODE_PATH', 'PI_PATH', 'OMP_PATH', 'HERMES_PATH', 'COMMANDCODE_PATH',
   'DEVIN_PATH', 'MUSE_PATH', 'AMP_PATH', 'KILO_PATH', 'GROK_PATH', 'AGY_PATH', 'COPILOT_PATH', 'OPENCLAW_PATH',
+  'OPENCLAW_HOME', 'OPENCLAW_STATE_DIR', 'OPENCODE_DATA_DIR', 'OPENCODE_PLUGIN_DIR', 'KILO_DATA_DIR', 'KILO_PLUGIN_DIR',
+  'DEVIN_HOME', 'DEVIN_CONFIG_PATH', 'MUSE_HOME', 'MUSE_CONFIG_DIR', 'AMP_PLUGIN_DIR', 'AMP_SESSIONS_DIR', 'AMP_STATE_DIR',
+  'ORI_CREDENTIALS_PATH',
+  'HARNESS_CODEX_APP_BIN', 'HARNESS_CURSOR_BIN', 'HARNESS_VSCODE_BIN', 'HARNESS_ORCA_APP_BIN', 'HARNESS_OPEN_BIN',
+  'HARNESS_GRID_BIN', 'HARNESS_TUI_BIN',
+  'ADAPTER_CLI_DIR', 'ADAPTER_COMPUTER_ID_FILE', 'HARNESS_AGENT_MESSAGES_DIR', 'HARNESS_BIN_DIR', 'HARNESS_DEVICES_DIR',
+  'HARNESS_LOGS_DIR', 'HARNESS_PTY_DIR',
 ]) delete process.env[name]
 
 const data = process.env.ADAPTER_DATA_DIR = mkdtempSync(join(tmpdir(), 'adapter-test-data-'))
@@ -87,6 +113,10 @@ process.env.HARNESS_HOOK_ROUTES_DIR = join(process.env.ADAPTER_DATA_DIR, 'hook-r
 // holds today (a published catalog turned a fixture registry of two into the live shelf of 23).
 // Loopback port 9 refuses at once, so the live catalog falls back to the registry each test stubs.
 process.env.HARNESS_STORE_CATALOG_URL ??= 'http://127.0.0.1:9/catalog.json'
+// Every spec that greets a dial asks for firmware: from the release server it fetched the manifest and a 2.7 MB image,
+// and an offer that landed after its spec wrote into a folder being removed (devices.spec.ts, CI, 2026-12-05). Never
+// taken from outside: no unit spec may reach the release server. Specs of the offer stub the host's firmwareFor.
+process.env.CABLE_FW_MANIFEST_URL = 'http://127.0.0.1:9/firmware.json'
 // Last: everything above is in place, so `config/testIsolation.ts` may let `env.ts` load.
 process.env.HARNESS_TEST_ISOLATED = '1'
 
@@ -97,8 +127,6 @@ vi.mock('./src/lib/agentTmp.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./src/lib/agentTmp.js')>()
   return {
     ...real,
-    agentTmpLaunch: vi.fn((engine: Parameters<typeof real.agentTmpLaunch>[0], skill: Parameters<typeof real.agentTmpLaunch>[1],
-      deps?: Parameters<typeof real.agentTmpLaunch>[2]) => deps ? real.agentTmpLaunch(engine, skill, deps) : { env: {}, args: [] }),
     agentTmpRoot: vi.fn((deps?: Parameters<typeof real.agentTmpRoot>[0]) => deps ? real.agentTmpRoot(deps) : null),
   }
 })

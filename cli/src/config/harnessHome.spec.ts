@@ -3,10 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync 
 import { homedir, tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import {
-  HARNESS_ENTRIES, harnessPath, harnessPathText, harnessRoot, harnessRoots, legacyHarnessHome, legacyHarnessPath, xdgRoots,
-  type HarnessEntry, type HomeLook,
-} from './harnessHome.js'
+import { HARNESS_ENTRIES, harnessPath, harnessPathText, harnessRoot, harnessRoots, legacyHarnessHome, legacyHarnessPath, xdgRoots, type HarnessEntry, type HomeLook } from './harnessHome.js'
 
 // The spec's table (docs/plans/2026-11-18-harness-paths-design.md), written out by hand.
 const TABLE: Record<string, 'data' | 'state'> = {
@@ -18,6 +15,7 @@ const TABLE: Record<string, 'data' | 'state'> = {
   bin: 'data',
   dsh: 'data',
   'claude-profiles': 'data',
+  'codex-profiles': 'data',
   'desktop-app-v2': 'data',
   'viewer-app-v2': 'data',
   tui: 'data',
@@ -26,6 +24,7 @@ const TABLE: Record<string, 'data' | 'state'> = {
   'grid-fleet': 'data',
   community: 'data',
   'orca-plugin': 'data',
+  'claude-marketplace': 'data',
   memory: 'data',
   logs: 'state',
   runtime: 'state',
@@ -176,10 +175,13 @@ describe('Harness\'s home folder', () => {
     expect(inShell(harnessPathText('run', '$HOME', 'linux', look([], inside), '/h'), '/h')).toBe(`/h/${odd}/harness/run`)
   })
 
-  // The core's process loads this module (src/architecture.coreFiles.txt), so it may load nothing beyond Node.
-  it('loads nothing but node:os, node:path and node:fs', () => {
-    const source = readFileSync(new URL('./harnessHome.ts', import.meta.url), 'utf8')
-    const loaded = [...source.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)].map((match) => match[1])
-    expect(loaded.filter((name) => !['node:os', 'node:path', 'node:fs'].includes(name))).toEqual([])
+  // The core's process loads this module (src/architecture.coreFiles.txt), so it may load nothing beyond Node, but the
+  // account's home, which loads nothing beyond node:os (an optional package's bundle takes it too, companions/build.mjs).
+  it('loads nothing but node:os, node:path, node:fs and the account\'s home', () => {
+    const loads = (url: URL) => [...readFileSync(url, 'utf8').matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)]
+      .map((match) => match[1])
+    expect(loads(new URL('./harnessHome.ts', import.meta.url))
+      .filter((name) => !['node:os', 'node:path', 'node:fs', '../lib/accountHome.js'].includes(name))).toEqual([])
+    expect(loads(new URL('../lib/accountHome.ts', import.meta.url))).toEqual(['node:os'])
   })
 })

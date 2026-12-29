@@ -38,6 +38,18 @@ describe('paired Grid fleet commands', () => {
     expect((await call).ok).toBe(true)
     expect(existsSync(started)).toBe(true)
   })
+  it('starts nothing for a cancel that came while an install held the call back', async () => {
+    const dir=mkdtempSync(join(tmpdir(), 'grid-fleet-started-')); directories.push(dir)
+    const started=join(dir, 'started')
+    const rpc=fixture(`require('node:fs').writeFileSync(${JSON.stringify(started)}, '');process.exit(0)`)
+    let finish: () => void = () => {}
+    const install=withGridCallsPaused(() => new Promise<void>((resolve) => { finish = resolve }))
+    const call=rpc.run('owner','cancelled',{args:['pull'],timeoutMs:10_000})
+    expect(rpc.cancel('owner','cancelled')).toBe(true)
+    finish(); await install
+    expect(await call).toEqual({ok:false,code:124,stdout:'',stderr:'',error:'Grid command interrupted. Verify the target state before retrying.'})
+    expect(existsSync(started)).toBe(false)
+  })
   it('keeps timeout failures even when a child handles SIGTERM with exit zero', async () => {
     const rpc=fixture("process.on('SIGTERM',()=>process.exit(0));setInterval(()=>{},1000)")
     const result=await rpc.run('owner','timeout',{args:['join'],timeoutMs:200})

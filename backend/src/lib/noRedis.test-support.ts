@@ -5,7 +5,7 @@
 // Here every client stays unconnected: its commands fail at once, as in a Redis outage, and a subscription waits.
 // A file that stubs ioredis or the bus itself keeps its own stub. Every file that needs real clients calls
 // vi.unmock('ioredis'): against a fake server of its own (redisGuard.test.ts), or a real Redis (redisRateCounter.test.ts
-// where redis-server is installed; terminalRouteRedis.test.ts with REDIS_TEST_URL).
+// where redis-server is installed; terminalRouteRedis.test.ts and redisVoiceSlots.test.ts with REDIS_TEST_URL).
 import { vi } from 'vitest'
 
 vi.mock('ioredis', async original => {

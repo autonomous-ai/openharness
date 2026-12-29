@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readLastAnswer } from '../../../../cable/hosts/lastAnswer.js'
-import { ptyMaker } from '../../../../cable/hosts/scannedApp.js'
+import { readRecord } from '../../../../cable/hosts/record.js'
+import { ptyMaker, scannedApps } from '../../../../cable/hosts/scannedApp.js'
 import type { InboxAnswer, InboxPoll } from '../../../../core/deviceHookCalls.js'
 import type { ObservedEvent, ObservedHookEvent } from '../../../../core/observedHook.js'
 import { lastCursorTurnText } from '../../../../engines/cursor/normalizer.js'
-import { claudeSession, editorSession, orcaSession, thread } from '../../catalog.js'
+import { claudeSession, editorSession, itermSession, orcaChat, orcaSession, thread } from '../../catalog.js'
 import { orcaPaneHandle, orcaTerminalHandle, type Delivery, type Platform, type Scenario, type SessionKey, type StepOf } from '../../types.js'
 import { machine } from '../machine.js'
 import type { TierAWorld } from '../world.js'
@@ -59,6 +60,8 @@ function fakeWorld(platform: Platform, of: Scenario = scenario) {
   const root = mkdtempSync(join(tmpdir(), 'dial-eval-sessions-'))
   roots.push(root)
   machine.reset()
+  // iTerm2's server is copied under the world's home, as the world names it for an iTerm2 scenario.
+  machine.itermHome = root
   const told: ObservedEvent[] = []
   const polls: Array<{ poll: InboxPoll; answer(a: InboxAnswer): void; open: boolean }> = []
   const gone: string[] = []
@@ -76,7 +79,7 @@ function fakeWorld(platform: Platform, of: Scenario = scenario) {
     },
   }
   const world = {
-    scenario: of, platform, machine,
+    scenario: of, platform, machine, panes: new Map<string, SessionKey>(),
     ports: { devices },
     folders: { claudeProjects: join(root, 'projects'), codexSessions: join(root, 'codex', 'sessions'),
       cursorProjects: join(root, 'cursor', 'projects'), codexHomes: join(root, 'codex-homes') },
@@ -371,6 +374,22 @@ describe("tier A's live sessions", () => {
     expect(titles('turn-start')).toEqual(said)
   })
 
+  it("a Claude Code's own process record says who drives it: the Claude app's names its title and the app's id, the panel's and a "
+    + "terminal's the name the person gave", async () => {
+    const records = (w: ReturnType<typeof fakeWorld>) => [join(w.world.folders.claudeProjects, '..', 'sessions')]
+    const read = (w: ReturnType<typeof fakeWorld>, sessionId: string) => {
+      const { pid, record } = machine.owners.get(sessionId)!
+      return readRecord({ pid, record, sessionId }, { records: records(w) })
+    }
+    const app = fakeWorld('darwin')
+    await app.hook('a', 'start')
+    expect(await read(app, a.id)).toEqual({ name: 'Eval Alpha', hostSession: a.localId })
+    const editor = fakeWorld('darwin', editors)
+    for (const key of ['a', 'd']) await editor.hook(key, 'start')
+    expect(await read(editor, sessionOf('a').id)).toEqual({ name: 'Eval Alpha' })
+    expect(await read(editor, sessionOf('d').id)).toEqual({ name: 'Eval Delta' })
+  })
+
   it("the mod polls for every Claude Code session, the panel's included", async () => {
     const w = fakeWorld('darwin', editors)
     for (const key of ['a', 'd', 'b', 'c', 'e']) await w.hook(key, 'start')
@@ -436,11 +455,13 @@ describe("tier A's Orca agents", () => {
     const shell = machine.processes.get(agent.ppid)!
     return { agent, shell, maker: machine.processes.get(shell.ppid)! }
   }
+  /** Orca's terminal host's parent: init, or on Linux Orca's main process by its name. */
+  const hostParent = (host: { ppid: number }) => host.ppid === 1 ? 1 : basename(machine.processes.get(host.ppid)!.executable)
   const ORCA_BUNDLE = 'com.stablyai.orca'
 
   it("an Orca agent runs on its shell's tty under Orca's terminal host, on no tty, named Orca Agents on macOS and "
     + 'orca-agents on Linux', async () => {
-    for (const [platform, host, tty] of [['darwin', 'Orca Agents', /^ttys0\d\d$/], ['linux', 'orca-agents', /^pts\/\d+$/]] as const) {
+    for (const [platform, host, tty, parent] of [['darwin', 'Orca Agents', /^ttys0\d\d$/, 1], ['linux', 'orca-agents', /^pts\/\d+$/, 'orca-ide']] as const) {
       const w = fakeWorld(platform, orcaAgents())
       await w.hook('a', 'start')
       await w.hook('b', 'start')
@@ -448,7 +469,7 @@ describe("tier A's Orca agents", () => {
       for (const { agent, shell, maker } of [a, b]) {
         expect(agent.tty).toMatch(tty)
         expect(shell.tty).toBe(agent.tty)
-        expect([basename(maker.executable), maker.tty, maker.ppid]).toEqual([host, undefined, 1])
+        expect([basename(maker.executable), maker.tty, hostParent(maker)]).toEqual([host, undefined, parent])
         // The devices' own maker check names Orca's host.
         expect(ptyMaker(agent.pid, [...machine.processes.values()]), platform).toEqual({ pid: maker.pid, host: 'orca' })
       }
@@ -475,7 +496,7 @@ describe("tier A's Orca agents", () => {
     }
   })
 
-  it("its hook says ORCA_AGENT_SESSION_ID and its handle on every platform, and Orca's bundle id on macOS alone", async () => {
+  it("its hook says ORCA_AGENT_SESSION_ID, its handle and Orca's TERM_PROGRAM on every platform, and Orca's bundle id on macOS alone", async () => {
     for (const platform of PLATFORMS) {
       const w = fakeWorld(platform, orcaAgents())
       await w.hook('a', 'start')
@@ -483,9 +504,9 @@ describe("tier A's Orca agents", () => {
       const [a, b] = orcaAgents().sessions
       const bundle = platform === 'darwin' ? { __CFBundleIdentifier: ORCA_BUNDLE } : {}
       expect(toldOf(w.told, a!.id)).toMatchObject({ engine: 'claude', cwd: '/work/eval-w1', title: 'Eval Alpha' })
-      expect(toldOf(w.told, a!.id).hostHints).toEqual({ ORCA_AGENT_SESSION_ID: 'eval-orca-a', ORCA_TERMINAL_HANDLE: orcaTerminalHandle('a'), ...bundle })
+      expect(toldOf(w.told, a!.id).hostHints).toEqual({ ORCA_AGENT_SESSION_ID: 'eval-orca-a', ORCA_TERMINAL_HANDLE: orcaTerminalHandle('a'), TERM_PROGRAM: 'Orca', ...bundle })
       expect(toldOf(w.told, b!.id).engine).toBe('codex')
-      expect(toldOf(w.told, b!.id).hostHints).toEqual({ ORCA_AGENT_SESSION_ID: 'eval-orca-b', ORCA_TERMINAL_HANDLE: orcaTerminalHandle('b'), ...bundle })
+      expect(toldOf(w.told, b!.id).hostHints).toEqual({ ORCA_AGENT_SESSION_ID: 'eval-orca-b', ORCA_TERMINAL_HANDLE: orcaTerminalHandle('b'), TERM_PROGRAM: 'Orca', ...bundle })
     }
   })
 
@@ -493,9 +514,52 @@ describe("tier A's Orca agents", () => {
     for (const platform of PLATFORMS) {
       const w = fakeWorld(platform, orcaAgents())
       await w.hook('n', 'start')
-      expect(toldOf(w.told, orcaAgents().sessions[4]!.id).hostHints).toEqual({ ORCA_AGENT_SESSION_ID: 'eval-orca-n',
+      expect(toldOf(w.told, orcaAgents().sessions[4]!.id).hostHints).toEqual({ ORCA_AGENT_SESSION_ID: 'eval-orca-n', TERM_PROGRAM: 'Orca',
         ...(platform === 'darwin' ? { __CFBundleIdentifier: ORCA_BUNDLE } : {}) })
     }
+  })
+
+  /** A pane's agent and two chats of Orca's in w1: c's Claude Code runs, r runs nothing. */
+  const chats = (): Scenario => ({ ...orcaAgents(), sessions: [orcaSession('a'), orcaChat('c', 'live'), orcaChat('r', 'resting')] })
+
+  it("a live chat's Claude Code runs under Orca's provider under its terminal host, on no terminal and in no shell, and its "
+    + 'hook names its Orca session, no handle, and the mod polls for it', async () => {
+    const hosts: Readonly<Record<Platform, string>> = { darwin: 'Orca Agents', linux: 'orca-agents', win32: 'Orca.exe' }
+    for (const platform of PLATFORMS) {
+      const w = fakeWorld(platform, chats())
+      await w.hook('a', 'start')
+      await w.hook('c', 'start')
+      const c = chats().sessions[1]!
+      expect(toldOf(w.told, c.id)).toMatchObject({ engine: 'claude', cwd: '/work/eval-w1', title: 'Eval Charlie' })
+      expect(toldOf(w.told, c.id).hostHints, platform).toEqual({ ORCA_AGENT_SESSION_ID: 'eval-orca-c',
+        ...(platform === 'darwin' ? { __CFBundleIdentifier: ORCA_BUNDLE } : {}) })
+      const agent = machine.processes.get(agentPid(w.world, 'c')!)!
+      const provider = machine.processes.get(agent.ppid)!
+      const host = machine.processes.get(provider.ppid)!
+      expect([agent.executable, agent.tty, provider.executable, provider.tty, basename(host.executable), hostParent(host)], platform)
+        .toEqual(['claude', undefined, 'orca-provider-exec', undefined, hosts[platform], platform === 'linux' ? 'orca-ide' : 1])
+      // The same host as the pane's terminal's: Orca's one.
+      expect(host.pid, platform).toBe(chainOf(w.world, 'a').maker.pid)
+      // On no terminal: the devices' maker check finds none, and the world opens no pane of it.
+      expect(ptyMaker(agent.pid, [...machine.processes.values()]), platform).toBeUndefined()
+      expect([shellOf(w.world, 'c'), orcaHandleOf(w.world, 'c')], platform).toEqual([undefined, undefined])
+      // Harness's plugin loads in a chat's Claude Code too: the mod's route for its words (the chats plan's Task 0).
+      expect(w.open(), platform).toEqual([chats().sessions[0]!.id, c.id])
+    }
+  })
+
+  it("Orca's quit ends a chat's provider with its agent, and its host", async () => {
+    const w = fakeWorld('darwin', chats())
+    await w.hook('a', 'start')
+    await w.hook('c', 'start')
+    await sessionsSteps.quit(w.world, { kind: 'quit', app: 'orca' })
+    expect([...machine.processes.values()]).toEqual([])
+  })
+
+  it('a resting chat runs nothing: a hook naming it is the scenario\'s mistake', async () => {
+    const w = fakeWorld('darwin', chats())
+    await expect(w.hook('r', 'start')).rejects.toThrow(/r is a resting chat/)
+    expect([w.told, [...machine.processes.values()]]).toEqual([[], []])
   })
 
   it('under tmux its hook adds TMUX_PANE, and its agent runs under a tmux server', async () => {
@@ -506,10 +570,10 @@ describe("tier A's Orca agents", () => {
       expect(hints).toMatchObject({ ORCA_AGENT_SESSION_ID: 'eval-orca-t', ORCA_TERMINAL_HANDLE: orcaTerminalHandle('t') })
       expect(hints.TMUX_PANE).toMatch(/^%\d+$/)
       const { agent, shell, maker: server } = chainOf(w.world, 't')
-      expect([shell.tty, server.executable, server.tty, server.ppid]).toEqual([agent.tty, 'tmux', undefined, 1])
+      expect([shell.tty, basename(server.executable), server.tty, server.ppid]).toEqual([agent.tty, 'tmux', undefined, 1])
       expect(ptyMaker(agent.pid, [...machine.processes.values()])).toEqual({ pid: server.pid, host: 'tmux' })
       // The pane Orca made runs tmux's client, on the pane's own terminal under Orca's host.
-      const client = [...machine.processes.values()].find((p) => p.executable === 'tmux' && p.tty !== undefined)!
+      const client = [...machine.processes.values()].find((p) => basename(p.executable) === 'tmux' && p.tty !== undefined)!
       const paneShell = machine.processes.get(client.ppid)!
       expect(client.tty).not.toBe(agent.tty)
       expect(paneShell.tty).toBe(client.tty)
@@ -542,6 +606,35 @@ describe("tier A's Orca agents", () => {
     expect(keyOfOrcaHandle(w.world, orcaTerminalHandle('a'))).toBeUndefined()
   })
 
+  /** a in w1's tab 0; c and d under one tmux in tab 1, its splits 0 and 1, d a Codex; e under a tmux of its own in tab 2. */
+  const sharedTab = (): Scenario => ({ ...orcaAgents(), sessions: [orcaSession('a'), orcaSession('c', { tmux: true, tab: 1 }),
+    orcaSession('d', { tmux: true, tab: 1, split: 1, engine: 'codex' }), orcaSession('e', { tmux: true, tab: 2 })] })
+
+  it('two Orca sessions under tmux in one tab share its Orca shell, tty and handle, which ends with the last of them', async () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const w = fakeWorld(platform, sharedTab())
+      // d starts first: the tab's handle is still c's, its lowest split's.
+      await w.hook('d', 'start')
+      await w.hook('c', 'start')
+      const [, c, d] = sharedTab().sessions
+      const lead = orcaTerminalHandle('c')
+      expect([c, d].map((s) => toldOf(w.told, s!.id).hostHints.ORCA_TERMINAL_HANDLE), platform).toEqual([lead, lead])
+      expect([orcaHandleOf(w.world, 'c'), orcaHandleOf(w.world, 'd')], platform).toEqual([lead, lead])
+      // One Orca shell under Orca's host, running the one tmux client, on its own tty; both agents are tmux's.
+      const clients = () => [...machine.processes.values()].filter((p) => basename(p.executable) === 'tmux' && p.tty !== undefined)
+      expect(clients(), platform).toHaveLength(1)
+      const shell = machine.processes.get(clients()[0]!.ppid)!
+      expect([shell.tty, shellOf(w.world, 'c'), shellOf(w.world, 'd')], platform).toEqual([clients()[0]!.tty, shell.pid, shell.pid])
+      expect([...machine.processes.values()].filter((p) => p.ppid === shell.ppid).map((p) => p.pid), platform).toEqual([shell.pid])
+      for (const key of ['c', 'd']) expect(chainOf(w.world, key).maker.executable, platform).toMatch(/tmux$/)
+      // The lead's pane closing leaves the tab's shell and handle to d; d's ends them, and tmux's client with them.
+      await dropSession(w.world, 'c')
+      expect([machine.processes.has(shell.pid), orcaHandleOf(w.world, 'c'), orcaHandleOf(w.world, 'd')], platform).toEqual([true, undefined, lead])
+      await dropSession(w.world, 'd')
+      expect([machine.processes.has(shell.pid), orcaHandleOf(w.world, 'd'), clients()], platform).toEqual([false, undefined, []])
+    }
+  })
+
   it("a drop ends the agent's and its shell's processes and sends no hook", async () => {
     const w = fakeWorld('darwin', orcaAgents())
     await w.hook('a', 'start')
@@ -572,6 +665,24 @@ describe("tier A's Orca agents", () => {
     }
     // Orca's terminal host runs on for its other panes, and goes with Orca.
     expect(left).toEqual({ drop: ['Orca Agents'], quit: [] })
+  })
+
+  it("on Linux Orca's terminal host runs under Orca's main process, orca-ide, which the walk names Orca; elsewhere under init", async () => {
+    for (const platform of PLATFORMS) {
+      const w = fakeWorld(platform, orcaAgents())
+      await w.hook('a', 'start')
+      const { maker, shell } = chainOf(w.world, 'a')
+      const parent = machine.processes.get(maker.ppid)
+      if (platform === 'linux') expect([basename(maker.executable), parent && basename(parent.executable), parent?.ppid]).toEqual(['orca-agents', 'orca-ide', 1])
+      else expect(maker.ppid, platform).toBe(1)
+      if (platform === 'linux') {
+        const rows = [...machine.processes.values()].map(({ pid, ppid, executable }) => ({ pid, ppid, executable }))
+        expect(await scannedApps([shell.pid], { platform, roots: [], processes: async () => rows, bundleId: async () => undefined }))
+          .toEqual(new Map([[shell.pid, 'orca']]))
+      }
+      await sessionsSteps.quit(w.world, { kind: 'quit', app: 'orca' })
+      expect([...machine.processes.values()].map((p) => basename(p.executable)), platform).not.toContain('orca-ide')
+    }
   })
 
   it("Orca's relaunch starts a terminal host of its own: the one before went with its quit", async () => {
@@ -609,19 +720,99 @@ describe("tier A's Orca agents", () => {
   })
 
   it("the other apps' hooks, hints and processes are as before", async () => {
-    /** What the Claude app's, the ChatGPT app's and VS Code's sessions tell and run as, pids aside, with an Orca agent of
-     *  `orca`'s started first. */
-    const others = async (platform: Platform, orca: Scenario['sessions']) => {
-      const w = fakeWorld(platform, { ...scenario, sessions: [...scenario.sessions, ...editors.sessions.slice(0, 1).map((s) => ({ ...s, key: 'v' })), ...orca] })
-      for (const s of orca) await w.hook(s.key, 'start')
-      const theirs = new Set(machine.processes.keys())
-      for (const key of ['a', 't1', 'c1', 'v']) await w.hook(key, 'start')
-      return { told: w.told.slice(orca.length).map((e) => (e as ObservedHookEvent).hostHints),
-        processes: [...machine.processes.values()].filter((p) => !theirs.has(p.pid))
-          .map((p) => ({ executable: p.executable, tty: p.tty, app: p.app, walked: machine.appOf(p.pid) })) }
-    }
     for (const platform of PLATFORMS) {
-      expect(await others(platform, [orcaSession('o', { tmux: true })]), platform).toEqual(await others(platform, []))
+      expect(await othersAfter(platform, [orcaSession('o', { tmux: true })]), platform).toEqual(await othersAfter(platform, []))
     }
   })
 })
+
+describe("tier A's iTerm2 agents", () => {
+  const ITERM_BUNDLE = 'com.googlecode.iterm2'
+  /** A Claude Code in w1's tab 0, and a Codex in tab 1; in tmux, whose client runs in tab 2, a Claude Code and a Codex; in
+   *  herdr, whose client runs in tab 3, a Claude Code. Made at each case, from the catalog's builder. */
+  const itermAgents = (): Scenario => ({
+    id: 'S6', app: 'iterm', title: 'Eval iTerm2', dims: ['D1'], platforms: ['darwin'], tiers: ['a'],
+    heldOut: false, steps: [], checks: [], probes: [],
+    sessions: [itermSession('a'), itermSession('b', { engine: 'codex', tab: 1 }), itermSession('t', { place: 'tmux', tab: 2 }),
+      itermSession('x', { place: 'tmux', engine: 'codex', tab: 2, split: 1 }), itermSession('h', { place: 'herdr', tab: 3 })],
+  })
+
+  it("a Claude Code in an iTerm2 tab hooks with TERM_PROGRAM=iTerm.app and iTerm2's bundle id", async () => {
+    const of = itermAgents()
+    const w = fakeWorld('darwin', of)
+    await w.hook('a', 'start')
+    await w.hook('b', 'start')
+    const [a, b] = of.sessions
+    expect(toldOf(w.told, a!.id)).toMatchObject({ engine: 'claude', callerPid: agentPid(w.world, 'a'), cwd: '/work/eval-a', title: 'Eval Alpha' })
+    for (const s of [a!, b!]) expect(toldOf(w.told, s.id).hostHints).toEqual({ TERM_PROGRAM: 'iTerm.app', __CFBundleIdentifier: ITERM_BUNDLE })
+    expect(toldOf(w.told, b!.id).engine).toBe('codex')
+    // Its agent runs on its tab's tty, under its shell, and the mod polls for the Claude Code alone.
+    const shell = machine.processes.get(shellOf(w.world, 'a')!)!
+    expect(machine.processes.get(agentPid(w.world, 'a')!)).toMatchObject({ ppid: shell.pid, tty: shell.tty, executable: 'claude' })
+    expect(w.open()).toEqual([a!.id])
+  })
+
+  it("a Claude Code in tmux hooks with TERM_PROGRAM=tmux, its TMUX_PANE and iTerm2's bundle id", async () => {
+    const of = itermAgents()
+    const w = fakeWorld('darwin', of)
+    await w.hook('t', 'start')
+    const t = of.sessions[2]!
+    expect(toldOf(w.told, t.id)).toMatchObject({ engine: 'claude', callerPid: agentPid(w.world, 't') })
+    // Its pane is the third session's: tmux's pane id is the session's index.
+    expect(toldOf(w.told, t.id).hostHints).toEqual({ TERM_PROGRAM: 'tmux', TMUX_PANE: '%2', __CFBundleIdentifier: ITERM_BUNDLE })
+    expect(w.open()).toEqual([t.id])
+  })
+
+  it("a Codex in tmux writes its rollout under the daemon's CODEX_HOME", async () => {
+    const of = itermAgents()
+    const w = fakeWorld('darwin', of)
+    await w.hook('x', 'start')
+    const x = toldOf(w.told, of.sessions[3]!.id)
+    expect(x.engine).toBe('codex')
+    expect(x.transcriptPath!.startsWith(join(w.world.folders.codexSessions, ''))).toBe(true)
+    expect(x.hostHints).toEqual({ TERM_PROGRAM: 'tmux', TMUX_PANE: '%3', __CFBundleIdentifier: ITERM_BUNDLE })
+  })
+
+  it("a Claude Code in herdr hooks with HERDR_PANE_ID, TERM_PROGRAM=iTerm.app and iTerm2's bundle id", async () => {
+    const of = itermAgents()
+    const w = fakeWorld('darwin', of)
+    await w.hook('h', 'start')
+    const h = of.sessions[4]!
+    expect(toldOf(w.told, h.id)).toMatchObject({ engine: 'claude', callerPid: agentPid(w.world, 'h') })
+    // herdr's first pane: the server started with iTerm2's TERM_PROGRAM and bundle id, and its panes inherit both.
+    expect(toldOf(w.told, h.id).hostHints).toEqual({ HERDR_PANE_ID: 'w1:p1', TERM_PROGRAM: 'iTerm.app', __CFBundleIdentifier: ITERM_BUNDLE })
+    expect(w.open()).toEqual([h.id])
+  })
+
+  it("a Claude Code's own process record, where the scan's owner points, names it as its hook does, in a tab, tmux or herdr (I3, I15)", async () => {
+    const of = itermAgents()
+    const w = fakeWorld('darwin', of)
+    // Claude Code's records folder beside the projects folder, as observedPlaces.ts derives it.
+    const records = [join(w.world.folders.claudeProjects, '..', 'sessions')]
+    for (const [key, i] of [['a', 0], ['t', 2], ['h', 4]] as const) {
+      await w.hook(key, 'start')
+      const s = of.sessions[i]!
+      const { pid, record } = machine.owners.get(s.id)!
+      expect(record).toBe(join(records[0]!, `${pid}.json`))
+      expect(await readRecord({ pid, record, sessionId: s.id }, { records })).toEqual({ name: s.title })
+    }
+  })
+
+  it("the other apps' hooks, hints and processes are as before", async () => {
+    expect(await othersAfter('darwin', [itermSession('i')])).toEqual(await othersAfter('darwin', []))
+    expect(await othersAfter('darwin', [itermSession('i', { place: 'tmux' })])).toEqual(await othersAfter('darwin', []))
+    expect(await othersAfter('darwin', [itermSession('i', { place: 'herdr' })])).toEqual(await othersAfter('darwin', []))
+  })
+})
+
+/** What the Claude app's, the ChatGPT app's and VS Code's sessions tell and run as, pids aside, with the sessions of
+ *  `first` started first. */
+async function othersAfter(platform: Platform, first: Scenario['sessions']) {
+  const w = fakeWorld(platform, { ...scenario, sessions: [...scenario.sessions, ...editors.sessions.slice(0, 1).map((s) => ({ ...s, key: 'v' })), ...first] })
+  for (const s of first) await w.hook(s.key, 'start')
+  const theirs = new Set(machine.processes.keys())
+  for (const key of ['a', 't1', 'c1', 'v']) await w.hook(key, 'start')
+  return { told: w.told.slice(first.length).map((e) => (e as ObservedHookEvent).hostHints),
+    processes: [...machine.processes.values()].filter((p) => !theirs.has(p.pid))
+      .map((p) => ({ executable: p.executable, tty: p.tty, app: p.app, walked: machine.appOf(p.pid) })) }
+}

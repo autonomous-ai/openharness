@@ -14,9 +14,10 @@
  * It runs on a copy of the worker's Node alone in its folder (e2e/harness/testNode.ts), so it finds no engine beside
  * its Node.
  */
-import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { request } from 'node:http'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -25,27 +26,30 @@ import { promisify } from 'node:util'
 import { isolatedTmux, type IsolatedTmux } from '../../src/testing/isolatedTmux.js'
 import { artifactLog, artifactsEnabled } from './artifacts.js'
 import { daemonEnvironment } from '../../src/testing/daemonEnvironment.js'
-import { writeExecutable } from '../../src/testing/executableFixture.js'
-import { GH_FORBIDDEN_STUB } from '../../src/testing/ghStub.js'
+import { keepLoginPath, TILE_SHELL, writeDaemonStubs } from '../../src/testing/daemonStubs.js'
+import { NOTIFY_MODE_FILE } from '../../src/cable/notifyMode.js'
 import { hooks as claudeHooks } from '../../src/engines/claude/hookContract.js'
 import { hooks as codexHooks } from '../../src/engines/codex/hookContract.js'
 import { readAdoptedHomes } from '../../src/engines/kit/homeAdoption.js'
 import { OUTSIDE_HOME } from '../../src/lib/log.js'
 import { ownProcessGroup } from '../../src/lib/windows/noWindow.js'
-import { endRootProcesses } from '../../src/testing/rootProcesses.js'
+import { endRootProcesses, seenNow, stillRunning } from '../../src/testing/rootProcesses.js'
 import { assertSocketPathFits } from '../../src/testing/socketPathRoom.js'
-import { alive, processTable } from '../../src/testing/spawnedRuns.js'
+import { alive, panePids, panesEnded, startTimes } from '../../src/testing/spawnedRuns.js'
 import { assertNodeAlone } from '../../src/testing/testNode.js'
-import { SYSTEM_FOLDERS } from '../../src/testing/testPath.js'
-import { forgetGroup, forgetTmux, leaderGone, watchGroup, watchTmux } from './reaper.js'
+import { forgetGroup, forgetOwn, forgetTmux, leaderGone, watchGroup, watchOwn, watchTmux } from './reaper.js'
 
 const exec = promisify(execFile)
 const here = dirname(fileURLToPath(import.meta.url))
 export const CLI_ROOT = resolve(here, '../..')
-/** tsx by its path: a bare `--import tsx` resolves from the working folder, and a daemon's is not always this checkout. */
-export const TSX_LOADER = pathToFileURL(createRequire(join(CLI_ROOT, 'package.json')).resolve('tsx')).href
-/** The sources' CLI, runnable from any folder. */
-export const SOURCES_CLI: readonly string[] = ['--import', TSX_LOADER, join(CLI_ROOT, 'src', 'cli.ts')]
+/**
+ * The sources' CLI, runnable from any folder: tsx by its path, as a bare `--import tsx` resolves from the working folder,
+ * and a daemon's is not always this checkout. Resolved when asked, not on import: the bundled desk
+ * (scripts/windows-dial-e2e/bundle.mjs) imports this file where no tsx is installed.
+ */
+export function sourcesCli(): string[] {
+  return ['--import', pathToFileURL(createRequire(join(CLI_ROOT, 'package.json')).resolve('tsx')).href, join(CLI_ROOT, 'src', 'cli.ts')]
+}
 
 /** What a fake engine's wrapper hands `fakeEngine.mjs` `run()`: where it writes, and which release it is. */
 export interface EngineConfig {
@@ -58,6 +62,8 @@ export interface EngineConfig {
   modelControlGate?: boolean
   /** Note every submitted prompt and hold a `!latestart` turn's start at a file gate (submission tests). */
   submissionGate?: boolean
+  /** Treat what was sent while a turn ran, at its stop, as the real engines do, and note each request read (fakeEngine.mjs). */
+  realStop?: boolean
   codexModel?: string
   /** Keep the real interpreter/entrypoint argv, so macOS ps can also read the fixture environment. */
   preserveProcessArgs?: boolean
@@ -69,12 +75,26 @@ export interface EngineConfig {
   without?: string[]
   /** The hook events this release does not have: it never runs a hook for one (Codex 0.144.0: `['Interrupt']`). */
   withoutHooks?: string[]
+  /** Claude Code: a release that sends no `background_tasks` with its Stop and SubagentStop. */
+  withoutTaskList?: boolean
   startDelayMs?: number
   /** Hold a descriptor the daemon's process reader cannot classify for this long once started (Codex 0.162.1's first seconds). */
   unreadableDescriptorMs?: number
   /** Hold startup before the transcript opens until this disposable path's .release file exists. */
   startupGate?: string
   firstHookDelayMs?: number
+  /** Hold the engine's first SessionStart, a resume's too, until this disposable path's .release file exists. */
+  firstHookGate?: string
+  /** Claude Code: create each new conversation's transcript only once `<root>/transcript.<session id>.release` exists
+   *  (`transcript.<session id>.waiting` is there meanwhile), its SessionStart first, as on Windows (fakeEngine.mjs). */
+  lateTranscript?: boolean
+  /** Codex: run each conversation's SessionStart (the start's, a `!clear`'s) at its next prompt, as Codex does. */
+  lazySessionStart?: boolean
+  /** Codex: draw 0.175's startup draft, `Resuming session…` over the composer, this long before a resumed conversation or
+   *  its refusal (fakeEngine.mjs). */
+  codexResumeDrawMs?: number
+  /** The hooks lost on the way, `<event>` or `<event>:<source>`: never run, noted as lost in the hook log. */
+  lostHooks?: string[]
   updateAvailable?: string
   /** Ask whether to trust a folder the engine's own config has no answer for, as the real CLIs do. */
   trustPrompt?: boolean
@@ -85,8 +105,8 @@ export interface EngineConfig {
 }
 
 export interface DaemonOptions {
-  /** Extra environment for the daemon. */
-  env?: Record<string, string>
+  /** Extra environment for the daemon. A name given as undefined is left unset, the harness's own setting of it too. */
+  env?: Record<string, string | undefined>
   /** More lines for the env file a start through `harness start` reads (`shellEnv`): what reaches that daemon only
    *  through the file, as it does on a person's computer. */
   envFile?: Record<string, string>
@@ -100,6 +120,8 @@ export interface DaemonOptions {
   modelControlGate?: boolean
   /** Note every submitted prompt and hold a `!latestart` turn's start at a file gate (submission tests). */
   submissionGate?: boolean
+  /** Treat what was sent while a turn ran, at its stop, as the real engines do, and note each request read (fakeEngine.mjs). */
+  realStop?: boolean
   codexModel?: string
   /** Process-evidence tests need the real entrypoint; Node's process.title hides its env on macOS. */
   preserveProcessArgs?: boolean
@@ -167,6 +189,15 @@ export function loggedServicePids(log: string, name: string, master: number | nu
   const children = new Set(table.filter((row) => row.ppid === master).map((row) => row.pid))
   const logged = [...log.matchAll(new RegExp(`\\[harnessd\\] service ${name} started \\(pid (\\d+)\\)`, 'g'))].map((match) => Number(match[1]))
   return [...new Set(logged)].filter((pid) => children.has(pid))
+}
+
+/** Each process's pid and its parent's, from the whole table, and nothing else of any: no command line, which a service's
+ *  pids need not read, and the devices' restart asks for these every 100 ms (appEvalDriver.ts restartDevices). */
+function processParents(): Array<{ pid: number; ppid: number }> {
+  return execFileSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 10_000 }).split('\n').flatMap((line) => {
+    const row = /^\s*(\d+)\s+(\d+)\s*$/.exec(line)
+    return row ? [{ pid: Number(row[1]), ppid: Number(row[2]) }] : []
+  })
 }
 
 /** listeningPort of [output]; before the daemon said one, an error by name rather than a guess. */
@@ -301,10 +332,9 @@ export const until = async <T>(what: string, probe: () => Promise<T | null | und
   throw new Error(`timed out after ${ms}ms waiting for ${what}${last ? ` (last error: ${String(last)})` : ''}`)
 }
 
-/** The shell of every tile, the same on every machine and never the developer's choice: under theirs, a bash, fish or
- *  tcsh user ran every tile in it, and bash and fish run path_helper too. CI installs zsh and macOS ships it. No second
- *  shell to fall back to: that would be a second rule to keep true. */
-const TILE_SHELL = '/bin/zsh'
+/** The `env` of a daemon that keeps the product's own discovery backstop, 30 s, where every other daemon under test has
+ *  5 s: unset, as an empty value reads as 0, which a daemon refuses to start on (config/env.ts). */
+export const PRODUCT_BACKSTOP = { TERMINAL_RECONCILE_INTERVAL_MS: undefined, TMUX_REAP_INTERVAL_MS: undefined } satisfies DaemonOptions['env']
 
 /** How many daemons have been started beside another in this process: each gets its own folder. */
 let besideCount = 0
@@ -312,7 +342,7 @@ let besideCount = 0
 /** The executable a daemon finds for [name]: the fake engine, run with [config]. A test that wants one engine of a daemon
  *  to behave otherwise writes it over the daemon's own, before it starts. It keeps the worker's Node, since a fake engine
  *  looks up no engine. */
-export const fakeEngineShim = (name: 'claude' | 'codex', config: EngineConfig & Record<string, unknown>): string =>
+export const fakeEngineShim = <C extends EngineConfig>(name: 'claude' | 'codex', config: C): string =>
   `#!${process.execPath}\nimport(${JSON.stringify(pathToFileURL(join(here, 'fakeEngine.mjs')).href)}).then((m) => m.run(${JSON.stringify(name)}, ${JSON.stringify(config)}))\n`
 
 export class IsolatedDaemon {
@@ -338,6 +368,12 @@ export class IsolatedDaemon {
     private readonly settingNames: readonly string[],
     /** Its own fakes and stubs, first on its PATH: a test writes a fake of a command there (harness/schemeApps.ts). */
     readonly binDir: string,
+    /** What the test's tree held each time a stop or a kill was about to end this daemon, by start time (see): what the
+     *  close's sweep still knows to be the test's once launchd has it. A daemon beside another shares that one's. */
+    private readonly seen: Map<number, string>,
+    /** What the harness started for this daemon's test that can leave the test's tree, by its start time (own). A daemon
+     *  beside another shares that one's. */
+    private readonly owned: Map<number, string>,
   ) {}
 
   static async create(options: DaemonOptions = {}): Promise<IsolatedDaemon> {
@@ -373,24 +409,23 @@ export class IsolatedDaemon {
       }
       throw error
     }
-    for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true })
-    // A tile's login zsh gets back the PATH it was handed. macOS's /etc/zprofile runs path_helper, which puts
-    // /etc/paths (/usr/local/bin first) and /etc/paths.d ahead of it, so `claude` or `codex` typed into a tile was the
-    // developer's real engine, under their login (audit of 2026-11-15; seven cases of enginehomes.e2e.ts on a
-    // developer's Mac). .zshenv is read before /etc/zprofile and notes the PATH; .zprofile is read right after it and
-    // sets it again, before any .zshrc and any later .zprofile line a test writes, which keep the last word. Noted, not
-    // written here: a daemon beside another shares this home and has a bin of its own. Not exported, so no child sees
-    // it. A test that types an engine's name appends to these two files and never truncates them. Only zsh is covered:
-    // a test that types one under bash or tcsh sets its PATH back itself.
-    if (!beside) {
-      await writeFile(join(dirs.home, '.zshenv'), 'HARNESS_E2E_PATH=$PATH\n', { flag: 'a' })
-      await writeFile(join(dirs.home, '.zprofile'), '[[ -n $HARNESS_E2E_PATH ]] && PATH=$HARNESS_E2E_PATH\n', { flag: 'a' })
-    }
+    // Owner only whatever the umask: the daemon refuses a state folder another account could write to and runs in safe
+    // mode (lib/secureState.ts), and under Ubuntu's default umask 0002 these were 0775 (#4878). The mode applies to every
+    // folder this makes; one that is there already is left as it is: a test's own data folder, and the home and `t` that
+    // isolatedTmux made. Those two stay 0775 under that umask, and rightly: the daemon checks neither, as a person's home
+    // and temporary folder are seldom 0700, and both are inside the root, which mkdtemp made 0700.
+    for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true, mode: 0o700 })
+    // Notifications on All in a data folder this makes: the tests were written for it, and Needs you, the default since
+    // #4906, is set by the tests that want it. A test's own data folder is left as it is.
+    if (options.dataDir === undefined) await writeFile(join(dirs.data, NOTIFY_MODE_FILE), '{"mode":"full"}\n')
+    // Noted, not written here: a daemon beside another shares this home and has a bin of its own.
+    if (!beside) await keepLoginPath(dirs.home)
     const config: EngineConfig = {
       port, dataDir: dirs.data, claudeProjectsDir: dirs.claudeProjects, codexHome: dirs.codexHome,
       claudeModel: options.claudeModel, codexModel: options.codexModel, modelControlGate: options.modelControlGate,
       ...(options.preserveProcessArgs ? { preserveProcessArgs: true } : {}),
       ...(options.submissionGate ? { submissionGate: true } : {}),
+      ...(options.realStop ? { realStop: true } : {}),
       root, hookLog: join(own, 'fake-engine-hooks.log'),
       ...(options.trustPrompt ? { trustPrompt: true } : {}),
       ...(options.graphicsQuery ? { graphicsQuery: options.graphicsQuery } : {}),
@@ -399,57 +434,7 @@ export class IsolatedDaemon {
       const shimConfig = { ...config, ...(name === 'claude' && options.claudeVersion ? { version: options.claudeVersion } : {}) }
       await writeFile(join(dirs.bin, name), fakeEngineShim(name, shimConfig), { mode: 0o755 })
     }
-    // A daemon never finds the developer's own gh (shared tabs' tasks run it): a stub that refuses, until a test writes its own.
-    await writeFile(join(dirs.bin, 'gh'), GH_FORBIDDEN_STUB, { mode: 0o755 })
-    // Engine probes and usage readers must not consult the person's macOS
-    // Keychain merely because the fixture itself runs on a Mac.
-    await writeFile(join(dirs.bin, 'security'), '#!/bin/sh\nexit 44\n', { mode: 0o755 })
-    // Nor does it run anything as root or as another account: a guest's harness goes through `sudo -n` and the guest
-    // helper (lib/guestAccounts.ts), which may be installed on the Mac the tests run on. Refused, as for an owner who
-    // never turned guest access on.
-    await writeFile(join(dirs.bin, 'sudo'), '#!/bin/sh\necho "sudo: a password is required" >&2\nexit 1\n', { mode: 0o755 })
-    // Nor does it ask this computer's scheme handlers: on Linux a link opens only once xdg-mime names the scheme's app
-    // (cable/hosts/appLink.ts), and one that prints nothing names none, so no link reaches the developer's own apps,
-    // until a test names the apps of its own (harness/schemeApps.ts).
-    await writeFile(join(dirs.bin, 'xdg-mime'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-    // Nor does a tap raise a window on the developer's own X display. A daemon with no DISPLAY finds the lowest X server
-    // socket of root's or this account's in /tmp/.X11-unix (cable/hosts/linuxDesktop.ts), whatever its home, and
-    // /usr/bin's wmctrl is on its PATH: a wmctrl that refuses, until an X11 desk of the test's own links the real one
-    // (harness/x11Desk.ts).
-    await writeFile(join(dirs.bin, 'wmctrl'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
-    // Nor does its open scan see a file held outside its root. The scan reads every `codex` on the computer
-    // (sessionSearch/externals/support.ts) and the devices write the dial skill into each Codex home whose rollout one
-    // holds: every daemon with a dial attached wrote it into another test's Codex homes, and deviceDialSkill.e2e.ts
-    // failed whenever the other dial files ran beside it, and into the developer's real ones too (2026-11-19). Found by
-    // name, first on its PATH. Only the open files the scan reads (-Fpn) lose the names outside the root. A process's
-    // folder (-d cwd) is kept: adoption reads it to place an engine process with no record, and one it cannot read may
-    // hold any conversation. lsof's other callers (process images, held files) see the computer as it is. A computer
-    // with no lsof has no scan to hide. Admitted before the daemon runs it: the scan gives lsof 3 s, and macOS checks a
-    // new executable on its first exec. It exits with lsof's status, never awk's: the scan tells lsof's empty match (1,
-    // nothing said) from a failure.
-    const lsof = SYSTEM_FOLDERS.map((folder) => join(folder, 'lsof')).find((file) => existsSync(file))
-    if (lsof) writeExecutable(join(dirs.bin, 'lsof'), `#!/bin/sh
-case " $* " in
-  *" -d cwd "*) exec '${lsof}' "$@" ;;
-  *" -Fpn "*)
-    exec 4>&1
-    status=$({ { '${lsof}' "$@" 3>&- 4>&-; echo $? >&3; } | awk -v root='${root}/' 'substr($0, 1, 1) != "n" || index($0, "n" root) == 1' >&4 3>&- 4>&-; } 3>&1)
-    exit "$status" ;;
-  *) exec '${lsof}' "$@" ;;
-esac
-`)
-    // Nor does it ever reach the real Orca app on the Mac the tests run on, which every session here may be running
-    // inside: a listed Orca agent asks Orca for a list. A launcher is an `orca` whose real path is in Orca's install
-    // (devices/orcaHomes.ts), so the stub sits in one, linked from bin, and it is the Orca app's own too
-    // (HARNESS_ORCA_APP_BIN), which a daemon on a Mac runs with no launcher on its PATH: never /Applications'. Linked as
-    // `orca-ide` too: Orca's Linux .deb links /usr/bin/orca-ide, which a daemon on Linux takes before any `orca`. One file
-    // for both names, so a fake written through the link answers to both. Refused, out loud, until a test writes its own
-    // through the link (harness/fakeOrca.ts).
-    const orcaLauncher = join(own, 'orca-app', 'resources', 'bin', 'orca')
-    await mkdir(dirname(orcaLauncher), { recursive: true })
-    await writeFile(orcaLauncher, '#!/bin/sh\necho "orca: the real Orca is refused in e2e" >&2\nexit 1\n', { mode: 0o755 })
-    await symlink(orcaLauncher, join(dirs.bin, 'orca'))
-    await symlink(orcaLauncher, join(dirs.bin, 'orca-ide'))
+    const orcaLauncher = await writeDaemonStubs(dirs.bin, root, own)
     // A pick on the dial brings that app forward with `open -b` (services/devices), and dialAppFilter.e2e.ts taps and
     // picks VS Code and Ghostty: with the real open, a dial test on a Mac would bring the developer's own apps forward.
     // Out of bin: the devices run open by its path, never by name. One line of arguments per run, for `opens()`.
@@ -555,7 +540,7 @@ esac
       TERMINAL_RECONCILE_INTERVAL_MS: '5000',
     }
     const env = daemonEnvironment(tmux.env, { ...settings, ...options.env })
-    return new IsolatedDaemon(root, tmux, port, env, options, config, opensLog, Object.keys(settings), dirs.bin)
+    return new IsolatedDaemon(root, tmux, port, env, options, config, opensLog, Object.keys(settings), dirs.bin, beside?.seen ?? new Map(), beside?.owned ?? new Map())
   }
 
   /** What the fake engines noted of every hook they ran (fakeEngine.mjs `hookLog`); kept once the root is gone. */
@@ -603,7 +588,39 @@ esac
   /** The service process [name]'s pids (`search`, `edge`, `models`, `gateway`, `devices`, `agentBrowser`), started by
    *  its own master, by the pid it logged, and still its child. Not by name: no process sets a title, and a daemon under
    *  test runs on a Node with no name link, so `ps` shows `node` for every one of them. */
-  servicePids(name: string): number[] { return loggedServicePids(this.output, name, this.pid, processTable()) }
+  servicePids(name: string): number[] { return loggedServicePids(this.output, name, this.pid, processParents()) }
+
+  /**
+   * [pid], a process the harness just started for this daemon's test that can leave the test's tree before anything sees
+   * it (a fake app's tab, the fake iTerm2's server, herdr's server), noted by its start time: the close's sweep and the
+   * worker's reaper end it, and what descends from it, while it runs as itself, though launchd has it by then. Its start
+   * alone, which an exec keeps: a tab's says its pid before it execs, and Linux's name moves as Node starts.
+   */
+  own(pid: number): void {
+    const started = startTimes([pid]).get(pid)
+    // Gone already: nothing of it is left to end.
+    if (started === undefined) return
+    this.owned.set(pid, started)
+    watchOwn(pid, started)
+  }
+
+  /** Where the test's own process tree starts (spawnedRuns.ts processTree): this worker, whose children the daemon's
+   *  masters are, the root's tmux server, which daemonizes to launchd, by its pid asked of its own socket, and what the
+   *  harness noted it started (own) that still runs as itself. */
+  async treeRoots(): Promise<number[]> {
+    const server = Number(await this.tmux.run('display-message', '-p', '#{pid}').catch(() => ''))
+    return [process.pid, ...(server > 1 ? [server] : []), ...stillRunning(this.owned)]
+  }
+
+  /** What the test's tree holds now, noted by start time before a stop or a kill ends anything (seenNow). A table that
+   *  cannot be read stops neither: it is said, and the close's sweep goes by what was seen before and what was noted. */
+  private async see(): Promise<void> {
+    try {
+      for (const [pid, started] of seenNow(await this.treeRoots())) this.seen.set(pid, started)
+    } catch (error) {
+      console.error(`[e2e sweep] could not see the test's processes before ending the daemon: ${(error as Error).message}`)
+    }
+  }
 
   /** `ready: 'port'` returns as soon as the port answers, the way a client sees a restarting daemon;
    *  `'none'` as soon as the process is started. */
@@ -635,7 +652,7 @@ esac
     // From the sources on macOS, the helper a release embeds comes in by a preload (processImages.ts): without it the
     // daemon held every Codex read for good. The master passes its flags on to the core and the services.
     const preload = this.options.withoutProcessImages ? undefined : process.env.E2E_PROCESS_IMAGES_PRELOAD
-    const script = bundle ? [bundle] : [...(preload ? ['--import', preload] : []), ...SOURCES_CLI]
+    const script = bundle ? [bundle] : [...(preload ? ['--import', preload] : []), ...sourcesCli()]
     // A process group of its own, which the core and the services join: one signal reaches all of them, whether or
     // not the master is still there, and the worker's reaper (reaper.ts) ends it should the worker go without closing it.
     const env = this.options.foreground ? await this.shellEnv() : this.env
@@ -737,6 +754,7 @@ esac
   async stop(ms = 15_000): Promise<void> {
     const child = this.child
     if (!child) return
+    await this.see()
     const exited = new Promise<void>((done) => child.once('exit', () => done()))
     child.kill('SIGTERM')
     const timer = setTimeout(() => IsolatedDaemon.killGroup(child), ms)
@@ -760,6 +778,7 @@ esac
   async kill(): Promise<void> {
     const child = this.child
     if (!child) return
+    await this.see()
     const exited = new Promise<void>((done) => child.once('exit', () => done()))
     child.kill('SIGKILL')
     await exited
@@ -793,6 +812,21 @@ esac
     return readFileSync(join(this.dataDir, 'hook-credential'), 'utf8').trim()
   }
 
+  /** A hook's POST over the daemon's own socket, the way the hooks send it (hook/notify.mjs hookRoute): its status, or
+   *  0 when it got no answer. The socket is trusted as this account's, so the daemon asks no lsof who is calling. */
+  hookOverSocket(path: string, body: unknown): Promise<number> {
+    return new Promise((resolve) => {
+      const req = request({ socketPath: this.socketPath, path, method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-harness-hook-token': this.hookCredential() } }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode ?? 0))
+        res.on('error', () => resolve(0))
+      })
+      req.on('error', () => resolve(0))
+      req.end(JSON.stringify(body))
+    })
+  }
+
   /** Credentials for this daemon's loopback TCP API; its Unix socket needs none. */
   localHeaders(extra: Record<string, string> = {}): Record<string, string> {
     return { ...extra, 'X-Harness-Local': this.hookCredential() }
@@ -817,6 +851,19 @@ esac
   }
 
   /**
+   * Resolves once no transcript is being attached or queued for it (`/api/status`). An engine that starts is attached
+   * 2-3 times, ~50 ms apart once the other engines' worker is up: a prompt written before the last is folded by it and
+   * told as a turn resumed at attach, a replay, never live (core/transcripts/attach.ts).
+   */
+  async noAttachLeft(what: string): Promise<void> {
+    await until(`no attach left ${what}`, async () => {
+      const response = await fetch(`http://127.0.0.1:${this.port}/api/status`, { headers: this.localHeaders(), signal: AbortSignal.timeout(10_000) })
+      const status = await response.json() as { attaching: unknown[]; attachQueue: number }
+      return (!status.attaching.length && !status.attachQueue) || null
+    }, 30_000, 25)
+  }
+
+  /**
    * What every pane on this daemon's tmux server shows, for a failing test's artifacts: its command, how
    * it started, and its screen with some history. A pane is the one thing the daemon's log cannot say:
    * the suite's first Linux run failed on a setup menu zsh drew in every agent's pane, and the logs said
@@ -837,6 +884,8 @@ esac
   async close(): Promise<void> {
     // While the panes are still there: a daemon that stops can take its agents' panes with it.
     if (artifactsEnabled()) await this.keepPanes()
+    // Seen before the tmux server goes: a stop sees for a daemon still running.
+    if (!this.child) await this.see()
     await this.stop().catch(() => {})
     // Once the daemon has said all it will, and before the root (and the engines' hook log) is removed.
     let escaped: unknown = null
@@ -855,15 +904,22 @@ esac
     // A daemon beside another shares its tmux server and its root: that one closes them.
     let left: string[] = []
     if (!this.options.beside) {
-      // The server names the root on its own command line: stopped first, its panes with it, so the sweep meets only
-      // what left the daemon's groups.
+      // Stopped first, its panes with it, so the sweep meets only what left the daemon's groups, seen before. Its panes'
+      // pids are read first: tmux.close() below can no longer list them, and they must be gone before the root is (#5028).
+      const panes = await panePids(this.tmux.run)
       await this.tmux.run('kill-server').catch(() => { /* already gone */ })
       // The census of 2026-11-14 found 14 fake `codex app-server` pairs outliving their runs: a Codex rate-limit read
-      // runs in a process group of its own (lib/codexRateLimits.ts), out of reach of the daemon's groups. Ended before
-      // the root is removed, so nothing that names it writes into it as it goes.
-      left = await endRootProcesses(this.root)
+      // runs in a session of its own (lib/engineProcess.ts), out of reach of the daemon's groups. Ended before the root
+      // is removed, so nothing that names it writes into it as it goes.
+      left = await endRootProcesses(this.root, this.seen, this.owned)
+      // kill-server returns before its panes have exited, and a zsh among them writes its history into the root's home
+      // as it ends; the sweep ends only those that name the root or work in it. The root goes even when one is left, and
+      // it is told with what the sweep left.
+      await panesEnded(panes).catch((error: unknown) => { left.push((error as Error).message) })
       await this.tmux.close()
       forgetTmux(this.tmux.socket)
+      for (const pid of this.owned.keys()) forgetOwn(pid)
+      this.owned.clear()
     }
     if (escaped) throw escaped
     if (left.length) throw new Error(`a daemon under test left processes that would not end (root ${this.root}): ${left.join('; ')}`)

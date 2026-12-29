@@ -1,0 +1,13 @@
+{
+  "name": "chartwhelp-shop",
+  "version": "2.4.0",
+  "private": true,
+  "description": "Chartwhelp's shop: the charts we print to order, what an order costs, and the print room's jobs",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

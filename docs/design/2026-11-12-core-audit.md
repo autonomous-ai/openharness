@@ -200,10 +200,10 @@ Left since, with the core's process as `src/architecture.coreFiles.txt` lists it
 
 **Stays, decided 13 November: the agent settings sync** (`core/experiments.ts` `createAgentSettingsSync`, 150 lines).
 It was built as a service in the edge host and measured. The core's side of it (the local door's relay of a window's
-switch, the link, and the check that the edge host changes no switch but the agents' own, since Hachi's is the person's
-yes) came to more than what left: one file and 47 lines more in the core's process, and `harness settings` would fail
+switch, the link, and the check that the edge host changes no switch but the agents' own, since the others are the
+person's yes) came to more than what left: one file and 47 lines more in the core's process, and `harness settings` would fail
 while the edge host is down. Lending the edge host every switch would make the core smaller and let a process that
-reads other accounts' messages turn Hachi on. What the sync does in the core is ask the gateway for one small read
+reads other accounts' messages turn an experiment on. What the sync does in the core is ask the gateway for one small read
 every five minutes and write one file.
 
 Not counted above, because it is not a move to a service: **the other platform's terminal code.** The Windows
@@ -304,6 +304,23 @@ Swarm's host reopens one that stopped, and does its own closes and reopens throu
 sees an engine switch itself: a Product Manager it finds stopped within two minutes of its owner preparing a switch
 (this machine's handoff receipt) is switching, and its reopen is held (`superTabs/leadSwitch.ts`). The core's process
 with the Swarm on: 563 -> 561 files, 96,222 -> 95,875 lines; off, 548 files, 94,658 -> 94,523 lines (13 November).
+
+An exception, for input (the repo owner, 2026-12-08, option (a2)). The core offers `agent_keys` (`core/input.ts`
+`createKeyRequest`): up to 16 of `LEGACY_KEYS`' keys pressed in order in one agent's pane, under the control lease, for
+the owner alone (a process on this computer, or the owner's paired app, sealed over the relay). A request has the pane
+alone (`core/deviceInput.ts` `exclusiveWrite`): it waits for every write in the pane to end (a Device's, a message's
+paste and its Enter, a retry's keys, another request's), and every write that comes while it presses waits for it. It is
+refused (`PANE_BUSY`, nothing pressed) while a caller holds the pane (a question being answered, the model picker) or the
+agent changes host (a move begun between two keys ends the request as a key not taken), and
+no caller takes the pane while it presses. It waits until its sender's deadline or 8 s, whichever is sooner, then is
+refused, nothing pressed. Desktop's raw terminal stream (a person typing in the pane) takes no lock, so a sender's Enter
+can submit a person's half-typed draft in that pane: no screen is read before a key (decided, PM, 2026-12-08). Why: a
+key is input, the core's own work. Unlike `core/terminals/panes.ts`, the door answers every client of the local API, not
+a list of services; Agent Messages is its first and only client today. Part of the same exception (PM, 2026-12-08):
+`core/messagesLink.ts` answers `count`, so Agent Messages counts its key commands (AGENTS.md: a new path emits its
+measures). It is the check every other service's count already gets (`core/agentQueries.ts` `answerCount`, names only
+from `lib/serviceMetrics.ts` `SERVICE_METRICS`), and adds no name of its own to the core. What stays out: who may press
+which keys in a team tab is Agent Messages' own, in its process. No file joins the core's process.
 
 ### 4. Modes where everything runs in the core
 

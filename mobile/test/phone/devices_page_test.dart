@@ -50,6 +50,7 @@ void main() {
         ),
         row(
           member(newPub, label: 'iPad', addedAt: ago(const Duration(days: 30))),
+          pending: true,
         ),
         // Shares this phone's name: its row has to say which one it is.
         row(
@@ -65,7 +66,6 @@ void main() {
         twinPub: ago(const Duration(days: 3)),
       },
     );
-    app.newDevices.add(app.rows[2].member);
   });
 
   tearDown(() => app.dispose());
@@ -144,15 +144,34 @@ void main() {
   });
 
   testWidgets(
-    'opening the list clears the banner, yet New stays for this visit',
+    'a read that waits for the times does not bring New back after It’s mine',
     (tester) async {
-      expect(app.newDevices, hasLength(1));
+      app.dispose();
+      final slow = _SlowTimes(app.rows, app.seen);
+      app = slow;
       await pump(tester);
-      expect(app.newDevices, isEmpty);
-      expect(rowFor(tester, newPub).value, 'New');
-      expect(rowOrder(tester).first, newPub);
+      final held = slow.gate = Completer<void>();
+      slow.devicesRevision++;
+      slow.poke();
+      await tester.pump();
+      slow.gate = null;
+      slow.dismissNewDevice(newPub);
+      await tester.pumpAndSettle();
+      expect(rowFor(tester, newPub).value, isNull);
+      held.complete();
+      await tester.pumpAndSettle();
+      expect(rowFor(tester, newPub).value, isNull);
     },
   );
+
+  testWidgets('New stays over visits, until It’s mine', (tester) async {
+    await pump(tester);
+    expect(app.dismissed, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await pump(tester);
+    expect(rowFor(tester, newPub).value, 'New');
+    expect(rowOrder(tester).first, newPub);
+  });
 
   testWidgets(
     'tapping a row opens that device, Remove lives there, and It’s mine '
@@ -167,7 +186,7 @@ void main() {
         find.byType(DeviceDetailPage),
       );
       expect(page.row.member.pub, newPub);
-      expect(page.isNew, isTrue);
+      expect(page.row.pending, isTrue);
       expect(find.text(fpOf(newPub)), findsOneWidget);
       expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
 
@@ -194,7 +213,7 @@ void main() {
     await tester.tap(find.byKey(ValueKey('account-device-$oldPub')));
     await tester.pumpAndSettle();
     final page = tester.widget<DeviceDetailPage>(find.byType(DeviceDetailPage));
-    expect(page.isNew, isFalse);
+    expect(page.row.pending, isFalse);
     expect(page.lastSeen, app.seen[oldPub]);
     await tester.tap(find.byKey(const Key('device-detail-remove')));
     await tester.pumpAndSettle();
@@ -211,21 +230,6 @@ void main() {
     await pump(tester);
     expect(find.byKey(const Key('account-device-this')), findsNothing);
     expect(rowOrder(tester), hasLength(3));
-  });
-
-  testWidgets('a pending device from the log shows New though the banner list '
-      'is empty, and opening the list marks it seen', (tester) async {
-    app.newDevices.clear();
-    app.rows = [
-      for (final r in app.rows)
-        row(r.member, self: r.self, pending: r.member.pub == newPub),
-    ];
-    await pump(tester);
-    expect(rowFor(tester, newPub).value, 'New');
-    expect(rowOrder(tester).first, newPub);
-    expect(app.seenPending, [
-      [newPub],
-    ]);
   });
 
   testWidgets('a suspended device says Suspended, which wins over New', (
@@ -657,6 +661,110 @@ void main() {
     );
   });
 
+  group('unused apps, one with no answer:', () {
+    final olds = [
+      for (final n in [9, 10, 11]) pubOf(n),
+    ];
+
+    Future<void> removeUnused(WidgetTester tester) async {
+      app
+        ..rows = [
+          ...app.rows,
+          for (final (i, pub) in olds.indexed)
+            row(
+              member(
+                pub,
+                label: 'Old browser $i',
+                addedAt: ago(const Duration(days: 300)),
+              ),
+            ),
+        ]
+        ..seen = {for (final pub in olds) pub: ago(const Duration(days: 120))};
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('account-devices-unused')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'stops there and names it, in amber, until the list settles it',
+      (tester) async {
+        app.removeErrors[olds[1]] = 'UNCONFIRMED';
+        await removeUnused(tester);
+        expect(app.removed, olds.sublist(0, 2));
+        final line = find.text(
+          'Asked to remove Old browser 1. Not confirmed yet.',
+        );
+        expect(line, findsOneWidget);
+        expect(
+          tester.widget<Text>(line).style!.color,
+          Tty.of(tester.element(line)).yellow,
+        );
+        app
+          ..rows = [
+            for (final r in app.rows)
+              if (r.member.pub != olds[1]) r,
+          ]
+          ..off = {...olds}
+          ..devicesRevision += 1
+          ..poke();
+        await tester.pumpAndSettle();
+        expect(line, findsNothing);
+      },
+    );
+
+    testWidgets('a Review that failed since keeps its own word', (
+      tester,
+    ) async {
+      app
+        ..log = ScriptedDeviceLog()
+        ..frozen = const DeviceLogFreeze('fork', 1, DevLogHead(1, 'h'))
+        ..removeErrors[olds[0]] = 'UNCONFIRMED';
+      await removeUnused(tester);
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+      const failed = 'Couldn’t read a valid device list. Try again later.';
+      expect(find.text(failed), findsOneWidget);
+      app
+        ..frozen = null
+        ..rows = [
+          for (final r in app.rows)
+            if (r.member.pub != olds[0]) r,
+        ]
+        ..off = {...olds}
+        ..devicesRevision += 1
+        ..poke();
+      await tester.pumpAndSettle();
+      expect(find.text(failed), findsOneWidget);
+    });
+
+    testWidgets(
+      'one refused before it: the refusal is said, the row says the other',
+      (tester) async {
+        app.removeErrors.addAll({olds[0]: 'FORBIDDEN', olds[1]: 'UNCONFIRMED'});
+        await removeUnused(tester);
+        expect(
+          find.text('Couldn’t remove 1 of them. Try again.'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Asked to remove'), findsNothing);
+        await tester.scrollUntilVisible(
+          find.byKey(ValueKey('account-device-${olds[1]}')),
+          100,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('account-device-${olds[1]}')),
+            matching: find.text('App · Removal not confirmed yet'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+  });
+
   testWidgets('Trust again that succeeds clears an earlier error', (
     tester,
   ) async {
@@ -705,33 +813,6 @@ void main() {
     expect(log.calls.map((c) => c.confirm), [false, true]);
   });
 
-  testWidgets('opening the list dismisses the banner as it was when the list '
-      'was read, not a device announced during the last-seen read', (
-    tester,
-  ) async {
-    final shownPub = app.newDevices.single.pub;
-    final lateKey = pubOf(11);
-    app.seenGate = Completer<void>();
-    await pump(tester);
-    app.newDevices.add(member(lateKey, label: 'Late', addedAt: 5, seq: 9));
-    app.seenGate!.complete();
-    await tester.pumpAndSettle();
-    expect(app.seenShown.single, [shownPub]);
-    expect(app.newDevices.map((d) => d.pub), [lateKey]);
-  });
-
-  testWidgets('opening the list does not mark a departed key the banner '
-      'still names (the app has not read it as departed yet)', (tester) async {
-    final shownPub = app.newDevices.single.pub;
-    final gone = pubOf(12);
-    app.newDevices.add(member(gone, label: 'Gone', addedAt: 5, seq: 9));
-    app.departed = [departedKey(gone)];
-    await pump(tester);
-    await tester.pumpAndSettle();
-    expect(app.seenShown.single, [shownPub]);
-    expect(app.seenPending.single, isNot(contains(gone)));
-  });
-
   testWidgets('Got it that cannot be saved does not throw', (tester) async {
     app
       ..baselineSeen = false
@@ -745,4 +826,18 @@ void main() {
     // Hidden anyway: it was read.
     expect(find.byKey(const Key('account-devices-baseline')), findsNothing);
   });
+}
+
+/// The backend's last-seen times wait on [gate].
+class _SlowTimes extends DevicesApp {
+  _SlowTimes(List<DeviceLogRow> rows, Map<String, int> seen)
+    : super(rows: rows, seen: seen);
+
+  Completer<void>? gate;
+
+  @override
+  Future<Map<String, int>> devicesLastSeen() async {
+    await gate?.future;
+    return seen;
+  }
 }

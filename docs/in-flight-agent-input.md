@@ -1,11 +1,16 @@
 # Input while an agent is working
 
-`turn.send` uses the same session for follow-up requests. A `deliveryId` no longer makes
-Claude/Codex wait for the previous task to finish. The Device-only input adapter owns a short write lock
-(runtime validation, paste, Enter, and acceptance verification), not a lock over model
-reasoning or tool execution. Device messages preserve FIFO order. Existing local/orchestrator scheduling stays unchanged;
-CLI wiring excludes simultaneous terminal writes only while Device owns the same pane.
-The shared SessionInputController and Claude/Codex normalizers are unchanged.
+`turn.send` uses the same session for follow-up requests. A `deliveryId` no longer makes an engine that takes
+typing mid-turn (Claude Code, Codex and Antigravity, `agy`) wait for the previous task to finish. The Device-only
+input adapter owns a short write lock (runtime validation, paste, Enter, and acceptance verification), not a lock over model
+reasoning or tool execution. Device messages preserve FIFO order. Agent Messages' and the orchestrator's deliveries go
+into those engines at once too, through the shared SessionInputController (#4836): one typed into a running turn is
+settled `unknown` (`typed_mid_turn`), its own turn never seen. No delivery is typed into a person's draft (#4843): with
+text in the box, or a pane not read, a delivery and a Device message wait, nothing written, read again every second
+(the Device's every 1.5 s), and are refused `draft_open` after three minutes. On an engine typed into between turns
+only, a turn the person starts meanwhile goes first. A person's own message is typed into the box as it stands. CLI
+wiring excludes simultaneous terminal writes only while Device owns the same pane. The Claude/Codex normalizers are
+unchanged.
 
 ## Engine behavior
 
@@ -14,12 +19,15 @@ The shared SessionInputController and Claude/Codex normalizers are unchanged.
 | Codex >= 0.106 | Native Enter; steering is always enabled in these versions | `steering` |
 | Claude Code | Native Enter; message appears in Claude's editable queue | `native_queue` |
 | Older/unknown-version Codex | Existing native Enter path; precise semantics are not certified by the adapter | `native_input` (never claim confirmed steering) |
+| Antigravity (`agy`) | Enter queues it; Alt+M, the key its own row names, then sends it: read at its next step. Read when the turn ends instead where Harness can't tell that its message waits alone (the person has one queued, the key is bound elsewhere, the pane is too narrow or too short to show it), after an Enter a dialog held back, and on Windows | `native_input` |
 | Other current adapters | No verified non-interrupting busy-input implementation in Harness | `daemon_queue`, released at turn end |
 
 Codex's visible pending steer may wait for the next tool boundary. Claude may consume a
-queued message after tool calls within the same turn or at a later turn. Neither path sends
-Escape, Ctrl+C, stop/restart, or Claude's interrupt-and-send shortcut. Native acceptance
-does not establish that the model has processed the message or finished its task.
+queued message after tool calls within the same turn or at a later turn. No path sends
+Escape, Ctrl+C, stop/restart, or Claude's interrupt-and-send shortcut. Alt+M is ESC and `m` in one
+write, never Escape alone, and cuts nothing that runs. On Windows the two may reach `agy` apart, and
+an ESC alone would cut the turn, so Alt+M is never pressed there. Native acceptance does not establish
+that the model has processed the message or finished its task.
 
 Upstream references: [Codex 0.106 release](https://github.com/openai/codex/releases/tag/rust-v0.106.0)
 removed the steer feature flag; [Claude interactive input](https://code.claude.com/docs/en/interactive-mode#queue-messages-while-claude-works)
@@ -48,8 +56,8 @@ not infer runtime feature configuration on older Codex builds.
   session cannot allow an old async completion to start another write.
 
 The Device event observer ignores an end immediately followed by a new input in the same
-Claude/Codex batch: that inferred boundary is insufficient completion evidence. Shared
-normalizers and other event consumers retain their existing behavior.
+batch, for the engines that take typing mid-turn: that inferred boundary is insufficient completion
+evidence. Shared normalizers and other event consumers retain their existing behavior.
 
 The receipt service keeps every request reservation independently. Only an unambiguous
 observed start followed by its session end can complete a receipt. If starts overlap before

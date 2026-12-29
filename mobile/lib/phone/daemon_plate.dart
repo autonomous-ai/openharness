@@ -302,7 +302,6 @@ const revealMaxFont = 13.0;
 /// The portrait plate, scaled up to a narrow width, stops here.
 const portraitMaxFont = 22.0;
 
-
 Color _colour(String hex) =>
     Color(0xff000000 | int.parse(hex.substring(1), radix: 16));
 
@@ -502,7 +501,10 @@ class _EggPlateViewState extends State<EggPlateView> {
               ? null
               : RadialGradient(
                   radius: .5,
-                  colors: [glow.withValues(alpha: .2), glow.withValues(alpha: 0)],
+                  colors: [
+                    glow.withValues(alpha: .2),
+                    glow.withValues(alpha: 0),
+                  ],
                 ),
         ),
         child: Text.rich(

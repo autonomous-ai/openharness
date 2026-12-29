@@ -4,10 +4,11 @@
  * answer this reproduces (engines/sessionStore.golden.spec.ts). Run as the registry loads and on the hook
  * path, so every read is bounded.
  */
-import { closeSync, existsSync, openSync, readdirSync, readSync } from 'node:fs'
+import { closeSync, existsSync, readdirSync, readSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import type { SessionStoreContract } from '../facets/sessionStore.js'
 import { identityHead, IdentityReadUnavailable, type IdentityVersion } from './identityScan.js'
+import { openTranscriptSync } from './transcriptOpen.js'
 
 type JsonObject = Record<string, unknown>
 
@@ -100,7 +101,7 @@ export async function readIdentityFirstRecord(file: string, first: NonNullable<S
 export function readFirstRecord(file: string, first: NonNullable<SessionStoreContract['first']>): SessionMeta | null {
   let fd: number | null = null
   try {
-    fd = openSync(file, 'r')
+    fd = openTranscriptSync(file)
     const buffer = Buffer.alloc(first.maxBytes)
     const bytes = readSync(fd, buffer, 0, buffer.length, 0)
     const firstLine = buffer.subarray(0, bytes).toString('utf8').split('\n').find((line) => line.trim())

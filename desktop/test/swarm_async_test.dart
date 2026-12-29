@@ -7,12 +7,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/app_shell.dart';
+import 'package:harness/core/project_folder.dart';
 import 'package:harness/logging/app_log.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp, MemoryStore;
 
 class _PendingConnection extends WsConn {
@@ -35,6 +37,7 @@ class _PendingConnection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    if (type == 'accounts_list') noAccounts();
     calls.add(type);
     payloads.add(payload);
     return reply.future;
@@ -82,11 +85,48 @@ class _PendingWriteStore extends MemoryStore {
 }
 
 void main() {
+  // A machine too old to make a project ignores `projectSource`, finds no
+  // `cwd` and refuses INVALID_CWD, at once or in its receipt: the fix is on
+  // that machine, not a folder.
+  for (final receipt in [false, true]) {
+    test('INVALID_CWD for a project the machine was to make names the update'
+        '${receipt ? ', in a receipt' : ''}', () async {
+      final connection = _PendingConnection();
+      final app = createApp(connectionForTest: (_) => connection);
+      addTearDown(app.dispose);
+      final creation = app.createAgent(
+        'm',
+        engine: 'claude',
+        folder: null,
+        projectFolder: const ProjectFolderRequest.newProject(),
+      );
+      await Future<void>.delayed(Duration.zero);
+      if (receipt) {
+        connection.reply.complete({
+          'creationId': connection.payloads.single['creationId'],
+          'state': 'failed',
+          'failure': {'code': 'INVALID_CWD'},
+        });
+      } else {
+        connection.reply.completeError(
+          const WsRequestFailure(
+            responseType: 'agent_create_result',
+            code: 'INVALID_CWD',
+          ),
+        );
+      }
+      expect(
+        await creation,
+        'Update Harness on Test host to create a project there.',
+      );
+    });
+  }
+
   for (final (code, detail, expected) in [
     (
       'CWD_NOT_FOUND',
       null,
-      'The project folder is unavailable on Test host. Choose another folder and try again.',
+      'That folder is no longer on Test host. Choose another project.',
     ),
     (
       'INVALID_CWD',
@@ -159,6 +199,7 @@ void main() {
           engine: 'claude',
           folder: '/work/missing',
         );
+        await pumpEventQueue();
         connection.reply.completeError(
           WsRequestFailure(
             responseType: 'agent_create_result',
@@ -218,6 +259,7 @@ void main() {
       final app = createApp(connectionForTest: (_) => connection);
       addTearDown(app.dispose);
       final creation = app.createAgent('m', engine: 'claude', folder: '/work');
+      await pumpEventQueue();
       connection.reply.completeError(const WsRequestTimeout('agent_create'));
       expect(
         await creation,
@@ -342,6 +384,7 @@ void main() {
         final app = createApp(connectionForTest: (_) => connection);
         final destination = app.activeSwarm;
         final launch = app.createAgent('m', engine: 'claude', folder: '/work');
+        await pumpEventQueue();
         expect(connection.calls, ['agent_create']);
         app.newSwarm(name: 'Elsewhere');
         if (change == 'close') await app.closeSwarm(destination.id);
@@ -439,6 +482,7 @@ class _FlushLog implements FlushableAppLog {
     flushes++;
     if (durable) durableFlushes++;
   }
+
   @override
   void record(
     AppLogLevel level,

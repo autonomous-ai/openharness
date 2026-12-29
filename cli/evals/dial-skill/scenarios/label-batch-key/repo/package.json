@@ -1,0 +1,12 @@
+{
+  "name": "ostlerhive-shipping",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "description": "Morning label runs for the Ostler Hive warehouse.",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "labels": "node scripts/build-batch.js && gableship labels print --batch build/batch.json --out build/labels",
+    "test": "node --test"
+  }
+}

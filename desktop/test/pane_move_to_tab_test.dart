@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'dart:ui';
 
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
@@ -116,15 +117,18 @@ void main() {
     final (app, source, target) = twoTabs();
     addTearDown(app.dispose);
     final full = app.swarms.firstWhere((swarm) => swarm.id == target);
-    for (var i = 0; i < AppNotifier.maxPanes; i++) {
+    for (var i = 0; i < deskMaxPanes; i++) {
       full.panes.add(TerminalPane(id: 100 + i, machineId: 'm', agentId: 'b$i'));
     }
 
     expect(app.movePaneToSwarm(0, target), isFalse);
 
     expect(agentsOf(app, source), ['a0', 'a1']);
-    expect(full.panes.length, AppNotifier.maxPanes);
-    expect(app.lastError, contains('Close one there'));
+    expect(full.panes.length, deskMaxPanes);
+    expect(
+      app.lastError,
+      'That tab holds 128 panes. Close one there to move this in.',
+    );
   });
 
   test('the harness viewer travels beside its terminal', () {

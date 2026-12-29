@@ -1,0 +1,30 @@
+Welcome to Claude Code
+v2.1.358
+
+ Let's get started.
+
+ Choose the text style that
+ looks best with your
+ terminal
+ To change this later, run
+ /theme
+
+ ❯ ✔ Auto (match terminal)
+     Dark mode
+     Light mode
+     Dark mode (colorblind…
+     Light mode (colorblin…
+     Dark mode (ANSI color…
+     Light mode (ANSI colo…
+
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1  function greet() {
+  2 -  console.log("Hello
+    -, World!");
+  2 +  console.log("Hello
+    +, Claude!");
+  3  }
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ enter to continue · ctrl+t
+ to disable highlighting

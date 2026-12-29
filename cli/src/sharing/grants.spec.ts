@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { HarnessGrantStore, inviteSchema } from './grants.js'
+import { HarnessGrantStore, inviteSchema, writable } from './grants.js'
 
 // Pass-through, each call that could write a file recorded: what a save does to its target.
 const fsCalls = vi.hoisted(() => [] as Array<{ call: string; path: unknown; from?: unknown }>)
@@ -26,13 +26,45 @@ function fixture() {
   const store = new HarnessGrantStore(path, () => now)
   const input = { machineId: 'machine', agentId: 'agent', recipientEmail: 'ken@example.test',
     name: 'CAD prototype', engine: 'codex', ownerPublicKey: 'public', expiresAt: new Date(now + 1000).toISOString() }
-  return { store, path, input, advance: () => { now += 1001 } }
+  return { store, path, input, advance: () => { now += 1001 }, reopen: () => new HarnessGrantStore(path, () => now) }
 }
 describe('durable harness sharing permissions', () => {
   it('normalizes emails and constrains invitation batches and expiry', () => {
-    expect(inviteSchema.parse({ emails: ['  Ken@Example.Test '] })).toEqual({ emails: ['ken@example.test'], days: 30 })
+    expect(inviteSchema.parse({ emails: ['  Ken@Example.Test '] }).emails).toEqual(['ken@example.test'])
     for (const invalid of [{ emails: [] }, { emails: ['bad'] }, { emails: ['a@example.test'], days: 365 },
       { emails: Array(21).fill('a@example.test') }]) expect(inviteSchema.safeParse(invalid).success).toBe(false)
+  })
+  it('takes days and permission as optional', () => {
+    // No days: the owner keeps a live invitation's expiry (a permission switch), so no default may stand in for it.
+    expect(inviteSchema.parse({ emails: ['a@b.co'] })).toEqual({ emails: ['a@b.co'], permission: 'read' })
+    expect(inviteSchema.parse({ emails: ['a@b.co'], days: 90, permission: 'write' })).toEqual({ emails: ['a@b.co'], days: 90, permission: 'write' })
+    expect(inviteSchema.safeParse({ emails: ['a@b.co'], permission: 'admin' }).success).toBe(false)
+  })
+  it('keeps an invitation\'s permission', () => {
+    const f = fixture(), grant = f.store.invite({ ...f.input, permission: 'write' })
+    expect(f.store.active(grant.id, 'ken@example.test', 'machine')?.permission).toBe('write')
+    expect(new HarnessGrantStore(f.path).all()[0].permission).toBe('write')
+    // The row's switch is the same invitation given again: the same id, the new permission.
+    expect(f.store.invite({ ...f.input, permission: 'read' })).toMatchObject({ id: grant.id, permission: 'read' })
+    expect(f.store.invite({ ...f.input, recipientEmail: 'diego@example.test' }).permission).toBe('read')
+  })
+  it('reads a saved grant without permission as read', () => {
+    const f = fixture(), grant = f.store.invite({ ...f.input, permission: 'write' })
+    const { permission: _permission, ...old } = grant
+    writeFileSync(f.path, JSON.stringify([old]))
+    expect(new HarnessGrantStore(f.path).list('machine', 'agent')).toEqual([{ ...grant, permission: 'read' }])
+  })
+  // A later version may save a permission this one does not know: it reads as read, the safe side, and the file stays
+  // readable, or every invitation of this machine would be lost to it.
+  it('reads a saved grant whose permission it does not know as read', () => {
+    const f = fixture(), grant = f.store.invite({ ...f.input, permission: 'write' })
+    writeFileSync(f.path, JSON.stringify([{ ...grant, permission: 'admin' }]))
+    expect(new HarnessGrantStore(f.path).list('machine', 'agent')).toEqual([{ ...grant, permission: 'read' }])
+  })
+  it('writable', () => {
+    expect(writable({ tab: null, permission: 'write' })).toBe(true)
+    expect(writable({ tab: 't', permission: 'write' })).toBe(false)
+    expect(writable({ tab: null, permission: 'read' })).toBe(false)
   })
   it('persists private grants and admits only the matching recipient, machine and live grant', () => {
     const f = fixture(); expect(f.store.all()).toEqual([])
@@ -79,6 +111,131 @@ describe('durable harness sharing permissions', () => {
     expect(onto.map(c => c.call)).toEqual(['renameSync'])
     expect(dirname(String(onto[0].from))).toBe(dirname(f.path))
     expect(new HarnessGrantStore(f.path).all()[0].pending).toBe(false)
+  })
+})
+
+describe('a grant\'s chat mark', () => {
+  const MARK = { sessionId: 's', cursor: 'c3' }
+  const later = (expiresAt: string) => new Date(Date.parse(expiresAt) + 7 * 86400_000).toISOString()
+
+  it('starts with none at a first invite, and keeps the one marked() saves', () => {
+    const f = fixture(), grant = f.store.invite(f.input)
+    expect(grant.mark).toBeNull()
+    expect(f.store.marked(grant.id, grant.expiresAt, MARK)).toBe(true)
+    expect(f.store.all()[0].mark).toEqual(MARK)
+    expect(f.reopen().all()[0].mark).toEqual(MARK)
+  })
+
+  it('keeps the mark of a live invitation given again: with days, without, and switched to write and back', () => {
+    const f = fixture(), grant = f.store.invite(f.input)
+    f.store.marked(grant.id, grant.expiresAt, MARK)
+    for (const again of [{ ...f.input, expiresAt: later(grant.expiresAt) }, f.input,
+      { ...f.input, permission: 'write' as const }, { ...f.input, permission: 'read' as const }])
+      expect(f.store.invite(again)).toMatchObject({ id: grant.id, mark: MARK })
+    expect(f.reopen().all()[0].mark).toEqual(MARK)
+  })
+
+  // The guest gets access afresh, so the turns before it are not theirs to read.
+  it('gives no mark to an invitation after a revoke or after the grant expired', () => {
+    const f = fixture(), grant = f.store.invite(f.input)
+    f.store.marked(grant.id, grant.expiresAt, MARK)
+    f.store.revoke(grant.id, 'machine', 'agent')
+    expect(f.store.invite(f.input)).toMatchObject({ id: grant.id, mark: null })
+    expect(f.store.marked(grant.id, grant.expiresAt, MARK)).toBe(true)
+    f.advance()
+    expect(f.store.invite({ ...f.input, expiresAt: later(grant.expiresAt) })).toMatchObject({ id: grant.id, mark: null })
+    expect(f.reopen().all()[0].mark).toBeNull()
+  })
+
+  // A mark read for a grant that has since changed would be older than the guest's access: it is never saved.
+  it('refuses a mark for a revoked grant, another expiry, a grant already marked or one out of bounds, writing nothing', () => {
+    const f = fixture(), grant = f.store.invite(f.input)
+    const bob = f.store.invite({ ...f.input, recipientEmail: 'bob@example.test' })
+    f.store.revoke(bob.id, 'machine', 'agent')
+    const renewed = f.store.invite({ ...f.input, expiresAt: later(grant.expiresAt) })
+    let saved = readFileSync(f.path, 'utf8')
+    for (const [id, expiresAt, mark] of [[bob.id, bob.expiresAt, MARK], [grant.id, grant.expiresAt, MARK],
+      ['missing', renewed.expiresAt, MARK], [grant.id, renewed.expiresAt, { sessionId: 's', cursor: 'x'.repeat(257) }],
+      [grant.id, renewed.expiresAt, { sessionId: '', cursor: null }]] as const)
+      expect(f.store.marked(id, expiresAt, mark)).toBe(false)
+    expect(readFileSync(f.path, 'utf8')).toBe(saved)
+    expect(f.store.all().map(g => g.mark)).toEqual([null, null])
+    expect(f.store.marked(grant.id, renewed.expiresAt, MARK)).toBe(true)
+    saved = readFileSync(f.path, 'utf8')
+    expect(f.store.marked(grant.id, renewed.expiresAt, { sessionId: 's2', cursor: 'c9' })).toBe(false)
+    expect(readFileSync(f.path, 'utf8')).toBe(saved)
+    expect(f.store.all().find(g => g.id === grant.id)?.mark).toEqual(MARK)
+  })
+
+  it('takes a session\'s start and a 256-character cursor as a mark', () => {
+    const f = fixture(), grant = f.store.invite(f.input), bob = f.store.invite({ ...f.input, recipientEmail: 'bob@example.test' })
+    expect(f.store.marked(grant.id, grant.expiresAt, { sessionId: null, cursor: null })).toBe(true)
+    expect(f.store.marked(bob.id, bob.expiresAt, { sessionId: 'x'.repeat(256), cursor: 'y'.repeat(256) })).toBe(true)
+    expect(f.reopen().all().map(g => g.mark)).toEqual([{ sessionId: null, cursor: null }, { sessionId: 'x'.repeat(256), cursor: 'y'.repeat(256) }])
+  })
+
+  it('loads grants saved before marks with none, and lists the live ones of a machine still to mark', () => {
+    const f = fixture(), grant = f.store.invite(f.input), bob = f.store.invite({ ...f.input, recipientEmail: 'bob@example.test' })
+    const gone = f.store.invite({ ...f.input, recipientEmail: 'ann@example.test' })
+    f.store.revoke(gone.id, 'machine', 'agent')
+    f.store.invite({ ...f.input, machineId: 'another-machine' })
+    writeFileSync(f.path, JSON.stringify(f.store.all().map(({ mark: _mark, ...g }) => g)))
+    const store = f.reopen()
+    expect(store.all().map(g => g.mark)).toEqual([null, null, null, null])
+    expect(store.unmarked('machine')).toEqual([grant, bob])
+    store.marked(grant.id, grant.expiresAt, MARK)
+    expect(store.unmarked('machine')).toEqual([bob])
+    f.advance()
+    expect(store.unmarked('machine')).toEqual([])
+  })
+
+  // Share's 30 s pass marks the session such a grant's agent meets, so its guest's windows go on under it (owner.ts).
+  it('lists a live grant whose mark found no session among those to mark, until its mark names one', () => {
+    const f = fixture(), grant = f.store.invite(f.input), NONE = { sessionId: null, cursor: null }
+    f.store.marked(grant.id, grant.expiresAt, NONE)
+    expect(f.store.unmarked('machine')).toEqual([{ ...grant, mark: NONE }])
+    f.store.sessionMarked(grant.id, grant.expiresAt, MARK)
+    expect(f.store.unmarked('machine')).toEqual([])
+  })
+
+  // What the release before marks does with one: zod strips a key its schema does not name, so the file stays readable.
+  it('loads a record with a key it does not know', () => {
+    const f = fixture(), grant = f.store.invite(f.input)
+    writeFileSync(f.path, JSON.stringify([{ ...grant, future: 1 }]))
+    expect(f.reopen().all()).toEqual([grant])
+  })
+
+  // A later version may save a mark this one cannot read: it is taken again, and every grant of the file stays.
+  it('loads a mark it cannot read as none', () => {
+    const f = fixture(), grant = f.store.invite(f.input)
+    for (const mark of [{ sessionId: 's', cursor: 'x'.repeat(300) }, { sessionId: 5, cursor: 'c' }, { sessionId: 's' }, 'c3']) {
+      writeFileSync(f.path, JSON.stringify([{ ...grant, mark }]))
+      expect(f.reopen().all()).toEqual([{ ...grant, mark: null }])
+    }
+  })
+
+  // A Codex agent binds its thread only once its first turn has started, so a grant given in that moment finds no session.
+  // The session Share meets later is marked at its newest turn, never at its start: that first turn may have begun before
+  // the grant (leader, 2026-12-18).
+  it('marks the session a mark that found none meets, at a turn, under the same checks as marked()', () => {
+    const f = fixture(), grant = f.store.invite(f.input), bob = f.store.invite({ ...f.input, recipientEmail: 'bob@example.test' })
+    const NONE = { sessionId: null, cursor: null }
+    // A grant with no mark yet is marked()'s.
+    expect(f.store.sessionMarked(grant.id, grant.expiresAt, MARK)).toBe(false)
+    f.store.marked(grant.id, grant.expiresAt, NONE)
+    f.store.marked(bob.id, bob.expiresAt, NONE)
+    f.store.revoke(bob.id, 'machine', 'agent')
+    const saved = readFileSync(f.path, 'utf8')
+    for (const [id, expiresAt, mark] of [[grant.id, grant.expiresAt, { sessionId: 's', cursor: null }], [grant.id, grant.expiresAt, NONE],
+      [grant.id, later(grant.expiresAt), MARK], ['missing', grant.expiresAt, MARK], [bob.id, bob.expiresAt, MARK],
+      [grant.id, grant.expiresAt, { sessionId: 's', cursor: 'x'.repeat(257) }]] as const)
+      expect(f.store.sessionMarked(id, expiresAt, mark)).toBe(false)
+    expect(readFileSync(f.path, 'utf8')).toBe(saved)
+    expect(f.store.sessionMarked(grant.id, grant.expiresAt, MARK)).toBe(true)
+    expect(f.reopen().all().find(g => g.id === grant.id)?.mark).toEqual(MARK)
+    // Once it names a session, it is kept.
+    expect(f.store.sessionMarked(grant.id, grant.expiresAt, { sessionId: 's2', cursor: 'c9' })).toBe(false)
+    expect(f.store.all().find(g => g.id === grant.id)?.mark).toEqual(MARK)
   })
 })
 
@@ -158,6 +315,37 @@ describe('observer grants derived from shared tabs', () => {
     // Once the person removes theirs, the tab may grant it again, under the same id.
     f.store.revoke(manual.id, 'machine', 'api')
     expect(f.store.derive('machine', [f.want('alice@example.com')], f.expiry(), 7 * DAY).invited).toEqual([expect.objectContaining({ id: manual.id, tab: TAB })])
+  })
+
+  it('marks a derived grant as a person\'s: none when new or taken over after a revoke, kept while it lives', () => {
+    const f = derived(), MARK = { sessionId: 's', cursor: 'c3' }
+    const [alice] = f.store.derive('machine', [f.want('alice@example.com')], f.expiry(), 7 * DAY).invited
+    expect(alice.mark).toBeNull()
+    expect(f.store.marked(alice.id, alice.expiresAt, MARK)).toBe(true)
+    f.advance(24 * DAY)
+    expect(f.store.derive('machine', [f.want('alice@example.com')], f.expiry(), 7 * DAY).invited).toEqual([expect.objectContaining({ id: alice.id, mark: MARK })])
+    expect(f.store.derive('machine', [f.want('alice@example.com', { name: 'api v2' })], f.expiry(), 7 * DAY).invited).toEqual([expect.objectContaining({ id: alice.id, mark: MARK })])
+    // A person's invitation over the tab's live grant keeps what the guest already reads.
+    expect(f.store.invite({ machineId: 'machine', agentId: 'api', recipientEmail: 'alice@example.com', name: 'CAD',
+      engine: 'codex', ownerPublicKey: 'public', expiresAt: f.expiry() })).toMatchObject({ id: alice.id, tab: null, mark: MARK })
+    f.store.revoke(alice.id, 'machine', 'api')
+    const [taken] = f.store.derive('machine', [f.want('alice@example.com')], f.expiry(), 7 * DAY).invited
+    expect(taken).toMatchObject({ id: alice.id, tab: TAB, mark: null })
+    // A member the roster drops and lists again gets access afresh too.
+    f.store.marked(alice.id, taken.expiresAt, MARK)
+    expect(f.store.derive('machine', [], f.expiry(), 7 * DAY).revoked).toEqual([expect.objectContaining({ id: alice.id })])
+    expect(f.store.derive('machine', [f.want('alice@example.com')], f.expiry(), 7 * DAY).invited).toEqual([expect.objectContaining({ id: alice.id, mark: null })])
+    expect(new HarnessGrantStore(f.path).all()[0].mark).toBeNull()
+  })
+
+  it('derives read grants only', () => {
+    const f = derived()
+    const manual = f.store.invite({ machineId: 'machine', agentId: 'api', recipientEmail: 'alice@example.com', name: 'CAD',
+      engine: 'codex', ownerPublicKey: 'public', expiresAt: f.expiry(), permission: 'write' })
+    f.store.revoke(manual.id, 'machine', 'api')
+    const [taken] = f.store.derive('machine', [f.want('alice@example.com')], f.expiry(), 7 * DAY).invited
+    expect(taken).toMatchObject({ id: manual.id, tab: TAB, permission: 'read' })
+    expect(f.store.active(manual.id, 'alice@example.com', 'machine')?.permission).toBe('read')
   })
 
   it('refuses to remove a derived grant by hand, and grants one email once however many tabs list it', () => {

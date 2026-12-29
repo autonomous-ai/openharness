@@ -6,6 +6,7 @@ import { basename, dirname, join } from 'node:path'
 import { NativeEvidenceBudget } from './nativeEvidence.js'
 import { NativePaths, verifyNativePathFacts } from './nativePaths.js'
 import { directorySyncSupported } from '../../lib/secureState.js'
+import { settingsText } from '../../lib/settingsText.js'
 import { isRoot, renameReplacing, unchangedFlushFlags } from './windowsFiles.js'
 import { HookPreparationHeld } from './hookHeld.js'
 // Every importer of the class from here keeps working; windowsFiles.ts imports it from the leaf, with no cycle.
@@ -48,8 +49,9 @@ export function directoryChanged(attempt: HookPreparationAttempt, directory: str
 
 /** Flush the directory open as [fd], unless [attempt] flushed it and has changed none of its names since. */
 export async function flushDirectory(attempt: HookPreparationAttempt, fd: number): Promise<void> {
-  // Windows cannot flush a directory handle (secureState.ts `syncStateDirectory`); NTFS journals the names.
-  if (!directorySyncSupported()) return
+  // Windows cannot flush a directory handle (secureState.ts `syncStateDirectory`); NTFS journals the names. What waits for
+  // the thread runs here all the same, as it does during a flush: typing waited for a whole preparation's file calls.
+  if (!directorySyncSupported()) return new Promise(resolve => { setImmediate(resolve) })
   const state = directoryFlushes.get(attempt), identity = fileIdentity(fstatSync(fd, { bigint: true }))
   if (state?.flushed.has(identity)) return
   const changes = state?.changes
@@ -119,7 +121,7 @@ export function inspectHookFile(file: string, defaultMode = 0o666) {
   const facts = paths.snapshot()
   const directory = directoryPath(dirname(file))
   const target = located?.path ?? join(directory, basename(file))
-  let before: string | null = null, content: string | null = null, mode = defaultMode
+  let before: string | null = null, content: string | null = null, mode = defaultMode, bom = false
   if (located) {
     const fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
@@ -138,7 +140,8 @@ export function inspectHookFile(file: string, defaultMode = 0o666) {
         offset += read
       }
       if (version(fstatSync(fd, { bigint: true })) !== before) throw new HookPreparationHeld('the settings file changed while being read')
-      content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+      content = settingsText(bytes)
+      bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
     } finally { closeSync(fd) }
   }
   const verify = () => {
@@ -156,11 +159,13 @@ export function inspectHookFile(file: string, defaultMode = 0o666) {
     try { now = lstatSync(target, { bigint: true }) } catch (error) { if (!missing(error)) throw error; now = null }
     if ((now ? version(now) : null) !== before) throw new HookPreparationHeld('the settings file changed before publication')
   }
+  // Codex reads its hooks.json with serde_json, which refuses a BOM: the same text after one is a change, written without it.
+  const unchanged = (next: string | null) => content === next && !bom
   const prepare = (next: string | null) => {
     verify()
     if (next !== null && Buffer.byteLength(next) > MAX_BYTES) throw new HookPreparationHeld('the prepared settings exceed their size limit')
     if (next === null && content !== null && lstatSync(file).isSymbolicLink()) throw new HookPreparationHeld('the plugin entry is an alias')
-    if (content === next) return
+    if (unchanged(next)) return
     if (content !== null && next !== null && (mode & 0o200) === 0) throw new HookPreparationHeld('the settings file is read-only')
     let parent = dirname(target)
     for (let depth = 0; depth < 256; depth++) {
@@ -178,7 +183,7 @@ export function inspectHookFile(file: string, defaultMode = 0o666) {
     async replace(next: string, attempt: HookPreparationAttempt, exclusive = false): Promise<HookFilePublication> {
       attempt.verify(); prepare(next)
       if (exclusive && content !== null) throw new HookPreparationHeld('another owner already published this claim')
-      if (content === next) {
+      if (unchanged(next)) {
         // A previous rename may have succeeded before directory sync failed.
         // Equality alone cannot turn that uncertainty into a durable success.
         const flags = unchangedFlushFlags(mode)
@@ -295,13 +300,30 @@ export interface HookPreparationOptions {
   /** Join only the same port, executable, command and complete destination set. */
   identity?: string
   current?(): boolean
+  /** How long the preparation may wait on the disk; the work between its flushes is not counted. */
   timeoutMs?: number
   /** Immutable effect claims must let a competing publisher finish. */
   retainConflicts?: boolean
   /** Evidence retained by this launch; never a global success cache. */
   confirmed?(proof: HookPreparationProof): void
 }
-interface PendingPreparation { identity?: string; keys: string[]; revoke(): void; reply: Promise<unknown>; waiters: number; proof?: HookPreparationProof }
+interface PendingPreparation { identity?: string; keys: string[]; revoke(): void; reply: Promise<unknown>; waiters: number; proof?: HookPreparationProof
+  /** The file that is no longer as this preparation last read or wrote it. */
+  changed(): string | undefined }
+
+const fails = (check: () => void): boolean => { try { check(); return false } catch { return true } }
+/** A file's version through its links, null where none can be read: only to tell a change, never a proof. */
+function versionNow(file: string): string | null {
+  try { return version(statSync(file, { bigint: true })) } catch { return null }
+}
+/** [error], as a hold that names [file], where another program changed that file under the preparation. The change shows as
+ *  whichever check met it first: a version, or a path's identity (nativePaths.ts), as a new file renamed onto it is. */
+function withChanged(error: unknown, file: string | undefined): unknown {
+  if (file === undefined) return error
+  const held = error instanceof HookPreparationHeld ? error : new HookPreparationHeld('the settings file changed before publication')
+  held.changed = basename(file)
+  return held
+}
 function preparationProof(files: readonly string[], verifyRoutes: () => void): HookPreparationProof {
   verifyRoutes()
   const confirmed = files.map(file => {
@@ -316,29 +338,28 @@ function preparationProof(files: readonly string[], verifyRoutes: () => void): H
   return proof
 }
 async function joinPreparation<T>(pending: PendingPreparation, options: HookPreparationOptions, verifyRoutes: () => void, files: readonly string[]): Promise<T> {
-  const deadline = performance.now() + (options.timeoutMs ?? 5_000)
   verifyRoutes()
   if (options.current?.() === false) throw new HookPreparationHeld('the joining owner changed')
   if (pending.waiters >= 16) throw new HookPreparationHeld('the preparation waiters are occupied')
   pending.waiters++
-  let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    const result = await Promise.race([pending.reply, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new HookPreparationHeld('the joining preparation exceeded its deadline')), options.timeoutMs ?? 5_000)
-    })])
-    verifyRoutes()
-    if (pending.proof && !pending.proof.current()) throw new HookPreparationHeld('the prepared settings changed before acknowledgement')
-    // Joining shares the publication, not the caller's aliases. Retain this
-    // caller's route all the way through the final pane guard.
-    const proof = preparationProof(files, verifyRoutes)
-    if (!pending.proof?.current() || proof.files.some(file => !pending.proof!.files.some(expected => expected.target === file.target && expected.stamp === file.stamp))) {
-      throw new HookPreparationHeld('the prepared settings changed while their proof was captured')
-    }
-    if (performance.now() >= deadline) throw new HookPreparationHeld('the joining preparation exceeded its deadline')
+    // The first caller's reply is bounded by its own disk budget; a clock here would count that caller's parse.
+    const result = await pending.reply
+    let proof: HookPreparationProof
+    try {
+      verifyRoutes()
+      if (pending.proof && !pending.proof.current()) throw new HookPreparationHeld('the prepared settings changed before acknowledgement')
+      // Joining shares the publication, not the caller's aliases. Retain this
+      // caller's route all the way through the final pane guard.
+      proof = preparationProof(files, verifyRoutes)
+      if (!pending.proof?.current() || proof.files.some(file => !pending.proof!.files.some(expected => expected.target === file.target && expected.stamp === file.stamp))) {
+        throw new HookPreparationHeld('the prepared settings changed while their proof was captured')
+      }
+    } catch (error) { throw withChanged(error, pending.changed()) }
     if (options.current?.() === false) throw new HookPreparationHeld('the joining owner changed')
     options.confirmed?.(proof)
     return result as T
-  } finally { clearTimeout(timer); pending.waiters-- }
+  } finally { pending.waiters-- }
 }
 const pendingPreparations = new Set<PendingPreparation>()
 const MAX_PREPARATIONS = 16
@@ -383,7 +404,16 @@ export function hookPreparationRoutes(files: readonly string[]): { verify(): voi
 /** Disk waits remain in eager core code. Reservations survive a timeout until
  * actual I/O settles: a late fsync must never use a closed, recycled descriptor. */
 export async function runHookPreparation<T>(files: readonly string[], work: (attempt: HookPreparationAttempt) => Promise<T>, options: HookPreparationOptions = {}): Promise<T> {
-  const { verify: verifyRoutes, keys } = hookPreparationRoutes(files)
+  const before = new Map(files.map(file => [file, versionNow(file)]))
+  const observations = new Map<string, () => void>()
+  let routes: ReturnType<typeof hookPreparationRoutes> | undefined
+  // Another program's write, never Harness's own, which is observed as it is published. A route that moved is no changed file.
+  const changed = (): string | undefined => routes && fails(routes.verify) ? undefined : files.find(file => {
+    const inspect = observations.get(file)
+    return inspect ? fails(inspect) : versionNow(file) !== before.get(file)
+  })
+  try { routes = hookPreparationRoutes(files) } catch (error) { throw withChanged(error, changed()) }
+  const { verify: verifyRoutes, keys } = routes
   const conflicts = [...pendingPreparations].filter(pending => pending.keys.some(key => keys.includes(key)))
   if (conflicts.length) {
     const same = conflicts.length === 1 && options.identity !== undefined && conflicts[0].identity === options.identity
@@ -393,16 +423,17 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
     throw new HookPreparationHeld('another preparation still owns these destinations')
   }
   if (pendingPreparations.size >= MAX_PREPARATIONS) throw new HookPreparationHeld('the disk preparation slots are occupied')
-  const deadline = performance.now() + (options.timeoutMs ?? 5_000)
+  // The deadline is the disk's: it counts only the time spent waiting on a flush. The read and parse between flushes
+  // are bounded by the settings' own size and token limits; counted here, they failed a healthy install on a slow or
+  // busy machine (a Hermes config near the token limit takes 1.2 s to read on an M-series Mac, #4896).
+  const budget = options.timeoutMs ?? 5_000
+  let waited = 0
+  let expire!: (error: Error) => void
   let revoked = false
   const cancellations = new Set<() => void>()
   const revoke = () => { revoked = true; for (const cancel of [...cancellations]) cancel() }
-  const check = () => {
-    if (revoked || performance.now() >= deadline || options.current?.() === false) {
-      throw new HookPreparationHeld('the preparation expired or its owner changed')
-    }
-  }
-  const observations = new Map<string, () => void>()
+  const over = () => revoked || waited >= budget || options.current?.() === false
+  const check = () => { if (over()) throw new HookPreparationHeld('the preparation expired or its owner changed') }
   const verify = () => { check(); verifyRoutes(); for (const inspect of observations.values()) inspect(); check() }
   const attempt: HookPreparationAttempt = {
     check, verify,
@@ -410,7 +441,10 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
     async flush(fd) {
       check()
       if (!MAX_FLUSHES) throw new HookPreparationHeld('filesystem capacity cannot spare a disk confirmation')
-      await new Promise<void>((done, reject) => {
+      // A disk that never answers ends the caller's wait when the budget left runs out; the reservation stays until it does.
+      const started = performance.now()
+      const timer = setTimeout(() => { revoke(); expire(new HookPreparationHeld('disk confirmation exceeded its deadline')) }, budget - waited)
+      try { await new Promise<void>((done, reject) => {
         const cancel = () => {
           flushQueue.delete(start); cancellations.delete(cancel)
           reject(new HookPreparationHeld('the queued disk confirmation was revoked'))
@@ -426,13 +460,12 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
           try { fsync(fd, settled) } catch (error) { settled(error as Error) }
         }
         cancellations.add(cancel); flushQueue.add(start); dispatchFlushes()
-      })
+      }) } finally { clearTimeout(timer); waited += performance.now() - started }
       check()
     },
   }
   directoryFlushes.set(attempt, { flushed: new Set(), changes: 0 })
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const pending: PendingPreparation = { identity: options.identity, keys, revoke, reply: Promise.resolve(), waiters: 0 }
+  const pending: PendingPreparation = { identity: options.identity, keys, revoke, reply: Promise.resolve(), waiters: 0, changed }
   pendingPreparations.add(pending)
   // Dispatch only after the reservation is visible. A timeout ends the caller's
   // wait; the finally below runs only when the actual work (and its FDs) finishes.
@@ -448,12 +481,11 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
     verify()
     options.confirmed?.(pending.proof)
     return result
+  }).catch((error: unknown) => {
+    throw over() ? error : withChanged(error, changed())
   }).finally(() => {
     pendingPreparations.delete(pending)
-    clearTimeout(timer)
   })
-  pending.reply = Promise.race([actual, new Promise<never>((_, reject) => {
-    timer = setTimeout(() => { revoke(); reject(new HookPreparationHeld('disk confirmation exceeded its deadline')) }, options.timeoutMs ?? 5_000)
-  })])
+  pending.reply = Promise.race([actual, new Promise<never>((_, reject) => { expire = reject })])
   return await pending.reply as T
 }

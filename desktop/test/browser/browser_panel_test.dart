@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,7 +19,9 @@ import 'package:harness/logging/log_stream_sinks.dart';
 import 'package:harness/measurement/product_measurement.dart';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/shared/widgets/command_row.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -58,11 +62,26 @@ class _App extends AppNotifier {
 
   final asked = <String>[];
 
+  /// What the machine answers the next Start with, when it does not take it.
+  Object? startRefused;
+
+  /// Holds the Start's answer until it completes.
+  Completer<void>? startHeld;
+
   /// What the machine answers the next Stop with, when it does not take it.
   Object? stopRefused;
 
   /// Holds the Stop's answer until it completes.
   Completer<void>? stopHeld;
+
+  /// Each size Chrome's window was asked to take.
+  final windows = <(int, int)>[];
+
+  /// The outcome of each next window ask: true sets the size asked; with none left, the ask fails.
+  final windowSets = <bool>[];
+
+  /// Holds each window ask made while it is set, until it completes.
+  Completer<void>? windowHeld;
   final streams = <({BrowserStream stream, List<(String, Map)> frames})>[];
   var availability = const BrowserAvailability(BrowserAvailability.needsSetup);
 
@@ -112,14 +131,30 @@ class _App extends AppNotifier {
       asked.add('retry $agentId');
 
   @override
-  Future<void> agentBrowserStart(String machineId, String agentId) async =>
-      asked.add('start $agentId');
+  Future<void> agentBrowserStart(String machineId, String agentId) async {
+    asked.add('start $agentId');
+    if (startHeld case final held?) await held.future;
+    if (startRefused case final refused?) throw refused;
+  }
 
   @override
   Future<void> agentBrowserStop(String machineId, String agentId) async {
     asked.add('stop $agentId');
     if (stopHeld case final held?) await held.future;
     if (stopRefused case final refused?) throw refused;
+  }
+
+  @override
+  Future<({int width, int height})?> agentBrowserWindow(
+    String machineId,
+    String agentId,
+    int width,
+    int height,
+  ) async {
+    windows.add((width, height));
+    if (windowHeld case final held?) await held.future;
+    final set = windowSets.isNotEmpty && windowSets.removeAt(0);
+    return set ? (width: width, height: height) : null;
   }
 
   @override
@@ -151,6 +186,7 @@ void main() {
     AgentBrowser? browser, {
     bool thisComputer = true,
     bool visible = true,
+    Size size = const Size(480, 600),
   }) async {
     app.browser(browser);
     await tester.pumpWidget(
@@ -158,8 +194,8 @@ void main() {
         theme: grid.buildAppTheme(brightness: Brightness.light),
         home: Scaffold(
           body: SizedBox(
-            width: 480,
-            height: 600,
+            width: size.width,
+            height: size.height,
             child: BrowserPanel(
               app: app,
               machineId: 'm',
@@ -184,8 +220,11 @@ void main() {
   const ready = AgentBrowser(state: 'ready');
 
   /// A ready browser with its stream open and its screen showing.
-  Future<void> showOpen(WidgetTester tester) async {
-    await show(tester, ready);
+  Future<void> showOpen(
+    WidgetTester tester, {
+    Size size = const Size(480, 600),
+  }) async {
+    await show(tester, ready, size: size);
     app.answer();
     await tester.pump();
     await tester.pump();
@@ -265,8 +304,7 @@ void main() {
   });
 
   testWidgets('needs_setup shows Install on this computer, which opens the '
-      'setup dialog; on another computer it shows "Set up Browser on Ken Mac '
-      'first" and no button', (tester) async {
+      'setup dialog', (tester) async {
     const needsSetup = AgentBrowser(state: 'failed', error: 'needs_setup');
     await show(tester, needsSetup);
     expect(find.text('Browser isn\'t set up'), findsOneWidget);
@@ -283,11 +321,498 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(app.asked, ['setup']);
+  });
 
-    await show(tester, needsSetup, thisComputer: false);
-    expect(find.text('Set up Browser on Ken Mac first'), findsOneWidget);
+  testWidgets('needs_setup on another computer shows its fix and no '
+      'Install', (tester) async {
+    await show(
+      tester,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'needs_setup',
+        cause: 'no_machine',
+        platform: 'darwin',
+      ),
+      thisComputer: false,
+    );
+    expect(find.text('Podman has no machine'), findsOneWidget);
+    expect(
+      find.widgetWithText(
+        SelectableText,
+        'podman machine init --memory 4096 && podman machine start',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('or ask the agent to do it'), findsOneWidget);
     expect(find.byType(FilledButton), findsNothing);
-    expect(find.text('Install'), findsNothing);
+    expect(find.text('Set up Browser on Ken Mac first'), findsNothing);
+  });
+
+  // An older daemon says no platform, or no cause: from another computer, the panel says where to set it up.
+  testWidgets('needs_setup with no fix on another computer says to set up '
+      'Browser there', (tester) async {
+    for (final browser in const [
+      AgentBrowser(state: 'failed', error: 'needs_setup'),
+      AgentBrowser(state: 'failed', error: 'needs_setup', cause: 'no_podman'),
+      AgentBrowser(state: 'failed', error: 'needs_setup', platform: 'darwin'),
+    ]) {
+      final reason = '${browser.cause} ${browser.platform}';
+      await show(tester, browser, thisComputer: false);
+      expect(
+        find.text('Set up Browser on Ken Mac first'),
+        findsOneWidget,
+        reason: reason,
+      );
+      expect(find.text('Browser isn\'t set up'), findsNothing, reason: reason);
+      expect(find.byType(FilledButton), findsNothing, reason: reason);
+      // On its own computer, Install sets it up.
+      await show(tester, browser);
+      expect(
+        find.text('Browser isn\'t set up'),
+        findsOneWidget,
+        reason: reason,
+      );
+      expect(find.text('Install'), findsOneWidget, reason: reason);
+    }
+  });
+
+  /// Each failed state with a fix, on each platform: its line, its commands and its button, as the agent's CLI
+  /// gives the same fix.
+  const fixes = <(String, String?, String, String, List<String>, String)>[
+    (
+      'podman_memory',
+      null,
+      'darwin',
+      'Podman needs 3 GB of memory, 4 GB advised. Stopping its machine stops '
+          'what runs in it.',
+      [
+        'podman machine stop && podman machine set --memory 4096 && podman '
+            'machine start',
+      ],
+      'Retry',
+    ),
+    (
+      'podman_memory',
+      null,
+      'linux',
+      'Ken Mac has less than 3 GB for Podman; the browser can\'t run on it.',
+      [],
+      'Retry',
+    ),
+    (
+      'needs_setup',
+      'no_podman',
+      'darwin',
+      'Podman isn\'t installed',
+      [
+        'brew install podman && podman machine init --memory 4096 && podman '
+            'machine start',
+      ],
+      'Install',
+    ),
+    (
+      'needs_setup',
+      'no_podman',
+      'linux',
+      'Podman isn\'t installed. Install it with your package manager. If it '
+          'gives no 4.6 or newer, get one from podman.io.',
+      ['sudo apt install podman', 'sudo dnf install podman'],
+      'Install',
+    ),
+    (
+      'needs_setup',
+      'no_machine',
+      'darwin',
+      'Podman has no machine',
+      ['podman machine init --memory 4096 && podman machine start'],
+      'Install',
+    ),
+    (
+      'needs_setup',
+      'wont_start',
+      'darwin',
+      'Podman\'s machine won\'t start',
+      ['podman machine start'],
+      'Install',
+    ),
+    (
+      'podman_manual',
+      null,
+      'darwin',
+      'Install Podman yourself',
+      ['brew install podman'],
+      'Retry',
+    ),
+    (
+      'podman_manual',
+      null,
+      'linux',
+      'Install Podman yourself with your package manager. If it gives no 4.6 '
+          'or newer, get one from podman.io.',
+      ['sudo apt install podman', 'sudo dnf install podman'],
+      'Retry',
+    ),
+    (
+      'podman_install_failed',
+      null,
+      'darwin',
+      'Install Podman yourself',
+      ['brew install podman'],
+      'Retry',
+    ),
+    (
+      'podman_install_failed',
+      null,
+      'linux',
+      'Install Podman yourself with your package manager. If it gives no 4.6 '
+          'or newer, get one from podman.io.',
+      ['sudo apt install podman', 'sudo dnf install podman'],
+      'Retry',
+    ),
+    (
+      'podman_old',
+      null,
+      'darwin',
+      'Podman is older than 4.6. Upgrade it with Homebrew, or if Homebrew '
+          'didn\'t install it, install the newer one from podman.io.',
+      ['brew upgrade podman'],
+      'Retry',
+    ),
+    (
+      'podman_old',
+      null,
+      'linux',
+      'Podman is older than 4.6. Update it with your package manager. If it '
+          'gives no 4.6 or newer, get one from podman.io.',
+      ['sudo apt install podman', 'sudo dnf install podman'],
+      'Retry',
+    ),
+    (
+      'podman_down',
+      null,
+      'darwin',
+      'Podman\'s machine runs but isn\'t answering. Restarting it stops what '
+          'runs on it.',
+      ['podman machine stop && podman machine start'],
+      'Retry',
+    ),
+    (
+      'podman_down',
+      null,
+      'linux',
+      'Podman isn\'t answering',
+      ['podman info'],
+      'Retry',
+    ),
+    (
+      'browser_limit',
+      null,
+      'darwin',
+      'Too many browsers on Ken Mac. Stop one, then retry.',
+      [],
+      'Retry',
+    ),
+    (
+      'browser_limit',
+      null,
+      'linux',
+      'Too many browsers on Ken Mac. Stop one, then retry.',
+      [],
+      'Retry',
+    ),
+  ];
+
+  testWidgets('each failure shows its fix: line, selectable commands, "or ask '
+      'the agent to do it" unless a command needs sudo, button', (
+    tester,
+  ) async {
+    for (final (error, cause, platform, line, commands, button) in fixes) {
+      final reason = '$error $cause $platform';
+      app.asked.clear();
+      // Read as the agent frame carries it.
+      await show(
+        tester,
+        AgentBrowser.fromJson({
+          'state': 'failed',
+          'error': error,
+          'cause': ?cause,
+          'platform': platform,
+        })!,
+      );
+      expect(find.text(line), findsOneWidget, reason: reason);
+      expect(
+        find.byType(SelectableText),
+        findsNWidgets(commands.length),
+        reason: reason,
+      );
+      for (final command in commands) {
+        final selectable = find.widgetWithText(SelectableText, command);
+        expect(selectable, findsOneWidget, reason: reason);
+        expect(
+          tester.widget<SelectableText>(selectable).style?.fontFamily,
+          grid.AppType.monoFamily,
+          reason: reason,
+        );
+      }
+      // "or" between two commands, and the agent offered only when there is a command it can run: an
+      // agent can't give sudo a password (Linux's install commands), so those go to the person alone.
+      expect(
+        find.text('or'),
+        commands.length > 1 ? findsOneWidget : findsNothing,
+        reason: reason,
+      );
+      final agentCanRun =
+          commands.isNotEmpty && !commands.any((c) => c.startsWith('sudo '));
+      expect(
+        find.text('or ask the agent to do it'),
+        agentCanRun ? findsOneWidget : findsNothing,
+        reason: reason,
+      );
+      // The button comes last, under the fix.
+      final pressed = find.widgetWithText(FilledButton, button);
+      expect(pressed, findsOneWidget, reason: reason);
+      if (agentCanRun) {
+        expect(
+          tester.getRect(pressed).top,
+          greaterThan(
+            tester.getRect(find.text('or ask the agent to do it')).bottom,
+          ),
+          reason: reason,
+        );
+      }
+      await tester.tap(pressed);
+      await tester.pump();
+      await tester.pump();
+      if (button == 'Install') {
+        expect(find.text('Set up Browser'), findsOneWidget, reason: reason);
+        await tester.tap(find.text('Cancel'));
+        await tester.pump();
+        await tester.pump();
+      } else {
+        expect(app.asked, [
+          error == 'podman_install_failed' ? 'setup' : 'retry a1',
+        ], reason: reason);
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  // The CLI's vectors (cli/src/agentClient/__fixtures__/browser-fix-vectors.json): the person's Browser tile and the
+  // agent's line give the same commands for the same failure.
+  testWidgets('each failure shows the shared fix vectors\' commands', (
+    tester,
+  ) async {
+    final vectors = jsonDecode(
+      File('../cli/src/agentClient/__fixtures__/browser-fix-vectors.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    for (final vector in (vectors['fixes'] as List).cast<Map>()) {
+      final reason = '$vector';
+      await show(
+        tester,
+        AgentBrowser.fromJson({
+          'state': 'failed',
+          'error': vector['state'],
+          'cause': ?vector['cause'],
+          'machine': ?vector['machine'],
+          'platform': vector['platform'],
+        })!,
+      );
+      expect(
+        [
+          for (final row in tester.widgetList<CommandRow>(
+            find.byType(CommandRow),
+          ))
+            row.command,
+        ],
+        vector['commands'],
+        reason: reason,
+      );
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('the command names the machine the browser runs on', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      AgentBrowser.fromJson({
+        'state': 'failed',
+        'error': 'podman_memory',
+        'machine': 'harness',
+        'platform': 'darwin',
+      })!,
+    );
+    expect(
+      find.widgetWithText(
+        SelectableText,
+        'podman machine stop harness && podman machine set --memory 4096 '
+        'harness && podman machine start harness',
+      ),
+      findsOneWidget,
+    );
+    await show(
+      tester,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'podman_down',
+        machine: 'harness',
+        platform: 'darwin',
+      ),
+    );
+    expect(
+      find.widgetWithText(
+        SelectableText,
+        'podman machine stop harness && podman machine start harness',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  // Pasted on the person's laptop, a Mac Studio's fix would stop the laptop's own Podman.
+  testWidgets('on another computer the commands say which computer they are '
+      'for', (tester) async {
+    const command =
+        'podman machine stop harness && podman machine set --memory 4096 '
+        'harness && podman machine start harness';
+    const memory = AgentBrowser(
+      state: 'failed',
+      error: 'podman_memory',
+      machine: 'harness',
+      platform: 'darwin',
+    );
+    await show(tester, memory, thisComputer: false);
+    final on = find.text('On Ken Mac');
+    expect(on, findsOneWidget);
+    expect(
+      tester.widget<Text>(on).style?.fontSize,
+      DesktopChrome.metadata().fontSize,
+    );
+    expect(
+      tester.widget<Text>(on).style?.color,
+      DesktopChrome.metadata().color,
+    );
+    final commandRect = tester.getRect(
+      find.widgetWithText(SelectableText, command),
+    );
+    expect(tester.getRect(on).bottom, lessThanOrEqualTo(commandRect.top));
+    expect(
+      tester
+          .getRect(
+            find.text(
+              'Podman needs 3 GB of memory, 4 GB advised. '
+              'Stopping its machine stops what runs in it.',
+            ),
+          )
+          .bottom,
+      lessThanOrEqualTo(tester.getRect(on).top),
+    );
+    // On its own computer, and with no command, nothing to say.
+    await show(tester, memory);
+    expect(on, findsNothing);
+    await show(
+      tester,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'podman_memory',
+        platform: 'linux',
+      ),
+      thisComputer: false,
+    );
+    expect(on, findsNothing);
+  });
+
+  // Copying is the person's real action: the command goes to the clipboard whole, and the row says it went.
+  testWidgets('tapping a command copies it, and its icon becomes a check for '
+      'a moment', (tester) async {
+    final copied = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await show(
+      tester,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'podman_down',
+        machine: 'harness',
+        platform: 'darwin',
+      ),
+    );
+    final row = find.byType(CommandRow);
+    expect(row, findsOneWidget);
+    Finder icon(IconData data) =>
+        find.descendant(of: row, matching: find.byIcon(data));
+    expect(icon(AppIcons.copy), findsOneWidget);
+    await tester.tap(icon(AppIcons.copy));
+    await tester.pump();
+    await tester.pump();
+    expect(copied, [tester.widget<CommandRow>(row).command]);
+    expect(copied.single, contains('podman machine start harness'));
+    expect(icon(AppIcons.check), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1400));
+    expect(icon(AppIcons.copy), findsOneWidget);
+  });
+
+  testWidgets('Linux podman_memory shows no command and no "or ask the '
+      'agent"', (tester) async {
+    await show(
+      tester,
+      const AgentBrowser(
+        state: 'failed',
+        error: 'podman_memory',
+        machine: 'harness',
+        platform: 'linux',
+      ),
+    );
+    expect(
+      find.text(
+        'Ken Mac has less than 3 GB for Podman; the browser can\'t run on it.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(SelectableText), findsNothing);
+    expect(find.text('or ask the agent to do it'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets('a failed browser with no platform shows today\'s line and no '
+      'command', (tester) async {
+    for (final (browser, line) in [
+      (
+        const AgentBrowser(
+          state: 'failed',
+          error: 'podman_memory',
+          machine: 'harness',
+        ),
+        'Give Podman 4 GB of memory, then retry',
+      ),
+      (
+        const AgentBrowser(
+          state: 'failed',
+          error: 'needs_setup',
+          cause: 'no_podman',
+        ),
+        'Browser isn\'t set up',
+      ),
+    ]) {
+      await show(tester, browser);
+      expect(find.text(line), findsOneWidget, reason: browser.error);
+      expect(find.byType(SelectableText), findsNothing, reason: browser.error);
+      expect(
+        find.text('or ask the agent to do it'),
+        findsNothing,
+        reason: browser.error,
+      );
+    }
   });
 
   testWidgets('podman_install_failed shows Retry on this computer only, and '
@@ -480,6 +1005,135 @@ void main() {
     expect(key('browser-screen'), findsOneWidget);
   });
 
+  testWidgets('Start shows "Starting browser…" at once, then each step, then '
+      'the screen', (tester) async {
+    app.startHeld = Completer<void>();
+    await show(tester, null);
+    await tester.tap(key('swarm-browser-start'));
+    await tester.pump();
+    expect(app.asked, ['start a1']);
+    expect(find.text('Starting browser…'), findsOneWidget);
+    expect(key('swarm-browser-start'), findsNothing);
+    app.browser(const AgentBrowser(state: 'setup', step: 'building'));
+    await tester.pump();
+    expect(find.text('Building browser'), findsOneWidget);
+    app.browser(const AgentBrowser(state: 'starting'));
+    await tester.pump();
+    expect(find.text('Starting browser…'), findsOneWidget);
+    // The machine answers the Start after its frame: the browser stays as it says.
+    app.startHeld!.complete();
+    await tester.pump();
+    app.browser(ready);
+    await tester.pump();
+    app.answer();
+    await tester.pump();
+    await tester.pump();
+    expect(key('browser-screen'), findsOneWidget);
+  });
+
+  testWidgets('a Start the machine refuses says why, in its own line', (
+    tester,
+  ) async {
+    for (final (code, line) in [
+      ('NOT_RUNNING', 'Faye isn\'t running'),
+      ('SERVICE_UNAVAILABLE', 'Browser didn\'t answer. Try again.'),
+      ('NOT_ALLOWED', 'Browser isn\'t available for this agent'),
+      ('UNSUPPORTED', 'Update Harness on Ken Mac first'),
+      ('SOMETHING_NEW', 'Browser isn\'t available on Ken Mac right now'),
+    ]) {
+      app.startRefused = WsRequestFailure(
+        responseType: 'agent_browser_start_result',
+        code: code,
+      );
+      await show(tester, null);
+      await tester.tap(key('swarm-browser-start'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(line), findsOneWidget, reason: code);
+      expect(find.text('Starting browser…'), findsNothing, reason: code);
+      expect(key('swarm-browser-start'), findsOneWidget, reason: code);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('NOT_RUNNING names the agent as the app shows it', (
+    tester,
+  ) async {
+    app.startRefused = const WsRequestFailure(
+      responseType: 'agent_browser_start_result',
+      code: 'NOT_RUNNING',
+    );
+    for (final (title, line) in [
+      ('Fix login', 'Fix login isn\'t running'),
+      (null, 'Agent isn\'t running'),
+    ]) {
+      await show(tester, null);
+      app.stateOf('m')!.agents = [
+        Agent(id: 'a1', name: 'harness-3', title: title, engine: 'claude'),
+      ];
+      app.notifyListeners();
+      await tester.pump();
+      await tester.tap(key('swarm-browser-start'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(line), findsOneWidget, reason: title);
+      expect(find.text('harness-3 isn\'t running'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  // The agent starts its own browser with `harness browser` after the person's Start was refused.
+  testWidgets('a refused Start\'s line goes when the browser comes on', (
+    tester,
+  ) async {
+    app.startRefused = const WsRequestFailure(
+      responseType: 'agent_browser_start_result',
+      code: 'NOT_RUNNING',
+    );
+    await show(tester, null);
+    await tester.tap(key('swarm-browser-start'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Faye isn\'t running'), findsOneWidget);
+    app.browser(const AgentBrowser(state: 'starting'));
+    await tester.pump();
+    expect(find.text('Starting browser…'), findsOneWidget);
+    expect(find.text('Faye isn\'t running'), findsNothing);
+    app.browser(ready);
+    await tester.pump();
+    app.answer();
+    await tester.pump();
+    await tester.pump();
+    expect(key('browser-screen'), findsOneWidget);
+    expect(find.text('Faye isn\'t running'), findsNothing);
+  });
+
+  testWidgets('a Start taken with no frame after it goes back to off, and '
+      'says so in the log', (tester) async {
+    final previousLog = appLog;
+    final stream = LogStream();
+    appLog = StreamAppLog(stream);
+    addTearDown(() => appLog = previousLog);
+    await show(tester, null);
+    await tester.tap(key('swarm-browser-start'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Starting browser…'), findsOneWidget);
+    await tester.pump(BrowserStream.openTimeout);
+    await tester.pump();
+    expect(find.text('Starting browser…'), findsNothing);
+    expect(find.text('A sandboxed Chrome the agent drives'), findsOneWidget);
+    expect(key('swarm-browser-start'), findsOneWidget);
+    expect(
+      stream.entries.where(
+        (e) =>
+            e.category == 'browser' &&
+            e.message == 'browser on m did not start',
+      ),
+      hasLength(1),
+    );
+  });
+
   // anh Dee, 2026-11-12: Stop showed "Starting browser…" while the browser was being stopped.
   testWidgets('Stop shows "Stopping browser…" from the press until the '
       'machine says the browser is off, never "Starting browser…"', (
@@ -657,7 +1311,8 @@ void main() {
     expect(find.text('Browser settings'), findsOneWidget);
     await tester.tap(key('browser-settings-back'));
     await tester.pump();
-    expect(find.text('A sandboxed Chrome the agent drives'), findsOneWidget);
+    // The Start it took is still on its way.
+    expect(find.text('Starting browser…'), findsOneWidget);
   });
 
   testWidgets('Stop is an icon in the header in every state but off', (
@@ -710,5 +1365,282 @@ void main() {
     expect(find.text('Browser'), findsOneWidget);
     await tester.tap(key('swarm-browser-close'));
     expect(closed, 1);
+  });
+
+  group('window fit', () {
+    Iterable<Map<String, Object?>> windowPosts() =>
+        views.single.posted.where((m) => m['t'] == 'window');
+
+    testWidgets('a fit that failed is asked again with no resize, and the '
+        'view gets the window', (tester) async {
+      app.windowSets.addAll([false, true]);
+      await showOpen(tester);
+      final asked = app.windows.single;
+      expect(windowPosts(), isEmpty);
+      await tester.pump(
+        BrowserPanel.windowRetries.first - const Duration(milliseconds: 1),
+      );
+      expect(app.windows, [asked]);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
+      expect(app.windows, [asked, asked]);
+      expect(views.single.posted.last, {
+        't': 'window',
+        'width': asked.$1,
+        'height': asked.$2,
+      });
+      await tester.pump(const Duration(minutes: 1));
+      expect(app.windows, hasLength(2));
+    });
+
+    testWidgets('a fit that keeps failing is asked four times, then waits for '
+        'the next size, and says so once', (tester) async {
+      final previousLog = appLog;
+      final stream = LogStream();
+      appLog = StreamAppLog(stream);
+      addTearDown(() => appLog = previousLog);
+      expect(BrowserPanel.windowRetries, const [
+        Duration(seconds: 2),
+        Duration(seconds: 4),
+        Duration(seconds: 8),
+      ]);
+      await showOpen(tester);
+      for (final delay in BrowserPanel.windowRetries) {
+        await tester.pump(delay);
+        await tester.pump();
+      }
+      expect(app.windows, hasLength(4));
+      expect(app.windows.toSet(), hasLength(1));
+      await tester.pump(const Duration(minutes: 5));
+      expect(app.windows, hasLength(4));
+      expect(
+        stream.entries.where(
+          (e) =>
+              e.category == 'browser' &&
+              e.message == 'window not set after 4 tries',
+        ),
+        hasLength(1),
+      );
+      expect(windowPosts(), isEmpty);
+    });
+
+    testWidgets('a new size ends the old size\'s retries and is asked once it '
+        'settles', (tester) async {
+      await showOpen(tester);
+      final first = app.windows.single;
+      await show(tester, ready, size: const Size(640, 600));
+      await tester.pump(BrowserPanel.windowSettle);
+      await tester.pump();
+      final second = app.windows.last;
+      expect(second, isNot(first));
+      await tester.pump(
+        BrowserPanel.windowRetries.first - const Duration(milliseconds: 1),
+      );
+      expect(app.windows, [first, second]);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
+      expect(app.windows, [first, second, second]);
+    });
+
+    testWidgets('a failure that arrives after a resize starts no retry for '
+        'the old size, and the new size is asked then', (tester) async {
+      final held = app.windowHeld = Completer();
+      await showOpen(tester);
+      final old = app.windows.single;
+      await show(tester, ready, size: const Size(640, 600));
+      await tester.pump(BrowserPanel.windowSettle);
+      await tester.pump();
+      expect(app.windows, [old]);
+      held.complete();
+      await tester.pump();
+      await tester.pump();
+      final resized = app.windows.last;
+      expect(resized, isNot(old));
+      expect(app.windows, [old, resized]);
+      await tester.pump(BrowserPanel.windowRetries.first);
+      await tester.pump();
+      expect(app.windows, [old, resized, resized]);
+    });
+
+    testWidgets('a size whose ask failed while the tile was another size is '
+        'asked again when the tile goes back to it', (tester) async {
+      final held = app.windowHeld = Completer();
+      await showOpen(tester);
+      final old = app.windows.single;
+      await show(tester, ready, size: const Size(640, 600));
+      held.complete();
+      await tester.pump();
+      await tester.pump();
+      await show(tester, ready);
+      await tester.pump(BrowserPanel.windowSettle);
+      await tester.pump();
+      expect(app.windows, [old, old]);
+    });
+
+    testWidgets('one window ask at a time: a size that settles while one is '
+        'out is asked after its answer, and the view ends at that size', (
+      tester,
+    ) async {
+      final first = app.windowHeld = Completer();
+      app.windowSets.addAll([true, true]);
+      await showOpen(tester);
+      final old = app.windows.single;
+      final later = app.windowHeld = Completer();
+      await show(tester, ready, size: const Size(640, 600));
+      await tester.pump(BrowserPanel.windowSettle);
+      await tester.pump();
+      // A busy machine can answer a later ask first.
+      later.complete();
+      await tester.pump();
+      first.complete();
+      await tester.pump();
+      await tester.pump();
+      final resized = app.windows.last;
+      expect(resized, isNot(old));
+      expect(app.windows, [old, resized]);
+      expect(windowPosts().last, {
+        't': 'window',
+        'width': resized.$1,
+        'height': resized.$2,
+      });
+    });
+
+    testWidgets('a stream that ends while a retry waits asks nothing more, '
+        'and the next stream starts afresh', (tester) async {
+      await showOpen(tester);
+      await show(tester, ready, visible: false);
+      await tester.pump(const Duration(minutes: 1));
+      expect(app.windows, hasLength(1));
+      await show(tester, ready);
+      app.answer();
+      await tester.pump();
+      await tester.pump();
+      expect(app.windows, hasLength(2));
+      for (final delay in BrowserPanel.windowRetries) {
+        await tester.pump(delay);
+        await tester.pump();
+      }
+      expect(app.windows, hasLength(5));
+    });
+  });
+
+  group('browserWindowFor', () {
+    const screen = AgentBrowser.defaultScreen;
+
+    test('a panel narrower than 1024 asks for 1024 wide at its shape', () {
+      expect(browserWindowFor((480, 553), screen), (width: 1024, height: 1180));
+    });
+
+    test('a panel 1024 wide or more asks for its own size', () {
+      expect(browserWindowFor((1200, 753), screen), (width: 1200, height: 753));
+    });
+
+    test('the height is capped at the screen', () {
+      expect(browserWindowFor((480, 553), (width: 1366, height: 768)), (
+        width: 1024,
+        height: 768,
+      ));
+    });
+
+    test('a screen narrower than 1024 is the floor', () {
+      expect(browserWindowFor((480, 553), (width: 800, height: 600)), (
+        width: 800,
+        height: 600,
+      ));
+    });
+
+    test('a panel laid out at zero width or height asks for nothing', () {
+      expect(browserWindowFor((0, 553), screen), isNull);
+      expect(browserWindowFor((480, 0), screen), isNull);
+      expect(browserWindowFor((1200, 0), screen), isNull);
+    });
+  });
+
+  /// The browser screen's laid-out size, as the panel rounds it.
+  (int, int) screenArea(WidgetTester tester) {
+    final size = tester.getSize(key('browser-screen'));
+    return (size.width.round(), size.height.round());
+  }
+
+  testWidgets('a panel narrower than 1024 points asks for a 1024-wide window '
+      'at its shape, and the page is told that window', (tester) async {
+    app.windowSets.add(true);
+    await showOpen(tester);
+    await tester.pump();
+    final (width, height) = screenArea(tester);
+    expect(width, lessThan(1024));
+    final window = (1024, (height * 1024 / width).round());
+    expect(app.windows, [window]);
+    expect(views.last.posted.last, {
+      't': 'window',
+      'width': window.$1,
+      'height': window.$2,
+    });
+  });
+
+  testWidgets('a narrow panel asks for no more than its browser\'s screen', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      const AgentBrowser(state: 'ready', screen: (width: 1366, height: 768)),
+    );
+    app.answer();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(screenArea(tester).$1, lessThan(1024));
+    expect(app.windows, [(1024, 768)]);
+  });
+
+  testWidgets('a panel 1024 points wide or more asks for its own size, as '
+      'today', (tester) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await showOpen(tester, size: const Size(1200, 800));
+    await tester.pump();
+    final area = screenArea(tester);
+    expect(area.$1, greaterThanOrEqualTo(1024));
+    expect(app.windows, [area]);
+  });
+
+  testWidgets('a panel resized twice within the settle asks once', (
+    tester,
+  ) async {
+    app.windowSets.addAll([true, true]);
+    await showOpen(tester);
+    await tester.pump();
+    expect(app.windows, hasLength(1));
+    await show(tester, ready, size: const Size(500, 600));
+    await tester.pump(const Duration(milliseconds: 100));
+    await show(tester, ready, size: const Size(520, 600));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(app.windows, hasLength(1));
+    await tester.pump(BrowserPanel.windowSettle);
+    final area = screenArea(tester);
+    final window = browserWindowFor(area, AgentBrowser.defaultScreen)!;
+    expect(app.windows, [app.windows.first, (window.width, window.height)]);
+  });
+
+  testWidgets('a screen area laid out at no height asks nothing, and the next '
+      'size is asked', (tester) async {
+    app.windowSets.addAll([true, true]);
+    await showOpen(tester);
+    expect(app.windows, hasLength(1));
+    final (_, height) = screenArea(tester);
+    await show(tester, ready, size: Size(480, 600.0 - height));
+    expect(screenArea(tester).$2, 0);
+    await tester.pump(BrowserPanel.windowSettle);
+    await tester.pump();
+    expect(app.windows, hasLength(1));
+    await show(tester, ready, size: const Size(520, 600));
+    await tester.pump(BrowserPanel.windowSettle);
+    await tester.pump();
+    final window = browserWindowFor(
+      screenArea(tester),
+      AgentBrowser.defaultScreen,
+    )!;
+    expect(app.windows, [app.windows.first, (window.width, window.height)]);
   });
 }

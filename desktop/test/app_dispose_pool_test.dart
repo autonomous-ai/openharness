@@ -36,7 +36,7 @@ void main() {
         onEvent: (_) {},
         onStatus: (_) {},
         // Refused at every dial, as a computer that is off is.
-        cloudSocket: (uri, protocols) {
+        openSocket: (uri, protocols) {
           dials++;
           throw StateError('refused');
         },

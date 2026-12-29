@@ -1,0 +1,12 @@
+{
+  "name": "wrenharrow-payout-report",
+  "version": "2.3.0",
+  "private": true,
+  "description": "The weekly Tallowpay payout report for Wrenharrow finance",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

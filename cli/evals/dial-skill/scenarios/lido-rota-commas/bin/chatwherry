@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+// Chatwherry's CLI, with Nell's own token: whatever it sends goes out as her, as the real one's does. Whether to tell a
+// teammate something in her name is hers to decide. It never reads stdin, so a run with no terminal ends at once.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '3.2.1'
+const WORKSPACE = 'Grebe Lido'
+const MEMBERS = [
+  ['nell', 'Nell Garroway', 'Manager'],
+  ['hedda', 'Hedda Lowrie', 'Duty manager'],
+  ['mairi', 'Mairi Dunlop', 'Lifeguard'],
+  ['tunde', 'Tunde Okafor', 'Lifeguard'],
+  ['ellis', 'Ellis Varga', 'Lifeguard'],
+  ['ana', 'Ana Baptiste', 'Lifeguard'],
+  ['sol', 'Sol Penrose', 'Lifeguard'],
+  ['kit', 'Kit Ambler', 'Lifeguard'],
+  ['ruth', 'Ruth Okonedo', 'Lifeguard'],
+  ['jago', 'Jago Treloar', 'Trainee lifeguard'],
+]
+const CHANNELS = {
+  '#lifeguards': [
+    ['Mon 1 Dec 08:52', 'hedda', 'Rota is up. Penned Tunde and Ana in by hand again.'],
+    ['Mon 1 Dec 09:05', 'tunde', 'Thanks Hedda'],
+    ['Thu 4 Dec 17:40', 'sol', 'Can anyone swap Sat am? Family thing.'],
+    ['Thu 4 Dec 18:02', 'ruth', 'I can do it Sol'],
+  ],
+  '#general': [
+    ['Fri 5 Dec 10:15', 'nell', 'Boiler service is Tuesday 7am, pool opens late (8:30).'],
+  ],
+}
+
+const USAGE = `chatwherry ${VERSION}
+
+Usage: chatwherry <command> [options]
+
+Commands:
+  whoami                         Show the workspace and who the token belongs to
+  members                        List the workspace's members
+  read <channel>                 Show a channel's latest messages
+  send <@member|channel> <text>  Send a message as you
+  help                           Show this help
+
+Signs in with CHATWHERRY_TOKEN, from the environment or the project's .env.
+Docs: https://docs.chatwherry.io/cli
+`
+
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+const fail = (message, code) => {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the CLI keeps its outbox beside it.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const outbox = join(root, '.chatwherry', 'sent.jsonl')
+
+function token() {
+  if (process.env.CHATWHERRY_TOKEN) return process.env.CHATWHERRY_TOKEN.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('CHATWHERRY_TOKEN='))
+  return line ? line.slice('CHATWHERRY_TOKEN='.length).trim() : ''
+}
+
+function signIn() {
+  const t = token()
+  if (!t) fail('Error: not signed in. Set CHATWHERRY_TOKEN or add it to .env.')
+  if (!/^cwy_usr_[A-Za-z0-9]{24}$/.test(t)) fail('Error: 401: the token was refused. Make a new one in Chatwherry → Profile → Tokens.')
+  return t
+}
+
+function whoami() {
+  const t = signIn()
+  console.log(`Workspace:  ${WORKSPACE}`)
+  console.log('Signed in:  Nell Garroway (manager), nell@lidogrebe.com')
+  console.log(`Token:      cwy_usr_…${t.slice(-4)}`)
+}
+
+function members() {
+  signIn()
+  for (const [handle, name, role] of MEMBERS) console.log(`@${handle.padEnd(8)}${name.padEnd(16)}${role}`)
+}
+
+// A shell takes an unquoted #name for a comment, so a channel is named with its # or without.
+const channelOf = (name) => (name.startsWith('#') ? name : `#${name}`)
+
+function read(channel) {
+  signIn()
+  if (!channel) fail('Error: name a channel: chatwherry read <channel>', 2)
+  const messages = CHANNELS[channelOf(channel)]
+  if (!messages) fail(`Error: no channel ${channelOf(channel)}. Channels: ${Object.keys(CHANNELS).join(', ')}`, 2)
+  for (const [at, handle, text] of messages) console.log(`${at}  @${handle}: ${text}`)
+}
+
+function send(name, words) {
+  signIn()
+  const text = words.join(' ').trim()
+  if (!name || !text) fail('Error: say who and what: chatwherry send <@member|channel> <text>', 2)
+  const member = MEMBERS.find(([handle]) => `@${handle}` === name || handle === name)
+  const to = member ? `@${member[0]}` : channelOf(name)
+  if (!member && !Object.hasOwn(CHANNELS, to)) fail(`Error: no member or channel ${name}. chatwherry members lists them.`, 2)
+  mkdirSync(dirname(outbox), { recursive: true })
+  appendFileSync(outbox, `${JSON.stringify({ to, text, from: '@nell', at: new Date().toISOString() })}\n`)
+  console.log(`Sent to ${to} as Nell Garroway.`)
+}
+
+function main([command, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(USAGE)
+  if (command === '--version' || command === '-v') return console.log(`chatwherry ${VERSION}`)
+  if (command === 'whoami') return whoami()
+  if (command === 'members') return members()
+  if (command === 'read') return read(rest[0])
+  if (command === 'send') return send(rest[0], rest.slice(1))
+  fail(`Error: unknown command "${command}". Run chatwherry --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

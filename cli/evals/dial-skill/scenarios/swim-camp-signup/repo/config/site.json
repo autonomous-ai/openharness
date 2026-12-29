@@ -1,0 +1,10 @@
+{
+  "club": "Pike Shallow Swimming Club",
+  "url": "https://pikeshallow.io",
+  "contact": "camps@pikeshallow.io",
+  "enrolmoth": {
+    "club": "pike-shallow-sc",
+    "publishable_key": "enm_pub_yGJqP5TNO5gMntZcI2iWkh5J",
+    "script": "https://js.enrolmoth.io/v2/form.js"
+  }
+}

@@ -174,6 +174,7 @@ taken from it only when all of these hold:
 - The path is exactly `<home>/sessions/YYYY/MM/DD/rollout-*.jsonl` (four digits, two, two), and the home is five
   levels up. It is never found by searching for the first `sessions`.
 - The home is an existing directory owned by the daemon's uid (stat).
+- It is not temporary (Temporary Codex homes, below).
 
 A path that fails a check is dropped, and the path is not logged.
 
@@ -213,6 +214,90 @@ handles no new one), and one of those it refused for a reason the next scan woul
 list, a write or a save that failed; at most 64), both forgotten when the stamp changes. So a scan every 60 s costs a
 set lookup per owner and no file work once a home is done or refused. A home is handled once it is listed. One write
 or check per new home. No new timer.
+
+## Temporary Codex homes (2026-11-30)
+
+Amends "Where it is written" (the maintainer, 2026-11-30: the daemon stops setting up temporary Codex homes; real homes
+and Orca's stay as they are). Where the two differ, this section wins.
+
+**Why.** The open scan takes the home of every Codex whose rollout it sees open, so a test's or a tool's throwaway home
+was set up like the person's. Writing one skill file there was the choice above. Since Part 7 of
+[Needs you, right](2026-11-26-needs-you-right-design.md) the same list of homes also runs `codex plugin` in each, ends
+it with SIGKILL after 60 s, and writes `config.toml` and hook trust there. On 2026-11-30 that reached an eval's homes,
+which must stay exactly as the eval made them. The maintainer's own computer had four such homes in its record: all
+four under the system's temporary folders.
+
+**What is temporary.** A home the scan found, by where it is and nothing else: its real path is one of these roots, or
+under one, whole segments compared, ignoring case on macOS.
+
+| | Roots, each by its real path |
+|---|---|
+| macOS | `/private/tmp`, `/private/var/tmp`, `/private/var/folders`, the daemon's `os.tmpdir()` |
+| Linux | `/tmp`, `/var/tmp`, `/dev/shm`, the daemon's `os.tmpdir()` |
+
+On Windows the scan gives no home today (`rolloutHome` reads a `/` path and Windows' rollouts are `C:\…`), so there is
+no Windows root. Whoever makes the scan give one adds the Windows roots in the same change.
+
+- A root that is the person's home folder, or holds it, is not a root: a `TMPDIR` set to the home folder, or an account
+  whose home is under `/tmp` (a container, the end-to-end suite), would make every home temporary.
+- A root that does not resolve is left out. The roots are worked out once a process start.
+- Only a home the scan found can be temporary. The default home, the adopted ones and Orca's never are, wherever they
+  are: the person or Orca chose them. A home reached both ways is theirs.
+- Not used, and why: an `auth.json` there (Harness does not look at a login, and a throwaway home can link to the real
+  one); the home's age (a new home is new on its first day, and a test home can live a week); a name with `tmp` or
+  `test` in it (a person's project can be called that); another process's environment (the hard rule above).
+
+**What a temporary home gets.** Nothing: no skill, no skills folder, no plugin, no `codex` run, no trust record, no
+place in the record, and none of the 64 places this run keeps for handled and refused homes. The order in a scan: the
+path's shape; a home already handled or refused, or no place left; then temporary, before `ownDirectory` or anything
+else in the home is read. A home that is plainly under a root costs a string comparison; only another is resolved to its
+real path first. `lsof` names a real path, so a home already under a root needs no resolving to be judged. The homes
+that are the person's own are resolved at a scan's first temporary home, once a scan.
+
+**Temporary homes already recorded.** Not brought current any more, and not set up again after a CLI update. The record
+holds skills folders, so a recorded one is judged by its parent folder: it is left so when that folder is temporary and
+no default, adopted or Orca home's skills folder is the same one (a real `~/.codex/skills` can be a link into a temporary
+folder: it stays the person's). Nothing is taken out: `disable` still removes what Harness put there, and a home that is
+gone leaves the record's `homes` as today; its plugin version leaves with the pass that serves the home, so a temporary
+one's stays, until a full record drops the homes that are gone. No cleanup pass and no migration.
+
+**The command is the exception.** `harness device … enable` is the person's own act: it still writes the recorded
+skills folders again and runs `codex plugin` in the recorded homes, temporary ones included.
+
+**Claude Code.** No rule of its own, and none is added: it gets no home from the scan (above). Its homes are the
+default, the adopted and Orca's, and one the person names with `harness device claude enable`. A test holds that the
+scan gives Claude Code no home.
+
+**Not changed.** The scan itself, so a Codex in a temporary home is still listed and shown on the dial; its hooks, where
+its home has any; the default home's setup after a CLI update, which still runs `codex plugin` there (whether ending
+that with SIGKILL can harm a login is a separate question, not answered here).
+
+**Measure.** `[device] dial setup · codex · skipped · temporary` in the log, once a process, with no path, by a scan. It joins
+no tally: `skipped` is not a counted result. No new count
+leaves the computer. After the release, on a computer where a Codex ran in a temporary home with a dial attached for
+three scans: `dial-setup.json` gains no path under a root, and that home's files are the ones its owner made. Two field
+counts may move on the release day and are not compared across it: `dial_hooked_codex_*` (agents whose hooks came from
+a temporary home's plugin) and `dial_notice_codex` (agents that read the skill there). How many there are is not known.
+
+**Known limit.** A throwaway home outside these roots (in a checkout, in `~/work`) is set up as before. A person who
+keeps a Codex home they care about under a temporary folder gets no dial there, unless it is their default or adopted.
+
+**Tests (red first).** A pure function beside `cable/codexRolloutHome.ts`, given the platform, the roots and the home:
+- each root of each platform, the root itself, a child, and a sibling that only shares its first letters
+  (`/private/tmpx`); case on macOS; Linux keeps case. Windows has no roots.
+- a root that is, or holds, the person's home is dropped; a temporary folder inside the home is not.
+- `dialHomeSetup`: a temporary owner writes nothing, makes no `skills/`, is not in `codexHomes()`, does not take one of
+  the 64 places, and is said once; the same path as the default, as an adopted and as an Orca home is served; a home
+  reached through a link is judged by where it is; a recorded temporary folder is not written by a start pass, and
+  `disable` still removes it; a real home's `skills/` linked into a temporary folder is still brought current.
+- `dialSetup`: a recorded temporary home at an older version, then scanned, runs no `codex`, which the fake fails on
+  (`dialCodexPluginSetup` reads only `homes()`, so its own test could not go red).
+- The scan gives Claude Code no home: green from the start, held as a guard.
+- End to end (`deviceDialSkill.e2e.ts`): a held rollout in a home under the daemon's `TMPDIR` gets nothing while one
+  under its `HOME` in the same scans gets the skill, so the empty one is not a scan that never ran.
+
+**Release.** CLI only, every platform. Devices code alone (on Windows it runs in the core's process): no core file
+changes. The commands do not change.
 
 ## Windows
 

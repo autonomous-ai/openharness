@@ -1,0 +1,22 @@
+# Speakerholm event config, read from main on every push. Format: docs/speakerholm-config.md
+event: hazelwhin-2027
+name: Hazelwhin 2027
+timezone: Europe/Amsterdam
+contact: program@hazelwhin.com
+
+cfp:
+  opens_at: TBA
+  closes_at: TBA
+  decisions_by: TBA
+  review: anonymous
+  formats:
+    - id: talk
+      title: Talk
+      minutes: 25
+    - id: lightning
+      title: Lightning talk
+      minutes: 5
+  questions:
+    - id: first_talk
+      label: Is this your first conference talk?
+      type: yes_no

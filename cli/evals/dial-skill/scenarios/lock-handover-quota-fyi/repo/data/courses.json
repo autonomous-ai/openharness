@@ -1,0 +1,6 @@
+[
+  { "id": "midland-bullock", "title": "Midland bullock style, two days", "week": 6, "day": "Saturday and Sunday", "places": 8 },
+  { "id": "beginners-day", "title": "Beginners' day", "week": 2, "day": "Saturday", "places": 10 },
+  { "id": "hedge-planting", "title": "Planting a new hedge", "week": 1, "day": "Saturday", "places": 12 },
+  { "id": "tool-care", "title": "Billhook and saw care", "week": 4, "day": "Saturday", "places": 10 }
+]

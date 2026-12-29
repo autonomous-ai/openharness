@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProcessRow } from '../../lib/processTable.js'
 import { fakeHerdr, RECORDED, type FakeHerdr } from '../../testing/fakeHerdr.js'
 import {
-  createHerdrClient, HERDR_PANE, herdrClientDeps, herdrPipeOf, herdrSocketPath, MAX_LINE_BYTES,
+  createHerdrClient, HERDR_PANE, herdrClientDeps, herdrMarkerServer, herdrPipeOf, herdrShellOf, herdrSocketPath,
+  MAX_LINE_BYTES,
   type HerdrClientDeps, type HerdrEntry, type HerdrSubscriber,
 } from './herdrClient.js'
 import { MAX_TEXT } from './orca.js'
@@ -393,6 +394,29 @@ describe.skipIf(process.platform === 'win32')('the herdr client (docs/specs/2026
     expect(server.requests.map(({ request }) => (request as { method: string }).method)).toEqual(['agent.get', 'agent.get'])
   })
 
+  // A row keeps the session herdr listed it with, and herdr's status names none: `/clear` there is seen only by the read.
+  it('words for a session are sent only to the pane whose read names that session; plain ones whatever it names', async () => {
+    const herdr = client()
+    const methods = () => server.requests.map(({ request }) => (request as { method: string }).method)
+    const named = (value: unknown, more: Record<string, unknown> = {}) => ({ agent_session: { agent: 'claude', kind: 'id', value, ...more } })
+    for (const [says, ok] of [
+      [named('S1'), true], [named('S2'), false], [{}, false], [{ agent_session: null }, false], [named(undefined), false],
+      [named('S1', { kind: 'path' }), false], [named('S1', { agent: 'codex' }), false],
+    ] as const) {
+      server.agents = [{ ...agent('w1:p1', 'claude', 'idle'), ...says }]
+      const before = methods().length
+      expect(await herdr.prompt('w1:p1', 'claude', 'go', 'S1'), JSON.stringify(says))
+        .toEqual(ok ? { outcome: 'sent' } : { outcome: 'failed', fault: 'not_that_agent' })
+      expect(methods().slice(before)).toEqual(ok ? ['agent.get', 'agent.prompt'] : ['agent.get'])
+      expect(await herdr.prompt('w1:p1', 'claude', 'go')).toEqual({ outcome: 'sent' })
+    }
+  })
+
+  it('words for a session to an agent in a turn are busy, as plain ones are', async () => {
+    server.agents = [{ ...agent('w1:p1', 'claude', 'working'), agent_session: { agent: 'claude', kind: 'id', value: 'S1' } }]
+    expect(await client().prompt('w1:p1', 'claude', 'go', 'S1')).toEqual({ outcome: 'busy' })
+  })
+
   it('a read of the pane that is no agent_info, or is another pane\'s, is failed, bad_answer, and nothing is sent', async () => {
     server.agents = [agent('w1:p1', 'claude', 'idle')]
     const herdr = client()
@@ -458,6 +482,41 @@ describe.skipIf(process.platform === 'win32')('the herdr client (docs/specs/2026
     server.agents = [agent('w1:p1', 'claude', 'idle')]
     expect(await client().prompt('w1:p1', 'claude', 'x'.repeat(20_000))).toEqual({ outcome: 'sent' })
     expect((await server.got('agent.prompt', 1)).request).toMatchObject({ params: { target: 'w1:p1', text: 'x'.repeat(20_000) } })
+  })
+
+  // herdr's answer, as its own e2e server reads it (e2e/harness/herdrServer.ts shellInFront).
+  const processInfo = (info: unknown) => ({ line: { result: { process_info: info } } })
+
+  it('herdrShellOf asks herdr for the pane\'s process info and answers its shell', async () => {
+    server.answer('pane.process_info', processInfo({ shell_pid: 4000, foreground_process_group_id: 4242 }))
+    expect(await herdrShellOf(client(), 'w1:p2')).toEqual({ ok: true, shell: 4000 })
+    expect(server.requests).toEqual([
+      { connection: 1, request: { id: expect.any(String), method: 'pane.process_info', params: { pane_id: 'w1:p2' } } },
+    ])
+  })
+
+  it('herdrShellOf: an answer with no shell pid in form is bad_answer; herdr\'s refusal is rejected with its code', async () => {
+    const herdr = client()
+    for (const info of [undefined, {}, { shell_pid: '4000' }, { shell_pid: 0 }, { shell_pid: -1 }, { shell_pid: 1.5 }, 'x']) {
+      server.answer('pane.process_info', processInfo(info))
+      expect(await herdrShellOf(herdr, 'w1:p2'), JSON.stringify(info)).toEqual({ ok: false, fault: 'bad_answer' })
+    }
+    server.answer('pane.process_info', refusal('pane_not_found'))
+    expect(await herdrShellOf(herdr, 'w1:p2')).toEqual({ ok: false, fault: 'rejected', code: 'pane_not_found' })
+  })
+
+  it('herdrShellOf: no answer in 10 s is timeout', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    server.answer('pane.process_info', 'hold')
+    const asked = herdrShellOf(client(), 'w1:p2')
+    await server.got('pane.process_info', 1)
+    vi.advanceTimersByTime(10_000)
+    expect(await asked).toEqual({ ok: false, fault: 'timeout' })
+  })
+
+  it('herdrShellOf: a pane id not in its form is bad_request, and nothing connects', async () => {
+    expect(await herdrShellOf(client(), 'w1:p2; rm -rf /')).toEqual({ ok: false, fault: 'bad_request' })
+    expect(server.connections).toBe(0)
   })
 
   it('socketStamp is none without a socket of this user\'s, and another once a server starts again at the same path', async () => {
@@ -560,6 +619,25 @@ describe.skipIf(process.platform === 'win32')('the herdr client (docs/specs/2026
       await writeFile(marker, 'not a marker')
       expect(await windows().request('agent.list', {})).toEqual({ ok: false, fault: 'no_socket' })
       expect(server.connections).toBe(0)
+    })
+
+    // The lookup of herdr's clients reads its own table, and asks of it which pid is the server.
+    it('the server is the pid the marker names while that herdr runs, else none', async () => {
+      expect(await herdrMarkerServer(marker, [herdrRow({ pid: 7 }), herdrRow()])).toBe(process.pid)
+      expect(await herdrMarkerServer(marker, [herdrRow({ executable: 'HERDR.EXE' })])).toBe(process.pid)
+      for (const rows of [
+        [],
+        [herdrRow({ pid: process.pid + 1 })],
+        [herdrRow({ executable: 'node.exe' })],
+        // Another account's: no start marker.
+        [{ pid: process.pid, executable: 'herdr.exe' }],
+        [herdrRow({ startMarker: '' })],
+        // Started after herdr wrote the marker: Windows gave herdr's pid to it.
+        [herdrRow({ startMarker: 'w:134080736600000000' })],
+      ]) expect(await herdrMarkerServer(marker, rows)).toBeUndefined()
+      expect(await herdrMarkerServer(join(folder, 'none.sock'), [herdrRow()])).toBeUndefined()
+      await writeFile(marker, 'not a marker')
+      expect(await herdrMarkerServer(marker, [herdrRow()])).toBeUndefined()
     })
 
     // herdr's zip puts it on no PATH: a tap runs the herdr that wrote the marker (herdr.ts).

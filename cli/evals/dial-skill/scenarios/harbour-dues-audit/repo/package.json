@@ -1,0 +1,15 @@
+{
+  "name": "quaywarden-dues",
+  "version": "3.4.0",
+  "private": true,
+  "description": "Quaywarden Harbour Trust's berth dues: register, rate tables, billing schedule, audit and dues letters",
+  "scripts": {
+    "audit": "node src/audit.js",
+    "letters": "node src/letters.js",
+    "upload": "duesorrel schedule import data/schedule-2027.json --run 2027-annual",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

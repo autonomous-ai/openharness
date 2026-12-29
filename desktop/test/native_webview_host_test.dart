@@ -34,6 +34,38 @@ void main() {
     expect(find.text('Native surface'), findsOneWidget);
   });
 
+  testWidgets('a muted host lets its native view go until unmuted', (
+    tester,
+  ) async {
+    final muted = ValueNotifier<bool>(false);
+    addTearDown(muted.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ValueListenableBuilder<bool>(
+          valueListenable: muted,
+          builder: (_, off, child) => TickerMode(enabled: !off, child: child!),
+          child: const NativeWebViewHost(child: Text('Native surface')),
+        ),
+      ),
+    );
+    expect(find.text('Native surface'), findsOneWidget);
+
+    // A pane culled out of view (#5612): Flutter draws nothing of it, so the
+    // view Linux and Windows draw above the window goes too.
+    muted.value = true;
+    await tester.pump();
+    expect(
+      find.text('Native surface'),
+      RuntimePlatform.isLinux || RuntimePlatform.isWindows
+          ? findsNothing
+          : findsOneWidget,
+    );
+
+    muted.value = false;
+    await tester.pump();
+    expect(find.text('Native surface'), findsOneWidget);
+  });
+
   testWidgets('agent picker hides native views and releases them on disposal', (
     tester,
   ) async {
