@@ -794,6 +794,20 @@ describe('a note to Chief whose words are still looked for', () => {
       expect(lines).toEqual(told)
       expect(then).toContainEqual({ nothing: true })
     })
+    // They tapped it off as the light thought, and the words came a second later: they began a talk that the Pro knew nothing of, for up to ninety
+    // seconds, in which Chief began none and lists and images waited (devices/harness-pro/firmware/test/real_cable.sh).
+    it.each([['before the tap', true], ['after it', false]])('nor does a word begin a talk by itself, though Chief has it, with the end of its recording %s', async (_when, isBefore) => {
+      const one = await streamed({ transcribe: async () => says('Hello?') })
+      await one.sound(Buffer.concat(heardClip()))
+      if (isBefore) one.over()
+      one.port.say({ t: 'chief.control', op: 'over', by: 'tap' })
+      if (!isBefore) one.over()
+      await settle()
+      one.say({ type: 'done', text: 'Hello?' })
+      await vi.waitFor(() => expect(one.notes()).toEqual(['Hello?']))
+      await settle()
+      expect([...one.desk['pros']].map((pro) => pro.talks)).toEqual([false])
+    })
     it.each(['touched', 'listening', 'heard'] as const)('and a word is one there as well: %s', async (next) => {
       const { lines, then } = await tapped(next, 'Hello?')
       expect(lines).toContainEqual({ heard: expect.objectContaining({ text: 'Hello?' }) })

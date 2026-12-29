@@ -1293,6 +1293,22 @@ describe('a voice or a model that is out', () => {
       expect(lines.filter((line) => 'said' in line || 'over' in line)).toEqual([{ said: { id: 7, ok: false } }, { over: 'lost' }])
     })
 
+    // The Pro had opened its microphone once more before it knew: that began a talk on this computer alone, for up to ninety seconds.
+    it('and a talk that its microphone began meanwhile is over with the light', async () => {
+      const { desk, deps, plug } = deskOf(), pro = plug()
+      pro.plays = false
+      pro.control('talk')
+      pro.pro.begun()
+      desk.isOut('voice', true)
+      await pass(300)
+      const { id } = pro.sentOf('chief.say').at(-1)!
+      pro.pro.begun()
+      expect(pro.pro.talks).toBe(true)
+      pro.say({ t: 'chief.played', id, ok: true })
+      await pass(3_000)
+      expect([pro.sentOf('chief.gone').length, pro.pro.talks, deps.talking.mock.lastCall]).toEqual([1, false, [false]])
+    })
+
     it('and at a touch while it is out, once a minute at most', async () => {
       const { desk, deps, plug } = deskOf()
       const spoke = texts(deps), pro = plug()

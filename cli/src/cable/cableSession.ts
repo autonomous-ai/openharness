@@ -1003,7 +1003,7 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial na
   search?: { command?: SelectionCommand; pin: Promise<SelectionResult> };
   form?: { command?: FormCommand; pin: Promise<FormResult> };
   /** To Chief: its words go to Chief's process alone, never to an agent, the router, a window or a count. */
-  chief?: true }
+  chief?: true; /** And the talk it was begun in. */ talk?: object | null }
 
 /** Words for a draft, a question, a field, a search or Chief: use of the dial, not voice to an agent's turn (its usage counts). */
 /** The rate at which a Pro records what is said to Chief. */
@@ -2936,7 +2936,10 @@ export class CableSession {
           this.voiceSegments = (toChief ? this.ahead.take(`${lang} ${rate}`) : undefined) ??
             (streams ? this.streamTo(to, lang, rate) : undefined) ?? new VoiceSegments({ ...this.recordingTo(to, lang, rate), timer: realTimer })
         }
-        if (toChief) this.chief!.begun()
+        if (toChief) {
+          this.chief!.begun()
+          this.voice.talk = this.chief!.current
+        }
         return
       }
       case 'voice.abort':
@@ -3708,7 +3711,7 @@ export class CableSession {
     if (turn?.chief) {
       // Its own from here on.
       this.voiceSegments = undefined
-      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: this.chief?.current ?? null, over: new Promise((resolve) => { isOver = resolve }), before }
+      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: turn.talk ?? null, over: new Promise((resolve) => { isOver = resolve }), before }
     }
     const isAgents = turn !== null && !note
     if (isAgents) this.agentNotes++

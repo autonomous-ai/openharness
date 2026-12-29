@@ -489,6 +489,8 @@ export class ChiefPro {
   }
 
   private leavesLight(): void {
+    // Its microphone may have opened before it knew: a talk that began with that is over too.
+    this.over('lost')
     this.isGone = true
     this.lightThinks = false
     void this.port.send({ t: 'chief.gone' })
@@ -761,6 +763,8 @@ export class ChiefPro {
     // A room goes on after their words, and makes the whole of it lower than it was at the pause.
     const loudest = isLate || (loud ?? -Infinity) > (perhaps?.loud ?? -Infinity) ? loud : perhaps?.loud
     const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }), ...doubts(unsure), ...(text && loudness(loudest)) } })
+    // Made out after their talk was over: Chief has them, and no talk begins with them that the Pro knows nothing of.
+    if (text && !this.talk && of) return
     if (text) this.goes('they').turns++
     // What the light thinks about already goes on: what waits, or words before this.
     if (isBeside || (!text && this.thinking) || (!text && this.leads())) return
