@@ -253,7 +253,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     return step
   }
 
-  let pace: Pace | null = null
+  let pace: Pace | null = null, back: Now['back'] | null = null
   const readers: Record<string, () => Promise<void>> = {
     'state.json': async () => {
       const state = parse<{ machines?: Array<{ name: string; reachable: boolean }>; agents?: ChiefAgent[] }>(await readFile(join(folder, 'state.json'), 'utf8').catch(() => ''))
@@ -285,6 +285,10 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     },
     'running.json': async () => {},
     'pace.json': async () => { pace = parse<{ pace: Pace | null }>(await readFile(paceFile(folder), 'utf8').catch(() => ''))?.pace ?? null },
+    'past.json': async () => {
+      const { looked, of, isOver } = parse<{ looked?: number; of?: number; isOver?: true }>(await readFile(join(folder, 'past.json'), 'utf8').catch(() => '')) ?? {}
+      back = !isOver && Number.isSafeInteger(looked) && Number.isSafeInteger(of) && looked! >= 0 && looked! < of! ? { looked: looked!, of: of! } : null
+    },
     // Its letters are new each time Chief forgets (shared/book.ts): also when it wrote again before anyone looked.
     'book.json': async () => {
       const me = parse<{ me?: string }>(await readFile(join(folder, 'book.json'), 'utf8').catch(() => ''))?.me
@@ -501,7 +505,7 @@ export function openWatcher(folder: string, log: Log = () => {}): Watcher {
     const running = readRunning(folder)
     return {
       chief: running?.doing ?? 'off', computers, agents: agents.filter((agent) => agent.state !== 'gone').map((agent) => watchedAgent(agent, !!running)),
-      doing: running ? underWay(running.since, Date.now()) : [], waiting: waiting(), ...(running && pace ? { model: pace } : {}), ...(loading ? { loading } : {}),
+      doing: running ? underWay(running.since, Date.now()) : [], waiting: waiting(), ...(running && pace ? { model: pace } : {}), ...(running && back ? { back } : {}), ...(loading ? { loading } : {}),
     }
   }
 

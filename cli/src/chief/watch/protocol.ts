@@ -126,6 +126,8 @@ export interface Now {
   waiting: Array<{ id: string; question: string; t: string; until?: string; topic?: string }>
   /** Only while the model is slow, or does not answer. */
   model?: Pace
+  /** Only while Chief looks back over what the person decided before it was there: how many answers it looked at, of how many. */
+  back?: { looked: number; of: number }
   /** Older days are still being read. */
   loading?: true
 }

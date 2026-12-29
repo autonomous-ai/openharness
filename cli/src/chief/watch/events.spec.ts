@@ -107,6 +107,9 @@ describe('Chief', () => {
       expect(joined([{ id: 'c', kind: 'conversation', title: '', began: 'chief', code: ['the camera prices'], ended }])).toMatchObject([{ talkBegan: 'chief', talkWhy: 'The camera prices.', talkEnds: ends }])
     }
   })
+  it('looked back over what was there before it: one quiet line', () => {
+    expect(joined([{ id: 'p', kind: 'think', title: 'Looked back: 51 calls you made before', ms: 3_600_000 }])).toMatchObject([{ in: { who: 'chief', text: 'Looked back: 51 calls you made before.' }, thoughts: [], did: [{ what: 'nothing' }], quiet: true }])
+  })
   it('says that the Pro is there or away, and did nothing for it', () => {
     expect(joined([{ id: 'a', kind: 'touch', title: 'A Pro is there' }, { id: 'b', kind: 'touch', title: 'No Pro is there' }])).toMatchObject([{ in: { who: 'pro', text: 'Your Pro is connected.' }, did: [], quiet: true }, { in: { text: 'Your Pro is away.' }, did: [], quiet: true }])
   })

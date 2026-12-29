@@ -128,6 +128,21 @@ describe('how it stands', () => {
     expect((await ask<'event'>(one, { get: 'event', id: 'e' })).decision?.call).toBe(1)
   })
 
+  it('says how far Chief looked back, only while it runs and is not done', async () => {
+    const past = (is: object) => writeFileSync(join(folder, 'past.json'), JSON.stringify({ pass: 1, since: now(), machines: {}, ...is }))
+    past({ looked: 40, of: 200 })
+    // Chief was killed in the middle: it does not look back for ever.
+    expect(stands(await watcher())).not.toHaveProperty('back')
+    tellRunning(folder, { since: now(), doing: 'ready' })
+    expect(stands(await watcher()).back).toEqual({ looked: 40, of: 200 })
+    for (const is of [{ looked: 40, of: 200, isOver: true }, { looked: 200, of: 200 }, { looked: 4 }, { looked: '<b>4</b>', of: 200 }, { looked: 1.5, of: 200 }, { looked: -1, of: 200 }]) {
+      past(is)
+      expect(stands(await watcher())).not.toHaveProperty('back')
+    }
+    writeFileSync(join(folder, 'past.json'), '{"looked":')
+    expect(stands(await watcher())).not.toHaveProperty('back')
+  })
+
   it('says what is under way, and of each step of an answer the time it took', async () => {
     const at = (back: number) => new Date(Date.now() - back).toISOString()
     tellRunning(folder, { since: at(100_000), doing: 'ready' })

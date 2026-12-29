@@ -157,7 +157,7 @@ export class Events {
     else if (/^(?:A|No) Pro is there$/.test(root.title)) event.in = { who: 'pro', text: root.title.startsWith('A') ? 'Your Pro is connected.' : 'Your Pro is away.' }
     else if (root.kind === 'touch') event.in = { who: 'pro', text: say(/^(?:Tapped|Touched|Set|Took|Swiped|Pressed)\b/.test(root.title) ? `You ${root.title[0]!.toLowerCase()}${root.title.slice(1)}` : root.title) }
     else if (root.kind === 'conversation') event.in = { who: 'chief', text: say(root.first ?? root.title) }
-    else if (root.kind === 'think') {
+    else if (root.kind === 'think' && root.from?.length) {
       const names = [...new Set((root.from ?? []).flatMap((step) => this.known.brief(step)?.agent ?? []))].map((agent) => this.known.name(agent)), { text, more } = listed(names)
       event.in = { who: 'news', text, ...(more ? { more } : {}) }
     } else if (act === 'back') event.in = { who: 'chief', text: `Put off until now: ${asks(root)}` }

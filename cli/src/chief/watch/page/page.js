@@ -269,7 +269,8 @@ function drawNow() {
   document.title = waits.length && now.chief === 'ready' ? `(${waits.length}) Chief` : 'Chief'
   top.replaceChildren(h(`.light.${light}`), h('div', h('h1', title),
     h('p', { title: waits.map((one) => one.question).join('\n') }, line !== undefined ? line : waits.length ? [h('span.count', `${count(waits.length, 'decision waits', 'decisions wait')} for you: `), waits.map((one) => one.topic ?? one.question).join(' · ')] : 'Nothing waits for you.'),
-    now.model && now.chief === 'ready' && link !== 'over' && h('p.model', { role: 'status' }, modelLine(now.model))))
+    now.model && now.chief === 'ready' && link !== 'over' && h('p.model', { role: 'status' }, modelLine(now.model)),
+    now.back && now.chief === 'ready' && link !== 'over' && h('p.back', `Looking back: ${now.back.looked} of ${now.back.of}`)))
 }
 
 // --- Live ---
