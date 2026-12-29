@@ -78,7 +78,8 @@ def main():
     parser.add_argument("decisions")
     parser.add_argument("--zone", help="where the person lives, such as Asia/Ho_Chi_Minh")
     parser.add_argument("--adapter", action="append", default=[], help="an adapter to score, or several")
-    parser.add_argument("--json", action="store_true", help="how many each had right, for nightly.py")
+    parser.add_argument("--before", action="store_true", help="and its model without it, as it was before it learned")
+    parser.add_argument("--json", action="store_true", help="how many each had right, for nightly.py and sweep.py")
     given = parser.parse_args()
     train, held = split(read(given.decisions)[0])
     trained = [seen(adapter) for adapter in given.adapter]
@@ -88,7 +89,11 @@ def main():
         import model  # PyTorch: seconds to load, and Chief's own share needs none of it
 
         for adapter, one in zip(given.adapter, trained):
-            picks[adapter] = model.answers(*model.load(one["base"], adapter), held, given.zone)
+            learned, tokenizer = model.load(one["base"], adapter)
+            picks[adapter] = model.answers(learned, tokenizer, held, given.zone)
+            if given.before:
+                with learned.disable_adapter():
+                    picks[f"{adapter} before"] = model.answers(learned, tokenizer, held, given.zone)
     if given.json:
         print(json.dumps({"held": len(held), "right": {name: right(held, answers) for name, answers in picks.items()}}))
     else:

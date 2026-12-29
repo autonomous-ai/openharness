@@ -5,6 +5,7 @@ description = "A model of one person's calls, trained from Chief's decision log.
 requires-python = "==3.12.*"
 dependencies = [
   "accelerate==1.16.0",
+  "bitsandbytes==0.51.0; sys_platform == 'linux'",
   "datasets==5.2.0",
   "peft==0.22.0",
   "torch==2.14.1",

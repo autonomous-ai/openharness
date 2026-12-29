@@ -7,16 +7,19 @@ import os
 from pathlib import Path
 from string import ascii_uppercase
 
+HERE = Path(__file__).parent
 # Before anything of Hugging Face's is loaded: the models are beside this file, and nothing that reads a person's decisions
-# goes out to the network. Only setup.sh sets it otherwise, to fetch them.
-os.environ.setdefault("HF_HOME", str(Path(__file__).parent / "home" / "models"))
+# goes out to the network. Only setup.sh and sweep.py set it otherwise, to fetch them.
+os.environ.setdefault("HF_HOME", str(HERE / "home" / "models"))
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+# A run is for one card: these take minutes, and TRL refuses to begin where it sees two.
+os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
 
 import torch
 from huggingface_hub import snapshot_download
 from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
 from dataset import messages
 
@@ -61,21 +64,44 @@ def device():
 
 
 def room():
-    """The memory a model may take here, in GB."""
+    """The memory a model may take on the card, or on this Mac, in GB."""
     if device() == "cuda":
         return torch.cuda.get_device_properties(0).total_memory / 1e9
     return torch.mps.recommended_max_memory() / 1e9 if device() == "mps" else 0
 
 
-# The largest Qwen that learns 200 decisions within the hour: on a Mac Studio of 192 GB, or on a card of 24 GB. By its
-# revision, as the weights an adapter was trained on are the weights it is used with.
-BASE = "Qwen/Qwen3.8-27B@37561816e66b5b9153b1b64c10968c18c1e6f4a0" if room() > 120 else "Qwen/Qwen3.5-4B@851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+def memory():
+    """The most this process has taken of it."""
+    if device() == "cuda":
+        return torch.cuda.max_memory_reserved() / 1e9
+    return torch.mps.driver_allocated_memory() / 1e9 if device() == "mps" else 0
+
+
+# By their revisions, as the weights an adapter was trained on are the weights it is used with.
+SMALLEST = "Qwen/Qwen3.5-0.8B@2fc06364715b967f1860aea9cf38778875588b17"
+FOUR = "Qwen/Qwen3.5-4B@851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"
+NINE = "Qwen/Qwen3.5-9B@c202236235762e1c871ad0ccb60c8ee5ba337b9a"
+TWENTY_SEVEN = "Qwen/Qwen3.8-27B@37561816e66b5b9153b1b64c10968c18c1e6f4a0"
+IN_4_BITS = "+4bit"
+
+# What this computer trains: a Mac Studio of 192 GB, a card of 24 GB, or less.
+BASE = TWENTY_SEVEN if room() > 120 else NINE if room() > 23 else FOUR
+
+
+def fetch(base):
+    name, revision = base.removesuffix(IN_4_BITS).split("@")
+    snapshot_download(name, revision=revision, allow_patterns=["*.json", "*.jinja", "*.txt", "*.safetensors"])
 
 
 def load(base, adapter=None):
-    name, revision = base.split("@")
+    name, revision = base.removesuffix(IN_4_BITS).split("@")
     tokenizer = AutoTokenizer.from_pretrained(name, revision=revision)
-    model = AutoModelForCausalLM.from_pretrained(name, revision=revision, dtype=torch.bfloat16).to(device())
+    how = {"revision": revision, "dtype": torch.bfloat16}
+    if base.endswith(IN_4_BITS):
+        bits = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.bfloat16)
+        model = AutoModelForCausalLM.from_pretrained(name, **how, quantization_config=bits, device_map={"": 0})
+    else:
+        model = AutoModelForCausalLM.from_pretrained(name, **how).to(device())
     if adapter:
         model = PeftModel.from_pretrained(model, adapter)
     return model.eval(), tokenizer
@@ -99,18 +125,14 @@ def answers(model, tokenizer, questions, zone):
 
 
 def main():
-    import made_up
-
     if device() == "cpu":
         raise SystemExit("PyTorch finds no GPU here that it can use")
-    name, revision = BASE.split("@")
-    snapshot_download(name, revision=revision, allow_patterns=["*.json", "*.jinja", "*.txt", "*.safetensors"])
-    asked = next(made_up.decisions(1))
+    fetch(BASE)
     model, tokenizer = load(BASE)
-    letters = tokenizer(prompt(tokenizer, asked, "UTC"), return_tensors="pt", add_special_tokens=False).to(model.device)
-    if not torch.isfinite(model(**letters, logits_to_keep=1).logits).all():
-        raise SystemExit(f"{name} does not work on this {device()}")
-    print(f"ready: {name} on {torch.cuda.get_device_name() if device() == 'cuda' else device()}")
+    text = tokenizer("Ready?", return_tensors="pt").to(model.device)
+    if not torch.isfinite(model(**text).logits).all():
+        raise SystemExit(f"{BASE} does not work on this {device()}")
+    print(f"ready: {BASE.split('@')[0]} on {torch.cuda.get_device_name() if device() == 'cuda' else 'this Mac'}")
 
 
 if __name__ == "__main__":

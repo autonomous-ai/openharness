@@ -9,7 +9,7 @@ import torch
 import made_up
 from dataset import read, split
 from model import In32Bits
-from train import SHOWN, rows
+from train import METHODS, SHOWN, is_right, rows
 
 
 class Words:
@@ -22,20 +22,31 @@ class Words:
 
 
 class WhatIsTaught(unittest.TestCase):
-    def test_the_letter_is_the_option_the_person_chose_however_they_are_laid_out(self):
+    def setUp(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "decisions.jsonl")
             made_up.write(path, count=100)
-            train, _ = split(read(path)[0])
-        taught = rows(Words(), train, "UTC")
-        self.assertEqual(len(taught), SHOWN * len(train))
-        for row, question in zip(taught, train * SHOWN):
-            letter = row["completion"].removesuffix("<end>")
-            chosen = question.asked["options"][question.call]
-            self.assertIn(f"\n{letter}. {chosen}", row["prompt"] + "\n")
-        for place, question in enumerate(train):
-            ways = {row["prompt"] for row in taught[place :: len(train)]}
+            self.train, _ = split(read(path)[0])
+        self.rows = rows(Words(), self.train, "UTC")
+
+    def option(self, row, letter):
+        [line] = [line for line in row["prompt"].splitlines() if line.startswith(f"{letter}. ")]
+        return line[3:]
+
+    def test_the_letter_is_the_option_the_person_chose_however_they_are_laid_out(self):
+        self.assertEqual(len(self.rows), SHOWN * len(self.train))
+        for row, question in zip(self.rows, self.train * SHOWN):
+            self.assertEqual(self.option(row, row["right"]), question.asked["options"][question.call])
+            self.assertNotEqual(self.option(row, row["wrong"]), question.asked["options"][question.call])
+        for place, question in enumerate(self.train):
+            ways = {row["prompt"] for row in self.rows[place :: len(self.train)]}
             self.assertEqual(len(ways), min(SHOWN, len(question.asked["options"])))
+
+    def test_each_method_reads_the_right_letter(self):
+        row = {"prompt": "?", "right": "B", "wrong": "A"}
+        self.assertEqual(METHODS["sft"][1](row, "<end>"), {"prompt": "?", "completion": "B<end>"})
+        self.assertEqual(METHODS["dpo"][1](row, "<end>"), {"prompt": "?", "chosen": "B<end>", "rejected": "A<end>"})
+        self.assertEqual(is_right(["B", " B", "A", "", "Because"], ["B", "B", "B", "B", "A"]), [1, 1, 0, 0, 0])
 
 
 @unittest.skipUnless(torch.backends.mps.is_available(), "a Mac's")
