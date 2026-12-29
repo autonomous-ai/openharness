@@ -12,6 +12,8 @@ export const CLIP_MAX_BYTES = 16 * 32_000
 const LETTER_BYTES = 32_000 / 15
 /** How much slower than that a sentence may turn out. */
 const PACE_ROOM = 1.15
+/** What of [text] is said: a feeling in brackets is played (chief/brain/feeling.ts). */
+const lettersIn = (text: string): number => text.replace(/\[\w+\]\s*/g, '').length
 /** The voice's first sound is there in a quarter of a second, and the rest faster than it is said. One that stops for this
  *  long has failed. */
 const STALL_MS = 8_000
@@ -46,7 +48,7 @@ export class Speech {
   say(text: string, isLast: boolean): void {
     const fits = this.fitting(text)
     if (fits) {
-      const takes = fits.length * LETTER_BYTES, sound = new Piece(this.voice, fits, this.signal)
+      const takes = lettersIn(fits) * LETTER_BYTES, sound = new Piece(this.voice, fits, this.signal)
       this.promised += takes
       this.turn = this.turn.then(async () => {
         this.promised -= takes
@@ -69,7 +71,7 @@ export class Speech {
     let letters = 0
     let n = 0
     const room = CLIP_MAX_BYTES - this.length - this.left - this.promised
-    while (n < sentences.length && (letters + sentences[n]!.length) * LETTER_BYTES * PACE_ROOM <= room) letters += sentences[n++]!.length
+    while (n < sentences.length && (letters + lettersIn(sentences[n]!)) * LETTER_BYTES * PACE_ROOM <= room) letters += lettersIn(sentences[n++]!)
     if (n < sentences.length) this.isWhole = false
     return sentences.slice(0, n).join('').trim()
   }

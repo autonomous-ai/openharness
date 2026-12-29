@@ -71,6 +71,16 @@ describe('what Chief says', () => {
     expect([none.asked, none.speech.length, none.speech.isOver, none.speech.isWhole]).toEqual([[], 0, true, false])
   })
 
+  it('counts no feeling the voice plays and does not read', async () => {
+    // Two sentences that just fit, each with a feeling before it: 20 letters that are never said.
+    const sentence = `${'a'.repeat(100)}.`
+    const { asked, speech } = speaking((text) => [soundOf(text.replace(/\[\w+\] /g, ''))])
+    speech.say(`[concerned] ${sentence} [reassuring] ${sentence}`, true)
+    await settled()
+    expect(asked).toEqual([`[concerned] ${sentence} [reassuring] ${sentence}`])
+    expect(speech.isWhole).toBe(true)
+  })
+
   it('that turns out longer than a clip ends where the clip does', async () => {
     const { made, speech } = speaking((text) => [soundOf(text, 1)])
     speech.say('Much slower than ever.', true)
