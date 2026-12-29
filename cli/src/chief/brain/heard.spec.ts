@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { echoes, passesOn, usualTongue, answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put, wantsForMe } from './heard.js'
+import { echoes, passesOn, usualTongue, answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, onlyAnswers, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put, wantsForMe } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -223,6 +223,20 @@ it('they speak of what is asked by the things they name, and not by a verb alone
   const asks = 'Open the beta to everyone tonight? Yes, open it Keep it closed'
   for (const words of ['open it', 'open the beta', 'keep it closed', 'not tonight', 'the beta on Friday']) expect(isAbout(words, asks), words).toBe(true)
   for (const words of ['Keep an eye on Site.', 'open the window', 'put it on the shelf', 'I need the scissors', 'close Site', 'yes']) expect(isAbout(words, asks), words).toBe(false)
+})
+
+it('a verb of the question with a thing of its own is not of it: "hold that door", right after "Send it now, or hold it?"', () => {
+  const letter = { question: 'Send the letter now, or hold it?', spoken: 'The letter is ready. Send it now, or hold it?', options: ['Send it now', 'Hold it'], topic: 'The letter', facts: [], yes: 0, no: 1 }
+  for (const words of ['hold that door', 'hold the lift', 'just leave the cups there', 'yeah hold the lift please', 'hold that door open']) expect(answersIt(words, letter), words).toBe(false)
+  for (const words of ['hold it', 'hold that', 'hold the letter', 'hold it until Monday', 'just hold it']) expect(answersIt(words, letter), words).toBe(true)
+  // With a limit it says more of what was asked.
+  expect(answersIt('yes, but check the links first', { ...letter, spoken: 'The letter is ready. Send it?', options: ['Yes, send it', 'No, hold it'] })).toBe(true)
+})
+
+it('they answer and say nothing beside it, or there is more in it, as a colleague may say it too', () => {
+  const asks = 'Open the beta to everyone tonight? Yes, open it Keep it closed'
+  for (const words of ['yes', 'no', 'yes, open it', 'open it tomorrow', 'keep the beta closed', 'not tonight', 'wait until Monday', 'on Friday', 'the first one', 'okay, go ahead', 'có', 'tối nay']) expect(onlyAnswers(words, asks), words).toBe(true)
+  for (const words of ['no, she told me yesterday', 'yes we had that last week', 'open the window please', 'the second floor is locked', 'wait for me downstairs', 'I will bring it down later']) expect(onlyAnswers(words, asks), words).toBe(false)
 })
 
 it('they want what is before them left, or the last thing said again', () => {

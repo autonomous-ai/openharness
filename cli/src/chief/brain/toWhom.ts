@@ -42,6 +42,8 @@ const ROOM_MS = 10 * 60_000
 export interface Room {
   /** Words were heard, and are the room's by [odds] of the same kind as the model's: under 0, more likely so. */
   heard(odds: number): void
+  /** The last of them were theirs after all. */
+  forget(): void
   /** What that says of the next words: over 0 for Chief. */
   lean(): number
 }
@@ -49,6 +51,7 @@ export function openRoom(now: () => number): Room {
   let theirs: Array<{ at: number; of: number }> = []
   return {
     heard(odds) { theirs.push({ at: now(), of: 1 / (1 + Math.exp(odds)) }) },
+    forget() { theirs.pop() },
     lean() {
       theirs = theirs.filter(({ at }) => now() - at < ROOM_MS)
       return Math.max(LEAST, QUIET - EACH * theirs.reduce((sum, { of }) => sum + of, 0))

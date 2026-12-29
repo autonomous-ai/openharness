@@ -6,7 +6,7 @@
  * something in them says so and nothing speaks for Chief; what may be either is unsure, and the model has it.
  */
 import type { ChiefAgent, Decision } from '../types.js'
-import { asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, isForChief, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
+import { asksBackground, asksBeside, asksDecided, asksOptions, asksPicture, asksStatus, asksView, content, doubts, isForChief, isHum, isNoise, isQuestion, isYesOrNo, leavesIt, onlyAnswers, plain, readsAsAnswer, saysBye, saysThanks, shares, shortOf, understood, wantsMore } from './heard.js'
 import { mentioned, NAMED, SURE } from './names.js'
 import { pick, type Waits } from './picking.js'
 import { order } from './plain.js'
@@ -23,7 +23,7 @@ export interface Stood {
   /** An agent works on something that they speak of (brief.ts `near`). */
   isNear?: boolean
 }
-export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string; /** It speaks of something of theirs. */ isTheirs?: boolean }
+export interface Whom { to: 'chief' | 'room' | 'unsure'; why: string; /** It speaks of something of theirs. */ isTheirs?: boolean; /** It reads as an answer to Chief, and says more: a colleague may say the same. */ isLoose?: true }
 
 const has = (words: string): RegExp => new RegExp(`(?:^| )(?:${words})(?= |$)`, 'u')
 const whole = (words: string): RegExp => new RegExp(`^(?:${words})$`, 'u')
@@ -79,7 +79,7 @@ const NO_PERSON = new Set('chief personally both whatever ugh yes no ok okay wel
 /** Whom [heard] is for, and by what. */
 export function forWhom(heard: string, { agents, waits, asked, before = '', isNear = false }: Stood): Whom {
   const said = plain(heard), words = said.split(' ').filter(Boolean)
-  const chief = (why: string): Whom => ({ to: 'chief', why })
+  const chief = (why: string): Whom => ({ to: 'chief', why }), answers = (why: string): Whom => ({ ...chief(why), ...(!onlyAnswers(heard, asked ? `${asked.question} ${asked.spoken} ${asked.options.join(' ')}` : before) && { isLoose: true }) })
   const signs = AGAINST.filter(([, sign]) => sign.test(said)).map(([weight, , is]) => ({ weight: weight as number, is }))
   if (CLOCK.test(said)) signs.push({ weight: 2, is: TIME })
   const isToSomebody = namesSomebody(heard, agents)
@@ -92,10 +92,10 @@ export function forWhom(heard: string, { agents, waits, asked, before = '', isNe
   if (before.trim().endsWith('?')) {
     if (isYesOrNo(heard) || isHum(heard)) return chief('it answers what they were just asked')
     if (ASKS_FOR.some(([asks, gives]) => asks.test(plain(before)) && gives.test(said) && words.length <= 2 * SHORT)) return chief('it says where, when or how many, as they were asked')
-    if (against < 2 && (understood({ options: [], ...asked, spoken: asked?.spoken ?? before }, heard) || doubts(heard) || leavesIt(heard) || asksOptions(heard) || shortOf(heard) || NTH.test(said) || (DAY.test(said) && words.length <= 2 * SHORT))) return chief('it answers what they were just asked')
+    if (against < 2 && (understood({ options: [], ...asked, spoken: asked?.spoken ?? before }, heard) || doubts(heard) || leavesIt(heard) || asksOptions(heard) || shortOf(heard) || NTH.test(said) || (DAY.test(said) && words.length <= 2 * SHORT))) return answers('it answers what they were just asked')
     // As an answer or an order begins, or a question about it.
-    if (against === 0 && (words.length <= SHORT ? readsAsAnswer(heard, '') === 'plain' || /(?:^| )(?:đi|nhé|nha|thôi|đã)$/u.test(said) : false)) return chief('it reads as an answer to what they were just asked')
-    if (against === 0 && isQuestion(heard) && words.length <= 2 * SHORT && has('it|that|this|they|them|one|nó|cái (?:đó|này)').test(said)) return chief('it asks about what they were just asked')
+    if (against === 0 && (words.length <= SHORT ? readsAsAnswer(heard, '') === 'plain' || /(?:^| )(?:đi|nhé|nha|thôi|đã)$/u.test(said) : false)) return answers('it reads as an answer to what they were just asked')
+    if (against === 0 && isQuestion(heard) && words.length <= 2 * SHORT && has('it|that|this|they|them|one|nó|cái (?:đó|này)').test(said)) return answers('it asks about what they were just asked')
     if (against < 2 && asked && content(heard).filter((word) => content(`${asked.question} ${asked.spoken} ${asked.options.join(' ')}`).includes(word)).length >= 2) return chief('it speaks of what they were just asked')
   }
   const picked = pick(heard, waits, { queue: [] }, 0), named = mentioned(agents, heard).filter(({ score }) => score >= NAMED)

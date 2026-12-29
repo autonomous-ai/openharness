@@ -176,6 +176,13 @@ async function run(call: Call): Promise<void> {
   }
 }
 
+/** What [asked] tells, for as long as [signal] waits. */
+const whileAsked = <T>(asked: Promise<T>, signal: AbortSignal): Promise<T> => new Promise((done, failed) => {
+  const over = (): void => failed(signal.reason)
+  if (signal.aborted) return over()
+  signal.addEventListener('abort', over, { once: true })
+  void asked.then(done, failed).finally(() => signal.removeEventListener('abort', over))
+})
 /** One request, with the key that is good now. Rejects with LookFailed where the model gives no answer; else with what fetch does. */
 async function send(access: LookAccess, path: string, body: object, signal: AbortSignal): Promise<Response> {
   const ask = async (key: string) => fetch(`${access.baseUrl}${path}`, {
@@ -183,11 +190,12 @@ async function send(access: LookAccess, path: string, body: object, signal: Abor
     headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': key, authorization: `Bearer ${key}` },
     body: JSON.stringify({ model: access.model, ...body }),
   })
-  let key = await access.key()
+  // A key may have to be fetched first, which waits for ten seconds by itself.
+  let key = await whileAsked(access.key(), signal)
   let response = await ask(key)
   if (response.status === 401) {
     await response.body?.cancel()
-    response = await ask(key = await access.key(key))
+    response = await ask(key = await whileAsked(access.key(key), signal))
   }
   // Busy for a moment: asked again until its time is up. A day that is used up stays so.
   while ((response.status === 429 || response.status === 529) && response.headers.get('x-should-retry') !== 'false') {

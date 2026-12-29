@@ -82,3 +82,34 @@ it.each(['no, tell Shelf to wait', 'no tell Shelf instead'])('E3 "%s" may say wh
   await open_beta(); mind = () => '<say>[calm] Okay.</say>'
   await say(words); expect(WENT_().filter((one) => /Yes, open it/.test(one))).toEqual([])
 })
+
+// Right after a question: a colleague's sentence with the verb of an option is no answer, and theirs, in their own words, goes at once.
+const asks = async (question: string, spoken: string, options: string[]): Promise<Decision> => {
+  await talk.close(); reader.add('Shelf'); const d = waits('It', { question, options, spoken, yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start()
+  talk.line({ touch: 'talk' }); await say('how is Docs'); talk.line({ touch: 'next', decision: d.id }); await pass(50); return d
+}
+const OPEN: [string, string, string[]] = ['Open the beta to everyone tonight?', 'The beta is ready. Open it to everyone tonight?', ['Yes, open it', 'No, leave it']]
+const PRINT: [string, string, string[]] = ['Print the menu on thick paper, or keep the thin one?', 'The menu is ready. Print it on thick paper, or keep the thin one?', ['Print it on thick paper', 'Keep the thin one']]
+const SEND: [string, string, string[]] = ['Send the letter now, or hold it?', 'The welcome letter is ready. Send it now, or hold it?', ['Send it now', 'Hold it']]
+const TEXTS = (): string[] => devices.sends.map((one) => one.text.split('\n')[0]!)
+it.each([...['leave that chair to Tom', 'leave that chair here', 'just leave the cups there', 'leave that door open please', 'open that window for me', 'yes leave the lights on', 'okay open the window', 'just open the window a bit', 'để cái ghế đó cho Tom'].map((one) => [one, OPEN]), ...['keep that chair', 'keep the change', 'keep that seat for me', 'print that letter for Anna', 'no, keep your coat on'].map((one) => [one, PRINT]), ...['hold that door', 'hold the lift', 'hold my cup for a second', 'send that picture to mum', 'yeah hold the lift please'].map((one) => [one, SEND])] as Array<[string, [string, string, string[]]]>)('O1 "%s" is sent to nobody', async (words, question) => {
+  const d = await asks(...question); await say(words)
+  expect([TEXTS(), decisions.get(d.id)!.how]).toEqual([[], undefined])
+})
+it.each([...['open it, but not in Europe', 'only for the painters', 'wait until the page is up', 'not before Monday', 'leave it for now', 'leave it closed until the euros are tested', 'open it after lunch', 'yes, but check the links first'].map((one) => [one, OPEN]), ...['keep the thin one for now', 'print it on thick paper, but only two', 'keep the thin paper until Monday', 'the thick one'].map((one) => [one, PRINT]), ...['hold it until Monday', 'hold that', 'hold the letter', 'send the letter tomorrow', 'send it, but without the picture'].map((one) => [one, SEND])] as Array<[string, [string, string, string[]]]>)('O2 "%s" is their answer', async (words, question) => {
+  await asks(...question); const said = await say(words)
+  expect(TEXTS().length || /\?$/.test(said) || decisions.get(decisions.all()[0]!.id)!.how === 'later').toBeTruthy()
+})
+
+// Whoever has just asked something: an order with another agent's name is for that one.
+it.each([['tell Docs to stop', 'Stop.'], ['ask Docs to stop it', 'Stop it.'], ['bảo Docs dừng lại', 'Dừng lại.'], ['tell Docs to wait', 'Wait.'], ['please tell Docs to stop', 'Stop.']])('N1 "%s", right after a question of Site\'s', async (words, message) => {
+  await talk.close(); const d = waits('Beta', { question: 'Open the beta to everyone?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start()
+  talk.line({ touch: 'talk' }); await say('how is Docs'); talk.line({ touch: 'next', decision: d.id }); await pass(50)
+  await say(words)
+  expect(devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)).toEqual([`Docs: ${message}`]); expect(decisions.get(d.id)!.how).toBeUndefined()
+})
+it.each(['stop it', 'stop the whole project', 'cancel the project'])('N2 and "%s" is said back, by the name of the one that asks', async (words) => {
+  await talk.close(); const d = waits('Beta', { question: 'Open the beta to everyone?', options: ['Yes, open it', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?', yes: 0, no: 1, pick: 0 } as Partial<Decision>); await start()
+  talk.line({ touch: 'talk' }); await say('how is Docs'); talk.line({ touch: 'next', decision: d.id }); await pass(50)
+  expect(await say(words)).toMatch(/Site|Say it once more/); expect(devices.sends).toEqual([])
+})

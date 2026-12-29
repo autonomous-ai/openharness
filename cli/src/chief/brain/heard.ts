@@ -496,10 +496,27 @@ const ONLY = /^(?:(?:yes|yeah|ok|okay|no|well|but|and|then|just) )*(?:only|just|
  * "Let me ask my wife first" and 131 more of the 1,882 that the review tries went to an agent as its answer, for their first word alone.
  * Undefined: they are in another language than the question, and only a model can tell.
  */
+/** What a sentence may begin with and say nothing yet. */
+const LEADS = /^(?:yes|yeah|yep|yup|no|nope|nah|sure|ok|okay|well|so|then|and|but|please|oh|um|uh|right|alright|không|có|ừ|dạ|vâng|được|thôi|rồi)$/u
+const AT_TIME = new RegExp(`^(?:(?:at|on|in|by|around|about|maybe|from|early|late|vào|lúc) )*(?:\\d|${TIME.source.replace('(?:^| )', '')})`, 'u')
+/** They answer what [asks], and say nothing beside it: a yes, a no, a choice by its words, what is to be done with it, when. With more in it
+ *  the same beginning may be somebody else's in the room, right after Chief had asked: "no, she told me yesterday", "hold that door". */
+export function onlyAnswers(words: string, asks: string): boolean {
+  const all = plain(words).split(' '), from = all.findIndex((word) => !LEADS.test(word)), rest = all.slice(from).join(' ')
+  if (from < 0) return true
+  const known = new Set(content(asks)), of = (word: string): boolean => content(word).every((one) => known.has(one)), first = all[from]!
+  return (BEGINS.has(first) || WANTS.test(`${rest} `) || /^(?:the|that|this|cái)$/u.test(first) || (content(first).length > 0 && of(first)) || AT_TIME.test(rest))
+    && rest.replace(new RegExp(TIME, 'gu'), ' ').split(' ').every((word) => BEGINS.has(word) || /^\d+$/.test(word) || of(word))
+}
+const WITH_LIMIT = has('only|but|except|without|unless|until|first|instead|after|before|once|if|when|chỉ|trừ|nhưng|ngoại trừ|cho đến khi|đến khi|sau khi|trước khi|thay vì|nếu|khi')
+/** What is done with a thing. */
+const DOES_WITH = new Set([...BEGINS].filter((word) => !/^(?:but|if|when|once|until|unless|after|with|without|for|instead|rather|either|neither|both|all|none|half|except|yes|no|never|not|only|just|always|nhưng|nếu|khi|sau|trước|cho|cả|ừ|vâng|dạ|được|không|chỉ|đừng|cứ|thôi)$/u.test(word)))
 export function answersIt(words: string, d: Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'facts' | 'yes' | 'no'>): boolean | undefined {
   if (isAbout(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`)) return true
   if (tongueOf(words) !== tongueOf(d.spoken)) return undefined
-  const yes = understood(d, 'yes'), said = plain(words)
+  const yes = understood(d, 'yes'), said = plain(words), all = said.split(' '), known = new Set(content(`${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`))
+  // "Just leave the cups there" is said to somebody else. "But check the links first" says more of what was asked.
+  if (!WITH_LIMIT.test(said) && all.some((word, at) => DOES_WITH.has(word) && ownThing(all, at, known))) return false
   // "Wait until Monday", and not "the meeting moved to Tuesday".
   return typeof yes === 'object' && yes.sure && (LED_BY.test(said) || isNo(clauses(words)[0] ?? '') || ONLY.test(said) || saysWhen(words))
 }
@@ -545,12 +562,21 @@ export function saidOf(words: string, names: string[]): string {
 const AS_ONE = '(?:one|thing|question|decision|page|part|agent)', OF = '(?:for|on|about|with|as for|về|cho|còn|với)', A_THE = '(?:the|my|that|cái|con|vụ|bên|việc)'
 const IT_FIRST = new RegExp(`^\\s*(?:(?:and|ok|okay|so|then|now)[,\\s]+)*(${OF}\\s+)?((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(?:(\\s+${AS_ONE})\\s*[,:;–-]?|\\s*[,:;–-])\\s+(\\S.*)$`, 'iu')
 const IT_LAST = new RegExp(`^(.*\\S)[,\\s]+(?:for|cho)\\s+((?:${A_THE}\\s+)?[^,:;.!?]{1,40}?)(\\s+${AS_ONE})?\\s*[.!]*$`, 'iu')
+/** What stands between a verb and its thing. */
+const ITS_THING = /^(?:the|that|this|those|these|my|your|his|her|our|their|cái|con|chiếc|mấy)$/u
+/** The verb at [at] is for a thing that nobody had asked about: "hold that door", right after "Send it now, or hold it?", went to the agent
+ *  as the answer (2026-12-29). */
+const ownThing = (all: readonly string[], at: number, known: ReadonlySet<string>): boolean => {
+  if (!ITS_THING.test(all[at + 1] ?? '')) return false
+  const rest = all.slice(at + 2), end = rest.findIndex((word, i) => !content(word).length || (i > 0 && BEGINS.has(word))), thing = rest.slice(0, end < 0 ? undefined : end)
+  return thing.length > 0 && !thing.some((word) => content(word).some((one) => known.has(one)))
+}
 /** [words] speak of what is asked: half at least of the things they name are in it, or, where they name none, what is to be done.
  *  "Keep an eye on Site" has a word of "Keep it closed", and is about something else. Another time, and a "not", are no things: "open it
  *  tomorrow" and "don't open it" are about "Open it tonight?", and so is all that they want with its own verb and "it". */
 export function isAbout(words: string, asks: string): boolean {
   const known = new Set(content(asks)), said = plain(words), has = (word: string): boolean => content(word).some((one) => known.has(one))
-  if (said.split(' ').some((word, at, all_) => BEGINS.has(word) && has(word) && /^(?:it|this|that|them|these|those|only|nó|đi|luôn|cho|ngay)$/u.test(all_[at + 1] ?? ''))) return true
+  if (said.split(' ').some((word, at, all_) => BEGINS.has(word) && has(word) && /^(?:it|this|that|them|these|those|only|nó|đi|luôn|cho|ngay)$/u.test(all_[at + 1] ?? '') && !ownThing(all_, at, known))) return true
   const all = meant(said.replace(new RegExp(NEGATES, 'gu'), ' ').replace(new RegExp(TIME, 'gu'), (time) => (has(time) ? time : ' '))).filter((word) => content(word).length > 0 && !/^\d+$/.test(word)), things = all.filter((word) => !BEGINS.has(word))
   return things.length ? things.filter(has).length * 2 >= things.length : all.length > 0 && all.every(has)
 }
