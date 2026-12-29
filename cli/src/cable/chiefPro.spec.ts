@@ -29,6 +29,8 @@ class FakePro {
   asked = false
   quiet = false
   talks = false
+  /** The microphone Chief's own words opened has heard nothing yet (`unheard`). */
+  unheard = false
   speakerBusy = false
   /** The next frames that never arrive, and the next words on them that do not. */
   lostFrames = 0
@@ -51,7 +53,7 @@ class FakePro {
       if (frame.t === 'chief.end') this.thinking = false
       if (frame.t === 'chief.say') {
         const wanted = this.thinking ? frame.answer === true || this.asked : frame.answer !== true && !this.quiet
-        this.clip = wanted && !this.talks ? { id: frame.id as number, bytes: Buffer.alloc(0), total: 0 } : undefined
+        this.clip = wanted && (!this.talks || this.unheard) ? { id: frame.id as number, bytes: Buffer.alloc(0), total: 0 } : undefined
       }
       return true
     },
@@ -367,6 +369,47 @@ describe('which clips are taken', () => {
     expect(desk.say(clip({ id: 8 }))).toBe(false)
     await settled()
     expect(pro.sentOf('chief.say')).toEqual([{ t: 'chief.say', id: 7, answer: false, listen: false }])
+  })
+
+  it('adds to its own words while the microphone they opened has heard nothing, and never speaks over the person', async () => {
+    const { desk, lines, plug } = deskOf()
+    const pro = plug()
+    /** Chief asks, and its microphone opens. */
+    const asks = async (id: number) => {
+      pro.talks = false
+      expect(desk.say(clip({ id, listen: true }))).toBe(true)
+      await settled()
+      pro.talks = true
+    }
+    const last = () => said(lines).at(-1)
+    await asks(7)
+    pro.unheard = true
+    expect(desk.say(clip({ id: 8 }))).toBe(true)
+    await settled()
+    expect(last()).toEqual({ said: { id: 8, ok: true } })
+    // They began before it came: the Pro knows, and it is not said.
+    await asks(9)
+    pro.unheard = false
+    expect(desk.say(clip({ id: 10 }))).toBe(true)
+    await settled()
+    expect(last()).toEqual({ said: { id: 10, ok: false } })
+    // The note it became is theirs, a touch is theirs, and so is any microphone still open 20 s on.
+    await asks(11)
+    pro.control('later')
+    expect(desk.say(clip({ id: 12 }))).toBe(false)
+    await asks(13)
+    pro.note('Wait')
+    pro.pro.end()
+    expect(desk.say(clip({ id: 14 }))).toBe(false)
+    await asks(15)
+    await pass(20_000)
+    expect(desk.say(clip({ id: 16 }))).toBe(false)
+    // One that was not to be answered opened none.
+    pro.talks = false
+    expect(desk.say(clip({ id: 17 }))).toBe(true)
+    await settled()
+    pro.talks = true
+    expect(desk.say(clip({ id: 18 }))).toBe(false)
   })
 
   it('an answer is to what was said last, quiet or not', async () => {

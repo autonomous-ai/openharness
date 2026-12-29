@@ -26,6 +26,8 @@ const AGAIN_MS = 100
 const PLAYED_MS = 5_000
 /** How long the light thinks at most, as the Pro has it (`CHIEF_THINK_MS`). */
 const THINK_MS = 60_000
+/** How long a microphone that Chief's words opened waits for a first sound, as the Pro has it (`CHIEF_LISTEN_MS`). */
+const LISTEN_MS = 20_000
 /** A voice that has not said it all by now is given up: it takes a second or two. */
 const VOICE_MS = 20_000
 /** A Pro set quiet says so after each `chief.ready`, at once. One that has not by then is not: it started again. */
@@ -170,6 +172,8 @@ export class ChiefPro {
   /** What the light thinks about: a note, by its id, or a touch (none). */
   private thinking: { note?: string; timer: NodeJS.Timeout } | undefined
   private clip: Clip | undefined
+  /** Until when an open microphone may be the one Chief's own words opened. */
+  private listens = 0
   private quietSaid: NodeJS.Timeout | undefined
   private readonly touches: number[] = []
 
@@ -235,6 +239,7 @@ export class ChiefPro {
   /** What a note to Chief says, '' when nothing was made out of it. Whatever was being said is over: they talked. */
   heard(text: string): void {
     this.cut()
+    this.listens = 0
     const note = randomUUID()
     const told = this.desk.tell({ heard: { id: note, text } })
     this.think(note)
@@ -265,6 +270,7 @@ export class ChiefPro {
       case 'stop':
         this.cut()
         this.settle()
+        this.listens = 0
         this.desk.tell({ touch: op })
         return
       case 'quiet':
@@ -339,7 +345,8 @@ export class ChiefPro {
     if (answers !== undefined) return this.thinking?.note === answers
     // Words of its own while the person waits for an answer to theirs would come out of nowhere: only a touch asks for any.
     if (this.thinking) return this.thinking.note === undefined
-    return !this.quiet && !this.port.talking()
+    // Chief may add to what it asked before the person has begun: the Pro knows whether they have, and refuses it then.
+    return !this.quiet && (performance.now() < this.listens || !this.port.talking())
   }
 
   /** Nobody is to hear the clip any more. */
@@ -364,7 +371,9 @@ export class ChiefPro {
       const made = performance.now()
       const played = await this.play(clip, said.pcm, { answer, listen })
       this.port.log(`chief: clip ${(said.pcm.length / 32_000).toFixed(1)}s${said.whole ? '' : ' · its last sentences left out'} · voice ${Math.round(made - asked)}ms · ${played}`)
-      return played === 'played'
+      if (played !== 'played') return false
+      this.listens = listen ? performance.now() + LISTEN_MS : 0
+      return true
     } catch (error) {
       if (!signal.aborted) this.port.log(`chief: not said · ${errorKind(error)}`)
       return false
