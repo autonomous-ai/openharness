@@ -93,13 +93,9 @@ function messageLength(b: Uint8Array): number | undefined {
 }
 
 /** The X keysym of a code point, as the viewer's keys would send it: Latin-1 as itself, any other 0x01000000 above
- *  it, and BackSpace, Tab and Return as their own. */
+ *  it. A text holds no control character. */
 function keysym(codePoint: number): number {
-  if (codePoint === 0x08) return 0xff08
-  if (codePoint === 0x09) return 0xff09
-  if (codePoint === 0x0a || codePoint === 0x0d) return 0xff0d
-  if ((codePoint >= 0x20 && codePoint <= 0x7e) || (codePoint >= 0xa0 && codePoint <= 0xff)) return codePoint
-  return 0x01000000 + codePoint
+  return (codePoint >= 0x20 && codePoint <= 0x7e) || (codePoint >= 0xa0 && codePoint <= 0xff) ? codePoint : 0x01000000 + codePoint
 }
 
 function keyEvent(down: boolean, sym: number): Uint8Array {
@@ -242,10 +238,13 @@ export class RfbShaper {
   private text(message: Uint8Array, at: number): void {
     let text: string
     try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(message.subarray(4))
+      // A byte order mark is text the viewer committed, not a mark to drop.
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(message.subarray(4))
     } catch {
       return this.shut('RFB text message is not UTF-8')
     }
+    // The viewer sends Enter, Tab and BackSpace as keys around a text (#6424); a control inside one is no commit.
+    if (/[\u0000-\u001f\u007f]/.test(text)) return this.shut('RFB text message holds a control character')
     const waiting: Waiting = { text, held: [], heldBytes: 0, asked: false }
     this.waiting = waiting
     // Whatever answers first ends the wait; a later answer finds it over and does nothing.
