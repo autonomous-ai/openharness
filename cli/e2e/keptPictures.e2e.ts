@@ -7,9 +7,8 @@
  * (keptPictures/pictures.ts), so the model's request says which came. Evidence goes to KEPT_OUT, with colours, sizes,
  * counts and times only: no picture bytes, paths or words of a conversation.
  *
- * It runs in containers with no network, through keptPictures/run.sh, by hand. PR CI's linux-e2e and the nightly leave
- * it out (scripts/ci-plan.py LINUX_E2E_NEVER, vitest.e2e.ci.config.ts); with its variables unset only the kit's own
- * checks run, and the proof is one skipped case.
+ * The proof runs in containers with no network, through keptPictures/run.sh, by hand. PR CI's linux-e2e and the nightly
+ * run this file with its variables unset: then only the kit's own checks run, and the proof is one skipped case.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
