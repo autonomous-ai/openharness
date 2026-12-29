@@ -49,6 +49,8 @@ export const WINDOW_MS = TOOL_MS + 5_000
  * when Chrome applies an insert it sent: no word in time is unknown, never refused.
  */
 export const TEXT_MS = 1_500
+/** How long a tool server has to answer a text's cancel before it is ended: until then no next text is written. */
+const CANCEL_MS = 500
 /** Past this much the tool server has not read, a text is refused unwritten: one that stopped reading holds no more. */
 const TEXT_BACKLOG_BYTES = 1024 * 1024
 /** JSON-RPC's method not found, which an image from before `text` answers before doing anything (browser-tools.mjs). */
@@ -150,8 +152,8 @@ export class ToolServers {
    * A viewer's committed text, inserted on the tab in front where the person pressed (#6424): written at once, like the
    * window, never behind or as a command, so it is no agent's event. `refused` only when the text surely did not go in,
    * and the shaper sends keys: no tool server, its refusal, or an image from before `text` that does not know the
-   * method, or another text of the agent still awaited. Any other error, a tool server that goes first, or one that
-   * says nothing in time may have inserted it: `unknown`.
+   * method, or another text of the agent still awaited or being cancelled. Any other error, a tool server that goes
+   * first, or one that says nothing in time may have inserted it: `unknown`, given only once no insert of it can start.
    *
    * A tool server that has not answered a line yet, just started or started again after it went, may read the text
    * seconds later, after the keys the person typed next (an Enter before it): the text goes as keys at once, and the
@@ -172,13 +174,20 @@ export class ToolServers {
         server.texting = false
         resolve(outcome)
       }
-      // Given up on unanswered, here or by the shaper: a cancel follows the text in its input, so a tool server that
-      // reads both late inserts nothing after the keys sent meanwhile (browser-tools.mjs).
+      // Given up on unanswered, here or by the shaper: a cancel follows the text in its input, which the tool server
+      // takes before anything it awaits (browser-tools-lib.mjs `answer`). Once it answered, no insert of the text can
+      // start, and the keys typed meanwhile go (rfbShaper.ts); one that does not answer is ended first.
       const giveUp = () => {
         if (!child.pending.delete(id)) return
         clearTimeout(timer)
-        this.write(child, 'cancel', { id }, () => {})
-        done('unknown')
+        const late = setTimeout(() => {
+          this.deps.log(`agent browser ${agentId}: its tool server did not answer a cancel in time; it is started again`)
+          this.kill(server, child)
+        }, CANCEL_MS)
+        this.write(child, 'cancel', { id }, () => {
+          clearTimeout(late)
+          done('unknown')
+        })
       }
       const timer = setTimeout(giveUp, TEXT_MS)
       given?.addEventListener('abort', giveUp, { once: true })
@@ -286,14 +295,18 @@ export class ToolServers {
       timer: setTimeout(() => {
         child.pending.delete(id)
         this.deps.log(`agent browser ${agentId}: ${call.tool} ran past ${limit / 1_000} s; its tool server is started again`)
-        // Hung on Chrome: its input closed and the exec killed, so the next call starts a fresh tool server.
-        child.process.stdin.end()
-        child.process.kill()
-        this.forget(server, child)
+        this.kill(server, child)
         finish({ error: 'TOOL_TIMEOUT' })
       }, limit),
     }
     server.running = running
+  }
+
+  /** Hung on Chrome: its input closed and the exec killed, so the next call or text starts a fresh tool server. */
+  private kill(server: Server, child: Child): void {
+    child.process.stdin.end()
+    child.process.kill()
+    this.forget(server, child)
   }
 
   private write(child: Child, method: string, params: Record<string, unknown>, heard: (reply: Rpc | null) => void): number {

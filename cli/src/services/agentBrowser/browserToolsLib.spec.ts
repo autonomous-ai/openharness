@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error — the tool server's helpers are plain ESM, run by Node inside the browser's container.
-import { answer, cancels, connectWithRetry, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
+import { answer, connectWithRetry, roleSnapshot, setWindow, typeWithin, windowWithin, withTimeout } from '../../../assets/browser/browser-tools-lib.mjs'
 import type { TextAt } from './rfbShaper.js'
 
 describe('roleSnapshot', () => {
@@ -96,14 +96,6 @@ describe('answer', () => {
     await expect(answer({ id: 1, method: 'tools/call', params }, handlers())).resolves.toEqual({ called: params })
     await expect(answer({ id: 2, method: 'window', params: { width: 1280, height: 800 } }, handlers()))
       .resolves.toEqual({ sized: { width: 1280, height: 800 } })
-  })
-
-  it('cancels keeps the last 16 ids the daemon gave up on', () => {
-    const cancelled = cancels()
-    for (let id = 1; id <= 17; id++) cancelled.add(id)
-    expect(cancelled.has(1)).toBe(false)
-    expect([2, 9, 17].map(id => cancelled.has(id))).toEqual([true, true, true])
-    expect(cancelled.has(18)).toBe(false)
   })
 
   it('initialize, tools/list and ping are unknown methods', async () => {

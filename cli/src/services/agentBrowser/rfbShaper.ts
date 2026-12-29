@@ -49,9 +49,10 @@ const TEXT = 200
 /** What goes as keys at once: printable ASCII and the keymap's letters. */
 const AS_KEYS = new Set([...Array.from({ length: 0x5f }, (_, n) => String.fromCharCode(0x20 + n)), ...LETTERS.flat()])
 const TEXT_MAX = 4096
-/** How long a text waits for the service's word, and what may wait behind it meanwhile. Past any of them what waits
- *  goes on, and the text is not sent as keys: an insert asked for may still land. The wait runs past the service's own
- *  (toolServers.ts), so its word, a refusal at its edge included, always arrives inside this one. */
+/** How long a text waits for the service's word, and what may wait behind it meanwhile. Past any of them the text is
+ *  given up: the service is told to drop it, and what waits goes with its answer, after which no insert of the text
+ *  can start (toolServers.ts); the text does not go as keys. Past a bound again before that answer, the stream closes.
+ *  The wait runs past the service's own, so its word, a refusal at its edge included, always arrives inside this one. */
 const TEXT_WAIT_MS = TEXT_MS + 500
 const HELD_MESSAGES_MAX = 256
 const HELD_BYTES_MAX = 64 * 1024
@@ -178,7 +179,7 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   return joined
 }
 
-/** A text waiting for the service's word; `given` aborts when the wait ends without it. */
+/** A text waiting for the service's word; `given` aborts when it is given up on, and the wait goes on to the answer. */
 interface Waiting { text: string; held: Uint8Array[]; heldBytes: number; given: AbortController }
 
 export class RfbShaper {
@@ -366,9 +367,9 @@ export class RfbShaper {
     if (!this.at || [...text.normalize('NFC')].every(char => AS_KEYS.has(char))) return this.keys(text)
     const waiting: Waiting = { text, held: [], heldBytes: 0, given: new AbortController() }
     this.waiting = waiting
-    // Whatever answers first ends the wait; a later answer finds it over and does nothing.
+    // Only the service's answer ends the wait: one that comes after the stream ended does nothing.
     const done = (outcome: TextOutcome) => { if (this.waiting === waiting) this.release(outcome) }
-    this.schedule(TEXT_WAIT_MS, () => { if (this.waiting === waiting) this.giveUp() })
+    this.schedule(TEXT_WAIT_MS, () => { if (this.waiting === waiting) waiting.given.abort() })
     let asked: Promise<TextOutcome>
     try {
       asked = this.typeText(text, this.findOpen ? { ...this.at, findOpen: true } : { ...this.at }, waiting.given.signal)
@@ -393,13 +394,9 @@ export class RfbShaper {
     // A copy: a held message outlives the push whose bytes it is a view of.
     waiting.held.push(message.slice())
     waiting.heldBytes += message.length
-    if (waiting.held.length > HELD_MESSAGES_MAX || waiting.heldBytes > HELD_BYTES_MAX) this.giveUp()
-  }
-
-  /** Ends the wait with no answer: the service is told to drop the text, which may otherwise land after what was held. */
-  private giveUp(): void {
-    this.waiting!.given.abort()
-    this.release('unknown')
+    if (waiting.held.length <= HELD_MESSAGES_MAX && waiting.heldBytes <= HELD_BYTES_MAX) return
+    if (waiting.given.signal.aborted) return this.shut('RFB input held past its bound while a text is given up')
+    waiting.given.abort()
   }
 
   /** Ends the wait: a refused text goes as keys, then what was held, in order. A held text starts a wait of its own,

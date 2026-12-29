@@ -94,15 +94,6 @@ export async function answer(message, { call, window, text, cancel }) {
   return null
 }
 
-/** The ids of the last texts the daemon gave up on (a `cancel` line each), at most `max` of them. */
-export function cancels(max = 16) {
-  const ids = []
-  return {
-    add: (id) => { if (ids.push(id) > max) ids.shift() },
-    has: id => ids.includes(id),
-  }
-}
-
 /**
  * Chrome's window at 0,0 with this size, not maximized, through CDP rather than the window manager. Chrome keeps the
  * window inside the screen, so the answer is the size Chrome reports after, not the one asked for. `send(method,
