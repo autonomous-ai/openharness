@@ -1,4 +1,8 @@
-// The P4's USB-Serial-JTAG FIFO as ESP-IDF 5.5.4 drives it (#5191): each byte sent reads EP1, then writes it.
+// Harness Pro and Max: the P4's USB-Serial-JTAG FIFO, with one access to EP1 per byte (#5191).
+// EP1 is one register for both directions: a read takes a received byte, a write queues a byte to send. ESP-IDF
+// 5.5.4's usb_serial_jtag_ll_write_txfifo reads EP1 before each write, so a send could take bytes out of a received
+// packet that still waited. ESP-IDF 5.5.5 dropped that read (espressif/esp-idf 72d7affdb7), and so does this.
+// When the IDF version moves past 5.5.4, delete this file and go back to the two IDF functions.
 #pragma once
 #include <stdint.h>
 #include "hal/usb_serial_jtag_ll.h"
@@ -10,7 +14,7 @@ static inline int usj_fifo_write(const uint8_t *buf, uint32_t len)
 {
     uint32_t i = 0;
     for (; i < len && (REG_READ(USB_DEVICE_EP1_CONF_REG) & USB_SERIAL_JTAG_SERIAL_IN_EP_DATA_FREE); i++) {
-        REG_WRITE(USB_DEVICE_EP1_REG, (REG_READ(USB_DEVICE_EP1_REG) & ~0xFFu) | buf[i]);
+        REG_WRITE(USB_DEVICE_EP1_REG, buf[i]);
     }
     return (int)i;
 }
@@ -24,3 +28,6 @@ static inline int usj_fifo_read(uint8_t *buf, uint32_t len)
     }
     return (int)i;
 }
+
+// A copy of the driver refreshed from IDF must not bring the extra read back: using these no longer compiles.
+#pragma GCC poison usb_serial_jtag_ll_write_txfifo usb_serial_jtag_ll_read_rxfifo

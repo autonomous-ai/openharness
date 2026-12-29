@@ -23,6 +23,7 @@
 #include "sdkconfig.h"
 #include "soc/soc_caps.h"
 #include "hal/usb_serial_jtag_ll.h"
+#include "usj_fifo.h"
 #include "driver/usb_serial_jtag_select.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "driver/usb_serial_jtag.h"
@@ -157,7 +158,7 @@ static void usb_serial_jtag_tx_char_no_driver(int fd, int c)
     // byte until the buffer can be accessible again.
     do {
         if (usb_serial_jtag_ll_txfifo_writable()) {
-            usb_serial_jtag_ll_write_txfifo(&cc, 1);
+            usj_fifo_write(&cc, 1);
             if (c == '\n') {
                 //Make sure line doesn't linger in fifo
                 usb_serial_jtag_ll_txfifo_flush();
@@ -173,7 +174,7 @@ static void usb_serial_jtag_tx_char_no_driver(int fd, int c)
 static int usb_serial_jtag_rx_char_no_driver(int fd)
 {
     uint8_t c;
-    int l = usb_serial_jtag_ll_read_rxfifo(&c, 1);
+    int l = usj_fifo_read(&c, 1);
     if (l == 0) {
         return NONE;
     }
