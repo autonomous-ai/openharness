@@ -170,6 +170,10 @@ export function openByModel(talk: Talking): ByModel {
     if (turn.left && did() && !turn.spoken && !turn.words && !reply.text) {
       code.push('it did what they ordered, and said nothing to what they asked with it: it is asked for that')
       reply = await ask(`They also said: "${turn.left}" Answer that now, from what you know, in one short sentence. Answer ${inSay(talk.tongue)}`)
+      if (!reply.text && isQuestion(turn.left) && !turn.spoken && !turn.words) {
+        code.push('it says nothing to that again: they hear what code knows of it')
+        reply.text = await talk.known({ ...turn, heard: turn.left, asked: undefined }) ?? talk.unseen(turn.left).text
+      }
     }
     if (background && !turn.spoken && !turn.words && tellsNothingNew(reply.text, `${asked!.spoken} ${turn.before}`, alike, SAME_AGAIN)) {
       code.push('it said again what they had not understood, and is asked for what is behind it')
