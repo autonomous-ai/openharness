@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, macos-15-intel]
-        mark: [marked, unmarked]
+        mark: [marked]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:

@@ -18,12 +18,13 @@ codesign --verify --deep --strict /Applications/Tim.app; say $? "the signature v
 xcrun stapler validate -q /Applications/Tim.app; say $? "the app carries its notarization ticket"
 spctl -a -vv -t exec /Applications/Tim.app; say $? "Gatekeeper takes the app"
 [ "$(plutil -extract CFBundleShortVersionString raw /Applications/Tim.app/Contents/Info.plist)" = "$version" ]; say $? "it is $version"
-open /Applications/Tim.app; say $? "macOS opens it"
+# With the mark, open itself waits until the question is answered.
+if [ "$mark" = marked ]; then open /Applications/Tim.app & else open /Applications/Tim.app; say $? "macOS opens it"; fi
 running() { pgrep -f '^/Applications/Tim.app/Contents/MacOS/'; }
 if [ "$mark" = marked ]; then
   sleep 25; picture first-start
-  osascript -e 'tell application "System Events" to get value of static texts of windows of process "CoreServicesUIAgent"' || echo "the question's words could not be read; see the picture"
-  running && echo "it runs already" || echo "it waits for the person's answer"
+  perl -e 'alarm 20; exec @ARGV' osascript -e 'tell application "System Events" to get value of static texts of windows of process "CoreServicesUIAgent"' || echo "the question's words could not be read; see the picture"
+  running && say 1 "it started without the person's answer" || say 0 "it waits for the person's answer"
 else
   for _ in $(seq 30); do running >/dev/null && break; sleep 1; done; running >/dev/null; say $? "it runs"
   sleep 45; picture sign-in; running >/dev/null; say $? "it still runs after 45 s"
