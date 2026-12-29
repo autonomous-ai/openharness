@@ -385,10 +385,10 @@ waits. Its own:
 - The panel is an OLED, so at rest it is at 15 % brightness, or at the person's where that is lower, and the clock moves up
   to 12 px at each minute. A card in the clock's place is as dim, and stays where it is.
 - The computer gone for 5 min turns it dark. The first `wake` of the next session lights it; a `sleep` leaves it dark.
-- Turned off with the button, it stays off at a `wake` that only repeats the state at a session's start, unless the
-  computer had been gone for 5 min.
-- A dial that has heard neither `wake` nor `sleep` since its session began (nobody tells this computer's lock: no Desktop or
-  Harness Device app running, Linux, an older daemon) turns its glass off 5 min after the last touch, as it always did, and
+- Turned off with the button on an unlocked computer, it stays off at the first `wake` of a session, which repeats the
+  state, unless the computer had been gone for 5 min. Any later `wake` lights it, a second repeat too.
+- A dial that has heard neither `wake` nor `sleep` since its session began (nobody tells this computer's lock: no app that
+  does is running, or an older daemon) turns its glass off 5 min after the last touch, as it always did, and
   shows no clock. The first of the two starts the rules above.
 - The daemon's replay needs no lock to have happened: the Desktop tells the state as it starts and as the devices do, so on
   an unlocked computer the dial hears `wake` as its session starts. A round dial that starts again with its port open hears

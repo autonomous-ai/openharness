@@ -4151,6 +4151,10 @@ static void glass_checks(const char *dir) {
     ui_glass_sleep(); ui_glass_wake(); assert(!fake_asleep && !glass.off);
     display_sleep(); ui_notify_summary("a", "A", NULL, "Done.", "alert", false, false); assert(!fake_asleep && !glass.off);
 
+    // Turned off while locked, it is dark by the lock: the unlock lights it, also as a new session's first word.
+    glass_dial(); ui_glass_sleep(); ui_notify_summary("a", "A", NULL, "Done.", "alert", false, false); assert(!fake_asleep);
+    display_sleep(); ui_glass_session(); ui_glass_wake(); assert(!fake_asleep);
+
     // The computer gone: the face says so, not the clock, dark after five minutes, lit with the link back.
     glass_rested(); ui_set_connected(false); assert(!clock_shown() && !fake_dim);
     glass_ticks(611000, 910000); assert(!fake_asleep); glass_ticks(911000, 911000); assert(fake_asleep);

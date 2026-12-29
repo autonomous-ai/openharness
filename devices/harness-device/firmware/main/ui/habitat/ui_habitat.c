@@ -4049,7 +4049,8 @@ static void power(bool on)
 {
     glass_unlocked = 0;
     glass_news();
-    glass.off = !on;   // by the button, unless whoever turned it off says otherwise (glass_dark)
+    // By the button, unless whoever turned it off says otherwise (glass_dark). While locked it is dark by the lock already.
+    glass.off = !on && !glass.locked;
     if (!on) {
         input_cancel();
         if (!s.voice_open && selection.active) view(HOME);
