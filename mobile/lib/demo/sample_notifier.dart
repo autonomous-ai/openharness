@@ -215,7 +215,7 @@ class SampleNotifier extends AppNotifier {
       'Sample computers keep their names.';
 
   @override
-  Future<String?> deleteMachine(String machineId) async =>
+  Future<String?> deleteMachine(String machineId, {String? key}) async =>
       'Sample computers stay on the account.';
 
   /// Always reached, as [reloadMachineData] says: nothing to ask again.

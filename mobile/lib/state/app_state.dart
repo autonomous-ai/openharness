@@ -8777,11 +8777,14 @@ class AppNotifier extends ChangeNotifier {
   /// A record that fails after the sign-out worked says so, and the next press finds no key left to
   /// sign out and deletes only the record. A computer the log has no key for — one from before the
   /// log, one already signed out — loses its record alone.
-  Future<String?> deleteMachine(String machineId) {
+  ///
+  /// [key]: the one the person was shown as the computer's. With another on the list since, or linked here,
+  /// nothing is removed.
+  Future<String?> deleteMachine(String machineId, {String? key}) {
     final inFlight = _machineDeletes[machineId];
     if (inFlight != null) return inFlight;
     late final Future<String?> run;
-    run = _performDeleteMachine(machineId).whenComplete(() {
+    run = _performDeleteMachine(machineId, shown: key).whenComplete(() {
       if (identical(_machineDeletes[machineId], run)) {
         _machineDeletes.remove(machineId);
       }
@@ -8792,10 +8795,15 @@ class AppNotifier extends ChangeNotifier {
     return run;
   }
 
-  Future<String?> _performDeleteMachine(String machineId) async {
+  Future<String?> _performDeleteMachine(
+    String machineId, {
+    String? shown,
+  }) async {
     final revision = _authRevision;
     final known = machineStates[machineId] != null;
-    final (:read, :frozen, :key) = await _machineDeviceKey(machineId);
+    final (:read, :frozen, :key, :otherKey) = await _machineDeviceKey(
+      machineId,
+    );
     // Signed out, or into another account, while the log was read: nothing here is theirs.
     if (!_authWorkCurrent(revision)) return null;
     if (!read) return 'Couldn’t read your devices. Nothing was removed.';
@@ -8815,6 +8823,9 @@ class AppNotifier extends ChangeNotifier {
         (label.isEmpty ? 'This computer' : label);
     if (pub == null && !known) {
       return 'This computer is no longer on your account.';
+    }
+    if (shown != null && key != null && (key.pub != shown || otherKey)) {
+      return anotherKeyNow(name);
     }
     // The same words whatever failed: what it was is in the log.
     final notRemoved = 'Couldn’t remove $name. Try again.';
@@ -8902,11 +8913,10 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// The log is read again first, briefly ([_connectAfterDeviceLog] waits as long): a computer that
   /// signed in after the last read would otherwise be missed, and one signed out elsewhere since would
-  /// be signed out again, for nothing. Never throws.
-  Future<({bool read, bool frozen, DevLogMember? key})> _machineDeviceKey(
-    String machineId,
-  ) async {
-    const unread = (read: false, frozen: false, key: null);
+  /// be signed out again, for nothing. [otherKey]: the person linked it here with another. Never throws.
+  Future<({bool read, bool frozen, DevLogMember? key, bool otherKey})>
+  _machineDeviceKey(String machineId) async {
+    const unread = (read: false, frozen: false, key: null, otherKey: false);
     final log = _deviceLog;
     if (log == null ||
         !await log.refresh().timeout(
@@ -8923,10 +8933,10 @@ class AppNotifier extends ChangeNotifier {
         for (final row in listing.members) {
           final m = row.member;
           if (m.kind == 'machine' && m.machineId == machineId) {
-            return (read: true, frozen: frozen, key: m);
+            return (read: true, frozen: frozen, key: m, otherKey: row.otherKey);
           }
         }
-        return (read: true, frozen: frozen, key: null);
+        return (read: true, frozen: frozen, key: null, otherKey: false);
       }().timeout(_machineKeyReadCap);
     } catch (error) {
       debugPrint(

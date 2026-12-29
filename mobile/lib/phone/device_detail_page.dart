@@ -94,18 +94,26 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
   String get _nameInLine =>
       _row.member.label.isEmpty ? 'this device' : _row.member.label;
 
+  /// What a removal that is asked for, or failed, was of.
+  String get _removed => _row.otherKey ? 'this key' : _nameInLine;
+
   Future<void> _remove() async {
     final name = _nameInLine;
-    // A computer leaves the account whole, its machine record too, as at its every other Remove.
-    final computer = _row.member.kind == 'machine' ? _row.member.machineId : '';
+    // A computer leaves the account whole, its machine record too, as at its every other Remove. A key
+    // that is not the one it was linked with here goes alone: the record is the computer's.
+    final anotherKey = _row.otherKey;
+    final computer = _row.member.kind == 'machine' && !anotherKey
+        ? _row.member.machineId
+        : '';
     final confirmed = computer.isNotEmpty
         ? await askRemoveMachine(context, widget.notifier, computer, name: name)
         : await confirmPhoneAction(
             context,
-            title: 'Remove $name?',
-            message:
-                'It stops reaching your machines on every device, and is signed out. '
-                'Signing in on it again adds it back as a new device.',
+            title: anotherKey ? removeKeyTitle : 'Remove $name?',
+            message: anotherKey
+                ? removeKeyMessage(name)
+                : 'It stops reaching your machines on every device, and is signed out. '
+                      'Signing in on it again adds it back as a new device.',
             confirmLabel: 'Remove',
             icon: LucideIcons.shieldOff300,
           );
@@ -115,7 +123,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       _error = null;
     });
     final error = computer.isNotEmpty
-        ? await widget.notifier.deleteMachine(computer)
+        ? await widget.notifier.deleteMachine(computer, key: _row.member.pub)
         : await widget.notifier.removeDevice(_row.member.pub);
     if (!mounted) return;
     if (error == null) {
@@ -131,7 +139,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
           ? null
           : computer.isNotEmpty
           ? error
-          : 'Couldn’t remove $name. Try again.';
+          : 'Couldn’t remove $_removed. Try again.';
     });
   }
 
@@ -255,7 +263,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                   if (_asked && !_removing) ...[
                     const SizedBox(height: 12),
                     Text(
-                      removalAskedLine(_nameInLine),
+                      removalAskedLine(_removed),
                       style: tty.style(color: tty.yellow),
                     ),
                   ],
