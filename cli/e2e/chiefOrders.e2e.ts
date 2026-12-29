@@ -241,6 +241,32 @@ describe.skipIf(!REAL_CLAUDE)('An order to an agent', () => {
     await pro.light(0)
   })
 
+  // "Delete it?" "My boss has to say that." "Take your time." "Yes.", and it was gone: whatever they had said of themselves in between, a yes was to
+  // the question still (2026-12-30). It is where they had only asked about it.
+  it.each([
+    ['My boss has to say that.', 'Take your time.', 'Yes.', false], ["I'm eating.", 'Enjoy it.', 'Do it.', false], ['Did you watch the game last night?', 'I did not.', 'Yes.', false],
+    ['What does it cost?', 'Forty a month.', 'Yes.', true], ['Who asked for that?', 'The shop did.', 'Yes.', true],
+  ] as const)('is one to the question only while they talk about that: “%s” “%s” “%s”', async (words, answer, yes, isIt) => {
+    failure()
+    const { pro } = world, price = ids.get('price page')!, banner = `banner ${++banners}`
+    story.brings.push({ when: `The old ${banner}`, open: { kind: 'delete', topic: `Banner ${banners}`, question: `Delete the old ${banner}?`, options: ['Yes, delete it', 'No, keep it'], spoken: `The old ${banner} is still there. Delete it?` } })
+    await world.says(price, `The old ${banner} is still there. Should I delete it?`)
+    await pro.light(1)
+    const since = pro.heard.length, before = given()
+    pro.pick(world.decisions().findLast((d) => !d.how)!.id)
+    expect((await pro.says(since)).text).toMatch(/delete it\?/i)
+    story.hears.unshift({ when: new RegExp(words.replace(/[?.]/g, '\\$&')), answer: [answer] })
+    expect(await say(words)).toContain(answer)
+    const told = await say(yes)
+    if (!isIt) {
+      expect(await got(before), `sent; heard “${told}”`).toEqual([])
+      expect(told, 'the question once more').toMatch(/\?$/)
+      expect(await say('Yes.')).toMatch(SAYS_SENT)
+    } else expect(told).toMatch(SAYS_SENT)
+    expect(await got(before)).toEqual([expect.stringContaining('price page: Yes, delete it')])
+    await pro.light(0)
+  })
+
   // The yes is to nothing, and the rest is for the one it names: the agent that asks had "Yes, tell radio to use the short title."
   // (chiefWalk.e2e.ts, seed 112).
   it.each([

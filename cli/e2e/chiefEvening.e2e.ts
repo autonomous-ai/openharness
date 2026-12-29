@@ -6,7 +6,7 @@
  * and `E2E_BUNDLE_PATH` the one it goes to, else this checkout. Run before a build goes on a person's own computer.
  */
 import { expect, it } from 'vitest'
-import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
+import { asked, said, SAYS_LATER, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import { ChiefWorld, REAL_CLAUDE } from './harness/chiefWorld.js'
 import { until } from './harness/daemon.js'
 
@@ -29,7 +29,7 @@ it.skipIf(!REAL_CLAUDE || !OLD)('an update with the Pro unplugged: what was sett
       await until(`${topic} to wait`, () => pro.rows.some((row) => row.topic === topic) || null, 60_000, 50)
       if (i === 2) continue
       expect(await hears(() => pro.pick(pro.rows.find((row) => row.topic === topic)!.id))).toContain(says)
-      expect(await hears(() => world.tell(i ? 'Later.' : 'Yes.'))).toMatch(i ? /later|okay/i : SAYS_SENT)
+      expect(await hears(() => world.tell(i ? 'Later.' : 'Yes.'))).toMatch(i ? SAYS_LATER : SAYS_SENT)
       pro.hangUp()
     }
     await world.given(agents[0], 'Yes, do it')

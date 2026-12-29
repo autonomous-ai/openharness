@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it } from 'vitest'
-import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
+import { asked, said, SAYS_LATER, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
 import type { Answer } from './harness/chiefRelay.js'
 import { HAS_TALKS } from './harness/chiefPro.js'
 import { ChiefWorld, isMine, ONE_BY_ONE, REAL_CLAUDE, type WorldOptions } from './harness/chiefWorld.js'
@@ -235,7 +235,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.says(shop, BUTTON.words)
     await until('Chief to begin with the new one', () => it.pro.talks.length === 3 || null, 60_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
-    expect(await goesOn(it, 'Not now, later.')).toMatch(/later|okay/i)
+    expect(await goesOn(it, 'Not now, later.')).toMatch(SAYS_LATER)
     // Put off: the talk, not what waits.
     await it.pro.light(2, 30_000)
     it.later(30 * MINUTE)
@@ -280,7 +280,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await it.says(site, PHONE.words)
     await until('Chief to begin', () => begun(it) === 1 || null, 60_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
-    expect(await goesOn(it, 'Not now, later.')).toMatch(/later|okay/i)
+    expect(await goesOn(it, 'Not now, later.')).toMatch(SAYS_LATER)
     await until('the talk to be over', () => it.pro.talks.at(-1)!.over, 40_000, 50)
     if (isOld) {
       // Until the afternoon of 29 December 2026 it was written down with no time.

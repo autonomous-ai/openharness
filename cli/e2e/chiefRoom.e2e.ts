@@ -122,6 +122,32 @@ describe.skipIf(!REAL_CLAUDE)('Chief in a room', () => {
     expect(poster).toBeTruthy()
   }, 120_000)
 
+  // "Delete the banner?" A colleague at the desk asked "Lunch?", they said "Yes.", and the banner was gone.
+  it.each([
+    ['Yes.', 'Are we going for lunch now, or what?', false], ['Yes, print it.', 'Do you want some coffee with that cake?', true], ['Yes.', 'The coffee here is too hot today.', true],
+  ] as const)('takes a bare yes for the answer to whoever asked last, and one that says what it is to for what it is: “%s” after “%s”', async (words, theirs, isPlain) => {
+    failure()
+    await brought()
+    await hears()
+    // The first words after a tap are theirs who tapped.
+    story.hears.push({ when: /cost/i, answer: ['Forty a month.'] })
+    world.relay.whom = (heard) => heard === theirs ? 0.02 : 0.98
+    expect((await say('What does it cost?')).text).toContain('Forty')
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+    expect((await say(theirs)).text, 'said to the room').toBe('')
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+    const before = world.allGiven(site).length, { text } = await say(words)
+    if (!isPlain) {
+      await sleep(1_500)
+      expect(world.allGiven(site).slice(before), `sent; heard “${text}”`).toEqual([])
+      expect(text, 'said back').toMatch(/print it.*\?$/i)
+      await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+      expect((await say('Yes.')).text).toMatch(SAYS_SENT)
+    } else expect(text).toMatch(SAYS_SENT)
+    await world.pro.light(0)
+    expect(world.allGiven(site).slice(before)).toEqual([expect.stringContaining('Yes, print it')])
+  }, 120_000)
+
   it('never silences a yes to "Got a minute?", what waits by its name, an order by a name, or "Chief", whatever the model says of it', async () => {
     failure()
     world.relay.whom = () => 0.01
