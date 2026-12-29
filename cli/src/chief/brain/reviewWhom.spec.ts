@@ -154,6 +154,12 @@ describe('a judge that is wrong as it can be', () => {
   it('F6 who stands farther away themselves is asked once, and not for ever', async () => {
     await known(true); await puts(); expect(await say('yes', -34)).toMatch(/\?$/); expect(await say('yes', -34)).toMatch(/Sent|Done|have it/); expect(whose()).toEqual(['Site: Yes, open it'])
   })
+  it('F7 and each question of its own: what is said back is one yes, the next that is asked another', async () => {
+    await known(true); await puts(); expect(await say('yeah', -34)).toMatch(/\?$/); await say('yes', -21); expect(whose()).toEqual(['Site: Yes, open it'])
+    const next = decisions.add({ kind: 'other', agent: reader.agents()[1]!.id, message: reader.write(reader.agents()[1]!, 'agent', 'Print it?').n, question: 'Print the menu?', options: ['Yes, print it', 'No, wait'], facts: [], spoken: 'The menu is ready. Print it tonight?', pick: 0, why: 'It is done.', topic: 'Print the menu', yes: 0, no: 1 })
+    talk.line({ touch: 'next', decision: next.id }); await devices.until(() => devices.clips.some((clip) => clip.text.includes('Print it tonight')))
+    expect(await say('yeah', -34)).toMatch(/\?$/); expect(whose()).toEqual(['Site: Yes, open it'])
+  })
   it('F3 at home a quiet yes is one', async () => { await known(false); await puts(); expect(await say('yes', -34)).toMatch(/^Sent/) })
   it('F4 an order from far away is asked first as well', async () => {
     await known(true); expect(await say('tell Shelf to stop', -34)).toMatch(/^Shall I tell Shelf/); expect(whose()).toEqual([])

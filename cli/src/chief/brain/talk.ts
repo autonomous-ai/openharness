@@ -312,8 +312,6 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   }
   /** Whether [turn] is for Chief, where code is not sure: the model is asked first, for one word (toWhom.ts). Nothing was said or done yet. */
   const room = openRoom(() => talk.now())
-  /** When words from far away were last asked back. */
-  let farAt: number | undefined
   /** What the model took for the room's last. Who says it again had meant Chief. */
   let passed: { heard: string; at: number } | undefined
   /** The same thing said again, in the same words or nearly. */
@@ -324,10 +322,11 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isTheirs = turn.isCall || (turn.forRoom !== undefined && !turn.isDoubt && !turn.isFresh)
     if (isTheirs) room.heard(-Infinity)
     const voice = nearer(turn.loud, talk.past.flatMap(({ loud }) => (loud === undefined ? [] : [loud])))
-    /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first, once. */
+    /** "Yeah", at the next table, right after "Open it to everyone tonight?": what they would send is said back first. Their yes to that is one
+     *  from wherever they stand: who is farther away themselves would be asked for ever. */
     const doubtsFar = (): void => {
-      if (voice > FAR || room.lean() > 0 || talk.now() - (farAt ?? -Infinity) < ASKED_MS) return
-      farAt = talk.now()
+      const { offer, crowd, again, later, leaves } = turn.stands
+      if (voice > FAR || room.lean() > 0 || turn.put?.how === 'back' || offer || crowd || again || later || leaves) return
       Object.assign(turn, { unsure: turn.heard.split(/\s+/), loud: undefined })
       turn.code.push('they were heard from much farther away than they mostly are, in a full office: what that would send is asked first')
     }
