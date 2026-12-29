@@ -374,6 +374,21 @@ final class WebViewKeyboardTests: XCTestCase {
     XCTAssertEqual(PageKeyRoute.of(key("a", 0, .command), holder: holder), .page(#selector(NSText.selectAll(_:))))
   }
 
+  /// A window with no web view at all: every key is Flutter's, Cmd+V and Cmd+C among them.
+  func testWithNoWebViewEveryKeyIsFlutters() {
+    let window = MainFlutterWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    let input = FlutterInput(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+    window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+    window.contentView!.addSubview(input)
+    for holder in [input, window.contentView!, nil] as [NSResponder?] {
+      if let holder { window.makeFirstResponder(holder) }
+      for event in [key("v", 9, .command), key("c", 8, .command), key("a", 0), key("\u{1b}", 53)] {
+        XCTAssertEqual(PageKeyRoute.of(event, holder: holder), .flutter)
+      }
+    }
+  }
+
   /// With Flutter's input holding the keyboard, every key is Flutter's, as before.
   func testWithTheTerminalHoldingTheKeyboardEveryKeyIsFlutters() {
     let rig = rig()
