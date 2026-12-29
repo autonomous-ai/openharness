@@ -330,17 +330,18 @@ bool audio_capture_init(void) { return true; }
 // dry. No PCM leaves the simulator.
 static int64_t g_chime_end;
 static bool g_speaker = true;
-static struct { bool on, whole, played; int64_t have, at, ms, dry; } g_say;
+static struct { bool on, whole, played; int64_t have, at, ms, dry, cut; } g_say;   // cut: when it was silenced, 0 not
 static void say_run(void)   // up to now
 {
-    enum { PER_MS = AUDIO_SAMPLE_RATE / 1000 };
+    enum { PER_MS = AUDIO_SAMPLE_RATE / 1000, LETS_GO_MS = 30 };   // the block that is on its way, and the amplifier's pin
     const int64_t passed = g_now_ms - g_say.ms, left = g_say.have - g_say.at;
     g_say.ms = g_now_ms;
+    if (g_say.cut && g_now_ms - g_say.cut >= LETS_GO_MS) g_say.on = false;
     if (!g_say.on) return;
     if (passed * PER_MS < left) { g_say.at += passed * PER_MS; return; }
     g_say.at = g_say.have;
     g_say.dry += passed - left / PER_MS;
-    g_say.played = g_say.whole;
+    g_say.played = g_say.whole && !g_say.cut;
     g_say.on = !g_say.whole && g_say.dry < SPEECH_DRY_MS;
 }
 bool audio_speaking(void) { say_run(); return g_say.on; }
@@ -355,13 +356,13 @@ void audio_speak_more(uint32_t count, bool whole)
 bool audio_speak(const int16_t *samples, uint32_t count, bool whole)
 {
     if (!g_speaker || !samples || !count || audio_speaking() || audio_beep_active()) return false;
-    g_say.at = 0;
+    g_say.at = g_say.cut = 0;
     g_say.played = false;
     audio_speak_more(count, whole);
     g_say.on = true;
     return true;
 }
-void audio_silence(void) { g_say.on = false; }
+void audio_silence(void) { if (!g_say.cut) g_say.cut = g_now_ms + !g_now_ms; }
 unsigned audio_speech_level(void) { return 0; }
 bool audio_speech_waits(void) { say_run(); return g_say.on && g_say.dry >= SPEECH_GAP_MS; }
 static unsigned g_volume = 60;
