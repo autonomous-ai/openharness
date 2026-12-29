@@ -594,6 +594,45 @@ describe('for whoever watches', () => {
 describe('by itself', () => {
   const live = { timed: true, now: () => Date.now() }
 
+  it('starts from where another computer\'s Chief had thought to: what stopped since is looked at, nothing is a second time', async () => {
+    vi.useFakeTimers({ now: START })
+    const iso = (minute: number) => new Date(START + minute * MINUTE).toISOString()
+    // Three stopped before that, one of them long enough ago for its second look; one after it, and one is at work.
+    const of = kept({ long: [[-55, 'agent', 'Done, shall I go on?']], before: [[-6, 'agent', 'Done.']], after: [[-2, 'agent', 'Live tonight?']], busy: [[-6, 'person', 'Go on.'], [-5, 'agent', 'I am at it.'], [-1, 'person', 'And the footer.']] })
+    const { go, looked } = open(of, { ...live, from: iso(-4) })
+    go(0)
+    await vi.advanceTimersByTimeAsync(20 * MINUTE)
+    expect(looked.map(agents)).toEqual([['after']])
+    // One that stopped just then on a computer whose clock is behind is news all the same: only how each was at the start is held against that time.
+    await think!.close()
+    looked.length = 0
+    const late = open(kept({ long: [[-55, 'agent', 'Done.']], slow: [[-50, 'agent', 'Done.'], [2, 'agent', 'Live tonight?']] }), { ...live, from: iso(30) })
+    late.go(0)
+    await vi.advanceTimersByTimeAsync(1_000)
+    late.go(3)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(late.looked.map(agents)).toEqual([['slow']])
+  })
+
+  it('says how far it has thought: not past what it still looks at, and up to now once there is nothing', async () => {
+    vi.useFakeTimers({ now: START })
+    const reached: string[] = []
+    let land: (answers: Answer[]) => void = () => {}
+    const { go } = open(kept({ shop: [[1, 'agent', 'Live tonight?']], api: [[2, 'agent', 'Done.']] }), {
+      ...live, reached: (to) => reached.push(to), looks: (text) => (text.includes('=== shop') ? new Promise<Answer[]>((done) => { land = done }) : three(0)),
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reached).toEqual([new Date(START).toISOString()])
+    vi.setSystemTime(START + 3 * MINUTE)
+    go(3)
+    await vi.advanceTimersByTimeAsync(1_000)
+    // What the shop asked a minute in is still looked at.
+    expect(Date.parse(reached.at(-1)!)).toBeLessThan(START + MINUTE)
+    land(three(0))
+    await vi.advanceTimersByTimeAsync(NEWS_MS + 1_000)
+    expect(Date.parse(reached.at(-1)!)).toBeGreaterThanOrEqual(START + 3 * MINUTE)
+  })
+
   it('looks at once, brings at once, and tells the news at most every 30 seconds', async () => {
     vi.useFakeTimers({ now: START })
     const { go, asked, looked, made } = open(kept({ ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`a${i}`, [[i / 6, 'agent', 'Done.'] as Said]])), shop: [[1.1, 'agent', 'Live tonight?']] }), { ...live, looks: (text) => three(text.includes('=== shop') ? 3 : 0) })

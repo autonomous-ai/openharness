@@ -93,6 +93,10 @@ export interface ThinkOptions {
   now?: () => number
   /** False: it tells the session only when `turn` is called. */
   timed?: boolean
+  /** ISO. What was written until then was thought about at another computer of theirs. */
+  from?: string
+  /** Told as it goes on: everything until then was thought about, ISO. */
+  reached?: (to: string) => void
 }
 
 interface News {
@@ -167,7 +171,7 @@ const rank = (a: ChiefAgent) => (a.state === 'asking' ? 0 : a.state === 'failed'
 /** At a start: those that ask, then those the person wrote to last, then what is newest. */
 const firstAtStart = (a: ChiefAgent, b: ChiefAgent) => Number(b.state === 'asking') - Number(a.state === 'asking') || (Date.parse(b.personAt) || 0) - (Date.parse(a.personAt) || 0) || Date.parse(b.at) - Date.parse(a.at)
 
-export function openThink({ folder, reader, decisions, notes, session, ask, log, trace = () => '', now = Date.now, timed = true }: ThinkOptions): Think {
+export function openThink({ folder, reader, decisions, notes, session, ask, log, trace = () => '', now = Date.now, timed = true, from: since, reached }: ThinkOptions): Think {
   const file = path(folder, READ_FILE)
   const news = new Map<string, News>()
   const looks = new Map<string, Looked>()
@@ -255,6 +259,19 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
 
   /** Told before a restart, or a day old: an agent of another computer is heard of only once that answers. */
   const isOld = (a: ChiefAgent) => Date.parse(a.at) < now() - RECENT_MS || (a.last <= (seen.read[a.id] ?? 0) && a.state !== 'asking')
+  /** Those heard of since it started: the first word of an agent says how it was before that, by its own computer's clock. */
+  const met = new Set<string>()
+  const isElsewhere = (a: ChiefAgent) => since !== undefined && a.at <= since && (a.state !== 'asking' || waitsIn(a.id) !== undefined)
+
+  /** Until when everything was thought about: before the first that stopped and was not looked at or told of yet. */
+  const upTo = (): string => {
+    const waiting = [...looks.values()].filter((l) => !l.isDone && l.why !== 'again').map((l) => l.agent.at)
+    for (const [id, { due, messages }] of news) {
+      const agent = reader.agent(id)
+      if (due && agent && agent.state !== 'working') waiting.push(messages[0]?.at ?? agent.at)
+    }
+    return new Date(waiting.length ? Math.min(...waiting.map((at) => Date.parse(at))) - 1 : now()).toISOString()
+  }
 
   /** Another agent started it and reads its answer, and the person never wrote to it: what it leaves open is that one's to
    *  settle first. With nobody answering for half an hour it is looked at all the same. A question on its screen is not
@@ -274,7 +291,9 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     }
     const circle = circling(id, messages)
     const isNew = marks.get(id) !== mark(agent)
-    if ((!messages.length && !isNew) || isOld(agent)) return
+    const isFirst = !met.has(id)
+    met.add(id)
+    if ((!messages.length && !isNew) || isOld(agent) || (isFirst && isElsewhere(agent))) return
     const had = hold(id)
     had.messages = [...had.messages, ...messages].slice(-KEEP)
     const isOver = ended || agent.state !== 'working'
@@ -332,6 +351,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       trace({ kind: 'fault', title: `The look at ${nameOf(agent)} broke off (${errorKind(error)})`, agent: agent.id, ...from(l.step) })
     }).finally(() => {
       l.isDone = true
+      if (!signal.aborted) reached?.(upTo())
       schedule()
     })
   }
@@ -510,9 +530,12 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
 
   /** What was written while Chief was not running. */
   const catchUp = async () => {
-    for (const agent of reader.agents().sort(firstAtStart)) {
-      if (agent.state === 'gone' || isOld(agent)) continue
-      const messages = await reader.read(agent.id, { after: seen.read[agent.id] ?? 0, limit: KEEP })
+    const agents = reader.agents().sort(firstAtStart)
+    for (const { id } of agents) met.add(id)
+    for (const agent of agents) {
+      if (agent.state === 'gone' || isOld(agent) || isElsewhere(agent)) continue
+      const unread = await reader.read(agent.id, { after: seen.read[agent.id] ?? 0, limit: KEEP })
+      const messages = since === undefined || agent.state === 'working' ? unread : unread.filter((m, i) => m.at > since || i === unread.length - 1)
       const had = hold(agent.id)
       const first = had.messages[0]?.n ?? Infinity
       had.messages = [...messages.filter((m) => m.n < first), ...had.messages].slice(-KEEP)
@@ -538,7 +561,8 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
     for (const a of reader.agents()) {
       const age = at - Date.parse(a.at)
       if ((a.state === 'idle' || a.state === 'asking' || a.state === 'failed') && a.last > a.answered && age > LYING_MS && age < RECENT_MS
-        && seen.lying[a.id] !== a.last && !looks.has(a.id) && !news.get(a.id)?.due && !waitsIn(a.id)) startLook(a, 'again')
+        && seen.lying[a.id] !== a.last && !looks.has(a.id) && !news.get(a.id)?.due && !waitsIn(a.id)
+        && !(since !== undefined && Date.parse(a.at) + LYING_MS < Date.parse(since))) startLook(a, 'again')
     }
   }
 
@@ -650,6 +674,7 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
       for (const { agent, messages } of made.taken) seen.read[agent.id] = Math.max(messages.at(-1)?.n ?? 0, seen.read[agent.id] ?? 0)
       for (const map of [seen.read, seen.lying]) for (const id of Object.keys(map)) if (!here.has(id)) delete map[id]
       save()
+      reached?.(upTo())
       log(`[chief] think: ${made.taken.length} agents told, in ${(took / SECOND).toFixed(1)} s, ${tokens(made.batch)} tokens at most, ${held} held`)
       return { batch: made.batch, reply: run?.out ?? text }
     } catch (error) {
@@ -686,7 +711,13 @@ export function openThink({ folder, reader, decisions, notes, session, ask, log,
   const unfollow = reader.follow(take)
   const filled = remember().catch((error: unknown) => log(`[chief] think: the last day could not be read (${errorKind(error)})`))
   const again = timed ? setInterval(lookAgain, LYING_EVERY_MS) : undefined
-  if (timed) void catchUp().catch((error: unknown) => log(`[chief] think: what was written before could not be read (${errorKind(error)})`)).finally(() => { isReading = false; schedule() })
+  if (timed) {
+    void catchUp().catch((error: unknown) => log(`[chief] think: what was written before could not be read (${errorKind(error)})`)).finally(() => {
+      isReading = false
+      if (!stop.signal.aborted) reached?.(upTo())
+      schedule()
+    })
+  }
 
   return {
     fresh: () => { isFresh = true },

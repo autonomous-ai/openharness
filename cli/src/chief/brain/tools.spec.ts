@@ -1,5 +1,6 @@
 import { request as httpRequest } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
 import type { ChiefAgent } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Turn } from './deliver.js'
@@ -38,8 +39,8 @@ beforeEach(async () => {
   site = reader.add('Site')
   reader.add('Docs')
   const log = (line: string): void => { logged.push(line) }
-  decisions = await openDecisions({ folder: dir, reader, model: 'm', log })
-  notes = await openNotes({ folder: dir, log })
+  decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log })
+  notes = await openNotes({ book: new Book(dir), log })
   tools = await openTools({ reader, decisions, notes, talk: { delivery: openDelivery({ reader, decisions, devices }), turn: () => turn }, log })
 })
 afterEach(async () => {
@@ -156,8 +157,8 @@ describe('Think', () => {
     expect(await use('think', 'open_decision', { ...beta, message: 99 })).toMatchObject({ refused: true })
     expect(await use('think', 'open_decision', { ...beta, message: 1 })).toMatchObject({ refused: true })
     // A small model writes lists and numbers as strings now and then.
-    expect(await use('think', 'open_decision', { ...beta, message: `${n}`, options: JSON.stringify(beta.options), pick: '1' })).toEqual({ text: 'Opened as d1.', refused: false })
-    expect(decisions.open()).toMatchObject([{ id: 'd1', agent: site.id, message: n, pick: 1, options: beta.options }])
+    expect(await use('think', 'open_decision', { ...beta, message: `${n}`, options: JSON.stringify(beta.options), pick: '1' })).toEqual({ text: 'Opened as d1-aaa.', refused: false })
+    expect(decisions.open()).toMatchObject([{ id: 'd1-aaa', agent: site.id, message: n, pick: 1, options: beta.options }])
     expect(await use('think', 'open_decision', { ...beta, message: n })).toMatchObject({ refused: true })
   })
 
@@ -177,10 +178,10 @@ describe('Think', () => {
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
     const later = reader.write(site, 'agent', 'All 31 checks pass. Or open it to half of them tonight?')
-    saying('hmm', { table: 'd1' })
-    expect(await use('think', 'open_decision', { ...beta, message: later.n, question: 'Open it to half?', despite: ['d1'] })).toMatchObject({ refused: true, text: expect.stringContaining('answering it now') })
+    saying('hmm', { table: 'd1-aaa' })
+    expect(await use('think', 'open_decision', { ...beta, message: later.n, question: 'Open it to half?', despite: ['d1-aaa'] })).toMatchObject({ refused: true, text: expect.stringContaining('answering it now') })
     turn = undefined
-    expect(await use('think', 'open_decision', { ...beta, message: later.n, question: 'Open it to half?', despite: ['d1'] })).toMatchObject({ refused: false })
+    expect(await use('think', 'open_decision', { ...beta, message: later.n, question: 'Open it to half?', despite: ['d1-aaa'] })).toMatchObject({ refused: false })
     expect(decisions.all().map((d) => d.how)).toEqual(['moved_on', undefined])
   })
 
@@ -197,10 +198,10 @@ describe('Think', () => {
   it('writes down what came of a decision, once it was made', async () => {
     const { n } = reader.write(site, 'agent', 'The beta is ready. All 31 checks pass. Open it to everyone tonight?')
     await use('think', 'open_decision', { ...beta, message: n })
-    expect(await use('think', 'set_outcome', { id: 'd1', outcome: 'It is live.' })).toMatchObject({ refused: true })
-    decisions.called('d1', { call: 0, words: 'yes', sent: [{ agent: site.id, ok: true }] })
-    expect(await use('think', 'set_outcome', { id: 'd1', outcome: 'It is live.' })).toMatchObject({ refused: false })
-    expect(decisions.get('d1')).toMatchObject({ outcome: 'It is live.', call: 0 })
+    expect(await use('think', 'set_outcome', { id: 'd1-aaa', outcome: 'It is live.' })).toMatchObject({ refused: true })
+    decisions.called('d1-aaa', { call: 0, words: 'yes', sent: [{ agent: site.id, ok: true }] })
+    expect(await use('think', 'set_outcome', { id: 'd1-aaa', outcome: 'It is live.' })).toMatchObject({ refused: false })
+    expect(decisions.get('d1-aaa')).toMatchObject({ outcome: 'It is live.', call: 0 })
   })
 })
 

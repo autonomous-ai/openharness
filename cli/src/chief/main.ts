@@ -63,12 +63,14 @@ export async function runChief(parts: ChiefParts, signal: AbortSignal, log: Log)
   const mine = folder, since = new Date().toISOString()
   await holding(mine, async () => {
     // Before anything here is read: it finishes a forgetting that broke off.
-    new Book(mine)
-    try { await runIn(mine, since, parts, signal, log) } finally { tellRunning(mine, null) }
+    const book = new Book(mine)
+    book.adopt()
+    try { await runIn(book, since, parts, signal, log) } finally { tellRunning(mine, null) }
   }, HOLD_MS)
 }
 
-async function runIn(folder: string, since: string, parts: ChiefParts, signal: AbortSignal, log: Log): Promise<void> {
+async function runIn(book: Book, since: string, parts: ChiefParts, signal: AbortSignal, log: Log): Promise<void> {
+  const { folder } = book
   let model: ModelAccess | null = null
   while (!model && !signal.aborted) {
     model = await parts.modelAccess(log)
@@ -82,7 +84,7 @@ async function runIn(folder: string, since: string, parts: ChiefParts, signal: A
   const reader = await parts.openReader({ folder, log })
   const trace = openTrace(folder, log)
   try {
-    const brain = await parts.openBrain({ folder, reader, devices: parts.devices, model, log, trace })
+    const brain = await parts.openBrain({ book, reader, devices: parts.devices, model, log, trace })
     const stream = parts.openChief((line) => brain.line(line))
     const unfollow = followOrder(reader, parts.keys)
     tellRunning(folder, { since, doing: 'ready' })
@@ -114,7 +116,7 @@ export async function startChief(): Promise<void> {
   ])
   await runChief({
     folder: () => chiefFolder(), modelAccess, openReader, openBrain, openChief: client.openChief, keys: client.chiefKeys,
-    devices: { light: client.chiefLight, say: client.chiefSay, end: client.chiefEnd, volume: client.chiefVolume, send: client.chiefSend },
+    devices: { light: client.chiefLight, say: client.chiefSay, end: client.chiefEnd, volume: client.chiefVolume, send: client.chiefSend, take: client.chiefTake, wrote: client.chiefWrote },
   }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
   // All is closed: the devices process's pipe is the last thing that holds this one open.
   process.stdin.destroy()

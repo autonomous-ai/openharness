@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, ChiefMessage, Decision, Reader } from '../types.js'
 import { alike, checkClose, checkOpen, factHolds, unspeakable, type OpenInput } from './check.js'
 
@@ -41,8 +42,9 @@ const decision = (more: Partial<Decision> = {}): Decision => ({
 const why = async (done: Promise<{ ok: boolean; why?: string }>) => { const d = await done; expect(d.ok).toBe(false); return d.why }
 
 describe('opening a decision', () => {
-  it('keeps one that holds', async () => {
-    expect(await checkOpen(input(), world([shop()]))).toEqual({ ok: true, replaces: [], decision: { ...input(), agent: 'shop-0000-id' } })
+  it('keeps one that holds, with the message it is about as any other computer finds it', async () => {
+    const is = shop(), [message] = (await world([is]).reader.read('shop-0000-id', { limit: 1 }))
+    expect(await checkOpen(input(), world([is]))).toEqual({ ok: true, replaces: [], decision: { ...input(), agent: 'shop-0000-id', saw: sawOf(message!) } })
   })
 
   it('needs a message that is there, is the agent\'s own, and has had no answer', async () => {

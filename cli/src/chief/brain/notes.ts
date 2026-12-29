@@ -1,10 +1,16 @@
-/** Chief's two files of words, each at most 8 KB: `page.md`, what matters now, Think's (brain/page.ts); `rules.md`, how
- *  the person wants things done, in their words, a line each. */
+/**
+ * Chief's words for itself: `page.md`, what matters now, Think's (brain/page.ts); and how the person wants things done, in
+ * their words. A rule is a line of `rules.jsonl` each time it is kept or dropped, on any computer of theirs (shared/
+ * book.ts). `rules.md` is written from it, a rule a line, and is theirs to change: what they did there is taken up before
+ * it is written again, and `rules.was` is how it was written last.
+ */
 import { join } from 'node:path'
 import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
+import type { Book } from '../shared/book.js'
 import type { Log } from '../types.js'
 
+/** The page, and all the rules together, each at most. */
 export const NOTE_BYTES = 8 * 1024
 
 export interface Notes {
@@ -17,44 +23,92 @@ export interface Notes {
   addRule(words: string): boolean
   /** By its number, from 1. The rule it was, if there was one. */
   dropRule(number: number): string | undefined
+  /** Another computer's lines are in the file, or its page: what they say is so here too. */
+  shared(): void
 }
 
-export async function openNotes({ folder, log }: { folder: string; log: Log }): Promise<Notes> {
+/** A line of `rules.jsonl`. */
+interface Said { rule: string; kept?: boolean; w: string }
+/** The newest word on a rule, and since when it holds. */
+interface Word { rule: string; kept: boolean; w: string; since: string }
+
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
+const keyOf = (rule: string): string => rule.toLowerCase()
+const rulesIn = (text: string): Map<string, string> => new Map(text.split('\n').map((line) => oneLine(line.replace(/^\s*[-*]\s*/, ''))).filter((line) => line && !line.startsWith('#')).map((rule) => [keyOf(rule), rule]))
+const textOf = (rules: string[]): string => rules.map((rule) => `- ${rule}\n`).join('')
+
+export async function openNotes({ book, log }: { book: Book; log: Log }): Promise<Notes> {
+  const words = new Map<string, Word>()
   const read = (file: string): string => {
-    const found = readState(join(folder, file), 'cache', (text) => text)
-    if (found.state === 'unreadable') log(`notes: ${file === 'page.md' ? 'the page' : 'the rules'} could not be read and start empty`)
+    const found = readState(join(book.folder, file), 'cache', (text) => text)
+    if (found.state === 'unreadable') log(`notes: ${file} could not be read`)
     return found.state === 'ok' ? found.value : ''
   }
-  const write = (file: string, text: string): void => { atomicWriteFile(join(folder, file), text, 'cache') }
-  let page = read('page.md')
-  // The person may write in it themselves: a line is a rule, with or without its dash.
-  let rules = read('rules.md').split('\n').map((line) => line.replace(/^\s*[-*]\s*/, '').trim()).filter((line) => line && !line.startsWith('#'))
-  const text = (of: string[]): string => of.map((rule) => `- ${rule}\n`).join('')
+  const readPage = (): string => book.page()?.text ?? ''
+  let page = readPage()
+
+  const hear = ({ rule, kept = true, w }: Said): void => {
+    const key = keyOf(rule), had = words.get(key)
+    if (had && had.w >= w) {
+      // An older word that comes late: it held from then on.
+      if (had.kept && kept && w < had.since) had.since = w
+      return
+    }
+    words.set(key, { rule, kept, w, since: had?.kept && kept ? had.since : w })
+  }
+  const holds = (rule: string): boolean => words.get(keyOf(rule))?.kept === true
+  const say = (rule: string, kept: boolean): void => { hear(book.write('rules', { t: new Date().toISOString(), rule, kept }, words.get(keyOf(rule))?.w)) }
+  const rules = (): string[] => [...words.values()].filter((word) => word.kept).sort((a, b) => (a.since < b.since ? -1 : 1)).map(({ rule }) => rule)
+
+  /** What the person changed in the file themselves. */
+  const takeUp = (): void => {
+    const [now, was] = [read('rules.md'), read('rules.was')].map(rulesIn)
+    for (const [key, rule] of now!) if (!was!.has(key) && !holds(rule)) say(redact(rule), true)
+    for (const [key, rule] of was!) if (!now!.has(key) && holds(rule)) say(rule, false)
+  }
+  const write = (): void => {
+    const text = textOf(rules())
+    if (text === read('rules.md') && text === read('rules.was')) return
+    atomicWriteFile(join(book.folder, 'rules.md'), text, 'cache')
+    atomicWriteFile(join(book.folder, 'rules.was'), text, 'cache')
+  }
+  const hearAll = (): void => {
+    takeUp()
+    book.news('rules', (line) => hear(line as unknown as Said))
+    write()
+  }
+  // What was dropped elsewhere meanwhile is known before the file is held against how it was.
+  book.news('rules', (line) => hear(line as unknown as Said))
+  hearAll()
 
   return {
     page: () => page,
     writePage(next) {
       const kept = redact(next)
       if (Buffer.byteLength(kept) > NOTE_BYTES) throw new Error('the page is too long')
-      write('page.md', kept)
+      if (kept !== page) book.writePage(kept)
       page = kept
     },
-    rules: () => [...rules],
-    addRule(words) {
-      const rule = redact(words.replace(/\s+/g, ' ').trim())
-      const next = [...rules, rule]
-      if (!rule || rules.some((one) => one.toLowerCase() === rule.toLowerCase()) || Buffer.byteLength(text(next)) > NOTE_BYTES) return false
-      write('rules.md', text(next))
-      rules = next
+    rules,
+    addRule(said) {
+      const rule = redact(oneLine(said))
+      takeUp()
+      if (!rule || holds(rule) || Buffer.byteLength(textOf([...rules(), rule])) > NOTE_BYTES) return false
+      say(rule, true)
+      write()
       return true
     },
     dropRule(number) {
-      const gone = rules[number - 1]
+      const gone = rules()[number - 1]
       if (gone === undefined) return undefined
-      const next = rules.filter((_, index) => index !== number - 1)
-      write('rules.md', text(next))
-      rules = next
+      takeUp()
+      say(gone, false)
+      write()
       return gone
+    },
+    shared() {
+      page = readPage()
+      hearAll()
     },
   }
 }

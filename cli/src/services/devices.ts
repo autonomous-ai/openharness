@@ -5434,6 +5434,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         return now
       },
       send: chiefSend,
+      wrote: (to) => chiefSharing.wrote(to),
+      take: (id) => chiefSharing.take(id),
       forget: () => chiefSharing.forget(),
     }),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
@@ -6292,6 +6294,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     ...deviceNoticeRequests({
       self,
       listed: (machineId) => machines.find(machineId) !== undefined,
+      unlisted: () => fleet?.readList(),
       linked,
       // With no dial attached it takes nothing, and says so: the card's computer answers `no dial` (Review Focus 4).
       posted: (from, post) => dialOn ? { ...remote.post(from, post), dial: true } : { taken: [], limited: [], dial: false },

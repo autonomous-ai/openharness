@@ -1,0 +1,120 @@
+// The brain on one of the person's computers: whether it thinks there, and what it makes of what another one wrote. Its
+// sessions are by hand here; what they are and do has specs of its own.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import { sawOf } from '../shared/saw.js'
+import type { Brain, ChiefAgent } from '../types.js'
+import { openBrain } from './brain.js'
+import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
+
+/** Each session that is open, by its name. */
+const { sessions } = vi.hoisted(() => ({ sessions: [] as string[] }))
+vi.mock('./session.js', async (original) => ({
+  ...await original<typeof import('./session.js')>(),
+  openSession: ({ name }: { name: string }) => {
+    sessions.push(name)
+    return { ask: async () => ({ text: 'ok', tokens: 1 }), close: async () => { sessions.splice(sessions.indexOf(name), 1) } }
+  },
+}))
+
+const model = { baseUrl: 'http://127.0.0.1:1', keyHelper: 'k', model: 'm', key: async () => 'k' }
+const START = Date.parse('2026-12-29T03:00:00Z')
+let at: string, reader: FakeReader, devices: FakeDevices, brain: Brain, site: ChiefAgent, logged: string[]
+let wrote: Array<string | undefined>
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+beforeEach(async () => {
+  vi.useFakeTimers({ now: START, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+  sessions.length = 0
+  at = folder()
+  reader = new FakeReader()
+  site = reader.add('Site')
+  devices = new FakeDevices()
+  wrote = []
+  devices.wrote = (to?: string) => { wrote.push(to) }
+  logged = []
+  brain = await openBrain({ book: new Book(at), reader, devices, model, log: (line) => logged.push(line) })
+})
+afterEach(async () => { await brain.close(); vi.useRealTimers() })
+
+/** What another computer wrote is put in this one's files, and Chief is told so. */
+const there = async (write: (book: Book) => void): Promise<void> => {
+  const other = new Book(folder('bbbbbbbb')), here = new Book(at)
+  write(other)
+  other.readOn(); here.readOn()
+  const base = here.have()
+  here.take(other.after(base, 1e6).lines, base)
+  brain.line({ shared: true })
+  await pass(0)
+}
+
+describe('who thinks', () => {
+  it('is said by the devices: it opens that session then, and closes it when another computer\'s Chief thinks', async () => {
+    expect(sessions).toEqual(['talk'])
+    brain.line({ thinks: true, from: '2026-12-29T02:00:00.000Z' })
+    brain.line({ thinks: true })
+    await pass(0)
+    expect(sessions).toEqual(['talk', 'think'])
+    brain.line({ thinks: false })
+    await pass(0)
+    expect(sessions).toEqual(['talk'])
+    // Told both in one breath, it ends as it was told last.
+    brain.line({ thinks: true }); brain.line({ thinks: false }); brain.line({ thinks: true })
+    await pass(0)
+    expect(sessions).toEqual(['talk', 'think'])
+    await brain.close()
+    expect(sessions).toEqual([])
+  })
+
+  it('is this one, when the devices say nothing', async () => {
+    await pass(29_000)
+    expect(sessions).toEqual(['talk'])
+    await pass(2_000)
+    expect(sessions).toEqual(['talk', 'think'])
+  })
+
+  it('writes down what became of a decision; one that rests has it on no light, and writes nothing', async () => {
+    const message = reader.write(site, 'agent', 'Open it?')
+    const decision = { id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'ship', agent: site.id, machine: 'm1', message: 7, saw: sawOf(message), question: 'Open it?', options: ['Yes', 'No'], facts: [], spoken: 'Open it?', pick: 0, why: 'x', by: 'm' }
+    await there((book) => { book.write('decisions', decision) })
+    expect(devices.lights.at(-1)).toBe(1)
+    reader.write(site, 'person', 'Yes')
+    await pass(0)
+    expect(devices.lights.at(-1)).toBe(0)
+    expect(wrote).toEqual([])
+    brain.line({ thinks: true })
+    await pass(200)
+    const lines: unknown[] = []
+    new Book(at).news('decisions', (line) => lines.push([line.on, line.how]))
+    expect(lines).toEqual([['bbbbbbbb', undefined], ['aaaaaaaa', 'typed']])
+  })
+})
+
+describe('what another computer wrote', () => {
+  it('is so here at once, and one that is answered there waits here no more', async () => {
+    const message = reader.write(site, 'agent', 'Open it?')
+    const decision = { id: 'd1-bbb', t: new Date(START).toISOString(), kind: 'ship', agent: site.id, machine: 'm1', message: 7, saw: sawOf(message), question: 'Open it?', options: ['Yes', 'No'], facts: [], spoken: 'Open it now?', pick: 0, why: 'x', by: 'm' }
+    await there((book) => { book.write('decisions', decision) })
+    brain.line({ touch: 'next', light: 0 })
+    expect((await devices.says()).text).toBe('Open it now?')
+    brain.line({ taken: 'd1-bbb' })
+    expect(devices.lights.at(-1)).toBe(0)
+  })
+})
+
+describe('what this one writes', () => {
+  it('is told of once for what comes together, with how far it has thought', async () => {
+    brain.line({ thinks: true })
+    await pass(1_000)
+    const [first] = wrote
+    expect(first).toBe(new Date(START).toISOString())
+    wrote.length = 0
+    // Two exchanges in one breath are two lines.
+    for (const id of ['v1', 'v2']) {
+      brain.line({ heard: { id, text: 'what needs me' } })
+      await devices.says()
+    }
+    await pass(1_000)
+    expect(wrote).toEqual([first])
+  })
+})

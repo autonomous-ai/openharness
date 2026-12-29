@@ -17,6 +17,9 @@ const RETRY_MAX_MS = 30_000
 const LINE_MAX = 256 * 1024
 /** Past the devices' own bound on a delivery (services/devicesListener.ts CHIEF_SEND_MS), so its answer is the one heard. */
 export const SEND_WAIT_MS = 50_000
+/** The person is waiting for their words to go: past what the devices give the other computers (chief/shared/share.ts
+ *  TAKE_MS), and no more. */
+export const TAKE_WAIT_MS = 1_000
 /** The agents a Pro holds (services/devicesListener.ts CHIEF_KEYS_MAX): the devices refuse a longer list. */
 export const KEYS_MAX = 100
 
@@ -39,6 +42,10 @@ export interface ChiefClient {
    *  with one of its choices when [text] is just that, else with all of [text]. A permission never is. [machine]: the
    *  computer that agent is on, where it is known. */
   chiefSend(to: { agentId: string; text: string; machine?: string }): ReturnType<Devices['send']>
+  /** Whether the person's words for a decision may go from here. An answer that does not come stops nothing. */
+  chiefTake(id: string): ReturnType<Devices['take']>
+  /** Chief wrote in its files, and how far it has thought: said again as the light is. */
+  chiefWrote(to?: string): void
 }
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -48,7 +55,7 @@ function lineOf(text: string): ChiefLine | null {
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
   if (!object(value)) return null
-  const { pro, quiet, speaking, heard, speaks, touch, light, agent, said } = value
+  const { pro, quiet, speaking, heard, speaks, touch, light, agent, said, thinks, from, shared, taken } = value
   if (typeof pro === 'boolean' && typeof quiet === 'boolean') return { pro, quiet }
   if (typeof speaking === 'boolean') return { speaking }
   if (object(heard) && typeof heard.id === 'string' && typeof heard.text === 'string') return { heard: { id: heard.id, text: heard.text, ...(typeof heard.ms === 'number' && { ms: heard.ms }) } }
@@ -56,6 +63,9 @@ function lineOf(text: string): ChiefLine | null {
   if (touch === 'next' && typeof light === 'number' && Number.isInteger(light)) return { touch, light, ...(typeof agent === 'string' && { agent }) }
   if (touch === 'later' || touch === 'stop') return { touch }
   if (object(said) && typeof said.id === 'number' && typeof said.ok === 'boolean') return { said: { id: said.id, ok: said.ok } }
+  if (typeof thinks === 'boolean') return { thinks, ...(typeof from === 'string' && { from }) }
+  if (shared === true) return { shared }
+  if (typeof taken === 'string') return { taken }
   return null
 }
 
@@ -85,6 +95,7 @@ export function createChiefClient(dataDir: string, deps: {
   }
   const light = shown((waiting: number) => ({ type: 'chiefLight', waiting }))
   const keys = shown((ids: readonly string[]) => ({ type: 'chiefKeys', ids }))
+  const wrote = shown((to: string | undefined) => ({ type: 'chiefWrote', ...(to !== undefined && { to }) }))
   /** Clips the devices have, whose `said` has not come. */
   const saying = new Set<number>()
 
@@ -120,6 +131,7 @@ export function createChiefClient(dataDir: string, deps: {
             if (!told) {
               void light.again()
               void keys.again()
+              void wrote.again()
             }
             told = true
             give(line)
@@ -146,6 +158,11 @@ export function createChiefClient(dataDir: string, deps: {
     },
     chiefLight: light.say,
     chiefKeys: (ids) => keys.say(ids.slice(0, KEYS_MAX)),
+    chiefWrote: (to) => { void wrote.say(to) },
+    async chiefTake(id) {
+      const answer = await ask(dataDir, { type: 'chiefTake', id }, { timeoutMs: TAKE_WAIT_MS })
+      return !(object(answer) && answer.ok === false)
+    },
     async chiefSay({ id, text, answers, listen }) {
       // Before it is asked: a clip that fails at once is told on the stream before this answer is read.
       saying.add(id)
@@ -181,3 +198,5 @@ export const chiefEnd: ChiefClient['chiefEnd'] = (missed) => client().chiefEnd(m
 export const chiefKeys: ChiefClient['chiefKeys'] = (ids) => client().chiefKeys(ids)
 export const chiefVolume: ChiefClient['chiefVolume'] = (level) => client().chiefVolume(level)
 export const chiefSend: ChiefClient['chiefSend'] = (to) => client().chiefSend(to)
+export const chiefTake: ChiefClient['chiefTake'] = (id) => client().chiefTake(id)
+export const chiefWrote: ChiefClient['chiefWrote'] = (to) => client().chiefWrote(to)

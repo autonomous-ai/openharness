@@ -221,6 +221,7 @@ export const SAID = {
   unknown: { en: 'I do not know that agent yet.', vi: 'Chưa biết agent đó.' },
   neither: { en: 'What would you like instead?', vi: 'Vậy muốn thế nào?' },
   unsent: { en: 'That is not sent yet. Say it once more?', vi: 'Chưa gửi được gì. Nói lại giúp nhé?' },
+  elsewhere: { en: 'You have answered that at your other computer.', vi: 'Cái này đã trả lời ở máy kia rồi.' },
   down: { en: 'I cannot think right now. Try again in a minute.', vi: 'Giờ chưa trả lời được. Thử lại sau một phút nhé.' },
   missing: { en: 'I need Claude Code on this computer to answer.', vi: 'Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>

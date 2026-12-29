@@ -1,10 +1,15 @@
 /** Chief's neighbours for the specs: agents in memory, and a Pro that keeps what it was given. */
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ChiefAgent, ChiefChange, ChiefClip, ChiefMessage, Devices, Reader } from '../../types.js'
 
-export const folder = (): string => mkdtempSync(join(tmpdir(), 'chief-brain-'))
+/** Chief's folder on one computer: what is opened there is `d1-aaa`, `d2-aaa` and on. */
+export const folder = (letters = 'aaaaaaaa'): string => {
+  const at = mkdtempSync(join(tmpdir(), 'chief-brain-'))
+  writeFileSync(join(at, 'book.json'), JSON.stringify({ me: letters }))
+  return at
+}
 
 export class FakeReader implements Reader {
   readonly list = new Map<string, ChiefAgent>()
@@ -95,8 +100,13 @@ export class FakeDevices implements Devices {
     return true
   }
   async end(missed = false): Promise<void> { this.ends++; if (missed) this.missed++; this.wake() }
+  /** Those they answered at another computer. */
+  readonly elsewhere = new Set<string>()
+  async take(id: string): Promise<boolean> { return !this.elsewhere.has(id) }
+  wrote(): void { /* no other computer */ }
   async send(to: { agentId: string; text: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }> {
     this.sends.push({ agentId: to.agentId, text: to.text })
+    this.wake()
     return this.taking(to)
   }
   /** What Chief says next. */

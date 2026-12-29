@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
 import { KEY_COMMAND, modelAccess, printModelKey } from '../model.js'
+import { Book } from '../shared/book.js'
 import type { Decision, Log, ModelAccess } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { clock, type Kept } from './kept.js'
@@ -42,7 +43,8 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
 }): Promise<Rehearsal> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-rehearsal-'))
   const { reader, now, go } = clock(kept, start)
-  const decisions = await openDecisions({ folder, reader, model: model.model, log, now })
+  const book = new Book(folder, now)
+  const decisions = await openDecisions({ book, reader, model: model.model, log, now })
   const after = new Map<string, number>()
   let went = 0
   const { add } = decisions
@@ -51,7 +53,7 @@ export async function rehearse({ kept, start, times, rules = [], model, log, ses
     after.set(opened.id, Date.now() - went)
     return opened
   }
-  const notes = await openNotes({ folder, log })
+  const notes = await openNotes({ book, log })
   for (const rule of rules) notes.addRule(rule)
   const tools = await openTools({ reader, decisions, notes, log, now })
   const session = open({ name: 'think', thinks: THINKS, system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think.fresh() })

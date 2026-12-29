@@ -2,6 +2,7 @@
  * What code holds a decision of Think's to, before it is opened or closed. The model judges whether the person is
  * needed; everything a program can check is checked here, and the reason goes back to the model as the tool's answer.
  */
+import { sawOf } from '../shared/saw.js'
 import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type DecisionKind, type Reader } from '../types.js'
 import type { NewDecision } from './decisions.js'
 import { findAgent, handles } from './names.js'
@@ -158,7 +159,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
     const side = await waiting(world, other)
     if (!side.ok) return no(`In also: ${side.why}`)
     if (side.agent.id === agent.id || also.some((a) => a.agent === side.agent.id)) continue
-    also.push({ agent: side.agent.id, message: side.message.n })
+    also.push({ agent: side.agent.id, message: side.message.n, saw: sawOf(side.message) })
     near.push(...side.near)
     names.push(side.name)
   }
@@ -204,7 +205,7 @@ export async function checkOpen(input: OpenInput, world: World): Promise<Opened 
   for (const fact of (Array.isArray(input.facts) ? input.facts : []).map((f) => line(f, FACT_CHARS))) {
     if (facts.length < FACTS && fact && near.some((m) => factHolds(fact, m)) && !facts.some((f) => alike(f, fact) >= ALIKE)) facts.push(fact)
   }
-  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, ...(also.length ? { also } : {}), question, options, facts, spoken, pick, why } }
+  return { ok: true, replaces, decision: { kind: input.kind as DecisionKind, agent: agent.id, message: message.n, saw: sawOf(message), ...(also.length ? { also } : {}), question, options, facts, spoken, pick, why } }
 }
 
 /**

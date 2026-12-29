@@ -137,6 +137,7 @@ function acts() {
     light: vi.fn(), say: vi.fn(() => true), end: vi.fn(), keys: vi.fn(),
     send: vi.fn<ChiefActs['send']>(async () => ({ ok: true, held: false })),
     volume: vi.fn<ChiefActs['volume']>((level) => level ?? 8),
+    wrote: vi.fn(), take: vi.fn<ChiefActs['take']>(async (id) => id !== 'd2-bbb'),
     forget: vi.fn<ChiefActs['forget']>(async () => ({ ok: true, later: ['Laptop'] })),
   }
   return { did, handlers: chiefHandlers(did) }
@@ -214,6 +215,20 @@ describe('Chief\'s messages', () => {
       expect(handle(handlers.chiefSend, { type: 'chiefSend', agentId: 'a1', text: 'Ship it.', ...bad })).toBe(REFUSED)
     }
     expect(did.send).toHaveBeenCalledTimes(2)
+  })
+
+  it('what Chief wrote is told with how far it has thought, a time or nothing', () => {
+    const { did, handlers } = acts()
+    for (const message of [{}, { to: '2026-12-29T03:00:00.000Z' }]) expect(handle(handlers.chiefWrote, { type: 'chiefWrote', ...message })).toBeUndefined()
+    expect(did.wrote.mock.calls).toEqual([[undefined], ['2026-12-29T03:00:00.000Z']])
+    for (const to of ['now', 7, null, '2026-12-29T03:00:00Z']) expect(handle(handlers.chiefWrote, { type: 'chiefWrote', to })).toBe(REFUSED)
+  })
+
+  it('an answer about to go is told whether it may', async () => {
+    const { did, handlers } = acts()
+    expect([await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd1-aaa' }), await handle(handlers.chiefTake, { type: 'chiefTake', id: 'd2-bbb' })]).toEqual([{ ok: true }, { ok: false }])
+    for (const id of ['', '../x', 7, 'd'.repeat(41)]) expect(handle(handlers.chiefTake, { type: 'chiefTake', id })).toBe(REFUSED)
+    expect(did.take).toHaveBeenCalledTimes(2)
   })
 
   it('forget is answered once it is done, with who could not be told yet', async () => {

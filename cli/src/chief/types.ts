@@ -3,6 +3,7 @@
  * agents; the brain reads it, hears the person and keeps the decisions; the devices process lights, speaks and delivers
  * (devices/chiefClient.ts).
  */
+import type { Book } from './shared/book.js'
 
 /** One thing written in an agent's conversation, as Listen keeps it: a line of `events/<machine>/<agent>.jsonl`. */
 export interface ChiefMessage {
@@ -150,23 +151,36 @@ export interface Devices {
   /** What really happened to words sent to an agent. `held`: it takes them when its turn ends. [machine]: where it is, for one
    *  on another computer just after a start. */
   send(to: { agentId: string; text: string; machine?: string }): Promise<{ ok: boolean; held?: boolean; reason?: string }>
+  /** Whether the person's words for a decision may go from here: false when they answered it at another computer, or are. */
+  take(id: string): Promise<boolean>
+  /** Chief wrote in its files, for every other computer. [to]: it has thought about everything until then. */
+  wrote(to?: string): void
 }
 
 export const DECISION_KINDS = ['ship', 'design', 'scope', 'order', 'access', 'spend', 'delete', 'fix', 'other'] as const
 export type DecisionKind = (typeof DECISION_KINDS)[number]
 
-/** A line of `decisions.jsonl`. The last line with an id is how it stands. */
+/** A message of an agent's as any computer finds it in what it read itself (shared/saw.ts): when, and a digest of its words. */
+export interface Saw { at: string; text: string }
+
+/**
+ * A line of `decisions.jsonl`. Of the lines with an id, from every computer of the person's, the one that says what they
+ * said to Chief is how it stands; with none, the one written last (`w`).
+ */
 export interface Decision {
+  /** `d142-k3f`: its number, and the letters of the computer it was opened on. */
   id: string
   /** When it opened, ISO. */
   t: string
   kind: DecisionKind
   agent: string
   machine: string
-  /** The number of the agent's message that needs the person. */
+  /** The number of the agent's message that needs the person, as this computer counts them: 0 while it has not read it. */
   message: number
+  /** The same message, for every other computer. */
+  saw?: Saw
   /** Other agents that wait on the same answer: the person is asked once, and it goes to each. */
-  also?: Array<{ agent: string; message: number }>
+  also?: Array<{ agent: string; message: number; saw?: Saw }>
   /** The question on the agent's screen it is about (`ChiefAgent.question.id`): once that is gone, so is this. */
   screen?: string
   question: string
@@ -192,6 +206,10 @@ export interface Decision {
   outcome?: string
   /** From before Chief, brought in: it trains the person's model, and is never what that is scored on. */
   imported?: true
+  /** Where and when this line was written (shared/book.ts). */
+  on?: string
+  n?: number
+  w?: string
 }
 
 /** Chief's model, for a Claude Code session and for Chief's own process (chief/model.ts `modelAccess`). */
@@ -271,4 +289,4 @@ export interface Brain {
 }
 
 /** brain/brain.ts: `openBrain`. */
-export type OpenBrain = (options: { folder: string; reader: Reader; devices: Devices; model: ModelAccess; log: Log; trace?: Trace }) => Promise<Brain>
+export type OpenBrain = (options: { book: Book; reader: Reader; devices: Devices; model: ModelAccess; log: Log; trace?: Trace }) => Promise<Brain>

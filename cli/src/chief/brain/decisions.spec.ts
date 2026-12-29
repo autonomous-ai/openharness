@@ -1,15 +1,17 @@
 import { appendFileSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
+import { sawOf } from '../shared/saw.js'
 import type { ChiefAgent, Decision } from '../types.js'
-import { LATER_MS, openDecisions, type Decisions } from './decisions.js'
+import { LATER_MS, openDecisions, outweighs, type Decisions } from './decisions.js'
 import { FakeReader, folder } from './testing/fakes.js'
 
 let reader: FakeReader, decisions: Decisions, dir: string, site: ChiefAgent, docs: ChiefAgent
 let lights: number[]
 const START = Date.parse('2026-12-29T03:00:00Z')
 
-const reopen = async (): Promise<Decisions> => openDecisions({ folder: dir, reader, model: 'qwen', log: () => {} })
+const reopen = async (): Promise<Decisions> => openDecisions({ book: new Book(dir), reader, model: 'qwen', log: () => {} })
 const ask = (agent: ChiefAgent, question: string, more: Partial<Decision> = {}): Decision => {
   const { n } = reader.write(agent, 'agent', question)
   return decisions.add({ kind: 'ship', agent: agent.id, message: n, question, options: ['Yes', 'No'], facts: ['31 of 31 pass'], spoken: `${question}`, pick: 1, why: 'Untested.', ...more })
@@ -39,7 +41,7 @@ describe('what waits for the person', () => {
     const second = ask(docs, 'Drop the video?')
     expect(decisions.open().map((d) => d.id)).toEqual([first.id, second.id])
     expect(lights).toEqual([1, 2])
-    expect(written()).toMatchObject([{ id: 'd1', pick: 1, why: 'Untested.', by: 'qwen', machine: 'm1', t: '2026-12-29T03:00:00.000Z' }, { id: 'd2' }])
+    expect(written()).toMatchObject([{ id: 'd1-aaa', pick: 1, why: 'Untested.', by: 'qwen', machine: 'm1', t: '2026-12-29T03:00:00.000Z' }, { id: 'd2-aaa' }])
     expect(written()[0]).not.toHaveProperty('call')
     if (process.platform !== 'win32') expect(statSync(join(dir, 'decisions.jsonl')).mode & 0o777).toBe(0o600)
   })
@@ -48,14 +50,14 @@ describe('what waits for the person', () => {
     ask(site, 'Open the beta?')
     const done = ask(docs, 'Drop the video?')
     decisions.called(done.id, { call: 0, words: 'yes', sent: [{ agent: docs.id, ok: true }] })
-    appendFileSync(join(dir, 'decisions.jsonl'), '{"id":"d3","t":"2026')
+    appendFileSync(join(dir, 'decisions.jsonl'), '{"id":"d3-aaa","t":"2026')
     decisions.stop()
     decisions = await reopen()
-    expect(decisions.all().map((d) => [d.id, d.how])).toEqual([['d1', undefined], ['d2', 'said']])
-    expect(ask(docs, 'Move the page?').id).toBe('d3')
+    expect(decisions.all().map((d) => [d.id, d.how])).toEqual([['d1-aaa', undefined], ['d2-aaa', 'said']])
+    expect(ask(docs, 'Move the page?').id).toBe('d3-aaa')
     decisions.stop()
     decisions = await reopen()
-    expect(decisions.open().map((d) => d.id)).toEqual(['d1', 'd3'])
+    expect(decisions.open().map((d) => d.id)).toEqual(['d1-aaa', 'd3-aaa'])
   })
 
   it('has no key in it, whoever wrote it', () => {
@@ -173,7 +175,7 @@ describe('what no longer waits, with no model', () => {
     reader.write(site, 'person', 'blue')
     await settled()
     expect(decisions.get(both.id)).toMatchObject({ how: 'typed', call: 0 })
-    expect(decisions.open()).toMatchObject([{ id: 'd2', agent: docs.id, message: n, question: 'Blue or white?', pick: 1 }])
+    expect(decisions.open()).toMatchObject([{ id: 'd2-aaa', agent: docs.id, message: n, question: 'Blue or white?', pick: 1 }])
     expect(decisions.open()[0]).not.toHaveProperty('also')
   })
 
@@ -272,5 +274,189 @@ describe('put off', () => {
     expect(decisions.get(beta.id)).toMatchObject({ how: 'typed', call: 0 })
     await vi.advanceTimersByTimeAsync(120_000)
     expect(decisions.open()).toEqual([])
+  })
+})
+
+describe('one Chief on two computers', () => {
+  /** A computer: what it read itself, by its own numbers, and its own folder. */
+  interface Computer { dir: string; reader: FakeReader; decisions: Decisions; lights: number[]; site: ChiefAgent; docs: ChiefAgent }
+  let a: Computer, b: Computer
+  const computer = async (letters: string, before: number, thinks: boolean): Promise<Computer> => {
+    const dir = folder(letters), reader = new FakeReader(), lights: number[] = []
+    const [site, docs] = ['Site', 'Docs'].map((name) => reader.add(name, { last: before }))
+    const decisions = await openDecisions({ book: new Book(dir), reader, model: 'qwen', log: () => {}, thinks })
+    decisions.follow((open) => lights.push(open.length))
+    return { dir, reader, decisions, lights, site: site!, docs: docs! }
+  }
+  /** What the devices of both do within half a second of a line. */
+  const share = async (): Promise<void> => {
+    const [one, other] = [new Book(a.dir), new Book(b.dir)]
+    for (const [from, to, at] of [[one, other, b], [other, one, a]] as const) {
+      from.readOn(); to.readOn()
+      const base = to.have()
+      if (to.take(from.after(base, 1e6).lines, base)) at.decisions.shared()
+    }
+    await settled()
+  }
+  /** An agent says it, and each computer reads it. */
+  const says = (name: 'site' | 'docs', text: string, on: Computer[] = [a, b]): number[] => on.map((one) => one.reader.write(one[name], 'agent', text).n)
+  const opens = (at: Computer, name: 'site' | 'docs', message: number, question: string, more: Partial<Decision> = {}): Decision => at.decisions.add({
+    kind: 'ship', agent: at[name].id, message, saw: sawOf(at.reader.said.get(at[name].id)!.find(({ n }) => n === message)!), question, options: ['Yes', 'No'], facts: [], spoken: question, pick: 0, why: 'x', ...more,
+  })
+  const linesOf = (at: Computer): number => { try { return readFileSync(join(at.dir, 'decisions.jsonl'), 'utf8').trim().split('\n').length } catch { return 0 } }
+
+  beforeEach(async () => {
+    ;[a, b] = [await computer('aaaaaaaa', 0, true), await computer('bbbbbbbb', 10_000, false)]
+  })
+  afterEach(() => { a.decisions.stop(); b.decisions.stop() })
+
+  it('one opened on the first waits on the second, by the number the message has there, and is answered once for both', async () => {
+    const [n, far] = says('site', 'The beta is ready. Open it?')
+    const d = opens(a, 'site', n!, 'Open the beta?')
+    await share()
+    expect(b.decisions.open()).toMatchObject([{ id: 'd1-aaa', message: far, question: 'Open the beta?' }])
+    b.decisions.called(d.id, { call: 0, words: 'yes', sent: [{ agent: b.site.id, ok: true }] })
+    await share()
+    expect(a.decisions.get(d.id)).toMatchObject({ how: 'said', call: 0, words: 'yes', message: n })
+    expect([a.lights, b.lights]).toEqual([[1, 0], [1, 0]])
+    // The next one opened on either is the next one.
+    const [, m] = says('docs', 'Which logo?')
+    b.decisions.thinks(true)
+    expect(opens(b, 'docs', m!, 'Which logo?').id).toBe('d2-bbb')
+  })
+
+  it('one whose message the second has not read yet waits there unseen, and comes with it', async () => {
+    const [n] = says('site', 'The beta is ready. Open it?', [a])
+    opens(a, 'site', n!, 'Open the beta?')
+    await share()
+    expect(b.decisions.open()).toEqual([])
+    says('site', 'The beta is ready. Open it?', [b])
+    await settled()
+    expect(b.lights).toEqual([1])
+    // Nor is it closed by a Chief there that thinks, until a day has gone.
+    const [m] = says('docs', 'Which logo?', [a])
+    opens(a, 'docs', m!, 'Which logo?')
+    await share()
+    b.decisions.thinks(true)
+    await settled()
+    expect(b.decisions.get('d2-aaa')!.how).toBeUndefined()
+    vi.advanceTimersByTime(25 * 60 * 60_000)
+    b.reader.change(b.docs, { state: 'idle' })
+    await settled()
+    expect(b.decisions.get('d2-aaa')!.how).toBe('moved_on')
+  })
+
+  it('of two messages that say the same it is the one from that time', async () => {
+    says('site', 'Ready. Go on?')
+    vi.advanceTimersByTime(60 * 60_000)
+    const [n, far] = says('site', 'Ready. Go on?')
+    opens(a, 'site', n!, 'Go on?')
+    await share()
+    expect(b.decisions.open()).toMatchObject([{ message: far }])
+  })
+
+  it('a question on a screen is another one by its name elsewhere: it waits while the agent asks, and goes with it', async () => {
+    const { n } = a.reader.write(a.site, 'agent', 'Which colour?\n- Blue\n- White', { state: 'asking', question: { id: 'q1', text: 'Which colour?', options: ['Blue', 'White'] } })
+    opens(a, 'site', n, 'Which colour?', { options: ['Blue', 'White'] })
+    await share()
+    expect(b.decisions.open()).toEqual([])
+    b.reader.write(b.site, 'agent', 'It waits on you.', { state: 'asking', question: { id: 'screen:1', text: 'It waits on you.', options: [] } })
+    await settled()
+    expect(b.decisions.open()).toMatchObject([{ id: 'd1-aaa', screen: 'screen:1' }])
+    b.decisions.close('d1-aaa', 'later', { until: new Date(Date.now() + 60_000).toISOString() })
+    await share()
+    expect(a.decisions.get('d1-aaa')).toMatchObject({ how: 'later', screen: 'q1' })
+    await vi.advanceTimersByTimeAsync(61_000)
+    await share()
+    expect([a.decisions.open(), b.decisions.open()]).toMatchObject([[{ screen: 'q1' }], [{ screen: 'screen:1' }]])
+    vi.advanceTimersByTime(1_000)
+    b.reader.change(b.site, { state: 'working', question: undefined, at: new Date(Date.now()).toISOString() })
+    expect(b.decisions.open()).toEqual([])
+  })
+
+  it('what became of one is written down by the Chief that thinks alone, and the other\'s light is right before that', async () => {
+    const [n] = says('site', 'Open it?')
+    const d = opens(a, 'site', n!, 'Open the beta?')
+    await share()
+    b.reader.write(b.site, 'person', 'Yes!')
+    await settled()
+    expect(b.lights).toEqual([1, 0])
+    expect(linesOf(b)).toBe(1)
+    expect(b.decisions.get(d.id)!.how).toBeUndefined()
+    a.reader.write(a.site, 'person', 'Yes!')
+    await settled()
+    await share()
+    for (const one of [a, b]) expect(one.decisions.get(d.id)).toMatchObject({ how: 'typed', call: 0, words: 'Yes!' })
+    // The other takes over what nobody had written down yet.
+    const [m, far] = says('docs', 'Which logo?')
+    const e = opens(a, 'docs', m!, 'Which logo?')
+    await share()
+    b.reader.write(b.docs, 'person', 'No')
+    await settled()
+    b.decisions.thinks(true)
+    await settled()
+    expect(b.decisions.get(e.id)).toMatchObject({ how: 'typed', words: 'No', message: far })
+  })
+
+  it('what they said to Chief stands over any other line, and else the one written last, in whatever order they come', () => {
+    const line = (on: string, n: number, w: string, how?: Decision['how']) => ({ on, n, w, how }) as Decision
+    const said = line('a', 3, '2026-12-29T03:00:00.000Z', 'said'), typed = line('b', 9, '2026-12-29T04:00:00.000Z', 'typed')
+    expect([outweighs(said, typed), outweighs(typed, said)]).toEqual([true, false])
+    const [older, newer] = [line('b', 9, '2026-12-29T03:00:00.000Z', 'later'), line('a', 1, '2026-12-29T03:00:01.000Z')]
+    expect([outweighs(newer, older), outweighs(older, newer)]).toEqual([true, false])
+    const [one, two] = [line('a', 7, newer.w!), line('b', 1, newer.w!)]
+    expect([outweighs(two, one), outweighs(one, two), outweighs(line('a', 8, newer.w!), one), outweighs(one, one)]).toEqual([true, false, true, false])
+  })
+
+  it('one that is being answered on the other waits for nobody here, and nothing is made of the words the agent gets', async () => {
+    const [n] = says('site', 'Open it?')
+    const d = opens(a, 'site', n!, 'Open the beta?')
+    await share()
+    a.decisions.taken(d.id)
+    expect(a.lights).toEqual([1, 0])
+    a.reader.write(a.site, 'person', 'Yes\n\nThat is my answer to "Open the beta?"')
+    await settled()
+    expect(a.decisions.get(d.id)!.how).toBeUndefined()
+    b.decisions.called(d.id, { call: 0, words: 'yes', sent: [{ agent: b.site.id, ok: true }] })
+    await share()
+    expect(a.decisions.get(d.id)).toMatchObject({ how: 'said', words: 'yes' })
+  })
+
+  it('one whose answer did not arrive on the other waits again, at its word or when no word comes', async () => {
+    const [n] = says('site', 'Open it?')
+    const d = opens(a, 'site', n!, 'Open the beta?')
+    await share()
+    a.decisions.taken(d.id)
+    b.decisions.called(d.id, { call: 0, words: 'yes', sent: [{ agent: b.site.id, ok: false }] })
+    await share()
+    expect(a.lights).toEqual([1, 0, 1])
+    a.decisions.taken(d.id)
+    a.decisions.taken(d.id)
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    expect(a.lights).toEqual([1, 0, 1, 0, 1])
+  })
+
+  it('two that were opened on one message while the computers were apart are one: the older', async () => {
+    b.decisions.thinks(true)
+    const [n, far] = says('site', 'Open it?')
+    opens(b, 'site', far!, 'Open the beta tonight?')
+    vi.advanceTimersByTime(1_000)
+    opens(a, 'site', n!, 'Open the beta?')
+    b.decisions.thinks(false)
+    await share()
+    expect([a, b].map((one) => one.decisions.open().map(({ id }) => id))).toEqual([['d1-bbb'], ['d1-bbb']])
+    await share()
+    expect(b.decisions.get('d1-aaa')!.how).toBe('moved_on')
+  })
+
+  it('one that is told of by another computer is a change for whoever watches, with where it came from', async () => {
+    const changed = vi.fn(), [n] = says('site', 'Open it?')
+    const c = await openDecisions({ book: new Book(b.dir), reader: b.reader, model: 'qwen', log: () => {}, thinks: false, changed })
+    opens(a, 'site', n!, 'Open the beta?')
+    await share()
+    c.shared()
+    await settled()
+    expect(changed.mock.calls).toEqual([[expect.objectContaining({ id: 'd1-aaa' }), undefined, 'on another computer']])
+    c.stop()
   })
 })

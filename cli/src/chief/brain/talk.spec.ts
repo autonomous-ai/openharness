@@ -1,6 +1,7 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Book } from '../shared/book.js'
 import type { ChiefAgent, ChiefClip, Decision, Step, Trace } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery } from './deliver.js'
@@ -41,7 +42,7 @@ const trace: Trace = (step) => {
 }
 const story = (): string[] => [...steps.values()].map((step) => `${step.id} ${step.kind}${step.from?.length ? ` from ${step.from.join(' ')}` : ''}: ${step.title}`)
 const start = (): Talk => talk = openTalk({
-  folder: dir, reader, decisions, notes, delivery, devices, session, log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
+  book: new Book(dir), reader, decisions, notes, delivery, devices, session, log: (line) => { if (process.env.LOUD) console.log(line) }, trace,
   reason: (given) => new Promise((found, failed) => { thoughts.push({ ...given, found: (text) => found({ text, ms: 1 }), failed }) }),
 })
 const hear = (text: string): string => {
@@ -69,8 +70,8 @@ beforeEach(async () => {
   devices = new FakeDevices()
   site = reader.add('Site')
   docs = reader.add('Docs')
-  decisions = await openDecisions({ folder: dir, reader, model: 'm', log: () => {} })
-  notes = await openNotes({ folder: dir, log: () => {} })
+  decisions = await openDecisions({ book: new Book(dir), reader, model: 'm', log: () => {} })
+  notes = await openNotes({ book: new Book(dir), log: () => {} })
   steps = new Map()
   delivery = openDelivery({ reader, decisions, devices, trace })
   asked = []
@@ -118,6 +119,14 @@ describe('a decision', () => {
     took()
     expect(await devices.says()).toMatchObject({ text: 'Sent.', answers: voice, listen: false })
     expect(decisions.get(beta.id)).toMatchObject({ call, how: 'said' })
+  })
+
+  it('answered at another computer already is said to be, with no model, and goes nowhere', async () => {
+    const beta = open(site, 'Open the beta to everyone tonight?')
+    await tap()
+    devices.elsewhere.add(beta.id)
+    expect(await say('yes')).toMatchObject({ text: 'You have answered that at your other computer.', listen: false })
+    expect([devices.sends, asked]).toEqual([[], []])
   })
 
   it('answered in other words is the model\'s to read, and "sent" does not wait for what it writes', async () => {
@@ -363,7 +372,7 @@ describe('a touch on an agent', () => {
     mind = () => 'Site stopped: its key is missing.'
     expect((await tap(0, site.id)).text).toBe('Site stopped: its key is missing.')
     await talk.close()
-    talk = openTalk({ folder: dir, reader, decisions, notes, delivery, devices, session, log: () => {}, behind: () => ({ agents: 3, starting: false }) })
+    talk = openTalk({ book: new Book(dir), reader, decisions, notes, delivery, devices, session, log: () => {}, behind: () => ({ agents: 3, starting: false }) })
     reader.write(docs, 'agent', 'The page is written.')
     mind = () => 'Docs finished the page.'
     expect((await tap(0, docs.id)).text).toBe('Docs finished the page.')
@@ -555,7 +564,7 @@ describe('the questions a chief of staff is asked', () => {
     add('Mail', 'working', 'Four tests fail, I am on it.')
     mind = () => 'Docs waits for you. Shop stopped: its key is missing.'
     await say("who's stuck?")
-    expect(asked[0]).toMatch(/<stuck>\nWait for the person: Docs \(d1\)\.\nShop stopped on a failure at .*: "The key is missing\."\n<\/stuck>/)
+    expect(asked[0]).toMatch(/<stuck>\nWait for the person: Docs \(d1-aaa\)\.\nShop stopped on a failure at .*: "The key is missing\."\n<\/stuck>/)
     expect(asked[0]).toContain('only those in <stuck>')
   })
 
@@ -1051,7 +1060,7 @@ describe('while not every agent was looked at', () => {
   it('nobody is told that nothing needs them', async () => {
     await talk.close()
     let left: Behind = { agents: 0, starting: true }
-    talk = openTalk({ folder: dir, reader, decisions, notes, delivery, devices, session, log: () => {}, behind: () => left })
+    talk = openTalk({ book: new Book(dir), reader, decisions, notes, delivery, devices, session, log: () => {}, behind: () => left })
     expect((await tap()).text).toBe('Nothing so far. I am still reading your agents.')
     left = { agents: 30, starting: false }
     expect((await say('what needs me?')).text).toBe('Nothing so far. I am still reading 30 of your agents.')
@@ -1083,7 +1092,7 @@ describe('for whoever watches', () => {
     ])
     expect(steps.get('s2')!.code).toEqual(['its own words, written when it was opened', 'the microphone opens after it', 'they heard it to its end'])
     expect(steps.get('s3')!.code).toEqual(['that is the option "Yes" of what they were just asked', 'sent at once', 'no model was asked'])
-    expect(steps.get('s4')).toMatchObject({ decision: 'd1', agent: site.id, in: devices.sends[0].text })
+    expect(steps.get('s4')).toMatchObject({ decision: 'd1-aaa', agent: site.id, in: devices.sends[0].text })
   })
 
   it('an answer of the model is shown whole, with what code did to it', async () => {
@@ -1156,7 +1165,7 @@ describe('the name of an agent', () => {
 })
 
 describe('what is kept', () => {
-  it('is what was said both ways, with no key in it, for a month', async () => {
+  it('is what was said both ways, with no key in it, and a new Chief knows it', async () => {
     const key = `sk-ant-${'a1B2'.repeat(12)}`
     mind = () => 'Fine.'
     await say(`use ${key} from now on`)
@@ -1165,12 +1174,27 @@ describe('what is kept', () => {
     expect(kept).not.toContain(key)
     expect(asked[0]).not.toContain(key)
     expect(JSON.parse(kept)).toMatchObject({ said: 'Fine.', ms: expect.any(Number) })
-    const old = { t: new Date(Date.now() - 31 * 24 * 3_600_000).toISOString(), heard: 'old', said: 'old' }
-    writeFileSync(file, `${JSON.stringify(old)}\n${kept}{"cut`)
+    // A crash cut the next one short.
+    appendFileSync(file, '{"cut')
     await talk.close()
     start()
-    expect(readFileSync(file, 'utf8')).toBe(kept)
     await say('and now')
     expect(asked[1]).toContain('You: "Fine."')
+  })
+
+  it('is one talk with what was said at another computer, told to the session in its order', async () => {
+    mind = () => 'Fine.'
+    await say('good morning')
+    const there = new Book(folder('bbbbbbbb'), () => Date.now() + 1), here = new Book(dir)
+    there.write('talk', { t: new Date(Date.now() + 1).toISOString(), heard: 'open the beta', said: 'Sent to Site.', sent: [{ agent: site.id, ok: true }] })
+    there.readOn(); here.readOn()
+    const base = here.have()
+    here.take(there.after(base, 1e6).lines, base)
+    talk.shared()
+    await say('and now')
+    expect(asked[1]).toContain('They: "open the beta"')
+    expect(asked[1]).not.toContain('good morning')
+    // What was sent from there is known here.
+    expect((await say('did it get there?')).text).toMatch(/^Yes, Site has it\.$/)
   })
 })

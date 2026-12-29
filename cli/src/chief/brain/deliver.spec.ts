@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { Book } from '../shared/book.js'
 import type { ChiefAgent, Decision } from '../types.js'
 import { openDecisions, type Decisions } from './decisions.js'
 import { openDelivery, type Delivery, type Turn } from './deliver.js'
@@ -18,7 +19,7 @@ beforeEach(async () => {
   devices = new FakeDevices()
   site = reader.add('Site')
   docs = reader.add('Docs')
-  decisions = await openDecisions({ folder: folder(), reader, model: 'm', log: () => {} })
+  decisions = await openDecisions({ book: new Book(folder()), reader, model: 'm', log: () => {} })
   delivery = openDelivery({ reader, decisions, devices })
   beta = open(site, 'Open the beta to everyone tonight?')
 })
@@ -191,6 +192,17 @@ describe('nothing is sent but what the person said in this turn of talk', () => 
     expect(await delivery.choose(turn('yes', { table: beta.id }), 0)).toMatchObject({ ok: false })
     expect(await delivery.choose(turn('yes'), 0)).toMatchObject({ ok: false })
     expect(devices.sends).toHaveLength(1)
+  })
+})
+
+describe('an answer they gave at another computer', () => {
+  it('does not go again from here, whichever way it is given, and the decision stays as it was', async () => {
+    devices.elsewhere.add(beta.id)
+    const refused = { ok: false, elsewhere: true, why: expect.stringContaining('at another computer') }
+    expect(await delivery.decide(turn('yes', { table: beta.id }), { decision: beta.id, option: 'Yes', words: 'yes' })).toMatchObject(refused)
+    expect(await delivery.choose(turn('yes', { table: beta.id }), 0)).toMatchObject(refused)
+    expect(devices.sends).toEqual([])
+    expect(decisions.get(beta.id)).not.toHaveProperty('sent')
   })
 })
 

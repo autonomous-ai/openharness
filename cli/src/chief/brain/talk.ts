@@ -8,11 +8,9 @@
  * Each step is written down for whoever watches (steps.ts), and nothing waits for that.
  */
 import { randomInt } from 'node:crypto'
-import { appendFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { errorKind } from '../../lib/log.js'
-import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
+import type { Book } from '../shared/book.js'
 import type { ChiefAgent, ChiefLine, Decision, Devices, Log, Reader, Trace } from '../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, openBrief, took, type Exchange, type Talked } from './brief.js'
 import { alike, isOpen } from './check.js'
@@ -35,6 +33,8 @@ import { loudness, setLoudness, type Loudness } from './volume.js'
 
 export interface Talk {
   line(line: ChiefLine): void
+  /** What was said at another computer of theirs is in the file: it is one talk. */
+  shared(): void
   /** What the person said, while it is being answered. */
   turn(): Turn | undefined
   /** The session is a new one: it is told everything again. */
@@ -62,7 +62,8 @@ const SAME_AGAIN = 0.7
 const TABLE_MS = 10 * 60_000
 /** An order Chief asked back about is still meant for this long. */
 const ORDER_MS = 2 * 60_000
-const KEEP_MS = 30 * 24 * 60 * 60_000
+/** What is remembered of the talk at once. The file keeps a month of it (shared/share.ts). */
+const PAST = 50
 
 /** A turn of theirs, as it is answered. */
 interface Answering extends Turn {
@@ -89,8 +90,8 @@ interface Before extends Stands { text: string; at: number; listen: boolean; ste
 /** What Chief says, and what it comes from. [keeps]: their next words are to this, said before it, and not to these. */
 interface Words extends Stands { text: string; listen: boolean; answers?: string; from: string[]; decision?: string; code?: string[]; keeps?: Before }
 
-export function openTalk({ folder, reader, decisions, notes, delivery, devices, session, reason, log, now = Date.now, trace = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }) }: {
-  folder: string
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, reason, log, now = Date.now, trace = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }) }: {
+  book: Book
   reader: Reader
   decisions: Decisions
   notes: Notes
@@ -107,12 +108,22 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   /** What was not looked at yet: until there is none, "nothing needs you" is not said. */
   behind?: () => Behind
 }): Talk {
-  const file = join(folder, 'talk.jsonl')
   const brief = openBrief({ reader, decisions, notes, log, now })
-  let past = readPast(file, now(), log)
-  /** Those the session has not been told of: a new one, or what code answered by itself. */
+  /** The last of what was said, on every computer of theirs. */
+  let past: Exchange[] = []
+  let tongue: Tongue = 'en'
+  /** What the file holds that this Chief did not write, oldest first. */
+  const readOn = (): Exchange[] => {
+    const news: Exchange[] = []
+    book.news('talk', (line) => { news.push(line as unknown as Exchange) })
+    news.sort((a, b) => (a.t < b.t ? -1 : 1))
+    past = [...past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
+    tongue = news.slice(-PAST).reduce<Tongue>((before, one) => tongueOf(one.heard, before), tongue)
+    return news
+  }
+  readOn()
+  /** Those the session has not been told of: a new one, what code answered by itself, or what was said at another computer. */
   let unheard: Exchange[] = past.slice(-EXCHANGES)
-  let tongue: Tongue = past.reduce<Tongue>((before, one) => tongueOf(one.heard, before), 'en')
   let table: { id: string; at: number } | undefined
   let before: Before | undefined
   let current: Answering | undefined
@@ -150,10 +161,10 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   }
 
   const keep = (exchange: Exchange, heardBySession: boolean): void => {
-    past = [...past, exchange].slice(-50)
+    past = [...past, exchange].slice(-PAST)
     if (!heardBySession) unheard.push(exchange)
     try {
-      appendFileSync(file, `${JSON.stringify({ ...exchange, heard: redact(exchange.heard), said: redact(exchange.said) })}\n`, { mode: 0o600 })
+      book.write('talk', { ...exchange, heard: redact(exchange.heard), said: redact(exchange.said) })
     } catch (error) { log(`talk: an exchange was not kept: ${errorKind(error)}`) }
   }
 
@@ -303,8 +314,13 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       turn.earlier = turn.offer.words
       if ((await delivery.tell(turn, { agents: [nameOf(turn.offer.agent)], message: turn.offer.words, words: heard })).ok) return did('they want it asked: their question goes to that agent, in their own words', () => finish(turn, ''))
     } else if (turn.offer && isNo(heard)) return did('they do not want it asked', () => finish(turn, SAID.okay[tongue]))
+    const elsewhere = (): Promise<true> => did('they have answered it at another computer: nothing is sent', () => finish(turn, SAID.elsewhere[tongue]))
     if (asked) {
-      if (asked.sent && isRetry(heard) && (await delivery.decide(turn, { decision: asked.id, words: heard })).ok) return did('what they answered before is tried again', () => finish(turn, ''))
+      if (asked.sent && isRetry(heard)) {
+        const again = await delivery.decide(turn, { decision: asked.id, words: heard })
+        if (again.ok) return did('what they answered before is tried again', () => finish(turn, ''))
+        if (again.elsewhere) return elsewhere()
+      }
       const choice = turn.question && isYesOrNo(heard) ? undefined : understood(asked, heard, turn.put, turn.before)
       if (choice === 'neither') return did('they want none of what was put to them, and did not say what instead', () => finish(turn, SAID.neither[tongue]))
       if (choice) {
@@ -318,7 +334,9 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
           return true
         }
         // Sent before a model could have read it.
-        if ((await delivery.choose(turn, choice.option)).ok) return did('sent at once', () => finish(turn, ''))
+        const chosen = await delivery.choose(turn, choice.option)
+        if (chosen.ok) return did('sent at once', () => finish(turn, ''))
+        if (chosen.elsewhere) return elsewhere()
         turn.code.push('it is not open any more, so the model is asked')
       }
       // The list is long to listen to: it is read only when they ask for it.
@@ -668,6 +686,7 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       }
     },
     turn: () => current,
+    shared() { unheard = [...unheard, ...readOn()].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-EXCHANGES) },
     fresh() {
       brief.fresh()
       unheard = past.slice(-EXCHANGES)
@@ -682,20 +701,3 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
 }
 
 /** The last month of talk; what is older is taken out of the file. */
-function readPast(file: string, now: number, log: Log): Exchange[] {
-  const read = readState(file, 'cache', (text) => text.split('\n').filter(Boolean))
-  if (read.state !== 'ok') return []
-  const all = read.value.flatMap((line) => {
-    try {
-      const one = JSON.parse(line) as Exchange
-      return typeof one.t === 'string' && typeof one.heard === 'string' && typeof one.said === 'string' ? [one] : []
-    } catch { return [] }
-  })
-  const kept = all.filter((one) => now - Date.parse(one.t) < KEEP_MS)
-  if (kept.length < read.value.length) {
-    try {
-      atomicWriteFile(file, kept.map((one) => `${JSON.stringify(one)}\n`).join(''), 'cache')
-    } catch (error) { log(`talk: old exchanges are still there: ${errorKind(error)}`) }
-  }
-  return kept.slice(-50)
-}

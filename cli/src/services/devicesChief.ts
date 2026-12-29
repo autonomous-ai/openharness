@@ -88,7 +88,13 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     chiefCame: () => run((share) => share.chiefCame()),
     chiefWent: () => there((share) => share.chiefWent()),
     wrote: (to) => run((share) => share.wrote(to)),
-    take: async (id) => (await load()).take(id),
+    // A fault of the sharing stops no answer of the person's.
+    take: async (id) => {
+      try { return await (await load()).take(id) } catch (error) {
+        failed(error)
+        return true
+      }
+    },
     async forget() {
       try {
         const listed = Promise.race([deps.machines.refresh({ maxAgeMs: LIST_FRESH_MS }), new Promise((late) => { setTimeout(late, LIST_MS).unref() })])

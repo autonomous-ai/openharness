@@ -50,8 +50,8 @@ export interface Turn {
   onSent?: (words: string) => void
 }
 
-/** `why` goes back to the model. */
-export type Delivered = { ok: true; sent: Sent[] } | { ok: false; why: string }
+/** `why` goes back to the model. [elsewhere]: they have answered it at another computer of theirs. */
+export type Delivered = { ok: true; sent: Sent[] } | { ok: false; why: string; elsewhere?: true }
 
 export interface Delivery {
   /** What code understood them to choose of what they were just asked: the agent gets that option in full. */
@@ -114,6 +114,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
   const give = (turn: Turn, d: Decision, picked: number | null, { first, heard, words, why }: { first: string; heard: string; words: string; why?: string }): Promise<Delivered> => once(turn, `decide ${d.id}`, async () => {
     const release = decisions.answering(d.id)
     try {
+      if (!await devices.take(d.id)) return { ok: false, elsewhere: true, why: `They have answered ${d.id} at another computer of theirs. Nothing was sent. Tell them so.` }
       // A question on a screen is answered by one of its options, word for word. When they said more than that, all of it goes
       // into its free answer.
       const alone = picked !== null && first === d.options[picked] && (isYesOrNo(heard) || within(heard, `${first} ${d.spoken}`))

@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { Book } from '../shared/book.js'
 import type { ChiefAgent, ChiefClip, ChiefMessage, Devices, Log, ModelAccess, Reader } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { openDelivery } from './deliver.js'
@@ -98,8 +99,9 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
   const { reader, write } = world(now)
   const nameOf = (id: string): string => reader.agent(id)?.name ?? id
   const idOf = (name: string): string => reader.agents().find((agent) => agent.name === name)!.id
-  const decisions = await openDecisions({ folder, reader, model: model.model, log })
-  const notes = await openNotes({ folder, log })
+  const book = new Book(folder)
+  const decisions = await openDecisions({ book, reader, model: model.model, log })
+  const notes = await openNotes({ book, log })
   for (const [project, lines] of PAGE) {
     const page = writeSection(notes.page(), project, lines.map(([text, ago]) => `${text} (${stamp(now - ago * MINUTE)})`).join('\n'), now)
     if (page.ok) notes.writePage(page.page)
@@ -121,13 +123,14 @@ export async function converse(one: TalkCase, model: ModelAccess, { log = () => 
     volume: async (level = 8) => level,
     end: async (missed) => heard(missed ? 'missed' : 'ended'),
     send: async ({ agentId, text }) => { sent.push({ name: nameOf(agentId), text }); write(agentId, text); return { ok: true } },
+    take: async () => true, wrote: () => {},
   }
   const delivery = openDelivery({ reader, decisions, devices })
   let talk: Talk | undefined
   const tools = await openTools({ reader, decisions, notes, talk: { delivery, turn: () => talk?.turn() }, log })
   const session = open({ name: 'talk', system: prompt('talk'), tools: tools.access('talk'), model, folder, log, onFresh: () => talk?.fresh(), holds: TALK_HOLDS })
   talk = openTalk({
-    folder, reader, decisions, notes, delivery, devices, session, log,
+    book, reader, decisions, notes, delivery, devices, session, log,
     reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, theirs: true }),
   })
   const told: Told = { lines: [], wrong: 0, ms: [] }

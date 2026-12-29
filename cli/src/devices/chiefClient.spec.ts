@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import type { ChiefLine } from '../chief/types.js'
 import { listenLocalSocket, type LocalSocketServer } from '../lib/localSocket.js'
-import { createChiefClient, KEYS_MAX, SEND_WAIT_MS } from './chiefClient.js'
+import { createChiefClient, KEYS_MAX, SEND_WAIT_MS, TAKE_WAIT_MS } from './chiefClient.js'
 import type { askDevices, streamDevices, tellDevices } from './listenerClient.js'
 import { devicesListenerPath } from './listenerPath.js'
 
@@ -41,10 +41,11 @@ describe('the stream', () => {
     client.openChief((line) => lines.push(line))
     expect(opens[0]!.message).toEqual({ type: 'chief' })
     const good = [PRO, { speaking: true }, { speaking: false }, { heard: { id: 'v1', text: 'Yes.' } }, { heard: { id: 'v2', text: '', ms: 640 } }, { speaks: { id: 7, voice: 700, began: 900 } }, { touch: 'next', light: 3 },
-      { touch: 'next', light: 0, agent: 'a1' }, { touch: 'later' }, { touch: 'stop' }, { said: { id: 7, ok: true } }]
+      { touch: 'next', light: 0, agent: 'a1' }, { touch: 'later' }, { touch: 'stop' }, { said: { id: 7, ok: true } },
+      { thinks: true, from: '2026-12-29T03:00:00.000Z' }, { thinks: false }, { shared: true }, { taken: 'd1-aaa' }]
     opens[0]!.say(...good)
     opens[0]!.say({ pro: true }, { speaking: 1 }, { heard: { id: 1, text: 'no' } }, { heard: null }, { speaks: { id: 7, voice: 700 } }, { touch: 'next' }, { touch: 'next', light: 0.5 },
-      { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, [PRO], null, 7, {})
+      { touch: 'jump' }, { said: { id: '7', ok: true } }, { said: { id: 7 } }, { thinks: 1 }, { shared: false }, { taken: 7 }, [PRO], null, 7, {})
     opens[0]!.raw('not json\n')
     expect(lines).toEqual(good)
   })
@@ -167,6 +168,9 @@ describe('the stream', () => {
     opens[1]!.say(PRO, { touch: 'stop' })
     await settled()
     expect(told).toEqual([{ type: 'chiefLight', waiting: 3 }, { type: 'chiefKeys', ids: ['a2', 'a1'] }])
+    // How far it has thought, once it has.
+    client.chiefWrote('2026-12-29T03:00:00.000Z')
+    await vi.waitFor(() => expect(told.at(-1)).toEqual({ type: 'chiefWrote', to: '2026-12-29T03:00:00.000Z' }))
   })
 
   it('close ends it for good', async () => {
@@ -251,6 +255,15 @@ describe('what Chief sends', () => {
     expect(await volume({ level: 10 }, 10)).toBe(10)
     expect(asked).toEqual([{ type: 'chiefVolume' }, { type: 'chiefVolume', level: 10 }])
     for (const answer of [{}, null, 404]) expect(await volume(answer)).toBeUndefined()
+  })
+
+  it('an answer waits a second at most to hear that it was given at another computer, and goes when no word comes', async () => {
+    const asked: unknown[] = []
+    const take = (answer: Awaited<ReturnType<typeof askDevices>>) =>
+      createChiefClient('/none', { ask: async (_dir, message, options) => { asked.push(message, options?.timeoutMs); return answer } }).chiefTake('d1-aaa')
+    expect(await take({ ok: false })).toBe(false)
+    expect(asked).toEqual([{ type: 'chiefTake', id: 'd1-aaa' }, TAKE_WAIT_MS])
+    for (const answer of [{ ok: true }, {}, null, 404, 429]) expect(await take(answer)).toBe(true)
   })
 
   it('never says sent without their word, and says why in plain words', async () => {
