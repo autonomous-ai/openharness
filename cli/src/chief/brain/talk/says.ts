@@ -45,7 +45,7 @@ const A_PATH = /\S*(?:https?:|[\\/]\w|\w_\w)\S*/gu
 export function openSays(talk: Talking): Says {
   /** The clip it was said in, once the Pro took it. [on]: the clip it ends. */
   const speak = async (words: Words, on?: Clip): Promise<number | undefined> => {
-    const { clip, taken } = talk.voice.say({ ...words, text: talk.feelings.words(words.text) }, on)
+    const { clip, taken } = talk.voice.say(words, on)
     talk.stayOn()
     talk.before = words.keeps ? { ...words.keeps, at: talk.now() } : { ...standsOf(heardOf(words)), text: clip.text, at: talk.now(), step: clip.step }
     if (await taken) return clip.id
@@ -73,7 +73,7 @@ export function openSays(talk: Talking): Says {
   /** Says the first of [turn]'s answer, or what comes after it, while the rest is still being written. */
   const begin = (turn: Answering, text: string, stands: Stands = {}): void => {
     if (turn.spoken || turn.signal.aborted || !text) return
-    turn.clip = talk.voice.say({ text: talk.feelings.words(text), more: true, answers: turn.id, from: [turn.step], decision: turn.asked?.id }, turn.clip).clip
+    turn.clip = talk.voice.say({ text, more: true, answers: turn.id, from: [turn.step], decision: turn.asked?.id }, turn.clip).clip
     talk.before = { text: saidIn(turn), at: talk.now(), step: turn.clip.step, asks: turn.asked?.id, ...stands }
   }
   /** What of its answer is in the clip. */

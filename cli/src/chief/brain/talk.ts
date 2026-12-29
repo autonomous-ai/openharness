@@ -19,7 +19,7 @@ import { EXCHANGES, openBrief, took, type Exchange, type Stands } from './brief.
 import { isOpen } from './check.js'
 import type { Again, Turn } from './deliver.js'
 import { openFeelings } from './feeling.js'
-import { asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, ordersIt, plain, readsAsAnswer, shares, shortOf, stopsShort, tongueOf, wantsMore, type Tongue } from './heard.js'
+import { asksAPerson, asksBackground, asksDecided, asksPicture, asksStatus, asksView, doubts, isAnswer, isBegun, isForChief, isHum, isNoise, isOrder, isQuestion, isYesOrNo, ordersIt, plain, readsAsAnswer, shares, shortOf, stopsShort, tongueOf, wantsMore, type Tongue, usualTongue } from './heard.js'
 import { handles, mentioned, named, namedIn } from './names.js'
 import { yesOrNoIn } from './other.js'
 import { isNear, newsAndSaid, openingSaid, openOpening, restMs, wantsIt } from './opening.js'
@@ -157,6 +157,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     if (talk.talking) talk.write({ id: talk.talking.step, ended: talk.talking.isLater && how === 'goodbye' ? 'later' : how, ms: talk.now() - talk.talking.at, ...(code.length && { code }) })
     talk.talking = undefined
+    // What it says by itself after that is in the language they mostly talk to it in, whatever the last words were in.
+    if (!goesOn) talk.tongue = usualTongue(talk.past, talk.tongue)
     talk.lean.clear()
     talk.put.clear()
     letGo()

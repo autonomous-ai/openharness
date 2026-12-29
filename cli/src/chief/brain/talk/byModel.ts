@@ -2,7 +2,7 @@
 import type { Decision } from '../../types.js'
 import { EVERYDAY, EXCHANGES, LATELY_MS, oneLine, took, type Talked } from '../brief.js'
 import { alike } from '../check.js'
-import { answersIt, asksBackground, asksPicture, asksStatus, content, doubts, isForChief, isOrder, isQuestion, leavesIt, ordersIt, plain, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
+import { echoes, answersIt, asksBackground, asksPicture, asksStatus, content, doubts, isForChief, isOrder, isQuestion, leavesIt, ordersIt, plain, readsAsAnswer, saysNot, saysWhen, shares, tongueOf, viewOf, wantsMore, within, wrongTongue, type Put } from '../heard.js'
 import { mentioned, named } from '../names.js'
 import { nearTo } from '../near.js'
 import { inWords } from '../picking.js'
@@ -110,8 +110,10 @@ export function openByModel(talk: Talking): ByModel {
     const isPicture = asksPicture(heard), isOwners = !acting && !background && !told.view && (isPicture || asksStatus(heard))
     /** Its own view, once it has said it: what a "do that" is to. */
     const itsView = (said: string): Put | undefined => (told.view && asked ? { option: viewOf(asked, said), how: 'view' } : undefined)
+    /** It had nothing to say to words that nothing says were for it: "A lamb. No." It gave the room back to itself, and heard it for longer. */
+    const isEcho = (one: string): boolean => !turn.isOurs && !did() && echoes(one, heard)
     /** [one] may be said before the rest is there: it passes all that the whole would have to. A question is said last. */
-    const mayBegin = (one: string): boolean => !one.endsWith('?') && !saysUnseen(one) && one.length <= MOST_LETTERS && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard))
+    const mayBegin = (one: string): boolean => !isEcho(one) && !one.endsWith('?') && !saysUnseen(one) && one.length <= MOST_LETTERS && (talk.tongue === 'en' ? !wrongTongue(one, 'en') : tongueOf(one) === 'vi') && !(isOwners && notPlain(one, heard))
       && !(background && [asked!.spoken, turn.before].some((said) => said !== '' && saysAgain(one, said, alike, SAME_AGAIN)))
     /** The first sentence that may be said, as soon as it stands there whole: the rest can take seconds more. */
     const early = (soFar: string, besideTool: boolean): void => {
@@ -285,6 +287,10 @@ export function openByModel(talk: Talking): ByModel {
         reply.text = rest
         if (!rest && !turn.words) { turn.spoken = true; return await talk.devices.end(isAsking || undefined) }
       } else if (rest.length < reply.text.length) talk.put.add(asked.id)
+    }
+    if (!turn.words && isEcho(reply.text)) {
+      code.push('it only said back what it had heard: that is no answer')
+      reply.text = ''
     }
     const whole = once(reply.text)
     reply.text = few(whole, wantsMore(heard) ? MORE : background ? { sentences: 3, letters: 170 } : FEW, turn.words)

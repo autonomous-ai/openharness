@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { behindSaid, countSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, withoutClaims, type Behind, takesYes } from './speech.js'
+import { aloud, behindSaid, countSaid, MOST_LETTERS, nothingSaid, outcomeSaid, questionsIn, sayable, withoutClaims, type Behind, takesYes } from './speech.js'
 
 it('a yes answers a question that asks one thing, and none that asks what, which or how', () => {
   for (const question of ['For the US only?', 'Drop the label?', 'Shall I ask Site?', 'Hardware team adds it, yes?', 'Do you know what it costs?', 'Hỏi Docs nhé?', 'Bỏ nhãn đúng không?', 'Cần gì nữa không?', 'Mở cho mọi người, trừ châu Âu, chứ?']) expect(takesYes(question), question).toBe(true)
@@ -77,6 +77,11 @@ describe('"nothing needs you"', () => {
     expect(countSaid(['Beta', 'Video cũ'], all, 'vi')).toBe('Có hai việc cần quyết: Beta và Video cũ.')
     expect(countSaid(Array(18).fill('Giá ghế'), all, 'vi')).toBe('Có mười tám việc cần quyết, gấp nhất là Giá ghế.')
   })
+})
+
+it('that words were for somebody else is told by saying nothing, and never said', () => {
+  for (const words of ["[calm] That's for someone else in the room.", 'That was not meant for me.', 'This is for somebody else.', 'It sounds like that was said to someone else here.', 'Câu đó không phải nói với mình.', 'Cái đó nói với người khác.']) expect(aloud(`<say>${words}</say>`).said, words).toBe('')
+  for (const words of ['That is for Peter to decide.', 'It is open to others now.', 'That is for someone else to decide.', 'It sounds like someone broke the build.', 'Is that for someone else?']) expect(aloud(`<say>${words}</say>`).said, words).toBe(words)
 })
 
 describe('what is said aloud', () => {

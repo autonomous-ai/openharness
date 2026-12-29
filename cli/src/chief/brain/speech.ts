@@ -53,6 +53,8 @@ const TAG = /<\s*\/?\s*say\s*\/?\s*>/giu
 const NAMES_MARKS = /(?:between|inside|in|within|giữa) <\s*say\s*>[^<]{0,12}<\s*\/\s*say\s*>/giu
 /** A sentence that tells what to do, or what they may have meant: the model talks to itself. */
 const TO_ITSELF = /^(?:(?:ok(?:ay)?|so|hmm|well|wait|now)[,.]? )?(?:(?:i|we) (?:need|have|want|ought) to (?:ask|clarify|check|call|find|look|respond|answer|confirm|say|decide|determine|use)|(?:i|we) (?:should|must|could|can|will|['’]ll) (?:ask|clarify|call|respond|answer|use|probably|just|not)|let me (?:ask|check|look|think|see|clarify|call|search|find|confirm|try)|the (?:user|person|human)\b)|\bthe (?:user|person) (?:is|said|says|asked|asks|wants?|means?|might|may|could|seems)\b|\b(?:could|might|may) (?:just )?mean\b|\bclarifying question\b|\b(?:call|calling|use|using) (?:the )?(?:tool|decide|tell|search|read_agent|later|remember)\b|người dùng|(?:mình|tôi|em) (?:cần|phải|nên) (?:hỏi|kiểm tra|xem|gọi|trả lời)|^để (?:tôi|mình|em) (?:hỏi|kiểm tra|xem|tìm|nghĩ)/iu
+/** That it was said to somebody else is told by saying nothing. It told that to the room itself (the owner's Pro, 2026-12-29). */
+const NOT_ITS = /^(?:(?:okay|ok|so|oh|sorry)[,.]? )?(?:(?:it (?:sounds|seems) like )?(?:that|this|it)(?: one)?(?:['’]s| is| was| seems| sounds)(?: (?:probably|likely|just|like|meant|said|something))* (?:(?:for|to) (?:(?:someone|somebody) else|another person)(?! to )|not (?:meant |said )?(?:for|to) me)\b|(?:câu|cái|lời|chuyện) (?:đó|này|ấy|kia) (?:là |chắc |có lẽ )*(?:(?:nói |dành |để )?(?:cho|với) (?:người|ai) khác|không phải (?:nói |dành |để )?(?:cho|với) (?:mình|em|tôi))(?![\p{L}]))[^?]*$/iu
 /** It has no marks, and begins with a feeling: then all of it is the answer. Its thinking never begins so (Qwen, 2026-12-29). */
 const isFelt = (text: string): boolean => { const first = /^\s*\[([^\][\n]{2,20})\]/.exec(text)?.[1].trim().toLowerCase(); return first !== undefined && (FEELINGS as readonly string[]).includes(first) && !/<\s*\/?\s*say/iu.test(text) }
 /** It can be said by itself: a word or two only when they end as a sentence does, or mean something ("Yes", "Docs"). */
@@ -66,7 +68,7 @@ export function aloud(text: string): { said?: string; aside: string } {
   // Its thinking may name the marks themselves ("between <say> and </say>"): what stands between those is no sentence.
   const marked = [...text.replace(NAMES_MARKS, ' ').matchAll(SAY)].map(([, words]) => words.replace(TAG, ' ').trim()).filter((words) => words === '' || isSentence(words))
   const all = sentences(marked.join(' '))
-  const itself = all.filter((one) => TO_ITSELF.test(one.replace(/^\[[^\]]*\]\s*/, '')) && !one.endsWith('?'))
+  const itself = all.filter((one) => [TO_ITSELF, NOT_ITS].some((what) => what.test(one.replace(/^\[[^\]]*\]\s*/, ''))) && !one.endsWith('?'))
   return { ...(marked.length > 0 && { said: itself.length ? all.filter((one) => !itself.includes(one)).join(' ') : marked.join(' ').trim() }), aside: [text.replace(SAY, '\n').replace(TAG, ' ').trim(), ...itself].filter(Boolean).join('\n').replace(/\n{3,}/g, '\n\n') }
 }
 

@@ -48,16 +48,16 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
       const lines = [...code, ...(ends ? ['the talk is over with it'] : [])]
       let one = on && going.get(on.id)
       if (on && !one) return { clip: on, taken: Promise.resolve(false) }
-      const felt = feelings.aloud(text, one?.feeling)
+      const words = feelings.words(text), felt = feelings.aloud(words, one?.feeling)
       if (!one) {
         number = (number % 2_147_483_647) + 1
         const step = trace({ kind: 'said', title: `Said: ${felt.text}`, in: felt.text, from, ...(decision && { decision }), ...(lines.length && { code: lines }) })
         let end = (): void => {}
         const ended = new Promise<void>((done) => { end = done })
-        one = { clip: { id: number, step, text, isOver: false, ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end, felt: felt.text }
+        one = { clip: { id: number, step, text: words, isOver: false, ended }, at: Date.now(), code: lines, answers, taken: Promise.resolve(true), end, felt: felt.text }
         going.set(number, one)
       } else {
-        one.clip.text = [one.clip.text, text].filter(Boolean).join(' ')
+        one.clip.text = [one.clip.text, words].filter(Boolean).join(' ')
         one.felt = [one.felt, felt.text].filter(Boolean).join(' ')
         one.code.push(...lines)
         trace({ id: one.clip.step, title: `Said: ${one.felt}`, in: one.felt, ...(one.code.length && { code: one.code }) })
@@ -71,7 +71,7 @@ export function openVoice({ devices, trace, feelings }: { devices: Devices; trac
         clip.isOver = true
         its.end()
         going.delete(clip.id)
-        trace({ id: clip.step, ...(on ? {} : { title: `Not said: ${text}` }), code: [...its.code, on ? 'what came after was not taken: the clip was over' : NOT_TAKEN] })
+        trace({ id: clip.step, ...(on ? {} : { title: `Not said: ${words}` }), code: [...its.code, on ? 'what came after was not taken: the clip was over' : NOT_TAKEN] })
         return false
       }
       // In the order they come: each waits until the one before it is there.

@@ -23,6 +23,13 @@ export function tongueOf(text: string, before: Tongue = 'en'): Tongue {
   if (VIETNAMESE.test(text.normalize('NFC'))) return 'vi'
   return plain(text).split(' ').every((word) => !word || EITHER.test(word)) ? before : 'en'
 }
+/** The language that most of what they said to Chief was in, and the newest where it was as much in both. What it gave no answer to, the room
+ *  may have said: somebody who speaks English with it was greeted in Vietnamese, for a call beside the Pro (2026-12-29). */
+export function usualTongue(past: ReadonlyArray<{ heard: string; said: string }>, otherwise: Tongue): Tongue {
+  const clear = past.filter(({ heard, said }) => heard && said).map(({ heard }) => [tongueOf(heard, 'en'), tongueOf(heard, 'vi')]).filter(([a, b]) => a === b).map(([tongue]) => tongue)
+  const more = 2 * clear.filter((tongue) => tongue === 'vi').length - clear.length
+  return more > 0 ? 'vi' : more < 0 ? 'en' : clear.at(-1) ?? otherwise
+}
 /** Whether an answer is in the other language than [tongue]. A name or a title in it does not make it so. */
 export function wrongTongue(answer: string, tongue: Tongue): boolean {
   const words = plain(answer).split(' ').filter((word) => /\p{L}/u.test(word))
@@ -64,6 +71,9 @@ export function within(text: string, source: string): boolean {
   const known = new Set(content(source)), counted = new Set(numbers(source))
   return content(text).every((word) => known.has(word)) && numbers(text).every((n) => counted.has(n))
 }
+
+/** An answer that only gives back what was heard: "My name is Kim." "Your name is Kim." There was nothing to say to it. */
+export const echoes = (said: string, heard: string): boolean => content(said).length > 0 && within(said, heard)
 
 const ASKS = /^(?:how|what|why(?! not(?= |$))|when|who|whom|where|which|whose|is|are|was|were|does|did|has|have (?:you|they|we)|do (?:you|we|they|i)|can (?:you|we|i|it|they)|could (?:you|we|i|it|they)|will (?:it|they|that|this)|would (?:it|you|they|that)|should (?:we|i|it|they)|tại sao|vì sao|sao|bao nhiêu|mấy|ai|khi nào|bao giờ|ở đâu)(?= |$)/u
 const ENDS_ASKING = /(?: (?:không|chưa|gì|sao|nào|thế nào|bao nhiêu|mấy|đâu|hả|nhỉ|right|correct))$/u

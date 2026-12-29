@@ -913,6 +913,17 @@ describe('the talk', () => {
     expect(devices.sends).toEqual([])
   })
 
+  it('never says the room back to it: an echo is no answer, and opens no twenty seconds more', async () => {
+    talk.line({ touch: 'talk' })
+    await say('how is Site')
+    const clips = devices.clips.length
+    for (const [heard, back] of [['And a ladder. No.', 'A ladder. No.'], ['My name is Peter.', 'Your name is Peter.'], ['the blue teapot. Cut the lid, new lid.', 'The blue teapot. Cut the lid, new lid.'], ['no, over there', "That's for someone else in the room."]]) {
+      mind = () => `<say>[calm] ${back}</say>`
+      expect(await say(heard), heard).toBe('')
+    }
+    expect([devices.clips.length, devices.ends]).toEqual([clips, 4])
+  })
+
   it('leaves it to the model whether a question is for it: nobody who asks Chief something gets silence from code', async () => {
     talk.line({ touch: 'talk' })
     await say('how is Site')

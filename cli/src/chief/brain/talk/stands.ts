@@ -4,7 +4,7 @@ import { redact } from '../../listen/redact.js'
 import type { Decision } from '../../types.js'
 import type { Exchange } from '../brief.js'
 import { isOpen } from '../check.js'
-import { tongueOf, type Tongue } from '../heard.js'
+import { usualTongue } from '../heard.js'
 import { BUSY_MS } from '../opening.js'
 import type { Waits } from '../picking.js'
 import { isUntold } from '../speech.js'
@@ -40,7 +40,7 @@ export function openStandsOn(talk: Talking): StandsOn {
     for (const one of all) heed(one)
     const lines = all.filter((one) => !one.landed), news = lines.filter((one) => !one.over)
     talk.past = [...talk.past, ...news].sort((a, b) => (a.t < b.t ? -1 : 1)).slice(-PAST)
-    talk.tongue = news.slice(-PAST).reduce<Tongue>((before, one) => tongueOf(one.heard, before), talk.tongue)
+    if (!talk.talking) talk.tongue = usualTongue(talk.past, talk.tongue)
     const newest = lines.length ? lines.reduce((a, b) => (a.w > b.w ? a : b)) : undefined
     // It is one talk: what was asked at the other Pro is what their next words here are to.
     if (newest && !(talk.lastAt && newest.w < talk.lastAt)) {

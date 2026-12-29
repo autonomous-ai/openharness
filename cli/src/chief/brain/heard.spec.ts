@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put, wantsForMe } from './heard.js'
+import { echoes, usualTongue, answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put, wantsForMe } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -27,6 +27,20 @@ describe('the language', () => {
 
 it('a sound is no turn', () => all(isNoise, ['uh', 'Um...', 'hmm', 'Ờ', 'uh, um', 'Uh, uh.', 'Mm.'], ['uh huh', 'mm-hmm', 'yes', 'ừ', 'uh yes', 'no', 'uh-uh']))
 it('a hum says yes or no with no word', () => all(isHum, ['Mhmm.', 'mhm', 'Mm-hmm', 'mm hm', 'M-hm', 'Uh-huh.', 'uh huh', 'Um-hmm', 'ừ', 'Ừm', 'ừa', 'Dạ', 'Uh-uh', 'Nuh-uh.'], ['hmm', 'mm', 'uh', 'yes', 'ừ làm đi', 'hum', 'ah', 'human']))
+
+it('an echo is what was heard and nothing more, whoever it was about', () => {
+  for (const [said, heard] of [['A ladder. No.', 'And a ladder. No.'], ['Your name is Peter.', 'My name is Peter.'], ['Someone tried to jump.', 'Someone tried to jumps.'], ['The blue teapot. Cut the lid, new lid.', 'the blue teapot. Cut the lid, new lid, the blue teapot.'], ['Cái thang. Không.', 'Cái thang, không']]) expect(echoes(said, heard), said).toBe(true)
+  for (const [said, heard] of [['A ladder costs forty.', 'And a ladder. No.'], ['Okay.', 'okay, the ladder'], ['Got it.', 'the ladder'], ['Your name is Peter. Mine is Chief.', 'My name is Peter.'], ['The ladder at nine.', 'the ladder']]) expect(echoes(said, heard), said).toBe(false)
+})
+
+it('the language they talk to Chief in is that of most of their words, and not of the last ones the room said', () => {
+  const said = (...all: string[]) => all.map((heard) => ({ heard, said: 'Sure.' }))
+  expect(usualTongue(said('how is Site', 'and Docs', 'open it', 'ừ cái đó để mai nhé'), 'vi')).toBe('en')
+  expect(usualTongue(said('mọi thứ sao rồi', 'mở đi', 'okay', 'thanks'), 'en')).toBe('vi')
+  // What Chief gave no answer to was not said to it; and words of both languages tell nothing.
+  expect(usualTongue([...said('how is Site'), { heard: 'ừ', said: '' }, { heard: 'đúng rồi', said: '' }], 'vi')).toBe('en')
+  expect([usualTongue(said('okay', 'Chief'), 'vi'), usualTongue([], 'vi'), usualTongue(said('how is Site', 'mở đi'), 'vi')]).toEqual(['vi', 'vi', 'vi'])
+})
 
 describe('words that a transcriber got wrong', () => {
   const label = ['Keep the label in', 'Drop the label']
