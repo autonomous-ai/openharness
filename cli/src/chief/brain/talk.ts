@@ -769,7 +769,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       return did('they want it sent again: the very same words go', () => finish(turn, sent.ok ? '' : SAID.settled[tongue]))
     }
     if (again && isNo(heard)) return did('they do not want it sent again', () => finish(turn, SAID.okay[tongue], { asks: asked?.id }))
-    if (takenBack(heard)) return did('they took it back in the same breath: nothing is sent', () => finish(turn, SAID.unsaid[tongue], { asks: asked?.id }))
+    if (takenBack(heard, asked)) return did('they took it back in the same breath: nothing is sent', () => finish(turn, SAID.unsaid[tongue], { asks: asked?.id }))
     const bar = forbidden(heard)
     if (bar && !ordersIt(bar.rest, mentioned(reader.agents(), bar.rest).map((one) => one.heard))) return did('they want it told to nobody: nothing is sent', () => finish(turn, SAID.unsaid[tongue], { asks: asked?.id }))
     if (saysBye(heard)) return did('they end the talk', () => finish(turn, BYES[tongue][byes++ % BYES[tongue].length], { ends: true }))
@@ -1270,7 +1270,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const stand = (heard: string, ms?: number): void => {
     const { turn, then } = guess!
     guess = undefined
-    Object.assign(turn, { isGuess: false, heard })
+    Object.assign(turn, { isGuess: undefined, heard })
     talkBegins('person', 'they spoke')
     stayOn()
     spoke()?.()
@@ -1305,7 +1305,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     const turn: Answering = {
       id, heard, ...(unsure?.length && { unsure }), since: now(), from: now() - (ms ?? 0), over: new AbortController(), ...looksLike(heard, asked, earlier), before: last?.text ?? '', ...(own && { question: own }), ...(asked && last?.isBack && { isBack: true }), stands: last ? standsOf(last) : {}, ...(own && past.at(-1)?.heard && { wish: past.at(-1)!.heard }), about: spokenOf(last, asked), ...(earlier && { earlier }), ...(asked && { asked, table: asked.id, tableAt: table!.at }), ...(asked && last?.put && { put: last.put }),
-      signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [isGuess ? undefined : spoke()].filter((one) => one !== undefined), ...(isGuess && { isGuess }),
+      signal: abort.signal, abort, sent: [], done: new Map(), spoken: false, words: '', told: 0, code: [], runs: [], release: [isGuess ? undefined : spoke()].filter((one) => one !== undefined), ...(isGuess && { isGuess: drop }),
       step: isGuess ? listening?.step ?? '' : heardStep({ title: `They said: ${heard}`, in: heard, ...(last?.step && { from: [last.step] }), ...(asked && { decision: asked.id }) }, ms),
     }
     current = turn

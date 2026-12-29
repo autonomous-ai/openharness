@@ -317,10 +317,12 @@ export function isAnswer(d: Pick<Decision, 'options'>, text: string): boolean {
 const NOT_MEANT = /(?:^| )(?:just kidding|(?:i m |just )?(?:kidding|joking)|no wait|wait no|actually no|on second thought(?: no)?|i take that back|scratch that|strike that|đùa(?: thôi| đấy| tí| chút)|nói chơi thôi|à không|à thôi)$/u
 /** And what an agent may be told to do as well: only where it stands by itself. "Tell Docs to cancel that" is an order. */
 const NOT_THAT = /^(?:(?:no|wait|oh|ok|okay|actually|well|thôi|à) )*(?:never ?mind(?: that| it)?|forget (?:it|that|about it)|cancel (?:that|it)|that was a joke|maybe not|or maybe not|thôi|thôi khỏi|thôi bỏ đi|bỏ đi|quên đi|khỏi)$/u
-/** They take back in the same breath what they said: nothing of it goes to anyone. */
-export function takenBack(words: string): boolean {
+/** They take back in the same breath what they said: nothing of it goes to anyone. "Yes, cancel it" is the answer where [asked] is
+ *  whether to cancel it. */
+export function takenBack(words: string, asked?: Pick<Decision, 'options' | 'spoken'>): boolean {
   const parts = words.split(/[,.;!?…]+|\s[–-]\s/u).map(plain).filter(Boolean), last = parts.at(-1) ?? ''
-  return (parts.length > 1 && NOT_THAT.test(last)) || (NOT_MEANT.test(last) && !(parts.length === 1 && NOT_MEANT.exec(last)!.index === 0))
+  const isAnswer = asked !== undefined && shares(last, `${asked.spoken} ${asked.options.join(' ')}`)
+  return (parts.length > 1 && NOT_THAT.test(last) && !isAnswer) || (NOT_MEANT.test(last) && !(parts.length === 1 && NOT_MEANT.exec(last)!.index === 0))
 }
 const NEGATES = has('not|never|no|nor|none|nothing|nobody|without|cannot|(?:don|doesn|didn|won|wouldn|isn|aren|wasn|shouldn|mustn|needn|can|couldn) t|không|đừng|chưa|chẳng|chả|khỏi|cấm')
 /** What is said after a yes or a no that stands by itself: "No, keep it closed" does not say not to. */

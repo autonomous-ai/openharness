@@ -230,7 +230,7 @@ export async function openTools({ reader, decisions, notes, talk, log, now = Dat
   const spokenTurn = (): Turn => {
     const turn = talk?.turn()
     if (!turn || turn.signal.aborted) throw new Refused('Nobody is talking to you now. Nothing was done.')
-    if (turn.isGuess) throw new Refused('They have not finished speaking. Nothing was done.')
+    if (turn.isGuess) { turn.isGuess(); throw new Refused('They have not finished speaking. Nothing was done.') }
     return turn
   }
   const delivered = async (doing: ReturnType<Delivery['decide']> | undefined): Promise<string> => {

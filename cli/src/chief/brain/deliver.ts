@@ -53,8 +53,9 @@ export interface Turn {
   wish?: string
   /** Aborted by a cut-in: nothing more is sent. */
   signal: AbortSignal
-  /** They only paused, and may go on: nothing is sent, decided or kept on it. */
-  isGuess?: boolean
+  /** They only paused, and may go on: nothing is sent, decided or kept on it. What wants to ends it with this, and is asked for
+   *  anew once they are done. */
+  isGuess?: () => void
   /** The words of [heard] that the recognizer itself doubts. */
   unsure?: string[]
   /** What the deliveries of this turn answered, in order. */
@@ -142,8 +143,8 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
   /** Why nothing may be sent now, or the person's own words for it. */
   const theirs = (turn: Turn | undefined, words: string): { ok: true; turn: Turn; words: string } | { ok: false; why: string } => {
     if (!turn || turn.signal.aborted) return { ok: false, why: 'Nobody is talking to you now, so nothing was sent.' }
-    if (turn.isGuess) return { ok: false, why: 'They have not finished speaking, so nothing was sent.' }
-    if (takenBack(turn.heard)) return { ok: false, why: `They took it back: "${turn.heard}". Nothing was sent.` }
+    if (turn.isGuess) { turn.isGuess(); return { ok: false, why: 'They have not finished speaking, so nothing was sent.' } }
+    if (takenBack(turn.heard, turn.table === undefined ? undefined : decisions.get(turn.table))) return { ok: false, why: `They took it back: "${turn.heard}". Nothing was sent.` }
     const quoted = theirWords(turn.heard, words) ?? (turn.earlier ? theirWords(turn.earlier, words) : undefined)
     return quoted === undefined ? { ok: false, why: `They did not say that, so nothing was sent. words is a part of what they just said: "${turn.heard}"` } : { ok: true, turn, words: quoted }
   }

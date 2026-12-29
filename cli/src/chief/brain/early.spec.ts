@@ -114,3 +114,19 @@ it('and a model that wants to send on it is refused', async () => {
   expect(await delivery.tell(talk.turn(), { agents: ['Docs'], message: 'Wait.', words: 'how many checks did it pass' })).toMatchObject({ ok: false })
   expect(devices.sends).toEqual([])
 })
+
+it('what wants a tool at a pause is asked for anew once they are done: nothing of it is lost to the pause', async () => {
+  const d = beta()
+  await tap(d)
+  talk.line({ perhaps: { id: 'v1', text: 'could you keep it closed' } })
+  await settle()
+  expect(await delivery.decide(talk.turn(), { decision: d.id, option: 'Keep it closed', words: 'keep it closed' })).toMatchObject({ ok: false })
+  await settle()
+  expect([stopped, talk.turn()]).toEqual([1, undefined])
+  talk.line({ heard: { id: 'v1', text: 'could you keep it closed' } })
+  await settle()
+  // The answer made on that refusal is not what they hear.
+  expect(asked).toHaveLength(2)
+  expect(devices.clips.filter((one) => one.answers === 'v1')).toEqual([])
+  expect(await delivery.decide(talk.turn(), { decision: d.id, option: 'Keep it closed', words: 'keep it closed' })).toMatchObject({ ok: true })
+})

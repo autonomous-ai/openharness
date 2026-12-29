@@ -209,6 +209,11 @@ it('what is not to be is never sent as what is', () => {
 it('they take it back in the same breath', () => {
   for (const words of ['tell Docs to stop, just kidding', 'tell Docs to stop just kidding', 'open it, no wait', 'open it tonight. never mind', 'tell Docs to wait, no, forget it', 'bảo Docs dừng, à thôi', 'bảo Docs dừng à không']) expect(takenBack(words), words).toBe(true)
   for (const words of ['tell Docs to cancel that', 'tell Docs to forget it', 'tell Docs never mind', 'have Docs cancel that', 'bảo Docs thôi bỏ đi', 'just kidding', 'never mind', 'tell Docs to stop', 'forget the old video', "tell Docs I'm not kidding about it", 'open it']) expect(takenBack(words), words).toBe(false)
+  // Asked whether to cancel it, or to forget it, that is the answer.
+  const late = { question: 'Cancel the camera order?', spoken: 'The camera order is late. Should I cancel it?', options: ['Cancel it', 'Keep it'] }, old = { question: 'Sửa bản nhập cũ?', spoken: 'Bản nhập cũ bị hỏng. Sửa hay bỏ đi?', options: ['Sửa', 'Bỏ đi'] }
+  for (const words of ['yes, cancel it', 'okay, cancel that', 'too late, cancel it']) expect(takenBack(words, late), words).toBe(false)
+  expect(takenBack('ừ, bỏ đi', old)).toBe(false)
+  for (const words of ['yes, never mind', 'yes, no wait', 'cancel it, no wait', 'yes, forget it', 'yes, just kidding']) expect(takenBack(words, late), words).toBe(true)
   expect(isQuestion('have Docs run yet')).toBe(true)
 })
 
