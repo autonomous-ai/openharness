@@ -5,7 +5,7 @@ KIT=$(cd "$(dirname "$0")" && pwd); TREE=$(cd "$KIT/../../.." && pwd); RUN=/User
 [ -n "${GITHUB_ACTIONS:-}" ] || { echo 'only on a hosted Mac'; exit 64; }
 mkdir "$RUN"; mkdir "$RUN"/{tmp,etmp,out,home,claude,codex}
 cp -R "$(dirname "$(dirname "$(command -v node)")")" "$RUN/node"; export PATH="$RUN/node/bin:$PATH"
-cp -R "$TREE/cli" "$RUN/cli"; cp "$KIT"/{c.e2e.ts,api.mjs,prep.py,ran.py,table.py,sum.py,rig.sb} "$RUN/"
+cp -R "$TREE/cli" "$RUN/cli"; cp "$KIT"/{c.e2e.ts,api.mjs,prep.py,ran.py,table.py,sum.py,more.py,rig.sb} "$RUN/"
 python3 -I "$KIT/fixed-ports.py" "$RUN/cli"
 (cd "$RUN/cli" && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error && git init -q .)
 npm install --ignore-scripts --no-audit --no-fund --no-package-lock --loglevel=error --prefix "$RUN/engines" "@anthropic-ai/claude-code-darwin-arm64@$CLAUDE_VERSION" "@openai/codex@$CODEX_VERSION-darwin-arm64"
@@ -34,8 +34,11 @@ case $1 in
   claude) row t1 claude text 1; [ "$bad" = 0 ] && { row s1 claude tool,perm,ask,bg,bgtext,subfg,subbg,rest,draft,loop,clitext 1; stops claude; } ;;
   codex) row t2 codex text 1; [ "$bad" = 0 ] && { row s2 codex tool,perm,ask,bg,bgtext,silent,rest,draft,loop,clitext 1; stops codex; } ;;
   messages) row ms1 claude msgx0,msgx300,msgx1000,msgt300 2; [ "$bad" = 0 ] && { row ms2 claude msgthree,msgboth,msgafter,msgstart 1; row mx1 codex msgbefore,msgafter,msgstart 2; } ;;
+  again-a|again-b|again-c) row a1 claude msgx1000 6; row a2 claude msgx0,msgt300,msgx300 2 ;;
+  stops) for i in 1 2 3; do row "ka$i" claude msgstop1600 1; row "kb$i" claude msgstop1000 1; done ;;
   plain) row p1 claude text,tool,perm,ask,bg,rest,draft 1; [ "$bad" = 0 ] && row p2 codex text,tool,perm,ask,bg,rest,draft 1 ;;
 esac || true
 cd "$RUN" && python3 -I sum.py '' || bad=1
 for run in out/m* out/k*; do [ -d "$run" ] && python3 -I table.py "$(basename "$run")" | tail -n +3; done || true
+python3 -I more.py || true
 [ "$bad" = 0 ] && echo 'ALL RAN' || { echo 'NOT ALL RAN'; exit 1; }
