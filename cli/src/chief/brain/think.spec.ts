@@ -730,6 +730,18 @@ describe('by itself', () => {
     expect(late.looked.map(agents)).toEqual([['slow']])
   })
 
+  it('starts so with the agents it knew from before too, and reads one that is at work whole', async () => {
+    vi.useFakeTimers({ now: START })
+    const of = kept({ before: [[-6, 'agent', 'Done.']], after: [[-9, 'agent', 'First part.'], [-2, 'agent', 'Live tonight?']], busy: [[-6, 'person', 'Go on.'], [-5, 'agent', 'I am at it.']] })
+    const { looked, asked } = open(of, { ...live, reader: clock(of, START).reader, from: new Date(START - 4 * MINUTE).toISOString() })
+    await vi.advanceTimersByTimeAsync(NEWS_MS + 1_000)
+    expect(looked.map(agents)).toEqual([['after']])
+    // What it said before that was thought about elsewhere.
+    expect(looked[0]).toContain('Live tonight?')
+    expect(looked[0]).not.toContain('First part.')
+    expect(asked.flatMap(agents)).toEqual(['after'])
+  })
+
   it('says how far it has thought: not past what it still looks at, and up to now once there is nothing', async () => {
     vi.useFakeTimers({ now: START })
     const reached: string[] = []

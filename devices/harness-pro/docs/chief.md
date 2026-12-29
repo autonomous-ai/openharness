@@ -217,7 +217,8 @@ The person marks a step right or wrong; Chief is tested and trained on the marks
 
 ## Design: what is stored
 
-All of it on the computer Chief runs on, in `<data folder>/chief/<account>/`, a 0700 folder of 0600 files.
+In `<data folder>/chief/<account>/`, a 0700 folder of 0600 files. What Chief remembers (decisions, talk, rules, the page) is on
+each of the person's computers ([One Chief, every computer](#one-chief-every-computer)); the rest is on the one it runs on.
 
 | Record | Made | Size | Removed |
 |---|---|---|---|
@@ -225,8 +226,9 @@ All of it on the computer Chief runs on, in `<data folder>/chief/<account>/`, a 
 | `state.json`: computers and agents, no model involved | on each change | under 100 KB | replaced |
 | `page.md`: what matters now, a time on every line | by Think | 8 KB | replaced; a line after three days |
 | `read.json`: the last message of each agent that Think was told | after each time | under 100 KB | replaced |
-| `rules.md`: how the person wants things done, in their words | when they say so | 8 KB | replaced; by the person |
-| `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends | about 2 KB each | kept: Chief learns from it. `harness chief forget` |
+| `rules.jsonl`: how the person wants things done, in their words, a line each time one is kept or dropped | when they say so | 200 bytes each | kept: the newest word on a rule stands |
+| `rules.md`: the rules that hold, for the person to read and change; `rules.was`: how Chief wrote it last | with each | 8 KB | replaced |
+| `decisions.jsonl`: each decision, the pick, the person's call and what came of it | as it opens, is made and ends | about 3.5 KB each | kept: Chief learns from it. `harness chief forget` |
 | `talk.jsonl`: what was said, both ways | each turn of talk | 1 KB a turn | 30 days |
 | `steps/<day>.jsonl`, past 50 MB `<day>.1.jsonl` and on: each step of the brain, whole ([Watching it](#watching-it)) | as it is taken | about 100 MB a busy day | 7 days, and the oldest first past 500 MB |
 | `marks.jsonl`: the steps the person marked right or wrong, and why, each with the step itself | when they do | about 20 KB each | kept, with `decisions.jsonl` |
@@ -274,9 +276,11 @@ with a Pro or without: the one they sit down at next knows it all, also when the
 no device this starts the devices process, about 30 MB. A Chief that starts shows what it has at once, and thinks once it has
 heard every computer that is on, 10 s at most.
 
-**One thinks.** Every Chief reads the agents. One looks and thinks: the one whose Pro came last. The others rest: they show
-its decisions, talk with the person and take their answers, and it hears of those as of its own. It says it is there every
-30 s; silent for 90 s, or out of reach, it is over, and the next one thinks, from where it had thought to.
+**One thinks.** Every Chief reads the agents. One looks and thinks: the one whose Pro came last. The others rest, with Think's
+session closed: they show its decisions, talk with the person and take their answers, and it hears of those as of its own. It
+alone writes down what became of a decision; a light is right before that, from what each computer reads. It says it is there
+every 30 s; silent for 90 s, or out of reach, it is over, and the next one thinks, from where it had thought to: no agent is
+looked at twice for what was said before.
 
 **Never twice.** Before words for a decision go to an agent, the other Chiefs at work are asked for it, 700 ms at most, and
 hold it from then on. Of two at the same moment the earlier goes, and the other tells the person that it is answered. A
@@ -293,13 +297,15 @@ computer that does not answer in that time stops nothing.
 
 **The design check** ([rules](../../../docs/feature-design-rules.md)):
 
-1. Growth: a decision is about 5 KB over its life, so 50 a day are 90 MB a year, a tenth of that as it travels; kept, as
-   Chief learns from them. Talk 30 days; rules a few hundred lines; the page one copy. A purged agent's decisions stay.
+1. Growth: a decision is about 3.5 KB over its life, so 50 a day are 62 MB a year, a ninth of that as it travels, and 32 MB
+   in Chief's memory; kept, as Chief learns from them. Talk 30 days; rules a few hundred lines; the page one copy. A purged
+   agent's decisions stay.
 2. Concurrency: every file but the page only grows, and a line is written whole. A computer's own lines are written by its
    Chief, the others' by its devices process, one write at a time (`book.lock`). A file is written anew only for talk past
    30 days and to forget.
-3. Read cost: what comes after what the other has, found by a mark each megabyte: a line is one small request and its
-   answer. A year for a new computer is about 150 requests, a minute or two, while it is used already.
+3. Read cost: what comes after what the other has, found by a mark each megabyte. A line is one small request and its
+   answer, and is on the other computer 0.4 s after it was written. A year of decisions goes to a new computer in 80 requests,
+   7 s at 60 ms a trip and 2 s of one core for both; Chief opens it in 0.2 s (measured 2026-12-29).
 4. Scale: 16 computers, as notices have. A line of 64 KB. A request of 160 KB packed, as the relay takes 256 KB from a
    computer, sealed. The log says how many lines came from another computer.
 5. Compatibility: a Harness from before this refuses the request, and is asked again when it is next back. A line is kept
@@ -399,13 +405,19 @@ The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brai
 (the devices process) and `Decision`.
 
 ```json
-{ "id": "d142", "t": "…", "kind": "ship", "agent": "<id>", "machine": "<id>", "message": 412,
+{ "on": "k3f9a2bc", "n": 87, "w": "…",
+  "id": "d142-k3f", "t": "…", "kind": "ship", "agent": "<id>", "machine": "<id>", "message": 412,
+  "saw": { "at": "…", "text": "<digest>" },
   "question": "Open the beta to everyone tonight?", "options": ["Yes", "Keep it closed"],
   "facts": ["31 of 31 checks pass"], "spoken": "The beta is ready. Open it to everyone tonight?",
   "pick": 0, "why": "…", "by": "<model>",
   "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }
 ```
+
+A decision is a line each time it changes, from any computer: `on`, `n` and `w` say where and when it was written. The one
+where `how` is `said` stands; with none, the one with the greatest `w`. `message` is the number the message has on the computer
+that wrote the line, 0 where it had not read it; `saw` is the same message for every other, in `also` too.
 
 `how` is `said` (to Chief), `typed` (to the agent), `later` or `moved_on`. One put off comes back at `until`, two hours on
 unless they said when. `also` names the other agents that wait on the same answer, `[{"agent":"<id>","message":88}]`: the
