@@ -29,6 +29,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief', () => {
     tellIfFailed()
     expect(world.pro.waiting).toBe(0)
     await world.says(site, 'The new sign-in page is live. Two checks still fail on phones.')
+    // Its turn is over a moment before its words are in its conversation.
+    await new Promise((done) => setTimeout(done, 1_000))
     story.hears.push({ when: /what is going on/i, answer: (look) => [lastWords(look, 'site')] })
     const { text, answer, after } = await answered('What is going on?')
     expect(text).toContain('Two checks still fail on phones')

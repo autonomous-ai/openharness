@@ -452,7 +452,9 @@ export class ChiefPro {
     if (message.t === 'fw.offer') return this.offered(message)
     // Too much at once resets the real one, and a talk is over with that (#4851).
     if (message.t === 'welcome') this.welcomedAt = Date.now()
-    if (this.isTalker && this.talk && Date.now() - Math.max(this.talk.at, this.welcomedAt) > ON_ITS_WAY_MS && LISTS.has(String(message.t))) this.broken.push(`${message.t} in the middle of a talk`)
+    const { talk } = this
+    // One that is just ending may be over at the computer a moment before.
+    if (this.isTalker && talk && Date.now() - Math.max(talk.at, this.welcomedAt) > ON_ITS_WAY_MS && LISTS.has(String(message.t))) setTimeout(() => { if (this.talk === talk) this.broken.push(`${message.t} in the middle of a talk`) }, 500)
     // Words for the glass are in no frame of Chief's but DECISIONS.
     if (typeof message.t === 'string' && message.t.startsWith('chief.') && ['text', 'say', 'question'].some((key) => key in message)) this.broken.push(`${message.t} carries text`)
     if (message.t === 'chief.list') this.listed(message)
