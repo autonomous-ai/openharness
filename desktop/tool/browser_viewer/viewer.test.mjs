@@ -641,6 +641,22 @@ test('composed text goes once whichever order the webview fires compositionend a
   assert.deepEqual(twice.rfb.log, typed(0x10065e5, 0x100672c));
 });
 
+test('a key that commits a composition and is left to the field still arrives', () => {
+  // WebKitGTK: the space's keydown comes while composing; its default action
+  // commits the composition, then inserts the space the input method passed on.
+  const p = page({ mac: false });
+  compose(p, 'compositionstart', '');
+  input(p, 'việt', true);
+  deliver(p, 'keydown', { key: ' ', code: 'Space', keyCode: 32, isComposing: true });
+  compose(p, 'compositionend', 'việt');
+  input(p, 'việt', false);
+  input(p, 'việt ', false);
+  assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74, 0x20));
+  // Text inserted with no key after a commit (the emoji picker, dictation) goes too.
+  input(p, 'việt 😀', false);
+  assert.deepEqual(p.rfb.log.slice(-2), typed(0x101f600));
+});
+
 test('a composition cut short by Esc sends nothing', () => {
   const p = page({ mac: true });
   compose(p, 'compositionstart', '');
