@@ -11,8 +11,8 @@ typedef PhoneSummary = ({String label, PhoneTone tone});
 
 /// What a machine's row says, and so where a tap on it goes.
 enum PhoneMachineStatus {
-  /// Reachable, but this device can't open it. A tap says why, and what to do
-  /// (`welcome/unlock_computer.dart`).
+  /// This device can't open it: it is reachable, or its key was removed, off or not. A tap says why,
+  /// and what to do (`welcome/unlock_computer.dart`).
   needsPassword,
 
   /// Harness is not running there, so none of its agents can be reached until it is.

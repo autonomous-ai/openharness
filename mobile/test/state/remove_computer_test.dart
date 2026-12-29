@@ -14,6 +14,7 @@ import 'package:harness_mobile/phone/welcome/unlock_computer.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
+import 'package:harness_mobile/viewer/viewer_services.dart';
 
 import '../viewer_app_fixture.dart';
 import '../voice_fakes.dart' show MemoryKeyValueStore;
@@ -167,7 +168,10 @@ void main() {
   /// The phone opening, signed in, on an account with one computer ("Studio", [_mid]); it registers
   /// with the device log on its own. Nothing that reached the backend while it did is in
   /// [_Backend.events].
-  Future<AppNotifier> launch() async {
+  Future<AppNotifier> launch({
+    String status = 'online',
+    ViewerServices? viewer,
+  }) async {
     final session = AuthSession(storage: MemoryKeyValueStore());
     final app = AppNotifier(
       config: AppConfig.dev,
@@ -175,12 +179,14 @@ void main() {
       configStore: null,
       cliLogin: FakeSignIn(),
       peerLinks: FakeLinks(),
-      viewer: FakeViewer(session),
+      viewer: viewer ?? FakeViewer(session),
       connectionForTest: (_) => ScriptedConn(),
     );
     addTearDown(app.dispose);
     api = _Api(backend)
-      ..onMachines = () async => [remoteMachine(_mid, name: 'Studio')];
+      ..onMachines = () async => [
+        remoteMachine(_mid, name: 'Studio', status: status),
+      ];
     app.api = api;
     await app.bootstrap();
     await settle();
@@ -311,13 +317,10 @@ void main() {
     );
   });
 
-  test('its key removed while it is off: removed once the list has it, also when the app opens again, until it has a new one', () async {
-    await backend.add(box, 'machine', _mid, 'Studio');
-    final app = await launch()
-      ..trustSettleRound = const Duration(milliseconds: 1);
-    app.connectionStatusForTest(_mid, ConnectionStatus.connected);
-    final machine = app.stateOf(_mid)!..nodeOnline = false;
-    PhoneMachineStatus status() => phoneMachineStatusOf(machine);
+  group('its key removed while it is off,', () {
+    late AppNotifier app;
+    MachineState machine() => app.stateOf(_mid)!;
+    PhoneMachineStatus status() => phoneMachineStatusOf(machine());
     Future<void> until(bool Function() done) async {
       for (var i = 0; i < 200 && !done(); i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -325,33 +328,61 @@ void main() {
       expect(done(), isTrue);
     }
 
-    // Not confirmed: nothing says it is gone.
-    backend.appendsLost = true;
-    expect(await app.removeDevice(boxPub, machineId: _mid), 'UNCONFIRMED');
-    expect(machine.linkAsk, isNull);
-    expect(status(), PhoneMachineStatus.offline);
+    Future<void> signedInAgain(int seed) async {
+      final again = await E2eeIdentity.fromSeed(List.filled(32, seed));
+      await backend.add(again, 'machine', _mid, 'Studio');
+      await app.deviceLog!.refresh();
+      await until(() => !machine().needsLink);
+      expect(status(), PhoneMachineStatus.offline);
+    }
 
-    backend.appendsLost = false;
-    expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
-    await until(() => machine.linkAsk == LinkAsk.removed);
-    expect(status(), PhoneMachineStatus.needsPassword);
+    setUp(() async {
+      await backend.add(box, 'machine', _mid, 'Studio');
+      app = await launch(status: 'offline');
+      expect(status(), PhoneMachineStatus.offline);
+    });
 
-    // As the app opens again: nothing in memory, and its dial finds no key here.
-    machine
-      ..needsLink = false
-      ..linkAsk = null;
-    expect(status(), PhoneMachineStatus.offline);
-    app.localFailureForTest(_mid, 4404, 'NO_PEER_LINK');
-    await until(() => machine.linkAsk == LinkAsk.removed);
-    expect(status(), PhoneMachineStatus.needsPassword);
+    test(
+      'it is offline until the list has it, and once it has a new key',
+      () async {
+        backend.appendsLost = true;
+        expect(await app.removeDevice(boxPub, machineId: _mid), 'UNCONFIRMED');
+        expect(status(), PhoneMachineStatus.offline);
 
-    // Signed in again, and off: an ordinary computer.
-    final again = await E2eeIdentity.fromSeed(List.filled(32, 4));
-    await backend.add(again, 'machine', _mid, 'Studio');
-    await app.deviceLog!.refresh();
-    await until(() => !machine.needsLink);
-    expect(status(), PhoneMachineStatus.offline);
-    app.handleAppPaused();
+        backend.appendsLost = false;
+        expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+        await until(() => machine().linkAsk == LinkAsk.removed);
+        expect(status(), PhoneMachineStatus.needsPassword);
+
+        await signedInAgain(4);
+      },
+    );
+
+    test('the app opened again says so, by itself', () async {
+      expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+      app.handleAppPaused();
+      app = await launch(status: 'offline', viewer: app.viewer);
+      await until(() => machine().linkAsk == LinkAsk.removed);
+      expect(status(), PhoneMachineStatus.needsPassword);
+
+      await signedInAgain(4);
+    });
+
+    test(
+      'its next key, asked to go and not confirmed, is not said to be gone',
+      () async {
+        expect(await app.removeDevice(boxPub, machineId: _mid), isNull);
+        await until(() => machine().linkAsk == LinkAsk.removed);
+        await signedInAgain(4);
+        final next = backend.state.active.values
+            .singleWhere((m) => m.machineId == _mid)
+            .pub;
+        backend.appendsLost = true;
+        expect(await app.removeDevice(next, machineId: _mid), 'UNCONFIRMED');
+        expect(machine().linkAsk, isNull);
+        expect(status(), PhoneMachineStatus.offline);
+      },
+    );
   });
 
   test('a computer the list never had a key of is not removed', () async {

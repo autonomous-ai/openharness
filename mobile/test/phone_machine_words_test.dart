@@ -167,6 +167,19 @@ void main() {
     },
   );
 
+  testWidgets('Computers: one on its way out says only that', (tester) async {
+    final app = _Removing();
+    addTearDown(app.dispose);
+    app.machines = [machine('studio')];
+    app.machineStates['studio'] = MachineState(machine('studio'))
+      ..nodeOnline = false
+      ..needsLink = true
+      ..linkAsk = LinkAsk.removed;
+    await tester.pumpWidget(MaterialApp(home: MachinesTab(notifier: app)));
+    expect(find.text('removing…'), findsOneWidget);
+    expect(anyText('was removed'), findsNothing);
+  });
+
   testWidgets(
     'Computers: one that is off and only held back, or not known to be removed, is offline',
     (tester) async {
@@ -299,4 +312,16 @@ void main() {
     expect(find.text('computer offline'), findsOneWidget);
     expect(anyText('asleep'), findsNothing);
   });
+}
+
+class _Removing extends AppNotifier {
+  _Removing()
+    : super(
+        config: AppConfig.dev,
+        authSession: AuthSession(),
+        configStore: null,
+      );
+
+  @override
+  bool machineRemoving(String machineId) => true;
 }

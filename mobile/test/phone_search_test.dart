@@ -18,6 +18,7 @@ import 'package:harness_mobile/phone/resume_agent.dart';
 import 'package:harness_mobile/phone/terminal_search.dart';
 import 'package:harness_mobile/phone/tty_controls.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/viewer/device_log_sync.dart' show LinkAsk;
 import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
@@ -1082,6 +1083,23 @@ void main() {
         'second',
         'third',
       ]);
+    });
+
+    test('a computer that is off and then said to be removed is not asked to be started', () {
+      final machine = _machine('box', [])
+        ..nodeOnline = false
+        ..needsLink = true;
+      final app = _app([machine]);
+      addTearDown(app.dispose);
+      final cache = PhoneSearchCatalogCache();
+      String said() => cache
+          .read(app)
+          .singleWhere((r) => r.kind == PhoneDestinationKind.machine)
+          .detail;
+      expect(said(), 'Tim isn’t running there');
+
+      machine.linkAsk = LinkAsk.removed;
+      expect(said(), 'Tap to see why');
     });
 
     test('an agent that starts working stays where it is', () {

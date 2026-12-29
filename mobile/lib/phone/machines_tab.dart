@@ -370,7 +370,13 @@ class _Body extends StatelessWidget {
         notifier.isNewMachine(machineId) && status == PhoneMachineStatus.ready;
     return FindRow(
       title: state.machine.displayName,
-      detail: ownLine ? detail : null,
+      // While it goes, nothing to do about it.
+      detail:
+          ownLine &&
+              !(state.linkAsk == LinkAsk.removed &&
+                  notifier.machineRemoving(machineId))
+          ? detail
+          : null,
       // One that was removed says what to do at its end: never cut, at a large text size either.
       detailLines: state.linkAsk == LinkAsk.removed ? 12 : 1,
       minHeight: ownLine ? FindRow.height : _gatheredRowHeight,

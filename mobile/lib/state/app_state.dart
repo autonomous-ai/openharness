@@ -3260,6 +3260,8 @@ class AppNotifier extends ChangeNotifier {
     final machine = machineStates[machineId];
     if (_disposed || machine == null) return;
     final open = !machine.needsLink;
+    // What was said of the key before this one is over.
+    if (open) machine.linkAsk = null;
     // Flagged before its socket goes, as [unlinkMachine] does.
     machine
       ..takenOut = true
@@ -5089,7 +5091,7 @@ class AppNotifier extends ChangeNotifier {
     if (!visible.contains(selectedMachineId)) {
       selectedMachineId = machines.first.machineId;
     }
-    final dial = <MachineState>[];
+    final dial = <MachineState>[], down = <MachineState>[];
     for (final machine in machines) {
       final state = machineStates[machine.machineId]!;
       // ⚠️ **A machine the account says is down is not dialled, and this is the
@@ -5126,6 +5128,7 @@ class AppNotifier extends ChangeNotifier {
       // the thing that breaks if it ever gains an await before the assignment.
       if (_nodeOnlineFromStatus(machine.status) == false) {
         StartupTrace.mark('skipped offline machine ${machine.machineId}');
+        down.add(state);
         continue;
       }
       // Held until the launch's own terminal is up — see [_launchMachineId]. The cached ones were
@@ -5137,6 +5140,30 @@ class AppNotifier extends ChangeNotifier {
       dial.add(state);
     }
     unawaited(_connectAfterDeviceLog(dial, load: true));
+    unawaited(_sayRemovedWhileDown(down));
+  }
+
+  /// Has those of [down] whose key the log took out say so: not dialled, no refusal tells it of them.
+  Future<void> _sayRemovedWhileDown(List<MachineState> down) async {
+    var said = false;
+    for (final machine in down) {
+      final machineId = machine.machine.machineId;
+      if (machine.needsLink || await _linkAskOf(machineId) != LinkAsk.removed) {
+        continue;
+      }
+      if (_disposed ||
+          machine.needsLink ||
+          !identical(machineStates[machineId], machine)) {
+        continue;
+      }
+      machine
+        ..needsLink = true
+        ..agentLoadStatus = AgentLoadStatus.needsLink;
+      _setLinkAsk(machine, LinkAsk.removed);
+      said = true;
+    }
+    // One whose new key came in meanwhile is dialled.
+    if (said) await _redialNewlyTrusted();
   }
 
   /// Dial [states]: at once a machine this phone holds a key for, one already locked
@@ -14283,8 +14310,8 @@ class AppNotifier extends ChangeNotifier {
   /// [deafMachineListInterval] otherwise — one that is on but not connected (still connecting, or
   /// locked). A minute after the window ([_machineReadEvery]).
   ///
-  /// "Asleep" is what its row on the Computers screen says (`phoneMachineStatusOf`): the machine
-  /// reported off. A machine with no state yet counts as not asleep — the slower, safer interval.
+  /// "Asleep" is what its row on the Computers screen calls offline (`phoneMachineStatusOf`): the machine
+  /// reported off, its key not removed. A machine with no state yet counts as not asleep — the slower, safer interval.
   Duration _deafPollIntervalNow() => _machineReadEvery(_deafPollFastBeat());
 
   Duration _deafPollFastBeat() {
