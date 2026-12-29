@@ -61,6 +61,7 @@ import 'delete_agent_dialog.dart';
 import 'restart_agent_action.dart';
 import 'terminal_panel.dart';
 import 'harness_activity_mark.dart';
+import 'native_webview_host.dart';
 import 'web_pane_panel.dart';
 import 'transient_menus.dart';
 import 'pane_resize_handle.dart';
@@ -2211,8 +2212,9 @@ class _PaneCell extends StatelessWidget {
       child: Listener(
         // The same press selects the pane and reaches its terminal or viewer.
         behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) {
+        onPointerDown: (event) {
           notifier.focusPane(pane.id);
+          PageKeyboard.pointedAt(notifier, press: event.position);
           // The keys typed right behind the click are this pane's on macOS, which keeps letters
           // on their way by the click's time as it moves. On Linux, opening the new input at once
           // typed letters still on their way into the new pane, so the focus moves at Flutter's
@@ -2694,6 +2696,7 @@ class _PaneContent extends StatelessWidget {
           machineId: pane.machineId,
           agentId: owner,
           thisComputer: machine?.isLocalMachine == true,
+          pane: pane,
           visible: visible,
           compactHeader: swarmMode,
           paneDrag: carry(constraints),

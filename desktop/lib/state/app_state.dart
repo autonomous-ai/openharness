@@ -14593,6 +14593,9 @@ class AppNotifier extends ChangeNotifier {
         !activeSwarm.panes.contains(source)) {
       return 'This monitor is no longer active.';
     }
+    // Ask assistant and Open are the Monitor's own actions, its buttons the person pressed, so they move pane focus
+    // as the Monitor's page asks (#6414 keeps them). Only the Monitor's page, on its own origin, reaches here
+    // (WebPanePanel's HarnessHost channel); no other page's message moves a pane.
     if (action['action'] == 'assistant') {
       final terminal = activeSwarm.panes
           .where(

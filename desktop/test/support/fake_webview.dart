@@ -37,6 +37,9 @@ class FakeWebViewController extends PlatformWebViewController {
   final FakeWebViewPlatform _platform;
   final loads = <Uri>[];
   final scripts = <String>[];
+
+  /// The page's JavaScript channels, so a test can post as the page does.
+  final channels = <JavaScriptChannelParams>[];
   int reloads = 0;
   FakeNavigationDelegate? delegate;
 
@@ -55,6 +58,7 @@ class FakeWebViewController extends PlatformWebViewController {
     JavaScriptChannelParams javaScriptChannelParams,
   ) async {
     await _platform.channelGate?.future;
+    channels.add(javaScriptChannelParams);
   }
 
   @override
@@ -72,9 +76,12 @@ class FakeWebViewController extends PlatformWebViewController {
     scripts.add(javaScript);
   }
 
+  /// Where the page went by itself (a link it followed), which the app never loaded.
+  String? navigatedTo;
+
   @override
   Future<String?> currentUrl() async =>
-      loads.isEmpty ? null : loads.last.toString();
+      navigatedTo ?? (loads.isEmpty ? null : loads.last.toString());
 
   @override
   Future<void> setBackgroundColor(Color color) async {}

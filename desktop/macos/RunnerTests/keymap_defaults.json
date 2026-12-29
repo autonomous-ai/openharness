@@ -1,0 +1,2701 @@
+{
+ "contexts": {
+  "picker": [
+   {
+    "command": "navigation.commands",
+    "hint": "⇧⌘P",
+    "keys": [
+     "cmd+shift+p"
+    ],
+    "menuAction": "commands",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.new",
+    "hint": "⌘T",
+    "keys": [
+     "cmd+t"
+    ],
+    "menuAction": "new",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.close",
+    "hint": "⌘W",
+    "keys": [
+     "cmd+w"
+    ],
+    "menuAction": "closeActive",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.next",
+    "hint": "⌥⌘→",
+    "keys": [
+     "alt+cmd+right"
+    ],
+    "menuAction": "next",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.next",
+    "hint": "⌃⇥",
+    "keys": [
+     "ctrl+tab"
+    ],
+    "menuAction": "next",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.previous",
+    "hint": "⌥⌘←",
+    "keys": [
+     "alt+cmd+left"
+    ],
+    "menuAction": "previous",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.previous",
+    "hint": "⌃⇧⇥",
+    "keys": [
+     "ctrl+shift+tab"
+    ],
+    "menuAction": "previous",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.rename",
+    "hint": "⇧⌘R",
+    "keys": [
+     "cmd+shift+r"
+    ],
+    "menuAction": "renameActive",
+    "repeatable": false
+   },
+   {
+    "command": "navigation.back",
+    "hint": "⌘[",
+    "keys": [
+     "cmd+bracketleft"
+    ],
+    "menuAction": "historyBack",
+    "repeatable": true
+   },
+   {
+    "command": "navigation.forward",
+    "hint": "⌘]",
+    "keys": [
+     "cmd+bracketright"
+    ],
+    "menuAction": "historyForward",
+    "repeatable": true
+   },
+   {
+    "command": "navigation.needs_input",
+    "hint": "⇧⌘I",
+    "keys": [
+     "cmd+shift+i"
+    ],
+    "menuAction": "notifications",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_1",
+    "hint": "⌘1",
+    "keys": [
+     "cmd+1"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_2",
+    "hint": "⌘2",
+    "keys": [
+     "cmd+2"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_3",
+    "hint": "⌘3",
+    "keys": [
+     "cmd+3"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_4",
+    "hint": "⌘4",
+    "keys": [
+     "cmd+4"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_5",
+    "hint": "⌘5",
+    "keys": [
+     "cmd+5"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_6",
+    "hint": "⌘6",
+    "keys": [
+     "cmd+6"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_7",
+    "hint": "⌘7",
+    "keys": [
+     "cmd+7"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_8",
+    "hint": "⌘8",
+    "keys": [
+     "cmd+8"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_9",
+    "hint": "⌘9",
+    "keys": [
+     "cmd+9"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "pane.focus_left",
+    "hint": "⌘H",
+    "keys": [
+     "cmd+h"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_left",
+    "hint": "⌘←",
+    "keys": [
+     "cmd+left"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_right",
+    "hint": "⌘L",
+    "keys": [
+     "cmd+l"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_right",
+    "hint": "⌘→",
+    "keys": [
+     "cmd+right"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_above",
+    "hint": "⌘K",
+    "keys": [
+     "cmd+k"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_above",
+    "hint": "⌘↑",
+    "keys": [
+     "cmd+up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_below",
+    "hint": "⌘J",
+    "keys": [
+     "cmd+j"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_below",
+    "hint": "⌘↓",
+    "keys": [
+     "cmd+down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_left",
+    "hint": "⇧⌘←",
+    "keys": [
+     "cmd+shift+left"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_right",
+    "hint": "⇧⌘→",
+    "keys": [
+     "cmd+shift+right"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_up",
+    "hint": "⇧⌘↑",
+    "keys": [
+     "cmd+shift+up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_down",
+    "hint": "⇧⌘↓",
+    "keys": [
+     "cmd+shift+down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_to_tab",
+    "hint": "⇧⌘M",
+    "keys": [
+     "cmd+shift+m"
+    ],
+    "menuAction": "movePaneToTab",
+    "repeatable": false
+   },
+   {
+    "command": "picker.add_here",
+    "hint": "⌘↵",
+    "keys": [
+     "cmd+enter"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "pane.close",
+    "hint": "⇧⌘W",
+    "keys": [
+     "cmd+shift+w"
+    ],
+    "menuAction": "closePane",
+    "repeatable": false
+   },
+   {
+    "command": "pane.layout",
+    "hint": "⇧⌘L",
+    "keys": [
+     "cmd+shift+l"
+    ],
+    "menuAction": "layout",
+    "repeatable": false
+   },
+   {
+    "command": "picker.refresh",
+    "hint": "⌘R",
+    "keys": [
+     "cmd+r"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "pane.split_down",
+    "hint": "⌘D",
+    "keys": [
+     "cmd+d"
+    ],
+    "menuAction": "splitDown",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.find",
+    "hint": "⌘F",
+    "keys": [
+     "cmd+f"
+    ],
+    "menuAction": "findTerminal",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.find_next",
+    "hint": "⌘G",
+    "keys": [
+     "cmd+g"
+    ],
+    "menuAction": "findNext",
+    "repeatable": true
+   },
+   {
+    "command": "terminal.find_previous",
+    "hint": "⇧⌘G",
+    "keys": [
+     "cmd+shift+g"
+    ],
+    "menuAction": "findPrevious",
+    "repeatable": true
+   },
+   {
+    "command": "agent.open",
+    "hint": "⌘O",
+    "keys": [
+     "cmd+o"
+    ],
+    "menuAction": "addAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.new",
+    "hint": "⌘N",
+    "keys": [
+     "cmd+n"
+    ],
+    "menuAction": "newAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.share",
+    "hint": "⇧⌘S",
+    "keys": [
+     "cmd+shift+s"
+    ],
+    "menuAction": "shareAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.clone",
+    "hint": "⇧⌘N",
+    "keys": [
+     "cmd+shift+n"
+    ],
+    "menuAction": "cloneAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.restart",
+    "hint": "⇧⌘E",
+    "keys": [
+     "cmd+shift+e"
+    ],
+    "menuAction": "restartAgent",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.new",
+    "hint": "⇧⌘T",
+    "keys": [
+     "cmd+shift+t"
+    ],
+    "menuAction": "newTerminal",
+    "repeatable": false
+   },
+   {
+    "command": "machines.list",
+    "hint": "⌘M",
+    "keys": [
+     "cmd+m"
+    ],
+    "menuAction": "machineList",
+    "repeatable": false
+   },
+   {
+    "command": "models.list",
+    "hint": "⌘I",
+    "keys": [
+     "cmd+i"
+    ],
+    "menuAction": "models",
+    "repeatable": false
+   },
+   {
+    "command": "harnesses.list",
+    "hint": "⌘P",
+    "keys": [
+     "cmd+p"
+    ],
+    "menuAction": "sessions",
+    "repeatable": false
+   },
+   {
+    "command": "task.route",
+    "hint": "⌘B",
+    "keys": [
+     "cmd+b"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "agent_messages.activity",
+    "hint": "⇧⌘Y",
+    "keys": [
+     "cmd+shift+y"
+    ],
+    "menuAction": "toggleTabActivity",
+    "repeatable": false
+   },
+   {
+    "command": "pane.toggle_shading",
+    "hint": "⇧⌘F",
+    "keys": [
+     "cmd+shift+f"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "app.store",
+    "hint": "⌃⌘S",
+    "keys": [
+     "ctrl+cmd+s"
+    ],
+    "menuAction": "store",
+    "repeatable": false
+   },
+   {
+    "command": "app.settings",
+    "hint": "⌘,",
+    "keys": [
+     "cmd+comma"
+    ],
+    "menuAction": "settings",
+    "repeatable": false
+   },
+   {
+    "command": "keyboard.help",
+    "hint": "⌘/",
+    "keys": [
+     "cmd+slash"
+    ],
+    "menuAction": "showShortcuts",
+    "repeatable": false
+   },
+   {
+    "command": "app.debug",
+    "hint": "⇧⌘D",
+    "keys": [
+     "cmd+shift+d"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "app.onboarding_review",
+    "hint": "⌥⇧⌘O",
+    "keys": [
+     "alt+cmd+shift+o"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.next",
+    "hint": "↓",
+    "keys": [
+     "down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.next",
+    "hint": "⌃N",
+    "keys": [
+     "ctrl+n"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.next",
+    "hint": "⌃J",
+    "keys": [
+     "ctrl+j"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.previous",
+    "hint": "↑",
+    "keys": [
+     "up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.previous",
+    "hint": "⌃P",
+    "keys": [
+     "ctrl+p"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.previous",
+    "hint": "⌃K",
+    "keys": [
+     "ctrl+k"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.control_next",
+    "hint": "→",
+    "keys": [
+     "right"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.control_previous",
+    "hint": "←",
+    "keys": [
+     "left"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.page_up",
+    "hint": "Page Up",
+    "keys": [
+     "pageup"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.page_down",
+    "hint": "Page Down",
+    "keys": [
+     "pagedown"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.preview_up",
+    "hint": "⇧↑",
+    "keys": [
+     "shift+up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.preview_down",
+    "hint": "⇧↓",
+    "keys": [
+     "shift+down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.accept",
+    "hint": "↵",
+    "keys": [
+     "enter"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.accept",
+    "hint": "⌃M",
+    "keys": [
+     "ctrl+m"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.refresh",
+    "hint": "⌃R",
+    "keys": [
+     "ctrl+r"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_toggle",
+    "hint": "⌃S",
+    "keys": [
+     "ctrl+s"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_more",
+    "hint": "⌃.",
+    "keys": [
+     "ctrl+period"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_rename",
+    "hint": "⌃⇧R",
+    "keys": [
+     "ctrl+shift+r"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_settings",
+    "hint": "⌃L",
+    "keys": [
+     "ctrl+l"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_link",
+    "hint": "⌃⇧L",
+    "keys": [
+     "ctrl+shift+l"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_add_api",
+    "hint": "⌃⇧A",
+    "keys": [
+     "ctrl+shift+a"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_remove",
+    "hint": "⌃⇧⌫",
+    "keys": [
+     "ctrl+shift+backspace"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_filter",
+    "hint": "⌃⇧F",
+    "keys": [
+     "ctrl+shift+f"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_sort",
+    "hint": "⌃⇧S",
+    "keys": [
+     "ctrl+shift+s"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.complete",
+    "hint": "⇥",
+    "keys": [
+     "tab"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.complete",
+    "hint": "⌃I",
+    "keys": [
+     "ctrl+i"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.complete_back",
+    "hint": "⇧⇥",
+    "keys": [
+     "shift+tab"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.more_options",
+    "hint": "⌘.",
+    "keys": [
+     "cmd+period"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.delete",
+    "hint": "⇧⌘⌫",
+    "keys": [
+     "cmd+shift+backspace"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "creation.project_browse",
+    "hint": "⌃O",
+    "keys": [
+     "ctrl+o"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.toggle_preview",
+    "hint": "⌃/",
+    "keys": [
+     "ctrl+slash"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_1",
+    "hint": "⌥1",
+    "keys": [
+     "alt+1"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_2",
+    "hint": "⌥2",
+    "keys": [
+     "alt+2"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_3",
+    "hint": "⌥3",
+    "keys": [
+     "alt+3"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_4",
+    "hint": "⌥4",
+    "keys": [
+     "alt+4"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_5",
+    "hint": "⌥5",
+    "keys": [
+     "alt+5"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_6",
+    "hint": "⌥6",
+    "keys": [
+     "alt+6"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_7",
+    "hint": "⌥7",
+    "keys": [
+     "alt+7"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_8",
+    "hint": "⌥8",
+    "keys": [
+     "alt+8"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_9",
+    "hint": "⌥9",
+    "keys": [
+     "alt+9"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.cancel",
+    "hint": "Esc",
+    "keys": [
+     "escape"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.cancel",
+    "hint": "⌃C",
+    "keys": [
+     "ctrl+c"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.cancel",
+    "hint": "⌃G",
+    "keys": [
+     "ctrl+g"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.cancel",
+    "hint": "⌃[",
+    "keys": [
+     "ctrl+bracketleft"
+    ],
+    "repeatable": false
+   }
+  ],
+  "project": [
+   {
+    "command": "navigation.commands",
+    "hint": "⇧⌘P",
+    "keys": [
+     "cmd+shift+p"
+    ],
+    "menuAction": "commands",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.new",
+    "hint": "⌘T",
+    "keys": [
+     "cmd+t"
+    ],
+    "menuAction": "new",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.close",
+    "hint": "⌘W",
+    "keys": [
+     "cmd+w"
+    ],
+    "menuAction": "closeActive",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.next",
+    "hint": "⌥⌘→",
+    "keys": [
+     "alt+cmd+right"
+    ],
+    "menuAction": "next",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.next",
+    "hint": "⌃⇥",
+    "keys": [
+     "ctrl+tab"
+    ],
+    "menuAction": "next",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.previous",
+    "hint": "⌥⌘←",
+    "keys": [
+     "alt+cmd+left"
+    ],
+    "menuAction": "previous",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.previous",
+    "hint": "⌃⇧⇥",
+    "keys": [
+     "ctrl+shift+tab"
+    ],
+    "menuAction": "previous",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.rename",
+    "hint": "⇧⌘R",
+    "keys": [
+     "cmd+shift+r"
+    ],
+    "menuAction": "renameActive",
+    "repeatable": false
+   },
+   {
+    "command": "navigation.back",
+    "hint": "⌘[",
+    "keys": [
+     "cmd+bracketleft"
+    ],
+    "menuAction": "historyBack",
+    "repeatable": true
+   },
+   {
+    "command": "navigation.forward",
+    "hint": "⌘]",
+    "keys": [
+     "cmd+bracketright"
+    ],
+    "menuAction": "historyForward",
+    "repeatable": true
+   },
+   {
+    "command": "navigation.needs_input",
+    "hint": "⇧⌘I",
+    "keys": [
+     "cmd+shift+i"
+    ],
+    "menuAction": "notifications",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_1",
+    "hint": "⌘1",
+    "keys": [
+     "cmd+1"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_2",
+    "hint": "⌘2",
+    "keys": [
+     "cmd+2"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_3",
+    "hint": "⌘3",
+    "keys": [
+     "cmd+3"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_4",
+    "hint": "⌘4",
+    "keys": [
+     "cmd+4"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_5",
+    "hint": "⌘5",
+    "keys": [
+     "cmd+5"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_6",
+    "hint": "⌘6",
+    "keys": [
+     "cmd+6"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_7",
+    "hint": "⌘7",
+    "keys": [
+     "cmd+7"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_8",
+    "hint": "⌘8",
+    "keys": [
+     "cmd+8"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_9",
+    "hint": "⌘9",
+    "keys": [
+     "cmd+9"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "pane.focus_left",
+    "hint": "⌘H",
+    "keys": [
+     "cmd+h"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_left",
+    "hint": "⌘←",
+    "keys": [
+     "cmd+left"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_right",
+    "hint": "⌘L",
+    "keys": [
+     "cmd+l"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_right",
+    "hint": "⌘→",
+    "keys": [
+     "cmd+right"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_above",
+    "hint": "⌘K",
+    "keys": [
+     "cmd+k"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_above",
+    "hint": "⌘↑",
+    "keys": [
+     "cmd+up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_below",
+    "hint": "⌘J",
+    "keys": [
+     "cmd+j"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_below",
+    "hint": "⌘↓",
+    "keys": [
+     "cmd+down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_left",
+    "hint": "⇧⌘←",
+    "keys": [
+     "cmd+shift+left"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_right",
+    "hint": "⇧⌘→",
+    "keys": [
+     "cmd+shift+right"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_up",
+    "hint": "⇧⌘↑",
+    "keys": [
+     "cmd+shift+up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_down",
+    "hint": "⇧⌘↓",
+    "keys": [
+     "cmd+shift+down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_to_tab",
+    "hint": "⇧⌘M",
+    "keys": [
+     "cmd+shift+m"
+    ],
+    "menuAction": "movePaneToTab",
+    "repeatable": false
+   },
+   {
+    "command": "picker.add_here",
+    "hint": "⌘↵",
+    "keys": [
+     "cmd+enter"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "pane.close",
+    "hint": "⇧⌘W",
+    "keys": [
+     "cmd+shift+w"
+    ],
+    "menuAction": "closePane",
+    "repeatable": false
+   },
+   {
+    "command": "pane.layout",
+    "hint": "⇧⌘L",
+    "keys": [
+     "cmd+shift+l"
+    ],
+    "menuAction": "layout",
+    "repeatable": false
+   },
+   {
+    "command": "picker.refresh",
+    "hint": "⌘R",
+    "keys": [
+     "cmd+r"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "pane.split_down",
+    "hint": "⌘D",
+    "keys": [
+     "cmd+d"
+    ],
+    "menuAction": "splitDown",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.find",
+    "hint": "⌘F",
+    "keys": [
+     "cmd+f"
+    ],
+    "menuAction": "findTerminal",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.find_next",
+    "hint": "⌘G",
+    "keys": [
+     "cmd+g"
+    ],
+    "menuAction": "findNext",
+    "repeatable": true
+   },
+   {
+    "command": "terminal.find_previous",
+    "hint": "⇧⌘G",
+    "keys": [
+     "cmd+shift+g"
+    ],
+    "menuAction": "findPrevious",
+    "repeatable": true
+   },
+   {
+    "command": "agent.open",
+    "hint": "⌘O",
+    "keys": [
+     "cmd+o"
+    ],
+    "menuAction": "addAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.new",
+    "hint": "⌘N",
+    "keys": [
+     "cmd+n"
+    ],
+    "menuAction": "newAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.share",
+    "hint": "⇧⌘S",
+    "keys": [
+     "cmd+shift+s"
+    ],
+    "menuAction": "shareAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.clone",
+    "hint": "⇧⌘N",
+    "keys": [
+     "cmd+shift+n"
+    ],
+    "menuAction": "cloneAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.restart",
+    "hint": "⇧⌘E",
+    "keys": [
+     "cmd+shift+e"
+    ],
+    "menuAction": "restartAgent",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.new",
+    "hint": "⇧⌘T",
+    "keys": [
+     "cmd+shift+t"
+    ],
+    "menuAction": "newTerminal",
+    "repeatable": false
+   },
+   {
+    "command": "machines.list",
+    "hint": "⌘M",
+    "keys": [
+     "cmd+m"
+    ],
+    "menuAction": "machineList",
+    "repeatable": false
+   },
+   {
+    "command": "models.list",
+    "hint": "⌘I",
+    "keys": [
+     "cmd+i"
+    ],
+    "menuAction": "models",
+    "repeatable": false
+   },
+   {
+    "command": "harnesses.list",
+    "hint": "⌘P",
+    "keys": [
+     "cmd+p"
+    ],
+    "menuAction": "sessions",
+    "repeatable": false
+   },
+   {
+    "command": "task.route",
+    "hint": "⌘B",
+    "keys": [
+     "cmd+b"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "agent_messages.activity",
+    "hint": "⇧⌘Y",
+    "keys": [
+     "cmd+shift+y"
+    ],
+    "menuAction": "toggleTabActivity",
+    "repeatable": false
+   },
+   {
+    "command": "pane.toggle_shading",
+    "hint": "⇧⌘F",
+    "keys": [
+     "cmd+shift+f"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "app.store",
+    "hint": "⌃⌘S",
+    "keys": [
+     "ctrl+cmd+s"
+    ],
+    "menuAction": "store",
+    "repeatable": false
+   },
+   {
+    "command": "app.settings",
+    "hint": "⌘,",
+    "keys": [
+     "cmd+comma"
+    ],
+    "menuAction": "settings",
+    "repeatable": false
+   },
+   {
+    "command": "keyboard.help",
+    "hint": "⌘/",
+    "keys": [
+     "cmd+slash"
+    ],
+    "menuAction": "showShortcuts",
+    "repeatable": false
+   },
+   {
+    "command": "app.debug",
+    "hint": "⇧⌘D",
+    "keys": [
+     "cmd+shift+d"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "app.onboarding_review",
+    "hint": "⌥⇧⌘O",
+    "keys": [
+     "alt+cmd+shift+o"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.next",
+    "hint": "↓",
+    "keys": [
+     "down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.next",
+    "hint": "⌃N",
+    "keys": [
+     "ctrl+n"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.next",
+    "hint": "⌃J",
+    "keys": [
+     "ctrl+j"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.previous",
+    "hint": "↑",
+    "keys": [
+     "up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.previous",
+    "hint": "⌃P",
+    "keys": [
+     "ctrl+p"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.previous",
+    "hint": "⌃K",
+    "keys": [
+     "ctrl+k"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.control_next",
+    "hint": "→",
+    "keys": [
+     "right"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.control_previous",
+    "hint": "←",
+    "keys": [
+     "left"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.page_up",
+    "hint": "Page Up",
+    "keys": [
+     "pageup"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.page_down",
+    "hint": "Page Down",
+    "keys": [
+     "pagedown"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.preview_up",
+    "hint": "⇧↑",
+    "keys": [
+     "shift+up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.preview_down",
+    "hint": "⇧↓",
+    "keys": [
+     "shift+down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.accept",
+    "hint": "↵",
+    "keys": [
+     "enter"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.accept",
+    "hint": "⌃M",
+    "keys": [
+     "ctrl+m"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.refresh",
+    "hint": "⌃R",
+    "keys": [
+     "ctrl+r"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_toggle",
+    "hint": "⌃S",
+    "keys": [
+     "ctrl+s"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_more",
+    "hint": "⌃.",
+    "keys": [
+     "ctrl+period"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_rename",
+    "hint": "⌃⇧R",
+    "keys": [
+     "ctrl+shift+r"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_settings",
+    "hint": "⌃L",
+    "keys": [
+     "ctrl+l"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_link",
+    "hint": "⌃⇧L",
+    "keys": [
+     "ctrl+shift+l"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_add_api",
+    "hint": "⌃⇧A",
+    "keys": [
+     "ctrl+shift+a"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_remove",
+    "hint": "⌃⇧⌫",
+    "keys": [
+     "ctrl+shift+backspace"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_filter",
+    "hint": "⌃⇧F",
+    "keys": [
+     "ctrl+shift+f"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.resource_sort",
+    "hint": "⌃⇧S",
+    "keys": [
+     "ctrl+shift+s"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.complete",
+    "hint": "⇥",
+    "keys": [
+     "tab"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.complete",
+    "hint": "⌃I",
+    "keys": [
+     "ctrl+i"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.complete_back",
+    "hint": "⇧⇥",
+    "keys": [
+     "shift+tab"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "picker.more_options",
+    "hint": "⌘.",
+    "keys": [
+     "cmd+period"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.delete",
+    "hint": "⇧⌘⌫",
+    "keys": [
+     "cmd+shift+backspace"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "creation.project_browse",
+    "hint": "⌃O",
+    "keys": [
+     "ctrl+o"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.toggle_preview",
+    "hint": "⌃/",
+    "keys": [
+     "ctrl+slash"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_1",
+    "hint": "⌥1",
+    "keys": [
+     "alt+1"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_2",
+    "hint": "⌥2",
+    "keys": [
+     "alt+2"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_3",
+    "hint": "⌥3",
+    "keys": [
+     "alt+3"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_4",
+    "hint": "⌥4",
+    "keys": [
+     "alt+4"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_5",
+    "hint": "⌥5",
+    "keys": [
+     "alt+5"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_6",
+    "hint": "⌥6",
+    "keys": [
+     "alt+6"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_7",
+    "hint": "⌥7",
+    "keys": [
+     "alt+7"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_8",
+    "hint": "⌥8",
+    "keys": [
+     "alt+8"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.pick_9",
+    "hint": "⌥9",
+    "keys": [
+     "alt+9"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.cancel",
+    "hint": "Esc",
+    "keys": [
+     "escape"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.cancel",
+    "hint": "⌃C",
+    "keys": [
+     "ctrl+c"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.cancel",
+    "hint": "⌃G",
+    "keys": [
+     "ctrl+g"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "picker.cancel",
+    "hint": "⌃[",
+    "keys": [
+     "ctrl+bracketleft"
+    ],
+    "repeatable": false
+   }
+  ],
+  "terminal": [
+   {
+    "command": "navigation.commands",
+    "hint": "⇧⌘P",
+    "keys": [
+     "cmd+shift+p"
+    ],
+    "menuAction": "commands",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.new",
+    "hint": "⌘T",
+    "keys": [
+     "cmd+t"
+    ],
+    "menuAction": "new",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.close",
+    "hint": "⌘W",
+    "keys": [
+     "cmd+w"
+    ],
+    "menuAction": "closeActive",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.next",
+    "hint": "⌥⌘→",
+    "keys": [
+     "alt+cmd+right"
+    ],
+    "menuAction": "next",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.next",
+    "hint": "⌃⇥",
+    "keys": [
+     "ctrl+tab"
+    ],
+    "menuAction": "next",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.previous",
+    "hint": "⌥⌘←",
+    "keys": [
+     "alt+cmd+left"
+    ],
+    "menuAction": "previous",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.previous",
+    "hint": "⌃⇧⇥",
+    "keys": [
+     "ctrl+shift+tab"
+    ],
+    "menuAction": "previous",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.rename",
+    "hint": "⇧⌘R",
+    "keys": [
+     "cmd+shift+r"
+    ],
+    "menuAction": "renameActive",
+    "repeatable": false
+   },
+   {
+    "command": "navigation.back",
+    "hint": "⌘[",
+    "keys": [
+     "cmd+bracketleft"
+    ],
+    "menuAction": "historyBack",
+    "repeatable": true
+   },
+   {
+    "command": "navigation.forward",
+    "hint": "⌘]",
+    "keys": [
+     "cmd+bracketright"
+    ],
+    "menuAction": "historyForward",
+    "repeatable": true
+   },
+   {
+    "command": "navigation.needs_input",
+    "hint": "⇧⌘I",
+    "keys": [
+     "cmd+shift+i"
+    ],
+    "menuAction": "notifications",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_1",
+    "hint": "⌘1",
+    "keys": [
+     "cmd+1"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_2",
+    "hint": "⌘2",
+    "keys": [
+     "cmd+2"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_3",
+    "hint": "⌘3",
+    "keys": [
+     "cmd+3"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_4",
+    "hint": "⌘4",
+    "keys": [
+     "cmd+4"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_5",
+    "hint": "⌘5",
+    "keys": [
+     "cmd+5"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_6",
+    "hint": "⌘6",
+    "keys": [
+     "cmd+6"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_7",
+    "hint": "⌘7",
+    "keys": [
+     "cmd+7"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_8",
+    "hint": "⌘8",
+    "keys": [
+     "cmd+8"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_9",
+    "hint": "⌘9",
+    "keys": [
+     "cmd+9"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "pane.focus_left",
+    "hint": "⌘H",
+    "keys": [
+     "cmd+h"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_left",
+    "hint": "⌘←",
+    "keys": [
+     "cmd+left"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_right",
+    "hint": "⌘L",
+    "keys": [
+     "cmd+l"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_right",
+    "hint": "⌘→",
+    "keys": [
+     "cmd+right"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_above",
+    "hint": "⌘K",
+    "keys": [
+     "cmd+k"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_above",
+    "hint": "⌘↑",
+    "keys": [
+     "cmd+up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_below",
+    "hint": "⌘J",
+    "keys": [
+     "cmd+j"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_below",
+    "hint": "⌘↓",
+    "keys": [
+     "cmd+down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_left",
+    "hint": "⇧⌘←",
+    "keys": [
+     "cmd+shift+left"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_right",
+    "hint": "⇧⌘→",
+    "keys": [
+     "cmd+shift+right"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_up",
+    "hint": "⇧⌘↑",
+    "keys": [
+     "cmd+shift+up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_down",
+    "hint": "⇧⌘↓",
+    "keys": [
+     "cmd+shift+down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_to_tab",
+    "hint": "⇧⌘M",
+    "keys": [
+     "cmd+shift+m"
+    ],
+    "menuAction": "movePaneToTab",
+    "repeatable": false
+   },
+   {
+    "command": "pane.zoom",
+    "hint": "⌘↵",
+    "keys": [
+     "cmd+enter"
+    ],
+    "menuAction": "zoomPane",
+    "repeatable": false
+   },
+   {
+    "command": "pane.close",
+    "hint": "⇧⌘W",
+    "keys": [
+     "cmd+shift+w"
+    ],
+    "menuAction": "closePane",
+    "repeatable": false
+   },
+   {
+    "command": "pane.layout",
+    "hint": "⇧⌘L",
+    "keys": [
+     "cmd+shift+l"
+    ],
+    "menuAction": "layout",
+    "repeatable": false
+   },
+   {
+    "command": "pane.split_right",
+    "hint": "⌘R",
+    "keys": [
+     "cmd+r"
+    ],
+    "menuAction": "splitRight",
+    "repeatable": false
+   },
+   {
+    "command": "pane.split_down",
+    "hint": "⌘D",
+    "keys": [
+     "cmd+d"
+    ],
+    "menuAction": "splitDown",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.find",
+    "hint": "⌘F",
+    "keys": [
+     "cmd+f"
+    ],
+    "menuAction": "findTerminal",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.find_next",
+    "hint": "⌘G",
+    "keys": [
+     "cmd+g"
+    ],
+    "menuAction": "findNext",
+    "repeatable": true
+   },
+   {
+    "command": "terminal.find_previous",
+    "hint": "⇧⌘G",
+    "keys": [
+     "cmd+shift+g"
+    ],
+    "menuAction": "findPrevious",
+    "repeatable": true
+   },
+   {
+    "command": "agent.open",
+    "hint": "⌘O",
+    "keys": [
+     "cmd+o"
+    ],
+    "menuAction": "addAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.new",
+    "hint": "⌘N",
+    "keys": [
+     "cmd+n"
+    ],
+    "menuAction": "newAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.share",
+    "hint": "⇧⌘S",
+    "keys": [
+     "cmd+shift+s"
+    ],
+    "menuAction": "shareAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.clone",
+    "hint": "⇧⌘N",
+    "keys": [
+     "cmd+shift+n"
+    ],
+    "menuAction": "cloneAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.restart",
+    "hint": "⇧⌘E",
+    "keys": [
+     "cmd+shift+e"
+    ],
+    "menuAction": "restartAgent",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.new",
+    "hint": "⇧⌘T",
+    "keys": [
+     "cmd+shift+t"
+    ],
+    "menuAction": "newTerminal",
+    "repeatable": false
+   },
+   {
+    "command": "machines.list",
+    "hint": "⌘M",
+    "keys": [
+     "cmd+m"
+    ],
+    "menuAction": "machineList",
+    "repeatable": false
+   },
+   {
+    "command": "models.list",
+    "hint": "⌘I",
+    "keys": [
+     "cmd+i"
+    ],
+    "menuAction": "models",
+    "repeatable": false
+   },
+   {
+    "command": "harnesses.list",
+    "hint": "⌘P",
+    "keys": [
+     "cmd+p"
+    ],
+    "menuAction": "sessions",
+    "repeatable": false
+   },
+   {
+    "command": "task.route",
+    "hint": "⌘B",
+    "keys": [
+     "cmd+b"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "agent_messages.activity",
+    "hint": "⇧⌘Y",
+    "keys": [
+     "cmd+shift+y"
+    ],
+    "menuAction": "toggleTabActivity",
+    "repeatable": false
+   },
+   {
+    "command": "pane.toggle_shading",
+    "hint": "⇧⌘F",
+    "keys": [
+     "cmd+shift+f"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "app.store",
+    "hint": "⌃⌘S",
+    "keys": [
+     "ctrl+cmd+s"
+    ],
+    "menuAction": "store",
+    "repeatable": false
+   },
+   {
+    "command": "app.settings",
+    "hint": "⌘,",
+    "keys": [
+     "cmd+comma"
+    ],
+    "menuAction": "settings",
+    "repeatable": false
+   },
+   {
+    "command": "keyboard.help",
+    "hint": "⌘/",
+    "keys": [
+     "cmd+slash"
+    ],
+    "menuAction": "showShortcuts",
+    "repeatable": false
+   },
+   {
+    "command": "app.debug",
+    "hint": "⇧⌘D",
+    "keys": [
+     "cmd+shift+d"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "app.onboarding_review",
+    "hint": "⌥⇧⌘O",
+    "keys": [
+     "alt+cmd+shift+o"
+    ],
+    "repeatable": false
+   }
+  ],
+  "workspace": [
+   {
+    "command": "navigation.commands",
+    "hint": "⇧⌘P",
+    "keys": [
+     "cmd+shift+p"
+    ],
+    "menuAction": "commands",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.new",
+    "hint": "⌘T",
+    "keys": [
+     "cmd+t"
+    ],
+    "menuAction": "new",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.close",
+    "hint": "⌘W",
+    "keys": [
+     "cmd+w"
+    ],
+    "menuAction": "closeActive",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.next",
+    "hint": "⌥⌘→",
+    "keys": [
+     "alt+cmd+right"
+    ],
+    "menuAction": "next",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.next",
+    "hint": "⌃⇥",
+    "keys": [
+     "ctrl+tab"
+    ],
+    "menuAction": "next",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.previous",
+    "hint": "⌥⌘←",
+    "keys": [
+     "alt+cmd+left"
+    ],
+    "menuAction": "previous",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.previous",
+    "hint": "⌃⇧⇥",
+    "keys": [
+     "ctrl+shift+tab"
+    ],
+    "menuAction": "previous",
+    "repeatable": true
+   },
+   {
+    "command": "swarm.rename",
+    "hint": "⇧⌘R",
+    "keys": [
+     "cmd+shift+r"
+    ],
+    "menuAction": "renameActive",
+    "repeatable": false
+   },
+   {
+    "command": "navigation.back",
+    "hint": "⌘[",
+    "keys": [
+     "cmd+bracketleft"
+    ],
+    "menuAction": "historyBack",
+    "repeatable": true
+   },
+   {
+    "command": "navigation.forward",
+    "hint": "⌘]",
+    "keys": [
+     "cmd+bracketright"
+    ],
+    "menuAction": "historyForward",
+    "repeatable": true
+   },
+   {
+    "command": "navigation.needs_input",
+    "hint": "⇧⌘I",
+    "keys": [
+     "cmd+shift+i"
+    ],
+    "menuAction": "notifications",
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_1",
+    "hint": "⌘1",
+    "keys": [
+     "cmd+1"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_2",
+    "hint": "⌘2",
+    "keys": [
+     "cmd+2"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_3",
+    "hint": "⌘3",
+    "keys": [
+     "cmd+3"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_4",
+    "hint": "⌘4",
+    "keys": [
+     "cmd+4"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_5",
+    "hint": "⌘5",
+    "keys": [
+     "cmd+5"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_6",
+    "hint": "⌘6",
+    "keys": [
+     "cmd+6"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_7",
+    "hint": "⌘7",
+    "keys": [
+     "cmd+7"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_8",
+    "hint": "⌘8",
+    "keys": [
+     "cmd+8"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "swarm.select_9",
+    "hint": "⌘9",
+    "keys": [
+     "cmd+9"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "pane.focus_left",
+    "hint": "⌘H",
+    "keys": [
+     "cmd+h"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_left",
+    "hint": "⌘←",
+    "keys": [
+     "cmd+left"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_right",
+    "hint": "⌘L",
+    "keys": [
+     "cmd+l"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_right",
+    "hint": "⌘→",
+    "keys": [
+     "cmd+right"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_above",
+    "hint": "⌘K",
+    "keys": [
+     "cmd+k"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_above",
+    "hint": "⌘↑",
+    "keys": [
+     "cmd+up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_below",
+    "hint": "⌘J",
+    "keys": [
+     "cmd+j"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.focus_below",
+    "hint": "⌘↓",
+    "keys": [
+     "cmd+down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_left",
+    "hint": "⇧⌘←",
+    "keys": [
+     "cmd+shift+left"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_right",
+    "hint": "⇧⌘→",
+    "keys": [
+     "cmd+shift+right"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_up",
+    "hint": "⇧⌘↑",
+    "keys": [
+     "cmd+shift+up"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_down",
+    "hint": "⇧⌘↓",
+    "keys": [
+     "cmd+shift+down"
+    ],
+    "repeatable": true
+   },
+   {
+    "command": "pane.move_to_tab",
+    "hint": "⇧⌘M",
+    "keys": [
+     "cmd+shift+m"
+    ],
+    "menuAction": "movePaneToTab",
+    "repeatable": false
+   },
+   {
+    "command": "pane.zoom",
+    "hint": "⌘↵",
+    "keys": [
+     "cmd+enter"
+    ],
+    "menuAction": "zoomPane",
+    "repeatable": false
+   },
+   {
+    "command": "pane.close",
+    "hint": "⇧⌘W",
+    "keys": [
+     "cmd+shift+w"
+    ],
+    "menuAction": "closePane",
+    "repeatable": false
+   },
+   {
+    "command": "pane.layout",
+    "hint": "⇧⌘L",
+    "keys": [
+     "cmd+shift+l"
+    ],
+    "menuAction": "layout",
+    "repeatable": false
+   },
+   {
+    "command": "pane.split_right",
+    "hint": "⌘R",
+    "keys": [
+     "cmd+r"
+    ],
+    "menuAction": "splitRight",
+    "repeatable": false
+   },
+   {
+    "command": "pane.split_down",
+    "hint": "⌘D",
+    "keys": [
+     "cmd+d"
+    ],
+    "menuAction": "splitDown",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.find",
+    "hint": "⌘F",
+    "keys": [
+     "cmd+f"
+    ],
+    "menuAction": "findTerminal",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.find_next",
+    "hint": "⌘G",
+    "keys": [
+     "cmd+g"
+    ],
+    "menuAction": "findNext",
+    "repeatable": true
+   },
+   {
+    "command": "terminal.find_previous",
+    "hint": "⇧⌘G",
+    "keys": [
+     "cmd+shift+g"
+    ],
+    "menuAction": "findPrevious",
+    "repeatable": true
+   },
+   {
+    "command": "agent.open",
+    "hint": "⌘O",
+    "keys": [
+     "cmd+o"
+    ],
+    "menuAction": "addAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.new",
+    "hint": "⌘N",
+    "keys": [
+     "cmd+n"
+    ],
+    "menuAction": "newAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.share",
+    "hint": "⇧⌘S",
+    "keys": [
+     "cmd+shift+s"
+    ],
+    "menuAction": "shareAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.clone",
+    "hint": "⇧⌘N",
+    "keys": [
+     "cmd+shift+n"
+    ],
+    "menuAction": "cloneAgent",
+    "repeatable": false
+   },
+   {
+    "command": "agent.restart",
+    "hint": "⇧⌘E",
+    "keys": [
+     "cmd+shift+e"
+    ],
+    "menuAction": "restartAgent",
+    "repeatable": false
+   },
+   {
+    "command": "terminal.new",
+    "hint": "⇧⌘T",
+    "keys": [
+     "cmd+shift+t"
+    ],
+    "menuAction": "newTerminal",
+    "repeatable": false
+   },
+   {
+    "command": "machines.list",
+    "hint": "⌘M",
+    "keys": [
+     "cmd+m"
+    ],
+    "menuAction": "machineList",
+    "repeatable": false
+   },
+   {
+    "command": "models.list",
+    "hint": "⌘I",
+    "keys": [
+     "cmd+i"
+    ],
+    "menuAction": "models",
+    "repeatable": false
+   },
+   {
+    "command": "harnesses.list",
+    "hint": "⌘P",
+    "keys": [
+     "cmd+p"
+    ],
+    "menuAction": "sessions",
+    "repeatable": false
+   },
+   {
+    "command": "task.route",
+    "hint": "⌘B",
+    "keys": [
+     "cmd+b"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "agent_messages.activity",
+    "hint": "⇧⌘Y",
+    "keys": [
+     "cmd+shift+y"
+    ],
+    "menuAction": "toggleTabActivity",
+    "repeatable": false
+   },
+   {
+    "command": "pane.toggle_shading",
+    "hint": "⇧⌘F",
+    "keys": [
+     "cmd+shift+f"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "app.store",
+    "hint": "⌃⌘S",
+    "keys": [
+     "ctrl+cmd+s"
+    ],
+    "menuAction": "store",
+    "repeatable": false
+   },
+   {
+    "command": "app.settings",
+    "hint": "⌘,",
+    "keys": [
+     "cmd+comma"
+    ],
+    "menuAction": "settings",
+    "repeatable": false
+   },
+   {
+    "command": "keyboard.help",
+    "hint": "⌘/",
+    "keys": [
+     "cmd+slash"
+    ],
+    "menuAction": "showShortcuts",
+    "repeatable": false
+   },
+   {
+    "command": "app.debug",
+    "hint": "⇧⌘D",
+    "keys": [
+     "cmd+shift+d"
+    ],
+    "repeatable": false
+   },
+   {
+    "command": "app.onboarding_review",
+    "hint": "⌥⇧⌘O",
+    "keys": [
+     "alt+cmd+shift+o"
+    ],
+    "repeatable": false
+   }
+  ]
+ },
+ "version": 1
+}
