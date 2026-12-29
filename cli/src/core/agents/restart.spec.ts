@@ -961,11 +961,21 @@ describe('restarting an agent', () => {
     it('on Windows, starts the shell in its folder, which no launch script enters there', async () => {
       const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
       const run = setup(terminal())
+      const shell = { command: ['zsh', '-l'], server: '41:9', cwd: '/work' }
       try {
         Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+        // The engines' homes are this daemon's, never an account's folder the pty host was started with (#6416).
+        vi.stubEnv('CLAUDE_CONFIG_DIR', undefined)
+        vi.stubEnv('CODEX_HOME', undefined)
         expect(await run.restart('a1')).toMatchObject({ ok: true })
-      } finally { Object.defineProperty(process, 'platform', platform) }
-      expect(run.tmuxBackend.respawn).toHaveBeenCalledWith(runtime, { command: ['zsh', '-l'], server: '41:9', cwd: '/work' })
+        expect(run.tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, { ...shell, clearInherited: ['CLAUDE_CONFIG_DIR', 'CODEX_HOME'] })
+        vi.stubEnv('CLAUDE_CONFIG_DIR', 'D:\\claude')
+        expect(await run.restart('a1')).toMatchObject({ ok: true })
+        expect(run.tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, { ...shell, clearInherited: ['CODEX_HOME'], env: { CLAUDE_CONFIG_DIR: 'D:\\claude' } })
+      } finally {
+        Object.defineProperty(process, 'platform', platform)
+        vi.unstubAllEnvs()
+      }
     })
 
     it('with no folder of its own, opens without one', async () => {
