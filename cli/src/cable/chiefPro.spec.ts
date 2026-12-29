@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChiefClip, ChiefLine, VoiceAccess } from '../chief/types.js'
 import { ChiefDesk, type ChiefDeskDeps, type ChiefPort } from './chiefPro.js'
+import { loud } from './chiefSpeech.js'
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
@@ -463,7 +464,7 @@ describe('a clip on its way', () => {
     setup(pro)
     expect(all.desk.say(clip())).toBe(true)
     await pass(wait)
-    return { ...all, pro, sound: soundOf(seconds) }
+    return { ...all, pro, sound: loud(soundOf(seconds)) }
   }
 
   it('goes 4,096 bytes at a time, each after the word on the one before, and is told once it was heard', async () => {
