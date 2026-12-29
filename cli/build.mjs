@@ -7,6 +7,7 @@ import { readOrcaPluginBundle } from './scripts/lib/orcaPluginBundle.mjs'
 import { readVscodeExtensionBundle } from './scripts/lib/vscodeExtensionBundle.mjs'
 import { readBuiltinBundle, readHarnessMonitorBundle, readMemoriesBundle, readModelManagerBundle } from './scripts/lib/modelManagerBundle.mjs'
 import { readChiefPrompts } from './scripts/lib/chiefPrompts.mjs'
+import { readChiefWatchPage } from './scripts/lib/chiefWatchPage.mjs'
 import { fileURLToPath } from 'node:url'
 const modelManagerBundle = JSON.stringify(readModelManagerBundle(fileURLToPath(new URL('../store/agents/autonomous-grid', import.meta.url))))
 const devicesBundle = JSON.stringify(readBuiltinBundle(fileURLToPath(new URL('../store/agents/devices', import.meta.url)), ['harness.json', 'AGENTS.md', 'LICENSE', 'template']))
@@ -83,6 +84,8 @@ try {
       __CLAUDE_PLUGIN__: JSON.stringify(readClaudePluginBundle()),
       // What Chief's two sessions are told (src/chief/brain/prompts/).
       __CHIEF_PROMPTS__: JSON.stringify(readChiefPrompts()),
+      // The page of `harness chief watch` (src/chief/watch/page/).
+      __CHIEF_WATCH_PAGE__: JSON.stringify(readChiefWatchPage()),
     },
     logLevel: 'info',
   })

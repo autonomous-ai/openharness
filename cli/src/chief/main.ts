@@ -11,7 +11,7 @@ import { readAuthSession } from '../lib/authSession.js'
 import { ensureUtf8Locale } from '../lib/childLocale.js'
 import { exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '../lib/log.js'
 import type { ChiefAgent, ChiefLine, Devices, Log, ModelAccess, OpenBrain, OpenReader, Reader } from './types.js'
-import { openTrace } from './watch/store.js'
+import { openTrace, tellRunning } from './watch/store.js'
 
 /** How often it looks for what it waits on: a sign-in, the model's key, another account here. A small file's read each. */
 export const LOOK_MS = 60_000
@@ -65,14 +65,24 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 export async function runChief(parts: ChiefParts, signal: AbortSignal, log: Log): Promise<void> {
   let folder = parts.folder()
   while (!folder && !signal.aborted) { await pause(LOOK_MS, signal); folder = parts.folder() }
+  if (!folder || signal.aborted) return
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  chmodSync(folder, 0o700)
+  const since = new Date().toISOString()
+  try { await runIn(folder, since, parts, signal, log) } finally { tellRunning(folder, null) }
+}
+
+async function runIn(folder: string, since: string, parts: ChiefParts, signal: AbortSignal, log: Log): Promise<void> {
   let model: ModelAccess | null = null
   while (!model && !signal.aborted) {
     model = await parts.modelAccess(log)
-    if (!model) await pause(LOOK_MS, signal)
+    if (model) break
+    tellRunning(folder, { since, doing: 'no-model' })
+    await pause(LOOK_MS, signal)
   }
-  if (!folder || !model || signal.aborted) return
+  if (!model || signal.aborted) return
   mkdirSync(folder, { recursive: true, mode: 0o700 })
-  chmodSync(folder, 0o700)
+  tellRunning(folder, { since, doing: 'starting' })
 
   const reader = await parts.openReader({ folder, log })
   const trace = openTrace(folder, log)
@@ -80,6 +90,7 @@ export async function runChief(parts: ChiefParts, signal: AbortSignal, log: Log)
     const brain = await parts.openBrain({ folder, reader, devices: parts.devices, model, log, trace })
     const stream = parts.openChief((line) => brain.line(line))
     const unfollow = followOrder(reader, parts.keys)
+    tellRunning(folder, { since, doing: 'ready' })
     log(`ready · ${reader.agents().length} agents on ${reader.machines().filter((machine) => machine.reachable).length} computers`)
     try {
       while (!signal.aborted && parts.folder() === folder && existsSync(folder)) await pause(LOOK_MS, signal)

@@ -1,17 +1,23 @@
 /**
- * `harness chief forget`: everything Chief has kept here for the account signed in (devices/harness-pro/docs/chief.md,
- * "Design: what is stored"). Chief's process sees its folder gone and starts over (chief/main.ts).
+ * `harness chief watch`: its brain at work (chief/watch/command.ts). `harness chief forget`: everything Chief has kept here
+ * for the account signed in (devices/harness-pro/docs/chief.md, "Design: what is stored"). Chief's process sees its folder
+ * gone and starts over (chief/main.ts).
  */
 import { existsSync, renameSync, rmSync } from 'node:fs'
 import { chiefFolder } from './main.js'
+import { runWatch } from './watch/command.js'
 
-const USAGE = `Usage: harness chief forget
+const USAGE = `Usage: harness chief watch
+       harness chief forget
 
-Deletes what Chief has kept on this computer for your account: your agents' messages, its page, your rules and your
+watch opens a page that shows how Chief thinks: what went in, what it thought, what it decided.
+
+forget deletes what Chief has kept on this computer for your account: your agents' messages, its page, your rules and your
 decisions. It starts over from your agents' last 24 hours.`
 
-export function runChiefCommand(args: string[], deps: { folder?: () => string | null; out?: (line: string) => void } = {}): number {
+export async function runChiefCommand(args: string[], deps: { folder?: () => string | null; out?: (line: string) => void } = {}): Promise<number> {
   const out = deps.out ?? console.log
+  if (args[0] === 'watch') return runWatch(args.slice(1), { folder: deps.folder ?? chiefFolder, out })
   if (args[0] !== 'forget' || args.length > 1) {
     out(USAGE)
     return args.length === 0 || args[0] === '--help' || args[0] === '-h' ? 0 : 2

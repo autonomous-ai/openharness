@@ -1,0 +1,561 @@
+// The page of `harness chief watch`: what Chief's brain does, step by step. It asks this command's own server and nothing
+// else, and builds every line with textContent: what an agent wrote is shown, never run.
+'use strict'
+
+const $ = (id) => document.getElementById(id)
+/** h('p.soft', {title}, 'words', node): an element with its classes, properties and children. */
+function h(what, ...rest) {
+  const [tag, ...classes] = what.split('.')
+  const element = document.createElement(tag || 'div')
+  if (classes.length) element.className = classes.join(' ')
+  for (const one of rest.flat(Infinity)) {
+    if (one === null || one === undefined || one === false) continue
+    if (typeof one === 'object' && !(one instanceof Node)) {
+      for (const [key, value] of Object.entries(one)) {
+        if (value === undefined || value === null) continue
+        if (key.startsWith('on')) element.addEventListener(key.slice(2), value)
+        else if (key.startsWith('aria-') || key.startsWith('data-') || key === 'role') element.setAttribute(key, value)
+        else if (key === 'style') for (const [name, set] of Object.entries(value)) element.style.setProperty(name, set)
+        else element[key] = value
+      }
+    } else element.append(one)
+  }
+  return element
+}
+
+async function ask(question) {
+  const response = await fetch('ask', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(question) })
+  if (!response.ok) throw new Error(`The monitor answered ${response.status}.`)
+  return response.json()
+}
+
+// --- Words ---
+
+const KINDS = {
+  message: 'Agent', look: 'Look', check: 'Check', think: 'Think', decision: 'Decision', touch: 'Touch', heard: 'You said', talk: 'Answer', said: 'Chief said', sent: 'Sent', page: 'Page', rule: 'Rule', fault: 'Fault',
+}
+const FILTERS = [
+  ['Decisions', ['decision']], ['Looks', ['look', 'check']], ['Agents', ['message']], ['Talk', ['touch', 'heard', 'talk', 'said']], ['Sent', ['sent']], ['Think', ['think', 'page', 'rule']], ['Faults', ['fault']],
+]
+const WENT_IN = { message: 'What the agent wrote', heard: 'What was heard', said: 'What was said', sent: 'What was sent', page: 'What it wrote down' }
+const PERSON = new Set(['touch', 'heard', 'said', 'sent'])
+const MARKABLE = new Set(['look', 'check', 'think', 'decision', 'talk', 'said', 'sent'])
+const PROMPTS = { 'think-look': 'the look', 'think-check': 'the check', think: 'Think', talk: 'Talk', second: 'the second thought' }
+
+const two = (n) => String(n).padStart(2, '0')
+const clock = (iso) => { const at = new Date(iso); return `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}` }
+const dayOf = (iso) => new Date(iso).toDateString()
+function dayName(iso) {
+  const at = new Date(iso), yesterday = new Date()
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (at.toDateString() === new Date().toDateString()) return 'Today'
+  if (at.toDateString() === yesterday.toDateString()) return 'Yesterday'
+  return at.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
+}
+const when = (iso) => (dayOf(iso) === new Date().toDateString() ? clock(iso) : `${dayName(iso)}, ${clock(iso)}`)
+const took = (ms) => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`)
+const number = (n) => n.toLocaleString()
+const count = (n, one, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`
+function since(iso) {
+  const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000)
+  return minutes < 1 ? 'now' : minutes < 60 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`
+}
+
+// --- What is known ---
+
+let now = null
+let link = 'opening' // opening, live, over
+/** Steps by id, and in order, newest first, as the filter has them. */
+let steps = []
+let known = new Map()
+let more = false
+let asking = 0
+let failed = ''
+let waiting = 0
+const unfolded = new Set()
+const filter = { agent: '', kinds: [], decision: '', words: '' }
+
+const agentOf = (id) => now?.agents.find((agent) => agent.id === id)
+const nameOf = (id) => agentOf(id)?.name ?? 'an agent that is gone'
+const filtered = () => !!(filter.agent || filter.kinds.length || filter.decision || filter.words)
+const bringing = (step) => step.runs?.filter((run) => run.bring).length ?? 0
+const underWay = (step) => (step.kind === 'look' || step.kind === 'think' || step.kind === 'check' || step.kind === 'talk') && !step.runs && !step.code && step.ms === undefined
+  && now?.chief !== 'off' && Date.now() - Date.parse(step.at) < 5 * 60_000
+/** What leaves the person alone: there is a lot of it, and it is told in one line. */
+const leaves = (step) => (step.kind === 'message' || step.kind === 'page' || (step.kind === 'look' && bringing(step) < 2) || (step.kind === 'think' && !step.decision)) && !step.mark && !underWay(step)
+
+const passes = (step) => (!filter.agent || step.agent === filter.agent) && (!filter.kinds.length || filter.kinds.includes(step.kind)) && (!filter.decision || step.decision === filter.decision)
+
+function put(step) {
+  const had = known.get(step.id)
+  if (had) { Object.assign(had, step); if (!step.mark) delete had.mark; return false }
+  known.set(step.id, step)
+  let at = 0
+  while (at < steps.length && steps[at].at > step.at) at += 1
+  steps.splice(at, 0, step)
+  return true
+}
+
+async function load(older = false) {
+  const turn = ++asking
+  if (!older) { steps = []; known = new Map(); more = false; waiting = 0; failed = '' }
+  drawRows('loading')
+  try {
+    const answer = await ask({ get: 'steps', filter, ...(older && steps.length ? { before: steps.at(-1).id } : {}) })
+    if (turn !== asking) return
+    for (const step of answer.steps) if (!known.has(step.id)) { known.set(step.id, step); steps.push(step) }
+    steps.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+    // Older days still being read come by themselves; asking again at once would only spin.
+    more = answer.more && answer.steps.length > 0
+  } catch (error) { if (turn !== asking) return; failed = error.message }
+  drawRows()
+}
+
+// --- Live ---
+
+let wordsLater
+function listen() {
+  const events = new EventSource('events')
+  let opened = false
+  events.onopen = () => { link = 'live'; drawNow(); void load(); opened = true }
+  events.onmessage = ({ data }) => {
+    const news = JSON.parse(data)
+    if (news.now) { const was = now; now = news.now; toldNow(was) }
+    if (news.steps) toldSteps(news.steps)
+  }
+  // The browser tries again by itself while the command runs.
+  events.onerror = () => { link = opened ? 'over' : 'opening'; drawNow() }
+}
+
+function toldSteps(told) {
+  let added = 0
+  if (filter.words) {
+    // Only the server reads whole steps.
+    clearTimeout(wordsLater)
+    wordsLater = setTimeout(async () => {
+      const { steps: found } = await ask({ get: 'steps', filter, limit: 100 })
+      if (found.reduce((sum, step) => sum + put(step), 0)) drawRows()
+    }, 800)
+    for (const step of told) if (known.has(step.id)) put(step)
+  } else for (const step of told) if (known.has(step.id) || passes(step)) added += put(step)
+  if ($('rows').scrollTop > 60 && added) { waiting += added; $('fresh').hidden = false; $('fresh').textContent = `${number(waiting)} new` } else drawRows()
+  if (told.some((step) => step.id === shown.step || shown.ids?.has(step.id))) void drawDetail(true)
+}
+
+function toldNow(was) {
+  drawNow()
+  const names = (all) => all?.agents.map((agent) => `${agent.id} ${agent.name}`).sort().join()
+  if (names(was) !== names(now)) { drawAgents(); drawRows() }
+  if (was?.loading && !now.loading && !more) { more = true; drawRows() }
+  if (shown.view === 'all' && JSON.stringify([was?.agents, was?.waiting, was?.page]) !== JSON.stringify([now.agents, now.waiting, now.page])) void drawDetail(true)
+}
+
+// --- Now ---
+
+function drawNow() {
+  const top = $('now')
+  if (!now) { top.replaceChildren(h('.state', h('.light.off'), h('div', h('h1', link === 'over' ? 'The monitor has ended' : 'Opening Chief')))); return }
+  const waits = now.waiting.filter((one) => !one.until || Date.parse(one.until) <= Date.now()).length, put = now.waiting.length - waits
+  const say = link === 'over' ? ['fault', 'The monitor has ended', 'Run harness chief watch again. What is below stays as it was.']
+    : now.chief === 'off' ? ['off', 'Chief is not running here', 'It starts with a Harness Pro on the cable. What it did before is below.']
+      : now.chief === 'no-model' ? ['fault', 'Chief has no model', 'It waits for its key or the Harness server, and looks again every minute.']
+        : now.chief === 'starting' ? ['off', 'Chief is reading your agents', `It started ${since(now.since)} ago.`.replace('now ago', 'just now')]
+          : waits ? ['waits', `${count(waits, 'decision waits', 'decisions wait')} for you`, now.waiting.find((one) => !one.until || Date.parse(one.until) <= Date.now()).question]
+            : ['well', 'Nothing waits for you', `Chief has run since ${when(now.since)}`]
+  const here = now.computers.filter((one) => one.reachable).length, away = now.computers.length - here
+  const figure = (value, name, title, bad) => h(bad ? 'div.bad' : 'div', { title }, h('dt', name), h('dd', value))
+  document.title = waits && now.chief === 'ready' ? `(${waits}) Chief` : 'Chief'
+  top.replaceChildren(
+    h('.state', h(`.light.${say[0]}`), h('div', h('h1', say[1]), h('p', say[2], put ? ` ${count(put, 'more is', 'more are')} put off.` : ''))),
+    h('dl.figures',
+      figure(number(now.agents.length), here === 1 ? 'agents, 1 computer' : `agents, ${here} computers`, away ? `Not reachable: ${now.computers.filter((one) => !one.reachable).map((one) => one.name).join(', ')}` : now.computers.map((one) => one.name).join(', ')),
+      figure(number(now.looking), 'being looked at'),
+      now.model && figure(now.model.calls ? took(now.model.middle) : 'none', 'model answers in', `The last hour: ${count(now.model.calls, 'call')}, the slowest ${took(now.model.slowest)}, ${now.model.failed} failed`, now.model.failed > now.model.calls),
+      figure(number(now.today.looks), 'looks today'),
+      figure(number(now.today.opened), 'decisions today'),
+      now.today.faults > 0 && figure(number(now.today.faults), now.today.faults === 1 ? 'fault today' : 'faults today', undefined, true)),
+    h('nav', h('button.button', { onclick: () => go('all'), 'aria-pressed': shown.view === 'all' }, 'Agents'), h('button.button', { onclick: () => go('marks'), 'aria-pressed': shown.view === 'marks' }, 'Marks')),
+  )
+}
+
+// --- The stream ---
+
+const markOf = (step) => step.mark && h(`span.marked.${step.mark.right ? 'yes' : 'no'}`, step.mark.right ? 'Right' : 'Wrong')
+const pips = (runs) => h('span.pips', { role: 'img', 'aria-label': `${runs.filter((run) => run.bring).length} of ${runs.length} would bring it`, title: `${runs.filter((run) => run.bring).length} of ${runs.length} would bring it` },
+  runs.map((run) => (run.failed !== undefined ? h('span.pip.failed', '×') : h(run.bring ? 'span.pip.bring' : 'span.pip'))))
+
+function row(step, { inside = false, date = false, open = () => go('step', step.id) } = {}) {
+  const name = step.agent && nameOf(step.agent)
+  const title = step.title || '(no title)'
+  return h(`button.row.${step.kind}${PERSON.has(step.kind) ? '.person' : ''}${leaves(step) ? '.quiet' : ''}${inside ? '.inside' : ''}${underWay(step) ? '.under-way' : ''}`,
+    { onclick: open, 'data-step': step.id, 'aria-current': shown.step === step.id },
+    h('time', { dateTime: step.at, title: new Date(step.at).toLocaleString() }, date ? when(step.at) : clock(step.at)), h('span.kind', KINDS[step.kind] ?? step.kind),
+    h('span.title', title, name && !title.includes(name) && h('span.who', ` · ${name}`)),
+    h('span.side', (step.kind === 'look' || step.kind === 'check') && step.runs?.length ? pips(step.runs) : null, step.ms !== undefined && h('span', took(step.ms)), markOf(step)))
+}
+
+function foldRow(group, key) {
+  const looked = new Set(group.filter((step) => step.kind === 'look').map((step) => step.agent)).size
+  const split = group.filter((step) => step.kind === 'look' && bringing(step) === 1).length
+  const wrote = new Set(group.filter((step) => step.kind === 'message').map((step) => step.agent)).size
+  const open = unfolded.has(key)
+  return h('button.row.fold', { 'aria-expanded': open, 'data-fold': key, onclick: () => { if (open) unfolded.delete(key); else unfolded.add(key); drawRows() } },
+    h('time', clock(group[0].at)), h('span.kind', 'Quiet'),
+    h('span.title', looked ? `Looked at ${count(looked, 'agent')}, nothing for you` : wrote ? `${count(wrote, 'agent')} stopped, nothing for you` : 'Kept its notes', split > 0 && h('span.who', ` · ${split} not all agreed`)),
+    h('span.side', number(group.length)))
+}
+
+function drawRows(state) {
+  const rows = $('rows'), at = rows.scrollTop
+  const focus = document.activeElement?.closest?.('#rows') ? document.activeElement.dataset : null
+  if (!waiting || at <= 60) { waiting = 0; $('fresh').hidden = true }
+  const out = []
+  let day = ''
+  const fold = !filtered()
+  for (let i = 0; i < steps.length;) {
+    const step = steps[i]
+    if (dayOf(step.at) !== day) { day = dayOf(step.at); out.push(h('.day', dayName(step.at))) }
+    let end = i
+    while (fold && end < steps.length && leaves(steps[end]) && dayOf(steps[end].at) === day) end += 1
+    if (end - i > 1) {
+      const group = steps.slice(i, end), key = group.at(-1).id
+      out.push(foldRow(group, key))
+      if (unfolded.has(key)) for (const one of group) out.push(row(one, { inside: true }))
+      i = end
+    } else { out.push(row(step)); i += 1 }
+  }
+  if (failed) out.push(h('.empty', h('h2', 'The steps could not be read'), h('p', failed), h('button.button', { onclick: () => load() }, 'Try again')))
+  else if (!steps.length && state !== 'loading') {
+    out.push(filtered() ? h('.empty', h('h2', 'No step is like that'), h('button.button', { onclick: clear }, 'Show all'))
+      : h('.empty', h('h2', 'No steps yet'), h('p', now?.chief === 'ready' ? 'The next agent that stops is the first one here.' : 'They come once Chief runs with a Harness Pro.')))
+  } else if (more || state === 'loading') out.push(h('.empty.small', { id: 'end' }, steps.length ? 'Earlier steps' : 'Reading the steps'))
+  rows.replaceChildren(...out)
+  rows.scrollTop = at
+  if (focus) [...rows.querySelectorAll('button')].find((one) => (focus.step ? one.dataset.step === focus.step : focus.fold && one.dataset.fold === focus.fold))?.focus({ preventScroll: true })
+  if (more && state !== 'loading' && $('end')) end.observe($('end'))
+}
+const end = new IntersectionObserver((seen) => { if (seen.some((one) => one.isIntersecting)) { end.disconnect(); if (more) void load(true) } }, { rootMargin: '300px' })
+
+// --- The filter ---
+
+function drawAgents() {
+  const select = $('agent')
+  const all = [...now.agents].sort((a, b) => a.name.localeCompare(b.name))
+  select.replaceChildren(h('option', { value: '' }, 'Every agent'), ...all.map((agent) => h('option', { value: agent.id }, agent.name)))
+  if (filter.agent && !agentOf(filter.agent)) select.append(h('option', { value: filter.agent }, nameOf(filter.agent)))
+  select.value = filter.agent
+}
+function drawFilter() {
+  $('kinds').replaceChildren(
+    h('button.chip', { 'aria-pressed': !filter.kinds.length, onclick: () => choose({ kinds: [] }) }, 'All'),
+    ...FILTERS.map(([name, kinds]) => h('button.chip', { 'aria-pressed': filter.kinds.join() === kinds.join(), onclick: () => choose({ kinds: filter.kinds.join() === kinds.join() ? [] : kinds }) }, name)))
+  $('chosen').replaceChildren(...(filter.decision ? [h('button.chip', { onclick: () => choose({ decision: '' }), title: 'Show the others too' }, `Decision ${filter.decision} ×`)] : []))
+  $('agent').value = filter.agent
+  if ($('words').value.trim() !== filter.words) $('words').value = filter.words
+}
+function choose(change) { Object.assign(filter, change); drawFilter(); $('rows').scrollTop = 0; void load() }
+function clear() { choose({ agent: '', kinds: [], decision: '', words: '' }) }
+
+// --- Texts ---
+
+/** One line with its `code` and **bold**. */
+function inline(line) {
+  const out = []
+  let from = 0
+  for (const found of line.matchAll(/`([^`\n]+)`|\*\*([^*\n]+)\*\*/g)) {
+    out.push(line.slice(from, found.index), found[1] !== undefined ? h('code', found[1]) : h('b', found[2]))
+    from = found.index + found[0].length
+  }
+  out.push(line.slice(from))
+  return out.filter((one) => one !== '')
+}
+/** An agent's Markdown, as far as it helps reading: headings, lists, code and tables; every other line as it is. */
+function prose(text) {
+  const box = h('.text'), lines = text.replace(/\r/g, '').split('\n')
+  let plain = []
+  const flush = () => { const said = plain.join('\n').replace(/^\n+|\n+$/g, ''); if (said) for (const part of said.split(/\n{2,}/)) box.append(h('p', inline(part))); plain = [] }
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (/^\s*(```|~~~)/.test(line)) {
+      flush()
+      const fence = line.trim().slice(0, 3), code = []
+      for (i += 1; i < lines.length && !lines[i].trim().startsWith(fence); i += 1) code.push(lines[i])
+      box.append(h('pre', code.join('\n')))
+    } else if (/^#{1,6} /.test(line)) { flush(); box.append(h('h4', inline(line.replace(/^#+ /, '')))) } else if (/^\s*\|.*\|\s*$/.test(line)) {
+      flush()
+      const table = [line]
+      while (/^\s*\|.*\|\s*$/.test(lines[i + 1] ?? '')) table.push(lines[i += 1])
+      box.append(h('pre', table.join('\n')))
+    } else if (/^\s*[-*•] /.test(line)) {
+      flush()
+      const list = h('ul')
+      for (; i < lines.length && /^\s*[-*•] /.test(lines[i]); i += 1) list.append(h('li', inline(lines[i].replace(/^\s*[-*•] /, ''))))
+      i -= 1
+      box.append(list)
+    } else plain.push(line)
+  }
+  flush()
+  return box
+}
+function parsed(text) {
+  const from = text.indexOf('{'), to = text.lastIndexOf('}')
+  if (from < 0 || to < from || text.slice(0, from).replace(/```(json)?/g, '').trim() || text.slice(to + 1).replace(/```/g, '').trim()) return null
+  try { const value = JSON.parse(text.slice(from, to + 1)); return value && typeof value === 'object' && !Array.isArray(value) ? value : null } catch { return null }
+}
+const label = (key) => { const said = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase(); return said[0].toUpperCase() + said.slice(1) }
+function plainValue(value) {
+  if (value === null || value === undefined || value === '') return h('span.faint', 'none')
+  if (typeof value === 'boolean') return value ? 'yes' : 'no'
+  if (Array.isArray(value)) return value.length ? h('ul', value.map((one) => h('li', plainValue(one)))) : h('span.faint', 'none')
+  if (typeof value === 'object') return fields(value)
+  return typeof value === 'string' ? prose(value) : String(value)
+}
+const fields = (value) => h('dl.fields', Object.entries(value).flatMap(([key, one]) => [h('dt', label(key)), h('dd', plainValue(one))]))
+const readable = (text) => { const value = parsed(text); return value ? fields(value) : prose(text) }
+
+/** What the person opened stays open when the step is drawn again. */
+const openTexts = new Set()
+/** A whole text: short of itself until asked for, and as it was written when asked for that. */
+function whole(text, key, { raw = true, short = 1_400 } = {}) {
+  const box = h('div')
+  const draw = () => {
+    const all = openTexts.has(key), asIs = openTexts.has(`${key} raw`)
+    const long = text.length > short || text.split('\n').length > 18
+    const flip = (name) => () => { if (openTexts.has(name)) openTexts.delete(name); else openTexts.add(name); draw() }
+    box.replaceChildren(h(long && !all ? 'div.clamp' : 'div', asIs ? h('.raw', text) : readable(text)),
+      ...(long || raw ? [h('.more', long && h('button.link', { onclick: flip(key) }, all ? 'Show less' : `Show all ${number(text.length)} letters`), raw && h('button.link', { onclick: flip(`${key} raw`) }, asIs ? 'Readable' : 'As written'))] : []))
+  }
+  draw()
+  return box
+}
+
+// --- A step ---
+
+const part = (title, about, ...inside) => h('section.part', h('h3', title, about && h('span.soft', about)), inside)
+const codeLines = (code) => h('ul.code', code.map((line) => h('li', inline(line))))
+const runAbout = (run) => [took(run.ms), run.tokens !== undefined && count(run.tokens, 'token')].filter(Boolean).join(' · ')
+const verdict = (run) => (run.failed !== undefined ? h('span.verdict.failed', h('span.pip.failed', '×'), `No answer: ${run.failed}`)
+  : run.bring === undefined ? null : h(`span.verdict.${run.bring ? 'bring' : 'leave'}`, h(run.bring ? 'span.pip.bring' : 'span.pip'), run.bring ? 'Bring it' : 'Leave it'))
+const judged = (run) => { const said = parsed(run.out ?? ''); return { ...run, said, bring: typeof said?.bring === 'boolean' ? said.bring : undefined } }
+
+const ROWS = [
+  ['Why', 'why'], ['Left open', 'asks'], ['If you are silent', 'if_silent'], ['Question', 'question'], ['Options', 'options'], ['Why that pick', 'pick_why'], ['Kind', 'kind'], ['It would say', 'spoken'], ['Facts', 'facts'],
+]
+function compare(runs) {
+  const names = runs.map((_, i) => `Look ${i + 1}`)
+  const cell = (run, key) => {
+    const value = run.said?.[key]
+    if (!run.said) return h('span.faint', '–')
+    if (key === 'options' && Array.isArray(value) && value.length) return h('ol', value.map((one, i) => h(i === run.said.pick ? 'li.picked' : 'li', String(one), i === run.said.pick && h('span.soft', ' · its pick'))))
+    return plainValue(value)
+  }
+  const differ = (key) => {
+    const said = runs.filter((run) => run.said).map((run) => (key === 'options' ? `${run.said.options?.length ?? 0} ${run.said.pick ?? ''}` : run.said[key]))
+    return (key === 'kind' || key === 'options') && runs.filter((run) => run.bring).length > 1 && new Set(said).size > 1
+  }
+  const split = new Set(runs.map((run) => run.bring)).size > 1
+  const shownRows = ROWS.filter(([, key]) => runs.some((run) => { const value = run.said?.[key]; return Array.isArray(value) ? value.length : value }))
+  return h('table.compare', h('tbody',
+    h(split ? 'tr.differs' : 'tr', h('th', 'Verdict'), runs.map((run, i) => h('td', { 'data-look': names[i] }, verdict(run) ?? 'Not to be read', h('div.soft.small', runAbout(run))))),
+    shownRows.map(([name, key]) => h(differ(key) ? 'tr.differs' : 'tr', h('th', name), runs.map((run, i) => h('td', { 'data-look': names[i] }, cell(run, key)))))))
+}
+
+function marking(step) {
+  const { mark } = step
+  const note = h('input', { id: 'note', type: 'text', placeholder: 'Why, for whoever fixes it', 'aria-label': 'Note', value: mark?.note ?? '', maxLength: 2000, hidden: !mark })
+  const say = async (right) => {
+    const answer = await ask({ mark: { step: step.id, right, note: note.value } }).catch((error) => ({ error: error.message }))
+    if (answer.error) { told.textContent = answer.error; return }
+    told.textContent = 'Kept'
+    yes.setAttribute('aria-pressed', right); no.setAttribute('aria-pressed', !right)
+    step.mark = { right, note: note.value }
+    const first = note.hidden
+    note.hidden = false
+    if (first) note.focus()
+  }
+  const yes = h('button.button.right', { id: 'right', 'aria-pressed': mark?.right === true, onclick: () => say(true) }, 'Right')
+  const no = h('button.button.wrong', { id: 'wrong', 'aria-pressed': mark?.right === false, onclick: () => say(false) }, 'Wrong')
+  const told = h('span.soft.small', { role: 'status' })
+  note.addEventListener('change', () => say(step.mark?.right ?? true))
+  note.addEventListener('keydown', (event) => { if (event.key === 'Enter') note.blur() })
+  return [yes, no, note, told]
+}
+
+function head(step, ...acts) {
+  const tokens = step.runs?.reduce((sum, run) => sum + (run.tokens ?? 0), 0)
+  return h('.head',
+    h('.meta', h('span', KINDS[step.kind] ?? step.kind), h('span', when(step.at)), step.ms !== undefined && h('span', `took ${took(step.ms)}`), tokens > 0 && h('span', count(tokens, 'token')),
+      step.agent && h('button.link', { onclick: () => go('agent', step.agent) }, nameOf(step.agent))),
+    h('h2', step.title), h('.acts', acts))
+}
+
+/** What went in, what it thought, what it wrote and what code did with it: a step's four parts. */
+function parts(step) {
+  const runs = (step.runs ?? []).map(judged), looks = runs.length > 1 || runs.some((run) => run.bring !== undefined)
+  const out = [], key = step.id
+  if (step.in !== undefined) out.push(part(WENT_IN[step.kind] ?? 'What went in', step.prompt && `with the standing prompt of ${PROMPTS[step.prompt] ?? step.prompt}`, h('.card', whole(step.in, `${key} in`))))
+  if (runs.length) {
+    const each = (run, i) => (looks && runs.length > 1 ? h('header.soft.small', `Look ${i + 1} · `, run.bring === undefined ? 'no answer' : run.bring ? 'bring it' : 'leave it') : null)
+    const thought = runs.some((run) => run.thought)
+    out.push(part('What it thought', !thought && 'It was not asked to think first.', thought && h('.columns', { style: { '--of': runs.length } }, runs.map((run, i) => h('.card', each(run, i), run.thought ? whole(run.thought, `${key} thought ${i}`, { raw: false, short: 900 }) : h('span.faint', 'Nothing'))))))
+    const tools = runs.flatMap((run) => run.tools ?? [])
+    if (tools.length) out.push(part('What it used', count(tools.length, 'call'), h('.card', tools.map((tool, i) => h('details.tool', { open: openTexts.has(`${key} tool ${i}`), ontoggle: (event) => { if (event.target.open) openTexts.add(`${key} tool ${i}`); else openTexts.delete(`${key} tool ${i}`) } },
+      h('summary', h('b', tool.name), ' ', h('span.soft', `${tool.in.slice(0, 120).replace(/\s+/g, ' ')} · ${took(tool.ms)}`)), h('h4.soft.small', 'Asked'), whole(tool.in, `${key} tool ${i} in`), h('h4.soft.small', 'Got'), whole(tool.out, `${key} tool ${i} out`))))))
+    out.push(part('What it wrote', runs.length === 1 ? runAbout(runs[0]) : null, h('.card', looks ? compare(runs) : runs.map((run, i) => [run.failed !== undefined && h('p', verdict(run)), run.out ? whole(run.out, `${key} out ${i}`) : run.failed === undefined && h('span.faint', 'Nothing')])),
+      looks && h('.more', h('button.link', { onclick: (event) => { const box = h('.columns', { style: { '--of': runs.length } }, runs.map((run) => h('.card.raw', run.out || '(nothing)'))); event.target.parentElement.replaceWith(box) } }, 'As written'))))
+  } else if (underWay(step)) out.push(part('What it thought', 'It is at it now.'))
+  if (step.code?.length) out.push(part('What code did with it', null, h('.card', codeLines(step.code))))
+  return out
+}
+
+async function stepView(id) {
+  const [step, story] = await Promise.all([ask({ get: 'step', id }), ask({ get: 'story', of: id })])
+  if (step.error) return [h('.empty', h('h2', step.error), h('p', 'Steps are kept for seven days.'))]
+  const others = story.steps?.filter((one) => one.id !== id) ?? []
+  shown.ids = new Set([id])
+  return [
+    head(step, MARKABLE.has(step.kind) && marking(step), story.decision ? h('button.button', { onclick: () => go('story', story.decision.id) }, `Story of ${story.decision.id}`) : others.length > 0 && h('button.button', { onclick: () => go('story', id) }, 'Its story')),
+    ...parts(step),
+    others.length > 0 && part('Before and after', null, h('.list', story.steps.slice(-40).map((one) => row(one)))),
+  ]
+}
+
+// --- A story ---
+
+const HOW = { said: 'You told Chief', typed: 'You answered the agent yourself', later: 'Put off', moved_on: 'The agent went on without you' }
+function decisionCard(d) {
+  const open = !d.how || d.how === 'later'
+  return h('.card', h('p', `“${d.spoken}”`),
+    h('ol.choice', d.options.map((one, i) => h(d.call === i ? 'li.called' : 'li', h('span', one), d.call === i && h('span.tag', 'your call'), d.pick === i && h('span.tag', "Chief's pick")))),
+    d.words && h('p.part', `You said: “${d.words}”`), d.why && h('p.soft', { style: { 'margin-top': '10px' } }, `Why Chief picked that: ${d.why}`),
+    d.facts?.length > 0 && h('ul.facts', d.facts.map((one) => h('li', one))),
+    h('p', { style: { 'margin-top': '12px' } }, h('b', open ? (d.until ? `Put off until ${when(d.until)}` : 'Waits for you') : `${HOW[d.how] ?? d.how}${d.called ? `, ${when(d.called)}` : ''}`), d.outcome && ` · What came of it: ${d.outcome}`))
+}
+const whys = (runs) => h('ul.whys', runs.map(judged).map((run) => h('li', run.failed !== undefined ? h('span.pip.failed', '×') : h(run.bring ? 'span.pip.bring' : 'span.pip'), h('span', run.failed !== undefined ? `No answer: ${run.failed}` : run.said?.why || run.said?.asks || (run.bring ? 'Bring it' : 'Leave it')))))
+
+async function storyView(of) {
+  const story = await ask({ get: 'story', of })
+  if (story.error || (!story.steps.length && !story.decision)) return [h('.empty', h('h2', 'That story is no longer kept'), h('p', 'Steps are kept for seven days.'))]
+  const steps = await Promise.all(story.steps.slice(0, 60).map((step) => ask({ get: 'step', id: step.id }).then((full) => ({ ...step, ...(full.error ? {} : full) }))))
+  const d = story.decision, last = steps.at(-1)
+  shown.ids = new Set(steps.map((step) => step.id))
+  const inner = (step) => {
+    if (step.kind === 'look' || step.kind === 'check') return [step.runs && whys(step.runs), step.code?.length && codeLines(step.code)]
+    if (step.kind === 'think') return [step.code?.length && codeLines(step.code)]
+    return [step.in && !step.title.includes(step.in.trim()) && whole(step.in, `story ${step.id}`, { raw: false, short: 420 }), step.kind === 'talk' && step.runs?.[0]?.out && !step.title.includes(step.runs[0].out.trim()) && whole(step.runs[0].out, `story ${step.id} out`, { raw: false, short: 420 }), step.code?.length && codeLines(step.code)]
+  }
+  return [
+    h('.head', h('.meta', h('span', d ? `Decision ${d.id}` : 'A story'), h('span', when(d?.t ?? steps[0].at)), d && h('span', d.kind), (d?.agent ?? last?.agent) && h('button.link', { onclick: () => go('agent', d?.agent ?? last.agent) }, nameOf(d?.agent ?? last.agent))),
+      h('h2', d ? d.question : steps[0].title), d && h('.acts', h('button.button', { onclick: () => choose({ agent: '', kinds: [], words: '', decision: d.id }) }, 'Only its steps'))),
+    d && h('section.part', decisionCard(d)),
+    h('ol.story', steps.map((step) => h(`li.${step.kind}${PERSON.has(step.kind) ? '.person' : ''}${step.id === of ? '.this' : ''}`, h('time', clock(step.at)), h('span.dot'),
+      h('.body', h('.soft.small', KINDS[step.kind] ?? step.kind, step.ms !== undefined && ` · ${took(step.ms)}`, step.mark && ' · ', markOf(step)), h('button.link', { onclick: () => go('step', step.id) }, step.title), h('.inner', inner(step)))))),
+  ]
+}
+
+// --- Why not ---
+
+async function agentView(id) {
+  const [why, story] = await Promise.all([ask({ get: 'why', agent: id }), ask({ get: 'steps', filter: { agent: id }, limit: 60 })])
+  if (why.error) return [h('.empty', h('h2', why.error))]
+  const { agent, message, look } = why
+  shown.ids = new Set([...story.steps.map((step) => step.id), look?.id])
+  const wrote = message && h('.card', h('p.soft.small', { style: { 'margin-bottom': '6px' } }, when(message.at)), whole(message.text, `why ${id} message`))
+  return [
+    h('.head', h('.meta', h('span', agent.engine), h('span', agent.machine), h('span', `${agent.state}, ${since(agent.at)}${since(agent.at) === 'now' ? '' : ' ago'}`)), h('h2', agent.name),
+      h('.acts', h('button.button', { onclick: () => choose({ agent: id, kinds: [], decision: '', words: '' }) }, 'Only its steps'), look && h('button.button', { onclick: () => go('step', look.id) }, 'The last look'))),
+    h(`.big-why.${agent.why.is}`, agent.why.text, look?.runs && agent.why.step && agent.why.is !== 'working' && agent.why.is !== 'unseen' && whys(look.runs)),
+    look?.code?.length > 0 && part('What code did with it', `the look at ${when(look.at)}`, h('.card', codeLines(look.code))),
+    part('Its last words', null, wrote ?? h('p.soft', 'It has written nothing yet.')),
+    story.steps.length > 0 && part('Its steps', null, h('.list', story.steps.map((step) => row(step, { date: dayOf(step.at) !== new Date().toDateString() })))),
+  ]
+}
+
+// --- Every agent ---
+
+const RANK = ['waits', 'held', 'fault', 'looking', 'left', 'unseen', 'answered', 'working']
+let finding = ''
+function allView() {
+  if (!now) return [h('.empty', 'Opening')]
+  const list = h('ul.agents')
+  const draw = () => {
+    const words = finding.toLowerCase().split(/\s+/).filter(Boolean)
+    const all = now.agents.filter((agent) => words.every((word) => `${agent.name} ${agent.machine} ${agent.engine} ${agent.why.text}`.toLowerCase().includes(word)))
+      .sort((a, b) => RANK.indexOf(a.why.is) - RANK.indexOf(b.why.is) || b.at.localeCompare(a.at))
+    list.replaceChildren(...all.map((agent) => h('li', h(`button.${agent.why.is}`, { onclick: () => go('agent', agent.id), title: `${agent.engine} on ${agent.machine}` }, h('span.name', agent.name), h('span.is', agent.why.text), h('span.faint.small', since(agent.at))))))
+    list.hidden = !all.length
+  }
+  draw()
+  return [
+    now.waiting.length > 0 && h('section.part', { style: { 'margin-top': 0 } }, h('h3', 'Waits for you'), h('ul.agents', now.waiting.map((d) => h('li', h('button.waits', { onclick: () => go('story', d.id) }, h('span.name', d.agent), h('span.is', d.question), h('span.faint.small', d.until && Date.parse(d.until) > Date.now() ? `at ${clock(d.until).slice(0, 5)}` : since(d.t))))))),
+    h('section.part', { style: now.waiting.length ? {} : { 'margin-top': 0 } }, h('header', h('h3', 'What Chief made of each agent'), now.agents.length > 8 && h('input.find', { id: 'find', type: 'search', placeholder: 'Find an agent', 'aria-label': 'Find an agent', value: finding, oninput: (event) => { finding = event.target.value; draw() } })),
+      now.agents.length ? list : h('p.soft', 'Chief knows of no agent yet.')),
+    now.page.trim() && part("Chief's page", 'what it holds in mind between its turns', h('.card', whole(now.page, 'page'))),
+  ]
+}
+
+async function marksView() {
+  const marks = await ask({ get: 'marks' })
+  if (!marks.length) return [h('.head', h('h2', 'Marks')), h('.empty', h('h2', 'Nothing marked yet'), h('p', 'Open a look, a decision or an answer and say Right or Wrong. Chief is tested and trained on it.'))]
+  const wrong = marks.filter((mark) => !mark.right).length
+  return [
+    h('.head', h('h2', `${count(marks.length, 'mark')}, ${wrong} wrong`), h('.acts', h('a.button', { href: 'marks.jsonl', download: 'chief-marks.jsonl', style: { 'text-decoration': 'none', color: 'inherit' } }, 'Export'))),
+    h('.list.part', marks.map((mark) => { const line = row({ kind: 'fault', title: 'A step no longer kept', at: mark.t, ...mark.brief, id: mark.step, mark }, { date: true }); if (mark.note) line.append(h('span.note', `“${mark.note}”`)); return line })),
+  ]
+}
+
+// --- Where the person is ---
+
+const shown = { view: 'all', id: '', step: '', ids: null }
+const go = (view, id) => { location.hash = view === 'all' ? '#agents' : id ? `#${view}/${encodeURIComponent(id)}` : `#${view}` }
+let drawing = 0
+async function drawDetail(again = false) {
+  const detail = $('detail')
+  // Not under the person's hands.
+  if (again && (detail.querySelector('#note:focus') || (detail.querySelector('#find') === document.activeElement && document.activeElement) || !getSelection().isCollapsed)) return
+  const turn = ++drawing, at = again ? detail.scrollTop : 0
+  let inside
+  try {
+    inside = await ({ step: stepView, story: storyView, agent: agentView, marks: marksView }[shown.view] ?? allView)(shown.id)
+  } catch (error) { inside = [h('.empty', h('h2', 'This could not be read'), h('p', error.message), h('button.button', { onclick: () => drawDetail() }, 'Try again'))] }
+  if (turn !== drawing) return
+  detail.replaceChildren(h('button.button.back', { onclick: () => { location.hash = '' } }, 'Back'), ...inside.flat(Infinity).filter(Boolean))
+  detail.scrollTop = at
+}
+function arrive() {
+  const [view, id = ''] = location.hash.slice(1).split('/')
+  shown.view = ['step', 'story', 'agent', 'marks'].includes(view) ? view : 'all'
+  shown.id = decodeURIComponent(id)
+  shown.step = shown.view === 'step' ? shown.id : ''
+  shown.ids = null
+  document.body.classList.toggle('deep', !!location.hash)
+  for (const one of $('rows').querySelectorAll('[data-step]')) one.setAttribute('aria-current', one.dataset.step === shown.step)
+  drawNow()
+  void drawDetail()
+}
+
+// --- Hands ---
+
+let typed
+$('words').addEventListener('input', () => { clearTimeout(typed); typed = setTimeout(() => choose({ words: $('words').value.trim() }), 250) })
+$('agent').addEventListener('change', () => choose({ agent: $('agent').value }))
+$('fresh').addEventListener('click', () => { waiting = 0; $('rows').scrollTop = 0; drawRows() })
+$('rows').addEventListener('scroll', () => { if (waiting && $('rows').scrollTop <= 60) { waiting = 0; drawRows() } }, { passive: true })
+addEventListener('hashchange', arrive)
+addEventListener('keydown', (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return
+  const typing = event.target.matches('input, select')
+  if (event.key === 'Escape') { if (typing) event.target.blur(); else if (location.hash) location.hash = ''; return }
+  if (typing) return
+  if (event.key === '/') { event.preventDefault(); $('words').focus() } else if (event.key === 'j' || event.key === 'k') {
+    const all = [...$('rows').querySelectorAll('[data-step]')], at = all.findIndex((one) => one.dataset.step === shown.step)
+    const next = all[at < 0 ? 0 : at + (event.key === 'j' ? 1 : -1)]
+    if (next) { go('step', next.dataset.step); next.scrollIntoView({ block: 'nearest' }) }
+  } else if (event.key === 'r') $('right')?.click()
+  else if (event.key === 'w') $('wrong')?.click()
+})
+
+drawFilter()
+drawNow()
+arrive()
+listen()

@@ -3308,7 +3308,7 @@ switch (cmd) {
     devicesCommand(args[0], args[1], flags).catch(onErrorExit)
     break
   case 'chief':
-    void import('./chief/command.js').then((chief) => { process.exitCode = chief.runChiefCommand(rest) })
+    void import('./chief/command.js').then((chief) => chief.runChiefCommand(rest)).then((code) => { process.exitCode = code }).catch(onErrorExit)
     break
   case 'device':
     runDeviceCommand(rest, {

@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, mkdtempSync, readFileSync, copyFileSync, rmSync, writeFileSync } from 'fs'
 import { readDshRegistry } from './scripts/lib/dshRegistry.mjs'
 import { readChiefPrompts } from './scripts/lib/chiefPrompts.mjs'
+import { readChiefWatchPage } from './scripts/lib/chiefWatchPage.mjs'
 import { readClaudePluginBundle } from './scripts/lib/claudePluginBundle.mjs'
 import { readOrcaPluginBundle } from './scripts/lib/orcaPluginBundle.mjs'
 import { readVscodeExtensionBundle } from './scripts/lib/vscodeExtensionBundle.mjs'
@@ -121,6 +122,8 @@ const options = {
     __CLAUDE_PLUGIN__: JSON.stringify(readClaudePluginBundle()),
     // What Chief's two sessions are told (src/chief/brain/prompts/).
     __CHIEF_PROMPTS__: JSON.stringify(readChiefPrompts()),
+    // The page of `harness chief watch` (src/chief/watch/page/).
+    __CHIEF_WATCH_PAGE__: JSON.stringify(readChiefWatchPage()),
     __BUILTIN_REVISIONS__: JSON.stringify(builtinRevisions),
     __DARWIN_PROCESS_IMAGES__: processImages ? JSON.stringify(processImages) : 'undefined',
     __DARWIN_DEV_WATCH__: devWatch ? JSON.stringify(devWatch) : 'undefined',

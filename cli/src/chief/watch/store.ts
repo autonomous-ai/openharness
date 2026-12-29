@@ -4,8 +4,10 @@
  * PART_BYTES goes on in `<day>.1.jsonl`, so that also the oldest of one very busy day can go.
  */
 import { randomBytes } from 'node:crypto'
+import { readFileSync, rmSync } from 'node:fs'
 import { appendFile, chmod, mkdir, readdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { atomicWriteJson } from '../../lib/secureState.js'
 import type { Log, Step, Trace } from '../types.js'
 
 export const KEEP_DAYS = 7
@@ -116,4 +118,27 @@ export function openTrace(folder: string, log: Log, limits: Partial<StoreLimits>
   return Object.assign(trace as Trace, {
     async close() { closed = true; while (writing) await writing },
   })
+}
+
+/** What Chief's process says of itself, for whoever watches: `running.json`. */
+export interface Running { pid: number; since: string; doing: 'no-model' | 'starting' | 'ready' }
+
+const runningFile = (folder: string): string => join(folder, 'running.json')
+
+/** Null as it ends. It costs Chief nothing when it cannot be written. */
+export function tellRunning(folder: string, running: Omit<Running, 'pid'> | null): void {
+  try {
+    if (running) atomicWriteJson(runningFile(folder), { pid: process.pid, ...running }, 'cache', { mode: 0o600 })
+    else rmSync(runningFile(folder), { force: true })
+  } catch { /* the page then says that Chief is off */ }
+}
+
+/** Null when no Chief runs: also when it ended without a word. */
+export function readRunning(folder: string): Running | null {
+  try {
+    const running = JSON.parse(readFileSync(runningFile(folder), 'utf8')) as Running
+    if (!Number.isInteger(running.pid)) return null
+    try { process.kill(running.pid, 0) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EPERM') return null }
+    return running
+  } catch { return null }
 }

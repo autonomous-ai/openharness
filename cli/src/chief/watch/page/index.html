@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Chief</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%234a7fd6'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="page.css">
+<body>
+<header id="now" aria-live="polite"></header>
+<main>
+  <section id="stream" aria-label="Steps">
+    <div id="tools">
+      <input id="words" type="search" placeholder="Find words" aria-label="Find words" autocomplete="off" spellcheck="false">
+      <select id="agent" aria-label="Agent"><option value="">Every agent</option></select>
+      <div id="kinds" role="group" aria-label="Kinds"></div>
+      <div id="chosen"></div>
+    </div>
+    <button id="fresh" hidden></button>
+    <div id="rows" tabindex="-1"></div>
+  </section>
+  <section id="detail" aria-label="Detail" tabindex="-1"></section>
+</main>
+<script src="page.js"></script>
+</html>
