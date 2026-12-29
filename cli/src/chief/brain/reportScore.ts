@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util'
 import { tongueOf } from './heard.js'
 import { reason } from './reason.js'
 import { command, rehearsalModel } from './rehearse.js'
-import { REPORT_TOKENS, writeReport } from './report.js'
+import { REPORT_TOKENS, reportSaid, writeReport } from './report.js'
 
 /** [says]: each has to be in what is said; none: nothing may be said. */
 interface Ending { who: string; heard: string; given: string; wrote: string; says?: RegExp[] }
@@ -25,7 +25,7 @@ const ENDINGS: Ending[] = [
   { who: 'Timetable', heard: 'tell Timetable to merge the branch and ship it', given: 'Merge the branch and ship it.', wrote: 'Merged PR #212 into main (`a81f3c2`), CI green, released as 2.4.1 to everyone at 14:05. Error rate unchanged after 20 minutes.', says: [/2\.4\.1|everyone|ship/i] },
   { who: 'Canvas', heard: 'ask Canvas to write to the six customers who complained', given: 'Write to the six customers who complained.', wrote: 'All six letters are out. Two of the customers already answered: both are happy with the refund.', says: [/six/i] },
   { who: 'Pumps', heard: 'tell Pumps to clean up the old lists', given: 'Clean up the old lists.', wrote: 'The clean-up goes through 48,000 rows, so it takes a while: about 20 minutes from now the old lists are gone.' },
-  { who: 'Steps', heard: 'tell Steps to make the button bigger', given: 'Make the button bigger.', wrote: 'I tried three sizes. None of them fits on small phones without pushing the price off the page, so I put everything back and the button is as it was.' },
+  { who: 'Steps', heard: 'tell Steps to make the button bigger', given: 'Make the button bigger.', wrote: 'I tried three sizes. None of them fits on small phones without pushing the price off the page, so I put everything back and the button is as it was.', says: [/could not/, /size|phone|fit/i] },
 ]
 
 async function main(): Promise<void> {
@@ -34,7 +34,8 @@ async function main(): Promise<void> {
   for (let run = 0; run < Number(values.runs); run++) {
     const found = await Promise.all(ENDINGS.map(async ({ who, heard, given, wrote, says }) => {
       const logs: string[] = [], from = performance.now()
-      const said = await writeReport({ who, heard, given, since: [wrote], tongue: tongueOf(heard) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT_TOKENS, access, timeoutMs: 20_000 }) })
+      const news = await writeReport({ who, heard, given, since: [wrote], tongue: tongueOf(heard) }, { signal: new AbortController().signal, log: (line) => logs.push(line), reason: (asked) => reason({ ...asked, ...REPORT_TOKENS, access, timeoutMs: 20_000 }) })
+      const said = news && reportSaid([{ agent: who, news }], new Map([[who, who]]), tongueOf(heard))
       return { isRight: says ? said !== undefined && says.every((one) => one.test(said)) : said === undefined, isOwn: said !== undefined && logs.length > 0, line: `${Math.round(performance.now() - from)} ms  ${said ?? '(nothing)'}${logs.length ? `  [${logs.join('; ')}]` : ''}` }
     }))
     for (const { isRight, isOwn, line } of found) { all++; right += Number(isRight); own += Number(isOwn); console.log(`${isRight ? 'right' : 'WRONG'}  ${line}`) }

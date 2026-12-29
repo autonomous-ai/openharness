@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { busyUntil, isBusy, isNear, isWait, openingSaid, openOpening, restMs, wantsIt, type Around, type Opening, type Raised } from './opening.js'
+import { busyUntil, isBusy, isNear, isWait, newsAndSaid, openingSaid, openOpening, restMs, wantsIt, type Around, type Opening, type Raised } from './opening.js'
 import type { Waits } from './picking.js'
 
 const topics: Record<string, string> = { a: 'Phone prices', b: 'Button edge', c: 'Mac 5' }
 let open: string[], around: Around, begun: { raised: Map<string, Raised>; at: number; until: number; times: number }
-let urgent: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
+let urgent: Set<string>, news: Set<string>, said: Array<{ ids: string[]; back?: { finished: number } }>, held: string[], isTaken: boolean, opening: Opening
 const waits = (): Waits[] => open.map((id) => ({ id, topic: topics[id] ?? id, agent: id }))
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const start = (): Opening => opening = openOpening({
-  waits, isUrgent: (id) => urgent.has(id), around: () => around, begun: () => begun,
+  waits, isUrgent: (id) => urgent.has(id), isNews: (id) => news.has(id), around: () => around, begun: () => begun,
   begin: async (ids, back) => {
     if (!isTaken) return undefined
     said.push({ ids, ...(back && { back }) })
@@ -29,6 +29,7 @@ beforeEach(() => {
   around = { pro: true, quiet: false, locked: false, there: true, isTalking: false, endedAt: 0 }
   begun = { raised: new Map(), at: 0, until: 0, times: 0 }
   urgent = new Set()
+  news = new Set()
   said = []
   held = []
   isTaken = true
@@ -179,6 +180,50 @@ describe('Chief begins a talk', () => {
     expect(said[2]).toEqual({ ids: [], back: { finished: 2 } })
   })
 
+  it('with what came of an order of theirs, under the same rules: gathered with what else came up, and not twice in ten minutes', async () => {
+    news = new Set(['n', 'm'])
+    opens('n')
+    await pass(12_000)
+    opens('a')
+    await pass(8_100)
+    expect(said).toEqual([{ ids: ['n', 'a'] }])
+    answered('n')
+    answered('a')
+    opens('m')
+    await pass(9 * MINUTE)
+    expect(said).toHaveLength(1)
+    expect(held.at(-1)).toBe('m: Chief began a talk less than ten minutes ago')
+    await pass(MINUTE + 1_000)
+    expect(said.at(-1)).toEqual({ ids: ['m'] })
+  })
+
+  it('with that once: what nobody had answered once more as they come back, and then never', async () => {
+    news = new Set(['n', 'm'])
+    opens('n')
+    await pass(20_100)
+    // Nobody said a word, and it is no decision: it does not come again by itself, not after an hour and not after a day.
+    await pass(26 * HOUR)
+    opening.poke()
+    await pass(MINUTE)
+    expect(said).toEqual([{ ids: ['n'] }])
+    opening.back(0)
+    await pass(100)
+    expect(said).toEqual([{ ids: ['n'] }, { ids: ['n'], back: { finished: 0 } }])
+    opening.back(0)
+    await pass(3 * HOUR)
+    expect(said).toHaveLength(2)
+    // One they had answered does not come again, also not when it was gone for a moment (its agent went on, or Chief started anew).
+    opens('m')
+    await pass(20_100)
+    answered('m')
+    open = ['n']
+    opening.changed()
+    opens('m')
+    opening.back(0)
+    await pass(3 * HOUR)
+    expect(said.filter(({ ids }) => ids.includes('m'))).toHaveLength(1)
+  })
+
   it('to somebody who did something at a computer of theirs within the hour, whatever else they do since', () => {
     const at = Date.now(), ago = (ms: number) => ({ there: false, lastWord: new Date(at - ms).toISOString() })
     expect([ago(11 * MINUTE), ago(59 * MINUTE), ago(61 * MINUTE), { there: false, lastWord: '' }, { there: true, lastWord: '' }].map((one) => isNear(one, at))).toEqual([true, true, false, false, true])
@@ -201,6 +246,15 @@ describe('the words it begins with', () => {
     }
   })
 
+  it('are the news itself, and then what needs them', () => {
+    const all = (...topics: string[]): Waits[] => topics.map((topic) => ({ id: topic, topic, agent: 'Shelf' })), NEWS = 'Shelf is done: the new photo is up.'
+    expect(newsAndSaid(NEWS, all(), { tongue: 'en' })).toBe(NEWS)
+    expect(newsAndSaid(NEWS, all('Logo'), { tongue: 'en' })).toBe(`${NEWS} And the logo needs you. Got a minute?`)
+    expect(newsAndSaid(NEWS, all('Phone prices'), { tongue: 'en' })).toBe(`${NEWS} And phone prices need you. Got a minute?`)
+    expect(newsAndSaid(NEWS, all('Logo', 'Phone prices', 'Button edge'), { isBack: true, tongue: 'en' })).toBe(`Welcome back. ${NEWS} And three things need you, the logo first. Got a minute?`)
+    expect(newsAndSaid('Shelf xong rồi: hình mới đã lên.', all('Giá điện thoại'), { tongue: 'vi' })).toBe('Shelf xong rồi: hình mới đã lên. Còn Giá điện thoại đang chờ. Rảnh không?')
+    expect(newsAndSaid('Shelf xong rồi: hình mới đã lên.', all('Giá điện thoại', 'Nút'), { isBack: true, tongue: 'vi' })).toBe('Về rồi à! Shelf xong rồi: hình mới đã lên. Còn hai việc đang chờ, Giá điện thoại trước. Rảnh không?')
+  })
   it('are answered with yes, what is it, or later', () => {
     for (const words of ['yes', 'sure', 'yeah what is it', "what's up", 'go on', 'tell me', 'Mhmm', 'about what?', 'ừ nói đi', 'gì vậy', 'có', 'nghe nè']) { expect(wantsIt(words), words).toBe(true); expect(isBusy(words), words).toBe(false) }
     for (const words of ['later', 'not now', "I'm busy", 'no', "I'm in a meeting", 'give me ten minutes', 'để sau nhé', 'đang bận', 'lát nữa']) { expect(isBusy(words), words).toBe(true); expect(wantsIt(words), words).toBe(false) }

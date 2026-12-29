@@ -285,6 +285,117 @@ describe('Chief begins', () => {
   })
 })
 
+describe('Chief reports back', () => {
+  /** An order through Chief, by voice; then its agent does it, and says [text]. */
+  const orders = async (name: string, what: string): Promise<ChiefAgent> => {
+    const agent = agents.find((one) => one.name === name)!
+    talk.line({ touch: 'talk' })
+    await say(`tell ${name} to ${what}`)
+    expect(devices.sends.at(-1)).toMatchObject({ agentId: agent.id })
+    reader.write(agent, 'person', devices.sends.at(-1)!.text, { state: 'working' })
+    talk.line({ over: 'silence' })
+    return agent
+  }
+  const ends = (agent: ChiefAgent, text: string): void => { reader.write(agent, 'agent', text, { state: 'idle' }) }
+
+  it('once an order of theirs is done, by itself and in one sentence, and then listens', async () => {
+    const site = await orders('Site', 'use the photo from the launch')
+    await pass(5 * 60_000)
+    const before = devices.clips.length
+    ends(site, 'The launch photo is on the first page now.')
+    await pass(24_000)
+    expect(devices.clips).toHaveLength(before)
+    await pass(3_000)
+    expect(last()).toBe('Site is done. It says: The launch photo is on the first page now.')
+    expect(devices.clips.at(-1)).not.toHaveProperty('ends')
+    // They heard it, and want nothing: nothing is said to that, and it does not come again.
+    expect(await say('oh nice')).toBe('')
+    talk.line({ over: 'silence' })
+    const at = new Date().toISOString()
+    await pass(60 * 60_000)
+    reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 25 * 60_000).toISOString() })
+    await pass(60_000)
+    expect(devices.clips).toHaveLength(before + 1)
+    expect(asked).toEqual([])
+  })
+
+  it('and a hum says that they heard it', async () => {
+    const site = await orders('Site', 'use the photo from the launch')
+    await pass(5 * 60_000)
+    ends(site, 'The launch photo is on the first page now.')
+    await pass(27_000)
+    const told = devices.clips.length
+    expect(await say('mhm')).toBe('')
+    talk.line({ over: 'silence' })
+    await pass(30 * 60_000)
+    const at = new Date().toISOString()
+    reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 25 * 60_000).toISOString() })
+    await pass(60_000)
+    expect(devices.clips).toHaveLength(told)
+  })
+
+  it('together with a decision that opened, which a yes then brings', async () => {
+    const docs = await orders('Docs', 'use the photo from the launch')
+    await pass(5 * 60_000)
+    ends(docs, 'The launch photo is on the first page now.')
+    await pass(10_000)
+    const prices = waits('Phone prices')
+    await pass(18_000)
+    expect(last()).toBe('Docs is done. It says: The launch photo is on the first page now. And phone prices need you. Got a minute?')
+    expect(await say('sure')).toBe(prices.spoken)
+  })
+
+  it('once more as they come back when nobody was there to hear it, then never, and not twice after a restart', async () => {
+    const site = await orders('Site', 'use the photo from the launch')
+    await pass(5 * 60_000)
+    ends(site, 'The launch photo is on the first page now.')
+    await pass(30_000)
+    talk.line({ over: 'silence' })
+    const heard = devices.clips.length, back = async (): Promise<void> => {
+      await pass(30 * 60_000)
+      const at = new Date().toISOString()
+      reader.goes({ there: true, since: at, lastWord: at, wentAt: new Date(Date.now() - 25 * 60_000).toISOString() })
+      await pass(5_000)
+      talk.line({ over: 'silence' })
+    }
+    await talk.close()
+    await start()
+    await pass(20 * 60_000)
+    expect(devices.clips).toHaveLength(heard)
+    await back()
+    expect(devices.clips.slice(heard).map((clip) => clip.text)).toEqual(['Welcome back. Site is done. It says: The launch photo is on the first page now.'])
+    await back()
+    expect(devices.clips).toHaveLength(heard + 1)
+  })
+
+  it('and "tell it to publish it" is then for the agent it told of', async () => {
+    const site = await orders('Site', 'use the photo from the launch')
+    await pass(5 * 60_000)
+    ends(site, 'The launch photo is on the first page now.')
+    await pass(27_000)
+    mind = () => '<say></say>'
+    await say('good, tell it to publish it')
+    expect(asked.at(-1)).toContain('Site')
+    expect(asked.at(-1)).toContain('The launch photo is on the first page now.')
+    expect(site.id).toBe(agents[0].id)
+  })
+
+  it('and never while they talk, nor of what they typed themselves', async () => {
+    const site = await orders('Site', 'use the photo from the launch')
+    reader.write(agents[1], 'person', 'clean the list', { state: 'working' })
+    await pass(5 * 60_000)
+    talk.line({ touch: 'talk' })
+    const before = devices.clips.length
+    ends(site, 'The launch photo is on the first page now.')
+    ends(agents[1], 'The list is clean.')
+    await pass(3 * 60_000)
+    expect(devices.clips).toHaveLength(before)
+    talk.line({ over: 'silence' })
+    await pass(70_000)
+    expect(devices.clips.slice(before).map((clip) => clip.text)).toEqual(['Site is done. It says: The launch photo is on the first page now.'])
+  })
+})
+
 describe('what waits', () => {
   it('is told by topic, and those they pick come one after the other', async () => {
     const all = await there('Phone prices', 'Button edges', 'Shop colours', 'Launch mails')
