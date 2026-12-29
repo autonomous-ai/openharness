@@ -1,0 +1,212 @@
+/**
+ * What Chief keeps of every agent's words: `events/<machine>/<agent>.jsonl`, a message a line, its number first
+ * (devices/harness-pro/docs/chief.md, "Design: what is stored"). A file is only ever added to, but for what is too old:
+ * a line a crash cut is taken off before the next is written, and no number is used twice.
+ */
+import { appendFileSync, closeSync, fstatSync, ftruncateSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { setImmediate as nextTurn } from 'node:timers/promises'
+import { atomicWriteFile, secureStateDirectory } from '../../lib/secureState.js'
+import type { ChiefMessage } from '../types.js'
+
+/** A line of a file: a message, and what only Listen needs to know of it. */
+export interface KeptLine extends ChiefMessage {
+  /** Not in its agent's own history: read off its screen or its row, so its history is never matched against it. */
+  aside?: true
+  /** Of `other`: a program's words, a hook's or a schedule's, which answer nothing. */
+  program?: true
+}
+
+export const KEPT_DAYS = 30
+export const KEPT_BYTES = 1024 ** 3
+const DAY_MS = 86_400_000
+const BLOCK = 64 * 1024
+const NEW_LINE = 10
+
+/** An id that is a file's name and nothing more: another computer gives its agents' ids. */
+export const isFileName = (id: string): boolean => /^[A-Za-z0-9_-]{1,128}$/.test(id)
+
+function readAt(fd: number, position: number, length: number): Buffer {
+  const block = Buffer.alloc(length)
+  let read = 0
+  while (read < length) {
+    const count = readSync(fd, block, read, length - read, position + read)
+    if (!count) break
+    read += count
+  }
+  return block.subarray(0, read)
+}
+
+/** The lines of [path], newest first, read a block at a time from its end. None when it is not there. */
+function* newestFirst(path: string): Generator<string> {
+  let fd: number
+  try { fd = openSync(path, 'r') } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  try {
+    let start = fstatSync(fd).size
+    let rest: Buffer = Buffer.alloc(0)
+    while (start > 0) {
+      const length = Math.min(BLOCK, start)
+      start -= length
+      const block = Buffer.concat([readAt(fd, start, length), rest])
+      let end = block.length
+      while (end > 0) {
+        const at = block.lastIndexOf(NEW_LINE, end - 1)
+        if (at < 0) break
+        if (at + 1 < end) yield block.toString('utf8', at + 1, end)
+        end = at
+      }
+      rest = block.subarray(0, end)
+    }
+    if (rest.length) yield rest.toString('utf8')
+  } finally { closeSync(fd) }
+}
+
+/** Null for a line that is no message: one a crash cut, which `last` takes off before anything follows it. */
+export function parseLine(line: string): KeptLine | null {
+  try {
+    const value = JSON.parse(line) as Partial<KeptLine> | null
+    return value && typeof value.n === 'number' && typeof value.at === 'string' && typeof value.text === 'string' && typeof value.from === 'string' ? value as KeptLine : null
+  } catch { return null }
+}
+
+/** A message alone, as the parts of Chief share it. */
+const message = ({ n, at, from, text, cut }: KeptLine): ChiefMessage => ({ n, at, from, text, ...(cut ? { cut } : {}) })
+
+export class Kept {
+  readonly folder: string
+  private readonly numbers = new Map<string, number>()
+
+  /** [folder] is Chief's own for this account. */
+  constructor(folder: string) {
+    this.folder = join(folder, 'events')
+    secureStateDirectory(folder)
+    secureStateDirectory(this.folder)
+  }
+
+  path(machine: string, agent: string): string { return join(this.folder, machine, `${agent}.jsonl`) }
+
+  /** The newest number in its file, 0 for none. The first time it is asked, a line a crash cut is taken off. */
+  last(machine: string, agent: string): number {
+    const path = this.path(machine, agent)
+    const known = this.numbers.get(path)
+    if (known !== undefined) return known
+    let last = 0
+    try {
+      const fd = openSync(path, 'r+')
+      try {
+        const { size } = fstatSync(fd)
+        let end = size
+        while (end > 0) {
+          const from = Math.max(0, end - BLOCK), at = readAt(fd, from, end - from).lastIndexOf(NEW_LINE)
+          if (at >= 0) { end = from + at + 1; break }
+          end = from
+        }
+        if (end < size) ftruncateSync(fd, end)
+      } finally { closeSync(fd) }
+      for (const line of newestFirst(path)) { const kept = parseLine(line); if (kept) { last = kept.n; break } }
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    this.numbers.set(path, last)
+    return last
+  }
+
+  /** Writes [lines] after the newest, numbered from past [least] at least. On disk once it returns. */
+  append(machine: string, agent: string, lines: ReadonlyArray<Omit<KeptLine, 'n'>>, least = 0): KeptLine[] {
+    const path = this.path(machine, agent)
+    let n = Math.max(least, this.last(machine, agent))
+    const numbered = lines.map((line): KeptLine => ({ n: ++n, ...line }))
+    secureStateDirectory(join(this.folder, machine))
+    try {
+      // not a state file: lines are added to it, and a torn last one is taken off at the next start
+      appendFileSync(path, numbered.map((line) => `${JSON.stringify(line)}\n`).join(''), { mode: 0o600 })
+    } catch (error) {
+      this.numbers.delete(path)
+      throw error
+    }
+    this.numbers.set(path, n)
+    return numbered
+  }
+
+  /** The newest [count] lines that are in its agent's own history, oldest first. */
+  tail(machine: string, agent: string, count: number): KeptLine[] {
+    this.last(machine, agent)
+    const found: KeptLine[] = []
+    for (const line of newestFirst(this.path(machine, agent))) {
+      const kept = parseLine(line)
+      if (kept && !kept.aside) found.push(kept)
+      if (found.length >= count) break
+    }
+    return found.reverse()
+  }
+
+  /** Its messages, oldest first: the newest [limit], those before a number, or the first ones after one. */
+  read(machine: string, agent: string, { before, after, limit = 50 }: { before?: number; after?: number; limit?: number } = {}): ChiefMessage[] {
+    const found: ChiefMessage[] = []
+    for (const line of newestFirst(this.path(machine, agent))) {
+      const kept = parseLine(line)
+      if (!kept || (before !== undefined && kept.n >= before)) continue
+      if (after !== undefined && kept.n <= after) break
+      found.push(message(kept))
+      if (after === undefined && found.length >= limit) break
+    }
+    found.reverse()
+    return after === undefined ? found : found.slice(0, limit)
+  }
+
+  /** The newest line [test] holds for among those with [word] in them. */
+  find(machine: string, agent: string, word: string, test: (line: KeptLine) => boolean): KeptLine | null {
+    const needle = JSON.stringify(word).slice(1, -1)
+    for (const line of newestFirst(this.path(machine, agent))) {
+      if (!line.includes(needle)) continue
+      const kept = parseLine(line)
+      if (kept && test(kept)) return kept
+    }
+    return null
+  }
+
+  /** The agent was deleted: so is what it said. */
+  forget(machine: string, agent: string): void {
+    const path = this.path(machine, agent)
+    rmSync(path, { force: true })
+    this.numbers.delete(path)
+  }
+
+  /** Every file there is. */
+  files(): Array<{ machine: string; agent: string; path: string; size: number; changedAt: number }> {
+    return readdirSync(this.folder, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name: machine }) =>
+      readdirSync(join(this.folder, machine)).filter((name) => name.endsWith('.jsonl')).flatMap((name) => {
+        const path = join(this.folder, machine, name)
+        try { const { size, mtimeMs } = statSync(path); return [{ machine, agent: name.slice(0, -'.jsonl'.length), path, size, changedAt: mtimeMs }] } catch { return [] }
+      }))
+  }
+
+  /** Takes out what is over 30 days old, and past 1 GB a day more at a time, the oldest first. */
+  async prune(now: number, most = KEPT_BYTES): Promise<void> {
+    for (let days = KEPT_DAYS; days > 0; days--) {
+      let bytes = 0
+      for (const { path, size } of this.files()) {
+        bytes += this.dropBefore(path, size, new Date(now - days * DAY_MS).toISOString())
+        await nextTurn()
+      }
+      if (bytes <= most) return
+    }
+  }
+
+  /** What is left of [path] once the lines from before [time] are out of it. */
+  private dropBefore(path: string, size: number, time: string): number {
+    const timeOf = (bytes: Buffer, at: number): string => /^\{"n":\d+,"at":"([^"]+)"/.exec(bytes.toString('latin1', at, at + 80))?.[1] ?? ''
+    const fd = openSync(path, 'r')
+    try { if (timeOf(readAt(fd, 0, Math.min(size, 80)), 0) >= time) return size } finally { closeSync(fd) }
+    const bytes = readFileSync(path)
+    let start = 0
+    while (start < bytes.length && timeOf(bytes, start) < time) {
+      const end = bytes.indexOf(NEW_LINE, start)
+      start = end < 0 ? bytes.length : end + 1
+    }
+    if (start >= bytes.length) { rmSync(path, { force: true }); return 0 }
+    atomicWriteFile(path, bytes.subarray(start), 'cache')
+    return bytes.length - start
+  }
+}

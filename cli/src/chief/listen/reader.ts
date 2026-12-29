@@ -1,0 +1,165 @@
+/**
+ * Listen: every agent of the person's, on every computer of theirs, read and written down (devices/harness-pro/docs/
+ * chief.md). No model is involved. Another account's agents are never here: only the account's own computers are asked,
+ * never one shared with it, and a guest's agents on its own are left out (computer.ts `isAnothers`).
+ */
+import { join } from 'node:path'
+import { openDaemon, whereFor, type Where } from '../../agentClient/daemon.js'
+import { Ledger, ledgerPath } from '../../agentClient/ledger.js'
+import { errorKind } from '../../lib/log.js'
+import { daemonFetch } from '../../lib/localTransport.js'
+import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
+import type { ChiefAgent, ChiefChange, Log, OpenReader, Reader } from '../types.js'
+import { Computer, PACE, type ComputerDeps, type Pace, type Resumed } from './computer.js'
+import { isFileName, Kept } from './kept.js'
+import type { Mark } from './position.js'
+import { watchRoster, type Roster } from './roster.js'
+import { search } from './search.js'
+import { Slots } from './slots.js'
+
+const READS_AT_ONCE = 8
+/** How often the account's computers are asked for: a new one, a name, one that is on again. */
+const LIST_MS = 5 * 60_000
+const PRUNE_MS = 6 * 60 * 60_000
+const SAVE_MS = 1_000
+/** Chief starts with what it has when this computer cannot be read by then. */
+const FIRST_READ_MS = 60_000
+
+/** A computer of the account's own. */
+export interface Listed { id: string; name: string; isOn: boolean }
+
+export interface ReaderDeps {
+  where: Where
+  open: ComputerDeps['open']
+  /** Null: the list could not be had. */
+  computers(): Promise<Listed[] | null>
+  roster(changed: () => void): Roster
+  starterOf: ComputerDeps['starterOf']
+  now(): number
+  pace: Pace
+  listMs: number
+}
+
+/** The account's own computers, as the daemon has them: `sharedMachines` beside them are other accounts'. */
+export function ownComputers(body: unknown): Listed[] | null {
+  const { data, machines } = (body ?? {}) as { data?: { machines?: unknown }; machines?: unknown }
+  const rows = data?.machines ?? machines
+  if (!Array.isArray(rows)) return null
+  return (rows as Array<Record<string, unknown> | null>).flatMap((row) => {
+    const id = row?.machineId
+    if (typeof id !== 'string' || !isFileName(id) || row?.share || row?.shared === true) return []
+    const name = [row?.name, row?.hostname].find((value): value is string => typeof value === 'string' && !!value.trim())
+    return [{ id, name: name?.trim() ?? id.slice(0, 8), isOn: row?.status === 'running' }]
+  })
+}
+
+function realDeps(): ReaderDeps {
+  const where = whereFor(undefined), ledger = new Ledger(ledgerPath(where.dataDir))
+  return {
+    where,
+    open: (at, machineId, asked) => openDaemon(at, machineId, undefined, asked),
+    computers: async () => {
+      const reply = await daemonFetch(where.dataDir, where.port)(`http://127.0.0.1:${where.port}/api/machines`, { signal: AbortSignal.timeout(20_000) })
+      return reply.ok ? ownComputers(await reply.json()) : null
+    },
+    roster: (changed) => watchRoster(where.dataDir, changed),
+    starterOf: (machineId, agentId) => ledger.parentOf({ machineId, agentId })?.by.name || undefined,
+    now: Date.now,
+    pace: PACE,
+    listMs: LIST_MS,
+  }
+}
+
+interface Saved { machines?: unknown; agents?: unknown; marks?: unknown }
+
+export async function createReader({ folder, log }: { folder: string; log: Log }, deps: ReaderDeps): Promise<Reader> {
+  const kept = new Kept(folder), reads = new Slots(READS_AT_ONCE), stateFile = join(folder, 'state.json')
+  const computers = new Map<string, Computer>(), followers = new Set<(change: ChiefChange) => void>()
+  const timers = new Set<NodeJS.Timeout>()
+  let isClosed = false, saving: NodeJS.Timeout | null = null
+
+  const agents = (): ChiefAgent[] => [...computers.values()].flatMap((computer) => [...computer.agents.values()].map(({ agent }) => agent))
+  const machines = (): ReturnType<Reader['machines']> => [...computers.values()].map(({ id, name, isReachable }) => ({ id, name, reachable: isReachable }))
+  const computerOf = (agentId: string): Computer | undefined => [...computers.values()].find((computer) => computer.agents.has(agentId))
+  const save = (): void => {
+    if (saving) clearTimeout(saving)
+    saving = null
+    const marks = Object.fromEntries([...computers.values()].flatMap((computer) => computer.known().flatMap(({ agent, mark }) => (mark ? [[agent.id, mark] as const] : []))))
+    try { atomicWriteFile(stateFile, JSON.stringify({ machines: machines(), agents: agents(), marks }), 'cache') } catch (error) { log(`[chief] listen: state.json was not written · ${errorKind(error)}`) }
+  }
+  const moved = (): void => { if (!isClosed) saving ??= setTimeout(save, SAVE_MS) }
+
+  const roster = deps.roster(() => computers.get(deps.where.machineId)?.soon())
+  const add = (id: string, name: string): Computer => {
+    const computer = new Computer(id, name, {
+      where: deps.where, open: deps.open, kept, reads, roster, starterOf: deps.starterOf, ownFolder: folder, log, now: deps.now, pace: deps.pace, moved,
+      changed: (change) => {
+        moved()
+        for (const follower of [...followers]) try { follower(change) } catch (error) { log(`[chief] listen: a change was not taken · ${errorKind(error)}`) }
+      },
+    })
+    computers.set(id, computer)
+    return computer
+  }
+
+  const before = readState(stateFile, 'cache', jsonObject), saved: Saved = before.state === 'ok' ? before.value : {}
+  const known = new Map<string, Resumed[]>()
+  for (const agent of (Array.isArray(saved.agents) ? saved.agents : []) as ChiefAgent[]) {
+    if (!agent || !isFileName(String(agent.id)) || !isFileName(String(agent.machine))) continue
+    const mark = (saved.marks as Record<string, Mark> | undefined)?.[agent.id]
+    known.set(agent.machine, [...known.get(agent.machine) ?? [], { agent, ...(mark ? { mark } : {}) }])
+  }
+  for (const { id, name } of (Array.isArray(saved.machines) ? saved.machines : []) as Array<{ id: string; name: string }>) if (isFileName(String(id))) add(id, String(name)).resume(known.get(id) ?? [])
+
+  const here = computers.get(deps.where.machineId) ?? add(deps.where.machineId, 'This computer')
+  /** The account's computers as they are now: a new one is followed, one that is on again opened, one it no longer has let go. */
+  const list = async (): Promise<void> => {
+    const listed = await deps.computers().catch((error: unknown) => { log(`[chief] listen: the computers were not listed · ${errorKind(error)}`); return null })
+    if (!listed || isClosed) return
+    for (const { id, name, isOn } of listed) {
+      const computer = computers.get(id) ?? add(id, name)
+      computer.name = name
+      if (computer !== here && isOn) void computer.start()
+    }
+    // Its files go with their age (kept.ts `prune`).
+    const ids = new Set(listed.map(({ id }) => id))
+    if (ids.has(here.id)) for (const [id, computer] of computers) if (!ids.has(id)) { computer.close(); computers.delete(id) }
+    moved()
+  }
+  const prune = (): void => { void kept.prune(deps.now()).catch((error: unknown) => log(`[chief] listen: old words were not taken out · ${errorKind(error)}`)) }
+
+  let late: NodeJS.Timeout | undefined
+  const first = here.start()
+  const others = list()
+  await Promise.race([first, new Promise<void>((done) => { late = setTimeout(done, FIRST_READ_MS) })])
+  clearTimeout(late)
+  void others
+  timers.add(setInterval(() => void list(), deps.listMs)).add(setInterval(prune, PRUNE_MS))
+  prune()
+  save()
+
+  return {
+    agents,
+    agent: (id) => computerOf(id)?.agents.get(id)?.agent,
+    async read(id, options) {
+      const computer = computerOf(id)
+      if (!computer) return []
+      if (options?.before === undefined) await Promise.race([computer.refresh(id), new Promise<void>((done) => { setTimeout(done, 3_000).unref() })])
+      return kept.read(computer.id, id, options)
+    },
+    search: (words, options) => search(kept, words, { ...options, agentOf: (machine, id) => computers.get(machine)?.agents.get(id)?.agent }),
+    follow(changed) { followers.add(changed); return () => { followers.delete(changed) } },
+    machines,
+    async close() {
+      if (isClosed) return
+      save()
+      isClosed = true
+      for (const timer of timers) clearInterval(timer)
+      roster.close()
+      for (const computer of computers.values()) computer.close()
+      followers.clear()
+    },
+  }
+}
+
+export const openReader: OpenReader = (options) => createReader(options, realDeps())
