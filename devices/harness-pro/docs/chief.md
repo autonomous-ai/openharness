@@ -102,7 +102,7 @@ Pro to computer:
 
 | Frame | Meaning |
 |---|---|
-| `voice.begin {agentId:"@chief"}`, bytes, `voice.end`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. |
+| `voice.begin {agentId:"@chief"}`, bytes, `voice.end`, `voice.abort` | What the person says to Chief, as any voice note is sent. Its end is answered `voice.transcript {uploadId, text:""}` once the words are in, or none were made out: the note is over, and the light thinks on until `chief.say` or `chief.end`. Never `voice.error`. It is heard whatever they record next, to an agent or to Chief, so that answer may come, by its own `uploadId`, while they do. |
 | `chief.ack {id, offset}` | The bytes it holds of that clip: the next frame starts there, also when that is less than was sent. -1 refuses it. |
 | `chief.played {id, ok}` | The clip reached its end, or did not. |
 | `chief.control {op:"talk"}` | A tap on a light with no talk on: they lead, and `voice.begin` comes with it. No clip is due. |

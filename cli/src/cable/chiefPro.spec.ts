@@ -559,10 +559,12 @@ describe('which clips are taken', () => {
     pro.control('stop')
     expect(desk.say(clip({ id: 12 }))).toBe(false)
     await asks(13)
+    pro.talks = undefined
     pro.note('Wait')
     expect(desk.say(clip({ id: 14 }))).toBe(false)
     // Not for Chief, and the microphone is open again: it may go on.
     pro.pro.end()
+    pro.talks = 'chief'
     pro.unheard = true
     expect(desk.say(clip({ id: 114 }))).toBe(true)
     await settled()
@@ -960,8 +962,9 @@ describe('a pause in what they say to Chief', () => {
   /** The note ends on the Pro, and its words are made out. */
   const ends = (pro: FakePro, text?: string) => {
     pro.thinking = true
-    pro.pro.ended()
-    if (text !== undefined) pro.pro.heard(text, 300)
+    const known = pro.pro.ended()
+    if (text !== undefined) pro.pro.heard(text, 300, known)
+    return known
   }
 
   it('is thought about at once, and its answer said when it was all: the same words, however they are written now', async () => {
@@ -987,11 +990,11 @@ describe('a pause in what they say to Chief', () => {
     const { id } = perhaps(lines)[0]!
     desk.say(clip({ answers: id }))
     await settled()
-    ends(pro)
+    const known = ends(pro)
     expect(heard(lines)).toEqual([{ id, text: 'Yes.', ms: 0 }])
     await settled()
     expect(said(lines)).toEqual([{ said: { id: 7, ok: true } }])
-    pro.pro.heard('yes', 300)
+    pro.pro.heard('yes', 300, known)
     expect(heard(lines)).toHaveLength(1)
     // The next note is one of its own.
     pro.note('No.')

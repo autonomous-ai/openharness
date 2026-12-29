@@ -230,7 +230,38 @@ describe('what the person says to Chief', () => {
     expect(logged.join('\n')).not.toContain('europe')
   })
 
-  it('a note thrown away, or one a newer took the place of, is never told', async () => {
+  it('is heard whatever they record after it: a note to an agent, or more to Chief, in the order it was said', async () => {
+    const answers: Array<(said: Transcription) => void> = []
+    const { lines, port, host, desk, greet, note, notes } = await plugged({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
+    await greet()
+    note()
+    await vi.waitFor(() => expect(answers).toHaveLength(1))
+    port.say({ t: 'voice.begin', agentId: 'a1', lang: 'en', sr: 16_000, uploadId: 'u2' })
+    await settle()
+    answers[0]!(says('Yes.'))
+    await vi.waitFor(() => expect(notes()).toEqual(['Yes.']))
+    port.say({ t: 'voice.abort', uploadId: 'u2' })
+    expect(host.sendTurn).not.toHaveBeenCalled()
+    // Two to Chief: the first takes longer to be made out.
+    note(undefined, { uploadId: 'u3' })
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    note(undefined, { uploadId: 'u4' })
+    await vi.waitFor(() => expect(answers).toHaveLength(3))
+    answers[2]!(says('No, wait.'))
+    await settle()
+    expect(notes()).toEqual(['Yes.'])
+    port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u5' })
+    lines.length = 0
+    answers[1]!(says('Open it.'))
+    await vi.waitFor(() => expect(notes()).toEqual(['Open it.', 'No, wait.']))
+    // They speak on all the while, and an answer to what they said before comes too late.
+    expect(lines.at(-1)).toEqual({ speaking: true })
+    const [older] = lines.flatMap((line) => 'heard' in line ? [line.heard.id] : [])
+    expect(desk.say({ id: 1, text: 'Opened.', answers: older })).toBe(false)
+    await vi.waitFor(() => expect(port.of('voice.transcript').map(({ uploadId }) => uploadId)).toEqual(['u1', 'u3', 'u4']))
+  })
+
+  it('a note thrown away is never told', async () => {
     const answers: Array<(said: Transcription) => void> = []
     const { port, greet, note, notes } = await plugged({ transcribe: () => new Promise((resolve) => { answers.push(resolve) }) })
     await greet()
@@ -240,13 +271,10 @@ describe('what the person says to Chief', () => {
     answers[0]!(says('thrown away'))
     note(undefined, { uploadId: 'u2' })
     await vi.waitFor(() => expect(answers).toHaveLength(2))
-    note(undefined, { uploadId: 'u3' })
-    await vi.waitFor(() => expect(answers).toHaveLength(3))
-    answers[1]!(says('an older one'))
-    answers[2]!(says('the newest'))
-    await vi.waitFor(() => expect(notes()).toEqual(['the newest']))
+    answers[1]!(says('the next'))
+    await vi.waitFor(() => expect(notes()).toEqual(['the next']))
     await settle()
-    expect(port.of('voice.').map(({ uploadId }) => uploadId)).toEqual(['u3'])
+    expect(port.of('voice.').map(({ uploadId }) => uploadId)).toEqual(['u2'])
   })
 
   it('is told of from its first moment, and when nothing comes of it, however that ends', async () => {
@@ -263,14 +291,14 @@ describe('what the person says to Chief', () => {
     await settle()
     port.say({ t: 'voice.abort', uploadId: 'u1' })
     expect(speaking()).toEqual([true, false])
-    // The person speaks to an agent instead: that is nothing to Chief.
+    // They speak to an agent before its words are there, which are still to come.
     note()
     await settle()
     begin('a1')
-    expect(speaking()).toEqual([true, false])
+    expect(speaking()).toEqual([true])
     begin()
     await port.close('unplugged')
-    expect(speaking()).toEqual([true, false])
+    expect(speaking()).toEqual([false])
   })
 
   it('a note to an agent is an agent\'s, as before', async () => {

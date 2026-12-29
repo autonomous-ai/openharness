@@ -976,6 +976,10 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial na
   chief?: true }
 
 /** Words for a draft, a question, a field, a search or Chief: use of the dial, not voice to an agent's turn (its usage counts). */
+/** A note to Chief from its end until Chief has its words. [before]: the one said before it, whose words go first. [known]: what
+ *  Chief has of it already (chiefPro.ts `ended`). */
+interface ChiefNote { uploadId: string; over: Promise<void>; before?: Promise<void>; known?: string; isDropped?: true }
+
 const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search || turn.chief)
 
 /** What a sent voice's counts keep of its recording, 16-bit mono: how long it was, and the language its dial named. */
@@ -1139,6 +1143,8 @@ export class CableSession {
   private asksOn = false
   /** `chief: v5` from a Pro, on a host that has Chief (chiefPro.ts). */
   private chief?: ChiefPro
+  /** The last note to Chief that is over and still being made out. What they record next does not end it: a "yes" was lost so. */
+  private chiefNote?: ChiefNote
   /** When each agent was last asked, by performance.now(), within ASK_REPEAT_MS, and Infinity while its words are on their
    *  way: a repeat is dropped. */
   private readonly askedAt = new Map<string, number>()
@@ -2853,6 +2859,10 @@ export class CableSession {
       case 'voice.abort':
         // An abort queued for the previous recording must not cancel its replacement.
         if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
+        if (this.chiefNote?.uploadId === this.voiceUploadId) {
+          this.chiefNote.isDropped = true
+          this.chief?.dropped()
+        }
         if (this.voiceDraftCreation?.uploadId === this.voiceUploadId) {
           this.voiceDraft.cancelCreation(this.voiceDraftCreation.id)
           this.voiceDraftCreation = undefined
@@ -3526,9 +3536,8 @@ export class CableSession {
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
    *  carry, the port closing or the length cap took it. A voice.end already taken says its own (finishVoice). */
   private dropRecording(code?: DialVoiceFailure): void {
-    // Its note may be over and still being made out: no words of it come now.
-    this.chief?.dropped()
     const turn = this.voice
+    if (turn?.chief) this.chief?.dropped()
     const refused = this.voiceRefusal?.generation === this.voiceGeneration ? this.voiceRefusal : undefined
     if (!turn && !refused) return
     const agentId = turn?.agentId ?? refused?.agentId
@@ -3543,7 +3552,13 @@ export class CableSession {
     // Read before the answer takes them: whether this voice.end ends a turn, and whether its words are for an agent.
     const turn = this.voice
     const refused = this.voiceRefusal?.generation === this.voiceGeneration ? this.voiceRefusal : undefined
-    if (turn?.chief) this.chief?.ended()
+    const before = this.chiefNote
+    let note: ChiefNote | undefined, isOver = (): void => {}
+    if (turn?.chief) {
+      // Its own from here on.
+      this.voiceSegments = undefined
+      note = this.chiefNote = { uploadId: this.voiceUploadId, over: new Promise((resolve) => { isOver = resolve }), before: before?.over }
+    }
     // A voice.end with no turn ends none: its recording's end was said already.
     let ended = !turn && !refused
     const other = review || (!!turn && otherVoice(turn))
@@ -3554,7 +3569,7 @@ export class CableSession {
       this.voiceEnded(other ? { outcome: 'other' } : decided)
     }
     try {
-      await this.whileSending(() => this.answerVoice(segments, review, end))
+      await this.whileSending(() => this.answerVoice(segments, review, end, note))
     } catch (error) {
       // This daemon's own error, not the person's cancel.
       end({ outcome: 'failed', code: 'unlisted', agentId: turn?.agentId })
@@ -3563,6 +3578,8 @@ export class CableSession {
       // Every way out that did not use the transcript stops the uploads; once finish() has settled this does nothing.
       segments?.abort()
       if (this.voiceSegments === segments) this.voiceSegments = undefined
+      isOver()
+      if (this.chiefNote === note) this.chiefNote = undefined
       // An exit that decided nothing returned because a newer recording, an abort or the port closing took the turn:
       // the words reached no agent.
       end({ outcome: 'cancelled', agentId: turn?.agentId })
@@ -3570,30 +3587,42 @@ export class CableSession {
   }
 
   private async answerVoice(segments: VoiceRecording | undefined, review: boolean,
-    decide: (end: VoiceEnd) => void): Promise<void> {
+    decide: (end: VoiceEnd) => void, note?: ChiefNote): Promise<void> {
     const arrived = performance.now()
     const spoken = Date.now()
     const turn = this.voice
     const generation = this.voiceGeneration
     const uploadId = this.voiceUploadId
-    const current = () => generation === this.voiceGeneration
+    const chief = this.chief
+    const isNewest = () => generation === this.voiceGeneration
+    const current = () => note ? !note.isDropped && this.chief === chief : isNewest()
+    // Nor does a note to Chief end what they opened after it.
+    const cancelOthers = () => {
+      if (note) return
+      this.cancelFormVoice()
+      this.cancelSearchVoice()
+    }
     const reply = (message: Message, logged = `"${String(message.message)}"`) => {
       // Every way a turn ends in an error is logged, with the words the dial shows: several ended silently (Diego, 2026-11-04).
       if (message.t === 'voice.error' && current()) this.log(`cable: voice → error ${logged}`)
       if (!current()) return Promise.resolve(false)
-      if (turn?.chief && message.t === 'voice.error') return toChief('')
+      if (note && message.t === 'voice.error') return toChief('')
       const frame = { ...message, ...(uploadId ? { uploadId } : {}) }
-      this.voiceAnswer = { frame, at: performance.now() }
+      if (isNewest()) this.voiceAnswer = { frame, at: performance.now() }
       return this.send(frame)
     }
-    /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief: '' when nothing
-     *  was made out of it, whatever the reason. */
+    /** A note to Chief is over on the Pro with no word of it on the glass, and what it says goes to Chief, in the order it was
+     *  said: '' when nothing was made out of it, whatever the reason. */
     const toChief = async (words: string): Promise<boolean> => {
+      const ms = performance.now() - arrived
+      await note?.before
       const sent = await reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
-      if (current()) this.chief?.heard(words, performance.now() - arrived)
+      if (current()) chief?.heard(words, ms, note?.known)
       return sent
     }
     this.voice = null
+    // Words that are known already are told now, but behind those of a note before it.
+    if (note && !note.before) note.known = chief?.ended()
     const refusal = this.voiceRefusal?.generation === generation ? this.voiceRefusal : undefined
     this.voiceRefusal = undefined
     if (refusal) {
@@ -3638,8 +3667,7 @@ export class CableSession {
     }
     if (!turn || turn.bytes === 0 || !segments) {
       decide({ outcome: 'failed', code: 'no_audio', agentId: turn?.agentId })
-      this.cancelFormVoice()
-      this.cancelSearchVoice()
+      cancelOthers()
       await reply({ t: 'voice.error', message: "Didn't catch that" })
       return
     }
@@ -3674,7 +3702,7 @@ export class CableSession {
       if (current()) {
         this.log(`cable: voice stt failed kind=${kind}`)
         decide({ outcome: 'failed', code: 'transcribe_failed', agentId: turn.agentId })
-        this.cancelFormVoice(); this.cancelSearchVoice()
+        cancelOthers()
       }
       await reply({ t: 'voice.error', message: line })
       return
@@ -3698,13 +3726,12 @@ export class CableSession {
       // Speech by the dial's own gate with no word in the transcript is the transcriber's miss (language, noise,
       // clipping), not a press with nothing said. Counted by the gate alone, though the retry asks `speech` (#6372).
       decide({ outcome: 'failed', code: level.heard ? 'no_words' : 'no_speech', agentId: turn.agentId })
-      this.cancelFormVoice()
-      this.cancelSearchVoice()
+      cancelOthers()
       await reply({ t: 'voice.error', message: "Didn't catch that" })
       return
     }
 
-    if (turn.chief) {
+    if (note) {
       await toChief(transcript)
       return
     }

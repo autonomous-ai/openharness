@@ -282,8 +282,6 @@ export class ChiefPro {
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
   private paused: number | undefined
   private perhaps: { id: string; text: string; isFinal: boolean } | undefined
-  /** What Chief heard at the note's end already, before its words were asked for once more. */
-  private known: string | undefined
   /** Chief was told that the person speaks to it. */
   private speaking = false
   /** Until when an open microphone may be one that has heard nothing yet. */
@@ -452,13 +450,13 @@ export class ChiefPro {
   }
 
   /** The note is over. Its words are asked for once more, which takes a moment: when every one of them was sure at the pause,
-   *  and none came after it, they are known. */
-  ended(): void {
+   *  and none came after it, they are known, and Chief has them now. */
+  ended(): string | undefined {
     this.paused = undefined
-    if (!this.perhaps?.isFinal) return
+    if (!this.perhaps?.isFinal) return undefined
     const { text } = this.perhaps
     this.heard(text, 0)
-    this.known = text
+    return text
   }
 
   private speaks(is: boolean): void {
@@ -467,11 +465,12 @@ export class ChiefPro {
     this.desk.tell({ speaking: is })
   }
 
-  /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they talked. */
-  heard(text: string, ms?: number): void {
-    const { known, perhaps } = this
-    this.known = this.perhaps = undefined
+  /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they
+   *  talked. [known]: what `ended` said of it. */
+  heard(text: string, ms?: number, known?: string): void {
     if (known !== undefined && isSame(text, known)) return
+    const { perhaps } = this
+    this.perhaps = undefined
     // It was all, and what Chief began on it at the pause stands: said from here on.
     const isAll = perhaps !== undefined && isSame(text, perhaps.text)
     if (!isAll) this.cut()
@@ -482,6 +481,8 @@ export class ChiefPro {
     const note = isAll ? perhaps.id : randomUUID()
     const told = this.desk.tell({ heard: { id: note, text, ...(ms !== undefined && { ms: Math.round(ms) }) } })
     if (text) this.goes('they').turns++
+    // They speak on to it already: what they say now is what is answered.
+    if (this.port.talking() === 'chief') return this.speaks(true)
     this.think(note)
     if (isAll) this.clip?.go()
     if (!text || !told) this.end()
