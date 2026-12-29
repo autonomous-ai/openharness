@@ -337,7 +337,10 @@ void pod_ui_talk_over(pod_ui_t *u, const char *by)
     struct pod_chief *c = &u->model.chief;
     const bool on = c->talk;
     c->over_at = on && hears_chief(c) ? clock_of(u) : 0;
-    if (on) ended(u, POD_SAW_MS);
+    if (on) {
+        ended(u, POD_SAW_MS);
+        c->early_at = 0;
+    }
     pod_ui_shut(u);
     hush(u);
     c->talk = c->thinking = c->led = false;
@@ -415,6 +418,7 @@ static void begin_talk(pod_ui_t *u, uint32_t now)
     hush(u);   // what he was about to begin with is not said: they lead
     c->talk = c->led = true;
     c->turn_at = now;
+    c->early_at = now ? now : 1;
     say(u, "talk", "");
     if (u->voice_out) c->listen_at = now ? now : 1;   // one voice at a time: once the note Live sent is through
     else pod_ui_listen(u, now);

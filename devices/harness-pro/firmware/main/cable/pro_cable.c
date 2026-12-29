@@ -1142,7 +1142,7 @@ static void session_up(const cJSON *p)
     // Against what the screen shows, so the same computer's welcome after an unplug is not another host.
     const bool moved = s_shown && strcmp(previous, s_machine_id) != 0;
 #ifdef PRO_CHIEF
-    if (moved) pro_app_chief_disconnect();
+    if (moved) pro_app_chief_disconnect(false);
 #endif
     // Retire the previous link before withdrawing its decision access. No
     // cancellation for the old host may be sent to the new one.
@@ -1190,7 +1190,7 @@ static void link_down(const char *why)
     if (!atomic_load(&s_session)) return;
     atomic_store(&s_session, false);
 #ifdef PRO_CHIEF
-    pro_app_chief_disconnect();
+    pro_app_chief_disconnect(s_forgotten);
 #endif
     atomic_store(&s_lib_requested, false);
     s_agents_building = false;

@@ -1580,7 +1580,8 @@ for k, late in enumerate(range(-60, 260, 20)):
     check(not talk(), f"{late}: over")
 ends("a row at his goodbye")
 
-# What belongs to a session ends with it: a clip, a recording, a think, and what waited.
+# What belongs to a session ends with it: a clip, a recording, a think, and what waited. One tap on the light does not, where Harness has
+# started again and he had not said a word yet: it had been to nobody (below).
 for change in ("another computer", "a replug", "a restart"):
     for state in ("recording", "thinking", "speaking"):
         boot(f"session-{change}-{state}".replace(" ", "-"), dict(t="chief.light", waiting=0 if state != "speaking" else 2), listing(rows_of(2)))
@@ -1609,8 +1610,10 @@ for change in ("another computer", "a replug", "a restart"):
             sim.rx(3000, FIXTURE[:1])
         sim.rx(3100, READY)
         sim.cmd({"at": 3700})
-        check(light() == "rests" and not mic() and colour() == "blue" and not talk() and not sim.screen()["rows"], case + "the new session starts from nothing")
-        check(not played() and [m["t"] for m in sim.sent if m["t"].startswith("voice.")] == voices, case + "and hears nothing of the old one")
+        again = change == "a restart" and state != "speaking"
+        check((light(), mic(), talk()) == (("listens", True, True) if again else ("rests", False, False)) and not sim.screen()["rows"], case + "the new session starts from nothing")
+        check(not played() and [m["t"] for m in sim.sent if m["t"].startswith("voice.")] == voices + ["voice.begin"] * again, case + "and hears nothing of the old one")
+        if again: press(3710)
         check(say(3800, 90), case + "a clip of the new one, under the same number")
         sim.cmd({"at": 4200})
         check(played() == [(90, True)], case + "is heard")
@@ -1940,6 +1943,52 @@ for what, touch in (("a hold", lambda: hold_light(1500)), ("a stroke", lambda: s
 plugged("a locked computer", lambda: press(1500), frames=[dict(t="sleep")])
 stays("a locked computer")
 ends("a tap on a locked computer's Pro")
+# Harness starts again, as at every update: it is away for some seconds, and until the next one speaks the light looks as ever. A tap then
+# opened the microphone for nobody, and was forgotten as Chief came (2026-12-30, with the computer's own code at the other end).
+def restarted(what, *touches, back=4000):   # Harness ended at 1000; the next one asks at [back], and Chief is there a second later
+    boot("restarted-" + what.replace(" ", "-"))
+    for touch in touches: touch()
+    sim.cmd({"at": back, "rx": base64.b64encode(frame(dict(t="hello"))).decode()})
+    sim.cmd({"at": back + 30})
+    check(page() in ("off", "live") and not mic() and not talk(), f"{what}: with the next Harness there and no Chief yet the light is off")
+    global before
+    before = (len(ops()), count("voice.begin"))
+    sim.rx(back + 40, [FIXTURE[0], dict(t="chief.gone")])
+    sim.rx(back + 1000, READY)
+    sim.cmd({"at": back + 1060})
+def goes_on(what): check(mic() and talk() and light() == "listens" and ops()[before[0]:] == ["talk"] and count("voice.begin") == before[1] + 1, f"{what}: the talk begins with the next Chief: {light()} {ops()}")
+def is_over(what): check(not mic() and not talk() and light() == "rests" and not ops()[before[0]:] and count("voice.begin") == before[1], f"{what}: it rests: {light()} {ops()}")
+restarted("a tap", lambda: press(1500))
+goes_on("a tap")
+words(5200)
+sound(6100, 7300, 0)
+check(light() == "thinks" and count("voice.end") == 1, "and what they say in it is heard")
+ends("a tap while Harness starts again")
+restarted("two quick taps", lambda: press(1500), lambda: press(1900))
+goes_on("two quick taps")
+ends("two quick taps while Harness starts again")
+restarted("words to nobody", lambda: press(1500), lambda: words(1700))
+goes_on("words to nobody")
+ends("words to nobody")
+restarted("the finger just lifted", lambda: press(3890))
+goes_on("the finger just lifted")
+ends("the finger just lifted")
+restarted("a second tap ended it", lambda: press(1500), lambda: press(2600))
+is_over("a second tap ended it")
+ends("a second tap ended it")
+restarted("too long ago", lambda: press(1500), back=10700)
+is_over("too long ago")
+ends("a tap too long before the next Chief")
+restarted("he had begun", lambda: check(say(1500, 40, ms=1500), "he begins"))
+is_over("he had begun")
+ends("he had begun")
+restarted("he had answered", lambda: press(1500), lambda: words(1700), lambda: sound(2600, 3800, 0), lambda: check(say(3800, 41, answer=True, ms=300), "his answer"), back=5000)
+is_over("he had answered")
+ends("he had answered")
+restarted("on Live", lambda: press(1500), lambda: slide(2200, True))
+is_over("on Live")
+ends("on Live")
+
 # A Pro set quiet says that first: said after the talk began, the computer would end it.
 boot("quiet as he comes")
 hold_light(1000)

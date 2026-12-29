@@ -564,7 +564,7 @@ static void cap_and_result_wait(void) {
 // At the cap there is no active tile, but the old upload still owns its 65 s wait.
 static void capped_note_changes_host(void) {
     capped_note();
-    pro_app_chief_disconnect();
+    pro_app_chief_disconnect(false);
     pro_app_link(true, "other");
     pro_app_chief_ready();
     CHECK(!pro_voice_open() && !pro_voice_waiting());
@@ -774,11 +774,12 @@ static void chief_update_gate(void) {
 }
 
 // A session change at any point in voice.begin must close the mic before the next tap.
+static void link_gone(void) { pro_app_chief_disconnect(false); }
 static void chief_interrupted_start(void) {
     for (int lock = 0; lock <= 1; lock++) {
         for (int step = 1; step <= 5; step++) {
             situation();
-            STEP_AT = step; STEP_DO = lock ? pro_app_host_sleep : pro_app_chief_disconnect;
+            STEP_AT = step; STEP_DO = lock ? pro_app_host_sleep : link_gone;
             tap(POD_A_CHIEF, 0);
             STEP_AT = 0;
             CHECK(!pro_voice_open() && !REC.recording && !U.model.chief.recording && !U.notice_on);

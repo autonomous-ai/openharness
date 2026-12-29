@@ -2514,7 +2514,7 @@ static void *cable_task(void *arg) {
     pro_app_chief_over();
     pro_app_chief_gone();
     pro_app_turn("a1", "done", "", 0);
-    pro_app_chief_disconnect();
+    pro_app_chief_disconnect(false);
     pro_app_agents(NULL, 0, false, true);                    // the look closes with its agent
     pro_app_agents(CA, POD_AGENTS_MAX, false, true);
     pro_app_swarms(NULL, 0, NULL, NULL, NULL, 0);

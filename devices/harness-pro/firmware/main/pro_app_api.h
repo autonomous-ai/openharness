@@ -160,8 +160,9 @@ void pro_app_chief_sent(const char *decision);
 void pro_app_chief_over(void);
 // chief.control volume: how loud Chief's words play from the next clip on, 0 to 100.
 void pro_app_chief_volume(int percent);
-// The session with Chief ended: its clip, a recording and a touch under way end with it.
-void pro_app_chief_disconnect(void);
+// The session with Chief ended: its clip, a recording and a touch under way end with it. [restarted]: another Harness is there
+// already, which knows nothing of a talk that was on.
+void pro_app_chief_disconnect(bool restarted);
 
 // ---- the computer locked and unlocked (`wake` and `glass` in the hello, #5553) ----
 // A `wake` frame lights a dark screen quietly, on what it showed. A lit one stays as it is, with no count. Only inside a session.

@@ -212,8 +212,9 @@ uint32_t pro_app_chief_played(bool *ok, const char **over)
     chief_over.id = 0; chief_over.by = NULL;
     return id;
 }
-static int chief_drops;   // outside evs[]: every end of a link calls it
-void pro_app_chief_disconnect(void) { chief_drops++; }
+static const bool PRO = sizeof CABLE_BOARD == sizeof "pro" && CABLE_BOARD[0] == 'p';
+static int chief_drops, chief_restarts;   // outside evs[]: every end of a link calls it, and says whether another Harness is there already
+void pro_app_chief_disconnect(bool restarted) { chief_drops++; chief_restarts += restarted; }
 void pro_app_host_wake(void) { add(EV_WAKE, NULL); }
 void pro_app_host_sleep(void) { add(EV_SLEEP, NULL); }
 
@@ -2024,14 +2025,14 @@ static void a_new_daemon_ends_the_link(void)
     numbered_session();
     heard("ping");
     memset(&fw, 0, sizeof fw);
-    const int downs = confirm_downs, resets = decoder_resets;
+    const int downs = confirm_downs, resets = decoder_resets, restarts = chief_restarts;
     log_clear();
     feed(NEW_DAEMON_PING);
     CHECK(pro_cable_connected() && decoder_resets == resets);
     host_tick(true, 100);
     CHECK(!pro_cable_connected() && nev == 0 && hint_now == POD_HINT_NONE);
     CHECK(decoder_resets == resets + 1 && confirm_downs == downs + 1 && fw.aborts == 1);
-    CHECK(logged("session down (daemon restarted)"));
+    CHECK(logged("session down (daemon restarted)") && chief_restarts == restarts + PRO);
     reset();
     feed(SEQ_WELCOME);
     next_seq = 1;
@@ -3129,7 +3130,6 @@ static void a_transfer_drops_the_range(void)
 }
 
 // ---- Chief (docs/chief.md, "On the cable"): the Pro alone; a Max hears nothing of it ----
-static const bool PRO = sizeof CABLE_BOARD == sizeof "pro" && CABLE_BOARD[0] == 'p';
 static bool is_chief(int i, const char *what) { return i < nev && evs[i].kind == EV_CHIEF && !strcmp(evs[i].id, what); }
 static void chief_session(void) { welcome(); reset(); chief_quiet = false; chief_over.id = 0; chief_over.by = NULL; }
 
@@ -3350,8 +3350,9 @@ static void a_new_session_forgets_chief(void)
     CHECK(chief_drops == 0);
     feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m2\",\"name\":\"Box\"},\"features\":[]}");
     CHECK(chief_drops == 1);
+    const int restarts = chief_restarts;
     end_session();
-    CHECK(chief_drops == 2);
+    CHECK(chief_drops == 2 && chief_restarts == restarts);
 }
 
 int main(void)

@@ -419,7 +419,7 @@ static void *computer(void *seed)
             break;
         }
         case 21: if (rnd() % 3 == 0) { pro_app_host_sleep(); nap(rnd() % 4000); pro_app_host_wake(); } break;
-        case 22: if (rnd() % 8 == 0) { pro_app_chief_disconnect(); nap(rnd() % 3000); if (rnd() % 2) pro_app_relink(); else { pro_app_link(false, NULL); pro_app_link(true, "Mac"); } welcome(); } break;
+        case 22: if (rnd() % 8 == 0) { pro_app_chief_disconnect(rnd() % 2); nap(rnd() % 3000); if (rnd() % 2) pro_app_relink(); else { pro_app_link(false, NULL); pro_app_link(true, "Mac"); } welcome(); } break;
         case 23: if (rnd() % 16 == 0 && pro_app_begin_update_gate()) { nap(rnd() % 3000); pro_app_end_update_gate(); } break;
         }
         CHECK(t_depth == 0);

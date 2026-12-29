@@ -656,10 +656,11 @@ void pro_app_chief_sent(const char *decision)
 
 void pro_app_chief_volume(int percent) { audio_speech_volume((unsigned)percent); }
 
-void pro_app_chief_disconnect(void)
+void pro_app_chief_disconnect(bool restarted)
 {
     // The board survives a short unplug. Recordings and delayed taps belong to the session that opened them, even when
-    // the same computer returns.
+    // the same computer returns: it says itself that it was cut off. A Harness that started again knows of no talk, and a tap
+    // while it was away was to nobody: the next Chief has it.
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
     // A capped Live note can still be waiting for its receipt after the tile closed.
@@ -668,7 +669,7 @@ void pro_app_chief_disconnect(void)
     s_want.on = false;
     s_session = false;
     clip_forget();
-    *c = (struct pod_chief){.quiet = c->quiet};
+    *c = (struct pod_chief){.quiet = c->quiet, .early_at = restarted ? c->early_at : 0};
     s_over = NULL;
     decisions_none();
     decisions_light(&s_pod.model.decisions, "");
@@ -1689,12 +1690,12 @@ void pro_app_tick(void)
             else pod_ui_talk_over(&s_pod, "tap");
         }
     }
-    // They tapped on the light before he was there, as the Pro had just been plugged in: the talk begins as he comes.
+    // They tapped on the light before he was there, as the Pro had just been plugged in or Harness was starting again: the talk begins as he comes.
     uint32_t early = 0;
-    if (chief->ready && chief->early_at) {
+    if (chief->ready && chief->early_at && !chief->talk) {
         early = now - chief->early_at;
-        if (early < CHIEF_ASKED_MS && chief_awake() && s_pod.nav.screen == POD_LIGHT) pod_ui_begin(&s_pod, now);
         chief->early_at = 0;
+        if (early < CHIEF_ASKED_MS && chief_awake() && s_pod.nav.screen == POD_LIGHT) pod_ui_begin(&s_pod, now);
     }
     if (pod_ui_return(&s_pod, !pro_app_asleep(), now)) change();
     if (!to_chief()) tell = NULL;   // it ended in this very tick

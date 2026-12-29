@@ -190,7 +190,10 @@ The Pro's hello says `"chief":"v5"`. A computer without Chief never sends `chief
 still, a touch on it gets the small "no" movement, DECISIONS is its title alone, and Live works in full. One tap on it
 from before the first `chief.ready` after the Pro or its cable was plugged in waits 10 s for that, and the talk begins with it
 (`talk`, after the `quiet` of a Pro that is set so; from firmware 0.1.6424, 3 s in 0.1.6423): the first time ever Chief takes up
-to 9 s to be there. Where Chief says why it is not there, that was the answer.
+to 9 s to be there. Where Chief says why it is not there, that was the answer. The tap that began a talk waits the same way for the
+next Chief where Harness starts again and Chief had not said a word to it yet (from firmware 0.1.6427): until the new Harness speaks
+the light looks as ever, and that tap had opened the microphone for nobody. A cable that was out is the computer's to speak of ("Sorry, I
+dropped out for a second").
 
 Computer to Pro:
 
