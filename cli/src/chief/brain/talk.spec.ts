@@ -160,7 +160,7 @@ describe('a decision', () => {
       expect((await say('yes for the US first')).text, claim).toBe('That is not sent yet. Say it once more?')
     }
     // Nor when their words are no answer that code knows: with a decision before them, a claim is still one.
-    for (const claim of ['Okay, opening it now.', 'All set.', 'Site is on it.', 'Ok, mở luôn tối nay.']) {
+    for (const claim of ['Okay, opening it now.', 'All set.', 'Site is on it.', 'Ok, mở luôn tối nay.', 'Okay.']) {
       await tap()
       mind = () => claim
       expect((await say('the night one sounds about ready I guess')).text, claim).toBe('That is not sent yet. Say it once more?')

@@ -63,8 +63,9 @@ const DID = [
   /^\p{Lu}[\p{L}\p{N} '’-]{0,40}? (?:(?:now|already|just) )?(?:has|have|got|knows?)(?: (?:now|already|just))? (?:(?:been (?:told|notified|informed|given)|received (?:it|your|the))\b|(?:your|the) (?:message|answer|order|decision|word|call|go-ahead|request|instruction|reply)\b)/u,
   claim(`${ME}(?:đã|vừa|mới|vừa mới) ${GUI}`), claim(`${GUI} (?:rồi|xong|đi rồi)`), claim('(?:đã )?xong(?: rồi)?[.! ]*$'),
 ]
-/** Said on its own after an order or an answer: that it is done, when an agent was only told. */
+/** Said on its own after an order or an answer: that it is done, when an agent was only told. A bare "Okay." says so too. */
 const ACTED = [
+  /^(?:ok(?:ay)?|oke|sure(?: thing)?|got it|al?l? ?right|great|perfect|understood|fine|of course|very well|vâng|dạ|rồi|được|được rồi|ừ|oke luôn)[.! ]*$/iu,
   claim('(?:all set|approved|confirmed|noted|copy that|scheduled|cancell?ed|started|stopped|paused|opened|closed|published|deployed|merged|deleted|launched|updated|fixed)\\b'),
   /^\p{Lu}[\p{L}\p{N} '’-]{0,40}? (?:is|are) (?:now |already )?(?:on it|at it|doing (?:it|that)|(?:starting|opening|stopping|closing|publishing|deploying|merging|deleting|sending|running) (?:it|that|them))\b/u,
   claim('(?:now )?\\p{L}+ing (?:it|that|this|them|those|both|everything)\\b(?! (?:is|was|would|could|means|needs)\\b)'),
