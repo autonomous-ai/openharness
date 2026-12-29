@@ -50,6 +50,8 @@ class FakePro {
 
   /** Told that a talk is over, once for each. */
   overs = 0
+  /** Told that its microphone opens soon. */
+  opens = 0
   lang = 'en'
   /** The words of the note under way, as the transcriber has them so far. */
   words: ReturnType<ChiefPort['words']>
@@ -63,6 +65,7 @@ class FakePro {
     speaks: () => this.isLoud,
     loud: () => this.loud,
     asleep: false,
+    listens: () => { this.opens++ },
     over: () => { this.overs++ },
     lang: () => this.lang,
     talking: () => this.talks,

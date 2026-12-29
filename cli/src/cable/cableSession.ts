@@ -26,6 +26,7 @@ import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './
 import { DialLog } from './dialLog.js'
 import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.js'
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
+import { VoiceAhead } from './voiceAhead.js'
 import { loudnessOf } from './voiceGain.js'
 import { NO_WORD_MS, VoiceStream, type VoiceStreamDial } from './voiceStream.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
@@ -997,6 +998,9 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial na
   chief?: true }
 
 /** Words for a draft, a question, a field, a search or Chief: use of the dial, not voice to an agent's turn (its usage counts). */
+/** The rate at which a Pro records what is said to Chief. */
+const CHIEF_RATE = 16_000
+
 /** A note to Chief from its end until Chief has its words. [before]: the one said before it, whose words go first. [known]: what
  *  Chief has of it already (chiefPro.ts `ended`). [isLate]: the microphone opened before its words were known. */
 interface ChiefNote { uploadId: string; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
@@ -1372,6 +1376,27 @@ export class CableSession {
     })
     this.listSlots.set(kind, slot)
     return slot.promise
+  }
+
+  /** What is asked of a transcriber for a recording to [to]. */
+  private recordingTo(to: string | undefined, lang: string, rate: number): { rate: number; lang: string; terms: string[]; transcribe: SegmentTranscriber; short: boolean } {
+    const terms = this.host.voiceTerms?.(to) ?? []
+    return { rate, lang, terms, short: to === CHIEF,
+      transcribe: (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, terms.length > 0 ? { ...options, terms } : options) }
+  }
+
+  /** One that listens while they speak, where the backend has it. */
+  private streamTo(to: string | undefined, lang: string, rate: number): VoiceStream | undefined {
+    const dial = this.host.voiceStreamDial?.(lang, rate)
+    return dial && new VoiceStream({ ...this.recordingTo(to, lang, rate), dial, timer: realTimer, againByMs: VOICE_RETRY_BY_MS,
+      ...(to === CHIEF && { more: () => this.chief?.listened() }), log: (line) => this.log(line) })
+  }
+
+  /** The next recording to Chief has its stream open before its microphone is. */
+  private readonly ahead = new VoiceAhead()
+  private openAhead(): void {
+    const lang = this.greetedSettings?.voiceLang ?? this.host.voiceLang()
+    this.ahead.open(`${lang} ${CHIEF_RATE}`, () => this.streamTo(CHIEF, lang, CHIEF_RATE))
   }
 
   /** Whether the device's session started over since a stream began at `epoch`: it stops, and `forget` clears its last-sent
@@ -2879,19 +2904,15 @@ export class CableSession {
           (this.voice.selectionId && (!this.voice.agentId || !this.host.selectPassage))
         if (!refusedAtDone) {
           const { rate, lang } = this.voice
-          const terms = this.host.voiceTerms?.(toChief ? CHIEF : agentId) ?? []
-          const transcribe: SegmentTranscriber = (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, terms.length > 0 ? { ...options, terms } : options)
           // A Talk turn, to the agent on the screen or routed, or a card's Reply, which carries no other purpose
           // (`alone`, above): every other purpose keeps the segments (design §5.6, #5804). Widening the set is this one
           // condition. Every dial streams it, the Pro, the Max and the round dial alike, as nothing on the cable differs:
           // either way it is sent the final text alone (#5804, #5916).
           const streams = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
             !('selectionId' in msg) && !('cmd' in msg)
-          const dial = streams ? this.host.voiceStreamDial?.(lang, rate) : undefined
-          this.voiceSegments = dial
-            ? new VoiceStream({ rate, lang, dial, terms, transcribe, timer: realTimer, againByMs: VOICE_RETRY_BY_MS, short: toChief,
-              ...(toChief && { more: () => this.chief?.listened() }), log: (line) => this.log(line) })
-            : new VoiceSegments({ rate, lang, timer: realTimer, transcribe, short: toChief })
+          const to = toChief ? CHIEF : agentId
+          this.voiceSegments = (toChief ? this.ahead.take(`${lang} ${rate}`) : undefined) ??
+            (streams ? this.streamTo(to, lang, rate) : undefined) ?? new VoiceSegments({ ...this.recordingTo(to, lang, rate), timer: realTimer })
         }
         if (toChief) this.chief!.begun()
         return
@@ -3074,7 +3095,9 @@ export class CableSession {
       speaks: (wordMs) => this.voiceSegments?.speaks?.(wordMs) ?? false,
       loud: () => this.voiceSegments && loudnessOf(this.voiceSegments.level().voice),
       asleep: this.glassOn && this.host.glassState?.() === 'sleep',
+      listens: () => this.openAhead(),
       over: () => {
+        this.ahead.drop()
         const owed = [...this.listsOwed]
         this.listsOwed.clear()
         this.sendLists(owed).catch((error: unknown) => this.fault(error))
@@ -3082,11 +3105,16 @@ export class CableSession {
       lang: () => this.greetedSettings?.voiceLang ?? this.host.voiceLang(),
       log: (line) => this.log(`cable: ${line}`),
     })
-    if (!keepalive) this.chief.greeted()
+    if (!keepalive) {
+      this.chief.greeted()
+      // Just plugged in: they may tap it next.
+      if (desk.there) this.openAhead()
+    }
     this.chief.ready().catch((error: unknown) => this.fault(error))
   }
 
   private endChief(): void {
+    this.ahead.drop()
     this.chief?.close()
     this.chief = undefined
   }

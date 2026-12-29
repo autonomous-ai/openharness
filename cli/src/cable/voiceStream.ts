@@ -129,7 +129,6 @@ export class VoiceStream implements VoiceRecording {
   private retries = 0
   private meter?: RecordingLevel
   // The turn's line (design §7): numbers only.
-  private readonly startedAt: number
   private firstChunkAt?: number
   private endAt = 0
   private openMs?: number
@@ -159,7 +158,6 @@ export class VoiceStream implements VoiceRecording {
     this.terms = options.terms ?? []
     this.now = options.now ?? (() => performance.now())
     this.log = options.log
-    this.startedAt = this.now()
     // Opened at once, so the first audio does not wait for it.
     this.open()
   }
@@ -256,6 +254,9 @@ export class VoiceStream implements VoiceRecording {
   }
 
   unsure(): string[] { return [...this.doubted, ...this.batch?.unsure() ?? []] }
+
+  /** It takes sound still: neither over nor failed. */
+  get waits(): boolean { return this.phase === 'opening' || this.phase === 'live' }
 
   /** They speak now, though no word of it is known yet: the last of the sound is about as loud as the two seconds up to [wordMs], in which
    *  their last word was. Others in the room are further from the microphone. */
@@ -367,7 +368,8 @@ export class VoiceStream implements VoiceRecording {
     this.phase = 'live'
     this.clearOpening()
     this.liveAt = this.now()
-    this.openMs = this.liveAt - this.startedAt
+    // How long its sound waited for it: one that was open before had none yet.
+    this.openMs = this.firstChunkAt === undefined ? 0 : this.liveAt - this.firstChunkAt
     this.ws?.once('pong', () => { this.tripMs = this.now() - this.liveAt })
     this.ws?.ping()
     if (takesTerms && this.terms.length) this.send({ type: 'terms', terms: this.terms })
@@ -531,7 +533,8 @@ export class VoiceStream implements VoiceRecording {
 
   /** The turn's one line, numbers only (design §7). */
   private report(): void {
-    if (this.reported) return
+    // Opened ahead, and nothing was said.
+    if (this.reported || (this.aborted && this.firstChunkAt === undefined)) return
     this.reported = true
     const ms = (value: number | undefined) => value === undefined ? '-' : String(Math.round(value))
     const lags = [...this.lags].sort((a, b) => a - b)

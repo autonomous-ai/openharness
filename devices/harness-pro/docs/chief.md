@@ -707,12 +707,14 @@ made of an answer went to an agent as one, in other words than theirs (2026-12-2
 likely to hold, and comes back with those it doubts. Every dial's voice note does. Built and tested on this branch; no server
 has it until a release.
 
-- **The words** (`cli/src/cable/voiceTerms.ts`), the likeliest first, are read from memory as the microphone opens. To Chief:
-  what waits, each by its topic and its agent, with the options of the one they talk about; the agents they wrote to last
-  (`chiefKeys`); the tab in front and its agents; their computers; then the options of the others. To an agent: its own name,
-  its tab's and those of the agents there. Each as it is said: a title as Chief calls it, a short choice whole, of a longer
-  one the words that say what it is about. 50 at most: Deepgram advises 20 to 50, as with more it hears some where none was
-  said. A text with a key in it is left out whole, by the filter of rule 5; an address, a path and an id are no words.
+- **The words** (`cli/src/cable/voiceTerms.ts`), the likeliest first, are read from memory as the recording's stream opens. That
+  is before the microphone does (`voiceAhead.ts`): as a Pro is plugged in, and while Chief says what it opens after, as a stream
+  takes 0.8 s to open. One that gets no sound within 13 s is closed. To Chief: what waits, each by its topic and its agent, with
+  the options of the one they talk about; the agents they wrote to last (`chiefKeys`); the tab in front and its agents; their
+  computers; then the options of the others. To an agent: its own name, its tab's and those of the agents there. Each as it is
+  said: a title as Chief calls it, a short choice whole, of a longer one the words that say what it is about. 50 at most: Deepgram
+  advises 20 to 50, as with more it hears some where none was said. A text with a key in it is left out whole, by the filter of
+  rule 5; an address, a path and an id are no words.
 - **On the stream** (`/api/voice-stream-ws`): `{"type":"terms","terms":["Phone prices","desk plants"]}`, once, before any sound,
   and only when the server's `ready` says `"terms":true`: one from before them ends the stream on a frame it does not know.
   Deepgram takes them in the open stream (`Configure`), so the note waits for nothing.

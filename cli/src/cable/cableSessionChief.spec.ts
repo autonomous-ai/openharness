@@ -490,6 +490,73 @@ describe('a note to Chief that is only the room', () => {
   })
 })
 
+// It takes 0.8 s to open, and a word said in that time was made out late (2026-12-29).
+describe('the stream of a recording to Chief', () => {
+  /** A Pro on a computer with a transcriber that takes a stream, and those that were opened, the sound that each got with it. */
+  const waiting = async () => {
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0, handleProtocols: (protocols) => [...protocols][0] ?? false })
+    onTestFinished(() => { server.close() })
+    await new Promise((resolve) => server.once('listening', resolve))
+    const streams: Array<{ bytes: number; isOpen: boolean; say(frame: Record<string, unknown>): void }> = []
+    server.on('connection', (socket) => {
+      const one = { bytes: 0, isOpen: true, say: (frame: Record<string, unknown>) => socket.send(JSON.stringify(frame)) }
+      streams.push(one)
+      one.say({ type: 'ready' })
+      socket.on('message', (data: Buffer, isBinary: boolean) => { if (isBinary) one.bytes += data.length })
+      socket.on('close', () => { one.isOpen = false })
+    })
+    const all = await plugged({ voiceStreamDial: () => ({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}`, token: async () => 'token' }) })
+    all.port.heard = (packet) => { all.port.say({ t: 'chief.ack', id: packet.readUInt32LE(0), offset: packet.readUInt32LE(4) + packet.length - 12 }) }
+    const begin = (uploadId: string) => { all.port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId }); all.port.pcm(Buffer.concat(heardClip())) }
+    return { ...all, streams, begin }
+  }
+
+  it('is open as the Pro is plugged in, for what they say first', async () => {
+    const { begin, greet, streams } = await waiting()
+    await greet()
+    await vi.waitFor(() => expect(streams).toHaveLength(1))
+    begin('u1')
+    await vi.waitFor(() => expect(streams[0]!.bytes).toBeGreaterThan(0))
+    expect(streams).toHaveLength(1)
+  })
+
+  it('is open while Chief still speaks, as the microphone opens after that; not where it ends the talk', async () => {
+    const { begin, desk, greet, lines, port, streams } = await waiting()
+    await greet()
+    /** They say it into a stream, and Chief answers. */
+    const answered = async (n: number, text: string, more: { ends?: true } = {}) => {
+      begin(`u${n}`)
+      await vi.waitFor(() => expect(streams[n - 1]?.bytes).toBeGreaterThan(0))
+      port.say({ t: 'voice.end', uploadId: `u${n}` })
+      streams[n - 1]!.say({ type: 'done', text })
+      const { heard } = await vi.waitFor(() => { const one = lines.filter((line) => 'heard' in line)[n - 1]; expect(one).toBeDefined(); return one as { heard: { id: string } } })
+      expect(streams).toHaveLength(n)
+      expect(desk.say({ id: n, text: 'The phone prices.', answers: heard.id, ...more })).toBe(true)
+      await vi.waitFor(() => expect(port.sound.at(-1)!.readUInt32LE(0)).toBe(n))
+      await settle()
+    }
+    await answered(1, 'What waits?')
+    await vi.waitFor(() => expect(streams).toHaveLength(2))
+    port.say({ t: 'chief.played', id: 1, ok: true })
+    // Into the one that was open, and Chief says goodbye: no other.
+    await answered(2, 'Good night.', { ends: true })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(streams).toHaveLength(2)
+  })
+
+  it('is closed again when the talk is over with nothing said, or the Pro is gone', async () => {
+    for (const over of [({ port }: Awaited<ReturnType<typeof waiting>>) => { port.say({ t: 'chief.control', op: 'talk' }); port.say({ t: 'chief.control', op: 'over', by: 'tap' }) },
+      ({ port }: Awaited<ReturnType<typeof waiting>>) => { void port.close() }]) {
+      const all = await waiting()
+      await all.greet()
+      await vi.waitFor(() => expect(all.streams).toHaveLength(1))
+      over(all)
+      await vi.waitFor(() => expect(all.streams[0]!.isOpen).toBe(false))
+      expect(all.logged.filter((line) => line.startsWith('cable: voice stream'))).toEqual([])
+    }
+  })
+})
+
 it('speaks with them in the language they chose on the Pro, as it is now, else in the computer\'s', async () => {
   const settings = { brightness: 80, character: 0, face: 720, muted: false, quiet: false, straightTitle: false, focusFace: false, scrollReversed: false, round: false }
   const { desk, greet, port } = await plugged()

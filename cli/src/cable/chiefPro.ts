@@ -93,6 +93,8 @@ export interface ChiefPort {
   loud(): number | undefined
   /** This computer is locked, so the glass is dark. */
   asleep: boolean
+  /** Its microphone opens in a few seconds, after what it says now. */
+  listens(): void
   /** The talk is over, or what was said after it: the cable is free for what waited. */
   over(): void
   /** What the person speaks, as they chose it on the Pro. */
@@ -972,7 +974,10 @@ export class ChiefPro {
       }
       // A late word: only its end is waited for.
       if (isHeld) return
-      if (last && at === speech.length) isHeld = true
+      if (last && at === speech.length) {
+        isHeld = true
+        if (!clip.ends) this.port.listens()
+      }
       // No more than before: its speaker still has the last clip, or this is the late word on a frame sent twice. Waited
       // on a moment more, so the second does not have the next frame sent twice too.
       else if (at <= held) { if (at === held && held < speech.length) soon(); return }

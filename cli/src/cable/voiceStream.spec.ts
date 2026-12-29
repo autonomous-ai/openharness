@@ -1122,12 +1122,12 @@ describe('VoiceStream: its line', () => {
   it('numbers only: open, first words, word lag, partials, final, end and kind; never the words', async () => {
     const { stream, peer, push, tick, heard, lines } = await setup()
     const p = await peer()
+    push(hum(2, 3000))
     tick(140)
     p.ready()
-    push(hum(2, 3000))
     await vi.waitFor(() => expect(p.audio.length).toBeGreaterThan(0))
     tick(1_000)
-    // Audio began at 1_140 on the stream's clock; a word that ends 0.8 s in, heard at 2_140: 200 ms late.
+    // Audio began at 1_000 on the stream's clock and waited 140 ms for it; a word that ends 0.8 s in, heard at 2_140: 340 ms late.
     p.partial('secret words', false, 0, 0.8)
     await heard(1)
     tick(1_000)
@@ -1138,7 +1138,24 @@ describe('VoiceStream: its line', () => {
     p.say({ type: 'done', text: 'secret words here', ms: 250 })
     await finished
     stream.abort()
-    expect(streamLine(lines)).toEqual([expect.stringMatching(/^cable: voice stream open=140 trip=(?:-|\d+) first=1000 lag=500 partials=2 final=300 end=done kind=none$/)])
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/^cable: voice stream open=140 trip=(?:-|\d+) first=1140 lag=640 partials=2 final=300 end=done kind=none$/)])
     expect(lines.join('\n')).not.toContain('secret')
+  })
+
+  it('one that was open before its sound came kept none of it waiting, and one that never got any says nothing', async () => {
+    const { stream, peer, push, tick, lines } = await setup()
+    const p = await peer()
+    tick(800)
+    p.ready()
+    await vi.waitFor(() => expect(stream.soFar()).toBeDefined())
+    expect(stream.waits).toBe(true)
+    tick(3_000)
+    push(hum(1, 3000))
+    stream.abort()
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/^cable: voice stream open=0 /)])
+    const unused = await setup()
+    ;(await unused.peer()).ready()
+    unused.stream.abort()
+    expect(streamLine(unused.lines)).toEqual([])
   })
 })
