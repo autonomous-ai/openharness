@@ -26,7 +26,7 @@ const LOOKED_THROUGH = 40
 const PASSED = 2
 /** A message takes so long where nothing says how long. */
 const EACH_MS = 15_000
-/** How much of a message is looked for in a row, and how much it takes to know a further row by. */
+/** How much of a message is looked for in a row, and how much of an agent's words it takes to know one by. */
 const START = 80
 const TELLING = 12
 /** How much earlier than it was written a message may be thought to be. */
@@ -113,11 +113,12 @@ export class Turns {
       this.next = row + 1
       end = i
     }
-    // What a turn went on to say whose prompt was before [said].
+    // What a turn went on to say whose prompt was before [said], or before [until]: then nothing is left of it.
     const rows: Turn[] = []
     for (let row = this.next; ; row++) {
       const turn = await this.at(row)
-      if (!turn || turn.at < until || turn.ask) break
+      if (!turn || turn.at < until) { this.next = row; break }
+      if (turn.ask) break
       rows.unshift(turn)
     }
     follow(said, 0, end, [{ at: 0, ask: '', answer: '', tools: '' }, ...rows], dates)
@@ -204,20 +205,29 @@ function restOf(row: Row, kept: readonly KeptLine[]): Turn {
  *  turn's words and calls in their order, and split none. */
 function follow(said: readonly Said[], from: number, to: number, rows: readonly Turn[], dates: Map<number, number>): void {
   if (rows.length < 2) return
-  const held = rows.map(({ at, answer, tools }) => ({ at, words: flat(answer), calls: tools.split('\n').map((call) => flat(call).slice(0, START)) }))
-  let row = 0, words = 0, calls = 0
+  const held = rows.map((row) => ({ at: row.at, words: flat(row.answer), calls: callsOf(row) }))
+  /** Where message [i] ends in row [on] past what was found there: its place among the calls, or in the words. -1: nowhere. */
+  const endIn = (i: number, on: number, calls = 0, words = 0): number => {
+    if (i >= to || on >= held.length) return -1
+    const start = flat(said[i].text).slice(0, START), isCall = said[i].from === 'tool'
+    const at = isCall ? held[on].calls.indexOf(start, calls) : held[on].words.indexOf(start, words)
+    return at < 0 ? -1 : at + (isCall ? 1 : start.length)
+  }
+  let row = 0, calls = 0, words = 0
   for (let i = from; i < to; i++) {
-    const isCall = said[i].from === 'tool', start = flat(said[i].text).slice(0, START)
-    for (let on = row; on < held.length; on++) {
-      const isNext = on > row
-      if (isNext && !isCall && start.length < TELLING) break
-      const at = isCall ? held[on].calls.indexOf(start, isNext ? 0 : calls) : held[on].words.indexOf(start, isNext ? 0 : words)
-      if (at < 0) continue
-      if (isNext) { dates.set(i, held[on].at); row = on; words = calls = 0 }
-      if (isCall) calls = at + 1
-      else words = at + start.length
-      break
+    let end = endIn(i, row, calls, words)
+    if (end < 0) {
+      // A further row only where the next message goes on from there: a call is made again hours later, and a short word is
+      // part of many others.
+      const next = held.findIndex((_, on) => on > row && endIn(i, on) >= 0 && (endIn(i + 1, on) >= 0 || endIn(i + 1, on + 1) >= 0))
+      if (next < 0) continue
+      dates.set(i, held[next].at)
+      row = next
+      calls = words = 0
+      end = endIn(i, row)
     }
+    if (said[i].from === 'tool') calls = end
+    else words = end
   }
 }
 

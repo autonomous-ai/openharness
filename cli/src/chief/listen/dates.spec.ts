@@ -53,6 +53,33 @@ describe('when each prompt came', () => {
     expect(new Set(pages).size).toBe(pages.length)
   })
 
+  it('is that of a long turn\'s row for what begins the row, and not for a call that is only made again there', async () => {
+    const first = computer.now, long = 'and so on '.repeat(25)
+    computer.prompt(agent, 'a long job')
+    for (let i = 0; i < 60; i++) { computer.now += 59_000; computer.call(agent, 'Bash', { command: `step ${i} ${long}` }) }
+    computer.call(agent, 'Bash', { command: 'git status' })
+    computer.say(agent, 'Done.')
+    const said = await all(), dates = await new Turns(line, agent.sessionId).datesOf(said, 0)
+    expect(dates.size).toBeGreaterThan(3)
+    for (const [i, at] of dates) expect((at - first) / 60_000).toBeCloseTo(i === 0 ? 0 : i - 1 + 59 / 60, 1)
+    // The same call early on, which the index does not have there: it had been cut.
+    said.splice(3, 0, { from: 'tool', text: 'Bash git status' })
+    const again = await new Turns(line, agent.sessionId).datesOf(said, 0)
+    expect(again.has(3)).toBe(false)
+    expect(again.size).toBe(dates.size)
+  })
+
+  it('ends with the time asked for, also in the middle of a long turn', async () => {
+    const long = 'and so on '.repeat(25)
+    computer.turn(agent, 'the day before', 'ok')
+    computer.prompt(agent, 'a long job')
+    for (let i = 0; i < 60; i++) { computer.now += 59_000; computer.call(agent, 'Bash', { command: `step ${i} ${long}` }) }
+    const said = await all(), until = computer.now - 30 * 60_000, turns = new Turns(line, agent.sessionId), dates = await turns.datesOf(said, until)
+    expect(Math.min(...dates.values())).toBeGreaterThanOrEqual(until)
+    expect(dates.size).toBeGreaterThan(1)
+    expect(await turns.hasMore(until)).toBe(false)
+  })
+
   it('is unknown where the computer keeps no index', async () => {
     const said = [{ from: 'person' as const, text: 'a', prompt: 'a' }]
     expect(await new Turns({ request: async () => ({ error: 'SERVICE_UNAVAILABLE' }) }, 's').datesOf(said, 0)).toEqual(new Map())
