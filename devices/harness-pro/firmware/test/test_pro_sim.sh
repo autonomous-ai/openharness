@@ -1473,8 +1473,10 @@ for change in ("another computer", "a replug", "a restart"):
             sim.cmd({"at": 1800, "host": False})
             sim.cmd({"at": 2400, "host": True})
             sim.rx(2500, FIXTURE[:1])
-        else:   # a frame with no number on a numbered link: the daemon restarted
-            sim.cmd({"at": 1800, "rx": base64.b64encode(frame(dict(t="ping"))).decode()})
+        else:   # a frame with no number on a numbered link: Harness started again, and asks who is there
+            greeted = count("hello")
+            sim.cmd({"at": 1800, "rx": base64.b64encode(frame(dict(t="hello"))).decode()})
+            check(count("hello") == greeted + 1, case + "it greets at once")
             sim.rx(2500, FIXTURE[:1])
         sim.rx(2600, READY)
         sim.cmd({"at": 3200})

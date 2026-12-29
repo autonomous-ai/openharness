@@ -154,6 +154,7 @@ class Day:
     # ---- the computer ----
     def on_hello(self, m):
         self.rule(m["chief"] == "v5", "the hello says chief v5")
+        self.asked = False
         self.at(R.randint(20, 300), self.greet, self.session)   # once connected it only asks whether the computer is still there
         if not self.session:
             self.session = True
@@ -173,7 +174,27 @@ class Day:
         self.roster()
         if self.locked:
             self.rx({"t": "sleep"})
-        self.at(R.randint(10, 2000), self.chief_ready)
+        if R.random() < .5:
+            self.rx({"t": "chief.gone"})   # not there yet
+        self.at(R.randint(10, 4000), self.chief_ready)
+
+    def restart(self):   # Harness starts again: it knows nothing of the session before, numbers nothing yet, and asks who is there
+        if self.host and not self.held:
+            self.count("restarts")
+            self.cmd()   # first: what the Pro still said
+            self.forget()
+            self.talk, self.sim.seq, self.asked = False, 0, True
+            self.cmd(rx=base64.b64encode(frame({"t": "hello"})).decode())
+            self.rule(not self.asked, "asked who it is, it does not say")
+        self.at(R.randint(60000, 500000), self.restart)
+
+    def forget(self):   # all that belonged to the session
+        self.lost |= {*self.late, self.upload and self.upload["id"], self.clip and self.clip["id"]}
+        if self.clip:
+            self.clip["over"] = True   # no more of it is sent
+        self.session = self.chief = False
+        self.upload = self.clip = self.think = None
+        self.late = {}
 
     def roster(self):
         ids = IDS[R.randint(0, 5):R.randint(6, 30)]
@@ -420,11 +441,9 @@ class Day:
         if not self.held:
             self.count("unplugged")
             self.cmd(host=False)   # first: with it comes what the Pro still said
-            self.lost |= {*self.late, self.upload and self.upload["id"], self.clip and self.clip["id"]}
-            self.host = self.session = self.chief = False
+            self.forget()
+            self.host = False
             self.talk = None   # out for a third of a second, the Pro's talk goes on; longer, it is over
-            self.upload = self.clip = self.think = None
-            self.late = {}
             self.at(R.choice((350, 900, 5000, 20000)), self.plug)
         self.at(R.randint(300000, 900000), self.unplug)
 
@@ -652,7 +671,7 @@ with tempfile.TemporaryDirectory(prefix="pro-soak-") as out:
     rss = lambda: int(subprocess.run(["ps", "-o", "rss=", "-p", str(sim.p.pid)], capture_output=True, text=True).stdout or 0) // 1024
     try:
         day.plug()
-        for first, do in ((4000, day.ping), (3000, day.news), (2500, day.person), (240000, day.lock), (400000, day.unplug)):
+        for first, do in ((4000, day.ping), (3000, day.news), (2500, day.person), (90000, day.restart), (240000, day.lock), (400000, day.unplug)):
             day.at(first, do)
         for ms in range(200000, int(MINUTES * 60000), 420000):
             day.at(ms, day.chief_gone)

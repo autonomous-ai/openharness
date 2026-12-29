@@ -745,6 +745,8 @@ static void pro_cable_test_no_session(void)
     CHECK(nev == 0 && nsent == 0);   // no pro_app call, no reply on the wire
     feed("{\"t\":\"ping\"}");
     CHECK(nev == 0 && nsent == 1 && strstr(sent[0], "pong"));   // the link's own keepalive still answers
+    feed("{\"t\":\"hello\"}");
+    CHECK(nev == 0 && nsent == 2 && strstr(sent[1], "{\"t\":\"hello\",\"fw\":") && !pro_cable_connected());   // and so does the Pro, asked who it is
     // After a session ends the same holds: the welcome opens the gate, the silence closes it.
     welcome();
     CHECK(pro_cable_connected() && nev == 1 && evs[0].kind == EV_LINK);
@@ -775,6 +777,10 @@ static void test_session_machines_library_voice(void)
     reset();
     welcome();
     CHECK(nev == 0 && nsent == 0);   // a repeat greeting does nothing
+    // A computer that started again knows nothing of this session, and by itself the Pro greets every 15 s in one.
+    feed("{\"t\":\"hello\"}");
+    CHECK(nev == 0 && nsent == 1 && strstr(sent[0], "{\"t\":\"hello\",\"fw\":") && pro_cable_connected());
+    reset();
     feed("{\"t\":\"ping\"}");
     CHECK(nsent == 1 && strstr(sent[0], "pong"));
     reset();

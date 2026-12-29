@@ -1318,6 +1318,7 @@ static void handle_message(const cJSON *root)
 
     if (!strcmp(t, "welcome")) { session_up(p); return; }
     if (!strcmp(t, "ping")) { send_json(msg("pong")); return; }
+    if (!strcmp(t, "hello")) { send_hello(); return; }   // a computer that started again asks who is there
     // Everything else belongs to a session: before the welcome (or after the session ended) there is no link for
     // pro_app to show, so a stray frame must not build a roster or open a question on a screen that says "Not connected".
     if (!atomic_load(&s_session)) { s_unknown++; return; }
