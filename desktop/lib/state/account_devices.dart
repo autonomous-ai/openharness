@@ -337,6 +337,13 @@ LinkWords linkWords(
   );
 }
 
+/// The question before a key goes that is not the one trusted for its computer here ([AccountDevice.otherKey]).
+({String title, String text}) removeOlderKeyQuestion(String name) => (
+  title: 'Remove this key?',
+  text:
+      '${_computerName(name)} has another key now, and stays on your account.',
+);
+
 String _computerName(String name) => _plainName(name) ?? 'Unnamed computer';
 
 const _nameMax = 40;

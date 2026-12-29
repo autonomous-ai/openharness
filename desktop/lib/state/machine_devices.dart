@@ -297,10 +297,12 @@ class MachineDevices extends ChangeNotifier {
   /// record [machineId]. Null when both are done, else why not. A sign-out that fails, or is not confirmed
   /// yet, stops before the record is touched. Either is said on the page ([error]), and so is a record that
   /// stays: its computer is then the removed one. The list is read anew each time: one that says nothing of
-  /// the computer's key removes nothing, and never is this computer removed.
+  /// the computer's key removes nothing, and never is this computer removed. With [pub], the key it was
+  /// asked about, only while that is still the computer's.
   Future<String?> removeComputer({
     required String machineId,
     required String name,
+    String? pub,
   }) async {
     _say(null);
     final account = app.accountGeneration;
@@ -319,6 +321,11 @@ class MachineDevices extends ChangeNotifier {
       return '$name is this computer. Nothing was removed.';
     }
     final device = forMachine(machineId);
+    if (device != null &&
+        pub != null &&
+        (device.pub != pub || device.otherKey)) {
+      return '$name has another key now. Nothing was removed.';
+    }
     // Its key is off a list that proves nothing: the record waits for one that does.
     if (device == null) {
       final asked = app.computersAsked[machineId];
