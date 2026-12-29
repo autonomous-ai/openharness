@@ -45,6 +45,8 @@ export interface Turn {
   earlier?: string
   /** That was a question of theirs which Chief offered to ask an agent, and they said yes. */
   isOffered?: boolean
+  /** They were asked about these very words, and said them again. */
+  saidTwice?: true
   /** The decision Chief had just put to them. */
   table?: string
   /** When that was. An agent that joined it later asks something they have not heard. */
@@ -217,7 +219,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
 
   const onScreen = (agent: string): boolean => reader.agent(agent)?.state === 'asking'
   /** Nobody else need read that: a yes to what was said back to them, the option's own words, or a plain yes or no right after the question. */
-  const isPlain = (turn: Turn, d: Decision, picked: number | null): boolean => turn.isOffered === true || (picked !== null && (optionOf(d.options, turn.heard) === picked || plain(bareOption(d.options[picked]!)) === plain(turn.heard)
+  const isPlain = (turn: Turn, d: Decision, picked: number | null): boolean => turn.isOffered === true || turn.saidTwice === true || (picked !== null && (optionOf(d.options, turn.heard) === picked || plain(bareOption(d.options[picked]!)) === plain(turn.heard)
     || (isYesOrNo(turn.heard) && (turn.put?.option !== undefined || plain(turn.before).includes(plain(questionsIn(d.spoken) || d.spoken))))))
   /** Gives the answer to every agent that waits on it, once: [first] is the choice, in full or in their words; [words] the part of
    *  what they said that made it. */

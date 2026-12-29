@@ -7,7 +7,7 @@
  * see the letter" and "the letter is fine now" mean to go on, and "the page order, forget it" is about something else.
  */
 import type { Decision } from '../types.js'
-import { content, isForChief, isNo, isOrder, isQuestion, isYes, plain, saysNot, shares, understood } from './heard.js'
+import { content, isForChief, isNo, isOrder, isQuestion, isYes, plain, saysNot, shares, understood, within } from './heard.js'
 
 type Asked = Pick<Decision, 'question' | 'spoken' | 'options' | 'topic' | 'yes' | 'no'>
 /** 'now': by itself. 'soon': it sounds solved, or may be about one of two things to do. */
@@ -82,3 +82,8 @@ export function leaving(d: Pick<Decision, 'options' | 'no'>): number | undefined
 }
 /** They agree to what Chief had just asked them of its own, or said back: "right" and "correct" are no answer to anything else. */
 export const agrees_ = (words: string): boolean => isYes(words) || /^(?:(?:yes|yeah|ok|okay|oh|ah|hmm?|well|ừ|dạ|vâng) )*(?:right|true|phải|phải rồi)(?: (?:yes|yeah|chief|then|exactly|correct))*$/u.test(plain(words))
+/** "Yes, print it tomorrow", to "Shall I tell Bakery: print the new menu tomorrow?": a yes with words of that alone, and no other "not". */
+export const agreesTo = (heard: string, offered: string): boolean => {
+  const said = plain(heard), rest = said.replace(/^(?:(?:yes|yeah|yep|yup|sure|ok|okay|exactly|right|ừ|có|dạ|vâng|(?:no |as |like )?i (?:said|say)) )+/u, '')
+  return rest !== said && content(rest).length > 0 && within(rest, offered) && saysNot(rest) === saysNot(offered)
+}

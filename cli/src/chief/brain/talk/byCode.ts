@@ -12,7 +12,7 @@ import { endingIn, endsBy, endsUnasked } from '../ending.js'
 import { everything, project } from '../going.js'
 import { answersIt, asksAgain, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksViewOf, asksWhichOne, asksWhy, beginsNo, chosenOf, content, doubts, forbidden, isAnswer, isBareHum, isForChief, isGlad, isNo, isNoRetry, isOrder, isOwnAnswer, isQuestion, isRetry, isShaky, isTold, isYes, isYesOrNo, letsItBe, misheard, namesElse, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysNot, saysThanks, saysTheRest, saysWhat, saysWhen, shares, shortOf, stopsShort, takenBack, tongueOf, understood, wantsAsked, wantsQuiet } from '../heard.js'
 import { handedSaid, handsTo } from '../hands.js'
-import { agrees_, leaving, letsGo } from '../letgo.js'
+import { agrees_, agreesTo, leaving, letsGo } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { mentioned, NAMED, named, namedIn, type Mention } from '../names.js'
 import { nearTo } from '../near.js'
@@ -175,6 +175,12 @@ export function openByCode(talk: Talking): ByCode {
       await turn.asking
       return true
     }
+    // They were asked about these very words, and say them again: that is what they mean, whoever else reads it.
+    const before = talk.past.at(-1)
+    if (before?.heard && questionsIn(turn.before) && plain(before.heard) === plain(heard) && !isYesOrNo(heard)) {
+      turn.saidTwice = true
+      turn.stands = { ...turn.stands, later: undefined }
+    }
     // "Yes. You know what?", to what was just said back: the yes is to that, and what comes after it is heard by itself.
     const [, first, then] = turn.rest === undefined ? /^\s*([^.!?…]+)[.!?…]+\s+(\S[^]*)$/u.exec(heard) ?? [] : [], isBack = turn.stands.offer ?? turn.stands.crowd ?? turn.stands.again ?? turn.stands.leaves ?? (turn.put?.how === 'back' || undefined)
     if (first && then && isBack && agrees_(first)) {
@@ -198,7 +204,11 @@ export function openByCode(talk: Talking): ByCode {
       turn.isRefused = false
     }
     // They let go of what they were asked. It is no order, no end of a project, and nothing to be asked about.
-    if (turn.stands.leaves && agrees_(heard)) return did('it is not needed any more: it closes, and its agent is told so', () => letGo(turn, turn.stands.leaves!))
+    if (turn.stands.leaves && agrees_(heard)) {
+      // A yes to what they were asked is that, whoever else reads it: the same question had come back for ever.
+      turn.isOffered = true
+      return did('it is not needed any more: it closes, and its agent is told so', () => letGo(turn, turn.stands.leaves!))
+    }
     if (turn.stands.leaves && isNo(heard) && asked) {
       talk.lean.delete(asked.id)
       return did('it is still needed: it is put to them again', () => talk.finish(turn, asked.spoken, { asks: asked.id }))
@@ -320,12 +330,14 @@ export function openByCode(talk: Talking): ByCode {
       talk.decisions.close(later, 'later', {}, 'they said yes to that')
       return did('they want it put off, as Chief had offered', () => talk.finish(turn, SAID.later[talk.tongue], { goesOn: true }))
     }
+    // Not later: "no, wait with it" had been sent for that no.
+    if (later && asked && (isNo(heard) || (AFTER_NO.test(heard) && !content(heard.replace(AFTER_NO, '')).length))) return did('they do not want it put off: it is put to them again', () => talk.finish(turn, questionsIn(asked.spoken) || asked.spoken, { asks: asked.id }))
     if (crowd && agrees_(heard)) {
       const { agents, message, words } = crowd
       turn.earlier = words
       if ((await talk.delivery.tell(turn, { agents, message, words: heard, isSure: true })).ok) return did(`they said yes to all ${agents.length}: it goes to each`, () => talk.finish(turn, ''))
     } else if (crowd && isNo(heard)) return did('they do not want it sent to all of them', () => talk.finish(turn, SAID.okay[talk.tongue]))
-    if (offer && (wantsAsked(heard) || agrees_(heard))) {
+    if (offer && (wantsAsked(heard) || agrees_(heard) || turn.saidTwice || agreesTo(heard, offer.words))) {
       turn.earlier = offer.words
       turn.isOffered = true
       const given = offer.decision ? await talk.delivery.decide(turn, { decision: offer.decision, words: offer.words }) : await talk.delivery.tell(turn, { agents: [talk.nameOf(offer.agent)], message: offer.words, words: heard })
