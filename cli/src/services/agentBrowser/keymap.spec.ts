@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { ALLOWED, LETTERS, loadLetters, withLetters } from '../../../assets/browser/keymap.mjs'
+import { ALLOWED, CHROME_PLACES, LETTERS, loadLetters, withLetters } from '../../../assets/browser/keymap.mjs'
 
 /**
  * `xkbcomp -w0 -xkb :1 -` of Xvnc's default keymap in the image (evdev keycodes, pc+us+inet(evdev) symbols), built
@@ -17,12 +17,6 @@ const CHROME_MAPS = [
   'AudioPlay', 'Mail', 'LaunchA', 'LaunchB', 'Calculator', 'WLAN', 'PowerOff', 'Sleep', 'MonBrightnessDown',
   'MonBrightnessUp', 'KbdBrightnessDown', 'KbdBrightnessUp',
 ].map(name => `XF86${name}`)
-/** The keycodes the same file's DefaultKeyboardCodeFromHardwareKeycode names a key for: Chrome reads a key there by
- *  its place when its keysym says nothing to Chrome, as a letter's does (the measure's ó on XF86Forward). */
-const CHROME_PLACES = new Set([
-  ...Array.from({ length: 0x87 - 0x09 + 1 }, (_, n) => 0x09 + n).filter(code => ![0x5c, 0x62, 0x63, 0x65, 0x78, 0x7e].includes(code)),
-  0xa6, 0xa7, 0xb5, 0xd4, 0xe8, 0xe9,
-])
 
 const sections = (keymap: string) => [...keymap.matchAll(/^(xkb_\w+) "[^"]*" \{\n[\s\S]*?\n\};$/gm)].map(match => [match[1], match[0]] as const)
 const symbolsOf = (keymap: string) => sections(keymap).find(([kind]) => kind === 'xkb_symbols')![1]
@@ -96,8 +90,35 @@ describe('the keymap\'s letters (#6424)', () => {
     const { keymap, placed, needed } = withLetters(FEW)
     expect([placed, needed]).toEqual([9, 70])
     const after = keysOf(keymap)
-    const letters = [...after.values()].map(keysymsOf).filter(syms => /^U[0-9A-F]{4}$/.test(syms[0]!))
-    expect(letters.sort()).toEqual(LETTERS.slice(0, 9).map(pair => pair.map(named)).sort())
+    const letters = [...after.entries()].filter(([, entry]) => /^U[0-9A-F]{4}$/.test(keysymsOf(entry)[0]!))
+    expect(letters.map(([, entry]) => keysymsOf(entry)).sort()).toEqual(LETTERS.slice(0, 9).map(pair => pair.map(named)).sort())
+    // Never on a free keycode Chrome reads by its place, and 8 free keycodes stay Xvnc's own.
+    const codes = codesOf(FEW)
+    for (const [name] of letters) expect(CHROME_PLACES.has(codes.get(name)!), name).toBe(false)
+    expect([...codes.keys()].filter(name => !after.has(name))).toHaveLength(8)
+  })
+
+  // Xvnc's own spares are the free keycodes it puts another script's keysym on: the letters take them only once the
+  // allowed keys are all taken. The loader itself skips a keycode Chrome reads by its place, here Reload's 181.
+  it('take the allowed keys first, free keycodes only after them, and never a keycode Chrome reads by its place', () => {
+    const more = DUMP.replace(/\bXF86(Launch[5-9]|Tools|HomePage|Reload|Favorites)\b/g, 'XF86Copy')
+    const codes = codesOf(more)
+    const before = keysOf(more)
+    const { keymap, placed } = withLetters(more)
+    expect(placed).toBe(70)
+    const after = keysOf(keymap)
+    const free = (keys: Map<string, string>) => [...codes.keys()].filter(name => !keys.has(name))
+    expect(free(after)).toEqual(free(before))
+    expect(free(after)).toHaveLength(17)
+    expect(codes.get('I181')).toBe(0xb5)
+    expect(after.get('I181')).toBe(before.get('I181'))
+  })
+
+  // Chrome's DefaultKeyboardCodeFromHardwareKeycode names a key for 0x09 to 0x87 but six, and Chrome OS's top row.
+  it('Chrome\'s places are the keycodes its fallback table names', () => {
+    expect(CHROME_PLACES.size).toBe(127)
+    for (const code of [0x09, 0x26, 0x61, 0x87, 0xa6, 0xa7, 0xb5, 0xd4, 0xe8, 0xe9]) expect(CHROME_PLACES.has(code), String(code)).toBe(true)
+    for (const code of [0x08, 0x5c, 0x62, 0x63, 0x65, 0x78, 0x7e, 0x88, 0xb6, 0xff]) expect(CHROME_PLACES.has(code), String(code)).toBe(false)
   })
 
   it('loads through xkbcomp, says nothing when all are placed, and one line of counts when not', () => {
