@@ -5,11 +5,15 @@ import { stillOn } from '../../accounts/askByLabel.js'
 import { clarifyText, replyText } from '../../cable/noticeReply.js'
 import { note, rendered, type Message } from '../../messages/model.js'
 import { toldText } from '../../messages/tell.js'
+import { READY_LINE, STOPPED_LINE } from '../../services/agentBrowser/notices.js'
 import { authorOf } from './authors.js'
 
 const message: Message = { id: 'm1a2b3c4', tabId: 't', text: 'merge it', at: 1, to: [], from: { machineId: 'm', agentId: 'a', name: 'web (1a2b)', engine: 'claude', machine: 'Mac 2' } }
 const card = { id: 'n12', line: 'Ship it tonight?', at: 0 }
 const paste = (text: string): string => `<pasted_content id="8c0c">\n${text}\n</pasted_content>`
+const source = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8')
+/** What the dial's two buttons ask an agent. */
+const ASKS = [...source('../../cable/cableSession.ts').matchAll(/^ {2}(?:status|needs): (["'])(.+)\1,$/gm)].map(([, , text]) => text)
 
 describe('another agent\'s words', () => {
   it.each([
@@ -46,7 +50,27 @@ describe('a program\'s words, which answer nothing', () => {
     ['Clarify on the dial', clarifyText(card, 60_000)],
     ['an account that stays', stillOn({ id: 'a', engine: 'claude', label: 'work' } as never, { id: 'b', engine: 'claude', label: 'home' } as never, 'no_room')!],
     ['a comment on an artifact', '[Artifact comment sent to Claude]\nmake it blue'],
-  ])('%s', (_name, text) => { expect(authorOf(text)).toMatchObject({ from: 'other', program: true }) })
+    ['its browser is ready', READY_LINE],
+    ['its browser was stopped', STOPPED_LINE],
+    ['the dial\'s button for where things stand', ASKS[0]],
+    ['the dial\'s button for what needs them', ASKS[1]],
+    ['the orchestrator', '[Orchestrator update]\nThe menu is done.'],
+  ])('%s', (_name, text) => { for (const typed of [text, paste(text)]) expect(authorOf(typed)).toMatchObject({ from: 'other', program: true }) })
+
+  it('has the words of the dial and of the orchestrator as they write them', () => {
+    expect(ASKS).toHaveLength(2)
+    expect(source('../../orchestrator/service.ts')).toContain('`[Orchestrator update]\\n${message.text}`')
+  })
+
+  // The Swarm was deleted on 2026-11-13; what it typed stays in the histories of its agents.
+  it.each([
+    'You are participating in a shared Super Tab conversation (0123456789abcdef01234567). Other humans and agents see messages posted there.\nKim: make it blue',
+    'In the project chat of Shop (conversation project-0123456789ab).\nKim: make it blue', 'In task #12 "Button edge", step "Review" (conversation 0123456789abcdef01234567).\nRead it.', 'In conversation 0123456789abcdef01234567.\nRead it.',
+    'A decision asked in this conversation was answered. Read the answer with: harness super-tab decisions --answered', 'A decision asked in this conversation waited 24 hours, so it was left to the PM, who took its recommended option.',
+    'Harness updated your swarm-tools skill. Before your next step, read "/skills/a.md" again and work by it.', 'Harness updated your built-in swarm-lead skill.',
+    'You are now this project\'s Reviewer. Harness updated your swarm-tools skill. Before your next step, read "/a.md" and "/b.md" again and work by them.',
+    'The project\'s instructions changed: Reviews run on two computers. Before your next step, read "/a.md" again and work by it.',
+  ])('the Swarm: %s', (text) => { expect(authorOf(text)).toMatchObject({ from: 'other', program: true }) })
 
   it('has Change agent\'s words as the app writes them', () => {
     expect(readFileSync(new URL('../../../../desktop/lib/state/agent_handoff_file.dart', import.meta.url), 'utf8')).toContain("'Context handoff: you are taking over this project from $sourceLabel. '")
@@ -59,7 +83,9 @@ it.each(['Continuing goal: ship the beta', 'Continuing: tests fail', 'Continuing
 describe('the person\'s own words', () => {
   it.each([
     'fix the login', 'continue', '/goal ship the beta', 'Continuing with the plan, use Postgres', 'look at [m1a2b3c4 from web · Codex · Mac 2] and answer it',
-    'why did it say "[from web · Codex · Mac 2, the harness that started you"?', '[ ] todo: check the build', '<div> is not closed', 'Still on it: go on.', 'anh muốn bản này lên tối nay',
+    'why did it say "[from web · Codex · Mac 2, the harness that started you"?', '[ ] todo: check the build', '<div> is not closed', 'Still on it: go on.',
+    'Your browser is slow, start it again', 'Your person stopped your browser. Why?', 'Status update: where are we?', 'What needs me right now?', 'In the project chat of the shop they want it blue', 'In conversation 12 you said blue',
+    'A decision asked for yesterday is still open', 'Harness updated your skill, read it again', 'The project\'s instructions changed, read them again', 'anh muốn bản này lên tối nay',
   ])('%s', (text) => { expect(authorOf(text)).toEqual({ from: 'person', text }) })
 
   it('are what was pasted too, without the marks around it', () => {
