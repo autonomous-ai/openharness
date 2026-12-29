@@ -1118,12 +1118,12 @@ export class CableSession {
    *  the count is how it notices). Per session: each welcome restarts it at 0. A round dial's frames stay as they were. */
   private seqOn = false
   private seq = 0
-  /** `hello.clock` is `v1` (a Pro, a Max, or a round dial from before #6330): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
+  /** `hello.clock` is `v1` (every dial's; not a round dial's of #6330 up to #6433): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
    *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
   private clockOn = false
   private clockAt = -Infinity
   private clockOffset = 0
-  /** `hello.wake` is `v1` (a Pro, and the Max, which ignores it, since #5553): it is sent a bare `wake` when the computer
+  /** `hello.wake` is `v1` (a Pro and, since #6433, a round dial; the Max ignores it, #5553): it is sent a bare `wake` when the computer
    *  unlocks, and wakes if it sleeps. */
   private wakeOn = false
   /** `hello.glass` is `v1` with `hello.wake` `v1` (#5553): its glass turns off only when the computer locks, so it is sent a
@@ -2219,8 +2219,9 @@ export class CableSession {
         // back: the host gone 300 ms or more, as a Mac sleeping and waking while locked, or 15 s of silence), and a list
         // in flight stops. Not after a greeting anew, whose epoch moved at its welcome and whose own push must go on. Rows
         // written between that welcome and this ask land without a begin: the one torn list the Pro then resyncs.
-        if (this.seqOn && this.keptAlive) {
-          this.epoch++
+        if (this.keptAlive) {
+          // A round dial's list goes on: its frames carry no number, and it asks here at a new session too.
+          if (this.seqOn) this.epoch++
           // A reboot lit its glass; a link lost and back left it as it was, and may have missed a lock or an unlock. It
           // takes the last state again, harmless where the glass already holds it. One a person lit by a touch while
           // locked may be cut short when the link comes back, which is accepted: the unlock follows and lights it.

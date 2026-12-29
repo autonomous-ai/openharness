@@ -450,6 +450,24 @@ describe('the computer locked (#5553)', () => {
     })
   })
 
+  // The round dial (#6433) names no board and its frames carry no number, and it too greets as a keepalive after a reboot
+  // with its port open. One that then heard nothing would go dark after 5 minutes on an unlocked computer.
+  it.each([
+    { state: 'sleep', word: 'lock sleep' },
+    { state: 'wake', word: 'unlock wake' },
+  ] as const)('a round dial whose session starts again with its port open hears the last $state again', async ({ state, word }) => {
+    await twoDials(async ({ f, hello, glass, said }) => {
+      await f.fleet[state]()
+      const [round] = f.ports
+      const read = wire(round)
+      hello(round)
+      await vi.waitFor(() => expect(read).toContain('welcome'))
+      round.say({ t: 'machines.list' })
+      await vi.waitFor(() => expect(said()).toEqual([`cable: ${word} · dials=1`, `cable: ${word} · greeted`]))
+      expect(glass()).toEqual([[state, state], []])
+    }, { says: { board: undefined, hw: 'round', wake: 'v1', glass: 'v1' } })
+  })
+
   // A keepalive comes every 15 s: a sleep at each would cut short the minute a touch wakes the glass while locked, and a
   // wake at each would light a glass the person turned off with the button.
   it.each([
