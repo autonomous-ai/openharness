@@ -1,0 +1,40 @@
+
+[38;5;114m●[39m [1mBash[0m[39m[49m(sleep 601)
+[38;5;248m  ⎿  Running in the background (↓ to manage)[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mSautéed for 0s · done 2:47 PM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Bash {"command": "sleep 602", "description": "y", "run_in_background": true}[39m
+
+[38;5;114m[49m●[39m [1mBash[0m[39m[49m(sleep 602)
+[38;5;248m  ⎿[39m [38;5;248m Running in the background (↓ to manage)[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mBrewed for 0s · done 2:47 PM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Monitor {"command": "sleep 500; echo tick", "description": "m", "timeout_ms": 550000, "persistent": false}[39m
+
+[38;5;114m[49m●[39m [1mMonitor[0m[39m[49m(m)
+[38;5;248m  ⎿[39m [38;5;248m [39mMonitor started [38;5;248m· task bwhyvn3m1 · timeout 9m 10s[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mChurned for 0s · done 2:47 PM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:CronCreate {"cron": "7 3 * * *", "prompt": "check", "recurring": true}[39m
+
+[38;5;114m[49m●[39m [1mCronCreate[0m[39m[49m(7 3 * * *: check)
+[38;5;248m  ⎿[39m [38;5;248m [39mScheduled [1md2e1b2a3[0m[38;5;248m[49m (Every day at 3:07 AM, next run Tuesday, Dec 29, 3:37 AM)
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mCrunched for 0s · done 2:48 PM · 3 shells, 1 monitor still running
+
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m[39m[49m
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;248m⏸[39m [38;5;248mmanual[39m [38;5;248mmode[39m [38;5;248mon[39m [38;5;248m·[39m [38;5;44m5[39m [38;5;44mbackground[39m [38;5;44mtasks[38;5;248m ·[39m [38;5;248m↓ to manage[39m
+

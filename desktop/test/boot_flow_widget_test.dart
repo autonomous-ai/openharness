@@ -1278,20 +1278,12 @@ void main() {
           child: HarnessApp(authenticatedScreen: _swarm),
         ),
       );
-      // The panel and its password field receive focus after the first frame.
       await tester.pumpAndSettle();
 
       expect(resourceScope('@'), findsOneWidget);
-      expect(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is TextField &&
-              widget.decoration?.hintText == 'Harness password',
-        ),
-        findsNothing,
-      );
       expect(resourceSearch(tester).selected?.machineId, machine.machineId);
-      expect(find.text('Offline'), findsWidgets);
+      // On its page, and in its tile behind that.
+      expect(find.text('Not connected · Offline'), findsNWidgets(2));
       expect(find.text('Harness is offline'), findsNothing);
       expect(find.text('harness start'), findsNothing);
       await tester.pumpWidget(const SizedBox());
@@ -1299,9 +1291,12 @@ void main() {
     },
   );
 
-  testWidgets('clicking the link-required prompt opens the link screen', (
+  testWidgets('a machine that can’t be opened says why in Machines', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
     final app = makeNotifier(AppStatus.authenticated);
     const otherMachine = Machine(
       machineId: 'other-machine',
@@ -1343,23 +1338,25 @@ void main() {
     await openWorkspaceManagement(tester, 'machines');
     await tester.pumpAndSettle();
     await selectResource(tester, 'machine:link-machine');
-    await tester.tap(
-      find.byKey(const ValueKey('resource-action:picker.resource_connect')),
-    );
-    // Same popup-transition reasoning as above.
     await tester.pumpAndSettle();
 
     expect(resourceScope('@'), findsOneWidget);
     expect(
-      find.byKey(const ValueKey('remote-password-connect-field')),
+      find.text(
+        'Can’t reach link-mac yet. Check that it is signed in to your account.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('resource-action:picker.resource_connect')),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox());
     app.dispose();
   });
 
-  testWidgets('clicking link-required while another terminal is focused opens '
-      'the popup without opening a new pane', (tester) async {
+  testWidgets('one that can’t be opened, while another terminal is focused, '
+      'opens no new pane', (tester) async {
     final app = makeNotifier(AppStatus.authenticated);
     const otherMachine = Machine(
       machineId: 'other-machine',
@@ -1423,21 +1420,14 @@ void main() {
     await openWorkspaceManagement(tester, 'machines');
     await tester.pumpAndSettle();
     await selectResource(tester, 'machine:link-machine');
-    await tester.tap(
-      find.byKey(const ValueKey('resource-action:picker.resource_connect')),
-    );
     await tester.pumpAndSettle();
 
     expect(resourceScope('@'), findsOneWidget);
-    // No second pane was opened for the popup — just the one terminal pane that was
+    // No second pane was opened for it — just the one terminal pane that was
     // already there.
     expect(app.allPanes, hasLength(1));
     expect(originalSwarm.panes.single, same(otherPane));
     expect(app.panes, isEmpty);
-    expect(
-      find.text('link-mac is not linked to this computer yet.'),
-      findsNothing,
-    );
     await tester.pumpWidget(const SizedBox());
     app.dispose();
   });

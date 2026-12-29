@@ -6,8 +6,33 @@ import 'package:harness/state/account_devices.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/viewer/device_history.dart';
 import 'package:harness/viewer/device_log.dart' show DevLogHead;
+import 'package:harness/ws/ws_conn.dart';
 
 const fakeFingerprint = 'E2FB·0DF5·5FD8·E6C7';
+
+/// A connection that answers every request with nothing: coming up, a computer has its data read.
+class QuietConnection extends WsConn {
+  QuietConnection()
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: 'm',
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) => Future.value({});
+}
 
 /// An app whose account device list and removal are canned, so the Devices screens' own code runs
 /// unmodified with no daemon.
@@ -17,6 +42,7 @@ class FakeDevicesApp extends AppNotifier {
         config: AppConfig.dev,
         authSession: AuthSession(),
         configStore: null,
+        connectionForTest: (_) => QuietConnection(),
       );
 
   AccountDevices? devices;
@@ -126,7 +152,11 @@ AccountDevice fakeDevice(
   pub: pub,
   label: label,
   kind: kind,
-  machineId: kind == 'machine' ? 'abcdef0123456789' : '',
+  machineId: kind != 'machine'
+      ? ''
+      : self
+      ? 'self0123456789ab'
+      : 'abcdef0123456789',
   addedAt: added ?? DateTime(2026, 9, 1, 9, 30),
   fingerprint: fingerprint,
   self: self,

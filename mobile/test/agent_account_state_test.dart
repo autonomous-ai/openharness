@@ -195,13 +195,15 @@ void main() {
       'commands': 2,
       'survivors': 1,
     }).accountState!;
-    expect((moved.stoppedTurn, moved.commands, moved.survivors), (true, 2, 1));
-    expect(moved.withTo('other').stoppedTurn, isTrue);
+    expect((moved.commands, moved.survivors), (2, 1));
     expect(moved.withTo('other').survivors, 1);
-    // An older Harness says neither, and what can't be read is none: a switch that went through is then no row (#5852).
+    // A switch that went through with no command left is no row (#5852), also where an older Harness still sends one for
+    // the turn a Now stopped (#6380).
     for (final said in const <Map<String, Object?>>[
       {'show': 'moved'},
-      {'show': 'moved', 'stoppedTurn': 'yes', 'survivors': -1},
+      {'show': 'moved', 'stoppedTurn': true},
+      {'show': 'moved', 'stoppedTurn': true, 'commands': 2, 'survivors': 0},
+      {'show': 'moved', 'stoppedTurn': true, 'survivors': -1},
       {'show': 'moved', 'stoppedTurn': 1, 'survivors': '2', 'uncounted': 'yes'},
     ]) {
       expect(_agent(said).accountState, isNull, reason: '$said');
@@ -210,7 +212,7 @@ void main() {
         AppNotifier.agentsEqual([_agent(a)], [_agent(b)]);
     const plain = {'show': 'moved', 'to': 'lab'};
     const now = {...plain, 'stoppedTurn': true};
-    expect(same(plain, now), isFalse);
+    expect(same(plain, now), isTrue);
     expect(same(now, {...now, 'survivors': 1}), isFalse);
     const waits = {'show': 'waiting', 'to': 'lab'};
     expect(same(waits, {...waits, 'uncounted': true}), isFalse);

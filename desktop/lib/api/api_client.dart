@@ -906,6 +906,15 @@ dynamic unwrapApiResponse(Response res) {
   );
 }
 
+/// What kind of failure [error] is, for a log: its status, or its type. Never its words, which may name
+/// somebody.
+Object apiFailureKind(Object error) => switch (error) {
+  ApiException(:final status?) => status,
+  DioException(response: Response(:final statusCode?)) => statusCode,
+  DioException(:final type) => type.name,
+  _ => error.runtimeType,
+};
+
 /// The local daemon can answer normally while its separate backend request fails.
 /// Those gateway errors need recovery just as a broken loopback connection does.
 bool isTransientApiError(Object error) {

@@ -13,6 +13,7 @@ import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 
+import 'support/machine_api.dart' show MachineApi;
 import 'swarm_state_test.dart' show MemoryStore;
 
 class _Login extends CliLogin {
@@ -342,6 +343,27 @@ void main() {
       await _settle();
       expect(app.deviceListTooMany, isFalse);
       expect(app.deviceListNeedsReview, isFalse);
+    },
+  );
+
+  test(
+    'a machine gone because the account changed is not said to be deleted',
+    () async {
+      final app = _Desktop(MemoryStore(), _Login());
+      addTearDown(app.dispose);
+      await app.arrange();
+      const machine = Machine(
+        machineId: 'remote',
+        authMode: MachineAuthMode.remote,
+      );
+      app.machineStates['remote'] = MachineState(machine);
+      final api = app.api = MachineApi()..deleteReply = Completer<void>();
+      final deleting = app.deleteMachine('remote');
+      app.expireSessionForTest('Session expired.');
+      await _settle();
+      expect(app.stateOf('remote'), isNull);
+      api.deleteReply!.completeError(ApiException('Not found', status: 404));
+      expect(await deleting, isNotNull);
     },
   );
 

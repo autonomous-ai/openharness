@@ -6,7 +6,7 @@ import '../core/local_key_value_store.dart';
 import '../e2ee/bytes.dart';
 import '../e2ee/keys.dart';
 
-/// A machine this device linked to by its remote password, and the identity it pinned for it — the
+/// A machine this device is linked to, and the identity it pinned for it — the
 /// same shape as the harness CLI's `machinePeers.json` rows.
 class MachinePeer {
   const MachinePeer({

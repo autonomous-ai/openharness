@@ -81,7 +81,7 @@ describe('Claude Code', () => {
       // A line of the person's above the boxed prompt is drawn as a prompt too: the box is still the prompt.
       expect(box('❯ Say ok.', said('I ended the 2 background tasks.'), '', DONE)).toBe(false)
       expect(claude.inspect(['❯ Say ok.', said('Done.'), '', DONE, RULE, '> ', RULE,
-        '  ⏵⏵ bypass permissions on (shift+tab to cycle) · 2 background tasks'].join('\n')).busy).toBe(true)
+        '  ⏵⏵ bypass permissions on (shift+tab to cycle) · 2 background tasks', '  ◯ general-purpose  Look at a thing   9s · ↓ 15 tokens'].join('\n')).busy).toBe(true)
     } finally {
       Object.defineProperty(process, 'platform', was)
     }

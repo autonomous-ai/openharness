@@ -1,0 +1,40 @@
+[38;5;114m●[39m [1mBash[0m[39m[49m(sleep 600)
+[38;5;248m  ⎿  Running in the background (↓ to manage)[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mChurned for 0s · done 2:50 PM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:CronCreate {"cron": "7 3 * * *", "prompt": "check", "recurring": true}[39m
+
+[38;5;114m[49m●[39m [1mCronCreate[0m[39m[49m(7 3 * * *: check)
+[38;5;248m  ⎿[39m [38;5;248m [39mScheduled [1m34555f5e[0m[38;5;248m[49m (Every day at 3:07 AM, next run Tuesday, Dec 29, 3:37 AM)
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mBrewed for 0s · done 2:50 PM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Agent {"description": "h", "prompt": "DO:Bash {\"command\": \"sleep 18\", \"description\": \"SLOWin\", [39m
+  [38;5;231m\"run_in_background\": true}", "subagent_type": "general-purpose", "run_in_background": true}[39m
+[49m
+[38;5;114m●[39m [1mAgent[0m[39m[49m(h)
+[38;5;248m  ⎿[39m [38;5;248m [39mBackgrounded agent[38;5;248m (↓ to manage · ctrl+o to expand)
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWaiting for [1m1[0m[38;5;248m[49m background agent to finish
+
+[38;5;114m●[39m Agent "h" is waiting on its own background work[38;5;248m · 0s[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mBaked for 0s · done 2:50 PM · 1 shell still running[39m
+
+[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m
+[0m[38;5;244m[49m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;248m⏸[39m [38;5;248mmanual mode on · [38;5;44m3 background tasks[39m [38;5;248m·[39m [38;5;248m↓ to manage[39m
+
+  [1m●[0m[39m[49m [1mmain
+[0m[39m[49m  [38;5;248m◯[39m [38;5;248mgeneral-purpose[39m  [38;5;248mh[39m                                                                                          [38;5;248m22s · ↓ 5 tokens
+

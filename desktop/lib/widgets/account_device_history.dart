@@ -106,8 +106,19 @@ class _AccountDeviceHistoryState extends State<AccountDeviceHistory> {
     unawaited(_load());
   }
 
-  void _open(String pub) =>
-      unawaited(showAccountDeviceDetail(context, _app, pub: pub));
+  void _open(String pub) => unawaited(
+    showAccountDeviceDetail(
+      context,
+      _app,
+      pub: pub,
+      machineId:
+          _history!.rows
+              .where((r) => r.pub == pub && r.kind == 'machine')
+              .firstOrNull
+              ?.machineId ??
+          '',
+    ),
+  );
 
   /// The one a red removal is about: who signed it while that one is new, as only it vouches for the
   /// other; else who told of it, when that is the one to doubt and it is still on the account.

@@ -1,5 +1,4 @@
-/// Result of `harness link connect <machineId> --stdin --json` — the password-authenticated
-/// replacement for the old token-based `import`.
+/// How a link to a machine ended ([PeerLinkClient.connectWithCode]).
 class CliLinkConnectResult {
   /// Null on success.
   final String? error;

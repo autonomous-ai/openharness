@@ -6,11 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/cpace.dart';
 import 'package:harness_mobile/e2ee/envelope.dart';
-import 'package:harness_mobile/e2ee/password_pake.dart';
 import 'package:harness_mobile/e2ee/primitives.dart';
 import 'package:harness_mobile/e2ee/replay_window.dart';
 import 'package:harness_mobile/e2ee/ristretto.dart';
-import 'package:harness_mobile/e2ee/scrypt.dart';
 import 'package:harness_mobile/e2ee/terminal_cipher.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 
@@ -22,49 +20,6 @@ Uint8List _hex(String hex) => Uint8List.fromList([
 /// The building blocks, held to published vectors where there are any — the port is only worth
 /// anything byte for byte — and to their refusals where the input is a peer's.
 void main() {
-  group('scrypt (RFC 7914 §12)', () {
-    test('the empty vector', () {
-      expect(
-        hexOf(scrypt(const [], const [], n: 16, r: 1, p: 1, dkLen: 64)),
-        '77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede2144'
-        '2fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906',
-      );
-    });
-
-    test('password / NaCl', () {
-      expect(
-        hexOf(
-          scrypt(
-            utf8Bytes('password'),
-            utf8Bytes('NaCl'),
-            n: 1024,
-            r: 8,
-            p: 16,
-            dkLen: 64,
-          ),
-        ),
-        'fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b373162'
-        '2eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640',
-      );
-    });
-
-    test('refuses parameters it cannot run', () {
-      for (final (n, r, p) in [
-        (0, 1, 1),
-        (3, 1, 1),
-        (1000, 1, 1),
-        (16, 0, 1),
-        (16, 1, 0),
-      ]) {
-        expect(
-          () => scrypt(const [1], const [2], n: n, r: r, p: p, dkLen: 16),
-          throwsArgumentError,
-          reason: 'N=$n r=$r p=$p',
-        );
-      }
-    });
-  });
-
   group('HKDF-SHA256 (RFC 5869 §A)', () {
     test('case 1: salt and info', () {
       expect(
@@ -216,33 +171,6 @@ void main() {
         throwsArgumentError,
       );
       expect(expandMessageXmd(const [1], const [2], 200), hasLength(200));
-    });
-  });
-
-  group('the password link\'s generator', () {
-    test('is bound to the machine and the attempt', () {
-      expect(
-        pwContext('m1'),
-        'autonomous-e2e-pw-pair|agent:m1|a:adapter|b:machine',
-      );
-      final stretched = List.filled(32, 3);
-      final sid = List.filled(16, 1);
-      final g = pwCpaceGenerator(stretched, sid, pwContext('m1'));
-      expect(g.equals(RistrettoPoint.zero), isFalse);
-      expect(
-        g.equals(pwCpaceGenerator(stretched, sid, pwContext('m1'))),
-        isTrue,
-      );
-      expect(
-        g.equals(
-          pwCpaceGenerator(stretched, List.filled(16, 2), pwContext('m1')),
-        ),
-        isFalse,
-      );
-      expect(
-        g.equals(pwCpaceGenerator(stretched, sid, pwContext('m2'))),
-        isFalse,
-      );
     });
   });
 

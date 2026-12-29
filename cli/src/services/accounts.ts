@@ -1044,13 +1044,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
     { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
 
-  /** One tap on a row: go, wait, dismiss, go back, cancel, or Now, which stops the turn a switch waits for and [mayEnd] of its
+  /** One tap on a row: go, wait, dismiss, go back, cancel, dismissLeft, or Now, which stops the turn a switch waits for and [mayEnd] of its
    *  background commands, as many as its button named; or an account picked by name for that agent. [to], with `switch`:
    *  the account its button named, which it goes to or nowhere. [menu]: the rows of Claude Code's own menu at that limit, where
    *  the person saw it open as they chose to wait. */
   async function switchAgent({ agentId, stop, action, to, mayEnd = 0, menu = [] }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(agentId) || !isCount(mayEnd)) return INVALID
     if (action === 'cancel') return switcher.cancel(agentId) || switcher.dismiss(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
+    if (action === 'dismissLeft') return switcher.dismissLeft(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
     if (action === 'now') {
       if (running.get(agentId)?.guest) return { error: 'NOT_YOURS' }
       return await switcher.hurry(agentId, mayEnd) === 'ok' ? { ok: true } : { error: 'NOT_FOUND' }
@@ -1224,9 +1225,9 @@ const offers = (choice: Choice | null, to: string): boolean =>
 const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || show === 'waiting'
 /** A switch that went through asks nothing of the person, so its agent's row says nothing of it: a line that stayed until the
  *  agent's next turn ended was found unclear, and never seemed to go (#5852). The switcher keeps it for the tools and the dials.
- *  Sent as no row from here, every app shows none for it, older ones too. One a Now made stays: its turn was stopped and
- *  the agent is told to go on and which commands stopped (#5926), and a command that outlived the stop is said there (#5869). */
-const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
+ *  Sent as no row from here, every app shows none for it, older ones too. So does one a Now made, as the agent is told to go
+ *  on by itself (#5926, #6380): only a command that outlived the stop is said (#5869). */
+const isDone = ({ show, why, survivors }: AccountState): boolean => show === 'moved' && why === undefined && !survivors
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 /** An agent that stays on the account, by a switch's reason: `busy` as its turn runs, as its switch says (#6005). With a
  *  switch's `resetsAt` and `commands` where it says them. */

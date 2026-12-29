@@ -5,7 +5,7 @@ import 'primitives.dart';
 import 'ristretto_field.dart';
 
 /// ristretto255 points and hash-to-group — core.ts's `RistrettoPoint` and `hashToRistretto255`,
-/// which both CPace generators (the 6-character code and the remote password) are built from.
+/// which the CPace generator of the Add Phone code is built from.
 
 /// An edwards25519 point in extended coordinates (a = −1).
 class EdwardsPoint {

@@ -664,6 +664,38 @@ void main() {
     expect(conn!.isReady, isTrue);
   });
 
+  test('redialRelay() asks it of the first machine_select alone', () async {
+    hub = await FakeHub.start();
+    conn = WsConn(
+      wsBaseUrl: 'wss://unused.example',
+      autonomousEnv: 'prod',
+      machineId: 'm1',
+      accessTokenProvider: (_, _) async => 'sso-token',
+      onAuthFailure: (_) {},
+      onEvent: (_) {},
+      onStatus: (_) {},
+      transportKind: WsTransportKind.localPlaintext,
+      allowLocalTcpFixture: true,
+      localWsUri: Uri.parse('ws://127.0.0.1:${hub.port}/api/local-ws'),
+    );
+    // As the pool hands it over: its dial has begun.
+    final dialled = conn!.connect();
+    conn!.redialRelay();
+    await dialled;
+    await conn!.debugDropTransport();
+    final started = DateTime.now();
+    List<Object?> asks() => [
+      for (final frame in hub.frames)
+        if (frame['type'] == 'machine_select')
+          (frame['payload'] as Map)['forceReconnect'],
+    ];
+    while (asks().length < 2 &&
+        DateTime.now().difference(started) < const Duration(seconds: 10)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(asks(), [true, null]);
+  });
+
   test('blocked encrypted RPC fails immediately and is never sent', () async {
     hub = await FakeHub.start();
     conn = WsConn(

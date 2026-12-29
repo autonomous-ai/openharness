@@ -199,8 +199,8 @@ void main() {
         await tester.pump();
         expect(app.stateOf('office'), isNull);
         expect(find.text(line), findsOneWidget);
-        // Nothing to link: it is not on the account.
-        expect(find.text('Link…'), findsNothing);
+        // Nothing to do here: it is not on the account.
+        expect(find.text('Details'), findsNothing);
 
         api.listed = const [office];
         await tester.runAsync(app.refreshMachines);

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as nativeReads from 'node:fs/promises'
 import { join } from 'node:path'
@@ -6,9 +6,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { OTHER_ENGINE_STATES } from '../../engines/otherEngines.js'
 import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { liveFor } from '../../engines/live.js'
+import type { RelaunchMark } from './relaunch.js'
 import { CopilotNormalizer } from '../../engines/copilot/normalizer.js'
 import { LIVE_PREPARE, LIVE_READ, LIVE_VERSION } from '../../engines/worker/liveProtocol.js'
 import { engineLiveRequests } from '../../engines/worker/liveRequests.js'
+import { READER_SERVICES, type ReaderEngine } from '../../engines/worker/protocol.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { DONE_QUIET_MS } from '../../lib/agentNotifications.js'
 import { builtinSqlite, closeSqliteHandles } from '../../lib/sqliteBuiltin.js'
@@ -56,11 +58,13 @@ afterEach(async () => {
   vi.restoreAllMocks()
   vi.mocked(nativeReads.open).mockReset()
 })
-/** `holds`: whether a refused read can hold the row, and whether a Stop owns it. `store`: a database engine's. `pane`: what it shows. */
-function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: boolean; stopping?: boolean; store?: string; pane?: string } = {}) {
+/** `holds`: whether a refused read can hold the row, and whether a Stop owns it. `store`: a database engine's. `pane`: what it shows.
+ *  `engine`: one its engine worker reads. */
+function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: boolean; stopping?: boolean; store?: string; pane?: string } = {},
+  engine: ReaderEngine = 'claude') {
   const root = mkdtempSync(join(tmpdir(), 'attach-control-')), file = join(root, 'session.jsonl')
   writeFileSync(file, content)
-  const row = { agentId: 'agent', sessionId: 'session', engine: 'claude', transcriptPath: file,
+  const row = { agentId: 'agent', sessionId: 'session', engine, transcriptPath: file,
     cwd: root, model: null, cliVersion: null, evidenceRevision: 0 } as RegisteredSession
   // The other engines' streams, their worker in this process (testing/otherStreamsInProcess.ts).
   const others = inProcessOtherStreams({ bySession: () => row, frame: (session, frame) => ingest.acceptStreamFrame(session, frame),
@@ -75,14 +79,14 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     },
     reattach: session => { void attach.attachSession(session, true) } })
   const normalizers = createSessionNormalizers(others.streams, { open: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(), settled = vi.fn()
-  let worker = engineLiveRequests('claude')
+  let worker = engineLiveRequests(engine)
   const asking = new Set<{ type: string; at: number }>()
   const transport = createLiveTransport({ call: async (_service, type, payload) => {
     const ask = { type, at: performance.now() }
     asking.add(ask)
     try { return await worker[type](payload, { owner: true, local: true }) as Record<string, unknown> } finally { asking.delete(ask) }
   } })
-  transport.connected('engine-claude')
+  transport.connected(READER_SERVICES[engine])
   const local = new Watcher()
   const refused = vi.fn((session: RegisteredSession) => ingest.holdTranscript(session)), announce = vi.fn()
   const { watcher, live } = createLiveWatcher(local, { handles: () => mode === 'worker', transport,
@@ -90,7 +94,10 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     reattach: session => attach.attachSession(session, true), hold: (session, reason) => attach.holdInterpretation(session, reason),
     refused: session => ingest.holdTranscript(session) }, others.streams)
   const profile = { ingest: vi.fn(), commit: vi.fn(), config: vi.fn(async () => {}) }
-  const attach = createAttach({ liveFor, normalizers, others: others.streams, remoteLive: live, watcher, resolve: () => row,
+  // Where Harness started its engine again (core/transcripts/relaunch.ts), once `relaunched` says so.
+  let relaunch: RelaunchMark | undefined
+  const relaunchMarks = { read: () => relaunch, complete: (_id: string, mark: RelaunchMark) => { if (relaunch === mark) relaunch = undefined } }
+  const attach = createAttach({ liveFor, normalizers, relaunchMarks, others: others.streams, remoteLive: live, watcher, resolve: () => row,
     setInterpretationHold: (_id, revision, reason, create) => {
       if (row.identityHold || row.evidenceRevision !== revision || (!row.interpretationHold && !(create && reason))) return false
       if (!row.interpretationHold) row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
@@ -127,7 +134,9 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
   return { row, file, normalizers, emit, settled, stopLog, attach, cancel, cancels, hooks, profile, watcher, live, hold, recover, others, refused, announce,
     /** The oldest request to its worker still waiting on its answer, under a deadline on whatever clock is faked. */
     asking: () => asking.values().next().value,
-    restartWorker: () => { worker = engineLiveRequests('claude') },
+    restartWorker: () => { worker = engineLiveRequests(engine) },
+    /** Harness started its engine again here: its next attach reads what came before as the old engine's. */
+    relaunched: () => { relaunch = { offset: statSync(file).size, engineStarted: true } },
     failReads: (error: string) => {
       const reply = async () => ({ version: LIVE_VERSION, error })
       worker = { ...worker, [LIVE_PREPARE]: reply, [LIVE_READ]: reply }
@@ -1302,3 +1311,166 @@ it.each(['inline', 'worker'] as const)("%s: a turn that ended before the hook's 
   expect(userTurns(t)).toEqual(['and now?'])
   expect([t.watcher.tails(t.row.sessionId, t.file), t.watcher.tails(t.row.sessionId, restarted)]).toEqual([true, true])
 })
+
+/** Codex's rollout records, with their time as Codex writes them: each a millisecond after the one before, as two
+ *  records written in the same millisecond would not tell which turn opened first. */
+let codexAt = Date.now()
+const codexEvent = (payload: object) => line({ timestamp: new Date(++codexAt).toISOString(), type: 'event_msg', payload })
+const codexTurn = (text: string) => codexEvent({ type: 'task_started' }) + codexEvent({ type: 'user_message', message: text })
+const codexDone = codexEvent({ type: 'task_complete' })
+// Codex's Interrupt closes its open turn before Codex writes turn_aborted, and Codex may stop before it writes it at all
+// (core/turns/turnHooks.ts). The Interrupt ended its own turn: it leaves nothing to resolve when Codex is started again
+// and its rollout read again (#6395).
+it.each(['inline', 'worker'] as const)('%s: codex: an Interrupt that closed its own turn leaves nothing held after a restart', async mode => {
+  const t = await codexInterrupted(mode, true)
+  await t.restarts()
+  expect([t.held(), t.open()]).toEqual([undefined, false])
+  await t.goesOn()
+})
+it.each(['inline', 'worker'] as const)('%s: codex: an Interrupt whose turn_aborted was never written leaves that turn closed after a restart', async mode => {
+  const t = await codexInterrupted(mode, false)
+  await t.restarts()
+  expect([t.held(), t.open()]).toEqual([undefined, false])
+  await t.goesOn()
+})
+/** A Codex row whose turn its Interrupt closed, and turn_aborted written after it, or not. */
+async function codexInterrupted(mode: 'inline' | 'worker', aborted: boolean) {
+  const t = setup(mode, '', { on: true }, 'codex')
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const read = () => t.watcher.pollSession(t.row.sessionId)
+  const held = () => t.row.identityHold ?? t.row.interpretationHold, open = () => t.normalizers.sessionTurnOpen(t.row.sessionId)
+  await t.attach.attachSession(t.row)
+  appendFileSync(t.file, codexTurn('T1')); await read()
+  expect([userTurns(t), open()]).toEqual([['T1'], true])
+  t.hooks.onTurnStop({ sessionId: t.row.sessionId, status: 'interrupted' })
+  expect(open()).toBe(false)
+  if (aborted) { appendFileSync(t.file, codexEvent({ type: 'turn_aborted', reason: 'interrupted' })); await read() }
+  return { ...t, held, open, read,
+    /** Started again, Codex announces its session again: its rollout is read again. */
+    restarts: async () => { if (mode === 'worker') t.restartWorker(); await t.attach.attachSession(t.row, true); await settled(t) },
+    /** A new turn after it is shown working, and then its end. */
+    goesOn: async () => {
+      t.emit.mockClear()
+      appendFileSync(t.file, codexTurn('T2')); await read()
+      expect([held(), open(), userTurns(t)]).toEqual([undefined, true, ['T2']])
+      appendFileSync(t.file, codexDone); await read()
+      expect([open(), toldEnds(t).map(([payload]) => payload)]).toEqual([false, [{}]])
+    } }
+}
+// The Interrupt ended its own turn, and only that one: a turn Codex opened after it is Working once Codex is started again.
+it.each(['inline', 'worker'] as const)('%s: codex: a turn opened after the interrupted one stays Working after a restart', async mode => {
+  const t = await codexInterrupted(mode, true)
+  appendFileSync(t.file, codexTurn('T2')); await t.read()
+  expect(t.open()).toBe(true)
+  await t.restarts()
+  expect([t.held(), t.open()]).toEqual([undefined, true])
+  t.emit.mockClear()
+  appendFileSync(t.file, codexDone); await t.read()
+  expect([t.open(), toldEnds(t).map(([payload]) => payload)]).toEqual([false, [{}]])
+})
+// A Stop the shared close kept, which no turn fit (core/turns/turnHooks.ts): an Interrupt after it does not resolve it,
+// only a Cancel does.
+it.each(['inline', 'worker'] as const)('%s: codex: an earlier Stop that fit no turn still holds after an Interrupt', async mode => {
+  const t = await codexStoppedThenInterrupted(mode)
+  await t.restarts()
+  expect(t.held()).toBe(unmatched)
+})
+// A held row says so in the daemon's log, once for each new reason, with no id or path in it: a retry of the same
+// recovery says nothing new. A Stop that fit no turn is said by its code, as a log line holds no error's words.
+it.each(['inline', 'worker'] as const)('%s: codex: a held row logs its reason once', async mode => {
+  const t = await codexStoppedThenInterrupted(mode)
+  const said = vi.mocked(console.warn)
+  said.mockClear()
+  await t.restarts()
+  await t.attach.attachSession(t.row); await settled(t)
+  const lines = said.mock.calls.map(args => args.join(' ')).filter(words => words.startsWith('[transcripts]'))
+  expect(lines).toEqual(['[transcripts] codex row held: STOP_UNMATCHED'])
+  expect(lines.some(words => [t.row.sessionId, t.row.agentId, t.file].some(id => words.includes(id)))).toBe(false)
+  expect(t.held()).toBe(unmatched)
+})
+// Export logs sends the log off the machine, and an fs error's words name a path in the person's home (lib/log.ts
+// errorKind): a recovery that fails so logs the error's kind, and its row's hold keeps its words.
+it.each(['inline', 'worker'] as const)('%s: a held row whose recovery fails with a path in its error logs no path', async mode => {
+  const t = setup(mode)
+  await t.attach.attachSession(t.row)
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const words = `ENOENT: no such file or directory, open '${t.file}'`
+  vi.spyOn(t.watcher, 'removeSession').mockRejectedValueOnce(Object.assign(new Error(words), { code: 'ENOENT' }))
+  t.hold(); t.recover(); await t.attach.attachSession(t.row)
+  const lines = said.mock.calls.map(args => args.join(' '))
+  expect(lines.filter(line => line.startsWith('[transcripts]'))).toEqual(['[transcripts] claude row held: ENOENT'])
+  expect(lines.some(line => line.includes(t.file))).toBe(false)
+  expect(t.row.interpretationHold).toBe(waits(words))
+})
+// Codex is started again, and a new turn's start is written before its rollout is read again: the one reading has the
+// interrupted turn and the new one, which is Working, and is told so, and later its end.
+it.each(['inline', 'worker'] as const)('%s: codex: a new turn read in the same reading as the interrupted one stays open and is told', async mode => {
+  const t = await codexInterrupted(mode, false)
+  t.emit.mockClear()
+  appendFileSync(t.file, codexTurn('T2'))
+  await t.restarts()
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T2']])
+  t.emit.mockClear()
+  appendFileSync(t.file, codexDone); await t.read()
+  expect([t.open(), toldEnds(t).map(([payload]) => payload)]).toEqual([false, [{}]])
+})
+// Once a reading has gone past the turn an Interrupt ended, a reset reads as any reset does: one that comes with a new
+// turn open, and an Interrupt of that turn while it reads, ends that turn and holds nothing, and the next turn is
+// delivered. With turn_aborted never written, the reading still had to end the first turn, and the reset reads held.
+it.each((['inline', 'worker'] as const).flatMap(mode => [true, false].map(aborted => [mode, aborted] as const)))(
+  '%s: codex: an Interrupt during a later reset ends its turn and holds nothing, turn_aborted written: %s', async (mode, aborted) => {
+    const t = await codexInterrupted(mode, aborted)
+    await t.restarts()
+    appendFileSync(t.file, codexTurn('T2')); await t.read()
+    expect(t.open()).toBe(true)
+    const reset = t.attach.attachSession(t.row, true)
+    t.hooks.onTurnStop({ sessionId: t.row.sessionId, status: 'interrupted' })
+    await reset; await settled(t)
+    expect([t.held(), t.open()]).toEqual([undefined, false])
+    t.emit.mockClear()
+    appendFileSync(t.file, codexTurn('T3')); await t.read()
+    expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T3']])
+  })
+// A later restart does not open the interrupted turn again, whichever reading ended it.
+it.each((['inline', 'worker'] as const).flatMap(mode => [true, false].map(aborted => [mode, aborted] as const)))(
+  '%s: codex: a later restart leaves the interrupted turn ended, turn_aborted written: %s', async (mode, aborted) => {
+    const t = await codexInterrupted(mode, aborted)
+    await t.restarts(); await t.restarts()
+    expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, false, ['T1']])
+  })
+// Its reading read turn_aborted: the Interrupt asks nothing of the resets after it, none of which reads held.
+it.each(['inline', 'worker'] as const)('%s: codex: five resets after an Interrupt whose turn_aborted was read hold no reading', async mode => {
+  const t = await codexInterrupted(mode, true)
+  await t.restarts()
+  for (let reset = 0; reset < 5; reset++) {
+    if (mode === 'worker') t.restartWorker()
+    const reading = t.attach.attachSession(t.row, true)
+    expect(t.row.interpretationHold).toBeUndefined()
+    await reading; await settled(t)
+  }
+  expect([t.held(), t.open()]).toEqual([undefined, false])
+})
+// Harness starts Codex again, and turn_aborted was never written: the held reading after it ends the interrupted turn as
+// abandoned, which is no record of its end, so the resets after it still end it, and none shows it Working again.
+it.each(['inline', 'worker'] as const)('%s: codex: a restart Harness made leaves the interrupted turn ended at the resets after it', async mode => {
+  const t = await codexInterrupted(mode, false)
+  t.relaunched()
+  for (let reading = 0; reading < 3; reading++) {
+    await t.restarts()
+    expect([reading, t.held(), t.open(), userTurns(t)]).toEqual([reading, undefined, false, ['T1']])
+  }
+})
+/** A Codex row with a Stop kept that fit no turn, and then an Interrupt that closed its open turn. */
+async function codexStoppedThenInterrupted(mode: 'inline' | 'worker') {
+  const t = setup(mode, '', { on: true }, 'codex')
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const read = () => t.watcher.pollSession(t.row.sessionId)
+  await t.attach.attachSession(t.row)
+  appendFileSync(t.file, codexTurn('T1')); await read()
+  t.attach.afterStop(t.row)
+  t.hooks.onTurnStop({ sessionId: t.row.sessionId, status: 'interrupted' })
+  expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
+  return { ...t, held: () => t.row.identityHold ?? t.row.interpretationHold,
+    restarts: async () => { if (mode === 'worker') t.restartWorker(); await t.attach.attachSession(t.row, true); await settled(t) } }
+}

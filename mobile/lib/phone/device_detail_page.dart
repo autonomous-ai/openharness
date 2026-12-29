@@ -7,9 +7,11 @@ import 'package:harness_mobile/core/relative_time.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
+import 'package:harness_mobile/viewer/link_words.dart';
 
 import 'fingerprint_text.dart';
 import 'phone_sheet.dart';
+import 'remove_machine.dart';
 import 'settings_row.dart';
 import 'tty.dart';
 import 'tty_controls.dart';
@@ -94,24 +96,27 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
 
   Future<void> _remove() async {
     final name = _nameInLine;
-    final confirmed = await confirmPhoneAction(
-      context,
-      title: 'Remove $name?',
-      message:
-          'It stops reaching your machines on every device, and is signed out. '
-          'Signing in on it again adds it back as a new device.',
-      confirmLabel: 'Remove',
-      icon: LucideIcons.shieldOff300,
-    );
+    // A computer leaves the account whole, its machine record too, as at its every other Remove.
+    final computer = _row.member.kind == 'machine' ? _row.member.machineId : '';
+    final confirmed = computer.isNotEmpty
+        ? await askRemoveMachine(context, widget.notifier, computer, name: name)
+        : await confirmPhoneAction(
+            context,
+            title: 'Remove $name?',
+            message:
+                'It stops reaching your machines on every device, and is signed out. '
+                'Signing in on it again adds it back as a new device.',
+            confirmLabel: 'Remove',
+            icon: LucideIcons.shieldOff300,
+          );
     if (!confirmed || !mounted) return;
     setState(() {
       _removing = true;
       _error = null;
     });
-    final error = await widget.notifier.removeDevice(
-      _row.member.pub,
-      machineId: _row.member.machineId,
-    );
+    final error = computer.isNotEmpty
+        ? await widget.notifier.deleteMachine(computer)
+        : await widget.notifier.removeDevice(_row.member.pub);
     if (!mounted) return;
     if (error == null) {
       Navigator.of(context).pop();
@@ -119,8 +124,14 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
     }
     setState(() {
       _removing = false;
-      _asked = error == 'UNCONFIRMED';
-      _error = _asked ? null : 'Couldn’t remove $name. Try again.';
+      _asked = computer.isNotEmpty
+          ? widget.notifier.machineRemovalAsked(computer)
+          : error == 'UNCONFIRMED';
+      _error = _asked
+          ? null
+          : computer.isNotEmpty
+          ? error
+          : 'Couldn’t remove $name. Try again.';
     });
   }
 
@@ -232,10 +243,13 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                   if (_row.waits) ...[
                     const SizedBox(height: 12),
                     Text(
-                      _row.otherKey
-                          ? otherKeyLine(_nameInLine)
-                          : setUpAgainLine(_nameInLine),
+                      needsNewSignIn(_nameInLine),
                       style: tty.style(color: tty.yellow),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      heldBackReason(_nameInLine, _row),
+                      style: tty.style(color: tty.dim),
                     ),
                   ],
                   if (_asked && !_removing) ...[

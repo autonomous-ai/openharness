@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/machine_resources.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/models/api_connections_controller.dart';
@@ -64,10 +63,6 @@ class _EdgeApp extends ModelManagerTestApp {
     return resourceReply?.future ??
         Future.value(const MachineResources(cpuPercent: 33));
   }
-
-  @override
-  Future<RemotePasswordStatus> remotePasswordStatus() async =>
-      const RemotePasswordStatus(hasPassword: false);
 
   @override
   Future<Map<String, dynamic>> apiConnections(

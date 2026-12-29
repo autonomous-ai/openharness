@@ -330,7 +330,7 @@ class DaemonMachine {
 String daemonMachineLine(String name, String status) => switch (status) {
   'asleep' => '$name is asleep. its harnesses wait.',
   'unreachable' => '$name is out of reach. its harnesses wait.',
-  'unlinked' => '$name is not linked to this computer.',
+  'unlinked' => '$name is not connected to this computer.',
   'old' => '$name runs an older harness. update it to see its harnesses.',
   'off' => '$name has pairing off.',
   _ => '$name is asleep or unreachable. its harnesses wait.',

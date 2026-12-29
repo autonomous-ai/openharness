@@ -39,6 +39,7 @@ import '../viewer/direct_auth_api.dart';
 import '../viewer/direct_link.dart';
 import '../viewer/direct_login.dart';
 import '../viewer/group_sync.dart';
+import '../viewer/link_words.dart';
 import '../e2ee/bytes.dart' show b64e;
 import '../viewer/sign_in_browser.dart';
 import '../viewer/viewer_services.dart';
@@ -389,10 +390,8 @@ class MachineState {
   /// Known from the start where no line ever comes up: the sample's computers.
   _LineWork _work = _LineWork()..known = true;
 
-  // Set when the local CLI's relay reports NO_PEER_LINK for this (non-local) machine — it needs
-  // `harness link connect <machineId>` (the other machine's remote password) before it can
-  // connect. The CLI owns E2EE entirely now; this is just "is trust established yet", not a
-  // crypto/pairing state the app has any data for.
+  // Set when this phone and the machine do not trust each other's key: its page says why and what to
+  // do ([linkAsk]).
   bool needsLink = false;
 
   /// When this machine was first refused while the account's device key log named no key for it:
@@ -400,13 +399,20 @@ class MachineState {
   /// hand. Null otherwise ([AppNotifier] `_awaitMachineKey`).
   DateTime? keyAwaitedSince;
 
-  /// What its page says over the ways to link it, while it [needsLink]; null where nothing is known.
+  /// What its page says while it [needsLink]; null where nothing is known.
   LinkAsk? linkAsk;
+
+  /// Its row on the account's list while that holds it back ([DeviceLogRow.waits]): who took its last
+  /// key out is told from it.
+  DeviceLogRow? waitingRow;
 
   /// It was taken out of the account while this phone was linked to it: its agents are gone from here.
   bool takenOut = false;
 
-  /// How long a machine with no key in the log is shown as connecting before its password form.
+  /// Its key was removed from here, and its record is still to go ([AppNotifier.deleteMachine]).
+  bool removedHere = false;
+
+  /// How long a machine with no key in the log is shown as connecting before its page says why it can't be opened.
   static const keyAwaitLimit = Duration(minutes: 3);
 
   /// Refused only because its key is not in the log yet, and not for long: the screen says it is
@@ -600,18 +606,6 @@ const kAgentsListPayload = {'includeStopped': true};
 /// push: all automatic.
 enum AttachIntent { person, automatic, takeControl }
 
-/// A computer the person linked, while the list has another key for it.
-String otherKeyLine(String name) =>
-    'Another key holds $name’s place on your account.';
-
-/// A computer that waits for its link.
-String setUpAgainLine(String name) =>
-    '$name was set up again. Link it again to open it.';
-
-/// A removal nobody answered for: it may be done yet, so it is never told as failed.
-String removalAskedLine(String name) =>
-    'Asked to remove $name. Not confirmed yet.';
-
 class AppNotifier extends ChangeNotifier {
   final AuthSession session;
   AppConfig config;
@@ -639,8 +633,7 @@ class AppNotifier extends ChangeNotifier {
   /// session. The name is the desktop's, where the harness CLI holds the session instead.
   late final SignInClient cliLogin;
 
-  /// Links to other machines by remote password — the app itself, through [ViewerServices.links].
-  /// A viewer is not a machine, so it has no password of its own for anyone to link to.
+  /// This phone's links to machines — the app itself, through [ViewerServices.links].
   late final PeerLinkClient peerLinks;
 
   /// This app's stand-ins for the harness CLI (`lib/viewer/`). It is always a viewer: no CLI runs
@@ -864,6 +857,7 @@ class AppNotifier extends ChangeNotifier {
     _deviceRegisteredAt = null;
     _awaitingVouched.clear();
     _vouchedRedials.clear();
+    _linkRetries.keys.forEach(_endLinkRetry);
     // The shares are the account's: the client's answer, and a read of it still in flight, go too.
     api.resetAccountCache();
     _sharesAnswer = const [];
@@ -2861,7 +2855,7 @@ class AppNotifier extends ChangeNotifier {
     signInProvider = null;
     // A scanned code belongs to the session it was scanned into. Held past this,
     // the next sign-in — perhaps another account's — would spend it on the first
-    // locked machine of that id and show a pairing error where its password form
+    // locked machine of that id and show a pairing error where its page
     // belongs. Not in [_invalidateAuthWork]: signing IN starts there too, and the
     // code is set before that sign-in on purpose (`phone_welcome.dart`). The same for a computer's
     // sign-in code: held for the sign-in it asked for, not the one after this.
@@ -2961,7 +2955,7 @@ class AppNotifier extends ChangeNotifier {
     // A refusal for want of trust is usually only early: this phone's key not yet in the account's
     // device log, or the machine not yet in this phone's copy of it — a computer signed in after the
     // phone was. That is settled first ([_settleTrust]), while the machine keeps showing as
-    // connecting; only a refusal that outlasts it asks for a password. Not for a machine a scanned
+    // connecting; only a refusal that outlasts it locks it. Not for a machine a scanned
     // code waits for: its pairing screen is the way in, at once.
     if (_deviceLog != null &&
         (reason == 'NO_PEER_LINK' || reason == 'E2E_DENIED') &&
@@ -2986,14 +2980,19 @@ class AppNotifier extends ChangeNotifier {
   }
 
   void _markNeedsLink(MachineState machine, String reason) {
-    // The relay found no linked trust for this machine: it waits for this phone's password form (or
-    // a scanned code), which reconnects when it lands. Nothing is polled — the desktop retries every
-    // few seconds for a `harness link connect` run elsewhere, which a phone's links never come from.
+    // No trust between this phone and the machine: its page says why. Nothing is polled: it is dialled
+    // again when the account's list changes, a scanned code links it, or its Try again is pressed.
+    // What its page said before stands until [_awaitMachineKey] knows better.
+    if (!machine.needsLink) machine.linkAsk = null;
     machine.needsLink = true;
     machine.agentLoadStatus = AgentLoadStatus.needsLink;
     launchMeasurement?.waiting(LaunchWait.locked);
-    machine.linkAsk = null;
-    unawaited(_awaitMachineKey(machine, reason));
+    unawaited(
+      _awaitMachineKey(
+        machine,
+        reason,
+      ).whenComplete(() => _endLinkRetry(machine.machine.machineId)),
+    );
     // …unless the log already vouches for it and this phone's key is new to it: then the machine
     // has only not read that key yet — see [_redialOnceVouched].
     unawaited(_redialOnceVouched(machine.machine.machineId));
@@ -3004,10 +3003,7 @@ class AppNotifier extends ChangeNotifier {
     // instead — otherwise they keep rendering as live until a heartbeat
     // fails, and nothing records what to reattach once the machine is linked
     // again.
-    _markSessionsUnreachable(
-      machine,
-      'This machine is no longer linked. Link it again to reconnect.',
-    );
+    _markSessionsUnreachable(machine, 'This machine is no longer linked.');
     notifyListeners();
   }
 
@@ -3021,7 +3017,7 @@ class AppNotifier extends ChangeNotifier {
   static const _trustSettleRounds = 2;
 
   /// How long one settling round waits for the machine's key to land before dialling again: two
-  /// rounds, about fifteen seconds, before a password is asked for.
+  /// rounds, about fifteen seconds, before the machine reads locked.
   @visibleForTesting
   Duration trustSettleRound = const Duration(milliseconds: 7500);
 
@@ -3041,7 +3037,7 @@ class AppNotifier extends ChangeNotifier {
   /// One round of settling [machineId]'s refusal ([reason]: `NO_PEER_LINK`, no key here for it, or
   /// `E2E_DENIED`, the machine does not know this phone's): put this phone into the account's device
   /// log and read it, then dial again — at once when the machine's key just landed, after a moment for
-  /// a machine that has to read the log itself. A frozen log can settle nothing: the password it is.
+  /// a machine that has to read the log itself. A frozen log can settle nothing: it reads locked at once.
   Future<void> _settleTrust(String machineId, String reason) async {
     final log = _deviceLog;
     if (log == null) return;
@@ -3066,7 +3062,7 @@ class AppNotifier extends ChangeNotifier {
           'link',
           '$short refused ($reason): the device list is frozen',
         );
-        // The machine's password form says so (deviceListNeedsReview), from the listing.
+        // The machine's page says so (deviceListNeedsReview), from the listing.
         unawaited(_syncPendingDevices());
         _trustRounds[machineId] = _trustSettleRounds;
         _endTrustSettle(machineId);
@@ -3146,7 +3142,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// Re-reads the log while a machine waits for its key to land ([MachineState.awaitingKey]), in
-  /// case its `device_keys_changed` reaches nobody, and turns the machine to its password form once
+  /// case its `device_keys_changed` reaches nobody, and turns the machine to its page once
   /// the wait is over. Null while no machine waits.
   Timer? _keyWatch;
 
@@ -3158,29 +3154,59 @@ class AppNotifier extends ChangeNotifier {
   /// not reach the backend: Intern 3 on a slow Wi-Fi, 2026-11-03). It reads as connecting, and the
   /// log is read again until the key lands ([_redialNewlyTrusted] dials it then) or
   /// [MachineState.keyAwaitLimit] runs out. A machine whose key the log holds refused this phone
-  /// for another reason: its password form, as before.
+  /// for another reason: its page says it.
   Future<void> _awaitMachineKey(MachineState machine, String reason) async {
     final machineId = machine.machine.machineId;
     if (await _askFromLog(machine)) return;
     final held = await _holdsMachineKey(machineId);
-    if (held && reason != 'NO_PEER_LINK' && machine.needsLink && !_disposed) {
-      machine.linkAsk = LinkAsk.refused;
-      notifyListeners();
-    }
-    if (_deviceLog == null || held) return;
     if (_disposed || !machine.needsLink) return;
+    machine.linkAsk = held ? _refusalAsk(reason) : null;
+    notifyListeners();
+    if (_deviceLog == null || held) return;
     // Kept across refusals: the wait is from the first, not reset by every redial.
     machine.keyAwaitedSince ??= DateTime.now();
     _armKeyWatch();
     notifyListeners();
   }
 
+  /// What a computer whose key is held here says by refusing with [reason].
+  static LinkAsk? _refusalAsk(String reason) => switch (reason) {
+    'E2E_DENIED' => LinkAsk.refused,
+    'E2EE_WELCOME_INVALID' => LinkAsk.otherCode,
+    _ => null,
+  };
+
+  /// [machineId]'s row on the account's list while that holds it back; null when it does not, or the
+  /// list can't be read.
+  Future<DeviceLogRow?> _waitingRowOf(String machineId) async {
+    try {
+      return (await deviceListing()).members
+          .where((r) => r.waits && r.member.machineId == machineId)
+          .firstOrNull;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether the account's list has a key for [machineId]; true when it can't be read.
+  Future<bool> _onList(String machineId) async {
+    try {
+      return (await deviceListing()).members.any(
+        (r) => r.member.kind == 'machine' && r.member.machineId == machineId,
+      );
+    } catch (_) {
+      return true;
+    }
+  }
+
   Future<LinkAsk?> _linkAskOf(String machineId) async {
     try {
       final log = _deviceLog;
       if (log == null) return null;
-      return await log.linkAsk(machineId) ??
-          (await log.hasRoom(machineId) ? null : LinkAsk.noRoom);
+      final ask = await log.linkAsk(machineId);
+      // With no room, a scan would not link one unlinked here either.
+      if (ask != null && ask != LinkAsk.notLinked) return ask;
+      return await log.hasRoom(machineId) ? ask : LinkAsk.noRoom;
     } catch (_) {
       return null;
     }
@@ -3189,10 +3215,18 @@ class AppNotifier extends ChangeNotifier {
   /// Has [machine]'s page say what the log says of it ([ViewerDeviceLog.linkAsk]); false when that is
   /// nothing.
   Future<bool> _askFromLog(MachineState machine) async {
-    final ask = await _linkAskOf(machine.machine.machineId);
+    final machineId = machine.machine.machineId;
+    final row = await _waitingRowOf(machineId);
+    final ask = row != null
+        ? LinkAsk.setUpAgain
+        : machine.removedHere && !await _onList(machineId)
+        ? LinkAsk.removed
+        : await _linkAskOf(machineId);
     if (_disposed || !machine.needsLink) return false;
+    machine.waitingRow = row;
     if (ask == null) {
-      if (machine.linkAsk == LinkAsk.noRoom) {
+      if (machine.linkAsk == LinkAsk.noRoom ||
+          machine.linkAsk == LinkAsk.notLinked) {
         machine.linkAsk = null;
         notifyListeners();
       }
@@ -3240,7 +3274,9 @@ class AppNotifier extends ChangeNotifier {
     _sharedAgents.computerGone(machineId);
     _markSessionsUnreachable(
       machine,
-      removing == null ? _removedLine(machine) : 'This phone is no longer linked. Enter the password again to reconnect.',
+      removing == null
+          ? _removedLine(machine)
+          : 'This phone is no longer linked.',
     );
     notifyListeners();
     if (!open) return;
@@ -3396,15 +3432,18 @@ class AppNotifier extends ChangeNotifier {
       _refreshDeviceLogAfterReconnect();
       machine.needsLink = false;
       machine.linkAsk = null;
+      machine.waitingRow = null;
       machine.takenOut = false;
+      machine.removedHere = false;
       machine.keyAwaitedSince = null;
+      _endLinkRetry(machineId);
       // Let in: a later refusal is a new story ([_redialOnceVouched], [_settleTrust]).
       _vouchedRedials.remove(machineId);
       _forgetTrustSettle(machineId);
       // A relay socket reports `connected` only after the machine's welcome
       // proved the link (`WsConn._markReady`), so a code held to pair this
       // machine has nothing left to do. Kept, it would be spent the next time
-      // the machine locks — an unlink, say — in place of its password form.
+      // the machine locks — an unlink, say — in place of its page.
       if (pendingPairing?.machineId == machineId) pendingPairing = null;
       // Route through _applyNodeStatus (not just `machine.nodeOnline = true`) for every machine,
       // not only the local one — a successful select IS the machine being reachable again, and
@@ -3562,7 +3601,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// The account's device key log: this phone's key joins it (an existing sign-in too, from
-  /// before the log existed), and every machine it names is reached with no password. Once per
+  /// before the log existed), and every machine it names is reached with nothing to enter. Once per
   /// sign-in, the moment the app is authenticated ([_finishBootstrapSignedIn]) — before the machine
   /// list and the profile, and not waiting for either. Which account the log belongs to is a local
   /// fact the log keeps itself ([_beginDeviceLogSignIn]), never something the backend says, so
@@ -4302,50 +4341,6 @@ class AppNotifier extends ChangeNotifier {
   Future<void> retryOfflineMachine(String machineId) =>
       _pollOfflineMachine(machineId);
 
-  /// Links [machineId] by its remote password — the exchange `harness link connect` runs on a
-  /// desktop, run here by [peerLinks] (`viewer/password_link.dart`) — for a machine the relay
-  /// reported `NO_PEER_LINK` for, then reconnects it. Returns null on success, or an error
-  /// message to show inline.
-  Future<String?> connectWithPassword(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-  }) async {
-    if (password.isEmpty) return 'Enter the remote password first';
-    final finish = productMeasurement.begin(ProductFlow.computerLink);
-    try {
-      final result = await peerLinks.connect(
-        machineId,
-        password,
-        onProgress: onProgress,
-        displayName: machineStates[machineId]?.machine.displayName,
-        label: phoneClientDescriptor().name,
-      );
-      finish(result.error == null ? ProductOutcome.ok : ProductOutcome.failed);
-      if (result.error case final error?) return _linkRefused(machineId, error);
-      final targetId = result.linkedMachineId ?? machineId;
-      final state = machineStates[targetId];
-      // Already in by another way meanwhile — see [_keepsOpenConnection]: nothing to redial.
-      if (state != null && !_keepsOpenConnection(state)) {
-        state.needsLink = false;
-        state.agentLoadStatus = AgentLoadStatus.idle;
-        notifyListeners();
-        // The old WsConn closed itself permanently on NO_PEER_LINK — connFor() would otherwise see a
-        // matching endpointKey and hand back that dead connection instead of dialing a fresh one.
-        await _pool?.closeMachine(targetId);
-        _connectMachine(state);
-      }
-      // One password, the whole group: this machine learns the phone's other machines, and they it.
-      unawaited(_syncGroup(targetId, spread: true));
-      return null;
-    } catch (_) {
-      finish(ProductOutcome.failed);
-      rethrow;
-    } finally {
-      finish(ProductOutcome.unknown);
-    }
-  }
-
   // -- the account's devices: the device key log (viewer/device_log_sync.dart) --------------------
 
   ViewerDeviceLog? _deviceLog;
@@ -4394,7 +4389,7 @@ class AppNotifier extends ChangeNotifier {
   ViewerDeviceLog? get deviceLog => _deviceLog;
 
   /// This phone's copy of the device log is frozen, so it pins no machine from it until someone
-  /// reviews the list (Your devices). A machine asking for its password says so.
+  /// reviews the list (Your devices). The page of a machine that can't be opened says so.
   bool get deviceListNeedsReview => _deviceListFrozen;
   bool _deviceListFrozen = false;
 
@@ -4405,7 +4400,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// The backend refused this phone a place on the account: it has too many devices (`TOO_MANY`).
-  /// A machine asking for its password says so, beside [deviceListNeedsReview].
+  /// The page of a machine that can't be opened says so, beside [deviceListNeedsReview].
   bool get deviceListTooMany => _deviceListTooMany;
   bool _deviceListTooMany = false;
 
@@ -4487,7 +4482,7 @@ class AppNotifier extends ChangeNotifier {
   /// itself still has to read this phone's new key before it stops answering `e2e_denied`. The home
   /// screen fell through to the machines list, "locked · scan its code", in between. While this is
   /// set it waits on a locked machine instead (`phone/agent_home.dart` `_loadingMessage`); once it
-  /// clears, a machine still locked really wants its password.
+  /// clears, a machine still locked really is.
   ///
   /// ⚠️ **Only the first [_vouchedRedialsHeld] redials count, not all of them.** Every step of
   /// [_vouchedRedialDelays] used to: a machine that never read this phone's key held a fresh sign-in
@@ -4584,7 +4579,7 @@ class AppNotifier extends ChangeNotifier {
     if (!_authWorkCurrent(revision)) return;
     _awaitingVouched.remove(machineId);
     final state = machineStates[machineId];
-    // Still locked: a password or a code that linked it meanwhile already redialled it.
+    // Still locked: a code that linked it meanwhile already redialled it.
     if (state != null && state.needsLink && state.nodeOnline != false) {
       if (held) {
         // Unlocked before the socket goes, as [_redialNewlyTrusted] does: the screen reads it as
@@ -4648,7 +4643,7 @@ class AppNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A machine waiting on trust — being settled ([_settleTrust]), or asking for its password — that the
+  /// A machine waiting on trust — being settled ([_settleTrust]), or locked — that the
   /// device key log now vouches for: dial it again, at once.
   Future<void> _redialNewlyTrusted() async {
     for (final state in [...machineStates.values]) {
@@ -4662,7 +4657,8 @@ class AppNotifier extends ChangeNotifier {
         wake.complete();
         continue;
       }
-      if (!state.needsLink) continue;
+      // One being removed is not dialled: its page would go under the person's press.
+      if (!state.needsLink || machineRemoving(machineId)) continue;
       state.needsLink = false;
       state.agentLoadStatus = AgentLoadStatus.idle;
       await _pool?.closeMachine(state.machine.machineId);
@@ -4773,7 +4769,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// A code scanned from a desktop app's "Add phone" QR, held across sign-in: once its machine shows
-  /// up locked, the phone pairs with the code ([connectWithCode]) instead of asking for a password.
+  /// up locked, the phone pairs with the code ([connectWithCode]).
   /// See `phone/welcome/connect_code.dart`. Null the rest of the time.
   ({String machineId, String code})? pendingPairing;
 
@@ -4787,8 +4783,8 @@ class AppNotifier extends ChangeNotifier {
   /// [_invalidateAuthWork]: a sign-out drops it instead.
   String? pendingComputerSignIn;
 
-  /// The scanned code is spent (it failed, or the person chose the password): the computer's
-  /// password form is what the home screen shows next.
+  /// The scanned code is spent (it failed, or the person left it): the computer's
+  /// own page is what the home screen shows next.
   void dropPendingPairing() {
     if (pendingPairing == null) return;
     pendingPairing = null;
@@ -4804,7 +4800,7 @@ class AppNotifier extends ChangeNotifier {
   /// answers without its computer ([_refreshMachines]).
   ///
   /// Not for a computer already open: nothing is left to pair, and a code kept would be spent the
-  /// next time it locks, in place of its password form (see where [pendingPairing] is cleared on
+  /// next time it locks, in place of its page (see where [pendingPairing] is cleared on
   /// connect). Not once signed out either: the page then went because the account did, and its
   /// code is for a computer on that account — a sign-out clears [pendingPairing] for the same reason.
   void holdPendingPairing(String machineId, String code) {
@@ -4884,7 +4880,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// Pairs with [machineId] by the one-time code its desktop app showed, then reconnects it — the
-  /// QR's way in, where [connectWithPassword] is the password's. Null on success, or what to show.
+  /// QR's way in. Null on success, or what to show.
   Future<String?> connectWithCode(String machineId, String code) async {
     final finish = productMeasurement.begin(ProductFlow.computerLink);
     try {
@@ -4925,7 +4921,7 @@ class AppNotifier extends ChangeNotifier {
     return error;
   }
 
-  /// Whether a machine just linked (by password or code) is already connected — let in meanwhile
+  /// Whether a machine just linked is already connected — let in meanwhile
   /// by another way, the device log's vouched redial above all ([_redialOnceVouched]), which goes
   /// on dialling behind a machine shown locked.
   ///
@@ -4985,7 +4981,7 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// After a roster swap: a machine waiting for its password that the group has now vouched for is
+  /// After a roster swap: a locked machine that the group has now vouched for is
   /// dialed.
   Future<void> _afterGroupSync() async {
     var changed = false;
@@ -5026,7 +5022,7 @@ class AppNotifier extends ChangeNotifier {
   /// looking connected because it IS connected.
   ///
   /// So this does by hand what a `NO_PEER_LINK` close does on its own: shut the socket, mark the
-  /// machine as wanting its password, and tell the open terminals they are no longer reachable.
+  /// machine as locked, and tell the open terminals they are no longer reachable.
   Future<String?> unlinkMachine(String machineId) async {
     final error = await peerLinks.unlink(machineId);
     if (error != null) return error;
@@ -5044,14 +5040,12 @@ class AppNotifier extends ChangeNotifier {
     // sets `nodeOnline = false`. Closed first, a computer that is still switched on came out of
     // Unlink labelled "Offline" and unopenable, and stayed that way until the next machine refresh.
     // Flagged first, the handler skips that (see the `!machine.needsLink` guard in `_ensurePool`) and
-    // presence stays whatever `/api/machines` last said: on → "Needs its password", off → "Offline".
+    // presence stays whatever `/api/machines` last said: on → "Locked", off → "Offline".
     machine.needsLink = true;
     machine.agentLoadStatus = AgentLoadStatus.needsLink;
     await _pool?.closeMachine(machineId);
-    _markSessionsUnreachable(
-      machine,
-      'This phone is no longer linked. Enter the password again to reconnect.',
-    );
+    _markSessionsUnreachable(machine, 'This phone is no longer linked.');
+    await _askFromLog(machine);
     notifyListeners();
     return null;
   }
@@ -5145,7 +5139,7 @@ class AppNotifier extends ChangeNotifier {
     unawaited(_connectAfterDeviceLog(dial, load: true));
   }
 
-  /// Dial [states]: at once a machine this phone holds a key for, one already asking for its password
+  /// Dial [states]: at once a machine this phone holds a key for, one already locked
   /// and one a scanned code waits for. A machine with no key here may only be missing from this
   /// phone's copy of the device log — a computer signed in after the phone was — so the log is read
   /// first, briefly, rather than dialling a refusal. [load]: ask a machine that already answers for
@@ -5172,7 +5166,7 @@ class AppNotifier extends ChangeNotifier {
     if (waiting.isEmpty) return;
     await _deviceLog?.refresh().timeout(
       const Duration(seconds: 5),
-      onTimeout: () {},
+      onTimeout: () => false,
     );
     for (final state in waiting) {
       if (current(state)) _dialAndLoad(state, load: load);
@@ -7320,7 +7314,7 @@ class AppNotifier extends ChangeNotifier {
   /// Dial and re-ask every machine on the account whose list is not already current, whatever the
   /// account last said about any of them.
   ///
-  /// ⚠️ **Not the ones already current, nor the ones waiting for a password (owner, 2026-10-02).**
+  /// ⚠️ **Not the ones already current, nor the locked ones (owner, 2026-10-02).**
   /// Every opening of Find asked every machine for its whole agent list again — stopped work
   /// included, 1.1–1.4s and ~400KB for 167 agents, decrypted and parsed on the phone — though a
   /// machine on a live socket keeps its list current by itself: `agent_synced`, `agent_created`,
@@ -7329,8 +7323,8 @@ class AppNotifier extends ChangeNotifier {
   /// socket it is on now, within that interval and a margin, is left as it is ([_listStillCurrent]);
   /// everything this method was written for — a machine launch skipped, one not answering, one back
   /// from a dropped socket — has no such answer, and is asked as before. A machine that refused this
-  /// phone for want of a link is not dialled again: a password, a code or the group dials it the
-  /// moment one lands (`connectWithPassword`, `_afterGroupSync`, `_redialNewlyTrusted`), and until
+  /// phone for want of a link is not dialled again: a code or the group dials it the
+  /// moment one lands (`connectWithCode`, `_afterGroupSync`, `_redialNewlyTrusted`), and until
   /// then a dial can only be refused again.
   ///
   /// For the screen that offers the whole fleet in one list — the search, which
@@ -7395,7 +7389,7 @@ class AppNotifier extends ChangeNotifier {
     appLog.info(
       'search',
       'Find asks ${asking.length} machine(s) for their lists · '
-          '$current current already, $locked waiting for a password, $off offline',
+          '$current current already, $locked locked, $off offline',
     );
     final reloads = Future.wait([
       for (final machineId in asking) reloadMachineData(machineId),
@@ -8778,17 +8772,14 @@ class AppNotifier extends ChangeNotifier {
   /// device log: the computer's key stayed in Your devices, and every other device of the account
   /// went on trusting it. The confirmation that leads here says both.
   ///
-  /// A sign-out that fails, or is not confirmed yet, stops before the record is touched, so the next
-  /// press does the whole of it again. A record that fails after the sign-out worked says so, and the next press finds no
-  /// key left to sign out and deletes only the record. A computer the log has no key for — an
-  /// account or a computer from before the log, one already signed out, a log this phone could not
-  /// read — loses its record alone, as before the log existed: removing it is never held up for good.
+  /// The log is read first; one that cannot be read removes nothing. A sign-out that fails, or is not
+  /// confirmed yet, stops before the record is touched, so the next press does the whole of it again.
+  /// A record that fails after the sign-out worked says so, and the next press finds no key left to
+  /// sign out and deletes only the record. A computer the log has no key for — one from before the
+  /// log, one already signed out — loses its record alone.
   Future<String?> deleteMachine(String machineId) {
     final inFlight = _machineDeletes[machineId];
     if (inFlight != null) return inFlight;
-    if (machineStates[machineId] == null) {
-      return Future.value('This computer is no longer on your account.');
-    }
     late final Future<String?> run;
     run = _performDeleteMachine(machineId).whenComplete(() {
       if (identical(_machineDeletes[machineId], run)) {
@@ -8803,16 +8794,30 @@ class AppNotifier extends ChangeNotifier {
 
   Future<String?> _performDeleteMachine(String machineId) async {
     final revision = _authRevision;
-    final name =
-        machineStates[machineId]?.machine.displayName ?? 'This computer';
+    final known = machineStates[machineId] != null;
+    final (:read, :frozen, :key) = await _machineDeviceKey(machineId);
+    // Signed out, or into another account, while the log was read: nothing here is theirs.
+    if (!_authWorkCurrent(revision)) return null;
+    if (!read) return 'Couldn’t read your devices. Nothing was removed.';
     // Asked for already, and off a list that does not prove it: asked again, never taken for done.
     final asked = _removalsAsked.entries
         .where((e) => e.value == machineId)
         .firstOrNull
         ?.key;
-    final pub = (await _machineDeviceKey(machineId))?.pub ?? asked;
-    // Signed out, or into another account, while the log was read: nothing here is theirs.
-    if (!_authWorkCurrent(revision)) return null;
+    final pub = key?.pub ?? asked;
+    // A frozen list is not read to its end: with no key on it the computer may still have one.
+    if (pub == null && frozen) {
+      return 'Your device list needs a review. Nothing was removed.';
+    }
+    final label = key?.label.trim() ?? '';
+    final name =
+        machineStates[machineId]?.machine.displayName ??
+        (label.isEmpty ? 'This computer' : label);
+    if (pub == null && !known) {
+      return 'This computer is no longer on your account.';
+    }
+    // The same words whatever failed: what it was is in the log.
+    final notRemoved = 'Couldn’t remove $name. Try again.';
     if (pub != null) {
       String? failure;
       try {
@@ -8825,18 +8830,30 @@ class AppNotifier extends ChangeNotifier {
       if (!_authWorkCurrent(revision)) return null;
       if (failure == 'UNCONFIRMED') return removalAskedLine(name);
       if (failure != null) {
-        return 'Couldn’t sign $name out ($failure). Try again.';
+        appLog.warn('link', 'Computer not signed out ($failure)');
+        return notRemoved;
       }
       // The account let it go meanwhile (removed from another device): no record is left to delete.
-      if (machineStates[machineId] == null) return null;
+      final left = machineStates[machineId];
+      if (known && left == null) return null;
+      // Its page says so until the record is gone too, whatever key this phone had for it.
+      if (left != null && left.needsLink) {
+        left.removedHere = true;
+        _setLinkAsk(left, LinkAsk.removed);
+        notifyListeners();
+      }
     }
     try {
       await api.deleteMachine(machineId: machineId);
     } catch (error) {
-      final reason = describeApiError(error);
-      return pub == null
-          ? 'Could not remove it: $reason'
-          : '$name is signed out, but its machine record could not be deleted: $reason';
+      // No record there: nothing is left to delete.
+      if (error is! ApiException || error.status != 404) {
+        final kind = error is ApiException && error.status != null
+            ? '${error.status}'
+            : '${error.runtimeType}';
+        appLog.warn('link', 'Computer’s record not deleted ($kind)');
+        return notRemoved;
+      }
     }
     if (!_authWorkCurrent(revision)) return null;
     // Any tile still showing this machine would otherwise sit forever in the "waiting to answer"
@@ -8879,32 +8896,85 @@ class AppNotifier extends ChangeNotifier {
 
   /// [machineId]'s key in the account's device log, when this phone's copy of the log has one — what
   /// [deleteMachine] signs out before the record goes. The log holds one key per computer at most
-  /// (`MACHINE_TAKEN`). Null when there is none to sign out: an account or a computer from before the
-  /// log, one already signed out, a log this phone could not read, or one that is still the account
-  /// just left (its keys are not this account's to remove).
+  /// (`MACHINE_TAKEN`). No key when there is none to sign out: a computer from before the log, or one
+  /// already signed out; a [frozen] list can't tell which. Not [read] when the log could not be, or is
+  /// still the account just left's (its keys are not this account's to remove).
   ///
   /// The log is read again first, briefly ([_connectAfterDeviceLog] waits as long): a computer that
   /// signed in after the last read would otherwise be missed, and one signed out elsewhere since would
-  /// be signed out again, for nothing. Never throws — no answer is no key, and the record still goes.
-  Future<DevLogMember?> _machineDeviceKey(String machineId) async {
+  /// be signed out again, for nothing. Never throws.
+  Future<({bool read, bool frozen, DevLogMember? key})> _machineDeviceKey(
+    String machineId,
+  ) async {
+    const unread = (read: false, frozen: false, key: null);
     final log = _deviceLog;
-    if (log == null) return null;
-    await log.refresh().timeout(_machineKeyReadCap, onTimeout: () {});
+    if (log == null ||
+        !await log.refresh().timeout(
+          _machineKeyReadCap,
+          onTimeout: () => false,
+        )) {
+      return unread;
+    }
     try {
       return await () async {
-        if (!await log.ownsLog()) return null;
+        if (!await log.ownsLog()) return unread;
         final listing = await deviceListing();
+        final frozen = listing.frozen != null;
         for (final row in listing.members) {
           final m = row.member;
-          if (m.kind == 'machine' && m.machineId == machineId) return m;
+          if (m.kind == 'machine' && m.machineId == machineId) {
+            return (read: true, frozen: frozen, key: m);
+          }
         }
-        return null;
+        return (read: true, frozen: frozen, key: null);
       }().timeout(_machineKeyReadCap);
     } catch (error) {
       debugPrint(
         'devices: could not read the key of ${_shortId(machineId)}: $error',
       );
-      return null;
+      return unread;
+    }
+  }
+
+  /// The computers tried again from their page ([retryLink]), each with what ends the wait for its answer.
+  final Map<String, Completer<void>> _linkRetries = {};
+
+  void _endLinkRetry(String machineId) {
+    final retry = _linkRetries[machineId];
+    if (retry != null && !retry.isCompleted) retry.complete();
+  }
+
+  /// The most a try waits for its answer: the two rounds a refusal is settled in ([_settleTrust]), and
+  /// the dials around them.
+  static const _linkRetryLimit = Duration(seconds: 20);
+
+  /// "Try again" on the page of a computer that can't be opened ([MachineState.needsLink]): the
+  /// account's list is read and the computer dialled again. Done when it let this phone in or refused
+  /// again. It stays locked meanwhile, or its page would go and come back.
+  Future<void> retryLink(String machineId) async {
+    final machine = machineStates[machineId];
+    if (machine == null ||
+        !machine.needsLink ||
+        _linkRetries.containsKey(machineId)) {
+      return;
+    }
+    final answered = _linkRetries[machineId] = Completer<void>();
+    final revision = _authRevision;
+    try {
+      await Future.any([
+        answered.future,
+        () async {
+          await _deviceLog?.ensureRegistered();
+          if (!_authWorkCurrent(revision) || !machine.needsLink) return;
+          _forgetTrustSettle(machineId);
+          _redial(machineId);
+          await answered.future;
+        }(),
+      ]).timeout(_linkRetryLimit, onTimeout: () {});
+    } catch (error) {
+      appLog.warn('link', '${_shortId(machineId)} not tried again: $error');
+    } finally {
+      _linkRetries.remove(machineId);
     }
   }
 
@@ -8924,7 +8994,7 @@ class AppNotifier extends ChangeNotifier {
   ///
   /// So: the account's word on it now, then a dial whatever that word is — the way [reachAllMachines]
   /// dials for Find — cutting short any backoff and waking a socket the relay parked as offline
-  /// ([_redialNow]). A machine waiting on its password is not dialled: that is refused again until
+  /// ([_redialNow]). A locked machine is not dialled: that is refused again until
   /// one lands.
   ///
   /// Returns null, or why the account could not be read; the dial is made either way, on the list
@@ -11672,7 +11742,7 @@ class AppNotifier extends ChangeNotifier {
   /// of. The connection is only ever the one the app already holds: building one here would dial
   /// a machine the launch deliberately left alone (see [_autoConnectAndLoadMachines]).
   ///
-  /// Not for a machine waiting on its link: that one comes back with a password, not a redial.
+  /// Not for a machine waiting on its link: that one comes back linked, not a redial.
   void _redialNow(String machineId) {
     // Not another account's machine: it is never dialled ([_conn]).
     if (isSharedMachine(machineId)) return;
@@ -14211,7 +14281,7 @@ class AppNotifier extends ChangeNotifier {
   /// [noMachineListInterval] with no machine at all, [asleepMachineListInterval] when the account's
   /// one machine is asleep, [asleepMachinesListInterval] when every one of several is, and
   /// [deafMachineListInterval] otherwise — one that is on but not connected (still connecting, or
-  /// waiting for its password). A minute after the window ([_machineReadEvery]).
+  /// locked). A minute after the window ([_machineReadEvery]).
   ///
   /// "Asleep" is what its row on the Computers screen says (`phoneMachineStatusOf`): the machine
   /// reported off. A machine with no state yet counts as not asleep — the slower, safer interval.

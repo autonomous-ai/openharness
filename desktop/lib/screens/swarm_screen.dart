@@ -61,6 +61,7 @@ import '../shortcuts/keymap_commands.dart';
 import '../shortcuts/keymap_host.dart';
 import '../shortcuts/keymap_native.dart';
 import '../shortcuts/keymap_settings.dart';
+import '../state/account_devices.dart' show notConnected;
 import '../state/account_phones.dart';
 import '../state/app_state.dart';
 import '../state/harness_share_status.dart';
@@ -2441,7 +2442,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
               // /`linkRequired` is the trailing slot: the peer link/trust
               // between this computer and the machine. They are orthogonal, so
               // an unlinked machine whose node is up reads BOTH "Online" and
-              // "Link required" instead of the link state masking presence.
+              // "Not connected" instead of the link state masking presence.
               'presence': machine.nodeOnline == true
                   ? 'Online'
                   : machine.nodeOnline == false
@@ -2452,7 +2453,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
               // drop out here (the agent count fills the slot). Only the link
               // state and the still-connecting case need the trailing edge.
               'status': machine.needsLink
-                  ? 'Link required'
+                  ? notConnected
                   : machine.nodeOnline == null
                   ? 'Connecting…'
                   : '',
@@ -2791,10 +2792,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
         }
       case 'deleteMachine':
         final machine = args['id'] is String ? app.stateOf(args['id']) : null;
-        if (machine != null && !machine.isLocalMachine) {
+        if (machine != null &&
+            !machine.isLocalMachine &&
+            machine.machine.machineId != app.ownDaemonMachineId) {
           unawaited(
             _dialog(
-              () => confirmDeleteMachine(
+              () => confirmRemoveComputer(
                 context,
                 app,
                 machineId: machine.machine.machineId,
@@ -3707,7 +3710,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     search.addListener(listener);
   }
 
-  /// A way in from outside the workspace (Add Phone, a review line under a password prompt)
+  /// A way in from outside the workspace (Add Phone, the page of a machine that can't be opened)
   /// asked for Machines ([AppNotifier.requestMachines]): opened once nothing else holds the window.
   void _maybeOpenMachinesRequest() {
     _openHeldTaskLater();

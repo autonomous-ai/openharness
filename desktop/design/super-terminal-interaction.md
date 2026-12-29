@@ -133,7 +133,7 @@ scroll position and returns input to the terminal. At narrow widths or larger
 text sizes, match controls move into a compact keyboard menu so the query stays
 readable. The menu closes with its pane and retains clickable alternatives.
 
-The search, creation, agent picker, Find, and remote-password prompts share
+The search, creation, agent picker, and Find prompts share
 kill/yank editing.
 Ctrl-H/D delete a complete visible character, including accented letters and
 joined emoji. Ctrl-W respects whitespace and path separators. In multiline
@@ -368,27 +368,13 @@ search matches and recent work keep their ranking priority.
 
 ## Linking a machine
 
-The remote-password prompt uses the same top-anchored thin frame, monospace
-text, and the shared dark backdrop. The target machine stays visible above a
-`password >` input. Typing works immediately. Enter submits from the input;
-Tab moves through controls, and Escape returns to the existing terminal. An
-active text composition keeps Enter and Escape until the composition ends.
-Errors keep the masked password, announce the failure, and return focus to the
-editor for a keyboard retry. Ctrl-U/W and Ctrl-Y edit the local input buffer.
-
-A pending handshake belongs to its machine, independently of its prompt.
-Closing it leaves the connection running, as the visible status explains.
-Reopening joins that attempt instead of starting another, and shows its stage
-without retaining the closed prompt's password. Repeated submission is ignored
-while pending. Different machines have independent attempts. Successful linking
-reconnects the target; a late reply from a disposed or changed auth session
-cannot update the current workspace.
-
-The footer stays visible when a short window or enlarged text requires the
-body to scroll. Troubleshooting details are optional.
+A machine that can't be opened has a page that says why and what to do: see
+[the design system](desktop-design-system.md#a-computer-that-cant-be-opened).
+Its buttons stay visible when a short window or enlarged text requires the body
+to scroll.
 
 “Link machine” starts with a `machine >` chooser. Search machine names, choose
-a machine that needs its password, or choose desktop/SSH setup. Direct matches
+a machine that can't be opened, or choose desktop/SSH setup. Direct matches
 rank before loose fuzzy matches. Linked machines remain identifiable and explain
 that their agents are available through New Tab/New Pane. The current computer
 is excluded from the remote list.
@@ -397,33 +383,26 @@ The guides keep commands and links selectable, with focusable copy/download
 actions. Commands are copied for the other machine, never executed here.
 Incoming machines appear below the instructions without changing the current
 selection or folding the guide. Escape returns to the retained query; another
-Escape closes the chooser. Nested password entry also returns to the query.
+Escape closes the chooser. A machine's page also returns to the query.
 
 Configured picker navigation, accept, cancel, traversal, and refresh keys carry
 through both direct and Machines Manager routes, including live edits. Hints
 prefer custom bindings. `picker.refresh` defaults to Cmd-R/Ctrl-R, stays scoped
-to machine setup/password prompts, and works in the guides. Refresh preserves the query and focus,
+to machine setup, and works in the guides. Refresh preserves the query and focus,
 joins an existing refresh, and reports recovery without hiding the key guide.
 On a focused guide control, the configured accept key activates that control.
 
-The local password prompt is titled “This computer’s password” and uses
-`password >` and `again >`. Enter advances to confirmation, then sets the
-password. Native Next/Done preserve focus; errors keep the input for retry.
-Changing an existing password can be cancelled with Escape. Accept on a focused
-control activates that control, including after the password fields disappear.
-Configured picker keys and their hints remain live through the nested route.
+Only one panel is visible while a machine's page is open; the machine chooser
+hides and returns with its query and selection intact.
 
-Only one panel is visible while entering a password; the machine chooser hides
-and returns with its query and selection intact. A pending set/clear belongs to
-the model and can be rejoined after closing the prompt. New concurrent changes
-are rejected, status reads cannot roll back a newer change, and closing clears
-the local input buffer. Status failure stays distinct from an unset password.
+Tim neither shows nor sets this computer’s own remote password: signing in to
+the same account is what links a person’s computers.
 
-Outgoing trust has a separate “Links from this computer” view. Refresh retains
-known rows on failure and reports errors; repeated unlink requests join one
-operation. Clear and unlink confirmations start on Cancel. Clearing a password
-prevents new password-based links; existing links and sessions stay connected.
-The fingerprint and date remain available without a separate settings card.
+Outgoing trust has its own “Links from this computer” view, opened from
+Connection settings… on this computer’s row in Machines. Refresh retains known
+rows on failure and reports errors; repeated unlink requests join one
+operation. The unlink confirmation starts on Cancel. The fingerprint and date
+remain available without a separate settings card.
 
 ## Managing machines
 

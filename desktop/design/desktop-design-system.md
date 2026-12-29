@@ -656,25 +656,87 @@ is the cause nothing is said about the others.
   then the words have gone. Nothing waiting, nothing said; the upload's own
   Cancel is the person's choice and says nothing either.
 
-## A computer that asks for its link
+## A computer that can't be opened
 
-- Its tile says why when this computer's daemon does, as a band over the last
-  screen, which stays, or in the middle of an empty tile:
-  `<computer> was removed from your account.` or
-  `<computer> was set up again. Link it again to open it.`, with **Link…**.
-  No tile closes by itself. A removed computer soon leaves the list: its tiles
-  keep the sentence, without **Link…**, until it is back.
-- The same sentence stands in Machines, on that computer's page (one set up again has no
-  It's mine there while it stands), in the link
-  window, over the password, and beside every other password field for it. It
-  goes when the link lands.
-- With no room on the account no link can land, so nothing asks for a
-  password: the band is `Too many devices` · `Remove ones you no longer use.`;
-  an empty tile, the link window and Machines' own form say `Your account has
-  too many devices. Remove ones you no longer use.` Each has **Machines**
-  as its main button. The password comes back by itself once there is room.
-- With no reason given, or by an older daemon, it reads as before:
-  `<computer> is not linked to this computer yet.`
+Its page (`widgets/link_machine_screen.dart`) says why and what to do; it never
+asks for that computer's password. The words live in one place, `linkWords` in
+`state/account_devices.dart`:
+
+| Case | Words | Buttons |
+|---|---|---|
+| Held back | `<computer> needs a new sign-in` · `Its access was removed by <device>, a device you haven’t confirmed. Check your devices, then remove <computer> and sign in on it again.` (no name: `by a device you haven’t confirmed`; another key: `Another key holds <computer>’s place on your account. …`) | **Your devices**, **Remove** |
+| Removed | `<computer> was removed from your account. Remove it here, then sign in to Harness on it again.` | **Remove** |
+| Answers with another key | `<computer> answers with another code. Look on <computer>: it says what to do.` · `In Tim on <computer>: Machines. Without Tim, run there: harness devices list` | **Try again** |
+| Refuses | `<computer> doesn’t let this computer in. Look on <computer>: it says what to do.` · `In Tim on <computer>: Machines, <this computer>. Without Tim, run there: harness devices list` · `Nothing there? Try again in a minute.` | **Try again** |
+| List to review, or full | the list's own sentence | **Your devices** |
+| No reason, or one not known here | `Can’t reach <computer> yet. Check that it is signed in to your account.` | **Try again** |
+| Shared with this account, whatever the reason | `Can’t reach <computer> yet.` | none |
+
+- One rule, `AppNotifier.whyNotOpened`, answers the words and the buttons for
+  every page about a computer: Machines, a tile and its **Details**, and the
+  dialog a row of History opens. All say the same of the same computer, after a
+  failed removal too. In Machines, **Your devices** is the page itself. History's
+  dialog adds the device's facts, and **Remove** for whatever is still on the
+  list. An app, a phone, or a computer with no record left keeps History's own
+  words (`This device is no longer on your account.`). Of one that is only off
+  there is nothing to do: its state alone (`Not connected · Offline`), with no
+  button, not even **Try again**: it is tried again by itself. A list to review,
+  or full, is said of one that is off as well.
+- Removed from here while its record stays, a computer is the removed one at
+  once (`MachineState.removedHere`), whatever is said of it meanwhile, until the
+  record is gone, a key of it is on the list again, or it lets this computer in.
+  Nobody else is blamed for it. A removal confirmed only later counts as well,
+  unless the list had another change first: then it was somebody else's. It never
+  counts for one that is signed in again, still connected, or this computer.
+- The first button is the main one and has the keyboard, but never a **Remove**:
+  then **Close** has it. As a dialog the page ends with **Close**; Escape closes
+  it. It closes by itself once the computer can be opened, but not under its open
+  question, nor while it says what became of a removal; a failure said while it
+  couldn't be opened goes once it can. **Your
+  devices** opens Machines. **Try again** has the daemon really dial; the retries
+  that run by themselves wait out the last refusal.
+- A name in the words, a computer's or a device's, is plain text, one line, 40
+  letters at most. A computer goes by the name in its page's title, never by the
+  host name on the list of devices.
+- Every page of it follows by itself: let in while one is open, its words and
+  buttons go, and `New` and **It's mine** come where they apply.
+- Held back leads whatever Tim itself was told, also before it was dialled or
+  while it is off; only a full account comes before it.
+- A tile says what Tim itself was told: it doesn't read the list. Its **Details**
+  opens the page, which does.
+- One line, where that is all there is room for: the title, else the text; of a
+  removed computer `<computer> was removed from your account.` In a tile it is a
+  band over the last screen, which stays, or in the middle of an empty tile.
+  **Details** opens the page, and is there only when the page has something to do;
+  **Your devices** goes straight to the list. No tile closes by itself.
+- Where a word or two is all there is room for (a row, a menu, a chip):
+  `Not connected`, everywhere (`notConnected`). One that is off as well says so
+  after it, in a row, on its page and in a tile (`MachineState.outOfReach`):
+  `Not connected · Offline`; under the words that is `Offline`. Where one
+  word is all there is room for, it is `Offline`.
+- In Machines that line stands in place of the computer's status, then its state
+  (`Offline · New`), then the rest of the words, with no gap and nothing twice. So
+  what to do is read beside the buttons in the smallest window (800x600), also
+  under this computer's own notices, which scroll in what a small window has left.
+  Of a removed computer the state is `Removed` (`Removed · Offline`), and its words
+  stand whole under that. The page is beside the list from a 740-wide panel on.
+- **Try again** and **Remove** are among its actions there, **Try again** also when
+  one that gave a reason is said to be off; one held back has no It's mine. A removed one has
+  **Remove** alone: no Rename, no Share, by keyboard and in the row's Actions too.
+- **Remove** asks once, in the same words wherever a computer is removed
+  (`removeComputerQuestion`): `Remove <computer>?` · `It leaves your tabs and
+  shares. To use it again, sign in to Harness on <computer> itself. When it’s
+  back, compare its code.` · **Cancel**, **Remove**. Cancel has the keyboard;
+  Return never presses Remove. The list of devices is read anew at each press;
+  the computer's key goes first, then its record. Nothing goes, and it is said,
+  when the list can't be read or was never read (`Couldn’t read your devices.
+  Nothing was removed.`), when it is frozen and has no key for that computer
+  (`Your device list needs a review. Nothing was removed.`), and when it is this
+  computer (`<computer> is this computer. Nothing was removed.`): the question
+  stays and says it. A record that is gone already is removed. Any other failure, of the key or of the record, reads
+  `Couldn’t remove <computer>. Try again.`, once: the question closes and the page
+  says it (in Machines above the list), with **Remove** still there. What failed
+  goes to the log, as a code or a status alone.
 
 ## Phone
 
@@ -1426,7 +1488,7 @@ default grid on every computer within seconds. Accepted for one release window
 the window's top-right, and Add Phone's card (`PhoneOfferCard`) under them,
 below the top-right pane's header. The card stays away while a pane's band
 with something to press is on screen (Take control, or a notice's button:
-Open, Close, Link…, Machines, Restart, Check again) and comes back when the
+Open, Close, Details, Your devices, Restart, Check again) and comes back when the
 band goes or has nothing left to press: the band waits on a press, the card
 can wait. A band with nothing to press (Taking control…, Opening, Starting,
 Waiting, Connecting…, Reconnecting…) leaves the card where it is. Any such
@@ -1456,19 +1518,24 @@ Close and Retry. Cancelled or failed, the next launch asks again.
 `device-conflict`) — no band, no system notice and no dot,
 whatever joins, leaves or is removed. Machines and its History say it, each
 until it is answered: `New` on a device's row until It's mine or Remove (a computer that
-was set up again is `New` and has no It's mine until its link lands: its page says `<computer>
-was set up again. Link it again to open it.`, or `Another key holds
-<computer>’s place on your account.`); in the
+is held back is `New` and has no It's mine: its page says `<computer> needs a new sign-in` and
+why, see [A computer that can't be opened](#a-computer-that-cant-be-opened)). `New`, or
+`Suspended`, comes right after the state in the row and in the page's state line, so a
+narrow row never cuts it: `Machine · Not connected · Offline · New · 2 harnesses · added
+2 days ago`, `App · New · added 2 days ago`. In the
 History `Removed by a new device` in red with Review and Got it, and `Left
 before you looked` with Got it; a list that froze, or another key in this
 computer's place, as a line in Machines. This computer's row and page always
 show its own code; while the list has other keys and not its own, the page says so under it.
+Under another device's code its page says how to check it: `This computer’s code. Open
+Machines on it, or run harness status there: the code must match.`, or for a phone or app
+`This device’s code. Open Your devices on it: the code there must match.`
 What could not be read or saved is one
 line there too, and what was on the page stays.
 A Remove nobody answered for is not told as failed: `Asked to remove Studio. Not
 confirmed yet.` in amber on the page it was pressed on, which stays with its
 Remove, and `Removal not confirmed yet` in the device's row, both until the list
-settles it. Remove of the unused apps stops at the first one and names it. A
+settles it, and neither while an answer is still on its way. Remove of the unused apps stops at the first one and names it. A
 refusal still says why. The phone says the same, in its Computers too.
 `test/device_pages_test.dart` clicks through each.
 
@@ -1804,10 +1871,10 @@ and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end i
 while a question is open in the agent's terminal (a menu, a permission, a dialog), `Switches to Work once you
 answer`, with the same two;
 `Switching to Work…`, and `Switched to Work. Check that it went on.` where it may not have. A switch
-that went through asks nothing, so the line goes, but for one made by `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
+that went through asks nothing, so the line goes, also after `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
 commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent is then told to go
-on, with the background commands that stopped named: `On Work · stopped its turn to switch`, with ` · 1 command didn't
-stop` where one outlived it. A switch that was not made says why, such as `Send or clear your
+on, with the background commands that stopped named, and only one that outlived it is said (#6380): `On Work · 1 command
+didn't stop` with `Dismiss`. It goes by itself at the next switch or once the agent's next turn ends. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another

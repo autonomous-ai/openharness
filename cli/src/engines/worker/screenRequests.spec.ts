@@ -176,6 +176,17 @@ describe('read-only engine screen workers', () => {
     const question = { kind: 'question' as const, question: 'Deploy?', rows: [{ number: '1', label: 'Yes', checked: false }], multi: false, typeRow: null }
     expect(assembleScreen('claude', '', pane, question, 'bypass').beforeConversation).toBeUndefined()
   })
+  // An Enter there ends Claude Code's wait for its limit's reset (#5661): said where a draft hides it, and never without one.
+  it('says a limit\'s wait under a draft, and takes it beside one alone (#6394)', async () => {
+    const waits = readFileSync(new URL('../claude/__fixtures__/limit-wait-2.1.354-80x24.txt', import.meta.url), 'utf8'), at = waits.lastIndexOf('❯')
+    const read = async (text: string) => (await engineScreenRequests('claude')[SCREEN_READ]({ version: 1, capture: text }, who) as any).answer
+    const drafted = await read(`${waits.slice(0, at)}❯ fix it${waits.slice(at + 1).replace(/^[^\n]*/, '')}`)
+    expect(drafted).toMatchObject({ teamHold: 'team_waiting_draft', limitWait: true })
+    const empty = await read(waits)
+    expect(empty.teamHold).toBe('team_waiting_limit')
+    expect(empty).not.toHaveProperty('limitWait')
+    for (const value of [{ ...empty, limitWait: true }, { ...drafted, limitWait: false }, { ...answer, limitWait: true }]) expect(screenReading(value)).toBe(false)
+  })
   it('accepts beforeConversation only as true, beside a dialog (#5640)', () => {
     const bypass = screenFor('claude').inspect(readFileSync(new URL('../claude/__fixtures__/bypass-warning-2.1.351-100x30.txt', import.meta.url), 'utf8'))
     expect(bypass).toMatchObject({ dialog: 'bypass', beforeConversation: true })

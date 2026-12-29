@@ -82,6 +82,7 @@ function world() {
     byAgent: (id) => agents.get(id),
     terminal: {
       captureTerminal: capture,
+      captureSized: async () => { const text = await capture(); return text === null ? null : { text } },
       validateTerminal: vi.fn(async () => true),
       terminalGone: async () => false,
       submitTerminalAction: vi.fn(async (id: string, text: string) => { calls.push(`submit ${id} ${text}`); written.push('the message'); return ok }),

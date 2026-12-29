@@ -52,7 +52,7 @@ void main() {
     }
     machine.connectionStatus = ConnectionStatus.connected;
     machine.needsLink = true;
-    expect(harnessSessionUnavailable(machine, ready), 'Link required');
+    expect(harnessSessionUnavailable(machine, ready), 'Not connected');
     machine.nodeOnline = false;
     expect(harnessSessionUnavailable(machine, ready), 'Offline');
     machine
@@ -174,7 +174,7 @@ void main() {
           machine.connectionStatus = ConnectionStatus.reconnecting;
         },
       ),
-      ('Link required', () => machine.needsLink = true),
+      ('Not connected', () => machine.needsLink = true),
     ]) {
       update();
       app.notifyListeners();

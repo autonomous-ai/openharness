@@ -9,7 +9,9 @@ import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/shortcuts/app_keymap.dart';
 import 'package:harness/shortcuts/keymap_host.dart';
+import 'package:harness/state/account_devices.dart' show AccountDevices;
 import 'package:harness/state/app_state.dart';
+import 'package:harness/widgets/link_machine_screen.dart';
 import 'package:harness/widgets/machines_manager.dart';
 
 import 'keymap_host_test.dart' show key, MemoryKeymap;
@@ -26,6 +28,11 @@ class _App extends AppNotifier {
       ) {
     api = edits;
   }
+  @override
+  bool get accountDevicesReadable => true;
+  @override
+  Future<AccountDevices?> loadDevices() async =>
+      const AccountDevices(devices: []);
   final edits = MachineApi();
   int refreshes = 0;
   Completer<void>? refresh;
@@ -141,7 +148,7 @@ void main() {
       await key(tester, LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(find.text('Build 2'), findsOneWidget);
-      expect(find.textContaining('offline · link required'), findsOneWidget);
+      expect(find.textContaining('not connected · offline'), findsOneWidget);
       await key(tester, LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       tester.testTextInput.enterText('build-10.local');
@@ -206,13 +213,13 @@ void main() {
   );
 
   testWidgets(
-    'delete starts on Cancel, reports failure, and resumes one pending request',
+    'Remove starts on Cancel, reports failure, and resumes one pending request',
     (tester) async {
       app.add('work', 'Workstation');
       await _mount(tester, app);
       await _typeOpen(tester, 'work');
-      await _typeOpen(tester, 'delete');
-      expect(find.text('Delete machine'), findsOneWidget);
+      await _typeOpen(tester, 'remove');
+      expect(find.text('Remove Workstation?'), findsOneWidget);
       expect(
         tester
             .widget<TextButton>(find.widgetWithText(TextButton, 'Cancel'))
@@ -227,27 +234,30 @@ void main() {
       await tester.pumpAndSettle();
       app.edits.deleteFailure = ApiException('Account unavailable');
       await key(tester, LogicalKeyboardKey.tab);
-      await key(tester, LogicalKeyboardKey.enter);
+      await key(tester, LogicalKeyboardKey.space);
       await tester.pumpAndSettle();
-      expect(find.text('Delete failed: Account unavailable'), findsOneWidget);
+      expect(
+        find.text('Couldn’t remove Workstation. Try again.'),
+        findsOneWidget,
+      );
       expect(app.stateOf('work'), isNotNull);
       app.edits.deleteFailure = null;
       app.edits.deleteReply = Completer<void>();
       await key(tester, LogicalKeyboardKey.tab);
-      await key(tester, LogicalKeyboardKey.enter);
+      await key(tester, LogicalKeyboardKey.space);
       await tester.pumpAndSettle();
-      expect(find.text('Deleting machine…'), findsOneWidget);
+      expect(find.text('Removing…'), findsOneWidget);
       await key(tester, LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await key(tester, LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      expect(find.text('Deleting machine…'), findsOneWidget);
+      expect(find.text('Removing…'), findsOneWidget);
       expect(app.edits.deletes, ['work', 'work']);
       app.edits.deleteReply!.complete();
       await tester.pumpAndSettle();
       expect(app.stateOf('work'), isNull);
       expect(find.text('Machines'), findsOneWidget);
-      expect(find.text('Workstation deleted.'), findsOneWidget);
+      expect(find.text('Workstation removed.'), findsOneWidget);
     },
   );
 
@@ -296,17 +306,35 @@ void main() {
       app.add('shared', 'Shared builder', shared: true);
       await _mount(tester, app);
       await _typeOpen(tester, 'work');
-      expect(find.text('This computer’s password'), findsOneWidget);
-      expect(find.text('Delete machine…'), findsNothing);
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Remove…'), findsNothing);
       await key(tester, LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await _typeOpen(tester, 'shared');
       expect(find.textContaining('view-only. Their owner'), findsOneWidget);
       expect(find.text('Rename'), findsNothing);
-      expect(find.text('Delete machine…'), findsNothing);
+      expect(find.text('Remove…'), findsNothing);
       expect(app.edits.renames, isEmpty);
     },
   );
+
+  testWidgets('this computer\'s actions offer no password', (tester) async {
+    app.add('work', 'Workstation', local: true);
+    await _mount(tester, app);
+    await _typeOpen(tester, 'work');
+    expect(find.text('Rename'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp('password', caseSensitive: false)),
+      findsNothing,
+    );
+    tester.testTextInput.enterText('password');
+    await tester.pumpAndSettle();
+    expect(find.text('Rename'), findsNothing);
+    expect(
+      find.textContaining(RegExp('computer’s password', caseSensitive: false)),
+      findsNothing,
+    );
+  });
 
   testWidgets('link entry returns to the same action query and machine', (
     tester,
@@ -314,15 +342,15 @@ void main() {
     app.add('build', 'Build box', needsLink: true);
     await _mount(tester, app);
     await _typeOpen(tester, 'build');
-    await _typeOpen(tester, 'link');
-    final password = find.byKey(const Key('remote-password-connect-field'));
-    expect(_field(tester, password).focusNode!.hasFocus, isTrue);
+    await _typeOpen(tester, 'details');
+    expect(find.byType(LinkMachineScreen), findsOneWidget);
     expect(_search, findsNothing);
-    tester.testTextInput.enterText('fixture password');
-    await key(tester, LogicalKeyboardKey.enter);
+    // Let in from the other side: its page closes.
+    app.stateOf('build')!.needsLink = false;
+    app.notifyListeners();
     await tester.pumpAndSettle();
-    expect(app.stateOf('build')!.needsLink, isFalse);
-    expect(_field(tester, _search).controller!.text, 'link');
+    expect(find.byType(LinkMachineScreen), findsNothing);
+    expect(_field(tester, _search).controller!.text, 'details');
     expect(find.text('Build box'), findsOneWidget);
     expect(find.text('Build box linked.'), findsOneWidget);
     expect(_field(tester, _search).focusNode!.hasFocus, isTrue);

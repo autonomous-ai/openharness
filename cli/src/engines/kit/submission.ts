@@ -38,6 +38,10 @@ export function composerShown(capture: string): boolean {
 /** A picture's mark in a message, its number not known yet: the engine gives it. */
 export const ANY_PICTURE = '[Image #]'
 
+/** What an engine draws in its box for what it holds: a fold's label, or the name of a file open in an editor. In a message they are
+ *  letters alone, and nothing on the screen says which. */
+export const DRAWN_LABEL = /\[(?:pasted|\.\.\.|⧉)/i
+
 /** Words an engine runs as a command, `/review` or `$skill`, only at the start of its box (#6162). A path is no command. */
 const COMMAND = /^[/$][\w:-]+(?!\S)/
 

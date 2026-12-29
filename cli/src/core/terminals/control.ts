@@ -91,7 +91,8 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
   }
   const captureTerminal = async (target: string, historyLines?: number): Promise<string | null> =>
     (await readTerminal(target, { historyLines }))?.text ?? null
-  /** The same with how the pane is drawn: the questions' reads alone ask for it (lib/questionController.ts). */
+  /** The same with how the pane is drawn: asked for by the questions' reads (lib/questionController.ts) and by the one
+   *  look at words left in a box (core/leftInBox.ts `enterSame`). */
   const captureSized = (target: string, historyLines?: number): Promise<SizedCapture | null> => readTerminal(target, { historyLines, sized: true })
   const terminalActionSucceeded = (result: Awaited<ReturnType<typeof terminals.submitText>>): boolean =>
     result.state === 'succeeded'

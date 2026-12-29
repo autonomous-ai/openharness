@@ -2,7 +2,7 @@ import type { ServiceRequests } from '../../core/api.js'
 import type { EngineSubmission } from '../facets/submission.js'
 import type { ReaderEngine } from './protocol.js'
 import { snapshotRequests } from './snapshotRequests.js'
-import { promptSpan, submissionCapture, submissionReading, submissionText, SUBMISSION_CAPABILITIES, SUBMISSION_ECHO,
+import { promptSpan, submissionCapture, submissionColumns, submissionReading, submissionText, SUBMISSION_CAPABILITIES, SUBMISSION_ECHO,
   SUBMISSION_IN_FLIGHT, SUBMISSION_READ, SUBMISSION_REPLY_BYTES, SUBMISSION_VERSION, SUBMISSION_WAIT_MS } from './submissionProtocol.js'
 
 const loadSubmission = {
@@ -19,8 +19,9 @@ export function engineSubmissionRequests(engine: ReaderEngine, deps: SubmissionR
     load: deps.load ?? loadSubmission[engine], recycle: () => (deps.recycle ?? (() => process.exit(1)))(),
     methods: {
       [SUBMISSION_READ]: {
-        fields: ['capture', 'prompt'], accepts: payload => submissionCapture(payload.capture) && submissionText(payload.prompt),
-        answer: (adapter, payload) => adapter.read(payload.capture as string, payload.prompt as string),
+        fields: ['capture', 'prompt', 'columns'],
+        accepts: payload => submissionCapture(payload.capture) && submissionText(payload.prompt) && submissionColumns(payload.columns),
+        answer: (adapter, payload) => adapter.read(payload.capture as string, payload.prompt as string, (payload.columns as number | null) ?? undefined),
         valid: answer => submissionReading(answer),
       },
       [SUBMISSION_ECHO]: {

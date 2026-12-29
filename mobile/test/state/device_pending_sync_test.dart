@@ -1072,22 +1072,213 @@ void main() {
       expect(app.stateOf(_mid2)!.linkAsk, isNull);
     });
 
-    for (final reason in ['E2E_DENIED', 'E2EE_WELCOME_INVALID']) {
+    test('its last key taken out by a new device, then set up again: held back, and by whom', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      await backend.add(box3, 'viewer', '', 'Phone');
+      await backend.removeBy(b64e(box2.pub), box3);
+      final again = await E2eeIdentity.fromSeed(List.filled(32, 4));
+      await backend.add(again, 'machine', _mid2, 'box2');
+      await app.deviceLog!.refresh();
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      final machine = app.stateOf(_mid2)!;
+      await until(() => machine.waitingRow != null);
+      expect(machine.linkAsk, LinkAsk.setUpAgain);
+      expect(machine.waitingRow!.heldBy, 'Phone');
+      expect(machine.waitingRow!.otherKey, isFalse);
+
+      app.connectionStatusForTest(_mid2, ConnectionStatus.connected);
+      expect(machine.waitingRow, isNull);
+    });
+
+    test(
+      'linked with another key than the list\'s, and refused: held back',
+      () async {
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        final app = await withMachine();
+        await keysOf(app).pin(_mid2, box3.pub);
+        app.onRedialForTest = (id) => scheduleMicrotask(
+          () => app.localFailureForTest(id, 4404, 'E2EE_WELCOME_INVALID'),
+        );
+        // The list marks it as new once it waits, which has it dialled again.
+        await app.deviceListing();
+        await settle();
+        app.localFailureForTest(_mid2, 4404, 'E2EE_WELCOME_INVALID');
+        final machine = app.stateOf(_mid2)!;
+        await until(() => machine.linkAsk != null);
+        expect(machine.linkAsk, LinkAsk.setUpAgain);
+        expect(machine.waitingRow!.otherKey, isTrue);
+      },
+    );
+
+    group('Try again:', () {
+      Future<AppNotifier> refused() async {
+        final app = await withMachine()
+          ..trustSettleRound = const Duration(milliseconds: 20)
+          ..trustDeniedWait = const Duration(milliseconds: 10);
+        await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+        app.onRedialForTest = (id) => scheduleMicrotask(
+          () => app.localFailureForTest(id, 4404, 'E2E_DENIED'),
+        );
+        app.localFailureForTest(_mid2, 4404, 'E2E_DENIED');
+        await until(() => app.stateOf(_mid2)!.linkAsk != null);
+        return app;
+      }
+
       test(
-        'refused with its key held ($reason): it doesn\'t know this phone',
+        'refused again: over then, and its page never left or changed',
         () async {
-          final app = await withMachine()
-            ..trustSettleRound = const Duration(milliseconds: 20)
-            ..trustDeniedWait = const Duration(milliseconds: 10);
-          await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
-          app.onRedialForTest = (id) => scheduleMicrotask(
-            () => app.localFailureForTest(id, 4404, reason),
-          );
-          app.localFailureForTest(_mid2, 4404, reason);
-          await until(() => app.stateOf(_mid2)!.linkAsk != null);
-          expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.refused);
+          final app = await refused();
+          final machine = app.stateOf(_mid2)!;
+          var dials = 0;
+          final said = <(bool, LinkAsk?)>{};
+          app.onRedialForTest = (id) {
+            dials++;
+            scheduleMicrotask(
+              () => app.localFailureForTest(id, 4404, 'E2E_DENIED'),
+            );
+          };
+          app.addListener(() => said.add((machine.needsLink, machine.linkAsk)));
+          await app.retryLink(_mid2);
+          await settle();
+          expect(dials, greaterThan(0));
+          expect(said, {(true, LinkAsk.refused)});
         },
       );
+
+      test('let in: over then', () async {
+        final app = await refused();
+        app.onRedialForTest = (id) => scheduleMicrotask(
+          () => app.connectionStatusForTest(id, ConnectionStatus.connected),
+        );
+        await app.retryLink(_mid2);
+        expect(app.stateOf(_mid2)!.needsLink, isFalse);
+      });
+
+      test('signed out meanwhile: over then', () async {
+        final app = await refused();
+        app.onRedialForTest = (_) {};
+        final retry = app.retryLink(_mid2);
+        await settle();
+        await app.logout();
+        await retry;
+      });
+
+      test('the list is read before the dial, and a refusal is settled from the first round again', () async {
+        // No key held for it: a change to the list alone does not have it dialled.
+        final app = await withMachine()
+          ..trustSettleRound = const Duration(milliseconds: 20);
+        Future<DeviceLogListing>? listing;
+        var dials = 0;
+        app.onRedialForTest = (id) {
+          dials++;
+          listing = app.deviceListing();
+          scheduleMicrotask(
+            () => app.localFailureForTest(id, 4404, 'NO_PEER_LINK'),
+          );
+        };
+        app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+        await until(() => app.stateOf(_mid2)!.needsLink);
+        await settle();
+        await backend.add(box3, 'viewer', '', 'Phone');
+        dials = 0;
+        app.onRedialForTest = (id) {
+          dials++;
+          // Only the first dial's: a round reads the list too.
+          if (dials == 1) listing = app.deviceListing();
+          scheduleMicrotask(
+            () => app.localFailureForTest(id, 4404, 'NO_PEER_LINK'),
+          );
+        };
+        await app.retryLink(_mid2);
+        expect(
+          (await listing!).members.map((r) => r.member.pub),
+          contains(b64e(box3.pub)),
+        );
+        // Its own dial, then one for each round.
+        expect(dials, 3);
+      });
+    });
+
+    group('unlinked on this phone:', () {
+      /// box2 linked, then unlinked here; refused from then on for want of a link.
+      Future<AppNotifier> unlinked({bool listed = true}) async {
+        if (listed) await backend.add(box2, 'machine', _mid2, 'box2');
+        final app = await withMachine()
+          ..trustSettleRound = const Duration(milliseconds: 20);
+        if (!listed) await keysOf(app).pin(_mid2, box2.pub);
+        expect(await keysOf(app).peer(_mid2), isNotNull);
+        app.onRedialForTest = (id) => scheduleMicrotask(
+          () => app.localFailureForTest(id, 4404, 'NO_PEER_LINK'),
+        );
+        // The fake link's own part of an unlink.
+        await keysOf(app).unlink(_mid2);
+        expect(await app.unlinkMachine(_mid2), isNull);
+        return app;
+      }
+
+      for (final listed in [true, false]) {
+        test(
+          '${listed ? 'on the list' : 'linked by code, not on the list'}: its page says so at once, and trying again links nothing',
+          () async {
+            final app = await unlinked(listed: listed);
+            final machine = app.stateOf(_mid2)!;
+            expect(machine.linkAsk, LinkAsk.notLinked);
+            await app.retryLink(_mid2);
+            await settle();
+            expect(await keysOf(app).peer(_mid2), isNull);
+            expect(machine.needsLink, isTrue);
+            expect(machine.linkAsk, LinkAsk.notLinked);
+            expect(machine.awaitingKey, isFalse);
+          },
+        );
+      }
+
+      test('then taken out of the account: that is what it says', () async {
+        await backend.add(box3, 'machine', _mid3, 'box3');
+        final app = await unlinked();
+        await backend.removeBy(b64e(box2.pub), box3);
+        await app.deviceLog!.refresh();
+        await until(() => app.stateOf(_mid2)!.linkAsk == LinkAsk.removed);
+        expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.removed);
+      });
+
+      test(
+        'no room on the account to link it again: that comes first',
+        () async {
+          final app = await withMachine();
+          await keysOf(app).pin(_mid2, box2.pub);
+          await app.deviceLog!.refresh();
+          for (var i = 0; i < 256; i++) {
+            await keysOf(app).pin(i.toRadixString(16).padLeft(32, '0'), [
+              201,
+              i,
+              ...List.filled(30, 7),
+            ]);
+          }
+          await keysOf(app).unlink(_mid2);
+          expect(await app.unlinkMachine(_mid2), isNull);
+          expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.noRoom);
+        },
+      );
+    });
+
+    for (final (reason, ask) in [
+      ('E2E_DENIED', LinkAsk.refused),
+      ('E2EE_WELCOME_INVALID', LinkAsk.otherCode),
+    ]) {
+      test('refused with its key held ($reason): its page says so', () async {
+        final app = await withMachine()
+          ..trustSettleRound = const Duration(milliseconds: 20)
+          ..trustDeniedWait = const Duration(milliseconds: 10);
+        await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+        app.onRedialForTest = (id) =>
+            scheduleMicrotask(() => app.localFailureForTest(id, 4404, reason));
+        app.localFailureForTest(_mid2, 4404, reason);
+        await until(() => app.stateOf(_mid2)!.linkAsk != null);
+        expect(app.stateOf(_mid2)!.linkAsk, ask);
+      });
     }
 
     test('a frozen log settles nothing: the password at once, and the list asks for a review', () async {
@@ -1257,6 +1448,17 @@ void main() {
       await tester.pump();
       await tester.tap(what);
       await turn(tester);
+    }
+
+    /// Remove, and its question's yes: done once the page has gone, the list read before and after.
+    Future<void> removeOpen(WidgetTester tester) async {
+      await tap(tester, find.byKey(const Key('device-detail-remove')));
+      await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+      final page = find.byType(DeviceDetailPage);
+      for (var i = 0; i < 40 && page.evaluate().isNotEmpty; i++) {
+        await turn(tester);
+      }
+      expect(page, findsNothing);
     }
 
     /// No word of any device over the home screen, which has the whole of the screen.
@@ -1668,6 +1870,7 @@ void main() {
         await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
         // The list is read again, then the page answers.
         await turn(tester);
+        await turn(tester);
         return app;
       }
 
@@ -1720,8 +1923,7 @@ void main() {
           await turn(tester);
           expect(find.text(asked), findsNothing);
           backend.refuseAppends = false;
-          await tap(tester, find.byKey(const Key('device-detail-remove')));
-          await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+          await removeOpen(tester);
           expect(rowOf(box2), findsNothing);
           expect(backend.state.active, isNot(contains(b64e(box2.pub))));
         },
@@ -1925,8 +2127,7 @@ void main() {
         );
         await openDevices(tester, app);
         await tap(tester, rowOf(box3));
-        await tap(tester, find.byKey(const Key('device-detail-remove')));
-        await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+        await removeOpen(tester);
         expect(backend.state.active[b64e(box3.pub)], isNull);
         await tap(tester, find.byKey(const Key('account-devices-history')));
         expectNoMarks("box3 removed by Pat's phone", 'box3 added');

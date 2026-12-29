@@ -109,8 +109,10 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane is reached only on its own
   })
 
   const pidIn = async (pane: string) => Number(await tmux.run('display-message', '-p', '-t', pane, '#{pane_pid}'))
-  /** A read of the process list that was under way when [pid] started does not have it. */
-  const processOf = (pid: number) => vi.waitFor(async () => processIdentityOf((await processRows())!.find((row) => row.pid === pid)!))
+  /** A read of the process list that was under way when [pid] started does not have it, and on a busy computer one read takes
+   *  longer than `waitFor`'s own second. */
+  const processOf = (pid: number) =>
+    vi.waitFor(async () => processIdentityOf((await processRows())!.find((row) => row.pid === pid)!), { timeout: 15_000, interval: 50 })
 
   /** An agent whose pane runs its engine, confirmed; a plain terminal has none. */
   async function agent(engine: AgentEngine = 'claude'): Promise<RegisteredSession> {
