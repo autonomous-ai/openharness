@@ -666,6 +666,9 @@ test('an Enter that commits a composition and is left to the field arrives as Re
   input(p, 'việt', false);
   input(p, 'việt\n', false);
   assert.deepEqual(p.rfb.log, typed(0x76, 0x69, 0x1001ec7, 0x74, 0xff0d));
+  // A tab in the textarea is the Tab key, as a newline is Return.
+  input(p, 'việt\n\t', false);
+  assert.deepEqual(p.rfb.log.slice(-2), typed(0xff09));
 });
 
 test('a composition cut short by Esc sends nothing', () => {
