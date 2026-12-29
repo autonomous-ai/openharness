@@ -203,6 +203,8 @@ export interface Decision {
   why: string
   /** Which model picked. */
   by: string
+  /** How many of their own past calls were beside the question when [pick] was made (brain/recall.ts). None: the look's pick. */
+  beside?: number
   /** The person's call: an index of [options], or null for an answer that is none of them. */
   call?: number | null
   words?: string

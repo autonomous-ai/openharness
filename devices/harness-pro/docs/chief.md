@@ -426,7 +426,7 @@ The types the parts share are `cli/src/chief/types.ts`: `Reader` (Listen), `Brai
   "saw": { "at": "…", "text": "<digest>" },
   "question": "Open the beta to everyone tonight?", "options": ["Yes", "Keep it closed"],
   "facts": ["31 of 31 checks pass"], "spoken": "The beta is ready. Open it to everyone tonight?",
-  "pick": 0, "why": "…", "by": "<model>",
+  "pick": 0, "why": "…", "by": "<model>", "beside": 16,
   "call": 1, "words": "not europe yet", "reason": "euros untested", "how": "said",
   "sent": [{ "agent": "<id>", "ok": true }], "outcome": "done" }
 ```
@@ -442,16 +442,30 @@ once that is gone the decision is too. Kinds: `ship`, `design`, `scope`, `order`
 
 ## Learning
 
-Each night: the share of decisions where `pick` is the person's `call`, by kind, and a model of their own that learns to
-give their call: a LoRA adapter per person, never mixed ([how](../training/README.md)).
+**From the first day** Chief's pick is made with the person's own past calls beside the question: the 16 most like it, of
+the same kind first and then by the words they share, each with its options, what they chose and what they said
+(`brain/recall.ts`, about 2,500 tokens). Fewer than 16: all there are. On real calls that was what the person then chose 35
+times of 51, and the look's pick 24: 14 calls that only it had right, against 3 (p 0.01).
+
+- It is a call of its own, once the decision is open: `pick` is the look's until it comes, and it is written only while there
+  is no answer. `beside` says how many past calls it saw.
+- The looks, which say whether to bring something, never see a past call.
+- The person hears it only when they ask, as Chief's view and never as "you usually". The reason for a pick that is not the
+  look's comes from a call that is shown no past call. When they ask why, Chief says that it also went by what they chose
+  before.
+- Every decision they take is one more, through Chief or at a keyboard, on every computer of theirs.
+
+**Each night**, by hand for now, a model of their own learns to give their call: a LoRA adapter per person, never mixed
+([how](../training/README.md)). It is what the pick is made with once it is right more often than recalling is.
 
 - It is asked with what was known when the decision opened, as it stood before they answered: kind, day and hour,
   question, options, facts, and what Chief said. Never with `pick`, which it would copy.
 - It answers with `call`. `later`, `moved_on` and an answer that is none of the options teach it nothing.
 - The newest fifth is never trained on. A call from before Chief, brought in, says `"imported": true`: it trains, and is
   never in that fifth.
-- A new adapter is used only when it is right more often on that fifth than the one in use, than `pick`, and than always
-  the first or the most common option. Under 20 decisions there, nothing is trained and no share is told.
+- A new adapter is used only when it is right more often on that fifth than the one in use, than the same model with the 16
+  past calls beside each question, than `pick`, and than always the first or the most common option. Under 20 decisions
+  there, nothing is trained and no share is told.
 
 ## Trying it
 
