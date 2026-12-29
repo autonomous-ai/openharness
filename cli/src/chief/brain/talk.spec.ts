@@ -436,6 +436,23 @@ describe('the questions a chief of staff is asked', () => {
   })
 })
 
+describe('the name of an agent', () => {
+  it('is one a person would say, in every answer, and is known as a transcriber writes it', async () => {
+    const monitor = reader.add('someone@their-mac:~/harnesses/shop-monitor-2026-09-21-10-47')
+    const cable = reader.add('chief-cable')
+    reader.write(monitor, 'agent', 'All shops are up.')
+    mind = () => 'The shop monitor says all shops are up.'
+    await say('how is the shop monitor')
+    expect(asked[0]).toMatch(/\nshop monitor · Claude Code on Mac 1/)
+    expect(asked[0]).not.toMatch(/2026-09|their-mac/)
+    mind = async () => { await delivery.tell(talk.turn(), { agents: ['chief cable'], message: 'Wait.', words: 'tell chip cable to wait' }); return '-' }
+    expect((await say('tell chip cable to wait')).text).toBe('Sent to chief cable.')
+    expect(asked[1]).toContain('"chip cable" is how chief cable was heard.')
+    expect(devices.sends.at(-1)!.agentId).toBe(cable.id)
+    expect((await say('did chip cable get it')).text).toBe('Yes, chief cable has it.')
+  })
+})
+
 describe('what is kept', () => {
   it('is what was said both ways, with no key in it, for a month', async () => {
     const key = `sk-ant-${'a1B2'.repeat(12)}`

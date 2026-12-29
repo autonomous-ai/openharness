@@ -4,9 +4,10 @@
  * delivery answered. What an agent is sent is put together here from the choice and the person's own words.
  */
 import type { ChiefAgent, Decision, Devices, Reader } from '../types.js'
-import { findAgent, isOpen } from './check.js'
+import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import { against, choiceOf, chooses, isBare, isRetry, isYesOrNo, optionOf, plain, saysWhat, shares, theirWords, within } from './heard.js'
+import { findAgent, handles, mentioned } from './names.js'
 import { whichSaid } from './speech.js'
 
 export interface Sent {
@@ -147,25 +148,26 @@ export function openDelivery({ reader, decisions, devices }: { reader: Reader; d
       if (!said.ok) return said
       const { words } = said
       if (isBare(words) && !said.turn.before.includes('?')) return no(`"${words}" answers nothing you asked. Nothing was sent. Ask what they want sent, and to whom.`)
+      const names = handles(reader.agents())
+      const nameOf = (agent: ChiefAgent): string => names.get(agent.id) ?? 'that agent'
       const to: ChiefAgent[] = []
       for (const one of input.agents) {
         const found = findAgent(reader.agents(), one)
         if (!found.ok) return no(`${found.why} Nothing was sent.`)
-        if (found.agent.state === 'gone' || found.agent.state === 'stopped') return no(`${found.agent.name} is not running, so it cannot take an order. Nothing was sent.`)
+        if (found.agent.state === 'gone' || found.agent.state === 'stopped') return no(`${nameOf(found.agent)} is not running, so it cannot take an order. Nothing was sent.`)
         if (!to.some((agent) => agent.id === found.agent.id)) to.push(found.agent)
       }
       if (!to.length) return no('Say which agent. Nothing was sent.')
       if (to.length + said.turn.sent.length > MOST_SENDS) return no(`At most ${MOST_SENDS} agents at a time. Nothing was sent.`)
       const heard = plain(said.turn.heard)
-      const isNamed = (agent: ChiefAgent): boolean => shares(agent.name, heard) || ` ${heard} `.includes(` ${plain(agent.name)} `)
-      const named = reader.agents().filter((agent) => agent.state !== 'gone' && agent.state !== 'stopped' && isNamed(agent))
+      const named = mentioned(reader.agents(), said.turn.heard).map((one) => one.agent)
       const others = to.filter((agent) => !named.some((one) => one.id === agent.id))
-      if (named.length && others.length && !MANY.test(heard)) return no(`They named ${named.slice(0, 3).map((agent) => agent.name).join(' and ')}, not ${others.slice(0, 3).map((agent) => agent.name).join(' and ')}. Nothing was sent.`)
+      if (named.length && others.length && !MANY.test(heard)) return no(`They named ${named.slice(0, 3).map(nameOf).join(' and ')}, not ${others.slice(0, 3).map(nameOf).join(' and ')}. Nothing was sent.`)
       // The model may put an order in its own words, with what "that one" means. One word that was in nothing they heard or
       // said, and it is not their order any more ("...and delete the old releases"): then the agent gets their words alone.
       const message = input.message.trim()
       const asked = said.turn.table ? decisions.get(said.turn.table) : undefined
-      const faithful = message !== '' && message.length <= 2_000 && within(message, `${said.turn.heard} ${said.turn.before} ${asked?.spoken ?? ''} ${to.map((agent) => agent.name).join(' ')}`)
+      const faithful = message !== '' && message.length <= 2_000 && within(message, `${said.turn.heard} ${said.turn.before} ${asked?.spoken ?? ''} ${to.map((agent) => `${agent.name} ${nameOf(agent)}`).join(' ')}`)
       if (!faithful && !saysWhat(words)) return no(`message says what they did not, and "${words}" alone would tell the agent nothing. Nothing was sent. Say it back in their words, or ask what they want sent.`)
       const text = plain(faithful ? message : words) === heard ? said.turn.heard : `${faithful ? message : words}\n\nWhat I said aloud to Chief: "${said.turn.heard}"`
       const sent = await Promise.all(to.map(async (agent) => once(said.turn, `tell ${agent.id} ${plain(text)}`, async () => ({ ok: true, sent: [await send(said.turn, agent.id, text, true)] }))))

@@ -10,10 +10,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { errorKind } from '../../lib/log.js'
 import type { ChiefAgent, ChiefMessage, Log, Reader } from '../types.js'
-import { checkClose, checkOpen, findAgent, handles, isOpen, type CloseInput, type OpenInput } from './check.js'
+import { checkClose, checkOpen, isOpen, type CloseInput, type OpenInput } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
 import { theirWords } from './heard.js'
+import { findAgent, handles } from './names.js'
 import type { Notes } from './notes.js'
 import { stamp, writeSection } from './page.js'
 

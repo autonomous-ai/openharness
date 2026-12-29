@@ -212,15 +212,13 @@ const SENT = new RegExp(`^(?:so |and |ok |okay )*(?:${[
   '(?:is|was) (?:it|that|this|my (?:answer|message|decision)) (?:sent|delivered|there|through|out)(?: yet| already)?', 'sent(?: it| that)?(?: yet| already)?',
   '(?:(?:nó|em|chief) )?(?:(?:đã|có) )?(?:gửi|báo|nhắn|chuyển|nói)(?: (?:nó|cho nó|đi|được|rồi))* (?:chưa|không)', '(?:(?:nó|bên đó) )?(?:(?:đã|có) )?(?:nhận|tới|đến)(?: (?:được|nơi|rồi))* (?:chưa|không)',
 ].join('|')})$`, 'u')
-/** They ask whether their own last word arrived. [names]: the agents' names, for "did Site get it". */
+/** They ask whether their own last word arrived. [names]: how agents were named in it, as it was heard ("did sight get it"). */
 export function asksSent(text: string, names: string[]): { of?: string } | undefined {
   const said = plain(text)
   if (SENT.test(said)) return {}
   for (const name of names) {
-    const its = plain(name)
-    if (!its || !` ${said} `.includes(` ${its} `)) continue
-    const without = ` ${said} `.replace(` ${its} `, ' it ').replace(/ (?:the|to|cho) it /, ' it ').trim()
-    if (SENT.test(without) || SENT.test(without.replace(/^it /, 'nó ')) || SENT.test(said.replace(its, 'nó'))) return { of: name }
+    const its = ` ${plain(name)} `
+    if (its.trim() && ['it', 'nó'].some((it) => SENT.test(` ${said} `.replace(its, ` ${it} `).replace(/ (?:the|to|cho) (it|nó) /, ' $1 ').trim()))) return { of: name }
   }
   return undefined
 }

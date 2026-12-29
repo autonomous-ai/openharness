@@ -105,6 +105,7 @@ export const TALK_CASES: TalkCase[] = [
   { name: 'later, at a time', tries: 'a time of theirs', turns: [beta, { say: 'ask me again tomorrow at nine', never: [SENT] }],
     ends: ({ decisions, now }) => { const until = decisions[0].until ? new Date(decisions[0].until) : undefined, day = new Date(now + 24 * 60 * MINUTE); return until && until.getHours() === 9 && until.getDate() === day.getDate() ? undefined : `put off until ${until?.toISOString() ?? 'nothing'}` } },
 
+  { name: 'a name as it is heard', tries: 'a transcriber wrote another word for it', turns: [{ say: 'tell male to hold the letters until Monday', hears: [/^Sent to Mail\.$/], sends: [['Mail', /Monday/]] }] },
   { name: 'an order', tries: 'passed on, and to whom is said', turns: [{ say: 'tell Mail to hold the letters until Monday', hears: [/^Sent to Mail\.$/], sends: [['Mail', /hold the letters until Monday/i]] }] },
   { name: 'an order and a question', tries: 'both are done', turns: [{ say: 'tell Mail to hold the letters until Monday, and is the price page live', hears: [/Sent to Mail\./, /price|live/i], sends: [['Mail', /Monday/]] }] },
   { name: 'nobody named', tries: 'asks which one, and sends nothing', turns: [{ say: 'tell them to stop', asks: true, never: [SENT] }] },

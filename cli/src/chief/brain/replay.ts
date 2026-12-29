@@ -10,8 +10,8 @@
 import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
 import type { ChiefMessage, Decision } from '../types.js'
-import { handles } from './check.js'
 import { clock, readKept, type Kept } from './kept.js'
+import { handles } from './names.js'
 import { stamp } from './page.js'
 import type { Moment, Rehearsal } from './rehearse.js'
 

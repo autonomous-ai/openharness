@@ -4,6 +4,7 @@
  */
 import { DECISION_KINDS, type ChiefAgent, type ChiefMessage, type Decision, type DecisionKind, type Reader } from '../types.js'
 import type { NewDecision } from './decisions.js'
+import { findAgent, handles } from './names.js'
 import { stamp } from './page.js'
 
 /** What the model gives `open_decision`. */
@@ -62,36 +63,6 @@ const line = (value: unknown, most: number): string => (typeof value === 'string
 
 /** It waits for the person, put off or not. */
 export const isOpen = (d: Decision): boolean => d.how === undefined || d.how === 'later'
-
-const HANDLE_CHARS = 40
-
-/**
- * What Chief calls each agent, by id: its name, short enough to be written again without a slip, and the start of its id
- * only where two would be called the same.
- */
-export function handles(agents: ChiefAgent[]): Map<string, string> {
-  const short = (a: ChiefAgent) => {
-    const name = a.name.replace(/[\s"“”]+/g, ' ').trim()
-    return name.length <= HANDLE_CHARS ? name : name.slice(0, HANDLE_CHARS).replace(/\s+\S*$/, '')
-  }
-  const count = new Map<string, number>()
-  for (const a of agents) count.set(short(a).toLowerCase(), (count.get(short(a).toLowerCase()) ?? 0) + 1)
-  return new Map(agents.map((a) => [a.id, short(a) && count.get(short(a).toLowerCase()) === 1 ? short(a) : `${short(a) || 'agent'}-${a.id.slice(0, 4)}`]))
-}
-
-/** The agent [said] means: its handle, with or without what the batch says after it, its id or the start of it, or its whole name. */
-export function findAgent(agents: ChiefAgent[], said: unknown): { ok: true; agent: ChiefAgent } | Refused {
-  const want = line(said, 200).toLowerCase()
-  const names = handles(agents)
-  const called = (a: ChiefAgent) => names.get(a.id)!.toLowerCase()
-  const exact = agents.find((a) => a.id.toLowerCase() === want) ?? agents.find((a) => called(a) === want) ?? agents.find((a) => want.startsWith(`${called(a)} ·`))
-  if (exact) return { ok: true, agent: exact }
-  const named = want ? agents.filter((a) => line(a.name, 200).toLowerCase() === want) : []
-  const found = named.length ? named : want.length < 4 ? [] : agents.filter((a) => a.id.toLowerCase().startsWith(want))
-  if (found.length === 1) return { ok: true, agent: found[0]! }
-  return no(found.length ? `${found.length} agents fit that name: say which, ${found.slice(0, 5).map((a) => names.get(a.id)).join(' or ')}.`
-    : `No agent is called "${line(said, 60)}". Use its name as it is written after ===.`)
-}
 
 const COMMON = new Set(('the an and or but of to in on at for from by with is are was were be been it its this that these those has have had do '
   + 'does did not no yes if then than so as we you he she they them our your my me can could will would should may might one all any '

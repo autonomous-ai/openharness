@@ -3,7 +3,8 @@
  * this finds the best of the looks' words for it, and takes from Think only what no look could see.
  */
 import type { ChiefAgent, Decision, Reader } from '../types.js'
-import { alike, checkOpen, findAgent, isOpen, SPOKEN_CHARS, unspeakable, type OpenInput } from './check.js'
+import { alike, checkOpen, isOpen, SPOKEN_CHARS, unspeakable, type OpenInput } from './check.js'
+import { findAgent } from './names.js'
 import type { Decisions } from './decisions.js'
 import type { Answer } from './look.js'
 

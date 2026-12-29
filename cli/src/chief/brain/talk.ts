@@ -12,10 +12,11 @@ import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, readState } from '../../lib/secureState.js'
 import { redact } from '../listen/redact.js'
 import type { ChiefAgent, ChiefLine, Decision, Devices, Log, Reader } from '../types.js'
-import { handles, isOpen } from './check.js'
+import { isOpen } from './check.js'
 import type { Decisions } from './decisions.js'
 import type { Delivery, Turn } from './deliver.js'
 import { asksDecided, asksPicture, asksSent, asksStuck, asksView, choiceOf, isAnswer, isNoise, isOrder, isQuestion, isRetry, isYesOrNo, meant, plain, putForward, shortOf, tongueOf, wrongTongue, type Tongue } from './heard.js'
+import { handles, letters, mentioned, namesOf } from './names.js'
 import type { Notes } from './notes.js'
 import { freshPage, stamp } from './page.js'
 import { SessionFailed, type Session } from './session.js'
@@ -158,8 +159,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
   /** What the model reads this turn. */
   const compose = (turn: Turn): { text: string; view?: true } => {
     const at = now()
-    const names = handles(reader.agents())
-    const nameOf = (id: string): string => names.get(id) ?? 'an agent that is gone'
+    const names = namesOf(reader.agents())
+    const nameOf = (id: string): string => names.get(id)?.say ?? 'an agent that is gone'
     const asked = onTable()
     const waiting = decisions.open()
     const sides = (d: Decision): string[] => [d.agent, ...d.also?.map((side) => side.agent) ?? []]
@@ -184,7 +185,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     const agentLine = (agent: ChiefAgent): string => {
       const asks = agent.state === 'asking' && agent.question ? ` · asks: "${oneLine(agent.question.text, 200)}"` : ''
       const words = lastWords.get(agent.id)
-      return `${nameOf(agent.id)} · ${agent.engine} on ${agent.machineName} · ${agent.state} since ${stamp(agent.at)}${agent.startedBy ? ` · works for ${agent.startedBy}` : ''}${asks || (words ? ` · said: "${words.text}"` : '')}`
+      const { say, full } = names.get(agent.id)!
+      return `${say}${full.length > say.length ? ` (whole title: ${full})` : ''} · ${agent.engine} on ${agent.machineName} · ${agent.state} since ${stamp(agent.at)}${agent.startedBy ? ` · works for ${agent.startedBy}` : ''}${asks || (words ? ` · said: "${words.text}"` : '')}`
     }
     const brought = new Set(waiting.flatMap(sides))
     const asking = agents.filter((agent) => agent.state === 'asking' && !brought.has(agent.id)).slice(0, NEWS)
@@ -220,15 +222,18 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       text += `They ask for the whole picture, not about one agent. They are told by someone else how many decisions wait, so do not count them. In one sentence, say the one thing that matters most of what is new since you last talked, ${stamp(from)}:\n${news.map((agent) => `- ${nameOf(agent.id)} ${{ failed: 'failed', asking: 'asks', idle: 'finished' }[agent.state as 'failed']} at ${stamp(agent.at)}: "${lastWords.get(agent.id)?.text ?? ''}"`).join('\n') || '- No agent has finished or failed since.'}\n`
     } else if (asksDecided(turn.heard)) text += `They ask what they decided or ordered themselves: it is in <done>. The last: ${done.at(-1)?.[2] ?? 'nothing in the last day'}\n`
     else if (asksStuck(turn.heard)) text += 'They ask which agents cannot go on: only those in <stuck>, each by name, and on what. Work that is slow, or a test or a pull request that fails, is not an agent that is stuck.\n'
+    // A transcriber knows no names: "chip cable" is what it made of "chief cable".
+    const wrong = mentioned(reader.agents(), turn.heard).filter((one) => !letters(names.get(one.agent.id)!.full).includes(letters(one.heard)) && !letters(names.get(one.agent.id)!.say).includes(letters(one.heard)))
+    if (wrong.length) text += `${wrong.map((one) => `"${one.heard}" is how ${nameOf(one.agent.id)} was heard.`).join(' ')}\n`
     return { text: `${text}They said: "${turn.heard}"\nAnswer in ${tongue === 'vi' ? 'Vietnamese' : 'English'}.`, ...(viewed.length && { view: true as const }) }
   }
 
-  /** What became of the last words that went to an agent, or to the one they name. */
+  /** What became of the last words that went to an agent, or to [of]. */
   const arrived = (of?: string): string => {
     const names = handles(reader.agents())
-    const last = past.findLast((one) => one.sent?.some((to) => !of || names.get(to.agent) === of) && now() - Date.parse(one.t) < LATELY_MS)
+    const last = past.findLast((one) => one.sent?.some((to) => !of || to.agent === of) && now() - Date.parse(one.t) < LATELY_MS)
     if (!last) return arrivedSaid(undefined, tongue)
-    const to = last.sent!.filter((one) => !of || names.get(one.agent) === of)
+    const to = last.sent!.filter((one) => !of || one.agent === of)
     // Held then, it may have been taken since: the person's words are in the agent's conversation.
     const how = (one: { agent: string; ok: boolean; held?: boolean }): 'has' | 'held' | 'not' => !one.ok ? 'not' : one.held && !((reader.agent(one.agent)?.personAt ?? '') > last.t) ? 'held' : 'has'
     const worst = (['not', 'held', 'has'] as const).find((state) => to.some((one) => how(one) === state))!
@@ -248,7 +253,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
     const picture = asksPicture(heard)
     let view: true | undefined
 
-    const outcome = (): string => outcomeSaid(turn.sent.map((one) => ({ ...one, who: handles(reader.agents()).get(one.agent) ?? 'it' })), tongue)
+    const outcome = (): string => { const names = handles(reader.agents()); return outcomeSaid(turn.sent.map((one) => ({ ...one, who: names.get(one.agent) ?? 'it' })), tongue) }
+    const named = mentioned(reader.agents(), heard)
     const sent = (): Pick<Exchange, 'sent'> => turn.sent.length ? { sent: turn.sent.map(({ agent, ok, held }) => ({ agent, ok, ...(held && { held }) })) } : {}
     const finish = async (words: string, heardBySession: boolean, forward?: number): Promise<void> => {
       if (turn.spoken || abort.signal.aborted) return
@@ -268,8 +274,8 @@ export function openTalk({ folder, reader, decisions, notes, delivery, devices, 
       if (asked && (choiceOf(asked, heard, turn.forward) !== undefined || (asked.sent && isRetry(heard))) && (await delivery.decide(turn, { decision: asked.id, words: heard })).ok) return await finish('', false)
       // A yes to "this, or that?" says neither.
       if (asked && !turn.sent.length && isYesOrNo(heard)) return await finish(whichSaid(asked.options, tongue), false)
-      const about = asksSent(heard, listed().map((agent) => handles(reader.agents()).get(agent.id) ?? agent.name))
-      if (about) return await finish(arrived(about.of), false)
+      const about = asksSent(heard, named.map((one) => one.heard))
+      if (about) return await finish(arrived(about.of === undefined ? undefined : named.find((one) => one.heard === about.of)!.agent.id), false)
       const short = shortOf(heard)
       if (short === 'next' || short === 'needs') {
         turn.spoken = true

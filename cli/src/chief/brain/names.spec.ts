@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import type { ChiefAgent } from '../types.js'
+import { findAgent, handles, mentioned, namesOf, shorten } from './names.js'
+
+let count = 0
+const agent = (name: string, more: Partial<ChiefAgent> = {}): ChiefAgent => ({
+  id: `${String(++count).padStart(4, '0')}aaaa-0000`, machine: 'm', machineName: 'Mac 1', name, engine: 'Claude Code', folder: '/Users/someone/work/shop', state: 'idle', last: 1, answered: 0, person: 0, personAt: '', at: '2026-12-29T03:00:00Z', ...more,
+})
+const said = (...agents: ChiefAgent[]): string[] => [...handles(agents).values()]
+
+describe('the name of an agent', () => {
+  it.each([
+    ['someone@their-mac:~/harnesses/shop-monitor-2026-09-21-10-47', 'shop monitor'], ['~/work/price-page', 'price page'], ['C:\\Users\\someone\\work\\price-page', 'price page'],
+    ['( 13) Review project handoff', 'Review project handoff'], ['Docs [2]', 'Docs'], ['✳ Price page', 'Price page'], ['chief-cable', 'chief cable'], ['Mood 2', 'Mood 2'], ['atlasOS', 'atlasOS'],
+    ['feat/one-page-checkout', 'one page checkout'], ['Fix src/pages/login.ts', 'Fix login'], ['lamp-4ace firmware', 'lamp firmware'], ['Review #1284', 'Review'], ['Budget 2026', 'Budget 2026'],
+    ['Export 3f9ab21c', 'Export'], ['Trang giá mới', 'Trang giá mới'], ['b7644466-5e22-49ff-8d98-1b4905b4b490', 'shop'], ['Claude Code', 'shop'], ['zsh', 'shop'], ['', 'shop'],
+  ])('is "%s" said as "%s"', (title, name) => { expect(said(agent(title))).toEqual([name]) })
+
+  it('is no longer than about four words, and keeps what says which one it is', () => {
+    expect(shorten('High frequency inference business model')).toBe('inference business model')
+    expect(shorten('Rewrite the start page of the docs')).toBe('Rewrite the start page')
+    expect(shorten('Find out why the lamps restart at night')).toBe('lamps restart at night')
+    expect(shorten('Price page for the new shop in Europe')).toBe('Price page')
+    expect(shorten('MIT lab projects')).toBe('MIT lab projects')
+    for (const long of ['Investigate and then fix the flaky upload test on the old server', 'A very long title that somebody pasted here from a mail']) expect(shorten(long).split(' ').length).toBeLessThanOrEqual(4)
+  })
+
+  it('is the project when nobody named it, and never a worktree\'s own', () => {
+    expect(said(agent('codex', { folder: '/Users/someone/harnesses/worktrees/atlas/steady-delta' }))).toEqual(['atlas'])
+    expect(said(agent('Untitled', { folder: '/', engine: 'Codex' }))).toEqual(['the Codex one'])
+  })
+
+  it('tells two of one name apart as a person would, never by an id', () => {
+    const twins = (...more: Array<Partial<ChiefAgent>>): string[] => said(...more.map((one) => agent('Site', one)))
+    expect(twins({}, { machineName: 'Mac 2' })).toEqual(['Site on Mac 1', 'Site on Mac 2'])
+    expect(twins({ folder: '/w/shop' }, { folder: '/w/blog' })).toEqual(['Site in shop', 'Site in blog'])
+    expect(twins({}, { engine: 'Codex' })).toEqual(['Site, the Claude Code one', 'Site, the Codex one'])
+    expect(twins({}, {})).toEqual(['Site on Mac 1', 'the other Site on Mac 1'])
+    expect(twins({}, {}).join()).not.toMatch(/[0-9a-f]{4}/)
+    expect(said(agent('High frequency inference business model'), agent('Low frequency inference business model'))).toEqual(['High frequency inference business model', 'Low frequency inference business model'])
+  })
+
+  it('stays the plain one while an old one of that name is closed', () => {
+    expect(said(agent('Site', { state: 'stopped' }), agent('Site'))).toEqual(['Site', 'the old Site'])
+  })
+
+  it('is each agent\'s own, and the same each time', () => {
+    const all = Array.from({ length: 300 }, (_, i) => agent(['Site', 'Docs', 'zsh', 'Review the plan for the new shop'][i % 4], { machineName: `Mac ${i % 3}`, folder: `/w/p${i % 5}` }))
+    const names = said(...all)
+    expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(300)
+    expect(handles(all.toReversed()).get(all[7].id)).toBe(handles(all).get(all[7].id))
+  })
+})
+
+describe('an agent is found', () => {
+  const agents = [agent('chief-cable'), agent('chief-brain'), agent('atlasOS'), agent('someone@their-mac:~/harnesses/shop-monitor-2026-09-21-10-47'), agent('High frequency inference business model'), agent('Docs'), agent('Site'), agent('Mood 2')]
+  const found = (text: string): string | undefined => { const one = findAgent(agents, text); return one.ok ? one.agent.name : undefined }
+
+  it('by its name, words of its title or its id', () => {
+    for (const [text, name] of [['shop monitor', agents[3].name], ['the inference business one', agents[4].name], ['Docs · Codex on Mac 1', 'Docs'], ['the docs agent', 'Docs'], ['mood 2', 'Mood 2'], ['chief cable', 'chief-cable'], [agents[1].id, 'chief-brain'], [agents[1].name, 'chief-brain'], ['High frequency inference business model', agents[4].name]]) expect(found(text), text).toBe(name)
+  })
+  it('as a transcriber wrote it', () => {
+    for (const [text, name] of [['atlas OS', 'atlasOS'], ['chip cable', 'chief-cable'], ['cheap brain', 'chief-brain'], ['shop monitors', agents[3].name]]) expect(found(text), text).toBe(name)
+  })
+  it('by the start of its id, and by a title that is somebody\'s sentence', () => {
+    const pasted = agent('Harness] Agent Messages are on in your account. Teammates in tab "mirror"')
+    expect(said(pasted)).toEqual(['Harness Agent Messages'])
+    for (const text of [pasted.id.slice(0, 6), pasted.id.toUpperCase(), pasted.name, 'Harness Agent Messages · Codex on Mac 1, folder shop']) expect(findAgent([...agents, pasted], text), text).toMatchObject({ agent: { id: pasted.id } })
+  })
+  it('only when it is one of them', () => {
+    for (const text of ['chief', 'nobody', '', 'the agent', 'invoices']) expect(found(text), text).toBeUndefined()
+    expect(findAgent(agents, 'chief')).toMatchObject({ ok: false, why: expect.stringMatching(/2 agents fit that name: say which, chief (?:cable|brain) or chief/) })
+    expect(findAgent(agents, undefined).ok).toBe(false)
+  })
+
+  it('in what the person said', () => {
+    const named = (text: string): string[] => mentioned(agents, text).map((one) => one.agent.name)
+    for (const [text, names] of [
+      ['tell docs to wait', ['Docs']], ['tell dogs to wait', ['Docs']], ["what's Site doing", ['Site']], ['ask chip cable for the numbers', ['chief-cable']], ['how is atlas OS', ['atlasOS']],
+      ['is the shop monitor done', [agents[3].name]], ['what about the inference business', [agents[4].name]], ['tell docs and site to stop', ['Docs', 'Site']],
+    ] as const) expect(named(text), text).toEqual(names)
+    for (const text of ['what has been said', 'open it to everyone tonight', 'yes do that', 'who is stuck', 'sit down', 'the dogs are out', 'what needs me']) expect(named(text), text).toEqual([])
+    expect(mentioned(agents, 'ask chip cable for the numbers')[0].heard).toBe('chip cable')
+  })
+  it('by the longer name when one is in the other', () => {
+    const two = [agent('Site'), agent('Site monitor')]
+    expect(mentioned(two, 'how is the site monitor').map((one) => one.agent.name)).toEqual(['Site monitor'])
+    expect(mentioned(two, 'how is site').map((one) => one.agent.name)).toEqual(['Site'])
+  })
+})
+
+it('names a thousand agents in the time of a glance', () => {
+  const all = Array.from({ length: 1_000 }, (_, i) => agent(`Task ${i % 400} for the shop`, { machineName: `Mac ${i % 4}` }))
+  const from = performance.now()
+  namesOf(all)
+  expect(performance.now() - from).toBeLessThan(500)
+})
