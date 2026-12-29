@@ -418,6 +418,30 @@ d('OpencodeReader (OpenCode 2 session_message)', () => {
     } finally { db = same }
   })
 
+  // Such a store answers: with no message yet its session is empty, as in a store that has the legacy tables (#4187).
+  it('seeds from an empty session of a store OpenCode 2 created, and never calls the store unanswered', async () => {
+    const fresh = join(dir, 'fresh-empty.db')
+    run(fresh, 'CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);')
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined).mockClear()
+    const same = db
+    db = fresh
+    const events: LiveEvent[] = []
+    const reader = new OpencodeReader({ dbPath: db, sessionId: SID, onEvents: (e) => events.push(...e), pollMs: 3_600_000 })
+    try {
+      await reader.start()
+      for (let tries = 0; tries < 30; tries++) await reader.poll()
+      expect(said).not.toHaveBeenCalled()
+      expect(events).toEqual([])
+      user(1, 'hello')
+      await reader.poll()
+      expect(events).toEqual([{ type: 'turn_started', payload: { userMessage: 'hello' } }])
+    } finally {
+      reader.stop()
+      db = same
+      said.mockRestore()
+    }
+  })
+
   it('falls back to the legacy tables when the session has no v2 rows', async () => {
     insertMessage(db, 'm1', 1, { role: 'user' }, [{ id: 'p1', tc: 1, data: { type: 'text', text: 'old v1 session' } }])
     user(1, 'a different session', { sid: 'ses_other' })
