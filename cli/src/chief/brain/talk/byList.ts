@@ -1,10 +1,11 @@
 /** What waits, as they speak of it: which of it they want now, which not, and what is left as it is. */
 import { oneLine } from '../brief.js'
 import { asksElse, isNo, letsItBe } from '../heard.js'
-import { BUSY_MS, busyUntil, isBusy, isWait, wantsIt } from '../opening.js'
+import { BUSY_MS, busyUntil, isBusy, isWait, wantsIt, whenIn } from '../opening.js'
 import { laterSaid, moreWaits, offSaid, pick, restSaid, whatWaits, whichTopicSaid } from '../picking.js'
 import { ownReport } from '../report.js'
 import { answersSaid, nothingSaid, SAID } from '../speech.js'
+import { thenSaid } from '../when.js'
 import type { Talking, Answering } from './talking.js'
 
 export interface ByList {
@@ -47,8 +48,8 @@ export function openByList(talk: Talking): ByList {
       // "Tell Docs to wait until tomorrow" is an order of their own, and no "tomorrow" to that.
       if (hush) {
         if (talk.talking) talk.talking.isLater = true
-        const until = busyUntil(heard, talk.now())
-        return did(`not now: Chief begins none for ${Math.round((until - talk.now()) / 60_000)} minutes`, () => talk.finish(turn, (isWait(heard) ? SAID.sure : SAID.busy)[talk.tongue], { ends: true, busy: until }))
+        const now = talk.now(), until = busyUntil(heard, now), text = whenIn(heard, now) === undefined ? (isWait(heard) ? SAID.sure : SAID.busy)[talk.tongue] : thenSaid(until, now, talk.tongue)
+        return did(`not now: Chief begins none for ${Math.round((until - now) / 60_000)} minutes`, () => talk.finish(turn, text, { ends: true, busy: until }))
       }
       if (rest && isNo(heard)) return did('they do not want that put off', () => talk.finish(turn, SAID.okay[talk.tongue], asked ? { asks: asked.id } : { goesOn: true }))
       if (picks && isNo(heard)) return did('they want none of it now', () => talk.finish(turn, SAID.okay[talk.tongue]))

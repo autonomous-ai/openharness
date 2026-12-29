@@ -396,6 +396,8 @@ export function answersSaid(all: Array<{ who: string; asked: string; says?: stri
 /** What is said when there is no answer to give. */
 export const SAID = {
   ...AWAY, ...SHORT,
+  speaksUp: { en: 'I speak up when something does.', vi: 'Có là báo ngay.' },
+  cannot: { en: '[sorry] I cannot do that yet.', vi: '[sorry] Việc đó chưa làm được.' },
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },
   worksOn: { en: 'It works on meanwhile.', vi: 'Trong lúc đó nó vẫn làm tiếp.' },
   again: { en: '[curious] Send it again?', vi: '[curious] Gửi lại nhé?' },
@@ -403,3 +405,6 @@ export const SAID = {
   isNew: { en: '[cheerful] The new version is on. Ready when you are.', vi: '[cheerful] Bản mới chạy rồi. Sẵn sàng nhé.' },
   missing: { en: '[concerned] I need Claude Code on this computer to answer.', vi: '[concerned] Máy này cần có Claude Code thì mới trả lời được.' },
 } as const satisfies Record<string, Record<Tongue, string>>
+/** Chief asked for the whole of what they said once more. */
+export const asksWhole = (said: string): boolean => Object.values(SAID.unsent).some((one) => said.endsWith(sentences(one).at(-1)!))
+

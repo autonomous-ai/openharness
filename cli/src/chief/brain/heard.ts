@@ -404,7 +404,7 @@ export function against(option: string, words: string): boolean {
 /** Words that name nothing, so they are about what was just asked: "yes", "the first one". */
 export const isBare = (words: string): boolean => content(words).length === 0
 
-const ORDER = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to )?(?:tell|ask|have|get|make|remind|order|message|send|notify|let)(?! (?:me|us|you)(?= |$))(?= )|^(?:bảo|nhắn|nói với|nói cho|kêu|nhờ|gửi|báo|yêu cầu|dặn)(?! (?:tôi|em|anh|chị|mình)(?= |$))(?= )/u
+const ORDER = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to )?(?:tell|ask|have|get(?! back )|make|remind|order|message|send|notify|let)(?! (?:me|us|you)(?= |$))(?= )|^(?:bảo|nhắn|nói với|nói cho|kêu|nhờ|gửi|báo|yêu cầu|dặn)(?! (?:tôi|em|anh|chị|mình)(?= |$))(?= )/u
 /** They give an order for an agent. */
 export const isOrder = (text: string): boolean => ORDER.test(meant(text).join(' '))
 const SHOULD = /(?:^| )(?:should|must|shall|(?:need|needs|has|have|had better) to|can (?:go|start|stop|continue|proceed)|(?:cần|phải|nên|cứ|hãy|được phép))(?= )/u

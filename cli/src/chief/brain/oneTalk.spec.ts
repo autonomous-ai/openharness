@@ -170,10 +170,10 @@ describe('Chief begins', () => {
     expect(devices.clips).toHaveLength(3)
   })
 
-  it.each([['one second', 2], ['hold on', 2], ['five minutes', 5], ['chờ chút', 2]] as const)('and "%s" is no hour: "Sure.", and it comes back after %i minutes', async (words, minutes) => {
+  it.each([['one second', 2], ['hold on', 2], ['five minutes', 5], ['chờ chút', 2]] as const)('and "%s" is no hour: it comes back after %i minutes', async (words, minutes) => {
     const phone = waits('Phone prices')
     await pass(20_100)
-    expect(await say(words)).toMatch(/^(?:Sure|Ừ nhé)\.$/)
+    expect(await say(words)).toMatch(/^(?:Sure|Ừ nhé|Okay, in 5 minutes)\.$/)
     expect(devices.clips.at(-1)).toHaveProperty('ends', true)
     expect(devices.sends).toEqual([])
     talk.line({ over: 'end' })
@@ -1066,6 +1066,80 @@ describe('half a sentence, and what they say after it', () => {
     await pass(100)
     await say('stop until tomorrow')
     expect(sent()).toEqual([])
+  })
+})
+
+/** Somebody busy, in a loud room. A minute had been two hours, "come back in so many minutes" an order that was "not sent yet", and
+ *  whatever was said after that, by anyone, the rest of that order (2026-12-29). */
+describe('later, and when', () => {
+  const inMinutes = (minutes: number): string => new Date(Date.now() + minutes * 60_000).toISOString()
+  it.each([
+    ["Busy now. A minute later, later please.", 5], ['Busy. Five minutes.', 5], ['Not now, ten minutes.', 10], ['Not now. Come back to me in in five minutes.', 5], ['Get back to me in twenty minutes.', 20],
+    ["I'm busy, come back in ten minutes", 10], ['Five minutes later.', 5], ['Để sau, mười phút nữa', 10],
+  ] as const)('to "Got a minute?", "%s": when is said back, and it is there again then, by itself', async (words, minutes) => {
+    mind = () => '<say>[calm] It waits until seven.</say>'
+    waits('Phone prices')
+    await pass(20_100)
+    expect(await say(words)).toMatch(new RegExp(`(?:in ${minutes} minutes|${minutes} phút nữa)`))
+    expect(devices.clips.at(-1)).toHaveProperty('ends', true)
+    expect(asked).toEqual([])
+    talk.line({ over: 'end' })
+    await pass(minutes * 60_000 - 5_000)
+    expect(devices.clips).toHaveLength(2)
+    await pass(10_000)
+    expect(last()).toMatch(/phone prices/i)
+  })
+
+  it.each(['Come back to me in five minutes.', 'Not now. Ask me again in in five minutes.', 'Make it five minutes.', 'No, five minutes.', 'In five minutes.', 'Get back to meat. Five minutes.', 'Năm phút nữa.'])('"%s", of what was just put off: it is the same one, then', async (words) => {
+    mind = () => '<say>[calm] Sure, I will check back in five minutes.</say>'
+    const [d] = await there('Beta')
+    talk.line({ touch: 'next', decision: d!.id })
+    await pass(50)
+    expect(await say('later')).toMatch(/later/i)
+    expect(await say(words)).toMatch(/in 5 minutes|5 phút nữa/)
+    expect(decisions.get(d!.id)).toMatchObject({ how: 'later' })
+    expect(Math.abs(Date.parse(decisions.get(d!.id)!.until!) - Date.parse(inMinutes(5)))).toBeLessThan(2_000)
+    expect(asked).toEqual([])
+    expect(devices.sends).toEqual([])
+  })
+
+  it('nothing is before them, and one waits: it is brought then, and named', async () => {
+    const [d] = await there('Phone prices')
+    talk.line({ touch: 'talk' })
+    expect(await say('Come back to me in five minutes.')).toMatch(/phone prices in 5 minutes/)
+    expect(decisions.get(d!.id)).toMatchObject({ how: 'later' })
+    talk.line({ over: 'end' })
+    await pass(5 * 60_000 + 25_000)
+    expect(last()).toMatch(/phone prices/i)
+  })
+
+  it('and nothing waits: that is said, and is no order that was not sent', async () => {
+    mind = () => '<say>[calm] Sure, I will check back in five minutes.</say>'
+    talk.line({ touch: 'talk' })
+    expect(await say('Come back to me in five minutes.')).toBe('Nothing needs you right now. I speak up when something does.')
+    expect(asked).toEqual([])
+  })
+
+  it('"Say it once more?" is asked of an order once: no "Okay" to it, and nothing that the room says then, is the rest of the order', async () => {
+    mind = () => '<say>[calm] Okay.</say>'
+    await there('Beta')
+    talk.line({ touch: 'talk' })
+    const order = 'get them to hurry up with the pictures'
+    expect(await say(order)).toBe('That is not sent yet. Say it once more?')
+    for (const words of ['Okay.', 'Yeah.', 'That one now.', 'She is on the phone.', 'No.', 'Hey, whose coffee is this.', 'Okay.']) {
+      const from = devices.clips.length
+      await say(words)
+      expect(devices.clips.slice(from).map((one) => one.text).join(' '), words).not.toMatch(/once more|not sent/)
+    }
+    expect(devices.sends).toEqual([])
+    // The whole of it, said again, is an order like the first.
+    expect(await say(order)).toMatch(/not sent yet/)
+  })
+
+  it('what is no order, and nothing that Chief can do, is not "not sent"', async () => {
+    mind = () => '<say>[cheerful] Sure, I will do that.</say>'
+    talk.line({ touch: 'talk' })
+    expect(await say('chief, book me a table for tonight')).toBe('I cannot do that yet.')
   })
 })
 

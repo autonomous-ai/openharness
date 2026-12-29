@@ -82,12 +82,14 @@ export function timeIn(text: string, now: number): number | undefined {
 }
 
 const ASKED_LATER = /^(?:(?:ok|okay|no|nope|not now|hmm|well|please|yeah|just|maybe|can you|could you|chief|ừ|thôi|không) )*(?:ask (?:me |us )?(?:again|about (?:it|this|that)|later|this|that)|ask me(?= )|remind me|bring (?:it|this|that) (?:back|up)|come back (?:to|with) (?:it|this|that|me)|get back to me|(?:let s )?(?:talk about|discuss|decide|look at) (?:it|this|that)|(?:put|push) (?:it|this|that) off|(?:i ll )?(?:decide|think about it|answer|tell you)(?= (?:later|tomorrow|tonight|in |after |at |on |next ))|later|not now|another time|hỏi lại|hỏi (?:anh|em|chị|tôi|mình|lại)|nhắc(?: lại)?(?: (?:anh|em|chị|tôi|mình))?|để sau|lát nữa|chút nữa|khi khác|hoãn)(?= |$)/u
+/** They ask for it again some time, or say later. */
+export const asksLater = (text: string): boolean => ASKED_LATER.test(plain(text))
 /** They want it brought to them again, at a time of theirs or in a while; undefined: they do not. [isOffered]: Chief had just
  *  offered to wait, so that a time alone says when. */
 export function laterAt(text: string, now: number, aWhile: number, isOffered = false): number | undefined {
   // "No later than Monday" is a last day for it, and puts nothing off.
   if (/(?:^| )(?:no|not) later than /.test(plain(text))) return undefined
-  if (!ASKED_LATER.test(plain(text)) && !(isOffered && timeIn(text, now) !== undefined)) return undefined
+  if (!asksLater(text) && !(isOffered && timeIn(text, now) !== undefined)) return undefined
   const time = timeIn(text, now)
   return time !== undefined && time > now ? time : now + aWhile
 }
@@ -95,6 +97,9 @@ export function laterAt(text: string, now: number, aWhile: number, isOffered = f
 const PUTS_OFF = /(?:^| )(?:later|not (?:now|today|yet|tonight|right now)|another (?:time|day)|some other (?:time|day)|busy|skip|postpone|delay|put (?:\p{L}+ ){1,5}off|hold (?:(?:it|that|this) )?off|remind|come back|when i (?:m|am|get|have)|after (?:lunch|dinner|work|the)|để sau|để đó|lát|hoãn|dời|khi khác|bận|chưa rảnh|nhắc|chút nữa|từ từ)(?= |$)/u
 /** They said something of putting it off, or when. Without that no model puts anything off. */
 export const putsOff = (text: string, now: number): boolean => PUTS_OFF.test(plain(text)) || timeIn(text, now) !== undefined
+
+/** What is said to one who wants it brought back at [time]: when, as it was understood. */
+export const thenSaid = (time: number, now: number, tongue: Tongue): string => (tongue === 'vi' ? `[cheerful] Ừ, ${whenSaid(time, now, 'vi')} nhé.` : `[cheerful] Okay, ${whenSaid(time, now, 'en')}.`)
 
 /** "Tomorrow at 9", "tonight at 8", "in an hour": as a person says when. */
 export function whenSaid(time: number, now: number, tongue: Tongue): string {

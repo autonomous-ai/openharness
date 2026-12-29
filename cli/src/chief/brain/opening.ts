@@ -255,19 +255,23 @@ const WAIT = [
   '(?:chờ|đợi|khoan)(?: (?:chút|tí|xíu|một chút|một tí|một xíu|anh|em|tôi|mình|chị|đã|nhé|nha))*', '(?:một |1 )?(?:chút|tí|xíu)(?: (?:thôi|nữa|nhé|nha))*', 'từ từ(?: (?:đã|nào))?', '(?:sắp|gần) xong(?: rồi)?', '(?:quay lại|ra|vô|vào) (?:liền|ngay)',
 ].join('|')
 /** Or so many minutes. */
-const MINUTES = `(?:just |only |give me |gimme |in |after |maybe |about |like |around |cho anh |cho tôi |chờ |đợi )*(?:(?:${N_OF} (?:more |other )?(?:minutes?|mins?|hours?|phút|tiếng|giờ)|half an hour|nửa tiếng)(?: (?:nữa|please|more|then|đi|nhé|nha))*)`
+const MINUTES = `(?:just |only |give me |gimme |in |after |maybe |about |like |around |cho anh |cho tôi |chờ |đợi )*(?:(?:${N_OF} (?:more |other )?(?:minutes?|mins?|hours?|phút|tiếng|giờ)|half an hour|nửa tiếng)(?: (?:nữa|please|more|then|later|from now|or so|đi|nhé|nha))*)`
 const WAITS = only(GREETS, YES_THEN, WAIT, MINUTES, 'please|nhé|nha|nè|ạ'), A_WAIT = only(WAIT), IN_MINUTES = only(MINUTES)
 /** To "Got a minute?": in a moment, or in so many minutes. "One minute" may be what they have, and is a yes. */
 export const isWait = (words: string): boolean => { const said = plain(words); return !/^(?:(?:yes|yeah|sure|ok|okay) )?(?:a|one) (?:minute|min)$/u.test(said) && WAITS.test(said) && said.split(' ').some((_, from, all) => all.slice(from).some((__, more) => { const part = all.slice(from, from + more + 1).join(' '); return (A_WAIT.test(part)) || IN_MINUTES.test(part) })) }
 /** "One second" is no more than this. */
-const MOMENT_MS = 2 * 60_000
+const MINUTE_MS = 60_000, MOMENT_MS = 2 * MINUTE_MS, FEW_MS = 5 * MINUTE_MS
 /** Until when they want none of Chief's own talks: their time where they name one, two minutes for "hold on", an hour for "later". */
-export function busyUntil(words: string, at: number): number {
+export const busyUntil = (words: string, at: number): number => whenIn(words, at) ?? at + (isWait(words) ? MOMENT_MS : BUSY_MS)
+/** The time they name, "five minutes" as well as "in five minutes": undefined where they name none. "A minute", of somebody who has none
+ *  to spare, is a few. */
+export function whenIn(words: string, at: number): number | undefined {
   const said = plain(words), some = new RegExp(`(?:${N_OF} (?:minutes?|mins?|hours?)|half an hour)(?= |$)`, 'u').exec(said.replace(/ (?:more|other)(?= )/gu, ''))?.[0], vài = new RegExp(`(?:${N_OF} (?:phút|tiếng|giờ)|nửa tiếng)(?= |$)`, 'u').exec(said)?.[0]
   const time = (some === undefined ? undefined : timeIn(`in ${some}`, at)) ?? (vài === undefined ? undefined : timeIn(`${vài} nữa`, at)) ?? timeIn(words, at)
-  return time !== undefined && time > at ? time : at + (isWait(words) ? MOMENT_MS : BUSY_MS)
+  if (time === undefined || time <= at) return undefined
+  return time - at <= MINUTE_MS ? at + (isWait(words) ? MOMENT_MS : FEW_MS) : time
 }
-const PUTS_OFF = only(NOT_NOW), NOT_NOW_THEN = only(GREETS, YES_THEN, NOT_NOW, 'nhé|nha|nè|ạ|đi|đã|em|vậy')
+const PUTS_OFF = only(NOT_NOW), NOT_NOW_THEN = only(GREETS, YES_THEN, NOT_NOW, WAIT, MINUTES, 'nhé|nha|nè|ạ|đi|đã|em|vậy')
 
 const HELLO = /^(?:(?:oh|well|ok|okay|à|ơ) )*(?:(?:hi|hey|hello|hallo|yo|hiya|howdy|morning|good (?:morning|afternoon|evening|day)|chief|chào|xin chào|alo|a lô|allo|ơi|dạ)(?: (?:hi|hey|hello|chief|there|again|you|em|anh|chị|bạn|ơi|nhé|nha))*)$/u
 /** Nothing but a greeting, or its name. */

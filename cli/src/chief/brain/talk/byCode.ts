@@ -15,17 +15,19 @@ import { agrees_, leaving, letsGo } from '../letgo.js'
 import { asksLimits, limitsSaid } from '../limits.js'
 import { mentioned, NAMED, named, namedIn, type Mention } from '../names.js'
 import { nearTo } from '../near.js'
-import { greetSaid, isGreeting, quietSaid } from '../opening.js'
+import { greetSaid, isGreeting, quietSaid, whenIn } from '../opening.js'
 import { answeredLately, CHANGE_MS, namesOther, yesOrNoIn } from '../other.js'
-import { inWords, moreWaits, wantsTopic } from '../picking.js'
+import { inWords, moreWaits, offSaid, wantsTopic } from '../picking.js'
 import { asksDone, order, sinceSaid } from '../plain.js'
 import { arrivedSaid, bareOption, crowdSaid, decidedSaid, glanceSaid, isBehind, isUntold, nothingSaid, onlyThisSaid, optionsSaid, questionsIn, SAID, sayable, takesYes, tellSaid, viewSaid, whySaid } from '../speech.js'
 import { BYES } from '../../standby.js'
 import { againAt, dueSaid, offersToKeep, wantsTime } from '../time.js'
 import { loudness, setLoudness, type Loudness } from '../volume.js'
-import { laterAt, putsOff, timeIn, whenSaid } from '../when.js'
+import { asksLater, laterAt, putsOff, thenSaid, timeIn } from '../when.js'
 import { BACK_LETTERS, TABLE_MS, type Talking, type Answering } from './talking.js'
 
+/** Six words at most, and none that gives an order: "make it five minutes" is about when. */
+const ONLY_WHEN = /^(?!(?:please )?(?:tell|ask|have|send|remind|message|order|let|bảo|nhắn|nhờ|gửi|báo) )(?:\S+ ?){1,6}$/u
 const AFTER_NO = /^\s*(?:no|nope|nah|không|thôi)\s*[,.!–-]\s*(?=\S)/iu
 
 export interface ByCode {
@@ -280,12 +282,12 @@ export function openByCode(talk: Talking): ByCode {
       return true
     }
     if (asked && talk.decisions.isAnswering(asked.id) && (isYesOrNo(heard) || isAnswer(asked, heard))) return did('their answer to that is on its way: it is not sent twice', () => talk.finish(turn, SAID.underway[talk.tongue]))
+    if (!asked && await comesBack(turn, did)) return true
     if (asked) {
       const at = laterAt(heard, talk.now(), LATER_MS, turn.stands.later !== undefined)
       if (at !== undefined && !isOption) {
         talk.decisions.close(asked.id, 'later', { until: talk.iso(at) }, 'they said when')
-        const isTheirs = timeIn(heard, talk.now()) !== undefined, when = whenSaid(at, talk.now(), talk.tongue)
-        return did('they want it brought again then', () => talk.finish(turn, isTheirs ? talk.tongue === 'vi' ? `[cheerful] Ừ, ${when} nhé.` : `[cheerful] Okay, ${when}.` : SAID.later[talk.tongue]))
+        return did('they want it brought again then', () => talk.finish(turn, whenIn(heard, talk.now()) === undefined ? SAID.later[talk.tongue] : thenSaid(at, talk.now(), talk.tongue)))
       }
       if (asked.sent && isRetry(heard)) {
         const again = await talk.delivery.decide(turn, { decision: asked.id, words: heard })
@@ -449,6 +451,20 @@ export function openByCode(talk: Talking): ByCode {
       return did(`for somebody else in the room (${turn.forRoom}): nothing is said, and they are not listened to for longer`, () => talk.devices.end())
     }
     return false
+  }
+
+  /** "Get back to me in five minutes", with nothing before them: what was just put off comes then, else what waits first. To what was just
+   *  put off, a time and little else says it as well. No model: one had put it off by two hours, and then it was "not sent". */
+  const comesBack = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
+    const { heard } = turn, now = talk.now(), at = whenIn(heard, now), asks = asksLater(heard)
+    if (at === undefined || isQuestion(heard) || mentioned(talk.reader.agents(), heard).length) return false
+    const off = talk.decisions.all().findLast((d) => d.how === 'later' && now - Date.parse(d.called ?? d.t) < TABLE_MS)
+    if (!asks && !(off && ONLY_WHEN.test(plain(heard)))) return false
+    const d = off ?? talk.decisions.open()[0]
+    if (!d) return did('they want Chief back then, and nothing waits', () => talk.finish(turn, `${nothingSaid(talk.behind(), talk.tongue)} ${SAID.speaksUp[talk.tongue]}`))
+    const rows = talk.waits()
+    talk.decisions.close(d.id, 'later', { until: talk.iso(at) }, 'they said when')
+    return did('they want it brought again then', () => talk.finish(turn, off ? thenSaid(at, now, talk.tongue) : offSaid([d.id], at, rows, now, talk.tongue)))
   }
 
   /** As loud as they want it. What they were asked stays before them, and what they could not hear is said again. */

@@ -29,7 +29,7 @@ import { openReports, reportSaid, type Report } from './report.js'
 import { forWhom } from './room.js'
 import { openSecond } from './second.js'
 import { SessionFailed } from './session.js'
-import { aloud, MOST_LETTERS, questionsIn, SAID } from './speech.js'
+import { aloud, asksWhole, MOST_LETTERS, questionsIn, SAID } from './speech.js'
 import { untraced } from './steps.js'
 import { openVoice } from './voice.js'
 import { openStandsOn } from './talk/stands.js'
@@ -198,7 +198,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     let from = talk.now()
     for (const one of talk.past.toReversed()) {
       const at = Date.parse(one.t)
-      if (!one.heard || one.sent?.length || !one.said.includes('?') || from - at > ORDER_MS) return undefined
+      // "Say it once more?" asks for all of it: what comes after that is an order by itself, or none. An "Okay" to it was the rest of the
+      // order, and so was every word that the room said after that (2026-12-29).
+      if (!one.heard || one.sent?.length || !one.said.includes('?') || asksWhole(one.said) || from - at > ORDER_MS) return undefined
       said.unshift(one.heard)
       if (isOrder(one.heard)) return said.join(' … ')
       from = at
