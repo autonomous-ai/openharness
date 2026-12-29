@@ -72,7 +72,7 @@ export function openSelf(talk: Talking): Self {
   // Said to an empty room it is said once more; to who never answers it is not said a third time.
   const isNobodys = (): boolean => !talk.past.some((one) => one.heard !== '') && talk.past.filter((one) => one.began?.includes(FIRST)).length < 2
   const isFirst = (): boolean => met !== undefined && isNobodys() && !talk.isOut()
-  const intro = (asks?: boolean): string | undefined => isFirst() ? introSaid(talk.waits().map(({ topic }) => topic), { agents: talk.reader.agents().length, isReading: isBehind(talk.behind()), ...(asks && { asks }), tongue: talk.tongue }) : undefined
+  const intro = (asks?: boolean): string | undefined => isFirst() ? introSaid(talk.waits().map(({ topic }) => topic), { agents: talk.reader.agents().filter(({ state }) => state !== 'stopped' && state !== 'gone').length, isReading: isBehind(talk.behind()), ...(asks && { asks }), tongue: talk.tongue }) : undefined
   let back: string | undefined, backAt = 0, version: { id: string; done: () => void } | undefined
 
   const tellPro = (): void => { if (isOut && !isTold && !isSaying && !talk.current) { isTold = true; talk.devices.model(true) } }

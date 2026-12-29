@@ -47,6 +47,12 @@ describe('Chief says who it is, once', () => {
     expect(await say('yes')).toBe('The phone prices are ready. Take them?')
     expect(await say('yes')).toMatch(/Sent|have it/)
   })
+  it('counts those that run, and none that they had closed', async () => {
+    for (const [n, state] of (['stopped', 'stopped', 'gone', 'working', 'failed'] as const).entries()) reader.add(`Old ${n}`, { state })
+    waits('Phone prices')
+    await pass(21_000)
+    expect(last()).toBe("Hi, I'm Chief. I've read your 32 agents. One thing needs you: phone prices. Got a minute?")
+  })
   it('one thing by its name', async () => {
     waits('Phone prices')
     await pass(21_000)
