@@ -292,6 +292,8 @@ export class ChiefPro {
   private thinking: { note?: string; timer: NodeJS.Timeout } | undefined
   private clip: Clip | undefined
   private talk: Talk | undefined
+  /** The Pro's own ear heard a voice in the recording under way: it tells a pause only after one. */
+  hasVoice = false
   /** Since when they pause in a note to Chief, and what it was told they had said by then. */
   private paused: number | undefined
   private perhaps: { id: string; text: string; isFinal: boolean; unsure: string[] } | undefined
@@ -435,6 +437,7 @@ export class ChiefPro {
     if (!this.talk) this.touched({ t: 'chief.control', op: 'talk' })
     this.goes('they')
     this.goesOn()
+    this.hasVoice = false
     this.madeOut = 0
     this.speaks(true)
   }
@@ -554,6 +557,7 @@ export class ChiefPro {
         return
       case 'pause':
         this.paused = performance.now()
+        this.hasVoice = true
         this.listened()
         return
       case 'resume':
@@ -801,9 +805,9 @@ export class ChiefPro {
   }
 }
 
-/** A lone letter or a hum, as a transcriber writes a noise: no word where nobody was heard. One letter is a whole word in other
- *  scripts ("네"), and so is "ừ". */
-export const isHum = (text: string): boolean => /^(?:[a-z]|h*m+(?:h+m+)?|u+[hm]+|e+[hmr]+|a+h+|o+h+|huh)$/i.test(text.replace(/[^\p{L}\p{M}\p{N}]+/gu, ''))
+/** A lone letter, as a transcriber writes a noise: no word where nobody was heard. In other scripts one is a whole word ("네"),
+ *  and so is "ừ"; what a hum means is Chief's to say. */
+export const isLetter = (text: string): boolean => /^[^\p{L}\p{M}\p{N}]*[a-z][^\p{L}\p{M}\p{N}]*$/iu.test(text)
 
 const doubts = (unsure: string[]): { unsure?: string[] } => unsure.length > 0 ? { unsure } : {}
 const isDecision = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,24}$/.test(id)

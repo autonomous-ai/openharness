@@ -7,7 +7,7 @@ import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'w
 import { spoken } from './__fixtures__/voiceClips.js'
 import { DeviceLine } from './deviceLine.js'
 import { realTimer, VoiceSegments, type SegmentTimer, type SegmentTranscriber, type Transcription } from './voiceSegments.js'
-import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, NO_WORD_MS, VoiceStream } from './voiceStream.js'
+import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, LAST_WORD_MS, NO_WORD_MS, VoiceStream } from './voiceStream.js'
 
 /** Bytes in one second of 16 kHz mono 16-bit audio. */
 const SECOND = 32_000
@@ -301,13 +301,16 @@ describe('VoiceStream: the words to expect, and the words it doubts', () => {
 describe('VoiceStream: a note to Chief that no word came of', () => {
   /** A voice over the dial's gate, and one under it that still stands over its room. */
   const LOUD = hum(1, 3000), LOW = hum(1, 800)
+  /** Open for so long, a stream has read what it was given. */
+  const OPEN = 2_000
 
   it('is nothing at once where nobody spoke, whatever the stream still has to say', async () => {
-    const { stream, peer, push, calls, lines, pending } = await setup({ short: true })
+    const { stream, peer, push, tick, calls, lines, pending } = await setup({ short: true })
     const p = await peer()
     p.ready()
     push(room(2))
     await vi.waitFor(() => expect(p.pcm()).toHaveLength(2 * SECOND))
+    tick(OPEN)
     await expect(stream.finish()).resolves.toBe('')
     expect([pending(NO_WORD_MS), pending(2_500), stream.again(10_000), calls]).toEqual([false, false, undefined, []])
     // The backend ends its stream unpaid.
@@ -317,11 +320,12 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
   })
 
   it('is waited for a moment where somebody may have, and then it is nothing: no batch, and no fallback', async () => {
-    const { stream, peer, push, fire, pending, calls, lines } = await setup({ short: true })
+    const { stream, peer, push, tick, fire, pending, calls, lines } = await setup({ short: true })
     const p = await peer()
     p.ready()
     push(LOW)
     await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
+    tick(OPEN)
     const finished = stream.finish()
     await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
     expect(pending(2_500)).toBe(false)
@@ -347,6 +351,26 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
     }
   })
 
+  // A stream that opened 0.8 s before the end had all of a clear "Hello?" in one burst, and was given up 300 ms after it: they got
+  // no answer at all (the owner's Pro, 2026-12-29 14:37). The computer's gate had heard nobody, and the Pro's own ear had.
+  it('is given time for the stream\'s own last word where the Pro heard a voice, and where the stream has only just opened', async () => {
+    for (const [isVoice, openFor] of [[true, OPEN], [false, 800]] as const) {
+      const { stream, peer, push, tick, pending, calls } = await setup({ short: true })
+      const p = await peer()
+      p.ready()
+      push(room(1))
+      await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
+      tick(openFor)
+      const finished = stream.finish(isVoice)
+      expect([pending(NO_WORD_MS), pending(LAST_WORD_MS)]).toEqual([false, true])
+      p.say({ type: 'done', text: '', ms: 9 })
+      await expect(finished).resolves.toBe('')
+      // Only a voice is worth asking for once more.
+      expect(stream.again(2_500) !== undefined).toBe(isVoice)
+      expect(calls.map(({ fallback }) => fallback)).toEqual(isVoice ? [true] : [])
+    }
+  })
+
   // The stream had nothing of a clear voice, and the fallback a word (the owner's Pro, 2026-12-29 14:24). No noise was heard so.
   it('is asked of the fallback once where the dial\'s own gate heard somebody', async () => {
     for (const says of ['done', 'nothing']) {
@@ -358,7 +382,7 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
       const finished = stream.finish()
       await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
       if (says === 'done') p.say({ type: 'done', text: '', ms: 9 })
-      else fire(NO_WORD_MS)
+      else fire(LAST_WORD_MS)
       await expect(finished).resolves.toBe('')
       const again = stream.again(2_500)
       expect(calls.map(({ fallback }) => fallback)).toEqual([true])
@@ -381,6 +405,7 @@ describe('VoiceStream: a note to Chief that no word came of', () => {
       push(sound)
       await vi.waitFor(() => expect(p.pcm()).toHaveLength(SECOND))
       await vi.waitFor(() => expect(stream['tripMs']).toBe(trip))
+      tick(OPEN)
       const finished = stream.finish()
       expect(pending(wait)).toBe(true)
       fire(wait)
