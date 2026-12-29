@@ -225,14 +225,15 @@ export async function writePictured({ files, words }: { files: readonly string[]
       await hands.pause()
       if (!hands.goes()) return { end: 'stopped', left: false }
       // Behind a command, none read yet: the box holding exactly its words, nothing over it, is the one it began from. One
-      // letter more is a person's. A dialog over it is one as at any try's first look.
+      // letter more is a person's. A dialog over it is one as at any try's first look; no box read is tried again after a pause,
+      // as Codex may still be redrawing it.
       if (!start && !first) {
         const seen = await look(words)
-        if (seen.hold) {
-          end = { end: 'untouched', reason: seen.hold, hold: seen.hold }
+        if (seen.hold || !seen.box) {
+          end = seen.hold ? { end: 'untouched', reason: seen.hold, hold: seen.hold } : { end: 'untouched', reason: 'screen_unreadable' }
           continue
         }
-        if (seen.own && seen.box && !seen.box.marks.length) start = seen.box
+        if (seen.own && !seen.box.marks.length) start = seen.box
       }
       end = await putPictures(files, hands, start ?? EMPTY)
     }
