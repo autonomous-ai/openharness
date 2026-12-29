@@ -103,6 +103,8 @@ export interface Talked {
   behind: Behind
   /** They do not know what they were asked: what there is to tell them of it. */
   background?: { who: string; order?: string; wrote?: string }
+  /** The model server refused what an agent had written: nothing of theirs is quoted for a while. */
+  isBare?: boolean
 }
 
 export interface Brief {
@@ -172,12 +174,12 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
     return now() - LATELY_MS
   }
 
-  const agentLine = (agent: ChiefAgent, { say, full }: Name): string => {
+  const agentLine = (agent: ChiefAgent, { say, full }: Name, isBare = false): string => {
     const words = lastWords.get(agent.id)
     return [
       `${say}${full.length > say.length ? ` (whole title: ${full})` : ''}`, `${agent.engine} on ${agent.machineName}`, `${agent.state} since ${stamp(agent.at)}`,
       ...(agent.startedBy ? [`works for ${agent.startedBy}`] : []),
-      ...(agent.state === 'asking' && agent.question ? [`asks: "${oneLine(agent.question.text, 200)}"`] : words ? [`said: "${words.text}"`] : []),
+      ...(agent.state === 'asking' && agent.question ? [`asks: "${oneLine(agent.question.text, 200)}"`] : words && !isBare ? [`said: "${words.text}"`] : []),
     ].join(' · ')
   }
 
@@ -191,7 +193,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       const [best] = agents.map((agent) => ({ agent, shared: new Set(content(`${agent.name} ${lastWords.get(agent.id)?.text ?? ''}`).filter((word) => words.has(word))).size })).sort((a, b) => b.shared - a.shared)
       return best?.shared ? best.agent : undefined
     },
-    compose(turn, { asked, past, unheard, tongue, behind, background }) {
+    compose(turn, { asked, past, unheard, tongue, behind, background, isBare }) {
       const at = now()
       const all = reader.agents()
       const names = namesOf(all)
@@ -211,7 +213,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       /** An agent that was told something has done nothing until it says so. */
       const since = (ids: string[], from: string): string => ids.map((id) => {
         const words = lastWords.get(id)
-        return words && words.at > from ? `Since then ${nameOf(id)} said: "${words.text}"` : `${nameOf(id)} has it and has said nothing since.`
+        return words && words.at > from && !isBare ? `Since then ${nameOf(id)} said: "${words.text}"` : `${nameOf(id)} has it and has said nothing since.`
       }).join(' ')
       const became = (d: Decision): string => {
         if (d.how === 'later') return `Put off until ${stamp(d.until ?? at)}.`
@@ -241,7 +243,7 @@ export function openBrief({ reader, decisions, notes, log, now }: { reader: Read
       text += told.part('done', done.map(([, key, words]) => [key, words]), 'Nothing yet.')
       text += told.part('stuck', stuck, 'No agent is stuck.')
       text += told.part('agents', [
-        ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent, names.get(agent.id)!)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
+        ...within(ROOM.agents, agents.map((agent) => [nameOf(agent.id), agentLine(agent, names.get(agent.id)!, isBare)]), (n) => `And ${n} more that were quiet for longer: search finds them.`),
         ...reader.machines().filter((machine) => !machine.reachable).map(({ name }): [string, string] => [name, `${name} cannot be reached now: its agents are as they last were.`]),
       ], 'No agent is running.')
       if (unheard.length) text += `<before>\n${unheard.slice(-EXCHANGES).map((one) => `${stamp(one.t)} ${one.heard ? `They: "${oneLine(one.heard, 300)}" ` : ''}You: "${one.said}"`).join('\n')}\n</before>\n\n`

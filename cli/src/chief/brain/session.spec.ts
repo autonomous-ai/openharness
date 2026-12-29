@@ -210,6 +210,8 @@ describe.skipIf(process.platform === 'win32')('a session', () => {
     expect(took).toEqual([false])
     expect((await session.ask('say hi')).text).toBe('hi')
     expect(took).toEqual([false, true])
+    // What was refused would stand in the conversation for good: another took its place.
+    expect(fresh).toBe(1)
   })
 
   it('begins anew once its conversation is long', async () => {

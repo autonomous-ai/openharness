@@ -116,6 +116,8 @@ export interface TalkOptions {
   report?: Reason
   /** The model refuses us, as another call has found already (reach.ts). */
   isOut?: () => boolean
+  /** One call was refused: whether all are, known once a plain word was asked. */
+  checkOut?: () => Promise<boolean>
   /** They touched: it is tried now. */
   tryNow?: () => void
   log: Log
@@ -181,6 +183,8 @@ export interface State {
   listening?: { step: string; at: number }
   pro?: { pro: boolean; quiet: boolean }
   isLocked: boolean
+  /** What an agent had written was refused by the model server: until then none of it is quoted to Talk. */
+  bareUntil: number
   /** What they said is solved, or not wanted, in this talk: no question of Chief's offers it again. */
   readonly lean: Set<string>
   /** What they had begun to say when a pause cut it. */

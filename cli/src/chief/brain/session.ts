@@ -318,8 +318,11 @@ export function openSession(options: SessionOptions): Session {
     } else if (message.type === 'system' && message.subtype === 'api_retry' && (message.error_status === 401 || message.error_status === 403)) {
       // Told 2.3 s after the ask, with as long again of tries to come (measured with Claude Code 2.1.358).
       if (turn && !turn.settled) {
-        stop(turn, 'refused')
+        // What was refused stands in the conversation, and would be with every turn after it: a new one takes its place.
+        log(`${name}: the model server refused a turn (${message.error_status})`)
+        failures = FAILURES
         options.took?.(false)
+        stop(turn, 'refused')
       }
     } else if (message.type === 'result') {
       over(from, message)

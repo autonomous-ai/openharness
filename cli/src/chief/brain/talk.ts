@@ -71,6 +71,8 @@ export const TALK_HOLDS = 10_000
 const TALK_IDLE_MS = 60_000
 /** Someone who began to speak has said something by then, or never will. */
 const SPEAKING_MS = 60_000
+/** So long nothing of an agent's is quoted, once one of their messages was refused. */
+const BARE_MS = 10 * 60_000
 /** The rest of a sentence comes within this. */
 const JOIN_MS = 12_000
 /** An order Chief asked back about is still meant for this long. */
@@ -79,9 +81,9 @@ const ORDER_MS = 2 * 60_000
 /** While it is put together. */
 type Mutable<T> = { -readonly [K in keyof T]: T[K] }
 
-export function openTalk({ book, reader, decisions, notes, delivery, devices, session, reason, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, tryNow = () => {} }: TalkOptions): Talk {
+export function openTalk({ book, reader, decisions, notes, delivery, devices, session, reason, report, log, now = Date.now, limits = LIMITS, trace: write = untraced, about = () => undefined, behind = () => ({ agents: 0, starting: false }), still = async () => true, isUrgent = () => false, isOut = () => false, checkOut = async () => isOut(), tryNow = () => {} }: TalkOptions): Talk {
   const talk = {
-    book, reader, decisions, notes, delivery, devices, session, reason, report, log, now, limits, write, about, behind, still, isUrgent, isOut, tryNow,
+    book, reader, decisions, notes, delivery, devices, session, reason, report, log, now, limits, write, about, behind, still, isUrgent, isOut, checkOut, tryNow,
     endedAt: 0,
     past: [],
     tongue: 'en',
@@ -93,6 +95,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     halfHeard: new Set<string>(),
     way: 0,
     isLocked: false,
+    bareUntil: 0,
     lean: new Set<string>(),
     finished: [],
     byes: 0,
@@ -211,7 +214,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const isActing = turn.acting || turn.maybe, isMissing = error.kind === 'missing'
     const own = turn.sent.length || turn.words || isActing || isMissing ? undefined : await talk.known(turn)
     talk.trace({ kind: 'fault', title: { timeout: 'The model did not answer in time', model: 'The model answered with an error', refused: 'The model server refused us', crashed: 'Claude Code ended in the middle, twice', missing: 'Claude Code is not on this computer' }[error.kind], from: [turn.step], code: turn.sent.length ? ['what was sent is told, and nothing else'] : [] })
-    if (error.kind === 'refused' && !own) return await talk.toldOut(turn)
+    // One text may be refused, where all else is answered: that has failed as any other.
+    if (error.kind === 'refused' && !own) {
+      if (await talk.checkOut()) return await talk.toldOut(turn)
+      talk.bareUntil = talk.now() + BARE_MS
+      talk.brief.fresh()
+    }
     if (!own && !turn.sent.length && !turn.words && !isMissing && error.kind !== 'timeout' && !turn.isAgain) {
       return await talk.onceMore(turn).catch((again: unknown) => failed(turn, again))
     }

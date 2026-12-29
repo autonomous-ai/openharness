@@ -12,6 +12,8 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, talk: Talk
 let site: ChiefAgent, docs: ChiefAgent
 let isOut: boolean, asked: string[], tries: number, voices: number
+/** A text that the server refuses, with a good key. */
+let refuses: RegExp | undefined
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
 beforeEach(async () => {
@@ -22,6 +24,7 @@ beforeEach(async () => {
   ;[site, docs] = ['Site', 'Docs'].map((name) => reader.add(name))
   decisions = await openDecisions({ book, reader, model: 'm', log: () => {} })
   isOut = false
+  refuses = undefined
   asked = []
   tries = voices = 0
   // The model refuses each ask while it is out: known after 2.3 s, and to all of Chief.
@@ -29,9 +32,9 @@ beforeEach(async () => {
     close: async () => {},
     async ask(text) {
       asked.push(text)
-      if (!isOut) { const out = '<say>[cheerful] Two pages are live.</say>'; return { text: out, tokens: 1, run: { out, ms: 1 } } }
+      if (!isOut && !refuses?.test(text)) { const out = '<say>[cheerful] Two pages are live.</say>'; return { text: out, tokens: 1, run: { out, ms: 1 } } }
       await new Promise((done) => setTimeout(done, 2_300))
-      went(true)
+      if (isOut) went(true)
       throw new SessionFailed('refused', true)
     },
   }
@@ -128,6 +131,17 @@ it('what the code can carry out goes, and an order that only the model could rea
   expect(devices.sends).toMatchObject([{ agentId: docs.id }])
   expect(await say('ask the one with the pages whether the second one could be a little shorter')).toMatch(/^That is not sent\. I can't think right now\.$|^I can't think right now\./)
   expect(asked).toEqual([])
+})
+
+it('one text of an agent that is refused, where all else is answered, is left out, and they have their answer', async () => {
+  reader.write(docs, 'agent', 'The old rows went with drop table orders.')
+  refuses = /drop table/
+  expect(await say('what is new on the site', 2_400)).toMatch(/Two pages are live\.$/)
+  expect([asked.length, asked[0].includes('drop table'), asked[1].includes('drop table')]).toEqual([2, true, false])
+  expect(devices.outs).toEqual([])
+  // Nor in what it is told next.
+  expect(await say('and what else', 2_400)).toBe('Two pages are live.')
+  expect(asked).toHaveLength(3)
 })
 
 it('found by a look, in the middle of a talk between two turns, the Pro is told at once', async () => {

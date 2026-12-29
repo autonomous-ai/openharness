@@ -15,7 +15,7 @@ import { openPast, type Past } from './past.js'
 import { openReach } from './reach.js'
 import { prompt } from './prompts.js'
 import { pickBeside } from './recall.js'
-import { holdLooks, reason, untilFree, whenAsked } from './reason.js'
+import { holdLooks, LookFailed, reason, untilFree, whenAsked } from './reason.js'
 import { REPORT_TOKENS, SENTENCE_MS } from './report.js'
 import { SECOND_MS, SECOND_TOKENS } from './second.js'
 import { bareOption } from './speech.js'
@@ -61,7 +61,8 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
   let think: { think: Think; session: Session; past: Past } | undefined
   const reach = openReach({
     log, trace, changed: (isOut) => talk?.model(isOut),
-    probe: () => reason({ system: 'Answer in one word.', text: 'Are you there?', access: model, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true }),
+    probe: () => reason({ system: 'Answer in one word.', text: 'Are you there?', access: model, thinking: 0, maxTokens: 8, timeoutMs: PROBE_MS, theirs: true })
+      .then(() => 'took' as const, (error: unknown) => error instanceof LookFailed && error.kind === 'refused' ? 'refused' as const : 'none' as const),
   })
   // A test build says by itself that it runs, once: as soon as it can think. The owner had no other way to know (2026-12-29).
   const saidIn = join(folder, 'version')
@@ -120,6 +121,7 @@ export const openBrain: OpenBrain = async ({ book, reader, devices, model, log, 
     reason: (asked) => reason({ ...asked, ...SECOND_TOKENS, access: model, timeoutMs: SECOND_MS, theirs: true }),
     report: (asked) => reason({ ...asked, ...REPORT_TOKENS, access: model, timeoutMs: SENTENCE_MS, first: true }),
     isOut: reach.isOut,
+    checkOut: reach.check,
     tryNow: () => { void reach.tryNow() },
   })
   let shown: string | undefined

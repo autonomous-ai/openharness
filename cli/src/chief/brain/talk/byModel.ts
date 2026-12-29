@@ -98,7 +98,7 @@ export function openByModel(talk: Talking): ByModel {
     const sentBefore = isQuestion(heard) && talk.past.some((one) => took(one).length && turn.since - Date.parse(one.t) < LATELY_MS)
     const did = (): boolean => turn.sent.length > 0 || turn.did === true
     const background = asked && asksBackground(heard) ? await backgroundOf(asked) : undefined
-    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, tongue: talk.tongue, behind: talk.behind(), background })
+    const talked = (): Talked => ({ asked: talk.onTable(), past: talk.past, unheard: talk.unheard, tongue: talk.tongue, behind: talk.behind(), background, isBare: talk.now() < talk.bareUntil })
     const told = talk.brief.compose(turn, talked())
     talk.unheard = []
     const isPicture = asksPicture(heard), isOwners = !acting && !background && !told.view && (isPicture || asksStatus(heard))
