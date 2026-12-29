@@ -1113,6 +1113,61 @@ test('with text on, a tab in a committed text goes as Tab between its text messa
   commitText(p, 'é\r\b\x01ü');
   assert.deepEqual(sent().slice(4), [['text', 'é'], ...typed(0xff0d, 0xff08), ['text', 'ü']]);
 });
+
+// WebKitGTK's line break inside a text the input method commits (Fcitx5's
+// clipboard list): an input of its own, with no data and no key.
+function lineBreak(p, value, inputType, isComposing) {
+  keyTarget(p).value = value;
+  keyTarget(p).dispatchEvent(stamped(Object.assign(new Event('input'), { inputType, data: null, isComposing })));
+}
+// Two lines committed at one instant, measured on Linux (WebKitGTK 2.52, Fcitx5):
+// one composition around both parts, its compositionend the whole text.
+// Also tried: a composition around each part, and none at all.
+const twoLines = {
+  'one composition around both': (p, first, second, inputType) => {
+    compose(p, 'compositionstart', '');
+    fromComposition(p, first, first);
+    lineBreak(p, `${first}\n`, inputType, true);
+    fromComposition(p, `${first}\n${second}`, second);
+    compose(p, 'compositionend', `${first}\n${second}`);
+  },
+  'a composition around each part': (p, first, second, inputType) => {
+    compose(p, 'compositionstart', '');
+    fromComposition(p, first, first);
+    compose(p, 'compositionend', first);
+    lineBreak(p, `${first}\n`, inputType, false);
+    compose(p, 'compositionstart', '');
+    fromComposition(p, `${first}\n${second}`, second);
+    compose(p, 'compositionend', second);
+  },
+  'no composition': (p, first, second, inputType) => {
+    fromComposition(p, first, first);
+    lineBreak(p, `${first}\n`, inputType, false);
+    fromComposition(p, `${first}\n${second}`, second);
+  },
+};
+for (const [shape, lines] of Object.entries(twoLines)) {
+  for (const inputType of ['insertParagraph', 'insertLineBreak']) {
+    test(`two lines an input method commits arrive with Return between them (${shape}, ${inputType})`, () => {
+      const p = page({ mac: false, text: true });
+      const sent = sentInOrder(p);
+      deliver(p, 'keydown', { key: 'Process', code: 'Digit1', keyCode: 229 });
+      lines(p, 'một', 'hai', inputType);
+      assert.deepEqual(sent(), [['text', 'một'], ...typed(0xff0d, 0x68, 0x61, 0x69)]);
+      // The same line twice is not the input method's repeat of the first.
+      lines(p, 'một', 'một', inputType);
+      assert.deepEqual(sent().slice(9), [['text', 'một'], ...typed(0xff0d), ['text', 'một']]);
+    });
+  }
+}
+
+test('an Enter noVNC sent goes once, even if the webview also breaks the line', () => {
+  const p = page({ mac: false });
+  deliver(p, 'keydown', { key: 'Enter', code: 'Enter', keyCode: 13 });
+  lineBreak(p, '\n', 'insertParagraph', false);
+  deliver(p, 'keyup', { key: 'Enter', code: 'Enter', keyCode: 13 });
+  assert.deepEqual(p.rfb.log, [['key', 0xff0d, 'Enter', true], ['key', 0xff0d, 'Enter', false]]);
+});
 test('the committed html equals a fresh build', async () => {
   const committed = readFileSync(new URL('../../assets/browser/browser_viewer.html', import.meta.url), 'utf8');
   assert.equal(committed, await buildViewerHtml());
