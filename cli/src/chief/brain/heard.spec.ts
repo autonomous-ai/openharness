@@ -419,3 +419,9 @@ describe('a question by the order of its words', () => {
   it.each([['Yes, but is it tested?', 'is it tested?'], ['Yes but what does it cost', 'what does it cost'], ['Okay, but how long does it take?', 'how long does it take?'], ['Yes, is that a problem?', 'is that a problem?'], ['Sure, when?', 'when?'], ['Có, nhưng test chưa?', 'test chưa?']])('"%s" wants an answer first', (words, then) => { expect(askedBehindYes(words)).toBe(then) })
   it.each(['Yes, but when the tests pass.', 'Yes, when it is ready.', 'Yes, what Mia says.', 'Yes, do the blue one.', 'Yes, and can you change the title?', 'Yes, how about Friday?', 'Yes, why not?', 'Sure, who knows.', 'Yes, open it.'])('"%s" does not', (words) => { expect(askedBehindYes(words)).toBeUndefined() })
 })
+
+// "Have" begins both: whoever asked "Have the tests passed?" heard "That is not sent yet. Say it once more?" (2026-12-30).
+describe('"have", of an order and of a question', () => {
+  it.each(['have Docs run yet', 'Have Docs run yet?', 'Have the tests passed?', 'have the tests passed', 'Have Docs finished?', 'Have the painters called?', 'Have you seen Docs?', 'Have we paid?', 'have they answered yet', 'have all of them stopped', 'Have the prices gone out?', 'Have Docs written the page?', 'Have the orders come in?', 'Have the lights been fixed?', 'So, have the tests passed?'])('"%s" asks', (words) => { expect([isQuestion(words), isOrder(words)]).toEqual([true, false]) })
+  it.each(['have Docs stop', 'Have Docs run the tests.', 'have the shop agent wait', 'have them do it again', 'Have Docs write the page, please.', 'have Docs finish the page', 'have Docs run it once more', 'have Docs set the price to five', 'have Docs read the guide', 'have the letters sent', 'have it done by Friday', 'have the page printed'])('"%s" is an order', (words) => { expect([isQuestion(words), isOrder(words)]).toEqual([false, true]) })
+})

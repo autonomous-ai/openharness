@@ -90,13 +90,19 @@ const SAYS_SO = new RegExp([
   'chứ (?:còn )?(?:sao|gì)(?: (?:nữa|không))?$', '(?:^| )(?:hôm|khi|lúc|dịp|bữa|ngày) nào (?:đó|đấy|khác)(?: (?:đi|nhé|nha|vậy))?$', '^(?:khi nào|bao giờ|lúc nào|chừng nào) \\S.* (?:thì|hãy) \\S',
   '(?:thế nào|sao|gì|nào) thì (?:vậy|thế|tuỳ|tùy|sao|làm)(?= |$)', '^(?:tuỳ|tùy|theo) ', '^(?:(?:tôi|mình|anh|em|chị|nó|họ)|.* thì) (?:vẫn )?chưa$', '(?:^| )hình như (?:là )?(?:không|chưa)$', '^có (?:gì|sao) đâu$',
 ].join('|'), 'u')
+const DONE_FORM = '(?:\\p{L}{2,}ed|done|gone|run|come|been|seen|written|sent|made|built|put|set|read|cut|got|gotten|found|left|lost|met|paid|said|told|begun|broken|chosen|fallen|given|known|shown|spoken|taken|thrown|won|hit|shut|sold|bought|brought|caught|kept|held|heard|let|spent|stuck|frozen)', HAVE = '^(?:(?:so|and|but|ok|okay|hey|well|then|now|chief|oh) )*have '
+const HAVE_THEY = new RegExp(`${HAVE}(?:we|they|you|i)(?= )`, 'u'), HAVE_DONE = new RegExp(`${HAVE}(?!(?:them|him|her|it) )(?:[\\p{L}\\p{N}]+ ){1,5}?${DONE_FORM}(?= |$)`, 'u')
+/** Without a mark: "have the letters sent" is a wish, and "have the tests passed" none. */
+const HAVE_COME = new RegExp(`${HAVE}(?!(?:them|him|her|it) )(?:[\\p{L}\\p{N}]+ ){1,5}(?:passed|arrived|answered|gone|come|failed|finished|stopped|started|called|replied)$|${HAVE}.* (?:yet|already)$`, 'u')
+/** "Have the tests passed?", "have Docs run yet": they ask how it stands, and it begins as "have Docs stop" does. Whoever asked that heard "That is not sent yet." */
+const asksIfDone = (text: string): boolean => { const said = plain(text); return HAVE_THEY.test(said) || HAVE_COME.test(said) || (/\?\s*$/.test(text) && HAVE_DONE.test(said)) }
 /** They ask something. "Can you open it" is one too: it gets an answer, or a question back, before anything is sent. */
 export function isQuestion(text: string): boolean {
   if (/\?\s*$/.test(text)) return true
   const said = meant(text).join(' ')
   // Of all their words: "thì" and "ok" are among those that mean nothing by themselves.
   if (SAID_NO.test(plain(text)) || [said, plain(text)].some((one) => ASKS_NOTHING.test(one) || SAYS_SO.test(one))) return false
-  return ASKS.test(said) || YET.test(said) || ASKS_SHORT.test(said) || (said.split(' ').length >= 3 && (ENDS_ASKING.test(` ${said}`) || ENDS_RIGHT.test(` ${plain(text)}`)))
+  return ASKS.test(said) || asksIfDone(text) || YET.test(said) || ASKS_SHORT.test(said) || (said.split(' ').length >= 3 && (ENDS_ASKING.test(` ${said}`) || ENDS_RIGHT.test(` ${plain(text)}`)))
 }
 /** "Have Docs run yet": a question that a transcriber wrote without its mark. */
 const YET = /^(?:has|have|did|is|are|was|were|do|does|had) .* (?:yet|already)$/u
@@ -486,7 +492,7 @@ export const isBare = (words: string): boolean => content(words).length === 0
 
 const ORDER = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to )?(?:tell|ask|have|get(?! back )|make|remind|order|message|send|notify|let)(?! (?:me|us|you)(?= |$))(?= )|^(?:bảo|nhắn|nói với|nói cho|kêu|nhờ|gửi|báo|yêu cầu|dặn)(?! (?:tôi|em|anh|chị|mình)(?= |$))(?= )/u
 /** They give an order for an agent. */
-export const isOrder = (text: string): boolean => ORDER.test(meant(text).join(' '))
+export const isOrder = (text: string): boolean => ORDER.test(meant(text).join(' ')) && !asksIfDone(text)
 const TELLS = /^(?:(?:can|could|would|will) you |go |let s |i want you to |i need you to )?(?:tell|ask|remind|order|message|send|notify) |^(?:bảo|nhắn|nói với|nói cho|kêu|nhờ|gửi|báo|yêu cầu|dặn) /u
 /** And one that is to be passed on, whoever it is for: "tell them to go". "Get the door" is said to whoever is near. */
 export const passesOn = (text: string): boolean => isOrder(text) && TELLS.test(meant(text).join(' '))
