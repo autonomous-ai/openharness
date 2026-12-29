@@ -102,6 +102,17 @@ describe('what is taken out', () => {
     if (process.platform !== 'win32') expect(statSync(kept.path('m', 'a')).mode & 0o777).toBe(0o600)
   })
 
+  it('is nothing for a clock that is a year ahead, until something was said then', async () => {
+    const kept = new Kept(folder)
+    kept.append('m', 'a', [line('last week', NOW - 7 * DAY), line('today')])
+    kept.append('m', 'b', [line('a month ago', NOW - 29 * DAY)])
+    await kept.prune(NOW + 365 * DAY)
+    expect([texts(kept), kept.read('m', 'b')]).toMatchObject([['1 last week', '2 today'], [{ text: 'a month ago' }]])
+    kept.append('m', 'a', [line('a year later', NOW + 365 * DAY)])
+    await kept.prune(NOW + 365 * DAY)
+    expect(texts(kept)).toEqual(['3 a year later'])
+  })
+
   it('is the oldest first when there is too much', async () => {
     const kept = new Kept(folder)
     for (const agent of ['a', 'b']) kept.append('m', agent, Array.from({ length: 20 }, (_, i) => line(`${i} ${'x'.repeat(200)}`, NOW - (20 - i) * DAY)))

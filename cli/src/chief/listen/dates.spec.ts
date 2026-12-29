@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Daemon } from '../../agentClient/daemon.js'
 import { Turns } from './dates.js'
+import type { KeptLine } from './kept.js'
 import { FakeComputer, type FakeAgent } from './fakeHarness.js'
 import { saidIn, type Said } from './history.js'
 
@@ -72,5 +73,35 @@ describe('when the person last wrote', () => {
     for (let i = 0; i < 9; i++) computer.turn(agent, `[m1a2b3c4 from web · Codex · Mac 2]\n${i}`, 'ok')
     expect(await new Turns(line, agent.sessionId).lastFromPerson(5)).toBeNull()
     expect(await new Turns(line, 'nobody').lastFromPerson(5)).toBeNull()
+  })
+})
+
+describe('what came after what is kept, in a conversation its agent left', () => {
+  const kept = (...lines: string[]): KeptLine[] => lines.map((line, n) => ({ n, at: '', from: line.split(': ')[0] as KeptLine['from'], text: line.slice(line.indexOf(': ') + 2) }))
+  const after = async (...lines: string[]): Promise<string[]> => (await new Turns(line, agent.sessionId).after(kept(...lines), computer.now)).map(({ ask, tools, answer }) => [ask, tools, answer].join(' / '))
+
+  it('is what a turn went on to do and say, and every turn after it, whatever the time that is kept says', async () => {
+    computer.turn(agent, 'one', 'The first answer.')
+    computer.prompt(agent, 'two')
+    computer.call(agent, 'Bash', { command: 'npm test' })
+    computer.say(agent, 'The tests run.', false)
+    computer.call(agent, 'Bash', { command: 'npm run build' })
+    computer.say(agent, 'Both are green.')
+    computer.turn(agent, 'three', 'The third answer.')
+    const last = ['three /  / The third answer.']
+    expect(await after('person: two', 'tool: Bash npm test', 'agent: The tests run.')).toEqual([' / Bash npm run build / Both are green.', ...last])
+    expect(await after('agent: The tests run.', 'tool: Bash npm run build')).toEqual([' /  / Both are green.', ...last])
+    expect(await after('agent: The first answer.', 'person: two')).toEqual([' / Bash npm test\nBash npm run build / The tests run.\nBoth are green.', ...last])
+    expect(await after('person: one', 'agent: The first answer.')).toEqual(['two / Bash npm test\nBash npm run build / The tests run.\nBoth are green.', ...last])
+    expect(await after('person: three', 'agent: The third answer.')).toEqual([])
+  })
+
+  it('is told by the time of a call that is made again and again, and by that alone where nothing is found', async () => {
+    const at: number[] = []
+    for (let i = 0; i < 4; i++) { at.push(computer.now); computer.prompt(agent, 'continue'); computer.call(agent, 'Bash', { command: 'npm test' }); computer.say(agent, 'ok'); computer.now += 600_000 }
+    const said = async (lines: string[], time: number): Promise<number[]> => (await new Turns(line, agent.sessionId).after(kept(...lines), time)).map((turn) => (turn.at - at[0]) / 603_000)
+    expect(await said(['person: continue', 'tool: Bash npm test', 'agent: ok'], at[1] + 2_000)).toEqual([2, 3])
+    expect(await said(['person: continue'], at[1])).toEqual([1, 2, 3])
+    expect(await said(['person: something else'], at[1] + 2_000)).toEqual([2, 3])
   })
 })

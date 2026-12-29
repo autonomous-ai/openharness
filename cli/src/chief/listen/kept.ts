@@ -195,8 +195,10 @@ export class Kept {
       }))
   }
 
-  /** Takes out what is over 30 days old, and past 1 GB a day more at a time, the oldest first. */
+  /** Takes out what is over 30 days old, and past 1 GB a day more at a time, the oldest first. Counted from the newest there
+   *  is where that is before [now]: a computer whose clock is a year ahead for a minute would have all of it deleted. */
   async prune(now: number, most = KEPT_BYTES): Promise<void> {
+    now = Math.min(now, this.files().reduce((newest, { path }) => Math.max(newest, this.lastTime(path)), 0))
     for (let days = KEPT_DAYS; days > 0; days--) {
       let bytes = 0
       for (const { path, size } of this.files()) {
@@ -205,6 +207,11 @@ export class Kept {
       }
       if (bytes <= most) return
     }
+  }
+
+  private lastTime(path: string): number {
+    for (const line of newestFirst(path)) { const kept = parseLine(line); if (kept) return Date.parse(kept.at) || 0 }
+    return 0
   }
 
   /** What is left of [path] once the lines from before [time] are out of it. */

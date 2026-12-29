@@ -15,7 +15,7 @@ import { errorKind } from '../../lib/log.js'
 import { engineName, header, type Message } from '../../messages/model.js'
 import type { ChiefAgent, ChiefChange, ChiefMessage, ChiefState, Log } from '../types.js'
 import { accountsIn, type AccountThere } from './accounts.js'
-import { goneOn, SAID_ONCE, spread, Turns } from './dates.js'
+import { SAID_ONCE, spread, Turns } from './dates.js'
 import { keptText, questionIn, saidIn, saidInTurn, SCHEDULED, type Asked, type Said, type Standing } from './history.js'
 import { isFileName, KEPT_DAYS, type Kept, type KeptLine } from './kept.js'
 import { CONTEXT, holds, newAfter, type Mark } from './position.js'
@@ -282,6 +282,8 @@ export class Computer {
       else this.deps.log(`[chief] listen: a look failed · ${errorKind(error)}`)
     } finally {
       this.isOpening = false
+      // It fell while it was being set up, and its time to be opened again went by meanwhile.
+      if (!this.line && !this.timers.has('open')) this.arm('open', this.deps.pace.retry)
       this.lookLater()
     }
   }
@@ -305,6 +307,7 @@ export class Computer {
   /** The account's list has it off: nothing is asked of it until the list has it on again (reader.ts). */
   turnedOff(): void {
     clearTimeout(this.timers.get('open'))
+    this.timers.delete('open')
     this.failures = 0
   }
 
@@ -427,8 +430,9 @@ export class Computer {
       } catch (error) {
         if (isDead(error)) this.lost(error, line!)
         else this.deps.log(`[chief] listen: a look failed · ${errorKind(error)}`)
-      } finally { this.looking = null }
-    })()
+      }
+    // Not in there: with the line down it ends before it is kept, and no look would come after it.
+    })().finally(() => { this.looking = null })
   }
 
   private async lookOnce(line: Daemon, isWhole: boolean): Promise<void> {
@@ -619,8 +623,8 @@ export class Computer {
         const line = await this.open((agentId, payload) => asked.set(agentId, payload))
         try { await line.request('agents_watch', { agentIds: [] }) } finally { line.close() }
         this.showQuestions(asked)
-      } catch (error) { this.deps.log(`[chief] listen: a question was not read · ${errorKind(error)}`) } finally { this.questions = null }
-    })()
+      } catch (error) { this.deps.log(`[chief] listen: a question was not read · ${errorKind(error)}`) }
+    })().finally(() => { this.questions = null })
   }
 
   /** Whether [f] waits on the person, on a computer that tells of its questions only as the line opens: it reads its own
@@ -867,7 +871,7 @@ export class Computer {
    *  more, and its search index still does. */
   private async goneOnIn(session: string, kept: readonly KeptLine[], lastAt: number): Promise<Pick<Past, 'said' | 'dates'>> {
     const said: Said[] = [], dates = new Map<number, number>()
-    for (const turn of goneOn(await new Turns({ request: this.ask }, session).from(lastAt), kept)) {
+    for (const turn of await new Turns({ request: this.ask }, session).after(kept, lastAt)) {
       dates.set(said.length, turn.at)
       said.push(...saidInTurn(turn))
     }
@@ -938,11 +942,12 @@ export class Computer {
   }
 
   private async givenSince(from: number, until: number, known: Given): Promise<Given> {
-    for (let limit = 100; known.from > from || known.until < until; limit *= 4) {
+    if (known.from <= from && known.until >= until) return known
+    for (let limit = 100; ; limit *= 4) {
       const now = this.deps.now(), rows = await this.messages({ limit }), oldest = Number(rows[0]?.at), isAll = rows.length < limit || limit >= MESSAGES_MAX
-      if (isAll || oldest <= from) known = { from: isAll ? -Infinity : oldest, until: now, rows: rows.filter((row) => givenAt(row) !== null) as unknown as Message[] }
+      // As new as can be, also where the clock was set back since [until].
+      if (isAll || oldest <= from) return { from: isAll ? -Infinity : oldest, until: now, rows: rows.filter((row) => givenAt(row) !== null) as unknown as Message[] }
     }
-    return known
   }
   /** The messages given at a tool call, of all its agents. */
   private given = Promise.resolve(NONE_GIVEN)

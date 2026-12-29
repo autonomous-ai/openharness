@@ -843,6 +843,41 @@ describe('what does not go as it should', () => {
     expect(logs).toEqual(['[chief] listen: this computer is out of reach · AgentClientError DISCONNECTED'])
   })
 
+  it('looks again after a look that was due while the line was down', async () => {
+    const agent = here.agent('api')
+    here.turn(agent, 'one', 'first')
+    await open()
+    // Each push has a look soon after, and one more once it is quiet; the daemon goes before that.
+    here.push(agent, 'agent_activity')
+    here.turnOff()
+    await new Promise((done) => { setTimeout(done, 30) })
+    here.isOn = true
+    here.turn(agent, 'two', 'second')
+    await until(() => expect(there(agent)).toEqual(['person: one', 'agent: first', 'person: two', 'agent: second']))
+  })
+
+  it('opens the line again when it fell while it was being set up, behind the reads of slow computers', async () => {
+    const agent = here.agent('api'), slow = Array.from({ length: 8 }, (_, i) => other.agent(`a${i}`))
+    for (const one of slow) other.turn(one, 'one', 'first')
+    here.turn(agent, 'one', 'first')
+    await open()
+    await until(() => { for (const one of [agent, ...slow]) expect(there(one)).toHaveLength(2) })
+    let release = (): void => {}
+    other.gate = new Promise((done) => { release = done })
+    for (const one of slow) other.turn(one, 'two', 'second')
+    await until(() => expect(other.running).toBe(8))
+    here.turn(agent, 'two', 'second')
+    for (let i = 0; i < 2; i++) {
+      await until(() => expect(here.lines.size).toBeGreaterThan(0))
+      await new Promise((done) => { setTimeout(done, 10) })
+      here.drop()
+    }
+    await new Promise((done) => { setTimeout(done, 60) })
+    release()
+    here.turn(agent, 'three', 'third')
+    await until(() => expect(there(agent)).toEqual(['person: one', 'agent: first', 'person: two', 'agent: second', 'person: three', 'agent: third']))
+  })
+
   it('tells of a failed turn, a limit, and one that was stopped', async () => {
     const agent = here.agent('api')
     here.prompt(agent, 'go')
