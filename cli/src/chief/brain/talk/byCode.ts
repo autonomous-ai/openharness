@@ -118,7 +118,8 @@ export function openByCode(talk: Talking): ByCode {
     if (takenBack(heard, asked)) return did('they took it back in the same breath: nothing is sent', () => talk.finish(turn, SAID.unsaid[talk.tongue], { asks: asked?.id }))
     const bar = forbidden(heard)
     if (bar && !ordersIt(bar.rest, mentioned(talk.reader.agents(), bar.rest).map((one) => one.heard))) return did('they want it told to nobody: nothing is sent', () => talk.finish(turn, SAID.unsaid[talk.tongue], { asks: asked?.id }))
-    if (saysBye(heard)) return did('they end the talk', () => talk.finish(turn, BYES[talk.tongue][talk.byes++ % BYES[talk.tongue].length], { ends: true }))
+    // "Chào" is both: a hello at the beginning, and a goodbye once they have talked.
+    if (saysBye(heard) || (!turn.isFresh && turn.before && !turn.stands.opens && /^(?:(?:thôi|em|rồi|ừ) )*chào(?: (?:nhé|nha|em|chief|bạn))*$/u.test(plain(heard)))) return did('they end the talk', () => talk.finish(turn, BYES[talk.tongue][talk.byes++ % BYES[talk.tongue].length], { ends: true }))
     if (isGreeting(heard) && !turn.stands.opens && (turn.isFresh || /(?:^| )chief(?= |$)/u.test(plain(heard)))) {
       const open = talk.decisions.open(), rows = talk.waits()
       if (asked) return did('they greet: what they were asked is said again', () => talk.finish(turn, `${greetSaid(1, '', talk.greeted++, talk.tongue)} ${questionsIn(asked.spoken) || asked.spoken}`, { asks: asked.id }))

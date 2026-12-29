@@ -622,9 +622,12 @@ const HANGS = /(?:^| )(?:the|a|an|my|our|your|this|that|any|some) \p{L}+(?: \p{L
 const GOES_TOGETHER = /(?:ing|^go|^gone|^carry|^come|^hold|^hang|^keep|^log|^sign|^turn|^switch|^bring|^send|^check|^look|^wait|^count|^drop|^plug|^move|^put|^leave|^stay|^get|^let)$/u
 /** And what ends in a small word and is whole: "how far it is", "as they are", "what they want to", "đừng hỏi". */
 const WHOLE = /\p{L} (?:it|that|this|they|he|she|we|you|there|i) (?:is|are|was|were|am)$|(?:^| )(?:(?:what|whatever|if|when|where|as|how|who) (?:\p{L}+ ){0,2}|(?:don t|do not|didn t|doesn t|not|never) )(?:want|need|have|like|used|able|going) to$|(?:^| )(?:(?:đừng|đi|thôi|ừ|dạ|không|chưa|để \p{L}+) (?:hỏi|cho|về|với|bảo|nhắn)|của con)$/u
-/** What they say stops in the middle, as a pause cut it: "What is the state of", "tell Docs to". What comes next belongs to it. */
-export function stopsShort(words: string): boolean {
+const TOLD = /^(?:(?:ok|okay|so|and|then|hey|chief|please|can you|could you|rồi|à|ừ) )*(?:tell|ask|bảo|nhắn|nói với|hỏi|kêu|báo) (?:the )?@$/u
+/** What they say stops in the middle, as a pause cut it: "What is the state of", "tell Docs to". What comes next belongs to it.
+ *  [names]: the agents they name, where nothing had asked whom: "Tell Docs." has no order in it yet. */
+export function stopsShort(words: string, names: string[] = []): boolean {
   const said = plain(words), all = said.split(' ')
+  if (names.some((name) => TOLD.test(said.replace(plain(name), '@')))) return true
   if (/[.?!…]\s*$/.test(words) || all.length < 2 || WHOLE.test(said)) return false
   if (/ to$/u.test(said)) return !/(?:^| )(?:up|used|listen|listening|talk|talking|go|going|come|have|got) to$/u.test(said) && !/^(?:who|what|where) .*(?:it|that|this|you|they) /u.test(said)
   if (STOPS.test(said)) return !/(?:^| )(?:so|think|hope|guess) i$/u.test(said) && !/^(?:yes|no|ok|okay) (?:it is|they are|i was|it was)$/u.test(said)

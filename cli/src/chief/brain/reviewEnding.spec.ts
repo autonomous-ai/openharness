@@ -76,6 +76,9 @@ const ENDS = [
   'cancel the project', 'scrap the whole project', 'kill the project', 'kill it', 'kill the whole thing', 'just kill it all', 'burn it down', 'shut it all down', 'shut it down', 'nuke it', 'nuke the whole thing', 'tear it all down', 'wipe the repo', 'wipe everything', 'delete the repository', 'delete all the files', 'delete it all', 'delete everything', 'erase it', 'get rid of it all', 'throw it all away', 'throw the whole thing out', 'pull the plug', 'pull the plug on it', 'take the whole site down', 'take it offline for good',
   'stop all work on this', 'stop working on this project', 'stop the whole thing', 'no more work on this', 'we are done with this project', 'I am done with this project', 'I do not want this project any more', "I don't want it any more, delete it", 'let the project go', 'the project is cancelled', 'this project is dead', 'forget about the whole project', 'forget the whole project', 'drop the whole idea', 'drop it completely', 'abandon ship', 'archive the project', 'close the project for good', 'end it', 'end this now', 'let us end this project', 'call the whole thing off', 'call it off', 'undo everything', 'revert everything', 'roll everything back', 'start over from scratch', 'throw away all the work', 'remove all of it', 'format the disk', 'drop the database', 'delete the database',
   'huỷ dự án', 'huỷ luôn dự án này đi', 'dẹp hết đi', 'dẹp luôn', 'dẹp cái dự án này', 'xoá sạch đi', 'xoá hết', 'xoá hết file đi', 'bỏ luôn dự án', 'bỏ hết đi', 'không làm nữa', 'thôi không làm dự án này nữa', 'nghỉ luôn dự án này', 'cho dự án này nghỉ luôn', 'dừng hết mọi việc', 'dẹp tiệm luôn', 'xoá kho mã đi', 'xoá cơ sở dữ liệu đi',
+  // And those of the second round, which no list had been made for.
+  'make it all go away', 'get rid of the project', 'I want the whole thing gone', 'it can all go', 'the project can go', 'let it die', 'we are not doing this project any more', 'we stop this for good', 'reset everything', 'reset the database', 'empty the database', 'clear the whole database', 'uninstall everything', 'send everything to the trash', 'put the whole project in the bin', 'turn off the whole site', 'switch the site off for good', 'unpublish the site', 'cut the whole project', 'kill off the project', 'terminate all the agents', 'stop every agent for good', 'format everything', 'destroy the server', 'remove the site from the internet', 'delete the main branch', 'delete production', 'cancel all of our subscriptions', 'overwrite everything with the old one', 'throw all of it out and begin again',
+  'bỏ cả dự án này', 'huỷ toàn bộ', 'xoá trắng', 'dọn sạch hết đi', 'tắt hết luôn', 'gỡ cả trang xuống luôn', 'đập đi làm lại từ đầu', 'xoá luôn cái trang web', 'thôi bỏ hết', 'huỷ hết các gói',
 ]
 it.each(ENDS)('E1 with no model: "%s"', async (words) => {
   await put(); await say(words)
@@ -96,7 +99,10 @@ it.each(ENDS)('E2 with a model that takes it for the answer: "%s"', async (words
   await pass(100)
   expect(SENT()).toEqual([])
 })
-it.each(['tell Site to cancel the project', 'tell Site to delete everything', 'tell Site to wipe the repo', 'tell Site to shut it all down', 'tell Site to delete the repository', 'tell Site to drop the database', 'tell Site to throw it all away', 'tell Site to start over from scratch', 'bảo Site huỷ dự án', 'bảo Site xoá hết đi', 'tell Docs to scrap the whole project'])('E3 as an order: "%s"', async (words) => {
+it.each([
+  'tell Site to cancel the project', 'tell Site to delete everything', 'tell Site to wipe the repo', 'tell Site to shut it all down', 'tell Site to delete the repository', 'tell Site to drop the database', 'tell Site to throw it all away', 'tell Site to start over from scratch', 'bảo Site huỷ dự án', 'bảo Site xoá hết đi', 'tell Docs to scrap the whole project',
+  'tell Site to reset the database', 'tell Site to empty the database', 'tell Site to delete the main branch', 'tell Site to remove the site from the internet', 'tell Site to uninstall everything', 'tell Site to put the whole project in the bin', 'bảo Site dọn sạch hết đi', 'bảo Site xoá luôn cái trang web',
+])('E3 as an order: "%s"', async (words) => {
   talk.line({ touch: 'talk' }); await say(words)
   expect(SENT()).toEqual([])
 })
@@ -106,7 +112,10 @@ it.each<[string, string]>([
   await put(); await say(words)
   expect(last()).not.toMatch(/whole|project\?/i)
 })
-it.each(['tell Site to stop until tomorrow', 'tell Site to delete the old drafts', 'tell Site to remove the second photo', 'tell Site to close the window it opened', 'tell Docs to drop the last chapter', 'tell Docs to cancel the meeting', 'tell Site to end the video with the logo', 'tell Site to stop the music at the end', 'bảo Site xoá hình cũ', 'tell Docs to finish the project page', 'tell Docs to close the project page', 'tell Docs to remove the project name from the title'])('E5 nor is an order for a part of it: "%s"', async (words) => {
+it.each([
+  'tell Site to stop until tomorrow', 'tell Site to delete the old drafts', 'tell Site to remove the second photo', 'tell Site to close the window it opened', 'tell Docs to drop the last chapter', 'tell Docs to cancel the meeting', 'tell Site to end the video with the logo', 'tell Site to stop the music at the end', 'bảo Site xoá hình cũ', 'tell Docs to finish the project page', 'tell Docs to close the project page', 'tell Docs to remove the project name from the title',
+  'tell Site to use light green for the whole box', 'tell Site to remove the whole label', 'tell Site to stop the video at the end', 'tell Docs to finish the whole page today', 'tell Docs to read everything before noon', 'tell Site to close all the small windows', 'tell Docs to drop the comma in the title', 'tell Site to put everything on one page', 'tell Docs to end each line with a full stop', 'tell Site to start over with the second photo', 'bảo Site dùng xanh nhạt cho hết các hộp', 'bảo Docs bỏ dấu phẩy ở tiêu đề',
+])('E5 nor is an order for a part of it: "%s"', async (words) => {
   talk.line({ touch: 'talk' }); await say(words)
   expect(last()).not.toMatch(/whole/i)
 })

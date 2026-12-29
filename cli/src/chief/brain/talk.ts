@@ -415,7 +415,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         const isWhole = isYesOrNo(heard) || isOrder(heard) || isQuestion(heard) || isForChief(heard) || shortOf(heard) === 'nothing' || looksLike(heard, talk.onTable(), undefined).forRoom !== undefined
         const cutOff = talk.short && talk.now() - talk.short.at < JOIN_MS && !isWhole ? talk.short : undefined, whole = cutOff ? `${cutOff.text} ${heard}` : heard
         talk.short = undefined
-        if (!isHum(heard) && !isNoise(heard) && stopsShort(whole) && looksLike(whole, talk.onTable(), undefined).forRoom === undefined) {
+        if (!isHum(heard) && !isNoise(heard) && stopsShort(whole, talk.before?.text.endsWith('?') ? [] : namesIn(whole)) && looksLike(whole, talk.onTable(), undefined).forRoom === undefined) {
           talk.short = { text: whole, at: talk.now(), ...(line.heard.unsure && { unsure: line.heard.unsure }) }
           spoke()?.()
           heardStep({ title: `They said: ${whole}`, in: whole, code: ['it stops in the middle: nothing is answered, and what they say next belongs to it'] }, line.heard.ms)

@@ -6,14 +6,15 @@
  * a word for all of it that no thing of its own follows ("the project page"). One question too many costs a second.
  */
 import type { Decision } from '../types.js'
-import { clauses, content, isQuestion, plain, type Choice, type Tongue } from './heard.js'
+import { clauses, content, isAbout, isQuestion, isYes, plain, type Choice, type Tongue } from './heard.js'
+import { yesOrNoIn } from './other.js'
 import { tellSaid } from './speech.js'
 
 const has = (words: string, flags = 'u'): RegExp => new RegExp(`(?<=^| )(?:${words})(?= |$)`, flags)
 const BETWEEN = '(?: \\S+){0,4}'
 /** These leave nothing of it. */
-const DESTROYS = `delet(?:e|ed|ing)|remov(?:e|ed|ing)|eras(?:e|ed|ing)|wip(?:e|ed|ing)|purge|destroy(?:ed)?|discard|scrap(?:ped)?|trash|nuke|drop(?:ped)?|format|get rid of|(?:take|tear|burn|shut|bring|pull)${BETWEEN} (?:down|offline)|(?:throw|toss)${BETWEEN} (?:out|away)|xoá|xóa|dẹp|phá|huỷ|hủy|gỡ`
-const VERBS = `${DESTROYS}|clear|ditch|dump|axe|bin|kill(?:ed)?|cancel(?:l?ed|l?ing)?|terminate|abandon|abort|quit|end|stop|halt|cease|close|undo|revert|reset|reverse|archive|disable|uninstall|discontinue|forget|give up|start (?:over|again)|walk away|roll${BETWEEN} back|call${BETWEEN} off|let${BETWEEN} go|wind${BETWEEN} down`
+const DESTROYS = `delet(?:e|ed|ing)|remov(?:e|ed|ing)|eras(?:e|ed|ing)|wip(?:e|ed|ing)|purge|destroy(?:ed)?|discard|scrap(?:ped)?|trash|nuke|drop(?:ped)?|format|reset|empty|clear|unpublish|overwrite|get rid of|(?:turn|switch) off|(?:turn|switch)${BETWEEN} off|(?:take|tear|burn|shut|bring|pull)${BETWEEN} (?:down|offline)|(?:throw|toss)${BETWEEN} (?:out|away)|xoá|xóa|dẹp|phá|huỷ|hủy|gỡ|dọn`
+const VERBS = `${DESTROYS}|ditch|dump|axe|bin|kill(?:ed)?|cancel(?:l?ed|l?ing)?|terminate|abandon|abort|quit|end|stop|halt|cease|close|undo|revert|reverse|archive|disable|uninstall|discontinue|forget|give up|start (?:over|again)|walk away|roll${BETWEEN} back|call${BETWEEN} off|let${BETWEEN} (?:go|die)|wind${BETWEEN} down`
   + '|bỏ|dừng|ngưng|ngừng|đóng|nghỉ|chấm dứt|khai tử'
 /** And what says by itself that it is over. */
 const OVER = 'no more|no longer|any ?more|(?:done|finished|through) with|dead|không (?:làm|cần|muốn|theo)(?: \\S+)*? nữa'
@@ -24,12 +25,14 @@ const GRAVE = `(?:kill|nuke|end|erase|wipe|destroy|scrap|delete|trash|terminate|
 const AFTER = 'and|or|but|except|because|cause|so|since|if|when|once|then|now|today|tonight|tomorrow|for|until|till|after|before|please|down|off|out|away|back|go|again|any ?more|altogether|completely|entirely|totally|it|i|we|you|they|is|was|are|has|should|must|at|right|immediately|too|also|instead|already|thanks|thank|this|next'
   + '|đi|luôn|này|đó|kia|ấy|nhé|nha|lại|thôi|hẳn|cho|giùm|giúp|anh|em|chị|ạ|ngay|vì|để|rồi|và|nữa|nghỉ|là|mai|ngày|hôm|tối|bây|giờ|hết|sạch'
 const ends = `(?= (?:${AFTER})(?: |$)|$)`, DET = '(?:(?:the|this|that|my|our|your|whole|entire|cả|cái|con|toàn bộ) )*'
-const PLACE = 'repo|repository|repositories|database|databases|db|codebase|disk|drive|site|website|app|server|company|business|kho mã|cơ sở dữ liệu|trang web|ứng dụng|máy chủ'
+const PLACE = 'production|(?:main|master) branch|repo|repository|repositories|database|databases|db|codebase|disk|drive|site|website|app|server|company|business|kho mã|cơ sở dữ liệu|trang web|ứng dụng|máy chủ'
 /** All of it, whatever does away with it. "Of the project", "from the site" is where a thing is. */
 const ALL = new RegExp(`(?<=^| )(?:(?<!(?:^| )(?:of|from|in|for|to|at) ${DET})(?:projects?|dự án)(?:${ends}|(?= (?:with|in|on|by|about|that|which)(?: |$)))|(?<=(?:rid|go|all) of ${DET})projects?${ends}|(?:whole|entire) (?:thing|idea|lot|plan|work|project|product|shop|store|@|${PLACE})${ends}|everything${ends}|(?:it|this|that) all${ends}|all of (?:it|this|that)${ends}`
   + `|all (?:of )?(?:(?:the|my|our|your|this) )?(?:work|files|data|code|content|progress|projects|repos)(?: on (?:it|this|that))?${ends}|(?:it|this|that)(?: \\S+){0,2} (?:completely|entirely|altogether|totally|for good|forever|once and for all)|from scratch|plug|ship|(?:hết|sạch|toàn bộ|tất cả)(?: (?:mọi thứ|mọi việc|tất cả|file|files|dữ liệu|code|việc))?${ends}|mọi (?:thứ|việc)${ends})`, 'u')
 /** A place that holds it all, where the word leaves nothing of it: "stop the server" is no such thing, nor "the old site". */
-const PLACES = new RegExp(`(?<=^| )(?<!(?:^| )(?:of|from|in|for|to|at|on|old|older|new|second|first|third|last|next|other|test|staging|demo|sample|draft|temp|temporary|unused|empty|copy|backup) )(?:${PLACE})${ends}`, 'u')
+const PLACES = new RegExp(`(?<=^| )(?:from the (?:internet|web)|(?<!(?:^| )(?:of|from|in|for|to|at|on) ${DET})(?<!(?:^| )(?:old|older|new|second|first|third|last|next|other|test|staging|demo|sample|draft|temp|temporary|unused|empty|copy|backup) )(?:${PLACE}))${ends}`, 'u')
+/** One of either list, in any form. */
+const SOME = has(`everything|whole|entire|(?:it|this|that)(?: \\S+)? all|all (?:of )?(?:it|this|that|the|my|our)|projects?|dự án|${PLACE}|hết|sạch|toàn bộ|tất cả|mọi (?:thứ|việc)|${VERBS}`)
 /** "Drop everything and look at the login" ends nothing. */
 const IDIOM = has('(?:drop|stop) everything and \\S+')
 
@@ -62,8 +65,12 @@ const ending = (d: Asked): number[] => {
 /** [words] end all of it, and the question before them ([d]) was not about just that. */
 export function endsUnasked(words: string, d: Asked | undefined, names: string[] = []): boolean {
   const how = endingIn(words, names)
-  if (!how || !d) return how === 'all'
-  return how === 'all' ? !ending(d).length && !asksOf(d).some((one) => endsOf(one, []) === 'all') : ![...asksOf(d), ...d.options].some((one) => has(`${VERBS}|${OVER}`).test(plain(one)))
+  if (!d) return how === 'all'
+  if (how === 'all') return !ending(d).length && !asksOf(d).some((one) => endsOf(one, []) === 'all')
+  const doesAway = [...asksOf(d), ...d.options].some((one) => has(`${VERBS}|${OVER}`).test(plain(one)))
+  if (how) return !doesAway
+  // No list has every word. Where they do not speak of what was asked, nor begin with a yes to it, one of either is enough.
+  return !isYes(yesOrNoIn(words) ?? '') && !isAbout(words, `${d.question} ${d.options.join(' ')}`) && clauses(words).some((one) => !isQuestion(one) && SOME.test(plain(one))) && (!doesAway || moreIn(words, names))
 }
 /** The option that they are, however they put it: "scrap the whole thing" is "Cancel the project". With more in them they are more. */
 export function endsBy(d: Asked & Pick<Decision, 'yes'>, words: string, names: string[] = []): Choice | undefined {

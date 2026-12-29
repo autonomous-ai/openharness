@@ -812,6 +812,17 @@ describe('the talk', () => {
     expect(asked).toHaveLength(models)
   })
 
+  it('takes "chào" for a goodbye once they have talked, and for a hello before that', async () => {
+    talk.line({ touch: 'talk' })
+    expect(await say('chào em')).not.toMatch(/^Chào nhé|^Bye/)
+    expect(devices.clips.at(-1)).not.toHaveProperty('ends')
+    await say('cảm ơn')
+    const models = asked.length
+    await say('chào nhé')
+    expect(devices.clips.at(-1)).toMatchObject({ ends: true })
+    expect(asked).toHaveLength(models)
+  })
+
   it('waits for the rest of what a pause cut in the middle, and hears it as one', async () => {
     talk.line({ touch: 'talk' })
     mind = () => '<say>[happy] Three to one, by its last word.</say>'
@@ -824,6 +835,11 @@ describe('the talk', () => {
     expect(devices.sends).toEqual([])
     await say('yes')
     expect(devices.sends).toMatchObject([{ text: expect.stringMatching(/^Wait until tomorrow\./) }])
+    // An order that stops at the name is half of one too, with the transcriber's full stop as well.
+    expect(await hears('Tell Docs.', 'to stop at noon')).toMatch(/Docs: stop at noon\?$/)
+    expect(await hears('no', 'bảo Docs', 'đợi đến mai')).toMatch(/Docs: đợi đến mai/)
+    await say('thôi')
+    devices.sends.length = 1
     // Nothing is done on the half of it, and with nothing after it nothing is said; the time to speak begins anew.
     const [ends, missed, clips] = [devices.ends, devices.missed, devices.clips.length]
     for (const words of ['how about the', 'I want', 'can you ask', 'hỏi thằng', 'cái vụ']) { expect(await say(words), words).toBe(''); await pass(13_000) }
